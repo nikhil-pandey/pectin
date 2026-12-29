@@ -2,7 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::display::{Conversion, Displays, Output, Presentation, Scanout, Target};
-use crate::draw_plan::Bindings;
+use crate::draw_plan::{Bindings, Room};
 use crate::geometry::Rect;
 use crate::order::{self, Jobs};
 use crate::runtime;
@@ -18,7 +18,7 @@ pub trait Request {
     fn damage(&self, out: &mut [Rect]) -> bool;
     fn begin(&self) -> bool;
     fn copy(&self, display: &Scanout, damage: &[Rect], standalone: bool) -> bool;
-    fn conversion(&self) -> Conversion;
+    fn conversion(&self, room: Room) -> Conversion;
     fn pipeline(&self, key: u64) -> Handle;
     fn encode(&self, bindings: &Bindings, quad: &Quad) -> bool;
     fn store(&self, damage: &[Rect]);
@@ -110,7 +110,8 @@ pub fn present(
             return false;
         }
     } else {
-        let conversion = request.conversion();
+        let room = Room::snapshot(&jobs.state());
+        let conversion = request.conversion(room);
         if conversion.key == 0 {
             return false;
         }

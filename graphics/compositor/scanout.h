@@ -14,7 +14,7 @@ struct pectin_scanout_ops {
    struct pectin_scanout (*scanout)(const struct mfws_surface *);
    bool (*begin)(const struct mfws_surface *);
    bool (*copy)(const struct pectin_scanout *, const struct mf_rect *, uint32_t count, bool standalone);
-   struct pectin_draw_room (*room)(struct mf_bo *const **bos, uint32_t bcl_bytes, uint32_t indirect_bytes);
+   const struct pectin_draw_job *job;
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
    bool (*encode)(const struct pectin_draw_bindings *, const struct pectin_quad *);
    void (*store)(const struct mf_rect *, uint32_t count);
@@ -22,7 +22,7 @@ struct pectin_scanout_ops {
 };
 
 /* Supply active surface fields and count initialized {x0, y0, x1, y1}
- * rectangles when the requested path uses them. Room exposes the current
+ * rectangles when the requested path uses them. The view exposes the current
  * job's initialized BO prefix only. No callback changes the display table. */
 void pectin_detach_scanout(const struct pectin_scanout_ops *, bool initialized, uint32_t handle);
 bool pectin_copy_scanout(const struct pectin_scanout_ops *, bool initialized, const struct mfws_surface *source,
@@ -40,7 +40,7 @@ CHECK_OP(target, 32);
 CHECK_OP(scanout, 40);
 CHECK_OP(begin, 48);
 CHECK_OP(copy, 56);
-CHECK_OP(room, 64);
+CHECK_OP(job, 64);
 CHECK_OP(pipeline, 72);
 CHECK_OP(encode, 80);
 CHECK_OP(store, 88);

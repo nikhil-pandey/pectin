@@ -4,19 +4,33 @@
 use super::{Draw, Native, Operations, SourceDraw, Status};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
-use crate::draw_plan::{Action, BCL_BYTES, Bindings, INDIRECT_BYTES, Inputs, Plan, Room};
+use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room};
+use crate::draw_plan_ffi::DrawJob;
 use crate::drawing::render::{self, Renderer};
 use crate::drawing::{BlurCopy, Bound, Failure, Stages};
 use crate::geometry::{Crop, Rect};
+use crate::params::Params;
 use crate::pipeline::Pipeline;
 use crate::schedule::Pending;
 use crate::stage::Raster;
-use crate::storage::{Handle, Selected, StreamBuffers};
+use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
 use crate::validation::presentation::{Clear, Color, Quad};
-use core::ffi::c_void;
-use core::ptr::null;
+use core::ffi::{c_char, c_void};
+use core::ptr::{NonNull, null_mut};
 
 type Frame = *mut c_void;
+type Device = *mut c_void;
+
+#[repr(C)]
+struct Blur {
+    device: Device,
+    slot: unsafe extern "C" fn() -> *mut Option<NonNull<Buffer>>,
+    create: unsafe extern "C" fn(Device, u32, *const c_char, bool) -> Option<NonNull<Buffer>>,
+    destroy: unsafe extern "C" fn(Device, NonNull<Buffer>),
+    prepare:
+        unsafe extern "C" fn(Frame, &Bound, Crop, u32, NonNull<Buffer>, &mut *mut Params) -> Handle,
+    submit: unsafe extern "C" fn(Frame) -> bool,
+}
 
 #[repr(C)]
 struct Commands<'a> {
@@ -27,11 +41,9 @@ struct Commands<'a> {
     crop: unsafe extern "C" fn(Draw, &mut Crop) -> bool,
     keys: unsafe extern "C" fn(Frame, &mut u32, &mut bool) -> u64,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
-    room: unsafe extern "C" fn(&mut *const Handle, u32, u32) -> Room,
-    streams: unsafe extern "C" fn() -> StreamBuffers,
+    job: &'a DrawJob,
     emit: unsafe extern "C" fn(Frame, &Raster, &Bound, &Selected, u32, u64, &mut Rect) -> u32,
-    capacity: unsafe extern "C" fn() -> u32,
-    blur: unsafe extern "C" fn(Frame, &Bound, Crop, BlurCopy, &mut Handle) -> u32,
+    blur: &'a Blur,
     encode: unsafe extern "C" fn(Frame, &Plan, &Raster, &Bound, &Bindings) -> bool,
     destroy: unsafe extern "C" fn(Frame),
     trace: unsafe extern "C" fn(Frame, Rect, Crop, bool),
@@ -93,17 +105,18 @@ impl Renderer for Encoder<'_> {
         unsafe { (self.ops.pipeline)(key) }
     }
 
-    fn action(&self, plan: &Plan, inputs: &Inputs, readers: &Pending) -> Action {
-        let mut buffers = null();
-        // SAFETY: Snapshot the locked job and its BO prefix together.
-        let room = unsafe { (self.ops.room)(&mut buffers, BCL_BYTES, INDIRECT_BYTES) };
-        // SAFETY: Room and its initialized BO list came from this same job.
-        unsafe { super::admission(plan, inputs, &room, buffers, readers) }
+    fn action(&self, plan: &Plan, inputs: &Inputs, room: Room, readers: &Pending) -> Action {
+        // SAFETY: No operation has changed the job since the locked snapshot.
+        unsafe {
+            self.ops
+                .job
+                .check(room, |room, bos| plan.action(inputs, room, readers, bos))
+        }
     }
 
     fn streams(&self) -> StreamBuffers {
         // SAFETY: Successful binding leaves the current slot active.
-        unsafe { (self.ops.streams)() }
+        unsafe { (self.ops.job.streams)() }
     }
 
     fn emit(
@@ -121,8 +134,9 @@ impl Renderer for Encoder<'_> {
     }
 
     fn capacity(&self) -> u32 {
-        // SAFETY: A live job owns the current slot's optional blur storage.
-        unsafe { (self.ops.capacity)() }
+        // SAFETY: The active slot owns its optional BO. Read only the size
+        // and keep no reference to the slot or the buffer across a wait.
+        unsafe { (*(self.ops.blur.slot)()).map_or(0, |bo| (*bo.as_ptr()).size) }
     }
 
     fn wait(&mut self, slot: i32) {
@@ -131,14 +145,33 @@ impl Renderer for Encoder<'_> {
     }
 
     fn blur(&mut self, bound: &Bound, crop: Crop, copy: BlurCopy) -> Result<Handle, Failure> {
-        let mut surface = None;
-        // SAFETY: The validated crop and binding describe an idle source.
-        // The frame retains the native UIF surface through encode.
-        match unsafe { (self.ops.blur)(self.frame, bound, crop, copy, &mut surface) } {
-            0 if surface.is_some() => Ok(surface),
-            1 => Err(Failure::Declined(c"blur-uif-alloc")),
-            _ => Err(Failure::Declined(c"blur-uif-copy")),
-        }
+        let ops = self.ops.blur;
+        let mut params = null_mut();
+        // SAFETY: Reacquire the current slot after all waits. The callbacks
+        // use only the supplied BO, device and frame, never the slot itself.
+        let slot = unsafe { &mut *(ops.slot)() };
+        let surface = render::copy_blur(
+            slot,
+            copy.allocate,
+            // SAFETY: The prior user of this slot retired before job begin.
+            |old| unsafe { (ops.destroy)(ops.device, old) },
+            // SAFETY: A successful allocation yields a private BO. Only the
+            // GPU writes this UIF buffer, so it needs no CPU pre-sync.
+            || unsafe {
+                let bo = (ops.create)(ops.device, crop.bytes, c"mfws_blur".as_ptr(), false)?;
+                (*bo.as_ptr()).no_sync = true;
+                Some(bo)
+            },
+            // SAFETY: The validated crop and binding describe an idle source.
+            // The frame owns the UIF surface and TFU command through submit.
+            |bo| unsafe { (ops.prepare)(self.frame, bound, crop, copy.offset, bo, &mut params) },
+            // SAFETY: Only a successfully prepared command reaches submission.
+            || unsafe { (ops.submit)(self.frame) },
+        )?;
+        // SAFETY: Successful preparation returned the live, exclusively lent
+        // base parameter block written by emit. Publish the crop before hashing.
+        unsafe { (*params).crop(crop.x, crop.y, crop.width, crop.height) };
+        Ok(surface)
     }
 
     fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool {
@@ -240,13 +273,16 @@ unsafe extern "C" fn pectin_hardware_clear(
 const _: () = {
     use core::mem::offset_of;
     type Ops = Commands<'static>;
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(size_of::<Blur>() == 48 && align_of::<Blur>() == 8);
+    assert!(offset_of!(Blur, device) == 0 && offset_of!(Blur, slot) == 8);
+    assert!(offset_of!(Blur, create) == 16 && offset_of!(Blur, destroy) == 24);
+    assert!(offset_of!(Blur, prepare) == 32 && offset_of!(Blur, submit) == 40);
+    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, textures) == 0 && offset_of!(Ops, switch) == 8);
     assert!(offset_of!(Ops, raster) == 16 && offset_of!(Ops, settings) == 24);
     assert!(offset_of!(Ops, crop) == 32 && offset_of!(Ops, keys) == 40);
-    assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, room) == 56);
-    assert!(offset_of!(Ops, streams) == 64 && offset_of!(Ops, emit) == 72);
-    assert!(offset_of!(Ops, capacity) == 80 && offset_of!(Ops, blur) == 88);
-    assert!(offset_of!(Ops, encode) == 96 && offset_of!(Ops, destroy) == 104);
-    assert!(offset_of!(Ops, trace) == 112);
+    assert!(offset_of!(Ops, pipeline) == 48 && offset_of!(Ops, job) == 56);
+    assert!(offset_of!(Ops, emit) == 64 && offset_of!(Ops, blur) == 72);
+    assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, destroy) == 88);
+    assert!(offset_of!(Ops, trace) == 96);
 };

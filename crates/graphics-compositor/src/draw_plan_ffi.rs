@@ -11,10 +11,67 @@ use crate::draw_plan::{
 use crate::pipeline::Pipeline;
 use crate::schedule::Pending;
 use crate::stage::Raster;
-use crate::storage::Handle;
+use crate::storage::{Handle, StreamBuffers};
 use crate::validation::Surface;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
+
+// Borrow just the fields that the compositor needs. V3D checks the two
+// command lists on the original job, including its failure flag.
+#[repr(C)]
+pub(crate) struct DrawJob {
+    job: *const c_void,
+    buffers: *const Handle,
+    count: *const u32,
+    foreign: *const u32,
+    second_store: *const bool,
+    copy: *const bool,
+    pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
+    has_room: unsafe extern "C" fn(*const c_void, u32, u32) -> bool,
+}
+
+impl DrawJob {
+    /// # Safety
+    /// Hold g_lock and supply a snapshot of this recording. When active,
+    /// the pointers name initialized fields of the same job. Its BO prefix
+    /// stays live and unchanged until the check returns.
+    pub(crate) unsafe fn check<T>(
+        &self,
+        mut room: Room,
+        check: impl FnOnce(&Room, &[Handle]) -> T,
+    ) -> T {
+        if !room.active {
+            return check(&room, &[]);
+        }
+        // SAFETY: Active draw and scanout jobs own initialized streams and
+        // controls. Both native queries are read-only and synchronous.
+        unsafe {
+            room.streams = (self.streams)();
+            room.count = *self.count;
+            room.foreign = *self.foreign;
+            room.second_store = *self.second_store;
+            room.copy = *self.copy;
+            room.commands_fit =
+                (self.has_room)(self.job, draw_plan::BCL_BYTES, draw_plan::INDIRECT_BYTES);
+        }
+        let buffers = if room.count == 0 {
+            &[]
+        } else {
+            // SAFETY: The locked job lends exactly its initialized BO prefix.
+            unsafe { core::slice::from_raw_parts(self.buffers, room.count as usize) }
+        };
+        check(&room, buffers)
+    }
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<DrawJob>() == 64 && align_of::<DrawJob>() == 8);
+    assert!(offset_of!(DrawJob, job) == 0 && offset_of!(DrawJob, buffers) == 8);
+    assert!(offset_of!(DrawJob, count) == 16 && offset_of!(DrawJob, foreign) == 24);
+    assert!(offset_of!(DrawJob, second_store) == 32 && offset_of!(DrawJob, copy) == 40);
+    assert!(offset_of!(DrawJob, streams) == 48 && offset_of!(DrawJob, has_room) == 56);
+};
 
 /// # Safety
 /// Lend an exclusive zero-initialized plan, then its updated state in slot

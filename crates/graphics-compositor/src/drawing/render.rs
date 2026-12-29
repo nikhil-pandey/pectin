@@ -5,7 +5,7 @@
 use super::{BlurCopy, Bound, Failure, Prepared, Stages, Textures};
 use crate::batch::SurfaceRef;
 use crate::display::Target;
-use crate::draw_plan::{Action, Bindings, Inputs, Plan, VERTEX_BYTES};
+use crate::draw_plan::{Action, Bindings, Inputs, Plan, Room, VERTEX_BYTES};
 use crate::geometry::{Crop, Rect};
 use crate::order::{self, Jobs};
 use crate::pipeline::Pipeline;
@@ -13,8 +13,9 @@ use crate::rings::{Usage, VERTEX_CAPACITY};
 use crate::runtime;
 use crate::schedule::Pending;
 use crate::stage::{self, Raster};
-use crate::storage::{Handle, Selected, StreamBuffers};
+use crate::storage::{Buffer, Handle, Selected, StreamBuffers};
 use crate::validation::presentation::{self, Clear, Color, Quad};
+use core::ptr::NonNull;
 
 pub trait Renderer {
     fn switch(&mut self, track: bool, blur: bool) -> [SurfaceRef; 2];
@@ -23,7 +24,7 @@ pub trait Renderer {
     fn crop(&self, crop: &mut Crop) -> bool;
     fn keys(&mut self) -> (u64, u32, bool);
     fn pipeline(&mut self, key: u64) -> Handle;
-    fn action(&self, plan: &Plan, inputs: &Inputs, readers: &Pending) -> Action;
+    fn action(&self, plan: &Plan, inputs: &Inputs, room: Room, readers: &Pending) -> Action;
     fn streams(&self) -> StreamBuffers;
     fn emit(
         &mut self,
@@ -40,6 +41,31 @@ pub trait Renderer {
     fn encode(&mut self, plan: &Plan, raster: &Raster, bound: &Bound, bindings: &Bindings) -> bool;
     fn destroy(&mut self);
     fn trace(&self, clip: Rect, crop: Crop, tiled: bool);
+}
+
+// The wait has retired every producer. Replacing the slot destroys its old
+// buffer even when allocation fails. A failed TFU leaves a new buffer in the
+// slot for reuse, but must not publish a tiled binding or change the crop.
+pub(crate) fn copy_blur(
+    slot: &mut Option<NonNull<Buffer>>,
+    allocate: bool,
+    destroy: impl FnOnce(NonNull<Buffer>),
+    create: impl FnOnce() -> Option<NonNull<Buffer>>,
+    prepare: impl FnOnce(NonNull<Buffer>) -> Handle,
+    submit: impl FnOnce() -> bool,
+) -> Result<Handle, Failure> {
+    if allocate {
+        if let Some(old) = *slot {
+            destroy(old);
+        }
+        *slot = create();
+    }
+    let buffer = slot.ok_or(Failure::Declined(c"blur-uif-alloc"))?;
+    let surface = prepare(buffer).ok_or(Failure::Declined(c"blur-uif-copy"))?;
+    if !submit() {
+        return Err(Failure::Declined(c"blur-uif-copy"));
+    }
+    Ok(Some(surface))
 }
 
 pub fn record(
@@ -79,8 +105,10 @@ pub fn record(
     let pipeline = renderer
         .pipeline(plan.pipeline_key)
         .ok_or(Failure::Declined(c"pipe-compile"))?;
-    let readers = jobs.state().queue.cache_readers;
-    let action = renderer.action(&plan, &prepared.inputs, &readers);
+    let state = jobs.state();
+    let readers = state.queue.cache_readers;
+    let room = Room::snapshot(&state);
+    let action = renderer.action(&plan, &prepared.inputs, room, &readers);
     let bound = prepared.bind(jobs, textures, stages, target.handle, &reads, action)?;
 
     // Binding can submit a batch and select a different slot. Take stream

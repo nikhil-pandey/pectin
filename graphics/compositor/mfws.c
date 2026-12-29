@@ -817,22 +817,11 @@ log_decline(uint32_t number, const char *why, const struct mfws_draw *d)
 
 #include "geometry.h"
 
-static struct pectin_draw_room
-draw_room(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes)
-{
-   *buffers = g_batch.job.bos;
-   struct pectin_draw_room room = {.active = g_batch.record.active, .cache_used = g_big_cache.used_in_batch};
-   if (room.active) {
-      room.usage = ring_usage();
-      room.streams = stream_buffers();
-      room.count = g_batch.job.bo_count;
-      room.foreign = g_batch.foreign.count;
-      room.second_store = g_batch.job.color1_store;
-      room.copy = g_batch.job.has_copy;
-      room.commands_fit = mf_job_has_room(&g_batch.job, bcl_bytes, indirect_bytes);
-   }
-   return room;
-}
+static const struct pectin_draw_job g_draw_job = {
+   .job = &g_batch.job, .buffers = g_batch.job.bos, .count = &g_batch.job.bo_count,
+   .foreign = &g_batch.foreign.count, .second_store = &g_batch.job.color1_store, .copy = &g_batch.job.has_copy,
+   .streams = stream_buffers, .has_room = mf_job_has_room,
+};
 
 /* All mapped addresses and the temporary UIF surface are borrowed from
  * this draw's slot. The encoder consumes them synchronously. */
@@ -842,6 +831,7 @@ struct draw_frame {
    float *vertices;
    struct draw_params *params;
    struct mf_surface uif;
+   struct mf_submit_tfu tfu;
 };
 
 static void
@@ -882,6 +872,8 @@ emit_draw(void *context, const struct pectin_raster *bl, const struct pectin_bou
    return count;
 }
 
+#if 0 /* Retain the previous blur transfer for upstream comparison. */
+enum { PECTIN_BLUR_DONE, PECTIN_BLUR_ALLOC_FAILED, PECTIN_BLUR_COPY_FAILED };
 static uint32_t
 blur_capacity(void)
 {
@@ -913,6 +905,37 @@ copy_blur(void *context, const struct pectin_bound *bound, struct blur_region cr
    *result = &frame->uif;
    return PECTIN_BLUR_DONE;
 }
+#endif
+
+static struct mf_bo **
+blur_slot(void)
+{
+   return &g_slots[g_queue.slots.current].blur_uif;
+}
+
+static struct mf_surface *
+prepare_blur(void *context, const struct pectin_bound *bound, struct blur_region crop, uint32_t offset,
+             struct mf_bo *bo, struct draw_params **params)
+{
+   struct draw_frame *frame = context;
+   struct mf_surface raster;
+   mf_surface_init_raster(&raster, bound->buffers[0], offset, crop.w, crop.h, bound->pitch[0], MF_FORMAT_RGBA16F);
+   mf_surface_init_uif(&frame->uif, bo, 0, crop.w, crop.h, MF_FORMAT_RGBA16F);
+   *params = frame->params;
+   return mf_tfu_raster_to_uif(&g_dev, &raster, &frame->uif, &frame->tfu) ? &frame->uif : NULL;
+}
+
+static bool
+submit_blur(void *context)
+{
+   const struct draw_frame *frame = context;
+   return g_dev.ops->submit_tfu(g_dev.backend, &frame->tfu);
+}
+
+static const struct pectin_blur_ops g_blur = {
+   .device = &g_dev, .slot = blur_slot, .create = mf_bo_create_ex, .destroy = mf_bo_destroy,
+   .prepare = prepare_blur, .submit = submit_blur,
+};
 
 static bool
 encode_draw(void *context, const struct pectin_draw_plan *plan, const struct pectin_raster *bl,
@@ -954,8 +977,8 @@ trace_blur(void *context, struct mf_rect clip, struct blur_region crop, bool til
 
 static const struct pectin_render_ops g_render = {
    .textures = &g_textures, .select_target = select_target, .raster = raster_plan, .settings = pipeline_settings,
-   .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .room = draw_room, .streams = stream_buffers,
-   .emit = emit_draw, .capacity = blur_capacity, .blur = copy_blur, .encode = encode_draw,
+   .crop = blur_region, .keys = draw_keys, .pipeline = get_pipe, .job = &g_draw_job,
+   .emit = emit_draw, .blur = &g_blur, .encode = encode_draw,
    .destroy = destroy_recording, .trace = trace_blur,
 };
 
@@ -1067,7 +1090,7 @@ destroy_scanout(bool reset_twin)
 static const struct pectin_scanout_ops g_scanout = {
    .order = &g_order, .displays = &g_twins, .output = display_output, .fields = display_fields,
    .target = target_key, .scanout = scanout_storage, .begin = begin_scanout, .copy = copy_scanout,
-   .room = draw_room, .pipeline = get_pipe, .encode = encode_scanout, .store = store_scanout,
+   .job = &g_draw_job, .pipeline = get_pipe, .encode = encode_scanout, .store = store_scanout,
    .destroy = destroy_scanout,
 };
 

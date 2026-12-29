@@ -80,19 +80,35 @@ pub struct Plan {
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Room {
     usage: Usage,
-    streams: StreamBuffers,
+    pub(crate) streams: StreamBuffers,
     pub count: u32,
-    foreign: u32,
+    pub(crate) foreign: u32,
     pub active: bool,
-    second_store: bool,
-    copy: bool,
+    pub(crate) second_store: bool,
+    pub(crate) copy: bool,
     cache_used: bool,
-    commands_fit: bool,
+    pub(crate) commands_fit: bool,
 }
 
 impl Room {
+    // Copy the recording before querying native job storage. An inactive
+    // recording has no usable streams, but may still require a cache drain.
+    pub(crate) fn snapshot(state: &crate::order::State<'_>) -> Self {
+        let open = &state.open;
+        let mut room = Self {
+            active: open.active,
+            cache_used: *state.cache,
+            ..Self::default()
+        };
+        if room.active {
+            room.usage = Usage::new(open.progress.stream_bytes(), open.small, open.large);
+        }
+        room
+    }
+
     // A scanout conversion has no sampled textures and consumes no foreign
     // wrappers. It needs a draw slot in the current batch and cannot flush it.
     pub(crate) fn conversion(&self, buffers: &[Handle]) -> Option<storage::Selected> {

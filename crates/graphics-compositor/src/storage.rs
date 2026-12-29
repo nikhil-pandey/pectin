@@ -22,7 +22,7 @@ pub struct Buffer {
     offset: u32,
     pub(crate) size: u32,
     pub(crate) map: Handle,
-    no_sync: bool,
+    pub(crate) no_sync: bool,
     pub(crate) no_post_sync: bool,
     client_mapped: bool,
     shared_read: bool,
@@ -392,6 +392,7 @@ pub fn drain_cache(miss: bool, active: bool, readers: &[bool; SLOTS as usize]) -
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct StreamBuffers {
     compact: Handle,
     vertex: Handle,

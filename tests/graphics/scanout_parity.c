@@ -125,11 +125,33 @@ copy(const struct pectin_scanout *display, const struct mf_rect *rects, uint32_t
    return scenario != FAIL_COPY;
 }
 
+static struct mf_bo compact, vertices, params;
+static struct mf_job job = {.bos = {&compact, &params}, .bo_count = 2};
+static const uint32_t foreign;
+
+static struct pectin_stream_buffers
+streams(void)
+{
+   return (struct pectin_stream_buffers){&compact, &vertices, &params};
+}
+
+static bool
+has_room(const struct mf_job *current, uint32_t bcl_bytes, uint32_t indirect_bytes)
+{
+   assert(open.active && current == &job && bcl_bytes == 1024 && indirect_bytes == 4096);
+   note('L');
+   return scenario != FAIL_ROOM;
+}
+
+static const struct pectin_draw_job draw_job = {
+   .job = &job, .buffers = job.bos, .count = &job.bo_count, .foreign = &foreign,
+   .second_store = &job.color1_store, .copy = &job.has_copy, .streams = streams, .has_room = has_room,
+};
+
 static struct pectin_draw_room
 room(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes)
 {
    assert(bcl_bytes == 1024 && indirect_bytes == 4096);
-   static struct mf_bo compact, vertices, params;
    static struct mf_bo *bos[] = {&compact, &params};
    *buffers = bos;
    note('L');
@@ -183,7 +205,7 @@ destroy(bool reset_twin)
 
 static const struct pectin_scanout_ops ops = {
    .order = &order, .displays = &displays, .output = output, .fields = display_fields, .target = target_key,
-   .scanout = scanout_storage, .begin = begin, .copy = copy, .room = room, .pipeline = pipeline,
+   .scanout = scanout_storage, .begin = begin, .copy = copy, .job = &draw_job, .pipeline = pipeline,
    .encode = encode, .store = store, .destroy = destroy,
 };
 

@@ -12,7 +12,7 @@ const CUTOFF: u32 = 256 << 10;
 pub(crate) const LARGE: u32 = 10 << 20;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct Usage {
     vertex: u32,
     params: u32,

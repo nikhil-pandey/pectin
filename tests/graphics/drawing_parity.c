@@ -385,16 +385,19 @@ streams(void)
    return (struct pectin_stream_buffers){&compact, &vertex, &params};
 }
 
-static struct pectin_draw_room
-room(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes)
+static struct mf_job job;
+
+static bool
+has_room(const struct mf_job *current, uint32_t bcl_bytes, uint32_t indirect_bytes)
 {
-   assert(bcl_bytes == 1024 && indirect_bytes == 4096);
-   *buffers = NULL;
-   return (struct pectin_draw_room){
-      .active = open.active, .streams = streams(), .commands_fit = true,
-      .usage = {open.progress.vb_used, open.progress.param_used},
-   };
+   assert(open.active && current == &job && bcl_bytes == 1024 && indirect_bytes == 4096);
+   return true;
 }
+
+static const struct pectin_draw_job draw_job = {
+   .job = &job, .buffers = job.bos, .count = &job.bo_count, .foreign = &foreign.count,
+   .second_store = &job.color1_store, .copy = &job.has_copy, .streams = streams, .has_room = has_room,
+};
 
 static uint32_t
 emit(void *ctx, const struct pectin_raster *raster, const struct pectin_bound *textures,
@@ -408,21 +411,39 @@ emit(void *ctx, const struct pectin_raster *raster, const struct pectin_bound *t
    return fault == EMPTY ? 0 : 3;
 }
 
-static uint32_t blur_capacity(void) { return 1024; }
+static struct mf_bo previous = {.size = 1024}, replacement, *blur_bo;
+static struct draw_params blur_params;
+static struct mf_bo **blur_slot(void) { return &blur_bo; }
 
-static uint32_t
-copy_blur(void *ctx, const struct pectin_bound *textures, struct blur_region region,
-          struct pectin_blur_copy plan, struct mf_surface **surface)
+static void
+release_blur(struct mf_device *device, struct mf_bo *bo)
 {
-   assert(plan.ready && plan.allocate && plan.offset == region.y * 2048 + region.x * 8);
-   copied++;
-   if (fault == ALLOC_FAILED)
-      return PECTIN_BLUR_ALLOC_FAILED;
-   if (fault == COPY_FAILED)
-      return PECTIN_BLUR_COPY_FAILED;
-   *surface = &tiled;
-   return PECTIN_BLUR_DONE;
+   assert(bo == &previous);
 }
+
+static struct mf_bo *
+create_blur(struct mf_device *device, uint32_t bytes, const char *name, bool need_map)
+{
+   assert(bytes == 20480 && !strcmp(name, "mfws_blur") && !need_map);
+   copied++;
+   replacement = (struct mf_bo){.size = bytes};
+   return fault == ALLOC_FAILED ? NULL : &replacement;
+}
+
+static struct mf_surface *
+prepare_blur(void *ctx, const struct pectin_bound *textures, struct blur_region region,
+             uint32_t offset, struct mf_bo *bo, struct draw_params **out)
+{
+   assert(bo == &replacement && bo->no_sync && offset == region.y * 2048 + region.x * 8);
+   *out = &blur_params;
+   return &tiled;
+}
+
+static bool submit_blur(void *ctx) { return fault != COPY_FAILED; }
+
+static const struct pectin_blur_ops blur = {
+   .slot = blur_slot, .create = create_blur, .destroy = release_blur, .prepare = prepare_blur, .submit = submit_blur,
+};
 
 static bool
 encode(void *ctx, const struct pectin_draw_plan *plan, const struct pectin_raster *raster,
@@ -451,8 +472,8 @@ render_paths(void)
 {
    const struct pectin_render_ops renderer = {
       .textures = &ops, .select_target = select_target, .raster = raster_plan, .settings = pipeline_settings,
-      .crop = crop, .keys = keys, .pipeline = compile, .room = room, .streams = streams, .emit = emit,
-      .capacity = blur_capacity, .blur = copy_blur, .encode = encode, .destroy = destroy, .trace = trace,
+      .crop = crop, .keys = keys, .pipeline = compile, .job = &draw_job, .emit = emit,
+      .blur = &blur, .encode = encode, .destroy = destroy, .trace = trace,
    };
    stages = (struct stage_draw){.op = MFWS_OP_BLUR, .ntex = 1, .used = {true}, .fmt = {MFWS_FMT_RGBA16F_RAW}};
    draw = (struct mfws_draw){
@@ -463,6 +484,7 @@ render_paths(void)
    };
    queue = (struct pectin_flights){.slots.parked = -1};
    for (fault = SUCCESS; fault <= ENCODE_FAILED; fault++) {
+      blur_bo = &previous;
       selected = compiled = emitted = copied = encoded = destroyed = traced = 0;
       open = (struct pectin_recording){0};
       draw.clip_x1 = fault == CLIPPED ? 0 : 64;

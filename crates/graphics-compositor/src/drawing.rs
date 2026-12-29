@@ -344,9 +344,9 @@ pub struct Bound {
 
 #[repr(C)]
 pub struct BlurCopy {
-    offset: u32,
+    pub(crate) offset: u32,
     ready: bool,
-    allocate: bool,
+    pub(crate) allocate: bool,
 }
 
 impl Bound {

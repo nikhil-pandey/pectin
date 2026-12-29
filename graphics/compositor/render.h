@@ -5,7 +5,21 @@
 #define PECTIN_RENDER_H
 #include "drawing.h"
 
-enum { PECTIN_BLUR_DONE, PECTIN_BLUR_ALLOC_FAILED, PECTIN_BLUR_COPY_FAILED };
+/* Read the current slot again after waiting for producers. No device or
+ * frame callback accesses the slot itself. A successful prepare returns a
+ * frame-owned UIF surface, writes the initialized base parameter pointer
+ * and leaves the frame's TFU command valid for synchronous submission. */
+struct draw_params;
+struct pectin_blur_ops {
+   struct mf_device *device;
+   struct mf_bo **(*slot)(void);
+   struct mf_bo *(*create)(struct mf_device *, uint32_t size, const char *name, bool need_map);
+   void (*destroy)(struct mf_device *, struct mf_bo *);
+   struct mf_surface *(*prepare)(void *, const struct pectin_bound *, struct blur_region, uint32_t offset,
+                                 struct mf_bo *, struct draw_params **);
+   bool (*submit)(void *);
+};
+
 struct pectin_render_ops {
    const struct pectin_texture_ops *textures;
    void (*select_target)(void *, bool track, bool blur, struct mfws_ref reads[2]);
@@ -14,20 +28,17 @@ struct pectin_render_ops {
    bool (*crop)(const struct mfws_draw *, struct blur_region *);
    uint64_t (*keys)(void *, uint32_t *blocks, bool *unbounded);
    const struct mf_render_pipeline *(*pipeline)(uint64_t key);
-   struct pectin_draw_room (*room)(struct mf_bo *const **buffers, uint32_t bcl_bytes, uint32_t indirect_bytes);
-   struct pectin_stream_buffers (*streams)(void);
+   const struct pectin_draw_job *job;
    uint32_t (*emit)(void *, const struct pectin_raster *, const struct pectin_bound *,
                     const struct pectin_selected *, uint32_t bytes, uint64_t key, struct mf_rect *clip);
-   uint32_t (*capacity)(void);
-   uint32_t (*blur)(void *, const struct pectin_bound *, struct blur_region, struct pectin_blur_copy,
-                    struct mf_surface **result);
+   const struct pectin_blur_ops *blur;
    bool (*encode)(void *, const struct pectin_draw_plan *, const struct pectin_raster *, const struct pectin_bound *,
                   const struct pectin_draw_bindings *);
    void (*destroy)(void *);
    void (*trace)(void *, struct mf_rect clip, struct blur_region, bool tiled);
 };
 
-/* The draw and target are validated before entry. Room supplies the
+/* The draw and target are validated before entry. The job supplies the
  * initialized BO prefix. Emit consumes the selected slot's reservation.
  * The frame owns any tiled surface through the encode operation. */
 struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *, void *frame,
@@ -44,8 +55,18 @@ bool pectin_hardware_clear(const struct pectin_order *, struct pectin_target_key
    const struct pectin_color *, void (*replace)(const struct pectin_color *),
    bool (*begin)(const struct mfws_surface *, const struct pectin_color *));
 
+#define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_blur_ops, field) == offset, "blur " #field)
+_Static_assert(sizeof(struct pectin_blur_ops) == 48 && _Alignof(struct pectin_blur_ops) == 8, "blur operations");
+CHECK_OP(device, 0);
+CHECK_OP(slot, 8);
+CHECK_OP(create, 16);
+CHECK_OP(destroy, 24);
+CHECK_OP(prepare, 32);
+CHECK_OP(submit, 40);
+#undef CHECK_OP
+
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_render_ops, field) == offset, "render " #field)
-_Static_assert(sizeof(struct pectin_render_ops) == 120 && _Alignof(struct pectin_render_ops) == 8, "render operations");
+_Static_assert(sizeof(struct pectin_render_ops) == 104 && _Alignof(struct pectin_render_ops) == 8, "render operations");
 CHECK_OP(textures, 0);
 CHECK_OP(select_target, 8);
 CHECK_OP(raster, 16);
@@ -53,13 +74,11 @@ CHECK_OP(settings, 24);
 CHECK_OP(crop, 32);
 CHECK_OP(keys, 40);
 CHECK_OP(pipeline, 48);
-CHECK_OP(room, 56);
-CHECK_OP(streams, 64);
-CHECK_OP(emit, 72);
-CHECK_OP(capacity, 80);
-CHECK_OP(blur, 88);
-CHECK_OP(encode, 96);
-CHECK_OP(destroy, 104);
-CHECK_OP(trace, 112);
+CHECK_OP(job, 56);
+CHECK_OP(emit, 64);
+CHECK_OP(blur, 72);
+CHECK_OP(encode, 80);
+CHECK_OP(destroy, 88);
+CHECK_OP(trace, 96);
 #undef CHECK_OP
 #endif

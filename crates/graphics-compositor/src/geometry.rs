@@ -273,8 +273,8 @@ impl BlurSource {
 pub struct Crop {
     pub x: u32,
     pub y: u32,
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     pub bytes: u32,
 }
 

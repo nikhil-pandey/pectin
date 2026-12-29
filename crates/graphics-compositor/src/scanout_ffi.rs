@@ -6,7 +6,8 @@
 )]
 
 use crate::display::{self, Conversion, Displays, Output, Scanout, Target};
-use crate::draw_plan::{BCL_BYTES, Bindings, INDIRECT_BYTES, Room};
+use crate::draw_plan::{Bindings, Room};
+use crate::draw_plan_ffi::DrawJob;
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::scanout::{self, Request};
@@ -14,7 +15,6 @@ use crate::storage::Handle;
 use crate::validation::Surface;
 use crate::validation::presentation::Quad;
 use core::ffi::c_void;
-use core::ptr;
 
 type Client = *const c_void;
 
@@ -28,7 +28,7 @@ struct Operations<'a> {
     scanout: unsafe extern "C" fn(Client) -> Scanout,
     begin: unsafe extern "C" fn(Client) -> bool,
     copy: unsafe extern "C" fn(&Scanout, *const Rect, u32, bool) -> bool,
-    room: unsafe extern "C" fn(&mut *const Handle, u32, u32) -> Room,
+    job: &'a DrawJob,
     pipeline: unsafe extern "C" fn(u64) -> Handle,
     encode: unsafe extern "C" fn(&Bindings, &Quad) -> bool,
     store: unsafe extern "C" fn(*const Rect, u32),
@@ -81,18 +81,9 @@ impl Request for Call<'_> {
         unsafe { (self.ops.copy)(display, damage.as_ptr(), damage.len() as u32, standalone) }
     }
 
-    fn conversion(&self) -> Conversion {
-        let mut buffers = ptr::null();
-        // SAFETY: Snapshot the live job's streams and initialized BO prefix.
-        let room = unsafe { (self.ops.room)(&mut buffers, BCL_BYTES, INDIRECT_BYTES) };
-        let bos = if room.active && room.count != 0 {
-            // SAFETY: The count and pointer came from the same job. This
-            // temporary borrow ends before the next native operation.
-            unsafe { core::slice::from_raw_parts(buffers, room.count as usize) }
-        } else {
-            &[]
-        };
-        display::conversion(&room, bos)
+    fn conversion(&self, room: Room) -> Conversion {
+        // SAFETY: The locked source job remains active through this query.
+        unsafe { self.ops.job.check(room, display::conversion) }
     }
 
     fn pipeline(&self, key: u64) -> Handle {
@@ -203,7 +194,7 @@ const _: () = {
     assert!(offset_of!(Ops, output) == 16 && offset_of!(Ops, fields) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, scanout) == 40);
     assert!(offset_of!(Ops, begin) == 48 && offset_of!(Ops, copy) == 56);
-    assert!(offset_of!(Ops, room) == 64 && offset_of!(Ops, pipeline) == 72);
+    assert!(offset_of!(Ops, job) == 64 && offset_of!(Ops, pipeline) == 72);
     assert!(offset_of!(Ops, encode) == 80 && offset_of!(Ops, store) == 88);
     assert!(offset_of!(Ops, destroy) == 96);
 };
