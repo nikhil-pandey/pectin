@@ -133,6 +133,10 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Stream slots and parked jobs](../crates/graphics-compositor/src/order_ffi.rs) | At `211aa1c`, five native callbacks left production. At `316d703`, pre-lock probes began reading an atomic flag. | Verify startup under [P020](issues/open/020-compositor-initialization.md) and replay after waits. |
 | [Memory and returns](../crates/graphics-air/src/air2nir/emit/) | At `6ef7242`, the translator stopped importing six helpers. Two remain comparison-only. | Verify native output stores, argument buffers and error ordering. |
 | [Render state](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) | At `938a480`, the compiler dropped eight exports. The mip cache fixture uses the comparison archive. | Keep counter allocation, clip coverage and partial failure checks. |
+| [WindowServer entries](../crates/graphics-compositor/src/entry_ffi.rs) | At `f264b6e`, Rust took over entry locking and the separate status probe left production. | Keep native caller capture and verify startup and failed jobs. |
+| [AIR translator](../crates/graphics-air/README.md) | At `ea2d29c` and `036b129`, call and entry dispatch reduced native imports from 15 to one. At `d45e1ed`, four helpers became comparison-only and an unused wrapper retired. | Keep LLVM and Mesa lifetimes local to their adapters. Recheck full shaders after linking. |
+| [Render completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) | At `669d62f`, two entries replaced 16 in production. The draw controller splits passes directly. | Verify shared submissions, failed restarts, visibility and deferred copy order. |
+| [WindowServer stages](../crates/graphics-metal/src/window.rs) | At `3635872`, Rust took over pre-binding reads, draw plans, color program packing and clipped area. | Keep the retained comparison device and verify receipt and fallback behavior. |
 
 ### Changes after d970067
 

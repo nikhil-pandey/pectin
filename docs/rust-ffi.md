@@ -123,6 +123,12 @@ entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includ
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
 
+At `669d62f`, [pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) replaced 16
+production exports with `pectin_complete_pass` and `pectin_complete_barrier`. Draw splits use the
+controller directly. The compiler defines 166 production and 215 comparison names. With diagnostics
+off, `mfcs.o` imports 134 `pectin_*` names. Turning diagnostics on adds the three performance helpers.
+The shared jobs and depth/stencil fixtures now select the comparison archive for private operations.
+
 At `29260ee`, [paired arithmetic](../crates/graphics-air/src/air2nir/call.rs) stopped calling
 `store_math_result` to look up the destination and call `mf_air_store` again. The latter still handles
 ordinary stores. At `a9051bd`, AIR defines 53 production and 73 comparison names.
@@ -168,6 +174,24 @@ At `6ef7242`, [memory and address lowering](../crates/graphics-air/src/air2nir/e
 removed `mf_air_gep_offset`, `mf_air_load`, `mf_air_resource_slot` and `mf_air_store` from both archives.
 Only comparisons require `mf_air_type_shape` and `mf_air_opaque_use`. The totals became 28 production,
 67 comparison and 15 native imports.
+
+At `ea2d29c`, [call dispatch](../crates/graphics-air/src/air2nir/emit/calls.rs) removed nine
+native imports. The Rust resolver supplies operands to the texture, imageblock, OpenCL, memory and
+arithmetic implementations. At `036b129`, [entry translation](../crates/graphics-air/src/llvm/ir/entry.rs)
+removed five more. Only `mf_air_translate` remains in `air2nir.o`. These counts include the `mf*` and
+`pectin_*` families of functions defined by the Rust archive.
+
+| Revision | Production definitions | Comparison definitions | Native translator imports |
+| --- | ---: | ---: | ---: |
+| `ea2d29c` | 19 | 61 | 6 |
+| `036b129` | 14 | 57 | 1 |
+| `d45e1ed` | 9 | 56 | 1 |
+
+At `d45e1ed`, only the [comparison build](../crates/graphics-air/README.md#checking-changes)
+needs `mf_air_block_uniform`, `mf_air_simd_call`, `mf_air_sqrt_feeds_compare` and `mf_air_unroll`.
+The unused `mf_air_lower_int64` wrapper left both archives. The native unroll adapter still lends
+stack-local Mesa options to the [Rust pass](../crates/graphics-air/src/nir/passes.rs) and restores the
+original option pointer on return.
 
 ### Combined compositor and V3D
 
@@ -229,6 +253,15 @@ At `7dbceb6`, [session operations](../crates/graphics-compositor/src/runtime_ffi
 recheck, clear decisions and draw submission under Rust control. Native code retains its mutex and
 captures the profiling return address. Both diagnostic settings import 23 project names. The comparison
 archive defines 280 names.
+
+At `f264b6e`, the [compositor entry points](../crates/graphics-compositor/src/entry_ffi.rs)
+took over lock acquisition and the startup guards. Statistics supply the status label. Only comparisons
+call `pectin_ws_dead` separately. The combined archive defined 128 production and 280 comparison names.
+At `3635872`, [color program packing](../crates/graphics-compositor/src/color.rs) added
+`pectin_ws_color_program`, bringing the counts to 129 and 281. The native reference device still
+requires `mfws_cprog_ok`. The production device uses the new call and four new
+[Metal entries](../crates/graphics-metal/src/window_ffi.rs). Both settings of the production compositor
+object import 20 Rust symbols. The Metal device has 40 `pectin_metal_*` imports.
 
 The [HEVC engine](../crates/hevc-videotoolbox/src/engine.rs) now consumes the shared bitstream and layout
 libraries directly. The kernel kept three `hfe_*` calls until `2c8fd2e`. At `577ec4d`, the synthetic driver still
@@ -568,6 +601,11 @@ At `d8f74af`, both matches in each build were the Metal tool's
 [its C helper](../crates/graphics-metal/native/fixed.c) under the same name as a separate compiler function.
 At `938a480` the compiler export was gone. Neither configuration had a matching direct call. The MIR
 scan still reported 45 named C function pointer conversions.
+
+At `d45e1ed`, the same 110 units in both configurations still had no matching direct calls.
+The `mfcs.c` scan found 30 possible roots and 307 pairs, down from 34 and 324. The draw path now
+reaches the entire completion table, even when it uses only the split actions. Check actual callers
+before counting paths as active. The two other mixed units again had no candidates.
 
 ### Boundaries that still have native consumers
 

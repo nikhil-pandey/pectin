@@ -77,6 +77,20 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `ea2d29c`, [AIR call emission](../crates/graphics-air/src/air2nir/emit/calls.rs) began
+reading the current interface's integer width mode and applying effects after resolving operands.
+At `036b129`, [the entry owner](../crates/graphics-air/src/llvm/ir/entry.rs) took over signature
+binding, block traversal, imageblock placement and final lowering. Publish partial interface results
+even on failure. End the arena once on every path. The adapters still create the shader, apply Mesa
+graph changes, validate it and release storage. Rebuild all [archive inputs](../crates/graphics-air/)
+together when changing their shared layout.
+
+At `669d62f`, [completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) began sharing direct
+Rust calls across the final job, barriers and both draw splits. Keep each wrapper chunk live across
+waits. Process at most 128 initialized entries per chunk and preserve duplicate handles. Publish an
+asynchronous receipt only after recording all writes. Native callbacks retain the pinned buffers, queue
+access and timestamps.
+
 At `6ef7242`, [memory](../crates/graphics-air/src/air2nir/emit/memory.rs) and
 [aggregate emission](../crates/graphics-air/src/air2nir/emit/aggregate.rs) took over non-call instructions
 and return selection. Preserve allocation rounding and limits, first errors and the publication order of
@@ -183,6 +197,19 @@ Six `.metal` files supply eight kernels. Their eight `mfcs_*_air.h` arrays are d
 Trace the [AIR generator](../tests/graphics/mfcs/mip_air_gen.m) before moving any of them.
 
 ## V3D and the compositor
+
+At `f264b6e`, [the entry adapter](../crates/graphics-compositor/src/entry_ffi.rs) began checking
+startup before locking for submission and after locking for scanout. Selective flush still releases
+the diagnostic lock before the native caller captures the return address for a full flush. Keep
+`mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
+native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
+formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `3635872`, [WindowServer decisions](../crates/graphics-metal/README.md#windowserver-draw-planning)
+moved to Rust. Determine destination and texture reads before querying dirty state. Choose the operation
+and blend after binding. Preserve the first rejection, the selection of raw half-float input and the
+order of logging and fallback. Objective-C keeps texture ownership, mapping and command submission.
+The [color helper](../crates/graphics-compositor/src/color.rs) rejects a step wider than five bits before packing.
 
 At `211aa1c`, [stream selection](../crates/graphics-compositor/src/storage_ffi.rs) began reading
 the active slot again after waits and replay. [Parking](../crates/graphics-compositor/src/order_ffi.rs)

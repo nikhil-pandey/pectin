@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#air-memory-and-render-state)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#shader-entries-and-windowserver-draws)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`938a480`](#air-memory-and-render-state) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`d45e1ed`](#shader-entries-and-windowserver-draws) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 52 packages and 572 Rust files, including tests |
-| Tests | [Linux ARM64 checks](#air-memory-and-render-state) include 265 targets with Rust and native instrumentation. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
+| Rust workspace | 52 packages and 579 Rust files, including tests |
+| Tests | [Linux ARM64 checks](#shader-entries-and-windowserver-draws) include 265 targets with Rust and native instrumentation. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [501 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. The synthetic link selects 461. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
@@ -69,7 +69,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | --- | --- | --- |
 | 0 | Bazel and Cargo workspace, lint, host profiles and freestanding builds | Run the synthetic driver job on hosted ARM64 and qualify Rust instrumentation on macOS |
 | 1–4 | HEVC pacing, commands, decode and VideoToolbox with direct Rust sizing, FIFO validation, register plans and session calls | Live provider callbacks, playback, seek and teardown on the Pi |
-| 5–8 | V3D shader traversal, timing and cache teardown, AIR control flow, memory, returns, bindings and instruction dispatch, compute scheduling and bindings, render state, bounds, parameters and uploads, sampler and attachment plans, deferred copies, compositor setup, client textures, draws, mapped writes, pipeline compilation, clears, flush timing, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
+| 5–8 | V3D shader traversal, timing and cache teardown, AIR entry translation, instructions, memory and call dispatch, compute scheduling and bindings, render state, bounds, uploads and pass completion, sampler and attachment plans, deferred copies, compositor setup, client textures, draws, mapped writes, pipeline compilation, clears, flush timing, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
 | 11–12 | Fan polling, sensors, RTC frame exchange and write history, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
@@ -78,7 +78,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe queue addresses and trim, SD card detection, power negotiation and recovery | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | EDID blocks and mode lists, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache policy, utilization and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO discovery and backplane reads, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Fixed shaders, arm64e packaging, texture layout and transfers, shared stencil pitch, attachments, draw routing, deferred arguments, sampler IDs and vertex decoding | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
+| 20 | Fixed shaders, arm64e packaging, texture layout and transfers, shared stencil pitch, attachments, draw routing, deferred arguments, sampler IDs, vertex decoding and WindowServer stage selection | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, memory reservations, Stage 1 generation, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
@@ -215,6 +215,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Trace both successful and failed allocations through the render pass.
 - [x] Verify [AIR memory and return values, render state and parked jobs](#air-memory-and-render-state).
       Recheck startup overlap under [P020](issues/open/020-compositor-initialization.md) on the final Pi pass.
+- [x] Route [shader entries, render completion and WindowServer stages](#shader-entries-and-windowserver-draws)
+      through Rust. Check shader outputs with both compiler archives and the production compositor ABI.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
       comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
@@ -321,8 +323,8 @@ flowchart TD
     V3dTiming --> Code
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
-    PhiStore --> StageBindings["6 · AIR instructions, memory, returns, bindings and specialization"]
-    StageBindings --> PipelinePlans["6 · Draw state and bounds, samplers, attachments and compute bindings"]
+    PhiStore --> StageBindings["6 · AIR entry translation, call dispatch and lowering"]
+    StageBindings --> PipelinePlans["6 · Draw state, render completion, barriers and splits"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
     ShadowCopy --> Code
@@ -406,13 +408,13 @@ flowchart TD
     Views --> Blits["20 · Transfer plans and mip selection"]
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
     AttachmentPlan --> Draws["20 · Draw classification and late stores"]
-    Draws --> EncoderPlan["20 · Deferred arguments, identifiers and vertex reads"]
+    Draws --> EncoderPlan["20 · Arguments, vertex reads and WindowServer stage plans"]
     EncoderPlan --> Metal["20 · Remaining command encoder work"]
     C --> Damage["7 · Compositor surface damage"]
     Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
     UploadWait --> DrawRoom["7 · Stream slots, client textures and blur copies"]
     DrawRoom --> CloseBatch["7 · Parked jobs, picture comparison and upload lengths"]
-    CloseBatch --> PairClear["7 · Surface selection, scanout pairs, held clears and timed flushes"]
+    CloseBatch --> PairClear["7 · Entry locks, scanout pairs, held clears and timed flushes"]
     PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust setup, pipelines, targets and copies"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
@@ -1039,7 +1041,7 @@ flowchart TD
     FixedShaders -.-> FixedNative[Mesa compiler and NIR builders]
     Installer --> Rosetta[Rosetta hook]
     Rosetta --> EL1
-    Metal --> AIR[AIR parsing and lowering]
+    Metal --> AIR[AIR entries, instruction dispatch and final lowering]
     AIR --> Linking[Visible functions and helper inlining]
     Linking --> Interface[Stage metadata and shader inputs and outputs]
     Interface --> StageBindings[Integer widths, vertex stores, varying slots and return checks]
@@ -1113,7 +1115,7 @@ flowchart TD
     RenderState --> Attachments[Render passes and attachments]
     Attachments --> CreatePass[Pass creation, attachment binding and pool retries]
     CreatePass --> Split[Draw capacity and split pass storage]
-    Split --> PassActions[Barriers and late store actions]
+    Split --> PassActions[Shared completion, barriers, submission and late stores]
     Split --> SplitTargets[Intermediate stores and continuation loads]
     CreatePass --> UploadArena[Render upload alignment and buffer growth]
     Split --> RenderSubmit[Queue admission, store damage and submission]
@@ -1211,8 +1213,8 @@ flowchart TD
     OfflineTest[Offline callback workload] --> Offline
     AllPorts["All code migrated and host verified"] --> FinalPi["Final 8 GB Pi 5 verification<br/>Boot and all subsystem workloads"]
     FinalPi --> GpuPi["Submission and readback pending"] --> Queue
-    Metal --> Stream[Command stream]
-    Stream --> Compositor[Compositor]
+    Metal --> Stream[WindowServer stage plans, texture reads and command stream]
+    Stream --> Compositor[Compositor startup probes and entry locks]
     Compositor --> Damage[Surface damage, clipping and reset]
     Compositor --> Scanout[Validate and attach display pairs before scanout conversion]
     Scanout --> DisplayJobs[Standalone copies and in-job scanout]
@@ -1391,11 +1393,11 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/interface.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `air2nir/interface.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-compiler/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
 | 9 | `kernel/translation/controller.c` | `kernel-el1/src/controller.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1422,8 +1424,8 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 3. Decoder | Host verified (Linux and macOS ARM64) | CABAC, decoded state and FIFO matched the C reference. Verify playback. |
 | 4. Video | Host verified (Linux and macOS ARM64) | Verify live framework ownership, IOKit and Pi playback. |
 | 5. V3D | Host verified, including [shader traversal](#shader-traversal-and-hosted-fixtures) and [timing records](#graphics-layout-and-display-inputs). [Original simulator retired](#host-comparisons-and-retired-dependencies). | Verify IOKit submission, buffer lifetimes and rendered output in the final Pi pass. |
-| 6. Compilers | Host verified on Linux and macOS ARM64, including [AIR stage bindings](#air-inputs-and-outputs) on macOS and [AIR and render state](#air-memory-and-render-state) on Linux | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
-| 7. Compositor | Host verified on Linux and macOS ARM64, including [batch closure](#compositor-batch-closure) on macOS and [parked jobs and stream selection](#air-memory-and-render-state) on Linux | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
+| 6. Compilers | Host verified on Linux and macOS ARM64, including [AIR stage bindings](#air-inputs-and-outputs) on macOS and [shader entries and render completion](#shader-entries-and-windowserver-draws) on Linux | Verify the signed Metal build, visible functions, reference scenes and compute output on the Pi. |
+| 7. Compositor | Host verified on Linux and macOS ARM64, including [batch closure](#compositor-batch-closure) on macOS and [entry locking and scanout](#shader-entries-and-windowserver-draws) on Linux | Verify native thread behavior, WindowServer, scaling and display output on the Pi. |
 | 8. GPU tool | Offline output verified (Linux and macOS ARM64). [Supplemental Mesa UBSan failure](issues/open/086-mesa-packet-shift.md) open. | Verify hardware readback, signal handling, counters and watchdog on the Pi. |
 | 9. CPU and hooks | Host verified (Linux and macOS ARM64), [original host converter retired](#continuous-retirement-and-direct-rust-calls) | The 4 GB Pi 5 reached login and SSH after the [USB range correction](issues/fixed/059-usb-capability-read.md). Verify boot, interrupts and Intel apps on the reference Pi. |
 | 10. Native adapters | [9 of 9 relocated](#phase-10-native-adapters) | Existing C interfaces retained. Host checks passed. |
@@ -1433,7 +1435,7 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth), [PHY transitions and Bluetooth startup](#storage-networking-and-graphics-after-fb64a6e) host verified | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
 | 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map), [SD repair](#sd-inspection-and-graphics-dispatch) and [block requests](#storage-requests-and-shader-operands) host verified | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
-| 20. Metal | [Build tools](#metal-build-tools), [texture and blit plans](#installer-firmware-cpu-and-metal-transfers), [draw and store decisions](#host-integration-after-3d268fa), [encoder records](#storage-networking-and-graphics-after-fb64a6e), [deferred commands and vertices](#hevc-mapping-hdmi-streams-and-metal-defaults) and [stencil pitch](#metal-stencil-pitch) host verified | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
+| 20. Metal | [Build tools](#metal-build-tools), [texture and blit plans](#installer-firmware-cpu-and-metal-transfers), [draw and store decisions](#host-integration-after-3d268fa), [encoder records](#storage-networking-and-graphics-after-fb64a6e), [deferred commands and vertices](#hevc-mapping-hdmi-streams-and-metal-defaults), [stencil pitch](#metal-stencil-pitch) and [WindowServer draws](#shader-entries-and-windowserver-draws) host verified | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
 | 21. Host tools | [Stage 1 generation](#pipeline-lookup-and-stage-1-generation), [source settings](#installer-firmware-cpu-and-metal-transfers), [partition layout](#partition-maps-render-attachments-and-driver-events), [write order](#host-integration-after-3d268fa), [publication](rust-host-tools.md#output-publication) and [prebuilt ARM inputs](rust-host-tools.md#prebuilt-runtime-verification) host verified | Verify an Intel-enabled package. Qualify installation and serial output in the final Pi pass. |
 | 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [hosted fixtures](#shader-traversal-and-hosted-fixtures) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
@@ -3035,6 +3037,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 20 | [Fixed program compiler](../graphics/metal/shaders/compile.cpp) and `recipes.hpp` | [graphics-metal](../crates/graphics-metal/src/) · pipeline list, recipes, NIR requests and record encoding | ✓ | ✓ | ✓ | — | — |
 | 20 | [Slice command](../graphics/metal/packaging/slice.cpp) and `slice.hpp` | [graphics-metal](../crates/graphics-metal/src/slice.rs) · Mach-O conversion and [command](../crates/graphics-metal/src/main.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Device](../graphics/metal/device.m) · draw classification, AIR eligibility and late store actions | [graphics-metal draw routing](../crates/graphics-metal/src/draw.rs) and [attachment plans](../crates/graphics-metal/src/attachment.rs) | ✓ | ✓ | ✓ | — | — |
+| 20 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and [device](../graphics/metal/device.m) | [Metal stage plans](../crates/graphics-metal/src/window.rs) and [color program packing](../crates/graphics-compositor/src/color.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Arguments](../graphics/metal/arguments.h), [geometry](../graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Encoder calculations](../crates/graphics-metal/src/encoder.rs), [deferred commands](../crates/graphics-metal/src/recording.rs) and [vertex reads](../crates/graphics-metal/src/vertex.rs) | ✓ | ✓ | ✓ | — | — |
 | 5, 6, 20 | [Device texture creation](../graphics/metal/device.m), [render pass pitch](../graphics/compiler/mfcs.c) and [V3D geometry](../graphics/v3d/mfv3d_job.c) | [Shared layout](../crates/graphics-layout/src/lib.rs), [texture](../crates/graphics-metal/src/texture.rs) and [pass](../crates/graphics-compiler/src/pass.rs) | ✓ | ✓ | ✓ | — | — |
 
@@ -4657,6 +4660,46 @@ All 36 freestanding packages built. Hosted Bazel, bare-metal Bazel and bare-meta
 exports across 26 driver archives. The synthetic link selected 461 names and 723 direct branches.
 The 38 fileset and notice checks and both HEVC panic configurations passed. Both signed 26B131 builds
 and final Pi verification remain open.
+
+### Shader entries and WindowServer draws
+
+**December 29, 2026 · Linux ARM64 · `d45e1ed`.**
+
+- At `f264b6e`, the entry controller took over startup checks and lock order. The six simulated jobs
+  matched with the production entry ABI and the scripted comparison where required. The native object
+  references the startup flag only in its initializer and setup table.
+- At `ea2d29c`, the AIR call comparison matched 8,938 translations over 218 inputs in 41 modes,
+  including 13,160,460 bytes of NIR, cache, flags and metadata. The earlier memory, instruction and
+  control flow comparisons still matched. One development run mixed objects from different revisions
+  of the block emitter and failed in shared jobs. Rebuilding the matched
+  [AIR inputs](../crates/graphics-air/README.md) restored all six workloads.
+- At `669d62f`, split handling matched all 71,077,632 bytes across 768 batches. The traces covered 538
+  encoding attempts, 158 list splits, 172 resource splits and 330 mirror preparations. Encoding,
+  submission and restart each failed in 104 cases. All three hosted profiles and nightly Rust ASan
+  agreed with the previous controller.
+- At `036b129`, entry translation matched 120 shaders and two diagnostics over 679,136 bytes. Only
+  `mf_air_translate` remained as a Rust import in the native translator on Linux and both Darwin targets.
+  At `d45e1ed`, production AIR exported nine project names. The comparison archive exported 56.
+- At `3635872`, 1,048,576 WindowServer read decisions and draw plans agreed, including 389,085 accepted
+  descriptors. The replay also matched 262,144 pixel format queries, 131,072 color programs and 65,536
+  clipped areas with vertex masks. All four native comparison device objects stayed byte-identical.
+
+At `f264b6e`, `ea2d29c`, `669d62f`, `036b129` and `d45e1ed`, each of four profiles passed 265 targets
+and skipped 28 macOS-only targets. These were default, release, native Clang ASan and UBSan, and combined
+nightly Rust ASan and Clang. All 116 cases passed in 22 instrumented Rust binaries. All six simulated
+graphics workloads matched with and without Rust ASan. The comparisons excluded timing and disabled
+leak checks. At `d45e1ed`, the eight [additional shader logs](#air-memory-and-render-state) matched
+`211aa1c` in both configurations. Six more fixtures matched `669d62f`. They covered 465 compositor
+fragments, a vertex shader, 302 complete shaders, 112 block compression cases, 1,586 math cases,
+19,780 lowering cases, 180 private arrays and ordered and unordered comparisons after optimization.
+
+At `d45e1ed`, both shader generators matched 29 program hashes and a 42,701-byte header. The ARM64
+and Intel device objects compiled in both diagnostic modes with 31 warnings each. The corresponding
+Darwin archives supplied every imported `pectin_*` name. No direct call to a Rust-defined C symbol
+appeared in either [LLVM scan](rust-ffi.md#checking-direct-calls-in-llvm-ir). Indirect calls remain under
+review. All 36 freestanding packages built. The 26 driver archives agreed on 501 exports and the synthetic
+link selected 461. All 38 fileset and notice checks and both HEVC panic configurations passed.
+Neither signed 26B131 kernel has been rebuilt here. Final Pi verification remains open.
 
 ### Remaining native work and hardware gates
 
