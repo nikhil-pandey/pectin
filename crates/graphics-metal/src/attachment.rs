@@ -50,6 +50,14 @@ const RESOLVE: usize = 2;
 const STORE_AND_RESOLVE: usize = 3;
 const UNKNOWN: usize = 4;
 
+fn resolves(store: usize) -> bool {
+    matches!(store, RESOLVE | STORE_AND_RESOLVE)
+}
+
+fn stores_samples(store: usize) -> bool {
+    matches!(store, STORE | STORE_AND_RESOLVE | UNKNOWN)
+}
+
 #[repr(C)]
 pub(crate) enum ActionError {
     None,
@@ -67,7 +75,7 @@ pub(crate) struct Action {
 }
 
 pub(crate) fn action(color: bool, multisample: bool, target: bool, store: usize) -> Action {
-    let resolve = matches!(store, RESOLVE | STORE_AND_RESOLVE);
+    let resolve = resolves(store);
     let error = if target && !color {
         ActionError::DepthStencilResolve
     } else if target && !multisample {
@@ -81,10 +89,82 @@ pub(crate) fn action(color: bool, multisample: bool, target: bool, store: usize)
     // color attachment may be stored even for Don't Care.
     Action {
         samples: if multisample { 4 } else { 1 },
-        store: matches!(store, STORE | UNKNOWN)
-            || (color && (!multisample || store == STORE_AND_RESOLVE)),
+        store: if color {
+            !multisample || stores_samples(store)
+        } else {
+            matches!(store, STORE | UNKNOWN)
+        },
         resolve: target && (resolve || store == UNKNOWN),
         error,
+    }
+}
+
+// Late store actions from graphics/metal/device.m at 3d268fa. The pass may already
+// have backing reserved by an Unknown action in the original descriptor.
+#[repr(u8)]
+pub(crate) enum ColorChange {
+    Ignore,
+    Apply,
+    MissingAttachment,
+    SingleSampleResolve,
+}
+
+#[repr(C)]
+pub(crate) struct ColorStore {
+    pub change: ColorChange,
+    pub store: bool,
+    pub resolve: bool,
+    pub shader_resolve: u8,
+}
+
+pub(crate) fn color_store(
+    action: usize,
+    bound: bool,
+    samples: u32,
+    shader_bit: u8,
+    shader_resolve: u8,
+) -> ColorStore {
+    let resolve = resolves(action);
+    let change = if bound && samples == 4 {
+        ColorChange::Apply
+    } else if !resolve {
+        ColorChange::Ignore
+    } else if !bound {
+        ColorChange::MissingAttachment
+    } else {
+        ColorChange::SingleSampleResolve
+    };
+    // A shader resolve needs stored samples and must not also run on the tile buffer.
+    // Unlike descriptor setup, a late Unknown clears the resolve request.
+    ColorStore {
+        change,
+        store: stores_samples(action) || (resolve && shader_bit != 0),
+        resolve: resolve && shader_bit == 0,
+        shader_resolve: if resolve {
+            shader_resolve | shader_bit
+        } else {
+            shader_resolve & !shader_bit
+        },
+    }
+}
+
+#[repr(u8)]
+pub(crate) enum AspectStore {
+    Ignore,
+    UnsupportedResolve,
+    Store,
+    Discard,
+}
+
+pub(crate) fn aspect_store(action: usize, bound: bool) -> AspectStore {
+    if resolves(action) {
+        AspectStore::UnsupportedResolve
+    } else if !bound || action == UNKNOWN {
+        AspectStore::Ignore
+    } else if action == STORE {
+        AspectStore::Store
+    } else {
+        AspectStore::Discard
     }
 }
 

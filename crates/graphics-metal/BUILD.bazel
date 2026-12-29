@@ -21,6 +21,8 @@ rust_static_library(
         "src/attachment_ffi.rs",
         "src/descriptor.rs",
         "src/device.rs",
+        "src/draw.rs",
+        "src/draw_ffi.rs",
         "src/texture.rs",
         "src/texture_ffi.rs",
         "src/transfer.rs",

@@ -25,6 +25,20 @@ typedef struct {
     PectinAttachmentActionError error;
 } PectinAttachmentAction;
 
+typedef enum : uint8_t {
+    PectinColorIgnore, PectinColorApply, PectinColorMissingAttachment, PectinColorSingleSampleResolve,
+} PectinColorChange;
+
+typedef struct {
+    PectinColorChange change;
+    bool store, resolve;
+    uint8_t shader_resolve;
+} PectinColorStore;
+
+typedef enum : uint8_t {
+    PectinAspectIgnore, PectinAspectUnsupportedResolve, PectinAspectStore, PectinAspectDiscard,
+} PectinAspectChange;
+
 typedef struct {
     uint32_t width, height, samples;
     bool mismatch;
@@ -39,6 +53,10 @@ _Static_assert(sizeof(PectinAttachmentAction) == 12 && _Alignof(PectinAttachment
                offsetof(PectinAttachmentAction, samples) == 0 && offsetof(PectinAttachmentAction, store) == 4 &&
                offsetof(PectinAttachmentAction, resolve) == 5 && offsetof(PectinAttachmentAction, error) == 8,
                "Metal attachment action");
+_Static_assert(sizeof(PectinColorStore) == 4 && _Alignof(PectinColorStore) == 1 &&
+               offsetof(PectinColorStore, change) == 0 && offsetof(PectinColorStore, store) == 1 &&
+               offsetof(PectinColorStore, resolve) == 2 && offsetof(PectinColorStore, shader_resolve) == 3 &&
+               sizeof(PectinAspectChange) == 1, "Metal late store actions");
 _Static_assert(sizeof(PectinMetalPass) == 16 && _Alignof(PectinMetalPass) == 4 &&
                offsetof(PectinMetalPass, width) == 0 && offsetof(PectinMetalPass, height) == 4 &&
                offsetof(PectinMetalPass, samples) == 8 && offsetof(PectinMetalPass, mismatch) == 12,
@@ -47,5 +65,8 @@ _Static_assert(sizeof(PectinMetalPass) == 16 && _Alignof(PectinMetalPass) == 4 &
 PectinAttachmentImage pectin_metal_attachment_image(size_t images, bool volume, size_t level,
                                                      size_t slice, size_t plane, size_t layers);
 PectinAttachmentAction pectin_metal_attachment_action(bool color, bool multisample, bool target, size_t store);
+PectinColorStore pectin_metal_color_store(size_t action, bool bound, uint32_t samples,
+                                         uint8_t shader_bit, uint8_t shader_resolve);
+PectinAspectChange pectin_metal_aspect_store(size_t action, bool bound);
 PectinMetalPass pectin_metal_pass_attachment(PectinMetalPass pass, uint32_t samples, bool bound,
                                             uint32_t width, uint32_t height);

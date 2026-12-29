@@ -1,0 +1,87 @@
+//! The Metal plug-in retains the pipeline and its shader names.
+#![allow(
+    unsafe_code,
+    reason = "native/draw.h exports and synchronous NSString UTF8String borrows"
+)]
+
+use crate::draw::{self, Air, Classification, Route, Shader};
+use core::ffi::{CStr, c_char};
+use core::mem::{align_of, offset_of, size_of};
+
+const _: () = {
+    assert!(size_of::<Classification>() == 15 && align_of::<Classification>() == 1);
+    assert!(offset_of!(Classification, vertex) == 0 && offset_of!(Classification, fragment) == 1);
+    assert!(offset_of!(Classification, matrix) == 2 && offset_of!(Classification, operation) == 3);
+    assert!(offset_of!(Classification, inputs) == 4 && offset_of!(Classification, glass_tint) == 6);
+    assert!(
+        offset_of!(Classification, plus_darker) == 7 && offset_of!(Classification, texture) == 8
+    );
+    assert!(offset_of!(Classification, blend) == 9 && offset_of!(Classification, float_out) == 10);
+    assert!(
+        offset_of!(Classification, unbounded) == 11
+            && offset_of!(Classification, ignore_color) == 12
+    );
+    assert!(offset_of!(Classification, blur_taps) == 13 && offset_of!(Classification, blur) == 14);
+    assert!(size_of::<Shader>() == 16 && align_of::<Shader>() == 4);
+    assert!(offset_of!(Shader, vertex) == 0 && offset_of!(Shader, fragment) == 4);
+    assert!(offset_of!(Shader, texture) == 8 && offset_of!(Shader, input) == 12);
+    assert!(size_of::<Route>() == 3 && align_of::<Route>() == 1);
+    assert!(offset_of!(Route, try_air) == 0 && offset_of!(Route, legacy) == 1);
+    assert!(offset_of!(Route, skip) == 2 && size_of::<Air>() == 1);
+};
+
+/// # Safety
+/// Each name must be a readable, immutable, NUL-terminated C string for this call.
+// SAFETY: Unique symbol declared by native/draw.h. Only output codes and flags are returned.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_classify(
+    vertex: *const c_char,
+    fragment: *const c_char,
+    descriptor: bool,
+    glass: bool,
+    bvcm: bool,
+    vcm_as_image: bool,
+) -> Classification {
+    // SAFETY: The encoder retains both NSStrings and substitutes "" for missing names.
+    let vertex = unsafe { CStr::from_ptr(vertex) }.to_bytes();
+    // SAFETY: The fragment has the same lifetime and termination guarantee as the vertex.
+    let fragment = unsafe { CStr::from_ptr(fragment) }.to_bytes();
+    draw::classify(vertex, fragment, descriptor, glass, bvcm, vcm_as_image)
+}
+
+/// # Safety
+/// A non-null name must be a readable, immutable, NUL-terminated C string for this call.
+// SAFETY: Unique native/draw.h symbol for the application pipeline.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_generic_fragment(name: *const c_char) -> bool {
+    if name.is_null() {
+        return false;
+    }
+    // SAFETY: The application pipeline supplies its fragment's live UTF8String.
+    draw::generic_fragment(unsafe { CStr::from_ptr(name) }.to_bytes())
+}
+
+// SAFETY: Unique native/draw.h symbol. Only copied values cross the boundary.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_draw_route(
+    shader: Shader,
+    primitive: usize,
+    forced: bool,
+    air: bool,
+    mask: u8,
+) -> Route {
+    shader.route(primitive, forced, air, mask)
+}
+
+// SAFETY: Unique native/draw.h symbol. The AIR choice is output only.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_draw_air(
+    shader: Shader,
+    mode: i32,
+    prepared: bool,
+    required: bool,
+    same_pass: bool,
+    draws: u32,
+) -> Air {
+    shader.air(mode, prepared, required, same_pass, draws)
+}

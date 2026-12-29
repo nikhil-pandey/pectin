@@ -4,7 +4,9 @@
     reason = "native/attachment.h declares the Metal plug-in symbols"
 )]
 
-use crate::attachment::{self, Action, ActionError, Image, ImageError, Pass};
+use crate::attachment::{
+    self, Action, ActionError, AspectStore, ColorStore, Image, ImageError, Pass,
+};
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
@@ -14,6 +16,10 @@ const _: () = {
     assert!(size_of::<Action>() == 12 && align_of::<Action>() == 4);
     assert!(offset_of!(Action, samples) == 0 && offset_of!(Action, store) == 4);
     assert!(offset_of!(Action, resolve) == 5 && offset_of!(Action, error) == 8);
+    assert!(size_of::<ColorStore>() == 4 && align_of::<ColorStore>() == 1);
+    assert!(offset_of!(ColorStore, change) == 0 && offset_of!(ColorStore, store) == 1);
+    assert!(offset_of!(ColorStore, resolve) == 2 && offset_of!(ColorStore, shader_resolve) == 3);
+    assert!(size_of::<AspectStore>() == 1);
     assert!(size_of::<Pass>() == 16 && align_of::<Pass>() == 4);
     assert!(offset_of!(Pass, width) == 0 && offset_of!(Pass, height) == 4);
     assert!(offset_of!(Pass, samples) == 8 && offset_of!(Pass, mismatch) == 12);
@@ -30,6 +36,24 @@ extern "C" fn pectin_metal_attachment_image(
     layers: usize,
 ) -> Image {
     attachment::image(images, volume, level, slice, plane, layers)
+}
+
+// SAFETY: Unique native/attachment.h symbol. The encoder supplies a single eligible bit or zero.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_color_store(
+    action: usize,
+    bound: bool,
+    samples: u32,
+    shader_bit: u8,
+    shader_resolve: u8,
+) -> ColorStore {
+    attachment::color_store(action, bound, samples, shader_bit, shader_resolve)
+}
+
+// SAFETY: Unique native/attachment.h symbol. The depth/stencil action enum is output only.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_aspect_store(action: usize, bound: bool) -> AspectStore {
+    attachment::aspect_store(action, bound)
 }
 
 // SAFETY: Unique native/attachment.h symbol. The error enum is output only.

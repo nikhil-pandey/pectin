@@ -519,6 +519,7 @@ _Static_assert(sizeof(PectinVertex) == offsetof(PectinMeshVertex, u), "Compact v
 #define RV_MAX_LEVELS 15 /* = MFCS_MAX_LEVELS */
 #ifdef PECTIN_RUST_METAL_RENDER
 #include "../../crates/graphics-metal/native/attachment.h"
+#include "../../crates/graphics-metal/native/draw.h"
 #endif
 #ifdef PECTIN_RUST_METAL_TEXTURE
 #include "../../crates/graphics-metal/native/texture.h"
@@ -3548,10 +3549,12 @@ static int rv_contains(const char *s, const char *sub) {
     }
     return 0;
 }
+#ifndef PECTIN_RUST_METAL_RENDER
 static int rv_ends_with(const char *s, const char *suf) {
     size_t a = strlen(s), b = strlen(suf);
     return a >= b && strcmp(s + a - b, suf) == 0;
 }
+#endif
 
 static const char *rv_vs_name(int vs) {
     switch (vs) {
@@ -3570,6 +3573,7 @@ static const char *rv_fs_name(int fs) {
     }
 }
 
+#ifndef PECTIN_RUST_METAL_RENDER
 /* QuartzCore fragment names are a sequence of capitalised tokens before the first '_' (the inputs):
  *   T<op>   texture stage (must be first), A<n> / S<n> modifiers, X<flags> terminal output stage
  *   ("Xhfc", "Xhfcn", "Xhfcx", "Xghfc" = generic uber shader).
@@ -3608,6 +3612,7 @@ static int rv_qc_frag_grammar(const char *fn, int *hasT, int *blend) {
     if (!sawX) return 0;
     return generic ? 2 : 1;
 }
+#endif
 
 /* Classify a pipeline from its (specialised) shader names. QuartzCore fragment names encode the
  * uber-shader configuration: "T<op>" texture stage (img = image, cim = colour*image, mua = image *
@@ -3624,6 +3629,24 @@ static void pectin_rv_classify(PectinV3DRenderPipelineState *pso) {
         sNoBvcm = getenv("PECTIN_NO_BVCM") ? 1 : 0;
         sVcmAsImg = getenv("PECTIN_VCM_AS_IMG") ? 1 : 0;
     }
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinMetalClassification c = pectin_metal_classify(vn, fn, pso->_rvVdValid, !sNoGlass, !sNoBvcm, sVcmAsImg);
+    pso->_rvVs = c.vertex;
+    pso->_rvFs = c.fragment;
+    pso->_rvTexMatrix = c.matrix;
+    pso->_rvQcOp = c.operation;
+    pso->_rvQcIn0 = c.inputs[0];
+    pso->_rvQcIn1 = c.inputs[1];
+    pso->_rvGlassTint = c.glass_tint;
+    pso->_rvPlusD = c.plus_darker;
+    pso->_rvTexFn = c.texture;
+    pso->_rvBlendFn = c.blend;
+    pso->_rvFloatOut = c.float_out;
+    pso->_rvUnbounded = c.unbounded;
+    pso->_rvIgnoreColor = c.ignore_color;
+    pso->_rvBlurTaps = c.blur_taps;
+    pso->_rvBlurKind = c.blur;
+#else
     int vs = RV_VS_UNKNOWN, fs = RV_FS_SKIP;
     int qc = 0, qcHasT = 0, qcBlend = RV_BF_NONE;
     int fragment = rv_qc_frag_grammar(fn, &qcHasT, &qcBlend);
@@ -3781,6 +3804,7 @@ static void pectin_rv_classify(PectinV3DRenderPipelineState *pso) {
         for (const char *t = q + 1; *t >= 'a' && *t <= 'z'; ++t) if (*t == 'u') pso->_rvUnbounded = 1;
         break;
     }
+#endif
 }
 
 static void pectin_rv_read_pipeline(PectinV3DRenderPipelineState *pso, id desc) {
@@ -7409,6 +7433,12 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                            NSUInteger vstart, NSUInteger cnt, BOOL indexed, id ibObj, NSUInteger ibo,
                            NSUInteger it, NSInteger bv, BOOL dynamicShader, const uint8_t *config, NSUInteger configLength);
 static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, BOOL dynamicShader);
+#ifdef PECTIN_RUST_METAL_RENDER
+static PectinMetalShader rv_draw_shader(PectinV3DRenderPipelineState *pso) {
+    if (!pso) return (PectinMetalShader){0};
+    return (PectinMetalShader){pso->_rvVs, pso->_rvFs, pso->_rvTexFn, pso->_rvQcIn0};
+}
+#endif
 static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e);
 @implementation PectinV3DRenderCommandEncoder
 static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUInteger idx, NSUInteger *len) {
@@ -7441,9 +7471,17 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         }
     }
     const BOOL dynamicShader = fragment_requires_air(fc, fcl);
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinMetalRoute route = pectin_metal_draw_route(rv_draw_shader(pso), pt, gRvForceLegacy == 1,
+                                                          pso && pso->_rvAirState > 0, pso ? pso->_rvWriteMask : 0);
+    const BOOL air = route.try_air && rv_ws_air_allows(self, pso, dynamicShader);
+    if (!air) rv_ws_air_pass_end(self);
+    if (route.legacy && !air) {
+#else
     const BOOL air = pso && pso->_rvAirState > 0 && gRvForceLegacy != 1 && pt <= 4u && rv_ws_air_allows(self, pso, dynamicShader);
     if (!air) rv_ws_air_pass_end(self);
     if (!pso || (pso->_rvVs == RV_VS_UNKNOWN && !air) || gRvForceLegacy == 1) {
+#endif
         mfrp_desktop_barrier();
         ++gRvStatLegacy;
         if (pso && !pso->_rvLogged) pectin_rv_log_pso(pso);
@@ -7472,7 +7510,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
         if (rv_ws_air_draw(self, pso, pt, vstart, cnt, indexed, ibObj, ibo, it, bv, dynamicShader, fc, fcl)) { ++gRvStatDraws; return YES; }
         /* declined (logged) or still compiling: the hand path draws it, after the pass's draws */
         rv_ws_air_pass_end(self);
+#ifdef PECTIN_RUST_METAL_RENDER
+        if (route.legacy) {
+#else
         if (pso->_rvVs == RV_VS_UNKNOWN) {
+#endif
             mfrp_desktop_barrier();
             ++gRvStatLegacy;
             rv_tex_damage_all(_colorTex);
@@ -7481,7 +7523,11 @@ static inline const uint8_t *rv_enc_vbuf(PectinV3DRenderCommandEncoder *e, NSUIn
             return NO;
         }
     }
+#ifdef PECTIN_RUST_METAL_RENDER
+    if (route.skip) {
+#else
     if (pso->_rvVs == RV_VS_SKIP || pso->_rvFs == RV_FS_SKIP || (pso->_rvWriteMask & 15u) == 0u || pt > 4u) {
+#endif
         ++gRvStatSkips;
         rv_note_skip(pso, pso->_fragName ? [pso->_fragName UTF8String] : "-", _colorTex->_width, _colorTex->_height);
         return YES;
@@ -10056,6 +10102,25 @@ static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteg
  * are stored whatever the action (a valid don't care). */
 - (void)setColorStoreAction:(NSUInteger)sa atIndex:(NSUInteger)i {
     if (_failed || _ended) return;
+#ifdef PECTIN_RUST_METAL_RENDER
+    _Static_assert(MFRP_MAX_RTS <= 8, "shader resolve mask");
+    struct mfrp_attachment *a = i < MFRP_MAX_RTS ? &_pd.color[i] : NULL;
+    const uint8_t bit = a ? _shaderResolvable & (1u << i) : 0;
+    const PectinColorStore action = pectin_metal_color_store(sa, a && a->pixel_format, _pd.samples, bit, _shaderResolve);
+    switch (action.change) {
+        case PectinColorIgnore: return;
+        case PectinColorMissingAttachment:
+            [self rvFail:"setColorStoreAction:atIndex: resolve for a colour attachment the pass does not have"];
+            return;
+        case PectinColorSingleSampleResolve:
+            [self rvFail:"setColorStoreAction:atIndex: multisample resolve of a single-sampled attachment"];
+            return;
+        case PectinColorApply: break;
+    }
+    a->store = action.store;
+    a->resolve = action.resolve;
+    if (bit) _shaderResolve = action.shader_resolve;
+#else
     if (i >= MFRP_MAX_RTS || !_pd.color[i].pixel_format) {
         if (sa == 2 || sa == 3) [self rvFail:"setColorStoreAction:atIndex: resolve for a colour attachment the pass does not have"];
         return;
@@ -10072,6 +10137,7 @@ static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteg
         a->store |= a->resolve;
         a->resolve = 0;
     }
+#endif
     char err[200];
     if (_pass && !mfrp_pass_set_color_store(_pass, (unsigned)i, a->store, a->resolve, err, sizeof(err))) {
         char m[260];
@@ -10082,6 +10148,21 @@ static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteg
 - (void)setColorStoreActionOptions:(NSUInteger)o atIndex:(NSUInteger)i { (void)o; (void)i; /* custom sample positions: none */ }
 - (void)rvZsStoreAction:(NSUInteger)sa stencil:(BOOL)stencil {
     if (_failed || _ended) return;
+#ifdef PECTIN_RUST_METAL_RENDER
+    struct mfrp_attachment *a = stencil ? &_pd.stencil : &_pd.depth;
+    const PectinAspectChange change = pectin_metal_aspect_store(sa, a->pixel_format != 0);
+    if (change == PectinAspectIgnore) return;
+    if (change == PectinAspectUnsupportedResolve) {
+        [self rvFail:"depth/stencil multisample resolve is unsupported"];
+        return;
+    }
+    const bool store = change == PectinAspectStore;
+    if (!mfrp_pass_set_zs_store(_pass, stencil, store)) {
+        [self rvFail:"depth/stencil store requires backing storage"];
+        return;
+    }
+    a->store = store;
+#else
     if (sa == 2 || sa == 3) {
         [self rvFail:"depth/stencil multisample resolve is unsupported"];
         return;
@@ -10093,6 +10174,7 @@ static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteg
         return;
     }
     a->store = sa == 1;
+#endif
 }
 - (void)setDepthStoreAction:(NSUInteger)sa { [self rvZsStoreAction:sa stencil:NO]; }
 - (void)setStencilStoreAction:(NSUInteger)sa { [self rvZsStoreAction:sa stencil:YES]; }
@@ -13810,8 +13892,12 @@ static id rv_new_air_render_pipeline(PectinV3DDevice *dev, id desc, NSError **er
     rv_rp_desc_state(&d, desc);
     /* Core Animation in an application draws with the same generic shader as WindowServer. Compiled as a whole it takes
      * longer than Safari waits for its GPU process. */
+#ifdef PECTIN_RUST_METAL_RENDER
+    d.fs_config = pectin_has_prefix(d.vs_name, "Vfx") && pectin_metal_generic_fragment(d.fs_name);
+#else
     int texture, blend;
     d.fs_config = pectin_has_prefix(d.vs_name, "Vfx") && rv_qc_frag_grammar(d.fs_name, &texture, &blend) == 2;
+#endif
     const int linked_ok =
         rv_rp_linked(desc, @selector(vertexLinkedFunctions), "vertex", vs_linked, &d.vs_linked_count, why, sizeof(why)) &&
         rv_rp_linked(desc, @selector(fragmentLinkedFunctions), "fragment", fs_linked, &d.fs_linked_count, why, sizeof(why));
@@ -14186,6 +14272,12 @@ static void rv_ws_air_make(PectinV3DRenderPipelineState *pso) {
 static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, BOOL dynamicShader) {
     const int m = rv_ws_air_mode();
     const RvWsAir *w = (const RvWsAir *)pso->_rvAir;
+#ifdef PECTIN_RUST_METAL_RENDER
+    const PectinMetalAir choice = pectin_metal_draw_air(rv_draw_shader(pso), m, w != NULL,
+                                                       (w && (w->glass || w->needsShader)) || dynamicShader,
+                                                       e->_airPass && e->_airDst == e->_colorTex, e->_airDraws);
+    if (choice != PectinAirJoin) return choice == PectinAirUse;
+#else
     if (m == 2) return 1;
     if (m != 1 || !w) return 0;
     if (w->glass || w->needsShader || dynamicShader) return 1;
@@ -14198,6 +14290,7 @@ static int rv_ws_air_allows(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPip
         !(pso->_rvFs == RV_FS_COLOR ||
           (pso->_rvFs == RV_FS_QC && pso->_rvTexFn == RV_TF_RIM && pso->_rvQcIn0 == RV_IN_REF)))
         return 0;
+#endif
     if (pso->_rvAirState == 1) rv_ws_air_make(pso);
     return pso->_rvAirState == 2 && mfrp_can_join(pso->_mfrp);
 }
