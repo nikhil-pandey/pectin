@@ -307,6 +307,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `28024b1` and `cf2a955`, both settings covered 1,234 inputs, including 747 crate files.
+All 139 exclusions stayed inert. Relative to `ec2f421`, changing each of 27 Rust and 13 native files
+at the first revision and 28 Rust and 15 native files at the second changed both runtime keys.
+
 At `057a8de`, ten Rust and seven native edits changed both keys. At `5e98037`, 18 Rust and
 nine native edits changed both keys. At `274b010`, the two settings each covered 1,227 inputs,
 including 740 crate files. All 24 Rust and 11 native edits changed the key. The 139 exclusions,

@@ -268,6 +268,13 @@ The table already counts these functions.
   took over CMD12, retuning, health and speed reduction. Count a command only once across recovery.
   Check both card identity and capacity after initialization and restore the original read-only state.
   The native driver still owns each DMA or programmed transfer and the initialization callback.
+- **SD initialization.** At `cf1ce10`, [identification](../crates/driver-sdhci/src/start.rs) took over
+  card activation and the CMD11 voltage change decision. Publish CID, RCA and capacity as each succeeds.
+  Read SCR and SD Status independently. At `cf2a955`, [recovery](../crates/driver-sdhci/src/ffi/retry.rs)
+  began calling initialization directly. An initial probe clears health and samples card detect before
+  power-up. A speed reduction retains the counters and skips detection. The recovering flag prevents a
+  second reduction during verification. Each invocation owns its reply and transfer records. The locked
+  controller still owns the rails, clock, GPIO, register mapping and shared scratch area.
 - **SD transfers.** At `687344d`, [negotiation](../crates/driver-sdhci/src/bus.rs) began reading
   one or four sectors twice through Rust retry. Retain the first snapshot at byte 4096 in the
   controller buffer. Nested recovery uses distinct command and response storage. At `274b010`,

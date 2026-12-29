@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `28024b1`, compute and render began using the same [texture binding](../crates/graphics-compiler/src/texture/tmu.rs)
+and [acquisition](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs) code. Estimate missing render
+units before splitting a job. Enforce the format match when binding. Compute needs each copy before use.
+Render can defer it. Pin the actual pooled buffer size and release exactly the successful acquisitions
+on a partial failure. Keep GPU objects, native events and compilation under the existing lock.
+
 At `ed5d2c5`, [compute dispatch](../crates/graphics-compiler/src/compiler_ffi/cache.rs) began
 resolving each box under the compiler lock. Retain failed nodes. Hoist before reading shared memory
 requirements and placing the image block. Resolve every variant before changing scratch storage.
@@ -252,6 +258,11 @@ the diagnostic lock before the native caller captures the return address for a f
 `mfws_init_backend` for the offline jobs that exercise the production ABI. The original C file supplies
 native storage, mutex operations, the public ABI, return addresses, environment and clock reads, log
 formatting, byte hashing and scoped Mesa builders. It remains a production input.
+
+At `a5020c2`, the [uniform decoder](../crates/graphics-metal/src/uniform.rs) took over fragment slot 1.
+Use the all-float layout only for inline data of at least 384 bytes. A bound buffer of the same size
+keeps its half fields. The native adapter locates only active bindings and copies unaligned trace
+data into aligned storage before color setup.
 
 At `057a8de`, [projection](../crates/graphics-metal/src/vertex/project.rs) took over indexed
 vertex reads, transforms, validity and expansion to triangles. Rejected vertices supply only the

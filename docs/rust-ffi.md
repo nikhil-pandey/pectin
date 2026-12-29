@@ -5,6 +5,12 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 · `cf2a955`.** The 26 hosted and freestanding driver archives
+agree on 488 names. SDHCI supplies nine. At `cf1ce10`, `pectin_sdhci_identify` replaced the capacity,
+version, command and two power operations. At `cf2a955`, `pectin_sdhci_initialize` replaced identify,
+internal clock and negotiation. [Recovery](../crates/driver-sdhci/src/ffi/retry.rs) goes directly to
+[initialization](../crates/driver-sdhci/src/start.rs), including verification reads on a speed reduction.
+
 **December 29, 2026 · Linux ARM64 · `274b010`.** The 26 hosted and freestanding driver
 archives agree on 494 names, including 15 from SDHCI. Both [transfer engines](../crates/driver-sdhci/src/engine.rs)
 use the command and descriptor code directly. The standalone scatter path calls `pectin_sdhci_adma`.
@@ -89,6 +95,8 @@ export have no consumers. [Both drivers](../crates/driver-i2c-timing/README.md) 
 | After SD retries at `60e328f` | 455 | 454 | 1 | 708 |
 | After verification reads at `687344d`, checked at `5e98037` | 455 | 454 | 1 | 710 |
 | After SD transfer engines at `274b010` | 454 | 453 | 1 | 708 |
+| After SD identification at `cf1ce10` and texture binding at `28024b1` | 450 | 449 | 1 | 697 |
+| After SD initialization at `cf2a955` | 448 | 447 | 1 | 696 |
 
 Shared timing removed only `pectin_i2c_timing` from the selection. Both former calls came from `cam_rp1_csi.o`.
 The full driver needs a fresh 26B131 link. Compare branch counts only within the same toolchain and configuration.
@@ -150,6 +158,14 @@ Only comparisons use the partial clip, depth and stencil, raster, stencil face, 
 entry points. The [mip cache fixture](../tests/graphics/test_mip_cache.c) includes the private clip
 helper and now selects that archive. The production and comparison totals are 180 and 216. The native
 object imports 147 `pectin_*` names.
+
+At `28024b1`, render and compute began calling [acquisition](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs)
+directly. Job lookup and budget moved to [comparisons](../crates/graphics-compiler/src/shadow_ffi/comparison.rs).
+Draw texture selection, shadow selection and reservation also left production. Production exposes 120
+names and comparison exposes 215. The native compiler imports 95 `pectin_*` operations with diagnostics
+off and 98 with them on. Of 250 possible pairs from 24 roots, 66 end in a `pectin_*` name through 36
+distinct final calls. Following additional stored pointers and aliases found no further pairs in the
+three mixed graphics files at `cf2a955`.
 
 At `ed5d2c5`, [compute dispatch](../crates/graphics-compiler/src/compiler_ffi/cache.rs) took over
 variant lookup, storage spans and timing. Production and comparison expose 125 and 217 names.
@@ -354,6 +370,9 @@ At `d11b3e3`, [surface queries](../crates/graphics-metal/native/surface.h) repla
 lookup with three operations, bringing the count to 43. At `00a5ce1`,
 the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
+
+At `a5020c2`, [fragment slot 1](../crates/graphics-metal/native/uniform.h) added field selection,
+stage reads and color setup. Both Metal architectures use 58 imports with either diagnostic setting.
 
 At `057a8de`, [vertex projection](../crates/graphics-metal/native/projection.h) added four calls.
 The [single-record and point diameter entries](../crates/graphics-metal/src/vertex_ffi/comparison.rs)
@@ -771,6 +790,11 @@ Negotiation now uses retry in Rust. Both entries receive the same operations tab
 reach the same 11 candidates. At `274b010`, two transfer helpers left each set. Both configurations
 reported 35 pairs. Negotiation and retry each have nine destinations through `init_card_locked`.
 Inspection has one and block submission has 16. The direct scans still found zero pairs.
+
+At `cf1ce10` and `28024b1`, both modes had 27 possible pairs after excluding the same metadata.
+At `cf2a955`, all ten pairs from SD negotiation and retry disappeared. Of the remaining 17,
+one starts at `pectin_storage_inspect` and 16 at `pectin_storage_issue`. Following only the 35 address
+loads in the linked object found the inspection route alone. Keep checking the callback tables too.
 
 ### Boundaries that still have native consumers
 

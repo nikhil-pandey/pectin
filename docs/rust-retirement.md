@@ -156,6 +156,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [SD transfers](../crates/driver-sdhci/src/engine.rs) | At `687344d` and `274b010`, negotiation began using Rust retry and both engines began calling transfer planning directly. | Compare direct DMA, retries and card replacement during reinitialization. |
 | [Vertex projection](../crates/graphics-metal/src/vertex/project.rs) | At `057a8de`, the single-record and diameter exports moved to comparisons. [P101](issues/fixed/101-vertex-diagnostics.md) fixed the log reader. | Verify triangle rejection, point size and line coverage. |
 | [Compute variants](../crates/graphics-compiler/src/compiler_ffi/cache.rs) | At `ed5d2c5`, the compiler dropped from 132 to 125 production names. The storage span and timing update are direct calls. | Check cached failures, uneven workgroups and timing on both architectures. |
+| [SD initialization](../crates/driver-sdhci/src/start.rs) | At `cf1ce10` and `cf2a955`, SDHCI went from 15 to nine exports. Recovery calls the same Rust initializer as startup. | Check card removal, voltage changes, write protection and recovery during reads. |
+| [Metal uniforms](../crates/graphics-metal/src/uniform.rs) | At `a5020c2`, Rust took over stage, glass and color decoding. Native code locates the binding and traces glass values. | Verify both layouts and missing matrices with WindowServer. |
+| [Texture binding](../crates/graphics-compiler/src/texture/tmu.rs) | At `28024b1`, render and compute began acquiring shadows directly in Rust. Five entries left production. | Check GPU copies, cache hits and release after failed submissions. |
 
 ### Changes after d970067
 
