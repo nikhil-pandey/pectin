@@ -202,6 +202,19 @@ manual profile's extra signature records.
 | `tools/storage/boot/pectin-boot`, `setup.sh` | This [optional Pi command](../tools/storage/boot/README.md) has its own installation and permission model. Preserve explicit setup, drive selection and unprivileged inspection. | [Boot tests](../tests/test_boot.py) redirect shell paths in temporary copies. Use test-only wiring for Rust. Check selection, clones, stale mounts and uninstall on the Pi. |
 | `crates/tools-lab/prepare.py`, `src/sample.sh`, `recovery/{init,lease,pctl-recovery}` | [tools-lab](../crates/tools-lab/README.md) already owns the controller. At the baseline, Python assembles recovery, the sampler runs on macOS and the other scripts run in Linux recovery. Recheck the current owner before starting. | The baseline `:tests` suite is lint and formatting only. Verify image contents, sample parsing, DHCP recovery, status, staging, rollback and one-time boot separately. |
 
+### Fixed Metal programs
+
+At `65b540a` the [graphics build](../graphics/build.sh) began passing the
+[29 pinned hashes](../graphics/metal/shaders/programs.sha256) and header destination to `compile-fixed`.
+The [Rust linker](../crates/graphics-metal/src/link.rs) uses the existing `shasum` tool on each canonical
+record. It checks all names, descriptors and limits before replacing the header in the destination directory.
+Both installer settings include the Rust linker and manifest and exclude the
+[Python reference](../graphics/metal/shaders/link.py).
+
+The local Mesa build verified all 29 hashes unchanged. The 11 JSON groups matched the prior compiler across
+31,056 bytes. The 42,701-byte header matched the reference and defines 11,296 resident bytes. Both Objective-C
+architectures compiled against the Rust-generated header with diagnostics disabled and enabled.
+
 ## Installer and drive safety
 
 Keep [`./pectin-prepare`](../pectin-prepare) as the public entry point. The wrapper checks the Apple silicon host

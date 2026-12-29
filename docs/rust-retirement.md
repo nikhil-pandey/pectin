@@ -174,6 +174,9 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Frame recorder](../crates/graphics-v3d/src/device/report.rs) | At `dfb7704`, one call replaced four private trace operations. | Verify trace order and concurrent presentation. |
 | [Imageblock stores](issues/fixed/108-imageblock-snapshot.md) | At `549d74b`, Rust replaced the active C store list. | Compare missing slots, early exit and cleanup. |
 | [Stage 1 patches](rust-host-tools.md#stage-1-source) | At `431ed28`, the production packer stopped decoding the property index. | Retain the no-argument comparison interface and compare both identity modes. |
+| [Texture lowering and visibility](rust-migration.md#shared-renderer-and-fixed-programs) | `d265c71` and `b801a3c` moved nine compiler exports and the individual counter lookup out of production. | Verify the retained NIR and visibility comparisons. |
+| [Fixed shaders](rust-host-tools.md#fixed-metal-programs) | At `65b540a`, production and installer source keys stopped using `link.py`. | Preserve the pin manifest and check the signed Metal build. |
+| [Shared renderer](rust-ffi.md#current-interfaces) | `cb2c523`, `8452438` and `a7236b7` removed eight cross-component exports. The plug-in links one renderer archive. | Keep [standalone fixture links](issues/fixed/111-renderer-fixture-links.md) and recheck remaining AIR, transfer and job callbacks. |
 
 ### Changes after d970067
 

@@ -5,6 +5,22 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `7352d68`.** At `d265c71` production compiler names fell from
+71 to 62. At `b801a3c` the visibility target replaced the standalone counter lookup. With the compositor
+and V3D backend the two archives defined 189 project names per slice. At `cb2c523`
+[fragment compilation](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) started calling
+V3D directly with a Rust closure. The shared renderer defines 186 names at that revision. The production
+archive no longer exports `pectin_start_vertex`, `mf_pipeline_compile_fs_targets_cb` or
+`mf_pipeline_vs_compatible`. The prepared fixture still uses the callback entry.
+
+The [draw](../crates/graphics-compiler/src/pass_ffi/draw/state.rs) and
+[counter](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) changes reduced this to 181 names.
+At `7352d68` the native compiler imported 56 `pectin_*` names in both modes, excluding the host-only lookup
+shim. The callback scan found 18 roots with 156 possible pairs, down from 19 and 179 at `65b540a`.
+These include calls through native storage and backend tables. Both fresh direct scans found zero matches
+in 114 units across 53 packages. The matching Rust LLVM tools confirmed the Darwin project symbol sets.
+See [P111](issues/fixed/111-renderer-fixture-links.md) for comparison archive ownership.
+
 **December 29, 2026 · Linux ARM64 through `431ed28`.** At `dfb7704`, one
 [frame recorder](../crates/graphics-v3d/src/device_ffi.rs) replaced the four private snapshot, polling,
 recording and formatting exports. Both Darwin slices had 80 `pectin_*` device imports in either diagnostic
@@ -27,7 +43,7 @@ retain native observers, object messages and locking.
 The compiler had 20 roots with 181 possible callback pairs at `7f620c4` and 19 with 179 pairs at
 `3e0a65b`. AIR and compositor entries had none in either scan. At `5ef1f12`, V3D received
 [`pectin_start_vertex`](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) directly.
-**The function pointer still uses the C ABI between Rust components.** A pointer passed by native code
+At that point the function pointer still used the C ABI between Rust components. A pointer passed by native code
 does not show up as a Rust archive import. Track it separately from same-crate helper calls.
 
 **December 29, 2026 · Linux ARM64 through `90ad1bd`.** All 26 driver archives matched between hosted and

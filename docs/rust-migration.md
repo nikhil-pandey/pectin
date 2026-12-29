@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#stage-1-patch-planning-and-frame-recording)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-renderer-and-fixed-programs)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`431ed28`](#stage-1-patch-planning-and-frame-recording) · macOS 27.2.1 (26B131) target**
+**December 29, 2026 · [`fb6ade3`](#shared-renderer-and-fixed-programs) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 53 packages and 643 Rust files, including tests |
-| Local builds | [Linux ARM64](#workgroups-deferred-commands-and-gpu-retirement) built 370 targets in each of three profiles through `3e0a65b`, plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 53 packages and 644 Rust files, including tests |
+| Local builds | [Linux ARM64](#shared-renderer-and-fixed-programs) built 374 targets in each of three profiles with the shared renderer, plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [470 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 430. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -85,7 +85,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe initialization, administration, host memory, polling, requests, completion, shutdown and trim, SD initialization, tuning, recovery, partition reads, raw and mapped I/O | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | EDID blocks and mode lists, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache spans, overlap, paired completion, utilization and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO discovery and backplane reads, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Fixed shaders, arm64e packaging, texture layout, sampling and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
+| 20 | Fixed shader compilation, layout and pin verification, arm64e packaging, texture layout, sampling and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
 | 21 | Host instruction conversion, boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
@@ -248,6 +248,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Inspect the compiler and V3D archives together. Track the prediction callback across both.
 - [x] Build [Stage 1 patch planning and frame recording](#stage-1-patch-planning-and-frame-recording).
       Link the 11 shader and pass fixtures against the comparison compiler.
+- [x] Share the [Rust renderer and fixed program build](#shared-renderer-and-fixed-programs).
+      Verify prediction, draw and timing exports and the retained standalone comparison links.
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -352,7 +354,7 @@ flowchart TD
     Sizing --> Sessions["4 · Direct session, sample and kernel client calls"]
     Sessions --> Code
     C --> Grid["5 · V3D and Metal supertile selection"]
-    Grid --> Cache["5 · Direct shader cache teardown"]
+    Grid --> Cache["5 · Shared Rust renderer, job admission and cache teardown"]
     Cache --> HalfUses["5 · Half-precision comparison traversal"]
     HalfUses --> V3dTiming["5 · Direct V3D timing and built-in backends"]
     V3dTiming --> Code
@@ -436,7 +438,7 @@ flowchart TD
     Skywalk --> Code
     Radio --> StationReports["19 · Network selection and station reports"]
     StationReports --> Code
-    Radio --> MetalTools["20 · Fixed shaders and arm64e preparation"]
+    Radio --> MetalTools["20 · Fixed shader layout, pin verification and arm64e preparation"]
     MetalTools --> MetalTexture["20 · Texture layout and allocation decisions"]
     MetalTexture --> SharedPitch["5, 6 and 20 · Shared stencil pitch and UIF geometry"]
     SharedPitch --> Views["20 · Descriptor checks and texture views"]
@@ -1057,7 +1059,7 @@ flowchart TD
     DriverCases --> BoardKeys
     DriverCases --> Property
     Installer --> Metal[Metal plug-in]
-    Metal --> FixedShaders[Fixed V3D shader recipes]
+    Metal --> FixedShaders[Fixed V3D recipes, program layout and pin checks]
     Metal --> Slice[Arm64e slice preparation]
     SliceTest[Rust slice fixture and SDK bitfields] --> Slice
     Metal --> MipChain[Texture pitches, mip layout and allocation policy]
@@ -1166,7 +1168,7 @@ flowchart TD
     Bounds --> V3D
     Compiler --> Catalog[Metal formats and direct inline sampler decoding]
     Catalog --> Bindings[Compute and render texture bindings]
-    Bindings --> StageKeys[Render stage keys and variant prediction]
+    Bindings --> StageKeys[Render stage keys and direct V3D prediction]
     StageKeys --> VariantKeys[Assemble prediction, poll and draw keys]
     VariantKeys --> Lookup[Variant matching and specialization demand]
     Bindings --> ComputeKeys[Compute texture and sampler keys]
@@ -1219,7 +1221,7 @@ flowchart TD
     Flush --> SharedMemory[Imageblock and threadgroup memory layout]
     SharedMemory --> Compute
     Compiler --> Zstd[LLVM zstd stubs]
-    Compiler --> Shader[V3D shader pipeline and cache]
+    Compiler --> Shader[Shared V3D backend, draw encoding and shader cache]
     PreparedTest[Prepared shader test archive] --> Shader
     Shader --> HalfUses[Follow widened half values to comparisons]
     HalfUses -.-> NirCursor[Mesa source iterator and opcode names]
@@ -5074,7 +5076,26 @@ the signed 26B131 build, Intel execution and final board verification remain ope
 Both Darwin Rust archive sets built. At `dfb7704` each freestanding Objective-C device object resolved
 all 80 `pectin_*` imports against its Rust archives with diagnostics off and on. These object checks used
 the existing fixed program header. They do not verify the signed plug-in. At `431ed28` both direct scans
-found zero matches across 114 units. The prediction callback still needs a Rust interface.
+found zero matches across 114 units. At that revision the prediction callback still used the C ABI.
+
+### Shared renderer and fixed programs
+
+**December 29, 2026 · Linux ARM64 through `fb6ade3` · builds and static inspection only.**
+
+| Source and revision | Production change | Evidence and pending verification |
+| --- | --- | --- |
+| [Texture lowering](../graphics/compiler/mfcs_tmu.h) and [visibility](../graphics/compiler/mfcs_pass.h) · `d265c71`, `b801a3c` | [Texture queries, samples and conversions](../crates/graphics-compiler/src/texture/tmu.rs) and [visibility slot selection](../crates/graphics-compiler/src/pass.rs) | Compiler exports fell from 71 to 62 per slice. Check mask updates, failed allocations and counting modes. |
+| [Fixed programs](../graphics/metal/shaders/link.py) · `65b540a` | [Rust](../crates/graphics-metal/src/link.rs) lays out the program image, verifies pins and replaces the generated header. | [All 29 pins matched](rust-host-tools.md#fixed-metal-programs). Recheck the signed slices and display scenes. |
+| [Vertex prediction](../graphics/compiler/mfcs_render.h) · `cb2c523` | [Compiler](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) and [V3D](../crates/graphics-v3d/src/shader/ffi.rs) share one backend with the compositor. Prediction uses a Rust closure. | Compare early and final lender selection, thread creation failures and layered draws. |
+| [Draws](../crates/graphics-compiler/src/pass_ffi/draw.rs) and [shadow transfers](../crates/graphics-compiler/src/shadow_ffi/transfer.rs) · `8452438`, `a7236b7` | Rust calls V3D directly for job capacity, encoding, buffer counts, texture cache statistics and timing. | Verify split jobs, visibility, mapping lifetimes and failed submissions. |
+| [Renderer fixtures](../tests/graphics.sh) and [heap diagnostics](../graphics/metal/device.m) · `7352d68`, `fb6ade3` | [Comparison dependencies](issues/fixed/111-renderer-fixture-links.md) remain separate. [Heap trace counts](issues/fixed/112-heap-trace-count.md) are captured under the lock. | Check the Mac test links and live allocation traces separately. |
+
+After the fixture correction, 374 Bazel targets built with lint in each of the default, release and native
+sanitizer configurations. All 37 freestanding targets built. The 11 pass and shader fixtures linked with
+the combined comparison archive and host shims. The compiler, compositor and V3D shared one backend in
+the ARM64 and Intel [archive checks](rust-ffi.md#current-interfaces). Synthetic Mach-O links with unresolved
+platform imports allowed retained chained fixups. They cannot establish SDK linkage, signature validity or
+device execution. Neither the host test suite nor hardware workloads ran.
 
 ### Remaining native work and hardware gates
 

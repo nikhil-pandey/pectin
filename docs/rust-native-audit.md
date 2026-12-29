@@ -81,7 +81,10 @@ At `bb10e90` and `7f620c4`, the [compute cache](../crates/graphics-compiler/src/
 began driving resource and divergence scans, hoisting, workgroup preparation and imageblock stores.
 At `549d74b` [snapshot ownership](issues/fixed/108-imageblock-snapshot.md) moved to Rust. Mesa owns the
 instructions. At `5ef1f12`, V3D began invoking the [vertex prediction callback](rust-ffi.md#current-interfaces)
-without a native forwarding function. Its C ABI still spans two Rust crates.
+without a native forwarding function. At `cb2c523`, a [Rust closure](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
+replaced the C ABI across both crates. [Draw admission](../crates/graphics-compiler/src/pass_ffi/draw.rs)
+and shadow transfer timing now use the same V3D library. Reacquire the current job at each step because
+a pass split can replace it in place.
 
 At `99eef0a`, [Rust](../crates/graphics-air/src/llvm/translate.rs) took both public entries and the
 [shader lifetime](../crates/graphics-air/src/llvm/ir/entry.rs). Mesa graph and arena access stay in the
@@ -593,8 +596,10 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   [recipes](../graphics/metal/shaders/recipes.hpp) matched the [Rust recipes](../crates/graphics-metal/src/recipes.rs)
   with the [V3D](../crates/graphics-metal/native/fixed.c) and [NIR](../crates/graphics-metal/native/nir.c) adapters.
   All 11 JSON records (31,056 bytes) and the 42,701-byte generated header matched byte for byte. The
-  [linker](../graphics/metal/shaders/link.py) checked [29 program hashes](../graphics/metal/shaders/programs.sha256)
+  [Python linker](../graphics/metal/shaders/link.py) checked [29 program hashes](../graphics/metal/shaders/programs.sha256)
   for 11,296 resident bytes. All seven [shader checks](../tests/graphics/test_shaders.py) and both notice checks passed.
+  At `65b540a` the [Rust linker](rust-host-tools.md#fixed-metal-programs) produced the same header. The
+  Python script remains available as a reference.
 - **Metal slice conversion.** The [C++ SDK workload](../tests/metal/test_slice.cpp) from `967b21c` retains
   its assertions and checks [11 shared words](../tests/metal/slice_words.inc) against native bitfields. The
   [Rust fixture](../crates/graphics-metal/src/slice/tests.rs) uses those words to call the converter directly,
