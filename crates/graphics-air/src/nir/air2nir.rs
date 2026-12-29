@@ -141,7 +141,7 @@ unsafe extern "C" fn mf_air_intrinsic<'a>(
     intrinsic::emit(b, name, args, call).map_or(null_mut(), |v| v.0)
 }
 
-// SAFETY: air2nir.c updates the two requested builder flags and
+// SAFETY: air_entry_abi.c updates the two requested builder flags and
 // air_math_abi.c saves the builder's FP controls as a uint32_t.
 unsafe extern "C" {
     fn pectin_air_preserve(b: Builder<'_>, nan: bool, inf: bool);

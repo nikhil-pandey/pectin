@@ -1,45 +1,56 @@
-//! Borrow the bound interface, mutable call effects and optional tile state
-//! for one complete LLVM function. No field reference crosses a cache lookup.
+//! Per-entry AIR call state. The interface is fixed before the first call,
+//! while tile publications, resource masks and lowering flags stay live.
 
 use super::{
     Builder, Def,
     interface::Info,
-    simd::{SameBlock, State, Tile},
+    simd::{State, Tile},
+    values::Values,
 };
-use crate::air2nir::{imageblock, texture};
-use core::{ffi::c_void, mem::offset_of};
+use crate::air2nir::{
+    imageblock,
+    interface::{FRAGMENT, Interface},
+    texture,
+};
+use crate::llvm::ir::flow::Block;
+use core::ffi::c_void;
 
-#[repr(C)]
 pub(crate) struct Calls<'a> {
-    size: Def<'a>,
-    base: Def<'a>,
-    offsets: *const [u32; 8],
-    targets: *const [u32; 8],
-    tile: *mut State,
-    blocks: *mut c_void,
-    same_block: SameBlock<'a>,
-    gradients: *mut bool,
-    subgroups: *mut bool,
+    size: Option<Def<'a>>,
+    base: Option<Def<'a>>,
+    offsets: [u32; 8],
+    targets: [u32; 8],
+    tile: Option<State>,
+    graph: *mut c_void,
+    gradients: bool,
+    subgroups: bool,
     members: u32,
     pub(crate) fragment: bool,
     pub(crate) opencl: bool,
 }
 
-const _: () = {
-    type Raw = Calls<'static>;
-    assert!(size_of::<Raw>() == 80 && align_of::<Raw>() == 8);
-    assert!(offset_of!(Raw, size) == 0 && offset_of!(Raw, base) == 8);
-    assert!(offset_of!(Raw, offsets) == 16 && offset_of!(Raw, targets) == 24);
-    assert!(offset_of!(Raw, tile) == 32 && offset_of!(Raw, blocks) == 40);
-    assert!(offset_of!(Raw, same_block) == 48 && offset_of!(Raw, gradients) == 56);
-    assert!(offset_of!(Raw, subgroups) == 64 && offset_of!(Raw, members) == 72);
-    assert!(offset_of!(Raw, fragment) == 76 && offset_of!(Raw, opencl) == 77);
-};
-
 impl<'a> Calls<'a> {
+    /// # Safety
+    /// Supply the graph that owns these values. Its block map must be
+    /// complete before the first call and live throughout emission.
+    pub(crate) unsafe fn new(graph: *mut c_void, io: Interface, values: &Values<'a>) -> Self {
+        Self {
+            size: values.size,
+            base: values.base,
+            offsets: io.offsets,
+            targets: io.targets,
+            tile: io.simd32.then(|| State::new(io.uniform_args)),
+            graph,
+            gradients: false,
+            subgroups: false,
+            members: io.members,
+            fragment: io.stage == FRAGMENT,
+            opencl: io.opencl,
+        }
+    }
+
     pub(crate) fn flags(&self) -> (bool, bool) {
-        // SAFETY: Emission has finished writing these initialized flags.
-        unsafe { (*self.subgroups, *self.gradients) }
+        (self.subgroups, self.gradients)
     }
 
     pub(crate) fn allocation(
@@ -47,7 +58,7 @@ impl<'a> Calls<'a> {
         builder: Builder<'a>,
         info: &Info,
     ) -> Option<imageblock::Allocation> {
-        if info.imageblock_pixel_bytes == 0 || self.base.0.is_null() {
+        if info.imageblock_pixel_bytes == 0 || self.base.is_none() {
             return None;
         }
         Some(imageblock::allocate(
@@ -60,27 +71,21 @@ impl<'a> Calls<'a> {
 
     pub(crate) fn layout(&self, info: &Info) -> imageblock::Layout<'a, '_> {
         let members = self.members.min(8) as usize;
-        // SAFETY: The immutable interface arrays are initialized at binding.
-        // Reload the mask by value after any preceding argument-buffer load.
-        unsafe {
-            imageblock::Layout {
-                size: (!self.size.0.is_null()).then_some(self.size),
-                base: (!self.base.0.is_null()).then_some(self.base),
-                offsets: &(&*self.offsets)[..members],
-                targets: &(&*self.targets)[..members],
-                pixel_bytes: info.imageblock_pixel_bytes,
-                texture_mask: info.texture_mask,
-            }
+        imageblock::Layout {
+            size: self.size,
+            base: self.base,
+            offsets: &self.offsets[..members],
+            targets: &self.targets[..members],
+            pixel_bytes: info.imageblock_pixel_bytes,
+            texture_mask: info.texture_mask,
         }
     }
 
     pub(crate) fn tile(&mut self) -> Option<Tile<'a, '_>> {
-        // SAFETY: Only a 32-wide tile function lends state. The translator
-        // owns it exclusively, and the lookup reads only the block map.
-        unsafe { self.tile.as_mut() }.map(|state| Tile {
+        self.tile.as_mut().map(|state| Tile {
             state,
-            blocks: self.blocks,
-            same_block: self.same_block,
+            blocks: self.graph,
+            same_block: pectin_air_same_block,
         })
     }
 
@@ -88,18 +93,17 @@ impl<'a> Calls<'a> {
         if let Some(slot @ 0..16) = effects.slot {
             info.texture_dim[slot as usize] = effects.dimension;
         }
-        // SAFETY: The translator exclusively holds the initialized flag.
-        unsafe { *self.gradients |= effects.gradients };
+        self.gradients |= effects.gradients;
     }
 
     pub(crate) fn subgroups(&mut self, used: bool) {
-        // SAFETY: The shader's flag is initialized and exclusively held.
-        unsafe { *self.subgroups |= used };
+        self.subgroups |= used;
     }
 }
 
 // SAFETY: Each Mesa adapter acts synchronously on the current shader.
 unsafe extern "C" {
+    fn pectin_air_same_block<'a>(graph: *mut c_void, block: Block<'a>, value: Def<'a>) -> bool;
     fn pectin_nir_demote(b: Builder<'_>);
     fn pectin_nir_workgroup_fence(b: Builder<'_>);
     fn pectin_nir_writes_memory(b: Builder<'_>);

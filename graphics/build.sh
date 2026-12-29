@@ -65,7 +65,7 @@ install -m 644 "$RUST_LIBS/graphics-metal/libpectin_graphics_metal_device.a" "$O
 LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   LLVM_INC="$("$LLVM_CONFIG" --includedir)"
   [[ "$ARCH" == arm64 ]] || LLVM_INC="$PROJECT/build/llvm/x86_64/include -I$PROJECT/build/llvm/source/llvm/include"
-  "$CC" $CFLAGS -I$LLVM_INC -c "$ROOT/compiler/air2nir.c" -o "$OUT/obj/air2nir.o"
+  "$CC" $CFLAGS -I$LLVM_INC -c "$AIR_NATIVE/air_entry_abi.c" -o "$OUT/obj/air_entry_abi.o"
   "$CC" $CFLAGS -c "$AIR_NATIVE/air_math_abi.c" -o "$OUT/obj/air_math_abi.o"
   "$CC" $CFLAGS -c "$AIR_NATIVE/air_nir_abi.c" -o "$OUT/obj/air_nir_abi.o"
   # The clean-up pass pipeline, linked pass by pass (no PassBuilder). Same
@@ -75,7 +75,7 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   # Metal compute pipelines from AIR (the Metal plug-in links libair2nir.a)
   "$CC" $CFLAGS -c "$ROOT/compiler/mfcs.c" -o "$OUT/obj/mfcs.o"
   rm -f "$OUT/lib/libair2nir.a"
-  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air2nir.o" "$OUT/obj/air_math_abi.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
+  xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air_entry_abi.o" "$OUT/obj/air_math_abi.o" "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o" \
     "$RUST_LIBS/graphics-air/libpectin_graphics_air.a"
   install -m 644 "$RUST_LIBS/graphics-compiler/libpectin_graphics_compiler.a" "$OUT/lib/libpectin_graphics_compiler.a"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi

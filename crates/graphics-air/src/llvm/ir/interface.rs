@@ -12,10 +12,6 @@ use core::mem::offset_of;
 
 const _: () = {
     assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
-    assert!(size_of::<Interface>() == 96 && align_of::<Interface>() == 8);
-    assert!(offset_of!(Interface, offsets) == 16 && offset_of!(Interface, targets) == 48);
-    assert!(offset_of!(Interface, members) == 80 && offset_of!(Interface, stage) == 84);
-    assert!(offset_of!(Interface, int64) == 88 && offset_of!(Interface, per_sample) == 92);
     assert!(size_of::<Plan>() == 32 && align_of::<Plan>() == 8);
     assert!(offset_of!(Plan, location) == 8 && offset_of!(Plan, components) == 16);
     assert!(offset_of!(Plan, floating) == 24 && offset_of!(Plan, sample) == 27);

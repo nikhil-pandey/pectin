@@ -311,9 +311,10 @@ pub(crate) fn finish(
 // rejecting indirect calls the GPU cannot execute.
 pub(crate) fn prepare(
     job: &mut crate::llvm::translate::Translation<'_>,
+    declared: &mut [u64; crate::stitch::constants::LIMIT / 64],
 ) -> crate::llvm::translate::Result<()> {
     job.link()?;
-    job.specialize()?;
+    job.specialize(declared)?;
     job.inline_helpers()?;
     job.cleanup()
 }

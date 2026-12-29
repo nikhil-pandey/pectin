@@ -5,7 +5,7 @@ use crate::nir::{
     texture::{Call, Lookup},
 };
 
-// Checked against air2nir.h by the caller in air2nir.c.
+// Checked against air2nir.h in air_entry_abi.c.
 const RANGE: i32 = 0;
 const IMAGES: i32 = 2;
 

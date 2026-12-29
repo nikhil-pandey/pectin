@@ -132,9 +132,9 @@ pub(crate) fn binding(node: Value<'_>, output: bool) -> Option<Binding<'_>> {
 }
 
 // Stage indices are in the same order as air2nir::stage.
-const VERTEX: u32 = 0;
-const FRAGMENT: u32 = 1;
-const COMPUTE: u32 = 2;
+pub(crate) const VERTEX: u32 = 0;
+pub(crate) const FRAGMENT: u32 = 1;
+pub(crate) const COMPUTE: u32 = 2;
 const PARAM_UBO: u32 = 31;
 const CL_ARGUMENTS: u32 = 3;
 const THREADGROUP_BUFFERS: u32 = 31;
@@ -356,7 +356,7 @@ impl<'m> Error<'m> {
 
 // The caller initializes the stage, integer mode and buffer access flags.
 // The other fields accumulate in metadata order, including on failures.
-#[repr(C)]
+#[derive(Default)]
 pub(crate) struct Interface {
     pub uniform_args: u64,
     pub tg_mask: u32,

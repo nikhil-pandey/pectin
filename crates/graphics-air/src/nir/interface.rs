@@ -8,7 +8,7 @@ use crate::air2nir::{
     pointer::offset::Resource,
     texture::InlineSamplers,
 };
-use core::mem::offset_of;
+use core::{ffi::c_char, mem::offset_of, ptr::null};
 
 // mf_air_to_nir_linked zeroes the entire record before translating the
 // module. Only the current translator may access it until publication.
@@ -76,29 +76,47 @@ const _: () = {
     assert!(offset_of!(Info, arg_resources) == 440 && offset_of!(Info, arg_resource_count) == 696);
 };
 
-// SAFETY: air2nir.c consumes a checked binding plan synchronously and
+// SAFETY: air_entry_abi.c consumes a checked binding plan synchronously and
 // creates variables in the builder's shader. The original metadata string
 // stays in the borrowed LLVM module until the variable name is copied.
 unsafe extern "C" {
-    fn pectin_air_load_input<'a>(b: Builder<'a>, op: InputOp, plan: &Plan<'a>) -> Def<'a>;
-    fn pectin_air_output_variable<'a>(b: Builder<'a>, op: OutputOp, plan: &Plan<'a>) -> Local<'a>;
+    fn pectin_air_input_variable<'a>(
+        b: Builder<'a>,
+        op: InputOp,
+        plan: &Plan<'a>,
+        name: *const c_char,
+    ) -> Def<'a>;
+    fn pectin_air_create_output<'a>(
+        b: Builder<'a>,
+        op: OutputOp,
+        plan: &Plan<'a>,
+        name: *const c_char,
+    ) -> Local<'a>;
     fn pectin_air_store_clip<'a>(b: Builder<'a>, var: Local<'a>, value: Def<'a>, count: u32);
     fn pectin_air_shared_layout(b: Builder<'_>);
 }
 
 impl<'a> Builder<'a> {
     pub(crate) fn input(self, op: InputOp, plan: &Plan<'a>) -> Def<'a> {
+        let name = match op {
+            InputOp::Vertex => c"attr".as_ptr(),
+            InputOp::Flat | InputOp::Linear | InputOp::Smooth => {
+                plan.name.variable_name().map_or(null(), |s| s.as_ptr())
+            }
+            _ => null(),
+        };
         // SAFETY: The current signature supplied the checked scalar,
         // variable or framebuffer load and the shader owns its result.
-        let value = unsafe { pectin_air_load_input(self, op, plan) };
+        let value = unsafe { pectin_air_input_variable(self, op, plan, name) };
         assert!(!value.0.is_null());
         value
     }
 
     pub(crate) fn output(self, op: OutputOp, plan: &Plan<'a>) -> Local<'a> {
+        let name = plan.name.variable_name().map_or(null(), |s| s.as_ptr());
         // SAFETY: Binding validated the type, location and optional clip
         // length. An absent output never creates a variable.
-        let var = unsafe { pectin_air_output_variable(self, op, plan) };
+        let var = unsafe { pectin_air_create_output(self, op, plan, name) };
         assert!(!var.as_ptr().is_null());
         var
     }

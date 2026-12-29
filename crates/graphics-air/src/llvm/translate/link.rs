@@ -2,8 +2,8 @@
 //! definition may use fewer arguments than the Metal call site supplies.
 
 use super::{
-    Handle, LLVMCountBasicBlocks, LLVMGetFirstFunction, LLVMGetNamedFunction, LLVMGetNextFunction,
-    Linked, Module, Result, error_buffer,
+    ErrorBuffer, Handle, LLVMCountBasicBlocks, LLVMGetFirstFunction, LLVMGetNamedFunction,
+    LLVMGetNextFunction, Linked, Module, Result,
 };
 use crate::llvm::{
     LLVMCreateMemoryBufferWithMemoryRangeCopy, LLVMDisposeMemoryBuffer, LLVMDisposeModule,
@@ -150,10 +150,10 @@ unsafe fn describe(out: &mut Diagnostic<'_>, ty: Handle) {
 /// # Safety
 /// The caller owns the destination and supplies a used declaration in it.
 /// The matched descriptor has a live C name and readable nonempty bitcode
-/// when present. The exclusive error buffer belongs to ctx. Do not retain
-/// handles to declaration uses or module metadata across the link.
+/// when present. Do not retain handles to declaration uses or module
+/// metadata across the link.
 pub(super) unsafe fn import(
-    ctx: Handle,
+    error: &ErrorBuffer<'_>,
     module: &mut Module,
     decl: Handle,
     linked: &Linked,
@@ -162,8 +162,7 @@ pub(super) unsafe fn import(
     // SAFETY: The descriptor is independent of both LLVM modules.
     let name = unsafe { CStr::from_ptr(linked.name) }.to_bytes();
     let failure = |limit| {
-        // SAFETY: The first error borrows the exclusive context buffer.
-        let mut out = unsafe { error_buffer(ctx) };
+        let mut out = error.take().unwrap_or_default();
         out.push(b"linked function ");
         out.push(prefix(name, limit));
         out

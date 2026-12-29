@@ -1,4 +1,4 @@
-//! Subgroup builders and the tile publication cache shared with air2nir.c.
+//! Subgroup builders and the tile publication cache used during call emission.
 
 use super::{Builder, Def, Pred};
 #[cfg(feature = "comparison")]
@@ -119,6 +119,7 @@ impl<'a> Builder<'a> {
     }
 }
 
+#[derive(Default)]
 #[repr(C)]
 struct Publication {
     def: *mut c_void,
@@ -126,12 +127,22 @@ struct Publication {
     is_float: bool,
 }
 
+#[derive(Default)]
 #[repr(C)]
 pub(super) struct State {
     uniform_args: u64,
     scratch: u32,
     count: u32,
     published: [Publication; 16],
+}
+
+impl State {
+    pub(super) fn new(uniform_args: u64) -> Self {
+        Self {
+            uniform_args,
+            ..Self::default()
+        }
+    }
 }
 
 #[cfg(feature = "comparison")]

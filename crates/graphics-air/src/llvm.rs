@@ -193,22 +193,35 @@ impl<'m> Value<'m> {
         &values[..count]
     }
 
-    pub(super) fn string(self) -> Option<&'m [u8]> {
-        // SAFETY: LLVM owns the MDString's declared byte range for the life
-        // of the context. No method here can mutate a metadata string.
+    fn metadata_string(self) -> Option<(*const u8, u32)> {
+        // SAFETY: The type inquiry accepts any live value. Only a verified
+        // MDString reaches the data accessor.
         unsafe {
             if !self.present() || LLVMIsAMDString(self.0).is_null() {
                 return None;
             }
             let mut len = 0;
             let data = LLVMGetMDString(self.0, &mut len);
-            if data.is_null() {
-                return None;
-            }
-            // C compares metadata as strings, including for embedded NULs.
-            let bytes = slice::from_raw_parts(data, len as usize);
-            bytes.split(|&b| b == 0).next()
+            (!data.is_null()).then_some((data, len))
         }
+    }
+
+    pub(super) fn string(self) -> Option<&'m [u8]> {
+        let (data, len) = self.metadata_string()?;
+        // SAFETY: LLVM owns the MDString's declared byte range for the life
+        // of the context. No method here can mutate a metadata string.
+        let bytes = unsafe { slice::from_raw_parts(data, len as usize) };
+        // C compares metadata as strings, including for embedded NULs.
+        bytes.split(|&b| b == 0).next()
+    }
+
+    #[cfg(not(test))]
+    pub(crate) fn variable_name(self) -> Option<&'m CStr> {
+        let (data, _) = self.metadata_string()?;
+        // SAFETY: LLVMGetMDString exposes MDString::getString().data().
+        // LLVM's StringMapEntry appends a NUL to every key. Keep that
+        // terminator in the borrow while Mesa copies the variable name.
+        Some(unsafe { CStr::from_ptr(data.cast()) })
     }
 
     pub(super) fn int(self, default: i64) -> i64 {

@@ -33,7 +33,7 @@ type Lookup<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool, *mut Pointer) ->
 #[cfg(feature = "comparison")]
 type Seen<'m> = unsafe extern "C" fn(Handle, Value<'m>, bool) -> bool;
 
-// SAFETY: These air2nir.c adapters create, access and destroy a Mesa
+// SAFETY: These air_entry_abi.c adapters create, access and destroy a Mesa
 // pointer table. It records identities only, never dereferencing keys.
 unsafe extern "C" {
     fn pectin_air_pointer_table(ctx: Handle) -> Handle;

@@ -1,5 +1,5 @@
 //! Borrow the translator's value cache and save Mesa cursors. The cache
-//! owns each zero-initialized aval separately, so insertion never moves
+//! owns each zero-initialized record separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
 use super::{Builder, Def, Local, Pred, memory, pointer::RawAddress};
@@ -16,7 +16,6 @@ use crate::llvm::pointer::{Pointer, PrivateVariable};
 use crate::llvm::{
     Value,
     ir::{Instruction, constants::Global, gep, opcode},
-    translate,
 };
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::c_void;
@@ -45,25 +44,27 @@ struct Record<'a> {
 #[repr(transparent)]
 pub(crate) struct Entry<'a>(NonNull<Record<'a>>);
 
-#[repr(C)]
 pub(crate) struct Values<'a> {
-    ctx: Ptr,
+    graph: Ptr,
     pub(crate) b: Builder<'a>,
     layout: Ptr,
-    info: *mut Info,
-    private: *mut bool,
-    failed: *const bool,
+    info: &'a mut Info,
+    error: Option<Diagnostic<'a>>,
+    private: bool,
     pub(crate) int64: bool,
+    pub(super) base: Option<Def<'a>>,
+    pub(super) size: Option<Def<'a>>,
 }
 
-// air2nir.c stores scalar and pointer destinations in one list and
+// The graph stores scalar and pointer destinations in one list and
 // aggregate destinations in another. Only the latter contain an array.
+#[derive(Clone, Copy)]
 #[repr(C)]
 struct Phi<'a> {
     value: Value<'a>,
     var: Ptr,
-    which: Local<'a>,
-    nonnull: Local<'a>,
+    which: Ptr,
+    nonnull: Ptr,
 }
 
 #[derive(Clone, Copy)]
@@ -86,18 +87,12 @@ const _: () = {
     assert!(offset_of!(Raw, resource) == 212 && offset_of!(Raw, offset) == 216);
     assert!(offset_of!(Raw, nonnull) == 224 && offset_of!(Raw, private) == 232);
     assert!(offset_of!(Raw, candidates) == 240 && offset_of!(Raw, which) == 248);
-    type Native = Values<'static>;
-    assert!(size_of::<Native>() == 56 && align_of::<Native>() == 8);
-    assert!(offset_of!(Native, ctx) == 0 && offset_of!(Native, b) == 8);
-    assert!(offset_of!(Native, layout) == 16 && offset_of!(Native, info) == 24);
-    assert!(offset_of!(Native, private) == 32 && offset_of!(Native, failed) == 40);
-    assert!(offset_of!(Native, int64) == 48);
 };
 
 // Mesa alone interprets the cursor, including its possible padding.
 type Cursor = MaybeUninit<[u64; 2]>;
 
-// SAFETY: The air2nir.c adapters use the same shader and module throughout
+// SAFETY: The air_entry_abi.c adapters use the same shader and module throughout
 // each lookup. Only the translator owns the cache, and Mesa owns the shader.
 unsafe extern "C" {
     fn pectin_air_phi_local<'a>(
@@ -107,13 +102,12 @@ unsafe extern "C" {
         float: bool,
         aggregate: bool,
     ) -> Local<'a>;
-    fn pectin_air_record_phi<'a>(ctx: Ptr, v: Value<'a>, var: Local<'a>, which: Ptr, nonnull: Ptr);
-    fn pectin_air_record_struct_phi(ctx: Ptr, v: Value<'_>, vars: *const Ptr, count: u32);
-    fn pectin_air_phi<'a>(ctx: Ptr, aggregate: bool, index: u32) -> *const Phi<'a>;
-    fn pectin_air_cached<'a>(ctx: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
-    fn pectin_air_new<'a>(ctx: Ptr, v: Value<'a>, kind: u32) -> Entry<'a>;
-    fn pectin_air_imageblock_base(ctx: Ptr);
-    fn pectin_air_imageblock_size(ctx: Ptr, size: Def<'_>);
+    fn pectin_air_append_phi(graph: Ptr, phi: Phi<'_>, aggregate: bool, count: u32);
+    fn pectin_air_phis<'a>(graph: Ptr, aggregate: bool, count: &mut u32) -> *const Phi<'a>;
+    fn pectin_air_cached<'a>(graph: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
+    fn pectin_air_insert<'a>(graph: Ptr, v: Value<'a>, size: usize) -> Entry<'a>;
+    fn pectin_air_base_constant<'a>(b: Builder<'a>) -> Def<'a>;
+    fn pectin_air_set_base(value: Def<'_>, base: u32);
     fn pectin_air_private_array(b: Builder<'_>, words: u32) -> PrivateVariable;
     fn pectin_air_constant_table(b: Builder<'_>, bytes: *const u8, words: u32) -> PrivateVariable;
     fn pectin_air_constant_cursor(b: Builder<'_>, after: Ptr, saved: *mut Cursor);
@@ -135,15 +129,34 @@ impl<'a> Builder<'a> {
 }
 
 impl<'a> Values<'a> {
+    /// # Safety
+    /// The exclusive graph starts with its initialized Mesa builder. The
+    /// graph, LLVM layout and input module must stay live for this borrow.
+    pub(crate) unsafe fn new(
+        graph: Ptr,
+        layout: Ptr,
+        info: &'a mut Info,
+        error: Diagnostic<'a>,
+    ) -> Self {
+        Self {
+            graph,
+            b: Builder(graph, core::marker::PhantomData),
+            layout,
+            info,
+            error: Some(error),
+            private: false,
+            int64: false,
+            base: None,
+            size: None,
+        }
+    }
+
     pub(crate) fn failed(&self) -> bool {
-        // SAFETY: The translator lends its initialized failure flag.
-        unsafe { *self.failed }
+        self.error.is_none()
     }
 
     pub(crate) fn error(&mut self) -> Diagnostic<'_> {
-        // SAFETY: The exclusive borrow protects this context and its error
-        // buffer. A previous diagnostic causes an empty buffer to be lent.
-        unsafe { translate::error_buffer(self.ctx) }
+        self.error.take().unwrap_or_default()
     }
 
     pub(crate) fn phi_local(&self, width: u32, shape: Shape, aggregate: bool) -> Option<Local<'a>> {
@@ -163,11 +176,15 @@ impl<'a> Values<'a> {
         which: Option<Local<'a>>,
         nonnull: Option<Local<'a>>,
     ) {
-        let which = which.map_or(null_mut(), Local::as_ptr);
-        let nonnull = nonnull.map_or(null_mut(), Local::as_ptr);
+        let phi = Phi {
+            value: v,
+            var: var.as_ptr(),
+            which: which.map_or(null_mut(), Local::as_ptr),
+            nonnull: nonnull.map_or(null_mut(), Local::as_ptr),
+        };
         // SAFETY: Every present local belongs to this shader and stays
         // live through the incoming edge pass. Missing locals are null.
-        unsafe { pectin_air_record_phi(self.ctx, v, var, which, nonnull) };
+        unsafe { pectin_air_append_phi(self.graph, phi, false, 0) };
     }
 
     pub(crate) fn record_struct_phi(
@@ -182,49 +199,76 @@ impl<'a> Values<'a> {
             Some(count as usize)
         );
         let vars = locals.map(|var| var.map_or(null_mut(), Local::as_ptr));
+        let phi = Phi {
+            value: v,
+            var: vars.as_ptr().cast_mut().cast(),
+            which: null_mut(),
+            nonnull: null_mut(),
+        };
         // SAFETY: The adapter copies exactly this prefix into the shader's
         // arena synchronously. Missing locals can only follow a prior error.
-        unsafe { pectin_air_record_struct_phi(self.ctx, v, vars.as_ptr(), count) };
+        unsafe { pectin_air_append_phi(self.graph, phi, true, count) };
     }
 
-    pub(crate) fn phi(&self, aggregate: bool, index: u32) -> Option<(Value<'a>, Destination<'a>)> {
-        // SAFETY: The checked entry is copied before any recursive lookup.
-        // Each recorded variable is shader-owned. Aggregate arrays have one
-        // slot per LLVM member, and neither list changes in the store pass.
-        unsafe {
-            let record = pectin_air_phi(self.ctx, aggregate, index).as_ref()?;
-            let value = record.value;
-            let dest = if aggregate {
-                let count = value.struct_types()?.len();
-                let members = if count == 0 {
-                    &[]
-                } else {
-                    core::slice::from_raw_parts(record.var.cast::<Local<'a>>(), count)
-                };
-                if members.iter().any(|var| var.optional().is_none()) {
-                    return None;
-                }
-                Destination::Struct(members)
+    /// # Safety
+    /// All destinations are registered. Never append to either native
+    /// array during the incoming-store pass, including recursive lookups.
+    pub(crate) unsafe fn phis(
+        &self,
+        aggregate: bool,
+    ) -> impl Iterator<Item = (Value<'a>, Destination<'a>)> + use<'a> {
+        let mut count = 0;
+        // SAFETY: The graph owns this initialized array. The adapter may
+        // return null for an empty list. No registration follows this read.
+        let records = unsafe {
+            let data = pectin_air_phis(self.graph, aggregate, &mut count);
+            if count == 0 {
+                &[]
             } else {
-                let var = Local::from_ptr(record.var);
-                if value.is_pointer() {
-                    Destination::Pointer(var, record.which.optional(), record.nonnull.optional())
+                core::slice::from_raw_parts(data, count as usize)
+            }
+        };
+        records.iter().copied().map_while(move |record| {
+            let value = record.value;
+            // SAFETY: Every recorded local is shader-owned. An aggregate
+            // has one slot per LLVM member. Missing locals follow an error.
+            let dest = unsafe {
+                if aggregate {
+                    let count = value.struct_types()?.len();
+                    let members = if count == 0 {
+                        &[]
+                    } else {
+                        core::slice::from_raw_parts(record.var.cast::<Local<'a>>(), count)
+                    };
+                    if members.iter().any(|var| var.optional().is_none()) {
+                        return None;
+                    }
+                    Destination::Struct(members)
                 } else {
-                    Destination::Scalar(var)
+                    let var = Local::from_ptr(record.var);
+                    if value.is_pointer() {
+                        let local = |ptr: Ptr| (!ptr.is_null()).then(|| Local::from_ptr(ptr));
+                        Destination::Pointer(var, local(record.which), local(record.nonnull))
+                    } else {
+                        Destination::Scalar(var)
+                    }
                 }
             };
             Some((value, dest))
-        }
+        })
     }
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
         // SAFETY: A hit belongs to this shader and stays live through emission.
-        unsafe { pectin_air_cached(self.ctx, v) }
+        unsafe { pectin_air_cached(self.graph, v) }
     }
 
     pub(crate) fn create(&mut self, v: Value<'a>, kind: u32) -> Entry<'a> {
-        // SAFETY: The exclusive translator publishes a fresh zeroed record.
-        unsafe { pectin_air_new(self.ctx, v, kind) }
+        // SAFETY: The graph arena aligns the fresh allocation to at least
+        // eight bytes. All fields accept zero. No lookup precedes kind.
+        let entry = unsafe { pectin_air_insert(self.graph, v, size_of::<Record>()) };
+        self.edit(entry).kind = kind;
+        entry
     }
 
     fn read(&self, entry: Entry<'a>) -> &Record<'a> {
@@ -336,24 +380,28 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn info(&mut self) -> &mut Info {
-        // SAFETY: The current entry exclusively owns the initialized record.
-        // This borrow ends before any lookup or a native action on the context.
-        unsafe { &mut *self.info }
+        self.info
     }
 
     pub(crate) fn private_arrays(&self) -> bool {
-        // SAFETY: The translator always initializes the per-shader flag.
-        unsafe { *self.private }
+        self.private
     }
 
     pub(crate) fn imageblock_base(&mut self) {
-        // SAFETY: The context keeps the new shader constant through lowering.
-        unsafe { pectin_air_imageblock_base(self.ctx) }
+        // SAFETY: This shader owns the new constant until lowering.
+        self.base = Some(unsafe { pectin_air_base_constant(self.b) });
     }
 
     pub(crate) fn imageblock_size(&mut self, size: Def<'a>) {
-        // SAFETY: The builder created this two-component UBO load in the shader.
-        unsafe { pectin_air_imageblock_size(self.ctx, size) }
+        self.size = Some(size);
+    }
+
+    pub(crate) fn patch_imageblock(&self, offset: u32) {
+        if let Some(base) = self.base {
+            // SAFETY: Only the base creator above supplies this scalar
+            // constant. Patching precedes passes that replace definitions.
+            unsafe { pectin_air_set_base(base, offset) };
+        }
     }
 
     pub(crate) fn allocated_size(&self, inst: Instruction<'a>) -> u64 {
@@ -374,8 +422,7 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn mark_private(&mut self) {
-        // SAFETY: This only marks the current shader as using private storage.
-        unsafe { *self.private = true };
+        self.private = true;
     }
 
     pub(crate) fn resource_slot(

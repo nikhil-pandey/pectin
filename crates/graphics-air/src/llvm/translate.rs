@@ -6,9 +6,11 @@ mod link;
 
 use super::ir::specialize::Constants;
 use super::{Handle, Module, ParseError, Value};
-use crate::air2nir;
+use crate::air2nir::{self, interface::Varyings};
+use crate::nir::interface::Info;
 use crate::stitch::constants::LIMIT;
 use crate::storage::{self, Diagnostic, Storage};
+use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int};
 use core::marker::PhantomData;
 use core::ptr::null_mut;
@@ -35,30 +37,14 @@ unsafe extern "C" {
     fn LLVMAddAttributeAtIndex(function: Handle, index: u32, attribute: Handle);
 }
 
-// SAFETY: The diagnostic adapter in air2nir.c lends the exclusive buffer
-// only for the first error. The pass pipeline borrows the module synchronously.
+// SAFETY: The pass pipeline borrows the module synchronously.
 unsafe extern "C" {
-    fn pectin_air_error_buffer(ctx: Handle, size: &mut usize) -> *mut c_char;
     fn mf_air_run_cleanup_passes(module: Handle) -> c_int;
 }
 
-/// # Safety
-/// Lend a live native context and its error buffer exclusively for the
-/// returned borrow. An earlier failure must retain the first diagnostic.
-pub(crate) unsafe fn error_buffer<'a>(ctx: Handle) -> Diagnostic<'a> {
-    let mut size = 0;
-    // SAFETY: The context lends its output once, or null on a repeat failure.
-    let buffer = unsafe { pectin_air_error_buffer(ctx, &mut size) };
-    // SAFETY: The output covers size bytes and is exclusive for this borrow.
-    unsafe { storage::diagnostic(buffer, size) }
-}
-
-/// # Safety
-/// Lend an exclusive translator context and its output through this call.
-pub(super) unsafe fn report(ctx: Handle, message: &CStr) {
-    // SAFETY: The buffer is used once and released before returning.
-    unsafe { error_buffer(ctx) }.push(message.to_bytes());
-}
+// The first failure takes the caller's writer. All later diagnostics go
+// into an empty writer, including when the first one had zero capacity.
+type ErrorBuffer<'a> = Cell<Option<Diagnostic<'a>>>;
 
 #[repr(C)]
 struct Linked {
@@ -74,12 +60,11 @@ const _: () = {
 };
 
 pub(crate) struct Translation<'a> {
-    ctx: Handle,
+    error: &'a ErrorBuffer<'a>,
     device: Handle,
     name: &'a CStr,
     linked: &'a [Linked],
     constants: Option<&'a Constants>,
-    declared: *mut [u64; LIMIT / 64],
     module: Module,
 }
 
@@ -113,8 +98,7 @@ impl Translation<'_> {
         // SAFETY: The module and NUL-terminated function name are live.
         let entry = unsafe { LLVMGetNamedFunction(self.module.module, self.name.as_ptr()) };
         if entry.is_null() {
-            // SAFETY: The output belongs to this translation.
-            let mut message = unsafe { error_buffer(self.ctx) };
+            let mut message = self.error.take().unwrap_or_default();
             message.push(b"function ");
             message.push(self.name.to_bytes());
             message.push(b" not in module");
@@ -148,9 +132,7 @@ impl Translation<'_> {
                         continue;
                     };
                     if depth == 8 {
-                        // SAFETY: The context buffer is disjoint from the
-                        // module. The target name is read before any edit.
-                        let mut message = unsafe { error_buffer(self.ctx) };
+                        let mut message = self.error.take().unwrap_or_default();
                         message.push(b"visible function ");
                         message.push(link::prefix(target, 80));
                         message.push(b": linked functions call each other more than 8 levels deep");
@@ -169,7 +151,7 @@ impl Translation<'_> {
                 let Some((decl, linked)) = next else { break };
                 // SAFETY: The linked descriptor is independent of the module.
                 // Do not use any node or declaration handle after this edit.
-                unsafe { link::import(self.ctx, &mut self.module, decl, linked, serial) }?;
+                unsafe { link::import(self.error, &mut self.module, decl, linked, serial) }?;
                 serial = serial.wrapping_add(1);
                 progress = true;
             }
@@ -180,15 +162,10 @@ impl Translation<'_> {
         Ok(())
     }
 
-    pub(crate) fn specialize(&mut self) -> Result<()> {
-        // SAFETY: Only this operation accesses the native context's initialized
-        // declaration bitset. End the borrow before any further native calls.
-        let declared = unsafe { &mut *self.declared };
+    pub(crate) fn specialize(&mut self, declared: &mut [u64; LIMIT / 64]) -> Result<()> {
         self.module
             .specialize(self.constants, declared, || {
-                // SAFETY: The live context's error buffer is disjoint from the
-                // declaration bitset and all of the module's LLVM storage.
-                unsafe { error_buffer(self.ctx) }
+                self.error.take().unwrap_or_default()
             })
             .then_some(())
             .ok_or(None)
@@ -266,8 +243,7 @@ impl Translation<'_> {
     }
 
     fn unresolved(&self, name: &[u8], visible: bool) -> Result<()> {
-        // SAFETY: The caller's buffer is disjoint from the immutable name.
-        let mut message = unsafe { error_buffer(self.ctx) };
+        let mut message = self.error.take().unwrap_or_default();
         if visible {
             message.push(b"calls visible function ");
             message.push(link::prefix(name, 80));
@@ -280,44 +256,95 @@ impl Translation<'_> {
         Err(None)
     }
 
-    fn emit(&mut self) -> Result<Handle> {
-        let entry = self.entry()?;
-        let (stage, inputs, outputs) = air2nir::stage(&self.module, entry)?;
-        // SAFETY: The stage and both metadata operands belong to this
-        // entry. The adapter consumes them before the module is dropped.
+    fn emit(&self, info: &mut Info, vary: Option<&mut Varyings>, opencl: bool) -> Result<Handle> {
+        let function = self.entry()?;
+        let (stage, inputs, outputs) = air2nir::stage(&self.module, function)?;
+        let entry = super::ir::entry::Entry {
+            function,
+            stage,
+            inputs,
+            outputs,
+            opencl,
+        };
+        // SAFETY: The device and optional varying table belong to this
+        // translation. The shader and module outlive all emission operations.
         Ok(unsafe {
-            super::ir::entry::emit(
-                self.ctx,
+            entry.emit(
                 self.device,
-                self.name.as_ptr(),
-                entry,
-                stage,
-                inputs,
-                outputs,
+                self.name,
+                info,
+                vary,
+                self.error.take().unwrap_or_default(),
             )
         })
     }
 }
 
 /// # Safety
-/// ctx is an exclusive, initialized translator context. Supply readable
-/// bitcode, a C name and count live linked descriptors per air2nir.h.
-/// The device and optional constants obey mf_air_to_nir_linked's contract.
-/// Supply the disjoint, initialized declaration bitset in ctx's output info.
-/// No other code may access it during specialization.
-// SAFETY: Sole definition of mf_air_translate in air2nir.c.
+/// Meet mf_air_to_nir_linked's contract with no linked functions.
+// SAFETY: Sole implementation of the single-module entry in air2nir.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_translate(
-    ctx: Handle,
+unsafe extern "C" fn mf_air_to_nir(
     device: Handle,
     bitcode: *const u8,
     size: usize,
     name: *const c_char,
     constants: Option<&Constants>,
-    declared: *mut [u64; LIMIT / 64],
+    vary: Option<&mut Varyings>,
+    info: *mut Info,
+    error: *mut c_char,
+    capacity: usize,
+) -> Handle {
+    // SAFETY: A zero count permits the null descriptor array.
+    unsafe {
+        mf_air_to_nir_linked(
+            device,
+            bitcode,
+            size,
+            name,
+            constants,
+            core::ptr::null(),
+            0,
+            false,
+            vary,
+            info,
+            error,
+            capacity,
+        )
+    }
+}
+
+/// # Safety
+/// Supply a live device or null for offline compilation, readable bitcode,
+/// a C name and count live linked descriptors as in air2nir.h. Constants
+/// and linked inputs remain immutable. The optional initialized varying
+/// table, writable info record and diagnostic buffer of capacity bytes
+/// must be disjoint from the inputs and exclusively lent until return.
+// SAFETY: Sole implementation of the linked-module entry in air2nir.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_air_to_nir_linked(
+    device: Handle,
+    bitcode: *const u8,
+    size: usize,
+    name: *const c_char,
+    constants: Option<&Constants>,
     linked: *const Linked,
     count: u32,
+    opencl: bool,
+    vary: Option<&mut Varyings>,
+    info: *mut Info,
+    error: *mut c_char,
+    capacity: usize,
 ) -> Handle {
+    // SAFETY: Zero initializes every scalar, flag and array, including
+    // padding in the caller's C record. Clear both outputs before parsing.
+    let (info, error) = unsafe {
+        info.write_bytes(0, 1);
+        (
+            &mut *info,
+            Cell::new(Some(storage::diagnostic(error, capacity))),
+        )
+    };
     // SAFETY: Empty inputs may use null. Nonempty ranges and name are
     // supplied by the caller and borrowed only during translation.
     let (bytes, name, linked) = unsafe {
@@ -342,23 +369,21 @@ unsafe extern "C" fn mf_air_translate(
         })
         .and_then(|module| {
             let mut job = Translation {
-                ctx,
+                error: &error,
                 device,
                 name,
                 constants,
-                declared,
                 linked,
                 module,
             };
-            air2nir::prepare(&mut job)?;
-            job.emit()
+            air2nir::prepare(&mut job, &mut info.function_constants)?;
+            job.emit(info, vary, opencl)
         });
     match result {
         Ok(shader) => shader,
         Err(message) => {
             if let Some(message) = message {
-                // SAFETY: This writes a static diagnostic to the caller's buffer.
-                unsafe { report(ctx, message) };
+                error.take().unwrap_or_default().push(message.to_bytes());
             }
             null_mut()
         }

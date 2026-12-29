@@ -104,7 +104,7 @@ mod imageblock;
 #[cfg(not(test))]
 mod instruction;
 #[cfg(not(test))]
-mod interface;
+pub(crate) mod interface;
 #[cfg(not(test))]
 pub(crate) use instruction::vector_width;
 #[cfg(not(test))]

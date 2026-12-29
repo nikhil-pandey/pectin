@@ -87,6 +87,7 @@ impl Drop for Storage {
 
 // Match snprintf's byte truncation, including non-UTF-8 AIR names. The caller
 // can supply an uninitialized buffer and only the message and NUL are written.
+#[derive(Default)]
 pub(crate) struct Diagnostic<'a>(&'a mut [MaybeUninit<u8>]);
 
 impl Diagnostic<'_> {
