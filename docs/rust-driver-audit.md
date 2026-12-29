@@ -13,8 +13,9 @@ GPIO events and floating-point operand selection. The [host converter and EL1](#
 now share A76 classification in Rust. The [display driver](#display-and-hdmi-audio) now assembles monitor
 timings in Rust. The native mailbox caller still reads and traverses EDID blocks.
 
-See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa) and
+See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa),
 [storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e)
+and [the hosted fixture changes](rust-retirement.md#changes-after-062db75)
 for revisions and checks. The source counts remain those of `78de17a`. All hardware workloads
 in this audit belong to the [final Pi pass](rust-migration.md#final-pi-verification) after the complete code
 migration and host integration.
@@ -111,7 +112,10 @@ The table already counts these functions.
   [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
   allowing an immediate retry on failure. [The transport](../platform/bcm2712/vc_mailbox.cpp) still moves
   words through the locked DMA buffer and logs failures. [The driver](../drivers/rtc/rtc_bcm2712.cpp) owns
-  the clock lock, IORTC registration and result translation. Check persistence and alarm behavior on the Pi.
+  the clock lock, IORTC registration and result translation. The [host fixture](../tests/drivers/rtc_rust.hpp)
+  replays 14 frames and maps two nulls to transport failures. The C++ reference still passes null pointers
+  to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
+  Check persistence and alarm behavior on the Pi.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
@@ -137,10 +141,12 @@ The table already counts these functions.
   routes fixed display requests through the Rust mailbox helper. Verify a runtime caller before porting the
   generic multi-tag parser.
 - **Display test interfaces.** At `15f0158`, the [display and scanout interfaces](../crates/driver-display/src/)
-  dropped seven unused or test exports and restricted five HDR, SDR and tint helpers to hosted builds. The
-  [Rust cases](../crates/driver-display/src/scanout/tests.rs) exercise channel blending and cursor clipping
-  directly. The [native fixture](../tests/drivers/scanout_host_test.cpp) keeps the C++ comparisons and exercises
-  the Rust redraw path through `Displays::give`.
+  dropped seven unused or test exports and restricted five HDR, SDR and tint helpers to hosted builds. After
+  `062db75`, [direct HDR cases](../crates/driver-display/src/scanout/tests/hdr.rs) replaced those five helpers.
+  Cases for [monitor identity](../crates/driver-display/src/tests.rs),
+  [pointer words and redraw state](../crates/driver-display/src/scanout/tests.rs) replaced the other three
+  test exports. Keep the [native HDR](../tests/drivers/hdr_test.cpp) and
+  [scanout](../tests/drivers/scanout_host_test.cpp) comparisons for the original calculations.
 - **Notifications.** [Rust](../crates/driver-display/src/hotplug.rs) selects a notification client
   slot and decides which registrations to reject, rights to release and callbacks to disarm.
   [`NotifyTable`](../drivers/display/display_hotplug.hpp) still owns the 16 records, applies changes under the
@@ -149,10 +155,8 @@ The table already counts these functions.
 - **Scanout.** [Rust](../crates/driver-display/src/scanout.rs) classifies the HVS latch result, computes plane
   pointer words, checks that the same job owns the slot across a GPU wait and checks redraw eligibility.
   [The driver](../drivers/display/display_bcm2712.cpp) still owns register access, barriers, plane publication,
-  locks, waits, surface retention and interrupts. Only [host builds](../crates/driver-display/src/scanout_ffi.rs)
-  export `pectin_scanout_pointer_word` and `pectin_scanout_stale` for the
-  [scanout fixture](../tests/drivers/scanout_host_test.cpp). Check missed flips, cursor movement and hot-plug
-  on two displays in the final Pi pass.
+  locks, waits, surface retention and interrupts. Check missed flips, cursor movement and hot-plug on two
+  displays in the final Pi pass.
 - **Register sequences.** The plans in [`Setup::apply_checked`](../drivers/display/descriptor_setup.hpp),
   [`preflight` and `execute`](../drivers/display/ordered_ops.hpp), [`valid` and `run`](../drivers/display/static_program.hpp)
   and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
@@ -169,7 +173,8 @@ The table already counts these functions.
   bounds in [`matches` and `valid_buffer`](../drivers/audio/hdmi_audio_iokit.cpp) only after checking stream
   identity. Keep the device clock, register waits, DMA ownership and engine callbacks native. Run the
   [formats](../tests/drivers/hdmi_formats_test.cpp) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
-  workloads, then check live rate changes and teardown.
+  workloads, then check live rate changes and teardown. The formats fixture exercises speaker layouts through
+  the production [rate parser](../crates/driver-audio/src/sink.rs) after retiring `pectin_audio_has_speakers`.
 
 ### Capture, decode and GPU
 
@@ -177,6 +182,9 @@ The table already counts these functions.
   exposure and gain, D-PHY rate lookup and UVC string checks. Six hosted exports retired. The
   [native fixture](../tests/drivers/cam_rp1_host_test.cpp) still checks the device interface and uses the
   [original BT.601 calculation](../drivers/camera/cam_rp1_regs.hpp) for comparison.
+  At `cf7bfa2`, the standby test moved to Rust, checking address `0x10` and failure at each sensor write.
+  Keep the [I²C and NV12 comparisons](rust-retirement.md#remaining-hosted-driver-helpers) for bus callbacks,
+  conversion against native color values and invalid inputs.
   [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
   and copy a compile-time base descriptor even on the Rust control path. Preserve the exact bytes, per-port
   identity and initialization order if moving this to `driver-camera`. Split the frame selection and timing
@@ -200,8 +208,10 @@ The table already counts these functions.
   once. [Native code](../drivers/gpu/v3d71_hw.cpp) supplies buffer bounds, authorizes access under the lock and
   retains pinning, cache maintenance, `run_pair` and interrupt completion. Review `is_pure_tile_scratch` and the
   counter deltas, elapsed-time ratios and clamping in [`update_perf_stats`](../drivers/gpu/v3d_service.cpp).
-  Preserve the first sample, counter rollback and overlapping renderer and tiler time. The
-  [GPU workload](../tests/drivers/gpu_host_test.cpp) exercises [diagnostic helpers](../drivers/gpu/diagnostics.hpp)
+  Preserve the first sample, counter rollback and overlapping renderer and tiler time.
+  [Rust cases](../crates/driver-gpu/src/tests.rs) cover wide addresses and lengths directly. The
+  [GPU workload](../tests/drivers/gpu_host_test.cpp) now checks native index mutations through the production
+  endpoint callback after retiring `pectin_gpu_resolve`. It exercises [diagnostic helpers](../drivers/gpu/diagnostics.hpp)
   too. Confirm a production caller before scheduling a separate port of those benchmark functions.
 
 ### Storage and networking
@@ -231,8 +241,10 @@ The table already counts these functions.
   transitions from changes in negotiated speed or duplex. [The driver](../drivers/ethernet/eth_rp1_macb.cpp)
   still reads the latch-low link bit twice, reconfigures the MAC and delivers link events. Keep
   [mbuf retirement](../drivers/ethernet/packets.hpp) under its existing owner.
-  Reuse the [ring](../tests/drivers/ethernet_host_test.cpp) and [interface](../tests/drivers/ethernet_interface_test.cpp)
-  workloads, then check a cable disconnect and reconnect.
+  The [ring and link fixture](../tests/drivers/ethernet_host_test.cpp) now keeps carrier up while checking mode
+  negotiation through `pectin_ethernet_link_change`. This replaced the hosted `pectin_ethernet_negotiated`.
+  Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
+  disconnect and reconnect in the final Pi pass.
 - **Bluetooth.** Rust decodes [HCD record headers](../crates/driver-bluetooth/src/hcd.rs), checks for truncation,
   matches Command Complete replies and builds [baud payloads](../crates/driver-bluetooth/src/h4.rs).
   [The driver](../drivers/bluetooth/bluetooth_cyw43455.cpp) retains aligned firmware reads, boot UART polling,

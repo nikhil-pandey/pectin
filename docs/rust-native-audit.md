@@ -93,7 +93,8 @@ the same destination, requests their submission receipts and decides whether to 
 A wait can retire earlier passes. The [adapter](../crates/graphics-compiler/src/shadow_ffi.rs) reads the pinned
 entry's dirty levels after that wait and updates them only after a successful fill.
 [`mfcs.c`](../graphics/compiler/mfcs.c) owns the lock, storage pins, atomic receipt reads, storage waits and
-TFU submissions. The separate `shadow_acquire_step` callback still needs review.
+TFU submissions. At `062db75`, the original `rp_copy_step` callback returned to the same file under `#if 0`.
+It is dormant and available for upstream comparison. The separate `shadow_acquire_step` callback remains active.
 
 The following ranges identify consecutive groups of definitions in source order at the baseline. They include
 both the remaining decisions and the native code that applies decisions already made by Rust.
@@ -206,8 +207,11 @@ the function body. Many wrappers still perform work around that call. Review tho
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
 `append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
 [native fixture](../tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
-stopped needing these four wrappers. The other three
-[hosted streaming wrappers](../crates/kernel-keystore/native/identity.hpp) still serve the identity workload.
+stopped needing these four wrappers. The [identity workload](../tests/drivers/keystore_identity_test.cpp)
+has since dropped the other three wrappers. The C++ reference and
+[Rust unit test](../crates/kernel-keystore/src/sha256.rs) run the same three fixed vectors directly.
+The [identity adapter](../crates/kernel-keystore/native/identity.hpp)
+retains the input and result layout checks and calls `pectin_keystore_derive_keys` for the shared cases.
 
 At `8c2e527`, [camera](../crates/driver-camera/src/tests.rs) and [SDHCI](../crates/driver-sdhci/src/tests.rs)
 cases moved to five direct Rust tests. The [native driver audit](rust-driver-audit.md#capture-decode-and-gpu)
@@ -215,8 +219,9 @@ tracks the remaining camera and GPU boundaries. See [storage and networking](rus
 for the NVMe and SDHCI decisions and the Ethernet, Bluetooth and Wi-Fi callers selected after `fb64a6e`.
 
 For [RTC](rust-driver-audit.md#firmware-power-and-expansion), Rust calls the mailbox transport directly.
-The [four separate exports](../crates/driver-rtc/src/ffi.rs) for register validation, request construction,
-reply parsing and write evaluation remain available to [host fixtures](../tests/drivers/rtc_rust.hpp).
+At `e0cfc4c`, [direct Rust tests](../crates/driver-rtc/src/tests.rs) replaced the register validation, request
+construction and write evaluation exports. The [host fixture](../tests/drivers/rtc_rust.hpp) has since dropped
+`pectin_rtc_response` too. It now supplies replies through the production sample and update operations.
 
 ## Retained comparisons
 
@@ -251,6 +256,14 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   Metal targets passed uncached in default, optimized and native sanitizer builds. The Rust command,
   [original C++ tool](../graphics/metal/packaging/slice.cpp) and existing arm64e output matched across all
   32,090,352 bytes.
+- **V3D half precision.** [Rust](../crates/graphics-v3d/src/shader/nir.rs) follows uses of a widened value
+  through up to three absolute value, negate, saturate or move operations to find a comparison. The
+  [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) exposes one ALU use at a time through
+  `pectin_half_next_use`. It retains opcode names, use lists and exact flag updates. The
+  [prepared shader](../tests/graphics/test_prepared.c), [compositor](../tests/graphics/test_mfws.c)
+  and offline diagnostic runs reached no qualifying traversal. A separate trace of 1,920 graphs matched
+  [the retained C implementation](../graphics/v3d/mfv3d_shader.c) on serialized NIR and 8,320 ordered visits
+  across 1,280 qualifying traversals. Check live rounding and cache reuse in the final Pi pass.
 - **V3D teardown.** At `39e83ec`, [`mf_device_finish`](../crates/graphics-v3d/src/device_ffi.rs) began calling
   [`free_cache`](../crates/graphics-v3d/src/shader/sys.rs) directly in Rust. After GPU use and compilation end,
   teardown drains the cache queue and frees the cache before destroying the compiler. The production ABI dropped
