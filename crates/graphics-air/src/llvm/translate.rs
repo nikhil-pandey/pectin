@@ -2,9 +2,11 @@
 //! passes and linking can invalidate LLVM values, so resolve the entry again
 //! after each round of edits and borrow stage metadata only at the end.
 
-use super::{Handle, Module, ParseError, Value, ir::specialize::mf_air_static_init_evaluated};
+use super::ir::specialize::Constants;
+use super::{Handle, Module, ParseError, Value};
 use crate::air2nir;
-use crate::storage::Storage;
+use crate::stitch::constants::LIMIT;
+use crate::storage::{self, Diagnostic, Storage};
 use core::ffi::{CStr, c_char, c_int};
 use core::marker::PhantomData;
 use core::ptr::null_mut;
@@ -34,7 +36,7 @@ unsafe extern "C" {
 unsafe extern "C" {
     fn pectin_air_set_module(ctx: Handle, module: Handle);
     fn pectin_air_missing_function(ctx: Handle, name: *const c_char);
-    pub(super) fn pectin_air_error(ctx: Handle, message: *const c_char);
+    fn pectin_air_error_buffer(ctx: Handle, size: &mut usize) -> *mut c_char;
     fn LLVMGetFirstUse(value: Handle) -> Handle;
     fn pectin_air_link_depth(ctx: Handle, name: *const c_char);
     fn pectin_air_link(
@@ -44,7 +46,6 @@ unsafe extern "C" {
         linked: &Linked,
         serial: u32,
     ) -> bool;
-    fn pectin_air_specialize(ctx: Handle, constants: Handle) -> bool;
     fn mf_air_run_cleanup_passes(module: Handle) -> c_int;
     fn LLVMGetSection(function: Handle) -> *const c_char;
     fn pectin_air_unresolved(ctx: Handle, name: *const c_char, visible: bool);
@@ -57,6 +58,24 @@ unsafe extern "C" {
         inputs: Handle,
         outputs: Handle,
     ) -> Handle;
+}
+
+/// # Safety
+/// Lend a live native context and its error buffer exclusively for the
+/// returned borrow. An earlier failure must retain the first diagnostic.
+unsafe fn error_buffer<'a>(ctx: Handle) -> Diagnostic<'a> {
+    let mut size = 0;
+    // SAFETY: The context lends its output once, or null on a repeat failure.
+    let buffer = unsafe { pectin_air_error_buffer(ctx, &mut size) };
+    // SAFETY: The output covers size bytes and is exclusive for this borrow.
+    unsafe { storage::diagnostic(buffer, size) }
+}
+
+/// # Safety
+/// Lend an exclusive translator context and its output through this call.
+pub(super) unsafe fn report(ctx: Handle, message: &CStr) {
+    // SAFETY: The buffer is used once and released before returning.
+    unsafe { error_buffer(ctx) }.push(message.to_bytes());
 }
 
 #[repr(C)]
@@ -77,7 +96,8 @@ pub(crate) struct Translation<'a> {
     device: Handle,
     name: &'a CStr,
     linked: &'a [Linked],
-    constants: Handle,
+    constants: Option<&'a Constants>,
+    declared: *mut [u64; LIMIT / 64],
     module: Module,
 }
 
@@ -162,9 +182,15 @@ impl Translation<'_> {
     }
 
     pub(crate) fn specialize(&mut self) -> Result<()> {
-        // SAFETY: Caller lends initialized constant rows and the native
-        // adapter writes the declaration bitset of this exclusive context.
-        unsafe { pectin_air_specialize(self.ctx, self.constants) }
+        // SAFETY: Only this operation accesses the native context's initialized
+        // declaration bitset. End the borrow before any further native calls.
+        let declared = unsafe { &mut *self.declared };
+        self.module
+            .specialize(self.constants, declared, || {
+                // SAFETY: The live context's error buffer is disjoint from the
+                // declaration bitset and all of the module's LLVM storage.
+                unsafe { error_buffer(self.ctx) }
+            })
             .then_some(())
             .ok_or(None)
     }
@@ -196,15 +222,13 @@ impl Translation<'_> {
     pub(crate) fn cleanup(&mut self) -> Result<()> {
         // SAFETY: The pass pipeline has exclusive access. Only after it
         // returns do we inspect the surviving constructors and declarations.
-        unsafe {
-            if mf_air_run_cleanup_passes(self.module.module) == 0 {
-                return Err(Some(c"LLVM passes failed"));
-            }
-            if !mf_air_static_init_evaluated(self.module.module) {
-                return Err(Some(
-                    c"function-constant initialiser (air.static_init) not evaluated",
-                ));
-            }
+        if unsafe { mf_air_run_cleanup_passes(self.module.module) } == 0 {
+            return Err(Some(c"LLVM passes failed"));
+        }
+        if !self.module.static_init_evaluated() {
+            return Err(Some(
+                c"function-constant initialiser (air.static_init) not evaluated",
+            ));
         }
         self.check_calls()
     }
@@ -273,6 +297,8 @@ impl Translation<'_> {
 /// ctx is an exclusive, initialized translator context. Supply readable
 /// bitcode, a C name and count live linked descriptors per air2nir.h.
 /// The device and optional constants obey mf_air_to_nir_linked's contract.
+/// Supply the disjoint, initialized declaration bitset in ctx's output info.
+/// No other code may access it during specialization.
 // SAFETY: Sole definition of mf_air_translate in air2nir.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_translate(
@@ -281,7 +307,8 @@ unsafe extern "C" fn mf_air_translate(
     bitcode: *const u8,
     size: usize,
     name: *const c_char,
-    constants: Handle,
+    constants: Option<&Constants>,
+    declared: *mut [u64; LIMIT / 64],
     linked: *const Linked,
     count: u32,
 ) -> Handle {
@@ -315,6 +342,7 @@ unsafe extern "C" fn mf_air_translate(
                 device,
                 name,
                 constants,
+                declared,
                 linked,
                 module,
             };
@@ -326,7 +354,7 @@ unsafe extern "C" fn mf_air_translate(
         Err(message) => {
             if let Some(message) = message {
                 // SAFETY: This writes a static diagnostic to the caller's buffer.
-                unsafe { pectin_air_error(ctx, message.as_ptr()) };
+                unsafe { report(ctx, message) };
             }
             null_mut()
         }

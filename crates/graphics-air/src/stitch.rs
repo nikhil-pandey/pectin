@@ -7,11 +7,10 @@ mod types;
 
 use crate::llvm::{MAX_OPS, Module, Value};
 use crate::metadata::VOID;
-use crate::storage::{OutOfMemory, Storage};
+use crate::storage::{Diagnostic, OutOfMemory, Storage};
 use constants::Declaration;
 use core::ffi::c_int;
-use core::fmt::{self, Write};
-use core::mem::MaybeUninit;
+use core::fmt::Write;
 use ffi::Blob;
 
 enum Error<'m> {
@@ -37,21 +36,7 @@ impl From<OutOfMemory> for Error<'_> {
 
 type Result<'m, T> = core::result::Result<T, Error<'m>>;
 
-// Match snprintf's byte truncation, including non-UTF-8 AIR names. The caller
-// can supply an uninitialized buffer and only the message and NUL are written.
-struct Diagnostic<'a>(&'a mut [MaybeUninit<u8>]);
-
 impl Diagnostic<'_> {
-    fn push(&mut self, bytes: &[u8]) {
-        if !self.0.is_empty() {
-            let count = bytes.len().min(self.0.len() - 1);
-            let (prefix, rest) = core::mem::take(&mut self.0).split_at_mut(count);
-            prefix.write_copy_of_slice(&bytes[..count]);
-            rest[0].write(0);
-            self.0 = rest;
-        }
-    }
-
     fn report(&mut self, error: Error<'_>) -> c_int {
         match error {
             Error::Memory => self.push(b"out of memory"),
@@ -115,13 +100,6 @@ impl Diagnostic<'_> {
             }
         }
         -1
-    }
-}
-
-impl Write for Diagnostic<'_> {
-    fn write_str(&mut self, text: &str) -> fmt::Result {
-        self.push(text.as_bytes());
-        Ok(())
     }
 }
 

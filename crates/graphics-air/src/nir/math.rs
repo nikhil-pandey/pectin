@@ -1,11 +1,9 @@
 //! Mesa and AIR boundaries for the arithmetic builders in air_math.h.
 
 use super::{Builder, Def, Pred};
-use crate::math;
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::ptr::null_mut;
-use core::slice;
 
 pub(crate) const MAX_COMPONENTS: usize = 16;
 
@@ -204,10 +202,10 @@ impl<'a> Builder<'a> {
     pub(crate) fn if_then(self, cond: Pred<'a>, body: impl FnOnce()) {
         assert_eq!(cond.components(), 1);
         // SAFETY: The condition belongs to this builder and is scalar.
-        let join = unsafe { mf_if_begin(self, cond) };
+        let join = unsafe { if_begin(self, cond) };
         body();
         // SAFETY: Nested control flow closes before returning to this join.
-        unsafe { mf_if_end(self, join) };
+        unsafe { if_end(self, join) };
     }
 
     pub(crate) fn loop_until(
@@ -216,14 +214,14 @@ impl<'a> Builder<'a> {
         body: impl FnOnce(Def<'a>),
     ) {
         // SAFETY: The builder is live throughout this balanced loop.
-        let mut state = unsafe { mf_loop_begin(self) };
+        let mut state = unsafe { loop_begin(self) };
         let (done, value) = test();
         assert_eq!(done.components(), 1);
         // SAFETY: This is the only break for this loop and uses its builder.
-        unsafe { mf_loop_break_if(self, &mut state, done) };
+        unsafe { loop_break_if(self, &mut state, done) };
         body(value);
         // SAFETY: The matching break initialized the exit block.
-        unsafe { mf_loop_end(self, &state) };
+        unsafe { loop_end(self, &state) };
     }
 
     // A compare-exchange loop has its test at the end of the body. In an
@@ -262,118 +260,9 @@ impl<'a> Builder<'a> {
 }
 
 /// # Safety
-/// Supply an exclusive builder, a NUL-terminated name and the first min(count, 3)
-/// readable operands of that AIR intrinsic, live in this shader throughout.
-// SAFETY: Sole definition of air_math.h's mf_air_math.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_math<'a>(
-    b: Builder<'a>,
-    op: *const c_char,
-    a: *const Def<'a>,
-    count: u32,
-    signed: bool,
-) -> *mut c_void {
-    if count == 0 {
-        return null_mut();
-    }
-    // SAFETY: The name and operand array are borrowed only for this call.
-    let op = unsafe { CStr::from_ptr(op) }.to_bytes();
-    let used = math::operand_count(op, count as usize);
-    // SAFETY: At most the first three caller-provided arguments are read.
-    let args = unsafe { slice::from_raw_parts(a, used) };
-    math::math(b, op, args, signed).map_or(null_mut(), |result| result.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder, a NUL-terminated name and count readable
-/// shader operands for calls with one or two arguments.
-// SAFETY: Sole definition of air_math.h's mf_air_precise_math.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_precise_math<'a>(
-    b: Builder<'a>,
-    op: *const c_char,
-    a: *const Def<'a>,
-    count: u32,
-) -> *mut c_void {
-    if !(1..=2).contains(&count) {
-        return null_mut();
-    }
-    // SAFETY: The caller provides a live string and at most two operands.
-    let op = unsafe { CStr::from_ptr(op) }.to_bytes();
-    // SAFETY: The operand array stays readable until the call returns.
-    let args = unsafe { slice::from_raw_parts(a, count as usize) };
-    math::precise_math(b, op, args).map_or(null_mut(), |result| result.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder, same-width shader operands and writable space
-/// for one nir_def pointer. The shader retains both results.
-// SAFETY: Sole definition of air_math.h's mf_air_remainder.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_remainder<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    y: Def<'a>,
-    quotient: *mut Def<'a>,
-) -> Def<'a> {
-    let (r, q) = math::remainder(b, x, y);
-    // SAFETY: The caller supplies aligned, writable output storage.
-    unsafe { quotient.write(q) };
-    r
-}
-
-/// # Safety
-/// Supply an exclusive builder and live integer operand in its shader.
-// SAFETY: Sole definition of air_math.h's mf_air_int_sat.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_int_sat<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    from_signed: bool,
-    to_signed: bool,
-    bits: u32,
-) -> Def<'a> {
-    assert!(int_width(bits));
-    math::int_sat(b, x, from_signed, to_signed, bits)
-}
-
-/// # Safety
-/// Supply an exclusive builder and live 32-bit float in its shader.
-// SAFETY: Sole definition of air_math.h's mf_air_float_to_int.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_float_to_int<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    round: c_char,
-    signed: bool,
-    bits: u32,
-) -> Def<'a> {
-    assert!(int_width(bits));
-    math::float_to_int(b, x, round.to_ne_bytes()[0], signed, bits)
-}
-
-/// # Safety
-/// Supply an exclusive builder and live 32-bit float in its shader.
-// SAFETY: Sole definition of air_math.h's mf_air_round_half.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_round_half<'a>(b: Builder<'a>, x: Def<'a>, round: c_char) -> Def<'a> {
-    math::round_half(b, x, round.to_ne_bytes()[0])
-}
-
-/// # Safety
-/// Supply an exclusive builder and live floating operand in its shader.
-// SAFETY: Sole definition of air_math.h's mf_air_gamma_sign.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_gamma_sign<'a>(b: Builder<'a>, x: Def<'a>) -> Def<'a> {
-    math::gamma_sign(b, x)
-}
-
-/// # Safety
 /// Supply an exclusive builder and a scalar predicate in the same shader.
-/// Pair with mf_if_end before leaving the enclosing control flow.
-// SAFETY: Sole definition of air_math.h's mf_if_begin.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void {
+/// Pair with if_end before leaving the enclosing control flow.
+unsafe fn if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void {
     // SAFETY: All fresh blocks are appended to this builder's implementation.
     // Structured flow instead uses Mesa's own control-flow stack.
     unsafe {
@@ -390,10 +279,8 @@ unsafe extern "C" fn mf_if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_v
 }
 
 /// # Safety
-/// Supply the builder and join from the innermost open mf_if_begin.
-// SAFETY: Sole definition of air_math.h's mf_if_end.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_if_end(b: Builder<'_>, join: *mut c_void) {
+/// Supply the builder and join from the innermost open if_begin.
+unsafe fn if_end(b: Builder<'_>, join: *mut c_void) {
     // SAFETY: Null denotes a structured if. Otherwise join is a live block
     // in this implementation and the body has no terminator yet.
     unsafe {
@@ -414,9 +301,7 @@ struct Loop {
 
 /// # Safety
 /// Supply an exclusive builder and follow air_math.h's loop protocol.
-// SAFETY: Sole definition of air_math.h's mf_loop_begin.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_loop_begin(b: Builder<'_>) -> Loop {
+unsafe fn loop_begin(b: Builder<'_>) -> Loop {
     // SAFETY: The new head belongs to the current implementation. Structured
     // builders keep the loop on Mesa's own stack.
     let head = unsafe {
@@ -437,11 +322,9 @@ unsafe extern "C" fn mf_loop_begin(b: Builder<'_>) -> Loop {
 }
 
 /// # Safety
-/// Supply the exclusive state from mf_loop_begin exactly once, the same live
+/// Supply the exclusive state from loop_begin exactly once, the same live
 /// builder and a scalar predicate from its shader.
-// SAFETY: Sole definition of air_math.h's mf_loop_break_if.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done: Pred<'a>) {
+unsafe fn loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done: Pred<'a>) {
     // SAFETY: This loop is open, and the body and exit belong to its builder.
     unsafe {
         if pectin_nir_structured(b) {
@@ -457,9 +340,7 @@ unsafe extern "C" fn mf_loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done
 
 /// # Safety
 /// Supply the builder and state for the innermost open loop after its break.
-// SAFETY: Sole definition of air_math.h's mf_loop_end.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_loop_end(b: Builder<'_>, state: &Loop) {
+unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
     // SAFETY: Both unstructured block pointers have been initialized and
     // retained by this implementation, or a structured loop is open.
     unsafe {
@@ -469,5 +350,175 @@ unsafe extern "C" fn mf_loop_end(b: Builder<'_>, state: &Loop) {
             pectin_nir_goto(b, state.head);
             pectin_nir_after_block(b, state.exit);
         }
+    }
+}
+
+// Direct probes of the arithmetic builders and balanced control-flow operations.
+#[cfg(feature = "comparison")]
+mod comparison {
+    use super::{
+        Builder, Def, Loop, Pred, if_begin, if_end, int_width, loop_begin, loop_break_if, loop_end,
+    };
+    use crate::math;
+    use core::ffi::{CStr, c_char, c_void};
+    use core::ptr::null_mut;
+    use core::slice;
+
+    /// # Safety
+    /// Supply an exclusive builder, a NUL-terminated name and the first min(count, 3)
+    /// readable operands of that AIR intrinsic, live in this shader throughout.
+    // SAFETY: Sole definition of air_math.h's mf_air_math.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_math<'a>(
+        b: Builder<'a>,
+        op: *const c_char,
+        a: *const Def<'a>,
+        count: u32,
+        signed: bool,
+    ) -> *mut c_void {
+        if count == 0 {
+            return null_mut();
+        }
+        // SAFETY: The name and operand array are borrowed only for this call.
+        let op = unsafe { CStr::from_ptr(op) }.to_bytes();
+        let used = math::operand_count(op, count as usize);
+        // SAFETY: At most the first three caller-provided arguments are read.
+        let args = unsafe { slice::from_raw_parts(a, used) };
+        math::math(b, op, args, signed).map_or(null_mut(), |result| result.0)
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder, a NUL-terminated name and count readable
+    /// shader operands for calls with one or two arguments.
+    // SAFETY: Sole definition of air_math.h's mf_air_precise_math.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_precise_math<'a>(
+        b: Builder<'a>,
+        op: *const c_char,
+        a: *const Def<'a>,
+        count: u32,
+    ) -> *mut c_void {
+        if !(1..=2).contains(&count) {
+            return null_mut();
+        }
+        // SAFETY: The caller provides a live string and at most two operands.
+        let op = unsafe { CStr::from_ptr(op) }.to_bytes();
+        // SAFETY: The operand array stays readable until the call returns.
+        let args = unsafe { slice::from_raw_parts(a, count as usize) };
+        math::precise_math(b, op, args).map_or(null_mut(), |result| result.0)
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder, same-width shader operands and writable space
+    /// for one nir_def pointer. The shader retains both results.
+    // SAFETY: Sole definition of air_math.h's mf_air_remainder.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_remainder<'a>(
+        b: Builder<'a>,
+        x: Def<'a>,
+        y: Def<'a>,
+        quotient: *mut Def<'a>,
+    ) -> Def<'a> {
+        let (r, q) = math::remainder(b, x, y);
+        // SAFETY: The caller supplies aligned, writable output storage.
+        unsafe { quotient.write(q) };
+        r
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and live integer operand in its shader.
+    // SAFETY: Sole definition of air_math.h's mf_air_int_sat.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_int_sat<'a>(
+        b: Builder<'a>,
+        x: Def<'a>,
+        from_signed: bool,
+        to_signed: bool,
+        bits: u32,
+    ) -> Def<'a> {
+        assert!(int_width(bits));
+        math::int_sat(b, x, from_signed, to_signed, bits)
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and live 32-bit float in its shader.
+    // SAFETY: Sole definition of air_math.h's mf_air_float_to_int.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_float_to_int<'a>(
+        b: Builder<'a>,
+        x: Def<'a>,
+        round: c_char,
+        signed: bool,
+        bits: u32,
+    ) -> Def<'a> {
+        assert!(int_width(bits));
+        math::float_to_int(b, x, round.to_ne_bytes()[0], signed, bits)
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and live 32-bit float in its shader.
+    // SAFETY: Sole definition of air_math.h's mf_air_round_half.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_round_half<'a>(
+        b: Builder<'a>,
+        x: Def<'a>,
+        round: c_char,
+    ) -> Def<'a> {
+        math::round_half(b, x, round.to_ne_bytes()[0])
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and live floating operand in its shader.
+    // SAFETY: Sole definition of air_math.h's mf_air_gamma_sign.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_gamma_sign<'a>(b: Builder<'a>, x: Def<'a>) -> Def<'a> {
+        math::gamma_sign(b, x)
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and a scalar predicate in the same shader.
+    /// Pair with mf_if_end before leaving the enclosing control flow.
+    // SAFETY: Sole definition of air_math.h's mf_if_begin.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void {
+        // SAFETY: The fixture supplies the matching builder and control-flow state.
+        unsafe { if_begin(b, cond) }
+    }
+
+    /// # Safety
+    /// Supply the builder and join from the innermost open mf_if_begin.
+    // SAFETY: Sole definition of air_math.h's mf_if_end.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_if_end(b: Builder<'_>, join: *mut c_void) {
+        // SAFETY: The fixture supplies the matching builder and control-flow state.
+        unsafe { if_end(b, join) }
+    }
+
+    /// # Safety
+    /// Supply an exclusive builder and follow air_math.h's loop protocol.
+    // SAFETY: Sole definition of air_math.h's mf_loop_begin.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_loop_begin(b: Builder<'_>) -> Loop {
+        // SAFETY: The fixture supplies the matching builder and control-flow state.
+        unsafe { loop_begin(b) }
+    }
+
+    /// # Safety
+    /// Supply the exclusive state from mf_loop_begin exactly once, the same live
+    /// builder and a scalar predicate from its shader.
+    // SAFETY: Sole definition of air_math.h's mf_loop_break_if.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_loop_break_if<'a>(b: Builder<'a>, state: &mut Loop, done: Pred<'a>) {
+        // SAFETY: The fixture supplies the matching builder and control-flow state.
+        unsafe { loop_break_if(b, state, done) }
+    }
+
+    /// # Safety
+    /// Supply the builder and state for the innermost open loop after its break.
+    // SAFETY: Sole definition of air_math.h's mf_loop_end.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_loop_end(b: Builder<'_>, state: &Loop) {
+        // SAFETY: The fixture supplies the matching builder and control-flow state.
+        unsafe { loop_end(b, state) }
     }
 }

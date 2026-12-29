@@ -52,6 +52,7 @@ static void compare_constants(LLVMModuleRef source, const struct mf_air_constant
     struct fc_context rust = { .mod = LLVMCloneModule(source) };
     bool ok = specialize(&c, fc);
     uint64_t declared[2] = {0};
+#if 0 /* Previous comparison reconstructed the message from a status code. */
     struct mf_air_specialization r = mf_air_specialize(rust.mod, fc, declared);
     assert(ok == (r.status == MF_AIR_FC_DONE));
     assert(!memcmp(info.function_constants, declared, sizeof(declared)));
@@ -76,6 +77,12 @@ static void compare_constants(LLVMModuleRef source, const struct mf_air_constant
         break;
     }
     }
+#endif
+    bool result = mf_air_specialize(rust.mod, fc, declared, rust.error, sizeof(rust.error));
+    assert(ok == result);
+    assert(!memcmp(info.function_constants, declared, sizeof(declared)));
+    if (result)
+        compare_predicates(rust.mod);
     assert(!strcmp(c.error, rust.error));
     assert(static_init_evaluated(&c) == mf_air_static_init_evaluated(rust.mod));
     char *expected = LLVMPrintModuleToString(c.mod);

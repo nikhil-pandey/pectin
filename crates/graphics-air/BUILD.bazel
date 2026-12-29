@@ -98,13 +98,13 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The standalone reflection and lowering workloads check pointer walks and stores.
+# Standalone reflection, lowering and math fixtures compare individual operations.
 rust_static_library(
-    name = "pointer_test",
+    name = "comparison",
     testonly = True,
     srcs = AIR_SRCS,
-    crate_features = ["pointer-test"],
-    crate_name = "pectin_graphics_pointer_test",
+    crate_features = ["comparison"],
+    crate_name = "pectin_graphics_air_comparison",
     edition = "2024",
     rustc_flags = AIR_FLAGS,
 )
@@ -136,12 +136,12 @@ rust_static_library(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":bc_test", ":graphics-air", ":pointer_test", ":reflect_test"],
+    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":bc_test", ":graphics-air", ":pointer_test", ":reflect_test"],
+    targets = [":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
 )
 
 test_suite(

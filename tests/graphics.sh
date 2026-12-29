@@ -83,16 +83,16 @@ done
         //tests/graphics:queue_c //tests/graphics:queue_rust
 )
 
-# Link private pointer checks, compositor expressions and shader preparation passes only into
+# Link private AIR operations, compositor expressions and shader preparation passes only into
 # the host workloads that compare them against the native implementations.
 (
     cd "$root"
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:pointer_test //crates/graphics-compositor:comparison //crates/graphics-v3d:prepared_test
+        //crates/graphics-air:comparison //crates/graphics-compositor:comparison //crates/graphics-v3d:prepared_test
 )
-pointer_libs=(bazel-bin/crates/graphics-air/libpectin_graphics_pointer_test.a "$out"/obj/air_{math,nir}_abi.o)
+air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
 # The compositor comparison also exercises expressions below the complete shader entry points.
 xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
@@ -107,8 +107,8 @@ llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
     air_libs=("$out/lib/libair2nir.a")
-    if [[ "$name" == air_lower ]]; then
-        air_libs=("${pointer_libs[@]}")
+    if [[ "$name" == air_lower || "$name" == math_nir ]]; then
+        air_libs=("${air_comparison[@]}")
     fi
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
         "$root/tests/graphics/test_$name.c" -o "$name" "${air_libs[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}"
@@ -150,7 +150,7 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
 
 xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
     "$root/tests/graphics/reflect/reflect_parity.c" "$root/tests/graphics/reflect/fixtures.c" -o reflect_parity \
-    "${pointer_libs[@]}" \
+    "${air_comparison[@]}" \
     "$out/lib/libpectin_mesa.a" "$out/lib/libpectin_graphics_compiler.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 ./reflect_parity "${reflection_modules[@]}" fc_null_fragment.bc pointer_walks.bc \

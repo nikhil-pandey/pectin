@@ -8,7 +8,7 @@ use crate::air2nir::{flow, pointer};
 use crate::llvm::{
     Module,
     pointer::{Cache, Pointer},
-    translate::pectin_air_error,
+    translate::report,
 };
 use crate::nir::{Builder, Local, PointerStore};
 use core::marker::PhantomData;
@@ -229,7 +229,7 @@ impl<'a> Emitter<'a> {
             Ok(phi) => phi,
             Err(message) => {
                 // SAFETY: The diagnostic is static and the context is live.
-                unsafe { pectin_air_error(self.ctx, message.as_ptr()) };
+                unsafe { report(self.ctx, message) };
                 return false;
             }
         };
@@ -332,7 +332,7 @@ impl<'a> Emitter<'a> {
                     // with addresses and locals from this shader. A lookup
                     // may have set the first error while returning a value.
                     if ready && let Err(message) = store.assume_init().emit(self.builder) {
-                        pectin_air_error(self.ctx, message.as_ptr());
+                        report(self.ctx, message);
                         return false;
                     }
                     if !ok {

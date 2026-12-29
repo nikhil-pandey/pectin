@@ -32,29 +32,11 @@ _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkO
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
                "LLVM global linkage");
 
-/* Specialization mutates the caller's module before globalopt. Only
- * initialized rows of the optional constants are read. On failure the name
- * and type borrow the module until the translator formats its diagnostic. */
+/* Individual operations exposed only by the comparison archive. The module
+ * remains live while specialization writes a bounded diagnostic on failure. */
 struct mf_air_constants;
-enum mf_air_specialization_status {
-   MF_AIR_FC_DONE,
-   MF_AIR_FC_LIMIT,
-   MF_AIR_FC_MALFORMED,
-   MF_AIR_FC_INDEX,
-   MF_AIR_FC_UNSUPPORTED,
-};
-struct mf_air_specialization {
-   uint32_t status;
-   int64_t detail;
-   LLVMValueRef name;
-   LLVMTypeRef type;
-};
-_Static_assert(sizeof(struct mf_air_specialization) == 32 && _Alignof(struct mf_air_specialization) == 8 &&
-               offsetof(struct mf_air_specialization, detail) == 8 &&
-               offsetof(struct mf_air_specialization, name) == 16 &&
-               offsetof(struct mf_air_specialization, type) == 24, "AIR specialization result");
-struct mf_air_specialization mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
-                                               uint64_t declared[2]);
+bool mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
+                       uint64_t declared[2], char *error, size_t size);
 bool mf_air_static_init_evaluated(LLVMModuleRef module);
 /* An active predicate removes two metadata entries from the writable array.
  * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */

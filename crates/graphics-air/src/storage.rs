@@ -6,7 +6,8 @@
 
 use core::cell::Cell;
 use core::ffi::{c_char, c_void};
-use core::mem::{align_of, size_of};
+use core::fmt::{self, Write};
+use core::mem::{MaybeUninit, align_of, size_of};
 use core::slice;
 
 pub(super) struct OutOfMemory;
@@ -82,4 +83,41 @@ impl Drop for Storage {
             }
         }
     }
+}
+
+// Match snprintf's byte truncation, including non-UTF-8 AIR names. The caller
+// can supply an uninitialized buffer and only the message and NUL are written.
+pub(crate) struct Diagnostic<'a>(&'a mut [MaybeUninit<u8>]);
+
+impl Diagnostic<'_> {
+    pub(crate) fn push(&mut self, bytes: &[u8]) {
+        if !self.0.is_empty() {
+            let count = bytes.len().min(self.0.len() - 1);
+            let (prefix, rest) = core::mem::take(&mut self.0).split_at_mut(count);
+            prefix.write_copy_of_slice(&bytes[..count]);
+            rest[0].write(0);
+            self.0 = rest;
+        }
+    }
+}
+
+impl Write for Diagnostic<'_> {
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push(text.as_bytes());
+        Ok(())
+    }
+}
+
+/// # Safety
+/// A non-null error buffer must be exclusively writable for size bytes
+/// throughout the returned borrow, in one live allocation.
+pub(crate) unsafe fn diagnostic<'a>(err: *mut c_char, size: usize) -> Diagnostic<'a> {
+    let mut output = if err.is_null() || size > isize::MAX as usize {
+        Diagnostic(&mut [])
+    } else {
+        // SAFETY: The caller lends this many possibly uninitialized bytes.
+        Diagnostic(unsafe { slice::from_raw_parts_mut(err.cast(), size) })
+    };
+    output.push(b"");
+    output
 }

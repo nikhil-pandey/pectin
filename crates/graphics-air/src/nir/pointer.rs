@@ -123,7 +123,7 @@ impl<'a> PointerStore<'a> {
 /// The offset and any non-null selector and predicate variables must be the
 /// destination phi's scalar temporaries in this function.
 // SAFETY: Sole definition of mf_air_store_pointer_phi in air_lower.h.
-#[cfg(feature = "pointer-test")]
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_store_pointer_phi<'a>(
     b: Builder<'a>,

@@ -9,17 +9,20 @@ use super::{
 use crate::air2nir::specialize::{self, Cast, Error, Number};
 use crate::llvm::{LLVMGetNamedMetadataNumOperands, LLVMGetNamedMetadataOperands, MAX_OPS, Module};
 use crate::stitch::constants::{LIMIT, WIDTH};
+use crate::storage::Diagnostic;
 use core::ffi::{CStr, c_char, c_int};
+use core::fmt::Write;
 use core::iter::from_fn;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of, size_of};
 use core::ptr::null_mut;
-use core::slice;
 
 // SAFETY: llvm-c/Core.h uses opaque handles, LLVMBool = int and a u64
 // element count for LLVMConstArray2. LLVM owns all types and constants.
 unsafe extern "C" {
     fn LLVMGlobalGetValueType(global: Handle) -> Handle;
+    fn LLVMPrintTypeToString(ty: Handle) -> *mut c_char;
+    fn LLVMDisposeMessage(message: *mut c_char);
     fn LLVMGetArrayLength2(ty: Handle) -> u64;
     fn LLVMGetNumArgOperands(call: Handle) -> u32;
     fn LLVMConstInt(ty: Handle, value: u64, sign_extend: c_int) -> Handle;
@@ -80,7 +83,7 @@ pub(crate) struct Global<'m> {
     index: i64,
 }
 
-// On error C immediately formats the name and type before freeing the module.
+// The name and type are valid until this module is released.
 pub(crate) struct Unsupported {
     name: Handle,
     ty: Handle,
@@ -391,109 +394,142 @@ impl Shader<'_> {
     }
 }
 
-#[repr(u32)]
-enum Status {
-    Done,
-    Limit,
-    Malformed,
-    Index,
-    Unsupported,
-}
-
-#[repr(C)]
-struct ResultSlot {
-    status: Status,
-    detail: i64,
-    name: Handle,
-    ty: Handle,
-}
-
 const _: () = {
     assert!(size_of::<Constants>() == 2064 && align_of::<Constants>() == 8);
     assert!(offset_of!(Constants, value) == 16);
-    assert!(size_of::<ResultSlot>() == 32 && align_of::<ResultSlot>() == 8);
-    assert!(offset_of!(ResultSlot, detail) == 8);
-    assert!(offset_of!(ResultSlot, name) == 16 && offset_of!(ResultSlot, ty) == 24);
 };
 
-/// # Safety
-/// Supply an exclusive live AIR module. The optional constants have
-/// initialized masks and complete rows for all set bits. The two
-/// initialized output words are exclusive and disjoint
-/// from those inputs. Error handles remain borrowed from the module.
-// SAFETY: Sole definition of mf_air_specialize in air_analysis.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_specialize(
-    module: Handle,
-    values: Option<&Constants>,
-    declared: &mut [u64; LIMIT / 64],
-) -> ResultSlot {
-    let mut shader = Shader(module, PhantomData);
-    let mut result = ResultSlot {
-        status: Status::Done,
-        detail: 0,
-        name: null_mut(),
-        ty: null_mut(),
-    };
-    result.status = match specialize::apply(&mut shader, values, declared) {
-        Ok(()) => Status::Done,
-        Err(Error::Limit(count)) => {
-            result.detail = i64::from(count);
-            Status::Limit
-        }
-        Err(Error::Malformed) => Status::Malformed,
-        Err(Error::Index(index)) => {
-            result.detail = index;
-            Status::Index
-        }
-        Err(Error::Unsupported(unsupported)) => {
-            result.name = unsupported.name;
-            result.ty = unsupported.ty;
-            Status::Unsupported
-        }
-    };
-    result
-}
+impl Module {
+    pub(in crate::llvm) fn specialize<'a>(
+        &mut self,
+        values: Option<&Constants>,
+        declared: &mut [u64; LIMIT / 64],
+        diagnostic: impl FnOnce() -> Diagnostic<'a>,
+    ) -> bool {
+        Shader(self.module, PhantomData).specialize(values, declared, diagnostic)
+    }
 
-/// # Safety
-/// Supply a live LLVM module whose functions, blocks and uses are immutable
-/// during this query.
-// SAFETY: Sole definition of mf_air_static_init_evaluated in air_analysis.h.
-#[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn mf_air_static_init_evaluated(module: Handle) -> bool {
-    Shader(module, PhantomData).evaluated()
-}
-
-/// # Safety
-/// Supply an exclusive array of count initialized LLVM metadata operands,
-/// borrowing one immutable module. The writable count must be disjoint.
-// SAFETY: Sole definition of mf_air_fc_predicate in air_analysis.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_fc_predicate(ops: *mut Value<'_>, count: &mut u32, at: u32) -> c_int {
-    // SAFETY: The active prefix is initialized and writable. A u32 count
-    // of pointer-sized elements fits isize on the supported 64-bit targets.
-    let ops = unsafe { slice::from_raw_parts_mut(ops, *count as usize) };
-    match specialize::predicate(ops, at as usize) {
-        Some((present, n)) => {
-            *count = n as u32;
-            present.into()
-        }
-        None => -1,
+    pub(in crate::llvm) fn static_init_evaluated(&self) -> bool {
+        Shader(self.module, PhantomData).evaluated()
     }
 }
 
-/// # Safety
-/// Supply a nullable value from a live immutable LLVM module and an
-/// exclusive writable output slot. A failed query leaves the slot untouched.
-// SAFETY: Sole definition of mf_air_integer_expression in air_analysis.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_integer_expression(
-    value: Value<'_>,
-    out: &mut MaybeUninit<i64>,
-) -> bool {
-    let Some(index) = specialize::integer_expression(value) else {
-        return false;
-    };
-    out.write(index);
-    true
+impl Shader<'_> {
+    fn specialize<'a>(
+        &mut self,
+        values: Option<&Constants>,
+        declared: &mut [u64; LIMIT / 64],
+        diagnostic: impl FnOnce() -> Diagnostic<'a>,
+    ) -> bool {
+        let Err(error) = specialize::apply(self, values, declared) else {
+            return true;
+        };
+        let mut message = diagnostic();
+        match error {
+            Error::Limit(count) => {
+                let _ = write!(message, "{count} function constants (max {LIMIT})");
+            }
+            Error::Malformed => message.push(b"malformed !air.function_constants entry"),
+            Error::Index(index) => {
+                let _ = write!(message, "function constant index {index} out of range");
+            }
+            Error::Unsupported(unsupported) => {
+                // Both operands still belong to the module being specialized.
+                let name = Value(unsupported.name, PhantomData)
+                    .string()
+                    .unwrap_or(b"?");
+                message.push(b"function constant ");
+                message.push(name);
+                message.push(b" of type ");
+                // SAFETY: The global supplied a live type. LLVM returns an owned
+                // terminated message. Copy at most 40 bytes before releasing it.
+                unsafe {
+                    let ty = LLVMPrintTypeToString(unsupported.ty);
+                    let bytes = CStr::from_ptr(ty).to_bytes();
+                    message.push(&bytes[..bytes.len().min(40)]);
+                    LLVMDisposeMessage(ty);
+                }
+                message.push(b" not supported yet");
+            }
+        }
+        false
+    }
+}
+
+#[cfg(feature = "comparison")]
+mod comparison {
+    use super::{Constants, Handle, LIMIT, Shader, Value, specialize};
+    use crate::storage::diagnostic;
+    use core::ffi::{c_char, c_int};
+    use core::marker::PhantomData;
+    use core::mem::MaybeUninit;
+    use core::slice;
+
+    /// # Safety
+    /// Supply an exclusive live AIR module. The optional constants have
+    /// initialized masks and complete rows for all set bits. The two
+    /// initialized output words and size-byte error buffer are exclusive
+    /// and disjoint from those inputs.
+    // SAFETY: Sole definition of mf_air_specialize in air_analysis.h.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_specialize(
+        module: Handle,
+        values: Option<&Constants>,
+        declared: &mut [u64; LIMIT / 64],
+        error: *mut c_char,
+        size: usize,
+    ) -> bool {
+        let mut shader = Shader(module, PhantomData);
+        shader.specialize(values, declared, || {
+            // SAFETY: The comparison lends its exclusive error buffer.
+            unsafe { diagnostic(error, size) }
+        })
+    }
+
+    /// # Safety
+    /// Supply a live LLVM module whose functions, blocks and uses are immutable
+    /// during this query.
+    // SAFETY: Sole definition of mf_air_static_init_evaluated in air_analysis.h.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_static_init_evaluated(module: Handle) -> bool {
+        Shader(module, PhantomData).evaluated()
+    }
+
+    /// # Safety
+    /// Supply an exclusive array of count initialized LLVM metadata operands,
+    /// borrowing one immutable module. The writable count must be disjoint.
+    // SAFETY: Sole definition of mf_air_fc_predicate in air_analysis.h.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_fc_predicate(
+        ops: *mut Value<'_>,
+        count: &mut u32,
+        at: u32,
+    ) -> c_int {
+        // SAFETY: The active prefix is initialized and writable. A u32 count
+        // of pointer-sized elements fits isize on the supported 64-bit targets.
+        let ops = unsafe { slice::from_raw_parts_mut(ops, *count as usize) };
+        match specialize::predicate(ops, at as usize) {
+            Some((present, n)) => {
+                *count = n as u32;
+                present.into()
+            }
+            None => -1,
+        }
+    }
+
+    /// # Safety
+    /// Supply a nullable value from a live immutable LLVM module and an
+    /// exclusive writable output slot. A failed query leaves the slot untouched.
+    // SAFETY: Sole definition of mf_air_integer_expression in air_analysis.h.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn mf_air_integer_expression(
+        value: Value<'_>,
+        out: &mut MaybeUninit<i64>,
+    ) -> bool {
+        let Some(index) = specialize::integer_expression(value) else {
+            return false;
+        };
+        out.write(index);
+        true
+    }
 }

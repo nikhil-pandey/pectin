@@ -6,7 +6,8 @@
 )]
 
 use super::constants::{self, Constant, Declaration, LIMIT, NAME_MAX, WIDTH};
-use super::{Diagnostic, Error, Module, OutOfMemory, reflection};
+use super::{Error, Module, OutOfMemory, reflection};
+use crate::storage::diagnostic;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::{self, null_mut};
@@ -109,20 +110,6 @@ const _: () = {
     assert!(offset_of!(RawConstant, size) == 16);
     assert!(offset_of!(RawConstant, bytes) == 24);
 };
-
-/// # Safety
-/// A non-null error buffer must be exclusively writable for size bytes
-/// throughout the returned borrow, in one live allocation.
-unsafe fn diagnostic<'a>(err: *mut c_char, size: usize) -> Diagnostic<'a> {
-    let mut output = if err.is_null() || size > isize::MAX as usize {
-        Diagnostic(&mut [])
-    } else {
-        // SAFETY: The caller lends this many possibly uninitialized bytes.
-        Diagnostic(unsafe { slice::from_raw_parts_mut(err.cast(), size) })
-    };
-    output.push(b"");
-    output
-}
 
 /// # Safety
 /// The caller lends one allocation of size initialized, immutable bytes

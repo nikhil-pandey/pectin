@@ -1,7 +1,7 @@
 //! Synchronous access to the AIR translator's value cache and visited set.
 
 use super::{Handle, Value};
-#[cfg(feature = "pointer-test")]
+#[cfg(feature = "comparison")]
 use crate::air2nir::pointer;
 use core::mem::{align_of, offset_of, size_of};
 
@@ -99,7 +99,7 @@ impl<'m> Walk<'m> {
 /// addresses. A resolving lookup may update the native translator. For a root
 /// or candidate query, out must be a separate writable mf_air_pointer slot.
 // SAFETY: Sole definition of mf_air_query_pointer declared in air_analysis.h.
-#[cfg(feature = "pointer-test")]
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_query_pointer<'m>(
     value: Value<'m>,

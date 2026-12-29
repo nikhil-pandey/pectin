@@ -10,4 +10,4 @@ crate-type = ["staticlib"]
 
 [features]
 # Only the standalone AIR comparisons call individual pointer walks and stores.
-pointer-test = []
+comparison = []

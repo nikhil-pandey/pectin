@@ -2224,6 +2224,7 @@ _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, value) == 16, "Metal function constant values");
 
+#if 0 /* Original specialization adapter, kept for comparison. */
 bool
 pectin_air_specialize(struct ctx *c, const struct mf_air_constants *fc)
 {
@@ -2250,6 +2251,8 @@ pectin_air_specialize(struct ctx *c, const struct mf_air_constants *fc)
    }
    return false;
 }
+
+#endif
 
 /* ---- linked visible functions ---------------------------------------------- */
 
@@ -2358,6 +2361,7 @@ _Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf
 
 struct nir_shader *mf_air_translate(struct ctx *c, struct mf_device *dev, const void *bitcode, size_t size,
                                     const char *name, const struct mf_air_constants *constants,
+                                    uint64_t declared[MF_AIR_MAX_FUNCTION_CONSTANTS / 64],
                                     const struct mf_air_linked_function *linked, unsigned linked_count);
 bool mf_air_finish(nir_shader *shader, bool compute, bool private_arrays, bool subgroups, bool int64, bool gradients);
 
@@ -2387,7 +2391,7 @@ mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size, co
    c.err_size = err_size;
    err[0] = 0;
 
-   return mf_air_translate(&c, dev, bitcode, size, name, constants, linked, linked_count);
+   return mf_air_translate(&c, dev, bitcode, size, name, constants, info->function_constants, linked, linked_count);
 }
 
 /* The translator owns the LLVM module. ctx and all its Mesa allocations
@@ -2398,10 +2402,15 @@ pectin_air_set_module(struct ctx *c, LLVMModuleRef module)
    c->mod = module;
 }
 
-void
-pectin_air_error(struct ctx *c, const char *message)
+/* Like fail(), lend the error buffer only for the first diagnostic. */
+char *
+pectin_air_error_buffer(struct ctx *c, size_t *size)
 {
-   fail(c, "%s", message);
+   if (c->failed)
+      return NULL;
+   c->failed = true;
+   *size = c->err_size;
+   return c->err;
 }
 
 void
