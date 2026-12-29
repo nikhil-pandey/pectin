@@ -1,7 +1,9 @@
 # Pectin camera driver
 
 [Sensor probing and setup](src/sensor.rs) use the [polling I²C master](src/i2c.rs). The
-[RP1 adapter](native/rp1.hpp) supplies the native controller callbacks and both [SCL timings](../driver-i2c/src/timing.rs).
+[RP1 adapter](native/rp1.hpp) supplies the native controller callbacks and input clock in Hz. Initialization
+and abort recovery both compute the standard and fast SCL counts with the
+[shared timing library](../driver-i2c-timing/README.md) before programming the controller.
 The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, interrupts and DMA buffers.
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.

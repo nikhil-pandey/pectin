@@ -24,7 +24,7 @@ CameraBus camera_bus(Bus &bus, void (*delay)(uint32_t) noexcept = [](uint32_t) n
 
 struct CameraMaster {
     CameraBus bus;
-    DwI2cSclTiming standard, fast;
+    uint32_t clock;
     uint32_t last_abort = 0;
     uint8_t address = 0xff;
     bool fast_mode = false;
@@ -44,13 +44,10 @@ struct CameraMode {
 static_assert(sizeof(CameraBus) == 32 && alignof(CameraBus) == 8);
 static_assert(offsetof(CameraBus, context) == 0 && offsetof(CameraBus, read) == 8);
 static_assert(offsetof(CameraBus, write) == 16 && offsetof(CameraBus, delay) == 24);
-static_assert(sizeof(DwI2cSclTiming) == 16 && alignof(DwI2cSclTiming) == 4);
-static_assert(offsetof(DwI2cSclTiming, hcnt) == 0 && offsetof(DwI2cSclTiming, lcnt) == 4);
-static_assert(offsetof(DwI2cSclTiming, spklen) == 8 && offsetof(DwI2cSclTiming, sda_hold) == 12);
-static_assert(sizeof(CameraMaster) == 72 && alignof(CameraMaster) == 8);
-static_assert(offsetof(CameraMaster, bus) == 0 && offsetof(CameraMaster, standard) == 32);
-static_assert(offsetof(CameraMaster, fast) == 48 && offsetof(CameraMaster, last_abort) == 64);
-static_assert(offsetof(CameraMaster, address) == 68 && offsetof(CameraMaster, fast_mode) == 69);
+static_assert(sizeof(CameraMaster) == 48 && alignof(CameraMaster) == 8);
+static_assert(offsetof(CameraMaster, bus) == 0 && offsetof(CameraMaster, clock) == 32);
+static_assert(offsetof(CameraMaster, last_abort) == 36 && offsetof(CameraMaster, address) == 40);
+static_assert(offsetof(CameraMaster, fast_mode) == 41);
 static_assert(sizeof(CameraProbe) == 8 && alignof(CameraProbe) == 4);
 static_assert(offsetof(CameraProbe, id) == 0 && offsetof(CameraProbe, raw) == 4);
 static_assert(offsetof(CameraProbe, mono) == 6 && offsetof(CameraProbe, vcm) == 7);
@@ -95,8 +92,7 @@ struct DwI2cMaster {
     CameraMaster master;
 
     DwI2cMaster(Bus &bus, Delay delay, uint32_t clock = kRp1ClkSysHz) noexcept
-        : master{camera_bus(bus, delay), compute_dw_i2c_timing(clock, false),
-                 compute_dw_i2c_timing(clock, true)} {}
+        : master{camera_bus(bus, delay), clock} {}
 
     bool init(bool fast = false) noexcept { return pectin_camera_i2c_init(&master, fast); }
     uint32_t last_abort_source() const noexcept { return master.last_abort; }

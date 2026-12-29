@@ -7,7 +7,6 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::timing::{self, Timing};
 use crate::transaction::{self, Bus, Register, Result};
 
 // Only the native adapter constructs this record. Its context and callbacks
@@ -27,17 +26,7 @@ const _: () = {
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, time) == 24);
     assert!(offset_of!(Callbacks, wait) == 32);
     assert!(size_of::<Result>() == 4 && Result::Failed as i32 == 2);
-    assert!(size_of::<Timing>() == 16 && align_of::<Timing>() == 4);
-    assert!(offset_of!(Timing, hcnt) == 0 && offset_of!(Timing, lcnt) == 4);
-    assert!(offset_of!(Timing, spklen) == 8 && offset_of!(Timing, sda_hold) == 12);
 };
-
-// SAFETY: The camera adapter passes scalar inputs through designware.hpp and
-// receives the checked timing layout by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_i2c_timing(clock: u32, fast: bool) -> Timing {
-    timing::compute(clock, fast)
-}
 
 impl Bus for Callbacks {
     fn read(&self, reg: Register) -> u32 {

@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::vec::Vec;
 
 use crate::capture::{Bus, range, stride};
-use crate::i2c::{Master, State, Status, Timing};
+use crate::i2c::{Master, State, Status};
 use crate::image::Plane;
 use crate::sensor::{clamp_exposure, gain_register, register_gain, standby};
 use crate::uvc::string_descriptor;
@@ -77,18 +77,10 @@ fn dw_i2c_framing() {
         assert!(!bus.pending.get());
         assert!(bus.replies.borrow().is_empty());
     };
-    // 200 MHz timings supplied by the native fixture through driver-i2c.
-    let timing = |hcnt, lcnt| Timing {
-        hcnt,
-        lcnt,
-        spike: 10,
-        hold: 60,
-    };
     let mut master = Master {
         bus: &bus,
         state: &mut State {
-            standard: timing(843, 1139),
-            fast: timing(163, 319),
+            clock: 200_000_000,
             last_abort: 0,
             address: 0xff,
             fast_mode: false,

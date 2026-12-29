@@ -178,6 +178,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-camera"
 version = "0.1.0"
+dependencies = [
+ "pectin-driver-i2c-timing",
+]
 
 [[package]]
 name = "pectin-driver-display"
@@ -204,6 +207,13 @@ dependencies = [
 
 [[package]]
 name = "pectin-driver-i2c"
+version = "0.1.0"
+dependencies = [
+ "pectin-driver-i2c-timing",
+]
+
+[[package]]
+name = "pectin-driver-i2c-timing"
 version = "0.1.0"
 
 [[package]]

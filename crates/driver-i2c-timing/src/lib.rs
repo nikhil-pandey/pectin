@@ -1,7 +1,7 @@
 //! DesignWare SCL timing from drivers/i2c/designware.hpp at fa7c578.
+#![no_std]
 #![forbid(unsafe_code)]
 
-#[repr(C)]
 pub struct Timing {
     pub hcnt: u32,
     pub lcnt: u32,

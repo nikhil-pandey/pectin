@@ -1,0 +1,35 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "driver-i2c-timing",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_driver_i2c_timing",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-camera:__pkg__",
+        "//crates/driver-i2c:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-i2c-timing"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-i2c-timing"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:camera_host_cpp",
+        "//tests/drivers:camera_host_rust",
+        "//tests/drivers:header_cpp",
+        "//tests/drivers:header_rust",
+    ],
+)

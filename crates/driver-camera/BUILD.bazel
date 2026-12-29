@@ -30,6 +30,7 @@ rust_static_library(
     crate_name = "pectin_driver_camera",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/driver-i2c-timing"],
 )
 
 rust_test(
@@ -38,6 +39,7 @@ rust_test(
     srcs = CAMERA_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/driver-i2c-timing"],
 )
 
 rust_clippy_test(

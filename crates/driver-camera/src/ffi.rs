@@ -11,7 +11,7 @@ use core::num::NonZeroUsize;
 use core::slice;
 
 use crate::capture::{self, Bus, Channel};
-use crate::i2c::{Master, State as I2cState, Status, Timing};
+use crate::i2c::{Master, State as I2cState, Status};
 use crate::image::{self, Controller, Plane, Raw10, Stats};
 use crate::sensor::{self, Mode, Probe, Sensor};
 use crate::uvc::{self, Descriptors, Effects, Framer, Request, State, Strings};
@@ -61,14 +61,10 @@ const _: () = {
     assert!(size_of::<Callbacks>() == 32 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, delay) == 24);
-    assert!(size_of::<Timing>() == 16 && align_of::<Timing>() == 4);
-    assert!(offset_of!(Timing, hcnt) == 0 && offset_of!(Timing, lcnt) == 4);
-    assert!(offset_of!(Timing, spike) == 8 && offset_of!(Timing, hold) == 12);
-    assert!(size_of::<CameraMaster>() == 72 && align_of::<CameraMaster>() == 8);
+    assert!(size_of::<CameraMaster>() == 48 && align_of::<CameraMaster>() == 8);
     assert!(offset_of!(CameraMaster, io) == 0 && offset_of!(CameraMaster, state) == 32);
-    assert!(offset_of!(I2cState, standard) == 0 && offset_of!(I2cState, fast) == 16);
-    assert!(offset_of!(I2cState, last_abort) == 32 && offset_of!(I2cState, address) == 36);
-    assert!(offset_of!(I2cState, fast_mode) == 37);
+    assert!(offset_of!(I2cState, clock) == 0 && offset_of!(I2cState, last_abort) == 4);
+    assert!(offset_of!(I2cState, address) == 8 && offset_of!(I2cState, fast_mode) == 9);
     assert!(size_of::<Probe>() == 8 && align_of::<Probe>() == 4);
     assert!(offset_of!(Probe, id) == 0 && offset_of!(Probe, raw) == 4);
     assert!(offset_of!(Probe, mono) == 6 && offset_of!(Probe, vcm) == 7);

@@ -46,7 +46,7 @@ jobs:
             --platforms=@rules_rs//rs/platforms:aarch64-unknown-none-softfloat \
             //crates/driver-audio //crates/driver-bluetooth //crates/driver-camera //crates/driver-display \
             //crates/driver-ethernet //crates/driver-gpio //crates/driver-gpu //crates/driver-hevc \
-            //crates/driver-i2c //crates/driver-nvme //crates/driver-nvram //crates/driver-power \
+            //crates/driver-i2c //crates/driver-i2c-timing //crates/driver-nvme //crates/driver-nvram //crates/driver-power \
             //crates/driver-rtc //crates/driver-sdhci //crates/driver-sensors //crates/driver-serial \
             //crates/driver-spi //crates/driver-storage //crates/driver-usb //crates/driver-wifi \
             //crates/hevc-commands //crates/kernel-a76 //crates/kernel-el1 //crates/kernel-el2 //crates/kernel-iokit \

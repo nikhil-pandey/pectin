@@ -142,7 +142,7 @@ _HEADER_DRIVERS = [
             "-Idrivers/spi",
         ],
         local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
-        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS],
+        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS] + ["//crates/driver-i2c-timing:__pkg__"],
         deps = _HEADER_DRIVERS if implementation == "rust" else [],
     )
     for implementation, headers in [
@@ -583,8 +583,8 @@ _BLUETOOTH_PORT_COPTS = [
         ] + adapters,
         copts = ["-std=c++20", "-UNDEBUG"],
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/driver-camera:__pkg__", "//crates/driver-i2c:__pkg__"],
-        deps = ["//crates/driver-camera", "//crates/driver-i2c"] if implementation == "rust" else [],
+        visibility = ["//crates/driver-camera:__pkg__", "//crates/driver-i2c-timing:__pkg__"],
+        deps = ["//crates/driver-camera"] if implementation == "rust" else [],
     )
     for implementation, adapters in [
         ("cpp", []),

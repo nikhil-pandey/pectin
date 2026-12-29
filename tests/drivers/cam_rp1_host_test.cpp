@@ -217,6 +217,8 @@ void test_dw_i2c_framing() {
     DwI2cMaster<MockDwI2cBus, void (*)(uint32_t) noexcept> i2c(bus, noop_delay_us, kRp1ClkSysHz);
     assert(i2c.init(false));
     assert(bus.ss_hcnt == ss.hcnt && bus.ss_lcnt == ss.lcnt);
+    assert(bus.fs_hcnt == fs.hcnt && bus.fs_lcnt == fs.lcnt);
+    assert(bus.spklen == fs.spklen && bus.sda_hold == fs.sda_hold);
 
 #ifdef PECTIN_CPP_REFERENCE
     /* Individual Rust transfers run in driver-camera/src/tests.rs. */

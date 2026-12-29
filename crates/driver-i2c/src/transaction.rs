@@ -4,7 +4,7 @@
 
 use core::mem::MaybeUninit;
 
-use crate::timing;
+use pectin_driver_i2c_timing as timing;
 
 #[repr(i32)]
 #[derive(PartialEq, Eq)]

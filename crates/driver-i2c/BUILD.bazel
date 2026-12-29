@@ -8,12 +8,12 @@ rust_static_library(
     srcs = [
         "src/ffi.rs",
         "src/lib.rs",
-        "src/timing.rs",
         "src/transaction.rs",
     ],
     crate_name = "pectin_driver_i2c",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
+    deps = ["//crates/driver-i2c-timing"],
 )
 
 rust_clippy_test(
@@ -31,8 +31,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:camera_host_cpp",
-        "//tests/drivers:camera_host_rust",
         "//tests/drivers:header_cpp",
         "//tests/drivers:header_rust",
     ],

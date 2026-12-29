@@ -1,7 +1,9 @@
 //! Polling DesignWare master used by CAM0 and CAM1. The expansion header has
 //! a different interrupt-driven transaction contract. Both use the same
-//! SCL timing from driver-i2c through drivers/i2c/designware.hpp.
+//! SCL timing from driver-i2c-timing.
 #![forbid(unsafe_code)]
+
+use pectin_driver_i2c_timing as timing;
 
 use crate::capture::Bus;
 
@@ -16,17 +18,8 @@ pub enum Status {
 }
 
 #[repr(C)]
-pub struct Timing {
-    pub hcnt: u32,
-    pub lcnt: u32,
-    pub spike: u32,
-    pub hold: u32,
-}
-
-#[repr(C)]
 pub struct State {
-    pub standard: Timing,
-    pub fast: Timing,
+    pub clock: u32,
     pub last_abort: u32,
     pub address: u8,
     pub fast_mode: bool,
@@ -73,16 +66,18 @@ impl<B: Bus> Master<'_, B> {
         if !self.enable(0) {
             return false;
         }
+        let standard = timing::compute(self.state.clock, false);
+        let fast = timing::compute(self.state.clock, true);
         let speed = if fast_mode { 4 } else { 2 };
         let control = 1 | (1 << 6) | (1 << 5) | speed;
         self.bus.write(INTERRUPT_MASK, 0);
         self.bus.write(CONTROL, control);
-        self.bus.write(0x14, self.state.standard.hcnt);
-        self.bus.write(0x18, self.state.standard.lcnt);
-        self.bus.write(0x1c, self.state.fast.hcnt);
-        self.bus.write(0x20, self.state.fast.lcnt);
-        self.bus.write(0xa0, self.state.fast.spike);
-        self.bus.write(0x7c, self.state.fast.hold);
+        self.bus.write(0x14, standard.hcnt);
+        self.bus.write(0x18, standard.lcnt);
+        self.bus.write(0x1c, fast.hcnt);
+        self.bus.write(0x20, fast.lcnt);
+        self.bus.write(0xa0, fast.spklen);
+        self.bus.write(0x7c, fast.sda_hold);
         self.bus.read(CLEAR_INTERRUPT);
         self.state.last_abort = 0;
         self.state.address = 0xff;

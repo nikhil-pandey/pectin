@@ -1,0 +1,6 @@
+[package]
+name = "pectin-driver-i2c-timing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
