@@ -13,6 +13,10 @@ pub struct Commands {
 }
 
 impl Commands {
+    pub fn has_binning(&self) -> bool {
+        self.bin != 0 && self.bin_end > self.bin
+    }
+
     // Among mapped allocations, only dedicated tile buffers can skip the
     // second clean. Check both start addresses even for empty command lists.
     fn tile_scratch(&self, base: u32, bytes: u64) -> bool {

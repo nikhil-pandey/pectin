@@ -1973,6 +1973,13 @@ struct QueuedJob {
     uint32_t bo_handles[kV2MaxJobBos];
 };
 
+#ifndef PECTIN_CPP_REFERENCE
+QueueWork queue_work(const QueuedJob &job) noexcept {
+    return {job.type == kJobCl ? &job.cl : nullptr, &job.bo_handles, job.owner, job.bo_count,
+            job.private_memory, job.type == kJobCsd, job.cancelled, (job.flags & kV2FlagCacheSync) != 0};
+}
+#endif
+
 // mem_copy and mem_zero work byte by byte. These run for every job, also with the queue locked.
 using JobWord = uint64_t __attribute__((may_alias));
 constexpr uint32_t kJobWords = sizeof(QueuedJob) / sizeof(JobWord);
@@ -2267,6 +2274,7 @@ void worker_thread(void *) noexcept {
                         kpi_IOLockLock(q.lock);
                         if (q.count > 0u) {
                             const QueuedJob &cand = q.storage->ring[q.head];
+#ifdef PECTIN_CPP_REFERENCE
                             const bool cand_has_bcl = cand.type == kJobCl &&
                                 cand.cl.bcl_start != 0u && cand.cl.bcl_end > cand.cl.bcl_start;
                             const bool disjoint_tile =
@@ -2278,6 +2286,14 @@ void worker_thread(void *) noexcept {
                                                                           cand.bo_handles, cand.bo_count);
                             if ((bin || compute) && !cand.cancelled && cand.owner == job.owner &&
                                 (cand.flags & kV2FlagCacheSync) == 0u && g.mappings.idle()) {
+#else
+                            const auto current = queue_work(job);
+                            const auto next = queue_work(cand);
+                            const auto overlap = pectin_gpu_overlap(&current, &next);
+                            if (overlap != Overlap::None && g.mappings.idle()) {
+                                const bool compute = overlap == Overlap::Compute;
+                                const bool bin = overlap == Overlap::Bin;
+#endif
                                 copy_job(pref, cand);
                                 pop_job_locked();
                                 q.prefetched_owner = pref.owner;
@@ -2454,6 +2470,7 @@ void worker_thread(void *) noexcept {
         const JobFault fault = ok ? JobFault::None : g.fault != JobFault::None ? g.fault : JobFault::Other;
         if (!ok && !job.cancelled) __atomic_add_fetch(&g.faults[unsigned(fault)], paired ? 2 : 1, __ATOMIC_RELAXED);
         kpi_IOLockLock(q.lock);
+#ifdef PECTIN_CPP_REFERENCE
         q.storage->history.retire(job.seqno, ok, job.cancelled, fault);
         if (paired) {
             q.storage->history.retire(pref.seqno, ok, false, fault);
@@ -2466,6 +2483,17 @@ void worker_thread(void *) noexcept {
             q.last_failed = paired ? pref.seqno : job.seqno;
             q.failed_jobs += paired ? 2 : 1;
         }
+#else
+        QueueCounters counters{q.last_failed, q.failed_jobs, q.storage->paired};
+        const FinishedJobs finished{job.seqno, paired ? pref.seqno : 0, paired, ok, job.cancelled, fault};
+        q.storage->history.finish(finished, counters);
+        q.storage->paired = counters.paired;
+        if (paired) q.prefetched_owner = 0;
+        __atomic_store_n(&q.completed_atomic, q.storage->history.completed, __ATOMIC_RELEASE);
+        q.running_owner = 0u;
+        q.last_failed = counters.last_failed;
+        q.failed_jobs = counters.failed_jobs;
+#endif
         if (q.seqno_waiters > 0u) {
             kpi_IOLockWakeup(q.lock, &q.storage->history.completed, /*oneThread=*/false);
         }
@@ -2580,8 +2608,14 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
 void snapshot_locked(QueueStatus &st, uint64_t seq) noexcept {
     st.submitted = q.submitted;
     st.completed = q.storage->history.completed;
+#ifdef PECTIN_CPP_REFERENCE
     st.outcome = q.storage->history.result(seq);
     st.fault = q.storage->history.fault(q.last_failed);
+#else
+    const auto result = q.storage->history.snapshot(seq, q.last_failed);
+    st.outcome = result.outcome;
+    st.fault = result.fault;
+#endif
     st.last_failed = q.last_failed;
     st.failed_jobs = q.failed_jobs;
     st.queued = q.count;

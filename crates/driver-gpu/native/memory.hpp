@@ -46,6 +46,17 @@ struct CachePlan {
     uint32_t skipped_syncs, count;
 };
 
+// Borrow the active command payload and the job's zero-initialized handle
+// array. Neither the queue union nor its pin records cross the boundary.
+struct QueueWork {
+    const PectinClJob *commands;
+    const uint32_t (*handles)[PECTIN_JOB_BUFFERS];
+    uintptr_t owner;
+    uint32_t count;
+    bool private_memory, compute, cancelled, cache_sync;
+};
+enum class Overlap : uint8_t { None, Bin, Compute };
+
 struct BufferTable {
     const uint16_t *entries;
     const void *buffers;
@@ -81,6 +92,11 @@ static_assert(offsetof(SyncSpan, slot) == 18 && offsetof(SyncSpan, base) == 20);
 static_assert(sizeof(CachePlan) == 16 && alignof(CachePlan) == 8);
 static_assert(offsetof(CachePlan, skipped_bytes) == 0 && offsetof(CachePlan, skipped_syncs) == 8);
 static_assert(offsetof(CachePlan, count) == 12);
+static_assert(sizeof(QueueWork) == 32 && alignof(QueueWork) == 8);
+static_assert(offsetof(QueueWork, commands) == 0 && offsetof(QueueWork, handles) == 8);
+static_assert(offsetof(QueueWork, owner) == 16 && offsetof(QueueWork, count) == 24);
+static_assert(offsetof(QueueWork, private_memory) == 28 && offsetof(QueueWork, compute) == 29);
+static_assert(offsetof(QueueWork, cancelled) == 30 && offsetof(QueueWork, cache_sync) == 31);
 static_assert(sizeof(BufferTable) == 32 && alignof(BufferTable) == 8);
 static_assert(offsetof(BufferTable, buffers) == 8 && offsetof(BufferTable, bounds) == 16);
 static_assert(offsetof(BufferTable, slots) == 24);
@@ -102,6 +118,7 @@ bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owne
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;
 CachePlan pectin_gpu_cache_plan(SyncSpan *, uint32_t count, const PectinClJob *, bool d4) noexcept;
+Overlap pectin_gpu_overlap(const QueueWork *, const QueueWork *) noexcept;
 bool pectin_gpu_pin(UseState *) noexcept;
 bool pectin_gpu_unpin(UseState *) noexcept;
 bool pectin_gpu_release(UseState *) noexcept;

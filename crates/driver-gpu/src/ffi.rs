@@ -11,7 +11,7 @@ use core::slice;
 
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
 use crate::performance::{BusyTime, Utilization};
-use crate::queue::{self, Exception, History, MAX_BUFFERS, Outcome};
+use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
 use crate::recovery::{self, Overflow, Reserve};
 use crate::submission::{self, CachePlan, Commands, Handles, Job, Mapping, SyncSpan};
 
@@ -49,6 +49,12 @@ const _: () = {
     assert!(size_of::<CachePlan>() == 16 && align_of::<CachePlan>() == 8);
     assert!(offset_of!(CachePlan, skipped_bytes) == 0 && offset_of!(CachePlan, skipped_syncs) == 8);
     assert!(offset_of!(CachePlan, count) == 12);
+    assert!(size_of::<Work>() == 32 && align_of::<Work>() == 8);
+    assert!(offset_of!(Work, commands) == 0 && offset_of!(Work, handles) == 8);
+    assert!(offset_of!(Work, owner) == 16 && offset_of!(Work, count) == 24);
+    assert!(offset_of!(Work, private_memory) == 28 && offset_of!(Work, compute) == 29);
+    assert!(offset_of!(Work, cancelled) == 30 && offset_of!(Work, cache_sync) == 31);
+    assert!(size_of::<queue::Overlap>() == 1);
     assert!(size_of::<BusyTime>() == 24 && align_of::<BusyTime>() == 8);
     assert!(offset_of!(BusyTime, cl_us) == 0 && offset_of!(BusyTime, csd_us) == 8);
     assert!(offset_of!(BusyTime, tfu_us) == 16);
@@ -65,6 +71,13 @@ const _: () = {
     assert!(offset_of!(Exception, outcome) == 8 && offset_of!(Exception, fault) == 9);
     assert!(size_of::<History>() == 24 && align_of::<History>() == 8);
     assert!(offset_of!(History, expired_through) == 8 && offset_of!(History, next) == 16);
+    assert!(size_of::<Batch>() == 24 && align_of::<Batch>() == 8);
+    assert!(offset_of!(Batch, sequence) == 0 && offset_of!(Batch, partner) == 8);
+    assert!(offset_of!(Batch, paired) == 16 && offset_of!(Batch, ok) == 17);
+    assert!(offset_of!(Batch, cancelled) == 18 && offset_of!(Batch, fault) == 19);
+    assert!(size_of::<Counters>() == 24 && align_of::<Counters>() == 8);
+    assert!(offset_of!(Counters, last_failed) == 0 && offset_of!(Counters, failed_jobs) == 8);
+    assert!(offset_of!(Counters, paired) == 16);
     assert!(size_of::<Outcome>() == 1 && size_of::<queue::Result>() == 2);
     assert!(align_of::<queue::Result>() == 1 && offset_of!(queue::Result, fault) == 1);
     assert!(size_of::<Reserve>() == 12 && align_of::<Reserve>() == 4);
@@ -185,59 +198,48 @@ pub extern "C" fn pectin_gpu_queue_room(queued: u32, clients: u32, desktop: i32)
 }
 
 /// # Safety
-/// For valid counts, supply immutable, aligned arrays of that many initialized
-/// handles to private allocations. No imported storage may alias these jobs.
-// SAFETY: v3d71_hw.cpp checks private_memory under the queue lock.
+/// Lend two immutable queue projections under the lock. Supply a live
+/// command record only for control lists and fully initialized handle
+/// arrays. Only jobs backed entirely by private BOs may claim that flag.
+// SAFETY: v3d71_hw.cpp clears each job and retains its pins through retirement.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_disjoint_jobs(
-    a: *const u32,
-    na: u32,
-    b: *const u32,
-    nb: u32,
-) -> i32 {
-    if !(1..=MAX_BUFFERS).contains(&na) || !(1..=MAX_BUFFERS).contains(&nb) {
-        return 0;
-    }
-    // SAFETY: Both counts fit the native arrays, which are live until return.
-    let a = unsafe { slice::from_raw_parts(a, na as usize) };
-    // SAFETY: As above. Shared borrows allow the two arrays to overlap.
-    let b = unsafe { slice::from_raw_parts(b, nb as usize) };
-    i32::from(queue::disjoint(a, b))
+pub unsafe extern "C" fn pectin_gpu_overlap(current: &Work<'_>, next: &Work<'_>) -> queue::Overlap {
+    current.overlap(next)
 }
 
 /// # Safety
-/// Under the queue lock, lend a distinct initialized history snapshot and
-/// aligned array of `capacity` initialized exceptions for exclusive access.
+/// Under the queue lock, lend exclusive initialized history and counters,
+/// an aligned array of `capacity` initialized exceptions and a separate
+/// immutable record of the completed job or pair.
 // SAFETY: completion.hpp supplies the compile-time capacity of its own array.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_retire(
+pub unsafe extern "C" fn pectin_gpu_finish_batch(
     history: &mut History,
     entries: *mut Exception,
     capacity: u32,
-    sequence: u64,
-    ok: bool,
-    cancelled: bool,
-    fault: u8,
+    batch: &Batch,
+    counters: &mut Counters,
 ) {
     // SAFETY: The queue zero-initializes the array, including valid Pending
     // discriminants. Only this routine updates entries thereafter.
     let exceptions = unsafe { slice::from_raw_parts_mut(entries, capacity as usize) };
-    history.retire(exceptions, sequence, ok, cancelled, fault);
+    history.finish(exceptions, batch, counters);
 }
 
 /// # Safety
-/// Supply the same initialized records as retire, held immutable during lookup.
+/// Supply the same history and entries as finish_batch, held immutable during lookup.
 // SAFETY: The queue lock covers both the history snapshot and array.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_result(
+pub unsafe extern "C" fn pectin_gpu_snapshot(
     history: &History,
     entries: *const Exception,
     capacity: u32,
     sequence: u64,
+    last_failed: u64,
 ) -> queue::Result {
     // SAFETY: completion.hpp lends the entire aligned exception array.
     let exceptions = unsafe { slice::from_raw_parts(entries, capacity as usize) };
-    history.result(exceptions, sequence)
+    history.snapshot(exceptions, sequence, last_failed)
 }
 
 /// # Safety

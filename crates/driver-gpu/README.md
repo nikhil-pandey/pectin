@@ -14,6 +14,13 @@ command list starts inside the buffer. The worker cleans that scratch once befor
 require both operations. The worker marks newly cleaned scratch slots under the buffer lock, then performs
 the requested cache maintenance after unlocking.
 
+While rendering, the [queue](src/queue.rs) considers only the next job from the same owner. Binning requires
+separate tile allocation and state addresses when the current job has binning work. Compute requires nonempty,
+disjoint lists of private allocations. The worker checks the MMU before reserving either kind of work.
+A prefetched binning job retires after its own render pass. A render/compute pair retires together, in sequence
+order. The queue snapshot reports the requested job's outcome separately from the latest failed job's fault.
+Native code holds the queue lock, publishes the completed sequence and wakes waiters at the original address.
+
 The [accelerator service](../../drivers/gpu/v3d_service.cpp) samples the clock and busy counters and publishes
 the [utilization estimates](src/performance.rs) to IORegistry. The first sample establishes the baseline.
 Each counter that moved backwards contributes zero. Renderer and tiler estimates both include control-list

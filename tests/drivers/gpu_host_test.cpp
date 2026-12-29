@@ -534,6 +534,17 @@ static void converted_sources() {
 
 static void independence() {
     constexpr unsigned n = PECTIN_JOB_BUFFERS;
+#ifndef PECTIN_CPP_REFERENCE
+    // Exercise the production pair decision for two private jobs from one owner.
+    const auto pectin_disjoint_jobs = [](const uint32_t (&a)[n], uint32_t na,
+                                         const uint32_t (&b)[n], uint32_t nb) {
+        using namespace pectin::v3d;
+        const PectinClJob commands{};
+        const QueueWork render{&commands, &a, 1, na, true, false, false, false};
+        const QueueWork compute{nullptr, &b, 1, nb, true, true, false, false};
+        return pectin_gpu_overlap(&render, &compute) == Overlap::Compute;
+    };
+#endif
     uint32_t a[n], b[n];
     for (unsigned i = 0; i < n; ++i) {
         a[i] = i + 1;

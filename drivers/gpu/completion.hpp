@@ -25,16 +25,31 @@ struct JobResult {
     JobOutcome outcome;
     JobFault fault;
 };
+struct FinishedJobs {
+    uint64_t sequence, partner;
+    bool paired, ok, cancelled;
+    JobFault fault;
+};
+struct QueueCounters {
+    uint64_t last_failed, failed_jobs, paired;
+};
 static_assert(sizeof(JobException) == 16 && alignof(JobException) == 8);
 static_assert(offsetof(JobException, outcome) == 8 && offsetof(JobException, fault) == 9);
 static_assert(sizeof(HistoryState) == 24 && alignof(HistoryState) == 8);
 static_assert(offsetof(HistoryState, expiredThrough) == 8 && offsetof(HistoryState, next) == 16);
 static_assert(sizeof(JobResult) == 2 && alignof(JobResult) == 1 && offsetof(JobResult, fault) == 1);
+static_assert(sizeof(FinishedJobs) == 24 && alignof(FinishedJobs) == 8);
+static_assert(offsetof(FinishedJobs, sequence) == 0 && offsetof(FinishedJobs, partner) == 8);
+static_assert(offsetof(FinishedJobs, paired) == 16 && offsetof(FinishedJobs, ok) == 17);
+static_assert(offsetof(FinishedJobs, cancelled) == 18 && offsetof(FinishedJobs, fault) == 19);
+static_assert(sizeof(QueueCounters) == 24 && alignof(QueueCounters) == 8);
+static_assert(offsetof(QueueCounters, last_failed) == 0 && offsetof(QueueCounters, failed_jobs) == 8);
+static_assert(offsetof(QueueCounters, paired) == 16);
 
-extern "C" void pectin_gpu_retire(HistoryState *, JobException *, uint32_t capacity,
-                                  uint64_t seq, bool ok, bool cancelled, JobFault fault) noexcept;
-extern "C" JobResult pectin_gpu_result(const HistoryState *, const JobException *, uint32_t capacity,
-                                       uint64_t seq) noexcept;
+extern "C" void pectin_gpu_finish_batch(HistoryState *, JobException *, uint32_t capacity,
+                                        const FinishedJobs *, QueueCounters *) noexcept;
+extern "C" JobResult pectin_gpu_snapshot(const HistoryState *, const JobException *, uint32_t capacity,
+                                         uint64_t seq, uint64_t last_failed) noexcept;
 
 // Keep completed at its native address. It doubles as the queue wait channel.
 template<unsigned Capacity>
@@ -44,22 +59,25 @@ struct CompletionHistory {
     JobException exceptions[Capacity];
     unsigned next;
 
-    void retire(uint64_t seq, bool ok, bool cancelled, JobFault fault = JobFault::Other) noexcept {
+    void finish(const FinishedJobs &jobs, QueueCounters &counters) noexcept {
         HistoryState state{completed, expiredThrough, next};
-        pectin_gpu_retire(&state, exceptions, Capacity, seq, ok, cancelled, fault);
+        pectin_gpu_finish_batch(&state, exceptions, Capacity, &jobs, &counters);
         completed = state.completed;
         expiredThrough = state.expiredThrough;
         next = state.next;
     }
 
-    JobOutcome result(uint64_t seq) const noexcept { return lookup(seq).outcome; }
-    JobFault fault(uint64_t seq) const noexcept { return lookup(seq).fault; }
-
-private:
-    JobResult lookup(uint64_t seq) const noexcept {
+    JobResult snapshot(uint64_t seq, uint64_t last_failed) const noexcept {
         const HistoryState state{completed, expiredThrough, next};
-        return pectin_gpu_result(&state, exceptions, Capacity, seq);
+        return pectin_gpu_snapshot(&state, exceptions, Capacity, seq, last_failed);
     }
+
+    void retire(uint64_t seq, bool ok, bool cancelled, JobFault fault = JobFault::Other) noexcept {
+        QueueCounters counters{};
+        finish({seq, 0, false, ok, cancelled, fault}, counters);
+    }
+    JobOutcome result(uint64_t seq) const noexcept { return snapshot(seq, seq).outcome; }
+    JobFault fault(uint64_t seq) const noexcept { return snapshot(seq, seq).fault; }
 };
 #else
 // The worker retires jobs in sequence under the queue lock. Only exceptions

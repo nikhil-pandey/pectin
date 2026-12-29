@@ -50,13 +50,8 @@ enum { PECTIN_DESKTOP_JOBS = 256, PECTIN_CLIENT_JOBS = 64, PECTIN_QUEUE_JOBS = P
 #if defined(__cplusplus) && !defined(PECTIN_CPP_REFERENCE)
 static_assert(PECTIN_DESKTOP_JOBS == 256 && PECTIN_CLIENT_JOBS == 64 && PECTIN_JOB_BUFFERS == 64);
 extern "C" int pectin_gpu_queue_room(uint32_t queued, uint32_t clients, int desktop) noexcept;
-extern "C" int pectin_gpu_disjoint_jobs(const uint32_t *, uint32_t, const uint32_t *, uint32_t) noexcept;
 static inline int pectin_queue_room(uint32_t queued, uint32_t clients, int desktop) {
     return pectin_gpu_queue_room(queued, clients, desktop);
-}
-static inline int pectin_disjoint_jobs(const uint32_t *a, uint32_t na,
-                                       const uint32_t *b, uint32_t nb) {
-    return pectin_gpu_disjoint_jobs(a, na, b, nb);
 }
 #else
 static inline int pectin_queue_room(uint32_t queued, uint32_t clients, int desktop) {

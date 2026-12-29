@@ -156,7 +156,7 @@ fn queue_room() {
 
 #[test]
 fn independence() {
-    // Empty and oversized counts are rejected by the ABI before slice creation.
+    // The production pairing decision rejects empty and oversized handle lists.
     const N: usize = MAX_BUFFERS as usize;
     let mut a: [u32; N] = core::array::from_fn(|i| i as u32 + 1);
     let b: [u32; N] = core::array::from_fn(|i| MAX_BUFFERS + i as u32 + 1);
