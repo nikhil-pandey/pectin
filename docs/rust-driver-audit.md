@@ -175,6 +175,15 @@ The table already counts these functions.
 
 ### Display and HDMI audio
 
+- **Timing records.** At `d9f2aec1` the [mode entry](../crates/driver-display/src/modes/selection.rs)
+  writes all 20 words of `IOAVVideoTimingData`, including the horizontal total at index 1 and the scan code
+  at index 19. Preserve those positions even where the native field names differ. The scanout fixture uses
+  the same operation. The native driver still publishes the records to IOMobileFramebuffer.
+- **Boot and runtime modes.** At `98111baf` and `116833df` Rust began sharing detailed timing lookup and
+  reduced blanking synthesis between boot and hot-plug. It selects the published mode, rechecks HDR against
+  the current receiver and admits the framebuffer size before allocation. The driver keeps the KMS checks,
+  locks and modeset. Check both argument orders for selector 23 and investigate the existing
+  [white-level read](issues/open/130-hdr-white-access.md) before signing off concurrent requests.
 - **Scanout reuse.** At `c7d4d94b` the [reconnect logic](../crates/driver-display/src/modes/reconnect.rs)
   began comparing initialized EDID blocks, checking whether the existing framebuffer can be reused
   and choosing the next timing ID base. The native driver checks the running HVS output on request

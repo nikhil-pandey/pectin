@@ -77,6 +77,15 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `b127a489`, [AIR sampler binding](../crates/graphics-metal/src/encoder.rs) covers both direct
+samplers and IDs in argument buffers. The six assertions from [the C fixture](../tests/graphics/test_arguments.c)
+also compile in Rust. Both color encoders share the check for a mip chain on an owned 2D root texture.
+
+At `edcbc319`, [the mirror planner](../crates/graphics-metal/src/sampling.rs) began separating reuse
+from upload. The latter needs a connected device and enough space for one image. WindowServer checks
+the generation again before reading, including immediately after an upload. Objective-C retains mapping,
+waits, copies and synchronization. Verify invalidated and reused surfaces on the final signed build.
+
 At `e36ad396`, [compute and render](../crates/graphics-metal/src/sampling.rs) bind the same texture
 record. The native encoder maps the object and reads the surface and generation before calling Rust.
 Compute can bind a host mirror. Render preserves the attachment layout for depth and stencil. Check

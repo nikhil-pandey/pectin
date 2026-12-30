@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 40 | 29 |
+| [Open](open/README.md) | 41 | 30 |
 | [Fixed and improved](fixed/README.md) | 89 | 33 |
 
 ## Apple silicon findings
@@ -133,7 +133,7 @@ Record each result separately, including passes that leave a suspected failure u
 | Deferred and parallel Metal replay, event waits and teardown | [P128](fixed/128-metal-recording-reentry.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
-| HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |
+| HDMI mode changes during playback and concurrent HDR white updates | [P054](open/054-hdmi-format-refresh.md), [P130](open/130-hdr-white-access.md) |
 | First WPA2 join after firmware startup | [P057](open/057-wifi-association-read.md) |
 
 The [hardware results](../status.md) describe particular builds and boards. Keep the

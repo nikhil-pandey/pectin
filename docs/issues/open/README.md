@@ -58,6 +58,7 @@ Rust follows the one-second threshold at both limits.
 | P124 | [An early UART interrupt might overlap the first reset](124-serial-startup.md) | Serial | `e9b4180` | Inspected | Pending |
 | P125 | [A Bluetooth command can wait past its deadline](125-bluetooth-deadline.md) | Bluetooth | `5a88006` | Inspected | Pending |
 | P127 | [Bluetooth port logs may read another session's state](127-bluetooth-session-log.md) | Bluetooth | `9929916` | Inspected | Pending |
+| P130 | [An HDR white update may overlap a mode request](130-hdr-white-access.md) | Display | `34a6d31` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

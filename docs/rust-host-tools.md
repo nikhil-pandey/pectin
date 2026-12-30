@@ -2,8 +2,8 @@
 
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, boot reservations, transfers,
 radio handoffs, the Apple tree, its initial NVRAM bank, the property index and Stage 1 source.
-Python coordinates assembly and publishes the image. Source builds use Rust for GPT, per-drive BOOT settings
-and [ordered write plans](#write-plan). See
+Python coordinates assembly and publishes the image. Source builds use Rust for GPT, per-drive BOOT settings,
+[detached iBoot checkpoints](#detached-iboot-checkpoints) and [ordered write plans](#write-plan). See
 [partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
 This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the reference for macOS 27.2.1 (26B131).
@@ -236,9 +236,22 @@ logic as it moves. The following paths are relative to [tools/prepare](../tools/
 | Consent and process control | [Sources/Prepare/main.swift](../tools/prepare/Sources/Prepare/main.swift), `Sources/PectinSetup/{Process,Progress}.swift`, `progress.py` | Keep prompts, cancellations, argument boundaries, terminal process group, exit status and per-pass byte progress. Preserve the separate confirmation for legacy setup removal. |
 | Media | `Sources/PectinSetup/{Release,Media}.swift`, `restore.py`, `sources.py` | Check exact release, archive size, digest, protected partial downloads and the Erase identity. Verify compressed members and unpacked payloads. Keep LZFSE, Apple image handling, tool checks and dependency downloads at their existing interfaces. |
 | Runtime | `Sources/PectinSetup/Preparation.swift`, [prepare.py](../tools/prepare/prepare.py), `26B131.json` | Keep private scratch cleanup, the build lock, source-key reuse and format 5 receipt. `build` stops before disk planning. An explicit `--runtime` still requires verification. |
-| Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) and [tools-installer](../crates/tools-installer/README.md) | Rust generates the source installer's GPT, per-drive BOOT files and ordered `writes.json`. Keep filesystem seeks, detached xART role update, System/Data group and iBoot verification in Python. |
+| Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) and [tools-installer](../crates/tools-installer/README.md) | Rust generates the source installer's GPT, per-drive BOOT files, xART role and checksum fields and ordered `writes.json`. Python keeps filesystem seeks, detached image updates, System/Data group and iBoot verification. |
 | Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
 | Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
+
+### Detached iBoot checkpoints
+
+At `a2d17238`, [the Rust encoder](../crates/tools-installer/src/xart.rs) started validating the xART
+volume copies selected by [the installer](../tools/prepare/apfs.py) after it detaches the private
+iBoot image. The host tool receives only a UUID and complete 4,096-byte blocks. It checks the identity,
+magic, name, checksum and unassigned role of each copy before returning any updates.
+
+The parent checks the response length, role and checksum on private copies before writing at the
+original offsets. It keeps exclusive control of the mapping and reattaches the image read-only for
+verification. An explicit `--runtime` install retains the Python encoder and needs no Rust build.
+The [existing detached-role workload](../tools/prepare/test_prepare.py) still checks that a later
+damaged copy prevents all changes. Its execution and the macOS volume checks remain pending.
 
 ### Prebuilt runtime verification
 
@@ -290,6 +303,16 @@ original arguments still occurs at the boot record step. Confirm byte parity wit
 in the full 26B131 build.
 
 ### Runtime source key
+
+At `d9f2aec1` both Intel settings covered 1,346 inputs including 874 crate paths. Each key now includes
+[display timing selection](../crates/driver-display/src/modes/selection.rs). Both include the installer
+manifest for Bazel and its command entry point. Neither includes the per-drive xART module, any standalone
+`tests.rs` module or any of the 38 original C implementations.
+
+At `c19d85db` both Intel settings covered 1,345 inputs including 873 crate paths. The two keys include
+the [mode search](../crates/driver-display/src/modes/reconnect.rs), Metal bindings and the Bluetooth
+driver's shared [page](../crates/kernel-io-pages/) and [radio](../crates/platform-firmware/src/radio.rs)
+libraries. The xART encoder added later runs per drive, outside runtime construction.
 
 At `3854e084` both Intel settings covered 1,344 paths, including 872 crate files. Both include the
 HDMI sink and monitor code, the native sink adapter and the recording and stream interfaces. The

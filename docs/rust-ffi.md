@@ -5,6 +5,28 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `d9f2aec1`.** All 26 hosted and freestanding driver archives
+agree on 473 names. Each synthetic link selects 432 functions and one datum. The inspection of 636
+branches and 45 callback addresses found no confirmed return to Rust through a native driver. In the
+47 native units, the four optimized keystore matches still share metadata with storage operations.
+The unoptimized scan found none. The synthetic links omit the full Wi-Fi integration.
+
+- The [display adapter](../crates/driver-display/src/monitor_ffi.rs) now asks for boot and runtime timings,
+  selection, HDR capability, framebuffer admission and IOAV publication. Those operations call the Rust
+  timing and overscan helpers directly. The mailbox and scanout wrappers no longer require
+  `pectin_display_cvt_rb` or `pectin_scanout_timing`.
+- [Metal sampling](../crates/graphics-metal/src/sampling_ffi.rs) adds mirror planning, binding and color
+  mip selection. Two [sampler binding operations](../crates/graphics-metal/src/encoder_ffi.rs) replace
+  `pectin_metal_decode_sampler`. The 12 native objects import 206 of the 237 renderer and device names
+  on ARM64 and Intel with diagnostics on and off. The 23 selector matches, 30 possible paths through
+  thread creation and other static callback paths were unchanged from `c19d85db`.
+
+Default and all-feature LLVM scans each covered 120 units in 56 packages. Neither identified a direct
+Rust call through a C export or a named Rust callback passed to an indirect call. The six private name
+matches still belong to the VideoToolbox fixture. Runtime dispatch needs separate verification.
+Across 89 native links in each standard profile, other input objects imported symbols from all 96 Rust
+archive dependencies. The nightly build covered 93 dependencies in 86 links.
+
 **December 30, 2026 · Linux ARM64 through `c19d85db`.** The 26 hosted and freestanding driver archives
 agree on 469 names. Both synthetic links selected 428 functions and one datum. The review of 636 branches
 and 45 callback addresses found no confirmed driver path back to Rust. The 47 C++ units still produce
