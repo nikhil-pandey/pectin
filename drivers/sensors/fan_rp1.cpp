@@ -29,11 +29,13 @@ namespace pectin::fan {
 
 namespace {
 
+#ifndef PECTIN_RUST_BOARD
 inline constexpr uint64_t kRp1IoBank2 = 0xd8000ULL;
 inline constexpr uint64_t kRp1SysRio2 = 0xe8000ULL;
 inline constexpr uint64_t kRp1PadsBank2 = 0xf8000ULL;
 inline constexpr uint64_t kRp1Pwm1 = 0x9c000ULL;
 inline constexpr uint64_t kRp1Clocks = 0x18000ULL;
+#endif
 
 inline constexpr uint32_t kFanPinIdx = 45u - 34u; /* GPIO45 within bank 2 */
 inline constexpr uint32_t kFanBit = 1u << kFanPinIdx;
@@ -75,13 +77,16 @@ struct FanState {
     Controller control;
 #ifdef PECTIN_RUST_BOARD
     PollState polling;
+    Program program;
 #else
     TempFilter temp_filter;
     SlewLimiter slew;
     uint32_t applied_duty;
 #endif
     IOLock *lock;
+#ifndef PECTIN_RUST_BOARD
     bool pwm_ok;
+#endif
 };
 
 FanState g_fan{};
@@ -95,9 +100,30 @@ void full_cooling() noexcept {
     g_fan.gpio.wr32(kGpioCtrl, (ctrl & ~kCtrlFuncselMask) | kFuncselSysRio);
 }
 
+#ifdef PECTIN_RUST_BOARD
+Board open_fan(const char *route, bool valid) noexcept {
+    if (auto *pe = kpi_IOService_getPlatform()) {
+        kpi_IORegistryEntry_setPropStr(pe, "Pi5FanRoute", route);
+        kpi_IORegistryEntry_setPropBool(pe, "Pi5FanCurveValid", valid);
+    }
+    g_fan.lock = kpi_IOLockAlloc();
+    return {rp1::base(), kHostPageSize - 1, g_fan.lock != nullptr};
+}
+
+bool connect_fan(const IoPages *gpio, const IoPages *rio, const IoPages *pads,
+                 uint32_t bank, uint32_t aliases) noexcept {
+    return g_fan.gpio.map_pages(*gpio, bank) && g_fan.rio.map_pages(*rio, aliases) &&
+           g_fan.pads.map_pages(*pads, bank) &&
+           g_fan.gpio.rd32(kGpioCtrl) != UINT32_MAX && g_fan.pads.rd32(kPadReg) != UINT32_MAX;
+}
+
+void set_ticks(uint32_t ticks) noexcept {
+    g_fan.pwm.wr32(kPwmDuty, ticks);
+#else
 void set_level(uint32_t level) noexcept {
     const auto period = bootdev::cooling().period_ns;
     g_fan.pwm.wr32(kPwmDuty, pwm_ticks(period, level));
+#endif
     g_fan.pwm.wr32(kPwmGlobalCtrl, g_fan.pwm.rd32(kPwmGlobalCtrl) | kPwmSetUpdate);
 }
 
@@ -112,13 +138,22 @@ uint32_t sample_pad_high_permille() noexcept {
     return (high * 1000u) / kSamples;
 }
 
+#ifdef PECTIN_RUST_BOARD
+// A failure before the electrical check has no valid permille reading.
+uint32_t probe_pwm(const IoPages *pwm, const IoPages *clock, uint32_t bytes,
+                   uint32_t range, uint32_t duty) noexcept {
+    constexpr auto failed = UINT32_MAX;
+    if (!g_fan.pwm.map_pages(*pwm, bytes) || !g_fan.clk.map_pages(*clock, bytes)) return failed;
+#else
 bool start_pwm(uint64_t rp1, uint32_t period_ns) noexcept {
+    constexpr auto failed = false;
     if (!g_fan.pwm.map(rp1 + kRp1Pwm1, 0x100u) || !g_fan.clk.map(rp1 + kRp1Clocks, 0x100u))
         return false;
+#endif
     const auto global = g_fan.pwm.rd32(kPwmGlobalCtrl);
     const auto ctrl = g_fan.clk.rd32(kClkPwm1Ctrl);
     // Never reprogram the shared clock under another PWM channel.
-    if ((global & 7u) || ctrl == UINT32_MAX) return false;
+    if ((global & 7u) || ctrl == UINT32_MAX) return failed;
     const auto source = (ctrl & ~(kClkEnable | kClkAuxSrcMask)) | kClkAuxSrcXosc;
     g_fan.clk.wr32(kClkPwm1Ctrl, ctrl & ~kClkEnable);
     udelay(10);
@@ -131,19 +166,32 @@ bool start_pwm(uint64_t rp1, uint32_t period_ns) noexcept {
 
     // Check the electrical path briefly, without an RPM sweep.
     g_fan.pwm.wr32(kPwmChanCtrl, kPwmChanDefault | kPwmInvert);
+#ifdef PECTIN_RUST_BOARD
+    g_fan.pwm.wr32(kPwmRange, range);
+    g_fan.pwm.wr32(kPwmDuty, duty);
+#else
     g_fan.pwm.wr32(kPwmRange, (period_ns + 10u) / 20u);
     g_fan.pwm.wr32(kPwmDuty, pwm_ticks(period_ns,128));
+#endif
     g_fan.pwm.wr32(kPwmGlobalCtrl, global | (1u << kPwmChan) | kPwmSetUpdate);
     auto gpio = g_fan.gpio.rd32(kGpioCtrl);
     g_fan.gpio.wr32(kGpioCtrl, (gpio & ~kCtrlFuncselMask) | kFuncselPwm1);
     udelay(2000);
+#ifdef PECTIN_RUST_BOARD
+    return sample_pad_high_permille();
+#else
     const auto high = sample_pad_high_permille();
     return high >= 150 && high <= 850;
+#endif
 }
 
 void publish(const Controller &c) noexcept {
     auto *pe = kpi_IOService_getPlatform();
     if (!pe) return;
+#ifdef PECTIN_RUST_BOARD
+    pectin_fan_publish(&c, pe, kpi_IORegistryEntry_setPropBool, kpi_IORegistryEntry_setPropStr,
+                       kpi_IORegistryEntry_setPropU64);
+#else
     const auto &s = c.state;
     kpi_IORegistryEntry_setPropBool(pe,"Pi5SoCTemperatureValid",s.temp_millic != 0);
     if (s.temp_millic) {
@@ -164,9 +212,15 @@ void publish(const Controller &c) noexcept {
         kpi_IORegistryEntry_setPropU64(pe,"Pi5FanObservedLowRPM",c.range.low.rpm,32);
         kpi_IORegistryEntry_setPropU64(pe,"Pi5FanObservedHighRPM",c.range.high.rpm,32);
     }
+#endif
 }
 
+#ifdef PECTIN_RUST_BOARD
+bool poll(bool initial = false) noexcept {
+    Drive drive;
+#else
 void poll(bool initial = false) noexcept {
+#endif
     const auto &cfg = bootdev::cooling();
     uint32_t temp = 0;
     const bool temp_ok = mbox::get_temperature(&temp);
@@ -175,10 +229,10 @@ void poll(bool initial = false) noexcept {
         platform::ScopedIoLock guard(g_fan.lock);
         auto &c = g_fan.control;
 #ifdef PECTIN_RUST_BOARD
-        const auto rpm = g_fan.pwm_ok && cfg.tach ? g_fan.pwm.rd32(kPwmTach) : UINT32_MAX;
-        const PollSample sample{temp, rpm, temp_ok, g_fan.pwm_ok, initial};
-        if (pectin_fan_poll(&g_fan.polling, &c, &cfg, sample))
-            set_level(g_fan.polling.applied_duty);
+        const auto rpm = g_fan.program.tach ? g_fan.pwm.rd32(kPwmTach) : UINT32_MAX;
+        const PollSample sample{temp, rpm, temp_ok, g_fan.program.pwm, initial};
+        drive = pectin_fan_poll(&g_fan.polling, &c, &cfg, sample);
+        if (drive.write) set_ticks(drive.ticks);
 #else
         if (!temp_ok || temp >= 125000u) temp = 0;
         if (g_fan.pwm_ok) {
@@ -201,9 +255,18 @@ void poll(bool initial = false) noexcept {
         copy = c;
     }
     publish(copy);
+#ifdef PECTIN_RUST_BOARD
+    return drive.stats;
+#endif
 }
 
 void fan_thread(void *) {
+#ifdef PECTIN_RUST_BOARD
+    for (;;) {
+        kpi_IOSleep(g_fan.program.period_ms);
+        if (poll()) v3d_svc::update_perf_stats();
+    }
+#else
     const auto &cfg = bootdev::cooling();
     const auto period = cfg.valid ? cfg.poll_ms : 1000u;
     for (unsigned tick = 1; ; ++tick) {
@@ -211,6 +274,7 @@ void fan_thread(void *) {
         poll();
         if (!(tick & 1u)) v3d_svc::update_perf_stats();
     }
+#endif
 }
 
 } // namespace
@@ -219,6 +283,10 @@ bool init() noexcept {
     const auto &cfg = bootdev::cooling();
     uint32_t mode = 3;
     kpi_PE_parse_boot_argn("pi5_fan", &mode, sizeof(mode));
+#ifdef PECTIN_RUST_BOARD
+    auto &c = g_fan.control;
+    g_fan.program = pectin_fan_start(&c, &cfg, mode, open_fan, connect_fan, full_cooling, probe_pwm);
+#else
     auto *pe = kpi_IOService_getPlatform();
     if (pe) {
         constexpr const char *routes[] = {"unknown","disabled","unmanaged","rp1-pwm1-gpio45"};
@@ -242,6 +310,7 @@ bool init() noexcept {
             c.emergency(Condition::Emergency);
         }
     }
+#endif
     if (!g_fan.lock) return false;
     poll(true);
     // The worker can borrow the entire controller once it starts.
@@ -249,9 +318,13 @@ bool init() noexcept {
     if (!kpi_IOCreateThread(fan_thread,nullptr)) {
         if (active) {
             full_cooling();
+#ifdef PECTIN_RUST_BOARD
+            pectin_fan_worker_failed(&c, &g_fan.program);
+#else
             g_fan.pwm_ok = false;
             c.state.automatic = false;
             c.emergency(Condition::Emergency);
+#endif
             publish(c);
         }
         return false;
@@ -266,7 +339,11 @@ void query_telemetry(Telemetry &out) noexcept {
 
 Result request(void *client, bool mode, uint32_t value) noexcept {
     platform::ScopedIoLock guard(g_fan.lock);
+#ifdef PECTIN_RUST_BOARD
+    if (!g_fan.program.pwm) return Result::Unavailable;
+#else
     if (!g_fan.pwm_ok) return Result::Unavailable;
+#endif
     return g_fan.control.request(client,mode,value,kpi_kauth_getuid() == 0);
 }
 

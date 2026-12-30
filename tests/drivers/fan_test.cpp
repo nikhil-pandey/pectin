@@ -83,8 +83,11 @@ static void controller(const Config &c) {
         previous = step.level;
     }
     assert(t.update(c,80000) == 250 && t.update(c,40000) == 0);
+#ifndef PECTIN_RUST_BOARD
+    // The Rust unit trip_hysteresis_and_pwm_rounding checks the same four levels.
     assert(pwm_ticks(c.period_ns,0) == 0 && pwm_ticks(c.period_ns,255) == 2078);
     assert(pwm_ticks(c.period_ns,75) == 611 && pwm_ticks(c.period_ns,125) == 1019);
+#endif
     ControllerFixture ctrl{};
     int a, b;
     auto mode = [&](void *client, unsigned m){ return ctrl.request(client,true,m,true); };

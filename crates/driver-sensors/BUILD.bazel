@@ -19,13 +19,18 @@ SENSOR_SRCS = [
     "src/smc_ffi.rs",
 ]
 
+SENSOR_DEPS = [
+    "//crates/kernel-io-pages",
+    "//crates/platform-firmware",
+]
+
 rust_static_library(
     name = "driver-sensors",
     srcs = SENSOR_SRCS,
     crate_name = "pectin_driver_sensors",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-firmware"],
+    deps = SENSOR_DEPS,
 )
 
 rust_test(
@@ -34,7 +39,7 @@ rust_test(
     srcs = SENSOR_SRCS + ["src/fan/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
+    deps = SENSOR_DEPS,
 )
 
 rust_clippy_test(

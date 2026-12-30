@@ -2,7 +2,10 @@
 //! driver owns the hardware and serializes updates. Temperatures are in millidegrees Celsius.
 #![forbid(unsafe_code)]
 
+use crate::cooling::{CONNECTOR, DISABLED, OTHER};
+use core::ffi::CStr;
 use core::mem::{align_of, offset_of, size_of};
+use pectin_kernel_io_pages::IoPages;
 
 #[cfg(test)]
 mod tests;
@@ -146,7 +149,148 @@ pub(crate) struct Controller {
     seen: bool,
 }
 
+#[repr(C)]
+pub(crate) struct Board {
+    base: u64,
+    page_mask: u64,
+    has_lock: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Program {
+    period_ms: u32,
+    pwm: bool,
+    tach: bool,
+}
+
+pub(crate) enum Property {
+    Flag(bool),
+    Text(&'static CStr),
+    Number(u32, u32),
+}
+
 impl Controller {
+    // Establish full cooling before touching the shared clock. A failed
+    // electrical check must switch the pin back from PWM to GPIO.
+    pub(crate) fn start(
+        &mut self,
+        config: &Config,
+        mode: u32,
+        open: impl FnOnce(&'static CStr, bool) -> Board,
+        connect: impl FnOnce(&IoPages, &IoPages, &IoPages, u32, u32) -> bool,
+        full: impl Fn(),
+        probe: impl FnOnce(&IoPages, &IoPages, u32, u32, u32) -> u32,
+    ) -> Program {
+        let route = match config.route {
+            _ if mode == 0 => c"external",
+            CONNECTOR => c"rp1-pwm1-gpio45",
+            DISABLED => c"disabled",
+            OTHER => c"unmanaged",
+            _ => c"unknown",
+        };
+        let board = open(route, config.valid);
+        // RP1 bank 2 contains GPIO45. Map the larger RIO window for
+        // its atomic aliases. Native code stops on the first failed map.
+        const BANK: u32 = 0x100;
+        const RIO: u32 = 0x4000;
+        let pages = |offset, bytes: u32| {
+            IoPages::covering(
+                board.base.wrapping_add(offset),
+                bytes as usize,
+                board.page_mask,
+            )
+        };
+        let mut pwm = false;
+        if board.base != 0
+            && config.route == CONNECTOR
+            && (1..=3).contains(&mode)
+            && connect(
+                &pages(0xd8000, BANK),
+                &pages(0xe8000, RIO),
+                &pages(0xf8000, BANK),
+                BANK,
+                RIO,
+            )
+        {
+            full();
+            self.state.active = true;
+            if board.has_lock && mode != 1 && config.valid {
+                let range = config.period_ns.wrapping_add(10) / 20;
+                let high = probe(
+                    &pages(0x9c000, BANK),
+                    &pages(0x18000, BANK),
+                    BANK,
+                    range,
+                    pwm_ticks(config.period_ns, 128),
+                );
+                pwm = (150..=850).contains(&high);
+            }
+            self.state.automatic = pwm;
+            if !pwm {
+                full();
+                self.emergency(Condition::Emergency);
+            }
+        }
+        Program {
+            period_ms: if config.valid { config.poll_ms } else { 1000 },
+            pwm,
+            tach: pwm && config.tach,
+        }
+    }
+
+    pub(crate) fn worker_failed(&mut self, program: &mut Program) {
+        program.pwm = false;
+        program.tach = false;
+        self.state.automatic = false;
+        self.emergency(Condition::Emergency);
+    }
+
+    pub(crate) fn publish(&self, mut set: impl FnMut(&'static CStr, Property)) {
+        use Property::{Flag, Number, Text};
+        let s = &self.state;
+        set(c"Pi5SoCTemperatureValid", Flag(s.temp_millic != 0));
+        if s.temp_millic != 0 {
+            set(c"Pi5SoCTemperatureMilliC", Number(s.temp_millic, 64));
+            set(
+                c"Pi5SoCTemperatureC",
+                Number(s.temp_millic.wrapping_add(500) / 1000, 64),
+            );
+        }
+        if !s.active {
+            return;
+        }
+        let condition = match self.condition {
+            Condition::Unobserved => c"unobserved",
+            Condition::Stopped => c"stopped",
+            Condition::Starting => c"starting",
+            Condition::Running => c"running",
+            Condition::MissingFeedback => c"feedback lost",
+            Condition::Emergency => c"emergency",
+        };
+        let mode = if !s.automatic {
+            c"full"
+        } else if s.manual {
+            c"manual"
+        } else {
+            c"automatic"
+        };
+        set(c"Pi5FanState", Text(condition));
+        set(c"Pi5FanMode", Text(mode));
+        let percent = s.duty.wrapping_mul(100).wrapping_add(127) / 255;
+        set(c"Pi5FanDutyPercent", Number(percent, 32));
+        set(c"Pi5FanLevel", Number(s.duty, 32));
+        set(c"Pi5FanTachValid", Flag(s.measured));
+        if s.measured {
+            set(c"Pi5FanTach", Number(s.tach_rpm, 32));
+        }
+        set(c"Pi5FanControlAvailable", Flag(s.controllable));
+        set(c"Pi5FanRequestedRPM", Number(s.requested_rpm, 32));
+        if self.range.ready() {
+            set(c"Pi5FanObservedLowRPM", Number(self.range.low.rpm, 32));
+            set(c"Pi5FanObservedHighRPM", Number(self.range.high.rpm, 32));
+        }
+    }
+
     pub(crate) fn release(&mut self, client: usize) {
         if self.owner == client {
             self.owner = 0;
@@ -352,16 +496,42 @@ pub(crate) struct PollState {
     filtered: u32,
     current: u32,
     applied_duty: u32,
+    odd_tick: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Drive {
+    ticks: u32,
+    write: bool,
+    stats: bool,
 }
 
 impl PollState {
-    // The caller writes applied_duty under the same lock only when requested.
+    // The native worker writes the PWM duty while still locked. It samples
+    // V3D statistics after publication on every second non-initial poll.
     pub(crate) fn update(
         &mut self,
         control: &mut Controller,
         config: &Config,
         sample: PollSample,
-    ) -> bool {
+    ) -> Drive {
+        let initial = sample.initial;
+        let write = self.adjust(control, config, sample);
+        if !initial {
+            self.odd_tick = !self.odd_tick;
+        }
+        Drive {
+            ticks: if write {
+                pwm_ticks(config.period_ns, self.applied_duty)
+            } else {
+                0
+            },
+            write,
+            stats: !initial && !self.odd_tick,
+        }
+    }
+
+    fn adjust(&mut self, control: &mut Controller, config: &Config, sample: PollSample) -> bool {
         let temp = if sample.temp_ok && sample.temp < 125_000 {
             sample.temp
         } else {
@@ -408,7 +578,16 @@ const _: () = {
     assert!(offset_of!(PollSample, temp) == 0 && offset_of!(PollSample, rpm) == 4);
     assert!(offset_of!(PollSample, temp_ok) == 8 && offset_of!(PollSample, pwm_ok) == 9);
     assert!(offset_of!(PollSample, initial) == 10);
-    assert!(size_of::<PollState>() == 12 && align_of::<PollState>() == 4);
+    assert!(size_of::<PollState>() == 16 && align_of::<PollState>() == 4);
     assert!(offset_of!(PollState, filtered) == 0 && offset_of!(PollState, current) == 4);
-    assert!(offset_of!(PollState, applied_duty) == 8);
+    assert!(offset_of!(PollState, applied_duty) == 8 && offset_of!(PollState, odd_tick) == 12);
+    assert!(size_of::<Board>() == 24 && align_of::<Board>() == 8);
+    assert!(offset_of!(Board, base) == 0 && offset_of!(Board, page_mask) == 8);
+    assert!(offset_of!(Board, has_lock) == 16);
+    assert!(size_of::<Program>() == 8 && align_of::<Program>() == 4);
+    assert!(offset_of!(Program, period_ms) == 0 && offset_of!(Program, pwm) == 4);
+    assert!(offset_of!(Program, tach) == 5);
+    assert!(size_of::<Drive>() == 8 && align_of::<Drive>() == 4);
+    assert!(offset_of!(Drive, ticks) == 0 && offset_of!(Drive, write) == 4);
+    assert!(offset_of!(Drive, stats) == 5);
 };

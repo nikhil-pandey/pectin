@@ -3,12 +3,12 @@
 #include "cooling.hpp"
 #include <stddef.h>
 
+namespace pectin { struct IoPages; }
 namespace pectin::fan {
 
 // The driver owns the records. Rust borrows them only for the duration of a
 // call. Initialize once before publication and serialize updates under the lock.
 enum class Condition : uint32_t { Unobserved, Stopped, Starting, Running, MissingFeedback, Emergency };
-struct Range;
 struct Controller;
 
 struct PollSample {
@@ -18,19 +18,39 @@ struct PollSample {
 
 struct PollState {
     uint32_t filtered{}, current{}, applied_duty{};
+    bool odd_tick{};
+};
+
+struct Board {
+    uint64_t base, page_mask;
+    bool has_lock;
+};
+struct Program {
+    uint32_t period_ms;
+    bool pwm, tach;
+};
+struct Drive {
+    uint32_t ticks;
+    bool write, stats;
 };
 
 extern "C" {
-uint32_t pectin_fan_pwm_ticks(uint32_t period_ns, uint32_t level) noexcept;
-bool pectin_fan_range_ready(const Range *) noexcept;
+// Startup and any launch failure precede access by the worker and clients.
+// Callbacks borrow only the native lock slot, platform services and MMIO.
+Program pectin_fan_start(Controller *, const Config *, uint32_t mode,
+                         Board (*open)(const char *, bool) noexcept,
+                         bool (*connect)(const IoPages *, const IoPages *, const IoPages *, uint32_t, uint32_t) noexcept,
+                         void (*full)() noexcept,
+                         uint32_t (*probe)(const IoPages *, const IoPages *, uint32_t, uint32_t, uint32_t) noexcept) noexcept;
+void pectin_fan_worker_failed(Controller *, Program *) noexcept;
 Result pectin_fan_request(Controller *, uintptr_t client, bool mode, uint32_t value, bool privileged) noexcept;
 void pectin_fan_release(Controller *, uintptr_t client) noexcept;
-void pectin_fan_emergency(Controller *, Condition reason) noexcept;
-bool pectin_fan_poll(PollState *, Controller *, const Config *, PollSample) noexcept;
-}
-
-inline uint32_t pwm_ticks(uint32_t period_ns, uint32_t level) noexcept {
-    return pectin_fan_pwm_ticks(period_ns, level);
+Drive pectin_fan_poll(PollState *, Controller *, const Config *, PollSample) noexcept;
+// Publish a private snapshot after dropping the lock.
+void pectin_fan_publish(const Controller *, void *platform,
+                        bool (*flag)(void *, const char *, bool),
+                        bool (*text)(void *, const char *, const char *),
+                        bool (*number)(void *, const char *, uint64_t, unsigned int)) noexcept;
 }
 
 struct Trips {
@@ -40,7 +60,6 @@ struct Trips {
 struct Point { uint32_t duty, rpm; };
 struct Range {
     Point low{}, high{};
-    bool ready() const noexcept { return pectin_fan_range_ready(this); }
 };
 
 struct Controller {
@@ -58,7 +77,6 @@ struct Controller {
     Result request(void *client, bool mode, uint32_t value, bool privileged) noexcept {
         return pectin_fan_request(this, reinterpret_cast<uintptr_t>(client), mode, value, privileged);
     }
-    void emergency(Condition reason) noexcept { pectin_fan_emergency(this, reason); }
 };
 
 // Keep these checks paired with src/fan.rs on hosts and the kernel target.
@@ -74,9 +92,15 @@ static_assert(sizeof(PollSample) == 12 && alignof(PollSample) == 4);
 static_assert(offsetof(PollSample, temp) == 0 && offsetof(PollSample, rpm) == 4);
 static_assert(offsetof(PollSample, temp_ok) == 8 && offsetof(PollSample, pwm_ok) == 9);
 static_assert(offsetof(PollSample, initial) == 10);
-static_assert(sizeof(PollState) == 12 && alignof(PollState) == 4);
+static_assert(sizeof(PollState) == 16 && alignof(PollState) == 4);
 static_assert(offsetof(PollState, filtered) == 0 && offsetof(PollState, current) == 4);
-static_assert(offsetof(PollState, applied_duty) == 8);
+static_assert(offsetof(PollState, applied_duty) == 8 && offsetof(PollState, odd_tick) == 12);
+static_assert(sizeof(Board) == 24 && alignof(Board) == 8 && offsetof(Board, base) == 0 &&
+              offsetof(Board, page_mask) == 8 && offsetof(Board, has_lock) == 16);
+static_assert(sizeof(Program) == 8 && alignof(Program) == 4 && offsetof(Program, period_ms) == 0 &&
+              offsetof(Program, pwm) == 4 && offsetof(Program, tach) == 5);
+static_assert(sizeof(Drive) == 8 && alignof(Drive) == 4 && offsetof(Drive, ticks) == 0 &&
+              offsetof(Drive, write) == 4 && offsetof(Drive, stats) == 5);
 static_assert(sizeof(Result) == 4 && int(Result::Success) == 0 && int(Result::Busy) == 1 &&
               int(Result::Invalid) == 2 && int(Result::Unavailable) == 3 && int(Result::Denied) == 4);
 static_assert(unsigned(Condition::Unobserved) == 0 && unsigned(Condition::Stopped) == 1 &&

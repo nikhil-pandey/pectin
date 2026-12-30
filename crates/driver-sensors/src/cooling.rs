@@ -5,9 +5,9 @@ use crate::fan::Config;
 use core::ffi::CStr;
 use pectin_platform_firmware::{Properties, Tree};
 
-const DISABLED: u8 = 1;
-const OTHER: u8 = 2;
-const CONNECTOR: u8 = 3;
+pub(crate) const DISABLED: u8 = 1;
+pub(crate) const OTHER: u8 = 2;
+pub(crate) const CONNECTOR: u8 = 3;
 
 const FAN: &CStr = c"/cooling_fan";
 const PWM: &CStr = c"/axi/pcie@1000120000/rp1/pwm@9c000";

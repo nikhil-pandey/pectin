@@ -259,6 +259,7 @@ dependencies = [
 name = "pectin-driver-sensors"
 version = "0.1.0"
 dependencies = [
+ "pectin-kernel-io-pages",
  "pectin-platform-firmware",
 ]
 
