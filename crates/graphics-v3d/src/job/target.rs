@@ -147,11 +147,10 @@ fn integer(value: f64, bits: u32, signed: bool, normalized: bool) -> u32 {
     truncated as u32
 }
 
-// The native build chooses floating-point contraction and provides the
-// Mesa RGB9E5 packer. Neither operation has pointer preconditions.
+// The platform supplies the XR rounding policy and Mesa RGB9E5 packer.
 #[derive(Clone, Copy)]
 pub(crate) struct ClearMath {
-    pub xr_scale: extern "C" fn(f64) -> f64,
+    pub xr_scale: fn(f64) -> f64,
     pub rgb9e5: extern "C" fn(f32, f32, f32) -> u32,
 }
 

@@ -20,6 +20,25 @@ The old fragment logger examined those fields after a successful branch decode. 
 signal reads on branches, keeping their instruction indices in the log. This correction affects diagnostic
 counts and positions only. It leaves generated code, shader identity and cache contents unchanged.
 
+## Device and program records
+
+The [Rust records](src/abi.rs) follow Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h` and
+`src/broadcom/compiler/v3d_compiler.h`. The [device](native/mfv3d_device_abi.c) and
+[job](native/mfv3d_job_abi.c) adapters check the 36-byte device record, 24-byte uniform list,
+56-byte program prefix and 72-byte compute record against those headers. Rust checks the same offsets
+and sizes. Unused ranges remain opaque. Every input slot and uniform array stays with its owner.
+
+Device initialization still accepts V3D 7.1 only. Draw index records start at revision 10. Compute
+dispatch uses exact batch counts from revision 6 and the count minus one on earlier revisions.
+Tile setup reads the CLE prefetch distance in bytes. Render and compute spill sizing use the QPU count
+in the same device. The restored shader cache reconstructs both uniform pointers before any draw reads
+them. Mesa retains the private vertex, fragment and geometry layouts.
+
+The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
+[the native implementation](native/mfv3d_job_abi.c) at `fb070438`. ARM64 uses one fused multiply-add
+for `value * 510 + 384`. Intel rounds the product and sum separately. Both then add 0.5 before conversion.
+The two forms can yield different codes at half steps. The RGB9E5 conversion still calls Mesa's inline packer.
+
 ## Native consumers
 
 The hosted renderer omits the standalone C calls for buffer destruction, compute submission, opening

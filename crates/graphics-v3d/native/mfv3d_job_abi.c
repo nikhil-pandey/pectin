@@ -7,6 +7,7 @@
 #include "broadcom/compiler/v3d_compiler.h"
 #include "util/format_rgb9e5.h"
 
+#if 0 /* job_ffi/finish.rs now follows the same rounding policy. */
 /* Keep the contraction policy of graphics/flags.sh. Clang fuses this on
  * arm64 and rounds twice on x86_64, changing codes at half-step boundaries. */
 double
@@ -14,6 +15,7 @@ pectin_v3d_xr_scale(double value)
 {
    return value * 510.0 + 384.0;
 }
+#endif
 
 uint32_t
 pectin_v3d_rgb9e5(float red, float green, float blue)
@@ -21,6 +23,30 @@ pectin_v3d_rgb9e5(float red, float green, float blue)
    return float3_to_rgb9e5((const float[3]){ red, green, blue });
 }
 
+/* Shared program records used directly by Rust. The shader adapter also
+ * checks the uniform list where shader caching is built. */
+#define CHECK_FIELD(record, field, offset, bytes) \
+   _Static_assert(offsetof(struct record, field) == offset && \
+                  sizeof(((struct record *)0)->field) == bytes, #record "." #field)
+_Static_assert(sizeof(struct v3d_uniform_list) == 24, "uniform list");
+CHECK_FIELD(v3d_uniform_list, contents, 0, 8);
+CHECK_FIELD(v3d_uniform_list, data, 8, 8);
+CHECK_FIELD(v3d_uniform_list, count, 16, 4);
+_Static_assert(sizeof(struct v3d_prog_data) == 56 && _Alignof(struct v3d_prog_data) == 8, "stage data");
+CHECK_FIELD(v3d_prog_data, uniforms, 0, 24);
+CHECK_FIELD(v3d_prog_data, spill_size, 24, 4);
+CHECK_FIELD(v3d_prog_data, threads, 45, 1);
+CHECK_FIELD(v3d_prog_data, single_seg, 46, 1);
+CHECK_FIELD(v3d_prog_data, has_control_barrier, 48, 1);
+_Static_assert(sizeof(struct v3d_compute_prog_data) == 72 &&
+               _Alignof(struct v3d_compute_prog_data) == 8, "compute data");
+CHECK_FIELD(v3d_compute_prog_data, base, 0, 56);
+CHECK_FIELD(v3d_compute_prog_data, shared_size, 56, 4);
+CHECK_FIELD(v3d_compute_prog_data, local_size, 60, 6);
+CHECK_FIELD(v3d_compute_prog_data, can_use_supergroups, 66, 1);
+#undef CHECK_FIELD
+
+#if 0 /* Rust reads the common and compute records directly. */
 struct pectin_compute_info {
    const enum quniform_contents *kinds;
    const uint32_t *data;
@@ -35,6 +61,7 @@ struct pectin_compute_info {
 };
 
 _Static_assert(sizeof(struct pectin_compute_info) == 40, "compute metadata");
+#endif
 _Static_assert(sizeof(enum quniform_contents) == 4, "uniform kind width");
 #define CHECK_UNIFORM(name, value) _Static_assert(QUNIFORM_##name == value, #name)
 CHECK_UNIFORM(CONSTANT, 0);
@@ -69,6 +96,7 @@ CHECK_UNIFORM(BLEND_CONSTANT_B, 44);
 CHECK_UNIFORM(BLEND_CONSTANT_A, 45);
 #undef CHECK_UNIFORM
 
+#if 0 /* Retained batch count and metadata projection. */
 struct pectin_compute_info
 pectin_v3d_compute_info(const struct v3d_device_info *info, const struct v3d_compute_prog_data *prog)
 {
@@ -86,6 +114,8 @@ pectin_v3d_compute_info(const struct v3d_device_info *info, const struct v3d_com
       .exact_batches = info->ver > 71 || (info->ver == 71 && info->rev >= 6),
    };
 }
+
+#endif
 
 #if 0 /* Rust binds the standard stream directly. */
 FILE *
@@ -128,6 +158,7 @@ _Static_assert(sizeof(struct pectin_draw_info) == 112, "draw metadata");
 _Static_assert(offsetof(struct pectin_draw_info, fs) == 60, "fragment metadata");
 _Static_assert(offsetof(struct pectin_draw_info, gs_bin) == 104, "geometry metadata");
 
+#if 0 /* Rust reads the same stage prefix for render and compute. */
 struct pectin_draw_program {
    const enum quniform_contents *kinds;
    const uint32_t *data;
@@ -148,6 +179,8 @@ pectin_v3d_draw_program(const struct v3d_prog_data *prog)
       .threads = prog->threads, .single_seg = prog->single_seg,
    };
 }
+
+#endif
 
 static struct pectin_vertex_info
 vertex_info(const struct v3d_vs_prog_data *prog)

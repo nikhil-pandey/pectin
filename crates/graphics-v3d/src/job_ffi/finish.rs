@@ -8,15 +8,32 @@ use crate::job::render::Job;
 use crate::job::target::ClearMath;
 use crate::job::tile::TileList;
 
-// SAFETY: mfv3d_job_abi.c uses only scalar values for the native XR
-// expression and Mesa's inline float3_to_rgb9e5. Neither borrows memory.
+// Preserve graphics/flags.sh's single rounding on ARM64 and two roundings
+// on Intel. The following addition of 0.5 is separate on both architectures.
+#[cfg(target_arch = "aarch64")]
+fn xr_scale(value: f64) -> f64 {
+    use core::arch::aarch64::{vdup_n_f64, vfma_f64, vget_lane_f64};
+
+    // SAFETY: The supported ARM64 hosts require NEON. This one-lane
+    // operation lowers to the same scalar FMADD as the native expression.
+    unsafe {
+        let scaled = vfma_f64(vdup_n_f64(384.0), vdup_n_f64(value), vdup_n_f64(510.0));
+        vget_lane_f64::<0>(scaled)
+    }
+}
+
+#[cfg(not(target_arch = "aarch64"))]
+fn xr_scale(value: f64) -> f64 {
+    value * 510.0 + 384.0
+}
+
+// SAFETY: mfv3d_job_abi.c passes three scalar floats to Mesa's inline packer.
 unsafe extern "C" {
-    safe fn pectin_v3d_xr_scale(value: f64) -> f64;
     safe fn pectin_v3d_rgb9e5(red: f32, green: f32, blue: f32) -> u32;
 }
 
 const CLEAR_MATH: ClearMath = ClearMath {
-    xr_scale: pectin_v3d_xr_scale,
+    xr_scale,
     rgb9e5: pectin_v3d_rgb9e5,
 };
 

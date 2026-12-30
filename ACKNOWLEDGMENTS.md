@@ -65,7 +65,9 @@ Thank you to the ravynOS community and the developers of the open-source project
   [command packing](graphics/v3d/mfv3d_cl.h), [render jobs](graphics/v3d/mfv3d_job.c) and
   [BC6H and BC7 tables](graphics/compiler/bc67.h). The [Rust job encoder](crates/graphics-v3d/src/job.rs)
   and [shared texture layout routines](crates/graphics-layout/src/lib.rs) adapt Mesa 26.3.2 Vulkan image
-  and format handling and `src/broadcom/common/v3d_tiling.c`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
+  and format handling and `src/broadcom/common/v3d_tiling.c`. The [Rust device record](crates/graphics-v3d/src/abi.rs)
+  and [draw index selection](crates/graphics-v3d/src/device_ffi.rs) follow the fields and revision rule in
+  Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
   cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the
   [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
 - The [shader pass adapter](crates/graphics-compiler/native/nir_pass.h),

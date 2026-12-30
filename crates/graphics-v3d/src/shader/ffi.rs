@@ -13,7 +13,7 @@ use super::{
     BaseKey, ComputePipeline, Inputs, Key, RenderPipeline, Samples, Shader, Stage, Target, Targets,
     Vpm,
 };
-use crate::abi::Device;
+use crate::abi::{ComputeData, Device, ProgramData};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, take};
@@ -28,7 +28,7 @@ const NO_PREDICTION: Option<fn(&Inputs)> = None;
 // during the call. The VPM and local-size outputs are caller-owned.
 unsafe extern "C" {
     fn v3d_compute_vpm_config(
-        info: Ptr,
+        info: *const crate::abi::DeviceInfo,
         cs: Ptr,
         vs: Ptr,
         gs_bin: Ptr,
@@ -39,9 +39,6 @@ unsafe extern "C" {
     fn pectin_v3d_inputs(data: Ptr, stage: i32, slots: *mut u8) -> u32;
     fn pectin_v3d_uses_pid(data: Ptr) -> bool;
     fn pectin_v3d_sample_rate(data: Ptr) -> bool;
-    fn pectin_v3d_spill(data: Ptr) -> u32;
-    fn pectin_v3d_qpus(info: Ptr) -> u32;
-    fn pectin_v3d_local_size(data: Ptr, local: *mut u32) -> u32;
 }
 
 /// # Safety
@@ -168,7 +165,7 @@ impl<'a> Pipeline<'a> {
             .filter(|s| !s.prog_data.is_null())
             .map(|s| {
                 // SAFETY: Every compiled stage starts with v3d_prog_data.
-                unsafe { pectin_v3d_spill(s.prog_data) }
+                unsafe { (*s.prog_data.cast::<ProgramData>()).spill_size }
             })
             .max()
             .unwrap_or(0);
@@ -176,7 +173,7 @@ impl<'a> Pipeline<'a> {
             // SAFETY: The live device owns its info. TIDX addresses four
             // slots per QPU and the GPU alone accesses the new scratch BO.
             unsafe {
-                let count = pectin_v3d_qpus((*dev).devinfo);
+                let count = (*(*dev).devinfo).qpu_count as u32;
                 let size = 4u32.wrapping_mul(count).wrapping_mul(spill);
                 p.spill_bo = allocate_buffer(dev, size, c"spill".as_ptr(), false);
             }
@@ -1049,14 +1046,15 @@ pub(crate) unsafe fn compile_compute(
         unsafe { destroy_compute(dev, p) };
         return false;
     }
-    // SAFETY: A successful CS compilation owns compute data. The bridge
-    // writes three local sizes. GPU scratch is private to this pipeline.
+    // SAFETY: A successful CS compilation owns the checked Mesa compute
+    // record. GPU scratch is private to this pipeline.
     unsafe {
-        let data = p.cs.prog_data;
-        p.shared_size = pectin_v3d_local_size(data, p.local_size.as_mut_ptr());
-        p.spill_size_per_thread = pectin_v3d_spill(data);
+        let data = &*p.cs.prog_data.cast::<ComputeData>();
+        p.shared_size = data.shared_size;
+        p.local_size = data.local_size.map(u32::from);
+        p.spill_size_per_thread = data.base.spill_size;
         if p.spill_size_per_thread != 0 {
-            let count = pectin_v3d_qpus((*dev).devinfo);
+            let count = (*(*dev).devinfo).qpu_count as u32;
             let size = 4u32
                 .wrapping_mul(count)
                 .wrapping_mul(p.spill_size_per_thread);
@@ -1104,7 +1102,7 @@ pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, out: Ptr) {
     // SAFETY: The disassembler borrows those records for this call only.
-    unsafe { super::mesa::disassemble((*dev).devinfo, &*shader, out) };
+    unsafe { super::mesa::disassemble((*dev).devinfo.cast(), &*shader, out) };
 }
 
 /// # Safety

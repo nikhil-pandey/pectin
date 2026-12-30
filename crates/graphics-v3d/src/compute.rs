@@ -5,7 +5,7 @@
 
 #![forbid(unsafe_code)]
 
-use crate::abi::{MAX_JOB_BOS, SubmitCsd};
+use crate::abi::{ComputeData, DeviceInfo, MAX_JOB_BOS, SubmitCsd};
 
 pub(crate) const STATE_BYTES: u32 = 2048;
 pub(crate) const MAX_TEXTURES: usize = 16;
@@ -26,22 +26,8 @@ pub(crate) enum Error {
     Submission(u32, u32, u32, u32),
 }
 
-// Only the metadata needed by this encoder crosses mfv3d_job_abi.c.
-#[repr(C)]
-pub(crate) struct Program {
-    pub kinds: *const u32,
-    pub data: *const u32,
-    pub count: u32,
-    pub shared_size: u32,
-    pub local_size: [u16; 3],
-    pub threads: u8,
-    pub single_seg: bool,
-    pub has_control_barrier: bool,
-    pub can_use_supergroups: bool,
-    pub exact_batches: bool,
-}
-
 pub(crate) struct Plan {
+    exact_batches: bool,
     pub groups: u32,
     pub group_size: u32,
     pub uniform_bytes: u32,
@@ -49,8 +35,8 @@ pub(crate) struct Plan {
     pub shared_bytes: u32,
 }
 
-impl Program {
-    pub(crate) fn plan(&self, count: [u32; 3]) -> Result<Plan, Error> {
+impl ComputeData {
+    pub(crate) fn plan(&self, info: &DeviceInfo, count: [u32; 3]) -> Result<Plan, Error> {
         let groups = count.into_iter().fold(1, u32::wrapping_mul);
         let group_size = self
             .local_size
@@ -74,11 +60,14 @@ impl Program {
             .wrapping_mul(shared_groups)
             .wrapping_add(4095)
             & !4095;
-        let uniform_bytes = self.count.wrapping_mul(4).wrapping_add(255) & !255;
-        if self.count > uniform_bytes / 4 || uniform_bytes.checked_add(STATE_BYTES).is_none() {
-            return Err(Error::UniformSize(self.count, uniform_bytes));
+        let words = self.base.uniforms.count;
+        let uniform_bytes = words.wrapping_mul(4).wrapping_add(255) & !255;
+        if words > uniform_bytes / 4 || uniform_bytes.checked_add(STATE_BYTES).is_none() {
+            return Err(Error::UniformSize(words, uniform_bytes));
         }
         Ok(Plan {
+            // V3D 7.1 revision 6 introduced exact batch counts in CFG4.
+            exact_batches: info.at_least(71, 6),
             groups,
             group_size,
             uniform_bytes,
@@ -255,7 +244,7 @@ impl Job {
     pub(crate) fn configure(
         &mut self,
         plan: &Plan,
-        program: &Program,
+        program: &ComputeData,
         count: [u32; 3],
         groups_per_sg: u32,
         code: u32,
@@ -275,12 +264,14 @@ impl Job {
             | (batches_per_sg.wrapping_sub(1) << 12)
             | ((groups_per_sg & 15) << 8)
             | (plan.group_size & 255);
-        cfg[4] = if program.exact_batches {
+        cfg[4] = if plan.exact_batches {
             batches
         } else {
             batches.wrapping_sub(1)
         };
-        cfg[5] = code | (u32::from(program.single_seg) << 1) | u32::from(program.threads == 4);
+        cfg[5] = code
+            | (u32::from(program.base.single_seg != 0) << 1)
+            | u32::from(program.base.threads == 4);
         cfg[6] = uniforms;
     }
 

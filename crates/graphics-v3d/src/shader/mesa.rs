@@ -11,20 +11,13 @@ use super::cache::{Cache, Digest, Layout};
 use super::nir::Nir;
 use super::sys::{self, Bytes, Published};
 use super::{Key, Shader, Stage};
-use crate::abi::Device;
+use crate::abi::{Device, DeviceInfo, UniformList as Uniforms};
 use crate::device_ffi::{allocate_buffer, now_ns, record_compile};
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, size_of_val};
 use core::ptr::{NonNull, null_mut};
 use core::slice;
 pub(super) use report::disassemble;
-
-#[repr(C)]
-struct Uniforms {
-    contents: *mut u8,
-    data: *mut u8,
-    count: u32,
-}
 
 // SAFETY: Mesa 26.3.2 v3d_compiler.h, ralloc.h and blake3.h. The native ABI
 // file checks the layouts of the keys, hash state and the uniform list prefix.
@@ -243,7 +236,7 @@ impl<'a> Compiler<'a> {
     pub fn info(&self) -> &[u8] {
         // SAFETY: mf_device_init zero-initializes all 36 bytes before Mesa
         // fills the immutable device_info fields. The C bridge checks its size.
-        unsafe { slice::from_raw_parts((*self.device).devinfo.cast(), 36) }
+        unsafe { slice::from_raw_parts((*self.device).devinfo.cast(), size_of::<DeviceInfo>()) }
     }
 
     pub fn cache(&self) -> Option<Published<'_>> {

@@ -78,9 +78,82 @@ impl BackendOps {
     }
 }
 
+// Selected fields from Mesa 26.3.2 src/broadcom/common/v3d_device_info.h.
+// Copyright © 2016 Broadcom. SPDX-License-Identifier: MIT.
+// See third_party/licenses/mesa.txt. mfv3d_device_abi.c checks every offset
+// consumed by Rust. The opaque ranges include Mesa's padding bytes.
+#[repr(C)]
+pub(crate) struct DeviceInfo {
+    pub version: u8,
+    revision: u8,
+    _configuration: [core::mem::MaybeUninit<u8>; 6],
+    pub qpu_count: i32,
+    _capabilities: [core::mem::MaybeUninit<u8>; 8],
+    pub cle_readahead: u32,
+    _limits: [core::mem::MaybeUninit<u8>; 12],
+}
+
+impl DeviceInfo {
+    pub(crate) fn at_least(&self, version: u8, revision: u8) -> bool {
+        (self.version, self.revision) >= (version, revision)
+    }
+}
+
+const _: () = {
+    assert!(size_of::<DeviceInfo>() == 36 && align_of::<DeviceInfo>() == 4);
+    assert!(offset_of!(DeviceInfo, version) == 0 && offset_of!(DeviceInfo, revision) == 1);
+    assert!(offset_of!(DeviceInfo, qpu_count) == 8 && offset_of!(DeviceInfo, cle_readahead) == 20);
+};
+
+// Mesa 26.3.2 src/broadcom/compiler/v3d_compiler.h, Copyright © 2016 Broadcom.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+// All stages share this prefix. Keep flags as bytes when reading cached
+// records and leave unused fields opaque. The uniform arrays are owned by
+// the program's ralloc root and can be null for an empty list.
+#[repr(C)]
+pub(crate) struct UniformList {
+    pub contents: *mut u8,
+    pub data: *mut u8,
+    pub count: u32,
+}
+
+#[repr(C)]
+pub(crate) struct ProgramData {
+    pub uniforms: UniformList,
+    pub spill_size: u32,
+    _counters: [core::mem::MaybeUninit<u8>; 17],
+    pub threads: u8,
+    pub single_seg: u8,
+    _dirty: core::mem::MaybeUninit<u8>,
+    pub has_control_barrier: u8,
+    _addresses: core::mem::MaybeUninit<u8>,
+}
+
+#[repr(C)]
+pub(crate) struct ComputeData {
+    pub base: ProgramData,
+    pub shared_size: u32,
+    pub local_size: [u16; 3],
+    pub can_use_supergroups: u8,
+}
+
+const _: () = {
+    assert!(size_of::<UniformList>() == 24 && offset_of!(UniformList, count) == 16);
+    assert!(size_of::<ProgramData>() == 56 && align_of::<ProgramData>() == 8);
+    assert!(offset_of!(ProgramData, uniforms) == 0 && offset_of!(ProgramData, spill_size) == 24);
+    assert!(offset_of!(ProgramData, threads) == 45 && offset_of!(ProgramData, single_seg) == 46);
+    assert!(offset_of!(ProgramData, has_control_barrier) == 48);
+    assert!(size_of::<ComputeData>() == 72 && align_of::<ComputeData>() == 8);
+    assert!(offset_of!(ComputeData, base) == 0 && offset_of!(ComputeData, shared_size) == 56);
+    assert!(
+        offset_of!(ComputeData, local_size) == 60
+            && offset_of!(ComputeData, can_use_supergroups) == 66
+    );
+};
+
 #[repr(C)]
 pub(crate) struct Device {
-    pub devinfo: *mut c_void,
+    pub devinfo: *mut DeviceInfo,
     pub compiler: *const c_void,
     pub ops: *const BackendOps,
     pub backend: *mut c_void,

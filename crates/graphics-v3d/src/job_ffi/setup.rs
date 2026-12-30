@@ -7,14 +7,15 @@ use crate::device_ffi::{allocate_buffer, release_buffer};
 use crate::job::render::{ControlList, Job, Pool, Target};
 use crate::job::setup::{Storage, Tiles};
 use crate::job::{Surface, blends};
-use core::ffi::{CStr, c_void};
+use core::ffi::CStr;
+#[cfg(not(test))]
+use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 
-// SAFETY: Mesa 26.3.2 v3d_util.h and the readahead getter in mfv3d_device_abi.c.
-// The device info is opaque and live from mf_device_init to mf_device_finish.
+// SAFETY: Mesa 26.3.2 v3d_util.h. The checked device info is live until device teardown.
 unsafe extern "C" {
     fn v3d_choose_tile_size(
-        info: *const c_void,
+        info: *const crate::abi::DeviceInfo,
         count: u32,
         bpp: u32,
         total: u32,
@@ -23,7 +24,6 @@ unsafe extern "C" {
         width: *mut u32,
         height: *mut u32,
     );
-    fn pectin_v3d_cle_readahead(info: *const c_void) -> u32;
 }
 
 /// # Safety
@@ -110,8 +110,8 @@ unsafe fn begin(raw: *mut Job, pool: *mut Pool, config: Tiles) -> bool {
             &mut job.tile_h,
         );
     }
-    // SAFETY: This helper reads the same live opaque Mesa device info.
-    let ra = unsafe { pectin_v3d_cle_readahead(info) };
+    // SAFETY: The same live device supplies the prefetch distance in bytes.
+    let ra = unsafe { (*info).cle_readahead };
     let mut owned = Pool::default();
     job.pooled = !pool.is_null();
     // SAFETY: A non-null pool is caller-owned and disjoint from the job.

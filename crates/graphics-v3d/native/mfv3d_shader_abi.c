@@ -195,6 +195,7 @@ pectin_v3d_inputs(const struct v3d_prog_data *pd, int stage, uint8_t slots[64])
 
 bool pectin_v3d_uses_pid(const struct v3d_fs_prog_data *pd) { return pd->uses_pid; }
 bool pectin_v3d_sample_rate(const struct v3d_fs_prog_data *pd) { return pd->force_per_sample_msaa; }
+#if 0 /* Rust reads these fields from the checked device and program records. */
 uint32_t pectin_v3d_spill(const struct v3d_prog_data *pd) { return pd->spill_size; }
 uint32_t pectin_v3d_qpus(const struct v3d_device_info *info) { return info->qpu_count; }
 
@@ -205,6 +206,7 @@ pectin_v3d_local_size(const struct v3d_compute_prog_data *pd, uint32_t size[3])
       size[i] = pd->local_size[i];
    return pd->shared_size;
 }
+#endif
 
 /* Only dyld supplies this image. Its load commands remain mapped for
  * the lifetime of the caller. The Linux fixture supplies the same prefix. */

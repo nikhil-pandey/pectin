@@ -4,7 +4,7 @@
     reason = "mfv3d.h lends caller-owned devices and transfers C allocations through backend callbacks"
 )]
 
-use crate::abi::{BackendOps, Buffer, Device};
+use crate::abi::{BackendOps, Buffer, Device, DeviceInfo};
 use crate::device::report::TimedEvent;
 use crate::device::{Counters, Pass, Trace, copy_name, page_aligned, report};
 use crate::job::render::Job;
@@ -50,9 +50,7 @@ unsafe extern "C" {
     static mut pectin_v3d_perf_lock: c_void;
     static mut pectin_v3d_report_lock: c_void;
     static pectin_v3d_get_param: c_ulong;
-    static pectin_v3d_info_size: usize;
     safe fn pectin_v3d_ioctl_error(unsupported: bool) -> c_int;
-    fn pectin_v3d_has_draw_index(info: *const c_void) -> bool;
     static pectin_v3d_clock: c_int;
     #[cfg(target_os = "macos")]
     fn clock_gettime_nsec_np(clock: c_int) -> u64;
@@ -61,13 +59,12 @@ unsafe extern "C" {
 }
 
 // SAFETY: Mesa 26.3.2 broadcom/{common/v3d_device_info,compiler/v3d_compiler}.h,
-// and compiler/glsl_types.h. Device info and compiler remain
-// opaque except for the leading uint8_t ver checked against the native header.
+// and compiler/glsl_types.h. The native adapter checks the DeviceInfo layout.
 unsafe extern "C" {
-    fn v3d_get_device_info(fd: c_int, info: *mut c_void, ioctl: Ioctl) -> bool;
+    fn v3d_get_device_info(fd: c_int, info: *mut DeviceInfo, ioctl: Ioctl) -> bool;
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
-    fn v3d_compiler_init(info: *const c_void, max_inline_buffers: u32) -> *const c_void;
+    fn v3d_compiler_init(info: *const DeviceInfo, max_inline_buffers: u32) -> *const c_void;
     fn v3d_compiler_free(compiler: *const c_void);
 }
 
@@ -178,7 +175,7 @@ pub(crate) unsafe fn initialize(
         dev.write_bytes(0, 1);
         (*dev).ops = ops;
         (*dev).backend = backend;
-        (*dev).devinfo = calloc(1, pectin_v3d_info_size);
+        (*dev).devinfo = calloc(1, size_of::<DeviceInfo>()).cast();
         (*dev).devinfo
     };
     if info.is_null() {
@@ -191,11 +188,11 @@ pub(crate) unsafe fn initialize(
         INITIALIZING.store(null_mut(), Ordering::Relaxed);
         ok
     });
-    // SAFETY: v3d_device_info.h declares ver as its first byte.
-    if !ok || unsafe { info.cast::<u8>().read() } != 71 {
+    // SAFETY: On success Mesa filled the checked device record above.
+    if !ok || unsafe { (*info).version } != 71 {
         // SAFETY: No compiler or other user has acquired the allocation.
         unsafe {
-            free(info);
+            free(info.cast());
             (*dev).devinfo = null_mut();
         }
         return false;
@@ -204,7 +201,8 @@ pub(crate) unsafe fn initialize(
     // info survive until finish even if compiler creation returns null.
     // Metal uses real UBOs, so request zero inline uniform buffers.
     unsafe {
-        (*dev).has_draw_index_record = pectin_v3d_has_draw_index(info);
+        // Mesa enables draw index records from V3D 7.1 revision 10.
+        (*dev).has_draw_index_record = (*info).at_least(71, 10);
         glsl_type_singleton_init_or_ref();
         (*dev).compiler = v3d_compiler_init(info, 0);
         !(*dev).compiler.is_null()
@@ -236,7 +234,7 @@ pub(crate) unsafe fn finish(dev: *mut Device) {
             v3d_compiler_free((*dev).compiler);
         }
         glsl_type_singleton_decref();
-        free((*dev).devinfo);
+        free((*dev).devinfo.cast());
         dev.write_bytes(0, 1);
     }
 }

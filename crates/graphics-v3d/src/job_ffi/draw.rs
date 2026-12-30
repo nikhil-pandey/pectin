@@ -2,35 +2,22 @@
 //! the lifetime of one mfv3d.h draw or buffer-count query.
 
 use super::pack::commands;
-use crate::abi::{Buffer, MAX_JOB_BOS};
+use crate::abi::{Buffer, MAX_JOB_BOS, ProgramData};
 use crate::job::draw::{
     Buffers, Draw, DrawInfo, Encoder, Error, Inputs, MAX_TEXTURES, Program, Resource, Texture,
 };
 use crate::job::render::Job;
 use crate::shader::{RenderPipeline, Shader};
 use core::ffi::{c_char, c_int, c_void};
-use core::mem::{offset_of, size_of};
 use core::slice;
 
-#[repr(C)]
-struct DrawProgram {
-    kinds: *const u32,
-    data: *const u32,
-    count: u32,
-    threads: u8,
-    single_seg: bool,
-}
-
-const _: () = {
-    assert!(size_of::<DrawProgram>() == 24);
-    assert!(offset_of!(DrawProgram, count) == 16 && offset_of!(DrawProgram, threads) == 20);
-};
-
-// SAFETY: mfv3d_job_abi.c reads Mesa 26.3.2's opaque program and device
-// records. The returned uniform arrays remain owned by the shader.
+// SAFETY: mfv3d_job_abi.c exposes the stage-specific fields from Mesa
+// 26.3.2. The device and all attached stages stay live throughout the draw.
 unsafe extern "C" {
-    fn pectin_v3d_draw_program(prog: *const c_void) -> DrawProgram;
-    fn pectin_v3d_draw_info(info: *const c_void, pipeline: *const RenderPipeline) -> DrawInfo;
+    fn pectin_v3d_draw_info(
+        info: *const crate::abi::DeviceInfo,
+        pipeline: *const RenderPipeline,
+    ) -> DrawInfo;
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
 
@@ -112,12 +99,13 @@ unsafe fn program(shader: &Shader) -> Result<Program<'_>, Error> {
         });
     }
     // SAFETY: All render stages embed an initialized v3d_prog_data prefix.
-    let data = unsafe { pectin_v3d_draw_program(shader.prog_data) };
+    let data = unsafe { &*shader.prog_data.cast::<ProgramData>() };
+    let uniforms = &data.uniforms;
     // SAFETY: The retained program owns both immutable arrays of count words.
     let (kinds, words) = unsafe {
         (
-            array(data.kinds, data.count)?,
-            array(data.data, data.count)?,
+            array(uniforms.contents.cast(), uniforms.count)?,
+            array(uniforms.data.cast(), uniforms.count)?,
         )
     };
     Ok(Program {
@@ -125,7 +113,7 @@ unsafe fn program(shader: &Shader) -> Result<Program<'_>, Error> {
         kinds,
         data: words,
         threads: data.threads,
-        single_seg: data.single_seg,
+        single_seg: data.single_seg != 0,
     })
 }
 

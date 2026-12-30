@@ -5,9 +5,9 @@
     reason = "Mesa program metadata, native buffer mappings and device submission callbacks"
 )]
 
-use crate::abi::{Buffer, Device, MAX_JOB_BOS};
+use crate::abi::{Buffer, ComputeData, Device, MAX_JOB_BOS};
 use crate::compute::{
-    Binding, Error, Job, MAX_TEXTURES, Program, Resource, STATE_BYTES, Slot, Texture, Uniforms,
+    Binding, Error, Job, MAX_TEXTURES, Resource, STATE_BYTES, Slot, Texture, Uniforms,
 };
 use crate::device_ffi::{allocate_buffer, record_sync, release_buffer};
 use crate::job::pack::Commands;
@@ -50,7 +50,6 @@ const _: () = {
     assert!(offset_of!(Dispatch, num_textures) == 2088 && offset_of!(Dispatch, all) == 2092);
     assert!(offset_of!(Dispatch, not_first) == 2104 && offset_of!(Dispatch, used) == 2112);
     assert!(offset_of!(Dispatch, used_count) == 2120 && offset_of!(Dispatch, used_written) == 2124);
-    assert!(size_of::<Program>() == 40 && offset_of!(Program, exact_batches) == 34);
 };
 
 // The compiler owns this record until submission. Keep the checked native
@@ -97,12 +96,10 @@ impl Dispatch {
     }
 }
 
-// SAFETY: Signatures from mfv3d_job_abi.c, Mesa 26.3.2 v3d_util.h and stdio.h.
-// Program borrows immutable compiler-owned uniform arrays for one dispatch.
+// SAFETY: Signatures from Mesa 26.3.2 v3d_util.h and stdio.h.
 unsafe extern "C" {
-    fn pectin_v3d_compute_info(info: *const c_void, program: *const c_void) -> Program;
     fn v3d_csd_choose_workgroups_per_supergroup(
-        info: *mut c_void,
+        info: *const crate::abi::DeviceInfo,
         can_use_supergroups: bool,
         barrier: bool,
         threads: u32,
@@ -239,10 +236,10 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
         return Err(Error::Invalid);
     }
     // SAFETY: Device info and the compiled compute program are immutable.
-    let info = unsafe { (*dev).devinfo };
+    let info = unsafe { &*(*dev).devinfo };
     // SAFETY: The metadata comes from the retained compute pipeline.
-    let program = unsafe { pectin_v3d_compute_info(info, pipeline.cs.prog_data) };
-    let plan = program.plan(dispatch.count)?;
+    let program = unsafe { &*pipeline.cs.prog_data.cast::<ComputeData>() };
+    let plan = program.plan(info, dispatch.count)?;
     let need = plan.uniform_bytes + STATE_BYTES;
     // SAFETY: The compiler serializes scratch reuse and device teardown.
     let uniform_bo = unsafe { scratch(dev, &raw mut (*dev).csd_unif_bo, need, c"csd_unif", true) };
@@ -324,18 +321,19 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
         return Err(Error::Invalid);
     }
 
-    if program.count != 0 {
-        if program.kinds.is_null() || program.data.is_null() {
+    let list = &program.base.uniforms;
+    if list.count != 0 {
+        if list.contents.is_null() || list.data.is_null() {
             return Err(Error::Invalid);
         }
-        let count_words = program.count as usize;
+        let count_words = list.count as usize;
         // SAFETY: Mesa owns two immutable arrays of count_words 32-bit elements.
         // The initialized output is aligned and fits before the state tail
-        // by Program::plan. It is disjoint from the two compiler arrays.
+        // by ComputeData::plan. It is disjoint from the two compiler arrays.
         let (kinds, data, output) = unsafe {
             (
-                slice::from_raw_parts(program.kinds, count_words),
-                slice::from_raw_parts(program.data, count_words),
+                slice::from_raw_parts(list.contents.cast::<u32>(), count_words),
+                slice::from_raw_parts(list.data.cast::<u32>(), count_words),
                 slice::from_raw_parts_mut(map.cast::<u32>(), count_words),
             )
         };
@@ -380,9 +378,9 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
     let groups_per_sg = unsafe {
         v3d_csd_choose_workgroups_per_supergroup(
             info,
-            program.can_use_supergroups,
-            program.has_control_barrier,
-            program.threads.into(),
+            program.can_use_supergroups != 0,
+            program.base.has_control_barrier != 0,
+            program.base.threads.into(),
             plan.groups,
             plan.group_size,
         )
@@ -392,7 +390,7 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
     }
     job.configure(
         &plan,
-        &program,
+        program,
         dispatch.count,
         groups_per_sg,
         code.offset.wrapping_add(pipeline.cs.code_offset),
