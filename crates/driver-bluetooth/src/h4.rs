@@ -6,7 +6,7 @@
 use core::slice;
 
 pub const RESET: u16 = 0x0c03;
-const READ_CHIP_VERSION: u16 = 0xfc79;
+pub const READ_CHIP_VERSION: u16 = 0xfc79;
 pub const READ_LOCAL_VERSION: u16 = 0x1001;
 const LE_CREATE_CONNECTION_CANCEL: u16 = 0x200e;
 const COMMAND_COMPLETE: u8 = 0x0e;
@@ -91,6 +91,7 @@ pub fn bluetool_command<'a>(
 // Bluetooth Core, Vol 4, Parts A and E §5.4. ACL, synchronous and ISO
 // payloads are opaque, even if they look like commands or completions.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct H4Data {
     pub remaining: u16,
     pub header: u8,
@@ -130,6 +131,7 @@ impl H4Data {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct H4Commands {
     pub data: H4Data,
     pub header: u8,
@@ -239,7 +241,7 @@ impl H4Receive {
         self.used == 0 && self.passthrough == 0 && self.data.idle()
     }
 
-    /// Return a single byte, an event (or its header), or nothing. The native
+    /// Return a single byte, an event (or its header), or nothing. The ring
     /// writer clears used after consuming the event, including a substitution.
     pub fn receive<'a>(&'a mut self, byte: &'a u8, report: &mut ChipReports) -> &'a [u8] {
         if self.passthrough != 0 {

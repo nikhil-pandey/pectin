@@ -27,6 +27,9 @@ static struct Chip {
     Bytes command;
     unsigned resets, queries, confused;
     bool cts = true;
+#ifndef PECTIN_CPP_REFERENCE
+    unsigned pause_after = 0;
+#endif
 
     void send(const Bytes &b) { waiting.insert(waiting.end(), b.begin(), b.end()); }
     void refill() {
@@ -56,6 +59,9 @@ uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
 }
 void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     if (offset == kUartRbrThrDll) chip.receive(uint8_t(value));
+#ifndef PECTIN_CPP_REFERENCE
+    if (offset == kUartRbrThrDll && chip.pause_after && --chip.pause_after == 0) chip.cts = false;
+#endif
 }
 
 struct Port {
@@ -148,12 +154,21 @@ static bool half_sent() {
     Port p;
     p.open();
     p.write({1, 9, 0x10, 0, 1, 1, 0xfc, 6, 1, 2, 3, 4, 5, 6});
+#ifdef PECTIN_CPP_REFERENCE
     for (int i = 0; i < 7; ++i) {
         const auto b = p.s.tx_buf[p.s.tx_head++];
         --p.s.tx_count;
         p.s.sent.command(b);
         chip.receive(b);
     }
+#else
+    // Stop the production pump after the same seven bytes.
+    chip.pause_after = 7;
+    kpi_IOLockLock(&p.lock);
+    (void)pump_locked(&p.s, false);
+    kpi_IOLockUnlock(&p.lock);
+    chip.cts = true;
+#endif
     p.close();
     p.open();
     p.write(reset);

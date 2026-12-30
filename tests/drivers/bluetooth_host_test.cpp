@@ -20,6 +20,7 @@ struct Link {
     ChipReports counts{};
     Bytes output;
 
+#ifdef PECTIN_CPP_REFERENCE
     void send(const Bytes &packet) {
         for (auto b : packet) counts.sent(tx.command(b));
     }
@@ -29,6 +30,70 @@ struct Link {
                 output.insert(output.end(), p, p+n);
             });
     }
+    bool idle() const { return rx.idle(); }
+#else
+    // Feed the same packet fragments to the locked driver operations.
+    // The fixture UART always accepts writes and offers one input at a time.
+    Bytes rx_buffer = Bytes(16384), tx_buffer = Bytes(8192);
+    uint32_t rx_head{}, rx_tail{}, rx_count{}, tx_head{}, tx_tail{}, tx_count{};
+    uint32_t flags{}, used{};
+    uint64_t last_rx{};
+    bool deliver{};
+    uint8_t command[264]{};
+    const uint8_t *input{};
+    size_t left{};
+
+    LockedPort view() {
+        return {
+            {
+                {rx_buffer.data(), &rx_head, &rx_tail, &rx_count},
+                {tx_buffer.data(), &tx_head, &tx_tail, &tx_count},
+                &flags, &last_rx, &deliver, &rx, &tx, &counts, &command, &used,
+            },
+            {
+                this,
+                [](void *ctx) noexcept { return static_cast<Link *>(ctx)->left ? 0x21u : 0x20u; },
+                [](void *ctx) noexcept {
+                    auto &link = *static_cast<Link *>(ctx);
+                    --link.left;
+                    return *link.input++;
+                },
+                [](void *, uint8_t) noexcept {},
+                []() noexcept -> uint64_t { return 0; },
+                [](void *, Channel) noexcept {},
+                [](void *, bool) noexcept {},
+                [](uint16_t) noexcept {},
+            },
+        };
+    }
+
+    void send(const Bytes &packet) {
+        auto port = view();
+        size_t sent = 0;
+        while (sent < packet.size()) {
+            sent += pectin_bluetooth_enqueue(&port, packet.data() + sent, packet.size() - sent, false);
+            while (tx_count) pectin_bluetooth_pump(&port, true, true, false, false);
+        }
+    }
+
+    void read(const Bytes &packet) {
+        auto port = view();
+        input = packet.data();
+        left = packet.size();
+        while (left) {
+            pectin_bluetooth_pump(&port, true, true, false, false);
+            if (rx_count) {
+                const auto start = output.size();
+                output.resize(start + rx_count);
+                pectin_bluetooth_dequeue(&port, output.data() + start, rx_count, false);
+            }
+        }
+    }
+
+    bool idle() const {
+        return !rx.used && !rx.passthrough && !rx.data.header && !rx.data.remaining;
+    }
+#endif
 };
 
 static void fragmented() {
@@ -184,7 +249,7 @@ static void completions() {
     l.read({report.begin() + 4, report.end()});
     l.read(done);
     l.read(report); l.read(query); l.read(empty); l.read(one);
-    assert(l.output == report + report + query + empty + one && l.rx.idle() && !l.counts.replies);
+    assert(l.output == report + report + query + empty + one && l.idle() && !l.counts.replies);
     l.read(completion(2));
     assert(l.output == report + report + query + empty + one && l.counts.completionsWithheld == 1);
     // A reset in the middle of a held event does not lose its bytes.
@@ -194,7 +259,7 @@ static void completions() {
     m.read({cancelled.begin(), cancelled.begin() + 9});
     m.send(reset);
     m.read({cancelled.begin() + 9, cancelled.end()});
-    assert(m.output == cancelled && m.rx.idle());
+    assert(m.output == cancelled && m.idle());
 }
 
 int main() {

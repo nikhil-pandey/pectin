@@ -11,3 +11,5 @@ mod boot;
 mod ffi;
 mod h4;
 mod hcd;
+mod port;
+mod ring;

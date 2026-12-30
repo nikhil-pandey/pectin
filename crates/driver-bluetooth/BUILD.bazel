@@ -10,9 +10,12 @@ BLUETOOTH_SRCS = [
     "src/boot.rs",
     "src/ffi.rs",
     "src/ffi/boot.rs",
+    "src/ffi/port.rs",
     "src/h4.rs",
     "src/hcd.rs",
     "src/lib.rs",
+    "src/port.rs",
+    "src/ring.rs",
 ]
 
 rust_static_library(

@@ -19,6 +19,17 @@ The receive loop drains each event and keeps the prefix that fits the caller's 1
 a freestanding copy that used XNU's reserved x18 register. Every caller can inspect the four-byte completion header.
 The version request consumes twelve bytes only after a successful reply of at least that length.
 
+The [serial worker](src/port.rs) runs one nonblocking batch under the native port lock. It reads up to 64 bytes
+and writes up to 64 bytes, calling the [H4 parsers](src/h4.rs) directly. It reserves 260 free receive bytes for a
+complete event and decides delivery when each packet starts. On a transmit flush or release it keeps the suffix
+of a packet that has already started on the wire. BlueTool probes share the same queues and wakeups.
+
+The [locked port](src/ffi/port.rs) borrows individual state fields and the 16 KiB receive and 8 KiB transmit
+[rings](src/ring.rs). The native allocations start uninitialized, so only counted slots can be read. Native
+callbacks access UART registers, uptime, wait channels and separate diagnostic counters. All borrows end before
+sleep, unlocking or registry publication. The original worker and queue operations from `9929916` remain in the
+driver under `PECTIN_CPP_REFERENCE`.
+
 The [host framing fixture](../../tests/drivers/bluetooth_host_test.cpp) and
 [port model](../../tests/drivers/bluetooth_port_test.cpp) exercise the later H4 stream and worker.
 The [SDIO fixture](../../tests/wifi/test_wifi_sdio.cpp) checks the shared word reader and Bluetooth descriptor.
