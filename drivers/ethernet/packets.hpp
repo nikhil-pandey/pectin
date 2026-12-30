@@ -57,20 +57,14 @@ struct Outgoing {
     unsigned count = 0;
     bool linear = false;
 
-    bool finish(bool unmappable, unsigned available, bool busy) {
 #ifdef PECTIN_CPP_REFERENCE
+    bool finish(bool unmappable, unsigned available, bool busy) {
         if (unmappable) {
             linear = true;
             count = 1;
             return !busy && available;
         }
         return count && count <= available;
-#else
-        const auto result = pectin_ethernet_gather(count, unmappable, available, busy);
-        count = result.count;
-        if (result.linear) linear = true;
-        return result.ready;
-#endif
     }
 
     // Once an mbuf cannot be mapped, the existing shared linear buffer
@@ -86,6 +80,17 @@ struct Outgoing {
         }
         return finish(false, available, busy);
     }
+#else
+    template<class Packet, class Port>
+    bool gather(Packet head, Port &port, unsigned available, bool busy) {
+        static_assert(Capacity > 0);
+        const auto source = packet_map<Packet>(port);
+        const auto result = pectin_ethernet_gather(&source, head, parts, Capacity, count, available, busy);
+        count = result.count;
+        if (result.linear) linear = true;
+        return result.ready;
+    }
+#endif
 };
 
 // Only the head carries packet ownership. Retire the entire chain when

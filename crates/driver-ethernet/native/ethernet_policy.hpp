@@ -28,6 +28,27 @@ struct Gather {
     bool linear, ready;
 };
 
+struct PacketMap {
+    void *context;
+    void *(*next)(void *, void *) noexcept;
+    size_t (*length)(void *, void *) noexcept;
+    uint64_t (*address)(void *, void *, size_t) noexcept;
+};
+
+struct Producer {
+    PacketMap mapping;
+    uint64_t (*copy)(void *, void *, unsigned) noexcept;
+    void (*write)(void *, Transmit, bool) noexcept;
+};
+
+enum class Queued : uint8_t { sent, full, dropped };
+
+struct Submission {
+    unsigned next, count;
+    bool linear;
+    Queued result;
+};
+
 struct Completed {
     void *packet;
     unsigned descriptors;
@@ -56,6 +77,16 @@ static_assert(sizeof(Frame) == 8 && alignof(Frame) == 4);
 static_assert(offsetof(Frame, bytes) == 0 && offsetof(Frame, complete) == 4 && offsetof(Frame, deliver) == 5);
 static_assert(sizeof(Gather) == 8 && alignof(Gather) == 4);
 static_assert(offsetof(Gather, count) == 0 && offsetof(Gather, linear) == 4 && offsetof(Gather, ready) == 5);
+static_assert(sizeof(PacketMap) == 32 && alignof(PacketMap) == 8);
+static_assert(offsetof(PacketMap, context) == 0 && offsetof(PacketMap, next) == 8);
+static_assert(offsetof(PacketMap, length) == 16 && offsetof(PacketMap, address) == 24);
+static_assert(sizeof(Producer) == 48 && alignof(Producer) == 8);
+static_assert(offsetof(Producer, mapping) == 0 && offsetof(Producer, copy) == 32 && offsetof(Producer, write) == 40);
+static_assert(sizeof(Queued) == 1 && uint8_t(Queued::sent) == 0);
+static_assert(uint8_t(Queued::full) == 1 && uint8_t(Queued::dropped) == 2);
+static_assert(sizeof(Submission) == 12 && alignof(Submission) == 4);
+static_assert(offsetof(Submission, next) == 0 && offsetof(Submission, count) == 4);
+static_assert(offsetof(Submission, linear) == 8 && offsetof(Submission, result) == 9);
 static_assert(sizeof(Completed) == 16 && alignof(Completed) == 8);
 static_assert(offsetof(Completed, packet) == 0 && offsetof(Completed, descriptors) == 8 &&
               offsetof(Completed, linear) == 12);
@@ -68,18 +99,65 @@ static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
 static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
 
 extern "C" {
+// Host fixtures also exercise the individual production steps.
 unsigned pectin_ethernet_available(unsigned head, unsigned tail, unsigned mask) noexcept;
+Gather pectin_ethernet_gather(const PacketMap *, void *, Fragment *, unsigned capacity, unsigned count,
+                             unsigned available, bool busy) noexcept;
+unsigned pectin_ethernet_publish(const Fragment *, unsigned count, unsigned head, unsigned mask,
+                                 void *, void (*write)(void *, Transmit, bool) noexcept) noexcept;
+
 unsigned pectin_ethernet_advance(unsigned head, unsigned count, unsigned mask) noexcept;
 uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
 Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
-unsigned pectin_ethernet_publish(const Fragment *, unsigned count, unsigned head, unsigned mask,
-                                 void *, void (*write)(void *, Transmit, bool) noexcept) noexcept;
+Submission pectin_ethernet_submit(const Producer *, void *, unsigned length, Fragment *, unsigned capacity,
+                                 unsigned head, unsigned tail, unsigned mask, bool busy) noexcept;
 unsigned pectin_ethernet_reclaim(const Consumer *, unsigned *tail, unsigned head, unsigned mask, bool *busy) noexcept;
 Frame pectin_ethernet_received(uint32_t status, unsigned capacity) noexcept;
 bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
-Gather pectin_ethernet_gather(unsigned count, bool unmappable, unsigned available, bool busy) noexcept;
 bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
 Secondary pectin_ethernet_secondary(unsigned index, uint32_t enabled, uint64_t parked) noexcept;
+}
+
+template<class Packet, class Port>
+PacketMap packet_map(Port &port) noexcept {
+    return {
+        &port,
+        [](void *ctx, void *part) noexcept -> void * {
+            return static_cast<Port *>(ctx)->next(static_cast<Packet>(part));
+        },
+        [](void *ctx, void *part) noexcept -> size_t {
+            return static_cast<Port *>(ctx)->length(static_cast<Packet>(part));
+        },
+        [](void *ctx, void *part, size_t bytes) noexcept {
+            return static_cast<Port *>(ctx)->map(static_cast<Packet>(part), bytes);
+        },
+    };
+}
+
+template<class Packet, class Port, unsigned Capacity>
+Submission submit(Port &port, Packet packet, unsigned length, Fragment (&parts)[Capacity],
+                  unsigned head, unsigned tail, unsigned mask, bool busy) noexcept {
+    static_assert(Capacity > 0);
+    const Producer producer{
+        packet_map<Packet>(port),
+        [](void *ctx, void *packet, unsigned length) noexcept {
+            return static_cast<Port *>(ctx)->copy(static_cast<Packet>(packet), length);
+        },
+        [](void *ctx, Transmit words, bool first) noexcept {
+            static_cast<Port *>(ctx)->write(words, first);
+        },
+    };
+    return pectin_ethernet_submit(&producer, packet, length, parts, Capacity, head, tail, mask, busy);
+}
+
+template<class Entry, class Fence>
+void write_tx(Entry *ring, Transmit words, bool first, Fence &store) noexcept {
+    auto &entry = ring[words.slot];
+    entry.low = words.low;
+    entry.high = words.high;
+    entry.reserved = 0;
+    if (first) store();
+    entry.status = words.status;
 }
 
 template<class Entry, class Fence>
@@ -91,12 +169,7 @@ unsigned publish(Entry *ring, unsigned head, const Fragment *parts, unsigned cou
     const auto next = pectin_ethernet_publish(parts, count, head, mask, &context,
         [](void *ctx, Transmit words, bool first) noexcept {
             auto &port = *static_cast<Context *>(ctx);
-            auto &entry = port.ring[words.slot];
-            entry.low = words.low;
-            entry.high = words.high;
-            entry.reserved = 0;
-            if (first) port.store();
-            entry.status = words.status;
+            write_tx(port.ring, words, first, port.store);
         });
     store();
     return next;

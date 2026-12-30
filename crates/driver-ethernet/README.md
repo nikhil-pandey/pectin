@@ -1,7 +1,12 @@
 # RP1 Ethernet
 
-The [ring policy](src/ring.rs) publishes a transmit packet in reverse descriptor order under the driver's
-transmit lock. The [native adapter](native/ethernet_policy.hpp) writes each DMA address and the reserved
+Under the driver's transmit lock, the [ring policy](src/ring.rs) walks the mbuf chain, skipping empty
+segments. The native driver maps each segment and cleans its cache lines. A mapping failure or a 25th
+nonempty segment selects the shared linear buffer. The driver holds the packet for retry if that buffer
+is busy or the ring has too few slots. A completely empty chain is dropped.
+
+Rust publishes an admitted packet in reverse descriptor order. The
+[native adapter](native/ethernet_policy.hpp) writes each DMA address and the reserved
 word using volatile stores. It issues a store barrier before the head status transfers ownership to GEM,
 then a second barrier before the driver updates its metadata and starts the transmitter.
 
@@ -12,4 +17,6 @@ The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) retains the load and s
 reclamation and the existing interface wake and transmitter restart order.
 
 The [host workload](../../tests/drivers/ethernet_host_test.cpp) builds against the original C++ templates
-and the Rust-backed adapters. The interface workload also needs the Darwin SDK.
+and the Rust-backed adapters. Hosted builds expose slot counting, gathering and publication separately
+for these checks. The kernel uses a single submission entry point. The interface workload also needs
+the Darwin SDK.

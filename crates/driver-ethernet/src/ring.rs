@@ -2,6 +2,8 @@
 //! Native code owns the DMA rings, mbufs, register writes and fences.
 #![forbid(unsafe_code)]
 
+use core::mem::MaybeUninit;
+
 const DESCRIPTOR_BYTES: u32 = 16;
 const RX_WRAP: u32 = 2;
 const TX_OWNED: u32 = 1 << 31;
@@ -114,7 +116,7 @@ pub struct Gather {
 
 // The first unmappable fragment makes the entire packet use the single
 // shared copy buffer. Its descriptor remains required even if the ring is full.
-pub fn gather(count: u32, unmappable: bool, available: u32, busy: bool) -> Gather {
+fn gathered(count: u32, unmappable: bool, available: u32, busy: bool) -> Gather {
     if unmappable {
         Gather {
             count: 1,
@@ -126,6 +128,78 @@ pub fn gather(count: u32, unmappable: bool, available: u32, busy: bool) -> Gathe
             count,
             linear: false,
             ready: count != 0 && count <= available,
+        }
+    }
+}
+
+pub trait Mapping {
+    type Part: Copy;
+    fn next(&self, part: Self::Part) -> Option<Self::Part>;
+    fn length(&self, part: Self::Part) -> usize;
+    fn address(&self, part: Self::Part, bytes: usize) -> u64;
+}
+
+// A zero-length mbuf consumes no slot. Do not map a fragment beyond the
+// packet limit or inspect the rest of a chain that already needs copying.
+pub fn gather<M: Mapping>(
+    mapping: &M,
+    mut part: Option<M::Part>,
+    parts: &mut [MaybeUninit<Fragment>],
+    mut count: u32,
+    available: u32,
+    busy: bool,
+) -> Gather {
+    while let Some(current) = part {
+        let bytes = mapping.length(current);
+        if bytes != 0 {
+            let Some(slot) = parts.get_mut(count as usize) else {
+                return gathered(count, true, available, busy);
+            };
+            let address = mapping.address(current, bytes);
+            if address == 0 {
+                return gathered(count, true, available, busy);
+            }
+            slot.write(Fragment {
+                address,
+                bytes: bytes as u32,
+            });
+            count += 1;
+        }
+        part = mapping.next(current);
+    }
+    gathered(count, false, available, busy)
+}
+
+#[repr(u8)]
+#[derive(PartialEq, Eq)]
+pub enum Queued {
+    Sent,
+    Full,
+    Dropped,
+}
+
+#[repr(C)]
+pub struct Submission {
+    pub next: u32,
+    pub count: u32,
+    pub linear: bool,
+    pub result: Queued,
+}
+
+impl Gather {
+    pub fn submission(&self, next: u32) -> Submission {
+        let result = if self.ready {
+            Queued::Sent
+        } else if self.count == 0 {
+            Queued::Dropped
+        } else {
+            Queued::Full
+        };
+        Submission {
+            next,
+            count: self.count,
+            linear: self.linear,
+            result,
         }
     }
 }

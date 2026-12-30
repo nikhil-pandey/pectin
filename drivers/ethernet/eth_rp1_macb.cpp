@@ -876,9 +876,24 @@ struct OutputMapping {
         cpu_cache_clean_inv(data, bytes);
         return to_rp1_dma(physical);
     }
+#ifndef PECTIN_CPP_REFERENCE
+    DriverState &driver;
+    uint64_t copy(mbuf_t packet, unsigned length) const {
+        kpi_mbuf_copydata(packet, 0, length, driver.tx_lin_va);
+        cpu_cache_clean_inv(driver.tx_lin_va, length);
+        return to_rp1_dma(driver.physical[gem::linear]);
+    }
+    void write(gem::Transmit words, bool first) const {
+        gem::write_tx(driver.tx_ring, words, first, platform::dsb_st);
+    }
+#endif
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 enum class Queued { sent, full, dropped };
+#else
+using Queued = gem::Queued;
+#endif
 
 Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     platform::ScopedIoLock guard(d.tx_lock);
@@ -886,6 +901,7 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     const auto status = d.mmio.rd32(kRegTsr) & 255;
     if (status) d.mmio.wr32(kRegTsr, status);
     reclaim_tx_locked();
+#ifdef PECTIN_CPP_REFERENCE
     gem::Outgoing<kTxMaxSegs> frame;
     OutputMapping mapping;
     const auto head = d.tx_head;
@@ -901,6 +917,18 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
         frame.parts[0] = {to_rp1_dma(d.physical[gem::linear]), length};
     }
     const auto next = TxRing::transmit(d.tx_ring, head, frame.parts, frame.count, platform::dsb_st);
+#else
+    OutputMapping mapping{d};
+    gem::Fragment parts[kTxMaxSegs];
+    const auto head = d.tx_head;
+    const auto frame = gem::submit(mapping, packet, length, parts, head, d.tx_tail, TxRing::mask, d.tx_lin_busy);
+    if (frame.result != Queued::sent) {
+        if (frame.result == Queued::full) d.tx_stalled = true;
+        return frame.result;
+    }
+    platform::dsb_st();
+    const auto next = frame.next;
+#endif
     d.tx_meta[head] = {packet, uint16_t(frame.count), uint16_t(length), frame.linear};
     if (frame.linear) d.tx_lin_busy = true;
     d.tx_head = next;

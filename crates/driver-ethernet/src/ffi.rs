@@ -50,6 +50,8 @@ const _: () = {
     assert!(offset_of!(MediaReport, copy_count) == 20 && offset_of!(MediaReport, result) == 24);
 };
 
+// The host fixture checks available slots separately from submission.
+#[cfg(not(target_os = "none"))]
 // SAFETY: Ring positions and the native power-of-two mask are passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_available(head: u32, tail: u32, mask: u32) -> u32 {
@@ -84,17 +86,6 @@ pub extern "C" fn pectin_ethernet_received(status: u32, capacity: u32) -> Frame 
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_valid_length(bytes: u64) -> bool {
     ring::valid_length(bytes)
-}
-
-// SAFETY: No mbuf, mapping or copy buffer enters Rust.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_gather(
-    count: u32,
-    unmappable: bool,
-    available: u32,
-    busy: bool,
-) -> Gather {
-    ring::gather(count, unmappable, available, busy)
 }
 
 // SAFETY: Native code reads TBQP and passes the low address words as integers.
