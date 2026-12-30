@@ -28,6 +28,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | `useResource:`, `useHeap:`, indirect draws and dispatches | [Buffer ownership and argument decoding](src/recording.rs), [resource and mirror sets](src/recording_ffi/resources.rs) | Identify Metal objects, wait for GPU writes, map and copy buffer bytes, upload mirrors and send direct commands |
 | Deferred command buffers and queues | [Scheduling, operation order and barriers](src/recording.rs), [queue links](src/recording_ffi/queue.rs), [event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
+| `rv_ev_fire`, `rv_event_when` and `notifyListener:` | [Listener order and shared watcher decisions](src/recording_ffi/events.rs) | Own event words and objects, hold the event lock, wait and wake by address, post notifications |
 | `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
@@ -466,9 +467,22 @@ the lock again after an empty scan or parked wait. The runner drains its autorel
 then detaches a finished buffer before sending completion messages and releasing both references. Deferred
 and immediate parallel passes use the same replay implementation.
 
-Signaling an event now enters the same locked scan even when the listener list is empty. The former
-unlocked read of the list head could race with registration or removal on another queue. The signal still
-updates the atomic event value and wakes address waiters before scanning. Delivery runs outside the lock.
+Deferred signals return the event and target value to Objective-C while the command list retains the event.
+Only after signaling does the runner release the event and advance. Both initiation and delivery can thus use
+the [listener list](src/recording_ffi/events.rs) without reentering the command runner.
+
+Signaling enters the same locked scan even when the list is empty. The former unlocked read of the head
+could race with registration or removal on another queue. The signal updates the atomic event value and
+wakes address waiters before scanning. Each matching listener gets a fresh acquire load from the same
+aligned word in the event or its shared page. Prepending at registration and again at removal restores
+registration order among ready listeners. After unlocking, Objective-C reads the value again at each post.
+
+Registration holds a temporary event reference through the final scan. Another queue can consume the
+listener's reference immediately after publication. The shared watcher claims its flag under the lock
+and takes its own reference after unlocking, before dispatch. The watcher clears that flag only after
+finding no remaining listener for its event. The native allocation paths remain unchanged.
+A failed listener allocation for a parked queue wakes it synchronously. A failed notification allocation
+can still lose delivery after the listener has been detached.
 
 The [resource sets](src/recording_ffi/resources.rs) follow the render and compute encoders in
 [device.m](../../graphics/metal/device.m) at `6a21f52`. A heap shares a GPU handle across its buffers. Only

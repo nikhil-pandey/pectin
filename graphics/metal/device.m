@@ -5743,6 +5743,7 @@ static void rv_ev_post(struct rv_ev_listen *l, uint64_t value) {
     dispatch_async_f(l->queue ? (PectinDispatchQueue)l->queue : dispatch_get_global_queue(0, 0), n, rv_ev_note_work);
     free(l);
 }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* Posts the listeners whose value has been reached; ev NULL: those of every shared event (poller).
  * Returns the number of shared-event listeners still waiting. */
 static int rv_ev_fire(PectinV3DEvent *ev) {
@@ -5788,6 +5789,53 @@ static void rv_ev_watch_shared(void *ctx) {
         os_sync_wait_on_address((void *)e->_val, cur, sizeof(uint64_t), PECTIN_SYNC_WAIT_SHARED);
     }
 }
+#else
+_Static_assert(sizeof(struct rv_ev_listen) == 56 && _Alignof(struct rv_ev_listen) == 8 &&
+               offsetof(struct rv_ev_listen, ev) == 0 && offsetof(struct rv_ev_listen, at) == 8 &&
+               offsetof(struct rv_ev_listen, queue) == 16 && offsetof(struct rv_ev_listen, block) == 24 &&
+               offsetof(struct rv_ev_listen, fn) == 32 && offsetof(struct rv_ev_listen, ctx) == 40 &&
+               offsetof(struct rv_ev_listen, next) == 48, "Metal event listener");
+_Static_assert(_Alignof(uint64_t) == 8 && RV_EVENT_PAGE % 8 == 0, "Metal atomic event word");
+static void rv_ev_fire(PectinV3DEvent *ev) {
+    volatile uint64_t *value = ev->_val ? ev->_val : &ev->_signaledValue;
+    rv_ev_lock();
+    struct rv_ev_listen *due = pectin_metal_ready_listeners(&gEvListen, ev, value);
+    rv_ev_unlock();
+    while (due) {
+        struct rv_ev_listen *next = due->next;
+        rv_ev_post(due, rv_event_value(due->ev));
+        due = next;
+    }
+}
+static void rv_ev_watch_shared(void *ctx) {
+    PectinV3DEvent *e = ctx;
+    for (;;) {
+        rv_ev_fire(e);
+        const uint64_t cur = rv_event_value(e);
+        rv_ev_lock();
+        const PectinMetalWatch action = pectin_metal_watch(gEvListen, e, cur);
+        if (action == PectinWatchStop) e->_watching = NO;
+        rv_ev_unlock();
+        if (action == PectinWatchStop) { [e release]; return; }
+        if (action == PectinWatchRetry) continue;
+        os_sync_wait_on_address((void *)e->_val, cur, sizeof(uint64_t), PECTIN_SYNC_WAIT_SHARED);
+    }
+}
+// Another signal can consume the listener's reference as soon as we
+// unlock. Pin the event through watcher setup and the final scan.
+static void rv_ev_register(struct rv_ev_listen *l) {
+    PectinV3DEvent *e = l->ev;
+    if (rv_event_value(e) >= l->at) { rv_ev_post(l, rv_event_value(e)); return; }
+    [e retain];
+    rv_ev_lock();
+    const bool watch = pectin_metal_listen(&gEvListen, l, e->_shared, e->_watching);
+    if (watch) e->_watching = YES;
+    rv_ev_unlock();
+    if (watch) dispatch_async_f(dispatch_get_global_queue(0, 0), [e retain], rv_ev_watch_shared);
+    rv_ev_fire(e); // A signal may have arrived between the first read and publication.
+    [e release];
+}
+#endif
 static void rv_event_signal(PectinV3DEvent *e, uint64_t v, BOOL onlyRaise) {
     if (!e) return;
     volatile uint64_t *p = e->_val ? e->_val : &e->_signaledValue;
@@ -5839,6 +5887,7 @@ static void rv_event_when(PectinV3DEvent *e, uint64_t at, void (*fn)(void *, uin
     l->at = at;
     l->fn = fn;
     l->ctx = ctx;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (rv_event_value(e) >= at) { rv_ev_post(l, rv_event_value(e)); return; }
     BOOL watch = NO;
     rv_ev_lock();
@@ -5848,6 +5897,9 @@ static void rv_event_when(PectinV3DEvent *e, uint64_t at, void (*fn)(void *, uin
     rv_ev_unlock();
     if (watch) dispatch_async_f(dispatch_get_global_queue(0, 0), e, rv_ev_watch_shared);
     rv_ev_fire(e); /* signalled between the check and the insert */
+#else
+    rv_ev_register(l);
+#endif
 }
 
 @implementation PectinV3DEvent
@@ -5884,6 +5936,7 @@ PECTIN_RESOLVE_FALLBACK
     id q = listener && [listener respondsToSelector:@selector(dispatchQueue)] ? [listener dispatchQueue] : nil;
     l->queue = q ? [q retain] : nil;
     l->block = [block copy];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (rv_event_value(self) >= value) { rv_ev_post(l, rv_event_value(self)); return; }
     BOOL watch = NO;
     rv_ev_lock();
@@ -5893,6 +5946,9 @@ PECTIN_RESOLVE_FALLBACK
     rv_ev_unlock();
     if (watch) dispatch_async_f(dispatch_get_global_queue(0, 0), self, rv_ev_watch_shared);
     rv_ev_fire(self); /* signalled between the check and the insert */
+#else
+    rv_ev_register(l);
+#endif
 }
 - (BOOL)waitUntilSignaledValue:(uint64_t)value timeoutMS:(uint64_t)ms {
     volatile uint64_t *p = _val ? _val : &_signaledValue;
@@ -11651,28 +11707,32 @@ static uint64_t rv_cb_value(id event) { return rv_event_value(event); }
 static void rv_cb_park(id event, uint64_t value, id queue) {
     rv_event_when(event, value, rv_q_wake, [queue retain]);
 }
-static void rv_cb_signal(id event, uint64_t value) { rv_event_signal(event, value, YES); }
 static void rv_cb_end(id encoder) { [encoder endEncoding]; }
 static const PectinMetalCommandOps rv_cb_ops = {
-    .recording = &rv_rec_ops, .value = rv_cb_value, .signal = rv_cb_signal,
+    .recording = &rv_rec_ops, .value = rv_cb_value,
     .now = rv_host_seconds, .create = rv_rec_create, .end = rv_cb_end,
 };
 
 static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
-    bool finished = false;
+    PectinMetalResume resume = PectinMetalStart;
     for (;;) {
-        PectinMetalWait wait;
+        PectinMetalPendingEvent pending;
         const PectinMetalProgress result = pectin_metal_run(&cb->_rvCommands, &rv_cb_ops, cb, &cb->_gpuStart,
-                                                           finished, &wait);
+                                                           resume, &pending);
         if (result == PectinMetalComplete) return YES;
         if (result == PectinMetalParked) {
             // Registration can wake synchronously. Rust has given back the list
             // and the runner still owns the event at the current position.
-            rv_cb_park(wait.event, wait.value, q);
+            rv_cb_park(pending.event, pending.value, q);
             return NO;
         }
-        rv_render_barrier(cb);
-        finished = true;
+        if (result == PectinMetalSignal) {
+            rv_event_signal(pending.event, pending.value, YES);
+            resume = PectinMetalAfterSignal;
+        } else {
+            rv_render_barrier(cb);
+            resume = PectinMetalAfterBarrier;
+        }
     }
 }
 #endif

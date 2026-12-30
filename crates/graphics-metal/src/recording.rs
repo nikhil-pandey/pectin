@@ -239,14 +239,13 @@ pub(crate) fn replay<T: Copy>(
 #[derive(Clone, Copy)]
 pub(crate) enum Command {
     Wait(u64),
-    Signal(u64),
+    Signal,
     Encoder { blit: bool },
 }
 
 pub(crate) trait Runner {
     fn current(&self) -> Option<Command>;
     fn event_value(&self) -> u64;
-    fn signal(&self, value: u64);
     fn replay(&self);
     fn advance(&mut self);
 }
@@ -256,11 +255,24 @@ pub(crate) enum Progress {
     Complete,
     Barrier,
     Parked,
+    Signal,
+}
+
+#[repr(u32)]
+pub(crate) enum Resume {
+    Start,
+    AfterBarrier,
+    AfterSignal,
 }
 
 // The outer runner owns the render ticket and the compiler lock. Consume
 // its barrier once at the current position, including on a retried wait.
-pub(crate) fn run(runner: &mut impl Runner, mut finished_pass: bool) -> Progress {
+pub(crate) fn run(runner: &mut impl Runner, resume: Resume) -> Progress {
+    if matches!(resume, Resume::AfterSignal) {
+        // Keep the event retained through the wake and listener scan.
+        runner.advance();
+    }
+    let mut finished_pass = matches!(resume, Resume::AfterBarrier);
     while let Some(command) = runner.current() {
         if !finished_pass && !matches!(command, Command::Encoder { blit: false }) {
             return Progress::Barrier;
@@ -272,7 +284,7 @@ pub(crate) fn run(runner: &mut impl Runner, mut finished_pass: bool) -> Progress
                     return Progress::Parked;
                 }
             }
-            Command::Signal(value) => runner.signal(value),
+            Command::Signal => return Progress::Signal,
             Command::Encoder { .. } => runner.replay(),
         }
         runner.advance();

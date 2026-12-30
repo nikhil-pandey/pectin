@@ -132,43 +132,62 @@ typedef struct {
     size_t current;
 } PectinMetalCommands;
 
-// Only a parked command initializes this slot. Its command list still
-// owns the event when the native runner installs the listener.
+// Parked waits and pending signals lend the event to the native runner.
+// The command still owns its event until the runner resumes.
 typedef struct {
     id event;
     uint64_t value;
-} PectinMetalWait;
+} PectinMetalPendingEvent;
 
 typedef struct {
     const PectinMetalRecordingOps *recording;
     uint64_t (*value)(id event);
-    void (*signal)(id event, uint64_t value);
     double (*now)(void);
     id (*create)(id recorder, id buffer);
     void (*end)(id encoder);
 } PectinMetalCommandOps;
 
 typedef enum : uint32_t {
-    PectinMetalComplete, PectinMetalBarrier, PectinMetalParked,
+    PectinMetalComplete, PectinMetalBarrier, PectinMetalParked, PectinMetalSignal,
 } PectinMetalProgress;
+
+typedef enum : uint32_t {
+    PectinMetalStart, PectinMetalAfterBarrier, PectinMetalAfterSignal,
+} PectinMetalResume;
 
 _Static_assert(sizeof(PectinMetalCommands) == 32 && _Alignof(PectinMetalCommands) == 8 &&
                offsetof(PectinMetalCommands, commands) == 0 && offsetof(PectinMetalCommands, current) == 24,
                "Metal command list");
-_Static_assert(sizeof(PectinMetalWait) == 16 && _Alignof(PectinMetalWait) == 8 &&
-               offsetof(PectinMetalWait, event) == 0 && offsetof(PectinMetalWait, value) == 8, "Metal wait");
-_Static_assert(sizeof(PectinMetalCommandOps) == 48 && _Alignof(PectinMetalCommandOps) == 8 &&
+_Static_assert(sizeof(PectinMetalPendingEvent) == 16 && _Alignof(PectinMetalPendingEvent) == 8 &&
+               offsetof(PectinMetalPendingEvent, event) == 0 && offsetof(PectinMetalPendingEvent, value) == 8,
+               "Metal pending event");
+_Static_assert(sizeof(PectinMetalCommandOps) == 40 && _Alignof(PectinMetalCommandOps) == 8 &&
                offsetof(PectinMetalCommandOps, recording) == 0 && offsetof(PectinMetalCommandOps, value) == 8 &&
-               offsetof(PectinMetalCommandOps, signal) == 16 && offsetof(PectinMetalCommandOps, now) == 24 &&
-               offsetof(PectinMetalCommandOps, create) == 32 && offsetof(PectinMetalCommandOps, end) == 40, "Metal deferred operations");
+               offsetof(PectinMetalCommandOps, now) == 16 && offsetof(PectinMetalCommandOps, create) == 24 &&
+               offsetof(PectinMetalCommandOps, end) == 32, "Metal deferred operations");
 _Static_assert(sizeof(PectinMetalProgress) == 4 && PectinMetalComplete == 0 && PectinMetalBarrier == 1 &&
-               PectinMetalParked == 2, "Metal command progress");
+               PectinMetalParked == 2 && PectinMetalSignal == 3, "Metal command progress");
+_Static_assert(sizeof(PectinMetalResume) == 4 && PectinMetalStart == 0 && PectinMetalAfterBarrier == 1 &&
+               PectinMetalAfterSignal == 2, "Metal command resumption");
 
 bool pectin_metal_enqueue(PectinMetalCommands *, const PectinMetalRecordingOps *, int kind,
                           id object, uint64_t value, int encoder_kind);
 PectinMetalProgress pectin_metal_run(PectinMetalCommands *, const PectinMetalCommandOps *,
-                                    id buffer, double *start, bool finished_pass, PectinMetalWait *wait);
+                                    id buffer, double *start, PectinMetalResume, PectinMetalPendingEvent *);
 void pectin_metal_discard(PectinMetalCommands *, const PectinMetalRecordingOps *);
+
+// All three list operations require gEvLock. The detached nodes are
+// transferred to the caller, which dispatches them after unlocking.
+struct rv_ev_listen;
+typedef enum : uint32_t {
+    PectinWatchStop, PectinWatchRetry, PectinWatchWait,
+} PectinMetalWatch;
+_Static_assert(sizeof(PectinMetalWatch) == 4 && PectinWatchStop == 0 && PectinWatchRetry == 1 &&
+               PectinWatchWait == 2, "Metal shared event watcher");
+
+bool pectin_metal_listen(struct rv_ev_listen **, struct rv_ev_listen *, bool shared, bool watching);
+struct rv_ev_listen *pectin_metal_ready_listeners(struct rv_ev_listen **, id event, volatile uint64_t *value);
+PectinMetalWatch pectin_metal_watch(const struct rv_ev_listen *, id event, uint64_t current);
 
 // Only the WindowServer recording path holds IOSurfaces through GPU completion.
 bool pectin_metal_hold(PectinMetalList *, void *surface, void *(*retain)(void *), void (*increment)(void *));

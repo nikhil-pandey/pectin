@@ -1,7 +1,7 @@
 //! Native event messages, recorder and IOSurface ownership. Commands are
 //! private Rust storage. The adapter only lends the list and cursor.
 use super::{List, Object, Ops, free, replay};
-use crate::recording::{self, Command, Progress, Runner};
+use crate::recording::{self, Command, Progress, Resume, Runner};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 
@@ -22,7 +22,7 @@ struct Commands {
 }
 
 #[repr(C)]
-struct Wait {
+struct PendingEvent {
     event: Object,
     value: u64,
 }
@@ -31,7 +31,6 @@ struct Wait {
 struct Messages<'a> {
     recording: &'a Ops,
     value: unsafe extern "C" fn(Object) -> u64,
-    signal: unsafe extern "C" fn(Object, u64),
     now: unsafe extern "C" fn() -> f64,
     create: unsafe extern "C" fn(Object, Object) -> Object,
     end: unsafe extern "C" fn(Object),
@@ -40,14 +39,17 @@ struct Messages<'a> {
 const _: () = {
     assert!(size_of::<Commands>() == 32 && align_of::<Commands>() == 8);
     assert!(offset_of!(Commands, commands) == 0 && offset_of!(Commands, current) == 24);
-    assert!(size_of::<Wait>() == 16 && align_of::<Wait>() == 8);
-    assert!(offset_of!(Wait, event) == 0 && offset_of!(Wait, value) == 8);
-    assert!(size_of::<Messages>() == 48 && align_of::<Messages>() == 8);
+    assert!(size_of::<PendingEvent>() == 16 && align_of::<PendingEvent>() == 8);
+    assert!(offset_of!(PendingEvent, event) == 0 && offset_of!(PendingEvent, value) == 8);
+    assert!(size_of::<Messages>() == 40 && align_of::<Messages>() == 8);
     assert!(offset_of!(Messages, recording) == 0 && offset_of!(Messages, value) == 8);
-    assert!(offset_of!(Messages, signal) == 16 && offset_of!(Messages, now) == 24);
-    assert!(offset_of!(Messages, create) == 32 && offset_of!(Messages, end) == 40);
+    assert!(offset_of!(Messages, now) == 16 && offset_of!(Messages, create) == 24);
+    assert!(offset_of!(Messages, end) == 32);
     assert!(size_of::<Progress>() == 4 && Progress::Complete as u32 == 0);
     assert!(Progress::Barrier as u32 == 1 && Progress::Parked as u32 == 2);
+    assert!(Progress::Signal as u32 == 3);
+    assert!(size_of::<Resume>() == 4 && Resume::Start as u32 == 0);
+    assert!(Resume::AfterBarrier as u32 == 1 && Resume::AfterSignal as u32 == 2);
 };
 
 /// # Safety
@@ -91,7 +93,7 @@ impl Runner for Execution<'_> {
         let op = self.list.commands.items().get(self.list.current)?;
         Some(match op.kind {
             2 => Command::Wait(op.value),
-            3 => Command::Signal(op.value),
+            3 => Command::Signal,
             _ => Command::Encoder {
                 blit: op.encoder_kind == 0,
             },
@@ -101,11 +103,6 @@ impl Runner for Execution<'_> {
     fn event_value(&self) -> u64 {
         // SAFETY: The pending wait owns this event until advance.
         unsafe { (self.ops.value)(self.object()) }
-    }
-
-    fn signal(&self, value: u64) {
-        // SAFETY: The pending signal owns this event through the update.
-        unsafe { (self.ops.signal)(self.object(), value) }
     }
 
     fn replay(&self) {
@@ -144,11 +141,11 @@ impl Runner for Execution<'_> {
 /// # Safety
 /// The queue's single runner owns the committed list. Retain the queue,
 /// buffer and live GPU start field throughout execution. Native messages
-/// cannot unwind or reenter the runner. After a barrier, finish the current
-/// render ticket before resuming with `finished_pass = true`. Supply a separate
-/// wait slot. Only Parked initializes it. Register the listener before the
-/// pending event can be released. Resume with `finished_pass = false` so
-/// the same wait requests a fresh barrier.
+/// cannot unwind or reenter the runner. Only resume AfterBarrier once the
+/// current render ticket completes, and AfterSignal once delivery has been
+/// scheduled. Supply a separate event slot for Parked and Signal. Register
+/// the listener before the pending event can be released. Retry a parked
+/// wait with Start so it requests a fresh barrier.
 // SAFETY: Unique recording.h entry from the active queue's autorelease pool.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_run(
@@ -156,8 +153,8 @@ unsafe extern "C" fn pectin_metal_run(
     ops: &Messages<'_>,
     buffer: Object,
     start: *mut f64,
-    finished_pass: bool,
-    wait: &mut MaybeUninit<Wait>,
+    resume: Resume,
+    pending: &mut MaybeUninit<PendingEvent>,
 ) -> Progress {
     let mut execution = Execution {
         list,
@@ -165,12 +162,12 @@ unsafe extern "C" fn pectin_metal_run(
         buffer,
         start,
     };
-    let progress = recording::run(&mut execution, finished_pass);
-    if matches!(progress, Progress::Parked) {
-        // A parked wait stays at the cursor and retains its event. The native
-        // registration may wake the queue synchronously if allocation fails.
+    let progress = recording::run(&mut execution, resume);
+    if matches!(progress, Progress::Parked | Progress::Signal) {
+        // Neither a signal nor a listener registration may run while Rust
+        // owns the list. Registration failure can wake the queue immediately.
         let op = &execution.list.commands.items()[execution.list.current];
-        wait.write(Wait {
+        pending.write(PendingEvent {
             event: op.object,
             value: op.value,
         });
