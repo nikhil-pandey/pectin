@@ -193,8 +193,17 @@ struct MockDphyBus {
 
 struct MockCsi2Bus {
     std::vector<std::pair<uint32_t, uint32_t>> writes;
+#ifndef PECTIN_CPP_REFERENCE
+    uint32_t status = csi2_status_irq_fe(0u);
+    uint32_t rd32(uint32_t off) const noexcept { return off == kCsi2Status ? status : 0u; }
+    void wr32(uint32_t off, uint32_t val) noexcept {
+        if (off == kCsi2Status) status &= ~val;
+        else writes.push_back({off, val});
+    }
+#else
     uint32_t rd32(uint32_t) const noexcept { return 0u; }
     void wr32(uint32_t off, uint32_t val) noexcept { writes.push_back({off, val}); }
+#endif
 };
 
 /* =========================================================================
@@ -455,10 +464,26 @@ void test_dphy_and_csi2() {
     /* Verify CSI-2 16-byte shifted 64-bit RP1 DMA programming & ADDR1-before-ADDR0 latch order */
     MockCsi2Bus csi2{};
     const uint64_t rp1_dma = 0x1012345670ULL; /* phys 0x12345670 | 0x10_0000_0000 */
+#ifndef PECTIN_CPP_REFERENCE
+    const auto layout = pectin_camera_layout(1640u, 1232u, 10u);
+    const uint32_t stride = layout.stride;
+#else
     const uint32_t stride = compute_csi_packed_stride(1640u, 10u);
-    assert(stride == 2048u + 64u); /* 1640*5/4 = 2050 -> aligned up to 64B = 2112 */
+#endif
     const uint32_t frame_sz = stride * 1232u;
+    assert(stride == 2048u + 64u); /* 1640*5/4 = 2050 -> aligned up to 64B = 2112 */
+#ifndef PECTIN_CPP_REFERENCE
+    const CameraTarget slots[2] = {{}, {0x12345670ULL, stride, layout.bytes}};
+    const auto io = camera_bus(csi2);
+    const CameraRing ring{
+        slots,
+        [](const void *) noexcept { return 0u; },
+        [](const void *context, uint32_t index) noexcept { return static_cast<const CameraTarget *>(context)[index]; },
+    };
+    (void)pectin_camera_advance(&io, &ring);
+#else
     csi2_program_dma_buffer(csi2, 0u, rp1_dma, stride, frame_sz);
+#endif
     assert(csi2.writes.size() == 4u);
     assert(csi2.writes[0] == std::make_pair(csi2_ch_stride(0u), stride >> 4));
     assert(csi2.writes[1] == std::make_pair(csi2_ch_length(0u), frame_sz >> 4));
@@ -552,7 +577,11 @@ void test_bayer_debayer() {
     };
 
     const uint32_t src_w = 16u, src_h = 8u;
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t src_stride = pectin_camera_layout(src_w, src_h, 10u).stride;
+#else
     const uint32_t src_stride = compute_csi_packed_stride(src_w, 10u);
+#endif
     std::vector<uint8_t> raw;
     std::vector<uint8_t> yuy2((src_w / 2u) * 2u * (src_h / 2u), 0u);
 #ifdef PECTIN_CPP_REFERENCE
@@ -831,7 +860,11 @@ void test_uvc_payload_framer() {
  * ========================================================================= */
 void test_uvc_isp_debayer_and_ae_awb() {
     const uint32_t w = 64u, h = 32u;
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t stride = pectin_camera_layout(w, h, 10u).stride;
+#else
     const uint32_t stride = compute_csi_packed_stride(w, 10u);
+#endif
     std::vector<uint8_t> raw;
     std::vector<uint8_t> yuy2(w * h * 2u, 0u);
     IspStats stats{};

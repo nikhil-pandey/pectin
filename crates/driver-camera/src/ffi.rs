@@ -12,7 +12,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::num::NonZeroUsize;
 use core::slice;
 
-use crate::capture::{self, Bus, Channel};
+use crate::capture::{self, Advance, Bus, Channel, Layout, Target};
 use crate::i2c::{Master, State as I2cState, Status};
 use crate::image::{Controller, Plane, Raw10, Stats};
 use crate::sensor::{self, Mode, Probe, Sensor};
@@ -24,6 +24,13 @@ pub struct Callbacks {
     read: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
     delay: unsafe extern "C" fn(u32),
+}
+
+#[repr(C)]
+struct Ring {
+    context: *const c_void,
+    completed_after_barrier: unsafe extern "C" fn(*const c_void) -> u32,
+    target: unsafe extern "C" fn(*const c_void, u32) -> Target,
 }
 
 #[repr(C)]
@@ -63,6 +70,17 @@ const _: () = {
     assert!(size_of::<Callbacks>() == 32 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, delay) == 24);
+    assert!(size_of::<Ring>() == 24 && align_of::<Ring>() == 8);
+    assert!(offset_of!(Ring, context) == 0 && offset_of!(Ring, completed_after_barrier) == 8);
+    assert!(offset_of!(Ring, target) == 16);
+    assert!(size_of::<Layout>() == 8 && align_of::<Layout>() == 4);
+    assert!(offset_of!(Layout, stride) == 0 && offset_of!(Layout, bytes) == 4);
+    assert!(size_of::<Target>() == 16 && align_of::<Target>() == 8);
+    assert!(offset_of!(Target, physical) == 0 && offset_of!(Target, stride) == 8);
+    assert!(offset_of!(Target, bytes) == 12);
+    assert!(size_of::<Advance>() == 12 && align_of::<Advance>() == 4);
+    assert!(offset_of!(Advance, completed) == 0 && offset_of!(Advance, next) == 4);
+    assert!(offset_of!(Advance, advanced) == 8);
     assert!(size_of::<CameraMaster>() == 48 && align_of::<CameraMaster>() == 8);
     assert!(offset_of!(CameraMaster, io) == 0 && offset_of!(CameraMaster, state) == 32);
     assert!(offset_of!(I2cState, clock) == 0 && offset_of!(I2cState, last_abort) == 4);
@@ -226,8 +244,8 @@ pub unsafe extern "C" fn pectin_camera_gain(
 
 // SAFETY: The packed row geometry is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_stride(width: u32, bpp: u8) -> u32 {
-    capture::stride(width, bpp)
+extern "C" fn pectin_camera_layout(width: u32, height: u32, bpp: u8) -> Layout {
+    capture::layout(width, height, bpp)
 }
 
 /// # Safety
@@ -257,22 +275,26 @@ pub unsafe extern "C" fn pectin_camera_dphy_stop(io: &Callbacks) {
 }
 
 /// # Safety
-/// Lend synchronous non-throwing callbacks covering the selected CSI channel.
-/// The native driver owns the aligned, mapped DMA destination through completion.
-// SAFETY: The ISR or poller supplies the next ping-pong buffer and issues the barrier.
+/// Lend synchronous non-throwing callbacks for channel 0 and both live DMA
+/// slots. Retain the port and each destination under the native capture
+/// protocol. The completed-index callback must issue the load barrier first.
+// SAFETY: Each caller keeps its native lock until after frame publication.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_csi_buffer(
-    bus: &Callbacks,
-    channel: u32,
-    address: u64,
-    stride: u32,
-    size: u32,
-) {
-    Channel { bus, channel }.buffer(address, stride, size)
+unsafe extern "C" fn pectin_camera_advance(bus: &Callbacks, ring: &Ring) -> Advance {
+    capture::advance(
+        bus,
+        // SAFETY: The live port supplies a copied index after acknowledging status.
+        || unsafe { (ring.completed_after_barrier)(ring.context) },
+        |next| {
+            assert!(next < 2);
+            // SAFETY: Both slots are mapped. Only scalar metadata crosses the ABI.
+            unsafe { (ring.target)(ring.context, next) }
+        },
+    )
 }
 
 /// # Safety
-/// Lend live callbacks covering the selected CSI channel as for csi_buffer.
+/// Lend synchronous non-throwing callbacks covering the selected CSI channel.
 // SAFETY: The stop sequence completes synchronously under native ownership.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_csi_stop(bus: &Callbacks, channel: u32) {
@@ -280,7 +302,8 @@ pub unsafe extern "C" fn pectin_camera_csi_stop(bus: &Callbacks, channel: u32) {
 }
 
 /// # Safety
-/// Supply a live CSI mapping and a DMA destination as for csi_buffer.
+/// Supply live callbacks for the selected channel and retain its aligned,
+/// mapped DMA destination through completion.
 // SAFETY: The driver allocates the ring and orders the writes before starting the sensor.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_csi_arm(

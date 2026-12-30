@@ -475,15 +475,22 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
     ps.active_mode = mode;
 
     /* 2. Compute 64-byte cache-safe stride & allocate ping-pong uncached DMA buffers */
+#ifndef PECTIN_CPP_REFERENCE
+    const auto [stride, frame_bytes] = pectin_camera_layout(mode.width, mode.height, mode.bpp);
+    if (!frame_bytes) {
+#else
     const uint32_t stride = compute_csi_packed_stride(mode.width, mode.bpp);
     uint64_t frame_bytes_u64 = 0ULL;
     if (!platform::checked_mul_u64(stride, mode.height, frame_bytes_u64) ||
         frame_bytes_u64 == 0ULL || frame_bytes_u64 > (16ULL * 1024ULL * 1024ULL)) {
+#endif
         vlog("[pectin:camera] %s: invalid frame size (%ux%u stride=%u)\n",
              cfg.name, mode.width, mode.height, stride);
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t frame_bytes = static_cast<uint32_t>(frame_bytes_u64);
+#endif
     for (uint32_t i = 0; i < kRingBufCount; ++i) {
         if (!ps.ring[i].valid() || ps.ring[i].size_bytes < frame_bytes) {
             if (!ps.ring[i].alloc(frame_bytes, 4096u)) {
@@ -544,6 +551,23 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
 
 bool advance_frame_isr(CamPortState &ps) noexcept {
     if (!ps.streaming) return false;
+#ifndef PECTIN_CPP_REFERENCE
+    static_assert(kRingBufCount == 2u);
+    const auto bus = camera_bus(ps.csi2_mmio);
+    const CameraRing ring{
+        &ps,
+        [](const void *context) noexcept {
+            platform::dsb_ld();
+            return static_cast<const CamPortState *>(context)->active_buf_idx;
+        },
+        [](const void *context, uint32_t index) noexcept {
+            const auto &port = *static_cast<const CamPortState *>(context);
+            return CameraTarget{port.ring[index].phys, port.stride_bytes, port.frame_bytes};
+        },
+    };
+    const auto [completed, next, advanced] = pectin_camera_advance(&bus, &ring);
+    if (!advanced) return false;
+#else
     const uint32_t st = ps.csi2_mmio.rd32(kCsi2Status);
     const uint32_t fe_bits = csi2_status_irq_fe(0u) | csi2_status_irq_fe_ack(0u);
     if ((st & fe_bits) == 0u) return false;
@@ -557,6 +581,7 @@ bool advance_frame_isr(CamPortState &ps) noexcept {
     MmioBusAdapter csi2_bus{&ps.csi2_mmio};
     csi2_program_dma_buffer(csi2_bus, 0u, platform::phys_to_rp1_dma(ps.ring[next].phys),
                             ps.stride_bytes, ps.frame_bytes);
+#endif
     platform::dsb_sy();
 
     ps.ready_buf_idx = completed;

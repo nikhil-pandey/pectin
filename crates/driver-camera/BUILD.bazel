@@ -27,13 +27,18 @@ CAMERA_SRCS = [
     "src/uvc/pump.rs",
 ]
 
+CAMERA_DEPS = [
+    "//crates/driver-i2c-timing",
+    "//crates/platform-pcie",
+]
+
 rust_static_library(
     name = "driver-camera",
     srcs = CAMERA_SRCS,
     crate_name = "pectin_driver_camera",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/driver-i2c-timing"],
+    deps = CAMERA_DEPS,
 )
 
 rust_test(
@@ -42,7 +47,7 @@ rust_test(
     srcs = CAMERA_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/driver-i2c-timing"],
+    deps = CAMERA_DEPS,
 )
 
 rust_clippy_test(

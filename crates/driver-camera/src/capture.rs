@@ -87,6 +87,27 @@ pub fn stride(width: u32, bpp: u8) -> u32 {
     bytes.wrapping_add(63) & !63
 }
 
+#[repr(C)]
+pub struct Layout {
+    pub stride: u32,
+    pub bytes: u32,
+}
+
+/// Keep the stride for diagnostics even when the frame cannot be allocated.
+pub fn layout(width: u32, height: u32, bpp: u8) -> Layout {
+    let stride = stride(width, bpp);
+    // Both factors are 32-bit. Retain the original 16 MiB per-slot limit.
+    let bytes = u64::from(stride) * u64::from(height);
+    Layout {
+        stride,
+        bytes: if bytes <= 16 * 1024 * 1024 {
+            bytes as u32
+        } else {
+            0
+        },
+    }
+}
+
 const fn capture_word(packet_type: u8) -> u32 {
     (1 << 29) | (7 << 13) | (((packet_type & 63) as u32) << 7) | 1
 }
@@ -138,5 +159,54 @@ impl<B: Bus> Channel<'_, B> {
         self.write(0x28, control);
         self.buffer(address, stride, size);
         control
+    }
+}
+
+// Channel 0 completion in cam_rp1_csi.cpp at af67017. The IRQ handler and
+// polling path share this operation. Neither lends the DMA allocation.
+const STATUS: u32 = 0;
+const FRAME_END: u32 = 1 << 4;
+const FRAME_END_ACK: u32 = 1 << 8;
+const CHANNEL_STATUS: u32 = 1 | FRAME_END | FRAME_END_ACK | (1 << 12) | (1 << 16);
+
+#[repr(C)]
+pub struct Target {
+    pub physical: u64,
+    pub stride: u32,
+    pub bytes: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Advance {
+    pub completed: u32,
+    pub next: u32,
+    pub advanced: bool,
+}
+
+pub fn advance(
+    bus: &impl Bus,
+    completed_after_barrier: impl FnOnce() -> u32,
+    target: impl FnOnce(u32) -> Target,
+) -> Advance {
+    let status = bus.read(STATUS);
+    if status & (FRAME_END | FRAME_END_ACK) == 0 {
+        return Advance::default();
+    }
+    bus.write(STATUS, status & CHANNEL_STATUS);
+    let completed = completed_after_barrier();
+    let next = completed.wrapping_add(1) % 2;
+    let target = target(next);
+    let channel = Channel { bus, channel: 0 };
+    channel.buffer(
+        pectin_platform_pcie::dma(target.physical),
+        target.stride,
+        target.bytes,
+    );
+    // The caller executes dsb sy before publishing either index or the sequence.
+    Advance {
+        completed,
+        next,
+        advanced: true,
     }
 }

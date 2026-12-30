@@ -10,3 +10,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-driver-i2c-timing = { path = "../driver-i2c-timing" }
+pectin-platform-pcie = { path = "../platform-pcie" }

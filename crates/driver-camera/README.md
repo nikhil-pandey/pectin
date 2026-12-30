@@ -8,6 +8,13 @@ The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, inter
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
+The [CSI capture path](src/capture.rs) computes the 64-byte-aligned stride and enforces the 16 MiB frame limit.
+On frame end or its acknowledgement it clears channel 0 status and asks the driver for the completed slot
+after `dsb ld`. Rust selects the other slot, converts its physical address with the
+[RP1 DMA mapping](../platform-pcie/src/lib.rs) and latches the address last. The driver issues `dsb sy` before
+publishing the new indices and release-storing the sequence number. Neither path takes ownership of the DMA
+buffer or prevents its reuse during conversion.
+
 Stream startup uses the same frame selection as [EP0](src/uvc.rs) and resets the packet cursor, exposure
 controller, CSI sequence and last frame time before allocating buffers. Reconfiguration leaves the color bar
 counter intact. EP0 returns exposure in sensor lines and gain in units of 1/256 alongside the original USB
