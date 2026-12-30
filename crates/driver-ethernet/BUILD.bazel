@@ -28,7 +28,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = ETHERNET_SRCS + ["src/ring/tests.rs"],
+    srcs = ETHERNET_SRCS + [
+        "src/gem/tests.rs",
+        "src/ring/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )

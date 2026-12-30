@@ -6,6 +6,15 @@ attempts with a two-microsecond delay after every busy sample. Either timeout re
 returns the driver's original failure value. The [adapter](src/ffi/phy.rs) borrows the register,
 timer and lock operations only for the synchronous request.
 
+After the native reset pulse, Rust probes PHY addresses 1 and 0 in that order. It preserves the
+BCM54213PE RGMII delays, EEE advertisement settings, restart sequence and diagnostic readbacks from
+[the original driver at `b7a753e`](../../drivers/ethernet/eth_rp1_macb.cpp). Startup takes its extra
+autonegotiation sample even when discovery failed. The worker polls the latch-low link bit twice,
+updates the MAC and interface on mode changes, and posts an event only when the carrier changes.
+The pre-reset ID reads and host MDIO fixture use the single transaction entry point. Probe, setup
+and link polling call that same Rust operation directly. The [negotiated mode assertions](src/gem/tests.rs)
+check the original auxiliary status values without a separate driver export.
+
 Under the driver's transmit lock, the [ring policy](src/ring.rs) walks the mbuf chain, skipping empty
 segments. The native driver maps each segment and cleans its cache lines. A mapping failure or a 25th
 nonempty segment selects the shared linear buffer. The driver holds the packet for retry if that buffer

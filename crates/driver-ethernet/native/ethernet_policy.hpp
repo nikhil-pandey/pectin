@@ -192,8 +192,14 @@ Mdio mdio(Port &port) noexcept {
     };
 }
 
-struct PhySample {
-    bool responding, changed, up;
+struct Probe {
+    uint32_t address, id;
+    bool responding;
+};
+
+struct Setup {
+    uint16_t previous, restarted, advertised, ctrl1000, misc, clock;
+    bool rx_skew, tx_delay;
 };
 
 struct Mode {
@@ -201,28 +207,51 @@ struct Mode {
     bool full;
 };
 
-struct LinkChange {
+struct LinkState {
     Mode mode;
-    bool link_changed, changed;
+    bool known, responding, up;
+};
+
+struct Link {
+    Mdio bus;
+    void (*response)(void *, bool, uint16_t) noexcept;
+    void (*publish)(void *, Mode, bool) noexcept;
+    bool (*promiscuous)(void *) noexcept;
+    void (*apply)(void *, uint32_t, uint64_t) noexcept;
+    bool (*reserve_log)(void *) noexcept;
+    void (*log)(void *, uint16_t, uint16_t, uint16_t, uint16_t) noexcept;
+    void (*event)(bool) noexcept;
+    void (*initial)(void *, uint16_t, bool) noexcept;
 };
 
 struct Checksum {
     unsigned flags, sum;
 };
 
-static_assert(sizeof(PhySample) == 3 && alignof(PhySample) == 1);
-static_assert(offsetof(PhySample, responding) == 0 && offsetof(PhySample, changed) == 1 && offsetof(PhySample, up) == 2);
-static_assert(sizeof(Mode) == 8 && alignof(Mode) == 4 && offsetof(Mode, full) == 4);
-static_assert(sizeof(LinkChange) == 12 && alignof(LinkChange) == 4);
-static_assert(offsetof(LinkChange, mode) == 0 && offsetof(LinkChange, link_changed) == 8);
-static_assert(offsetof(LinkChange, changed) == 9);
+static_assert(sizeof(Probe) == 12 && alignof(Probe) == 4);
+static_assert(offsetof(Probe, address) == 0 && offsetof(Probe, id) == 4 && offsetof(Probe, responding) == 8);
+static_assert(sizeof(Setup) == 14 && alignof(Setup) == 2);
+static_assert(offsetof(Setup, previous) == 0 && offsetof(Setup, restarted) == 2);
+static_assert(offsetof(Setup, advertised) == 4 && offsetof(Setup, ctrl1000) == 6);
+static_assert(offsetof(Setup, misc) == 8 && offsetof(Setup, clock) == 10);
+static_assert(offsetof(Setup, rx_skew) == 12 && offsetof(Setup, tx_delay) == 13);
+static_assert(sizeof(Mode) == 8 && alignof(Mode) == 4 && offsetof(Mode, mbps) == 0 && offsetof(Mode, full) == 4);
+static_assert(sizeof(LinkState) == 12 && alignof(LinkState) == 4);
+static_assert(offsetof(LinkState, mode) == 0 && offsetof(LinkState, known) == 8);
+static_assert(offsetof(LinkState, responding) == 9 && offsetof(LinkState, up) == 10);
+static_assert(sizeof(Link) == 112 && alignof(Link) == 8);
+static_assert(offsetof(Link, bus) == 0 && offsetof(Link, response) == 48);
+static_assert(offsetof(Link, publish) == 56 && offsetof(Link, promiscuous) == 64);
+static_assert(offsetof(Link, apply) == 72 && offsetof(Link, reserve_log) == 80);
+static_assert(offsetof(Link, log) == 88 && offsetof(Link, event) == 96);
+static_assert(offsetof(Link, initial) == 104);
 static_assert(sizeof(Checksum) == 8 && alignof(Checksum) == 4 && offsetof(Checksum, sum) == 4);
 
 extern "C" {
 int32_t pectin_ethernet_access(const Mdio *, uint32_t op, uint32_t phy, uint32_t reg, uint16_t data) noexcept;
-bool pectin_ethernet_mdio_valid(int32_t value) noexcept;
-PhySample pectin_ethernet_phy_sample(int32_t bmsr, bool known, bool responding) noexcept;
-LinkChange pectin_ethernet_link_change(int32_t aux, Mode previous, bool was_up, bool up) noexcept;
+Probe pectin_ethernet_probe(const Mdio *, unsigned address) noexcept;
+Setup pectin_ethernet_configure(const Mdio *, unsigned address) noexcept;
+void pectin_ethernet_poll(const Link *, unsigned address, LinkState previous, bool worker) noexcept;
 uint32_t pectin_ethernet_configuration(Mode link, bool promiscuous) noexcept;
 }
 

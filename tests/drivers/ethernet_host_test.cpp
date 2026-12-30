@@ -122,17 +122,13 @@ static void link() {
     phy = {};
     phy.stuck = 1;
     assert(access(phy, delay, Operation::write, 1, 1) < 0 && phy.writes == 1 && phy.delays == 10001);
+#ifdef PECTIN_CPP_REFERENCE
     const Mode previous{100, false};
-#ifndef PECTIN_CPP_REFERENCE
-    // Keep carrier up while the driver's link policy decodes the PHY reading.
-    const auto negotiated = [](int aux, Mode prior) {
-        return pectin_ethernet_link_change(aux, prior, true, true).mode;
-    };
-#endif
     assert(negotiated(-1, previous).mbps == 100 && !negotiated(0xffff, previous).full);
     assert(negotiated(2 << 8, previous).mbps == 10 && negotiated(2 << 8, previous).full);
     assert(negotiated(3 << 8, previous).mbps == 100 && !negotiated(3 << 8, previous).full);
     assert(negotiated(7 << 8, previous).mbps == 1000 && negotiated(7 << 8, previous).full);
+#endif
     assert(configuration({1000, true}, false) == 0x01d6a542);
     assert(configuration({100, false}, true) == 0x01d6a151);
 }

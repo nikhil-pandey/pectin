@@ -10,7 +10,7 @@ mod transmit;
 
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::gem::{self, LinkChange, Mode, PhySample};
+use crate::gem::{self, Mode};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
 use crate::ring::{self, Receive, Secondary, Transmit};
 
@@ -24,13 +24,8 @@ const _: () = {
     assert!(offset_of!(Secondary, offset) == 0 && offset_of!(Secondary, rx) == 4);
     assert!(offset_of!(Secondary, tx) == 8 && offset_of!(Secondary, enabled) == 12);
 
-    assert!(size_of::<PhySample>() == 3 && align_of::<PhySample>() == 1);
-    assert!(offset_of!(PhySample, responding) == 0 && offset_of!(PhySample, changed) == 1);
-    assert!(offset_of!(PhySample, up) == 2);
-    assert!(size_of::<Mode>() == 8 && align_of::<Mode>() == 4 && offset_of!(Mode, full) == 4);
-    assert!(size_of::<LinkChange>() == 12 && align_of::<LinkChange>() == 4);
-    assert!(offset_of!(LinkChange, mode) == 0 && offset_of!(LinkChange, link_changed) == 8);
-    assert!(offset_of!(LinkChange, changed) == 9);
+    assert!(size_of::<Mode>() == 8 && align_of::<Mode>() == 4);
+    assert!(offset_of!(Mode, mbps) == 0 && offset_of!(Mode, full) == 4);
     assert!(size_of::<Checksum>() == 8 && align_of::<Checksum>() == 4);
     assert!(offset_of!(Checksum, sum) == 4);
     assert!(size_of::<Operation>() == 4);
@@ -74,33 +69,6 @@ pub extern "C" fn pectin_ethernet_restart(pointer: u32, base: u32, head: u32, ma
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_secondary(index: u32, enabled: u32, parked: u64) -> Secondary {
     ring::secondary(index, enabled, parked)
-}
-
-// SAFETY: The native caller copies one signed MDIO result, including timeouts.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_mdio_valid(value: i32) -> bool {
-    gem::mdio_valid(value)
-}
-
-// SAFETY: The status word and previous PHY state are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_phy_sample(
-    bmsr: i32,
-    known: bool,
-    responding: bool,
-) -> PhySample {
-    gem::phy_sample(bmsr, known, responding)
-}
-
-// SAFETY: Only copied PHY readings, flags and the layout-checked Mode cross the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_link_change(
-    aux: i32,
-    previous: Mode,
-    was_up: bool,
-    up: bool,
-) -> LinkChange {
-    gem::link_change(aux, previous, was_up, up)
 }
 
 // SAFETY: Both the link settings and receive flag are passed by value.

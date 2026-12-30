@@ -115,10 +115,13 @@ inline constexpr uint32_t kPllSecRst       = 1u << 16;
 inline constexpr uint32_t kPllSecImpl      = 1u << 31;
 
 /* IEEE 802.3 Clause 22 + Broadcom BCM54xx PHY registers */
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kMiiBmcr       = 0x00u;
 inline constexpr uint32_t kMiiBmsr       = 0x01u;
+#endif
 inline constexpr uint32_t kMiiPhyId1     = 0x02u;
 inline constexpr uint32_t kMiiPhyId2     = 0x03u;
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kMiiAdv        = 0x04u;
 inline constexpr uint32_t kMiiLpa        = 0x05u;
 inline constexpr uint32_t kMiiCtrl1000   = 0x09u;
@@ -132,9 +135,7 @@ inline constexpr uint16_t kBmcrAnEnable  = 0x1000u;
 inline constexpr uint16_t kBmcrAnRestart = 0x0200u;
 inline constexpr uint16_t kBmcrPdown     = 0x0800u;
 inline constexpr uint16_t kBmcrIsolate   = 0x0400u;
-#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint16_t kBmsrLink      = 0x0004u;
-#endif
 inline constexpr uint16_t kBmsrAnDone    = 0x0020u;
 inline constexpr uint16_t kAdvAll        = 0x0DE1u; /* 10/100 HD+FD, PAUSE+ASYM, 802.3 selector */
 inline constexpr uint16_t kCtrl1000All   = 0x0300u; /* 1000BASE-T FD+HD */
@@ -144,6 +145,8 @@ inline constexpr uint16_t kAuxCtlWren    = 0x8000u;
 inline constexpr uint16_t kAuxCtlRxSkew  = 0x0100u; /* RGMII RXC-RXD skew (rgmii-id) */
 inline constexpr uint16_t kShdClkCtl     = 0x3u;
 inline constexpr uint16_t kShdGtxClkEn   = 0x0200u; /* internal TX clock delay (rgmii-id) */
+
+#endif
 
 /* Log budgets so a flapping link or a stuck counter cannot flood the serial console */
 inline constexpr uint32_t kLinkLogMax    = 32u;
@@ -321,11 +324,6 @@ int mdio_read(uint32_t phy, uint32_t reg) noexcept {
     PhyPort port{*g_drv};
     return gem::access(gem::mdio(port), gem::Operation::read, phy, reg);
 }
-
-bool mdio_write(uint32_t phy, uint32_t reg, uint16_t value) noexcept {
-    PhyPort port{*g_drv};
-    return gem::access(gem::mdio(port), gem::Operation::write, phy, reg, value) == 0;
-}
 #endif
 
 void write_mac_hw(const uint8_t mac[6]) noexcept {
@@ -346,8 +344,6 @@ void apply_mac_link_config(uint32_t speed_mbps, bool fdx, bool promisc) noexcept
 /* An MDIO read with nobody driving MDIO (PHY absent / held in reset) returns 0xFFFF. */
 #ifdef PECTIN_CPP_REFERENCE
 inline bool mdio_val_ok(int v) noexcept { return v >= 0 && v != 0xFFFF; }
-#else
-inline bool mdio_val_ok(int v) noexcept { return gem::pectin_ethernet_mdio_valid(v); }
 #endif
 
 /* XNU kern_event_msg + net_event_data for KEV_DL_LINK_ON / KEV_DL_LINK_OFF, as IONetworkInterface
@@ -384,19 +380,15 @@ void post_link_event(bool up) noexcept {
     }
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool poll_phy_link(bool log_changes) noexcept {
     /* Read BMSR twice (link-down bit is latch-low per IEEE 802.3) */
     (void)mdio_read(g_phy_addr, kMiiBmsr);
     const int bmsr = mdio_read(g_phy_addr, kMiiBmsr);
-#ifdef PECTIN_CPP_REFERENCE
     const bool phy_ok = mdio_val_ok(bmsr) && bmsr != 0;
     const bool phy_changed = !g_drv->phy_ok_known || phy_ok != g_drv->phy_ok;
     /* Never trust an all-ones BMSR: its LINK bit would claim a link that does not exist. */
     const bool up = phy_ok && ((bmsr & kBmsrLink) != 0);
-#else
-    const auto [phy_ok, phy_changed, up] =
-        gem::pectin_ethernet_phy_sample(bmsr, g_drv->phy_ok_known, g_drv->phy_ok);
-#endif
     if (phy_changed) {
         g_drv->phy_ok_known = true;
         g_drv->phy_ok = phy_ok;
@@ -408,18 +400,12 @@ bool poll_phy_link(bool log_changes) noexcept {
     }
 
     const int aux = up ? mdio_read(g_phy_addr, kBcmAuxStatus) : -1;
-#ifdef PECTIN_CPP_REFERENCE
     const auto mode = gem::negotiated(aux, {g_drv->speed_mbps, g_drv->full_duplex});
     const auto spd = mode.mbps;
     const auto fdx = mode.full;
 
     const bool link_changed = (up != g_drv->link_up);
     const bool changed = link_changed || (spd != g_drv->speed_mbps) || (fdx != g_drv->full_duplex);
-#else
-    const auto [mode, link_changed, changed] = gem::pectin_ethernet_link_change(
-        aux, {g_drv->speed_mbps, g_drv->full_duplex}, g_drv->link_up, up);
-    const auto [spd, fdx] = mode;
-#endif
     g_drv->link_up = up;
     g_drv->speed_mbps = spd;
     g_drv->full_duplex = fdx;
@@ -443,6 +429,60 @@ bool poll_phy_link(bool log_changes) noexcept {
     }
     return up;
 }
+
+#else
+void poll_phy_link(bool worker) noexcept {
+    PhyPort port{*g_drv};
+    const gem::Link link{
+        gem::mdio(port),
+        [](void *ctx, bool responding, uint16_t bmsr) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            d.phy_ok_known = true;
+            d.phy_ok = responding;
+            if (!responding && d.link_logs < kLinkLogMax) {
+                ++d.link_logs;
+                klog("[pectin:ethernet] PHY@%u not answering on MDIO (BMSR=0x%04x) -> link DOWN\n",
+                     g_phy_addr, bmsr);
+            }
+        },
+        [](void *ctx, gem::Mode mode, bool up) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            d.link_up = up;
+            d.speed_mbps = mode.mbps;
+            d.full_duplex = mode.full;
+        },
+        [](void *ctx) noexcept { return static_cast<PhyPort *>(ctx)->driver.promisc; },
+        [](void *ctx, uint32_t config, uint64_t baud) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            d.mmio.wr32(kRegNcfgr, config);
+            if (d.ifp) kpi_ifnet_set_baudrate(d.ifp, baud);
+            update_timesync_link(d.link_up, d.speed_mbps);
+        },
+        [](void *ctx) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            if (d.link_logs >= kLinkLogMax) return false;
+            ++d.link_logs;
+            return true;
+        },
+        [](void *ctx, uint16_t bmsr, uint16_t aux, uint16_t lpa, uint16_t st1000) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            klog("[pectin:ethernet] Link %s: %u Mbps %s-duplex (PHY BMSR=0x%04x AUX=0x%04x LPA=0x%04x "
+                 "STAT1000=0x%04x NCFGR=0x%08x NSR=0x%08x)\n",
+                 d.link_up ? "UP" : "DOWN", d.speed_mbps, d.full_duplex ? "full" : "half", bmsr, aux,
+                 lpa, st1000, d.mmio.rd32(kRegNcfgr), d.mmio.rd32(kRegNsr));
+        },
+        post_link_event,
+        [](void *ctx, uint16_t bmsr, bool done) noexcept {
+            auto &d = static_cast<PhyPort *>(ctx)->driver;
+            klog("[pectin:ethernet] async autoneg started: BMSR=0x%04x an_done=%u link=%s %u Mbps %s\n",
+                 bmsr, unsigned(done), d.link_up ? "UP" : "NEGOTIATING", d.speed_mbps, d.full_duplex ? "FD" : "HD");
+        },
+    };
+    const auto &d = *g_drv;
+    const gem::LinkState previous{{d.speed_mbps, d.full_duplex}, d.phy_ok_known, d.phy_ok, d.link_up};
+    gem::pectin_ethernet_poll(&link, g_phy_addr, previous, worker);
+}
+#endif
 
 /* =========================================================================
  * RP1 Ethernet clocks, BCM54213PE hardware reset (RP1 GPIO32) and PHY setup
@@ -529,6 +569,7 @@ bool phy_hw_reset() noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Wait for the PHY to answer after reset; probes Pi 5 (addr 1) and CM5 IO Board (addr 0). */
 uint32_t phy_wait_id() noexcept {
     static constexpr uint32_t kProbeAddrs[] = {1u, 0u};
@@ -590,6 +631,18 @@ void phy_configure() noexcept {
          mdio_read(g_phy_addr, kMiiCtrl1000) & 0xFFFF, misc2 & 0xFFFF, clkctl2 & 0x3FF,
          (misc2 & kAuxCtlRxSkew) ? 1u : 0u, (clkctl2 & kShdGtxClkEn) ? 1u : 0u);
 }
+
+#else
+void phy_configure() noexcept {
+    PhyPort port{*g_drv};
+    const auto bus = gem::mdio(port);
+    const auto setup = gem::pectin_ethernet_configure(&bus, g_phy_addr);
+    klog("[pectin:ethernet] PHY setup: BMCR 0x%04x->0x%04x ADV=0x%04x CTRL1000=0x%04x AUXMISC=0x%04x "
+         "CLKCTL=0x%04x (rgmii-id: rxskew=%u gtxdly=%u) autoneg restarted\n",
+         setup.previous, setup.restarted, setup.advertised, setup.ctrl1000, setup.misc, setup.clock,
+         unsigned(setup.rx_skew), unsigned(setup.tx_delay));
+}
+#endif
 
 /* Short frame summary for the first few RX/TX frames: shows ARP / DHCP actually moving. */
 void log_frame(const char *dir, uint32_t n, const uint8_t *f, uint32_t len, uint32_t wire_len) noexcept {
@@ -1416,8 +1469,16 @@ bool register_ethernet() noexcept {
     const uint32_t id_before = (static_cast<uint32_t>(mdio_read(g_phy_addr, kMiiPhyId1) & 0xFFFF) << 16) |
                                static_cast<uint32_t>(mdio_read(g_phy_addr, kMiiPhyId2) & 0xFFFF);
     (void)phy_hw_reset();
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t phy_id = phy_wait_id();
     g_drv->phy_ok = (phy_id != 0xFFFFFFFFu && (phy_id >> 16) != 0xFFFFu && phy_id != 0u);
+#else
+    PhyPort phy_port{*g_drv};
+    const auto mdio = gem::mdio(phy_port);
+    const auto [address, phy_id, responding] = gem::pectin_ethernet_probe(&mdio, g_phy_addr);
+    g_phy_addr = address;
+    g_drv->phy_ok = responding;
+#endif
     g_drv->phy_ok_known = true;
     klog("[pectin:ethernet] BCM54213PE PHY@%u ID=%04x:%04x (before reset %04x:%04x, expect 600d:84a2) %s "
          "MAC=%02x:%02x:%02x:%02x:%02x:%02x dmaHi=0x%llx\n",
@@ -1463,12 +1524,16 @@ bool register_ethernet() noexcept {
     {
         /* Non-blocking initial PHY poll; 1000BASE-T autoneg takes ~2-3 s and the
          * worker checks BMSR every 500 ms and posts KEV_DL_LINK_ON. */
+#ifdef PECTIN_CPP_REFERENCE
         if (g_drv->phy_ok) (void)poll_phy_link(false);
         const int bmsr = mdio_read(g_phy_addr, kMiiBmsr);
         klog("[pectin:ethernet] async autoneg started: BMSR=0x%04x an_done=%u link=%s %u Mbps %s\n",
              bmsr & 0xFFFF, (mdio_val_ok(bmsr) && (bmsr & kBmsrAnDone)) ? 1u : 0u,
              g_drv->link_up ? "UP" : "NEGOTIATING", g_drv->speed_mbps,
              g_drv->full_duplex ? "FD" : "HD");
+#else
+        poll_phy_link(false);
+#endif
     }
 
     // Every Pi 5 family tree wires the GEM interrupt; without it en0 does not appear.
