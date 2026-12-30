@@ -291,6 +291,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `1d7d279c` both keys read 1,342 inputs including 869 crate files. They track the PL011 port and DDC
+discovery and exclude the original queue, record pair and DDC wire headers.
+
 At `58a274d8`, [EDID discovery](../crates/driver-display/src/ddc/discovery.rs) replaced the comparison
 header `drivers/display/record_pair.hpp` in both keys. Each covered 1,343 inputs including 868 crate files.
 

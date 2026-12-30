@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-serial-definitions-camera-receivers-and-metal-tiles)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#serial-sessions-and-display-probes)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`58a274d8`](#shared-serial-definitions-camera-receivers-and-metal-tiles) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`1d7d279c`](#serial-sessions-and-display-probes) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +57,10 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 56 packages and 701 Rust files, including tests |
-| Local builds | [Linux ARM64](#shared-serial-definitions-camera-receivers-and-metal-tiles) built 468 targets in each of three profiles plus 39 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 56 packages and 702 Rust files, including tests |
+| Local builds | [Linux ARM64](#serial-sessions-and-display-probes) built 468 targets in each of three profiles plus 39 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [458 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 418. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [463 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 423. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -278,6 +278,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Keep prompt wakeups outside the borrow of the command list and preserve failure order in shader passes.
 - [x] Switch the [compiler build](../graphics/build.sh) to the crate adapter and verify the 38 original source paths.
 - [x] Integrate [firmware and Ethernet](#firmware-ethernet-and-windowserver), lock the worker probes and compare hosted and freestanding exports.
+- [x] Move [PL011 sessions and display probes](#serial-sessions-and-display-probes) into Rust.
+      Verify both freestanding links and the input lists for the installer.
 - [x] Review [shared serial definitions, camera receivers and Metal tiles](#shared-serial-definitions-camera-receivers-and-metal-tiles).
       Check both diagnostic modes, the ARM64 target list and the separate graphics comparison archives.
 - [x] Build [camera capture, Bluetooth queues and compute limits](#camera-capture-bluetooth-queues-and-compute-limits)
@@ -436,7 +438,7 @@ flowchart TD
     Identity --> Replies["12 · Memory and version replies, shared firmware reader"]
     Replies --> Code
     Identity --> Header["13 · Expansion header<br/>GPIO, UART FIFO service, I²C and SPI"]
-    Header --> UartQueue["13 and 15 · Shared serial events and driver queue policies"]
+    Header --> UartQueue["13 and 15 · Shared serial events, PL011 sessions and queues"]
     Header --> Edges["13 · GPIO edge counts and collection"]
     Edges --> Code
     UartQueue --> Code
@@ -465,7 +467,7 @@ flowchart TD
     Disks --> CardRecovery["17 · Card detection, power and transfer retries"]
     CardRecovery --> Code
     Disks --> Drivers["18 · Display and GPU policies"]
-    Drivers --> RawEdid["18 · Stable DDC pairs, EDID extensions and monitor metadata"]
+    Drivers --> RawEdid["18 · DDC clocks, hot-plug probes and stable EDID records"]
     RawEdid --> EdidModes["18 · EDID mode lists and preferred timing"]
     EdidModes --> Notify["18 · Notification clients, latching and redraws"]
     Notify --> Code
@@ -980,7 +982,7 @@ flowchart TD
     Spi --> BusIo
     Drivers --> SerialDriver[PL011 and IOSerialFamily]
     SerialDriver --> SerialQueue[Native queue storage, register access and lock]
-    SerialQueue --> QueuePolicy[FIFO service, flow control and interrupt mask]
+    SerialQueue --> QueuePolicy[Line programming, waits, transfers and FIFO service]
     SerialDriver --> Line[UART divisor, framing, receive events and queue flags]
     SerialDriver --> SerialProtocol[Shared IOSerialFamily events and state flags]
     SerialDriver -.-> SerialAbi[UART line interface]
@@ -1067,7 +1069,7 @@ flowchart TD
     Display --> MonitorPolicy[Hot-plug, EDID, HDR and modes]
     MonitorPolicy --> Notify[Plan notification slots and port releases]
     Notify --> PortOwner[Native Mach send rights and callbacks]
-    Mailbox --> EdidBlocks[Stable DDC pairs, retries and extension reads]
+    Mailbox --> EdidBlocks[DDC clocks, header checks, retries and extension reads]
     EdidBlocks --> RawEdid[Validate and parse base, CTA and DisplayID blocks]
     RawEdid --> EdidModes[Merge timings, select preference and add high rates]
     EdidModes --> MonitorPolicy
@@ -2853,7 +2855,8 @@ permissions, then borrows the 40-byte [request header](../drivers/gpio/RP1IO.h) 
 C++ retains pin ownership. The [UART driver](../drivers/serial/pl011.cpp) lends both queues under its port
 lock through the [line adapter](../crates/driver-serial/native/line.hpp). The [Rust pump](../crates/driver-serial/src/pump.rs)
 services the FIFOs, handles XON/XOFF and receive throttling and selects the interrupt mask. The driver
-keeps register access, line programming, hardware flow control, wakeups and the inactive check.
+keeps register access, wakeups and the inactive check. The [port](../crates/driver-serial/src/port.rs)
+handles line programming, request status and progress until the next native wait.
 
 The [I²C](../crates/driver-i2c/native/transaction.hpp) and [SPI](../crates/driver-spi/native/ssi.hpp)
 adapters lend Rust separate request and reply buffers for one transaction under the bus lock. Rust sequences
@@ -3133,7 +3136,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, `block_io.hpp`, `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments and tree walk, [driver-block](../crates/driver-block/) · GPT and [block I/O](../crates/driver-block/src/block.rs), [SD inspection and recovery](../crates/driver-block/src/gpt/card.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [NVMe](../drivers/storage/nvme/) · controller, queue, host memory, physical pages, identification, SMART, retry and deallocation policy | [driver-nvme](../crates/driver-nvme/src/) · [startup polling and queue addresses](../crates/driver-nvme/src/controller.rs), [admin queue](../crates/driver-nvme/src/queue.rs), [requests](../crates/driver-nvme/src/request.rs), [completion](../crates/driver-nvme/src/io.rs), [polling](../crates/driver-nvme/src/polled.rs), [host memory](../crates/driver-nvme/src/host_memory.rs), [revision](../crates/driver-nvme/src/identify.rs) and [trim](../crates/driver-nvme/src/trim.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [SDHCI](../drivers/storage/sdhci/) · detection, power and bus negotiation, command order, transfer layout and recovery, card layout and identity | [driver-sdhci](../crates/driver-sdhci/src/) · [card initialization](../crates/driver-sdhci/src/start.rs), [clock controls and tuning](../crates/driver-sdhci/src/bus.rs), [retries](../crates/driver-sdhci/src/retry.rs), [DMA and programmed I/O](../crates/driver-sdhci/src/engine.rs), [block requests](../crates/driver-sdhci/src/ffi/io.rs), [partition inspection](../crates/driver-sdhci/src/ffi/inspect.rs), command, card and identity | ✓ | ✓ | ✓ | — | — |
-| 18 | [Monitor and mode table](../drivers/display/display_bcm2712.cpp), [notification clients](../drivers/display/display_hotplug.hpp), `display_firmware_scanout.hpp`, `monitor_controller.hpp`, fixed DDC requests, detailed timings, EDID extensions, sink capabilities and HDR | [driver-display](../crates/driver-display/src/) · hotplug, port release plans, modes, [DDC acquisition](../crates/driver-display/src/ddc/discovery.rs), EDID and HDR | ✓ | ✓ | ✓ | — | — |
+| 18 | [Monitor and mode table](../drivers/display/display_bcm2712.cpp), [notification clients](../drivers/display/display_hotplug.hpp), `display_firmware_scanout.hpp`, `monitor_controller.hpp`, DDC probes and clock selection, detailed timings, EDID extensions, sink capabilities and HDR | [driver-display](../crates/driver-display/src/) · hotplug, port release plans, modes, [DDC acquisition](../crates/driver-display/src/ddc/discovery.rs), EDID and HDR | ✓ | ✓ | ✓ | — | — |
 | 18 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp) · EDID identity, extensions, timing lists, preferences, reduced blanking and high rates | [Block parser](../crates/driver-display/src/modes/edid/blocks.rs), [mode assembly](../crates/driver-display/src/modes/edid.rs) and [native interface](../crates/driver-display/native/edid_modes.hpp) | ✓ | ✓ | ✓ | — | — |
 | 18 | [HDMI session](../drivers/display/display_session.hpp) · board clocks, timing, plane geometry, HVS channel, output signal, TMDS link, AVI and storage checks | [driver-display link](../crates/driver-display/src/link.rs) | ✓ | ✓ | ✓ | — | — |
 | 18 | [Scanout](../drivers/display/scanout.hpp), software frames, cursor, HVS planes, latch and redraw checks, job matching, sample grids, swaps, overscan, text console, tint and transfer policy | [driver-display scanout](../crates/driver-display/src/scanout.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3246,6 +3249,7 @@ separately from the hardware behavior they exercise.
 | 5, 20 · `2ffd76c` | [Supertile selection](../graphics/v3d/grid.h) | [graphics-v3d](../crates/graphics-v3d/src/job/render.rs) | ✓ | ✓ | ✓ | — | — |
 | 13 · `2479df0` | [Queue cursors](../drivers/serial/queue.hpp), [XON/XOFF and transmit gating](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/queue.rs) | ✓ | ✓ | ✓ | — | — |
 | 13 · `e9b4180` | [PL011 pump](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/pump.rs) · FIFO budgets, XON/XOFF, queue writes and interrupt masks | ✓ | ✓ | ✓ | — | — |
+| 13 · `1df7a85a` | [Port sessions](../drivers/serial/pl011.cpp) and [queue](../drivers/serial/queue.hpp) | [driver-serial](../crates/driver-serial/src/port.rs) · line events, waits and transfers | ✓ | ✓ | ✓ | — | — |
 | 15 · `cd6a404` | [PCI reads and writes](../drivers/usb/apple_usb_bridge.hpp), [controller lookup](../drivers/usb/apple_usb.cpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
 | 15, 19 · `85255df`, `d43c94f` | [Radio descriptor, word extraction and firmware CRC32](../platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [platform-firmware](../crates/platform-firmware/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 · `0067f93` | [UVC conversion inputs and destinations](../drivers/camera/cam_uvc_bridge.cpp) | [driver-camera](../crates/driver-camera/src/ffi.rs) | ✓ | ✓ | ✓ | — | — |
@@ -5541,6 +5545,20 @@ At `59b3f021` four partial Darwin links, seven production and six comparison ren
 two GPU diagnostic variants and 31 native sanitizer fixtures linked. The [compute workload](../tests/graphics/test_mfcs.c)
 uses the comparison archive because its command decoder reads ASTC block sizes. External framework and
 compiler symbols remain unresolved in the partial links. No executable tests, signing or Pi checks ran.
+
+### Serial sessions and display probes
+
+**December 30, 2026 · Linux ARM64 through `1d7d279c`.** At `1df7a85a` [PL011](../crates/driver-serial/src/port.rs)
+moved session control, line programming, event status and partial transfers into the driver crate.
+The driver holds the guard for one operation and releases the Rust borrow before sleeping. The
+[initial reset](issues/open/124-serial-startup.md) remains native. At `1d7d279c` the [DDC code](../crates/driver-display/src/ddc.rs)
+uses the controller clock and classifies the probe header. The fixture can still supply a raw clock.
+
+Bazel built 468 targets in each of three profiles and all 39 freestanding targets. The 109 focused
+targets include both driver comparisons. Each synthetic driver selected 423 of 463 matching names.
+Both installer keys tracked 1,342 files. The PL011 queue and DDC wire headers remain comparison inputs.
+No executable tests or hardware checks ran. Review of [recorded Metal commands](issues/open/128-metal-recording-reentry.md)
+found synchronous returns to Rust that the direct symbol scan cannot identify.
 
 ### Remaining native work and hardware gates
 

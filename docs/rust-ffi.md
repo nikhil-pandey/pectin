@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `1d7d279c`.** Six serial helpers retired and eleven PL011
+operations gained native callers. The hosted and freestanding sets both supply 463 names. Both synthetic
+links select 422 functions and one datum. No driver return to Rust was found among 624 direct branches
+and 44 callback addresses. [Metal replay](issues/open/128-metal-recording-reentry.md) is a separate
+case. The application encoder and WindowServer consumer can message another Rust-backed object before
+returning. Follow the Objective-C selectors and final releases as well as the function pointers.
+
 At `58a274d8` the driver sets match on 458 names. Each synthetic link selects 417 functions and one datum
 with 619 direct branches and 44 callback addresses. Neither feature scan found a direct Rust export pair.
 The [DDC adapter](../crates/driver-display/src/edid_ffi.rs) adds discovery and later extension reads.

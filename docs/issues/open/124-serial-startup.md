@@ -20,3 +20,6 @@ with an idle peer and one sending continuously. Check that the first receive eve
 
 December 30, 2026 · Linux ARM64 · 26B131 target. Source review confirmed the order in the C++ reference
 and Rust-backed driver. The two synthetic links do not model interrupt delivery. No overlap was reproduced.
+
+At `1df7a85a` the publication path calls `initialStop()` in native code. The handler checks the active
+flag before lending the queues to Rust. The same ordering question applies to the initial flag write.

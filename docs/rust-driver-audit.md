@@ -108,7 +108,9 @@ The table already counts these functions.
 
 - **UART.** Since `e9b4180` the [PL011 pump](../crates/driver-serial/src/pump.rs) services at most
   64 receive samples and 16 transmit bytes. The native caller holds the port lock and checks activity
-  before lending both queues. Retain the [publication check](issues/open/124-serial-startup.md) for
+  before lending both queues. At `1df7a85a` the [port](../crates/driver-serial/src/port.rs) also programs line
+  settings and handles state, partial transfers and drain delays. Native code enrolls the waiter under
+  the lock after the Rust borrow ends. Retain the [publication check](issues/open/124-serial-startup.md) for
   the final hardware pass.
 
 - **System information.** [Rust](../crates/platform-bcm2712/src/firmware.rs) now parses the last data field,
@@ -187,6 +189,7 @@ The table already counts these functions.
   128- or 256-byte record and retries under a 500 ms budget. [The mailbox](../platform/bcm2712/vc_mailbox.cpp)
   maps controllers and allocates per-port storage before Rust borrows it.
   Each later block is read in four 32-byte transfers. Preserve partial writes to the native cache.
+  At `1d7d279c` the same transfer code reads the clock and classifies the probe's eight-byte header.
   Only the first extension sets overscan. For a malformed DisplayID
   timing with a zero total period, checked division yields zero refresh and the timing filter rejects it.
   Verify both physical ports through hot-plug and refresh changes.
