@@ -19,6 +19,8 @@ const OUT_OF_RANGE: u8 = 4;
 const INVALID_CONTROL: u8 = 6;
 const INVALID_REQUEST: u8 = 7;
 const INTERVAL: u32 = 333_333;
+// IMX219 mode 1 supplies both active resolutions at 30 fps.
+const FRAME_LINES: u16 = 1763;
 const PAYLOAD: u32 = 65_536;
 
 #[repr(C)]
@@ -59,6 +61,8 @@ pub struct Effects {
     pub auto: bool,
     pub gain_changed: bool,
     pub gain: u16,
+    pub exposure_lines: u32,
+    pub gain_x256: u32,
 }
 
 impl Default for Effects {
@@ -72,6 +76,8 @@ impl Default for Effects {
             auto: true,
             gain_changed: false,
             gain: 100,
+            exposure_lines: 0,
+            gain_x256: 0,
         }
     }
 }
@@ -90,12 +96,16 @@ pub struct State {
     pub gain: u16,
 }
 
-fn sanitize(control: &mut [u8; 26]) {
-    let frame = if control[3] == descriptors::HALF.index {
+fn frame_for_index(index: u8) -> descriptors::Frame {
+    if index == descriptors::HALF.index {
         descriptors::HALF
     } else {
         descriptors::FULL
-    };
+    }
+}
+
+fn sanitize(control: &mut [u8; 26]) {
+    let frame = frame_for_index(control[3]);
     control[2] = 1;
     control[3] = frame.index;
     control[4..8].copy_from_slice(&INTERVAL.to_le_bytes());
@@ -286,6 +296,7 @@ impl State {
                 SET_CUR => {
                     self.exposure = u32::from_le_bytes(req.read()?).clamp(1, 330);
                     fx.exposure = self.exposure;
+                    fx.exposure_lines = exposure_lines(self.exposure, FRAME_LINES);
                     fx.exposure_changed = true;
                     Some(4)
                 }
@@ -323,6 +334,7 @@ impl State {
                 SET_CUR => {
                     self.gain = u16::from_le_bytes(req.read()?).clamp(100, 1067);
                     fx.gain = self.gain;
+                    fx.gain_x256 = u32::from(self.gain) * 256 / 100;
                     fx.gain_changed = true;
                     Some(2)
                 }
@@ -346,11 +358,12 @@ impl State {
     }
 }
 
-pub fn exposure_lines(exposure: u32, vts: u16) -> u32 {
+fn exposure_lines(exposure: u32, vts: u16) -> u32 {
     sensor::clamp_exposure(exposure.wrapping_mul(vts.into()) / 333, vts).into()
 }
 
 #[repr(C)]
+#[derive(Default)]
 pub struct Framer {
     pub fid: u8,
     pub offset: u32,

@@ -857,12 +857,20 @@ void test_uvc_isp_debayer_and_ae_awb() {
 
     /* 2. AE dark scene -> ramps exposure up, then ramps gain up */
     AeAwbController ctrl{};
-    ctrl.reset(1763u);
+#ifndef PECTIN_CPP_REFERENCE
+    UvcPayloadFramer framer{};
+    uint64_t last_sequence = 0, last_us = 0;
+    auto reset = [&] {
+        (void)pectin_camera_start_stream(1u, true, false, &framer, &ctrl, &last_sequence, &last_us);
+    };
+#else
+    auto reset = [&] { ctrl.reset(1763u); };
+#endif
+    reset();
     const uint32_t exp0 = ctrl.exposure_lines;
     IspStats dark{20u, 20u, 20u, 20u, 100u};
     bool exp_ch = false, gain_ch = false;
 #ifndef PECTIN_CPP_REFERENCE
-    uint64_t last_sequence = 1;
     uint32_t fallback = 0;
     auto update = [&](const IspStats &sample) {
         const auto changes = pectin_camera_publish(&plan, &ctrl, &sample, last_sequence + 1,
@@ -900,7 +908,7 @@ void test_uvc_isp_debayer_and_ae_awb() {
     assert(ctrl.exposure_lines == stable_exp && ctrl.gain_x256 == stable_gain);
 
     /* 5. Gray-World AWB: reddish scene lowers r_gain_x256 and raises b_gain_x256 smoothly */
-    ctrl.reset(1763u);
+    reset();
     IspStats warm{160u, 110u, 70u, 118u, 100u};
     for (uint32_t f = 0; f < 30u; ++f) {
         (void)update(warm);

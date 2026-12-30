@@ -22,12 +22,13 @@ static_assert(offsetof(UvcDeviceState, last_error_code) == 258 && offsetof(UvcDe
 static_assert(offsetof(UvcDeviceState, commit) == 285 && offsetof(UvcDeviceState, committed) == 311);
 static_assert(offsetof(UvcDeviceState, ae_mode) == 312 && offsetof(UvcDeviceState, exposure_100us) == 316);
 static_assert(offsetof(UvcDeviceState, brightness) == 320 && offsetof(UvcDeviceState, gain_x100) == 322);
-static_assert(sizeof(UvcControlSideEffects) == 16 && alignof(UvcControlSideEffects) == 4);
+static_assert(sizeof(UvcControlSideEffects) == 24 && alignof(UvcControlSideEffects) == 4);
 static_assert(offsetof(UvcControlSideEffects, commit_changed) == 0);
 static_assert(offsetof(UvcControlSideEffects, committed_frame_index) == 1);
 static_assert(offsetof(UvcControlSideEffects, exposure_changed) == 2 && offsetof(UvcControlSideEffects, exposure_100us) == 4);
 static_assert(offsetof(UvcControlSideEffects, ae_mode_changed) == 8 && offsetof(UvcControlSideEffects, ae_auto) == 9);
 static_assert(offsetof(UvcControlSideEffects, gain_changed) == 10 && offsetof(UvcControlSideEffects, gain_x100) == 12);
+static_assert(offsetof(UvcControlSideEffects, exposure_lines) == 16 && offsetof(UvcControlSideEffects, gain_x256) == 20);
 static_assert(sizeof(UvcPayloadFramer) == 24 && alignof(UvcPayloadFramer) == 8);
 static_assert(offsetof(UvcPayloadFramer, fid) == 0 && offsetof(UvcPayloadFramer, frame_offset) == 4);
 static_assert(offsetof(UvcPayloadFramer, cur_pts) == 8 && offsetof(UvcPayloadFramer, sof_counter) == 12);
@@ -40,6 +41,15 @@ static_assert(sizeof(AeAwbController) == 24 && alignof(AeAwbController) == 4);
 static_assert(offsetof(AeAwbController, exposure_lines) == 0 && offsetof(AeAwbController, gain_x256) == 4);
 static_assert(offsetof(AeAwbController, r_gain_x256) == 8 && offsetof(AeAwbController, b_gain_x256) == 12);
 static_assert(offsetof(AeAwbController, frame_count) == 16 && offsetof(AeAwbController, ae_enabled) == 20);
+
+struct UvcStream {
+    uint32_t width, height, frame_bytes;
+    bool half_res, start_capture;
+};
+static_assert(sizeof(UvcStream) == 16 && alignof(UvcStream) == 4);
+static_assert(offsetof(UvcStream, width) == 0 && offsetof(UvcStream, height) == 4);
+static_assert(offsetof(UvcStream, frame_bytes) == 8 && offsetof(UvcStream, half_res) == 12);
+static_assert(offsetof(UvcStream, start_capture) == 13);
 
 enum class PumpNext : uint32_t { Stop = 0, Wait = 1, Produce = 2, Continue = 3 };
 enum class UvcConversion : uint32_t { Bars = 0, Full = 1, Half = 2 };
@@ -74,6 +84,8 @@ extern "C" {
 void pectin_camera_uvc_init(UvcDeviceState *, uint32_t, const char *, const char *) noexcept;
 Ep0Result pectin_camera_ep0(UvcDeviceState *, const UsbSetupPacket *, uint8_t *, uint32_t,
                            uint32_t *, UvcControlSideEffects *) noexcept;
+UvcStream pectin_camera_start_stream(uint8_t, bool, bool, UvcPayloadFramer *, AeAwbController *,
+                                      uint64_t *, uint64_t *) noexcept;
 PumpNext pectin_camera_next(const UvcPayloadFramer *, bool, uint32_t) noexcept;
 UvcFramePlan pectin_camera_plan(uint32_t, uint32_t, bool, bool, uint64_t, uint64_t (*)(), void (*)(uint32_t)) noexcept;
 bool pectin_camera_convert(const UvcFramePlan *, const UvcCapture *, uint64_t, uint8_t *,
@@ -82,9 +94,6 @@ UvcChanges pectin_camera_publish(const UvcFramePlan *, AeAwbController *, const 
                                  uint64_t *, uint32_t *, bool, uint8_t *) noexcept;
 uint32_t pectin_camera_bulk(UvcPayloadFramer *, const uint8_t *, uint32_t, uint8_t *, uint32_t,
                             uint32_t, uint64_t, uint64_t, bool *) noexcept;
-void pectin_camera_ae_reset(AeAwbController *, uint16_t) noexcept;
-uint32_t pectin_camera_exposure_lines(uint32_t, uint16_t) noexcept;
-uint32_t pectin_camera_gain_x256(uint16_t) noexcept;
 }
 
 inline void UvcDeviceState::init(uint32_t port, const char *prod, const char *ser) noexcept {
@@ -96,8 +105,4 @@ inline Ep0Result UvcDeviceState::handle_ep0(const UsbSetupPacket &setup, uint8_t
     return pectin_camera_ep0(this, &setup, data, cap, &length, &effects);
 }
 
-inline void AeAwbController::reset(uint16_t vts) noexcept { pectin_camera_ae_reset(this, vts); }
-inline uint32_t uvc_exposure_100us_to_lines(uint32_t exposure, uint16_t vts = 1763) noexcept {
-    return pectin_camera_exposure_lines(exposure, vts);
-}
 } // namespace pectin::cam::uvc

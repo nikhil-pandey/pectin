@@ -8,6 +8,11 @@ The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, inter
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
+Stream startup uses the same frame selection as [EP0](src/uvc.rs) and resets the packet cursor, exposure
+controller, CSI sequence and last frame time before allocating buffers. Reconfiguration leaves the color bar
+counter intact. EP0 returns exposure in sensor lines and gain in units of 1/256 alongside the original USB
+control values. The bridge applies them after releasing the slot lock.
+
 The [frame pump](src/uvc/pump.rs) selects new frames, sets the CSI deadline and derives the 24 MHz timestamp
 and USB frame number from separate uptime samples. The bridge copies settings under the slot lock, then waits
 for CSI and converts the frame with the lock released. It reacquires the lock to publish the sequence and update

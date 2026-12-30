@@ -98,11 +98,12 @@ const _: () = {
     assert!(offset_of!(State, commit) == 29 && offset_of!(State, committed) == 55);
     assert!(offset_of!(State, ae_mode) == 56 && offset_of!(State, exposure) == 60);
     assert!(offset_of!(State, brightness) == 64 && offset_of!(State, gain) == 66);
-    assert!(size_of::<Effects>() == 16 && align_of::<Effects>() == 4);
+    assert!(size_of::<Effects>() == 24 && align_of::<Effects>() == 4);
     assert!(offset_of!(Effects, commit_changed) == 0 && offset_of!(Effects, frame) == 1);
     assert!(offset_of!(Effects, exposure_changed) == 2 && offset_of!(Effects, exposure) == 4);
     assert!(offset_of!(Effects, ae_changed) == 8 && offset_of!(Effects, auto) == 9);
     assert!(offset_of!(Effects, gain_changed) == 10 && offset_of!(Effects, gain) == 12);
+    assert!(offset_of!(Effects, exposure_lines) == 16 && offset_of!(Effects, gain_x256) == 20);
     assert!(size_of::<Framer>() == 24 && align_of::<Framer>() == 8);
     assert!(offset_of!(Framer, fid) == 0 && offset_of!(Framer, offset) == 4);
     assert!(offset_of!(Framer, pts) == 8 && offset_of!(Framer, sof_counter) == 12);
@@ -388,26 +389,6 @@ pub unsafe extern "C" fn pectin_camera_ep0(
         .handle(&mut request, &device.desc, strings, effects);
     *length = reply.unwrap_or(0);
     u32::from(reply.is_none())
-}
-
-/// # Safety
-/// Lend exclusive initialized controller state until return.
-// SAFETY: Called during initialization or under the slot lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_ae_reset(ctrl: &mut Controller, vts: u16) {
-    ctrl.reset(vts)
-}
-
-// SAFETY: Exposure and frame length are scalar UVC and IMX219 units.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_exposure_lines(exposure: u32, vts: u16) -> u32 {
-    uvc::exposure_lines(exposure, vts)
-}
-
-// SAFETY: uvc.hpp supplies the scalar gain in hundredths.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_camera_gain_x256(gain: u16) -> u32 {
-    u32::from(gain) * 256 / 100
 }
 
 // Keep the address by value while tying the reader to the call's pointer

@@ -4,10 +4,46 @@
 #![forbid(unsafe_code)]
 
 use super::{
-    Framer,
+    FRAME_LINES, Framer,
     descriptors::{FULL, HALF},
+    frame_for_index,
 };
 use crate::image::{self, Adjustments, Controller, Plane, Raw10, Stats};
+
+#[repr(C)]
+pub struct Stream {
+    pub width: u32,
+    pub height: u32,
+    pub frame_bytes: u32,
+    pub half: bool,
+    pub start_capture: bool,
+}
+
+/// Registration initializes the controller and framer before publication.
+/// A host commit or an uncommitted Bulk IN also installs the returned format.
+/// Keep the color bar counter and any live CSI capture across reconfiguration.
+pub fn prepare(
+    index: u8,
+    ready: bool,
+    streaming: bool,
+    framer: &mut Framer,
+    controller: &mut Controller,
+    sequence: &mut u64,
+    last_us: &mut u64,
+) -> Stream {
+    let frame = frame_for_index(index);
+    *framer = Framer::default();
+    controller.reset(FRAME_LINES);
+    *sequence = 0;
+    *last_us = 0;
+    Stream {
+        width: frame.width.into(),
+        height: frame.height.into(),
+        frame_bytes: frame.bytes(),
+        half: frame.index == HALF.index,
+        start_capture: ready && !streaming,
+    }
+}
 
 #[repr(u32)]
 pub enum Next {
@@ -148,7 +184,7 @@ impl Frame {
         *last_sequence = sequence;
         // Half resolution has no statistics. The controller leaves its
         // four-frame cadence untouched when the sample count is zero.
-        let (set_exposure, set_gain) = controller.update(stats, 1763);
+        let (set_exposure, set_gain) = controller.update(stats, FRAME_LINES);
         Changes {
             exposure: controller.exposure,
             gain: controller.gain,

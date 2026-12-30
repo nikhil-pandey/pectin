@@ -3,7 +3,7 @@
 
 use super::{Controller, Framer, RawFrame, Stats, plane};
 use crate::image::Adjustments;
-use crate::uvc::pump::{self, Changes, Frame, Next};
+use crate::uvc::pump::{self, Changes, Frame, Next, Stream};
 use core::mem::offset_of;
 use core::slice;
 
@@ -17,6 +17,10 @@ struct Capture {
 }
 
 const _: () = {
+    assert!(size_of::<Stream>() == 16 && align_of::<Stream>() == 4);
+    assert!(offset_of!(Stream, width) == 0 && offset_of!(Stream, height) == 4);
+    assert!(offset_of!(Stream, frame_bytes) == 8 && offset_of!(Stream, half) == 12);
+    assert!(offset_of!(Stream, start_capture) == 13);
     assert!(size_of::<Next>() == 4 && size_of::<pump::Conversion>() == 4);
     assert!(size_of::<Frame>() == 24 && align_of::<Frame>() == 8);
     assert!(offset_of!(Frame, deadline_us) == 0 && offset_of!(Frame, width) == 8);
@@ -29,6 +33,25 @@ const _: () = {
     assert!(offset_of!(Changes, exposure) == 0 && offset_of!(Changes, gain) == 4);
     assert!(offset_of!(Changes, set_exposure) == 8 && offset_of!(Changes, set_gain) == 9);
 };
+
+/// # Safety
+/// Lend the initialized framer, controller and both counters exclusively
+/// and disjointly before publishing the slot or while holding its lock.
+// SAFETY: The caller retains all four fields and acts on the copied format.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_camera_start_stream(
+    index: u8,
+    ready: bool,
+    streaming: bool,
+    framer: &mut Framer,
+    controller: &mut Controller,
+    sequence: &mut u64,
+    last_us: &mut u64,
+) -> Stream {
+    pump::prepare(
+        index, ready, streaming, framer, controller, sequence, last_us,
+    )
+}
 
 /// # Safety
 /// Lend an initialized framer under the slot lock until return.

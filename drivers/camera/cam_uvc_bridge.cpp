@@ -341,22 +341,41 @@ void stop_slot_stream_locked(UvcCamSlot &slot) noexcept {
     drain_bulk_queue_locked(slot, kIOReturnAborted);
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+// Called before slot publication or with its lock held. Only stream starts
+// apply the returned format and request a hardware capture.
+UvcStream prepare_slot_stream(UvcCamSlot &slot, uint8_t frame_index) noexcept {
+    return pectin_camera_start_stream(frame_index, slot.csi_capture_ready, slot.csi_streaming,
+                                      &slot.framer, &slot.ae_awb, &slot.last_csi_seq, &slot.last_frame_us);
+}
+#endif
+
 void start_slot_stream_locked(UvcCamSlot &slot, uint8_t frame_index) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     const UvcFrameSpec &f = UvcDeviceState::frame_for_index(frame_index);
+#else
+    const UvcStream f = prepare_slot_stream(slot, frame_index);
+#endif
     slot.active_w = f.width;
     slot.active_h = f.height;
     slot.active_frame_bytes = f.frame_bytes;
     slot.active_half_res = f.half_res;
+#ifdef PECTIN_CPP_REFERENCE
     slot.framer.reset();
     slot.ae_awb.reset(1763u);
     slot.last_csi_seq = 0ULL;
     slot.last_frame_us = 0ULL;
+#endif
     if (!ensure_slot_buffers_locked(slot)) {
         vlog("[pectin:uvc] CAM%u: failed to allocate YUY2/chunk streaming buffers\n", slot.cam_port);
         return;
     }
     /* IMX219 mode 1 = 1280x720@30 (1:1 for 720p, 2x2 half-res for 360p) */
+#ifdef PECTIN_CPP_REFERENCE
     if (slot.csi_capture_ready && !slot.csi_streaming) {
+#else
+    if (f.start_capture) {
+#endif
         slot.csi_streaming = pectin::cam::start_capture(slot.cam_port, /*mode_idx=*/1u, false);
         vlog("[pectin:uvc] CAM%u: VS_COMMIT %ux%u@30 YUY2 -> CSI capture=%u\n",
              slot.cam_port, f.width, f.height, slot.csi_streaming ? 1u : 0u);
@@ -810,14 +829,18 @@ IOReturn hc_io_gated(AppleUSBHostController *, AppleUSBHostRequest *req) noexcep
     uint64_t written = 0u;
     if (res == Ep0Result::Ok) {
         if (fx.exposure_changed) {
+#ifdef PECTIN_CPP_REFERENCE
             const uint32_t lines = uvc_exposure_100us_to_lines(fx.exposure_100us, 1763u);
+#else
+            const uint32_t lines = fx.exposure_lines;
+#endif
             (void)pectin::cam::set_exposure_lines(slot->cam_port, lines);
         }
         if (fx.gain_changed) {
 #ifdef PECTIN_CPP_REFERENCE
             const uint32_t g256 = (static_cast<uint32_t>(fx.gain_x100) * 256u) / 100u;
 #else
-            const uint32_t g256 = pectin_camera_gain_x256(fx.gain_x100);
+            const uint32_t g256 = fx.gain_x256;
 #endif
             (void)pectin::cam::set_analog_gain_x256(slot->cam_port, g256);
         }
@@ -1118,8 +1141,12 @@ bool register_bridge() noexcept {
         const char *prod = (p == 0u) ? "Raspberry Pi Camera (CAM0)" : "Raspberry Pi Camera (CAM1)";
         const char *ser  = (p == 0u) ? "PI5-CAM0-CSI" : "PI5-CAM1-CSI";
         slot.uvc.init(p, prod, ser);
+#ifdef PECTIN_CPP_REFERENCE
         slot.framer.reset();
         slot.ae_awb.reset(1763u);
+#else
+        (void)prepare_slot_stream(slot, 1u);
+#endif
         ++b->slot_count;
     }
 

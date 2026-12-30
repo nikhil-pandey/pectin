@@ -104,6 +104,7 @@ struct __attribute__((packed)) UvcStreamingControl {
 };
 static_assert(sizeof(UvcStreamingControl) == 26u);
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Supported UVC uncompressed YUY2 frame formats */
 struct UvcFrameSpec {
     uint8_t  frame_index;  /* 1-based UVC bFrameIndex */
@@ -120,6 +121,7 @@ inline constexpr UvcFrameSpec kUvcFrames[kUvcNumFrames] = {
     { 1u, 1280u, 720u, 1280u * 720u * 2u, 1280u * 720u * 16u * 30u, kUvcDefaultInterval, false },
     { 2u,  640u, 360u,  640u * 360u * 2u,  640u * 360u * 16u * 30u, kUvcDefaultInterval, true  },
 };
+#endif
 
 /* =========================================================================
  * 2. Complete UVC 1.1 USB 2.0 High-Speed Descriptor Set (201-byte Config Tree)
@@ -338,6 +340,10 @@ struct UvcControlSideEffects {
     bool ae_auto = true;
     bool gain_changed = false;
     uint16_t gain_x100 = 100u;
+#ifndef PECTIN_CPP_REFERENCE
+    uint32_t exposure_lines = 0u;
+    uint32_t gain_x256 = 0u;
+#endif
 };
 
 struct UvcDeviceState {
@@ -389,11 +395,11 @@ struct UvcDeviceState {
     void init(uint32_t port, const char *prod, const char *ser) noexcept;
 #endif
 
+#ifdef PECTIN_CPP_REFERENCE
     static const UvcFrameSpec &frame_for_index(uint8_t idx) noexcept {
         return (idx == 2u) ? kUvcFrames[1] : kUvcFrames[0];
     }
 
-#ifdef PECTIN_CPP_REFERENCE
     static void make_default_ctrl(UvcStreamingControl &c, uint8_t frame_idx) noexcept {
         const auto &f = frame_for_index(frame_idx);
         c = {};
@@ -826,8 +832,6 @@ struct AeAwbController {
         gain_changed = (gain_x256 != old_gain);
         return exp_changed || gain_changed;
     }
-#else
-    void reset(uint16_t vts = 1763u) noexcept;
 #endif
 };
 
