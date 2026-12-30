@@ -124,8 +124,27 @@ static void test_clock_policy() {
     Policy p{{600000000, 2800000000u}, {400000000, 950000000}, {}};
     p.start({});
     assert(p.requested.arm == 2800000000u && p.requested.v3d == 950000000);
+#ifdef PECTIN_RUST_BOARD
+    // An unavailable AVS monitor sends the watchdog through the mailbox.
+    auto throttled = [](bool hot, uint32_t milli_c) {
+        auto send = [milli_c](uint32_t *words, unsigned count) {
+            assert(count == 8 && words[2] == 0x30006 && !words[5]);
+            words[4] = 0x80000008;
+            words[6] = milli_c;
+            return true;
+        };
+        uint32_t sample = 0;
+        bool next = hot;
+        const bool changed = pectin_mailbox_thermal_transition(Firmware(send).sender(), 0, &hot, &sample, &next);
+        if (changed) assert(sample == milli_c && next != hot);
+        return changed ? next : hot;
+    };
+    assert(!throttled(false, 81999) && throttled(false, 82000));
+    assert(throttled(true, 72001) && !throttled(true, 72000));
+#else
     assert(!Policy::throttled(false, 81999) && Policy::throttled(false, 82000));
     assert(Policy::throttled(true, 72001) && !Policy::throttled(true, 72000));
+#endif
     assert(p.limits(true).arm == 2400000000u && p.limits(true).v3d == 800000000);
     p.update({2700, 0});
     assert(p.writes(true, true, true, true).arm == 0);

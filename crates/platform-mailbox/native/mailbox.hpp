@@ -73,9 +73,6 @@ bool pectin_mailbox_single(Sender, uint32_t *words, uint32_t count, uint32_t tag
 bool pectin_mailbox_framebuffer(Sender, uint32_t width, uint32_t height, uint32_t depth,
                                 bool double_buffer, FramebufferInfo *, FbAllocDiag *) noexcept;
 bool pectin_mailbox_blank(Sender, uint32_t index, bool blank) noexcept;
-#if __STDC_HOSTED__
-bool pectin_mailbox_display_clock(uint32_t id) noexcept;
-#endif
 }
 
 inline bool Sender::operator()(uint32_t *words, uint32_t count) const noexcept {

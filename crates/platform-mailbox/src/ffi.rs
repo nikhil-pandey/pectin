@@ -263,13 +263,6 @@ pub unsafe extern "C" fn pectin_mailbox_blank(sender: Sender<'_>, index: u32, bl
     display::blank_selected(index, blank, |w| sender.send(w))
 }
 
-#[cfg(not(target_os = "none"))]
-// SAFETY: mailbox.hpp supplies a scalar clock identifier.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_mailbox_display_clock(id: u32) -> bool {
-    display::clock(id)
-}
-
 // SAFETY: Both ranges and the two rate pairs are passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_mailbox_requested(
@@ -295,13 +288,6 @@ pub extern "C" fn pectin_mailbox_rates(
     v3d: bool,
 ) -> Rates {
     rates.writes(hot, governed, arm, v3d)
-}
-
-#[cfg(not(target_os = "none"))]
-// SAFETY: clock_policy.hpp supplies a bool and an unsigned temperature.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_mailbox_throttled(hot: bool, milli_c: u32) -> bool {
-    pectin_platform_firmware::clock_throttled(hot, milli_c)
 }
 
 #[cfg(target_os = "none")]

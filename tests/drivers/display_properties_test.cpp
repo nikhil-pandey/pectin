@@ -13,8 +13,25 @@ constexpr uint32_t reply = 0x80000000u;
 constexpr uint32_t sentinel = 0xccccccccu;
 
 int main() {
-    for (unsigned id = 0; id < 32; ++id)
+    for (unsigned id = 0; id < 32; ++id) {
+#ifdef PECTIN_RUST_BOARD
+        // Only display clocks require an answered tag when transport succeeds.
+        using namespace pectin::mbox::property;
+        auto send = [id](uint32_t *w, unsigned n) {
+            assert(n == 8 && w[2] == p::get_clock_rate && w[5] == id);
+            w[4] = 0;
+            w[6] = 648000000u;
+            return true;
+        };
+        uint32_t hz = sentinel;
+        const bool ok = pectin_mailbox_clock(Firmware(send).sender(), p::get_clock_rate, id, 0, 0, &hz);
+        const bool display = id == 13 || id == 14 || id == 16;
+        assert(ok != display);
+        assert(hz == (ok ? 648000000u : sentinel));
+#else
         assert(d::clock(id) == (id == 13 || id == 14 || id == 16));
+#endif
+    }
 
     for (unsigned id : {13u, 14u, 16u}) {
         for (auto tag : {p::get_clock_rate, p::get_max_rate, p::set_clock_rate, p::set_clock_state}) {
