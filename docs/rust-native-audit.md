@@ -30,6 +30,25 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Renderer changes after 1d9bf3dc
+
+The [compiler](../crates/graphics-compiler/README.md) moved constant packing into creation, walks the
+variant cache in Rust and records dispatch timing after readback. Render preflight and pass cleanup use
+the same Rust operations as the retained compiler fixtures. [Shadow storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs)
+borrows the table through one native view. Earlier readers still require a native receipt before inspection.
+Mesa private layouts, locks, thread creation and atomic receipts remain native. Further portable work includes
+render entry guards, error forwarding and metadata getters.
+
+The [Metal device](../crates/graphics-metal/README.md#device-source-map) uses Rust to store inline bytes,
+decode reflected resource records, establish draw defaults and build direct commands. Objective-C supplies
+the Metal properties, access to mapped objects, ownership changes and GPU waits. The 16 object builds
+preserved the 894 method names. The native reference builds remained byte-identical.
+
+The [V3D reporter](../crates/graphics-v3d/README.md#shader-diagnostics) reads program metadata once and
+counts signals in decoded instruction order. Only an ALU instruction initializes the signal fields.
+The direct libc stream bindings replace the native standard error getter. The
+[interface review](rust-ffi.md#current-interfaces) records the remaining native consumers and worker entries.
+
 ## Graphics operations after 3b4a9627
 
 The [compiler](../crates/graphics-compiler/README.md) now selects sampler and TMU operands, workgroup and

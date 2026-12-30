@@ -81,6 +81,29 @@ uses IOKit. Verify hardware submission, completion and readback separately.
 The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
 after the entire code migration and host integration.
 
+### Camera and renderer changes after 1d9bf3dc
+
+- The [camera driver](../drivers/camera/cam_rp1_csi.cpp) no longer selects the migration-only sensor
+  dispatch table or separate exposure and gain callers. Keep the native register tables, reference
+  implementation and layout comparison. Check probe failure, standby, failed startup, normal stop and
+  live exposure changes in the final camera workloads.
+- Keep the [V3D and compositor comparison entry points](rust-ffi.md#current-interfaces) with their
+  standalone and comparison consumers. Seven native AIR workloads still link the production archive.
+  Mesa requires the DRM entry point. The [shader adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c)
+  supplies private fields and unpacked signals. Rust owns the counts, log, debug printer and disassembly.
+- The [compiler](../crates/graphics-compiler/README.md) no longer needs the separate packing and pipeline
+  readiness exports in production. Retain the native comparison paths and verify receipt ordering before
+  retiring deferred-copy comparisons. Recompile both sides of the private pass, dispatch and shadow records.
+- The [Metal argument fixture](../tests/graphics/BUILD.bazel) links the comparison archive for the raw
+  record range. Keep the reference encoder, native property access and ownership callbacks. Compare direct
+  and indexed draws, inline storage replacement and application and WindowServer viewports on macOS.
+- The [graphics commands](rust-host-tools.md#renderer-archives-and-gpu-diagnostic) replace the two shell
+  build recipes and combine the three bundle commands. Keep the common flags, WebKit checks, independent
+  notice verifier and final signing path. No new dependencies or packaged licenses were introduced.
+
+The [build record](rust-migration.md#camera-controls-and-renderer-builds) covers local links only.
+Hardware-dependent retirement remains open.
+
 ### Driver and graphics changes after 3b4a9627
 
 - The [header service](../drivers/gpio/header.cpp) consumes the I²C and SPI transfer results directly.

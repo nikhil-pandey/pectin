@@ -63,6 +63,19 @@ the HDR white level. The direct protocol checks up to six input words, including
 The [driver link checks](rust-ffi.md#current-interfaces) cover both diagnostic configurations. Keep the
 [reserved-register warning](issues/open/082-reserved-register.md) open.
 
+## Camera controls after 1d9bf3dc
+
+The [RP1 driver](../drivers/camera/cam_rp1_csi.cpp) passes a controller and clock to the
+[sensor operations](../crates/driver-camera/src/sensor.rs). Rust performs the ordered probes, optional
+standby, IMX219 mode lookup, layout calculation and control initialization. It distinguishes failed
+startup from normal shutdown. The driver retains the port lock, power, clocks, pin multiplexing, MMIO,
+barriers, DMA ownership, interrupts and logging. The old sensor dispatch table has no production consumer.
+The [comparison](../tests/drivers/cam_rp1_host_test.cpp) still requests layout separately.
+
+Both archive groups expose 17 camera names. CSI and UVC select 16 together. The native reference object
+matched the earlier build byte for byte. The [combined driver results](rust-ffi.md#current-interfaces)
+cover both diagnostic settings. Reference board checks remain open.
+
 ## What the builds select
 
 | Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |

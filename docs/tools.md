@@ -16,10 +16,10 @@ Run the examples from the repository root. The table shows which tools run on th
 | Adapt Rosetta 2 | [adapt.py](../tools/rosetta/adapt.py) on the Mac | The kernel build and the installer use it to prepare [Intel app support](rosetta.md). |
 | Prepare the Intel system libraries | [libraries.py](../tools/rosetta/libraries.py) on the Mac | Makes the `Rosetta` folder for an [existing installation](rosetta.md#existing-installations). |
 | Regenerate the boot logo | [boot_logo.swift](../tools/graphics/boot_logo.swift) with AppKit and Bazelisk on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |
-| Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the renderer links, resources, arm64e intermediate and universal merge. |
+| Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the renderer archives, links, resources, arm64e intermediate and universal merge. |
 | Inspect a Metal library | [metallib.py](../tools/graphics/metallib.py) with Python 3 and Bazelisk | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
 | Generate HEVC context tables | [contexts.py](../tools/hevc/contexts.py) with Python 3, Bazelisk and Clang | The [Rust generator](../crates/hevc-bitstream/README.md) checks the pinned HM-16.22 header and writes 154 CABAC rows to standard output. |
-| Examine V3D command generation | [GPU test](../crates/tools-gpu-test/README.md) | The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
+| Examine V3D command generation | [GPU test](../crates/tools-gpu-test/README.md) | `make gpu-test` runs `assemble-gpu-test` to build the decoder and diagnostic. The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
 
 ## Regenerate the boot logo
 

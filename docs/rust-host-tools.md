@@ -213,13 +213,31 @@ manual profile's extra signature records.
 | Source at `78de17a` | Owner and dependencies | Evidence before retirement |
 | --- | --- | --- |
 | `third_party/{mesa,llvm,tf-a}/build.sh` | Keep recipes, patches and pins in [third_party](../third_party/). Match [installer downloads](../tools/prepare/sources.py), including optional Intel LLVM inputs. | Rebuild with identical inputs. Check Mesa libraries and flags, Intel LLVM archive and TF-A `bl31.bin`. |
-| `graphics/build.sh`, `graphics/flags.sh`, `crates/tools-gpu-test/native/build.sh` | Bazel actions in the graphics owners and `tools-gpu-test` build the native adapters, LLVM passes, Mesa decoder and Rust archives for the requested architectures. | `make test-graphics` and [GPU diagnostic](../crates/tools-gpu-test/README.md) offline, then the physical GPU |
+| `graphics/build.sh`, `graphics/flags.sh`, `crates/tools-gpu-test/native/build.sh` | Bazel builds the host commands. [Renderer archives](../crates/graphics-metal/src/renderer/archives.rs) and [GPU diagnostic assembly](../crates/tools-gpu-test/src/assemble.rs) share the native flags with offline comparisons. | `make test-graphics` and [GPU diagnostic](../crates/tools-gpu-test/README.md) offline, then the physical GPU |
 | `graphics/metal/shaders/link.py`, `graphics/metal/build.py`, `graphics/metal/notices.py` | [Rust](../crates/graphics-metal/README.md#build-tools) compiles fixed programs and links, stages and merges the slices. Python checks WebKit headers, invokes Bazel, signs and verifies. | [Seven shader tests](../tests/graphics/test_shaders.py), all 29 program pins, [notice tests](../tests/test_notices.py), `make test-slice test-metal test-metal-intel` and the signed bundle |
 | `tools/rosetta/adapt.py`, `libraries.py` | Keep host orchestration outside the freestanding `rosetta-hook`. The [standalone command](rosetta.md#existing-installations) also uses the installer's restore and progress helpers. | Compare translator files, links, signatures, Intel libraries and cached translations. Exercise both Intel selections and run Intel apps on the Pi. |
 | `tools/graphics/boot_logo.swift` | AppKit draws the SVG. [Rust](../crates/tools-image-builder/src/logo.rs) validates pixels and encodes the palette and runs. | Compare the 336 × 224 RLE output on identical pixels and check its placement in the first `0x6000` image bytes. |
 | `tools/graphics/metallib.py`, `tools/hevc/contexts.py` | The [Rust archive reader](../crates/graphics-metal/src/archive.rs) builds separately from the runtime. The [offline CABAC generator](../crates/hevc-bitstream/src/generate_contexts.rs) now lives with the Rust bitstream emitter. | Compare list, slices, extract and extract-all on local archives. Regenerate [cabac.h](../media/hevc/lib/cabac.h) from the pinned HM header with Clang. `make test-hevc` exercises generated data. |
 | `tools/storage/boot/pectin-boot`, `setup.sh` | This [optional Pi command](../tools/storage/boot/README.md) has its own installation and permission model. Preserve explicit setup, drive selection and unprivileged inspection. | [Boot tests](../tests/test_boot.py) redirect shell paths in temporary copies. Use test-only wiring for Rust. Check selection, clones, stale mounts and uninstall on the Pi. |
 | `crates/tools-lab/prepare.py`, `src/sample.sh`, `recovery/{init,lease,pctl-recovery}` | [tools-lab](../crates/tools-lab/README.md) already owns the controller. At the baseline, Python assembles recovery, the sampler runs on macOS and the other scripts run in Linux recovery. Recheck the current owner before starting. | The baseline `:tests` suite is lint and formatting only. Verify image contents, sample parsing, DHCP recovery, status, staging, rollback and one-time boot separately. |
+
+### Renderer archives and GPU diagnostic
+
+The Rust commands follow the two graphics build scripts at `1d9bf3dc`. Each launcher imports the
+[common compiler flags](../graphics/flags.sh). A host-native `prepare-slice --archives` builds the
+requested target libraries under a separate Bazel prefix. It preserves the order of the six renderer and
+five compiler objects, the ARM-only fixed program build and the separate Intel LLVM include directories.
+The device archive retains mode 0644. Relative `LLVM_CONFIG` paths still resolve from the caller's directory.
+
+The [Metal launcher](../graphics/metal/build.py) checks WebKit inputs before starting the build.
+[`--assemble`](../crates/graphics-metal/src/renderer.rs) links the requested slices, stages the unsigned
+resources and merges the executable before Python signs and verifies it. The prebuilt installer can still
+verify the notices independently. Both architecture builds include the archive builder in their runtime key.
+
+[`assemble-gpu-test`](../crates/tools-gpu-test/src/assemble.rs) builds the shared decoder with V3D 4.2 and
+7.1 packet definitions. It links the Rust diagnostic with the native device, job, shader and IOKit objects.
+The offline build tool stays outside the runtime key. The [local checks](rust-migration.md#camera-controls-and-renderer-builds)
+cover cross-compilation and inspection links. Full SDK integration and output comparisons remain open.
 
 ### Unsigned Metal resources
 

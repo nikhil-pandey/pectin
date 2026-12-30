@@ -5,6 +5,56 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `f5e6d7f3`.** The 26 driver archives agree on 494 exported
+names for hosted and freestanding builds. Both synthetic links select 446 functions and one datum at 636
+direct branch sites. The [camera driver](../crates/driver-camera/README.md) uses `pectin_camera_stream_on`
+and `pectin_camera_control` in place of the stream, exposure and gain entries. Configuration now returns
+the mode and layout. The layout-only entry remains available to the comparison. CSI and UVC select 16
+of the 17 camera exports. Rebuild the native sensor and receiver callers with Rust.
+
+Forty-six linked callback addresses per driver image yielded no return to a Rust export. Across 47
+native translation units the unoptimized scan found no candidates. The optimized scan still associates
+four storage operations with [keystore metadata](#driver-callback-tables). Complete Wi-Fi coverage
+requires the full driver link.
+
+The [production renderer](rust-migration.md#camera-controls-and-renderer-builds) includes 244 project
+names across the two graphics archives. Both architectures and both diagnostic modes import 224 from
+native renderer objects. The remaining 20 have identifiable consumers.
+
+- Seven [native workloads](../tests/graphics.sh) import 19 of them. The `bits`, `grid`, `targets`,
+  `address_space`, `read`, `opencl` and `air2nir_fc` inspection links resolved every project name
+  on both architectures. They exercise AIR translation and V3D offline, surface, pipeline and job calls.
+- The [Mesa compatibility header](../third_party/mesa/compat/include/xf86drm.h) calls `pectin_drm_ioctl`.
+  Device setup also supplies that function to Mesa by address.
+
+The hosted [V3D archive](../crates/graphics-v3d/README.md#native-consumers) dropped
+`mf_bo_destroy`, `mf_compute_run`, `mf_iokit_open`, `mf_iokit_close`, `mf_job_begin_depth_only`,
+`mf_job_set_zs` and `mf_pipeline_compile_3d`. The [compositor](../crates/graphics-compositor/README.md)
+keeps `mfws_init_backend` for standalone and compiler fixtures and `mfws_cprog_ok` for comparisons.
+The compiler comparison keeps `pectin_pack_constants` and `pectin_pipeline_ensure`. Production calls
+those Rust operations directly. The depth/stencil comparison still resolves both pitch queries.
+
+The Metal device imports 131 `pectin_metal_*` names in each configuration. The raw range query moved
+to comparisons. The argument resource operation replaces the sampler query. The other new entries handle
+compute bytes, draw defaults, render area and direct draws. Reflection uses nine callbacks, down from
+eleven. The four restricted bundle inspection links each export only `_OBJC_CLASS_$_PectinV3DDevice`.
+No Rust archive relied on a project symbol supplied by another Rust archive.
+
+Fresh default and all-feature LLVM scans on Linux ARM64 and both Darwin architectures covered 127 units
+in 56 packages apiece. They found no direct Rust calls through C exports and no named Rust function passed
+to an indirect call in the checked patterns. The six ARM64 and one Intel private name matches still come
+from the VideoToolbox fixture. Mesa now receives the [debug printer](../crates/graphics-v3d/src/shader/mesa/report.rs)
+directly through `v3d_compile`. It uses the calling convention Mesa requires.
+
+The unoptimized native scan counted 108 AIR entry, 676 compiler and 170 compositor definitions.
+Tracing across ten native units per mode found 28 possible return paths. Ten involve compiler worker
+startup, two start replay and sixteen start tint. The [selector scan](#objective-c-message-dispatch)
+found 23 project overrides among 62 names. Outside worker startup, `arrayLength` and `type` refer to
+framework reflection objects. Dynamic message dispatch, runtime callback registration and the full
+kernel link remain outside this static evidence.
+
+### Earlier checks through `12d33d03`
+
 **December 30, 2026 · Linux ARM64 through `12d33d03`.** The 26 hosted and freestanding driver archives
 agree on 495 names. Diagnostics off and on each select 448 functions and one datum, with 651 direct branch
 sites. The 46 linked callback addresses in each image yielded no path back to a Rust export. In 47 native
