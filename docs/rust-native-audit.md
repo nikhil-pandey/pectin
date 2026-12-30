@@ -82,6 +82,18 @@ directly for translation, block samples, predicted fragment inputs, timing and c
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
 through object ownership and backend dispatch before moving the production entry points.
 
+At `4ff6d3b`, [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) moved into the
+stream consumer. It looks ahead before the swap query, checks the waiter before a retry and releases
+each command once. At `d4ca4b8`, the [render job starter](../crates/graphics-compiler/src/pass_ffi/start.rs)
+began installing attachments and handling splits through Rust V3D. At `25e9c49` Rust took over the loop
+that collects [shader inputs](../crates/graphics-v3d/src/shader/nir.rs) from a Mesa cursor.
+
+At `572f1ee`, the [remaining compiler callback candidates](rust-ffi.md#current-interfaces) lead to
+render target setup. Vertex and compute stages, scratch and counter buffers, draw uploads, job teardown,
+pool reservation and coverage now call the Rust V3D library. Keep the shader capture callbacks
+in [comparison builds](../tests/graphics.sh) so the NIR and partial workgroup fixtures retain their
+own compiler and submitter. The original compiler still supplies production code.
+
 At `53b9fb2`, the [compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs) stopped using six
 IOKit forwarding functions in production. The three AIR adapters had no imports from Rust in the host
 objects. The [Objective-C worker](../graphics/metal/device.m) still calls `mf_stream_next` and

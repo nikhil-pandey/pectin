@@ -128,7 +128,13 @@ The table already counts these functions.
   implementing the same Rust transport directly. Check persistence and alarm behavior on the Pi.
   At `98c9293`, [calendar startup and writes](../crates/driver-rtc/src/clock.rs) combined nine helper
   exports into three operations. Native callers hold the clock lock through publication and start storage.
-  The [RTC sender](../platform/bcm2712/vc_mailbox.cpp) still calls the Rust FIFO through C++.
+  At `c5ff5ef`, the [RTC sender](../crates/driver-rtc/src/mailbox.rs) and display began sharing
+  the [Rust channel](../crates/platform-mailbox-channel/README.md). It checks decoder ownership
+  under the native lock, drains late replies and handles firmware errors. Display selection borrows
+  the existing lock for the whole transaction. The native boundary owns MMIO, DMA, waits and barriers.
+- **ACT LED.** At `572f1ee`, [startup and blinking](../crates/driver-power/src/led.rs) moved to Rust.
+  The [SD callback](../drivers/power/act_led.cpp) uses two precomputed GPIO levels. The native driver
+  retains the release and acquire operations, thread creation, load sampling, sleep and register access.
 - **Power button.** At `0d3b850`, the [driver](../drivers/power/pwrbtn_bcm2712.cpp) began calling
   [one poll operation](../crates/driver-power/src/button.rs) for arming, debounce, counters and HID
   reporting. The native work loop publishes a separate atomic snapshot for concurrent event queries.

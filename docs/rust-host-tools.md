@@ -327,6 +327,16 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `25e9c49` both 26B131 source keys selected 1,282 files. These include [stream replay](../crates/graphics-compositor/src/stream_ffi/replay.rs),
+[render setup](../crates/graphics-v3d/src/job_ffi/setup.rs), [shader inputs](../crates/graphics-v3d/src/shader/nir.rs)
+and [ACT policy](../crates/driver-power/src/led.rs).
+
+At `c5ff5ef` both Intel settings selected 1,281 files, including the [channel](../crates/platform-mailbox-channel/src/channel.rs),
+[FIFO](../crates/platform-mailbox-channel/src/transport.rs), [native table](../crates/platform-mailbox-channel/native/channel.hpp),
+[RTC sender](../crates/driver-rtc/src/mailbox.rs) and [visibility counters](../crates/graphics-compiler/src/pass_ffi/counters.rs).
+The count was unchanged at `4175e94`. The retained shader linker and standalone compiler comparison module
+remain excluded.
+
 At `53b9fb2`, both 26B131 keys selected 1,272 inputs, including the
 [RTC calendar](../crates/driver-rtc/src/clock.rs), [loop cleanup](../crates/graphics-air/src/air2nir/unroll.rs)
 and [V3D compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs).

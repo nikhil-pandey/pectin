@@ -5,10 +5,38 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `25e9c49`.** The 26 hosted and freestanding driver
+archives agree on 456 project names. Both synthetic links selected 415 functions and one data
+symbol, with 632 direct branches. The [shared channel](../crates/platform-mailbox-channel/) closes
+all 13 confirmed [mailbox routes](#driver-callback-tables). The SD activity hook writes the levels
+computed at LED startup without calling Rust again.
+
+| Compiler change | Renderer names per Darwin architecture | Callback roots | Possible pairs |
+| --- | ---: | ---: | ---: |
+| Vertex stages and release · `afc103f` | 172 | 16 | 53 |
+| Job and buffer teardown · `d9ca68e` | 172 | 7 | 24 |
+| Pool checkout and uploads · `7c2d458` | 172 | 7 | 17 |
+| Compute and visibility through `c5ff5ef` | 174 | 5 | 13 |
+| Backend setup through `4175e94` | 172 | 4 | 9 |
+| Pool reservation and coverage through `572f1ee` | 171 | 4 | 8 |
+| Command stream · `4ff6d3b` | 172 | 4 | 8 |
+| Render job setup and split targets · `d4ca4b8` | 170 | 0 | 0 |
+| Shader input cursor · `25e9c49` | 170 | 0 | 0 |
+
+At `d4ca4b8`, render job setup and depth attachments closed the last eight compiler candidates.
+The [Metal worker](../crates/graphics-compositor/src/stream_ffi/replay.rs) also stopped routing
+lookahead and waiter reads through Objective-C. Both direct LLVM scans at `25e9c49` found zero
+pairs in 116 units from 54 packages. The compiler counts above come from a separate native scan.
+
+Also inspect Rust function addresses passed to native callees. The [input cursor](../crates/graphics-v3d/native/mfv3d_shader_abi.c)
+replaced the `pectin_nir_inputs` callback to `add_input` at `25e9c49`. Distinguish dispatch and pthread
+entry points, the dyld image callback and static mutex addresses. A direct argument scan misses callbacks
+inside structures and those supplied to Mesa by C. Review the half-precision passes separately.
+
 **December 29, 2026 · Linux ARM64 through `0d3b850`.** The 26 hosted and freestanding driver
 archives match on 457 names. After [RTC](../crates/driver-rtc/README.md) went from 12 to six exports
 and the [power button](../crates/driver-power/README.md) from 13 to six, each synthetic link selected
-416 functions and one data symbol, with 635 direct branches to those functions. There are still
+416 functions and one data symbol, with 635 direct branches to those functions. That revision still used
 [callbacks through firmware](#driver-callback-tables).
 
 At `d6875c2`, the AIR unroll pass stopped calling Rust from a native options wrapper.
@@ -883,6 +911,15 @@ The mixed compiler scan found 31 possible roots and 253 pairs after the buffer r
 The new cache and release entries reach V3D destructors. Neither of the other mixed units had a pair.
 
 #### Driver callback tables
+
+**December 30, 2026 · `c5ff5ef` and `572f1ee`.** Both driver archives now call the
+[channel](../crates/platform-mailbox-channel/src/channel.rs) as a Rust library. `pectin_mailbox_exchange`
+replaces the two exported FIFO functions. The 47 translation units contain no candidate return to
+Rust at `-O0`. The optimized scan still associates four disk operations with keystore metadata.
+The keystore borrows data only. At `572f1ee`, a separate check of 34 linked callback addresses
+found no return to Rust. The [SD callback](../drivers/power/act_led.cpp) acquires the published
+levels and writes the selected value through the GPIO lock. These checks cannot rule out every
+indirect call.
 
 **December 29, 2026 · `0d3b850`.** Include structures passed by value. Trace `insertvalue`,
 `extractvalue`, aggregate loads and `memcpy` back to each initializer across translation units. The

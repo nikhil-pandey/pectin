@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 29, 2026 · [`0d3b850`](#rtc-power-button-and-graphics-queues) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`25e9c49`](#shared-mailbox-and-renderer-calls) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +57,10 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 53 packages and 649 Rust files, including tests |
-| Local builds | [Linux ARM64](#rtc-power-button-and-graphics-queues) built 375 targets in each of three profiles plus 37 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 54 packages and 653 Rust files, including tests |
+| Local builds | [Linux ARM64](#shared-mailbox-and-renderer-calls) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [457 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 417. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [456 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 416. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, removal from production is **97.4%** and final retirement
@@ -79,7 +79,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 5–8 | V3D shader traversal, timing and cache teardown, AIR translation and shader lifetime, visible functions, bindings and control flow, compute variants, timing, shared texture binding and transfers, render state, bounds, uploads, pass creation and admission, buffer reuse, pipeline lifetimes, variant selection and vertex reuse, sampler and attachment plans, deferred copies, compositor entries and setup, client textures, draws, mapped writes, pipeline compilation, clears, flush timing, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
-| 11–12 | Fan polling, sensors, RTC calendar writes, battery reports, button sampling and HID events, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
+| 11–12 | Fan polling, sensors, shared RTC and display mailbox channel, calendar writes, battery reports, button sampling and HID events, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe initialization, administration, host memory, polling, requests, completion, shutdown and trim, SD initialization, tuning, recovery, partition reads, raw and mapped I/O | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
@@ -254,8 +254,12 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       standalone compositor query, Metal heap placement and shader library imports on both architectures.
 - [x] Build the [clock, power key and graphics queues](#rtc-power-button-and-graphics-queues).
       Follow callbacks inside register-sized structures as well as through ordinary pointers.
-- [ ] Close [RTC and display mailbox callbacks](rust-ffi.md#driver-callback-tables) and check the two
-      WindowServer stream queries from the ahead-of-time command worker.
+- [x] Close [RTC and display mailbox callbacks](rust-ffi.md#driver-callback-tables). Verify all 47 native units.
+- [x] Build [direct V3D calls](#shared-mailbox-and-renderer-calls) for vertex and compute stages, uploads,
+      counters, job cleanup and initialization. Preserve the comparison capture hooks.
+- [x] Verify activity LED startup and SD callback ownership. Build direct pool, coverage and job setup calls.
+- [x] Move lookahead and waiter reads into the Rust consumer. Remove both
+      WindowServer query callbacks and the fragment input allocation callback.
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -362,7 +366,7 @@ flowchart TD
     C --> Grid["5 · V3D and Metal supertile selection"]
     Grid --> Cache["5 · Shared Rust renderer, job admission and cache teardown"]
     Cache --> HalfUses["5 · Half-precision comparison traversal"]
-    HalfUses --> V3dTiming["5 · Direct V3D timing, queue submission and retirement"]
+    HalfUses --> V3dTiming["5 · Direct V3D job setup, queue submission and retirement"]
     V3dTiming --> Code
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
@@ -394,7 +398,8 @@ flowchart TD
     FanPoll --> Code
     Fan --> RTC["11 · RTC policy and direct Rust firmware tests"]
     RTC --> ClockWrites["11 · RTC frame exchange and write history"]
-    ClockWrites --> Code
+    ClockWrites --> Channel["11–12 · RTC and display share the Rust mailbox channel"]
+    Channel --> Code
     RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
     Power --> Samples["11 · Load, residency and rail samples"]
     Samples --> Code
@@ -418,7 +423,7 @@ flowchart TD
     PhyEvents --> Code
     Connectivity --> HciBoot["15 · Bluetooth upload records and replies"]
     HciBoot --> Code
-    Connectivity --> Board["11–15 · Sensors, LED, RP1, mailbox,<br/>header, storage and network policies"]
+    Connectivity --> Board["11–15 · Sensors, ACT startup and blinking, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
     Media --> I2cTiming
     Media --> UvcPayload["16 · UVC control and bulk payload copies"]
@@ -458,7 +463,7 @@ flowchart TD
     UploadWait --> DrawRoom["7 · Stream slots, client textures and blur copies"]
     DrawRoom --> CloseBatch["7 · Parked jobs, picture comparison and upload lengths"]
     CloseBatch --> PairClear["7 · Entry locks, scanout pairs, held clears and timed flushes"]
-    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust compositor entries and picture metadata"]
+    PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Rust compositor and command stream worker"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
     BootArgs --> ImageLayout["21 · Boot reservations, transfers and Stage 1 source"]
@@ -475,7 +480,7 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · 457 hosted and freestanding driver names"]
+    Fixtures --> DriverExports["22 · 456 hosted and freestanding driver names"]
     DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
     DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>No extra hosted driver exports"]
     HostCases --> Comparisons["22 · Isolate 110 compositor comparison exports"]
@@ -519,7 +524,7 @@ flowchart TD
     class Fixtures,DriverExports,UvcPayload,HalfUses,HostCases,V3dTiming integrated
     class Access,Draws,UploadWait,WriteOrder integrated
     class AirPointers,PhiStore,StageBindings,ShadowCopy,AudioWords,GpuEndpoints,Notify,DirectCases integrated
-    class ClockWrites,PhyEvents,HciBoot,Deallocate,CardRecovery integrated
+    class ClockWrites,Channel,PhyEvents,HciBoot,Deallocate,CardRecovery integrated
     class StationReports,EncoderPlan,DrawRoom,CloseBatch,PairClear,CompositorJobs,Comparisons integrated
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
     class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
@@ -904,7 +909,8 @@ flowchart TD
     RtcDriver --> RtcStart[Locked calendar update, alarm preservation and retry]
     RtcDriver --> RtcBattery[Battery reporting and charging]
     RtcDriver --> RtcFrames[Shared frame exchange for native and simulated clocks]
-    RtcFrames --> Mailbox[VideoCore mailbox transport]
+    RtcFrames --> Channel[Shared Rust FIFO and frame exchange]
+    Channel --> Mailbox[Native locking, MMIO, barriers and DMA copies]
     RtcTime --> RtcFrames
     RtcFrames -->|Successful write| ClockHistory[Update limiter history and written value]
     RtcDriver -.-> RtcAbi[Clock policy interface]
@@ -978,7 +984,8 @@ flowchart TD
     Bluetooth -.-> H4Abi[H4 interface]
     FanDriver --> CoolingTree[Cooling map and fan discovery]
     Drivers --> SmcKeys[SMC requests and HID temperature]
-    Drivers --> Activity[Activity LED discovery and timing]
+    Drivers --> Activity[ACT discovery, startup levels and blink timing]
+    Activity --> SdActivity[SD request uses published GPIO levels]
     Drivers --> Rp1Pci[RP1 discovery, DMA windows and interrupt routing]
     HeaderDriver --> PinMux[Pin claims, mux and firmware declarations]
     I2c -->|Direct Rust call| BusTiming[DesignWare timing]
@@ -1233,7 +1240,7 @@ flowchart TD
     AIR --> Zstd[LLVM zstd stubs]
     Compiler -->|Direct Rust calls| AirCache[Template pairs and fragment cache]
     AirCache --> Shader
-    Compiler --> Shader[Shared V3D backend, draw encoding and shader cache]
+    Compiler --> Shader[Shared V3D backend, vertex and compute stages, counters and draw uploads]
     Compiler -->|Direct submission and retirement| Queue
     PreparedTest[Prepared shader test archive] --> Shader
     Shader --> HalfUses[Follow widened half values to comparisons]
@@ -1264,7 +1271,8 @@ flowchart TD
     AllPorts["All code migrated and host verified"] --> FinalPi["Final 8 GB Pi 5 verification<br/>Boot and all subsystem workloads"]
     FinalPi --> GpuPi["Submission and readback pending"] --> Queue
     Metal --> Stream[WindowServer vertices, clips, fragment reads, texture bindings and blur]
-    Stream --> Compositor[Rust compositor entries, startup probes and picture metadata]
+    Stream --> Replay[Same-thread lookahead, swap query and four-millisecond wait]
+    Replay --> Compositor[Rust compositor entries, startup probes and picture metadata]
     Compositor --> Damage[Surface damage, clipping and reset]
     Compositor --> Scanout[Validate and attach display pairs before scanout conversion]
     Scanout --> DisplayJobs[Standalone copies and in-job scanout]
@@ -1436,7 +1444,7 @@ Document any boundary change before implementing it.
 | 4 | `media/hevc/plugin/hook.c` | `hevc-videotoolbox/src/hook.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | [`graphics/v3d/mfv3d_offline.c`](../graphics/v3d/mfv3d_offline.c) | `graphics-v3d/src/offline.rs` and `offline_ffi.rs` | ✓ | ✓ | ✓ | N/A | [✓](#host-comparisons-and-retired-dependencies) |
 | 5 | `graphics/v3d/mfv3d_device.c` | `graphics-v3d/src/device.rs`, `device/report.rs`, `abi.rs` and `device_ffi.rs` | ✓ | ✓ | ✓ | — | — |
-| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs`, `graphics-layout/src/lib.rs`, `image.rs` and `transfer.rs` | ✓ | ✓ | ✓ | — | — |
+| 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs`, `job_ffi/setup.rs`, `job_ffi/render.rs`, `graphics-layout/src/lib.rs`, `image.rs` and `transfer.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs`, `shader/nir.rs` and [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
@@ -1445,8 +1453,8 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
-| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` and [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
 | 9 | [`kernel/translation/host.c`](../kernel/translation/host.c) | `tools-cpu-translate/src/main.rs` and `kernel-a76/src/lib.rs` | ✓ | ✓ | ✓ | N/A | [✓](#continuous-retirement-and-direct-rust-calls) |
@@ -2575,7 +2583,7 @@ before coding and create a package only when its first implementation lands.
 | --- | --- | --- |
 | 10 | Colocate the nine remaining C adapters | Existing graphics, VideoToolbox and EL1 crates |
 | 11 | Fan control first, then sensors, clock and power management | `driver-sensors`, `driver-rtc`, `driver-power` |
-| 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-firmware`, `platform-pcie`, `platform-rp1`, `platform-mailbox` |
+| 12 | Board discovery, RP1 and firmware mailbox | `platform-bcm2712`, `platform-firmware`, `platform-pcie`, `platform-rp1`, `platform-mailbox`, `platform-mailbox-channel` |
 | 13 | GPIO, UART, I²C and SPI | `driver-gpio`, `driver-serial`, `driver-i2c`, `driver-spi` |
 | 14 | [NVRAM, kernel runtime and shared driver interfaces](#phase-14-nvram-and-kernel-runtime) | `driver-nvram`, `kernel-io-pages`, `kernel-iokit`, `kernel-keystore`, `kernel-runtime` |
 | 15 | [USB, Ethernet and Bluetooth](#phase-15-usb-ethernet-and-bluetooth) | `driver-usb`, `driver-ethernet`, `driver-bluetooth` |
@@ -3060,10 +3068,10 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | Phase | C++ source and scope | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 11 | [SMC](../drivers/sensors/smc_pi5.cpp), `smc_keys.hpp` and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
-| 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · initial level, discovery and heartbeat | ✓ | ✓ | ✓ | — | — |
+| 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · discovery, GPIO levels, startup, timer and heartbeat | ✓ | ✓ | ✓ | — | — |
 | 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [Shared FDT reader](../crates/platform-firmware/src/fdt.rs) · RP1, power, sensors, HEVC and Wi-Fi | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-pcie](../crates/platform-pcie/src/lib.rs) and [platform-rp1](../crates/platform-rp1/src/) · `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
-| 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · transport, properties, display and clocks | ✓ | ✓ | ✓ | — | — |
+| 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · properties, display and clocks. [Shared channel](../crates/platform-mailbox-channel/src/) · transport and clock arbitration | ✓ | ✓ | ✓ | — | — |
 | 13 | [GPIO claims and mux](../drivers/gpio/pins.hpp) and [DesignWare timing](../drivers/i2c/designware.hpp) | [driver-gpio](../crates/driver-gpio/src/pins.rs) and [driver-i2c-timing](../crates/driver-i2c-timing/src/lib.rs), shared with the camera | ✓ | ✓ | ✓ | — | — |
 | 14 | [Native process matching](../kernel/runtime/vmm_identity.hpp) | [kernel-runtime](../crates/kernel-runtime/src/vmm_identity.rs) | ✓ | ✓ | ✓ | — | — |
 | 14 | [Board identity](../kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
@@ -5148,6 +5156,43 @@ At `53b9fb2`, 30 graphics fixtures linked using the same host substitutions as t
 [previous check](#air-cache-and-metal-libraries). Both Metal slices resolved 83 Metal device imports
 with diagnostics off and on. The [expanded scan](rust-ffi.md#driver-callback-tables) identified RTC
 and display mailbox callbacks that the earlier pointer scan missed. No host fixture or Pi workload ran.
+
+### Shared mailbox and renderer calls
+
+**December 30, 2026 · Linux ARM64 through `25e9c49`.** All 378 Bazel targets built with lint in
+the default, release and native sanitizer profiles. The full build caught an unused IOKit attachment
+helper in the scripted queue at `05494f7`. The [fix](../crates/graphics-v3d/src/iokit/ffi.rs) keeps it
+in the renderer. At `572f1ee` all 38 freestanding targets built. No test programs or Pi workloads ran.
+
+| Phase and revision | Rust owner | Dependency removed from production |
+| --- | --- | --- |
+| 5–6 · `afc103f` | [Vertex stages](../crates/graphics-compiler/src/render_ffi/variants/lender.rs) and [pipeline release](../crates/graphics-compiler/src/render_ffi/lifetime.rs) | Vertex and coordinate compilation, fallback and destruction no longer return to V3D through C. |
+| 6 · `d9ca68e` | [Storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs) and [wrappers](../crates/graphics-compiler/src/pass_ffi/wrappers.rs) | Job, pool and buffer teardown call V3D directly. |
+| 6 · `7c2d458` | [Draw uploads](../crates/graphics-compiler/src/pass_ffi/draw.rs) and [checkout](../crates/graphics-compiler/src/shadow_ffi/acquisition.rs) | Rust owns buffer checkout, mapped uploads and stencil surface layout. |
+| 5–6 · `e44a211`, `05494f7` | [Compute backend](../crates/graphics-compiler/src/compiler_ffi.rs) | Initialization, scratch allocation, variant compilation, sliced dispatch and release use the V3D library. Shader capture stays in comparison builds. |
+| 6 · `9f21600` | [Visibility](../crates/graphics-compiler/src/pass_ffi/counters.rs) | Explicit requests and draws share counter storage. Stencil copies derive pitch from the Rust layout. |
+| 11–12 · `c5ff5ef` | [VideoCore channel](../crates/platform-mailbox-channel/README.md) | RTC and display share the Rust transport across two static archives. The library adds no native entry point or shared mutable state. |
+| 5–6 · `4287327`, `d4ca4b8` | [Pass setup](../crates/graphics-compiler/src/pass_ffi/start.rs) and [split jobs](../crates/graphics-compiler/src/pass_ffi/finish.rs) | Pool reservation, coverage, color and depth attachments and restarts call V3D directly. |
+| 11 · `572f1ee` | [ACT](../crates/driver-power/src/led.rs) | Rust computes GPIO levels and controls the timer and heartbeat. SD activity uses a native register write. |
+| 7, 20 · `4ff6d3b` | [Stream worker](../crates/graphics-compositor/src/stream_ffi/replay.rs) | The worker reads the ring and waiter state directly. Objective-C retains encoder dispatch and command ownership. |
+| 5 · `25e9c49` | [Input prediction](../crates/graphics-v3d/src/shader/nir.rs) | The Mesa cursor returns each input to Rust. Allocation failure stops iteration before the next variable. |
+
+At `c5ff5ef` both synthetic links selected 415 functions and one data symbol with 632 direct branches.
+Executable sizes were 513,604 and 513,764 bytes with diagnostics off and on. The
+[aggregate scan](rust-ffi.md#driver-callback-tables) no longer found the 13 mailbox routes.
+At `572f1ee` both links kept the same counts with 513,700 and 513,860 executable bytes.
+
+At `4175e94`, the ARM64 and Intel Darwin archives resolved 92 device imports in both diagnostic modes.
+The native compiler used 57 Rust `pectin_*` names. Thirty graphics fixtures linked with the
+[host substitutions](#air-cache-and-metal-libraries). Dead stripping retained `keep_and_compile` and
+`cs_submit` for partial workgroups and `capture` for the NIR variant fixture. The two installer keys
+each selected 1,281 files.
+
+At `25e9c49` the same 30 links built. Both device architectures resolved 93 imports with diagnostics off
+and on. The [native callback scan](rust-ffi.md#current-interfaces) found no candidate pairs in the
+compiler or Metal device translation units. The separate review of callbacks passed from Rust to native
+libraries still covers Mesa, dispatch, thread and image-loader interfaces. Both installer keys read 1,282
+files. The final kernel images, signed bundles and hardware checks remain open.
 
 ### Remaining native work and hardware gates
 
