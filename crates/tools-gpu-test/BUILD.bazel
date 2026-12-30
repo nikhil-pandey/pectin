@@ -10,6 +10,7 @@ config_setting(
 GPU_SRCS = [
     "src/cli.rs",
     "src/ffi/device.rs",
+    "src/ffi/nir/stages.rs",
     "src/ffi/nir.rs",
     "src/ffi.rs",
     "src/lib.rs",

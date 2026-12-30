@@ -15,6 +15,59 @@ pectin_gpu_deserialize(struct mf_device *dev, const uint8_t *bytes, size_t count
    return nir_deserialize(NULL, mf_nir_options(dev), &reader);
 }
 
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "ffi/nir.rs Storage");
+
+nir_shader *
+pectin_gpu_shader(struct mf_device *dev, nir_builder *b, uint32_t stage, const char *name)
+{
+   static const mesa_shader_stage stages[] = { MESA_SHADER_VERTEX, MESA_SHADER_FRAGMENT, MESA_SHADER_COMPUTE };
+   _Static_assert(ARRAY_SIZE(stages) == 3, "ffi/nir.rs Stage");
+   *b = nir_builder_init_simple_shader(stages[stage], mf_nir_options(dev), "%s", name);
+   return b->shader;
+}
+
+nir_variable *
+pectin_gpu_variable(nir_builder *b, uint32_t slot, uint32_t width, const char *name)
+{
+   /* Slot order matches ffi/nir.rs. Mesa uses a separate location space
+    * for vertex attributes, varyings and fragment results. */
+   static const struct {
+      nir_variable_mode mode;
+      int location;
+      bool smooth;
+   } slots[] = {
+      { nir_var_shader_in, VERT_ATTRIB_GENERIC0, false },
+      { nir_var_shader_in, VERT_ATTRIB_GENERIC1, false },
+      { nir_var_shader_out, VARYING_SLOT_POS, false },
+      { nir_var_shader_out, VARYING_SLOT_VAR0, false },
+      { nir_var_shader_in, VARYING_SLOT_VAR0, true },
+      { nir_var_shader_out, FRAG_RESULT_DATA0, false },
+   };
+   _Static_assert(ARRAY_SIZE(slots) == 6, "ffi/nir.rs Slot");
+   nir_variable *var = nir_variable_create(b->shader, slots[slot].mode, glsl_vec_type(width), name);
+   var->data.location = slots[slot].location;
+   if (slots[slot].smooth)
+      var->data.interpolation = INTERP_MODE_SMOOTH;
+   return var;
+}
+
+nir_def *pectin_gpu_read(nir_builder *b, nir_variable *var) { return nir_load_var(b, var); }
+
+void
+pectin_gpu_write(nir_builder *b, nir_variable *var, nir_def *value)
+{
+   nir_store_var(b, var, value, nir_component_mask(value->num_components));
+}
+
+void
+pectin_gpu_workgroup(nir_builder *b, const uint32_t size[3])
+{
+   b->shader->info.workgroup_size[0] = size[0];
+   b->shader->info.workgroup_size[1] = size[1];
+   b->shader->info.workgroup_size[2] = size[2];
+}
+
+#if 0 /* Retained vertex and fragment builders. Rust emits both stages directly. */
 /* Both vertex layouts pass attribute 1 through unchanged. */
 nir_shader *
 pectin_gpu_vertex(struct mf_device *dev, const char *name, const char *attr, const char *varying,
@@ -56,6 +109,7 @@ pectin_gpu_fragment(struct mf_device *dev, const char *name, const char *varying
    nir_store_var(&b, out, emit(&b, in ? nir_load_var(&b, in) : NULL), 0xf);
    return b.shader;
 }
+#endif
 
 nir_def *
 pectin_gpu_sample(nir_builder *b, nir_def *uv)
@@ -73,7 +127,10 @@ pectin_gpu_sample(nir_builder *b, nir_def *uv)
 
 nir_def *pectin_gpu_vec2(nir_builder *b, float x, float y) { return nir_imm_vec2(b, x, y); }
 nir_def *pectin_gpu_float(nir_builder *b, float x) { return nir_imm_float(b, x); }
-nir_def *pectin_gpu_channel(nir_builder *b, nir_def *v, uint32_t i) { return nir_channel(b, v, i); }
+nir_def *pectin_gpu_channel(nir_builder *b, nir_def *v, uint32_t i)
+{
+   return i < v->num_components ? nir_channel(b, v, i) : NULL;
+}
 nir_def *pectin_gpu_rgba(nir_builder *b, nir_def *r, nir_def *g, nir_def *blue, nir_def *a)
 {
    return nir_vec4(b, r, g, blue, a);
@@ -83,6 +140,7 @@ nir_def *pectin_gpu_color(nir_builder *b, float r, float g, float blue, float a)
    return nir_imm_vec4(b, r, g, blue, a);
 }
 
+#if 0 /* Retained compute builder. Rust sets the group size before emitting the kernel. */
 nir_shader *
 pectin_gpu_compute(struct mf_device *dev, const char *name, uint32_t width, void (*emit)(nir_builder *))
 {
@@ -93,6 +151,7 @@ pectin_gpu_compute(struct mf_device *dev, const char *name, uint32_t width, void
    emit(&b);
    return b.shader;
 }
+#endif
 
 nir_def *pectin_gpu_gid(nir_builder *b) { return nir_channel(b, nir_load_global_invocation_id(b, 32), 0); }
 nir_def *pectin_gpu_lid(nir_builder *b) { return nir_channel(b, nir_load_local_invocation_id(b), 0); }
