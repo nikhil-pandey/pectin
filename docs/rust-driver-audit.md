@@ -46,6 +46,23 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Driver decisions after 3b4a9627
+
+| Native owner | Rust operation | Native responsibilities retained |
+| --- | --- | --- |
+| [RP1 header](../drivers/gpio/header.cpp) | [Inventory](../crates/driver-gpio/src/requests.rs), [I²C reply](../crates/driver-i2c/src/transaction.rs), [SPI limits and reply](../crates/driver-spi/src/ssi.rs) | Firmware target lookup, locks, register access, IRQ waits, GPIO selection and IOKit results |
+| [HDMI](../drivers/audio/hdmi_audio_bcm2712.cpp) and [IOAudio](../drivers/audio/hdmi_audio_iokit.cpp) | [Clock readback, LPCM admission, MAI, InfoFrame and DMA routing](../crates/driver-audio/src/stream.rs), [format enumeration](../crates/driver-audio/src/format.rs) and [PCM frames](../crates/driver-audio/src/volume.rs) | DMA ownership, HDMI ordering, ring stores, callback synchronization and macOS format publication |
+| [V3D service](../drivers/gpu/v3d_service.cpp) | [Client lifetimes and time accounting](../crates/driver-gpu/src/performance.rs), [queue status and waits](../crates/driver-gpu/src/queue.rs) | Clock reads, client lock, retain and release, IORegistry objects and waits |
+| [Display adapter](../crates/driver-display/native/direct.hpp) | [Framebuffer and scanout requests, tint and acquisition replies](../crates/driver-display/src/scanout/direct.rs) | Task references, presentation locks, mapping, failure rollback and method dispatch |
+| [HEVC service](../drivers/video/hevc_service.cpp) | [Request shapes, accepted and completed picture state and serial history](../crates/driver-hevc/src/session.rs) | Session lock, descriptor mapping, queue publication, memory barriers, waits and cancellation order |
+| [USB DMA](../drivers/usb/apple_usb_dma.cpp) | [Transfer clipping, physical page spans and buffer capacity](../crates/driver-usb/src/dma.rs) | Descriptor calls, physical translation, cache operations and native entry points |
+
+The legacy flip accepts an absent output. An acquisition caps the wait at 200,000 µs and exposes the
+handle only if the caller supplied a fifth word. The framebuffer query reports a generation and optionally
+the HDR white level. The direct protocol checks up to six input words, including unused positions.
+The [driver link checks](rust-ffi.md#current-interfaces) cover both diagnostic configurations. Keep the
+[reserved-register warning](issues/open/082-reserved-register.md) open.
+
 ## What the builds select
 
 | Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |

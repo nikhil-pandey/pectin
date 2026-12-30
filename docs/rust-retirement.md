@@ -81,6 +81,52 @@ uses IOKit. Verify hardware submission, completion and readback separately.
 The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
 after the entire code migration and host integration.
 
+### Driver and graphics changes after 3b4a9627
+
+- The [header service](../drivers/gpio/header.cpp) consumes the I²C and SPI transfer results directly.
+  The two [divisor assertions](../tests/drivers/header_test.cpp) now inspect the rate programmed by a real
+  Rust exchange against the simulated controller. All original controller headers still compile in the
+  C++ comparison. The [audio adapter](../crates/driver-audio/native/format.hpp) consumes a single stream plan.
+  The [driver inventory](rust-ffi.md#current-interfaces) separates retired names from comparison consumers.
+- Keep both native [HEVC session](../drivers/video/hevc_service.cpp) and [USB DMA](../drivers/usb/apple_usb_dma.cpp)
+  references. Both synthetic driver variants select the eight new entry points. Rebuild both sides
+  of the HEVC admission interface together. Check waits, cancellation and failed references during
+  decoding, then USB mapping at page boundaries on the reference board.
+- The [Rust GPU command](../crates/tools-gpu-test/README.md) owns the backend and watchdog startup.
+  Keep the native launcher, the signal probe and the independent command decoder. The compiler's comparison
+  build retains the plane bindings, attribute, imageblock and sampler operations used by the native fixtures.
+  The production renderer uses the shared Rust layout and compiler modules.
+- The [compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) dropped the step callback
+  for stage translation and the draw texture trace callback. The join no longer calls the separate
+  memory-write query. Keep that query for external native consumers, and check creation failures and
+  asynchronous publication against the retained compiler.
+- Only the comparison archives expose the separate block and row plans, plane transforms, `mfrp_zs_pitch`,
+  `mfrp_s8_pitch` and `mfrp_format_resolves`. Retain them for the [transfer fixture](../tests/graphics/test_transfer.c),
+  [depth and stencil fixture](../tests/graphics/test_depth_stencil.c) and original encoder.
+  Two standalone vertex and glass imports and three fixed shader compiler wrappers left production.
+  Verify the 29 pinned programs before publishing the header.
+- Link the [eight Metal support files](../crates/graphics-metal/native/renderer/) directly from the
+  source tree. All eight match the former generated inputs. Keep them in the installer key alongside
+  [renderer linking](../crates/graphics-metal/src/renderer.rs) and the fixed shader compiler.
+- The [shader adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) lost six Darwin synchronization
+  wrappers and five cache helpers. Retain its SDK constants, inode projections and object lifetimes.
+  Darwin dropped 15 stream wrappers. The [stream adapter](../crates/graphics-compositor/native/stream_abi.c)
+  still supplies initialized locks. Keep the Linux fixture macros and both reference implementations.
+  Include [cache file handling](../crates/graphics-v3d/src/shader/files.rs) and
+  [worker scheduling](../crates/graphics-compositor/src/stream_ffi/startup/priority.rs) in the runtime source key.
+  Verify concurrent cache publication, worker wakeups and teardown before retirement.
+- The [VideoToolbox manifest](../crates/hevc-videotoolbox/Cargo.toml) and
+  [Bazel provider](../crates/hevc-videotoolbox/BUILD.bazel) now select the decoder and layout only for ARM64 production.
+  In both Cargo modes the ARM64 Darwin archive contains both objects and the Intel archive contains neither.
+  Keep both dependencies for the session comparison target on either architecture.
+- The offline [Metal reader, logo encoder and CABAC generator](tools.md) build separately. Exclude their
+  sources and the GPU diagnostic backend from the [runtime key](../crates/tools-installer/src/source_key.rs). Keep the
+  shared digest helper, generated tables and production headers in the key. No new third-party code or
+  dependencies were added. Preserve the HM and Metal format credits.
+- The [current build evidence](rust-migration.md#driver-requests-shader-bindings-and-offline-tools) covers
+  compilation, links and static inspection. Repeat the native and Rust comparisons, output checks and
+  signed bundle verification before retirement. Keep every hardware gate open.
+
 ### Changes after 34a6d31
 
 See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons) and
@@ -417,7 +463,7 @@ test input. Changing the original file alone cannot update it.
 | `graphics/compiler/air2nir.c` | Dormant · `graphics-air` | At `99eef0a`, Rust took both public entries. The [adapter](../crates/graphics-air/native/air_entry_abi.c) supplies Mesa graph access. Retain the LLVM cleanup pass and compare serialized NIR. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Comparison · `graphics-air` | `zstd_parity.c` includes it. Check library imports and compatibility results before changing exports. | Check shader compilation and cache reload. |
 | `graphics/compiler/mfcs.c` | Comparison · `graphics-compiler` | [Compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) builds into `libair2nir.a`. Retain private includes such as [TMU](../tests/graphics/test_tmu_nir.c) and separate parity fragments. Review locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
-| `graphics/compositor/stream.c` | Comparison · `graphics-compositor` | Keep both stream targets and C ThreadSanitizer coverage. `stream_abi.c` owns native locks and Mach operations. Rust starts the worker. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |
+| `graphics/compositor/stream.c` | Comparison · `graphics-compositor` | Keep both stream targets and C ThreadSanitizer coverage. `stream_abi.c` owns native lock storage. Rust manages Mach policy, synchronization and worker startup. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |
 | `graphics/compositor/mfws.c` | Comparison · `graphics-compositor` | At `e2368fe` production and shared jobs switched to the [crate adapter](../crates/graphics-compositor/native/compositor_abi.c). Color and failure comparisons still include the original. | Exercise scaling, damage, multiple displays and recovery. |
 | `tools/graphics/gpu_test/gpu_test.c` | Comparison · `tools-gpu-test` | Compare both launchers’ offline logs and fresh CLIF dumps. The [tool build](../crates/tools-gpu-test/native/build.sh) needs [command_decoder.c](../tests/graphics/command_decoder.c), native signal recovery and Mesa records. | Run without `--offline` and check readback, counters and watchdog. |
 

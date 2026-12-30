@@ -30,6 +30,65 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Graphics operations after 3b4a9627
+
+The [compiler](../crates/graphics-compiler/README.md) now selects sampler and TMU operands, workgroup and
+imageblock operations, scalar guards, cleanup steps and render attribute decisions in Rust.
+The [template driver](../crates/graphics-compiler/src/render_ffi/translation/storage.rs) handles stage
+packing, restore, reset and cache publication. The [resource writer](issues/fixed/046-air-cache-padding.md)
+keeps the initialized padding consumed by the cache. Rust also selects disabled-rasterization positions,
+pipeline input errors, compute submission and render completion diagnostics and draw cleanup order.
+The eight input messages and four completion messages match the retained format strings. Native code
+still reads Mesa objects and calls the generated builders. Eight native fixtures linked against local
+platform shims. Nineteen direct consumers of the original compiler passed syntax checks.
+
+[Compute creation](../crates/graphics-compiler/src/compiler_ffi/creation.rs) and
+[variant insertion](../crates/graphics-compiler/src/compiler_ffi/cache.rs) keep failure records in the cache.
+The [render pipeline](../crates/graphics-compiler/src/render_ffi/lifetime.rs) distinguishes creators
+from queued references. The last creator unlinks the pipeline before dropping its claim. Both
+[translation](../crates/graphics-compiler/src/render_ffi/translation.rs) and
+[variant compilation](../crates/graphics-compiler/src/render_ffi/variants.rs) publish results and
+diagnostics before waking waiters. The native worker still provides the thread and priority operations.
+[Draw binding](../crates/graphics-compiler/src/pass_ffi/draw.rs) formats missing vertex and changed
+texture errors. Compute binding reports unsupported texture formats before installation. A join reads
+both atomic flags under the lock, then Rust combines them with the texture masks and fixed position.
+Review the unchanged early release of unpublished pipelines after mutex and condition initialization.
+
+The [Metal selector map](../crates/graphics-metal/README.md#device-source-map) now includes feature and
+memory limits, pipeline eligibility, stage inputs, resource registration and attachment slice selection.
+The [shared layout](../crates/graphics-layout/src/binding.rs) owns the 184-byte texture record and plane
+transformations. The Objective-C bridge keeps descriptor reads, GPU mappings, object lifetimes and errors.
+Track [concurrent compute diagnostics](issues/open/131-metal-compute-diagnostics.md) separately.
+
+The [transfer planner](../crates/graphics-metal/src/transfer.rs) selects compressed rows and mips,
+calculates TFU requests and splits copy and fill grids. Both the compiler and Metal use the
+[same 49 render formats](../crates/graphics-layout/src/image.rs). The vertex and glass decoders each
+consume both input ranges in a single call. The native methods still synchronize mappings, issue
+GPU work and preserve the first command error.
+
+The [fixed shader tool](../crates/graphics-metal/src/nir/compiler.rs) selects the stage keys, manages
+the compiler and translates ten uniform kinds. The [adapter](../crates/graphics-metal/native/fixed.c)
+keeps the private Mesa fields, generated builders and VPM layout. Check all 29 shader pins again on
+the build Mac. The [renderer](../crates/graphics-metal/src/renderer.rs) uses three freestanding headers
+and five TAPI stubs directly. Both Darwin architectures, with and without diagnostics, linked with
+`_OBJC_CLASS_$_PectinV3DDevice` as the only public definition. External libraries still used dynamic lookup.
+
+The [shader cache](../crates/graphics-v3d/src/shader/files.rs) checks the effective owner, file type and
+permissions, keeps the same descriptor through the read and publishes only after both writes and close
+succeed. Failed writes, closes and renames remove the temporary file. The SDK still selects the inode ABI
+and no-follow flags. [Rust](../crates/graphics-v3d/src/shader/sys.rs) reads the first UUID command from
+the loaded image and drains the writer before freeing the stationary lock and queue storage.
+
+[Stream scheduling](../crates/graphics-compositor/src/stream_ffi/startup/priority.rs) preserves best-effort
+Mach policy updates. Rust manages the semaphore, clock and completion waits. The native entries run the
+[replay and tint loops](rust-ffi.md#current-interfaces). Both Darwin architectures retained all 14 system
+imports for the moved stream operations. The C and Rust stream comparison links each used 40 external names.
+
+The [GPU diagnostic backend](../crates/graphics-v3d/src/diagnostic/device.rs) keeps allocation, teardown
+and the live and offline clients together. C retains reporting and the fault probe. The Rust launcher no
+longer needs nine C exports used by the independent C comparison.
+See the [interface inventory](rust-ffi.md#current-interfaces).
+
 ## Scope and counts
 
 | Source at `78de17a` | Files | Selected definitions | Retained comparisons | Other definitions | Total |
@@ -63,7 +122,8 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 1. Parse all 43 C and three C++ translation units. Also parse `device.m` to collect the definitions in its includes.
    Use Apple Clang 21 on ARM64 with the [graphics flags](../graphics/flags.sh), diagnostics off,
    [Mesa and LLVM include paths](../graphics/build.sh),
-   [plug-in includes](../graphics/metal/build.py) and [pinned WebKit headers](../media/hevc/spi/HEADERS.sha).
+   [plug-in includes](../crates/graphics-metal/native/renderer/include/) and
+   [pinned WebKit headers](../media/hevc/spi/HEADERS.sha).
    Use C++17 for LLVM passes and C++20 for the retained Metal tools. Select the native inputs named by the
    [graphics build](../graphics/build.sh), [bundle link](../graphics/metal/build.py),
    [GPU tool](../crates/tools-gpu-test/native/build.sh), [CPU tool](../crates/tools-cpu-translate/BUILD.bazel)
@@ -518,7 +578,7 @@ addresses stationary through retirement. The temporary UIF descriptor need only 
 At `cf01bba`, [setup](../crates/graphics-compositor/src/runtime_ffi.rs) began publishing the first attempt
 before attaching the client and allocating all three streams per slot. The user cache remains optional.
 An explicitly supplied cache must succeed. Native code owns the lock, log files and stable slot addresses.
-The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains platform synchronization.
+The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains initialized lock storage.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 
 At `9e941f7`, the [two built-in backends](../crates/graphics-v3d/src/abi.rs) gained direct Rust dispatch.
@@ -653,9 +713,9 @@ at the baseline included these distinct interfaces.
 | Owner | Definitions | Keep at the interface and inspect separately |
 | --- | ---: | --- |
 | [graphics-air](../crates/graphics-air/native/) | 242 | `air_math_abi.c` (208) and `air_nir_abi.c` (34) expose inline builders and generated opcodes. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
-| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). Keep `pectin_v3d_draw_info` with private Mesa records. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. Separate cache file acceptance and publication in `pectin_shader_directory`, `pectin_shader_open` and `pectin_shader_write` from SDK calls. Preserve permissions, symlink handling and atomic rename. |
-| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep SDK lock, semaphore, pthread and Mach storage native. Review `fixed_priority`, `set_priority` and `start_thread` for priority and worker settings. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
-| [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47). Keep private uniform enums, allocation and generated builders native. Review stage choices in `pectin_fixed_compile` and preserve the `binding` IDs and [29 program hashes](../graphics/metal/shaders/programs.sha256). |
+| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). Keep `pectin_v3d_draw_info` with private Mesa records. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
+| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
+| [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
 | [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](../tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
 | [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |

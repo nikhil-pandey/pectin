@@ -37,7 +37,7 @@ The [host command](../crates/tools-image-builder/src/main.rs) accepts eleven lit
 the command bytes. Compare the full block, 32-bit slot, suffix and rejections against Python. Only the block is an
 image payload. Stage 1 uses the slot and suffix to enable serial logging when a working UART is selected for verbose
 output. Keep [runtime verification](../tests/runtime.py) checking the command recovered from the final image.
-The [installer source key](../tools/prepare/prepare.py) now includes the Rust producer.
+The [installer source key](../crates/tools-installer/src/source_key.rs) now includes the Rust producer.
 
 ### Image layout and device tree
 
@@ -159,6 +159,18 @@ uncatchable signals remain outside that guarantee.
 
 ## Source map
 
+After `3b4a9627`, two [offline graphics commands](tools.md) began building their Rust executables
+locally with Bazelisk. The [AppKit launcher](../tools/graphics/boot_logo.swift) supplies the pixels and
+publishes the finished file. The [Python launcher](../tools/graphics/metallib.py) retains the format
+notes and forwards arguments in the caller's working directory. Both Rust programs linked for ARM64
+and Intel Darwin. AppKit compilation and output comparisons are pending. The installer excludes the
+two offline sources from the runtime key and still tracks the common shader digest helper.
+
+The [HEVC launcher](../tools/hevc/contexts.py) retains the Python function and command line. Rust checks
+the HM-16.22 digest before running the Clang preprocessor, then selects 154 rows from 28 table ranges.
+The generator is excluded from the runtime key. The table, license and Rust emitter remain inputs.
+The original HM header was unavailable for an output comparison.
+
 At `15eaedfa`, the [host converter](../crates/tools-cpu-translate/README.md) dropped the
 [C stream adapter](../crates/tools-cpu-translate/native/host_abi.c) from its Bazel link and the runtime key.
 The [Rust bindings](../crates/tools-cpu-translate/src/ffi.rs) use the standard streams from each platform's
@@ -202,10 +214,10 @@ manual profile's extra signature records.
 | --- | --- | --- |
 | `third_party/{mesa,llvm,tf-a}/build.sh` | Keep recipes, patches and pins in [third_party](../third_party/). Match [installer downloads](../tools/prepare/sources.py), including optional Intel LLVM inputs. | Rebuild with identical inputs. Check Mesa libraries and flags, Intel LLVM archive and TF-A `bl31.bin`. |
 | `graphics/build.sh`, `graphics/flags.sh`, `crates/tools-gpu-test/native/build.sh` | Bazel actions in the graphics owners and `tools-gpu-test` build the native adapters, LLVM passes, Mesa decoder and Rust archives for the requested architectures. | `make test-graphics` and [GPU diagnostic](../crates/tools-gpu-test/README.md) offline, then the physical GPU |
-| `graphics/metal/shaders/link.py`, `graphics/metal/build.py`, `graphics/metal/notices.py` | Extend [graphics-metal](../crates/graphics-metal/README.md). Keep the existing fixed compiler and slice converter. Generate headers, link slices, add notices, sign, then verify. | [Seven shader tests](../tests/graphics/test_shaders.py), all 29 program pins, [notice tests](../tests/test_notices.py), `make test-slice test-metal test-metal-intel` and the signed bundle |
+| `graphics/metal/shaders/link.py`, `graphics/metal/build.py`, `graphics/metal/notices.py` | [Rust](../crates/graphics-metal/README.md#build-tools) compiles fixed programs and links, stages and merges the slices. Python checks WebKit headers, invokes Bazel, signs and verifies. | [Seven shader tests](../tests/graphics/test_shaders.py), all 29 program pins, [notice tests](../tests/test_notices.py), `make test-slice test-metal test-metal-intel` and the signed bundle |
 | `tools/rosetta/adapt.py`, `libraries.py` | Keep host orchestration outside the freestanding `rosetta-hook`. The [standalone command](rosetta.md#existing-installations) also uses the installer's restore and progress helpers. | Compare translator files, links, signatures, Intel libraries and cached translations. Exercise both Intel selections and run Intel apps on the Pi. |
-| `tools/graphics/boot_logo.swift` | Keep AppKit drawing on macOS. Move palette and run encoding into `tools-image-builder` when changing the [generator](tools.md#regenerate-the-boot-logo). | Compare the 336 × 224 RLE output on identical pixels and check its placement in the first `0x6000` image bytes. |
-| `tools/graphics/metallib.py`, `tools/hevc/contexts.py` | Keep the offline library reader separate from the runtime. Keep the CABAC generator with the HEVC table owner. | Compare list, slices, extract and extract-all on local archives. Regenerate [cabac.h](../media/hevc/lib/cabac.h) from the pinned HM header with Clang. `make test-hevc` exercises generated data. |
+| `tools/graphics/boot_logo.swift` | AppKit draws the SVG. [Rust](../crates/tools-image-builder/src/logo.rs) validates pixels and encodes the palette and runs. | Compare the 336 × 224 RLE output on identical pixels and check its placement in the first `0x6000` image bytes. |
+| `tools/graphics/metallib.py`, `tools/hevc/contexts.py` | The [Rust archive reader](../crates/graphics-metal/src/archive.rs) builds separately from the runtime. The [offline CABAC generator](../crates/hevc-bitstream/src/generate_contexts.rs) now lives with the Rust bitstream emitter. | Compare list, slices, extract and extract-all on local archives. Regenerate [cabac.h](../media/hevc/lib/cabac.h) from the pinned HM header with Clang. `make test-hevc` exercises generated data. |
 | `tools/storage/boot/pectin-boot`, `setup.sh` | This [optional Pi command](../tools/storage/boot/README.md) has its own installation and permission model. Preserve explicit setup, drive selection and unprivileged inspection. | [Boot tests](../tests/test_boot.py) redirect shell paths in temporary copies. Use test-only wiring for Rust. Check selection, clones, stale mounts and uninstall on the Pi. |
 | `crates/tools-lab/prepare.py`, `src/sample.sh`, `recovery/{init,lease,pctl-recovery}` | [tools-lab](../crates/tools-lab/README.md) already owns the controller. At the baseline, Python assembles recovery, the sampler runs on macOS and the other scripts run in Linux recovery. Recheck the current owner before starting. | The baseline `:tests` suite is lint and formatting only. Verify image contents, sample parsing, DHCP recovery, status, staging, rollback and one-time boot separately. |
 
@@ -215,8 +227,12 @@ At `bf127a0` the [Rust host tool](../crates/graphics-metal/src/bundle.rs) create
 plist and 14 notice sections. The [registry](../graphics/metal/notices.py) supplies ordered titles and
 input paths. An independent Python verifier remains available on prebuilt installs. Both default and
 release builds produced the same 794-byte plist and 120,360-byte notices as `126a1bf`. The [bundle
-builder](../graphics/metal/build.py) still merges the slices before signing and verifying the whole
-bundle. These checks only covered the unsigned resources.
+builder](../graphics/metal/build.py) now delegates the slice links, freshness checks and architecture
+verification to the [Rust renderer tool](../crates/graphics-metal/src/renderer.rs) before signing and
+verifying the whole bundle. The three headers and five TAPI stubs in the
+[Metal crate](../crates/graphics-metal/native/renderer/) match the former Python strings byte for byte.
+The link uses the same stub order and exports only the principal class. Check the complete signed
+bundle on macOS.
 
 ### Fixed Metal programs
 
@@ -227,9 +243,13 @@ record. It checks all names, descriptors and limits before replacing the header 
 Both installer settings include the Rust linker and manifest and exclude the
 [Python reference](../graphics/metal/shaders/link.py).
 
-The local Mesa build verified all 29 hashes unchanged. The 11 JSON groups matched the prior compiler across
+At that revision the local Mesa build verified all 29 hashes unchanged. The 11 JSON groups matched the prior compiler across
 31,056 bytes. The 42,701-byte header matched the reference and defines 11,296 resident bytes. Both Objective-C
 architectures compiled against the Rust-generated header with diagnostics disabled and enabled.
+
+After `3b4a9627`, [Rust](../crates/graphics-metal/src/nir/compiler.rs) now selects the compiler keys and
+translates the ten supported uniforms directly. The rebuilt host tool linked against Mesa. Generating
+and comparing the 29 pinned programs is still pending for this revision.
 
 ## Installer and drive safety
 
@@ -310,6 +330,13 @@ original arguments still occurs at the boot record step. Confirm byte parity wit
 in the full 26B131 build.
 
 ### Runtime source key
+
+After `3b4a9627`, the [installer command](../crates/tools-installer/src/source_key.rs) took over the source
+key for builds with and without Intel apps. The [launcher](../tools/prepare/prepare.py) retains the build
+lock, receipt, prebuilt verification and publication. The command streams the original path and content
+sequence into the existing host SHA-256 tool. Static comparison matched all 59 source roots in order
+and all 174 exact exclusions after the offline tool changes. The Rust selector itself is a new input.
+Recheck output equivalence with the same source bytes when command execution resumes.
 
 At `bea2754e` both Intel settings read 1,341 inputs, including 875 crate files. Neither includes the
 host stream adapter, EL1 bindings, six superseded translation headers or the four direct CPU test sources.
@@ -423,7 +450,7 @@ at `6a50233` leaves the runtime key unchanged from `58f8b5a`.
 
 At `750e2e9` both Intel settings read 1,292 sources for 26B131. Each includes the
 [compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) and excludes all 38 original C paths.
-The [bundle builder](../graphics/metal/build.py) checks the adapter and its headers for freshness.
+The [renderer tool](../crates/graphics-metal/src/renderer.rs) checks the adapter and its headers for freshness.
 Rebuild and verify the signed bundle before qualifying the release.
 
 At `358342c` both 26B131 keys read 1,285 files. The [SMC directory](../crates/driver-sensors/src/smc.rs),

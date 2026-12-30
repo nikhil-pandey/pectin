@@ -10,19 +10,23 @@ Run the examples from the repository root. The table shows which tools run on th
 | Find, inspect or mount BOOT | [pectin-boot](../tools/storage/boot/README.md) on the Pi | List drives or read status without setup. Select a drive or use the current macOS drive. Mounting requires explicit setup. |
 | Translate kernel instructions | [Host converter](../crates/tools-cpu-translate/README.md) on the build Mac | Translate file-backed instruction spans during the kernel build. |
 | Generate power button driver bindings | [Kernel build tool](../crates/tools-kernel-pack/README.md) on the build Mac | Check IOHIDEventService overrides against AppleVirtualPlatformButtons, then generate the driver linker script and slot header. Linux can generate compile-only placeholders. |
-| Prepare the GPT, BOOT files and write plan | [Installer tool](../crates/tools-installer/README.md) on the build Mac | Generate both GPT copies, bind BOOT to the system UUID, apply logging, serial console and fan choices, and order the drive writes. |
+| Fingerprint runtime sources and prepare the GPT, BOOT files and write plan | [Installer tool](../crates/tools-installer/README.md) on the build Mac | Generate both GPT copies, bind BOOT to the system UUID, apply logging, serial console and fan choices, and order the drive writes. |
 | Prepare the Apple device tree | [Device tree builder](../crates/tools-device-tree/README.md) on the build Mac | Apply board settings and locate each property for Stage 1. |
 | Pack the boot image | [Image builder](../crates/tools-image-builder/README.md) on the build Mac | Encode the 26B131 boot record, write the radio handoffs, reserve the serial slot, generate transfer instructions and stream aligned payloads. |
 | Adapt Rosetta 2 | [adapt.py](../tools/rosetta/adapt.py) on the Mac | The kernel build and the installer use it to prepare [Intel app support](rosetta.md). |
 | Prepare the Intel system libraries | [libraries.py](../tools/rosetta/libraries.py) on the Mac | Makes the `Rosetta` folder for an [existing installation](rosetta.md#existing-installations). |
-| Regenerate the boot logo | [boot_logo.swift](../tools/graphics/boot_logo.swift) on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |
-| Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the arm64e intermediate. |
-| Inspect a Metal library | [metallib.py](../tools/graphics/metallib.py) with Python 3 | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
+| Regenerate the boot logo | [boot_logo.swift](../tools/graphics/boot_logo.swift) with AppKit and Bazelisk on the Mac | Convert the [SVG wordmark](../assets/pectin.svg) to the boot image format. |
+| Build Metal shaders and slices | [Metal build tools](../crates/graphics-metal/README.md) on the build Mac | The graphics build runs `compile-fixed` for V3D programs and `prepare-slice` for the renderer links, resources, arm64e intermediate and universal merge. |
+| Inspect a Metal library | [metallib.py](../tools/graphics/metallib.py) with Python 3 and Bazelisk | Lists functions or architecture slices. Extraction writes files to the destination you choose. |
+| Generate HEVC context tables | [contexts.py](../tools/hevc/contexts.py) with Python 3, Bazelisk and Clang | The [Rust generator](../crates/hevc-bitstream/README.md) checks the pinned HM-16.22 header and writes 154 CABAC rows to standard output. |
 | Examine V3D command generation | [GPU test](../crates/tools-gpu-test/README.md) | The compiled test validates jobs on a Mac with `--offline`. Hardware mode submits jobs to the Pi GPU. |
 
 ## Regenerate the boot logo
 
 Edit [assets/pectin.svg](../assets/pectin.svg) on its opaque 3:2 canvas, then run `xcrun swift tools/graphics/boot_logo.swift`. The command replaces [platform/bcm2712/pectin.rle](../platform/bcm2712/pectin.rle) with a 336 × 224 image. Commit both files together. Manual and installer builds embed the RLE file directly.
+
+The command builds [`//crates/tools-image-builder:boot-logo`](../crates/tools-image-builder/src/logo.rs)
+locally. AppKit draws the pixels. Rust checks opacity and encodes the palette and runs.
 
 ## Inspect a Metal library
 
@@ -34,6 +38,10 @@ python3 tools/graphics/metallib.py slices path/to/library.metallib
 ```
 
 `list` prints each function's name, shader type and size. `slices` reports the architectures in a multi-architecture file. A single-library file can produce no slice output.
+
+The launcher builds [`//crates/graphics-metal:metallib`](../crates/graphics-metal/src/archive.rs) locally.
+Use `extract FILE NAME OUT.bc` for one function or `extract-all FILE DIRECTORY` for all bitcode and type files.
+Extraction uses `/usr/bin/shasum` to check embedded hashes. Bulk extraction rejects names containing a slash.
 
 ## Contributing a tool
 
