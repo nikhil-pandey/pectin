@@ -179,7 +179,7 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 | `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and initial CHRP v2 bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
 | `kernel/pack.py` | `tools-device-tree` plans the patch fields. `tools-image-builder` plans memory reservations and renders Stage 1. Rust writes both radio records. Separate trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
-| `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
+| `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | [Rust](../crates/tools-kernel-pack/README.md) resolves the power button bindings. [Python](../kernel/interfaces/bindings.py) still reads symbols and tables and checks [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
 | `kernel/interfaces/build.py`, `apple_usb.py`, `host_kext.py`, `kernel/patch.py` | `tools-kernel-pack` builds freestanding objects and applies verified changes to the working copy. Keep the translated reference separate from the EL1-bound input. | [USB import tests](../tests/test_apple_usb.py), [host kext tests](../tests/test_host_kext.py), driver suites and intermediate image comparisons |
 | `kernel/build.py`, `tools/freestanding.py` | Keep top-level assembly in `tools-image-builder`. Give Bazel the compile and link steps. Preserve code checks shared by EL1, EL2 and the Rosetta hook as each caller moves. | Compare architecture, ABI, symbol and instruction checks, including EL2's distinct x18 rule. Run [CPU tests](../tests/cpu/run.py) and both runtime builds. |
 
@@ -268,6 +268,16 @@ the installer but publishes no authenticated runtime or standalone installer gen
 for explicit `--runtime`. Use [the installer build](../tools/prepare/README.md#other-commands) to create real
 receipts. [Manual builds](../Makefile) clear them. Review the [distribution terms](runtime.md#runtime-distribution)
 and [host checks](rust-migration.md#graphics-layout-and-display-inputs) before packaging a replacement.
+
+### Power button bindings
+
+At `7cbaeff`, the [driver build](../kernel/interfaces/build.py) uses the [Rust generator](../crates/tools-kernel-pack/src/power_button.rs)
+for IOHIDEventService. The generator checks the ordered symbol list, both table lengths, all five overrides
+and the three standard slots when present. Python reads the kernel and writes both generated files.
+Both synthetic driver links produced the same 649-byte script, 487-byte header and complete ELF as
+`7cf0112`. The [Python generator](../kernel/interfaces/gen_pwrbtn_kpi.py) remains for comparison.
+Both installer keys include the new tool and exclude the reference. Compare real slot values against
+the verified 26B131 input before using the result on hardware.
 
 ### Radio records
 

@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#governor-reports-radio-records-and-ethernet-startup)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#camera-descriptors-serial-service-and-kernel-build-tools)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`4d547ee`](#governor-reports-radio-records-and-ethernet-startup) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`d43c94f`](#camera-descriptors-serial-service-and-kernel-build-tools) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 54 packages and 682 Rust files, including tests |
-| Local builds | [Linux ARM64](#governor-reports-radio-records-and-ethernet-startup) built 380 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 55 packages and 686 Rust files, including tests |
+| Local builds | [Linux ARM64](#camera-descriptors-serial-service-and-kernel-build-tools) built 383 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [458 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 418. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -80,13 +80,13 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
 | 11–12 | Fan startup, PWM polling and registry reports, sensors, shared RTC and display mailbox channel, calendar writes, battery reports, button sampling and HID events, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
-| 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
+| 13–15 | GPIO events, header buses, target discovery, PL011 FIFO service, NVRAM, journals, kernel runtime, USB, Ethernet PHY and queue operations and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe initialization, administration, host memory, polling, requests, completion, shutdown and trim, SD initialization, tuning, recovery, partition reads, raw and mapped I/O | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
 | 18 | EDID blocks and mode lists, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache spans, overlap, paired completion, utilization and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO discovery and backplane reads, scan and join, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
 | 20 | Fixed shader compilation, layout and pin verification, arm64e packaging, heap placement, shader library lookup, texture layout, sampling and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
-| 21 | Host instruction conversion, boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
+| 21 | Host instruction conversion, power button bindings, radio and boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
@@ -276,6 +276,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Keep prompt wakeups outside the borrow of the command list and preserve failure order in shader passes.
 - [x] Switch the [compiler build](../graphics/build.sh) to the crate adapter and verify the 38 original source paths.
 - [x] Integrate [firmware and Ethernet](#firmware-ethernet-and-windowserver), lock the worker probes and compare hosted and freestanding exports.
+- [x] Build [UVC descriptors, serial service and driver bindings](#camera-descriptors-serial-service-and-kernel-build-tools)
+      in Rust. Compare both synthetic power button links and preserve native device ownership.
 - [x] Move [CPU reporting, radio records and Ethernet startup](#governor-reports-radio-records-and-ethernet-startup)
       into Rust. Check the linked ARM64 symbols in both diagnostic modes.
 - [x] Close the [shader callback routes](#shader-callbacks-and-metal-event-handling) in the compositor,
@@ -425,7 +427,7 @@ flowchart TD
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
     Identity --> Replies["12 · Memory and version replies, shared firmware reader"]
     Replies --> Code
-    Identity --> Header["13 · Expansion header<br/>GPIO, UART, I²C and SPI"]
+    Identity --> Header["13 · Expansion header<br/>GPIO, UART FIFO service, I²C and SPI"]
     Header --> UartQueue["13 · Queue cursors and software flow control"]
     Header --> Edges["13 · GPIO edge counts and collection"]
     Edges --> Code
@@ -438,14 +440,14 @@ flowchart TD
     KernelPolicy --> JournalEdits["14 · Journal reads, swaps and erasures"]
     JournalEdits --> Code
     KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
-    Connectivity --> PhyEvents["15 · Ethernet MDIO, startup, recovery and link transitions"]
+    Connectivity --> PhyEvents["15 · Ethernet MDIO, startup, transmission, recovery and link transitions"]
     PhyEvents --> Code
     Connectivity --> HciBoot["15 · Bluetooth upload records and replies"]
     HciBoot --> Code
     Connectivity --> Board["11–15 · Sensors, ACT startup and blinking, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
     Media --> I2cTiming
-    Media --> UvcPayload["16 · UVC control and bulk payload copies"]
+    Media --> UvcPayload["16 · UVC descriptors, controls and bulk payload copies"]
     UvcPayload --> Code
     Media --> AudioWords["16 · HDMI rates, buffer bounds and clock recovery"]
     AudioWords --> Code
@@ -485,6 +487,8 @@ flowchart TD
     PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Direct Rust job sharing and surface damage"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
+    Resources --> ButtonBuild["21 · Power button addresses and vtable slots"]
+    ButtonBuild --> Code
     BootArgs --> ImageLayout["21 · IM4P extraction, radio records, boot reservations and Stage 1 source"]
     ImageLayout --> DeviceTree["21 · Apple tree, Stage 1 patch locations and identity fields"]
     DeviceTree --> Bank["21 · Initial CHRP v2 bank"]
@@ -547,7 +551,7 @@ flowchart TD
     class ClockWrites,Channel,PhyEvents,HciBoot,Deallocate,CardRecovery integrated
     class StationReports,EncoderPlan,DrawRoom,CloseBatch,PairClear,CompositorJobs,Comparisons integrated
     class C,Fan,RTC,Power,Identity,Header,KernelPolicy,Connectivity integrated
-    class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs integrated
+    class Board,Media,Disks,Drivers,Radio,MetalTools,MetalTexture,BootArgs,ButtonBuild integrated
     class Grid,UartQueue,RadioBoot,Skywalk integrated
     class Damage,Views,Targets,JournalEdits,ImageLayout,DeviceTree,SharedPitch,PipelinePlans integrated
     class CpuOps,Samples,Replies,Blits,Bank,Settings integrated
@@ -880,6 +884,8 @@ applicable target checks and retirement.
 flowchart TD
     Installer[Installer or manual build] --> Translate["Host instruction translation<br/>Original host.c retired · Pi N/A"]
     Installer --> Fingerprint[Runtime source key excluding comparison and test files]
+    Installer --> ButtonBuild[Power button addresses and vtable checks]
+    ButtonBuild --> ButtonDriver
     Translate -.-> HostStdio[Stream I/O and error status]
     Translate --> A76[Shared Cortex-A76 instruction selection]
     EL1 --> A76
@@ -965,8 +971,8 @@ flowchart TD
     I2c --> BusIo[Register access and interrupt waits]
     Spi --> BusIo
     Drivers --> SerialDriver[PL011 and IOSerialFamily]
-    SerialDriver --> SerialQueue[Native UART storage, FIFO and lock]
-    SerialQueue --> QueuePolicy[Queue cursors, XON and XOFF, transmit readiness]
+    SerialDriver --> SerialQueue[Native queue storage, register access and lock]
+    SerialQueue --> QueuePolicy[FIFO service, flow control and interrupt mask]
     SerialDriver --> Line[UART divisor, framing, receive events and queue flags]
     SerialDriver -.-> SerialAbi[UART line interface]
     Drivers --> Nvram[IONVRAMController]
@@ -1021,11 +1027,11 @@ flowchart TD
     NvStore --> BoardKeys[Board identity derivation]
     Drivers --> NativeTask[Native process name matching]
     PciRoute --> ConfigBytes[Whole PCI reads, masked writes and controller lookup]
-    Ethernet --> RingsGem[Ring startup, transmit chains, receive batches and missed starts]
+    Ethernet --> RingsGem[Ring startup, transmit publication, receive batches and missed starts]
     Bluetooth --> BlueTool[Probe replies and chip publication]
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
     CameraPolicy -->|Direct Rust call| BusTiming
-    CameraPolicy --> UvcPayload[Bounded UVC control and bulk payload copies]
+    CameraPolicy --> UvcPayload[UVC templates, port identity and bounded payload copies]
     Drivers --> HdmiAudio[Stream formats, speaker masks, buffer bounds and transport]
     HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
     Drivers --> CodecPolicy[Identity, two-pass mapping and submission checks]
@@ -1405,7 +1411,7 @@ flowchart TD
     class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm,FanStart,FanReport integrated
     class DriveGpt,FloatInputs,PollSample,ClockGuard,GpioEvents,RenderAttachments integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
-    class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
+    class Governor,Rates,TimeAtRate,Rails,Button,ButtonBuild,Key integrated
     class BoardRevision,ChipRevision integrated
     class Requests,I2c,Spi,Line,QueuePolicy,RadioFirmware,HcdDescriptor,TileGrid integrated
     class NvBank,StoreGpt,Journal,StoreCrc,IoPages,Discovery,RootActions,AddonResult integrated
@@ -2829,10 +2835,10 @@ wrapper checks for an empty queue before calling `receiveEvent`.
 **Driver interfaces.** The [RP1 driver](../drivers/gpio/header.cpp) checks the IOKit argument sizes before
 calling the [GPIO adapter](../crates/driver-gpio/native/requests.hpp). Rust checks the controller and user
 permissions, then borrows the 40-byte [request header](../drivers/gpio/RP1IO.h) to validate the fields.
-C++ retains pin ownership. The [UART driver](../drivers/serial/pl011.cpp) passes line settings, receive samples
-and queue dimensions by value through the [line adapter](../crates/driver-serial/native/line.hpp). The driver
-retains hardware flow control, receive throttling and PL011 programming. Rust handles queue cursors, received
-XON/XOFF and transmit readiness. See the [serial comparison](#integration-and-test-record).
+C++ retains pin ownership. The [UART driver](../drivers/serial/pl011.cpp) lends both queues under its port
+lock through the [line adapter](../crates/driver-serial/native/line.hpp). The [Rust pump](../crates/driver-serial/src/pump.rs)
+services the FIFOs, handles XON/XOFF and receive throttling and selects the interrupt mask. The driver
+keeps register access, line programming, hardware flow control, wakeups and the inactive check.
 
 The [I²C](../crates/driver-i2c/native/transaction.hpp) and [SPI](../crates/driver-spi/native/ssi.hpp)
 adapters lend Rust separate request and reply buffers for one transaction under the bus lock. Rust sequences
@@ -3103,9 +3109,9 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 14 | [Native process matching](../kernel/runtime/vmm_identity.hpp) | [kernel-runtime](../crates/kernel-runtime/src/vmm_identity.rs) | ✓ | ✓ | ✓ | — | — |
 | 14 | [Board identity](../kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
 | 15 | [PCI function and configuration access](../drivers/usb/apple_usb_bridge.hpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) · byte assembly and masks | ✓ | ✓ | ✓ | — | — |
-| 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Startup](../crates/driver-ethernet/src/ring/queues.rs), [transmit and recovery](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
+| 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Startup](../crates/driver-ethernet/src/ring/queues.rs), [transmit publication and recovery](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
 | 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
-| 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image and UVC | ✓ | ✓ | ✓ | — | — |
+| 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image, UVC controls and [descriptors](../crates/driver-camera/src/uvc/descriptors.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
 | 16 | [HEVC probe](../drivers/video/hevc_probe.hpp), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, two-pass mapping, admission and [register lists](../crates/hevc-registers/src/regs.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, `block_io.hpp`, `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments and tree walk, [driver-block](../crates/driver-block/) · GPT and [block I/O](../crates/driver-block/src/block.rs), [SD inspection and recovery](../crates/driver-block/src/gpt/card.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3223,14 +3229,16 @@ separately from the hardware behavior they exercise.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 5, 20 · `2ffd76c` | [Supertile selection](../graphics/v3d/grid.h) | [graphics-v3d](../crates/graphics-v3d/src/job/render.rs) | ✓ | ✓ | ✓ | — | — |
 | 13 · `2479df0` | [Queue cursors](../drivers/serial/queue.hpp), [XON/XOFF and transmit gating](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/queue.rs) | ✓ | ✓ | ✓ | — | — |
+| 13 · `e9b4180` | [PL011 pump](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/pump.rs) · FIFO budgets, XON/XOFF, queue writes and interrupt masks | ✓ | ✓ | ✓ | — | — |
 | 15 · `cd6a404` | [PCI reads and writes](../drivers/usb/apple_usb_bridge.hpp), [controller lookup](../drivers/usb/apple_usb.cpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
-| 15, 19 · `85255df` | [Radio descriptor, word extraction and firmware CRC32](../platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [driver-wifi](../crates/driver-wifi/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
+| 15, 19 · `85255df`, `d43c94f` | [Radio descriptor, word extraction and firmware CRC32](../platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [platform-firmware](../crates/platform-firmware/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 · `0067f93` | [UVC conversion inputs and destinations](../drivers/camera/cam_uvc_bridge.cpp) | [driver-camera](../crates/driver-camera/src/ffi.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 · `603b060` | [Boot, reset, USB, HDMI, DMA40 and Ethernet properties](../drivers/storage/boot_device.cpp) | [driver-storage](../crates/driver-storage/src/firmware.rs) | ✓ | ✓ | ✓ | — | — |
 | 19 · `85255df` | Native Wi-Fi byte views | [protocol](../crates/driver-wifi/src/ffi.rs) and [station](../crates/driver-wifi/src/station_ffi.rs) call lifetimes | ✓ | ✓ | ✓ | — | — |
 | 20 · `2ffd76c` | [Metal device](../graphics/metal/device.m) · `rvNewTexture:heap:` | [graphics-metal](../crates/graphics-metal/src/texture.rs) | ✓ | ✓ | ✓ | — | — |
 | 21 · `47e1dc1` | [BootArguments](../kernel/image.py) and [packer](../kernel/pack.py) | [tools-image-builder](../crates/tools-image-builder/src/boot_args.rs) | ✓ | ✓ | ✓ | — | — |
 | 21 · `6413624`, `c1ec1d8` | [Radio handoffs and IRQ settings](../kernel/pack.py) | [tools-image-builder](../crates/tools-image-builder/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
+| 21 · `7cbaeff` | [Power button generator](../kernel/interfaces/gen_pwrbtn_kpi.py) | [tools-kernel-pack](../crates/tools-kernel-pack/src/power_button.rs) · synthetic build compared, real table check pending | ✓ | ✓ | ✓ | — | — |
 
 #### Which tests use FFI?
 
@@ -5432,6 +5440,26 @@ renderer links, seven additional ARM64 fixtures and both GPU diagnostics resolve
 Both runtime source keys covered 1,317 inputs and excluded the 38 original C paths and Rust test modules.
 The links use substitute platform symbols where required. No test binaries ran. Full 26B131 images,
 signatures, radio record comparison on real inputs and final Pi checks remain open.
+
+### Camera descriptors, serial service and kernel build tools
+
+**December 30, 2026 · Linux ARM64 through `d43c94f`.** The workspace now includes a host-only
+[kernel build tool](../crates/tools-kernel-pack/README.md). The 38 original C paths remain outside production.
+
+| Revisions | Production switch and build evidence |
+| --- | --- |
+| `4f4f306` | [Camera initialization](../crates/driver-camera/src/ffi.rs) copies a Rust constant with volatile byte stores. Both 229-byte port variants matched the C++ descriptor bytes. Both driver builds retained the original base template and avoided a call to a copy routine during installation. |
+| `bc0c6d1`, `7cf0112` | [Ethernet](../crates/driver-ethernet/src/ring.rs) commits packet metadata, requests transmission and acknowledges the low status byte on the submission path. The worker skips that acknowledgement. Native callbacks implement barriers, volatile register access and packet release. |
+| `7cbaeff` | [Power button bindings](rust-host-tools.md#power-button-bindings) came from Rust. The two complete synthetic ELF images matched `7cf0112` byte for byte. The real translated image is still required for the live table checks. |
+| `e9b4180` | [Serial service](../crates/driver-serial/src/pump.rs) handles FIFO budgets, flow control and interrupt masks in one call. Check [early interrupt delivery](issues/open/124-serial-startup.md) on hardware. |
+| `d43c94f` | The [aligned word reader](../crates/platform-firmware/src/radio.rs) moved from Wi-Fi to platform firmware. Both radio drivers can use a Rust dependency. This move alone retires no native caller. |
+
+Bazel built 383 targets and 53 selected driver and host tool targets in default, sanitizer and release
+profiles. The sets overlap. All 38 freestanding targets built. Both synthetic driver links selected 418
+of 458 matching [driver symbols](rust-ffi.md#current-interfaces). Both installer settings read 1,323
+paths, including the shared reader, with no original C source, retired Python generator or Rust
+`tests.rs` modules. Each Rust feature scan covered 118 units across 55 packages. No test executable ran.
+The 26B131 kernel, signed bundle and Pi checks remain open.
 
 ### Remaining native work and hardware gates
 

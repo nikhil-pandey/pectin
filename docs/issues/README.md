@@ -13,7 +13,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 37 | 26 |
+| [Open](open/README.md) | 38 | 27 |
 | [Fixed and improved](fixed/README.md) | 86 | 32 |
 
 ## Apple silicon findings
@@ -127,6 +127,7 @@ Record each result separately, including passes that leave a suspected failure u
 | Metal signals beyond sixteen pending events and concurrent wait logging | [P117](open/117-metal-signal-capacity.md), [P118](open/118-metal-wait-logging.md) |
 | Ethernet completion, polling mode switches and copies of fragmented packets | [P121](fixed/121-ethernet-ring-locks.md), [P122](open/122-ethernet-copy.md) |
 | Ethernet filter changes and link snapshots during renegotiation | [P123](open/123-ethernet-link-state.md) |
+| UART interrupt delivery while the first port reset runs | [P124](open/124-serial-startup.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
 | HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |

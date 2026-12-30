@@ -106,6 +106,11 @@ The table already counts these functions.
 
 ### Firmware, power and expansion
 
+- **UART.** Since `e9b4180` the [PL011 pump](../crates/driver-serial/src/pump.rs) services at most
+  64 receive samples and 16 transmit bytes. The native caller holds the port lock and checks activity
+  before lending both queues. Retain the [publication check](issues/open/124-serial-startup.md) for
+  the final hardware pass.
+
 - **System information.** [Rust](../crates/platform-bcm2712/src/firmware.rs) now parses the last data field,
   decimal and hex values, register limits and version lines from [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp).
   Collect raw replies for `readmr`, `version` and `bootloader_version` on the reference Pi. A processed
@@ -242,9 +247,10 @@ The table already counts these functions.
   At `cf7bfa2`, the standby test moved to Rust, checking address `0x10` and failure at each sensor write.
   At `ccd8cfe`, [I²C and NV12](rust-retirement.md#remaining-hosted-driver-helpers) moved to direct Rust cases.
   The Rust-linked C++ fixture still exercises recovery through the production probe on the same simulated bus.
-  [`build_uvc_descriptors` and `UvcDeviceState::init`](../drivers/camera/cam_uvc_proto.hpp) produce
-  and copy a compile-time base descriptor even on the Rust control path. Preserve the exact bytes, per-port
-  identity and initialization order if moving this to `driver-camera`. Split the frame selection and timing
+  At `4f4f306`, [Rust](../crates/driver-camera/src/uvc/descriptors.rs) builds the 229-byte UVC template.
+  [Initialization](../crates/driver-camera/src/ffi.rs) copies all three sections with volatile stores
+  before applying the port identity and streaming controls. The [C++ template](../drivers/camera/cam_uvc_proto.hpp)
+  remains available for comparison. Split the frame selection and timing
   decisions in [`produce_next_yuy2_frame` and `uvc_stream_pump_thread`](../drivers/camera/cam_uvc_bridge.cpp)
   from DMA reads, USB requests and completion. [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
   already uses Rust for frame decisions. Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
@@ -368,10 +374,11 @@ The table already counts these functions.
   switches rails and owns timing, buffers and interrupt acknowledgement. Check boot, sustained I/O and removal.
   [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
   separate live checks for `transfer` and `raw_disk_for_driver`.
-- **Ethernet.** Through `c9a3b77`, [Rust](../crates/driver-ethernet/README.md) owns PHY probe, configuration,
-  MDIO sequencing, transmit admission and descriptor order, reclamation and receive budgets. It distinguishes carrier
+- **Ethernet.** Through `bc0c6d1`, [Rust](../crates/driver-ethernet/README.md) owns PHY probe, configuration,
+  MDIO sequencing, ring startup, transmit admission and publication, reclamation and receive budgets.
+  [Link polling](../crates/driver-ethernet/src/gem.rs) reads the latch-low bit twice and distinguishes carrier
   transitions from changes in negotiated speed or duplex. [The driver](../drivers/ethernet/eth_rp1_macb.cpp)
-  still reads the latch-low link bit twice, reconfigures the MAC and delivers link events. Keep
+  reconfigures the MAC and delivers link events. Keep
   DMA mappings, volatile stores, barriers and mbuf effects native. Both worker probes take the
   [appropriate ring lock](issues/fixed/121-ethernet-ring-locks.md) separately. Check the
   [linear copy](issues/open/122-ethernet-copy.md) before treating the fallback as verified.

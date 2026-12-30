@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `d43c94f`.** [The serial pump](rust-migration.md#camera-descriptors-serial-service-and-kernel-build-tools)
+replaces `pectin_serial_transmitting` with `pectin_serial_pump`. Both sets of 26 driver archives exported
+the same 458 names. Both synthetic links selected 417 functions and one datum with 622 direct branches.
+The linked scan of 43 callback addresses found no return to Rust.
+
+Both feature scans covered 118 units across 55 packages. Neither identified a direct call to a Rust
+export from Rust or a named Rust callback argument to an indirect call. For private functions, compare
+demangled, non-generic direct targets with the crate and final name of each named C ABI function.
+All six matches in each build were Rust functions in [provider](../crates/hevc-videotoolbox/src/provider_ffi.rs)
+and [software session](../crates/hevc-videotoolbox/src/software_ffi.rs) code sharing names with the
+[scripted callbacks](../crates/hevc-videotoolbox/src/provider_test.rs). The module paths distinguish them.
+Macro-generated names, generic calls and indirect tables still require separate review.
+
 **December 30, 2026 · Linux ARM64 through `4d547ee`.** [Reporting and queue startup](rust-migration.md#governor-reports-radio-records-and-ethernet-startup)
 leave 458 matching names across 26 hosted and freestanding archives. Each synthetic link selects
 417 functions and one datum. The 621 direct branches and 43 callback addresses showed no linked driver
@@ -1059,6 +1072,14 @@ The [GPU tool](../crates/tools-gpu-test/src/ffi/nir.rs) selected five fragment a
 through temporary values. At `6a50233` the only remaining stores in this scan are the two provider factories,
 software completion and memory release. Check the actual framework registration separately.
 Worker starts, dispatch callbacks and pointer tables require their own inventory.
+
+In both builds at `4d547ee`, the [device initializer](../crates/graphics-v3d/src/device_ffi.rs) passes
+`pectin_drm_ioctl` to Mesa's `v3d_get_device_info`. Mesa owns the synchronous probe and expects a DRM
+callback with no context argument. The probe lock protects the device pointer until Mesa returns.
+The [built-in tables](../crates/graphics-v3d/src/abi.rs) select ordinary Rust functions by table identity.
+Preserve the ABI for external clients that copy a table and supply different operations.
+The [HEVC engine](../crates/hevc-videotoolbox/src/engine_ffi.rs) passes `work` to `pthread_create`.
+These native consumers are visible in function address uses outside the four stores.
 
 - At `cdeafd3` the tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
   These paths start a separate thread. A table reference alone does not prove the caller launches it.

@@ -55,6 +55,7 @@ Rust follows the one-second threshold at both limits.
 | P118 | [Metal wait logging counters can race across queues](118-metal-wait-logging.md) | Metal | `a1a976a` | Inspected | Pending |
 | P122 | [A transmit copy error could leave stale Ethernet bytes](122-ethernet-copy.md) | Ethernet | `61b7dea` | Inspected | Pending |
 | P123 | [Ethernet link and filter changes may race](123-ethernet-link-state.md) | Ethernet | `c9a3b77` | Inspected | Pending |
+| P124 | [An early UART interrupt might overlap the first reset](124-serial-startup.md) | Serial | `e9b4180` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 
