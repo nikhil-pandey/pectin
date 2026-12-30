@@ -184,9 +184,12 @@ impl Frame {
             // SAFETY: Only a nonempty viewport needs a visibility offset.
             Step::Visibility => unsafe { (*inputs.state).visibility },
             Step::Counter => {
-                let counter = super::super::counter(arg, inputs.visibility_size);
-                // SAFETY: The mapping belongs to this still-locked pass.
-                unsafe { (native.ops.counter)(native.context, arg, counter) }.into()
+                // SAFETY: The draw lends disjoint output fields and its
+                // pass owns every retained buffer under the compiler lock.
+                unsafe {
+                    let storage = (native.ops.counter)(native.context);
+                    storage.select(arg, inputs.visibility_size, None).into()
+                }
             }
             Step::Vertices => {
                 // Wrapping the optional index precedes raster and attribute setup.

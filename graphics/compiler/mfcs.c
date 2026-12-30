@@ -6831,6 +6831,7 @@ mfrp_finish(struct mfrp_ticket *ticket)
    return !__atomic_load_n(&ticket->failed, __ATOMIC_ACQUIRE);
 }
 
+#if 0 /* Rust provides both pitch queries directly. */
 uint32_t
 mfrp_zs_pitch(uint32_t width, uint32_t height)
 {
@@ -6843,14 +6844,22 @@ mfrp_s8_pitch(uint32_t width, uint32_t height)
    return pectin_pass_pitch(width, height, false);
 }
 
+#endif
+
 void
 mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
              void *rows, uint32_t pitch, int load)
 {
+#if 0 /* Rust supplies the UIF geometry for the Mesa copy. */
    struct mf_surface s;
    mf_surface_init_uif(&s, NULL, 0, width, height, MF_FORMAT_S8);
    const enum v3d_tiling_mode tiling = s.tiling == MF_TILING_UIF_XOR ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR;
    const uint32_t padded = s.padded_height_ub * 2 * v3d_utile_height(1);
+#else
+   const struct pectin_stencil_layout s = pectin_stencil_layout(width, height);
+   const enum v3d_tiling_mode tiling = s.use_xor ? V3D_TILING_UIF_XOR : V3D_TILING_UIF_NO_XOR;
+   const uint32_t padded = s.padded;
+#endif
    const struct pipe_box box = { .x = x, .y = y, .width = w, .height = h, .depth = 1 };
    if (load)
       v3d_load_tiled_image(rows, pitch, image, s.stride, tiling, 1, padded, &box);
@@ -8131,6 +8140,16 @@ mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int a
    ps->vis_add = add;
 }
 
+static struct pectin_counter_storage
+rp_counters(struct mfrp_pass *ps, char *err, size_t err_size)
+{
+   return (struct pectin_counter_storage){
+      .device = &g_dev, .modes = &ps->vis_mode, .buffers = &ps->vis_bo,
+      .calloc = calloc, .error = err, .error_size = err_size, .enabled = ps->vis_results != NULL,
+   };
+}
+
+#if 0 /* Rust owns counter allocation, initialization and result selection. */
 /* The counter for the result at an offset, or NULL with a reason. */
 static struct mf_bo *
 rp_counter_storage_locked(struct mfrp_pass *ps, uint32_t offset, struct pectin_counter counter, uint32_t *at,
@@ -8157,21 +8176,26 @@ rp_counter_storage_locked(struct mfrp_pass *ps, uint32_t offset, struct pectin_c
    return *bo;
 }
 
+#endif
+
 int
 mfrp_pass_count_at(struct mfrp_pass *ps, uint32_t offset, int boolean, char *err, size_t err_size)
 {
-   uint32_t at;
    pthread_mutex_lock(&g_lock);
 #if 0 /* Rust selects the result slot and mode together with the hardware counter. */
+   uint32_t at;
    const struct pectin_counter counter = pectin_pass_counter(offset, ps->vis_size);
    const bool ok = rp_counter_storage_locked(ps, offset, counter, &at, err, err_size) != NULL;
    if (ok)
       ps->vis_mode[offset / 8] = boolean ? 1 : 2;
-#else
+#elif 0
    const struct pectin_visibility_target target = pectin_visibility_target(offset, ps->vis_size, boolean);
    const bool ok = rp_counter_storage_locked(ps, offset, target.counter, &at, err, err_size) != NULL;
    if (ok)
       ps->vis_mode[target.index] = target.mode;
+#else
+   const struct pectin_counter_storage storage = rp_counters(ps, err, err_size);
+   const bool ok = pectin_select_counter(&storage, offset, ps->vis_size, boolean);
 #endif
    pthread_mutex_unlock(&g_lock);
    return ok;
@@ -8683,6 +8707,7 @@ rp_draw_viewport(void *data, const struct pectin_viewport *v, const struct pecti
    }
 }
 
+#if 0 /* Rust attaches the selected counter directly to the draw. */
 static bool
 rp_draw_counter(void *data, uint32_t offset, struct pectin_counter counter)
 {
@@ -8691,6 +8716,18 @@ rp_draw_counter(void *data, uint32_t offset, struct pectin_counter counter)
    d->counter_bo = rp_counter_storage_locked(ctx->ps, offset, counter, &d->counter_offset, ctx->err, ctx->err_size);
    return d->counter_bo != NULL;
 }
+
+#else
+static struct pectin_counter_storage
+rp_draw_counter(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   struct pectin_counter_storage storage = rp_counters(ctx->ps, ctx->err, ctx->err_size);
+   storage.selected = &ctx->draw.counter_bo;
+   storage.at = &ctx->draw.counter_offset;
+   return storage;
+}
+#endif
 
 static bool
 rp_draw_vertices(struct rp_draw_context *ctx)

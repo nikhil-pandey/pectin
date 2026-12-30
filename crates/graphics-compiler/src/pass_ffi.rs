@@ -7,6 +7,7 @@
 mod bounds;
 #[cfg(feature = "comparison")]
 mod comparison;
+mod counters;
 mod draw;
 mod finish;
 pub(crate) mod pending;
@@ -36,10 +37,42 @@ unsafe extern "C" fn pectin_binding_diagnostic(
     })
 }
 
-// SAFETY: Unique value-only implementation of pectin_pass_pitch in mfcs_pass.h.
+// SAFETY: Unique value-only implementations of the Metal pitch API in mfcs.h.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_pass_pitch(width: u32, height: u32, combined: bool) -> u32 {
-    V3d.stencil_pitch(width, height, combined)
+extern "C" fn mfrp_zs_pitch(width: u32, height: u32) -> u32 {
+    V3d.stencil_pitch(width, height, true)
+}
+
+// SAFETY: Width and height are passed by value as declared in mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_s8_pitch(width: u32, height: u32) -> u32 {
+    V3d.stencil_pitch(width, height, false)
+}
+
+#[repr(C)]
+struct StencilLayout {
+    stride: u32,
+    padded: u32,
+    xor: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<StencilLayout>() == 12 && align_of::<StencilLayout>() == 4);
+    assert!(offset_of!(StencilLayout, stride) == 0 && offset_of!(StencilLayout, padded) == 4);
+    assert!(offset_of!(StencilLayout, xor) == 8);
+};
+
+// SAFETY: Unique value-only implementation of the Mesa layout query in mfcs_pass.h.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_stencil_layout(width: u32, height: u32) -> StencilLayout {
+    use pectin_graphics_layout::image::{UIF_XOR, format::S8, uif_level};
+    let level = uif_level(width, height, S8);
+    StencilLayout {
+        stride: level.stride,
+        padded: level.padded_height,
+        xor: level.tiling == UIF_XOR,
+    }
 }
 
 /// # Safety
@@ -70,25 +103,14 @@ unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_
     texture.bind_stencil(combined != 0);
 }
 
-// SAFETY: Unique value-only export matching mfcs_pass.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_visibility_target(
-    offset: u32,
-    size: usize,
-    boolean: c_int,
-) -> crate::pass::VisibilityTarget {
-    crate::pass::visibility_target(offset, size, boolean != 0)
-}
-
 // SAFETY: Direct counter query for the pass comparison archive.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_pass_counter(offset: u32, size: usize) -> crate::pass::Counter {
-    counter(offset, size)
-}
-
-fn counter(offset: u32, size: usize) -> crate::pass::Counter {
-    crate::pass::visibility_target(offset, size, false).counter
+    crate::pass::counter(offset, size).unwrap_or(crate::pass::Counter {
+        buffer: u32::MAX,
+        offset: 0,
+    })
 }
 
 /// # Safety

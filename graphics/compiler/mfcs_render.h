@@ -999,7 +999,7 @@ struct pectin_viewport;
 struct pectin_depth_stencil;
 struct pectin_stencil_faces;
 struct pectin_metal_raster;
-struct pectin_counter;
+struct pectin_counter_storage;
 struct pectin_fixed_layout;
 struct pectin_job_view;
 struct pectin_tmu_binding;
@@ -1027,7 +1027,7 @@ struct pectin_draw_ops {
    uint32_t (*targets)(void *, const struct mf_draw_rt targets[MF_MAX_RTS], const char *log);
    void (*viewport)(void *, const struct pectin_viewport *, const struct pectin_depth_stencil *,
                     const struct pectin_stencil_faces *);
-   bool (*counter)(void *, uint32_t offset, struct pectin_counter);
+   struct pectin_counter_storage (*counter)(void *);
    void (*raster)(void *, struct pectin_metal_raster, struct mf_bo *index);
    void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *, struct mf_bo *);
    bool (*slots)(void *, const struct pectin_vertex_slots *);

@@ -80,7 +80,7 @@ struct Ops {
         Option<&raster::DepthStencil>,
         Option<&raster::StencilFaces>,
     ),
-    counter: unsafe extern "C" fn(*mut c_void, u32, crate::pass::Counter) -> bool,
+    counter: unsafe extern "C" fn(*mut c_void) -> super::counters::Storage,
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
     vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,

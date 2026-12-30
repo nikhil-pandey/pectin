@@ -38,6 +38,7 @@ COMPILER_SRCS = [
     "src/pass/targets.rs",
     "src/pass_ffi.rs",
     "src/pass_ffi/bounds.rs",
+    "src/pass_ffi/counters.rs",
     "src/pass_ffi/draw.rs",
     "src/pass_ffi/draw/state.rs",
     "src/pass_ffi/finish.rs",

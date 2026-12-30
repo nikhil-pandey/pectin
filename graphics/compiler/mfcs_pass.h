@@ -305,22 +305,34 @@ _Static_assert(sizeof(struct pectin_input_wait) == 20 && _Alignof(struct pectin_
                offsetof(struct pectin_input_wait, access) == 0 && offsetof(struct pectin_input_wait, writer) == 16,
                "input wait");
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
+/* The caller holds the compiler lock and lends the pass slots exclusively.
+ * Draw requests supply both selected and at. Each non-null BO mapping covers
+ * RP_COUNTER_BYTES. Error storage is writable when error_size is positive. */
+struct pectin_counter_storage {
+   struct mf_device *device;
+   uint8_t **modes;
+   struct mf_bo *(*buffers)[RP_MAX_COUNTERS / RP_BO_COUNTERS];
+   struct mf_bo **selected;
+   uint32_t *at;
+   void *(*calloc)(size_t count, size_t size);
+   char *error;
+   size_t error_size;
+   bool enabled;
+};
+_Static_assert(sizeof(struct pectin_counter_storage) == 72 && _Alignof(struct pectin_counter_storage) == 8 &&
+               offsetof(struct pectin_counter_storage, device) == 0 && offsetof(struct pectin_counter_storage, modes) == 8 &&
+               offsetof(struct pectin_counter_storage, buffers) == 16 && offsetof(struct pectin_counter_storage, selected) == 24 &&
+               offsetof(struct pectin_counter_storage, at) == 32 && offsetof(struct pectin_counter_storage, calloc) == 40 &&
+               offsetof(struct pectin_counter_storage, error) == 48 && offsetof(struct pectin_counter_storage, error_size) == 56 &&
+               offsetof(struct pectin_counter_storage, enabled) == 64, "pectin_counter_storage");
+bool pectin_select_counter(const struct pectin_counter_storage *, uint32_t offset, size_t size, int boolean);
+#ifdef PECTIN_COMPILER_COMPARISON
 struct pectin_counter {
    uint32_t buffer, offset; /* UINT32_MAX buffer for an invalid result slot */
 };
 _Static_assert(sizeof(struct pectin_counter) == 8 && _Alignof(struct pectin_counter) == 4 &&
                offsetof(struct pectin_counter, buffer) == 0 && offsetof(struct pectin_counter, offset) == 4,
                "pectin_counter");
-struct pectin_visibility_target {
-   struct pectin_counter counter;
-   uint32_t index;
-   uint8_t mode;
-};
-_Static_assert(sizeof(struct pectin_visibility_target) == 16 && _Alignof(struct pectin_visibility_target) == 4 &&
-               offsetof(struct pectin_visibility_target, counter) == 0 && offsetof(struct pectin_visibility_target, index) == 8 &&
-               offsetof(struct pectin_visibility_target, mode) == 12, "pectin_visibility_target");
-struct pectin_visibility_target pectin_visibility_target(uint32_t offset, size_t size, int boolean);
-#ifdef PECTIN_COMPILER_COMPARISON
 struct pectin_counter pectin_pass_counter(uint32_t offset, size_t size);
 #endif
 struct pectin_pass_formats {
@@ -421,7 +433,14 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
                offsetof(struct mfrp_pass_desc, layers) == 972, "mfrp_pass_desc");
 
 uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture);
-uint32_t pectin_pass_pitch(uint32_t width, uint32_t height, bool combined);
+struct pectin_stencil_layout {
+   uint32_t stride, padded;
+   bool use_xor;
+};
+_Static_assert(sizeof(struct pectin_stencil_layout) == 12 && _Alignof(struct pectin_stencil_layout) == 4 &&
+               offsetof(struct pectin_stencil_layout, stride) == 0 && offsetof(struct pectin_stencil_layout, padded) == 4 &&
+               offsetof(struct pectin_stencil_layout, use_xor) == 8, "pectin_stencil_layout");
+struct pectin_stencil_layout pectin_stencil_layout(uint32_t width, uint32_t height);
 
 /* The completion context owns the command list and error buffer. The
  * current pass and all its targets survive every synchronous callback.
