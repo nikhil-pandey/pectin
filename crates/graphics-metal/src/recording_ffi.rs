@@ -50,10 +50,15 @@ struct Ops {
     replace: unsafe extern "C" fn(Object, usize, Object),
     prepare: unsafe extern "C" fn(Object),
     retain: unsafe extern "C" fn(Object) -> Object,
-    release: unsafe extern "C" fn(Object),
     child: unsafe extern "C" fn(Object) -> Child,
-    reset: unsafe extern "C" fn(Object),
-    invoke: unsafe extern "C" fn(Object, Object),
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Batch {
+    calls: *const Object,
+    count: usize,
+    resets: usize,
 }
 
 const _: () = {
@@ -67,12 +72,17 @@ const _: () = {
     assert!(size_of::<Child>() == 24 && align_of::<Child>() == 8);
     assert!(offset_of!(Child, recording) == 0 && offset_of!(Child, error) == 8);
     assert!(offset_of!(Child, ended) == 16);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, pointer) == 0 && offset_of!(Ops, count) == 8);
     assert!(offset_of!(Ops, replace) == 16 && offset_of!(Ops, prepare) == 24);
-    assert!(offset_of!(Ops, retain) == 32 && offset_of!(Ops, release) == 40);
-    assert!(offset_of!(Ops, child) == 48 && offset_of!(Ops, reset) == 56);
-    assert!(offset_of!(Ops, invoke) == 64);
+    assert!(offset_of!(Ops, retain) == 32 && offset_of!(Ops, child) == 40);
+    assert!(size_of::<recording::Cursor>() == 16 && align_of::<recording::Cursor>() == 8);
+    assert!(
+        offset_of!(recording::Cursor, call) == 0 && offset_of!(recording::Cursor, segment) == 8
+    );
+    assert!(size_of::<Batch>() == 24 && align_of::<Batch>() == 8);
+    assert!(offset_of!(Batch, calls) == 0 && offset_of!(Batch, count) == 8);
+    assert!(offset_of!(Batch, resets) == 16);
 };
 
 // SAFETY: These are libSystem's ordinary allocator signatures.
@@ -287,53 +297,41 @@ unsafe extern "C" fn pectin_metal_merge(
 }
 
 /// # Safety
-/// Keep the complete recording and its retained objects live and immutable
-/// through replay. The encoder must support these calls and, for render,
-/// the reset operation. Messages must return synchronously without unwinding.
-// SAFETY: Unique recording.h entry with a fresh encoder for this replay.
+/// Keep the retained recording immutable until all batches have run. Supply
+/// a separate zero-initialized cursor and reuse it for just this recording.
+/// A nonempty result borrows the call array, without taking any references.
+// SAFETY: Unique recording.h entry for parallel and deferred replay.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_replay(
     recording: &Recording,
-    ops: &Ops,
-    encoder: Object,
+    cursor: &mut recording::Cursor,
     render: bool,
-) {
-    // SAFETY: The native caller retains both objects through replay.
-    unsafe { replay(recording, ops, encoder, render) };
-}
-
-/// # Safety
-/// Lend the immutable recording and compatible real encoder as above.
-unsafe fn replay(recording: &Recording, ops: &Ops, encoder: Object, render: bool) {
+) -> Batch {
     let segments = if recording.segment_count == 0 {
         &[]
     } else {
         // SAFETY: Only merge emits offsets, all initialized before publication.
         unsafe { slice::from_raw_parts(recording.segments, recording.segment_count) }
     };
-    recording::replay(
-        recording.calls.items(),
-        segments,
-        render,
-        // SAFETY: Reset is called only on a real render encoder.
-        || unsafe { (ops.reset)(encoder) },
-        // SAFETY: Every invocation and its argument storage remain retained.
-        |call| unsafe { (ops.invoke)(call, encoder) },
-    );
+    let calls = recording.calls.items();
+    let Some((range, resets)) = cursor.batch(calls.len(), segments, render) else {
+        return Batch::default();
+    };
+    let batch = &calls[range];
+    Batch {
+        calls: batch.as_ptr(),
+        count: batch.len(),
+        resets,
+    }
 }
 
 /// # Safety
-/// Exclusively surrender a recording built above, after replay has finished
-/// or been abandoned. The release message must not unwind or reenter it.
-// SAFETY: Unique recording.h entry from the owning recorder's dealloc.
+/// Exclusively surrender a detached recording after the native owner has
+/// released the invocations, then all retained child and argument objects.
+// SAFETY: Unique recording.h entry at the end of recorder deallocation.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_dispose(recording: &mut Recording, ops: &Ops) {
+unsafe extern "C" fn pectin_metal_dispose(recording: &mut Recording) {
     let owned = core::mem::take(recording);
-    for &object in owned.calls.items().iter().chain(owned.objects.items()) {
-        // SAFETY: Each entry owns one retain. Release calls before the
-        // sub-encoders and argument objects whose storage they can reference.
-        unsafe { (ops.release)(object) };
-    }
     for &copy in owned.memory.items() {
         // SAFETY: No invocation can use these distinct malloc blocks now.
         unsafe { free(copy) };

@@ -93,10 +93,7 @@ typedef struct {
     void (*replace)(id invocation, size_t index, void *copy);
     void (*prepare)(id invocation);
     id (*retain)(id object);
-    void (*release)(id object);
     PectinMetalChild (*child)(id recorder);
-    void (*reset)(id encoder);
-    void (*invoke)(id invocation, id encoder);
 } PectinMetalRecordingOps;
 
 _Static_assert(sizeof(PectinMetalList) == 24 && _Alignof(PectinMetalList) == 8 &&
@@ -109,12 +106,29 @@ _Static_assert(sizeof(PectinMetalRecording) == 88 && _Alignof(PectinMetalRecordi
 _Static_assert(sizeof(PectinMetalChild) == 24 && _Alignof(PectinMetalChild) == 8 &&
                offsetof(PectinMetalChild, recording) == 0 && offsetof(PectinMetalChild, error) == 8 &&
                offsetof(PectinMetalChild, ended) == 16, "Metal sub-encoder");
-_Static_assert(sizeof(PectinMetalRecordingOps) == 72 && _Alignof(PectinMetalRecordingOps) == 8 &&
+_Static_assert(sizeof(PectinMetalRecordingOps) == 48 && _Alignof(PectinMetalRecordingOps) == 8 &&
                offsetof(PectinMetalRecordingOps, pointer) == 0 && offsetof(PectinMetalRecordingOps, count) == 8 &&
                offsetof(PectinMetalRecordingOps, replace) == 16 && offsetof(PectinMetalRecordingOps, prepare) == 24 &&
-               offsetof(PectinMetalRecordingOps, retain) == 32 && offsetof(PectinMetalRecordingOps, release) == 40 &&
-               offsetof(PectinMetalRecordingOps, child) == 48 && offsetof(PectinMetalRecordingOps, reset) == 56 &&
-               offsetof(PectinMetalRecordingOps, invoke) == 64, "Metal recording messages");
+               offsetof(PectinMetalRecordingOps, retain) == 32 && offsetof(PectinMetalRecordingOps, child) == 40,
+               "Metal recording messages");
+
+// Zero-initialize per replay. The batch borrows calls held by the recorder.
+// Send every reset before the first invocation. A zero count ends replay.
+typedef struct {
+    size_t call, segment;
+} PectinMetalCursor;
+
+typedef struct {
+    const id *calls;
+    size_t count, resets;
+} PectinMetalBatch;
+
+_Static_assert(sizeof(PectinMetalCursor) == 16 && _Alignof(PectinMetalCursor) == 8 &&
+               offsetof(PectinMetalCursor, call) == 0 && offsetof(PectinMetalCursor, segment) == 8,
+               "Metal replay cursor");
+_Static_assert(sizeof(PectinMetalBatch) == 24 && _Alignof(PectinMetalBatch) == 8 &&
+               offsetof(PectinMetalBatch, calls) == 0 && offsetof(PectinMetalBatch, count) == 8 &&
+               offsetof(PectinMetalBatch, resets) == 16, "Metal replay batch");
 
 // Return NULL on success, a borrowed diagnostic on failure. An empty diagnostic
 // asks the caller to describe the unsupported argument or unended sub-encoder.
@@ -122,8 +136,9 @@ const char *pectin_metal_capture(PectinMetalRecording *, const PectinMetalRecord
                                  id signature, id invocation, const char *name, size_t arguments, size_t *index);
 const char *pectin_metal_merge(PectinMetalRecording *, const PectinMetalRecordingOps *,
                                const id *children, size_t count, id tail, bool failed, size_t *index);
-void pectin_metal_replay(const PectinMetalRecording *, const PectinMetalRecordingOps *, id encoder, bool render);
-void pectin_metal_dispose(PectinMetalRecording *, const PectinMetalRecordingOps *);
+PectinMetalBatch pectin_metal_replay(const PectinMetalRecording *, PectinMetalCursor *, bool render);
+// Dispose a detached recording after releasing its calls, then its objects.
+void pectin_metal_dispose(PectinMetalRecording *);
 
 // Storage for the private operation list. Initialized to zero with its
 // command buffer. The single runner owns the cursor through completion.
@@ -132,49 +147,40 @@ typedef struct {
     size_t current;
 } PectinMetalCommands;
 
-// Parked waits and pending signals lend the event to the native runner.
-// The command still owns its event until the runner resumes.
+// A parked wait keeps its event until retry. For replay, signal or a
+// satisfied wait, release the object after use and resume with AfterCommand.
 typedef struct {
-    id event;
+    id object;
     uint64_t value;
-} PectinMetalPendingEvent;
-
-typedef struct {
-    const PectinMetalRecordingOps *recording;
-    uint64_t (*value)(id event);
-    double (*now)(void);
-    id (*create)(id recorder, id buffer);
-    void (*end)(id encoder);
-} PectinMetalCommandOps;
+} PectinMetalPending;
 
 typedef enum : uint32_t {
     PectinMetalComplete, PectinMetalBarrier, PectinMetalParked, PectinMetalSignal,
+    PectinMetalReplay, PectinMetalSatisfied,
 } PectinMetalProgress;
 
 typedef enum : uint32_t {
-    PectinMetalStart, PectinMetalAfterBarrier, PectinMetalAfterSignal,
+    PectinMetalStart, PectinMetalAfterBarrier, PectinMetalAfterCommand,
 } PectinMetalResume;
 
 _Static_assert(sizeof(PectinMetalCommands) == 32 && _Alignof(PectinMetalCommands) == 8 &&
                offsetof(PectinMetalCommands, commands) == 0 && offsetof(PectinMetalCommands, current) == 24,
                "Metal command list");
-_Static_assert(sizeof(PectinMetalPendingEvent) == 16 && _Alignof(PectinMetalPendingEvent) == 8 &&
-               offsetof(PectinMetalPendingEvent, event) == 0 && offsetof(PectinMetalPendingEvent, value) == 8,
-               "Metal pending event");
-_Static_assert(sizeof(PectinMetalCommandOps) == 40 && _Alignof(PectinMetalCommandOps) == 8 &&
-               offsetof(PectinMetalCommandOps, recording) == 0 && offsetof(PectinMetalCommandOps, value) == 8 &&
-               offsetof(PectinMetalCommandOps, now) == 16 && offsetof(PectinMetalCommandOps, create) == 24 &&
-               offsetof(PectinMetalCommandOps, end) == 32, "Metal deferred operations");
+_Static_assert(sizeof(PectinMetalPending) == 16 && _Alignof(PectinMetalPending) == 8 &&
+               offsetof(PectinMetalPending, object) == 0 && offsetof(PectinMetalPending, value) == 8,
+               "Metal pending command");
 _Static_assert(sizeof(PectinMetalProgress) == 4 && PectinMetalComplete == 0 && PectinMetalBarrier == 1 &&
-               PectinMetalParked == 2 && PectinMetalSignal == 3, "Metal command progress");
+               PectinMetalParked == 2 && PectinMetalSignal == 3 && PectinMetalReplay == 4 &&
+               PectinMetalSatisfied == 5, "Metal command progress");
 _Static_assert(sizeof(PectinMetalResume) == 4 && PectinMetalStart == 0 && PectinMetalAfterBarrier == 1 &&
-               PectinMetalAfterSignal == 2, "Metal command resumption");
+               PectinMetalAfterCommand == 2, "Metal command resumption");
 
 bool pectin_metal_enqueue(PectinMetalCommands *, const PectinMetalRecordingOps *, int kind,
                           id object, uint64_t value, int encoder_kind);
-PectinMetalProgress pectin_metal_run(PectinMetalCommands *, const PectinMetalCommandOps *,
-                                    id buffer, double *start, PectinMetalResume, PectinMetalPendingEvent *);
-void pectin_metal_discard(PectinMetalCommands *, const PectinMetalRecordingOps *);
+PectinMetalProgress pectin_metal_run(PectinMetalCommands *, uint64_t (*value)(id),
+                                    PectinMetalResume, PectinMetalPending *);
+// Drain a detached list. Release each object before the next call.
+bool pectin_metal_discard(PectinMetalCommands *, id *object);
 
 // All three list operations require gEvLock. The detached nodes are
 // transferred to the caller, which dispatches them after unlocking.

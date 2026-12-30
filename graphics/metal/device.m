@@ -11429,18 +11429,13 @@ static void rv_rec_prepare(id inv) {
     [inv retainArguments];
 }
 static id rv_rec_retain(id object) { return [object retain]; }
-static void rv_rec_release(id object) { [object release]; }
 static PectinMetalChild rv_rec_child(id object) {
     PectinV3DRecEncoder *r = object;
     return (PectinMetalChild){&r->_recording, r->_err[0] ? r->_err : NULL, r->_ended != NO};
 }
-static void rv_rec_reset(id encoder) { [(PectinV3DAppRenderEncoder *)encoder rvResetDrawState]; }
-static void rv_rec_invoke(id inv, id encoder) { [inv invokeWithTarget:encoder]; }
-
 static const PectinMetalRecordingOps rv_rec_ops = {
     .pointer = rv_rec_pointer, .count = rv_rec_count, .replace = rv_rec_replace, .prepare = rv_rec_prepare,
-    .retain = rv_rec_retain, .release = rv_rec_release, .child = rv_rec_child,
-    .reset = rv_rec_reset, .invoke = rv_rec_invoke,
+    .retain = rv_rec_retain, .child = rv_rec_child,
 };
 
 #endif
@@ -11453,7 +11448,13 @@ static const PectinMetalRecordingOps rv_rec_ops = {
     for (NSUInteger i = 0; i < _nmem; ++i) free(_mem[i]);
     free(_inv); free(_ids); free(_mem); free(_segs);
 #else
-    pectin_metal_dispose(&_recording, &rv_rec_ops);
+    // The final release of a sub-encoder can enter its own Rust destructor.
+    PectinMetalRecording owned = _recording;
+    _recording = (PectinMetalRecording){0};
+    const id *calls = owned.calls.items, *objects = owned.objects.items;
+    for (size_t i = 0; i < owned.calls.count; ++i) [calls[i] release];
+    for (size_t i = 0; i < owned.objects.count; ++i) [objects[i] release];
+    pectin_metal_dispose(&owned);
 #endif
     if (_desc) [_desc release];
     if (_label) [_label release];
@@ -11564,20 +11565,10 @@ static const PectinMetalRecordingOps rv_rec_ops = {
 @end
 
 /* the recorded encoder runs on a real one, as it would have at -endEncoding */
-#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
-#else
-static id rv_rec_create(id recorder, id buffer) {
-    PectinV3DRecEncoder *r = recorder;
-    PectinV3DCommandBuffer *cb = buffer;
-#endif
     if (r->_err[0]) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "%s", r->_err);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
         return;
-#else
-        return nil;
-#endif
     }
     id real = nil;
     if (r->_kind == 0) {
@@ -11594,11 +11585,7 @@ static id rv_rec_create(id recorder, id buffer) {
     }
     if (!real) {
         if (!cb->_rvErr[0]) snprintf(cb->_rvErr, sizeof(cb->_rvErr), "deferred command buffer: no encoder to run on");
-#ifdef PECTIN_METAL_RENDER_REFERENCE
         return;
-#else
-        return nil;
-#endif
     }
 #ifdef PECTIN_METAL_RENDER_REFERENCE
     NSUInteger seg = 0;
@@ -11610,12 +11597,15 @@ static id rv_rec_create(id recorder, id buffer) {
         [r->_inv[i] invokeWithTarget:real];
     }
 #else
-    return real;
-}
-static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
-    id real = rv_rec_create(r, cb);
-    if (!real) return;
-    pectin_metal_replay(&r->_recording, &rv_rec_ops, real, r->_kind == 2);
+    // Encoder messages can call the Rust renderer. Finish the batch lookup
+    // first and keep the owning recorder live until all messages return.
+    PectinMetalCursor cursor = {0};
+    for (;;) {
+        const PectinMetalBatch batch = pectin_metal_replay(&r->_recording, &cursor, r->_kind == 2);
+        if (!batch.count) break;
+        for (size_t i = 0; i < batch.resets; ++i) [(PectinV3DAppRenderEncoder *)real rvResetDrawState];
+        for (size_t i = 0; i < batch.count; ++i) [batch.calls[i] invokeWithTarget:real];
+    }
 #endif
     [real endEncoding];
     [real release];
@@ -11955,32 +11945,37 @@ static uint64_t rv_cb_value(id event) { return rv_event_value(event); }
 static void rv_cb_park(id event, uint64_t value, id queue) {
     rv_event_when(event, value, rv_q_wake, [queue retain]);
 }
-static void rv_cb_end(id encoder) { [encoder endEncoding]; }
-static const PectinMetalCommandOps rv_cb_ops = {
-    .recording = &rv_rec_ops, .value = rv_cb_value,
-    .now = rv_host_seconds, .create = rv_rec_create, .end = rv_cb_end,
-};
 
 static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
     PectinMetalResume resume = PectinMetalStart;
     for (;;) {
-        PectinMetalPendingEvent pending;
-        const PectinMetalProgress result = pectin_metal_run(&cb->_rvCommands, &rv_cb_ops, cb, &cb->_gpuStart,
-                                                           resume, &pending);
-        if (result == PectinMetalComplete) return YES;
-        if (result == PectinMetalParked) {
-            // Registration can wake synchronously. Rust has given back the list
-            // and the runner still owns the event at the current position.
-            rv_cb_park(pending.event, pending.value, q);
-            return NO;
-        }
-        if (result == PectinMetalSignal) {
-            rv_event_signal(pending.event, pending.value, YES);
-            resume = PectinMetalAfterSignal;
-        } else {
+        PectinMetalPending pending;
+        switch (pectin_metal_run(&cb->_rvCommands, rv_cb_value, resume, &pending)) {
+        case PectinMetalComplete:
+            return YES;
+        case PectinMetalBarrier:
             rv_render_barrier(cb);
             resume = PectinMetalAfterBarrier;
+            continue;
+        case PectinMetalParked:
+            // Registration can wake synchronously. The runner still owns
+            // the event at the current position for the next attempt.
+            rv_cb_park(pending.object, pending.value, q);
+            return NO;
+        case PectinMetalSignal:
+            rv_event_signal(pending.object, pending.value, YES);
+            break;
+        case PectinMetalReplay: {
+            const double t0 = rv_host_seconds();
+            rv_rec_replay(pending.object, cb);
+            if (cb->_gpuStart == 0.0) cb->_gpuStart = t0;
+            break;
         }
+        case PectinMetalSatisfied:
+            break;
+        }
+        [pending.object release];
+        resume = PectinMetalAfterCommand;
     }
 }
 #endif
@@ -12563,7 +12558,10 @@ PECTIN_APP_FALLBACK("command buffer")
     for (int i = 0; i < _rvNops; ++i) if (_rvOps[i].obj) [_rvOps[i].obj release];
     free(_rvOps);
 #else
-    pectin_metal_discard(&_rvCommands, &rv_rec_ops);
+    PectinMetalCommands owned = _rvCommands;
+    _rvCommands = (PectinMetalCommands){0};
+    id object;
+    while (pectin_metal_discard(&owned, &object)) [object release];
 #endif
     rv_cb_undefer_count(self); /* recorded but never committed */
     rv_cb_release_held(self);

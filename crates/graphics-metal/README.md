@@ -471,13 +471,21 @@ The [deferred recorder](src/recording.rs) recognizes up to 16 selector parts. By
 length. Arrays use the first count or range. The [Objective-C adapter](native/recording.h) reads the corresponding
 NSInvocation fields. [Rust](src/recording_ffi.rs) checks the byte count, copies non-null arguments and retains
 objects in array order. The recorder owns earlier copies and retains even when a later allocation fails.
+The capture callbacks read types and arguments, install the copies, clear the target and take references.
+These Foundation operations have no project implementations that run encoder methods.
 
 Parallel passes retain each sub-encoder before keeping its calls so that the copied arguments survive replay.
 Each nonzero segment start resets draw state, including repeated boundaries from empty sub-encoders. Store actions
-come last. Destruction releases invocations before the objects and arrays they use. Keep the deferred and
-[parallel encoder workloads](../../tests/metal/par_host_test.m) for the signed plug-in.
+come last. A Rust cursor returns each batch of invocations and its preceding reset count while the recorder
+holds the calls. Objective-C creates the real encoder, sends resets and invocations, ends encoding and releases
+the encoder outside each Rust call. A recorded tile dispatch can therefore enter the renderer through the real
+encoder without reentering Rust from a replay callback. Destruction detaches the recording and releases invocations
+before the objects and arrays they use. A final release can destroy a child recorder and enter its Rust cleanup.
+Keep the deferred and [parallel encoder workloads](../../tests/metal/par_host_test.m) for the signed plug-in.
 
 The [command list](src/recording_ffi/commands.rs) retains each encoder and event until its operation completes.
+Rust returns one action at a time. The native runner acknowledges it after releasing the object, then Rust
+clears that slot and advances. Abandonment drains only the remaining references from the detached list.
 Rust returns to the native runner for a render barrier before a blit, wait or signal. An unsatisfied wait keeps
 both its event and cursor position. Listener registration can wake the queue immediately if allocation fails,
 so the runner registers only after Rust returns the event and value. Each retry requests a fresh barrier.

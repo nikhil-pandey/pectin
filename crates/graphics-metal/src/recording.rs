@@ -214,40 +214,51 @@ fn pointer(name: &[u8], index: usize, arguments: usize) -> Option<Pointer> {
     })
 }
 
-// An empty sub-encoder can share its start index with the next one.
-// Keep every nonzero reset, including those before a tail store action.
-pub(crate) fn replay<T: Copy>(
-    calls: &[T],
-    segments: &[usize],
-    render: bool,
-    mut reset: impl FnMut(),
-    mut invoke: impl FnMut(T),
-) {
-    let mut starts = segments.iter().copied().peekable();
-    for (index, call) in calls.iter().copied().enumerate() {
-        while let Some(start) = starts.next_if(|&start| start <= index) {
-            if start != 0 && render {
-                reset();
-            }
+// One batch ends before the next reset. A caller invokes its messages only
+// after returning from Rust, since an encoder may itself use Rust operations.
+#[repr(C)]
+pub(crate) struct Cursor {
+    pub(crate) call: usize,
+    pub(crate) segment: usize,
+}
+
+impl Cursor {
+    pub(crate) fn batch(
+        &mut self,
+        calls: usize,
+        segments: &[usize],
+        render: bool,
+    ) -> Option<(core::ops::Range<usize>, usize)> {
+        if self.call >= calls {
+            return None;
         }
-        invoke(call);
+        // Empty sub-encoders can share a start. Count every nonzero reset
+        // before a call, including the first tail store action. No reset
+        // is emitted for an empty suffix without a following call.
+        let mut resets = 0;
+        while let Some(&start) = segments.get(self.segment) {
+            if start > self.call {
+                break;
+            }
+            if render && start != 0 {
+                resets += 1;
+            }
+            self.segment += 1;
+        }
+        let start = self.call;
+        self.call = segments
+            .get(self.segment)
+            .copied()
+            .unwrap_or(calls)
+            .min(calls);
+        Some((start..self.call, resets))
     }
 }
 
-// One runner owns the committed operations. A pending wait keeps its event
-// and position until the wake-up requests another scan of the queue.
-#[derive(Clone, Copy)]
 pub(crate) enum Command {
     Wait(u64),
     Signal,
     Encoder { blit: bool },
-}
-
-pub(crate) trait Runner {
-    fn current(&self) -> Option<Command>;
-    fn event_value(&self) -> u64;
-    fn replay(&self);
-    fn advance(&mut self);
 }
 
 #[repr(u32)]
@@ -256,40 +267,32 @@ pub(crate) enum Progress {
     Barrier,
     Parked,
     Signal,
+    Replay,
+    Satisfied,
 }
 
 #[repr(u32)]
 pub(crate) enum Resume {
     Start,
     AfterBarrier,
-    AfterSignal,
+    AfterCommand,
 }
 
-// The outer runner owns the render ticket and the compiler lock. Consume
-// its barrier once at the current position, including on a retried wait.
-pub(crate) fn run(runner: &mut impl Runner, resume: Resume) -> Progress {
-    if matches!(resume, Resume::AfterSignal) {
-        // Keep the event retained through the wake and listener scan.
-        runner.advance();
-    }
-    let mut finished_pass = matches!(resume, Resume::AfterBarrier);
-    while let Some(command) = runner.current() {
-        if !finished_pass && !matches!(command, Command::Encoder { blit: false }) {
+impl Command {
+    // A barrier belongs only to this attempt. A parked wait resumes with
+    // Start at the same position and must finish a fresh barrier.
+    pub(crate) fn progress(self, resume: Resume, value: impl FnOnce() -> u64) -> Progress {
+        if !matches!(resume, Resume::AfterBarrier) && !matches!(self, Self::Encoder { blit: false })
+        {
             return Progress::Barrier;
         }
-        finished_pass = false;
-        match command {
-            Command::Wait(value) => {
-                if runner.event_value() < value {
-                    return Progress::Parked;
-                }
-            }
-            Command::Signal => return Progress::Signal,
-            Command::Encoder { .. } => runner.replay(),
+        match self {
+            Self::Wait(target) if value() < target => Progress::Parked,
+            Self::Wait(_) => Progress::Satisfied,
+            Self::Signal => Progress::Signal,
+            Self::Encoder { .. } => Progress::Replay,
         }
-        runner.advance();
     }
-    Progress::Complete
 }
 
 // An encoder can run immediately until its buffer has to wait for

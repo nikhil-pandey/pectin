@@ -1,7 +1,7 @@
 //! Native event messages, recorder and IOSurface ownership. Commands are
 //! private Rust storage. The adapter only lends the list and cursor.
-use super::{List, Object, Ops, free, replay};
-use crate::recording::{self, Command, Progress, Resume, Runner};
+use super::{List, Object, Ops, free};
+use crate::recording::{Command, Progress, Resume};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 
@@ -22,34 +22,22 @@ struct Commands {
 }
 
 #[repr(C)]
-struct PendingEvent {
-    event: Object,
+struct Pending {
+    object: Object,
     value: u64,
-}
-
-#[repr(C)]
-struct Messages<'a> {
-    recording: &'a Ops,
-    value: unsafe extern "C" fn(Object) -> u64,
-    now: unsafe extern "C" fn() -> f64,
-    create: unsafe extern "C" fn(Object, Object) -> Object,
-    end: unsafe extern "C" fn(Object),
 }
 
 const _: () = {
     assert!(size_of::<Commands>() == 32 && align_of::<Commands>() == 8);
     assert!(offset_of!(Commands, commands) == 0 && offset_of!(Commands, current) == 24);
-    assert!(size_of::<PendingEvent>() == 16 && align_of::<PendingEvent>() == 8);
-    assert!(offset_of!(PendingEvent, event) == 0 && offset_of!(PendingEvent, value) == 8);
-    assert!(size_of::<Messages>() == 40 && align_of::<Messages>() == 8);
-    assert!(offset_of!(Messages, recording) == 0 && offset_of!(Messages, value) == 8);
-    assert!(offset_of!(Messages, now) == 16 && offset_of!(Messages, create) == 24);
-    assert!(offset_of!(Messages, end) == 32);
+    assert!(size_of::<Pending>() == 16 && align_of::<Pending>() == 8);
+    assert!(offset_of!(Pending, object) == 0 && offset_of!(Pending, value) == 8);
     assert!(size_of::<Progress>() == 4 && Progress::Complete as u32 == 0);
     assert!(Progress::Barrier as u32 == 1 && Progress::Parked as u32 == 2);
     assert!(Progress::Signal as u32 == 3);
+    assert!(Progress::Replay as u32 == 4 && Progress::Satisfied as u32 == 5);
     assert!(size_of::<Resume>() == 4 && Resume::Start as u32 == 0);
-    assert!(Resume::AfterBarrier as u32 == 1 && Resume::AfterSignal as u32 == 2);
+    assert!(Resume::AfterBarrier as u32 == 1 && Resume::AfterCommand as u32 == 2);
 };
 
 /// # Safety
@@ -75,100 +63,59 @@ unsafe extern "C" fn pectin_metal_enqueue(
     })
 }
 
-struct Execution<'a> {
-    list: &'a mut Commands,
-    ops: &'a Messages<'a>,
-    buffer: Object,
-    start: *mut f64,
-}
-
-impl Execution<'_> {
-    fn object(&self) -> Object {
-        self.list.commands.items()[self.list.current].object
-    }
-}
-
-impl Runner for Execution<'_> {
-    fn current(&self) -> Option<Command> {
-        let op = self.list.commands.items().get(self.list.current)?;
-        Some(match op.kind {
-            2 => Command::Wait(op.value),
+impl Operation {
+    fn command(&self) -> Command {
+        match self.kind {
+            2 => Command::Wait(self.value),
             3 => Command::Signal,
             _ => Command::Encoder {
-                blit: op.encoder_kind == 0,
+                blit: self.encoder_kind == 0,
             },
-        })
-    }
-
-    fn event_value(&self) -> u64 {
-        // SAFETY: The pending wait owns this event until advance.
-        unsafe { (self.ops.value)(self.object()) }
-    }
-
-    fn replay(&self) {
-        let recorder = self.object();
-        // SAFETY: The command holds the immutable recorder and a live
-        // command buffer through creation, invocation and endEncoding.
-        unsafe {
-            let before = (self.ops.now)();
-            let encoder = (self.ops.create)(recorder, self.buffer);
-            if !encoder.is_null() {
-                let child = (self.ops.recording.child)(recorder);
-                let render = self.list.commands.items()[self.list.current].encoder_kind == 2;
-                replay(&*child.recording, self.ops.recording, encoder, render);
-                (self.ops.end)(encoder);
-                (self.ops.recording.release)(encoder);
-            }
-            // Encoding can establish an earlier time. Inspect the native
-            // field after replay and never hold a borrow across messages.
-            if self.start.read() == 0.0 {
-                self.start.write(before);
-            }
         }
     }
+}
 
-    fn advance(&mut self) {
-        // SAFETY: Release this command exactly once after it runs. The
-        // list stays stationary until the single runner has returned.
-        unsafe {
-            (self.ops.recording.release)(self.object());
-            (*self.list.commands.items.add(self.list.current)).object = ptr::null_mut();
+impl Commands {
+    fn take_current(&mut self) -> Option<Object> {
+        if self.current >= self.commands.count {
+            return None;
         }
-        self.list.current += 1;
+        // SAFETY: The cursor selects an initialized slot in the exclusive
+        // list. A released object pointer is only cleared, never dereferenced.
+        let slot = unsafe { &mut *self.commands.items.add(self.current) };
+        self.current += 1;
+        Some(core::mem::replace(&mut slot.object, ptr::null_mut()))
     }
 }
 
 /// # Safety
-/// The queue's single runner owns the committed list. Retain the queue,
-/// buffer and live GPU start field throughout execution. Native messages
-/// cannot unwind or reenter the runner. Only resume AfterBarrier once the
-/// current render ticket completes, and AfterSignal once delivery has been
-/// scheduled. Supply a separate event slot for Parked and Signal. Register
-/// the listener before the pending event can be released. Retry a parked
-/// wait with Start so it requests a fresh barrier.
+/// The queue's sole runner holds the buffer and list through every step.
+/// AfterBarrier follows a completed render barrier. Use AfterCommand only
+/// after handling and releasing the current Replay, Signal or Satisfied
+/// object. Parked leaves the reference in place for registration and retry
+/// with Start. Supply a separate output and an atomic event reader that
+/// never reenters Rust, retains the event or unwinds.
 // SAFETY: Unique recording.h entry from the active queue's autorelease pool.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_run(
     list: &mut Commands,
-    ops: &Messages<'_>,
-    buffer: Object,
-    start: *mut f64,
+    value: unsafe extern "C" fn(Object) -> u64,
     resume: Resume,
-    pending: &mut MaybeUninit<PendingEvent>,
+    pending: &mut MaybeUninit<Pending>,
 ) -> Progress {
-    let mut execution = Execution {
-        list,
-        ops,
-        buffer,
-        start,
+    if matches!(resume, Resume::AfterCommand) && list.take_current().is_none() {
+        return Progress::Complete;
+    }
+    let Some(op) = list.commands.items().get(list.current) else {
+        return Progress::Complete;
     };
-    let progress = recording::run(&mut execution, resume);
-    if matches!(progress, Progress::Parked | Progress::Signal) {
-        // Neither a signal nor a listener registration may run while Rust
-        // owns the list. Registration failure can wake the queue immediately.
-        let op = &execution.list.commands.items()[execution.list.current];
-        pending.write(PendingEvent {
-            event: op.object,
+    let progress = op.command().progress(resume, || {
+        // SAFETY: Only a retained wait event can request this acquire load.
+        unsafe { value(op.object) }
+    });
+    if !matches!(progress, Progress::Barrier) {
+        pending.write(Pending {
+            object: op.object,
             value: op.value,
         });
     }
@@ -176,18 +123,23 @@ unsafe extern "C" fn pectin_metal_run(
 }
 
 /// # Safety
-/// Surrender the private list after execution or abandonment. The release
-/// message must return synchronously without unwinding or reentry.
-// SAFETY: Unique recording.h entry when destroying the command buffer.
+/// Drain one detached, exclusively owned list to completion. Release each
+/// transferred reference before asking for the next one. Supply a separate
+/// writable output slot. The final call frees the list and returns false.
+// SAFETY: Unique recording.h entry when destroying a command buffer.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_discard(list: &mut Commands, ops: &Ops) {
-    let owned = core::mem::take(list);
-    for op in &owned.commands.items()[owned.current..] {
-        // SAFETY: Pending operations own exactly one object reference each.
-        unsafe { (ops.release)(op.object) };
+unsafe extern "C" fn pectin_metal_discard(
+    list: &mut Commands,
+    object: &mut MaybeUninit<Object>,
+) -> bool {
+    if let Some(pending) = list.take_current() {
+        object.write(pending);
+        return true;
     }
-    // SAFETY: Only this list owns the libSystem allocation or null.
+    let owned = core::mem::take(list);
+    // SAFETY: Only this detached list owns the libSystem allocation or null.
     unsafe { free(owned.commands.items.cast()) };
+    false
 }
 
 /// # Safety
