@@ -53,6 +53,8 @@ Rust follows the one-second threshold at both limits.
 | P115 | [A failed notification allocation can leave a Metal waiter parked](115-metal-event-delivery.md) | Metal | `6a21f52` | Inspected | Pending |
 | P117 | [A seventeenth Metal signal can run before commit](117-metal-signal-capacity.md) | Metal | `a1a976a` | Inspected | Pending |
 | P118 | [Metal wait logging counters can race across queues](118-metal-wait-logging.md) | Metal | `a1a976a` | Inspected | Pending |
+| P122 | [A transmit copy error could leave stale Ethernet bytes](122-ethernet-copy.md) | Ethernet | `61b7dea` | Inspected | Pending |
+| P123 | [Ethernet link and filter changes may race](123-ethernet-link-state.md) | Ethernet | `c9a3b77` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

@@ -128,6 +128,8 @@ reference when evaluating the effect of the rewrite.
 | P114 | [Publish the Metal library mapping and length together](114-library-publication.md) | Metal | `9d969cd` | Inspected | Pending |
 | P116 | [Check the Metal event listener list under its lock](116-metal-event-lock.md) | Metal | `41eaa75` | Inspected | Pending |
 | P119 | [Restore the ASTC query to the standalone GPU diagnostic](119-gpu-block-link.md) | Build | `58f8b5a` | Confirmed | Host only |
+| P120 | [Match the manual split-pass fixture to the renderer comparison ABI](120-split-pass.md) | Build | `4418589` | Inspected | Host only |
+| P121 | [Serialize Ethernet worker ring probes](121-ethernet-ring-locks.md) | Ethernet | `944d09b`, `c414c65` | Inspected | Pending |
 
 ## macOS host verification
 

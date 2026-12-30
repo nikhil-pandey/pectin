@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `c9a3b77`.** The [firmware and Ethernet changes](rust-migration.md#firmware-ethernet-and-windowserver)
+leave 455 matching exports across 26 driver archives. Both links selected 414 functions and one datum.
+The 617 direct branches and 42 callback addresses showed no linked driver route back into Rust. The
+47-unit source scan still overcounts the four keystore candidates from shared metadata.
+The renderer and Metal device define 125 and 101 names. Twelve native objects directly import 195 of
+226 names in each Darwin configuration. Neither Rust feature build showed a direct export pair.
+
 **December 30, 2026 · Linux ARM64 through `6a50233`.** The [renderer and device](rust-migration.md#shader-callbacks-and-metal-event-handling)
 define 123 and 96 names. Each 12-object build imports 185 of the 219 names directly. The other 34
 include table entries, standalone APIs and functions used by fixtures. The [GPU decoder](issues/fixed/119-gpu-block-link.md)
@@ -998,7 +1005,15 @@ settings and count each Rust entry and destination once. Both settings gave the 
 | `358342c` | 32 | 24 | 3 | 59 |
 | `6a21f52` | 32 | 24 | 0 | 56 |
 | `90a13a6` | 28 | 24 | 0 | 52 |
-| `b754899` through `6a50233` | 0 | 24 | 0 | 24 |
+| `b754899` through `182380a` | 0 | 24 | 0 | 24 |
+| `892e35f` through `c9a3b77` | 0 | 28 | 0 | 28 |
+
+At `182380a` the stream calls `dispatch_once_f` and `pthread_create` directly. At `892e35f` the
+[tint worker](../crates/graphics-compositor/src/stream_ffi/tint.rs) accounts for 16 possible pairs.
+The shorter graph finds three of them from the thread entry, for device transfer, wait initialization
+and the next wait. The wider graph adds draw and handoff operations. Eight pipeline and four vertex
+pairs complete the 28. The OS starts a worker on a separate thread. No synchronous Rust visitor is
+needed during these launches.
 
 At `a430ec7`, `pectin_pipeline_unsampled` gained the variant operation table. The new query may trigger
 translation and prediction, exposing nine candidate NIR pairs and two worker pairs. At `479a9c7` the

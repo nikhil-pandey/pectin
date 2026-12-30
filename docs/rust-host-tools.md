@@ -202,6 +202,15 @@ manual profile's extra signature records.
 | `tools/storage/boot/pectin-boot`, `setup.sh` | This [optional Pi command](../tools/storage/boot/README.md) has its own installation and permission model. Preserve explicit setup, drive selection and unprivileged inspection. | [Boot tests](../tests/test_boot.py) redirect shell paths in temporary copies. Use test-only wiring for Rust. Check selection, clones, stale mounts and uninstall on the Pi. |
 | `crates/tools-lab/prepare.py`, `src/sample.sh`, `recovery/{init,lease,pctl-recovery}` | [tools-lab](../crates/tools-lab/README.md) already owns the controller. At the baseline, Python assembles recovery, the sampler runs on macOS and the other scripts run in Linux recovery. Recheck the current owner before starting. | The baseline `:tests` suite is lint and formatting only. Verify image contents, sample parsing, DHCP recovery, status, staging, rollback and one-time boot separately. |
 
+### Unsigned Metal resources
+
+At `bf127a0` the [Rust host tool](../crates/graphics-metal/src/bundle.rs) creates the executable directory,
+plist and 14 notice sections. The [registry](../graphics/metal/notices.py) supplies ordered titles and
+input paths. An independent Python verifier remains available on prebuilt installs. Both default and
+release builds produced the same 794-byte plist and 120,360-byte notices as `126a1bf`. The [bundle
+builder](../graphics/metal/build.py) still merges the slices before signing and verifying the whole
+bundle. These checks only covered the unsigned resources.
+
 ### Fixed Metal programs
 
 At `65b540a` the [graphics build](../graphics/build.sh) began passing the
@@ -261,6 +270,13 @@ receipts. [Manual builds](../Makefile) clear them. Review the [distribution term
 and [host checks](rust-migration.md#graphics-layout-and-display-inputs) before packaging a replacement.
 
 ### Runtime source key
+
+At `21108cf` both Intel settings read 1,313 source paths. Neither includes an original C implementation
+or a `tests.rs` file. The source installer extracts the verified kernel and Device Tree members through
+[tools-installer](../crates/tools-installer/src/restore.rs). The entry point, parser and build manifests
+belong to the runtime key. Per-drive GPT, settings and write planning stay outside it. Prebuilt installs
+use the original Python parser without starting Bazel. Keep the manifest check before extraction and the
+decoded hash check after decompression.
 
 The [installer](../tools/prepare/prepare.py) compares `sources.sha256` with `source_key` for the selected macOS
 build and Intel app setting. A match still requires a valid receipt, boot files, signatures and bundled notices.

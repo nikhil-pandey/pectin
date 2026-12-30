@@ -77,6 +77,13 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+Through `3ef41bd`, the [compute planner](../crates/graphics-metal/src/kernel/dispatch.rs) collects up to
+47 handles in order, stops on a possible alias and checks texture completion one slot at a time.
+[WindowServer](../crates/graphics-compiler/src/pass/window.rs) treats the first 16 buffers per stage as
+possible aliases and reads all 31 for dependency submission. The native draw still owns the autorelease
+pool, render locks and synchronous GPU submission. The [tint worker](../graphics/metal/renderer/tint.h)
+has its own waiting connection and returns control to Objective-C before each draw.
+
 At `6a50233` the [GPU tool](../crates/tools-gpu-test/src/ffi/nir/stages.rs) and
 [compositor](../crates/graphics-compositor/src/pipeline_ffi.rs) each lend local builder storage to Mesa.
 Each shader owns a separate allocation tree. Check the builder size and alignment on each target and

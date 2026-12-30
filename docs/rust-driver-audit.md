@@ -34,6 +34,11 @@ templates, compile-time checks and wrappers of Rust calls. A selected definition
 or linking. Use the named work below to plan a port. Counting every selected definition as unfinished Rust work
 would overstate the backlog.
 
+At `1f9f7cc`, the [mailbox](../crates/platform-mailbox/README.md) drives decoder clock votes,
+14 boot reads, six runtime readings and thermal transitions. The channel lock covers the final
+temperature check on a decoder vote. Its predicates must remain non-reentrant and cannot panic.
+CPU reports follow the locked request. Native code retains lock ownership, mappings and logging.
+
 ## What the builds select
 
 | Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |
@@ -356,12 +361,16 @@ The table already counts these functions.
   switches rails and owns timing, buffers and interrupt acknowledgement. Check boot, sustained I/O and removal.
   [Apple raw I/O](../drivers/storage/apple_block_raw.cpp) requires
   separate live checks for `transfer` and `raw_disk_for_driver`.
-- **Ethernet.** [Rust](../crates/driver-ethernet/src/gem.rs) checks MDIO samples and distinguishes carrier
+- **Ethernet.** Through `c9a3b77`, [Rust](../crates/driver-ethernet/README.md) owns PHY probe, configuration,
+  MDIO sequencing, transmit admission and descriptor order, reclamation and receive budgets. It distinguishes carrier
   transitions from changes in negotiated speed or duplex. [The driver](../drivers/ethernet/eth_rp1_macb.cpp)
   still reads the latch-low link bit twice, reconfigures the MAC and delivers link events. Keep
-  [mbuf retirement](../drivers/ethernet/packets.hpp) under its existing owner.
-  The [ring and link fixture](../tests/drivers/ethernet_host_test.cpp) now keeps carrier up while checking mode
-  negotiation through `pectin_ethernet_link_change`. This replaced the hosted `pectin_ethernet_negotiated`.
+  DMA mappings, volatile stores, barriers and mbuf effects native. Both worker probes take the
+  [appropriate ring lock](issues/fixed/121-ethernet-ring-locks.md) separately. Check the
+  [linear copy](issues/open/122-ethernet-copy.md) before treating the fallback as verified.
+  The [ring and link fixture](../tests/drivers/ethernet_host_test.cpp) now submits through the production
+  entry point. Standalone slot, checksum and negotiated-mode assertions use direct Rust coverage.
+  The original C++ comparison still covers link changes and packet chains.
   Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
 - **Bluetooth.** Rust decodes [HCD record headers](../crates/driver-bluetooth/src/hcd.rs), checks for truncation,
