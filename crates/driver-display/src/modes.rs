@@ -2,6 +2,7 @@
 use crate::link;
 
 pub mod edid;
+pub mod reconnect;
 
 const HAS_DTD: u8 = 2;
 

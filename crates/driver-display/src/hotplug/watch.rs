@@ -68,6 +68,9 @@ impl Monitor {
         }
     }
 
+    // Keep the returned identity in the ABI caller. An out-of-line result
+    // buffer pulls in the freestanding memcpy, which clobbers XNU's x18.
+    #[inline(always)]
     pub fn connector(
         &mut self,
         input: &Connector,

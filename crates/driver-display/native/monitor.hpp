@@ -6,6 +6,7 @@
 namespace pectin::mbox {
 struct DisplaySettings;
 struct EdidTiming;
+struct EdidMode;
 }
 
 namespace pectin::display {
@@ -49,6 +50,17 @@ static_assert(sizeof(Observation) == 16 && alignof(Observation) == 1);
 static_assert(offsetof(Observation, event) == 12 && offsetof(Observation, id_port) == 13);
 static_assert(offsetof(Observation, stand_in) == 14 && offsetof(Observation, confirm_base) == 15);
 
+enum class TimingStage : uint8_t { primary = 0, dual = 1, fallback = 2, dual_timings = 3, done = 4 };
+struct TimingSearch {
+    TimingStage stage;
+    bool changed{};
+    uint8_t next{};
+    Mode boot{};
+};
+static_assert(sizeof(TimingSearch) == 12 && alignof(TimingSearch) == 4);
+static_assert(offsetof(TimingSearch, changed) == 1 && offsetof(TimingSearch, next) == 2 &&
+              offsetof(TimingSearch, boot) == 4);
+
 enum class Notification : uint8_t { reject, ignore, disarm, not_ready, arm };
 enum class ClientRequest : uint8_t { find, find_or_add, register_port, remove };
 enum class ClientAction : uint8_t { missing, found, add, reject, disarm_hotplug, disarm_vsync };
@@ -71,6 +83,8 @@ Schedule pectin_display_schedule(const Monitor *, const Monitor *peer = nullptr,
                                  uint32_t last = 0, bool known = false) noexcept;
 Observation pectin_display_connector(Monitor *, const Connector *, const uint8_t *head,
                                      const uint8_t *addon) noexcept;
+bool pectin_display_hotplug_timing(TimingSearch *, const mbox::EdidMode *, const mbox::EdidTiming *active,
+                                   mbox::EdidTiming *out) noexcept;
 uint32_t pectin_display_candidates(Mode, Mode, Mode *) noexcept;
 bool pectin_display_needs_scanout(bool, Mode, Mode) noexcept;
 uint64_t pectin_display_frame_ticks(uint64_t, uint32_t, uint32_t) noexcept;

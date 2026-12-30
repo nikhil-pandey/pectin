@@ -91,7 +91,7 @@ pub struct Timings {
 impl Timing {
     // Copy the individual fields. An aggregate copy of a 28-byte timing calls
     // the freestanding memcpy, which uses XNU's reserved x18.
-    fn update(&mut self, timing: &Self) {
+    pub(super) fn update(&mut self, timing: &Self) {
         self.width = timing.width;
         self.height = timing.height;
         self.refresh = timing.refresh;

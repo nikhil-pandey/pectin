@@ -4317,6 +4317,20 @@ bool hvs_output_running() noexcept {
 
 enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
 
+#ifdef PECTIN_RUST_DISPLAY
+// The Rust search releases the EDID and active timing before each attempt.
+// A successful KMS call can replace the active timing in the display state.
+[[gnu::cold, clang::minsize]] bool hp_try_modes(DisplayState &d, const mbox::EdidMode &mode,
+                                               hotplug::TimingSearch search,
+                                               const mbox::EdidTiming *active = nullptr) noexcept {
+    mbox::EdidTiming target{};
+    while (hotplug::pectin_display_hotplug_timing(&search, &mode, active, &target)) {
+        if (kms_apply_mode(d, target, ModeChange::Hotplug, &mode)) return true;
+    }
+    return false;
+}
+#endif
+
 /* Reads the EDID and (re)configures scanout for it. Returns false if the monitor cannot be
  * driven yet (no EDID, or the firmware gave no framebuffer): macOS stays at "no display". */
 [[gnu::cold, clang::minsize]] bool hp_connect(ConnectKind kind, uint32_t port, hotplug::EdidId &out_id) noexcept {
@@ -4399,6 +4413,10 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
                 }
             }
             g_primary.port = port;
+#ifdef PECTIN_RUST_DISPLAY
+            kms_ok = hp_try_modes(g_primary, mode,
+                                  {.stage = hotplug::TimingStage::primary, .boot = {boot_w, boot_h}});
+#else
             mbox::EdidTiming target;
             mem_zero(&target, sizeof(target));
             if (boot_w >= 640u && boot_h >= 480u) {
@@ -4428,10 +4446,15 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
                     }
                 }
             }
+#endif
             if (g_primary.blocked()) return false;
             if (!kms_ok && g_primary.fb_dram) {
+#ifdef PECTIN_RUST_DISPLAY
+                kms_ok = hp_try_modes(g_primary, mode, {.stage = hotplug::TimingStage::fallback});
+#else
                 mbox::compute_cvt_rb_timing(1920u, 1080u, 60u, target);
                 kms_ok = kms_apply_mode(g_primary, target, ModeChange::Hotplug, &mode);
+#endif
                 // Do not publish a rejected replacement or reauthorize audio.
                 // The monitor will retry through its existing no-scanout state.
                 if (!kms_ok) return false;
@@ -4629,6 +4652,10 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
         const uint32_t old_h = d.fb.height;
         const bool was_kms = d.kms_active;
 
+#ifdef PECTIN_RUST_DISPLAY
+        const bool kms_ok = hp_try_modes(d, mode, {.stage = hotplug::TimingStage::dual, .changed = new_edid},
+                                         was_kms ? &d.active_kms_timing : nullptr);
+#else
         bool keep_current = was_kms && !new_edid;
         if (was_kms && !keep_current) {
             for (uint32_t i = 0u; i < mode.timing_count; ++i) {
@@ -4657,6 +4684,7 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
             mbox::compute_cvt_rb_timing(1920u, 1080u, 60u, fb_t);
             kms_ok = kms_apply_mode(d, fb_t, ModeChange::Hotplug, &mode);
         }
+#endif
         if (!kms_ok) {
             failed(incoming_id);
             return;

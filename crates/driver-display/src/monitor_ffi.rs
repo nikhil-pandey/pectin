@@ -9,6 +9,7 @@ use crate::hotplug::{
     self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
 };
 use crate::modes::edid::{self, EdidMode, Preference, Timings};
+use crate::modes::reconnect::{Search, Stage};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -48,6 +49,14 @@ const _: () = {
     assert!(size_of::<Observation>() == 16 && align_of::<Observation>() == 1);
     assert!(offset_of!(Observation, event) == 12 && offset_of!(Observation, id_port) == 13);
     assert!(offset_of!(Observation, stand_in) == 14 && offset_of!(Observation, confirm_base) == 15);
+    assert!(Stage::Primary as u8 == 0 && Stage::Dual as u8 == 1 && Stage::Fallback as u8 == 2);
+    assert!(Stage::DualTimings as u8 == 3 && Stage::Done as u8 == 4);
+    assert!(size_of::<Search>() == 12 && align_of::<Search>() == 4);
+    assert!(
+        offset_of!(Search, changed) == 1
+            && offset_of!(Search, next) == 2
+            && offset_of!(Search, boot) == 4
+    );
     assert!(size_of::<Monitor>() == 40 && align_of::<Monitor>() == 4);
     assert!(offset_of!(Monitor, ddc_seen) == 1 && offset_of!(Monitor, id) == 2);
     assert!(offset_of!(Monitor, pending) == 14 && offset_of!(Monitor, ok_streak) == 28);
@@ -174,6 +183,19 @@ pub extern "C" fn pectin_display_connector(
     addon: Option<&[u8; 128]>,
 ) -> Observation {
     monitor.connector(input, head, addon)
+}
+
+// SAFETY: During DisplayChange the hot-plug thread lends its parsed EDID
+// and optional active timing. The initialized cursor and output are disjoint
+// stack locals. No borrow survives the return to native modesetting.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_hotplug_timing(
+    search: &mut Search,
+    mode: &EdidMode,
+    active: Option<&Timing>,
+    out: &mut Timing,
+) -> bool {
+    search.next(mode, active, out)
 }
 
 // SAFETY: The caller supplies four writable mode slots. Initialize only the used prefix.
