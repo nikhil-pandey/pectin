@@ -207,3 +207,10 @@ queries. The compute variant fixture uses the same cache request as dispatch wit
 The clip and argument-buffer fixtures acquire a variant by key. The configuration fixture also probes prediction,
 configuration bytes and fragment specialization. These three use the comparison archive for those private calls.
 The other synthetic AIR modules link the production compiler.
+
+For the manual [split-pass workload](../../tests/graphics/test_mfrp_split.c), link the command decoder and
+`//crates/graphics-compiler:comparison` (`libpectin_graphics_comparison.a`). The fixture defines
+`PECTIN_COMPILER_COMPARISON` around its private `mfcs.c` include. Keep that definition paired with the archive.
+The comparison share record has an extra callback flag and its submit function takes a context and step.
+The decoder also needs the comparison archive's ASTC block query. A successful link alone cannot detect a
+callback signature mismatch.

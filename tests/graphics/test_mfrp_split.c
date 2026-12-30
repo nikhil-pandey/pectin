@@ -16,7 +16,9 @@
  *   every draw with its own vertex buffer. Every job renders each layer from its
  *   own tile lists: the first clears depth and stores it for each layer, later
  *   ones load colour and depth for each layer, each at its layer's offset. */
+#define PECTIN_COMPILER_COMPARISON 1
 #include "../../graphics/compiler/mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #include "mfv3d_offline.h"
 
 static int failures;
