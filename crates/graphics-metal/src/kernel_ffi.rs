@@ -1,6 +1,11 @@
 //! WindowServer kernel metadata and unaligned reads of active uniform fields.
 //! The encoder owns both bindings and keeps their storage through this call.
-#![allow(unsafe_code, reason = "native/kernel.h and unaligned uniform fields")]
+#![allow(
+    unsafe_code,
+    reason = "native/kernel.h, native/dispatch.h and unaligned uniform fields"
+)]
+
+mod dispatch;
 
 use crate::copy::Vertices;
 use crate::kernel::{

@@ -52,7 +52,7 @@ unsafe extern "C" fn pectin_metal_library_source(path: *const c_char) -> Source 
 
 /// # Safety
 /// Keep any non-null UTF8String live until return.
-// SAFETY: Creation and dispatch use the same native/metallib.h entry.
+// SAFETY: Unique native/metallib.h entry for pipeline name classification.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_compute_name(name: *const c_char) -> Compute {
     // SAFETY: The caller holds the compute function or pipeline until return.

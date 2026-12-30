@@ -8,6 +8,7 @@ use crate::surface::Format;
 use crate::vertex::half;
 
 pub(crate) mod backdrop;
+pub(crate) mod dispatch;
 
 // MFWS_OP_* in graphics/compositor/mfws.h. Zero declines this kernel.
 const COPY: i32 = 19;

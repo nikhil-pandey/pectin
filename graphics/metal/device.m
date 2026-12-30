@@ -6527,6 +6527,47 @@ static void rv_cs_tex_writeback(PectinV3DTexture *t) {
     memcpy(t->_contents, t->_csMirMap, t->_csMirLen);
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/dispatch.h"
+
+static PectinDispatchTexture rv_dispatch_texture(PectinV3DTexture *t) {
+    PectinV3DTexture *root = rv_tex_root(t);
+    return (PectinDispatchTexture){ &root->_boHandle, root->_iosurface != NULL, root->_parentBuf != nil };
+}
+
+static void rv_dispatch_complete(PectinV3DTexture *const texs[16], uint32_t writes, uint32_t mirrors, bool success) {
+    const PectinAirCompletion plan = pectin_metal_air_complete(writes, mirrors, success, gIsWindowServer);
+    for (int i = 0; i < 16; ++i) {
+        PectinV3DTexture *t = texs[i];
+        if (!t) continue;
+        switch (plan.actions[i]) {
+        case PectinDispatchSkip:
+            continue;
+        case PectinDispatchStale:
+            if (t->_contents) rv_cs_mark(t->_contents, 1);
+            continue;
+        case PectinDispatchCheckSeed: {
+            /* An earlier slot may have written through another view of the same root. */
+            if (t->_parentBuf) continue;
+            PectinV3DTexture *r = rv_tex_root(t);
+            if (r && (!r->_iosurface || IOSurfaceGetSeed(r->_iosurface) == r->_lastIosurfSeed))
+                r->_cpuDirty = 0;
+            continue;
+        }
+        case PectinDispatchWriteMirror:
+            rv_cs_tex_writeback(t);
+            rv_tex_mark_cpu_wrote(t);
+            break;
+        case PectinDispatchWriteGpu:
+            rv_tex_mark_gpu_wrote(t, plan.clean_writes);
+            break;
+        }
+        if (plan.clean_writes && t->_contents) rv_cs_mark(t->_contents, 0);
+        if (plan.clean_writes && t->_viewOf && t->_viewOf->_contents) rv_cs_mark(t->_viewOf->_contents, 0);
+    }
+}
+#endif
+
 @implementation PectinV3DComputeCommandEncoder
 PECTIN_APP_FALLBACK("compute command encoder")
 - (void)rvUnsupported:(const char *)m {
@@ -6655,6 +6696,12 @@ PECTIN_APP_FALLBACK("compute command encoder")
  * IOSurface can be imported under a second handle, and memory without a handle is read on the CPU. */
 - (void)rvFlushForDispatch {
     if (gIsWindowServer) mfrp_desktop_barrier();
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinDispatchFlush flush = pectin_metal_dispatch_flush(_usesIndirect, &_boundTexs, &_boundBufs,
+                                                                  &_csBytesLen, rv_dispatch_texture, rv_buffer_backing);
+    if (flush.known) mfws_flush_for(flush.handles, flush.count);
+    else mfws_flush();
+#else
     uint32_t h[47];
     unsigned n = 0;
     BOOL known = !_usesIndirect;
@@ -6673,6 +6720,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
     }
     if (known) mfws_flush_for(h, n);
     else mfws_flush();
+#endif
 }
 /* Run an AIR kernel (mfcs): resolve the bound resources to GPU memory and dispatch on the
  * CSD; the job has finished and the caches are synchronised when this returns. */
@@ -6685,7 +6733,13 @@ PECTIN_APP_FALLBACK("compute command encoder")
     char emsg[320];
     emsg[0] = 0;
     if (!b) { snprintf(emsg, sizeof(emsg), "out of memory"); goto fail; }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const NSUInteger limit = _pso->_rvMaxThreads ? [_pso maxTotalThreadsPerThreadgroup] : SIZE_MAX;
+    const PectinAirLaunch launch = pectin_metal_air_launch(grid, tg, threads, limit, &_tgLen, _ibWidth, _ibHeight);
+    if (launch.over_limit) {
+#else
     if (_pso->_rvMaxThreads && tg.width * tg.height * tg.depth > [_pso maxTotalThreadsPerThreadgroup]) {
+#endif
         snprintf(emsg, sizeof(emsg), "threadgroup %lux%lux%lu: more than the %lu threads of the pipeline's "
                  "maxTotalThreadsPerThreadgroup", (unsigned long)tg.width, (unsigned long)tg.height, (unsigned long)tg.depth,
                  (unsigned long)[_pso maxTotalThreadsPerThreadgroup]);
@@ -6790,10 +6844,16 @@ PECTIN_APP_FALLBACK("compute command encoder")
         b->used = _used.gpu;
         b->used_count = _used.n;
     }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    b->imageblock_width = launch.image_width;
+    b->imageblock_height = launch.image_height;
+    memcpy(b->threadgroup_length, launch.lengths, sizeof(launch.lengths));
+#else
     b->imageblock_width = (uint32_t)_ibWidth;
     b->imageblock_height = (uint32_t)_ibHeight;
     for (int i = 0; i < MFCS_MAX_TG_BUFFERS; ++i)
         b->threadgroup_length[i] = _tgLen[i] > 0xffffffffu ? 0xffffffffu : (uint32_t)_tgLen[i];
+#endif
     for (int i = 0; i < 16; ++i) {
         if (_sampLodSet[i]) rv_app_sampler_lod(&b->samplers[i], _boundSamps[i], _sampLodMin[i], _sampLodMax[i]);
         else rv_app_sampler(&b->samplers[i], _boundSamps[i]);
@@ -6803,6 +6863,9 @@ PECTIN_APP_FALLBACK("compute command encoder")
             rv_arg_sampler(&b->samplers[r.slot], rv_arg_word(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
                                                              b->buffers[r.buffer].bytes, b->buffers[r.buffer].bytes_len));
     {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const uint32_t *tgs = launch.groups, *tpg = launch.group_size, *gthreads = launch.threads;
+#else
         const uint32_t tgs[3] = { (uint32_t)grid.width, (uint32_t)grid.height, (uint32_t)grid.depth };
         const uint32_t tpg[3] = { (uint32_t)(tg.width ? tg.width : 1), (uint32_t)(tg.height ? tg.height : 1),
                                   (uint32_t)(tg.depth ? tg.depth : 1) };
@@ -6810,6 +6873,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
         if (threads) {
             gthreads[0] = (uint32_t)threads->width; gthreads[1] = (uint32_t)threads->height; gthreads[2] = (uint32_t)threads->depth;
         }
+#endif
         rv_mirror_upload(&mir);
         const double t0 = rv_host_seconds();
         int ok = mfcs_dispatch((struct mfcs_pipeline *)_pso->_mfcs, b, tgs, tpg, threads ? gthreads : NULL,
@@ -6817,12 +6881,19 @@ PECTIN_APP_FALLBACK("compute command encoder")
         const double t1 = rv_host_seconds();
         if (ok) {
             static int firstCompute;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            if (!gIsWindowServer && launch.nonempty &&
+#else
             if (!gIsWindowServer && tgs[0] && tgs[1] && tgs[2] &&
+#endif
                 !__atomic_exchange_n(&firstCompute, 1, __ATOMIC_RELAXED))
                 pectin_public_log("V3D app compute dispatch completed");
             rv_mirror_writeback(&mir);
             rv_mirror_free(&mir);
             const uint32_t wmask = mfcs_pipeline_tex_write_mask((struct mfcs_pipeline *)_pso->_mfcs);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+            rv_dispatch_complete(texs, wmask, texMir, true);
+#else
             for (int i = 0; i < 16; ++i) {
                 PectinV3DTexture *t = texs[i];
                 if (!t) continue;
@@ -6842,6 +6913,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
                         r->_cpuDirty = 0;
                 }
             }
+#endif
             if (_cb->_gpuStart == 0.0) _cb->_gpuStart = t0;
             _cb->_gpuEnd = t1;
             _cb->_gpuDurationSec += t1 - t0;
@@ -6859,10 +6931,14 @@ fail:
         /* the kernel did not run: its outputs hold stale data, so mark them as a kernel we
          * cannot run does (draws that sample them are skipped instead of showing stale data) */
         const uint32_t wmask = mfcs_pipeline_tex_write_mask((struct mfcs_pipeline *)_pso->_mfcs);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        rv_dispatch_complete(texs, wmask, texMir, false);
+#else
         for (int i = 0; i < 16; ++i) {
             PectinV3DTexture *t = texs[i];
             if (t && (wmask & (1u << i)) && t->_contents) rv_cs_mark(t->_contents, 1);
         }
+#endif
     }
     for (int i = 0; i < 16; ++i) [argTexs[i] release];
     {
@@ -6937,14 +7013,22 @@ fail:
     if (gDev.hwCtx.initialized && _pso->_fnName) {
         const char *fn = [_pso->_fnName UTF8String];
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-        const PectinMetalComputeName kernel = pectin_metal_compute_name(fn);
-        const int isSaxpy = kernel.saxpy;
-        if (kernel.builtin) {
+        const PectinBuiltinLaunch plan = pectin_metal_builtin_launch(fn, grid.width, &_boundBufs, rv_buffer_backing,
+                                                                    &_inlineLens, _inlineBytes);
+        if (plan.run) {
+            uint32_t ubo[4] = {0};
+            if (plan.bytes) memcpy(ubo, _inlineBytes[plan.slot], plan.bytes);
+            const PectinBindings bindings = { ubo, { plan.addresses[0], plan.addresses[1], plan.addresses[2] } };
+            uint64_t dtUs = 0;
+            if (pectin_compute(&gDev.hwCtx, plan.saxpy, bindings, plan.groups, plan.handles, &dtUs)) {
+                _cb->_gpuDurationSec += (double)dtUs / 1e6;
+                return;
+            }
+        }
 #else
         int isSaxpy = fn && (!strcmp(fn, "cs_saxpy_f32") || !strcmp(fn, "pectin_cs_saxpy") || !strcmp(fn, "saxpy"));
         int isFill  = fn && (!strcmp(fn, "cs_fill_u32") || !strcmp(fn, "pectin_cs_fill") || !strcmp(fn, "fill_u32"));
         if (isSaxpy || isFill) {
-#endif
             PectinV3DBuffer *b0 = _boundBufs[0];
             PectinV3DBuffer *b1 = _boundBufs[1];
             PectinV3DBuffer *b2 = _boundBufs[2];
@@ -6969,6 +7053,7 @@ fail:
                 }
             }
         }
+#endif
     }
     /* WindowServer: QuartzCore's compute kernels without an AIR pipeline (backdrop capture,
      * downsample, blur) are not executed. Their outputs are marked so draws that sample them are
@@ -7069,11 +7154,15 @@ fail:
     }
 }
 - (void)dispatchThreads:(MTLSize)threads threadsPerThreadgroup:(MTLSize)tg {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    MTLSize grid = pectin_metal_dispatch_grid(threads, tg);
+#else
     MTLSize grid = {
         (threads.width  + (tg.width  ? tg.width  : 1) - 1) / (tg.width  ? tg.width  : 1),
         (threads.height + (tg.height ? tg.height : 1) - 1) / (tg.height ? tg.height : 1),
         (threads.depth  + (tg.depth  ? tg.depth  : 1) - 1) / (tg.depth  ? tg.depth  : 1)
     };
+#endif
     /* non-uniform threadgroups: the threads past the grid do not run */
     if (_cb && _pso && _pso->_mfcs) { [self rvDispatchAir:grid threadsPerThreadgroup:tg threads:&threads]; return; }
     [self dispatchThreadgroups:grid threadsPerThreadgroup:tg];

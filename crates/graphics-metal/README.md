@@ -20,6 +20,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
+| `rvFlushForDispatch`, `rvDispatchAir:`, `dispatchThreads:` and `dispatchThreadgroups:` | [Flush selection, grids, AIR texture actions and built-in launches](src/kernel/dispatch.rs) | Read retained objects, map GPU resources, issue commands and apply texture actions in order |
 | `dispatchThreadgroups:threadsPerThreadgroup:` and [`rv_gpu_kernel`](../../graphics/compositor/mfws_glue.inc) | [WindowServer capture, downsampling, HDR and blur commands](src/kernel.rs) | Hold the uniform bindings, check dirty textures, copy opaque tap bytes and submit draws |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
@@ -339,6 +340,24 @@ vertices under AddressSanitizer and UndefinedBehaviorSanitizer. It checked doubl
 empty copies, the 96-rectangle limit, sequence returns, generation changes and damage calls. ARM64 and
 Intel reference objects stayed byte-identical with diagnostics on and off. Live blits, display colors
 and damage tracking on the 8 GB Pi 5 remain open.
+
+### Compute dispatch
+
+The [dispatch planner](src/kernel/dispatch.rs) visits texture roots before buffers and stops at the first possible
+alias. Indirect resources, IOSurfaces, buffer-backed textures, textures without a handle and no-copy buffers force
+a full flush. Inline bytes hide a buffer. Otherwise the compositor receives the original handle order, including
+duplicates. The [adapter](src/kernel_ffi/dispatch.rs) borrows live bindings for one call. Both native projections
+only read fields. GPU work and resource waits happen after the planner returns.
+
+The pipeline limit uses the original threadgroup dimensions. Submitted dimensions replace zero with one before
+conversion to 32 bits. The grid uses the selector's unsigned arithmetic and explicit memory lengths saturate at
+32 bits. For fill and SAXPY the planner reads the selected binding's element count and requests the original
+prefix of up to 16 bytes. Objective-C copies that prefix into zeroed uniform storage so its unused bytes stay opaque.
+
+The [completion actions](native/dispatch.h) distinguish GPU writes, host mirror writes, read-only seed checks and
+stale outputs after a failed WindowServer launch. The encoder checks each IOSurface seed as it applies that slot's
+action. An earlier slot may already have written through another view of the same root. The original implementations
+remain in [device.m](../../graphics/metal/device.m) under `PECTIN_METAL_RENDER_REFERENCE`.
 
 ### WindowServer compute kernels
 
