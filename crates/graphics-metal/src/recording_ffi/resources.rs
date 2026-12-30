@@ -2,29 +2,12 @@
 //! named buffer. A mirror pins each buffer object until writeback.
 
 use super::{List, Object, realloc};
-use crate::recording::{Arguments, Backing, Draw, Grid, Indirect};
+use crate::recording::{Arguments, Backing, Buffer, Change, Draw, Grid, Indirect, Mapping, Role};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::slice;
 
 type Retain = unsafe extern "C" fn(Object) -> Object;
-
-// mfcs.h stores the same binding for direct and indirect buffer accesses.
-// Only handle, va and owned_bo are populated in the indirect list.
-#[repr(C)]
-#[derive(Default)]
-struct Buffer {
-    handle: u32,
-    va: u32,
-    offset: u32,
-    size: u32,
-    bytes: *const c_void,
-    bytes_len: u32,
-    attr_stride: u32,
-    surface_id: u32,
-    owned_bo: u8,
-    contents: *const c_void,
-}
 
 #[repr(C)]
 struct Used {
@@ -51,6 +34,16 @@ const _: () = {
     assert!(offset_of!(Buffer, bytes) == 16 && offset_of!(Buffer, bytes_len) == 24);
     assert!(offset_of!(Buffer, attr_stride) == 28 && offset_of!(Buffer, surface_id) == 32);
     assert!(offset_of!(Buffer, owned_bo) == 36 && offset_of!(Buffer, contents) == 40);
+    assert!(size_of::<Role>() == 4 && Role::Standard as u32 == 0);
+    assert!(Role::WindowVertex as u32 == 1 && Role::WindowFragment as u32 == 2);
+    assert!(Role::WindowIndex as u32 == 3);
+    assert!(size_of::<Change>() == 4 && Change::Offset as u32 == 0 && Change::Stride as u32 == 1);
+    assert!(size_of::<Mapping>() == 64 && align_of::<Mapping>() == 8);
+    assert!(offset_of!(Mapping, backing) == 0 && offset_of!(Mapping, handle) == 12);
+    assert!(offset_of!(Mapping, va) == 16 && offset_of!(Mapping, role) == 20);
+    assert!(offset_of!(Mapping, offset) == 24 && offset_of!(Mapping, length) == 32);
+    assert!(offset_of!(Mapping, contents) == 40 && offset_of!(Mapping, surface) == 48);
+    assert!(offset_of!(Mapping, window_server) == 56 && offset_of!(Mapping, mirrored) == 57);
     assert!(size_of::<Used>() == 24 && align_of::<Used>() == 8);
     assert!(offset_of!(Used, gpu) == 0 && offset_of!(Used, objects) == 8);
     assert!(offset_of!(Used, count) == 16 && offset_of!(Used, capacity) == 20);
@@ -88,10 +81,63 @@ unsafe extern "C" fn pectin_metal_note_mirror(
     mirrored: bool,
     retain: Retain,
 ) {
-    if backing.track(window_server, mirrored) && !mirrors.buffers.items().contains(&object) {
-        // SAFETY: The buffer stays live through the synchronous retain.
-        mirrors.buffers.append(8, || unsafe { retain(object) });
+    if backing.track(window_server, mirrored) {
+        // SAFETY: The native owner supplies a live buffer for this operation.
+        unsafe { mirrors.note(object, retain) };
     }
+}
+
+impl Mirrors {
+    /// # Safety
+    /// The live buffer must support a synchronous, non-reentrant retain.
+    unsafe fn note(&mut self, object: Object, retain: Retain) {
+        if !self.buffers.items().contains(&object) {
+            // SAFETY: Take one reference only after reserving the slot.
+            self.buffers.append(8, || unsafe { retain(object) });
+        }
+    }
+}
+
+/// # Safety
+/// Lend a live mapped buffer and an exclusive mirror set. Only failed
+/// application index mappings omit the set. The native owner keeps any
+/// CPU address and IOSurface alive through use. Retain and IOSurfaceGetID
+/// must return synchronously without unwinding or reentering the encoder.
+// SAFETY: The adapter retains the buffer and supplies its mapping by value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_bind_buffer(
+    mirrors: Option<&mut Mirrors>,
+    object: Object,
+    mapping: Mapping,
+    retain: Retain,
+    surface_id: unsafe extern "C" fn(Object) -> u32,
+) -> Buffer {
+    if let Some(mirrors) = mirrors
+        && mapping
+            .backing
+            .track(mapping.window_server, mapping.mirrored)
+    {
+        // SAFETY: This buffer remains live until the native caller returns.
+        unsafe { mirrors.note(object, retain) };
+    }
+    mapping.binding(|| {
+        // SAFETY: Only WindowServer requests an ID for a live non-null surface.
+        unsafe { surface_id(mapping.surface) }
+    })
+}
+
+// SAFETY: Only copies the borrowed pointer. The caller owns the byte storage.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_inline_buffer(bytes: *const c_void, length: usize) -> Buffer {
+    Buffer::inline(bytes, length)
+}
+
+/// # Safety
+/// Lend one initialized, exclusive slot of the application render encoder.
+// SAFETY: The native setter checks its buffer index before taking the slot.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_change_buffer(buffer: &mut Buffer, change: Change, value: usize) {
+    buffer.change(change, value);
 }
 
 impl Used {
@@ -151,12 +197,7 @@ unsafe extern "C" fn pectin_metal_use_resource(
     if used.count == used.capacity && !used.grow() {
         return false;
     }
-    let binding = Buffer {
-        handle,
-        va,
-        owned_bo: u8::from(backing.owned()),
-        ..Buffer::default()
-    };
+    let binding = Buffer::allocation(&backing, handle, va);
     // SAFETY: Each allocation contains one free slot. Take the single
     // reference only after both allocations have succeeded.
     unsafe {

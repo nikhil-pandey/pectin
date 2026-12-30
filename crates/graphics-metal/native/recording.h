@@ -23,7 +23,7 @@ _Static_assert(sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) 
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, surface_id) == 32 &&
                offsetof(struct mfcs_buffer, owned_bo) == 36 && offsetof(struct mfcs_buffer, contents) == 40,
-               "Metal indirect buffer");
+               "Metal compiler buffer");
 
 bool pectin_metal_owned_buffer(PectinMetalBacking);
 void pectin_metal_note_mirror(struct rv_mirror_set *, id, PectinMetalBacking, bool window_server, bool mirrored,
@@ -31,6 +31,45 @@ void pectin_metal_note_mirror(struct rv_mirror_set *, id, PectinMetalBacking, bo
 // Refresh the draw state's GPU pointer after every call, including a failed second allocation.
 bool pectin_metal_use_resource(struct rv_used_set *, id, PectinMetalBacking, uint32_t handle, uint32_t va,
                                id (*retain)(id));
+
+// Application and compute bindings use the standard range. WindowServer
+// additionally identifies shared surfaces, and exposes readable fragment
+// bytes. Only its index buffer leaves the range open through the end of the BO.
+typedef enum : uint32_t {
+    PectinBufferStandard, PectinBufferWindowVertex, PectinBufferWindowFragment, PectinBufferWindowIndex,
+} PectinMetalBufferRole;
+
+typedef enum : uint32_t {
+    PectinBufferOffset, PectinBufferStride,
+} PectinMetalBufferChange;
+
+typedef struct {
+    PectinMetalBacking backing;
+    uint32_t handle, va;
+    PectinMetalBufferRole role;
+    size_t offset, length;
+    const void *contents;
+    void *surface;
+    bool window_server, mirrored;
+} PectinMetalBufferMapping;
+
+_Static_assert(sizeof(PectinMetalBufferRole) == 4 && PectinBufferStandard == 0 &&
+               PectinBufferWindowVertex == 1 && PectinBufferWindowFragment == 2 && PectinBufferWindowIndex == 3,
+               "Metal buffer role");
+_Static_assert(sizeof(PectinMetalBufferChange) == 4 && PectinBufferOffset == 0 && PectinBufferStride == 1,
+               "Metal buffer change");
+_Static_assert(sizeof(PectinMetalBufferMapping) == 64 && _Alignof(PectinMetalBufferMapping) == 8 &&
+               offsetof(PectinMetalBufferMapping, backing) == 0 && offsetof(PectinMetalBufferMapping, handle) == 12 &&
+               offsetof(PectinMetalBufferMapping, va) == 16 && offsetof(PectinMetalBufferMapping, role) == 20 &&
+               offsetof(PectinMetalBufferMapping, offset) == 24 && offsetof(PectinMetalBufferMapping, length) == 32 &&
+               offsetof(PectinMetalBufferMapping, contents) == 40 && offsetof(PectinMetalBufferMapping, surface) == 48 &&
+               offsetof(PectinMetalBufferMapping, window_server) == 56 && offsetof(PectinMetalBufferMapping, mirrored) == 57,
+               "Metal buffer mapping");
+
+struct mfcs_buffer pectin_metal_bind_buffer(struct rv_mirror_set *, id, PectinMetalBufferMapping,
+                                           id (*retain)(id), uint32_t (*surface_id)(void *));
+struct mfcs_buffer pectin_metal_inline_buffer(const void *bytes, size_t length);
+void pectin_metal_change_buffer(struct mfcs_buffer *, PectinMetalBufferChange, size_t);
 
 typedef enum : uint32_t {
     PectinIndirectDispatch, PectinIndirectDraw, PectinIndirectIndexed,

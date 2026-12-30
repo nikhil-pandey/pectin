@@ -2,6 +2,7 @@
 #![forbid(unsafe_code)]
 
 use crate::encoder::record;
+use core::ffi::c_void;
 
 // A heap's buffers share a handle. Mirrored and imported buffers can
 // change outside that handle, so they need the full resource wait.
@@ -29,6 +30,111 @@ impl Backing {
             window_server && self.owned()
         } else {
             mirrored
+        }
+    }
+}
+
+// mfcs.h uses one binding layout for shader buffers, index buffers and
+// the allocation identities in the indirect resource list.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Buffer {
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) offset: u32,
+    pub(crate) size: u32,
+    pub(crate) bytes: *const c_void,
+    pub(crate) bytes_len: u32,
+    pub(crate) attr_stride: u32,
+    pub(crate) surface_id: u32,
+    pub(crate) owned_bo: u8,
+    pub(crate) contents: *const c_void,
+}
+
+#[repr(u32)]
+pub(crate) enum Role {
+    Standard,
+    WindowVertex,
+    WindowFragment,
+    WindowIndex,
+}
+
+#[repr(C)]
+pub(crate) struct Mapping {
+    pub(crate) backing: Backing,
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) role: Role,
+    pub(crate) offset: usize,
+    pub(crate) length: usize,
+    pub(crate) contents: *const c_void,
+    pub(crate) surface: *mut c_void,
+    pub(crate) window_server: bool,
+    pub(crate) mirrored: bool,
+}
+
+impl Mapping {
+    pub(crate) fn binding(&self, surface_id: impl FnOnce() -> u32) -> Buffer {
+        let mut result = Buffer::allocation(&self.backing, self.handle, self.va);
+        result.offset = self.offset as u32;
+        if !matches!(self.role, Role::Standard) && !self.surface.is_null() {
+            result.surface_id = surface_id();
+        }
+        // WindowServer leaves the index size at zero (rest of the BO).
+        // Compare the original NSUInteger before narrowing the bound size.
+        if !matches!(self.role, Role::WindowIndex) && self.offset < self.length {
+            result.size = (self.length - self.offset) as u32;
+            if matches!(self.role, Role::WindowFragment) && !self.contents.is_null() {
+                result.contents = self.contents.wrapping_byte_add(self.offset);
+            }
+        }
+        result
+    }
+}
+
+#[repr(u32)]
+pub(crate) enum Change {
+    Offset,
+    Stride,
+}
+
+impl Buffer {
+    pub(crate) fn allocation(backing: &Backing, handle: u32, va: u32) -> Self {
+        Self {
+            handle,
+            va,
+            owned_bo: u8::from(backing.owned()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn inline(bytes: *const c_void, length: usize) -> Self {
+        Self {
+            bytes,
+            bytes_len: length as u32,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn change(&mut self, change: Change, value: usize) {
+        match change {
+            Change::Offset => {
+                // The plain offset setter clears a dynamic stride even for
+                // an unbound slot. The previous end is a 32-bit sum.
+                self.attr_stride = 0;
+                if self.handle != 0 {
+                    let end = self.offset.wrapping_add(self.size);
+                    self.offset = value as u32;
+                    self.size = (end as usize).saturating_sub(value) as u32;
+                }
+            }
+            Change::Stride => {
+                self.attr_stride = if value == usize::MAX {
+                    0 // MTLAttributeStrideStatic
+                } else {
+                    value.min(0xffff_fffe) as u32
+                };
+            }
         }
     }
 }

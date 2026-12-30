@@ -4480,6 +4480,16 @@ _Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_s
 static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
     if (b) pectin_metal_note_mirror(ms, b, rv_buffer_backing(b), gIsWindowServer, b->_mirHandle != 0, rv_rec_retain);
 }
+static struct mfcs_buffer rv_bind_buffer(struct rv_mirror_set *mirrors, PectinV3DBuffer *b, uint32_t handle,
+                                         uint32_t va, NSUInteger offset, PectinMetalBufferRole role) {
+    const PectinMetalBufferMapping mapping = {
+        .backing = rv_buffer_backing(b), .handle = handle, .va = va, .role = role,
+        .offset = offset, .length = b->_length,
+        .contents = role == PectinBufferWindowFragment ? b->_contents : NULL, .surface = b->_iosurface,
+        .window_server = gIsWindowServer, .mirrored = mirrors && b->_mirHandle != 0,
+    };
+    return pectin_metal_bind_buffer(mirrors, b, mapping, rv_rec_retain, IOSurfaceGetID);
+}
 #endif
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
     for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_upload(ms->b[i]);
@@ -6784,8 +6794,12 @@ PECTIN_APP_FALLBACK("compute command encoder")
     if (gIsWindowServer) [self rvFlushForDispatch];
     for (int i = 0; i < 31; ++i) {
         if (_csBytesLen[i]) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             b->buffers[i].bytes = _csBytes[i];
             b->buffers[i].bytes_len = (uint32_t)_csBytesLen[i];
+#else
+            b->buffers[i] = pectin_metal_inline_buffer(_csBytes[i], _csBytesLen[i]);
+#endif
         } else if (_boundBufs[i]) {
             PectinV3DBuffer *bb = _boundBufs[i];
             uint32_t bh = 0, bva = 0;
@@ -6793,12 +6807,16 @@ PECTIN_APP_FALLBACK("compute command encoder")
                 snprintf(emsg, sizeof(emsg), "buffer %d (%lu bytes) has no GPU memory", i, (unsigned long)bb->_length);
                 goto fail;
             }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             rv_mirror_note(&mir, bb);
             b->buffers[i].handle = bh;
             b->buffers[i].owned_bo = rv_owned_buffer(bb);
             b->buffers[i].va = bva;
             b->buffers[i].offset = (uint32_t)_boundOffs[i];
             b->buffers[i].size = _boundOffs[i] < bb->_length ? (uint32_t)(bb->_length - _boundOffs[i]) : 0;
+#else
+            b->buffers[i] = rv_bind_buffer(&mir, bb, bh, bva, _boundOffs[i], PectinBufferStandard);
+#endif
         }
     }
     struct mfcs_arg_resource r;
@@ -10626,6 +10644,7 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
         [self rvFail:m];
         return;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     rv_mirror_note(&_mir, b);
     _bufs[s][idx] = b;
     mb->handle = bh;
@@ -10633,21 +10652,34 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
     mb->va = bva;
     mb->offset = (uint32_t)off;
     mb->size = off < b->_length ? (uint32_t)(b->_length - off) : 0;
+#else
+    const struct mfcs_buffer binding = rv_bind_buffer(&_mir, b, bh, bva, off, PectinBufferStandard);
+    _bufs[s][idx] = b;
+    *mb = binding;
+#endif
 }
 /* attributeStride: of a binding; MTLAttributeStrideStatic (RV_NSU_MAX) is none: 0, as the
  * plain setters leave it (Apple's GPU, scratchpad r2w/dyn4.m) */
 - (void)rvSetStride:(NSUInteger)st index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     rv_stage(self, s)->buffers[idx].attr_stride = st == RV_NSU_MAX ? 0u : st > 0xfffffffeu ? 0xfffffffeu : (uint32_t)st;
+#else
+    pectin_metal_change_buffer(&rv_stage(self, s)->buffers[idx], PectinBufferStride, st);
+#endif
 }
 - (void)rvSetOffset:(NSUInteger)off index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
     struct mfcs_buffer *mb = &rv_stage(self, s)->buffers[idx];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     mb->attr_stride = 0;
     if (!mb->handle) return;
     const uint32_t end = mb->offset + mb->size;
     mb->offset = (uint32_t)off;
     mb->size = off < end ? end - (uint32_t)off : 0;
+#else
+    pectin_metal_change_buffer(mb, PectinBufferOffset, off);
+#endif
 }
 - (void)rvSetBytes:(const void *)bytes length:(NSUInteger)len index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_BUFFERS) return;
@@ -10662,8 +10694,12 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
     }
     /* the encoder owns the copy until the draw has uploaded it */
     memcpy(_bytes[s][idx], bytes, len);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     mb->bytes = _bytes[s][idx];
     mb->bytes_len = (uint32_t)len;
+#else
+    *mb = pectin_metal_inline_buffer(_bytes[s][idx], len);
+#endif
 }
 - (void)rvSetTexture:(id)t index:(NSUInteger)idx stage:(int)s {
     if (idx >= MFCS_MAX_TEXTURES) return;
@@ -10946,12 +10982,18 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
         PectinV3DBuffer *b = (PectinV3DBuffer *)ib;
         [self rvKeep:ib];
         uint32_t bh = 0, bva = 0;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         if (rv_buf_gpu(b, &bh, &bva)) rv_mirror_note(&_mir, b);
         dr.index.handle = bh;
         dr.index.owned_bo = rv_owned_buffer(b);
         dr.index.va = bva;
         dr.index.offset = (uint32_t)ibo;
         dr.index.size = ibo < b->_length ? (uint32_t)(b->_length - ibo) : 0;
+#else
+        // The application still submits the index range on mapping failure.
+        const BOOL mapped = rv_buf_gpu(b, &bh, &bva);
+        dr.index = rv_bind_buffer(mapped ? &_mir : NULL, b, bh, bva, ibo, PectinBufferStandard);
+#endif
     }
     [self rvDraw:&dr];
 }
@@ -15925,12 +15967,17 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                                              : (i < 8 ? &e->_vertexData[i] : NULL);
             PectinV3DBuffer *b = s ? e->_fbufs[i] : e->_vbufs[i];
             if (slot && slot->length) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
                 sb->buffers[i].bytes = pectin_inline_bytes(slot);
                 sb->buffers[i].bytes_len = (uint32_t)slot->length;
+#else
+                sb->buffers[i] = pectin_metal_inline_buffer(pectin_inline_bytes(slot), slot->length);
+#endif
             } else if (b) {
                 uint32_t bh = 0, bva = 0;
                 const NSUInteger off = s ? e->_foffs[i] : e->_voffs[i];
                 if (!rv_buf_gpu(b, &bh, &bva)) { bad = "buffer without GPU memory"; break; }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
                 rv_mirror_note(&mir, b);
                 sb->buffers[i].handle = bh; sb->buffers[i].va = bva;
                 sb->buffers[i].owned_bo = rv_owned_buffer(b);
@@ -15938,6 +15985,10 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                 sb->buffers[i].offset = (uint32_t)off;
                 sb->buffers[i].size = off < b->_length ? (uint32_t)(b->_length - off) : 0;
                 if (s && b->_contents && off < b->_length) sb->buffers[i].contents = (const uint8_t *)b->_contents + off;
+#else
+                const PectinMetalBufferRole role = s ? PectinBufferWindowFragment : PectinBufferWindowVertex;
+                sb->buffers[i] = rv_bind_buffer(&mir, b, bh, bva, off, role);
+#endif
             }
             PectinV3DTexture *t = s ? e->_textures.fragment[i] : e->_textures.vertex[i];
             if (t) {
@@ -15990,6 +16041,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (!pectin_is_cls(ibObj, "PectinV3DBuffer") || !rv_buf_gpu((PectinV3DBuffer *)ibObj, &bh, &bva)) {
             rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         rv_mirror_note(&mir, (PectinV3DBuffer *)ibObj);
         dr.indexed = 1;
         dr.index_type = (uint8_t)(it == 1u ? 1 : 0);
@@ -15997,6 +16049,11 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         dr.index.owned_bo = rv_owned_buffer((PectinV3DBuffer *)ibObj);
         void *surface = ((PectinV3DBuffer *)ibObj)->_iosurface;
         if (surface) dr.index.surface_id = IOSurfaceGetID(surface);
+#else
+        dr.index = rv_bind_buffer(&mir, (PectinV3DBuffer *)ibObj, bh, bva, ibo, PectinBufferWindowIndex);
+        dr.indexed = 1;
+        dr.index_type = (uint8_t)(it == 1u ? 1 : 0);
+#endif
         dr.base_vertex = (int32_t)bv;
     }
 #if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)

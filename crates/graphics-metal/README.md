@@ -25,7 +25,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument reflection, record bounds, sampler and texture IDs](src/encoder.rs) | Read Metal properties, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
-| `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
+| Compute, application render and WindowServer AIR encoders | [Shader, index and inline buffer bindings](src/recording.rs), [mirror and allocation tracking](src/recording_ffi/resources.rs) | Retain resources, map storage, copy inline bytes and submit work against the compositor and AIR interfaces |
 | `rv_ws_air_draw`, `rv_ws_air_shares` and `rv_ws_air_submit_before` | [AIR raster masks, pass boundaries, aliases and ordered reads](../graphics-compiler/src/pass/window.rs) | Query shader readiness, take held clears, describe live GPU surfaces and preserve full-flush timing |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | `useResource:`, `useHeap:`, indirect draws and dispatches | [Buffer ownership and argument decoding](src/recording.rs), [resource and mirror sets](src/recording_ffi/resources.rs) | Identify Metal objects, wait for GPU writes, map and copy buffer bytes, upload mirrors and send direct commands |
@@ -536,6 +536,14 @@ Mirrors retain each distinct buffer object. WindowServer includes directly owned
 Imported, no-copy and heap storage cannot use the direct allocation's write-only wait. Objective-C keeps the
 native mapping, cache synchronization and release calls. The render split hook can run under the compiler lock
 and uploads only newly tracked mirrors to avoid overwriting earlier GPU stores.
+
+Compute and render encoders share the [compiler buffer layout](../../graphics/compiler/mfcs.h). The
+[binding operation](src/recording_ffi/resources.rs) tracks each mapped buffer before looking up its IOSurface
+identity. Only WindowServer AIR draws record that identity. They expose a CPU address for in-range fragment
+buffers and leave index sizes at zero to use the rest of the allocation. An application index buffer still
+supplies its offset and range when mapping fails. Other mapped bindings preserve their existing error paths.
+Inline data stays with the native encoder. Offset changes clear any dynamic stride, even on an unbound slot,
+and preserve the prior 32-bit end calculation. A static attribute stride becomes zero.
 
 [Indirect commands](src/recording.rs) check four-byte alignment and the complete record before requesting
 CPU access. Dispatch, draw and indexed draw read 12, 16 and 20 bytes respectively. The [checked record
