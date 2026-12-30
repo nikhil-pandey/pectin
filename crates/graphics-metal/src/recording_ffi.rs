@@ -6,6 +6,7 @@
 )]
 
 mod commands;
+mod queue;
 
 use crate::recording;
 use core::ffi::{CStr, c_char, c_void};

@@ -1124,7 +1124,11 @@ static void rv_handlers_run(struct rv_handlers h, id cb) {
      * reached on, the command buffer records its work (rv_cb_op) and runs it after -commit, in
      * queue order, once the waits are satisfied (rv_q_run) */
     BOOL _rvDefer, _rvDeferCounted;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     BOOL _rvQueued, _rvReady;   /* it has its place in the queue; it is committed */
+#else
+    PectinMetalQueueEntry _rvEntry;
+#endif
     void *_rvScheduledGroup, *_rvCompletedGroup;
     int _rvOverlap;   /* 1: committed, its last GPU job still runs (rv_overlap_finish) */
     /* WindowServer's encoders that another thread runs (PectinV3DAheadEncoder). What that thread keeps in this object
@@ -1141,7 +1145,9 @@ static void rv_handlers_run(struct rv_handlers h, id cb) {
     PectinMetalList _rvHeld;
     PectinMetalCommands _rvCommands;
 #endif
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     PectinV3DCommandBuffer *_rvNext;
+#endif
     NSUInteger _rvProtection, _rvErrorOptions;   /* what the application set */
 }
 - (id)blitCommandEncoder;
@@ -1287,10 +1293,16 @@ struct rv_mirror_set;
     mach_port_t _conn;
     NSString *_label;
     /* the enqueued command buffers that have not run yet, in the order they run */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     PectinV3DCommandBuffer *_rvHead, *_rvTail;
+#else
+    PectinMetalQueue _rvPending;
+#endif
     int _rvDeferring;          /* command buffers of this queue that defer and have not run yet */
     pectin_unfair_lock _rvLock;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     int _rvRunning, _rvKick, _rvPosted;
+#endif
     void *_rvSlots;
     NSUInteger _rvLimit;
 }
@@ -11284,7 +11296,11 @@ static BOOL rv_cb_defers(PectinV3DCommandBuffer *cb) {
     PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)cb->_queue;
     if (!q) return NO;
     rv_q_lock(q);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const BOOL first = cb->_rvQueued ? q->_rvHead == cb : !q->_rvHead && q->_rvDeferring <= 0;
+#else
+    const BOOL first = pectin_metal_queue_first(&q->_rvPending, &cb->_rvEntry, q->_rvDeferring);
+#endif
     rv_q_unlock(q);
     if (first) return NO;
     rv_cb_set_defer(cb);
@@ -11481,6 +11497,7 @@ static void rv_q_worker(void *ctx) {
     @autoreleasepool { rv_q_run(q); }
     [q release];
 }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_q_request(PectinV3DCommandQueue *q) {
     if (!q->_rvSlots) { rv_q_run(q); return; }
     rv_q_lock(q);
@@ -11490,6 +11507,12 @@ static void rv_q_request(PectinV3DCommandQueue *q) {
     rv_q_unlock(q);
     if (post) dispatch_async_f(dispatch_get_global_queue(0, 0), [q retain], rv_q_worker);
 }
+#else
+static void rv_q_drive(PectinV3DCommandQueue *q, PectinMetalQueueEvent event);
+static void rv_q_request(PectinV3DCommandQueue *q) {
+    rv_q_drive(q, PectinQueueRequest);
+}
+#endif
 static void rv_q_wake(void *ctx, uint64_t v) {
     (void)v;
     PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)ctx;
@@ -11539,15 +11562,23 @@ static void rv_cb_park(id event, uint64_t value, id queue) {
 static void rv_cb_signal(id event, uint64_t value) { rv_event_signal(event, value, YES); }
 static void rv_cb_end(id encoder) { [encoder endEncoding]; }
 static const PectinMetalCommandOps rv_cb_ops = {
-    .recording = &rv_rec_ops, .value = rv_cb_value, .park = rv_cb_park, .signal = rv_cb_signal,
+    .recording = &rv_rec_ops, .value = rv_cb_value, .signal = rv_cb_signal,
     .now = rv_host_seconds, .create = rv_rec_create, .end = rv_cb_end,
 };
 
 static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
     bool finished = false;
     for (;;) {
-        const PectinMetalProgress result = pectin_metal_run(&cb->_rvCommands, &rv_cb_ops, cb, q, &cb->_gpuStart, finished);
-        if (result != PectinMetalBarrier) return result == PectinMetalComplete;
+        PectinMetalWait wait;
+        const PectinMetalProgress result = pectin_metal_run(&cb->_rvCommands, &rv_cb_ops, cb, &cb->_gpuStart,
+                                                           finished, &wait);
+        if (result == PectinMetalComplete) return YES;
+        if (result == PectinMetalParked) {
+            // Registration can wake synchronously. Rust has given back the list
+            // and the runner still owns the event at the current position.
+            rv_cb_park(wait.event, wait.value, q);
+            return NO;
+        }
         rv_render_barrier(cb);
         finished = true;
     }
@@ -11559,14 +11590,19 @@ static BOOL rv_cb_step(PectinV3DCommandBuffer *cb, PectinV3DCommandQueue *q) {
 /* Takes cb, the first of its queue, off the list. The list's references to cb and q are the caller's now. */
 static void rv_q_pop(PectinV3DCommandQueue *q, PectinV3DCommandBuffer *cb) {
     rv_q_lock(q);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     q->_rvHead = cb->_rvNext;
     if (!q->_rvHead) q->_rvTail = nil;
     cb->_rvNext = nil;
     cb->_rvQueued = NO;
+#else
+    pectin_metal_queue_pop(&q->_rvPending, &cb->_rvEntry);
+#endif
     rv_q_unlock(q);
 }
 /* Runs the queue's recorded command buffers in order until one waits or is not committed yet (or none is
  * left). One runner at a time; a wake-up while it runs makes it look again. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_q_run(PectinV3DCommandQueue *q) {
     rv_q_lock(q);
     if (q->_rvRunning) { q->_rvKick = 1; rv_q_unlock(q); return; }
@@ -11599,6 +11635,49 @@ static void rv_q_run(PectinV3DCommandQueue *q) {
         return;
     }
 }
+#else
+static void rv_q_drive(PectinV3DCommandQueue *q, PectinMetalQueueEvent event) {
+    for (;;) {
+        rv_q_lock(q);
+        const PectinMetalDecision next = pectin_metal_schedule(&q->_rvPending, event, q->_rvSlots != NULL);
+        if (next.action == PectinQueueStart) [q retain];
+        rv_q_unlock(q);
+
+        switch (next.action) {
+            case PectinQueueIdle:
+                return;
+            case PectinQueuePost:
+                dispatch_async_f(dispatch_get_global_queue(0, 0), [q retain], rv_q_worker);
+                return;
+            case PectinQueueStop:
+                [q release];
+                return;
+            case PectinQueueStart:
+            case PectinQueueRetry:
+                event = PectinQueueScan;
+                break;
+            case PectinQueueInspect: {
+                PectinV3DCommandBuffer *cb = next.buffer;
+                BOOL finished = NO;
+                if (cb) { @autoreleasepool { finished = rv_cb_step(cb, q); } }
+                if (finished) {
+                    rv_q_pop(q, cb);
+                    [cb rvFinishDeferred];
+                    [cb release];
+                    [q release];
+                }
+                // An empty head and a parked wait both recheck kicks under
+                // a fresh lock, after the autorelease pool has drained.
+                event = finished ? PectinQueueScan : PectinQueueStalled;
+                break;
+            }
+        }
+    }
+}
+static void rv_q_run(PectinV3DCommandQueue *q) {
+    rv_q_drive(q, PectinQueueRun);
+}
+#endif
 
 /* ------------------------------------------------------------------------------------------
  * WindowServer's render encoders run ahead of their work
@@ -12308,9 +12387,13 @@ static int gPectinCommitLog = 0;
         [self retain];
         [q retain];
         rv_q_lock(q);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         _rvQueued = YES;
         if (q->_rvTail) q->_rvTail->_rvNext = self; else q->_rvHead = self;
         q->_rvTail = self;
+#else
+        pectin_metal_queue_push(&q->_rvPending, &_rvEntry, self);
+#endif
         rv_q_unlock(q);
     }
     _status = 1;
@@ -13445,7 +13528,11 @@ static int pectin_present_timing_fd(void) {
     }
     _sigCount = 0;
     /* It had its place in the queue and ran while it was encoded: those behind it are next. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     PectinV3DCommandQueue *queued = _rvQueued ? (PectinV3DCommandQueue *)_queue : nil;
+#else
+    PectinV3DCommandQueue *queued = _rvEntry.buffer ? (PectinV3DCommandQueue *)_queue : nil;
+#endif
     if (queued) rv_q_pop(queued, self);
     __atomic_store_n(&_status, (NSUInteger)3, __ATOMIC_RELEASE);
     os_sync_wake_by_address_all(&_status, sizeof(_status), PECTIN_SYNC_WAKE_NONE);
@@ -13559,7 +13646,11 @@ static void rv_cb_wait_async(PectinV3DCommandBuffer *cb, id block, BOOL complete
     _sigCount = 0;
     PectinV3DCommandQueue *q = [(PectinV3DCommandQueue *)_queue retain];
     rv_q_lock(q);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     _rvReady = YES;
+#else
+    _rvEntry.ready = true;
+#endif
     rv_q_unlock(q);
     rv_q_request(q);
     [q release];

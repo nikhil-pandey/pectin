@@ -2,7 +2,7 @@
 //! private Rust storage. The adapter only lends the list and cursor.
 use super::{List, Object, Ops, free, replay};
 use crate::recording::{self, Command, Progress, Runner};
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 
 #[repr(C)]
@@ -22,10 +22,15 @@ struct Commands {
 }
 
 #[repr(C)]
+struct Wait {
+    event: Object,
+    value: u64,
+}
+
+#[repr(C)]
 struct Messages<'a> {
     recording: &'a Ops,
     value: unsafe extern "C" fn(Object) -> u64,
-    park: unsafe extern "C" fn(Object, u64, Object),
     signal: unsafe extern "C" fn(Object, u64),
     now: unsafe extern "C" fn() -> f64,
     create: unsafe extern "C" fn(Object, Object) -> Object,
@@ -35,11 +40,12 @@ struct Messages<'a> {
 const _: () = {
     assert!(size_of::<Commands>() == 32 && align_of::<Commands>() == 8);
     assert!(offset_of!(Commands, commands) == 0 && offset_of!(Commands, current) == 24);
-    assert!(size_of::<Messages>() == 56 && align_of::<Messages>() == 8);
+    assert!(size_of::<Wait>() == 16 && align_of::<Wait>() == 8);
+    assert!(offset_of!(Wait, event) == 0 && offset_of!(Wait, value) == 8);
+    assert!(size_of::<Messages>() == 48 && align_of::<Messages>() == 8);
     assert!(offset_of!(Messages, recording) == 0 && offset_of!(Messages, value) == 8);
-    assert!(offset_of!(Messages, park) == 16 && offset_of!(Messages, signal) == 24);
-    assert!(offset_of!(Messages, now) == 32 && offset_of!(Messages, create) == 40);
-    assert!(offset_of!(Messages, end) == 48);
+    assert!(offset_of!(Messages, signal) == 16 && offset_of!(Messages, now) == 24);
+    assert!(offset_of!(Messages, create) == 32 && offset_of!(Messages, end) == 40);
     assert!(size_of::<Progress>() == 4 && Progress::Complete as u32 == 0);
     assert!(Progress::Barrier as u32 == 1 && Progress::Parked as u32 == 2);
 };
@@ -71,7 +77,6 @@ struct Execution<'a> {
     list: &'a mut Commands,
     ops: &'a Messages<'a>,
     buffer: Object,
-    queue: Object,
     start: *mut f64,
 }
 
@@ -96,12 +101,6 @@ impl Runner for Execution<'_> {
     fn event_value(&self) -> u64 {
         // SAFETY: The pending wait owns this event until advance.
         unsafe { (self.ops.value)(self.object()) }
-    }
-
-    fn park(&self, value: u64) {
-        // SAFETY: The listener takes its own queue reference. Even if the
-        // event fires immediately, the active runner only receives a kick.
-        unsafe { (self.ops.park)(self.object(), value, self.queue) }
     }
 
     fn signal(&self, value: u64) {
@@ -146,26 +145,37 @@ impl Runner for Execution<'_> {
 /// The queue's single runner owns the committed list. Retain the queue,
 /// buffer and live GPU start field throughout execution. Native messages
 /// cannot unwind or reenter the runner. After a barrier, finish the current
-/// render ticket before resuming with `finished_pass = true`. Resume a parked
-/// wait with `finished_pass = false` so the same wait requests a fresh barrier.
+/// render ticket before resuming with `finished_pass = true`. Supply a separate
+/// wait slot. Only Parked initializes it. Register the listener before the
+/// pending event can be released. Resume with `finished_pass = false` so
+/// the same wait requests a fresh barrier.
 // SAFETY: Unique recording.h entry from the active queue's autorelease pool.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_run(
     list: &mut Commands,
     ops: &Messages<'_>,
     buffer: Object,
-    queue: Object,
     start: *mut f64,
     finished_pass: bool,
+    wait: &mut MaybeUninit<Wait>,
 ) -> Progress {
     let mut execution = Execution {
         list,
         ops,
         buffer,
-        queue,
         start,
     };
-    recording::run(&mut execution, finished_pass)
+    let progress = recording::run(&mut execution, finished_pass);
+    if matches!(progress, Progress::Parked) {
+        // A parked wait stays at the cursor and retains its event. The native
+        // registration may wake the queue synchronously if allocation fails.
+        let op = &execution.list.commands.items()[execution.list.current];
+        wait.write(Wait {
+            event: op.object,
+            value: op.value,
+        });
+    }
+    progress
 }
 
 /// # Safety

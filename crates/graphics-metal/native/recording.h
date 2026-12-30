@@ -68,10 +68,16 @@ typedef struct {
     size_t current;
 } PectinMetalCommands;
 
+// Only a parked command initializes this slot. Its command list still
+// owns the event when the native runner installs the listener.
+typedef struct {
+    id event;
+    uint64_t value;
+} PectinMetalWait;
+
 typedef struct {
     const PectinMetalRecordingOps *recording;
     uint64_t (*value)(id event);
-    void (*park)(id event, uint64_t value, id queue);
     void (*signal)(id event, uint64_t value);
     double (*now)(void);
     id (*create)(id recorder, id buffer);
@@ -85,20 +91,75 @@ typedef enum : uint32_t {
 _Static_assert(sizeof(PectinMetalCommands) == 32 && _Alignof(PectinMetalCommands) == 8 &&
                offsetof(PectinMetalCommands, commands) == 0 && offsetof(PectinMetalCommands, current) == 24,
                "Metal command list");
-_Static_assert(sizeof(PectinMetalCommandOps) == 56 && _Alignof(PectinMetalCommandOps) == 8 &&
+_Static_assert(sizeof(PectinMetalWait) == 16 && _Alignof(PectinMetalWait) == 8 &&
+               offsetof(PectinMetalWait, event) == 0 && offsetof(PectinMetalWait, value) == 8, "Metal wait");
+_Static_assert(sizeof(PectinMetalCommandOps) == 48 && _Alignof(PectinMetalCommandOps) == 8 &&
                offsetof(PectinMetalCommandOps, recording) == 0 && offsetof(PectinMetalCommandOps, value) == 8 &&
-               offsetof(PectinMetalCommandOps, park) == 16 && offsetof(PectinMetalCommandOps, signal) == 24 &&
-               offsetof(PectinMetalCommandOps, now) == 32 && offsetof(PectinMetalCommandOps, create) == 40 &&
-               offsetof(PectinMetalCommandOps, end) == 48, "Metal deferred operations");
+               offsetof(PectinMetalCommandOps, signal) == 16 && offsetof(PectinMetalCommandOps, now) == 24 &&
+               offsetof(PectinMetalCommandOps, create) == 32 && offsetof(PectinMetalCommandOps, end) == 40, "Metal deferred operations");
 _Static_assert(sizeof(PectinMetalProgress) == 4 && PectinMetalComplete == 0 && PectinMetalBarrier == 1 &&
                PectinMetalParked == 2, "Metal command progress");
 
 bool pectin_metal_enqueue(PectinMetalCommands *, const PectinMetalRecordingOps *, int kind,
                           id object, uint64_t value, int encoder_kind);
 PectinMetalProgress pectin_metal_run(PectinMetalCommands *, const PectinMetalCommandOps *,
-                                    id buffer, id queue, double *start, bool finished_pass);
+                                    id buffer, double *start, bool finished_pass, PectinMetalWait *wait);
 void pectin_metal_discard(PectinMetalCommands *, const PectinMetalRecordingOps *);
 
 // Only the WindowServer recording path holds IOSurfaces through GPU completion.
 bool pectin_metal_hold(PectinMetalList *, void *surface, void *(*retain)(void *), void (*increment)(void *));
 void pectin_metal_release_held(PectinMetalList *, void (*decrement)(void *), void (*release)(void *));
+
+// Zeroed ivars in stationary command buffers and queues. Each entry owns
+// the buffer and queue references taken before push. Pop transfers both to
+// the native caller. Read and change the links and readiness under the lock.
+typedef struct PectinMetalQueueEntry {
+    struct PectinMetalQueueEntry *next;
+    id buffer;
+    bool ready;
+} PectinMetalQueueEntry;
+
+typedef struct {
+    bool running, kick, posted;
+} PectinMetalScheduler;
+
+typedef struct {
+    PectinMetalQueueEntry *head, *tail;
+    PectinMetalScheduler scheduler;
+} PectinMetalQueue;
+
+typedef enum : uint32_t {
+    PectinQueueRequest, PectinQueueRun, PectinQueueScan, PectinQueueStalled,
+} PectinMetalQueueEvent;
+
+typedef enum : uint32_t {
+    PectinQueueIdle, PectinQueuePost, PectinQueueStart, PectinQueueInspect, PectinQueueRetry, PectinQueueStop,
+} PectinMetalQueueAction;
+
+typedef struct {
+    id buffer;
+    PectinMetalQueueAction action;
+} PectinMetalDecision;
+
+_Static_assert(sizeof(PectinMetalQueueEntry) == 24 && _Alignof(PectinMetalQueueEntry) == 8 &&
+               offsetof(PectinMetalQueueEntry, next) == 0 && offsetof(PectinMetalQueueEntry, buffer) == 8 &&
+               offsetof(PectinMetalQueueEntry, ready) == 16, "Metal queue entry");
+_Static_assert(sizeof(PectinMetalScheduler) == 3 && _Alignof(PectinMetalScheduler) == 1 &&
+               offsetof(PectinMetalScheduler, running) == 0 && offsetof(PectinMetalScheduler, kick) == 1 &&
+               offsetof(PectinMetalScheduler, posted) == 2, "Metal scheduler");
+_Static_assert(sizeof(PectinMetalQueue) == 24 && _Alignof(PectinMetalQueue) == 8 &&
+               offsetof(PectinMetalQueue, head) == 0 && offsetof(PectinMetalQueue, tail) == 8 &&
+               offsetof(PectinMetalQueue, scheduler) == 16, "Metal queue");
+_Static_assert(sizeof(PectinMetalDecision) == 16 && _Alignof(PectinMetalDecision) == 8 &&
+               offsetof(PectinMetalDecision, buffer) == 0 && offsetof(PectinMetalDecision, action) == 8,
+               "Metal queue decision");
+_Static_assert(sizeof(PectinMetalQueueEvent) == 4 && PectinQueueRequest == 0 && PectinQueueRun == 1 &&
+               PectinQueueScan == 2 && PectinQueueStalled == 3, "Metal queue events");
+_Static_assert(sizeof(PectinMetalQueueAction) == 4 && PectinQueueIdle == 0 && PectinQueuePost == 1 &&
+               PectinQueueStart == 2 && PectinQueueInspect == 3 && PectinQueueRetry == 4 && PectinQueueStop == 5,
+               "Metal queue actions");
+
+void pectin_metal_queue_push(PectinMetalQueue *, PectinMetalQueueEntry *, id buffer);
+void pectin_metal_queue_pop(PectinMetalQueue *, PectinMetalQueueEntry *);
+bool pectin_metal_queue_first(const PectinMetalQueue *, const PectinMetalQueueEntry *, int deferring);
+PectinMetalDecision pectin_metal_schedule(PectinMetalQueue *, PectinMetalQueueEvent, bool asynchronous);

@@ -130,7 +130,6 @@ pub(crate) enum Command {
 pub(crate) trait Runner {
     fn current(&self) -> Option<Command>;
     fn event_value(&self) -> u64;
-    fn park(&self, value: u64);
     fn signal(&self, value: u64);
     fn replay(&self);
     fn advance(&mut self);
@@ -154,7 +153,6 @@ pub(crate) fn run(runner: &mut impl Runner, mut finished_pass: bool) -> Progress
         match command {
             Command::Wait(value) => {
                 if runner.event_value() < value {
-                    runner.park(value);
                     return Progress::Parked;
                 }
             }
@@ -164,4 +162,77 @@ pub(crate) fn run(runner: &mut impl Runner, mut finished_pass: bool) -> Progress
         runner.advance();
     }
     Progress::Complete
+}
+
+// Each transition runs under the native queue lock. A notification can
+// arrive after an empty scan or during listener registration. A separate
+// Stalled transition consumes that kick before giving up the runner.
+#[repr(C)]
+pub(crate) struct Scheduler {
+    running: bool,
+    kick: bool,
+    posted: bool,
+}
+
+#[repr(u32)]
+pub(crate) enum Event {
+    Request,
+    Run,
+    Scan,
+    Stalled,
+}
+
+#[repr(u32)]
+pub(crate) enum Action {
+    Idle,
+    Post,
+    Start,
+    Inspect,
+    Retry,
+    Stop,
+}
+
+const _: () = {
+    assert!(size_of::<Scheduler>() == 3 && align_of::<Scheduler>() == 1);
+    assert!(core::mem::offset_of!(Scheduler, running) == 0);
+    assert!(core::mem::offset_of!(Scheduler, kick) == 1);
+    assert!(core::mem::offset_of!(Scheduler, posted) == 2);
+    assert!(Event::Request as u32 == 0 && Event::Run as u32 == 1);
+    assert!(Event::Scan as u32 == 2 && Event::Stalled as u32 == 3);
+    assert!(Action::Idle as u32 == 0 && Action::Post as u32 == 1);
+    assert!(Action::Start as u32 == 2 && Action::Inspect as u32 == 3);
+    assert!(Action::Retry as u32 == 4 && Action::Stop as u32 == 5);
+};
+
+impl Scheduler {
+    pub(crate) fn step(&mut self, event: Event, asynchronous: bool) -> Action {
+        match event {
+            Event::Request if asynchronous && !self.running && !self.posted => {
+                self.posted = true;
+                Action::Post
+            }
+            Event::Request if asynchronous => {
+                self.kick = true;
+                Action::Idle
+            }
+            Event::Request | Event::Run => {
+                if self.running {
+                    self.kick = true;
+                    return Action::Idle;
+                }
+                self.posted = false;
+                self.running = true;
+                Action::Start
+            }
+            Event::Scan => {
+                self.kick = false;
+                Action::Inspect
+            }
+            Event::Stalled if self.kick => Action::Retry,
+            Event::Stalled => {
+                self.running = false;
+                Action::Stop
+            }
+        }
+    }
 }

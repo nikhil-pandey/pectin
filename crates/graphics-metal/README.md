@@ -26,7 +26,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
-| Deferred command buffers and queues | [Operation order and barriers](src/recording.rs), [recorder, event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
+| Deferred command buffers and queues | [Scheduling, operation order and barriers](src/recording.rs), [queue links](src/recording_ffi/queue.rs), [event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
 | `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
 
@@ -455,9 +455,15 @@ come last. Destruction releases invocations before the objects and arrays they u
 
 The [command list](src/recording_ffi/commands.rs) retains each encoder and event until its operation completes.
 Rust returns to the native runner for a render barrier before a blit, wait or signal. An unsatisfied wait keeps
-both its event and cursor position. A wake-up requests another pass through the queue. The native runner retains
-the queue across a parked wait and bounds autoreleased objects to one execution attempt. Rust invokes the same
-replay implementation for deferred and immediate parallel passes.
+both its event and cursor position. Listener registration can wake the queue immediately if allocation fails,
+so the runner registers only after Rust returns the event and value. Each retry requests a fresh barrier.
+
+The [queue](src/recording_ffi/queue.rs) links entries embedded in the command buffers. The Objective-C owner
+retains the queue and buffer before linking them. The scheduler checks only the first entry under the queue lock.
+A request posts at most one asynchronous worker. A request during execution records a wakeup, checked under
+the lock again after an empty scan or parked wait. The runner drains its autorelease pool after each attempt,
+then detaches a finished buffer before sending completion messages and releasing both references. Deferred
+and immediate parallel passes use the same replay implementation.
 
 WindowServer uses a separate list of distinct IOSurfaces per command buffer. Each surface gains one reference and
 one use count, in that order. Completion and abandonment release the use count first. The existing
