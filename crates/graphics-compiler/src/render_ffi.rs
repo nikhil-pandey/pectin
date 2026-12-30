@@ -353,7 +353,16 @@ unsafe extern "C" fn pectin_render_inputs(
     append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
 ) -> render::InputStatus {
     // SAFETY: The fixture supplies its own attribute sink and shader queries.
-    unsafe { render_inputs(inputs, d, pipeline, indirect, float_input, append) }
+    unsafe {
+        render_inputs(
+            inputs,
+            d,
+            pipeline,
+            || indirect(pipeline),
+            float_input,
+            append,
+        )
+    }
 }
 
 /// # Safety
@@ -364,13 +373,12 @@ unsafe fn render_inputs(
     inputs: render::ShaderInputs,
     d: *const Descriptor,
     pipeline: *mut c_void,
-    indirect: unsafe extern "C" fn(*const c_void) -> bool,
+    indirect: impl FnOnce() -> bool,
     float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
     append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
 ) -> render::InputStatus {
     if let Err(status) = inputs.validate(
-        // SAFETY: Only called for deferred pipelines with both stages live.
-        || unsafe { indirect(pipeline) },
+        indirect,
         // SAFETY: Only fetched colors below eight are read.
         |i| unsafe { (*d).state.color[i].pixel_format != 0 },
         // SAFETY: A nonzero input mask requires this flag.

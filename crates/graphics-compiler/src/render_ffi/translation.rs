@@ -47,12 +47,22 @@ pub(super) struct Serialized {
 }
 
 #[repr(C)]
+struct Validation {
+    stages: ShaderInputs,
+    samples: u32,
+    arguments: [u32; 2],
+    addresses: [bool; 2],
+}
+
+#[repr(C)]
 struct Inspection {
     vertex: *mut c_void,
     fragment: *mut c_void,
     fixed: *mut bool,
     buffers: u32,
     first: u8,
+    textures: [u32; 2],
+    samplers: [u32; 2],
 }
 
 #[repr(C)]
@@ -64,8 +74,7 @@ pub(super) struct Ops {
     release: unsafe extern "C" fn(*mut c_void),
     sizes: unsafe extern "C" fn(Pipeline, &mut [usize; 2]),
     serialize: unsafe extern "C" fn(Pipeline, Header) -> Serialized,
-    inputs: unsafe extern "C" fn(&Context) -> ShaderInputs,
-    indirect: unsafe extern "C" fn(*const c_void) -> bool,
+    inputs: unsafe extern "C" fn(&Context) -> Validation,
     float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
     append: unsafe extern "C" fn(Pipeline, *const Descriptor, u8, u8, u8),
     report: unsafe extern "C" fn(&Context, InputStatus) -> bool,
@@ -89,20 +98,24 @@ const _: () = {
     assert!(offset_of!(Context, elapsed) == 4160);
     assert!(size_of::<Serialized>() == 16 && align_of::<Serialized>() == 8);
     assert!(offset_of!(Serialized, data) == 0 && offset_of!(Serialized, size) == 8);
-    assert!(size_of::<Inspection>() == 32 && align_of::<Inspection>() == 8);
+    assert!(size_of::<Validation>() == 36 && align_of::<Validation>() == 4);
+    assert!(offset_of!(Validation, stages) == 0 && offset_of!(Validation, samples) == 20);
+    assert!(offset_of!(Validation, arguments) == 24 && offset_of!(Validation, addresses) == 32);
+    assert!(size_of::<Inspection>() == 48 && align_of::<Inspection>() == 8);
     assert!(offset_of!(Inspection, vertex) == 0 && offset_of!(Inspection, fragment) == 8);
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
-    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Inspection, textures) == 32 && offset_of!(Inspection, samplers) == 40);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
     assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, restore) == 24);
     assert!(offset_of!(Ops, release) == 32 && offset_of!(Ops, sizes) == 40);
     assert!(offset_of!(Ops, serialize) == 48 && offset_of!(Ops, inputs) == 56);
-    assert!(offset_of!(Ops, indirect) == 64 && offset_of!(Ops, float_input) == 72);
-    assert!(offset_of!(Ops, append) == 80 && offset_of!(Ops, report) == 88);
-    assert!(offset_of!(Ops, inspect) == 96 && offset_of!(Ops, hash) == 104);
-    assert!(offset_of!(Ops, walk) == 112 && offset_of!(Ops, publish) == 120);
-    assert!(offset_of!(Ops, stage) == 128);
+    assert!(offset_of!(Ops, float_input) == 64);
+    assert!(offset_of!(Ops, append) == 72 && offset_of!(Ops, report) == 80);
+    assert!(offset_of!(Ops, inspect) == 88 && offset_of!(Ops, hash) == 96);
+    assert!(offset_of!(Ops, walk) == 104 && offset_of!(Ops, publish) == 112);
+    assert!(offset_of!(Ops, stage) == 120);
 };
 
 impl Source {
@@ -202,11 +215,12 @@ impl Context {
                 // Only the translator can append to this pipeline's attributes.
                 unsafe {
                     (ops.apply)(self, step);
+                    let inputs = (ops.inputs)(self);
                     let status = render_inputs(
-                        (ops.inputs)(self),
+                        inputs.stages.with_samples(inputs.samples),
                         d,
                         self.pipeline,
-                        ops.indirect,
+                        || inputs.arguments != [0, 0] || inputs.addresses.contains(&true),
                         ops.float_input,
                         ops.append,
                     );
@@ -227,8 +241,10 @@ impl Context {
                         ops.hash,
                     );
                     (ops.apply)(self, step);
-                    let vs = scan(stages.vertex, ops.walk, None);
-                    let fs = scan(stages.fragment, ops.walk, None);
+                    let vs = scan(stages.vertex, ops.walk, None)
+                        .include(stages.textures[0], stages.samplers[0]);
+                    let fs = scan(stages.fragment, ops.walk, None)
+                        .include(stages.textures[1], stages.samplers[1]);
                     let tmu = scan(stages.fragment, ops.walk, Some(DRAW_UNITS as u32));
                     (ops.publish)(self, &vs, &fs, &tmu);
                 }

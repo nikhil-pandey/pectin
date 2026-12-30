@@ -3201,12 +3201,14 @@ rp_outside_view(nir_shader *vs)
    nir_progress(true, impl, nir_metadata_control_flow);
 }
 
+#if 0 /* Rust validates both stage resource counts and address flags. */
 static bool
 rp_indirect_resources(const struct mfrp_pipeline *p)
 {
    return p->vs.info.arg_resource_count || p->fs.info.arg_resource_count ||
           p->vs.info.reads_addresses || p->fs.info.reads_addresses;
 }
+#endif
 
 static bool
 rp_float_input(const struct mfrp_pipeline *p, uint8_t loc)
@@ -3227,11 +3229,21 @@ rp_append_attribute(struct mfrp_pipeline *p, const struct mfrp_pipeline_desc *d,
    p->attr_off[n] = d->attr[loc].offset;
 }
 
-static struct pectin_shader_inputs
+struct rp_validation {
+   struct pectin_shader_inputs stages;
+   uint32_t samples, arguments[2];
+   bool addresses[2];
+};
+_Static_assert(sizeof(struct rp_validation) == 36 && _Alignof(struct rp_validation) == 4 &&
+               offsetof(struct rp_validation, stages) == 0 && offsetof(struct rp_validation, samples) == 20 &&
+               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32,
+               "pipeline validation");
+
+static struct rp_validation
 rp_shader_inputs(const struct rp_translate_context *ctx)
 {
    const struct mfrp_pipeline *p = ctx->pipeline;
-   return (struct pectin_shader_inputs){
+   const struct pectin_shader_inputs stages = {
       .vertex_inputs = p->vs.info.vertex_input_mask,
       .fetch = p->fs.info.fb_fetch_mask,
       .outputs = p->fs.info.render_target_mask,
@@ -3240,7 +3252,11 @@ rp_shader_inputs(const struct rp_translate_context *ctx)
       .deferred = ctx->desc->defer_translation,
       .alpha_to_coverage = p->ms.alpha_to_coverage,
       .alpha_to_one = p->ms.alpha_to_one,
-      .msaa = p->samples == 4,
+   };
+   return (struct rp_validation){
+      .stages = stages, .samples = p->samples,
+      .arguments = {p->vs.info.arg_resource_count, p->fs.info.arg_resource_count},
+      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
    };
 }
 
@@ -3299,17 +3315,20 @@ struct rp_inspection {
    bool *fixed;
    uint32_t buffers;
    uint8_t first;
+   uint32_t textures[2], samplers[2];
 };
-_Static_assert(sizeof(struct rp_inspection) == 32 && _Alignof(struct rp_inspection) == 8 &&
+_Static_assert(sizeof(struct rp_inspection) == 48 && _Alignof(struct rp_inspection) == 8 &&
                offsetof(struct rp_inspection, vertex) == 0 && offsetof(struct rp_inspection, fragment) == 8 &&
                offsetof(struct rp_inspection, fixed) == 16 && offsetof(struct rp_inspection, buffers) == 24 &&
-               offsetof(struct rp_inspection, first) == 28, "template inspection");
+               offsetof(struct rp_inspection, first) == 28 && offsetof(struct rp_inspection, textures) == 32 &&
+               offsetof(struct rp_inspection, samplers) == 40, "template inspection");
 
 static struct rp_inspection
 rp_inspect_templates(struct mfrp_pipeline *p)
 {
    return (struct rp_inspection){
       p->vs.tmpl, p->fs.tmpl, &p->qc_fixed_position, p->vs.info.buffer_mask, p->nattrs ? p->attr_loc[0] : UINT8_MAX,
+      {p->vs.tex_mask, p->fs.tex_mask}, {p->vs.smp_mask, p->fs.smp_mask},
    };
 }
 
@@ -3318,10 +3337,17 @@ rp_publish_masks(const struct rp_translate_context *ctx, const struct pectin_tex
                  const struct pectin_texture_usage *fs, const struct pectin_texture_usage *tmu)
 {
    struct mfrp_pipeline *p = ctx->pipeline;
+#if 0 /* Rust includes any prior masks in the scan result. */
    p->vs.tex_mask |= vs->textures;
    p->vs.smp_mask |= vs->samplers;
    p->fs.tex_mask |= fs->textures;
    p->fs.smp_mask |= fs->samplers;
+#else
+   p->vs.tex_mask = vs->textures;
+   p->vs.smp_mask = vs->samplers;
+   p->fs.tex_mask = fs->textures;
+   p->fs.smp_mask = fs->samplers;
+#endif
    p->fs.tmu_tex_mask = tmu->tmu_textures;
    p->fs.tmu_smp_mask = tmu->tmu_samplers;
    memcpy(p->fs.tmu_tex_smp, tmu->pairs, sizeof(tmu->pairs));
@@ -5233,8 +5259,7 @@ struct pectin_template_ops {
    void (*release)(void *);
    void (*sizes)(struct mfrp_pipeline *, size_t [2]);
    struct rp_serialized (*serialize)(struct mfrp_pipeline *, struct pectin_template_header);
-   struct pectin_shader_inputs (*inputs)(const struct rp_translate_context *);
-   bool (*indirect)(const struct mfrp_pipeline *);
+   struct rp_validation (*inputs)(const struct rp_translate_context *);
    bool (*float_input)(const struct mfrp_pipeline *, uint8_t);
    void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t);
    bool (*report)(const struct rp_translate_context *, struct pectin_input_status);
@@ -5245,22 +5270,22 @@ struct pectin_template_ops {
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
    struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 136 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 128 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
                offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, restore) == 24 &&
                offsetof(struct pectin_template_ops, release) == 32 && offsetof(struct pectin_template_ops, sizes) == 40 &&
                offsetof(struct pectin_template_ops, serialize) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
-               offsetof(struct pectin_template_ops, indirect) == 64 && offsetof(struct pectin_template_ops, float_input) == 72 &&
-               offsetof(struct pectin_template_ops, append) == 80 && offsetof(struct pectin_template_ops, report) == 88 &&
-               offsetof(struct pectin_template_ops, inspect) == 96 && offsetof(struct pectin_template_ops, hash) == 104 &&
-               offsetof(struct pectin_template_ops, walk) == 112 && offsetof(struct pectin_template_ops, publish) == 120 &&
-               offsetof(struct pectin_template_ops, stage) == 128, "template operations");
+               offsetof(struct pectin_template_ops, float_input) == 64 &&
+               offsetof(struct pectin_template_ops, append) == 72 && offsetof(struct pectin_template_ops, report) == 80 &&
+               offsetof(struct pectin_template_ops, inspect) == 88 && offsetof(struct pectin_template_ops, hash) == 96 &&
+               offsetof(struct pectin_template_ops, walk) == 104 && offsetof(struct pectin_template_ops, publish) == 112 &&
+               offsetof(struct pectin_template_ops, stage) == 120, "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
    .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
    .restore = rp_restore_pair, .release = free,
    .sizes = rp_packed_sizes, .serialize = rp_serialize_pair, .inputs = rp_shader_inputs,
-   .indirect = rp_indirect_resources, .float_input = rp_float_input, .append = rp_append_attribute,
+   .float_input = rp_float_input, .append = rp_append_attribute,
    .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
    .walk = walk_textures, .publish = rp_publish_masks, .stage = rp_air_stage,
 };

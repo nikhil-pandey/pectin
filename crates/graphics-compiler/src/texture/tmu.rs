@@ -335,6 +335,15 @@ pub(crate) struct Usage {
     pairs: [u32; SLOTS],
 }
 
+impl Usage {
+    // Preserve masks already attached to a restored or translated stage.
+    pub(crate) fn include(mut self, textures: u32, samplers: u32) -> Self {
+        self.textures |= textures;
+        self.samplers |= samplers;
+        self
+    }
+}
+
 pub(crate) fn unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
     read_mask & !tmu_textures
 }

@@ -124,6 +124,11 @@ const _: () = {
 };
 
 impl ShaderInputs {
+    pub(crate) fn with_samples(mut self, samples: u32) -> Self {
+        self.msaa = samples == 4;
+        self
+    }
+
     pub(crate) fn validate(
         &self,
         indirect: impl FnOnce() -> bool,
