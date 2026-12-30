@@ -1,6 +1,11 @@
 //! BCM2712 EDID reads and SCDC writes. The native adapter supplies MMIO and the timer.
 
+#![forbid(unsafe_code)]
+
 pub mod discovery;
+
+use crate::edid;
+use core::mem::MaybeUninit;
 
 pub trait Bus {
     fn write(&self, register: u32, value: u32);
@@ -9,11 +14,22 @@ pub trait Bus {
     fn delay(&self, us: u32);
 }
 
+const CONTROL: u32 = 0x28;
 const COMMAND: u32 = 0x2c;
 const RESTART: u32 = 1 << 6;
 const HOLD: u32 = 1 << 4;
 const DONE: u32 = 2;
 const REJECTED: u32 = 4;
+
+// BSC occupies the low control bit with transfer direction. Preserve the
+// controller's selector bits only if the clock qualifier is already set.
+fn transfer_clock(control: u32) -> u32 {
+    0x80 | if control & 0x80 != 0 {
+        control & 0x30
+    } else {
+        0
+    }
+}
 
 struct Controller<'a, B> {
     bus: &'a B,
@@ -29,7 +45,7 @@ impl<B: Bus> Controller<'_, B> {
             bus.write(4, payload);
         }
         bus.write(0x24, count);
-        bus.write(0x28, self.clock | (address & 1));
+        bus.write(CONTROL, self.clock | (address & 1));
         bus.write(COMMAND, 1 | after);
         let began = bus.now();
         self.status = 0;
@@ -47,7 +63,7 @@ impl<B: Bus> Controller<'_, B> {
     }
 }
 
-pub fn read(
+fn read(
     bus: &impl Bus,
     offset: u32,
     clock: u32,
@@ -89,7 +105,57 @@ pub fn read(
     Some((ok, controller.status))
 }
 
-pub fn write(bus: &impl Bus, reg: u8, value: u8, clock: u32) -> bool {
+#[repr(u8)]
+pub enum Reply {
+    NoAnswer,
+    Edid,
+    NotEdid,
+    Unavailable,
+}
+
+// A raw controller request supplies the clock word and owns any recovery.
+// A presence probe reads the live clock and clears a failed request again.
+pub fn probe(
+    bus: &impl Bus,
+    offset: u32,
+    selected: Option<u32>,
+    out: &mut [MaybeUninit<u8>; 32],
+    last: Option<&mut MaybeUninit<u32>>,
+) -> Reply {
+    let clock = selected.unwrap_or_else(|| transfer_clock(bus.read(CONTROL)));
+    let mut header = [0; 8];
+    let mut prefix = header.iter_mut();
+    let mut bytes = out.iter_mut();
+    let result = read(bus, offset, clock, |word| {
+        for byte in word.to_le_bytes() {
+            if let Some(slot) = bytes.next() {
+                slot.write(byte);
+            }
+            if let Some(slot) = prefix.next() {
+                *slot = byte;
+            }
+        }
+    });
+    let Some((ok, status)) = result else {
+        return Reply::Unavailable;
+    };
+    if let Some(last) = last {
+        last.write(status);
+    }
+    if !ok {
+        if selected.is_none() {
+            bus.write(COMMAND, 0);
+        }
+        Reply::NoAnswer
+    } else if header == edid::HEADER {
+        Reply::Edid
+    } else {
+        Reply::NotEdid
+    }
+}
+
+pub fn write(bus: &impl Bus, reg: u8, value: u8, selected: Option<u32>) -> bool {
+    let clock = selected.unwrap_or_else(|| transfer_clock(bus.read(CONTROL)));
     if clock & 1 != 0 {
         return false;
     }

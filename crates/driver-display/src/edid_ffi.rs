@@ -2,7 +2,7 @@
 #![allow(unsafe_code, reason = "C linkage and synchronous native DDC callbacks")]
 
 use crate::ddc::discovery::{self, Extensions, Failure, Record};
-use crate::ddc::{self, Bus};
+use crate::ddc::{self, Bus, Reply};
 use crate::edid;
 use crate::hdr::{self, Sink};
 use crate::modes::edid::EdidMode;
@@ -19,6 +19,9 @@ pub struct Callbacks {
 }
 
 const _: () = {
+    assert!(size_of::<Reply>() == 1 && align_of::<Reply>() == 1);
+    assert!(Reply::NoAnswer as u8 == 0 && Reply::Edid as u8 == 1);
+    assert!(Reply::NotEdid as u8 == 2 && Reply::Unavailable as u8 == 3);
     assert!(size_of::<Callbacks>() == 40 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, read) == 8 && offset_of!(Callbacks, write) == 16);
     assert!(offset_of!(Callbacks, now) == 24 && offset_of!(Callbacks, delay) == 32);
@@ -47,45 +50,32 @@ impl Bus for Callbacks {
 
 /// # Safety
 /// Supply live, non-throwing callbacks for the DDC block and monotonic clock.
-/// The reply and optional status must be writable and disjoint from the callbacks.
+/// Lend a preselected clock or pass null for a hardware probe. The reply and
+/// optional status must be writable and disjoint from each other and the inputs.
 // SAFETY: monitor_controller.hpp borrows the mapping and output for one read.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_read_ddc(
     bus: &Callbacks,
     offset: u32,
-    clock: u32,
+    clock: Option<&u32>,
     out: &mut [MaybeUninit<u8>; 32],
     last: Option<&mut MaybeUninit<u32>>,
-) -> bool {
-    let mut bytes = out.iter_mut();
-    let result = ddc::read(bus, offset, clock, |word| {
-        for byte in word.to_le_bytes() {
-            if let Some(slot) = bytes.next() {
-                slot.write(byte);
-            }
-        }
-    });
-    let Some((ok, status)) = result else {
-        return false;
-    };
-    if let Some(last) = last {
-        last.write(status);
-    }
-    ok
+) -> Reply {
+    ddc::probe(bus, offset, clock.copied(), out, last)
 }
 
 /// # Safety
 /// All callbacks must be live, non-throwing and paired with the device and timer
-/// until the transaction completes.
+/// until the transaction completes. Lend a preselected clock or pass null.
 // SAFETY: The native adapter keeps the callback context on its stack.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_write_scdc(
     bus: &Callbacks,
     reg: u8,
     value: u8,
-    clock: u32,
+    clock: Option<&u32>,
 ) -> bool {
-    ddc::write(bus, reg, value, clock)
+    ddc::write(bus, reg, value, clock.copied())
 }
 
 // SAFETY: The caller supplies the extension count and either null or an extension header.

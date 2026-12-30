@@ -1,4 +1,6 @@
-//! EDID and DisplayID decoding. The mailbox caller verifies each checksum.
+//! EDID and DisplayID decoding. The block reader verifies each checksum.
+
+pub const HEADER: [u8; 8] = [0, 255, 255, 255, 255, 255, 255, 0];
 
 pub fn block_count(count: u8, extension: Option<&[u8; 7]>) -> u32 {
     let mut extensions = count;

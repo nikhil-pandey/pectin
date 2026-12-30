@@ -1111,12 +1111,11 @@ _DISPLAY_EXTENSION = [
         ),
         (
             "monitor_controller",
-            [
+            ["//:drivers/display/monitor_controller.hpp"] + ([
                 "//:drivers/display/ddc_wire.hpp",
-                "//:drivers/display/monitor_controller.hpp",
                 "//:drivers/display/tmds_link.hpp",
-            ],
-            [_DISPLAY_EDID, _DISPLAY_LINK],
+            ] if implementation == "cpp" else []),
+            [_DISPLAY_EDID],
         ),
         ("hdr", _DISPLAY_CURSOR_HEADERS, _DISPLAY_EXTENSION + ["//:drivers/display/overscan.hpp"]),
         (

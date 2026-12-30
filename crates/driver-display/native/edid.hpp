@@ -26,8 +26,17 @@ struct Callbacks {
 static_assert(sizeof(Callbacks) == 40 && alignof(Callbacks) == 8);
 static_assert(offsetof(Callbacks, read) == 8 && offsetof(Callbacks, write) == 16);
 static_assert(offsetof(Callbacks, now) == 24 && offsetof(Callbacks, delay) == 32);
-extern "C" bool pectin_display_read_ddc(const Callbacks *, uint32_t, uint32_t, uint8_t *, uint32_t *) noexcept;
-extern "C" bool pectin_display_write_scdc(const Callbacks *, uint8_t, uint8_t, uint32_t) noexcept;
+
+enum class Reply : uint8_t { no_answer, edid, not_edid, unavailable };
+static_assert(sizeof(Reply) == 1 && alignof(Reply) == 1);
+static_assert(static_cast<uint8_t>(Reply::no_answer) == 0 && static_cast<uint8_t>(Reply::edid) == 1);
+static_assert(static_cast<uint8_t>(Reply::not_edid) == 2 && static_cast<uint8_t>(Reply::unavailable) == 3);
+
+// A null clock selects the live controller setting. A raw transaction can
+// supply a preselected word and handle its own recovery.
+extern "C" Reply pectin_display_read_ddc(const Callbacks *, uint32_t, const uint32_t *clock,
+                                          uint8_t *, uint32_t *) noexcept;
+extern "C" bool pectin_display_write_scdc(const Callbacks *, uint8_t, uint8_t, const uint32_t *clock) noexcept;
 
 // Both DDC calls finish while the native mapping and clock objects are live.
 template <typename Region, typename Now, typename Delay>

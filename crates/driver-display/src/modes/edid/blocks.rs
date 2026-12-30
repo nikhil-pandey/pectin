@@ -47,7 +47,7 @@ pub struct EdidMode {
 }
 
 pub fn valid(block: &[u8; 128], base: bool) -> bool {
-    (!base || block[..8] == [0, 255, 255, 255, 255, 255, 255, 0])
+    (!base || block[..8] == edid::HEADER)
         && block.iter().fold(0u8, |sum, &byte| sum.wrapping_add(byte)) == 0
 }
 

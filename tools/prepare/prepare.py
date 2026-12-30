@@ -78,7 +78,7 @@ NON_RUNTIME_SOURCES = {
     "crates/tools-image-builder/src": {"tests.rs"},
     "drivers/audio": {"record_loan.hpp", "volume.hpp"},
     "drivers/bluetooth": {"h4.hpp"},
-    "drivers/display": {"record_pair.hpp", "sink_caps.hpp"},
+    "drivers/display": {"ddc_wire.hpp", "record_pair.hpp", "sink_caps.hpp"},
     "drivers/gpio": {"requests.hpp"},
     "drivers/gpu": {"page_arena.hpp"},
     "drivers/i2c": {"transaction.hpp"},

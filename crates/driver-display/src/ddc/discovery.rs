@@ -2,11 +2,10 @@
 //! drivers/display/record_pair.hpp at 44f1d536.
 #![forbid(unsafe_code)]
 
-use super::{Bus, COMMAND, read};
+use super::{Bus, COMMAND, CONTROL, read, transfer_clock};
 use crate::modes::edid::{EdidMode, valid};
 use core::mem::MaybeUninit;
 
-const CONTROL: u32 = 0x28;
 const FORMAT: u32 = 0x50;
 const MAX_ATTEMPTS: u32 = 3;
 const BUDGET_US: u64 = 500_000;
@@ -32,14 +31,6 @@ pub trait Effects {
     fn unstable(&self, port: u32, attempt: u32, changed: bool);
     fn recovered(&self, port: u32, attempt: u32, limit: u32, length: u32, ms: u64);
     fn failed(&self, port: u32, attempts: u32, limit: u32, ms: u64, failure: &Failure);
-}
-
-fn transfer_clock(control: u32) -> u32 {
-    0x80 | if control & 0x80 != 0 {
-        control & 0x30
-    } else {
-        0
-    }
 }
 
 fn block(

@@ -5,10 +5,10 @@
 
 #ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/edid.hpp"
-#endif
-
+#else
 #include "ddc_wire.hpp"
 #include "tmds_link.hpp"
+#endif
 
 namespace pectin::monitor_controller {
 // The controller sets both bits on a rejected transfer.
@@ -109,7 +109,8 @@ bool transact(const auto& region, Request request, uint32_t clock, uint32_t* las
     if (!out) return false;
     Controller controller{region, now, delay};
     const auto callbacks = controller.callbacks();
-    return pectin_display_read_ddc(&callbacks, offset, clock, out, last);
+    const auto result = pectin_display_read_ddc(&callbacks, offset, &clock, out, last);
+    return result == Reply::edid || result == Reply::not_edid;
 #else
     const auto plan = ddc_wire::next_read(offset, detail::reply_size);
     if (!out || !plan.valid || plan.count != detail::reply_size)
@@ -124,7 +125,7 @@ bool transact(const auto& region, Request request, uint32_t clock, uint32_t* las
 #ifdef PECTIN_RUST_DISPLAY
     Controller controller{region, now, delay};
     const auto callbacks = controller.callbacks();
-    return pectin_display_write_scdc(&callbacks, reg, value, clock);
+    return pectin_display_write_scdc(&callbacks, reg, value, &clock);
 #else
     constexpr uint32_t destination = tmds_link::scdc_address << 1;
     const uint32_t payload = reg | (uint32_t{value} << 8);

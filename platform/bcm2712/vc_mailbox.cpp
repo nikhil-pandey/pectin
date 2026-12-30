@@ -814,8 +814,10 @@ bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept {
 namespace {
 
 /* BCM2712 HDMI DDC Broadcom STB I2C controllers (bcm2712.dtsi: brcm,brcmstb-i2c). */
+#ifndef PECTIN_RUST_DISPLAY
 constexpr uint32_t kBscRegCtl = monitor_controller::control;
 constexpr uint32_t kBscRegIicEn = monitor_controller::command;
+#endif
 constexpr uint32_t kBscRegCtlHi = monitor_controller::format;
 using MonitorBus = bus_contract::Policy<0x80, 0x30, monitor_controller::done, monitor_controller::rejected>;
 
@@ -830,11 +832,11 @@ static_assert([] {
     return true;
 }());
 
+#ifndef PECTIN_RUST_DISPLAY
 constexpr uint32_t ddc_clock_bits(uint32_t control) noexcept {
     return MonitorBus::transfer_clock(control);
 }
 
-#ifndef PECTIN_RUST_DISPLAY
 bool edid_block_checksum_ok(const uint8_t block[128]) noexcept {
     uint8_t sum = 0u;
     for (uint32_t i = 0; i < 128u; ++i) sum = static_cast<uint8_t>(sum + block[i]);
@@ -1376,9 +1378,15 @@ bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_l
 bool scdc_write(uint32_t port, uint8_t reg, uint8_t val) noexcept {
     MmioRegion bsc{};
     if (!ddc_region(port, bsc)) return false;
+#ifdef PECTIN_RUST_DISPLAY
+    monitor_controller::Controller controller{bsc, now_usec, udelay};
+    const auto bus = controller.callbacks();
+    return monitor_controller::pectin_display_write_scdc(&bus, reg, val, nullptr);
+#else
     const uint32_t init_ctl = bsc.rd32(kBscRegCtl);
     const uint32_t clk_bits = ddc_clock_bits(init_ctl);
     return monitor_controller::write(bsc, reg, val, clk_bits, now_usec, udelay);
+#endif
 }
 
 void compute_cvt_rb_timing(uint32_t w, uint32_t h, uint32_t hz, EdidTiming &out) noexcept {
@@ -1391,6 +1399,16 @@ DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexce
     mem_zero(out_head, 32u);
     MmioRegion bsc{};
     if (!ddc_region(port, bsc)) return DdcProbe::kUnavailable;
+#ifdef PECTIN_RUST_DISPLAY
+    using monitor_controller::Reply;
+    static_assert(static_cast<DdcProbe>(Reply::no_answer) == DdcProbe::kNoAnswer);
+    static_assert(static_cast<DdcProbe>(Reply::edid) == DdcProbe::kEdid);
+    static_assert(static_cast<DdcProbe>(Reply::not_edid) == DdcProbe::kNotEdid);
+    static_assert(static_cast<DdcProbe>(Reply::unavailable) == DdcProbe::kUnavailable);
+    monitor_controller::Controller controller{bsc, now_usec, udelay};
+    const auto bus = controller.callbacks();
+    return static_cast<DdcProbe>(monitor_controller::pectin_display_read_ddc(&bus, 0, nullptr, out_head, out_st));
+#else
     const uint32_t init_ctl = bsc.rd32(kBscRegCtl);
     const uint32_t clk_bits = ddc_clock_bits(init_ctl);
     if (!monitor_controller::read(bsc, 0u, out_head, clk_bits, out_st, now_usec, udelay)) {
@@ -1402,6 +1420,7 @@ DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexce
         if (out_head[i] != kHeader[i]) return DdcProbe::kNotEdid;
     }
     return DdcProbe::kEdid;
+#endif
 }
 
 const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
