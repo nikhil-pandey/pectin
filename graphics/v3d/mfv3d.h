@@ -150,6 +150,7 @@ void mf_device_finish(struct mf_device *dev);
  * Programs are only reused for the same input, compiler build and GPU. */
 bool mf_device_use_user_cache(struct mf_device *dev);
 bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
+/* Compiler comparison entry points. Production uses the Rust cache API. */
 /* From now on this process writes cache entries on a background queue, so that no caller waits for the disk. Entries
  * still queued when the process ends are lost. */
 void mf_shader_cache_write_behind(void);
