@@ -320,11 +320,45 @@ pub fn reclaim(
     done
 }
 
-// Once the transmitter has stopped, TBQP points to the next descriptor.
-// The register and ring base are both low halves of DMA addresses.
-pub fn restart(pointer: u32, base: u32, head: u32, mask: u32) -> bool {
-    let next = pointer.wrapping_sub(base) / DESCRIPTOR_BYTES;
-    next & mask != head
+#[repr(C)]
+pub struct Position {
+    pub head: u32,
+    pub tail: u32,
+    pub mask: u32,
+    pub base: u32,
+}
+
+pub trait Recovery {
+    fn wake(&self);
+    fn pending(&self) -> bool;
+    fn read(&self, offset: u32) -> u32;
+    fn clear_pending(&self) -> Position;
+    fn write(&self, offset: u32, value: u32);
+}
+
+// A TSTART issued while GEM is transmitting can be missed. After
+// reclamation, restart a stalled interface first, then check the device.
+pub fn recover(port: &impl Recovery, completed: u32, stalled: bool) {
+    const TSR: u32 = 0x14;
+    const TGO: u32 = 1 << 3;
+    const TBQP: u32 = 0x1c;
+    const NCR: u32 = 0;
+    const TSTART: u32 = 1 << 9;
+    if completed != 0 && stalled {
+        port.wake();
+    }
+    if !port.pending() || port.read(TSR) & TGO != 0 {
+        return;
+    }
+    let ring = port.clear_pending();
+    if ring.head == ring.tail {
+        return;
+    }
+    // TBQP is the low half of the next descriptor's DMA address.
+    let next = port.read(TBQP).wrapping_sub(ring.base) / DESCRIPTOR_BYTES;
+    if next & ring.mask != ring.head {
+        port.write(NCR, port.read(NCR) | TSTART);
+    }
 }
 
 #[cfg(test)]

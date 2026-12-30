@@ -854,6 +854,7 @@ bool init_rings() noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 /* Once the transmitter stops after a TSTART it may have missed, start it again if frames are
  * still queued past where it stopped (TBQP holds the descriptor it will read next). */
 void restart_tx_locked() noexcept {
@@ -863,14 +864,35 @@ void restart_tx_locked() noexcept {
     if (d.tx_head == d.tx_tail) return;
     const uint32_t ring = uint32_t(to_rp1_dma(d.physical[gem::transmit]));
     const uint32_t pointer = d.mmio.rd32(gem::tx_base);
-#ifdef PECTIN_CPP_REFERENCE
     const uint32_t next = (pointer - ring) / sizeof(gem::Descriptor);
     const bool restart = (next & TxRing::mask) != d.tx_head;
-#else
-    const bool restart = gem::pectin_ethernet_restart(pointer, ring, d.tx_head, TxRing::mask);
-#endif
     if (restart) d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
 }
+#else
+void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
+    const gem::Recovery recovery{
+        &d,
+        [](void *ctx) noexcept {
+            auto &driver = *static_cast<DriverState *>(ctx);
+            if (!driver.ifp) return;
+            driver.tx_stalled = false;
+            kpi_ifnet_start(driver.ifp);
+        },
+        [](void *ctx) noexcept { return static_cast<DriverState *>(ctx)->tx_kick_pending; },
+        [](void *ctx, uint32_t offset) noexcept { return static_cast<DriverState *>(ctx)->mmio.rd32(offset); },
+        [](void *ctx) noexcept {
+            auto &driver = *static_cast<DriverState *>(ctx);
+            driver.tx_kick_pending = false;
+            const auto base = uint32_t(to_rp1_dma(driver.physical[gem::transmit]));
+            return gem::Position{driver.tx_head, driver.tx_tail, TxRing::mask, base};
+        },
+        [](void *ctx, uint32_t offset, uint32_t value) noexcept {
+            static_cast<DriverState *>(ctx)->mmio.wr32(offset, value);
+        },
+    };
+    gem::pectin_ethernet_recover(&recovery, completed, d.tx_stalled);
+}
+#endif
 
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
  * restarts a start callback that stopped on a full ring. */
@@ -880,11 +902,16 @@ uint32_t reclaim_tx_locked() noexcept {
         g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy,
         [](mbuf_t m) { kpi_mbuf_freem(m); });
     if (total) platform::dsb_st();
+#ifdef PECTIN_CPP_REFERENCE
     if (total && g_drv->tx_stalled && g_drv->ifp) {
         g_drv->tx_stalled = false;
         kpi_ifnet_start(g_drv->ifp);
     }
     restart_tx_locked();
+#else
+    // Return the exclusive tail and busy flag before waking the interface.
+    recover_tx_locked(*g_drv, total);
+#endif
     return total;
 }
 

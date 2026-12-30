@@ -53,6 +53,20 @@ struct Consumer {
     void (*release)(void *, void *) noexcept;
 };
 
+struct Position {
+    unsigned head, tail, mask;
+    uint32_t base;
+};
+
+struct Recovery {
+    void *context;
+    void (*wake)(void *) noexcept;
+    bool (*pending)(void *) noexcept;
+    uint32_t (*read)(void *, uint32_t) noexcept;
+    Position (*clear_pending)(void *) noexcept;
+    void (*write)(void *, uint32_t, uint32_t) noexcept;
+};
+
 static_assert(sizeof(Receive) == 8 && alignof(Receive) == 4);
 static_assert(offsetof(Receive, low) == 0 && offsetof(Receive, high) == 4);
 static_assert(sizeof(Transmit) == 16 && alignof(Transmit) == 4);
@@ -75,13 +89,20 @@ static_assert(sizeof(Consumer) == 40 && alignof(Consumer) == 8);
 static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 8 &&
               offsetof(Consumer, take) == 16 && offsetof(Consumer, reset) == 24 &&
               offsetof(Consumer, release) == 32);
+static_assert(sizeof(Position) == 16 && alignof(Position) == 4);
+static_assert(offsetof(Position, head) == 0 && offsetof(Position, tail) == 4);
+static_assert(offsetof(Position, mask) == 8 && offsetof(Position, base) == 12);
+static_assert(sizeof(Recovery) == 48 && alignof(Recovery) == 8);
+static_assert(offsetof(Recovery, context) == 0 && offsetof(Recovery, wake) == 8);
+static_assert(offsetof(Recovery, pending) == 16 && offsetof(Recovery, read) == 24);
+static_assert(offsetof(Recovery, clear_pending) == 32 && offsetof(Recovery, write) == 40);
 
 extern "C" {
 Submission pectin_ethernet_submit(const Producer *, void *, unsigned length, Fragment *, unsigned capacity,
                                  unsigned head, unsigned tail, unsigned mask, bool busy) noexcept;
 unsigned pectin_ethernet_reclaim(const Consumer *, unsigned *tail, unsigned head, unsigned mask, bool *busy) noexcept;
 bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
-bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
+void pectin_ethernet_recover(const Recovery *, unsigned completed, bool stalled) noexcept;
 }
 
 template<class Packet, class Port>

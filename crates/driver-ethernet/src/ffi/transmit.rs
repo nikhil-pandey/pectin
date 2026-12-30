@@ -1,6 +1,6 @@
 //! Synchronous transmit ring operations under the native driver's TX lock.
 
-use crate::ring::{self, Fragment, Queued, Submission, Transmit};
+use crate::ring::{self, Fragment, Position, Queued, Submission, Transmit};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::num::NonZeroU32;
@@ -41,6 +41,16 @@ struct Consumer {
     release: unsafe extern "C" fn(Context, Packet),
 }
 
+#[repr(C)]
+struct Recovery {
+    context: Context,
+    wake: unsafe extern "C" fn(Context),
+    pending: unsafe extern "C" fn(Context) -> bool,
+    read: unsafe extern "C" fn(Context, u32) -> u32,
+    clear_pending: unsafe extern "C" fn(Context) -> Position,
+    write: unsafe extern "C" fn(Context, u32, u32),
+}
+
 const _: () = {
     assert!(size_of::<Fragment>() == 16 && align_of::<Fragment>() == 8);
     assert!(offset_of!(Fragment, address) == 0 && offset_of!(Fragment, bytes) == 8);
@@ -62,6 +72,13 @@ const _: () = {
     assert!(offset_of!(Consumer, context) == 0 && offset_of!(Consumer, status) == 8);
     assert!(offset_of!(Consumer, take) == 16 && offset_of!(Consumer, reset) == 24);
     assert!(offset_of!(Consumer, release) == 32);
+    assert!(size_of::<Position>() == 16 && align_of::<Position>() == 4);
+    assert!(offset_of!(Position, head) == 0 && offset_of!(Position, tail) == 4);
+    assert!(offset_of!(Position, mask) == 8 && offset_of!(Position, base) == 12);
+    assert!(size_of::<Recovery>() == 48 && align_of::<Recovery>() == 8);
+    assert!(offset_of!(Recovery, context) == 0 && offset_of!(Recovery, wake) == 8);
+    assert!(offset_of!(Recovery, pending) == 16 && offset_of!(Recovery, read) == 24);
+    assert!(offset_of!(Recovery, clear_pending) == 32 && offset_of!(Recovery, write) == 40);
 };
 
 impl ring::Mapping for Mapping {
@@ -176,4 +193,42 @@ unsafe extern "C" fn pectin_ethernet_reclaim(
     busy: &mut bool,
 ) -> u32 {
     ring::reclaim(consumer, tail, head, mask, busy)
+}
+
+impl ring::Recovery for Recovery {
+    fn wake(&self) {
+        // SAFETY: Native code verifies attachment before restarting ifnet.
+        unsafe { (self.wake)(self.context) }
+    }
+
+    fn pending(&self) -> bool {
+        // SAFETY: The transmit lock protects the pending kick flag.
+        unsafe { (self.pending)(self.context) }
+    }
+
+    fn read(&self, offset: u32) -> u32 {
+        // SAFETY: Only fixed GEM control, status and TX base offsets are used.
+        unsafe { (self.read)(self.context, offset) }
+    }
+
+    fn clear_pending(&self) -> Position {
+        // SAFETY: Reclaim has returned the tail and the caller still owns
+        // the locked software queue. Only a copy of its cursors is returned.
+        unsafe { (self.clear_pending)(self.context) }
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: The GEM control register remains mapped during recovery.
+        unsafe { (self.write)(self.context, offset, value) }
+    }
+}
+
+/// # Safety
+/// Hold the TX lock and keep the interface, ring and MMIO window live.
+/// Reclamation must have ended and completed stores must be visible before
+/// the interface can be restarted.
+// SAFETY: This phase borrows no driver fields across the wake callback.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_ethernet_recover(port: &Recovery, completed: u32, stalled: bool) {
+    ring::recover(port, completed, stalled);
 }

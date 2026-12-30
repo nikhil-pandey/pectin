@@ -45,12 +45,6 @@ pub extern "C" fn pectin_ethernet_valid_length(bytes: u64) -> bool {
     ring::valid_length(bytes)
 }
 
-// SAFETY: Native code reads TBQP and passes the low address words as integers.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_restart(pointer: u32, base: u32, head: u32, mask: u32) -> bool {
-    ring::restart(pointer, base, head, mask)
-}
-
 // SAFETY: Both the link settings and receive flag are passed by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_configuration(link: Mode, promiscuous: bool) -> u32 {

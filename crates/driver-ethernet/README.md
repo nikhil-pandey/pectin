@@ -36,7 +36,9 @@ Completion uses the head's ownership bit from the device and the descriptor coun
 [consumer](src/ffi/transmit.rs) detaches the head record before releasing the shared copy buffer. Rust
 restores each idle status and advances the tail around the ring before the native driver frees the packet.
 The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) retains the load and store barriers around
-reclamation and the existing interface wake and transmitter restart order.
+reclamation. After releasing the Rust borrows of the tail and busy flag, Rust restarts a stalled
+interface on progress, then checks for a missed transmit start. It clears the pending flag only when
+GEM has stopped and compares the device's next descriptor against the producer head before retrying.
 
 The [receive loop](src/ffi/receive.rs) borrows the cursor under the receive lock. Both the worker and
 XNU input polling consume the same Rust batch logic. Each acquired descriptor uses a fresh mbuf or
