@@ -1,0 +1,17 @@
+# BCM2712 VideoCore mailbox
+
+[Property encoding](src/property.rs), [display validation](src/display.rs) and [clock policy](src/clock.rs)
+serve the [native mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp). Single tags, framebuffer negotiation,
+display selection and caller-built frames use the same [Rust property channel](../platform-mailbox-channel/README.md)
+as the RTC driver. The native caller passes a channel and specifies whether this thread already owns its lock.
+
+Display count and ID queries require a complete reply with exactly one payload word. Clock and EDID replies
+have separate length and identity rules. Ordinary single tags and framebuffer attempts still expose partial
+replies to diagnostics. Display blanking holds the selection lock through the attempt to restore display zero,
+including after a failed select or blank.
+
+The original [property encoder](../../platform/bcm2712/properties.hpp) and mailbox transport remain available
+when building the native comparison without `PECTIN_RUST_BOARD`. The
+[mailbox](../../tests/drivers/mailbox_host_test.cpp) and
+[display](../../tests/drivers/display_properties_test.cpp) workloads build against both paths. Firmware and
+hardware behavior remain open for the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

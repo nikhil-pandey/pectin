@@ -49,6 +49,11 @@ pub fn single(
     if !checked {
         return true;
     }
+    if capacity == 4 {
+        // Display count and ID require exactly one returned word. The
+        // clock and EDID validators intentionally accept longer replies.
+        return frame(words, tag, 4, 4) && matches!(words, [_, _, _, _, 0x8000_0004, ..]);
+    }
     let Some(request) = request else {
         return false;
     };

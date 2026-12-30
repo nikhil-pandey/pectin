@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[dependencies]
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }

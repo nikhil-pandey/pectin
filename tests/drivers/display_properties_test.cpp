@@ -1,3 +1,6 @@
+#ifdef PECTIN_RUST_BOARD
+#include "mailbox_fixture.hpp"
+#endif
 #include "display_properties.hpp"
 
 #include <cassert>

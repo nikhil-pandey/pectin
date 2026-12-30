@@ -1,23 +1,50 @@
 //! FIFO sequencing while the caller holds the mailbox lock. The native driver
 //! owns the shared DMA arena, barriers and interrupt wait protocol.
+#![forbid(unsafe_code)]
+
+use crate::channel::Transfer;
 
 const TIMEOUT_US: u64 = 200_000;
 const EMPTY: u32 = 0x4000_0000;
 const FULL: u32 = 0x8000_0000;
 const PROPERTY_CHANNEL: u32 = 8;
 
-pub trait Fifo {
-    fn now(&self) -> u64;
-    fn status(&self) -> u32;
-    fn read(&self) -> u32;
-    fn write(&self, message: u32);
-    fn delay(&self);
-    fn wait(&self, deadline: u64);
+pub fn changes_decoder_clock(words: &[u32]) -> bool {
+    // SET_CLOCK_STATE or SET_CLOCK_RATE, targeting the ISP or HEVC clock.
+    matches!(words, [_, _, 0x38001 | 0x38002, _, _, 7 | 11, _, _, ..])
+}
+
+pub fn exchange(io: &mut Transfer<'_>, tag: u32) -> bool {
+    drain(io, io.owed());
+    io.set_owed(0);
+    let address = io.publish();
+    match send(io, address) {
+        Reply::Full => {
+            io.failure(c"write FIFO full", tag, io.status());
+            return false;
+        }
+        Reply::Timeout => {
+            io.barrier();
+            io.set_owed(1);
+            io.failure(c"no reply", tag, io.status());
+            return false;
+        }
+        Reply::Received => io.barrier(),
+    }
+    let [_, status, ..] = io.collect() else {
+        return false;
+    };
+    let status = *status;
+    if status != 0x8000_0000 {
+        io.failure(c"firmware returned an error code", tag, status);
+        return false;
+    }
+    true
 }
 
 // A late reply uses the same address as our next request. Wait for owed
 // replies first, then discard any remaining FIFO data before reusing DMA.
-pub fn drain(fifo: &impl Fifo, mut owed: u32) {
+fn drain(fifo: &Transfer<'_>, mut owed: u32) {
     let start = fifo.now();
     while owed != 0 && fifo.now().wrapping_sub(start) < TIMEOUT_US {
         if fifo.status() & EMPTY != 0 {
@@ -34,14 +61,13 @@ pub fn drain(fifo: &impl Fifo, mut owed: u32) {
     }
 }
 
-#[repr(u32)]
-pub enum Reply {
-    Received = 0,
-    Full = 1,
-    Timeout = 2,
+enum Reply {
+    Received,
+    Full,
+    Timeout,
 }
 
-pub fn send(fifo: &impl Fifo, address: u32) -> Reply {
+fn send(fifo: &Transfer<'_>, address: u32) -> Reply {
     let start = fifo.now();
     loop {
         if fifo.now().wrapping_sub(start) >= TIMEOUT_US {

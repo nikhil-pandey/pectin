@@ -244,6 +244,9 @@ dependencies = [
 [[package]]
 name = "pectin-driver-rtc"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-mailbox-channel",
+]
 
 [[package]]
 name = "pectin-driver-sdhci"
@@ -406,7 +409,12 @@ name = "pectin-platform-mailbox"
 version = "0.1.0"
 dependencies = [
  "pectin-platform-firmware",
+ "pectin-platform-mailbox-channel",
 ]
+
+[[package]]
+name = "pectin-platform-mailbox-channel"
+version = "0.1.0"
 
 [[package]]
 name = "pectin-platform-pcie"

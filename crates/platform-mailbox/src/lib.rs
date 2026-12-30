@@ -11,4 +11,3 @@ mod clock;
 mod display;
 mod ffi;
 mod property;
-mod transport;

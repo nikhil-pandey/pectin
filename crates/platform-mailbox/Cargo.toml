@@ -10,3 +10,4 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-platform-firmware = { path = "../platform-firmware" }
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }

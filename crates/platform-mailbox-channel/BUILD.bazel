@@ -1,0 +1,32 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+exports_files(
+    ["native/channel.hpp"],
+    visibility = ["//tests/drivers:__pkg__"],
+)
+
+rust_library(
+    name = "platform-mailbox-channel",
+    srcs = [
+        "src/channel.rs",
+        "src/lib.rs",
+        "src/transport.rs",
+    ],
+    crate_name = "pectin_platform_mailbox_channel",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-rtc:__pkg__",
+        "//crates/platform-mailbox:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":platform-mailbox-channel"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":platform-mailbox-channel"],
+)

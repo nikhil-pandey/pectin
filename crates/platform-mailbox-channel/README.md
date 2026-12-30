@@ -1,0 +1,21 @@
+# BCM2712 VideoCore property channel
+
+The [mailbox](../platform-mailbox/README.md) and [RTC](../driver-rtc/README.md) drivers link this Rust library
+into their separate kernel archives. A shared library target lets each archive keep its own native exports and
+panic handler. The channel library has neither. Both drivers borrow the same [native table](native/channel.hpp),
+lock, DMA arena and late-reply counter from [vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp).
+
+A [channel request](src/channel.rs) acquires the mailbox lock on the calling thread, checks the decoder's
+claim on the ISP and HEVC clocks and releases the lock after the exchange. A locked sender borrows an
+already-held lock across a larger transaction such as display selection. Its caller has checked readiness and
+owns clock arbitration. Callbacks run synchronously and must never retain a frame, reenter the channel or
+unwind. The native adapter owns MMIO, interrupt waits, volatile copies, barriers and logging.
+
+The [transport](src/transport.rs) drains stale replies before publishing each request. A full write FIFO
+leaves the request unsent. A timeout after a write requires the completion barrier and records a reply to
+drain next time. A matching reply requires the same barrier before copying back the entire frame, including
+partial firmware errors. The frame and the native DMA arena are distinct throughout.
+
+The [existing host workloads](../../tests/drivers/mailbox_fixture.hpp) supply a simulated FIFO and DMA arena.
+They exercise request and response handling. Verifying the real interrupt, DMA and timeout behavior remains
+part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

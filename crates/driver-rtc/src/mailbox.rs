@@ -39,12 +39,7 @@ pub fn response(write: bool, frame: Option<&Frame>) -> Option<u32> {
         .then_some(frame[6])
 }
 
-#[repr(u8)]
-pub enum Reply {
-    Unavailable = 0,
-    Failed = 1,
-    Received = 2,
-}
+pub use pectin_platform_mailbox_channel::Reply;
 
 /// An exchange borrows one local frame synchronously. A failed call may
 /// leave a partial reply for the transport's diagnostic.

@@ -23,6 +23,7 @@
 #else
 #include "../../crates/driver-power/native/pmic_policy.hpp"
 #include "../../crates/driver-rtc/native/rtc_policy.hpp"
+#include "../../crates/platform-mailbox-channel/native/channel.hpp"
 #endif
 #include "vma2_kpi.hpp"
 
@@ -189,15 +190,38 @@ void wait_mbox_data(uint64_t end_us) noexcept {
     if (ws == kThreadWaiting) (void)kpi_thread_block(nullptr);
 }
 
-#ifdef PECTIN_RUST_BOARD
-constexpr property::Callbacks kFifo{
+#if defined(PECTIN_RUST_BOARD) || !defined(PECTIN_CPP_REFERENCE)
+static_assert(kMboxDmaBytes == 4096 && kClkIsp == 7 && kClkHevc == 11);
+static_assert(kTagSetClockState == 0x38001 && kTagSetClockRate == 0x38002);
+constexpr property::Channel kChannel{
+    []() noexcept { return g.ready; },
+    []() noexcept { kpi_IOLockLock(g.lock); return g.hevc_claimed; },
+    []() noexcept { kpi_IOLockUnlock(g.lock); },
     now_usec,
     []() noexcept { return g.reg.rd32(kMboxRegStatus); },
     []() noexcept { return g.reg.rd32(kMboxRegRead); },
     [](uint32_t message) noexcept { g.reg.wr32(kMboxRegWrite, message); },
     []() noexcept { udelay(1u); },
     wait_mbox_data,
+    &g_owed_replies,
+    [](const uint32_t *words, uint32_t count) noexcept {
+        auto *dst = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
+        for (uint32_t i = 0; i < count; ++i) dst[i] = words[i];
+        __asm__ volatile("dsb sy" ::: "memory");
+        return static_cast<uint32_t>(kMboxDmaPhys);
+    },
+    []() noexcept { __asm__ volatile("dsb sy" ::: "memory"); },
+    [](uint32_t *words, uint32_t count) noexcept {
+        auto *src = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
+        for (uint32_t i = 0; i < count; ++i) words[i] = src[i];
+    },
+    log_failure,
 };
+#endif
+
+#ifdef PECTIN_RUST_BOARD
+constexpr property::Sender call_property{&kChannel, false};
+constexpr property::Sender call_property_locked{&kChannel, true};
 #else
 /* Read and discard everything in the read FIFO; if replies are owed, wait for
  * them first (bounded), so they cannot be mistaken for ours. */
@@ -212,31 +236,17 @@ void drain_stale_replies() noexcept {
     /* A reply still owed now is lost; carry on rather than wedge forever. */
     g_owed_replies = 0u;
 }
-#endif
 
 // Caller holds g.lock and has validated the property message length.
 bool call_property_locked(uint32_t *words, uint32_t count) noexcept {
     const uint32_t tag = words[2];
 
-#ifdef PECTIN_RUST_BOARD
-    property::pectin_mailbox_drain(&kFifo, g_owed_replies);
-    g_owed_replies = 0u;
-#else
     drain_stale_replies();
-#endif
 
     auto *dst = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
     for (uint32_t i = 0; i < count; ++i) dst[i] = words[i];
     __asm__ volatile("dsb sy" ::: "memory");
 
-#ifdef PECTIN_RUST_BOARD
-    const auto reply = property::pectin_mailbox_send(&kFifo, static_cast<uint32_t>(kMboxDmaPhys));
-    if (reply == property::Reply::Full) {
-        log_failure("write FIFO full", tag, g.reg.rd32(kMboxRegStatus));
-        return false;
-    }
-    bool ok = reply == property::Reply::Received;
-#else
     uint64_t t0 = now_usec();
     bool ok = false;
     while (now_usec() - t0 < kReplyTimeoutUs) {
@@ -270,7 +280,6 @@ bool call_property_locked(uint32_t *words, uint32_t count) noexcept {
         }
         /* someone else's reply or noise: ignore it and keep waiting for ours */
     }
-#endif
     __asm__ volatile("dsb sy" ::: "memory");
 
     if (!ok) {
@@ -293,6 +302,7 @@ bool call_property(uint32_t *words, uint32_t count) noexcept {
     kpi_IOLockUnlock(g.lock);
     return ok;
 }
+#endif
 
 constexpr bool clock_hz(const char *s, uint32_t &hz) noexcept {
     constexpr char prefix[]="frequency(0)=";
@@ -687,11 +697,15 @@ uint32_t get_num_displays() noexcept {
 // Restrict this check to fixed single-tag display reads. The shared
 // decoder also serves requests that intentionally retain partial data.
 static bool display_word(property::Tag<1> tag, uint32_t &out) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    if (!property::single(call_property, tag, true)) return false;
+#else
     const auto checked = [&](uint32_t *words, uint32_t count) noexcept {
         return call_property(words, count) &&
                display_guard::frame(words, count, tag.id, sizeof(tag.data), sizeof(tag.data));
     };
     if (!property::single(checked, tag) || !tag.replied()) return false;
+#endif
     out = tag.data[0];
     return true;
 }
@@ -1510,13 +1524,7 @@ bool set_rtc_reg(uint32_t reg_id, uint32_t val) noexcept {
     return ok;
 }
 #else
-const rtc::Mailbox rtc_mailbox{
-    [](uint32_t *frame) noexcept {
-        if (!g.ready) return rtc::Reply::unavailable;
-        return call_property(frame, rtc::kMboxRtcWords) ? rtc::Reply::received : rtc::Reply::failed;
-    },
-    log_rtc_failure,
-};
+const rtc::Mailbox rtc_mailbox{&kChannel, log_rtc_failure};
 #endif
 
 bool get_board_mac(uint8_t out_mac[6]) noexcept {

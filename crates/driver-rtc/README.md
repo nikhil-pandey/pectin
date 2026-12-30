@@ -1,8 +1,10 @@
 # DA9091 real-time clock
 
 The [clock policy](src/clock.rs) and [mailbox protocol](src/mailbox.rs) serve the
-[IORTC adapter](../../drivers/rtc/rtc_bcm2712.cpp). The [native interface](native/rtc_policy.hpp) passes each
-eight-word frame to the [locked VideoCore transport](../../platform/bcm2712/vc_mailbox.cpp). The adapter owns
+[IORTC adapter](../../drivers/rtc/rtc_bcm2712.cpp). Each eight-word frame goes directly to the
+[shared VideoCore channel](../platform-mailbox-channel/README.md). The [native interface](native/rtc_policy.hpp)
+lends that channel and a diagnostic callback. An unready mailbox at startup suppresses the register diagnostic.
+After a failed exchange the logger sees any partial reply after the mailbox lock is released. The adapter owns
 IORTC registration, the sysctls, clock readings and I/O Registry publication.
 
 Each reading reports its raw seconds, whether the register was readable and whether its epoch is valid.

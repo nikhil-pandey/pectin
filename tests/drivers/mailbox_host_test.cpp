@@ -1,3 +1,6 @@
+#ifdef PECTIN_RUST_BOARD
+#include "mailbox_fixture.hpp"
+#endif
 #include "properties.hpp"
 #include "clock_policy.hpp"
 

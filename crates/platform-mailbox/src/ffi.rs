@@ -1,40 +1,14 @@
 //! Native mailbox interface in native/mailbox.hpp and native/clock_policy.hpp.
-#![allow(
-    unsafe_code,
-    reason = "C linkage, synchronous FIFO and property callbacks, and caller-owned buffers"
-)]
+#![allow(unsafe_code, reason = "C linkage and caller-owned property buffers")]
 
-use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::clock::{Range, Rates};
 use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
-use crate::transport::{self, Fifo, Reply};
-
-#[repr(C)]
-pub struct Callbacks {
-    now: unsafe extern "C" fn() -> u64,
-    status: unsafe extern "C" fn() -> u32,
-    read: unsafe extern "C" fn() -> u32,
-    write: unsafe extern "C" fn(u32),
-    delay: unsafe extern "C" fn(),
-    wait: unsafe extern "C" fn(u64),
-}
-
-#[repr(C)]
-pub struct Sender {
-    context: *mut c_void,
-    send: unsafe extern "C" fn(*mut c_void, *mut u32, u32) -> bool,
-}
+use pectin_platform_mailbox_channel::Sender;
 
 const _: () = {
-    assert!(size_of::<Callbacks>() == 48 && align_of::<Callbacks>() == 8);
-    assert!(offset_of!(Callbacks, now) == 0 && offset_of!(Callbacks, status) == 8);
-    assert!(offset_of!(Callbacks, read) == 16 && offset_of!(Callbacks, write) == 24);
-    assert!(offset_of!(Callbacks, delay) == 32 && offset_of!(Callbacks, wait) == 40);
-    assert!(size_of::<Sender>() == 16 && align_of::<Sender>() == 8);
-    assert!(offset_of!(Sender, context) == 0 && offset_of!(Sender, send) == 8);
     assert!(size_of::<Range>() == 8 && align_of::<Range>() == 4);
     assert!(offset_of!(Range, low) == 0 && offset_of!(Range, high) == 4);
     assert!(size_of::<Rates>() == 8 && align_of::<Rates>() == 4);
@@ -58,73 +32,32 @@ const _: () = {
     assert!(offset_of!(Diagnostic, size) == 40 && offset_of!(Diagnostic, pitch) == 44);
 };
 
-impl Fifo for Callbacks {
-    fn now(&self) -> u64 {
-        // SAFETY: The native monotonic clock stays live during mailbox calls.
-        unsafe { (self.now)() }
-    }
-
-    fn status(&self) -> u32 {
-        // SAFETY: The caller holds the lock on a mapped mailbox.
-        unsafe { (self.status)() }
-    }
-
-    fn read(&self) -> u32 {
-        // SAFETY: The caller owns the read FIFO under the same lock.
-        unsafe { (self.read)() }
-    }
-
-    fn write(&self, message: u32) {
-        // SAFETY: The caller published the request with a DMA barrier before send.
-        unsafe { (self.write)(message) }
-    }
-
-    fn delay(&self) {
-        // SAFETY: The native delay is valid while holding the mailbox lock.
-        unsafe { (self.delay)() }
-    }
-
-    fn wait(&self, deadline: u64) {
-        // SAFETY: Native interrupt synchronization borrows no Rust state.
-        unsafe { (self.wait)(deadline) }
-    }
-}
-
 /// # Safety
-/// The callbacks must be live and non-throwing with exclusive FIFO access
-/// under the native mailbox lock until return.
-// SAFETY: vc_mailbox.cpp holds the lock across drain, DMA reuse and send.
+/// Lend a live native channel on this thread. A locked sender requires
+/// ownership of its mailbox lock through return. The initialized frame is
+/// disjoint from the channel and exclusively writable for count words.
+// SAFETY: vc_mailbox.cpp supplies a local frame and a synchronous channel.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_drain(io: &Callbacks, owed: u32) {
-    transport::drain(io, owed);
-}
-
-/// # Safety
-/// Hold the same lock and supply the same callbacks as for drain. The address
-/// must identify the DMA arena containing the published request. The caller
-/// must issue the completion barrier before reading the firmware's response.
-// SAFETY: vc_mailbox.cpp owns all DMA accesses and passes only the bus address.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_send(io: &Callbacks, address: u32) -> Reply {
-    transport::send(io, address)
-}
-
-impl Sender {
-    fn exchange(&mut self, words: &mut [u32]) -> bool {
-        // SAFETY: The paired synchronous callback borrows only this initialized
-        // frame (at most 1024 words), never retaining it or exposing it to DMA.
-        unsafe { (self.send)(self.context, words.as_mut_ptr(), words.len() as u32) }
+pub unsafe extern "C" fn pectin_mailbox_exchange(
+    sender: Sender<'_>,
+    words: *mut u32,
+    count: u32,
+) -> bool {
+    if words.is_null() || !(4..=1024).contains(&count) {
+        return false;
     }
+    // SAFETY: The native caller lends the complete aligned frame, bounded above.
+    sender.send(unsafe { core::slice::from_raw_parts_mut(words, count as usize) })
 }
 
 /// # Safety
-/// Supply a paired, live sender whose non-throwing callback accesses only
-/// the supplied frame during the callback. The aligned, initialized frame
-/// must be exclusively writable for count words within one allocation.
+/// Supply a synchronous channel under the same lock and lifetime conditions
+/// as exchange. The aligned, initialized frame must be exclusively writable
+/// for count words within one allocation.
 // SAFETY: mailbox.hpp lends the sender and a separate local frame for one exchange.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_mailbox_single(
-    mut sender: Sender,
+    sender: Sender<'_>,
     words: *mut u32,
     count: u32,
     tag: u32,
@@ -136,7 +69,7 @@ pub unsafe extern "C" fn pectin_mailbox_single(
     }
     // SAFETY: The caller guarantees initialized local storage with the checked length.
     let words = unsafe { core::slice::from_raw_parts_mut(words, count as usize) };
-    property::single(words, tag, request_bytes, checked, |w| sender.exchange(w))
+    property::single(words, tag, request_bytes, checked, |w| sender.send(w))
 }
 
 /// # Safety
@@ -160,13 +93,13 @@ pub unsafe extern "C" fn pectin_mailbox_frame(
 }
 
 /// # Safety
-/// Supply a live, non-throwing synchronous sender as for single. The aligned
+/// Supply a sender under the same conditions as single. The aligned
 /// output records must be exclusively writable and disjoint from each other
 /// and the sender. Neither record needs to contain initialized data.
 // SAFETY: mailbox.hpp lends the native output and diagnostics for the negotiation.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_mailbox_framebuffer(
-    mut sender: Sender,
+    sender: Sender<'_>,
     width: u32,
     height: u32,
     depth: u32,
@@ -179,7 +112,7 @@ pub unsafe extern "C" fn pectin_mailbox_framebuffer(
         height,
         depth,
         double_buffer,
-        |w| sender.exchange(w),
+        |w| sender.send(w),
         |report| {
             // SAFETY: The caller provides writable storage for every attempt.
             unsafe { diagnostic.write(report) };
@@ -198,8 +131,8 @@ pub unsafe extern "C" fn pectin_mailbox_framebuffer(
 /// for the entire selection, blank and restore sequence.
 // SAFETY: vc_mailbox.cpp uses the locked sender for all three calls.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_blank(mut sender: Sender, index: u32, blank: bool) -> bool {
-    display::blank_selected(index, blank, |w| sender.exchange(w))
+pub unsafe extern "C" fn pectin_mailbox_blank(sender: Sender<'_>, index: u32, blank: bool) -> bool {
+    display::blank_selected(index, blank, |w| sender.send(w))
 }
 
 // SAFETY: mailbox.hpp supplies a scalar clock identifier.

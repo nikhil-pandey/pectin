@@ -17,12 +17,14 @@ rust_static_library(
         "src/ffi.rs",
         "src/lib.rs",
         "src/property.rs",
-        "src/transport.rs",
     ],
     crate_name = "pectin_platform_mailbox",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_clippy_test(

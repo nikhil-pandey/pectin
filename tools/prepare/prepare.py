@@ -193,7 +193,8 @@ def source_key(build, intel):
                       "crates/kernel-a76", "crates/kernel-el1", "crates/kernel-el2",
                       "crates/kernel-io-pages", "crates/kernel-iokit",
                       "crates/kernel-keystore", "crates/kernel-runtime", "crates/platform-bcm2712",
-                      "crates/platform-firmware", "crates/platform-mailbox", "crates/platform-pcie", "crates/platform-rp1",
+                      "crates/platform-firmware", "crates/platform-mailbox", "crates/platform-mailbox-channel",
+                      "crates/platform-pcie", "crates/platform-rp1",
                       "crates/rosetta-hook", "crates/tools-cpu-translate", "crates/tools-device-tree",
                       "crates/tools-image-builder"]:
         for path in sorted(Path(directory).rglob("*")):

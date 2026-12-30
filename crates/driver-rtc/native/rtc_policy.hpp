@@ -3,9 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::rtc {
+namespace pectin::mbox::property { struct Channel; }
 
-inline constexpr uint32_t kMboxRtcWords = 8;
+namespace pectin::rtc {
 
 struct BatteryTelemetry {
     bool bbat_ok, chg_ok, chg_range_ok;
@@ -27,11 +27,10 @@ struct Snapshot {
     uint32_t alarm;
 };
 
-// send copies exactly eight words through the locked DMA transport. Both
-// callbacks borrow the local frame synchronously and must not retain it.
-enum class Reply : uint8_t { unavailable = 0, failed = 1, received = 2 };
+// Lend the shared channel on a thread allowed to acquire the mailbox lock.
+// The failure logger borrows the local frame only after that lock is released.
 struct Mailbox {
-    Reply (*send)(uint32_t *frame) noexcept;
+    const mbox::property::Channel *channel;
     void (*failure)(bool write, uint32_t reg, uint32_t value, bool call_ok, const uint32_t *frame) noexcept;
 };
 
@@ -120,7 +119,7 @@ static_assert(offsetof(Operations, now) == 8 && offsetof(Operations, publish) ==
 static_assert(sizeof(BatteryReport) == 24 && alignof(BatteryReport) == 8);
 static_assert(offsetof(BatteryReport, battery_mv) == 8 && offsetof(BatteryReport, charge_mv) == 12);
 static_assert(offsetof(BatteryReport, present) == 16 && offsetof(Sample, accepted) == 5);
-static_assert(kMboxRtcWords * sizeof(uint32_t) == 32 && alignof(uint32_t) == 4);
+static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
 static_assert(sizeof(Mailbox) == 16 && alignof(Mailbox) == 8 && offsetof(Mailbox, failure) == 8);
 static_assert(sizeof(Sample) == 8 && alignof(Sample) == 4 && offsetof(Sample, readable) == 4);
 static_assert(sizeof(BatteryTelemetry) == 20 && alignof(BatteryTelemetry) == 4);
@@ -129,7 +128,7 @@ static_assert(sizeof(Snapshot) == 36 && alignof(Snapshot) == 4);
 static_assert(offsetof(Snapshot, battery) == 8 && offsetof(Snapshot, alarm_known) == 28 && offsetof(Snapshot, alarm) == 32);
 static_assert(sizeof(WriteLimiter) == 16 && alignof(WriteLimiter) == 8);
 static_assert(offsetof(WriteLimiter, last_epoch) == 4 && offsetof(WriteLimiter, last_write_us) == 8);
-static_assert(sizeof(Reply) == 1 && sizeof(Change) == 1);
+static_assert(sizeof(Change) == 1);
 
 bool register_rtc() noexcept;
 

@@ -11,18 +11,19 @@ use crate::clock::{
     Adjustment, Calendar, Change, Clock, Origin, Sample, Snapshot, StoreResult, WriteLimiter,
 };
 use crate::mailbox::{Frame, Reply, Transport};
+use pectin_platform_mailbox_channel::Channel;
 
-// The native transport copies between this local frame and its own DMA arena.
-// Both callbacks borrow the frame synchronously and never retain it.
+// Each RTC request acquires the native mailbox lock through the shared
+// Rust channel. The diagnostic runs after the channel releases that lock.
 #[repr(C)]
-pub struct Mailbox {
-    send: extern "C" fn(&mut Frame) -> Reply,
+pub struct Mailbox<'a> {
+    channel: &'a Channel,
     failure: extern "C" fn(bool, u32, u32, bool, &Frame),
 }
 
-impl Transport for Mailbox {
+impl Transport for Mailbox<'_> {
     fn send(&mut self, frame: &mut Frame) -> Reply {
-        (self.send)(frame)
+        self.channel.exchange(frame)
     }
 
     fn failure(&mut self, write: bool, reg: u32, value: u32, received: bool, frame: &Frame) {
@@ -48,9 +49,9 @@ pub struct Operations {
 const _: () = {
     assert!(size_of::<Frame>() == 32 && align_of::<Frame>() == 4);
     assert!(
-        size_of::<Mailbox>() == 16
-            && align_of::<Mailbox>() == 8
-            && offset_of!(Mailbox, failure) == 8
+        size_of::<Mailbox<'_>>() == 16
+            && align_of::<Mailbox<'_>>() == 8
+            && offset_of!(Mailbox<'_>, failure) == 8
     );
     assert!(
         size_of::<Sample>() == 8 && align_of::<Sample>() == 4 && offset_of!(Sample, readable) == 4
@@ -82,10 +83,6 @@ const _: () = {
         offset_of!(WriteLimiter, last_epoch) == 4 && offset_of!(WriteLimiter, last_write_us) == 8
     );
     assert!(size_of::<Change>() == 1);
-    assert!(size_of::<Reply>() == 1);
-    assert!(
-        Reply::Unavailable as u8 == 0 && Reply::Failed as u8 == 1 && Reply::Received as u8 == 2
-    );
 };
 
 /// # Safety
@@ -120,36 +117,42 @@ pub unsafe extern "C" fn pectin_rtc_report(
     }
 }
 
-// SAFETY: All Mailbox arguments contain synchronous, non-throwing callbacks.
-// The sender borrows exactly eight words. The failure logger receives only
-// an immutable view after send returns. Neither callback retains the frame.
+/// # Safety
+/// Lend a live channel from a thread that can acquire the mailbox lock.
+/// All callbacks must return synchronously without unwinding, reentering
+/// the mailbox or retaining the frame.
+// SAFETY: The adapter supplies the shared channel and its failure logger.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_sample(mut mailbox: Mailbox) -> Sample {
+pub unsafe extern "C" fn pectin_rtc_sample(mut mailbox: Mailbox<'_>) -> Sample {
     mailbox.sample()
 }
 
 /// # Safety
-/// Exclusively lend a zero-initialized snapshot for the duration of the register reads.
+/// Meet the sample contract and exclusively lend a zero-initialized snapshot
+/// for the duration of the register reads.
 // SAFETY: The native adapter supplies a fresh local record. Filling it in place avoids
 // the freestanding memcpy implementation, which uses XNU's reserved x18 register.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rtc_inspect(mut mailbox: Mailbox, state: &mut Snapshot) {
+pub unsafe extern "C" fn pectin_rtc_inspect(mut mailbox: Mailbox<'_>, state: &mut Snapshot) {
     mailbox.inspect(state)
 }
 
-// SAFETY: Same callback contract as sample. Voltage is passed by value.
+/// # Safety
+/// Meet the same mailbox and callback contract as sample.
+// SAFETY: The native adapter supplies the same channel and voltage by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_rtc_charge(mut mailbox: Mailbox, uv: u32) -> bool {
+pub unsafe extern "C" fn pectin_rtc_charge(mut mailbox: Mailbox<'_>, uv: u32) -> bool {
     mailbox.charge(uv)
 }
 
 /// # Safety
-/// Lend the initialized calendar exclusively while holding the clock lock.
+/// Meet the sample contract and lend the initialized calendar exclusively
+/// while holding the clock lock.
 /// The sample must come from the same clock. No callback may reenter it.
 // SAFETY: Called after taking the native continuous-time origin.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rtc_begin(
-    mut mailbox: Mailbox,
+    mut mailbox: Mailbox<'_>,
     calendar: &mut Calendar,
     time: Sample,
     current: u64,
@@ -158,13 +161,14 @@ pub unsafe extern "C" fn pectin_rtc_begin(
 }
 
 /// # Safety
-/// Exclusively lend an initialized calendar under the clock lock. If supplied,
+/// Meet the sample contract and exclusively lend an initialized calendar
+/// under the clock lock. If supplied,
 /// the new offset is a disjoint, readable local value. All callbacks complete
 /// synchronously, cannot throw and may neither access nor reenter the calendar.
 // SAFETY: The native service holds the lock through publication and start storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_rtc_store(
-    mut mailbox: Mailbox,
+    mut mailbox: Mailbox<'_>,
     calendar: &mut Calendar,
     seconds: u64,
     ns: u32,
