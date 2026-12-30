@@ -32,7 +32,7 @@ pub(crate) enum Source {
 pub(crate) struct Binding {
     pub(crate) source: Source,
     pub(crate) slot: u8,
-    index: u8,
+    pub(crate) index: u8,
     pub(crate) binning: bool,
     pub(crate) no_sync: bool,
     pub(crate) shared_read: bool,

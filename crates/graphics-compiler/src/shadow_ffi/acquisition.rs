@@ -193,6 +193,14 @@ impl Job<'_> {
     }
 
     /// # Safety
+    /// Hold the compiler lock and supply a render request whose active
+    /// shadow prefix remains valid until the view snapshot is complete.
+    pub(crate) unsafe fn views(&self, copies: &mut super::Views) -> u32 {
+        // SAFETY: The output projection borrows the current pass only.
+        unsafe { (self.ops.output)(self.context).views(copies) }
+    }
+
+    /// # Safety
     /// Hold the compiler lock. Lend a current pass with up to 32 live views
     /// and the exclusive scratch required by acquire. The surface remains
     /// valid only until this job ends or splits.

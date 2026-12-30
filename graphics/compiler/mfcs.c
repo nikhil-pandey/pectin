@@ -2020,11 +2020,13 @@ struct shadow_request {
 
 static const struct pectin_shadow_ops shadow_ops;
 
+#if 0 /* Rust now constructs texture views for the selected units. */
 static struct pectin_job_view
 job_view(const struct mfcs_texture *bt, uint32_t format)
 {
    return (struct pectin_job_view){bt->handle, bt->offset, bt->pitch, bt->width, bt->height, format, bt->levels};
 }
+#endif
 
 #if 0 /* Retain the previous format queries for upstream comparison. */
 static uint32_t
@@ -7339,6 +7341,7 @@ rp_copy_shadows(struct mfrp_pass *ps, char *err, size_t err_size)
 }
 #endif
 
+#if 0 /* Rust reads active views from each job's shadow table. */
 /* Lend the active views without exposing native surfaces or buffer pointers.
  * A split may release all of them before actual texture binding. */
 static void
@@ -7352,6 +7355,7 @@ rp_job_views(const struct mfrp_pass *ps, struct pectin_job_view copies[32], bool
       };
    }
 }
+#endif
 
 #if 0 /* Retain the original pre-split budget for upstream comparison. */
 static uint32_t
@@ -8785,6 +8789,7 @@ rp_draw_attach(void *data)
    ctx->draw.ubo_count = RP_NUM_UBOS;
 }
 
+#if 0 /* The Rust binder publishes its UBOs directly. */
 static bool
 rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, struct mf_bo *wrapped)
 {
@@ -8824,6 +8829,19 @@ rp_draw_ubo(void *data, bool vertex, struct pectin_ubo op, void *dst, struct mf_
    }
    }
    return false;
+}
+#endif
+static struct pectin_draw_tables
+rp_draw_bindings(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
+   _Static_assert(RP_NUM_UBOS == 96, "draw binding table capacity");
+   return (struct pectin_draw_tables){
+      .buffers = ctx->ubos, .offsets = ctx->offs,
+      .upload = &ctx->upload, .upload_offset = &ctx->upload_offset,
+      .zero = &ps->zero_bo, .zero_offset = &ps->zero_off,
+   };
 }
 
 static void
@@ -9053,6 +9071,7 @@ rp_draw_vertices(struct rp_draw_context *ctx)
    return true;
 }
 
+#if 0 /* Rust inspects the active draw and pass before splitting. */
 static struct pectin_draw_budget
 rp_draw_budget(void *data, struct pectin_job_view *copies, struct pectin_job_view *units)
 {
@@ -9079,6 +9098,21 @@ rp_draw_budget(void *data, struct pectin_job_view *copies, struct pectin_job_vie
       budget.transient_stencil = ps->has_stencil && !ps->zs[1].surf.bo;
    }
    return budget;
+}
+#endif
+static struct pectin_draw_limits
+rp_draw_limits(void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pass *ps = ctx->ps;
+   _Static_assert(MF_MAX_JOB_BOS == 64 && RP_MAX_SHADOWS == 32, "Rust draw capacity");
+   _Static_assert(RP_BOUND_DRAWS == 64 && MF_MAX_DRAW_TEXTURES <= 32, "draw bounds and texture capacity");
+   return (struct pectin_draw_limits){
+      .state = ctx->st, .units = ctx->v->units,
+      .depth = ps->zs[0].surf.bo, .stencil = ps->zs[1].surf.bo,
+      .draws = ps->job.draw_count, .count = ctx->v->nunits,
+      .has_depth = ps->has_depth, .has_stencil = ps->has_stencil,
+   };
 }
 
 static void
@@ -9360,10 +9394,10 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    ctx.err = err;
    ctx.err_size = err_size;
    static const struct pectin_draw_ops ops = {
-      .stencil = rp_draw_stencil, .perform = rp_draw_step, .budget = rp_draw_budget,
+      .stencil = rp_draw_stencil, .perform = rp_draw_step, .limits = rp_draw_limits,
       .inputs = rp_draw_inputs,
       .tables = rp_draw_tables, .arena = rp_draw_arena,
-      .attach = rp_draw_attach, .ubo = rp_draw_ubo, .targets = rp_draw_targets,
+      .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
       .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,

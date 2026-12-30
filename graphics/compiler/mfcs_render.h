@@ -1017,23 +1017,51 @@ _Static_assert(sizeof(struct pectin_upload_arena) == 40 && _Alignof(struct pecti
                offsetof(struct pectin_upload_arena, used) == 16 && offsetof(struct pectin_upload_arena, upload) == 24 &&
                offsetof(struct pectin_upload_arena, offset) == 32, "pectin_upload_arena");
 
+struct pectin_draw_limits {
+   const struct mfrp_draw_state *state;
+   const struct rp_unit *units;
+   const struct mf_bo *depth, *stencil;
+   uint32_t draws, count;
+   bool has_depth, has_stencil;
+};
+struct pectin_draw_tables {
+   struct mf_bo **buffers;
+   uint32_t *offsets;
+   struct mf_bo *const *upload;
+   const uint32_t *upload_offset;
+   struct mf_bo **zero;
+   uint32_t *zero_offset;
+};
+_Static_assert(sizeof(struct pectin_draw_limits) == 48 && _Alignof(struct pectin_draw_limits) == 8 &&
+               offsetof(struct pectin_draw_limits, state) == 0 && offsetof(struct pectin_draw_limits, units) == 8 &&
+               offsetof(struct pectin_draw_limits, depth) == 16 && offsetof(struct pectin_draw_limits, stencil) == 24 &&
+               offsetof(struct pectin_draw_limits, draws) == 32 && offsetof(struct pectin_draw_limits, count) == 36 &&
+               offsetof(struct pectin_draw_limits, has_depth) == 40 &&
+               offsetof(struct pectin_draw_limits, has_stencil) == 41, "pectin_draw_limits");
+_Static_assert(sizeof(struct pectin_draw_tables) == 48 && _Alignof(struct pectin_draw_tables) == 8 &&
+               offsetof(struct pectin_draw_tables, buffers) == 0 && offsetof(struct pectin_draw_tables, offsets) == 8 &&
+               offsetof(struct pectin_draw_tables, upload) == 16 &&
+               offsetof(struct pectin_draw_tables, upload_offset) == 24 &&
+               offsetof(struct pectin_draw_tables, zero) == 32 && offsetof(struct pectin_draw_tables, zero_offset) == 40,
+               "pectin_draw_tables");
+
 /* Each arena projection lends disjoint fields of the locked draw and pass.
  * All retained BOs own word-aligned, writable mappings of the stated size.
  * Consume the new BO and offset before any further upload. Trace modes and
  * vertex slot results are borrowed only for the synchronous callback. */
-struct pectin_ubo;
 struct pectin_viewport;
 struct pectin_depth_stencil;
 struct pectin_stencil_faces;
 struct pectin_metal_raster;
 struct pectin_counter_storage;
 struct pectin_fixed_layout;
-struct pectin_job_view;
 struct pectin_tmu_binding;
 struct pectin_shadow_ops;
 struct mf_surface;
-/* A draw with existing draws, copies and units initializes both budget
- * prefixes (at most 32 each). Bind only active units, using complete
+/* The selected variant lends at most 32 units. Both writable binding
+ * tables have 96 slots separate from the upload and zero locations.
+ * Upload sources are disjoint from the writable arena destination.
+ * Bind only active units, using complete
  * nonzero texture bindings and initialized argument and inline keys.
  * Trace accepts null for a format error. Bind borrows its sampler and
  * retains a surface owned by this pass, or records null on failure.
@@ -1043,12 +1071,12 @@ struct mf_surface;
 struct pectin_draw_ops {
    void (*stencil)(void *, struct pectin_stencil_step);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
-   struct pectin_draw_budget (*budget)(void *, struct pectin_job_view *copies, struct pectin_job_view *units);
+   struct pectin_draw_limits (*limits)(void *);
    struct pectin_draw_inputs (*inputs)(void *, bool tracing);
    bool (*tables)(void *);
    struct pectin_upload_arena (*arena)(void *);
    void (*attach)(void *);
-   bool (*ubo)(void *, bool, struct pectin_ubo, void *, struct mf_bo *);
+   struct pectin_draw_tables (*bindings)(void *);
    uint32_t (*targets)(void *, const struct mf_draw_rt targets[MF_MAX_RTS], const char *log);
    void (*viewport)(void *, const struct pectin_viewport *, const struct pectin_depth_stencil *,
                     const struct pectin_stencil_faces *);
@@ -1070,10 +1098,10 @@ struct pectin_draw_ops {
 };
 _Static_assert(sizeof(struct pectin_draw_ops) == 176 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
-               offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
+               offsetof(struct pectin_draw_ops, limits) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, tables) == 32 &&
                offsetof(struct pectin_draw_ops, arena) == 40 && offsetof(struct pectin_draw_ops, attach) == 48 &&
-               offsetof(struct pectin_draw_ops, ubo) == 56 && offsetof(struct pectin_draw_ops, targets) == 64 &&
+               offsetof(struct pectin_draw_ops, bindings) == 56 && offsetof(struct pectin_draw_ops, targets) == 64 &&
                offsetof(struct pectin_draw_ops, viewport) == 72 && offsetof(struct pectin_draw_ops, counter) == 80 &&
                offsetof(struct pectin_draw_ops, raster) == 88 && offsetof(struct pectin_draw_ops, vertex) == 96 &&
                offsetof(struct pectin_draw_ops, slots) == 104 && offsetof(struct pectin_draw_ops, fixed) == 112 &&

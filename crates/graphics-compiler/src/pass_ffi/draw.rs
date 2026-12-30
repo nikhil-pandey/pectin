@@ -15,8 +15,8 @@ use crate::render::{DrawTarget, raster};
 use crate::render_ffi::variants;
 use crate::resources::{self, FixedLayout};
 use crate::shadow::JobView;
-use crate::shadow_ffi::{Views, acquisition::Job, active};
-use crate::texture::tmu::{Binding, Stage};
+use crate::shadow_ffi::{acquisition::Job, active};
+use crate::texture::tmu::{Binding, Stage, Unit};
 use core::ffi::{CStr, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
@@ -26,6 +26,40 @@ use state::{Frame, Inputs};
 use std::io::Write;
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
+
+#[repr(C)]
+struct Limits {
+    state: *const state::State,
+    units: *const Unit,
+    depth: *const Bo,
+    stencil: *const Bo,
+    draws: u32,
+    count: u32,
+    has_depth: bool,
+    has_stencil: bool,
+}
+
+#[repr(C)]
+struct Tables {
+    buffers: *mut [*mut Bo; 96],
+    offsets: *mut [u32; 96],
+    upload: *const *mut Bo,
+    upload_offset: *const u32,
+    zero: *mut *mut Bo,
+    zero_offset: *mut u32,
+}
+
+const _: () = {
+    assert!(size_of::<Limits>() == 48 && align_of::<Limits>() == 8);
+    assert!(offset_of!(Limits, state) == 0 && offset_of!(Limits, units) == 8);
+    assert!(offset_of!(Limits, depth) == 16 && offset_of!(Limits, stencil) == 24);
+    assert!(offset_of!(Limits, draws) == 32 && offset_of!(Limits, count) == 36);
+    assert!(offset_of!(Limits, has_depth) == 40 && offset_of!(Limits, has_stencil) == 41);
+    assert!(size_of::<Tables>() == 48 && align_of::<Tables>() == 8);
+    assert!(offset_of!(Tables, buffers) == 0 && offset_of!(Tables, offsets) == 8);
+    assert!(offset_of!(Tables, upload) == 16 && offset_of!(Tables, upload_offset) == 24);
+    assert!(offset_of!(Tables, zero) == 32 && offset_of!(Tables, zero_offset) == 40);
+};
 
 #[repr(C)]
 struct Arena {
@@ -65,12 +99,12 @@ const _: () = {
 struct Ops {
     stencil: unsafe extern "C" fn(*mut c_void, StencilStep),
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
-    budget: unsafe extern "C" fn(*mut c_void, &mut Views, &mut Views) -> Budget,
+    limits: unsafe extern "C" fn(*mut c_void) -> Limits,
     inputs: unsafe extern "C" fn(*mut c_void, bool) -> Inputs,
     tables: unsafe extern "C" fn(*mut c_void) -> bool,
     arena: unsafe extern "C" fn(*mut c_void) -> Arena,
     attach: unsafe extern "C" fn(*mut c_void),
-    ubo: unsafe extern "C" fn(*mut c_void, bool, bindings::Binding, *mut c_void, *mut Bo) -> bool,
+    bindings: unsafe extern "C" fn(*mut c_void) -> Tables,
     targets: unsafe extern "C" fn(*mut c_void, &[DrawTarget; 8], Option<&[u8; 256]>) -> u32,
     viewport: unsafe extern "C" fn(
         *mut c_void,
@@ -95,9 +129,9 @@ struct Ops {
 const _: () = {
     assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
-    assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
+    assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
-    assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, ubo) == 56);
+    assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
     assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
     assert!(offset_of!(Ops, counter) == 80 && offset_of!(Ops, raster) == 88);
     assert!(offset_of!(Ops, vertex) == 96 && offset_of!(Ops, slots) == 104);
@@ -129,26 +163,41 @@ impl Native<'_> {
     }
 
     fn budget(&self) -> Budget {
-        let mut copies = [MaybeUninit::uninit(); 32];
-        let mut units = [MaybeUninit::uninit(); 32];
-        // SAFETY: The locked pass and selected variant own up to 32 views
-        // each. The callback initializes both prefixes when both are used.
-        let mut budget = unsafe { (self.ops.budget)(self.context, &mut copies, &mut units) };
-        if budget.draws != 0 {
-            (budget.buffers, budget.new_buffers) = self.buffers();
-            budget.new_copies = if budget.shadows == 0 || budget.units == 0 {
-                budget.units
-            } else {
-                // SAFETY: Only read the prefixes returned above. No view
-                // or native surface survives a resource split here.
-                unsafe {
-                    JobView::budget(
-                        active(&copies, budget.shadows),
-                        active(&units, budget.units),
-                    )
-                }
-            };
+        // SAFETY: Sample the locked pass and the selected draw variant.
+        let limits = unsafe { (self.ops.limits)(self.context) };
+        let mut budget = Budget {
+            draws: limits.draws,
+            units: limits.count,
+            ..Budget::default()
+        };
+        if budget.draws == 0 {
+            return budget;
         }
+        let mut copies = [MaybeUninit::uninit(); 32];
+        // SAFETY: No pass split can invalidate the retained prefix here.
+        budget.shadows = unsafe { self.copies.views(&mut copies) };
+        budget.transient_depth = limits.has_depth && limits.depth.is_null();
+        budget.transient_stencil = limits.has_stencil && limits.stencil.is_null();
+        (budget.buffers, budget.new_buffers) = self.buffers();
+        budget.new_copies = if budget.shadows == 0 || budget.units == 0 {
+            budget.units
+        } else {
+            let mut units = [JobView::default(); 32];
+            let units = &mut units[..budget.units as usize];
+            for (i, view) in units.iter_mut().enumerate() {
+                // SAFETY: The active units reference initialized handles.
+                // Only nonzero handles supply complete texture descriptors.
+                unsafe {
+                    let slot = (*limits.units.add(i)).texture as usize;
+                    let texture = &(*limits.state).fs.textures[slot];
+                    if (*texture.as_ptr()).handle != 0 {
+                        *view = JobView::new(texture.assume_init_ref(), 0);
+                    }
+                }
+            }
+            // SAFETY: The shadow snapshot initialized exactly this prefix.
+            JobView::budget(unsafe { active(&copies, budget.shadows) }, units)
+        };
         budget
     }
 
@@ -377,6 +426,9 @@ impl Native<'_> {
             },
             has_zero,
         };
+        // SAFETY: Parameter setup allocated both tables. The locked pass
+        // keeps their addresses stable through uploads for this stage.
+        let tables = unsafe { (self.ops.bindings)(self.context) };
         let status = stage.bind(
             // SAFETY: Only selected buffers need the pointer and active length.
             |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0),
@@ -416,9 +468,47 @@ impl Native<'_> {
                             _ => ptr::null_mut(),
                         }
                     };
-                    // SAFETY: Publish even a null wrapper on allocation
-                    // failure. Only upload and allocate-zero consume dst.
-                    unsafe { (self.ops.ubo)(self.context, vertex, binding, dst, bo) }
+                    let index = binding.index as usize;
+                    // SAFETY: Only upload and allocate-zero consume dst,
+                    // which owns the exact requested prefix disjoint from
+                    // the source. Publish a failed wrapper before returning.
+                    unsafe {
+                        let target = &mut (*tables.buffers)[index];
+                        let offset = &mut (*tables.offsets)[index];
+                        match binding.source {
+                            bindings::Source::Upload => {
+                                *target = *tables.upload;
+                                *offset = *tables.upload_offset;
+                                let b = buffers[slot].as_ptr();
+                                ptr::copy_nonoverlapping(
+                                    (*b).bytes.cast::<MaybeUninit<u8>>(),
+                                    dst.cast(),
+                                    (*b).bytes_len as usize,
+                                );
+                            }
+                            bindings::Source::Buffer => {
+                                *target = bo;
+                                *offset = (*buffers[slot].as_ptr()).offset;
+                                return !bo.is_null();
+                            }
+                            bindings::Source::Texture => {
+                                *target = bo;
+                                *offset = (*textures[slot].as_ptr()).offset;
+                                return !bo.is_null();
+                            }
+                            bindings::Source::AllocateZero | bindings::Source::Zero => {
+                                if matches!(binding.source, bindings::Source::AllocateZero) {
+                                    *tables.zero = *tables.upload;
+                                    *tables.zero_offset = *tables.upload_offset;
+                                    dst.cast::<u8>()
+                                        .write_bytes(0, bytes.expect("zero allocation") as usize);
+                                }
+                                *target = *tables.zero;
+                                *offset = *tables.zero_offset;
+                            }
+                        }
+                    }
+                    true
                 })
             },
         );
