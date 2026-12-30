@@ -13,9 +13,13 @@ The [transfer planner](../crates/graphics-metal/README.md#texture-transfers)
 checks blit regions, strides and mip selection. [Render-pass setup](../crates/graphics-metal/README.md#application-render-pass-attachments)
 now selects images and initial store and resolve actions, checks sample counts and bounds the render area.
 The [Metal device](#metal-headers) also calls Rust for late stores and WindowServer draw decisions.
-The [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) now has seven functions after the
-[kept-slot and scalar ports](rust-driver-audit.md#early-boot-and-cpu-support). Four
-[host bindings](../crates/tools-cpu-translate/native/host_abi.c) remain for standard I/O.
+At `dcb8082b` the [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) became a set of
+comparison checks. The [production linker](../kernel/translation/el1.py) takes the Rust object and
+five assembly sources. The host converter uses [libc](../crates/tools-cpu-translate/src/ffi.rs) directly.
+Both C files remain at their original paths.
+At `bea2754e` the [V3D coverage queries](../crates/graphics-v3d/src/job_ffi/render.rs) also compile
+for the hosted test configuration. Only standalone builds and tests expose those names. The
+[C fixture](../tests/graphics/job_parity.c) still consumes both.
 
 The tables retain the counts at `78de17a` for macOS 27.2.1 (26B131). See the
 [current comparison consumers](#current-comparison-consumers),
@@ -653,7 +657,7 @@ at the baseline included these distinct interfaces.
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep SDK lock, semaphore, pthread and Mach storage native. Review `fixed_priority`, `set_priority` and `start_thread` for priority and worker settings. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47). Keep private uniform enums, allocation and generated builders native. Review stage choices in `pectin_fixed_compile` and preserve the `binding` IDs and [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
-| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Keep the original header for [comparison](../tests/cpu/platform.c), stdio on the host and GIC and vector ABI checks in EL1. |
+| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](../tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
 | [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
 
 ### C++ headers in crates

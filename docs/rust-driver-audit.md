@@ -476,12 +476,20 @@ The table already counts these functions.
   switched to Rust for [FlagM slot indexing](../crates/kernel-el1/src/kept_sites.rs) and
   [scalar transfers](../crates/kernel-el1/src/scalar.rs). A split transfer resolves both 4 KiB spans before
   touching either. Address translation and direct-map accesses still use assembly.
-  [Root search](../kernel/runtime/root_search.cpp) and the table-size assertion retain
-  [`kept_sites.h`](../kernel/translation/kept_sites.h). The [fast path](../kernel/translation/fast_path.S) computes
-  the same index. [`scalar.h`](../kernel/translation/scalar.h) remains a comparison. The
-  [seven EL1 bindings](../crates/kernel-el1/native/el1_bindings.c) retain the
-  [volatile flag scan](../kernel/translation/flag_sites.h), [lane operations](../kernel/translation/lanes.h)
-  and [GIC register access](../kernel/translation/gic.h).
+  [Root search](../kernel/runtime/root_search.cpp) now checks the 16,384 slots in
+  [`kept_sites.h`](../kernel/translation/kept_sites.h) at the allocation site.
+  The [fast path](../kernel/translation/fast_path.S) computes the same index.
+- **EL1 production link.** At `dcb8082b` the seven C calls had all retired. The
+  [flag scan](../crates/kernel-el1/src/flag_sites.rs) preserves the separate site reads, 512-word window,
+  32 pending branches and 2,048 steps from [the C reference](../kernel/translation/flag_sites.h).
+  [Integer vector emulation](../crates/kernel-el1/src/lanes.rs) uses the saved operands without live SIMD.
+  The [GIC implementation](../crates/kernel-el1/src/gic.rs) distinguishes word indices from software
+  interrupt byte offsets. [Hardware access](../crates/kernel-el1/src/hardware.rs) retains the mapped
+  bank lifetimes and volatile operations. The [link check](rust-migration.md#cpu-translation-and-el1-without-c-adapters)
+  includes the following cache routines. Verify IRQ delivery, emulation and live register preservation
+  on the reference board.
+- **CPU comparisons.** The [CPU harness](../tests/cpu/run.py) compiles the retained
+  [layout assertions](../crates/kernel-el1/native/el1_bindings.c).
   Keep the [x86](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h)
   references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/src/main.rs)
   and [EL1](../crates/kernel-el1/src/shim.rs) call the [shared Rust classifier](../crates/kernel-a76/src/lib.rs)

@@ -159,6 +159,13 @@ uncatchable signals remain outside that guarantee.
 
 ## Source map
 
+At `15eaedfa`, the [host converter](../crates/tools-cpu-translate/README.md) dropped the
+[C stream adapter](../crates/tools-cpu-translate/native/host_abi.c) from its Bazel link and the runtime key.
+The [Rust bindings](../crates/tools-cpu-translate/src/ffi.rs) use the standard streams from each platform's
+libc. The two Darwin architectures import `__stdinp` and `__stdoutp`. Linux imports `stdin` and `stdout`.
+Both keep the four stream operations, inherited signal disposition, input-error check and final flush.
+The standard Cargo workspace build now links without passing an extra archive to the linker.
+
 At the reference revision, 31 Python files, 14 shell files and nine Swift files live outside the test suites. The
 shell count includes five extensionless commands. Swift includes the package manifest. Another 15 Python files,
 32 shell files and one Swift file are under `tests/` or in the installer suites. One Wi-Fi verifier there also
@@ -304,6 +311,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `bea2754e` both Intel settings read 1,341 inputs, including 875 crate files. Neither includes the
+host stream adapter, EL1 bindings, six superseded translation headers or the four direct CPU test sources.
+Changing 14 production inputs individually changed both keys. These include the EL1 linker, allocation
+site, table size and Rust scanner. Varying all 13 checked comparison and test inputs preserved both keys.
+
 At `d9f2aec1` both Intel settings covered 1,346 inputs including 874 crate paths. Each key now includes
 [display timing selection](../crates/driver-display/src/modes/selection.rs). Both include the installer
 manifest for Bazel and its command entry point. Neither includes the per-drive xART module, any standalone
@@ -353,7 +365,7 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
 At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 native files, 37 Rust test sources, the hosted
-[EL1](../crates/kernel-el1/src/host.rs) and [EL2](../crates/kernel-el2/src/host.rs) comparison modules and the
+[EL1](../crates/kernel-el1/src/host.rs) and former EL2 comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
 `tests.rs` modules, the [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) and
@@ -370,8 +382,8 @@ Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
 [video plan](../drivers/display/video_plan.hpp).
 
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
-[C comparison](../kernel/translation/scalar.h). The [native bindings](../crates/kernel-el1/native/el1_bindings.c)
-still check the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
+[C comparison](../kernel/translation/scalar.h). The [allocator](../kernel/runtime/root_search.cpp)
+checks the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
 that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites.rs).
 Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).

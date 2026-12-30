@@ -5,6 +5,37 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `bea2754e`.** The [CPU links](rust-migration.md#cpu-translation-and-el1-without-c-adapters)
+dropped 11 native wrappers from production and eight hosted Rust exports from the comparison builds.
+All original C and C++ implementations remain in place.
+
+| Removed from the link | Names | Current caller |
+| --- | --- | --- |
+| Host streams | `a76_read`, `a76_write`, `a76_input_error`, `a76_flush` | [Rust](../crates/tools-cpu-translate/src/ffi.rs) calls libc on Linux and macOS. |
+| EL1 instruction handling | `el1_unused_flagm`, `el1_vector_op`, `el1_sha512_result`, `el1_lane_result` | [EL1](../crates/kernel-el1/src/shim.rs) uses the Rust scanner and vector operations. |
+| EL1 interrupt handling | `el1_gic_shared`, `el1_gic_local`, `el1_redeliver` | [Hardware access](../crates/kernel-el1/src/hardware.rs) uses the Rust GIC operations. |
+| Hosted EL1 | `pectin_a76_instruction`, `pectin_claim_locally`, `pectin_owner_of`, `pectin_extend_load`, `pectin_scalar_access` | [EL1 unit suite](../crates/kernel-el1/BUILD.bazel) |
+| Hosted EL2 | `pectin_power_request`, `pectin_wake_result`, `pectin_should_report` | [EL2 unit suite](../crates/kernel-el2/BUILD.bazel) |
+
+The [C platform reference](../tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](../crates/kernel-el1/src/host.rs)
+serve the arithmetic and floating-point comparisons. No hosted EL2 exports remain. The [V3D fixture](../tests/graphics/job_parity.c)
+uses `mf_job_touches` and `mf_job_cover`. Neither name appears in the production hosted archives.
+
+Default and all-feature scans each covered 119 LLVM units from 56 packages. The empty Cargo converter
+harness accounts for the change from 120. Neither scan found a direct Rust call through a C export or
+a named Rust callback passed to an indirect call. The six private name matches per scan still belong to
+the VideoToolbox fixture. Dynamic dispatch needs separate verification.
+
+The 26 hosted and freestanding driver archives agreed on all 473 names. Each synthetic link selected
+432 functions and one datum. Inspection of 636 branches and 45 callback addresses found no confirmed
+return to Rust through the driver. The 47 native units had four optimized matches from shared keystore
+and storage metadata and none without optimization. Full Wi-Fi requires the private inputs.
+
+In fresh output directories each standard profile selected 94 Rust archive dependencies across 88
+native links. The nightly sanitizer build selected 91 across 85 links. Every selected archive supplied
+at least one name imported by another input. The old CPU platform link accounted for one link and two
+dependencies in each previous build. Reused output directories can still contain its link parameters.
+
 **December 30, 2026 · Linux ARM64 through `d9f2aec1`.** All 26 hosted and freestanding driver archives
 agree on 473 names. Each synthetic link selects 432 functions and one datum. The inspection of 636
 branches and 45 callback addresses found no confirmed return to Rust through a native driver. In the
@@ -1091,11 +1122,14 @@ code for storage, locks and submission. The compositor lost five callbacks at `2
 #### Checking direct calls in LLVM IR
 
 At `d8f74af` and `938a480`, locked offline Cargo builds emitted 110 LLVM IR units across 52 packages in
-each of two configurations, default and all features. Build libraries and test targets with
-`--emit=llvm-ir -Ccodegen-units=1 -Copt-level=0`. Include the CPU converter with its
-[stdio adapter](../crates/tools-cpu-translate/native/host_abi.c). Collect unmangled function definitions
-in the project units and match them against named `call` and `invoke` destinations, including same-unit
-calls. Verify each match in the linked product. Indirect calls and target-specific code need separate review.
+each of two configurations, default and all features. These builds needed a separate
+[stdio adapter](../crates/tools-cpu-translate/native/host_abi.c). From `15eaedfa` the CPU converter uses
+[libc directly](../crates/tools-cpu-translate/src/ffi.rs).
+
+Build the workspace libraries, binaries and tests with `--emit=llvm-ir -Ccodegen-units=1 -Copt-level=0`.
+Include the Metal device and its unit target separately. Collect unmangled function definitions in the
+project units and match them against named `call` and `invoke` destinations, including same-unit calls.
+Verify each match in the linked product. Indirect calls and target-specific code need separate review.
 
 At `d8f74af`, both matches in each build were the Metal tool's
 [layout call](../crates/graphics-metal/src/nir/compiler.rs). The tool links
@@ -1348,7 +1382,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 
 | Consumer at `9c4c52b` | What the test actually needs |
 | --- | --- |
-| [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/src/host.rs) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
+| [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
 | [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
 | [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](../tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
