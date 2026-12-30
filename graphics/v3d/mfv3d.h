@@ -782,7 +782,8 @@ bool mf_pipeline_compile_targets(struct mf_device *dev, struct nir_shader *vs, s
                                  const enum mf_format *rt_formats, uint32_t nrt, uint32_t tex_32bit_mask,
                                  struct mf_render_pipeline *out, FILE *log);
 #endif
-/* The same in steps, for variants that differ only in their fragment stage:
+/* The command-list comparison archive retains the separate stage calls.
+ * The same in steps, for variants that differ only in their fragment stage:
  * compile the FS (consumes fs), then either compile the vertex stage against
  * it (consumes vs) or borrow the coordinate/vertex shaders of an earlier
  * variant whose FS reads the same varyings. The lender must outlive the

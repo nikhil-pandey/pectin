@@ -597,6 +597,7 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets_cb(
 /// # Safety
 /// Transfer a private fragment root and lend the target arrays and output.
 // SAFETY: Unique simple fragment compiler declared by mfv3d.h.
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_compile_fs_targets(
     dev: *mut Device,
@@ -662,6 +663,7 @@ unsafe fn compile_layered(
 /// Lend the exclusive FS-only pipeline, device and optional log, and
 /// transfer a valid unprepared vertex shader.
 // SAFETY: Unique staged vertex compiler declared by mfv3d.h.
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_compile_vs_stage(
     dev: *mut Device,
