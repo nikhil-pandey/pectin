@@ -1,5 +1,13 @@
 //! Compute template publication and the per-pipeline variant cache.
 //! Native code retains Mesa shaders and stable, individually allocated records.
+use core::sync::atomic::{AtomicI32, Ordering};
+
+// Count each requested, eligible dump, even when exclusive creation fails.
+pub(crate) fn dump_serial(name: &[u8]) -> Option<i32> {
+    static SERIAL: AtomicI32 = AtomicI32::new(0);
+    (!name.contains(&b'/')).then(|| SERIAL.fetch_add(1, Ordering::Relaxed))
+}
+
 #[repr(u8)]
 pub(crate) enum Create {
     NoBackend,

@@ -682,6 +682,18 @@ cs_template_source(void *storage)
    return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
 }
 
+/* Use the SDK's native exclusive fopen variant for diagnostic dumps. */
+static void
+cs_dump(void *context, const char *path)
+{
+   const struct cs_creation *job = context;
+   FILE *f = fopen(path, "wx");
+   if (f) {
+      fwrite(job->bitcode, 1, job->size, f);
+      fclose(f);
+   }
+}
+
 static bool
 cs_create_step(void *context, uint8_t step)
 {
@@ -692,6 +704,7 @@ cs_create_step(void *context, uint8_t step)
    case CS_PIPELINE_NO_BACKEND:
       snprintf(job->err, job->err_size, "mfcs: GPU back end not initialised");
       break;
+#if 0 /* Rust owns dump selection, numbering and path formatting. */
    case CS_PIPELINE_DUMP: {
       /* Keep requested kernel bitcode for translation off the board. */
       const char *dump = getenv("MFCS_DUMP");
@@ -707,6 +720,7 @@ cs_create_step(void *context, uint8_t step)
       }
       break;
    }
+#endif
    case CS_PIPELINE_ALLOCATE:
       job->pipeline = calloc(1, sizeof(*p));
       if (!job->pipeline)
@@ -768,7 +782,7 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
-   return pectin_cs_create(g_ok, &job, cs_create_step, &cs_analysis, cs_begin_translation, cs_end_translation)
+   return pectin_cs_create(g_ok, &job, name, cs_dump, cs_create_step, &cs_analysis, cs_begin_translation, cs_end_translation)
              ? job.pipeline : NULL;
 }
 

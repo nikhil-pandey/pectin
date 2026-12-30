@@ -13,7 +13,13 @@ use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};
 use crate::shadow_ffi::storage::Hold;
 use core::cell::Cell;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
+
+// SAFETY: stdlib.h and stdio.h. All variadic arguments follow C promotion.
+unsafe extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
+}
 
 #[repr(C)]
 struct Size {
@@ -504,6 +510,8 @@ use pectin_graphics_v3d::compiler::{now_ns, record_compute, record_setup};
 /// # Safety
 /// Supply a live creation context and a synchronous, non-unwinding driver.
 /// A successful translation retains its shader until release or publication.
+/// The kernel name is a live C string. Dump borrows a terminated path only
+/// for this call and writes the original kernel bytes from the creation job.
 /// The begin callback acquires the compiler lock and supplies a stage meeting
 /// Stage::translate's contract. End releases that same lock on either outcome.
 /// The creation job and analysis callbacks must meet the requirements of
@@ -513,12 +521,40 @@ use pectin_graphics_v3d::compiler::{now_ns, record_compute, record_setup};
 unsafe extern "C" fn pectin_cs_create(
     ready: bool,
     context: *mut c_void,
+    name: *const c_char,
+    dump: unsafe extern "C" fn(*mut c_void, *const c_char),
     perform: unsafe extern "C" fn(*mut c_void, Create) -> bool,
     analysis: &crate::coarsen_ffi::analysis::Ops,
     begin: unsafe extern "C" fn(*mut c_void) -> Stage,
     end: unsafe extern "C" fn(),
 ) -> bool {
     pipeline::create(ready, |step| {
+        if matches!(step, Create::Dump) {
+            // SAFETY: Consume the environment pointer immediately. The
+            // creation job keeps the kernel name alive throughout.
+            let dir = unsafe { getenv(c"MFCS_DUMP".as_ptr()) };
+            if !dir.is_null() {
+                // SAFETY: The requested dump has a terminated kernel name.
+                let kernel = unsafe { CStr::from_ptr(name) };
+                if let Some(serial) = pipeline::dump_serial(kernel.to_bytes()) {
+                    let mut path = [0; 512];
+                    // SAFETY: Preserve snprintf's bounded path truncation.
+                    // The native writer retains no pointer to this buffer.
+                    unsafe {
+                        snprintf(
+                            path.as_mut_ptr(),
+                            path.len(),
+                            c"%s/%03d-%s.bc".as_ptr(),
+                            dir,
+                            serial,
+                            name,
+                        );
+                        dump(context, path.as_ptr());
+                    }
+                }
+            }
+            return true;
+        }
         if matches!(step, Create::Translate) {
             let mut varyings = Varyings::default();
             // SAFETY: Allocate has installed a private pipeline. Acquire

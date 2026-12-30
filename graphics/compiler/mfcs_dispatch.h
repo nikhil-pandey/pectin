@@ -136,7 +136,8 @@ enum {
 };
 
 /* All callbacks are synchronous. Only translation acquires the compiler
- * lock during creation. The scan reports a barrier in a loop. */
+ * lock during creation. The scan reports a barrier in a loop. The live
+ * kernel name is NUL-terminated. Dump borrows the path synchronously. */
 enum {
    CS_PIPELINE_NO_BACKEND, CS_PIPELINE_DUMP, CS_PIPELINE_ALLOCATE, CS_PIPELINE_TRANSLATE,
    CS_PIPELINE_IS_KERNEL, CS_PIPELINE_WRONG_STAGE, CS_PIPELINE_RELEASE_SHADER, CS_PIPELINE_FREE,
@@ -144,7 +145,8 @@ enum {
 };
 struct pectin_cs_analysis;
 struct pectin_air_stage;
-bool pectin_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t), const struct pectin_cs_analysis *,
+bool pectin_cs_create(bool ready, void *context, const char *name, void (*dump)(void *, const char *path),
+                      bool (*perform)(void *, uint8_t), const struct pectin_cs_analysis *,
                       struct pectin_air_stage (*begin)(void *), void (*end)(void));
 #ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_test_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
