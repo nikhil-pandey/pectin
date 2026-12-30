@@ -34,9 +34,9 @@ pub struct WorkgroupBox {
 pub struct Plan {
     pub(crate) whole: Dimensions,
     pub(crate) groups: Dimensions,
-    grid: Dimensions,
+    pub(crate) grid: Dimensions,
     pub(crate) count: u32,
-    boxes: [WorkgroupBox; 8],
+    pub(crate) boxes: [WorkgroupBox; 8],
 }
 
 #[repr(C)]
@@ -54,7 +54,7 @@ pub struct RunResult {
     pub(crate) us: u64,
     pub(crate) slices: u32,
     pub(crate) us_per_wg: f32,
-    peak_us: f32,
+    pub(crate) peak_us: f32,
     pub(crate) ok: u32,
 }
 

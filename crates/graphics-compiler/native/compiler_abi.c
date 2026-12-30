@@ -116,44 +116,18 @@ mfcs_set_shader_cache_dir(const char *dir)
    return ok;
 }
 
-static FILE *
-cs_setup_begin(const struct pectin_cs_backend *setup)
-{
-   g_inited = true;
-   if (!g_log && getenv("MFCS_LOG"))
-      g_log = fopen(getenv("MFCS_LOG"), "a");
-   g_kio_used = setup->ops == &mf_iokit_ops ? setup->backend : NULL;
-   return g_log;
-}
-
-static void
-cs_setup_publish(const struct pectin_cs_backend *setup, bool ok)
-{
-   g_ok = ok;
-   if (!setup->supplied)
-      logf_("mfcs: init conn 0x%x -> %s", setup->conn, g_ok ? "ready" : "failed");
-}
-
-static void
-cs_scratch_failed(void)
-{
-   logf_("mfcs: scratch BO allocation failed");
-}
-
-static void
-cs_cache_status(bool enabled)
-{
-   logf_("mfcs: disk cache %s", enabled ? "enabled" : "unavailable");
-}
-
 static int
 cs_initialize(struct pectin_cs_backend setup)
 {
    pthread_mutex_lock(&g_lock);
    setup.device = &g_dev;
    setup.scratch = &g_scratch;
-   const bool ok = pectin_cs_initialize(&setup, g_inited, g_ok, cs_setup_begin, cs_setup_publish,
-                                        cs_scratch_failed, cs_cache_status, &rp_pending_ops);
+   setup.initialized = &g_inited;
+   setup.ready = &g_ok;
+   setup.stream = &g_log;
+   setup.client = &g_kio_used;
+   setup.iokit = &mf_iokit_ops;
+   const bool ok = pectin_cs_initialize(&setup, logf_, &rp_pending_ops);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
@@ -379,10 +353,7 @@ mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
 }
 
 struct cs_creation {
-   const void *bitcode;
-   size_t size;
-   const char *name;
-   const struct mf_air_constants *constants;
+   struct pectin_cs_source source;
    const struct mfrp_linked_function *linked;
    unsigned linked_count;
    bool opencl;
@@ -418,17 +389,18 @@ _Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_a
                "pectin_air_stage");
 
 static struct pectin_air_stage
-cs_begin_translation(void *storage)
+cs_begin_translation(void *storage, const struct mf_air_constants *constants)
 {
    struct cs_creation *job = storage;
    struct mfcs_pipeline *p = job->pipeline;
    pthread_mutex_lock(&g_lock);
-   return (struct pectin_air_stage){ &g_dev, job->bitcode, job->size, job->name, job->constants, job->linked,
-                                    job->linked_count, job->opencl, &p->info, &p->tmpl, job->err, job->err_size };
+   return (struct pectin_air_stage){ &g_dev, job->source.bitcode, job->source.size, job->source.name, constants,
+                                    job->linked, job->linked_count, job->opencl, &p->info, &p->tmpl,
+                                    job->err, job->err_size };
 }
 
 static void
-cs_end_translation(void)
+compiler_unlock(void)
 {
    pthread_mutex_unlock(&g_lock);
 }
@@ -440,18 +412,6 @@ cs_template_source(void *storage)
    struct mfcs_pipeline *p = job->pipeline;
    job->scan.walk = (struct shader_scan){ .shader = p->tmpl };
    return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
-}
-
-/* Use the SDK's native exclusive fopen variant for diagnostic dumps. */
-static void
-cs_dump(void *context, const char *path)
-{
-   const struct cs_creation *job = context;
-   FILE *f = fopen(path, "wx");
-   if (f) {
-      fwrite(job->bitcode, 1, job->size, f);
-      fclose(f);
-   }
 }
 
 static struct mfcs_pipeline *
@@ -471,27 +431,19 @@ cs_template_fields(struct mfcs_pipeline *p)
    };
 }
 
-static void
-cs_print_template(void *shader)
-{
-   if (g_log && getenv("MFCS_LOG_NIR"))
-      nir_print_shader(shader, g_log);
-}
-
 static struct mfcs_pipeline *
-pipeline_create(const void *bitcode, size_t size, const char *name, const struct mf_air_constants *constants,
+pipeline_create(const void *bitcode, size_t size, const char *name, struct pectin_cs_constants constants,
                 const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
 {
-   err[0] = 0;
    struct cs_creation job = {
-      .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
+      .source = { bitcode, size, name, constants }, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
    static const struct pectin_cs_creation ops = {
-      .dump = cs_dump, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = cs_end_translation,
-      .fields = cs_template_fields, .analysis = &cs_analysis, .print = cs_print_template, .log = logf_,
+      .stream = &g_log, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = compiler_unlock,
+      .fields = cs_template_fields, .analysis = &cs_analysis, .print = nir_print_shader, .log = logf_,
    };
-   return pectin_cs_create(g_ok, &job, name, err, err_size, &ops) ? job.pipeline : NULL;
+   return pectin_cs_create(g_ok, &job, &job.source, err, err_size, &ops);
 }
 
 struct mfcs_pipeline *
@@ -499,13 +451,14 @@ mfcs_pipeline_create_linked(const void *bitcode, size_t size, const char *name,
                             const struct mf_air_constants *constants, const struct mfrp_linked_function *linked,
                             unsigned linked_count, char *err, size_t err_size)
 {
-   return pipeline_create(bitcode, size, name, constants, linked, linked_count, false, err, err_size);
+   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){ .packed = constants },
+                          linked, linked_count, false, err, err_size);
 }
 
 struct mfcs_pipeline *
 mfcs_pipeline_create_opencl(const void *bitcode, size_t size, const char *name, char *err, size_t err_size)
 {
-   return pipeline_create(bitcode, size, name, NULL, NULL, 0, true, err, err_size);
+   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){0}, NULL, 0, true, err, err_size);
 }
 
 _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
@@ -518,9 +471,8 @@ mfcs_pipeline_create_fc(const void *bitcode, size_t size, const char *name,
                         const uint64_t fc_set[2], const uint32_t fc_val[128],
                         char *err, size_t err_size)
 {
-   struct mf_air_constants c;
-   const bool supplied = fc_set && pectin_pack_constants(fc_set, fc_val, false, &c);
-   return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
+   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_val };
+   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
 }
 
 struct mfcs_pipeline *
@@ -528,12 +480,15 @@ mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
                          const uint64_t fc_set[2], const uint8_t fc_bytes[128][16],
                          char *err, size_t err_size)
 {
-   struct mf_air_constants c;
-   const bool supplied = fc_set && fc_bytes && pectin_pack_constants(fc_set, fc_bytes, true, &c);
-   return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
+   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_bytes, .raw = true };
+   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
 }
 
-static void cs_release_variants_locked(struct mfcs_pipeline *p);
+static struct pectin_cs_node
+cs_inspect_variant(struct variant *v)
+{
+   return (struct pectin_cs_node){v->next, &v->key, &v->cp, v->ok};
+}
 
 void
 mfcs_pipeline_destroy(struct mfcs_pipeline *p)
@@ -541,10 +496,7 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
    if (!p)
       return;
    pthread_mutex_lock(&g_lock);
-   cs_release_variants_locked(p);
-   pthread_mutex_unlock(&g_lock);
-   ralloc_free(p->tmpl);
-   free(p);
+   pectin_cs_destroy(p, p->variants, p->tmpl, &g_dev, cs_inspect_variant, compiler_unlock, ralloc_free);
 }
 
 _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
@@ -767,7 +719,7 @@ struct variant_context {
    struct pectin_nir_cursor cursor;
    struct mfcs_pipeline *p;
    const struct variant_key *key;
-   struct variant *v, *next;
+   struct variant *v;
    nir_shader *s;
    struct lower_ctx lc;
    uint32_t tex32;
@@ -810,18 +762,6 @@ _Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES && _Alignof(str
                offsetof(struct variant_key, ib_h) == 32 && offsetof(struct variant_key, tg_len) == 34 &&
                offsetof(struct variant_key, tex_fmt) == 96 && offsetof(struct variant_key, tex_swz) == 112 &&
                offsetof(struct variant_key, smp) == 176, "compute variant key");
-
-static const uint8_t *
-cs_next_variant(void *context, bool *compiled)
-{
-   struct variant_context *ctx = context;
-   ctx->v = ctx->next;
-   if (!ctx->v)
-      return NULL;
-   ctx->next = ctx->v->next;
-   *compiled = ctx->v->ok;
-   return (const uint8_t *)&ctx->v->key;
-}
 
 static bool
 cs_lower_variant(void *data, uint32_t forbidden)
@@ -926,22 +866,8 @@ cs_allocate_variant(void *context)
    return (struct pectin_cs_entry){v, &v->next, &v->ok, &v->cp.shared_size, &v->nunits, &v->cp.cs.qpu_count};
 }
 
-static void *
-cs_variant_pipeline(void *context)
-{
-   const struct variant_context *ctx = context;
-   return &ctx->v->cp;
-}
-
-static void
-cs_free_variant(void *context)
-{
-   const struct variant_context *ctx = context;
-   free(ctx->v);
-}
-
 static const struct pectin_cs_cache_ops cs_cache_ops = {
-   .next = cs_next_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
+   .inspect = cs_inspect_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
@@ -950,19 +876,12 @@ static struct pectin_cs_request
 cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
            char *err, size_t err_size, struct variant **output)
 {
-   *ctx = (struct variant_context){.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
+   *ctx = (struct variant_context){.p = p, .key = key, .err = err, .err_size = err_size};
    return (struct pectin_cs_request){
       .context = ctx, .current = &ctx->v, .output = output, .head = &p->variants, .count = &p->nvariants,
       .name = p->name, .error = err, .capacity = err_size, .failed = &ctx->lc.failed,
       .exact = p->exact_tex_mask, .writes = p->usage.tex_write_mask,
    };
-}
-
-static void
-cs_release_variants_locked(struct mfcs_pipeline *p)
-{
-   struct variant_context ctx = {.p = p, .next = p->variants};
-   pectin_cs_retire_variants(&ctx, cs_next_variant, &g_dev, cs_variant_pipeline, cs_free_variant);
 }
 
 struct cs_shadow_ref {
@@ -973,7 +892,6 @@ struct cs_shadow_ref {
 
 struct shadow_request {
    struct mfrp_pass *pass;
-   struct cs_shadow_ref *compute;
    char *err;
    size_t err_size;
 };
@@ -985,7 +903,6 @@ static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sample
 struct cs_submission {
    struct mfcs_pipeline *pipeline;
    const struct mfcs_bindings *bindings;
-   const struct pectin_cs_plan *plan;
    struct variant_context cache;
    struct variant *variants[8];
    struct mf_compute_dispatch *dispatch;
@@ -995,58 +912,17 @@ struct cs_submission {
    size_t err_size;
 };
 
-static struct pectin_cs_launch
+static struct pectin_cs_selected
 cs_select_box(void *context, uint32_t index)
 {
    const struct cs_submission *job = context;
    struct variant *v = job->variants[index];
    job->dispatch->pipeline = &v->cp;
-   return (struct pectin_cs_launch){
-      .region = job->plan->boxes[index], .physical = cs_size(v->cp.local_size),
-      .us_per_wg = v->us_per_wg, .peak_us = v->peak_us, .uneven = v->uneven,
+   return (struct pectin_cs_selected){
+      .physical = cs_size(v->cp.local_size), .uneven = v->uneven,
+      .estimate = &v->us_per_wg, .peak = &v->peak_us,
       .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
    };
-}
-
-static void
-cs_record_box(void *context, uint32_t index, struct pectin_cs_result result)
-{
-   const struct cs_submission *job = context;
-   struct variant *v = job->variants[index];
-   v->us_per_wg = result.us_per_wg;
-   v->peak_us = result.peak_us;
-}
-
-static struct pectin_shadow_hold
-cs_shadow_hold(void *context, uint32_t index)
-{
-   const struct cs_submission *job = context;
-   struct cs_shadow_ref *ref = &job->shadows[index];
-   return (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo};
-}
-
-static void
-cs_finish_log(void *context, uint8_t step, uint32_t index, uint64_t us, const char *suffix)
-{
-   const struct cs_submission *job = context;
-   const struct mf_compute_dispatch *d = job->dispatch;
-   const uint32_t *whole = job->plan->whole;
-   switch (step) {
-   case CS_LOG_DISPATCH:
-      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
-            whole[0], whole[1], whole[2], (unsigned long long)us, suffix);
-      break;
-   case CS_LOG_TEXTURE: {
-      const struct mfcs_texture *t = &job->bindings->textures[index];
-      logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", index, t->handle, t->va,
-            t->offset, t->width, t->height, t->pitch, t->pixel_format);
-      break;
-   }
-   case CS_LOG_ERROR:
-      logf_("mfcs: %s", job->err);
-      break;
-   default: abort();
-   }
 }
 
 void
@@ -1088,7 +964,7 @@ cs_resources(void *context)
     * validated sampler, swizzle and imageblock fields are common to all. */
    const struct variant *v = job->variants[0];
    return (struct pectin_cs_resources){
-      .words = g_scratch->map, .grid = job->plan->grid,
+      .words = g_scratch->map,
       .textures = job->bindings->textures, .buffers = job->bindings->buffers,
       .samplers = v->key.smp, .swizzles = v->key.tex_swz,
       .units = v->units, .fetches = &v->fetches, .count = v->nunits,
@@ -1132,27 +1008,17 @@ cs_inputs(void *context)
 }
 
 static struct pectin_cs_locked
-cs_lock(void *context, const struct pectin_cs_plan *plan)
+cs_lock(void *context)
 {
    struct cs_submission *job = context;
    const struct mfcs_pipeline *p = job->pipeline;
    pthread_mutex_lock(&g_lock);
-   job->plan = plan;
    /* Joint render/compute dispatch requires disjoint sets of pinned allocations. */
    const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
    return (struct pectin_cs_locked){
       .usage = p->usage, .buffers = p->info.buffer_mask, .reads_addresses = p->info.reads_addresses,
       .pending = pending, .queued = pending && g_kio_used->queued_compute,
    };
-}
-
-static bool
-cs_unlock(void *context)
-{
-   struct cs_submission *job = context;
-   job->plan = NULL;
-   pthread_mutex_unlock(&g_lock);
-   return job->err[0] != 0;
 }
 
 int
@@ -1168,19 +1034,14 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .pipeline = p, .bindings = bind, .dispatch = &d, .bos = bos, .shadows = shadows,
       .err = err, .err_size = err_size,
    };
-   struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
+   const struct pectin_shadow_output output = { .compute = shadows, .error = err, .capacity = err_size };
    static const struct pectin_cs_launch_ops ops = {
-      .select_box = cs_select_box, .record_box = cs_record_box, .last_status = rp_last_kr, .log = cs_finish_log,
+      .select_box = cs_select_box, .last_status = rp_last_kr, .log = logf_,
    };
-   struct pectin_pass_diagnostic reason = {0};
-   const bool complete = pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
-                                            cs_inputs, _mesa_half_to_float,
-                                            cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops,
-                                            &rp_pending_ops, cs_shadow_hold, cs_resources, &request, &shadow_ops,
-                                            cs_bind_unit, &reason);
-   if (reason.text[0])
-      snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
-   return complete;
+   return pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
+                             cs_inputs, _mesa_half_to_float, cs_lock, compiler_unlock, &ops,
+                             cs_begin_variant, &cs_cache_ops, &rp_pending_ops, cs_resources,
+                             &output, &shadow_ops, cs_bind_unit);
 }
 
 /* ======================================================================== *
@@ -2127,13 +1988,6 @@ rp_discard_templates(struct mfrp_pipeline *p, const char *error)
    rp_release_templates(p);
 }
 
-static bool
-rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
-{
-   struct rp_compile_job work;
-   return pectin_pipeline_ensure(&rp_variant_ops, p, err, err_size, &work);
-}
-
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
 {
@@ -2719,31 +2573,16 @@ rp_release_start(void *data)
    };
 }
 
-static uint32_t
-rp_shadow_count(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return ps->nshadow;
-}
-
-static struct pectin_shadow_hold
-rp_shadow_hold(void *data, uint32_t index)
+static struct pectin_pass_shadows
+rp_pass_shadows(void *data)
 {
    struct mfrp_pass *ps = data;
-   struct rp_shadow *shadow = &ps->shadow[index];
-   return (struct pectin_shadow_hold){&shadow->cache_ent, &shadow->dst.bo};
-}
-
-static void
-rp_reset_shadows(void *data)
-{
-   struct mfrp_pass *ps = data;
-   ps->nshadow = ps->nshadow_copied = 0;
+   return (struct pectin_pass_shadows){ps->shadow, &ps->nshadow, &ps->nshadow_copied};
 }
 
 static const struct pectin_pass_storage rp_storage_ops = {
-   .cache = &rp_cache_ops, .start = rp_release_start, .count = rp_shadow_count, .shadow = rp_shadow_hold,
-   .reset = rp_reset_shadows, .pools = g_rp_pools, .busy = g_rp_pool_busy,
+   .cache = &rp_cache_ops, .start = rp_release_start, .shadows = rp_pass_shadows,
+   .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
 
 static void
@@ -2770,21 +2609,6 @@ rp_damage(void *data)
       .job = rp_job_shape(ps), .failed = ps->failed, .width = ps->width, .height = ps->height,
       .output = &ps->output, .bounds = &ps->job.store_bounds, .target = &ps->job.rt[0],
    };
-}
-
-static uint32_t
-rp_copied(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return ps->nshadow_copied;
-}
-
-static struct pectin_pending_copy
-rp_pending_copy(void *data, uint32_t index)
-{
-   struct mfrp_pass *ps = data;
-   struct rp_shadow *sh = &ps->shadow[index];
-   return (struct pectin_pending_copy){sh->receipts, sh->levels, sh->handle};
 }
 
 void
@@ -2894,7 +2718,7 @@ rp_submission(void *data)
 static const struct pectin_pending_ops rp_pending_ops = {
    .count = rp_pending_count, .server = rp_window_server, .at = rp_pending_at, .output = rp_pending_output,
    .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
-   .copied = rp_copied, .transfer = rp_pending_copy, .queue = &rp_queue, .targets = rp_cache_targets,
+   .queue = &rp_queue, .targets = rp_cache_targets,
    .submission = rp_submission,
    .damage = rp_damage, .outstanding = rp_outstanding,
 };
@@ -3013,68 +2837,23 @@ struct rp_completion {
 
 static const struct pectin_completion_ops rp_completion_ops;
 
-static struct pectin_copy_slot
-rp_copy_slot(void *data, uint32_t index)
+static struct pectin_copy_status
+rp_copy_status(void *data)
 {
-   struct rp_completion *job = data;
-   struct rp_shadow *sh = &job->pass->shadow[index];
-   struct pectin_copy_slot slot = {.needs_copy = &sh->needs_copy, .entry = sh->cache_ent};
-   /* A clean cache hit has no raster source. */
-   if (sh->needs_copy)
-      slot.state = (struct pectin_copy_state){
-         .destination = sh->dst.bo->handle, .pending = in_flight_count, .levels = sh->levels,
-         .ticket = job->pass->ticket != NULL, .queued_compute = g_kio_used && g_kio_used->queued_compute,
-         .destination_clean = sh->dst.bo->no_sync, .source_clean = sh->src.bo->no_sync,
-      };
-   return slot;
+   const struct mfrp_pass *ps = data;
+   return (struct pectin_copy_status){
+      .pending = in_flight_count, .ticket = ps->ticket != NULL,
+      .queued_compute = g_kio_used && g_kio_used->queued_compute,
+   };
 }
 
 static struct pectin_copy_reader
 rp_copy_reader(uint32_t index)
 {
    struct mfrp_pass *prior = in_flight[index];
-   return (struct pectin_copy_reader){prior, __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE), &prior->nshadow};
+   const uint64_t receipt = __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE);
+   return (struct pectin_copy_reader){prior, receipt, &prior->nshadow, prior->shadow};
 }
-
-static uint32_t
-rp_reader_destination(void *reader, uint32_t slot)
-{
-   const struct mfrp_pass *prior = reader;
-   return prior->shadow[slot].dst.bo->handle;
-}
-
-static struct pectin_access
-rp_copy_access(void *data, uint32_t index)
-{
-   const struct rp_completion *job = data;
-   const struct rp_shadow *sh = &job->pass->shadow[index];
-   return (struct pectin_access){sh->handle, sh->src.bo->offset, sh->src.bo->surface_id, sh->src.bo->shared_read};
-}
-
-static struct pectin_shadow_copy
-rp_copy_inputs(void *data, uint32_t index, bool queued, struct mf_surface *source)
-{
-   const struct rp_completion *job = data;
-   struct rp_shadow *sh = &job->pass->shadow[index];
-   *source = sh->src;
-   return (struct pectin_shadow_copy){
-      .destination = &sh->dst, .tree = &sh->mt, .offsets = sh->level_offset, .pitches = sh->level_pitch,
-      .receipts = queued ? sh->receipts : NULL, .error = job->err, .capacity = job->err_size,
-      .width = sh->width, .height = sh->height, .format = sh->mtl, .levels = sh->levels,
-   };
-}
-
-static struct pectin_copy_cursor
-rp_copy_cursor(void *data)
-{
-   const struct rp_completion *job = data;
-   return (struct pectin_copy_cursor){&job->pass->nshadow_copied, job->pass->nshadow};
-}
-
-static const struct pectin_copy_ops rp_copy_ops = {
-   .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
-   .access = rp_copy_access, .copy = rp_copy_inputs, .queue = &rp_queue,
-};
 
 void
 mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
@@ -3180,8 +2959,7 @@ struct rp_begin {
    struct mf_rt_target targets[MFRP_MAX_RTS];
 };
 
-/* A non-null pass means that mfrp_pass_begin owns g_lock until it
- * commits the job or frees every allocation made by the callbacks. */
+/* A successful allocation transfers the locked pass to the Rust starter. */
 static bool
 rp_begin_allocate(void *data, const struct pectin_pass *plan, struct pectin_begin_view *view)
 {
@@ -3215,28 +2993,12 @@ struct mfrp_pass *
 mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
 {
    err[0] = 0;
-   if (!g_ok) {
-      snprintf(err, err_size, "GPU back end not initialised");
-      return NULL;
-   }
    struct rp_begin begin = {.desc = d};
    static const struct pectin_begin_ops ops = {
       .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
-      .targets = rp_job_targets,
+      .targets = rp_job_targets, .unlock = compiler_unlock, .log = logf_,
    };
-   const struct pectin_pass_diagnostic error = pectin_begin_pass(d, &begin, &ops);
-   if (error.text[0])
-      snprintf(err, err_size, "%s", error.text);
-   if (!begin.pass)
-      return NULL;
-   if (error.text[0]) {
-      rp_pass_free_locked(begin.pass);
-      pthread_mutex_unlock(&g_lock);
-      logf_("mfrp: pass refused: %s", err);
-      return NULL;
-   }
-   pthread_mutex_unlock(&g_lock);
-   return begin.pass;
+   return pectin_begin_pass(g_ok, d, &begin, &ops, err, err_size);
 }
 
 int
@@ -3276,7 +3038,7 @@ shadow_output(void *data)
    const struct shadow_request *job = data;
    struct mfrp_pass *ps = job->pass;
    return (struct pectin_shadow_output){
-      .compute = job->compute, .render = ps ? ps->shadow : NULL, .count = ps ? &ps->nshadow : NULL,
+      .render = ps->shadow, .count = &ps->nshadow,
       .error = job->err, .capacity = job->err_size,
    };
 }
@@ -3355,7 +3117,6 @@ struct rp_draw_context {
    struct rp_completion split;
    struct mfrp_pass *ps;
    const struct mfrp_draw_state *st;
-   struct mfrp_draw_state *stencil;
    const struct mfrp_draw *dr;
    char *err;
    size_t err_size;
@@ -3382,16 +3143,21 @@ rp_draw_split(void *data, bool resources, bool *prepare)
    return &ctx->split;
 }
 
-static void
-rp_draw_stencil(void *data, struct pectin_stencil_step s)
+static struct pectin_draw_batch
+rp_draw_batch(const void *data)
 {
-   struct rp_draw_context *ctx = data;
-   struct mfrp_draw_state *step = ctx->stencil;
-   step->stencil_step = s.number;
-   step->stencil_ref_front = step->stencil_ref_back = s.reference;
-   step->depth_write = s.depth_write;
-   step->stencil_front.write_mask = s.front;
-   step->stencil_back.write_mask = s.back;
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   const struct mfrp_pass *ps = ctx->ps;
+   const bool attached = ps->nrt && ps->rts[0].surf.bo;
+   return (struct pectin_draw_batch){
+      .samples = p->samples, .pass_samples = ps->samples, .targets = p->nrt, .layers = ps->layers,
+      .first_attached = attached, .pass_format = attached ? ps->rts[0].surf.format : 0,
+      .pipeline_format = p->rt_fmt[0],
+      .reads_addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
+      .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
+      .fixed_position = p->qc_fixed_position, .stencil = p->fs.info.writes_stencil,
+   };
 }
 
 static struct pectin_variant_draw
@@ -3655,14 +3421,6 @@ rp_release_draw_tables(void *data)
    free(ctx->offs);
 }
 
-static void
-rp_draw_failed(void *data)
-{
-   struct rp_draw_context *ctx = data;
-   ctx->ps->failed = true;
-   logf_("mfrp: draw failed: %s", ctx->err);
-}
-
 static uint32_t
 rp_draw_step(void *data, uint8_t step, uint32_t arg)
 {
@@ -3685,10 +3443,6 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_BUFFERS:
       d->num_textures = ctx->v->nunits;
       return true;
-   case RP_DRAW_MARK_WRITE:
-      ps->writes_memory = true;
-      return true;
-
    case RP_DRAW_CLIP:
       ps->qc[arg].clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
       return true;
@@ -3705,43 +3459,15 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
 {
    err[0] = 0;
    struct mfrp_pipeline *p = st->pipeline;
-   if (!ps || !p) {
-      snprintf(err, err_size, "draw without a pass or pipeline");
-      return 0;
-   }
-   if (!rp_ensure_translated(p, err, err_size))
-      return 0;
-   const bool attached = ps->nrt && ps->rts[0].surf.bo;
-   struct pectin_draw_batch batch = {
-      .samples = p->samples, .pass_samples = ps->samples, .targets = p->nrt, .layers = ps->layers,
-      .first_attached = attached, .pass_format = attached ? ps->rts[0].surf.format : 0,
-      .pipeline_format = p->rt_fmt[0],
-      .reads_addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
-      .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
-      .fixed_position = p->qc_fixed_position, .stencil = p->fs.info.writes_stencil && st->stencil_enabled,
-   };
    struct mfrp_draw_state step;
-   if (batch.stencil) {
-      step = *st;
-      batch.front_compare = st->stencil_front.compare;
-      batch.back_compare = st->stencil_back.compare;
-      batch.front_pass = st->stencil_front.pass;
-      batch.back_pass = st->stencil_back.pass;
-      batch.depth_compare = st->depth_compare;
-      batch.depth_bounds = st->depth_bounds;
-      batch.front_mask = st->stencil_front.write_mask;
-      batch.back_mask = st->stencil_back.write_mask;
-      batch.depth_write = st->depth_write;
-   }
    struct rp_draw_context ctx;
    ctx.ps = ps;
-   ctx.st = batch.stencil ? &step : st;
-   ctx.stencil = &step;
+   ctx.st = st;
    ctx.dr = dr;
    ctx.err = err;
    ctx.err_size = err_size;
    static const struct pectin_draw_ops ops = {
-      .stencil = rp_draw_stencil, .perform = rp_draw_step, .limits = rp_draw_limits,
+      .batch = rp_draw_batch, .perform = rp_draw_step, .limits = rp_draw_limits,
       .inputs = rp_draw_inputs,
       .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
@@ -3750,11 +3476,16 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
-      .release_tables = rp_release_draw_tables, .failed = rp_draw_failed,
+      .release_tables = rp_release_draw_tables,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, p->name, err, err_size};
-   return pectin_render_encode(batch, recording, &ctx, &ops, &request, &shadow_ops);
+   const struct pectin_draw_recording recording = {
+      .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
+      .name = p ? p->name : NULL, .error = err, .size = err_size,
+      .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
+      .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
+   };
+   return pectin_render_encode(recording, &ctx, &ops, &request, &shadow_ops);
 }
 
 void
@@ -3856,7 +3587,7 @@ rp_prepare_mirrors(struct mfrp_pass *ps)
 
 static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
-   .prepare = rp_prepare_mirrors, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+   .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
    .submit = rp_in_flight,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
@@ -3889,11 +3620,6 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
       .root = root, .next_gen = next_gen, .gpu_us = gpu_us,
    };
    const int ok = pectin_complete_pass(root != NULL, &job, &rp_completion_ops);
-   const bool queued = ps->shared || ps->receipt;
-   logf_("mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)", ps->width, ps->height,
-         ps->draws_done + ps->job.draw_count, ps->njobs, ps->job.bo_count, ok ? "done" : err,
-         (unsigned long long)ps->gpu_us);
-   if (!queued) rp_pass_free_locked(ps);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }

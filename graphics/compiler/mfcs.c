@@ -191,6 +191,7 @@ cs_setup_step(void *data, uint8_t step)
 }
 #endif
 
+#if 0 /* Rust publishes setup status and opens the diagnostic stream. */
 static FILE *
 cs_setup_begin(const struct pectin_cs_backend *setup)
 {
@@ -229,6 +230,22 @@ cs_initialize(struct pectin_cs_backend setup)
    setup.scratch = &g_scratch;
    const bool ok = pectin_cs_initialize(&setup, g_inited, g_ok, cs_setup_begin, cs_setup_publish,
                                         cs_scratch_failed, cs_cache_status, &rp_pending_ops);
+   pthread_mutex_unlock(&g_lock);
+   return ok;
+}
+#endif
+static int
+cs_initialize(struct pectin_cs_backend setup)
+{
+   pthread_mutex_lock(&g_lock);
+   setup.device = &g_dev;
+   setup.scratch = &g_scratch;
+   setup.initialized = &g_inited;
+   setup.ready = &g_ok;
+   setup.stream = &g_log;
+   setup.client = &g_kio_used;
+   setup.iokit = &mf_iokit_ops;
+   const bool ok = pectin_cs_initialize(&setup, logf_, &rp_pending_ops);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
@@ -627,10 +644,13 @@ mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
 }
 
 struct cs_creation {
+#if 0 /* Rust borrows the complete source record. */
    const void *bitcode;
    size_t size;
    const char *name;
    const struct mf_air_constants *constants;
+#endif
+   struct pectin_cs_source source;
    const struct mfrp_linked_function *linked;
    unsigned linked_count;
    bool opencl;
@@ -665,6 +685,7 @@ _Static_assert(sizeof(struct pectin_air_stage) == 88 && _Alignof(struct pectin_a
                offsetof(struct pectin_air_stage, error) == 72 && offsetof(struct pectin_air_stage, capacity) == 80,
                "pectin_air_stage");
 
+#if 0 /* The Rust creator owns the translated constants. */
 static struct pectin_air_stage
 cs_begin_translation(void *storage)
 {
@@ -674,9 +695,20 @@ cs_begin_translation(void *storage)
    return (struct pectin_air_stage){ &g_dev, job->bitcode, job->size, job->name, job->constants, job->linked,
                                     job->linked_count, job->opencl, &p->info, &p->tmpl, job->err, job->err_size };
 }
+#endif
+static struct pectin_air_stage
+cs_begin_translation(void *storage, const struct mf_air_constants *constants)
+{
+   struct cs_creation *job = storage;
+   struct mfcs_pipeline *p = job->pipeline;
+   pthread_mutex_lock(&g_lock);
+   return (struct pectin_air_stage){ &g_dev, job->source.bitcode, job->source.size, job->source.name, constants,
+                                    job->linked, job->linked_count, job->opencl, &p->info, &p->tmpl,
+                                    job->err, job->err_size };
+}
 
 static void
-cs_end_translation(void)
+compiler_unlock(void)
 {
    pthread_mutex_unlock(&g_lock);
 }
@@ -690,6 +722,7 @@ cs_template_source(void *storage)
    return (struct cs_scan_source){ &job->scan, p->tmpl, &p->usage, p->tmpl->info.shared_size, p->info.tg_buffer_mask };
 }
 
+#if 0 /* Rust opens, writes and closes the requested dump. */
 /* Use the SDK's native exclusive fopen variant for diagnostic dumps. */
 static void
 cs_dump(void *context, const char *path)
@@ -701,7 +734,7 @@ cs_dump(void *context, const char *path)
       fclose(f);
    }
 }
-
+#endif
 #if 0 /* Rust owns template validation, publication and failure cleanup. */
 static bool
 cs_create_step(void *context, uint8_t step)
@@ -801,13 +834,15 @@ cs_template_fields(struct mfcs_pipeline *p)
    };
 }
 
+#if 0 /* Rust selects the optional shader print. */
 static void
 cs_print_template(void *shader)
 {
    if (g_log && getenv("MFCS_LOG_NIR"))
       nir_print_shader(shader, g_log);
 }
-
+#endif
+#if 0 /* Rust handles the input table, errors and returned pipeline together. */
 static struct mfcs_pipeline *
 pipeline_create(const void *bitcode, size_t size, const char *name, const struct mf_air_constants *constants,
                 const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
@@ -818,10 +853,25 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
    static const struct pectin_cs_creation ops = {
-      .dump = cs_dump, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = cs_end_translation,
+      .dump = cs_dump, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = compiler_unlock,
       .fields = cs_template_fields, .analysis = &cs_analysis, .print = cs_print_template, .log = logf_,
    };
    return pectin_cs_create(g_ok, &job, name, err, err_size, &ops) ? job.pipeline : NULL;
+}
+#endif
+static struct mfcs_pipeline *
+pipeline_create(const void *bitcode, size_t size, const char *name, struct pectin_cs_constants constants,
+                const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
+{
+   struct cs_creation job = {
+      .source = { bitcode, size, name, constants }, .linked = linked,
+      .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
+   };
+   static const struct pectin_cs_creation ops = {
+      .stream = &g_log, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = compiler_unlock,
+      .fields = cs_template_fields, .analysis = &cs_analysis, .print = nir_print_shader, .log = logf_,
+   };
+   return pectin_cs_create(g_ok, &job, &job.source, err, err_size, &ops);
 }
 
 struct mfcs_pipeline *
@@ -829,13 +879,20 @@ mfcs_pipeline_create_linked(const void *bitcode, size_t size, const char *name,
                             const struct mf_air_constants *constants, const struct mfrp_linked_function *linked,
                             unsigned linked_count, char *err, size_t err_size)
 {
+#if 0 /* Forward the packed table through the creation inputs. */
    return pipeline_create(bitcode, size, name, constants, linked, linked_count, false, err, err_size);
+#endif
+   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){ .packed = constants },
+                          linked, linked_count, false, err, err_size);
 }
 
 struct mfcs_pipeline *
 mfcs_pipeline_create_opencl(const void *bitcode, size_t size, const char *name, char *err, size_t err_size)
 {
+#if 0 /* OpenCL has no function constants. */
    return pipeline_create(bitcode, size, name, NULL, NULL, 0, true, err, err_size);
+#endif
+   return pipeline_create(bitcode, size, name, (struct pectin_cs_constants){0}, NULL, 0, true, err, err_size);
 }
 
 _Static_assert(MF_AIR_MAX_FUNCTION_CONSTANTS == 128 && MF_AIR_FC_BYTES == 16 &&
@@ -848,9 +905,13 @@ mfcs_pipeline_create_fc(const void *bitcode, size_t size, const char *name,
                         const uint64_t fc_set[2], const uint32_t fc_val[128],
                         char *err, size_t err_size)
 {
+#if 0 /* Pack the selected rows directly during Rust pipeline creation. */
    struct mf_air_constants c;
    const bool supplied = fc_set && pectin_pack_constants(fc_set, fc_val, false, &c);
    return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
+#endif
+   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_val };
+   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
 }
 
 struct mfcs_pipeline *
@@ -858,11 +919,16 @@ mfcs_pipeline_create_raw(const void *bitcode, size_t size, const char *name,
                          const uint64_t fc_set[2], const uint8_t fc_bytes[128][16],
                          char *err, size_t err_size)
 {
+#if 0 /* Pack the selected rows directly during Rust pipeline creation. */
    struct mf_air_constants c;
    const bool supplied = fc_set && fc_bytes && pectin_pack_constants(fc_set, fc_bytes, true, &c);
    return mfcs_pipeline_create(bitcode, size, name, supplied ? &c : NULL, err, err_size);
+#endif
+   const struct pectin_cs_constants constants = { .set = fc_set, .values = fc_bytes, .raw = true };
+   return pipeline_create(bitcode, size, name, constants, NULL, 0, false, err, err_size);
 }
 
+#if 0 /* Rust walks the list and releases the template after unlocking. */
 static void cs_release_variants_locked(struct mfcs_pipeline *p);
 
 void
@@ -875,6 +941,21 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
    pthread_mutex_unlock(&g_lock);
    ralloc_free(p->tmpl);
    free(p);
+}
+#endif
+static struct pectin_cs_node
+cs_inspect_variant(struct variant *v)
+{
+   return (struct pectin_cs_node){v->next, &v->key, &v->cp, v->ok};
+}
+
+void
+mfcs_pipeline_destroy(struct mfcs_pipeline *p)
+{
+   if (!p)
+      return;
+   pthread_mutex_lock(&g_lock);
+   pectin_cs_destroy(p, p->variants, p->tmpl, &g_dev, cs_inspect_variant, compiler_unlock, ralloc_free);
 }
 
 struct mfcs_properties
@@ -1603,7 +1684,10 @@ struct variant_context {
    struct pectin_nir_cursor cursor;
    struct mfcs_pipeline *p;
    const struct variant_key *key;
+#if 0 /* Rust owns the cursor. */
    struct variant *v, *next;
+#endif
+   struct variant *v;
    nir_shader *s;
    struct lower_ctx lc;
    uint32_t tex32;
@@ -1895,6 +1979,7 @@ _Static_assert(sizeof(struct variant_key) == PECTIN_CS_KEY_BYTES && _Alignof(str
                offsetof(struct variant_key, tex_fmt) == 96 && offsetof(struct variant_key, tex_swz) == 112 &&
                offsetof(struct variant_key, smp) == 176, "compute variant key");
 
+#if 0 /* Rust advances the list from the node projection. */
 static const uint8_t *
 cs_next_variant(void *context, bool *compiled)
 {
@@ -1906,7 +1991,7 @@ cs_next_variant(void *context, bool *compiled)
    *compiled = ctx->v->ok;
    return (const uint8_t *)&ctx->v->key;
 }
-
+#endif
 static bool
 cs_lower_variant(void *data, uint32_t forbidden)
 {
@@ -2118,6 +2203,7 @@ cs_release_step(void *context, uint8_t step, uint32_t unused)
 
 #endif
 
+#if 0 /* Rust consumes the embedded program before freeing the node. */
 static void *
 cs_variant_pipeline(void *context)
 {
@@ -2131,9 +2217,9 @@ cs_free_variant(void *context)
    const struct variant_context *ctx = context;
    free(ctx->v);
 }
-
+#endif
 static const struct pectin_cs_cache_ops cs_cache_ops = {
-   .next = cs_next_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
+   .inspect = cs_inspect_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
@@ -2142,7 +2228,10 @@ static struct pectin_cs_request
 cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
            char *err, size_t err_size, struct variant **output)
 {
+#if 0 /* Rust reads the current head at lookup. */
    *ctx = (struct variant_context){.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
+#endif
+   *ctx = (struct variant_context){.p = p, .key = key, .err = err, .err_size = err_size};
    return (struct pectin_cs_request){
       .context = ctx, .current = &ctx->v, .output = output, .head = &p->variants, .count = &p->nvariants,
       .name = p->name, .error = err, .capacity = err_size, .failed = &ctx->lc.failed,
@@ -2162,13 +2251,14 @@ get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, s
 }
 #endif
 
+#if 0 /* Rust owns the teardown cursor. */
 static void
 cs_release_variants_locked(struct mfcs_pipeline *p)
 {
    struct variant_context ctx = {.p = p, .next = p->variants};
    pectin_cs_retire_variants(&ctx, cs_next_variant, &g_dev, cs_variant_pipeline, cs_free_variant);
 }
-
+#endif
 #if 0 /* Rust now unpacks both LOD clamps and calls Mesa directly. */
 static void
 decode_inline_sampler(uint64_t bits, struct sampler_key *k)
@@ -2277,7 +2367,9 @@ cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
 struct cs_submission {
    struct mfcs_pipeline *pipeline;
    const struct mfcs_bindings *bindings;
+#if 0 /* Rust retains the dispatch plan. */
    const struct pectin_cs_plan *plan;
+#endif
    struct variant_context cache;
    struct variant *variants[8];
    struct mf_compute_dispatch *dispatch;
@@ -2290,6 +2382,7 @@ struct cs_submission {
 #endif
 };
 
+#if 0 /* Rust updates each variant and releases the acquired shadow prefix. */
 static struct pectin_cs_launch
 cs_select_box(void *context, uint32_t index)
 {
@@ -2321,6 +2414,22 @@ cs_shadow_hold(void *context, uint32_t index)
    const struct cs_submission *job = context;
    struct cs_shadow_ref *ref = &job->shadows[index];
    return (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo};
+}
+#endif
+static struct pectin_cs_selected
+cs_select_box(void *context, uint32_t index)
+{
+   const struct cs_submission *job = context;
+   struct variant *v = job->variants[index];
+   job->dispatch->pipeline = &v->cp;
+   return (struct pectin_cs_selected){
+      .physical = cs_size(v->cp.local_size), .uneven = v->uneven,
+      .estimate = &v->us_per_wg, .peak = &v->peak_us,
+      .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
+#ifdef mf_compute_run
+      .submit = cs_submit,
+#endif
+   };
 }
 
 #if 0 /* Rust reads the invalidation identity from the selected texture. */
@@ -2393,6 +2502,7 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
    }
 }
 #endif
+#if 0 /* Rust supplies final diagnostics directly to the log sink. */
 static void
 cs_finish_log(void *context, uint8_t step, uint32_t index, uint64_t us, const char *suffix)
 {
@@ -2416,7 +2526,7 @@ cs_finish_log(void *context, uint8_t step, uint32_t index, uint64_t us, const ch
    default: abort();
    }
 }
-
+#endif
 void
 mfcs_log_failure(const char *what)
 {
@@ -2476,7 +2586,10 @@ cs_resources(void *context)
     * validated sampler, swizzle and imageblock fields are common to all. */
    const struct variant *v = job->variants[0];
    return (struct pectin_cs_resources){
+#if 0 /* Rust owns the grid. */
       .words = g_scratch->map, .grid = job->plan->grid,
+#endif
+      .words = g_scratch->map,
       .textures = job->bindings->textures, .buffers = job->bindings->buffers,
       .samplers = v->key.smp, .swizzles = v->key.tex_swz,
       .units = v->units, .fetches = &v->fetches, .count = v->nunits,
@@ -2651,6 +2764,7 @@ cs_inputs(void *context)
    };
 }
 
+#if 0 /* The lock no longer borrows a plan. Rust reads the diagnostic after unlock. */
 static struct pectin_cs_locked
 cs_lock(void *context, const struct pectin_cs_plan *plan)
 {
@@ -2674,6 +2788,20 @@ cs_unlock(void *context)
    pthread_mutex_unlock(&g_lock);
    return job->err[0] != 0;
 }
+#endif
+static struct pectin_cs_locked
+cs_lock(void *context)
+{
+   struct cs_submission *job = context;
+   const struct mfcs_pipeline *p = job->pipeline;
+   pthread_mutex_lock(&g_lock);
+   /* Joint render/compute dispatch requires disjoint sets of pinned allocations. */
+   const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
+   return (struct pectin_cs_locked){
+      .usage = p->usage, .buffers = p->info.buffer_mask, .reads_addresses = p->info.reads_addresses,
+      .pending = pending, .queued = pending && g_kio_used->queued_compute,
+   };
+}
 
 int
 mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
@@ -2688,6 +2816,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .pipeline = p, .bindings = bind, .dispatch = &d, .bos = bos, .shadows = shadows,
       .err = err, .err_size = err_size,
    };
+#if 0 /* Rust owns the shadow outputs, timing records and final dispatch diagnostic. */
    struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
    static const struct pectin_cs_launch_ops ops = {
       .select_box = cs_select_box, .record_box = cs_record_box, .last_status = rp_last_kr, .log = cs_finish_log,
@@ -2701,6 +2830,15 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);
    return complete;
+#endif
+   const struct pectin_shadow_output output = { .compute = shadows, .error = err, .capacity = err_size };
+   static const struct pectin_cs_launch_ops ops = {
+      .select_box = cs_select_box, .last_status = rp_last_kr, .log = logf_,
+   };
+   return pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
+                             cs_inputs, _mesa_half_to_float, cs_lock, compiler_unlock, &ops,
+                             cs_begin_variant, &cs_cache_ops, &rp_pending_ops, cs_resources,
+                             &output, &shadow_ops, cs_bind_unit);
 }
 
 /* ======================================================================== *
@@ -5395,6 +5533,7 @@ rp_discard_templates(struct mfrp_pipeline *p, const char *error)
    rp_release_templates(p);
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON /* The configuration fixture directly waits for translation. */
 static bool
 rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
 {
@@ -5410,6 +5549,7 @@ rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
    return pectin_pipeline_ensure(&rp_variant_ops, p, err, err_size, &work);
 #endif
 }
+#endif
 
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
@@ -7105,6 +7245,7 @@ rp_release_start(void *data)
 #endif
 }
 
+#if 0 /* Rust releases the live prefix before resetting both cursors. */
 static uint32_t
 rp_shadow_count(void *data)
 {
@@ -7125,6 +7266,13 @@ rp_reset_shadows(void *data)
 {
    struct mfrp_pass *ps = data;
    ps->nshadow = ps->nshadow_copied = 0;
+}
+#endif
+static struct pectin_pass_shadows
+rp_pass_shadows(void *data)
+{
+   struct mfrp_pass *ps = data;
+   return (struct pectin_pass_shadows){ps->shadow, &ps->nshadow, &ps->nshadow_copied};
 }
 
 #if 0 /* Rust returns the pool, then frees wrapper chunks and the pass. */
@@ -7150,8 +7298,8 @@ rp_release_finish(void *data)
 #endif
 
 static const struct pectin_pass_storage rp_storage_ops = {
-   .cache = &rp_cache_ops, .start = rp_release_start, .count = rp_shadow_count, .shadow = rp_shadow_hold,
-   .reset = rp_reset_shadows, .pools = g_rp_pools, .busy = g_rp_pool_busy,
+   .cache = &rp_cache_ops, .start = rp_release_start, .shadows = rp_pass_shadows,
+   .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
 
 static void
@@ -7276,6 +7424,7 @@ rp_copies_ok(struct mfrp_pass *ps)
 }
 #endif
 
+#if 0 /* Rust reads the receipt arrays from the completed prefix. */
 static uint32_t
 rp_copied(void *data)
 {
@@ -7290,7 +7439,7 @@ rp_pending_copy(void *data, uint32_t index)
    struct rp_shadow *sh = &ps->shadow[index];
    return (struct pectin_pending_copy){sh->receipts, sh->levels, sh->handle};
 }
-
+#endif
 #ifdef PECTIN_COMPILER_COMPARISON
 static int (*g_call_job)(const void *surface, struct mf_job *part, uint64_t *receipt);
 static void (*g_submit_jobs)(void);
@@ -7459,7 +7608,7 @@ rp_submission(void *data)
 static const struct pectin_pending_ops rp_pending_ops = {
    .count = rp_pending_count, .server = rp_window_server, .at = rp_pending_at, .output = rp_pending_output,
    .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
-   .copied = rp_copied, .transfer = rp_pending_copy, .queue = &rp_queue, .targets = rp_cache_targets,
+   .queue = &rp_queue, .targets = rp_cache_targets,
    .submission = rp_submission,
    .damage = rp_damage, .outstanding = rp_outstanding,
 };
@@ -7731,6 +7880,7 @@ rp_copy_step(void *data, uint8_t step, uint32_t index, uint32_t value)
 }
 #endif
 
+#if 0 /* Rust borrows surfaces, levels and receipt slots from the pass. */
 static struct pectin_copy_slot
 rp_copy_slot(void *data, uint32_t index)
 {
@@ -7803,6 +7953,24 @@ static const struct pectin_copy_ops rp_copy_ops = {
    .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
    .access = rp_copy_access, .copy = rp_copy_inputs, .queue = &rp_queue,
 };
+#endif
+static struct pectin_copy_status
+rp_copy_status(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   return (struct pectin_copy_status){
+      .pending = in_flight_count, .ticket = ps->ticket != NULL,
+      .queued_compute = g_kio_used && g_kio_used->queued_compute,
+   };
+}
+
+static struct pectin_copy_reader
+rp_copy_reader(uint32_t index)
+{
+   struct mfrp_pass *prior = in_flight[index];
+   const uint64_t receipt = __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE);
+   return (struct pectin_copy_reader){prior, receipt, &prior->nshadow, prior->shadow};
+}
 
 #ifdef PECTIN_COMPILER_COMPARISON
 /* Fill the shadow copies the job about to run samples (TFU, raster -> UIF). */
@@ -8251,8 +8419,7 @@ struct rp_begin {
    struct mf_rt_target targets[MFRP_MAX_RTS];
 };
 
-/* A non-null pass means that mfrp_pass_begin owns g_lock until it
- * commits the job or frees every allocation made by the callbacks. */
+/* A successful allocation transfers the locked pass to the Rust starter. */
 static bool
 rp_begin_allocate(void *data, const struct pectin_pass *plan, struct pectin_begin_view *view)
 {
@@ -8363,6 +8530,7 @@ struct mfrp_pass *
 mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
 {
    err[0] = 0;
+#if 0 /* Rust owns the new pass through commit, including failure cleanup. */
    if (!g_ok) {
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
@@ -8385,6 +8553,13 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    }
    pthread_mutex_unlock(&g_lock);
    return begin.pass;
+#endif
+   struct rp_begin begin = {.desc = d};
+   static const struct pectin_begin_ops ops = {
+      .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
+      .targets = rp_job_targets, .unlock = compiler_unlock, .log = logf_,
+   };
+   return pectin_begin_pass(g_ok, d, &begin, &ops, err, err_size);
 }
 
 int
@@ -9067,6 +9242,7 @@ rp_draw_split(void *data, bool resources, bool *prepare)
    return &ctx->split;
 }
 
+#if 0 /* Rust updates the private stencil state before each subdraw. */
 static void
 rp_draw_stencil(void *data, struct pectin_stencil_step s)
 {
@@ -9077,6 +9253,24 @@ rp_draw_stencil(void *data, struct pectin_stencil_step s)
    step->depth_write = s.depth_write;
    step->stencil_front.write_mask = s.front;
    step->stencil_back.write_mask = s.back;
+}
+#endif
+
+static struct pectin_draw_batch
+rp_draw_batch(const void *data)
+{
+   const struct rp_draw_context *ctx = data;
+   const struct mfrp_pipeline *p = ctx->st->pipeline;
+   const struct mfrp_pass *ps = ctx->ps;
+   const bool attached = ps->nrt && ps->rts[0].surf.bo;
+   return (struct pectin_draw_batch){
+      .samples = p->samples, .pass_samples = ps->samples, .targets = p->nrt, .layers = ps->layers,
+      .first_attached = attached, .pass_format = attached ? ps->rts[0].surf.format : 0,
+      .pipeline_format = p->rt_fmt[0],
+      .reads_addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
+      .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
+      .fixed_position = p->qc_fixed_position, .stencil = p->fs.info.writes_stencil,
+   };
 }
 
 #if 0 /* Rust prepares the key and selects the variant before taking g_lock. */
@@ -9763,6 +9957,7 @@ rp_release_draw_tables(void *data)
    free(ctx->offs);
 }
 
+#if 0 /* Rust records the failed draw and diagnostic before unlock. */
 static void
 rp_draw_failed(void *data)
 {
@@ -9770,7 +9965,7 @@ rp_draw_failed(void *data)
    ctx->ps->failed = true;
    logf_("mfrp: draw failed: %s", ctx->err);
 }
-
+#endif
 static uint32_t
 rp_draw_step(void *data, uint8_t step, uint32_t arg)
 {
@@ -9852,9 +10047,11 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
 #else
       return true;
 #endif
+#if 0 /* Rust marks the pass after a successful draw. */
    case RP_DRAW_MARK_WRITE:
       ps->writes_memory = true;
       return true;
+#endif
 #if 0 /* Rust retains the draw index returned by encoding. */
    case RP_DRAW_BOUNDS_SLOT:
       return ps->njobs == 1 ? ps->job.draw_count : 0;
@@ -9898,6 +10095,7 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
 {
    err[0] = 0;
    struct mfrp_pipeline *p = st->pipeline;
+#if 0 /* Rust handles preflight, translation and the stencil state copy. */
    if (!ps || !p) {
       snprintf(err, err_size, "draw without a pass or pipeline");
       return 0;
@@ -9937,11 +10135,16 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    ctx.ps = ps;
    ctx.st = batch.stencil ? &step : st;
    ctx.stencil = &step;
+#endif
+   struct mfrp_draw_state step;
+   struct rp_draw_context ctx;
+   ctx.ps = ps;
+   ctx.st = st;
    ctx.dr = dr;
    ctx.err = err;
    ctx.err_size = err_size;
    static const struct pectin_draw_ops ops = {
-      .stencil = rp_draw_stencil, .perform = rp_draw_step, .limits = rp_draw_limits,
+      .batch = rp_draw_batch, .perform = rp_draw_step, .limits = rp_draw_limits,
       .inputs = rp_draw_inputs,
       .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
@@ -9950,11 +10153,16 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
-      .release_tables = rp_release_draw_tables, .failed = rp_draw_failed,
+      .release_tables = rp_release_draw_tables,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, p->name, err, err_size};
-   return pectin_render_encode(batch, recording, &ctx, &ops, &request, &shadow_ops);
+   const struct pectin_draw_recording recording = {
+      .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
+      .name = p ? p->name : NULL, .error = err, .size = err_size,
+      .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
+      .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
+   };
+   return pectin_render_encode(recording, &ctx, &ops, &request, &shadow_ops);
 }
 
 #if 0 /* Retain the previous WindowServer draw bounds for upstream comparison. */
@@ -10367,7 +10575,7 @@ rp_prepare_mirrors(struct mfrp_pass *ps)
 
 static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
-   .prepare = rp_prepare_mirrors, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+   .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
 #ifdef PECTIN_COMPILER_COMPARISON
    .submit = rp_submit_step,
 #else
@@ -10404,11 +10612,13 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
       .root = root, .next_gen = next_gen, .gpu_us = gpu_us,
    };
    const int ok = pectin_complete_pass(root != NULL, &job, &rp_completion_ops);
+#if 0 /* Rust reports and retires an unqueued pass under the same lock. */
    const bool queued = ps->shared || ps->receipt;
    logf_("mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)", ps->width, ps->height,
          ps->draws_done + ps->job.draw_count, ps->njobs, ps->job.bo_count, ok ? "done" : err,
          (unsigned long long)ps->gpu_us);
    if (!queued) rp_pass_free_locked(ps);
+#endif
    pthread_mutex_unlock(&g_lock);
    return ok;
 }

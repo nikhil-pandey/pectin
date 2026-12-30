@@ -1,10 +1,14 @@
 //! Transferring an acquired texture to its locked pass or compute dispatch.
 //! The owner retains the cache pin or the uncached allocation, never both.
 
+use super::storage::{Cache, Hold};
+use super::{CopyOps, transfer};
 use crate::pass::Texture;
+use crate::pass_ffi::pending::Pending;
+use crate::resources::{Access, retirement};
 use crate::shadow::cache::Entry;
-use crate::shadow::{JobView, Key};
-use core::ffi::c_void;
+use crate::shadow::{CopyState, JobView, Key};
+use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_layout::image::{MAX_LEVELS, Miptree};
@@ -18,7 +22,7 @@ struct Compute {
 }
 
 #[repr(C)]
-struct Render {
+pub(super) struct Render {
     handle: u32,
     offset: u32,
     pitch: u32,
@@ -37,7 +41,7 @@ struct Render {
 }
 
 #[repr(C)]
-pub(super) struct Output {
+pub(crate) struct Output {
     compute: *mut Compute,
     render: *mut Render,
     count: *mut u32,
@@ -71,6 +75,10 @@ const _: () = {
 };
 
 impl Output {
+    pub(crate) fn diagnostic(&self) -> (*mut c_char, usize) {
+        (self.error.cast(), self.capacity)
+    }
+
     pub(super) fn fail(&self, message: core::fmt::Arguments<'_>) -> *const c_void {
         // SAFETY: Both request kinds retain a separate writable error span.
         unsafe { crate::pass_ffi::report(self.error, self.capacity, message) };
@@ -103,6 +111,20 @@ impl Output {
     pub(super) unsafe fn existing(&self, slot: u32) -> *const c_void {
         // SAFETY: The retained descriptor is stationary until job release.
         unsafe { (&raw const (*self.render.add(slot as usize)).destination).cast() }
+    }
+
+    /// # Safety
+    /// Select a live, exclusively owned compute slot after the final use of
+    /// its destination. The slot must remain live through the release.
+    pub(crate) unsafe fn compute_hold(&self, slot: u32) -> Hold {
+        // SAFETY: The slot holds one cache pin or one uncached buffer.
+        unsafe {
+            let output = self.compute.add(slot as usize);
+            Hold {
+                entry: &raw mut (*output).entry,
+                buffer: (&raw mut (*output).uncached).cast(),
+            }
+        }
     }
 
     /// # Safety
@@ -161,5 +183,191 @@ impl Output {
             }
             (&raw const (*output).destination).cast()
         }
+    }
+}
+
+/// The pass owns these slots from publication through its last reader.
+#[repr(C)]
+pub(crate) struct Shadows {
+    slots: *mut Render,
+    count: *mut u32,
+    copied: *mut u32,
+}
+
+const _: () = {
+    assert!(size_of::<Shadows>() == 24 && align_of::<Shadows>() == 8);
+    assert!(offset_of!(Shadows, slots) == 0 && offset_of!(Shadows, count) == 8);
+    assert!(offset_of!(Shadows, copied) == 16);
+};
+
+impl Shadows {
+    /// # Safety
+    /// Hold the compiler lock over the initialized shadow prefix. Each
+    /// entry owns a cache pin or uncached allocation. The pass has finished
+    /// using every slot and lends both disjoint cursors exclusively.
+    pub(super) unsafe fn release(self, cache: Cache<'_>) {
+        // SAFETY: The pass retains the active prefix through release.
+        let count = unsafe { *self.count };
+        for index in 0..count as usize {
+            // SAFETY: Each slot transfers its single pin or buffer once.
+            // No slot borrow survives cache removal or buffer recycling.
+            unsafe {
+                let slot = self.slots.add(index);
+                let hold = Hold {
+                    entry: &raw mut (*slot).entry,
+                    buffer: (&raw mut (*slot).destination.bo).cast(),
+                };
+                cache.release(hold, false);
+            }
+        }
+        // SAFETY: No copy or release can observe the retired prefix.
+        unsafe {
+            *self.copied = 0;
+            *self.count = 0;
+        }
+    }
+
+    /// # Safety
+    /// The locked pass retains the completed prefix and exclusively lends
+    /// its initialized receipt arrays through every wait and invalidation.
+    pub(crate) unsafe fn finish(self, pending: Pending<'_>) -> bool {
+        // SAFETY: This cursor never exceeds the active shadow prefix.
+        let copied = unsafe { *self.copied };
+        let mut ok = true;
+        for index in 0..copied as usize {
+            // SAFETY: The pass owns all receipt slots, including zeros for
+            // unscheduled levels. The other fields are copied before waiting.
+            let (levels, handle, receipts) = unsafe {
+                let slot = self.slots.add(index);
+                ((*slot).levels, (*slot).handle, &mut (*slot).receipts)
+            };
+            ok &= retirement::copies(
+                receipts,
+                levels,
+                // SAFETY: Wait only for nonzero receipts on the owning device.
+                |sequence| unsafe { pending.queue().wait(sequence) },
+                || pending.cache().invalidate(handle, 0),
+            );
+        }
+        ok
+    }
+
+    /// # Safety
+    /// Hold the compiler lock over this pass and the pending queue. Every
+    /// dirty slot retains both surfaces, its optional pin and an initialized
+    /// mip layout. Supply an exclusive copied cursor and disjoint diagnostic
+    /// span. Only the storage wait may retire earlier readers. No callback
+    /// may unwind, reenter, retain a temporary or retire this recording.
+    pub(crate) unsafe fn copy(
+        self,
+        pass: *mut c_void,
+        ops: &CopyOps,
+        pending: Pending<'_>,
+        error: *mut c_char,
+        capacity: usize,
+    ) -> bool {
+        // SAFETY: Both cursors belong to the locked recording. The active
+        // prefix remains unchanged until these copies complete.
+        let (copied, count) = unsafe { (&mut *self.copied, *self.count) };
+        while *copied < count {
+            // SAFETY: Publication initialized the slot. A clean hit has no
+            // raster source, so inspect only its flag before continuing.
+            let slot = unsafe { self.slots.add(*copied as usize) };
+            // SAFETY: No other recording thread may change this flag.
+            if !unsafe { (*slot).pending } {
+                *copied += 1;
+                continue;
+            }
+            // SAFETY: Sample the live queue for this copy, after any waits
+            // performed for earlier slots. Both BOs belong to this pass.
+            let (state, entry) = unsafe {
+                let status = (ops.status)(pass);
+                let src = (*slot).source.bo;
+                let dst = (*slot).destination.bo;
+                (
+                    CopyState {
+                        destination: (*dst).handle,
+                        pending: status.pending,
+                        levels: (*slot).levels,
+                        ticket: status.ticket,
+                        queued_compute: status.queued_compute,
+                        destination_clean: (*dst).no_sync,
+                        source_clean: (*src).no_sync,
+                    },
+                    (*slot).entry,
+                )
+            };
+            let remaining = state.execute(
+                |index| {
+                    // SAFETY: The locked queue retains this reader until
+                    // the later storage wait. Acquire its receipt first.
+                    let reader = unsafe { (ops.reader)(index) };
+                    let views = if reader.receipt == 0 {
+                        // SAFETY: An unpublished job still owns its views.
+                        unsafe { reader.views.read() }
+                    } else {
+                        0
+                    };
+                    (reader, views)
+                },
+                // SAFETY: The unpublished reader retains its initialized
+                // destination prefix for the duration of this scan.
+                |reader, view| unsafe {
+                    (*(*reader.slots.add(view as usize)).destination.bo).handle
+                },
+                // SAFETY: Acquisition and submission retain the live reader.
+                |reader, step, value| unsafe { pending.retire_step(reader.pass, step, value) },
+                || {
+                    // SAFETY: Copy the source identity before retiring any
+                    // conflicting job. Never borrow an earlier pass across it.
+                    let access = unsafe {
+                        let src = (*slot).source.bo;
+                        Access {
+                            handle: (*slot).handle,
+                            offset: (*src).offset,
+                            surface_id: (*src).surface_id,
+                            shared_read: (*src).shared_read,
+                        }
+                    };
+                    pending.wait(access);
+                },
+                // SAFETY: This pin survives the wait. End its borrow before fill.
+                || unsafe { entry.as_ref() }.map_or(0, Entry::dirty_levels),
+                |queued, mask| {
+                    // SAFETY: The current recording retains the initialized
+                    // slot. Only queued transfers borrow its receipt array.
+                    let slot = unsafe { &mut *slot };
+                    let copy = transfer::Projection {
+                        destination: &slot.destination,
+                        tree: &slot.tree,
+                        offsets: &slot.offsets,
+                        pitches: &slot.pitches,
+                        error,
+                        capacity,
+                        width: slot.width,
+                        height: slot.height,
+                        format: slot.metal,
+                        levels: slot.levels,
+                    };
+                    let receipts = queued.then_some(&mut slot.receipts);
+                    // SAFETY: Both surfaces and their buffers remain pinned
+                    // through synchronous command encoding and submission.
+                    unsafe { copy.run(pending.queue(), &slot.source, mask, receipts) }
+                },
+            );
+            let Some(remaining) = remaining else {
+                return false;
+            };
+            // SAFETY: The recording exclusively owns the flag and the pin
+            // keeps the entry live until after the last successful fill.
+            unsafe {
+                (*slot).pending = false;
+                if let Some(entry) = entry.as_mut() {
+                    entry.finish(true, remaining);
+                }
+            }
+            *copied += 1;
+        }
+        true
     }
 }

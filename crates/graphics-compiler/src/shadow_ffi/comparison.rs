@@ -186,7 +186,7 @@ unsafe extern "C" fn pectin_test_shadow(
         unsafe { job.render(texture, format) }
     } else {
         // SAFETY: The fixture supplies a single exclusive output slot.
-        unsafe { job.compute(texture, format, 0) }
+        unsafe { job.compute(texture, format, 0, &(ops.output)(context)) }
     }
 }
 

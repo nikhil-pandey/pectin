@@ -573,26 +573,15 @@ const _: () = {
     assert!(offset_of!(CopyMode, queued) == 0 && offset_of!(CopyMode, wait) == 1);
 };
 
-#[repr(C)]
 pub(crate) struct CopyState {
-    destination: u32,
-    pending: u32,
-    levels: u32,
-    ticket: bool,
-    queued_compute: bool,
-    destination_clean: bool,
-    source_clean: bool,
+    pub(crate) destination: u32,
+    pub(crate) pending: u32,
+    pub(crate) levels: u32,
+    pub(crate) ticket: bool,
+    pub(crate) queued_compute: bool,
+    pub(crate) destination_clean: bool,
+    pub(crate) source_clean: bool,
 }
-
-const _: () = {
-    assert!(size_of::<CopyState>() == 16 && align_of::<CopyState>() == 4);
-    assert!(offset_of!(CopyState, destination) == 0 && offset_of!(CopyState, pending) == 4);
-    assert!(offset_of!(CopyState, levels) == 8 && offset_of!(CopyState, ticket) == 12);
-    assert!(offset_of!(CopyState, queued_compute) == 13);
-    assert!(
-        offset_of!(CopyState, destination_clean) == 14 && offset_of!(CopyState, source_clean) == 15
-    );
-};
 
 impl CopyState {
     // Return the remaining dirty levels only after the transfer succeeds.

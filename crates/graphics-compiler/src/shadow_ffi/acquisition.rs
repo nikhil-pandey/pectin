@@ -33,7 +33,7 @@ pub(crate) struct Ops {
     queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
     calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     clock: *mut u64,
-    output: unsafe extern "C" fn(*mut c_void) -> Output,
+    pub(super) output: unsafe extern "C" fn(*mut c_void) -> Output,
 }
 
 const _: () = {
@@ -132,9 +132,8 @@ impl Storage for Native<'_> {
         let copy = transfer::Projection {
             destination,
             tree,
-            offsets: raster.level_offset.as_ptr(),
-            pitches: raster.level_pitch.as_ptr(),
-            receipts: ptr::null_mut(),
+            offsets: &raster.level_offset,
+            pitches: &raster.level_pitch,
             error: self.output.error.cast(),
             capacity: self.output.capacity,
             width: t.width,
@@ -144,7 +143,7 @@ impl Storage for Native<'_> {
         };
         // SAFETY: Both surface wrappers and their BOs stay live through
         // the synchronous transfer. The error output is disjoint.
-        unsafe { copy.run(self.ops.queue, &source, mask) }
+        unsafe { copy.run(self.ops.queue, &source, mask, None) }
     }
 
     fn recycle(&mut self) {
@@ -230,11 +229,15 @@ impl Job<'_> {
     /// # Safety
     /// Hold the compiler lock and provide the exclusive scratch required
     /// by acquire, including one unused compute reference at slot.
-    pub(crate) unsafe fn compute(&self, texture: &Texture, format: u32, slot: u32) -> Bound {
-        // SAFETY: The dispatcher reserves a separate slot for each new copy.
-        let output = unsafe { (self.ops.output)(self.context) };
+    pub(crate) unsafe fn compute(
+        &self,
+        texture: &Texture,
+        format: u32,
+        slot: u32,
+        output: &Output,
+    ) -> Bound {
         // SAFETY: This slot is disjoint from all earlier compute references.
-        unsafe { self.acquire(texture, format, slot, false, &output) }
+        unsafe { self.acquire(texture, format, slot, false, output) }
     }
 
     /// # Safety

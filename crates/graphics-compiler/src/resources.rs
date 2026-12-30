@@ -106,9 +106,9 @@ pub struct Binding {
 #[derive(Clone, Copy)]
 pub struct Access {
     pub(crate) handle: u32,
-    offset: u32,
-    surface_id: u32,
-    shared_read: bool,
+    pub(crate) offset: u32,
+    pub(crate) surface_id: u32,
+    pub(crate) shared_read: bool,
 }
 
 impl Access {

@@ -7,8 +7,9 @@ diagnostic sinks. These operations share one translation unit and device. The
 that include it to inspect private state. The production build links the adapter from `libair2nir.a`.
 
 [Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
-backend. A borrowed IOKit connection caches the first setup result. Rust publishes the scratch buffer before
-reporting readiness and configures the user cache only after a successful connection setup.
+backend. A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
+optional append log, identifies the IOKit client by its native operations table and publishes the scratch buffer
+before reporting readiness. Only a successful borrowed connection setup enables the user cache.
 
 The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, compositor and one shared V3D backend.
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
@@ -17,21 +18,25 @@ workloads retain their separate archives. Compiler comparisons include the mip l
 The [depth and stencil fixture](../../tests/graphics/test_depth_stencil.c) and retained Metal encoder use the
 [comparison pitch queries](src/pass_ffi/comparison.rs). Production uses the shared Rust layout directly.
 
-[Compute creation](src/compiler_ffi/creation.rs) checks backend readiness before dumping or allocating a template.
-Rust times AIR translation while holding the compiler lock, rejects a non-kernel before scanning resources
-and releases its shader before freeing the private allocation. The native adapter owns the Mesa fields,
-diagnostic file writes and optional shader printer.
+[Compute creation](src/compiler_ffi/creation.rs) borrows a packed AIR constant table or packs just the selected
+scalar words or raw rows during creation. The standalone packing entry is available to comparison builds.
+Rust checks backend readiness before opening an exclusive dump or allocating a template. It times AIR translation
+while holding the compiler lock, rejects a non-kernel before scanning resources and releases its shader before
+freeing the private allocation. The native adapter exposes Mesa fields and the optional shader printer.
 
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
 Rust publishes the result in that same record. A repeat request reports a previous failure without retrying it.
-The native cursor and shader clone stay under the lock. Rust selects the texture mask, runs the cleanup
+Rust walks the locked list using one native view of each node. It selects the texture mask, runs the cleanup
 passes before hoisting and reads the resulting shared size before placing threadgroup buffers. V3D takes
-the clone directly from Rust on both success and failure. Only successfully compiled records own a pipeline
-to retire. The variant and partial-group fixtures use the comparison archive to intercept compilation
-and inspect the shader.
-On a failed submission, Rust reads the last device status and formats the failing slice and group estimate
-before stopping the timer. The native logger consumes the completed diagnostic after releasing any bindings.
+the clone directly from Rust on both success and failure. Teardown saves the next node before releasing any
+compiled program and freeing the current record. Only after unlocking does it release the template and pipeline.
+The variant and partial-group fixtures use the comparison archive to intercept compilation and inspect the shader.
+
+Rust keeps the planned grid and boxes through submission. Each selected program lends its two timing fields
+until the box finishes, including on failure. Rust reads the last device status and formats the failing slice
+and group estimate before stopping the timer. It releases the acquired texture pins and temporary arrays
+before sending dispatch, texture or failure details to the native log sink.
 
 The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. It reads the sampler
 index only for sampling instructions. A query-only texture contributes dimensions to the parameter block.
@@ -182,16 +187,18 @@ texture slot on format failure. The render trace uses the original sampler befor
 
 Both paths call [shadow acquisition](src/shadow_ffi/acquisition.rs) under the compiler lock. Rust selects
 an entry, runs the [reservation](src/shadow.rs) and publishes any new pin using the actual pooled buffer size.
-Native code records a miss before allocation and counts a reused entry only after pinning succeeds. It retains
-the V3D surfaces and GPU buffer handles. Render can defer a copy until the job needs it. Compute finishes the
-copy before binding its surface and releases only the acquired slots if a later unit fails.
+Rust records a miss before allocation and counts a reused entry only after pinning succeeds. The native pass
+retains the V3D surfaces and GPU buffer handles. Render can defer a copy until the job needs it. Compute finishes
+the copy before binding its surface and releases only the acquired slots if a later unit fails.
 
 [Shadow copies](src/shadow_ffi/transfer.rs) use the same [image layout](../graphics-layout/src/image.rs)
-and [TFU encoder](../graphics-layout/src/transfer.rs) as V3D. A deferred copy reads the retained surfaces
-after pending writers finish. A mip chain synchronizes its source once when required, then submits the
-selected levels in order. A failed queued submission stores a zero receipt. An encoding failure leaves
-that receipt untouched. Both stop the copy at the first failed level. Rust reports a synchronization,
-level or base copy failure before the native adapter records timing.
+and [TFU encoder](../graphics-layout/src/transfer.rs) as V3D. The [render shadow table](src/shadow_ffi/binding.rs)
+supplies the active slots and the count of completed copies for filling, checking receipts and releasing pins.
+A clean hit needs no raster source. For a dirty slot, native code acquires each earlier reader's receipt before
+Rust inspects unpublished views. A storage wait can retire earlier passes, so Rust reads the pinned entry's dirty
+levels after that wait. A mip chain synchronizes its source once when required, then submits selected levels in
+order. A failed queued submission stores a zero receipt. An encoding failure leaves that receipt untouched.
+Both stop the copy at the first failed level. Rust reports the error before recording elapsed time.
 
 [Buffer and shadow lifetime](src/shadow_ffi/storage.rs) is shared by compute, render and pending jobs.
 An eviction immediately removes the entry from lookup. The last reader returns its buffer to the pool.
@@ -203,15 +210,19 @@ available. Native code retains the tables, GPU allocations and device operations
 [Pass creation](src/pass_ffi/start.rs) binds each color and its resolve before reserving a job pool.
 When the pool is full, Rust retires one pending pass and takes a fresh snapshot before trying again.
 Depth and stencil follow reservation. Only stencil uses a tiled surface. The first job keeps the requested
-load actions. Later jobs reload stored samples from the [retained targets](src/pass/targets.rs).
+load actions. Later jobs reload stored samples from the [retained targets](src/pass/targets.rs). A rejected
+allocation needs no unlock. If setup fails after allocation, Rust releases the pass under the compiler lock,
+then unlocks before logging the caller's bounded diagnostic.
 
 Attachments, deferred texture copies and draws share the pass's [buffer wrappers](src/pass_ffi/wrappers.rs).
 The pass owns stable chunks of 128 wrappers. A full head requires a fresh chunk even when a later lookup
 finds the same handle and GPU address. Merging preserves the largest known extent, and any writer or
 required synchronization takes precedence over earlier read-only or unsynchronized uses.
 
-[Draw encoding](src/pass_ffi/draw.rs) reads the current variant after acquiring the compiler lock for each stencil
-subdraw. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
+[Draw encoding](src/pass_ffi/draw.rs) waits for translation before reading published shader fields. Enabled
+stencil output uses one private copy of the draw state, preserving inactive fields and the original client data.
+Rust updates both faces for each subdraw and repeats the translation check during variant selection before
+taking the compiler lock. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
 [upload arena](src/resources.rs). Rust selects a mapped buffer from the pool only when the arena needs another one.
 Native code allocates both UBO tables. Rust attempts the parameter upload even if either allocation failed.
 It publishes the parameter binding after packing and uses the observed attachment and buffer counts in diagnostics.
@@ -256,6 +267,8 @@ and publishes timing and cache updates only after readback. The native adapter r
 command storage, GPU mappings, timestamp queries and backend calls throughout these operations.
 Split diagnostics use the draw and buffer counts saved before mirror preparation. Final encoding failures
 use the current buffer count. Only a failed submission reads the backend status for its error message.
+Rust logs the final job with the pass still live, then releases an unqueued pass under the lock. A shared pass
+remains queued even while the compositor has yet to publish its receipt.
 
 The [pending queue](src/pass_ffi/pending.rs) applies the same [dependency rules](src/resources/retirement.rs)
 to render and compute work. A storage wait finds the newest conflict before retiring jobs in submission order

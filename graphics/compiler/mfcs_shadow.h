@@ -20,76 +20,21 @@ _Static_assert(sizeof(struct pectin_job_view) == 28 && _Alignof(struct pectin_jo
                offsetof(struct pectin_job_view, pitch) == 8 && offsetof(struct pectin_job_view, width) == 12 &&
                offsetof(struct pectin_job_view, height) == 16 && offsetof(struct pectin_job_view, format) == 20 &&
                offsetof(struct pectin_job_view, levels) == 24, "pectin_job_view");
-/* A locked copy borrows the destination and the selected raster levels
- * through the last synchronous callback. A queued submission returns a
- * receipt to store by mip index. Keep the optional receipt array and
- * diagnostic buffer writable and disjoint from all inputs. */
 struct mf_surface;
 struct mf_bo;
-struct mf_miptree;
 struct pectin_render_queue;
-struct pectin_shadow_copy {
-   const struct mf_surface *destination;
-   const struct mf_miptree *tree;
-   const uint32_t *offsets, *pitches;
-   uint64_t *receipts;
-   char *error;
-   size_t capacity;
-   uint32_t width, height, format, levels;
-};
-_Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin_shadow_copy) == 8 &&
-               offsetof(struct pectin_shadow_copy, destination) == 0 && offsetof(struct pectin_shadow_copy, tree) == 8 &&
-               offsetof(struct pectin_shadow_copy, offsets) == 16 && offsetof(struct pectin_shadow_copy, pitches) == 24 &&
-               offsetof(struct pectin_shadow_copy, receipts) == 32 && offsetof(struct pectin_shadow_copy, error) == 40 &&
-               offsetof(struct pectin_shadow_copy, capacity) == 48 && offsetof(struct pectin_shadow_copy, width) == 56 &&
-               offsetof(struct pectin_shadow_copy, height) == 60 && offsetof(struct pectin_shadow_copy, format) == 64 &&
-               offsetof(struct pectin_shadow_copy, levels) == 68, "pectin_shadow_copy");
-/* Under g_lock, lend the copied cursor exclusively. Each slot retains its
- * flag and optional cache pin through fill. The copied state excludes dirty
- * levels, which must be read after waiting for storage. A reader query
- * acquires the receipt. Read the view count only for a zero receipt.
- * Only a pending storage wait can retire readers. No reader pointer or index survives it. */
-struct pectin_access;
 struct shadow_cache_ent;
-struct pectin_copy_state {
-   uint32_t destination, pending, levels;
-   bool ticket, queued_compute, destination_clean, source_clean;
+struct rp_shadow;
+
+/* The compiler lock pins every published slot and both cursors through
+ * release. A copy owns a distinct array of receipts indexed by mip level. */
+struct pectin_pass_shadows {
+   struct rp_shadow *slots;
+   uint32_t *count, *copied;
 };
-struct pectin_copy_slot {
-   struct pectin_copy_state state;
-   bool *needs_copy;
-   struct shadow_cache_ent *entry;
-};
-struct pectin_copy_reader {
-   void *pass;
-   uint64_t receipt;
-   const uint32_t *views;
-};
-_Static_assert(sizeof(struct pectin_copy_reader) == 24 && _Alignof(struct pectin_copy_reader) == 8 &&
-               offsetof(struct pectin_copy_reader, pass) == 0 && offsetof(struct pectin_copy_reader, receipt) == 8 &&
-               offsetof(struct pectin_copy_reader, views) == 16, "pectin_copy_reader");
-struct pectin_copy_ops {
-   struct pectin_copy_slot (*slot)(void *context, uint32_t index);
-   struct pectin_copy_reader (*reader)(uint32_t index);
-   uint32_t (*destination)(void *reader, uint32_t slot);
-   struct pectin_access (*access)(void *context, uint32_t index);
-   struct pectin_shadow_copy (*copy)(void *context, uint32_t index, bool queued, struct mf_surface *source);
-   const struct pectin_render_queue *queue;
-};
-_Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_copy_state) == 4 &&
-               offsetof(struct pectin_copy_state, destination) == 0 && offsetof(struct pectin_copy_state, pending) == 4 &&
-               offsetof(struct pectin_copy_state, levels) == 8 && offsetof(struct pectin_copy_state, ticket) == 12 &&
-               offsetof(struct pectin_copy_state, queued_compute) == 13 &&
-               offsetof(struct pectin_copy_state, destination_clean) == 14 &&
-               offsetof(struct pectin_copy_state, source_clean) == 15, "pectin_copy_state");
-_Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_copy_slot) == 8 &&
-               offsetof(struct pectin_copy_slot, state) == 0 && offsetof(struct pectin_copy_slot, needs_copy) == 16 &&
-               offsetof(struct pectin_copy_slot, entry) == 24, "pectin_copy_slot");
-_Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
-               offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
-               offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, access) == 24 &&
-               offsetof(struct pectin_copy_ops, copy) == 32 && offsetof(struct pectin_copy_ops, queue) == 40,
-               "pectin_copy_ops");
+_Static_assert(sizeof(struct pectin_pass_shadows) == 24 && _Alignof(struct pectin_pass_shadows) == 8 &&
+               offsetof(struct pectin_pass_shadows, slots) == 0 && offsetof(struct pectin_pass_shadows, count) == 8 &&
+               offsetof(struct pectin_pass_shadows, copied) == 16, "pectin_pass_shadows");
 
 struct pectin_bo_pool {
    uint32_t size[RP_BO_POOL_MAX];
@@ -184,9 +129,7 @@ struct pectin_pass_buffers {
 struct pectin_pass_storage {
    const struct pectin_cache_ops *cache;
    struct pectin_pass_buffers (*start)(void *);
-   uint32_t (*count)(void *);
-   struct pectin_shadow_hold (*shadow)(void *, uint32_t);
-   void (*reset)(void *);
+   struct pectin_pass_shadows (*shadows)(void *);
    struct mf_job_pool *const *pools;
    bool *busy;
 };
@@ -196,11 +139,10 @@ _Static_assert(sizeof(struct pectin_pass_buffers) == 72 && _Alignof(struct pecti
                offsetof(struct pectin_pass_buffers, visibility) == 40 && offsetof(struct pectin_pass_buffers, modes) == 48 &&
                offsetof(struct pectin_pass_buffers, pool) == 56 && offsetof(struct pectin_pass_buffers, wrappers) == 64,
                "pectin_pass_buffers");
-_Static_assert(sizeof(struct pectin_pass_storage) == 56 && _Alignof(struct pectin_pass_storage) == 8 &&
+_Static_assert(sizeof(struct pectin_pass_storage) == 40 && _Alignof(struct pectin_pass_storage) == 8 &&
                offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, start) == 8 &&
-               offsetof(struct pectin_pass_storage, count) == 16 && offsetof(struct pectin_pass_storage, shadow) == 24 &&
-               offsetof(struct pectin_pass_storage, reset) == 32 && offsetof(struct pectin_pass_storage, pools) == 40 &&
-               offsetof(struct pectin_pass_storage, busy) == 48, "pectin_pass_storage");
+               offsetof(struct pectin_pass_storage, shadows) == 16 && offsetof(struct pectin_pass_storage, pools) == 24 &&
+               offsetof(struct pectin_pass_storage, busy) == 32, "pectin_pass_storage");
 void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
 
 /* Hold g_lock throughout selection, transfer and publication. Compute

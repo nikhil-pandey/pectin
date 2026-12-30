@@ -114,7 +114,9 @@ pub(crate) enum Cache {
     HasShared,
     Pack,
     Compile,
+    #[cfg(feature = "comparison")]
     Destroy,
+    #[cfg(feature = "comparison")]
     Free,
 }
 
@@ -151,15 +153,16 @@ pub(crate) fn request<'a>(
     perform(Compile, 0)
 }
 
-pub(crate) fn release(
-    mut next: impl FnMut() -> Option<bool>,
-    mut perform: impl FnMut(Cache, u32) -> bool,
+pub(crate) fn release<Entry, Program>(
+    mut next: impl FnMut() -> Option<(Entry, Program, bool)>,
+    mut destroy: impl FnMut(Program),
+    mut free: impl FnMut(Entry),
 ) {
     // Advancing the cursor saves the successor before freeing the record.
-    while let Some(compiled) = next() {
+    while let Some((entry, program, compiled)) = next() {
         if compiled {
-            perform(Cache::Destroy, 0);
+            destroy(program);
         }
-        perform(Cache::Free, 0);
+        free(entry);
     }
 }

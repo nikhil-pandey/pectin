@@ -827,9 +827,7 @@ unsafe extern "C" fn pectin_pipeline_unsampled(
 /// # Safety
 /// Retain the pipeline and exclusive diagnostic and native compile scratch
 /// for every wait, translation and nested compile. Callbacks must not unwind.
-// SAFETY: Sole synchronous translation entry declared in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_ensure(
+pub(crate) unsafe fn ensure(
     ops: &Ops,
     pipeline: Pipeline,
     error: *mut c_char,
@@ -843,6 +841,23 @@ unsafe extern "C" fn pectin_pipeline_ensure(
         size,
     }
     .ensure(ops, job)
+}
+
+/// # Safety
+/// The configuration fixture supplies the same retained pipeline, writable
+/// error span and exclusive scratch as an ordinary draw.
+// SAFETY: Comparison-only synchronous translation entry in mfcs_render.h.
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pipeline_ensure(
+    ops: &Ops,
+    pipeline: Pipeline,
+    error: *mut c_char,
+    size: usize,
+    job: Scratch,
+) -> bool {
+    // SAFETY: The fixture retains every input through translation and waits.
+    unsafe { ensure(ops, pipeline, error, size, job) }
 }
 
 /// # Safety

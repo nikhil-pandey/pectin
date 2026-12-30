@@ -1,5 +1,5 @@
 //! A single locked subdraw. Read client fields individually through raw
-//! pointers, including after native stencil output changes the draw state.
+//! pointers, including after each stencil update to the private draw state.
 
 use super::{Buffers, Native, Step, Textures, VertexLayout, Wrappers};
 use crate::compiler::BUFFERS;
@@ -44,7 +44,8 @@ pub(super) struct State {
     visibility: u32,
     fill_mode: u8,
     provoking_last: u8,
-    other: [MaybeUninit<u8>; 14],
+    other: [MaybeUninit<u8>; 11],
+    stencil_step: u8,
 }
 
 #[repr(C)]
@@ -117,6 +118,7 @@ const _: () = {
     assert!(offset_of!(State, used) == 9728 && offset_of!(State, used_count) == 9736);
     assert!(offset_of!(State, depth_bounds) == 9644 && offset_of!(State, visibility) == 9740);
     assert!(offset_of!(State, fill_mode) == 9744 && offset_of!(State, provoking_last) == 9745);
+    assert!(offset_of!(State, stencil_step) == 9757);
     assert!(size_of::<Draw>() == 80 && align_of::<Draw>() == 8);
     assert!(offset_of!(Draw, primitive) == 0 && offset_of!(Draw, vertex_start) == 4);
     assert!(offset_of!(Draw, vertex_count) == 8 && offset_of!(Draw, instance_count) == 12);
@@ -150,6 +152,55 @@ const _: () = {
     assert!(offset_of!(Inputs, instructions) == 160 && offset_of!(Inputs, first_offset) == 164);
     assert!(offset_of!(Inputs, first_components) == 168 && offset_of!(Inputs, fixed) == 169);
 };
+
+impl super::Recording {
+    /// # Safety
+    /// Supply the complete draw-local state slot and a disjoint, writable
+    /// copy. Only active stencil output requires initialized face fields.
+    pub(super) unsafe fn prepare_stencil(&self, batch: &mut super::Batch) {
+        // SAFETY: The caller retains the original state through the draw.
+        let state = unsafe { *self.state };
+        // SAFETY: A shader with stencil output reads the enable flag first.
+        batch.stencil = batch.stencil && unsafe { (*state).stencil_enabled != 0 };
+        if !batch.stencil {
+            return;
+        }
+        // SAFETY: Preserve every byte, including inactive fields, without
+        // interpreting the full state. The private copy outlives all subdraws.
+        unsafe {
+            state.copy_to_nonoverlapping(self.stencil, 1);
+            let front = (*state).stencil_front.as_ptr();
+            let back = (*state).stencil_back.as_ptr();
+            batch.front_compare = (*front).compare;
+            batch.back_compare = (*back).compare;
+            batch.front_pass = (*front).pass;
+            batch.back_pass = (*back).pass;
+            batch.depth_compare = (*state).depth_compare;
+            batch.depth_bounds = (*state).depth_bounds != 0;
+            batch.front_mask = (*front).write_mask;
+            batch.back_mask = (*back).write_mask;
+            batch.depth_write = (*state).depth_write != 0;
+            *self.state = self.stencil;
+        }
+    }
+
+    /// # Safety
+    /// Only call for a copied stencil state, between subdraws with no
+    /// outstanding borrows of its fields. The client state stays immutable.
+    pub(super) unsafe fn apply_stencil(&self, step: crate::render::StencilStep) {
+        let state = self.stencil;
+        // SAFETY: The copy is exclusive to the encoder. Both faces start
+        // with the client's initial masks and operations.
+        unsafe {
+            (*state).stencil_step = step.number;
+            (*state).stencil_ref_back = step.reference.into();
+            (*state).stencil_ref_front = step.reference.into();
+            (*state).depth_write = step.depth_write;
+            (*(*state).stencil_front.as_mut_ptr()).write_mask = step.front;
+            (*(*state).stencil_back.as_mut_ptr()).write_mask = step.back;
+        }
+    }
+}
 
 // Only constructed from the locked inputs callback, after the variant
 // is bound. Drop the entire view before Finish releases the draw tables.
@@ -222,6 +273,11 @@ impl Frame {
                 self.encoded =
                     unsafe { super::v3d::encode_compiler_draw(recording.job, recording.draw) };
                 self.encoded.is_some().into()
+            }
+            Step::MarkWrite => {
+                // SAFETY: The successful draw owns this pass under the compiler lock.
+                unsafe { *native.recording.writes = true };
+                1
             }
             Step::BoundsSlot => {
                 // SAFETY: Sample the locked pass after encoding. Only a

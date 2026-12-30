@@ -4,19 +4,16 @@
 use crate::render::draw::{trace, trace_size};
 use crate::shadow::Transfers;
 use core::ffi::c_char;
-use core::mem::offset_of;
-use pectin_graphics_layout::image::Miptree;
+use pectin_graphics_layout::image::{MAX_LEVELS, Miptree};
 use pectin_graphics_layout::transfer::{Surface, miptree_surface, raster_surface, transfer};
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
 
-#[repr(C)]
-pub(super) struct Projection {
-    pub(super) destination: *const Surface,
-    pub(super) tree: *const Miptree,
-    pub(super) offsets: *const u32,
-    pub(super) pitches: *const u32,
-    pub(super) receipts: *mut u64,
+pub(super) struct Projection<'a> {
+    pub(super) destination: &'a Surface,
+    pub(super) tree: &'a Miptree,
+    pub(super) offsets: &'a [u32; MAX_LEVELS],
+    pub(super) pitches: &'a [u32; MAX_LEVELS],
     pub(super) error: *mut c_char,
     pub(super) capacity: usize,
     pub(super) width: u32,
@@ -25,17 +22,7 @@ pub(super) struct Projection {
     pub(super) levels: u32,
 }
 
-const _: () = {
-    assert!(size_of::<Projection>() == 72 && align_of::<Projection>() == 8);
-    assert!(offset_of!(Projection, destination) == 0 && offset_of!(Projection, tree) == 8);
-    assert!(offset_of!(Projection, offsets) == 16 && offset_of!(Projection, pitches) == 24);
-    assert!(offset_of!(Projection, receipts) == 32 && offset_of!(Projection, error) == 40);
-    assert!(offset_of!(Projection, capacity) == 48 && offset_of!(Projection, width) == 56);
-    assert!(offset_of!(Projection, height) == 60 && offset_of!(Projection, format) == 64);
-    assert!(offset_of!(Projection, levels) == 68);
-};
-
-impl Projection {
+impl Projection<'_> {
     fn trace(&self, offset: u32, handle: u32, clean: bool) {
         trace(|dst| {
             write!(
@@ -56,7 +43,13 @@ impl Projection {
     /// pitches for the selected levels. Queued copies lend exclusive
     /// receipt slots indexed by level. The diagnostic output is separate.
     /// Synchronous callbacks may not retain the submission or metadata.
-    pub(super) unsafe fn run(&self, queue: &v3d::RenderQueue, source: &Surface, mask: u32) -> bool {
+    pub(super) unsafe fn run(
+        &self,
+        queue: &v3d::RenderQueue,
+        source: &Surface,
+        mask: u32,
+        mut receipts: Option<&mut [u64; MAX_LEVELS]>,
+    ) -> bool {
         if v3d::tracing() && trace_size(self.width, self.height) {
             // SAFETY: The locked copy retains its source BO during tracing.
             unsafe { self.trace(source.offset, (*source.bo).handle, (*source.bo).no_sync) };
@@ -86,7 +79,9 @@ impl Projection {
             },
             // SAFETY: The plan selects only initialized levels of this
             // pinned copy. Each submit returns before the next callback.
-            |level, chain| unsafe { self.submit(queue, source, level, chain) },
+            |level, chain| unsafe {
+                self.submit(queue, source, level, chain, receipts.as_deref_mut())
+            },
         );
         v3d::record_shadow_tfu(v3d::now_ns().wrapping_sub(start));
         ok
@@ -101,13 +96,12 @@ impl Projection {
         source: &Surface,
         level: u32,
         chain: bool,
+        receipts: Option<&mut [u64; MAX_LEVELS]>,
     ) -> bool {
-        // SAFETY: A new allocation or retained entry owns this surface.
-        let destination = unsafe { &*self.destination };
+        let destination = self.destination;
         let (src, dst) = if chain {
-            // SAFETY: A chain retains a complete initialized mip tree.
-            let tree = unsafe { &*self.tree };
-            let Some(dst) = miptree_surface(tree, destination.bo, 0, level, destination.format)
+            let Some(dst) =
+                miptree_surface(self.tree, destination.bo, 0, level, destination.format)
             else {
                 // SAFETY: Rejected native surface construction produced a
                 // zero-sized destination. Report it without reading a BO.
@@ -115,8 +109,7 @@ impl Projection {
                 return false;
             };
             let index = level as usize;
-            // SAFETY: Only selected levels require a raster offset and pitch.
-            let (offset, pitch) = unsafe { (*self.offsets.add(index), *self.pitches.add(index)) };
+            let (offset, pitch) = (self.offsets[index], self.pitches[index]);
             let src = raster_surface(
                 source.bo,
                 offset,
@@ -139,13 +132,12 @@ impl Projection {
             if chain && tfu.submit.bo_handles[1] != 0 {
                 tfu.submit.bo_pre_nosync_mask |= 1 << 1;
             }
-            let queued = !self.receipts.is_null();
             // SAFETY: The native backend copies this complete request.
-            let receipt = unsafe { queue.transfer(&tfu.submit, queued) };
-            if queued {
-                // SAFETY: Store even a zero receipt from a failed submission.
+            let receipt = unsafe { queue.transfer(&tfu.submit, receipts.is_some()) };
+            if let Some(receipts) = receipts {
+                // Store even a zero receipt from a failed submission.
                 // Rejected encodings leave the slot untouched.
-                unsafe { self.receipts.add(level as usize).write(receipt) };
+                receipts[level as usize] = receipt;
             }
             if receipt != 0 {
                 return true;

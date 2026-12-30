@@ -211,10 +211,6 @@ struct pectin_chunk {
    const struct mf_bo *bindings;
    uint32_t count;
 };
-struct pectin_pending_copy {
-   uint64_t *receipts;
-   uint32_t levels, handle;
-};
 struct pectin_cache_targets {
    const struct mf_rt_target (*colors)[8];
    uint32_t count, sid;
@@ -299,8 +295,6 @@ struct pectin_pending_ops {
    struct pectin_chunk (*chunk)(void *, const void *previous, bool waits);
    pectin_retire_step perform;
    const struct pectin_pass_storage *storage;
-   uint32_t (*copied)(void *);
-   struct pectin_pending_copy (*transfer)(void *, uint32_t index);
    const struct pectin_render_queue *queue;
    struct pectin_cache_targets (*targets)(void *);
    struct pectin_damage (*damage)(void *);
@@ -309,17 +303,14 @@ struct pectin_pending_ops {
 };
 _Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk, bindings) == 8 &&
                offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
-_Static_assert(sizeof(struct pectin_pending_copy) == 16 && offsetof(struct pectin_pending_copy, levels) == 8 &&
-               offsetof(struct pectin_pending_copy, handle) == 12 && MFCS_MAX_LEVELS == 15, "pectin_pending_copy");
-_Static_assert(sizeof(struct pectin_pending_ops) == 112 && _Alignof(struct pectin_pending_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_pending_ops) == 96 && _Alignof(struct pectin_pending_ops) == 8 &&
                offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
                offsetof(struct pectin_pending_ops, at) == 16 && offsetof(struct pectin_pending_ops, output) == 24 &&
                offsetof(struct pectin_pending_ops, chunk) == 32 && offsetof(struct pectin_pending_ops, perform) == 40 &&
-               offsetof(struct pectin_pending_ops, storage) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
-               offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, queue) == 72 &&
-               offsetof(struct pectin_pending_ops, targets) == 80 && offsetof(struct pectin_pending_ops, damage) == 88 &&
-               offsetof(struct pectin_pending_ops, outstanding) == 96 &&
-               offsetof(struct pectin_pending_ops, submission) == 104,
+               offsetof(struct pectin_pending_ops, storage) == 48 && offsetof(struct pectin_pending_ops, queue) == 56 &&
+               offsetof(struct pectin_pending_ops, targets) == 64 && offsetof(struct pectin_pending_ops, damage) == 72 &&
+               offsetof(struct pectin_pending_ops, outstanding) == 80 &&
+               offsetof(struct pectin_pending_ops, submission) == 88,
                "pectin_pending_ops");
 void pectin_pending_drain(const struct pectin_pending_ops *ops, const void *ticket);
 void pectin_pending_wait(const struct pectin_pending_ops *ops, struct pectin_access access);
@@ -478,6 +469,8 @@ struct pectin_begin_ops {
    const struct pectin_pending_ops *pending;
    struct pectin_pool_snapshot (*snapshot)(void *);
    struct pectin_job_targets (*targets)(void *pass);
+   void (*unlock)(void);
+   void (*log)(const char *, ...);
 };
 _Static_assert(sizeof(struct pectin_begin_view) == 48 && _Alignof(struct pectin_begin_view) == 8 &&
                offsetof(struct pectin_begin_view, pass) == 40 &&
@@ -488,12 +481,15 @@ _Static_assert(sizeof(struct pectin_pool_snapshot) == 40 && _Alignof(struct pect
                offsetof(struct pectin_pool_snapshot, pools) == 0 && offsetof(struct pectin_pool_snapshot, busy) == 8 &&
                offsetof(struct pectin_pool_snapshot, device) == 16 && offsetof(struct pectin_pool_snapshot, calloc) == 24 &&
                offsetof(struct pectin_pool_snapshot, window_server) == 32, "pectin_pool_snapshot");
-_Static_assert(sizeof(struct pectin_begin_ops) == 32 && _Alignof(struct pectin_begin_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_begin_ops) == 48 && _Alignof(struct pectin_begin_ops) == 8 &&
                offsetof(struct pectin_begin_ops, allocate) == 0 && offsetof(struct pectin_begin_ops, pending) == 8 &&
-               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, targets) == 24,
+               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, targets) == 24 &&
+               offsetof(struct pectin_begin_ops, unlock) == 32 && offsetof(struct pectin_begin_ops, log) == 40,
                "pectin_begin_ops");
-struct pectin_pass_diagnostic pectin_begin_pass(
-   const struct mfrp_pass_desc *descriptor, void *context, const struct pectin_begin_ops *ops);
+/* A successful allocation takes the lock. Rust commits or releases the
+ * pass before unlocking. Only a committed pass is returned. */
+struct mfrp_pass *pectin_begin_pass(bool ready, const struct mfrp_pass_desc *descriptor, void *context,
+                                    const struct pectin_begin_ops *ops, char *error, size_t size);
 
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
@@ -520,9 +516,22 @@ struct pectin_stencil_layout pectin_stencil_layout(uint32_t width, uint32_t heig
  * disjoint depth/stencil slots. Allocation uses separate scratch slots.
  * Mapped visibility blocks are synchronized before publication. Only
  * active results are touched and accumulation needs initialized bytes. */
-struct pectin_copy_cursor {
-   uint32_t *copied;
-   uint32_t count;
+/* Only unpublished readers expose active shadow views. The native reader
+ * acquires the receipt before Rust consults the view count or the slots. */
+struct rp_shadow;
+struct pectin_copy_status {
+   uint32_t pending;
+   bool ticket, queued_compute;
+};
+struct pectin_copy_reader {
+   void *pass;
+   uint64_t receipt;
+   const uint32_t *views;
+   const struct rp_shadow *slots;
+};
+struct pectin_copy_ops {
+   struct pectin_copy_status (*status)(void *pass);
+   struct pectin_copy_reader (*reader)(uint32_t index);
 };
 struct pectin_share {
    const void *surface;
@@ -605,8 +614,7 @@ struct pectin_completion_ops {
 #else
    void (*submit)(struct mfrp_pass *);
 #endif
-   struct pectin_copy_cursor (*cursor)(void *);
-   const struct pectin_copy_ops *copies;
+   struct pectin_copy_ops copies;
    struct pectin_share (*share)(void *);
    struct pectin_queue (*queue)(void *);
    const struct pectin_pending_ops *pending;
@@ -623,8 +631,16 @@ struct pectin_completion_ops {
    uint32_t (*last_status)(void);
    void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_copy_cursor) == 16 && offsetof(struct pectin_copy_cursor, count) == 8,
-               "pectin_copy_cursor");
+_Static_assert(sizeof(struct pectin_copy_status) == 8 && _Alignof(struct pectin_copy_status) == 4 &&
+               offsetof(struct pectin_copy_status, pending) == 0 && offsetof(struct pectin_copy_status, ticket) == 4 &&
+               offsetof(struct pectin_copy_status, queued_compute) == 5, "pectin_copy_status");
+_Static_assert(sizeof(struct pectin_copy_reader) == 32 && _Alignof(struct pectin_copy_reader) == 8 &&
+               offsetof(struct pectin_copy_reader, pass) == 0 && offsetof(struct pectin_copy_reader, receipt) == 8 &&
+               offsetof(struct pectin_copy_reader, views) == 16 && offsetof(struct pectin_copy_reader, slots) == 24,
+               "pectin_copy_reader");
+_Static_assert(sizeof(struct pectin_copy_ops) == 16 && _Alignof(struct pectin_copy_ops) == 8 &&
+               offsetof(struct pectin_copy_ops, status) == 0 && offsetof(struct pectin_copy_ops, reader) == 8,
+               "pectin_copy_ops");
 _Static_assert(sizeof(struct pectin_share) == 16 && _Alignof(struct pectin_share) == 8 &&
                offsetof(struct pectin_share, surface) == 0 && offsetof(struct pectin_share, writes_memory) == 8 &&
                offsetof(struct pectin_share, failed) == 9,
@@ -652,7 +668,7 @@ _Static_assert(sizeof(struct pectin_visibility) == 32 && _Alignof(struct pectin_
                "pectin_visibility");
 _Static_assert(sizeof(struct pectin_completion_ops) == 152 && _Alignof(struct pectin_completion_ops) == 8 &&
                offsetof(struct pectin_completion_ops, prepare) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
-               offsetof(struct pectin_completion_ops, cursor) == 16 && offsetof(struct pectin_completion_ops, copies) == 24 &&
+               offsetof(struct pectin_completion_ops, copies) == 16 &&
                offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
                offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, recording) == 56 &&
                offsetof(struct pectin_completion_ops, publish) == 64 && offsetof(struct pectin_completion_ops, preserve) == 72 &&
@@ -665,6 +681,7 @@ _Static_assert(sizeof(struct pectin_completion_ops) == 152 && _Alignof(struct pe
                offsetof(struct pectin_completion_ops, last_status) == 136 &&
                offsetof(struct pectin_completion_ops, log) == 144, "pectin_completion_ops");
 
+/* Consumes the locked pass. Only pending jobs keep their storage. */
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
 /* The pass remains locked through all callbacks and the final state update.
  * Read draws before splitting. The callback can replace the active job. */

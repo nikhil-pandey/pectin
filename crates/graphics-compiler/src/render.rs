@@ -647,11 +647,11 @@ impl ShaderIo {
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub(crate) struct StencilStep {
-    number: u8,
-    reference: u8,
-    depth_write: u8,
-    front: u8,
-    back: u8,
+    pub(crate) number: u8,
+    pub(crate) reference: u8,
+    pub(crate) depth_write: u8,
+    pub(crate) front: u8,
+    pub(crate) back: u8,
 }
 
 #[repr(C)]
@@ -698,12 +698,12 @@ const _: () = {
 
 #[repr(C)]
 pub struct MetalStencil {
-    compare: u8,
+    pub(crate) compare: u8,
     fail: u8,
     depth_fail: u8,
-    pass: u8,
+    pub(crate) pass: u8,
     read_mask: u8,
-    write_mask: u8,
+    pub(crate) write_mask: u8,
 }
 
 #[repr(C)]

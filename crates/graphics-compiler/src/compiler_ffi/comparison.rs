@@ -1,10 +1,10 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
-use super::{CacheStep, NextVariant, Plan, VariantKey, cache};
 use super::{JobView, Launch, Locked, Outcome, Size, Submit, Usage, compiler, variant};
-use crate::compiler::Access;
+use super::{VariantKey, cache};
 use crate::compiler::pipeline;
 use crate::compiler::variant::{Step, Variant};
+use crate::compiler::{Access, Plan};
 use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
@@ -346,6 +346,38 @@ unsafe extern "C" fn pectin_cs_buffer(
     written: bool,
 ) -> compiler::BufferBinding {
     scratch.bind(bytes, client, offset, size, used, written)
+}
+
+type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
+type CacheStep = unsafe extern "C" fn(*mut c_void, pipeline::Cache, u32) -> bool;
+
+/// # Safety
+/// Supply an exclusive cursor over the live, acyclic list. Advance before
+/// releasing the selected record. Neither callback may retain the temporary
+/// status pointer, unwind or reenter the compiler.
+// SAFETY: Sole implementation of pectin_cs_release_variants in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_release_variants(
+    context: *mut c_void,
+    next: NextVariant,
+    perform: CacheStep,
+) {
+    pipeline::release(
+        || {
+            let mut compiled = false;
+            // SAFETY: The fixture owns the cursor and saves the successor.
+            let key = unsafe { next(context, &mut compiled) };
+            (!key.is_null()).then_some(((), (), compiled))
+        },
+        |()| {
+            // SAFETY: This successful node is still the selected record.
+            unsafe { perform(context, pipeline::Cache::Destroy, 0) };
+        },
+        |()| {
+            // SAFETY: The fixture can now free its selected record.
+            unsafe { perform(context, pipeline::Cache::Free, 0) };
+        },
+    );
 }
 
 /// # Safety

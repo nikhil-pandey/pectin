@@ -20,13 +20,6 @@ struct Chunk {
 }
 
 #[repr(C)]
-struct Transfer {
-    receipts: *mut [u64; 15],
-    levels: u32,
-    handle: u32,
-}
-
-#[repr(C)]
 struct Targets {
     colors: *const [Color; 8],
     count: u32,
@@ -177,9 +170,7 @@ pub(crate) struct Ops {
     output: unsafe extern "C" fn(u32) -> u32,
     chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
     perform: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
-    storage: &'static PassOps,
-    copied: unsafe extern "C" fn(*mut c_void) -> u32,
-    transfer: unsafe extern "C" fn(*mut c_void, u32) -> Transfer,
+    pub(super) storage: &'static PassOps,
     queue: &'static RenderQueue,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
     damage: unsafe extern "C" fn(*mut c_void) -> Damage,
@@ -193,24 +184,18 @@ const _: () = {
             && offset_of!(Chunk, bindings) == 8
             && offset_of!(Chunk, count) == 16
     );
-    assert!(
-        size_of::<Transfer>() == 16
-            && offset_of!(Transfer, levels) == 8
-            && offset_of!(Transfer, handle) == 12
-    );
     assert!(size_of::<Targets>() == 16 && align_of::<Targets>() == 8);
     assert!(offset_of!(Targets, colors) == 0 && offset_of!(Targets, count) == 8);
     assert!(offset_of!(Targets, sid) == 12);
     assert!(size_of::<Submission>() == 16 && align_of::<Submission>() == 8);
     assert!(offset_of!(Submission, commands) == 0 && offset_of!(Submission, post) == 8);
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 96 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
     assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
     assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
-    assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, copied) == 56);
-    assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, queue) == 72);
-    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, damage) == 88);
-    assert!(offset_of!(Ops, outstanding) == 96 && offset_of!(Ops, submission) == 104);
+    assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, queue) == 56);
+    assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, damage) == 72);
+    assert!(offset_of!(Ops, outstanding) == 80 && offset_of!(Ops, submission) == 88);
 };
 
 #[derive(Clone, Copy)]
@@ -250,7 +235,7 @@ impl<'a> Pending<'a> {
         unsafe { (self.0.count)() }
     }
 
-    pub(super) fn queue(self) -> &'a RenderQueue {
+    pub(crate) fn queue(self) -> &'a RenderQueue {
         self.0.queue
     }
 
@@ -395,24 +380,9 @@ impl Pass<'_> {
     }
 
     pub(super) fn copies(&self) -> bool {
-        let ops = self.pending.0;
-        // SAFETY: The pass retains the entire initialized shadow prefix.
-        let count = unsafe { (ops.copied)(self.context) };
-        let mut ok = true;
-        for index in 0..count {
-            // SAFETY: No other access to this shadow's 15 receipt slots
-            // occurs during waits or cache invalidations.
-            let transfer = unsafe { (ops.transfer)(self.context, index) };
-            ok &= retirement::copies(
-                // SAFETY: Each shadow owns an exclusive aligned receipt array.
-                unsafe { &mut *transfer.receipts },
-                transfer.levels,
-                // SAFETY: Wait only on a published copy receipt.
-                |sequence| unsafe { ops.queue.wait(sequence) },
-                || self.pending.cache().invalidate(transfer.handle, 0),
-            );
-        }
-        ok
+        // SAFETY: The locked recording or retiring pass retains every
+        // completed copy through receipt checks and cache invalidations.
+        unsafe { (self.pending.0.storage.shadows)(self.context).finish(self.pending) }
     }
 
     pub(super) fn mark(&self, ok: bool) {

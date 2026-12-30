@@ -25,6 +25,7 @@ struct pectin_access;
  * An explicit backend replaces the borrowed connection and retains its ops. */
 struct mf_backend_ops;
 struct mf_bo;
+struct mf_iokit;
 struct pectin_cs_backend {
    const struct mf_backend_ops *ops;
    void *backend;
@@ -32,16 +33,20 @@ struct pectin_cs_backend {
    struct mf_bo **scratch;
    uint32_t conn;
    bool supplied;
+   bool *initialized, *ready;
+   FILE **stream;
+   struct mf_iokit **client;
+   const struct mf_backend_ops *iokit;
 };
-_Static_assert(sizeof(struct pectin_cs_backend) == 40 && _Alignof(struct pectin_cs_backend) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_backend) == 80 && _Alignof(struct pectin_cs_backend) == 8 &&
                offsetof(struct pectin_cs_backend, ops) == 0 && offsetof(struct pectin_cs_backend, backend) == 8 &&
                offsetof(struct pectin_cs_backend, device) == 16 && offsetof(struct pectin_cs_backend, scratch) == 24 &&
-               offsetof(struct pectin_cs_backend, conn) == 32 && offsetof(struct pectin_cs_backend, supplied) == 36,
-               "pectin_cs_backend");
-bool pectin_cs_initialize(const struct pectin_cs_backend *, bool initialized, bool ready,
-                          FILE *(*begin)(const struct pectin_cs_backend *),
-                          void (*publish)(const struct pectin_cs_backend *, bool),
-                          void (*scratch_failed)(void), void (*cache)(bool), const struct pectin_pending_ops *);
+               offsetof(struct pectin_cs_backend, conn) == 32 && offsetof(struct pectin_cs_backend, supplied) == 36 &&
+               offsetof(struct pectin_cs_backend, initialized) == 40 && offsetof(struct pectin_cs_backend, ready) == 48 &&
+               offsetof(struct pectin_cs_backend, stream) == 56 && offsetof(struct pectin_cs_backend, client) == 64 &&
+               offsetof(struct pectin_cs_backend, iokit) == 72, "pectin_cs_backend");
+bool pectin_cs_initialize(const struct pectin_cs_backend *, void (*log)(const char *, ...),
+                          const struct pectin_pending_ops *);
 
 enum {
    PECTIN_CS_QUERY, PECTIN_CS_FETCH, PECTIN_CS_SAMPLE, PECTIN_CS_BUFFER_READ, PECTIN_CS_BUFFER_WRITE,
@@ -147,7 +152,7 @@ enum {
 
 /* All callbacks are synchronous. Only translation acquires the compiler
  * lock during creation. The scan reports a barrier in a loop. The live
- * kernel name is NUL-terminated. Dump borrows the path synchronously. */
+ * kernel name is NUL-terminated. Keep the bitcode live through translation. */
 enum {
    CS_PIPELINE_NO_BACKEND, CS_PIPELINE_DUMP, CS_PIPELINE_ALLOCATE, CS_PIPELINE_TRANSLATE,
    CS_PIPELINE_IS_KERNEL, CS_PIPELINE_WRONG_STAGE, CS_PIPELINE_RELEASE_SHADER, CS_PIPELINE_FREE,
@@ -156,6 +161,28 @@ enum {
 struct pectin_cs_analysis;
 struct pectin_air_stage;
 struct mfcs_pipeline;
+struct mf_air_constants;
+/* Supply either a packed AIR table or selected words or raw rows. */
+struct pectin_cs_constants {
+   const struct mf_air_constants *packed;
+   const uint64_t *set;
+   const void *values;
+   bool raw;
+};
+_Static_assert(sizeof(struct pectin_cs_constants) == 32 && _Alignof(struct pectin_cs_constants) == 8 &&
+               offsetof(struct pectin_cs_constants, packed) == 0 && offsetof(struct pectin_cs_constants, set) == 8 &&
+               offsetof(struct pectin_cs_constants, values) == 16 && offsetof(struct pectin_cs_constants, raw) == 24,
+               "compute constant inputs");
+struct pectin_cs_source {
+   const void *bitcode;
+   size_t size;
+   const char *name;
+   struct pectin_cs_constants inputs;
+};
+_Static_assert(sizeof(struct pectin_cs_source) == 56 && _Alignof(struct pectin_cs_source) == 8 &&
+               offsetof(struct pectin_cs_source, bitcode) == 0 && offsetof(struct pectin_cs_source, size) == 8 &&
+               offsetof(struct pectin_cs_source, name) == 16 && offsetof(struct pectin_cs_source, inputs) == 24,
+               "compute source");
 struct pectin_cs_template {
    char *name;
    void *shader;
@@ -168,29 +195,29 @@ _Static_assert(sizeof(struct pectin_cs_template) == 40 && _Alignof(struct pectin
                offsetof(struct pectin_cs_template, instructions) == 28 && offsetof(struct pectin_cs_template, buffers) == 32 &&
                offsetof(struct pectin_cs_template, samplers) == 36, "compute template");
 struct pectin_cs_creation {
-   void (*dump)(void *, const char *);
+   FILE **stream;
    struct mfcs_pipeline *(*allocate)(void *);
-   struct pectin_air_stage (*begin)(void *);
+   struct pectin_air_stage (*begin)(void *, const struct mf_air_constants *);
    void (*end)(void);
    struct pectin_cs_template (*fields)(struct mfcs_pipeline *);
    const struct pectin_cs_analysis *analysis;
-   void (*print)(void *);
+   void (*print)(struct nir_shader *, FILE *);
    void (*log)(const char *, ...);
 };
 _Static_assert(sizeof(struct pectin_cs_creation) == 64 && _Alignof(struct pectin_cs_creation) == 8 &&
-               offsetof(struct pectin_cs_creation, dump) == 0 && offsetof(struct pectin_cs_creation, allocate) == 8 &&
+               offsetof(struct pectin_cs_creation, stream) == 0 && offsetof(struct pectin_cs_creation, allocate) == 8 &&
                offsetof(struct pectin_cs_creation, begin) == 16 && offsetof(struct pectin_cs_creation, end) == 24 &&
                offsetof(struct pectin_cs_creation, fields) == 32 && offsetof(struct pectin_cs_creation, analysis) == 40 &&
                offsetof(struct pectin_cs_creation, print) == 48 && offsetof(struct pectin_cs_creation, log) == 56,
                "compute creation");
-bool pectin_cs_create(bool ready, void *context, const char *name, char *error, size_t size,
-                      const struct pectin_cs_creation *);
+struct mfcs_pipeline *pectin_cs_create(bool ready, void *context, const struct pectin_cs_source *,
+                                       char *error, size_t size, const struct pectin_cs_creation *);
 #ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_test_cs_create(bool ready, void *context, bool (*perform)(void *, uint8_t));
 #endif
 
-/* Walk a pipeline's private list under the compiler lock. The cursor saves
- * the successor before returning a live, fully initialized key or NULL.
+/* Rust walks the private list under the compiler lock, reading the
+ * successor before releasing each node during teardown.
  * Lookups keep keys immutable. Teardown frees each record after advancing.
  * The allocator copies the immutable key. Rust links the variant before
  * lowering. Compile consumes the NIR clone on either outcome. */
@@ -199,10 +226,23 @@ enum {
    CS_CACHE_PREVIOUS_FAILURE, CS_CACHE_INSERT, CS_CACHE_LOWER, CS_CACHE_DISCARD,
    CS_CACHE_HAS_SHARED, CS_CACHE_PACK, CS_CACHE_COMPILE, CS_CACHE_DESTROY, CS_CACHE_FREE,
 };
+#ifdef PECTIN_COMPILER_COMPARISON
 typedef const uint8_t *(*pectin_cs_next_variant)(void *, bool *compiled);
 typedef bool (*pectin_cs_cache_step)(void *, uint8_t step, uint32_t argument);
+#endif
 struct variant;
 struct variant_key;
+struct pectin_cs_node {
+   struct variant *next;
+   const struct variant_key *key;
+   struct mf_compute_pipeline *program;
+   bool compiled;
+};
+_Static_assert(sizeof(struct pectin_cs_node) == 32 && _Alignof(struct pectin_cs_node) == 8 &&
+               offsetof(struct pectin_cs_node, next) == 0 && offsetof(struct pectin_cs_node, key) == 8 &&
+               offsetof(struct pectin_cs_node, program) == 16 && offsetof(struct pectin_cs_node, compiled) == 24,
+               "compute cache node");
+typedef struct pectin_cs_node (*pectin_cs_inspect)(struct variant *);
 /* Begin one box at a time under the lock. The cursor may only read the
  * temporary key during this request. Current is its selected list node.
  * Output is a separate exclusive slot for the resolved node or NULL. */
@@ -249,7 +289,7 @@ _Static_assert(sizeof(struct pectin_cs_target) == 48 && _Alignof(struct pectin_c
 struct pectin_cs_passes;
 struct pectin_nir_pass;
 struct pectin_cs_cache_ops {
-   pectin_cs_next_variant next;
+   pectin_cs_inspect inspect;
    struct pectin_cs_entry (*allocate)(void *);
    struct pectin_cs_program (*describe)(void *);
    void (*apply)(void *, struct pectin_cs_step, uint32_t shared_bytes);
@@ -277,15 +317,15 @@ _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
 _Static_assert(sizeof(struct pectin_cs_cache_ops) == 88 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, next) == 0 && offsetof(struct pectin_cs_cache_ops, allocate) == 8 &&
+               offsetof(struct pectin_cs_cache_ops, inspect) == 0 && offsetof(struct pectin_cs_cache_ops, allocate) == 8 &&
                offsetof(struct pectin_cs_cache_ops, describe) == 16 && offsetof(struct pectin_cs_cache_ops, apply) == 24 &&
                offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40 &&
                offsetof(struct pectin_cs_cache_ops, passes) == 48 && offsetof(struct pectin_cs_cache_ops, target) == 56 &&
                offsetof(struct pectin_cs_cache_ops, open) == 64 && offsetof(struct pectin_cs_cache_ops, lower) == 72 &&
                offsetof(struct pectin_cs_cache_ops, log) == 80,
                "pectin_cs_cache_ops");
-void pectin_cs_retire_variants(void *context, pectin_cs_next_variant next, void *device,
-                               void *(*pipeline)(void *), void (*release)(void *));
+void pectin_cs_destroy(struct mfcs_pipeline *, struct variant *head, struct nir_shader *shader, struct mf_device *,
+                       pectin_cs_inspect inspect, void (*unlock)(void), void (*release_shader)(void *));
 #ifdef PECTIN_COMPILER_COMPARISON
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 #endif
@@ -360,6 +400,7 @@ cs_size(const uint32_t dims[3])
 
 /* The caller owns the context. Each synchronous submission reports elapsed time on success. */
 typedef bool (*pectin_cs_submit)(void *context, struct pectin_cs_slice slice, uint64_t *us);
+#ifdef PECTIN_COMPILER_COMPARISON
 struct pectin_cs_launch {
    struct pectin_cs_box region;
    struct pectin_cs_size physical;
@@ -377,6 +418,7 @@ _Static_assert(sizeof(struct pectin_cs_launch) == 104 && _Alignof(struct pectin_
                offsetof(struct pectin_cs_launch, submit) == 80 && offsetof(struct pectin_cs_launch, device) == 88 &&
                offsetof(struct pectin_cs_launch, last_us) == 96,
                "pectin_cs_launch");
+#endif
 
 /* Run compiled boxes synchronously under the compiler lock. The shadow
  * count includes only successfully acquired references, even on failure. */
@@ -387,12 +429,11 @@ enum {
  * counts through the first zero before accessing other dimensions. Project
  * inputs only for a valid plan. Supply a fully initialized AIR record
  * and only active binding lengths. Stage data follows the pectin_cs_stage_key contract.
- * All callbacks are synchronous. Lock borrows the plan until unlock, which
- * clears it and reports any native diagnostic. Only active validated
+ * All callbacks are synchronous. Lend disjoint diagnostic storage (at
+ * least one writable byte) through unlock. Only active validated
  * storage slots receive a byte span and are bound to the dispatch. */
 struct mfcs_texture;
 struct mfcs_sampler;
-struct pectin_pass_diagnostic;
 struct mfcs_bindings;
 struct pectin_cs_inputs {
    struct pectin_image_block block;
@@ -418,12 +459,11 @@ _Static_assert(sizeof(struct pectin_cs_locked) == 40 && _Alignof(struct pectin_c
                offsetof(struct pectin_cs_locked, queued) == 38, "pectin_cs_locked");
 
 /* After preparation, lend exclusive scratch (65536 bytes), the native
- * dispatch and 47 BO wrappers under the compiler lock. The grid, descriptor
+ * dispatch and 47 BO wrappers under the compiler lock. The descriptor
  * tables, fetch masks, keys and compiled unit prefix remain live. Rust
  * initializes the first 1128 words before uploading setBytes data. */
 struct pectin_cs_resources {
    uint32_t *words;
-   const uint32_t *grid;
    const struct mfcs_texture *textures;
    const struct mfcs_buffer *buffers;
    const struct sampler_key *samplers;
@@ -438,47 +478,59 @@ struct pectin_cs_resources {
    char *error;
    size_t capacity;
 };
-_Static_assert(sizeof(struct pectin_cs_resources) == 120 && _Alignof(struct pectin_cs_resources) == 8 &&
-               offsetof(struct pectin_cs_resources, words) == 0 && offsetof(struct pectin_cs_resources, grid) == 8 &&
-               offsetof(struct pectin_cs_resources, textures) == 16 && offsetof(struct pectin_cs_resources, buffers) == 24 &&
-               offsetof(struct pectin_cs_resources, samplers) == 32 && offsetof(struct pectin_cs_resources, swizzles) == 40 &&
-               offsetof(struct pectin_cs_resources, units) == 48 && offsetof(struct pectin_cs_resources, fetches) == 56 &&
-               offsetof(struct pectin_cs_resources, count) == 64 && offsetof(struct pectin_cs_resources, written) == 68 &&
-               offsetof(struct pectin_cs_resources, width) == 72 && offsetof(struct pectin_cs_resources, height) == 74 &&
-               offsetof(struct pectin_cs_resources, writes_addresses) == 76 && offsetof(struct pectin_cs_resources, logging) == 77 &&
-               offsetof(struct pectin_cs_resources, dispatch) == 80 && offsetof(struct pectin_cs_resources, scratch) == 88 &&
-               offsetof(struct pectin_cs_resources, wrappers) == 96 && offsetof(struct pectin_cs_resources, error) == 104 &&
-               offsetof(struct pectin_cs_resources, capacity) == 112, "pectin_cs_resources");
+_Static_assert(sizeof(struct pectin_cs_resources) == 112 && _Alignof(struct pectin_cs_resources) == 8 &&
+               offsetof(struct pectin_cs_resources, words) == 0 &&
+               offsetof(struct pectin_cs_resources, textures) == 8 && offsetof(struct pectin_cs_resources, buffers) == 16 &&
+               offsetof(struct pectin_cs_resources, samplers) == 24 && offsetof(struct pectin_cs_resources, swizzles) == 32 &&
+               offsetof(struct pectin_cs_resources, units) == 40 && offsetof(struct pectin_cs_resources, fetches) == 48 &&
+               offsetof(struct pectin_cs_resources, count) == 56 && offsetof(struct pectin_cs_resources, written) == 60 &&
+               offsetof(struct pectin_cs_resources, width) == 64 && offsetof(struct pectin_cs_resources, height) == 66 &&
+               offsetof(struct pectin_cs_resources, writes_addresses) == 68 && offsetof(struct pectin_cs_resources, logging) == 69 &&
+               offsetof(struct pectin_cs_resources, dispatch) == 72 && offsetof(struct pectin_cs_resources, scratch) == 80 &&
+               offsetof(struct pectin_cs_resources, wrappers) == 88 && offsetof(struct pectin_cs_resources, error) == 96 &&
+               offsetof(struct pectin_cs_resources, capacity) == 104, "pectin_cs_resources");
 
-struct pectin_cs_launch_ops {
-   struct pectin_cs_launch (*select_box)(void *, uint32_t index);
-   void (*record_box)(void *, uint32_t index, struct pectin_cs_result);
-   uint32_t (*last_status)(void);
-   void (*log)(void *, uint8_t step, uint32_t index, uint64_t us, const char *suffix);
+/* One selected program and its exclusive timing slots. Rust keeps the
+ * planned grid and workgroup boxes local throughout submission. */
+struct pectin_cs_selected {
+   struct pectin_cs_size physical;
+   bool uneven;
+   float *estimate, *peak;
+   void *context;
+   pectin_cs_submit submit;
+   struct mf_device *device;
+   uint64_t (*last_us)(void);
 };
-_Static_assert(sizeof(struct pectin_cs_launch_ops) == 32 && _Alignof(struct pectin_cs_launch_ops) == 8 &&
-               offsetof(struct pectin_cs_launch_ops, select_box) == 0 && offsetof(struct pectin_cs_launch_ops, record_box) == 8 &&
-               offsetof(struct pectin_cs_launch_ops, last_status) == 16 && offsetof(struct pectin_cs_launch_ops, log) == 24,
-               "pectin_cs_launch_ops");
+_Static_assert(sizeof(struct pectin_cs_selected) == 64 && _Alignof(struct pectin_cs_selected) == 8 &&
+               offsetof(struct pectin_cs_selected, physical) == 0 && offsetof(struct pectin_cs_selected, uneven) == 12 &&
+               offsetof(struct pectin_cs_selected, estimate) == 16 && offsetof(struct pectin_cs_selected, peak) == 24 &&
+               offsetof(struct pectin_cs_selected, context) == 32 && offsetof(struct pectin_cs_selected, submit) == 40 &&
+               offsetof(struct pectin_cs_selected, device) == 48 && offsetof(struct pectin_cs_selected, last_us) == 56,
+               "pectin_cs_selected");
+struct pectin_cs_launch_ops {
+   struct pectin_cs_selected (*select_box)(void *, uint32_t index);
+   uint32_t (*last_status)(void);
+   void (*log)(const char *, ...);
+};
+_Static_assert(sizeof(struct pectin_cs_launch_ops) == 24 && _Alignof(struct pectin_cs_launch_ops) == 8 &&
+               offsetof(struct pectin_cs_launch_ops, select_box) == 0 && offsetof(struct pectin_cs_launch_ops, last_status) == 8 &&
+               offsetof(struct pectin_cs_launch_ops, log) == 16, "pectin_cs_launch_ops");
 
 struct pectin_job_view;
 struct pectin_shadow_ops;
 struct pectin_tmu_binding;
-struct pectin_shadow_hold;
+struct pectin_shadow_output;
 struct pectin_invalidation;
 bool pectin_cs_dispatch(const struct pectin_cs_usage *usage, const struct mfcs_bindings *, const char *name,
                         const uint32_t *groups,
                         const uint32_t *local, const uint32_t *grid, void *context, struct pectin_cs_inputs (*inputs)(void *),
                         float (*half_to_float)(uint16_t),
-                        struct pectin_cs_locked (*lock)(void *, const struct pectin_cs_plan *),
-                        bool (*unlock)(void *), const struct pectin_cs_launch_ops *,
+                        struct pectin_cs_locked (*lock)(void *), void (*unlock)(void), const struct pectin_cs_launch_ops *,
                         struct pectin_cs_request (*begin)(void *, uint32_t, const struct variant_key *),
                         const struct pectin_cs_cache_ops *, const struct pectin_pending_ops *pending,
-                        struct pectin_shadow_hold (*shadow)(void *, uint32_t),
                         struct pectin_cs_resources (*resources)(void *),
-                        void *request, const struct pectin_shadow_ops *,
-                        void (*bind)(void *, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *),
-                        struct pectin_pass_diagnostic *diagnostic);
+                        const struct pectin_shadow_output *, const struct pectin_shadow_ops *,
+                        void (*bind)(void *, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *));
 
 #ifdef PECTIN_COMPILER_COMPARISON
 /* Execute under the compiler lock. The immutable operation table and the

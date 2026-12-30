@@ -1,14 +1,14 @@
-//! Bind a pass under the compiler lock. The native context owns the partial
-//! pass, the temporary color array and the pool until commit or cleanup.
+//! Bind a pass under the compiler lock. Commit or release the partial pass
+//! before returning the native caller’s temporary color array.
 
 use super::{pending, wrappers::Wrappers};
 use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::targets::{Aspect, Color, Surface as Image};
-use crate::pass::{Attachment, Diagnostic, Pass, Target, V3d};
+use crate::pass::{Attachment, Pass, Target, V3d};
 use crate::resources::Pools;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
-use core::ptr::NonNull;
+use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler as v3d;
 
 #[repr(C)]
@@ -139,6 +139,8 @@ struct Ops {
     pending: &'static pending::Ops,
     snapshot: unsafe extern "C" fn(*mut c_void) -> Snapshot,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
+    unlock: unsafe extern "C" fn(),
+    log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
@@ -150,9 +152,10 @@ const _: () = {
     assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, busy) == 8);
     assert!(offset_of!(Snapshot, device) == 16 && offset_of!(Snapshot, calloc) == 24);
     assert!(offset_of!(Snapshot, window_server) == 32);
-    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, allocate) == 0 && offset_of!(Ops, pending) == 8);
     assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, targets) == 24);
+    assert!(offset_of!(Ops, unlock) == 32 && offset_of!(Ops, log) == 40);
 };
 
 impl Snapshot {
@@ -233,19 +236,31 @@ impl View {
 }
 
 /// # Safety
-/// Supply the initialized descriptor and synchronous callbacks in mfcs_pass.h.
-/// Successful allocation initializes the view and takes the compiler lock.
-/// Keep its wrapper head, eight colors, eight resolves and two aspects live
-/// until return. Retire only older jobs. Release or commit the partial pass
-/// before unlocking and do not retain the temporary target array.
+/// A ready backend supplies an initialized descriptor. Lend an exclusive
+/// diagnostic buffer, initially empty, through the last synchronous callback.
+/// Allocation transfers the initialized view and compiler lock together.
+/// The wrapper head, eight colors, eight resolves and two aspects remain
+/// live until release or commit. Only older jobs can retire during setup.
 // SAFETY: Sole implementation of pectin_begin_pass in mfcs_pass.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_begin_pass(
-    descriptor: &Descriptor,
+    ready: bool,
+    descriptor: *const Descriptor,
     context: *mut c_void,
     ops: &Ops,
-) -> Diagnostic {
-    descriptor.begin(
+    error: *mut c_char,
+    size: usize,
+) -> *mut c_void {
+    use crate::compiler_ffi::snprintf;
+    if !ready {
+        // SAFETY: The caller lends an error span before descriptor validation.
+        unsafe { snprintf(error, size, c"GPU back end not initialised".as_ptr()) };
+        return ptr::null_mut();
+    }
+    // SAFETY: A ready device requires a complete, immutable descriptor.
+    let descriptor = unsafe { &*descriptor };
+    let mut pass = ptr::null_mut();
+    let reason = descriptor.begin(
         &V3d,
         |plan| {
             let mut view = MaybeUninit::uninit();
@@ -256,7 +271,9 @@ unsafe extern "C" fn pectin_begin_pass(
                     return None;
                 }
                 pending::Pending::locked(ops.pending).make_room();
-                Some(view.assume_init())
+                let view = view.assume_init();
+                pass = view.pass;
+                Some(view)
             }
         },
         // SAFETY: The planner supplies a validated index and a matching target.
@@ -290,5 +307,34 @@ unsafe extern "C" fn pectin_begin_pass(
             // A new pass has no prior jobs, so its load actions are unchanged.
             unsafe { (ops.targets)(view.pass).begin(&*view.colors, bounds) }
         },
-    )
+    );
+    let refused = reason.text[0] != 0;
+    if refused {
+        // SAFETY: Every diagnostic reserves its last byte for the terminator.
+        unsafe {
+            snprintf(
+                error,
+                size,
+                c"%s".as_ptr(),
+                reason.text.as_ptr().cast::<c_char>(),
+            )
+        };
+    }
+    if pass.is_null() {
+        return ptr::null_mut();
+    }
+    // SAFETY: Allocation took the lock and returned a unique, unqueued pass.
+    // Release every initialized prefix before unlocking. Log only failures
+    // after allocation, using the caller's possibly truncated message.
+    unsafe {
+        if refused {
+            ops.pending.storage.release(pass);
+        }
+        (ops.unlock)();
+        if refused {
+            (ops.log)(c"mfrp: pass refused: %s".as_ptr(), error);
+            return ptr::null_mut();
+        }
+    }
+    pass
 }

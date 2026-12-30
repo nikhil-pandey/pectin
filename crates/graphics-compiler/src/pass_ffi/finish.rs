@@ -9,19 +9,13 @@ use crate::pass::{
 };
 use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Job, Step};
-use crate::shadow_ffi::{self, CopyOps, storage::Mip};
+use crate::shadow_ffi::{CopyOps, storage::Mip};
 use core::cell::Cell;
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
-
-#[repr(C)]
-struct Cursor {
-    copied: *mut u32,
-    count: u32,
-}
 
 #[repr(C)]
 struct Share {
@@ -103,8 +97,7 @@ pub(super) struct Ops {
     submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
     #[cfg(not(feature = "comparison"))]
     submit: unsafe extern "C" fn(*mut c_void),
-    cursor: unsafe extern "C" fn(*mut c_void) -> Cursor,
-    copies: &'static CopyOps,
+    copies: CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
     queue: unsafe extern "C" fn(*mut c_void) -> Queue,
     pending: &'static pending::Ops,
@@ -123,7 +116,6 @@ pub(super) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Cursor>() == 16 && offset_of!(Cursor, count) == 8);
     assert!(size_of::<Share>() == 16 && align_of::<Share>() == 8);
     assert!(offset_of!(Share, surface) == 0 && offset_of!(Share, writes_memory) == 8);
     assert!(offset_of!(Share, failed) == 9);
@@ -161,7 +153,7 @@ const _: () = {
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
     assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, prepare) == 0 && offset_of!(Ops, submit) == 8);
-    assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
+    assert!(offset_of!(Ops, copies) == 16);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
@@ -341,14 +333,9 @@ impl<'a> Native<'a> {
         // SAFETY: The caller lends the current copied cursor exclusively.
         // Only older passes can retire while this pass's slots are pinned.
         unsafe {
-            let cursor = (self.ops.cursor)(self.context);
-            shadow_ffi::copy_shadows(
-                &mut *cursor.copied,
-                cursor.count,
-                self.context,
-                self.ops.copies,
-                self.pending,
-            )
+            let r = &self.recording;
+            let shadows = (self.ops.pending.storage.shadows)(r.pass);
+            shadows.copy(r.pass, &self.ops.copies, self.pending, r.error, r.size)
         }
     }
 
@@ -701,13 +688,42 @@ impl<'a> Native<'a> {
 }
 
 /// # Safety
-/// Supply a locked job as for Native::new, including a live root for mip.
+/// Transfer a locked job as for Native::new, including a live root for mip.
+/// The native caller retains the NUL-terminated diagnostic even on failure.
+/// Only a successful enqueue keeps the pass alive beyond this call.
 // SAFETY: Sole production completion entry in mfcs_pass.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_complete_pass(mip: bool, context: *mut c_void, ops: &Ops) -> bool {
     // SAFETY: Native state is retained through the final timing record.
     let job = unsafe { Native::new(context, ops) };
-    resources::finish(mip, |step| job.step(step))
+    let ok = resources::finish(mip, |step| job.step(step));
+    let queued = job.queued();
+    let r = &job.recording;
+    let result = if ok {
+        c"done".as_ptr()
+    } else {
+        r.error.cast_const()
+    };
+    // SAFETY: Even a failed final job retains the draw and buffer counts.
+    // The logger consumes unsigned counts, a terminated status and a 64-bit
+    // duration before any unqueued pass is released under the same lock.
+    unsafe {
+        let draws = (*r.draws_done).wrapping_add(v3d::job_draw_count(r.job));
+        (ops.log)(
+            c"mfrp: pass %ux%u, %u draws in %u job(s), %u BOs in the last: %s (%llu us)".as_ptr(),
+            r.width,
+            r.height,
+            draws,
+            *r.jobs,
+            *r.job_buffers,
+            result,
+            *r.gpu_us,
+        );
+        if !queued {
+            ops.pending.storage.release(r.pass);
+        }
+    }
+    ok
 }
 
 /// # Safety

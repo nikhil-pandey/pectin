@@ -11,14 +11,16 @@ mod comparison;
 mod creation;
 mod tile;
 
-use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
+use crate::compiler::{self, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};
-use crate::shadow_ffi::storage::Hold;
+use crate::shadow_ffi::Output;
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_void};
 
 // SAFETY: stdlib.h and stdio.h. All variadic arguments follow C promotion.
 unsafe extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
     pub(crate) fn free(ptr: *mut c_void);
     pub(crate) fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
 }
@@ -212,13 +214,13 @@ const _: () = {
 /// the handle, VA and ownership flag of each slot inspected during waits.
 /// For each active slot, lend initialized memory sizes, binding flags and
 /// bound descriptors with their AIR dimensions. Initialize the declared
-/// inline sampler prefix. Keep the native context live, the zeroed diagnostic
-/// exclusive and all callbacks synchronous and non-unwinding. Lock grants
-/// the exclusive resources required by the dispatch. Until unlock the context may
-/// read the plan. Each lookup borrows the current box key only until
-/// resolution and supplies the private cursor and output required by
-/// cache::Request::resolve. Unlock must drop the plan, release the compiler
-/// lock and report any native diagnostic.
+/// inline sampler prefix. Keep the native context live, the diagnostic
+/// exclusive and all callbacks synchronous and non-unwinding. Supply a
+/// writable first diagnostic byte even if the capacity is zero. Lock grants
+/// exclusive resources until unlock. Each lookup borrows the current box key
+/// only until resolution and supplies the cursor and output required by
+/// cache::Request::resolve. Selected boxes lend writable timing fields
+/// through submission and retain their program and descriptor until unlock.
 /// After preparation, resources lends the first variant's complete unit
 /// prefix, descriptor tables, initialized keys, 64 KiB mapped scratch, 47
 /// exclusive wrappers, a writable dispatch and a disjoint error buffer.
@@ -240,24 +242,25 @@ unsafe extern "C" fn pectin_cs_dispatch(
     context: *mut c_void,
     inputs: unsafe extern "C" fn(*mut c_void) -> Inputs,
     half_to_float: extern "C" fn(u16) -> f32,
-    lock: unsafe extern "C" fn(*mut c_void, *const Plan) -> Locked,
-    unlock: unsafe extern "C" fn(*mut c_void) -> bool,
+    lock: unsafe extern "C" fn(*mut c_void) -> Locked,
+    unlock: unsafe extern "C" fn(),
     ops: &LaunchOps,
     begin: unsafe extern "C" fn(*mut c_void, u32, &VariantKey) -> cache::Request,
     variants: &cache::Ops,
     queue: &pending::Ops,
-    shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
-    request: *mut c_void,
+    output: &Output,
     shadow_ops: &crate::shadow_ffi::acquisition::Ops,
     bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, &Binding),
-    diagnostic: &mut Diagnostic,
 ) -> bool {
     let copies = crate::shadow_ffi::acquisition::Job {
-        context: request,
+        // Only render jobs use the pass context to create wrappers.
+        context: core::ptr::null_mut(),
         ops: shadow_ops,
     };
-    prepare::dispatch(
+    let (error, capacity) = output.diagnostic();
+    let mut diagnostic = Diagnostic { text: [0; 192] };
+    let complete = prepare::dispatch(
         !usage.is_null(),
         // SAFETY: Read at most three counts, stopping at the first zero.
         |axis| unsafe { *groups.add(axis) },
@@ -298,19 +301,17 @@ unsafe extern "C" fn pectin_cs_dispatch(
             )
         },
         |plan, key| {
-            // SAFETY: The native job borrows the immutable plan until unlock.
-            let locked = unsafe { lock(context, plan) };
+            // SAFETY: The live submission acquires exclusive device access.
+            let locked = unsafe { lock(context) };
             // SAFETY: The binding tables remain live until the lock is released.
             let bindings = unsafe { &*source };
             let allocations = Cell::new(bindings::Used::default());
-            let submission_error = Cell::new(None);
             let upload = |used| {
                 // SAFETY: Every box has compiled, so the first variant and
                 // exclusive scratch are available under the lock.
                 let mut inputs = unsafe { resources(context) };
-                submission_error.set(Some((inputs.error, inputs.capacity)));
                 // SAFETY: Only the validated texture slots contribute parameters.
-                unsafe { inputs.upload(used) };
+                unsafe { inputs.upload(used, &plan.grid) };
                 (inputs.count, inputs)
             };
             let textures = |inputs: &ComputeResources, count, used, shadows: &mut u32| {
@@ -347,7 +348,8 @@ unsafe extern "C" fn pectin_cs_dispatch(
                             effective.levels = levels;
                             // SAFETY: A new slot belongs exclusively to this unit.
                             // The immediate copy completes before publication.
-                            if unsafe { copies.compute(&effective, format, slot) }.is_null() {
+                            if unsafe { copies.compute(&effective, format, slot, output) }.is_null()
+                            {
                                 return false;
                             }
                         }
@@ -386,8 +388,6 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     Begin => start.set(now_ns()),
                     Record => {
                         if result.ok == 0 {
-                            let (out, size) =
-                                submission_error.get().expect("missing compute bindings");
                             let [x, y, z] = plan.groups;
                             let [lx, ly, lz] = plan.whole;
                             // SAFETY: The ready dispatch retains its writable error
@@ -396,7 +396,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
                             // double for the native rounding and formatting rules.
                             unsafe {
                                 snprintf(
-                                    out, size,
+                                    error, capacity,
                                     c"%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group".as_ptr(),
                                     name, (ops.last_status)(), result.slices, x, y, z,
                                     lx, ly, lz, f64::from(result.us_per_wg),
@@ -410,7 +410,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     }
                     // SAFETY: Each acquired slot transfers its pin or buffer once.
                     ReleaseShadow => unsafe {
-                        pending.cache().release(shadow(context, index), true)
+                        pending.cache().release(output.compute_hold(index), true)
                     },
                     // SAFETY: Each array transfers once after final submission,
                     // including when either allocation failed.
@@ -421,17 +421,54 @@ unsafe extern "C" fn pectin_cs_dispatch(
                             pending.cache().invalidate(handle, sid);
                         }
                     }
-                    LogDispatch | LogTexture | LogError => {
+                    LogDispatch => {
+                        let [x, y, z] = plan.groups;
+                        let [lx, ly, lz] = plan.whole;
                         let suffix = if result.slices > plan.count {
                             c" sliced"
                         } else {
                             c""
                         };
-                        // SAFETY: The logger reads the retained dispatch, a
-                        // selected texture or the finished diagnostic. The
-                        // suffix is static and NUL-terminated.
-                        unsafe { (ops.log)(context, step, index, result.us, suffix.as_ptr()) };
+                        // SAFETY: The retained name and suffix are terminated.
+                        // Use the dimensions published to the descriptor and
+                        // the original unsigned long long timing argument.
+                        unsafe {
+                            (ops.log)(
+                                c"mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s"
+                                    .as_ptr(),
+                                name,
+                                x,
+                                y,
+                                z,
+                                lx,
+                                ly,
+                                lz,
+                                result.us,
+                                suffix.as_ptr(),
+                            );
+                        }
                     }
+                    LogTexture => {
+                        let t = bindings.textures[index as usize].as_ptr();
+                        // SAFETY: Successful submission retains the active
+                        // texture prefix. No unused mip fields are read.
+                        unsafe {
+                            (ops.log)(
+                                c"mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u"
+                                    .as_ptr(),
+                                index,
+                                (*t).handle,
+                                (*t).va,
+                                (*t).offset,
+                                (*t).width,
+                                (*t).height,
+                                (*t).pitch,
+                                (*t).pixel_format,
+                            );
+                        }
+                    }
+                    // SAFETY: The diagnostic remains terminated through unlock.
+                    LogError => unsafe { (ops.log)(c"mfcs: %s".as_ptr(), error) },
                 }
             };
             let driver = Driver {
@@ -458,30 +495,89 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 run_box: &|index| {
                     // SAFETY: The selected variant retains its launch and all
                     // bindings until timing is recorded, including on failure.
-                    unsafe {
-                        let launch = (ops.select_box)(context, index);
-                        let result = run_box(
-                            launch,
-                            |job, slice| submit_slice(job, slice),
-                            compiler::decay,
-                        );
-                        (ops.record_box)(context, index, result);
-                        result
-                    }
+                    unsafe { (ops.select_box)(context, index).run(plan.boxes[index as usize]) }
                 },
                 finish: &finish,
             };
             let result = locked.run(plan.count, driver);
             // SAFETY: Every outcome releases the same lock exactly once.
-            let diagnosed = unsafe { unlock(context) };
+            // The caller retains the diagnostic's first byte after unlock.
+            let diagnosed = unsafe {
+                unlock();
+                *error != 0
+            };
             if matches!(result, Outcome::NoVariant) && diagnosed {
                 Outcome::Failed
             } else {
                 result
             }
         },
-        diagnostic,
-    )
+        &mut diagnostic,
+    );
+    if diagnostic.text[0] != 0 {
+        let prefix = if usage.is_null() {
+            c"mfcs".as_ptr()
+        } else {
+            name
+        };
+        // SAFETY: The raw pipeline name and bounded diagnostic are terminated.
+        // Caller-owned output remains writable after unlocking.
+        unsafe {
+            snprintf(
+                error,
+                capacity,
+                c"%s: %s".as_ptr(),
+                prefix,
+                diagnostic.text.as_ptr().cast::<c_char>(),
+            );
+        }
+    }
+    complete
+}
+
+#[repr(C)]
+struct Selected {
+    physical: Size,
+    uneven: bool,
+    estimate: *mut f32,
+    peak: *mut f32,
+    context: *mut c_void,
+    submit: Option<Submit>,
+    device: *mut c_void,
+    last_us: extern "C" fn() -> u64,
+}
+
+impl Selected {
+    /// # Safety
+    /// The locked variant lends exclusive timing slots. Its selected program
+    /// and descriptor must meet submit_slice's contract for the entire box.
+    unsafe fn run(self, region: WorkgroupBox) -> RunResult {
+        // SAFETY: The selected variant owns both initialized fields.
+        let (us_per_wg, peak_us) = unsafe { (*self.estimate, *self.peak) };
+        let launch = Launch {
+            region,
+            physical: self.physical,
+            us_per_wg,
+            peak_us,
+            uneven: self.uneven,
+            context: self.context,
+            submit: self.submit,
+            device: self.device,
+            last_us: Some(self.last_us),
+        };
+        let result = run_box(
+            launch,
+            // SAFETY: The descriptor and its bindings remain live through the last slice.
+            |job, slice| unsafe { submit_slice(job, slice) },
+            compiler::decay,
+        );
+        // SAFETY: Return timing to the same locked record even on failure.
+        unsafe {
+            *self.estimate = result.us_per_wg;
+            *self.peak = result.peak_us;
+        }
+        result
+    }
 }
 
 #[repr(C)]
@@ -495,10 +591,9 @@ struct Locked {
 
 #[repr(C)]
 struct LaunchOps {
-    select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
-    record_box: unsafe extern "C" fn(*mut c_void, u32, RunResult),
+    select_box: unsafe extern "C" fn(*mut c_void, u32) -> Selected,
     last_status: unsafe extern "C" fn() -> u32,
-    log: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, u64, *const c_char),
+    log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
@@ -507,9 +602,14 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<LaunchOps>() == 32 && align_of::<LaunchOps>() == 8);
-    assert!(offset_of!(LaunchOps, select_box) == 0 && offset_of!(LaunchOps, record_box) == 8);
-    assert!(offset_of!(LaunchOps, last_status) == 16 && offset_of!(LaunchOps, log) == 24);
+    assert!(size_of::<Selected>() == 64 && align_of::<Selected>() == 8);
+    assert!(offset_of!(Selected, physical) == 0 && offset_of!(Selected, uneven) == 12);
+    assert!(offset_of!(Selected, estimate) == 16 && offset_of!(Selected, peak) == 24);
+    assert!(offset_of!(Selected, context) == 32 && offset_of!(Selected, submit) == 40);
+    assert!(offset_of!(Selected, device) == 48 && offset_of!(Selected, last_us) == 56);
+    assert!(size_of::<LaunchOps>() == 24 && align_of::<LaunchOps>() == 8);
+    assert!(offset_of!(LaunchOps, select_box) == 0 && offset_of!(LaunchOps, last_status) == 8);
+    assert!(offset_of!(LaunchOps, log) == 16);
 };
 
 impl Locked {
@@ -524,78 +624,8 @@ impl Locked {
     }
 }
 
-use crate::compiler::pipeline::{self, Cache};
+use crate::compiler::pipeline;
 use pectin_graphics_v3d::compiler::{now_ns, record_compute};
-
-type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
-#[cfg(feature = "comparison")]
-type CacheStep = unsafe extern "C" fn(*mut c_void, Cache, u32) -> bool;
-
-/// # Safety
-/// Hold the device lock over an exclusive, acyclic list of retired variants.
-/// Each successful node lends its exclusive program through destruction.
-/// Advance before releasing the current record. Callbacks cannot reenter.
-// SAFETY: Sole implementation of pectin_cs_retire_variants in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_retire_variants(
-    context: *mut c_void,
-    next: NextVariant,
-    device: *mut c_void,
-    pipeline: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
-    release: unsafe extern "C" fn(*mut c_void),
-) {
-    // SAFETY: The cursor advances before either operation. Only a successful
-    // variant owns a program and no submitted job still refers to it.
-    unsafe {
-        release_variants(context, next, |step, _| {
-            match step {
-                Cache::Destroy => pectin_graphics_v3d::compiler::release_compute_pipeline(
-                    device,
-                    pipeline(context),
-                ),
-                Cache::Free => release(context),
-                _ => unreachable!(),
-            }
-            true
-        })
-    }
-}
-
-/// # Safety
-/// Supply an exclusive cursor over the live, acyclic list. Advance before
-/// releasing the selected record. Neither callback may retain the temporary
-/// status pointer, unwind or reenter the compiler.
-// SAFETY: Sole implementation of pectin_cs_release_variants in mfcs_dispatch.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_release_variants(
-    context: *mut c_void,
-    next: NextVariant,
-    perform: CacheStep,
-) {
-    // SAFETY: The fixture owns the cursor and scripted cache callbacks.
-    unsafe { release_variants(context, next, |step, serial| perform(context, step, serial)) }
-}
-
-/// # Safety
-/// Advance the exclusive cursor before dropping the current node. The
-/// caller releases each compiled program before freeing the node.
-unsafe fn release_variants(
-    context: *mut c_void,
-    next: NextVariant,
-    perform: impl FnMut(Cache, u32) -> bool,
-) {
-    pipeline::release(
-        || {
-            let mut compiled = false;
-            // SAFETY: The callback saves the successor while the current record
-            // is live. No key reference is formed across its destruction.
-            let key = unsafe { next(context, &mut compiled) };
-            (!key.is_null()).then_some(compiled)
-        },
-        perform,
-    );
-}
 
 #[repr(C)]
 struct Backend {
@@ -605,18 +635,28 @@ struct Backend {
     scratch: *mut *mut pectin_graphics_layout::transfer::Buffer,
     connection: u32,
     supplied: bool,
+    initialized: *mut bool,
+    ready: *mut bool,
+    stream: *mut *mut c_void,
+    client: *mut *mut c_void,
+    iokit: *const c_void,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Backend>() == 40 && align_of::<Backend>() == 8);
+    assert!(size_of::<Backend>() == 80 && align_of::<Backend>() == 8);
     assert!(offset_of!(Backend, ops) == 0 && offset_of!(Backend, backend) == 8);
     assert!(offset_of!(Backend, device) == 16 && offset_of!(Backend, scratch) == 24);
     assert!(offset_of!(Backend, connection) == 32 && offset_of!(Backend, supplied) == 36);
+    assert!(offset_of!(Backend, initialized) == 40 && offset_of!(Backend, ready) == 48);
+    assert!(offset_of!(Backend, stream) == 56 && offset_of!(Backend, client) == 64);
+    assert!(offset_of!(Backend, iokit) == 72);
 };
 
 /// # Safety
-/// Hold the compiler lock over the device, scratch slot and old pending queue.
+/// Hold the compiler lock over the device, pending queue, status flags and
+/// slots for the scratch BO, diagnostic stream and active IOKit client.
+/// The IOKit operations table identifies a matching native client.
 /// Supply either a matching backend and immutable operations table or exclusive
 /// IOKit client storage with a borrowed connection. Keep the backend, connection
 /// and any log live while the device uses them. Callbacks must return normally
@@ -625,15 +665,12 @@ const _: () = {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_initialize(
     setup: &Backend,
-    initialized: bool,
-    ready: bool,
-    begin: unsafe extern "C" fn(&Backend) -> *mut c_void,
-    publish: unsafe extern "C" fn(&Backend, bool),
-    scratch_failed: unsafe extern "C" fn(),
-    cache: unsafe extern "C" fn(bool),
+    log: unsafe extern "C" fn(*const c_char, ...),
     queue: &pending::Ops,
 ) -> bool {
     use pectin_graphics_v3d::compiler as v3d;
+    // SAFETY: Both flags have static storage and are protected by the lock.
+    let (initialized, ready) = unsafe { (*setup.initialized, *setup.ready) };
     compiler::initialize(
         setup.supplied,
         initialized,
@@ -646,14 +683,31 @@ unsafe extern "C" fn pectin_cs_initialize(
             pending.cache().clear();
         },
         || {
-            // SAFETY: Begin publishes the selected client and optional log
-            // before probing. Explicit backends already own their connections.
+            // SAFETY: The lock protects the slots throughout setup. Consume
+            // getenv's C string immediately and keep a successful stream open.
+            // The caller owns any explicitly supplied connection.
             let ok = unsafe {
-                let log = begin(setup);
+                *setup.initialized = true;
+                if (*setup.stream).is_null() {
+                    let path = getenv(c"MFCS_LOG".as_ptr());
+                    if !path.is_null() {
+                        *setup.stream = fopen(path, c"a".as_ptr());
+                    }
+                }
+                *setup.client = if setup.ops == setup.iokit {
+                    setup.backend
+                } else {
+                    core::ptr::null_mut()
+                };
                 if setup.supplied {
                     v3d::initialize(setup.device, setup.ops, setup.backend)
                 } else {
-                    v3d::initialize_iokit(setup.device, setup.backend, setup.connection, log)
+                    v3d::initialize_iokit(
+                        setup.device,
+                        setup.backend,
+                        setup.connection,
+                        *setup.stream,
+                    )
                 }
             };
             if !ok {
@@ -671,16 +725,38 @@ unsafe extern "C" fn pectin_cs_initialize(
                 .cast::<pectin_graphics_layout::transfer::Buffer>();
                 *setup.scratch = bo;
                 if bo.is_null() || (*bo).map.is_null() {
-                    scratch_failed();
+                    log(c"mfcs: scratch BO allocation failed".as_ptr());
                     return false;
                 }
             }
             true
         },
-        // SAFETY: The native caller owns the status flags and diagnostic log.
-        |ok| unsafe { publish(setup, ok) },
-        // SAFETY: Only a successfully initialized borrowed device reaches
-        // this point. Its cache retains a copy of the resolved directory.
-        || unsafe { cache(v3d::use_user_cache(setup.device)) },
+        |ok| {
+            // SAFETY: The compiler lock still protects the status slot. The
+            // logger consumes an unsigned connection and a terminated string.
+            unsafe {
+                *setup.ready = ok;
+                if !setup.supplied {
+                    let status = if ok { c"ready" } else { c"failed" };
+                    log(
+                        c"mfcs: init conn 0x%x -> %s".as_ptr(),
+                        setup.connection,
+                        status.as_ptr(),
+                    );
+                }
+            }
+        },
+        || {
+            // SAFETY: The borrowed device is ready and retains its own copy
+            // of the directory. The logger consumes a static C string.
+            unsafe {
+                let status = if v3d::use_user_cache(setup.device) {
+                    c"enabled"
+                } else {
+                    c"unavailable"
+                };
+                log(c"mfcs: disk cache %s".as_ptr(), status.as_ptr());
+            }
+        },
     )
 }

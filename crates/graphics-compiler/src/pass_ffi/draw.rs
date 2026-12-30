@@ -9,7 +9,6 @@ use super::{
     render_param_bytes, upload_len, write_render_params,
 };
 use super::{finish, wrappers::Wrappers};
-use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
 use crate::render::{DrawTarget, VertexStatus, raster};
 use crate::render_ffi::variants;
@@ -93,19 +92,28 @@ struct Recording {
     name: *const c_char,
     error: *mut c_char,
     size: usize,
+    pipeline: *mut c_void,
+    scratch: *mut c_void,
+    state: *mut *const state::State,
+    stencil: *mut state::State,
+    failed: *mut bool,
+    writes: *mut bool,
 }
 
 const _: () = {
-    assert!(size_of::<Recording>() == 56 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, draw) == 16 && offset_of!(Recording, jobs) == 24);
     assert!(offset_of!(Recording, name) == 32 && offset_of!(Recording, error) == 40);
-    assert!(offset_of!(Recording, size) == 48);
+    assert!(offset_of!(Recording, size) == 48 && offset_of!(Recording, pipeline) == 56);
+    assert!(offset_of!(Recording, scratch) == 64 && offset_of!(Recording, state) == 72);
+    assert!(offset_of!(Recording, stencil) == 80 && offset_of!(Recording, failed) == 88);
+    assert!(offset_of!(Recording, writes) == 96);
 };
 
 #[repr(C)]
 struct Ops {
-    stencil: unsafe extern "C" fn(*mut c_void, StencilStep),
+    batch: unsafe extern "C" fn(*const c_void) -> Batch,
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
     limits: unsafe extern "C" fn(*mut c_void) -> Limits,
     inputs: unsafe extern "C" fn(*mut c_void, bool) -> Inputs,
@@ -132,12 +140,11 @@ struct Ops {
     bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
     used: unsafe extern "C" fn(*mut c_void, u32) -> *mut *mut Bo,
     release_tables: unsafe extern "C" fn(*mut c_void),
-    failed: unsafe extern "C" fn(*mut c_void),
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 184 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
+    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, batch) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
     assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
@@ -148,7 +155,7 @@ const _: () = {
     assert!(offset_of!(Ops, completion) == 120 && offset_of!(Ops, variants) == 128);
     assert!(offset_of!(Ops, selection) == 136 && offset_of!(Ops, log) == 144);
     assert!(offset_of!(Ops, bind_texture) == 152 && offset_of!(Ops, used) == 160);
-    assert!(offset_of!(Ops, release_tables) == 168 && offset_of!(Ops, failed) == 176);
+    assert!(offset_of!(Ops, release_tables) == 168);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -675,17 +682,47 @@ impl Native<'_> {
 /// Under the lock, exclusively lend the job with CPU-owned command mappings,
 /// a disjoint draw and the initialized tables. Retain the NUL-terminated
 /// pipeline name and writable error buffer even before locking. Keep bound
-/// resources through GPU completion, including after a job split.
+/// resources through GPU completion, including after a job split. Lend
+/// exclusive compilation scratch and an uninitialized stencil copy separate
+/// from the client state. A null job or pipeline needs only the error span.
 // SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_encode(
-    batch: Batch,
     recording: Recording,
     context: *mut c_void,
     ops: &Ops,
     request: *mut c_void,
     shadow_ops: &crate::shadow_ffi::acquisition::Ops,
 ) -> bool {
+    if recording.job.is_null() || recording.pipeline.is_null() {
+        // SAFETY: Even an incomplete draw supplies a writable error span.
+        unsafe {
+            super::report(
+                recording.error.cast(),
+                recording.size,
+                format_args!("draw without a pass or pipeline"),
+            )
+        };
+        return false;
+    }
+    // SAFETY: The pipeline and compiler scratch stay live until translation
+    // and any prediction are complete. No stage fields are read before then.
+    if !unsafe {
+        variants::ensure(
+            ops.variants,
+            recording.pipeline,
+            recording.error,
+            recording.size,
+            recording.scratch,
+        )
+    } {
+        return false;
+    }
+    // SAFETY: The translated pipeline publishes both shader records.
+    // Only a shader with stencil output needs the client's stencil state.
+    let mut batch = unsafe { (ops.batch)(context) };
+    // SAFETY: The native state slot and stencil storage are private to this draw.
+    unsafe { recording.prepare_stencil(&mut batch) };
     let native = Native {
         context,
         recording,
@@ -700,7 +737,7 @@ unsafe extern "C" fn pectin_render_encode(
     let mut selection = None;
     batch.run(
         // SAFETY: Called only for active stencil output, before a subdraw.
-        |step| unsafe { (ops.stencil)(context, step) },
+        |step| unsafe { native.recording.apply_stencil(step) },
         |step, arg| {
             match step {
                 Step::NonEmpty => {
@@ -759,7 +796,8 @@ unsafe extern "C" fn pectin_render_encode(
                             (ops.release_tables)(context);
                         }
                         if arg == 0 {
-                            (ops.failed)(context);
+                            *native.recording.failed = true;
+                            (ops.log)(c"mfrp: draw failed: %s".as_ptr(), native.recording.error);
                         }
                     }
                 }

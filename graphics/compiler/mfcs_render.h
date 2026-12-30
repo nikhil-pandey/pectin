@@ -245,9 +245,11 @@ bool pectin_restore_templates(struct pectin_template_header header, size_t paylo
 bool pectin_finish_templates(bool hit, bool cacheable, void *context, bool (*apply)(void *, uint8_t));
 bool pectin_template_header(size_t vertex, size_t fragment, uint32_t varyings, struct pectin_template_header *out);
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* Supply a disjoint AIR table and four or sixteen initialized bytes per
  * selected word or raw row. An empty mask leaves the output untouched. */
 bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);
+#endif
 
 /* The registry owns a read-only Rust allocation. Only the comparison
  * fixture requests and releases individual keys directly. */
@@ -812,7 +814,9 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 128 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, open) == 120, "pectin_variant_ops");
 
 uint32_t pectin_pipeline_unsampled(const struct pectin_variant_ops *, struct mfrp_pipeline *, bool fragment, void *job);
+#ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);
+#endif
 _Noreturn void pectin_pipeline_worker(const struct pectin_variant_ops *, const struct pectin_lifetime_ops *,
                                       void *job, uint32_t *idle, void (*wait)(void));
 int pectin_pipeline_ready(const struct pectin_variant_lookup *, struct mfrp_pipeline *,
@@ -966,7 +970,8 @@ _Static_assert(sizeof(struct mfrp_draw_state) == 9760 && _Alignof(struct mfrp_dr
                offsetof(struct mfrp_draw_state, used) == 9728 && offsetof(struct mfrp_draw_state, used_count) == 9736 &&
                offsetof(struct mfrp_draw_state, visibility) == 9740 &&
                offsetof(struct mfrp_draw_state, fill_mode) == 9744 &&
-               offsetof(struct mfrp_draw_state, provoking_last) == 9745,
+               offsetof(struct mfrp_draw_state, provoking_last) == 9745 &&
+               offsetof(struct mfrp_draw_state, stencil_step) == 9757,
                "mfrp_draw_state");
 _Static_assert(sizeof(struct mfrp_draw) == 80 && _Alignof(struct mfrp_draw) == 8 &&
                offsetof(struct mfrp_draw, primitive) == 0 && offsetof(struct mfrp_draw, vertex_start) == 4 &&
@@ -1063,13 +1068,13 @@ struct mf_surface;
  * Upload sources are disjoint from the writable arena destination.
  * The primary vertex slot, four extra slots and stride are disjoint.
  * Bind only active units, using complete nonzero texture bindings and initialized argument and inline keys.
- * Trace accepts null for a format error. Bind borrows its sampler and
- * retains a surface owned by this pass, or records null on failure.
+ * Bind borrows its sampler and retains a surface owned by this pass,
+ * or records null on failure.
  * Selected client buffers supply their handle, VA, ownership flag and
  * surface ID. A nonempty used list covers used_count such descriptors.
  * Only indexed draws supply an index buffer and index type. */
 struct pectin_draw_ops {
-   void (*stencil)(void *, struct pectin_stencil_step);
+   struct pectin_draw_batch (*batch)(const void *);
    uint32_t (*perform)(void *, uint8_t, uint32_t);
    struct pectin_draw_limits (*limits)(void *);
    struct pectin_draw_inputs (*inputs)(void *, bool tracing);
@@ -1095,10 +1100,9 @@ struct pectin_draw_ops {
     * prefix still belongs to the caller through Finish. */
    struct mf_bo **(*used)(void *, uint32_t count);
    void (*release_tables)(void *);
-   void (*failed)(void *);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 184 && _Alignof(struct pectin_draw_ops) == 8 &&
-               offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 176 && _Alignof(struct pectin_draw_ops) == 8 &&
+               offsetof(struct pectin_draw_ops, batch) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, limits) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, tables) == 32 &&
                offsetof(struct pectin_draw_ops, arena) == 40 && offsetof(struct pectin_draw_ops, attach) == 48 &&
@@ -1110,11 +1114,13 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 184 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, variants) == 128 && offsetof(struct pectin_draw_ops, selection) == 136 &&
                offsetof(struct pectin_draw_ops, log) == 144 &&
                offsetof(struct pectin_draw_ops, bind_texture) == 152 && offsetof(struct pectin_draw_ops, used) == 160 &&
-               offsetof(struct pectin_draw_ops, release_tables) == 168 && offsetof(struct pectin_draw_ops, failed) == 176,
+               offsetof(struct pectin_draw_ops, release_tables) == 168,
                "pectin_draw_ops");
 /* The pass's job can be replaced in place during a split. The compiler
  * accesses job, draw and jobs only while locked. The name and writable
- * error buffer remain live for early rejections before locking as well. */
+ * error buffer remain live for early rejections before locking as well.
+ * The state slot initially names the client state. Only stencil output
+ * redirects it to the caller's disjoint draw-local copy. */
 struct pectin_draw_recording {
    const struct mfrp_draw *source;
    struct mf_job *job;
@@ -1123,14 +1129,22 @@ struct pectin_draw_recording {
    const char *name;
    char *error;
    size_t size;
+   struct mfrp_pipeline *pipeline;
+   void *scratch;
+   const struct mfrp_draw_state **state;
+   struct mfrp_draw_state *stencil;
+   bool *failed, *writes;
 };
-_Static_assert(sizeof(struct pectin_draw_recording) == 56 && _Alignof(struct pectin_draw_recording) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_recording) == 104 && _Alignof(struct pectin_draw_recording) == 8 &&
                offsetof(struct pectin_draw_recording, source) == 0 && offsetof(struct pectin_draw_recording, job) == 8 &&
                offsetof(struct pectin_draw_recording, draw) == 16 && offsetof(struct pectin_draw_recording, jobs) == 24 &&
                offsetof(struct pectin_draw_recording, name) == 32 &&
-               offsetof(struct pectin_draw_recording, error) == 40 && offsetof(struct pectin_draw_recording, size) == 48,
+               offsetof(struct pectin_draw_recording, error) == 40 && offsetof(struct pectin_draw_recording, size) == 48 &&
+               offsetof(struct pectin_draw_recording, pipeline) == 56 && offsetof(struct pectin_draw_recording, scratch) == 64 &&
+               offsetof(struct pectin_draw_recording, state) == 72 && offsetof(struct pectin_draw_recording, stencil) == 80 &&
+               offsetof(struct pectin_draw_recording, failed) == 88 && offsetof(struct pectin_draw_recording, writes) == 96,
                "pectin_draw_recording");
-bool pectin_render_encode(struct pectin_draw_batch batch, struct pectin_draw_recording recording,
+bool pectin_render_encode(struct pectin_draw_recording recording,
                           void *context, const struct pectin_draw_ops *ops,
                           void *request, const struct pectin_shadow_ops *);
 

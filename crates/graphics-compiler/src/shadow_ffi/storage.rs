@@ -36,8 +36,8 @@ pub(crate) struct Mip {
 
 #[repr(C)]
 pub(crate) struct Hold {
-    entry: *mut *mut Entry,
-    buffer: *mut Buffer,
+    pub(super) entry: *mut *mut Entry,
+    pub(super) buffer: *mut Buffer,
 }
 
 const _: () = {
@@ -371,9 +371,7 @@ struct Buffers {
 pub(crate) struct PassOps {
     cache: &'static Ops,
     start: unsafe extern "C" fn(*mut c_void) -> Buffers,
-    count: unsafe extern "C" fn(*mut c_void) -> u32,
-    shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
-    reset: unsafe extern "C" fn(*mut c_void),
+    pub(crate) shadows: unsafe extern "C" fn(*mut c_void) -> super::Shadows,
     pools: *const [*mut c_void; 16],
     busy: *mut [bool; 16],
 }
@@ -385,11 +383,10 @@ const _: () = {
     assert!(offset_of!(Buffers, job) == 32 && offset_of!(Buffers, visibility) == 40);
     assert!(offset_of!(Buffers, modes) == 48 && offset_of!(Buffers, pool) == 56);
     assert!(offset_of!(Buffers, wrappers) == 64);
-    assert!(size_of::<PassOps>() == 56 && align_of::<PassOps>() == 8);
+    assert!(size_of::<PassOps>() == 40 && align_of::<PassOps>() == 8);
     assert!(offset_of!(PassOps, cache) == 0 && offset_of!(PassOps, start) == 8);
-    assert!(offset_of!(PassOps, count) == 16 && offset_of!(PassOps, shadow) == 24);
-    assert!(offset_of!(PassOps, reset) == 32 && offset_of!(PassOps, pools) == 40);
-    assert!(offset_of!(PassOps, busy) == 48);
+    assert!(offset_of!(PassOps, shadows) == 16 && offset_of!(PassOps, pools) == 24);
+    assert!(offset_of!(PassOps, busy) == 32);
 };
 
 impl PassOps {
@@ -404,14 +401,7 @@ impl PassOps {
     /// Retain the locked pass with its exclusive prefix of acquired shadows.
     pub(crate) unsafe fn release_shadows(&self, pass: *mut c_void) {
         // SAFETY: The lock and pass protect the prefix up to reset.
-        let cache = unsafe { self.cache() };
-        // SAFETY: Query the live pass once before releasing its pins.
-        for index in 0..unsafe { (self.count)(pass) } {
-            // SAFETY: Each selected slot owns one pin or uncached buffer.
-            unsafe { cache.release((self.shadow)(pass, index), false) };
-        }
-        // SAFETY: All pins are released. Drop both shadow cursors.
-        unsafe { (self.reset)(pass) };
+        unsafe { (self.shadows)(pass).release(self.cache()) };
     }
 
     /// # Safety

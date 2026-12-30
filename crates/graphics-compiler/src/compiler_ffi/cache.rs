@@ -1,7 +1,7 @@
 //! One locked cache request, including any lowering of the newly inserted
 //! variant. Mesa owns the clone and its current shared-memory requirement.
 
-use super::{NextVariant, VariantKey, snprintf};
+use super::{VariantKey, free, snprintf};
 use crate::coarsen_ffi::instructions::Edit;
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
@@ -17,6 +17,59 @@ extern "C" fn mfcs_write_cache_behind() {
 }
 
 type Entry = *mut c_void;
+type Inspect = unsafe extern "C" fn(Entry) -> Node;
+
+#[repr(C)]
+struct Node {
+    next: Entry,
+    key: *const VariantKey,
+    program: *mut c_void,
+    compiled: bool,
+}
+
+/// # Safety
+/// Hold the device lock over the exclusive, acyclic list of retired variants.
+/// Inspect lends the successor and embedded program until this node is freed.
+/// No jobs reference a compiled program. Unlock releases that lock on this
+/// thread. Release the private Mesa template once before returning the
+/// pipeline's calloc allocation. Callbacks cannot unwind or reenter.
+// SAFETY: Sole implementation of pectin_cs_destroy in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_destroy(
+    pipeline: *mut c_void,
+    mut head: Entry,
+    template: *mut c_void,
+    device: *mut c_void,
+    inspect: Inspect,
+    unlock: unsafe extern "C" fn(),
+    release_shader: unsafe extern "C" fn(*mut c_void),
+) {
+    pipeline::release(
+        || {
+            if head.is_null() {
+                return None;
+            }
+            let entry = head;
+            // SAFETY: The lock pins this node through inspection and cleanup.
+            let node = unsafe { inspect(entry) };
+            head = node.next;
+            Some((entry, node.program, node.compiled))
+        },
+        |program| {
+            // SAFETY: Only successfully compiled records own a live program.
+            unsafe { pectin_graphics_v3d::compiler::release_compute_pipeline(device, program) };
+        },
+        // SAFETY: The successor was saved and the program has been retired.
+        |entry| unsafe { free(entry) },
+    );
+    // SAFETY: The list is gone. Only this caller owns the template and
+    // pipeline, so both can be released outside the lock in that order.
+    unsafe {
+        unlock();
+        release_shader(template);
+        free(pipeline);
+    }
+}
 
 #[repr(C)]
 pub(super) struct Request {
@@ -53,7 +106,7 @@ struct Program {
 
 #[repr(C)]
 pub(super) struct Ops {
-    next: NextVariant,
+    inspect: Inspect,
     allocate: unsafe extern "C" fn(*mut c_void) -> Allocation,
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
     apply: unsafe extern "C" fn(*mut c_void, Step, u32),
@@ -67,6 +120,9 @@ pub(super) struct Ops {
 }
 
 const _: () = {
+    assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
+    assert!(offset_of!(Node, next) == 0 && offset_of!(Node, key) == 8);
+    assert!(offset_of!(Node, program) == 16 && offset_of!(Node, compiled) == 24);
     assert!(size_of::<Request>() == 80 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, context) == 0 && offset_of!(Request, current) == 8);
     assert!(offset_of!(Request, output) == 16 && offset_of!(Request, head) == 24);
@@ -82,7 +138,7 @@ const _: () = {
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
     assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, allocate) == 8);
+    assert!(offset_of!(Ops, inspect) == 0 && offset_of!(Ops, allocate) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
     assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
     assert!(offset_of!(Ops, passes) == 48 && offset_of!(Ops, target) == 56);
@@ -157,20 +213,27 @@ impl Request {
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
         let mut start = 0;
         let mut node = Allocation::default();
+        // SAFETY: The caller has locked the list for this entire request.
+        let mut entry = unsafe { *self.head };
         let ok = pipeline::request(
             bytes,
             // SAFETY: The compiler lock pins this pipeline's current count.
             unsafe { *self.count },
             || {
-                let mut compiled = false;
-                // SAFETY: Each step advances the private cursor. The returned
-                // key stays live under the lock, including on a failed hit.
-                let candidate = unsafe {
-                    (ops.next)(context, &mut compiled)
-                        .cast::<pipeline::Key>()
-                        .as_ref()
-                }?;
-                Some((candidate, compiled))
+                // SAFETY: The active context has an exclusive current slot.
+                // On a miss, leave it empty until the new allocation succeeds.
+                unsafe { *self.current = entry };
+                if entry.is_null() {
+                    return None;
+                }
+                // SAFETY: The locked node lends its successor and fully
+                // initialized key through lookup, including on a failed hit.
+                let candidate = unsafe { (ops.inspect)(entry) };
+                entry = candidate.next;
+                // SAFETY: The stored key uses the same checked byte layout
+                // as the request, and is immutable until pipeline teardown.
+                let key = unsafe { &*candidate.key.cast::<pipeline::Key>() };
+                Some((key, candidate.compiled))
             },
             |step, serial| match step {
                 Cache::PreviousFailure => {
@@ -250,6 +313,7 @@ impl Request {
                         self.publish(ops, key, &node, uneven, compiled)
                     }
                 }
+                #[cfg(feature = "comparison")]
                 Cache::Destroy | Cache::Free => unreachable!("only cache teardown frees a node"),
             },
             || {

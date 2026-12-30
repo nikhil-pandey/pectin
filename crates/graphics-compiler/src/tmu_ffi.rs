@@ -90,7 +90,6 @@ unsafe extern "C" fn pectin_compute_unsampled(
 #[repr(C)]
 pub(crate) struct ComputeResources {
     pub(crate) words: *mut [u32; crate::pass::params::COMPUTE_WORDS],
-    grid: *const [u32; 3],
     textures: *const [MaybeUninit<Texture>; SLOTS],
     buffers: *const [MaybeUninit<Buffer>; BUFFERS],
     samplers: *const [Key; SLOTS + INLINE],
@@ -113,24 +112,24 @@ pub(crate) struct ComputeResources {
 const _: () = {
     use core::mem::offset_of;
     type R = ComputeResources;
-    assert!(size_of::<R>() == 120 && align_of::<R>() == 8);
-    assert!(offset_of!(R, words) == 0 && offset_of!(R, grid) == 8);
-    assert!(offset_of!(R, textures) == 16 && offset_of!(R, buffers) == 24);
-    assert!(offset_of!(R, samplers) == 32 && offset_of!(R, swizzles) == 40);
-    assert!(offset_of!(R, units) == 48 && offset_of!(R, fetches) == 56);
-    assert!(offset_of!(R, count) == 64 && offset_of!(R, written) == 68);
-    assert!(offset_of!(R, width) == 72 && offset_of!(R, height) == 74);
-    assert!(offset_of!(R, writes_addresses) == 76 && offset_of!(R, logging) == 77);
-    assert!(offset_of!(R, dispatch) == 80 && offset_of!(R, scratch) == 88);
-    assert!(offset_of!(R, wrappers) == 96 && offset_of!(R, error) == 104);
-    assert!(offset_of!(R, capacity) == 112);
+    assert!(size_of::<R>() == 112 && align_of::<R>() == 8);
+    assert!(offset_of!(R, words) == 0);
+    assert!(offset_of!(R, textures) == 8 && offset_of!(R, buffers) == 16);
+    assert!(offset_of!(R, samplers) == 24 && offset_of!(R, swizzles) == 32);
+    assert!(offset_of!(R, units) == 40 && offset_of!(R, fetches) == 48);
+    assert!(offset_of!(R, count) == 56 && offset_of!(R, written) == 60);
+    assert!(offset_of!(R, width) == 64 && offset_of!(R, height) == 66);
+    assert!(offset_of!(R, writes_addresses) == 68 && offset_of!(R, logging) == 69);
+    assert!(offset_of!(R, dispatch) == 72 && offset_of!(R, scratch) == 80);
+    assert!(offset_of!(R, wrappers) == 88 && offset_of!(R, error) == 96);
+    assert!(offset_of!(R, capacity) == 104);
 };
 
 impl ComputeResources {
     /// # Safety
     /// Supply the exclusive mapped parameter block and dispatch descriptor,
     /// immutable grid and texture table. Every selected descriptor is initialized.
-    pub(crate) unsafe fn upload(&mut self, used: u32) {
+    pub(crate) unsafe fn upload(&mut self, used: u32, grid: &[u32; 3]) {
         const BYTES: u32 = (crate::pass::params::COMPUTE_WORDS * size_of::<u32>()) as u32;
         // SAFETY: Clear the reserved prefix of the 64 KiB mapping and all
         // dispatch slots only after every required variant is ready.
@@ -147,7 +146,7 @@ impl ComputeResources {
         unsafe {
             crate::pass_ffi::write_compute_params(
                 &mut *self.words,
-                &*self.grid,
+                grid,
                 self.width.into(),
                 self.height.into(),
                 used,
