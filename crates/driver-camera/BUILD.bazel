@@ -17,12 +17,14 @@ exports_files(
 CAMERA_SRCS = [
     "src/capture.rs",
     "src/ffi.rs",
+    "src/ffi/pump.rs",
     "src/i2c.rs",
     "src/image.rs",
     "src/lib.rs",
     "src/sensor.rs",
     "src/uvc.rs",
     "src/uvc/descriptors.rs",
+    "src/uvc/pump.rs",
 ]
 
 rust_static_library(

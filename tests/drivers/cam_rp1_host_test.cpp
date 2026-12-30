@@ -526,6 +526,17 @@ void fill_rggb10_packed_patch(std::vector<uint8_t> &raw, uint32_t stride,
     }
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+bool debayer_rggb10_packed_half_to_yuy2(const uint8_t *data, uint32_t stride, uint32_t w, uint32_t h,
+                                        uint8_t *output, uint32_t pitch) {
+    if (pitch < w) return false;
+    const UvcFramePlan plan{0, w / 2, h / 2, UvcConversion::Half};
+    const UvcCapture capture{data, 1, stride, w, h};
+    IspStats stats{};
+    return pectin_camera_convert(&plan, &capture, 0, output, 256, 256, 0, &stats);
+}
+#endif
+
 void test_bayer_debayer() {
     struct ColorCase {
         const char *name;
@@ -782,9 +793,17 @@ void test_uvc_payload_framer() {
         uint32_t chunks = 0u;
         bool done = false;
         while (!done) {
+#ifndef PECTIN_CPP_REFERENCE
+            // One extra wrap on frame 1 gives integral microseconds for the same 24 MHz stamp.
+            const uint64_t clock_us = (0x12345678ULL + f * (0x100000000ULL + 800000ULL)) / 24;
+            const uint32_t n = pectin_camera_bulk(&framer, srcs[f]->data(), frame_bytes, pkt.data(),
+                                                   xfer_sizes[f], xfer_sizes[f], clock_us, (100u + chunks) * 1000u,
+                                                   &done);
+#else
             const uint32_t n = framer.fill_bulk_packet(
                 srcs[f]->data(), frame_bytes, pkt.data(), xfer_sizes[f],
                 0x12345678u + f * 800000u, static_cast<uint16_t>(100u + chunks), done);
+#endif
             assert(n > kUvcPayloadHdrLen && n <= xfer_sizes[f]);
             assert(pkt[0] == kUvcPayloadHdrLen);
             const uint8_t flags = pkt[1];
@@ -819,8 +838,14 @@ void test_uvc_isp_debayer_and_ae_awb() {
 
     /* 1. Neutral mid-gray patch with unity gains and +16 brightness */
     fill_rggb10_packed_patch(raw, stride, w, h, 100u, 100u, 100u);
+#ifndef PECTIN_CPP_REFERENCE
+    const UvcFramePlan plan{0, w, h, UvcConversion::Full};
+    const UvcCapture capture{raw.data(), 1, stride, w, h};
+    assert(pectin_camera_convert(&plan, &capture, 0, yuy2.data(), 256, 256, 16, &stats));
+#else
     assert(debayer_rggb10_packed_to_yuy2_isp(raw.data(), stride, w, h, yuy2.data(), w * 2u,
                                              256u, 256u, 16, stats));
+#endif
     assert(stats.samples > 0u);
     assert(stats.mean_r == 100u && stats.mean_g == 100u && stats.mean_b == 100u);
     /* Verify Y channel and mean_y reflect BT.601 +16 brightness offset */
@@ -836,8 +861,21 @@ void test_uvc_isp_debayer_and_ae_awb() {
     const uint32_t exp0 = ctrl.exposure_lines;
     IspStats dark{20u, 20u, 20u, 20u, 100u};
     bool exp_ch = false, gain_ch = false;
+#ifndef PECTIN_CPP_REFERENCE
+    uint64_t last_sequence = 1;
+    uint32_t fallback = 0;
+    auto update = [&](const IspStats &sample) {
+        const auto changes = pectin_camera_publish(&plan, &ctrl, &sample, last_sequence + 1,
+                                                    &last_sequence, &fallback, true, yuy2.data());
+        exp_ch = changes.set_exposure;
+        gain_ch = changes.set_gain;
+        return exp_ch || gain_ch;
+    };
+#else
+    auto update = [&](const IspStats &sample) { return ctrl.update(sample, 1763u, exp_ch, gain_ch); };
+#endif
     for (uint32_t f = 0; f < 40u; ++f) {
-        (void)ctrl.update(dark, 1763u, exp_ch, gain_ch);
+        (void)update(dark);
     }
     assert(ctrl.exposure_lines > exp0);
     assert(ctrl.exposure_lines == 1759u);
@@ -846,7 +884,7 @@ void test_uvc_isp_debayer_and_ae_awb() {
     /* 3. AE bright scene -> lowers gain first, then lowers exposure */
     IspStats bright{230u, 230u, 230u, 230u, 100u};
     for (uint32_t f = 0; f < 80u; ++f) {
-        (void)ctrl.update(bright, 1763u, exp_ch, gain_ch);
+        (void)update(bright);
     }
     assert(ctrl.gain_x256 == 256u);
     assert(ctrl.exposure_lines < exp0);
@@ -856,7 +894,7 @@ void test_uvc_isp_debayer_and_ae_awb() {
     const uint32_t stable_gain = ctrl.gain_x256;
     IspStats neutral{118u, 118u, 118u, 118u, 100u};
     for (uint32_t f = 0; f < 20u; ++f) {
-        assert(!ctrl.update(neutral, 1763u, exp_ch, gain_ch));
+        assert(!update(neutral));
         assert(!exp_ch && !gain_ch);
     }
     assert(ctrl.exposure_lines == stable_exp && ctrl.gain_x256 == stable_gain);
@@ -865,7 +903,7 @@ void test_uvc_isp_debayer_and_ae_awb() {
     ctrl.reset(1763u);
     IspStats warm{160u, 110u, 70u, 118u, 100u};
     for (uint32_t f = 0; f < 30u; ++f) {
-        (void)ctrl.update(warm, 1763u, exp_ch, gain_ch);
+        (void)update(warm);
     }
     assert(ctrl.r_gain_x256 < 256u && ctrl.r_gain_x256 >= 128u);
     assert(ctrl.b_gain_x256 > 256u && ctrl.b_gain_x256 <= 640u);

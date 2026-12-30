@@ -41,19 +41,50 @@ static_assert(offsetof(AeAwbController, exposure_lines) == 0 && offsetof(AeAwbCo
 static_assert(offsetof(AeAwbController, r_gain_x256) == 8 && offsetof(AeAwbController, b_gain_x256) == 12);
 static_assert(offsetof(AeAwbController, frame_count) == 16 && offsetof(AeAwbController, ae_enabled) == 20);
 
+enum class PumpNext : uint32_t { Stop = 0, Wait = 1, Produce = 2, Continue = 3 };
+enum class UvcConversion : uint32_t { Bars = 0, Full = 1, Half = 2 };
+struct UvcFramePlan {
+    uint64_t deadline_us;
+    uint32_t width, height;
+    UvcConversion conversion;
+};
+struct UvcCapture {
+    const uint8_t *data;
+    uint64_t sequence;
+    uint32_t stride, width, height;
+};
+struct UvcChanges {
+    uint32_t exposure, gain;
+    bool set_exposure, set_gain;
+};
+
+static_assert(sizeof(PumpNext) == 4 && sizeof(UvcConversion) == 4);
+static_assert(sizeof(UvcFramePlan) == 24 && alignof(UvcFramePlan) == 8);
+static_assert(offsetof(UvcFramePlan, deadline_us) == 0 && offsetof(UvcFramePlan, width) == 8);
+static_assert(offsetof(UvcFramePlan, height) == 12 && offsetof(UvcFramePlan, conversion) == 16);
+static_assert(sizeof(UvcCapture) == 32 && alignof(UvcCapture) == 8);
+static_assert(offsetof(UvcCapture, data) == 0 && offsetof(UvcCapture, sequence) == 8);
+static_assert(offsetof(UvcCapture, stride) == 16 && offsetof(UvcCapture, width) == 20);
+static_assert(offsetof(UvcCapture, height) == 24);
+static_assert(sizeof(UvcChanges) == 12 && alignof(UvcChanges) == 4);
+static_assert(offsetof(UvcChanges, exposure) == 0 && offsetof(UvcChanges, gain) == 4);
+static_assert(offsetof(UvcChanges, set_exposure) == 8 && offsetof(UvcChanges, set_gain) == 9);
+
 extern "C" {
 void pectin_camera_uvc_init(UvcDeviceState *, uint32_t, const char *, const char *) noexcept;
 Ep0Result pectin_camera_ep0(UvcDeviceState *, const UsbSetupPacket *, uint8_t *, uint32_t,
                            uint32_t *, UvcControlSideEffects *) noexcept;
+PumpNext pectin_camera_next(const UvcPayloadFramer *, bool, uint32_t) noexcept;
+UvcFramePlan pectin_camera_plan(uint32_t, uint32_t, bool, bool, uint64_t, uint64_t (*)(), void (*)(uint32_t)) noexcept;
+bool pectin_camera_convert(const UvcFramePlan *, const UvcCapture *, uint64_t, uint8_t *,
+                           uint32_t, uint32_t, int32_t, IspStats *) noexcept;
+UvcChanges pectin_camera_publish(const UvcFramePlan *, AeAwbController *, const IspStats *, uint64_t,
+                                 uint64_t *, uint32_t *, bool, uint8_t *) noexcept;
 uint32_t pectin_camera_bulk(UvcPayloadFramer *, const uint8_t *, uint32_t, uint8_t *, uint32_t,
-                            uint32_t, uint16_t, bool *) noexcept;
+                            uint32_t, uint64_t, uint64_t, bool *) noexcept;
 void pectin_camera_ae_reset(AeAwbController *, uint16_t) noexcept;
-bool pectin_camera_ae_update(AeAwbController *, const IspStats *, uint16_t, bool *, bool *) noexcept;
 uint32_t pectin_camera_exposure_lines(uint32_t, uint16_t) noexcept;
 uint32_t pectin_camera_gain_x256(uint16_t) noexcept;
-bool pectin_camera_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t,
-                        uint32_t, uint32_t, int32_t, IspStats *) noexcept;
-void pectin_camera_colorbars(uint8_t *, uint32_t, uint32_t, uint32_t) noexcept;
 }
 
 inline void UvcDeviceState::init(uint32_t port, const char *prod, const char *ser) noexcept {
@@ -65,24 +96,8 @@ inline Ep0Result UvcDeviceState::handle_ep0(const UsbSetupPacket &setup, uint8_t
     return pectin_camera_ep0(this, &setup, data, cap, &length, &effects);
 }
 
-inline uint32_t UvcPayloadFramer::fill_bulk_packet(const uint8_t *frame, uint32_t size, uint8_t *dst,
-                                                   uint32_t cap, uint32_t clock, uint16_t sof, bool &done) noexcept {
-    return pectin_camera_bulk(this, frame, size, dst, cap, clock, sof, &done);
-}
-
 inline void AeAwbController::reset(uint16_t vts) noexcept { pectin_camera_ae_reset(this, vts); }
-inline bool AeAwbController::update(const IspStats &stats, uint16_t vts, bool &exp, bool &gain) noexcept {
-    return pectin_camera_ae_update(this, &stats, vts, &exp, &gain);
-}
 inline uint32_t uvc_exposure_100us_to_lines(uint32_t exposure, uint16_t vts = 1763) noexcept {
     return pectin_camera_exposure_lines(exposure, vts);
-}
-inline bool debayer_rggb10_packed_to_yuy2_isp(const uint8_t *raw, uint32_t stride, uint32_t w, uint32_t h,
-                                              uint8_t *output, uint32_t pitch, uint32_t red, uint32_t blue,
-                                              int32_t brightness, IspStats &stats) noexcept {
-    return pectin_camera_yuy2(raw, stride, w, h, output, pitch, red, blue, brightness, &stats);
-}
-inline void fill_yuy2_colorbars(uint8_t *dst, uint32_t w, uint32_t h, uint32_t frame) noexcept {
-    pectin_camera_colorbars(dst, w, h, frame);
 }
 } // namespace pectin::cam::uvc

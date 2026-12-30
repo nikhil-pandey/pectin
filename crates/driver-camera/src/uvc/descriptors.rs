@@ -29,8 +29,8 @@ const fn join<const N: usize>(parts: &[&[u8]]) -> [u8; N] {
 
 pub(super) struct Frame {
     pub index: u8,
-    width: u16,
-    height: u16,
+    pub width: u16,
+    pub height: u16,
 }
 
 pub(super) const FULL: Frame = Frame {

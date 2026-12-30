@@ -727,9 +727,6 @@ struct UvcPayloadFramer {
         }
         return kUvcPayloadHdrLen + take;
     }
-#else
-    uint32_t fill_bulk_packet(const uint8_t *, uint32_t, uint8_t *, uint32_t,
-                              uint32_t, uint16_t, bool &) noexcept;
 #endif
 };
 
@@ -831,7 +828,6 @@ struct AeAwbController {
     }
 #else
     void reset(uint16_t vts = 1763u) noexcept;
-    bool update(const IspStats &, uint16_t, bool &, bool &) noexcept;
 #endif
 };
 

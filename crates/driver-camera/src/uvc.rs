@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod descriptors;
+pub(crate) mod pump;
 
 use crate::sensor;
 

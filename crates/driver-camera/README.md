@@ -8,6 +8,13 @@ The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, inter
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
+The [frame pump](src/uvc/pump.rs) selects new frames, sets the CSI deadline and derives the 24 MHz timestamp
+and USB frame number from separate uptime samples. The bridge copies settings under the slot lock, then waits
+for CSI and converts the frame with the lock released. It reacquires the lock to publish the sequence and update
+the current exposure controller or draw the next color bars. Sensor writes happen after unlock. The
+[pump adapter](src/ffi/pump.rs) borrows each buffer only for the current operation. CSI waits and sensor writes
+stay outside the callbacks because polling and sensor programming can themselves call Rust.
+
 The [UVC descriptor builder](src/uvc/descriptors.rs) constructs the 229-byte template at compile time from the
 [C++ reference](../../drivers/camera/cam_uvc_proto.hpp) at `4d547ee`. The 720p and 360p YUY2 formats share frame
 sizes and the 30 fps interval with [EP0 probe and commit](src/uvc.rs). [Slot initialization](src/ffi.rs)

@@ -4,6 +4,8 @@
     reason = "C ABI, borrowed camera buffers and synchronous MMIO callbacks"
 )]
 
+mod pump;
+
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{align_of, offset_of, size_of};
@@ -12,7 +14,7 @@ use core::slice;
 
 use crate::capture::{self, Bus, Channel};
 use crate::i2c::{Master, State as I2cState, Status};
-use crate::image::{self, Controller, Plane, Raw10, Stats};
+use crate::image::{Controller, Plane, Raw10, Stats};
 use crate::sensor::{self, Mode, Probe, Sensor};
 use crate::uvc::{self, Descriptors, Effects, Framer, Request, State, Strings};
 
@@ -389,55 +391,11 @@ pub unsafe extern "C" fn pectin_camera_ep0(
 }
 
 /// # Safety
-/// Lend disjoint initialized storage, with exclusive access to framer, done
-/// and cap output bytes. The size input bytes must be immutable through return.
-// SAFETY: The frame pump holds the slot lock and owns both allocated buffers.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_bulk(
-    framer: &mut Framer,
-    frame: *const u8,
-    size: u32,
-    output: *mut u8,
-    cap: u32,
-    clock: u32,
-    sof: u16,
-    done: &mut bool,
-) -> u32 {
-    *done = false;
-    if frame.is_null() || output.is_null() || size == 0 || cap <= 12 {
-        return 0;
-    }
-    // SAFETY: The caller supplies a live, fully initialized YUY2 frame.
-    let frame = unsafe { slice::from_raw_parts(frame, size as usize) };
-    // SAFETY: Scratch storage is separate and exclusively lent through return.
-    let output = unsafe { slice::from_raw_parts_mut(output, cap as usize) };
-    let (written, eof) = framer.bulk(frame, output, clock, sof);
-    *done = eof;
-    written
-}
-
-/// # Safety
 /// Lend exclusive initialized controller state until return.
 // SAFETY: Called during initialization or under the slot lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_ae_reset(ctrl: &mut Controller, vts: u16) {
     ctrl.reset(vts)
-}
-
-/// # Safety
-/// Supply initialized disjoint objects. Lend the statistics immutably
-/// and the controller and two changed flags exclusively for this call.
-// SAFETY: The frame pump owns the statistics and serializes controller updates.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_ae_update(
-    ctrl: &mut Controller,
-    stats: &Stats,
-    vts: u16,
-    exposure: &mut bool,
-    gain: &mut bool,
-) -> bool {
-    (*exposure, *gain) = ctrl.update(stats, vts);
-    *exposure || *gain
 }
 
 // SAFETY: Exposure and frame length are scalar UVC and IMX219 units.
@@ -527,31 +485,6 @@ unsafe fn plane(
     Some(Plane { data, stride })
 }
 
-/// # Safety
-/// Keep the completed RAW10 frame mapped for stride * height bytes through
-/// return, with all pixel groups readable after the frame-end barrier. Supply
-/// a separate exclusive initialized output of pitch * (height / 2) bytes.
-// SAFETY: The pump owns the zeroed YUY2 allocation until the conversion returns.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_half_yuy2(
-    src: *const u8,
-    stride: u32,
-    width: u32,
-    height: u32,
-    mut dst: *mut u8,
-    pitch: u32,
-) -> bool {
-    // SAFETY: The caller keeps the completed DMA mapping live through this call.
-    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
-        return false;
-    };
-    // SAFETY: Half width at two bytes per pixel requires width output bytes per row.
-    let Some(output) = (unsafe { plane(&mut dst, pitch, height / 2, width as usize) }) else {
-        return false;
-    };
-    image::half_yuy2(&raw, width as usize, output).is_some()
-}
-
 // Exercise the same packed RAW10 reader and geometry checks as both YUY2 paths.
 #[cfg(test)]
 pub(super) fn nv12(
@@ -566,58 +499,5 @@ pub(super) fn nv12(
     let base = src.get(..bytes)?.as_ptr();
     // SAFETY: The checked frame is initialized and immutably borrowed through conversion.
     let raw = unsafe { RawFrame::new(&base, stride, width, height) }?;
-    image::nv12(&raw, width as usize, luma, chroma)
-}
-
-/// # Safety
-/// Supply the live RAW10 frame as for half_yuy2, a disjoint exclusive
-/// initialized output of pitch * height bytes and separate exclusive statistics.
-// SAFETY: The pump owns the YUY2 buffer and local statistics throughout conversion.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_yuy2(
-    src: *const u8,
-    stride: u32,
-    width: u32,
-    height: u32,
-    mut dst: *mut u8,
-    pitch: u32,
-    red: u32,
-    blue: u32,
-    brightness: i32,
-    stats: &mut Stats,
-) -> bool {
-    *stats = Stats::default();
-    // SAFETY: The caller keeps the completed DMA mapping live through this call.
-    let Some(raw) = (unsafe { RawFrame::new(&src, stride, width, height) }) else {
-        return false;
-    };
-    // SAFETY: The full-resolution allocation has two bytes per pixel.
-    let Some(output) = (unsafe { plane(&mut dst, pitch, height, width as usize * 2) }) else {
-        return false;
-    };
-    let adjust = image::Adjustments {
-        red,
-        blue,
-        brightness,
-    };
-    image::yuy2(&raw, width as usize, output, adjust, stats).is_some()
-}
-
-/// # Safety
-/// Lend width * height * 2 initialized YUY2 bytes exclusively until return.
-// SAFETY: The locked pump retains its full YUY2 allocation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_colorbars(
-    mut dst: *mut u8,
-    width: u32,
-    height: u32,
-    frame: u32,
-) {
-    let Some(pitch) = width.checked_mul(2) else {
-        return;
-    };
-    // SAFETY: The caller exclusively lends this many complete output rows.
-    if let Some(output) = unsafe { plane(&mut dst, pitch, height, pitch as usize) } {
-        image::colorbars(output.data, width, frame);
-    }
+    crate::image::nv12(&raw, width as usize, luma, chroma)
 }

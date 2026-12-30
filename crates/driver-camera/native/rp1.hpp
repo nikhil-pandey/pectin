@@ -82,7 +82,6 @@ void pectin_camera_csi_buffer(const CameraBus *, uint32_t, uint64_t, uint32_t, u
 void pectin_camera_csi_stop(const CameraBus *, uint32_t) noexcept;
 uint32_t pectin_camera_csi_arm(const CameraBus *, uint32_t, uint8_t, uint32_t, uint32_t,
                              uint64_t, uint32_t, uint32_t) noexcept;
-bool pectin_camera_half_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *, uint32_t) noexcept;
 }
 
 // The state is call-local to the native lock holder. Each operation borrows
@@ -152,10 +151,5 @@ uint32_t csi2_start_channel_and_arm(Bus &bus, uint32_t channel, uint8_t type, ui
                                     uint32_t height, uint64_t address, uint32_t stride, uint32_t size) noexcept {
     const auto io = camera_bus(bus);
     return pectin_camera_csi_arm(&io, channel, type, width, height, address, stride, size);
-}
-
-inline bool debayer_rggb10_packed_half_to_yuy2(const uint8_t *raw, uint32_t stride, uint32_t w, uint32_t h,
-                                              uint8_t *output, uint32_t pitch) noexcept {
-    return pectin_camera_half_yuy2(raw, stride, w, h, output, pitch);
 }
 } // namespace pectin::cam
