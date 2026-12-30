@@ -32,6 +32,7 @@ DISPLAY_SRCS = [
     "src/modes/selection.rs",
     "src/monitor_ffi.rs",
     "src/scanout.rs",
+    "src/scanout/direct.rs",
     "src/scanout_ffi.rs",
 ]
 

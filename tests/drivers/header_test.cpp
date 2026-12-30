@@ -193,8 +193,22 @@ int main(){
         if (kind==1) assert((bus.commands==std::vector<unsigned>{0x100,0x300}));
         if (kind==2) assert((bus.commands==std::vector<unsigned>{1,0x202}));
     }
+#ifdef PECTIN_RUST_HEADER
+    // Observe the same divisor through the baud register. Rejected rates
+    // leave the register untouched, without a separate test-only ABI.
+    auto programmed_divisor = [](uint32_t limit) {
+        Ssi bus;
+        unsigned clock = 0;
+        uint8_t tx = 0, rx = 0;
+        spi::exchange(bus, [&] { return ++clock; }, [](bool) {}, 200000000, limit, 0, 0, &tx, &rx, 1);
+        return bus.frequency;
+    };
+    assert(programmed_divisor(3000000) == 68);
+    assert(!programmed_divisor(1));
+#else
     assert(spi::divisor(200000000,3000000)==68);
     assert(!spi::divisor(200000000,1));
+#endif
     for(unsigned mode=0;mode<4;mode++) for(unsigned kind=0;kind<4;kind++) {
         Ssi bus;
         if (kind==1) bus.width=7<<16;

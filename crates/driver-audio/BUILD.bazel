@@ -18,6 +18,7 @@ rust_static_library(
         "src/lib.rs",
         "src/loan.rs",
         "src/sink.rs",
+        "src/stream.rs",
         "src/transport.rs",
         "src/volume.rs",
     ],

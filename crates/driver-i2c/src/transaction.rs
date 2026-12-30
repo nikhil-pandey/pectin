@@ -1,5 +1,6 @@
-//! DW I²C sequencing from drivers/i2c/transaction.hpp. Register offsets,
-//! control bits and timing fields follow drivers/i2c/designware.hpp.
+//! DW I²C sequencing from drivers/i2c/transaction.hpp and transfer replies from
+//! drivers/gpio/header.cpp. Register offsets, control bits and timing fields
+//! follow drivers/i2c/designware.hpp.
 #![forbid(unsafe_code)]
 
 use core::mem::MaybeUninit;
@@ -12,6 +13,21 @@ pub enum Result {
     Success = 0,
     NoDevice = 1,
     Failed = 2,
+}
+
+#[repr(C)]
+pub struct Transfer {
+    pub status: Result,
+    pub hz: u32,
+    pub count: u32,
+}
+
+impl Transfer {
+    pub const FAILED: Self = Self {
+        status: Result::Failed,
+        hz: 0,
+        count: 0,
+    };
 }
 
 #[repr(u32)]
@@ -162,7 +178,7 @@ pub fn transfer(
     address: u32,
     tx: &[u8],
     rx: &mut [MaybeUninit<u8>],
-) -> Result {
+) -> Transfer {
     if clock == 0
         || !matches!(rate, 100_000 | 400_000)
         || !(8..=0x77).contains(&address)
@@ -170,7 +186,7 @@ pub fn transfer(
         || bus.read(Status) & ACTIVE != 0
         || !enable(bus, 0)
     {
-        return Result::Failed;
+        return Transfer::FAILED;
     }
     let fast = rate == 400_000;
     let timing = timing::compute(clock, fast);
@@ -200,5 +216,20 @@ pub fn transfer(
     }
     let disabled = enable(bus, 0);
     bus.read(ClearInterrupt);
-    if disabled { result } else { Result::Failed }
+    if !disabled {
+        return Transfer::FAILED;
+    }
+    // A STOP with all reads complete and the controller disabled is required
+    // before reporting any received bytes. A write-only transfer reports zero.
+    match result {
+        Result::Success => Transfer {
+            status: result,
+            hz: rate,
+            count: rx.len() as u32,
+        },
+        _ => Transfer {
+            status: result,
+            ..Transfer::FAILED
+        },
+    }
 }

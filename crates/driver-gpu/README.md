@@ -26,6 +26,15 @@ the [utilization estimates](src/performance.rs) to IORegistry. The first sample 
 Each counter that moved backwards contributes zero. Renderer and tiler estimates both include control-list
 time, which counts once toward the device total. The three integer percentages are capped independently at 100.
 
+The service keeps the same 64 client slots. [Rust](src/performance.rs) registers and removes clients,
+charges time and collects dirty counters. The service holds the lock through the retain callback. It publishes
+the retained snapshots and releases each client after unlocking. [Queue replies](src/queue.rs) report only
+the requested prefix of the seven status words, with the wait result taken from the original queue snapshot.
+
+[Direct display requests](../driver-display/src/scanout/direct.rs) decode the first six scalar inputs before
+any mapping or wait. The [native adapter](../driver-display/native/direct.hpp) owns the task references,
+mapping, rollback and calls into the display. Rust packs the returned buffer and tint records.
+
 Run `bazelisk test //crates/driver-gpu:tests //tests/graphics:queue_c //tests/graphics:queue_rust`.
 The [native GPU fixtures](../../tests/drivers/run_gpu_tests.sh) use the Apple silicon host. Buffer reuse,
 cache visibility, live statistics and [recovery](src/recovery.rs) await the

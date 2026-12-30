@@ -1,12 +1,19 @@
 /* Adapted from Cam396/ProjectMalum (MIT), copyright (c) 2026 cam396.
  * See docs/apple-usb.md and third_party/licenses/cam396.txt. */
 #include "platform.hpp"
+#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/driver-usb/native/usb.hpp"
+#endif
 
 namespace pectin::apple_usb {
 namespace {
 
 constexpr uint32_t kIOWriteCombineCache = 4u;
+#ifdef PECTIN_CPP_REFERENCE
 constexpr uint64_t kMaxDramPhys = 16ull << 30;
+#else
+static_assert(kHostPageSize == 16384);
+#endif
 constexpr uint32_t kIOMemoryIncoherentIOFlush = 1u;
 constexpr uint32_t kIOMemoryMapperNone = 0x800u;
 
@@ -25,6 +32,7 @@ void dcache_maintain(uintptr_t va, uint64_t len, bool invalidate) {
 }
 
 // The physical aperture is contiguous only within each kernel page.
+#ifdef PECTIN_CPP_REFERENCE
 void dcache_maintain_phys(uint64_t pa, uint64_t len, bool invalidate) {
     if (pa >= kMaxDramPhys || len > kMaxDramPhys - pa) return;
     while (len != 0u) {
@@ -35,15 +43,32 @@ void dcache_maintain_phys(uint64_t pa, uint64_t len, bool invalidate) {
         len -= n;
     }
 }
+#else
+void dcache_maintain_phys(uint64_t pa, uint64_t len, bool invalidate, DmaTransfer *transfer = nullptr) {
+    const auto pages = pectin_usb_dma_pages(pa, len, transfer);
+    const auto maintain = [&](uint64_t bytes) {
+        dcache_maintain(kpi_ml_static_ptovirt(pa), bytes, invalidate);
+        pa += bytes;
+    };
+    if (pages.first_bytes) maintain(pages.first_bytes);
+    for (uint32_t i = 0; i < pages.full_pages; ++i) maintain(kHostPageSize);
+    if (pages.last_bytes) maintain(pages.last_bytes);
+}
+#endif
 
 // RP1 and the CPU share the xHCI rings without explicit synchronization.
 // Map their dedicated kernel pages as write-combining memory.
 bool make_uncached(void *md, size_t capacity) {
     void *va = kpi_IOBufferMemoryDescriptor_getBytesNoCopy(static_cast<IOBufferMemoryDescriptor *>(md));
     const uintptr_t addr = reinterpret_cast<uintptr_t>(va);
+#ifdef PECTIN_CPP_REFERENCE
     constexpr size_t mask = kHostPageSize - 1;
     if (!va || (addr & mask) || !capacity || capacity > SIZE_MAX - mask) return false;
     const size_t len = (capacity + mask) & ~mask;
+#else
+    const size_t len = pectin_usb_dma_capacity(addr, capacity);
+    if (!len) return false;
+#endif
     // Flush the allocator's dirty zero-fill before remapping, then invalidate
     // any lines fetched while the cache attributes were changing.
     dcache_maintain(addr, len, true);
@@ -69,6 +94,7 @@ extern "C" IOReturn pectin_apple_usb_incoherent_io(void *md, uint32_t op, uint64
     void *const *vt = *static_cast<void *const *const *>(md);
     const uint64_t total = reinterpret_cast<GetLength>(vt[kpi::kSlotMdGetLength])(md);
     const auto get_segment = reinterpret_cast<GetSegment>(vt[kpi::kSlotMdGetPhysicalSegment]);
+#ifdef PECTIN_CPP_REFERENCE
     if (offset >= total) return kIOReturnSuccess;
     if (length > total - offset) length = total - offset;
     const bool invalidate = op == kIOMemoryIncoherentIOFlush;
@@ -81,6 +107,16 @@ extern "C" IOReturn pectin_apple_usb_incoherent_io(void *md, uint32_t op, uint64
         offset += seg;
         length -= seg;
     }
+#else
+    auto transfer = pectin_usb_dma_transfer(total, offset, length);
+    const bool invalidate = op == kIOMemoryIncoherentIOFlush;
+    while (transfer.remaining) {
+        uint64_t seg = 0u;
+        const uint64_t pa = get_segment(md, transfer.offset, &seg, kIOMemoryMapperNone);
+        if (pa == 0u || seg == 0u) return kIOReturnIOError;
+        dcache_maintain_phys(pa, seg, invalidate, &transfer);
+    }
+#endif
     return kIOReturnSuccess;
 }
 

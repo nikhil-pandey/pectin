@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::transaction::{self, Bus, Register, Result};
+use crate::transaction::{self, Bus, Register, Result, Transfer};
 
 // Only the native adapter constructs this record. Its context and callbacks
 // stay paired and are borrowed together for one operation under the bus lock.
@@ -26,6 +26,9 @@ const _: () = {
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, time) == 24);
     assert!(offset_of!(Callbacks, wait) == 32);
     assert!(size_of::<Result>() == 4 && Result::Failed as i32 == 2);
+    assert!(size_of::<Transfer>() == 12 && align_of::<Transfer>() == 4);
+    assert!(offset_of!(Transfer, status) == 0 && offset_of!(Transfer, hz) == 4);
+    assert!(offset_of!(Transfer, count) == 8);
 };
 
 impl Bus for Callbacks {
@@ -67,9 +70,9 @@ pub unsafe extern "C" fn pectin_i2c_transfer(
     writes: u32,
     rx: *mut MaybeUninit<u8>,
     reads: u32,
-) -> Result {
+) -> Transfer {
     if (writes != 0 && tx.is_null()) || (reads != 0 && rx.is_null()) {
-        return Result::Failed;
+        return Transfer::FAILED;
     }
     let tx = if writes == 0 {
         &[]

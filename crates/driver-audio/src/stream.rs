@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: MIT
+//! Stream setup from drivers/audio/{hdmi_audio_bcm2712.cpp,hdmi_audio_format.hpp}.
+//! The clock readback and InfoFrame follow drivers/display/{hdmi_clock_bcm2712,
+//! raster_clock,hdmi_packets}.hpp and drivers/audio/audio_image.hpp.
+#![forbid(unsafe_code)]
+
+use crate::format::{self, Rates, StreamFormat, StreamWords};
+use crate::sink::LpcmRates;
+use crate::transport;
+
+/// A single generation-checked snapshot in the hardware read order.
+#[repr(C)]
+pub struct Mode {
+    pub rm: u32,
+    pub reference: u32,
+    pub post: u32,
+    pub vco: u32,
+    pub horizontal_a: u32,
+    pub horizontal_b: u32,
+    pub depth: u32,
+}
+
+impl Mode {
+    fn tmds(&self) -> u32 {
+        let divider = self.vco & 0x3ff;
+        if self.reference & 0x23ff != 0x2036
+            || self.post & 31 != 9
+            || self.vco & (1 << 10) == 0
+            || divider == 0
+            || self.rm & (1 << 31) == 0
+        {
+            return 0;
+        }
+        // The unsigned Q9.22 multiplier and ten-bit divider bound both
+        // products to u64. Allow 50 Hz at the edges only for audio readback.
+        const SCALE: u64 = 1 << 22;
+        let numerator = 54_000_000 * u64::from(self.rm & 0x7fff_ffff);
+        if !((4_000_000_000 - 50) * SCALE..=(6_000_000_000 + 50) * SCALE).contains(&numerator) {
+            return 0;
+        }
+        let denominator = SCALE * 5 * u64::from(divider);
+        let hz = (numerator + denominator / 2) / denominator;
+        if (25_000_000..=600_000_000).contains(&hz) {
+            hz as u32
+        } else {
+            0
+        }
+    }
+
+    fn packets(&self, tmds: u32) -> u32 {
+        format::packets_per_second(tmds, self.horizontal_a, self.horizontal_b, self.depth)
+    }
+
+    pub fn filter_rates(&self, rates: &Rates, sink: &mut LpcmRates) {
+        format::filter_rates(rates, sink, self.packets(self.tmds()))
+    }
+
+    pub fn plan(
+        &self,
+        rates: &Rates,
+        sink: LpcmRates,
+        stream: StreamFormat,
+        revision: u32,
+    ) -> Result<Plan, Status> {
+        let tmds = self.tmds();
+        let channels = u32::from(stream.channels);
+        let rate = format::supported_format(rates, sink, stream).ok_or(Status::Unavailable)?;
+        if !format::fits_link(channels, stream.hz, self.packets(tmds)) {
+            return Err(Status::Unavailable);
+        }
+        let words = format::stream_words(tmds, rate.hz, rate.n, channels).ok_or(Status::Clock)?;
+        Ok(Plan {
+            words,
+            tmds,
+            divider: rate.mai_divider,
+            pcm: (2 << 16) | (u32::from(rate.mai_code) << 8),
+            // D0 moves the upper three MAI threshold fields down one bit.
+            thresholds: if revision == 0x54 {
+                (16 << 23) | (16 << 15) | (28 << 7) | 28
+            } else {
+                (16 << 24) | (16 << 16) | (28 << 8) | 28
+            },
+            info: info_frame(stream.channels),
+            iec_rate: rate.iec_code,
+            word_length: transport::word_length(u32::from(stream.bits)),
+        })
+    }
+}
+
+// Only the verified 2, 6 and 8 channel layouts reach this encoder. The frame
+// names the speaker layout and channel count. All other payload bytes are zero.
+fn info_frame(channels: u8) -> [u32; 9] {
+    let speakers = match channels {
+        8 => 0x13,
+        6 => 0x0b,
+        _ => 0,
+    };
+    let count = channels - 1;
+    let checksum = 0u8.wrapping_sub(0x84 + 1 + 10 + count + speakers);
+    let mut words = [0; 9];
+    words[0] = 0x000a_0184;
+    words[1] = u32::from(checksum) | (u32::from(count) << 8);
+    words[2] = u32::from(speakers);
+    words
+}
+
+#[repr(u32)]
+pub enum Status {
+    Ready = 0,
+    Unavailable = 1,
+    Clock = 2,
+}
+
+#[repr(C)]
+pub struct Plan {
+    pub words: StreamWords,
+    pub tmds: u32,
+    pub divider: u32,
+    pub pcm: u32,
+    pub thresholds: u32,
+    pub info: [u32; 9],
+    pub iec_rate: u8,
+    pub word_length: u8,
+}
+
+#[repr(C)]
+pub struct Route {
+    pub dreq: u32,
+    pub config: u32,
+}
+
+pub fn dma_route(port: u32, revision: u32, request: u32) -> Route {
+    // Only translate C0 device-tree requests on D0 silicon. Preserve the
+    // firmware's QoS, wait-for-writes and debug policy from dma4_channel.hpp.
+    let dreq = match (revision, port, request & 31) {
+        (0x54, 0, 10) => 12,
+        (0x54, 1, 17) => 13,
+        (_, _, dreq) => dreq,
+    };
+    Route {
+        dreq,
+        config: (3 << 8) | (request & 0x30ff_0000),
+    }
+}

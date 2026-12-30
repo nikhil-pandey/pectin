@@ -3,10 +3,27 @@
 //! locking extend across each call. No mapping or state borrow is retained.
 #![allow(unsafe_code, reason = "C linkage and scoped IOSurface row access")]
 
+use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
 use crate::scanout::{self, *};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 const _: () = {
+    assert!(size_of::<Request>() == 16 && align_of::<Request>() == 8);
+    assert!(offset_of!(Request, argument) == 0 && offset_of!(Request, words) == 8);
+    assert!(offset_of!(Request, valid) == 12);
+    assert!(size_of::<Framebuffer>() == 32 && align_of::<Framebuffer>() == 8);
+    assert!(offset_of!(Framebuffer, physical) == 0 && offset_of!(Framebuffer, width) == 8);
+    assert!(offset_of!(Framebuffer, height) == 12 && offset_of!(Framebuffer, stride) == 16);
+    assert!(offset_of!(Framebuffer, size) == 20 && offset_of!(Framebuffer, hdr_white) == 24);
+    assert!(size_of::<Command>() == 24 && align_of::<Command>() == 4);
+    assert!(offset_of!(Command, action) == 0 && offset_of!(Command, surface) == 4);
+    assert!(offset_of!(Command, value) == 8 && offset_of!(Command, argument) == 12);
+    assert!(offset_of!(Command, detail) == 16 && offset_of!(Command, display) == 20);
+    assert!(size_of::<ScanoutBuffer>() == 112 && align_of::<ScanoutBuffer>() == 8);
+    assert!(offset_of!(ScanoutBuffer, index) == 0 && offset_of!(ScanoutBuffer, front) == 4);
+    assert!(offset_of!(ScanoutBuffer, physical) == 8 && offset_of!(ScanoutBuffer, size) == 16);
+    assert!(offset_of!(ScanoutBuffer, hdr_white) == 20 && offset_of!(ScanoutBuffer, tint) == 24);
+    assert!(offset_of!(ScanoutBuffer, colors) == 32);
     assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
     assert!(size_of::<Raster>() == 12 && align_of::<Raster>() == 4);
     assert!(size_of::<Samples>() == 20 && align_of::<Samples>() == 4);
@@ -46,6 +63,99 @@ const _: () = {
     assert!(size_of::<Displays>() == 520 && offset_of!(Displays, issued) == 512);
     assert!(size_of::<Again>() == 8 && offset_of!(Again, swapped) == 4);
 };
+
+/// # Safety
+/// Lend the initialized first scalar or null for an empty request.
+// SAFETY: The service owns the input until return. Copy it before any
+// mapping, wait or write through a possibly overlapping output buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_request(
+    selector: u32,
+    input: Option<&u64>,
+    capacity: u32,
+) -> Request {
+    Request::decode(selector, input.copied(), capacity)
+}
+
+/// # Safety
+/// Lend the local snapshot and a separate five or six word output.
+// SAFETY: The native service uses the length returned for FRAMEBUFFER_INFO.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_framebuffer_reply(
+    fb: &Framebuffer,
+    generation: u32,
+    out: *mut MaybeUninit<u64>,
+    words: u32,
+) {
+    // SAFETY: The validated word count fits the IOKit scalar output.
+    fb.reply(generation, unsafe {
+        core::slice::from_raw_parts_mut(out, words as usize)
+    });
+}
+
+/// # Safety
+/// Lend the acquisition result and a separate four or five word output.
+// SAFETY: The native service uses the length returned for ACQUIRE.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_acquired(
+    buffer: &ScanoutBuffer,
+    address: u32,
+    handle: u32,
+    out: *mut MaybeUninit<u64>,
+    words: u32,
+) {
+    // SAFETY: The validated word count fits the IOKit scalar output.
+    buffer.acquired(address, handle, unsafe {
+        core::slice::from_raw_parts_mut(out, words as usize)
+    });
+}
+
+/// # Safety
+/// Lend up to the first six initialized IOKit scalars for this call, or null
+/// for no input. The local command must be writable and disjoint from them.
+// SAFETY: The service uses the decoded command only on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_direct(
+    input: *const u64,
+    count: u32,
+    capacity: u32,
+    out: &mut MaybeUninit<Command>,
+) -> bool {
+    if input.is_null() || count < 3 {
+        return false;
+    }
+    // SAFETY: The native request owns this bounded prefix until return.
+    let words = unsafe { core::slice::from_raw_parts(input, count.min(6) as usize) };
+    direct::decode(words, capacity, out).is_some()
+}
+
+/// # Safety
+/// Supply a live tint snapshot and a separate 12-word output buffer.
+// SAFETY: The Tint command requires this capacity before calling tint_of.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_tint_reply(
+    colors: &Colors,
+    tint: u32,
+    white: u32,
+    out: &mut [MaybeUninit<u64>; 12],
+) {
+    colors.tint_reply(tint, white, out);
+}
+
+/// # Safety
+/// Lend the initialized buffer after a successful acquisition and mapping,
+/// with a separate writable output of at least 15 words.
+// SAFETY: Acquire and Again both validate the destination before mapping.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_direct_reply(
+    buffer: &ScanoutBuffer,
+    lost: bool,
+    address: u32,
+    handle: u32,
+    out: &mut [MaybeUninit<u64>; 15],
+) {
+    buffer.reply(lost, address, handle, out);
+}
 
 // IOSurface mappings may also be accessible to other processes. Never
 // borrow their contents as Rust slices or dereference the pixel pointers.

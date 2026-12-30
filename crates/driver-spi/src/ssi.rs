@@ -1,7 +1,37 @@
-//! DW APB SSI transfer sequencing from drivers/spi/ssi.hpp.
+//! DW APB SSI sequencing from drivers/spi/ssi.hpp and transfer admission and
+//! replies from drivers/gpio/header.cpp.
 #![forbid(unsafe_code)]
 
 use core::mem::MaybeUninit;
+
+#[repr(C)]
+pub struct Rates {
+    pub source: u32,
+    pub requested: u32,
+    pub maximum: u32,
+}
+
+#[repr(u32)]
+pub enum StatusCode {
+    Success = 0,
+    BadArgument = 1,
+    Failed = 2,
+}
+
+#[repr(C)]
+pub struct Transfer {
+    pub status: StatusCode,
+    pub hz: u32,
+    pub count: u32,
+}
+
+impl Transfer {
+    pub const FAILED: Self = Self {
+        status: StatusCode::Failed,
+        hz: 0,
+        count: 0,
+    };
+}
 
 #[repr(u32)]
 pub enum Register {
@@ -29,7 +59,7 @@ pub trait Bus {
     fn select(&self, on: bool);
 }
 
-pub fn divisor(source: u32, limit: u32) -> u32 {
+fn divisor(source: u32, limit: u32) -> u32 {
     if limit == 0 || source == 0 {
         return 0;
     }
@@ -39,17 +69,22 @@ pub fn divisor(source: u32, limit: u32) -> u32 {
 
 pub fn exchange(
     bus: &impl Bus,
-    source: u32,
-    limit: u32,
+    rates: Rates,
     mode: u32,
     cs: u32,
     tx: &[u8],
     rx: &mut [MaybeUninit<u8>],
-) -> bool {
-    let div = divisor(source, limit);
+) -> Transfer {
+    let div = divisor(rates.source, rates.requested);
+    if rates.requested > rates.maximum || div == 0 {
+        return Transfer {
+            status: StatusCode::BadArgument,
+            ..Transfer::FAILED
+        };
+    }
     let count = tx.len() as u32;
-    if div == 0 || mode > 3 || cs > 1 || count == 0 || bus.read(Status) & 1 != 0 {
-        return false;
+    if mode > 3 || cs > 1 || count == 0 || bus.read(Status) & 1 != 0 {
+        return Transfer::FAILED;
     }
 
     bus.write(Enable, 0);
@@ -62,7 +97,7 @@ pub fn exchange(
     bus.write(Control, mode_bits | 7 | (7 << 16));
     let configured = bus.read(Control);
     if configured != mode_bits | 7 && configured != mode_bits | (7 << 16) {
-        return false;
+        return Transfer::FAILED;
     }
     bus.write(BaudRate, div);
     bus.write(SlaveEnable, 1 << cs);
@@ -75,7 +110,7 @@ pub fn exchange(
     let duration = u64::from(count)
         .wrapping_mul(8_000_000)
         .wrapping_mul(u64::from(div))
-        / u64::from(source);
+        / u64::from(rates.source);
     let end = bus.time(10_000).wrapping_add(duration);
     let mut sent = 0;
     let mut got = 0;
@@ -119,5 +154,12 @@ pub fn exchange(
     bus.select(false);
     bus.write(Enable, 0);
     bus.write(SlaveEnable, 0);
-    ok
+    if !ok {
+        return Transfer::FAILED;
+    }
+    Transfer {
+        status: StatusCode::Success,
+        hz: rates.source / div,
+        count: got,
+    }
 }

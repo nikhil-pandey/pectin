@@ -1,11 +1,38 @@
 // SPDX-License-Identifier: MIT
-//! Fixed-point controls and conversion from drivers/audio/volume.hpp.
+//! Fixed-point controls and conversion from drivers/audio/volume.hpp and
+//! the clipping loop in drivers/audio/hdmi_audio_iokit.cpp.
 //! See Project Malum (https://github.com/Cam396/ProjectMalum/commit/b65450c).
 #![forbid(unsafe_code)]
 
 const MAX_LEVEL: i32 = 127;
 const UNITY: u32 = 1 << 16;
 const RAMP_STEP: u32 = UNITY / 256;
+
+/// Advance the ramp once per frame. Fill the HDMI samples in macOS
+/// channel order while writing the corresponding high-aligned PCM values.
+pub fn clip(
+    channels: u32,
+    depth: u8,
+    applied: u32,
+    target: u32,
+    samples: &mut [i32; 8],
+    mut read: impl FnMut(usize) -> u32,
+    mut write: impl FnMut(usize, i32),
+) -> u32 {
+    let gain = approach(applied, target);
+    let bits = u32::from(depth);
+    for (channel, output) in samples.iter_mut().take(channels as usize).enumerate() {
+        let sample = to_pcm(read(channel), gain, bits);
+        *output = sample << (24 - bits);
+        let pcm = if bits == 16 {
+            sample
+        } else {
+            sample << (32 - bits)
+        };
+        write(channel, pcm);
+    }
+    gain
+}
 
 pub fn gain(level: i32) -> u32 {
     if level <= 0 {

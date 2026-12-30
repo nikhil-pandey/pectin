@@ -50,6 +50,41 @@ pub struct SampleRate {
     pub fraction: u32,
 }
 
+#[repr(C)]
+pub struct Available {
+    pub format: AudioFormat,
+    pub rate: SampleRate,
+}
+
+/// Resume the original channel, depth, rate traversal after IOAudioFamily
+/// publishes one entry. No engine or stream pointer is needed here.
+pub fn next_format(table: &Rates, sink: LpcmRates, start: u32) -> Option<(u32, Available)> {
+    let entries = CHANNELS.len() * BITS.len() * table.len();
+    for index in start as usize..entries {
+        let rate = &table[index % table.len()];
+        let layout = index / table.len();
+        let row = layout / BITS.len();
+        let column = layout % BITS.len();
+        if sink.rates[row][column] & rate.cta_bit == 0 {
+            continue;
+        }
+        let stream = StreamFormat {
+            hz: rate.hz,
+            channels: CHANNELS[row],
+            bits: BITS[column],
+        };
+        let available = Available {
+            format: AudioFormat::new(stream),
+            rate: SampleRate {
+                whole: rate.hz,
+                fraction: 0,
+            },
+        };
+        return Some((index as u32 + 1, available));
+    }
+    None
+}
+
 impl AudioFormat {
     pub fn new(stream: StreamFormat) -> Self {
         Self {
@@ -225,7 +260,9 @@ pub fn fits_link(channels: u32, hz: u32, packets: u32) -> bool {
     channels == 2 || hz.wrapping_add(1500) <= packets
 }
 
-pub fn fitting_rates(table: &Rates, mut sink: LpcmRates, packets: u32) -> LpcmRates {
+// Filter the caller's snapshot in place. Returning this nine-byte record
+// through a second Rust call can pull a freestanding memcpy into the driver.
+pub fn filter_rates(table: &Rates, sink: &mut LpcmRates, packets: u32) {
     for (row, channels) in sink.rates.iter_mut().zip(CHANNELS) {
         for rate in table {
             if !fits_link(u32::from(channels), rate.hz, packets) {
@@ -235,5 +272,4 @@ pub fn fitting_rates(table: &Rates, mut sink: LpcmRates, packets: u32) -> LpcmRa
             }
         }
     }
-    sink
 }

@@ -63,6 +63,7 @@ constexpr auto kMai = [] {
 static_assert(kMai.valid);
 constexpr uint32_t kMaiEnable = kMai.enable;
 
+#if defined(PECTIN_CPP_REFERENCE) || defined(PECTIN_HDMI_AUDIO_HOST_TEST)
 constexpr uint32_t mai_running(uint32_t channels) noexcept {
     uint32_t count{};
     (void)mai::pack_raw_channel(channels, count);
@@ -74,18 +75,16 @@ constexpr uint32_t channel_mask(uint32_t channels) noexcept { return (1u << chan
 constexpr uint32_t channel_map(uint32_t channels) noexcept { return 0x76543210u & (~0u >> (32 - 4 * channels)); }
 constexpr uint32_t kMaiChannels = 0x0c000000;
 constexpr uint32_t kPacketChannels = 0x21002000;
+#endif
 constexpr uint32_t kStartRecovery = 0x01000000u;
 constexpr uint32_t kEndRecovery = 0x02000000u;
 
+#ifdef PECTIN_CPP_REFERENCE
 constexpr uint32_t recovery_request(const PcmRate &rate) noexcept {
     return kStartRecovery | rate.n;
 }
 
 constexpr StreamWords stream_words(uint32_t tmds, const PcmRate &rate, uint32_t channels) noexcept {
-#ifndef PECTIN_CPP_REFERENCE
-    if (!__builtin_is_constant_evaluated())
-        return pectin_audio_stream_words(tmds, rate.hz, rate.n, channels);
-#endif
     uint32_t cts{};
     if (!hdmi_packets::nearest_cts(tmds, rate.hz, rate.n, cts)) return {};
     return {
@@ -97,6 +96,7 @@ constexpr StreamWords stream_words(uint32_t tmds, const PcmRate &rate, uint32_t 
         .cts = cts,
     };
 }
+#endif
 
 static_assert((kStartRecovery & audio_wire::max_parameter) == 0);
 static_assert([] {
@@ -128,6 +128,7 @@ constexpr uint32_t kDmaOutstanding = dma4_channel::outstanding_transactions_mask
 constexpr uint32_t kDmaReset = 1u << 23;
 constexpr uint32_t kDmaProtection = 3u << 8;
 constexpr uint32_t kDmaRequestCsFlags = dma4_channel::persistent_policy(~0u);
+static_assert(kDmaRequestCsFlags == 0x30ff0000 && kDmaProtection == 0x300);
 
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
@@ -367,20 +368,31 @@ bool finish_packet_return() noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool enable_audio_info_frame(uint32_t channels) noexcept {
+#else
+bool enable_audio_info_frame(const AudioInfoFrame &info) noexcept {
+#endif
     const auto idle = wait_bits(WaitScope::stream, g_hdmi, kPacketStatus, kAudioSlotMask, 0, 1000);
+#ifdef PECTIN_CPP_REFERENCE
     if (idle.status != outcome::matched || !write_packet(info_frame(channels)) ||
+#else
+    if (idle.status != outcome::matched || !write_packet(info) ||
+#endif
         !set_loan_enabled(true)) return false;
     const auto started = wait_bits(WaitScope::stream, g_hdmi, kPacketStatus, kAudioSlotMask, kAudioSlotMask, 1000);
     AudioInfoFrame observed;
     return started.status == outcome::matched && expected_packet(observed);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 uint32_t mai_thresholds() noexcept {
     if (g_hvs_version == 0x54) return (0x10u << 23) | (0x10u << 15) | (0x1cu << 7) | 0x1cu;
     return kMai.c0_thresholds;
 }
+#endif
 
+#if defined(PECTIN_CPP_REFERENCE) || defined(PECTIN_HDMI_AUDIO_HOST_TEST)
 constexpr uint32_t resolve_dreq(uint32_t port, uint32_t hvs_version, uint32_t fdt_dreq) noexcept {
     // BCM2712 D0 silicon (HVS version 0x54) remaps HDMI0/HDMI1 MAI DREQs from
     // C0's 10/17 to 12/13. The bootloader normally supplies the D0 values with
@@ -391,6 +403,7 @@ constexpr uint32_t resolve_dreq(uint32_t port, uint32_t hvs_version, uint32_t fd
     }
     return fdt_dreq;
 }
+#endif
 
 } // namespace
 
@@ -565,7 +578,12 @@ bool prepare() noexcept {
         !g_buffer.alloc(kMaxDmaBytes + sizeof(DmaControlBlock), kHostPageSize)) return false;
     setup_dma10_irq();
     const uint32_t fdt_dreq = dma_request & 31u;
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t dreq = resolve_dreq(g_sink_port, g_hvs_version, fdt_dreq);
+#else
+    const auto route = pectin_audio_dma_route(g_sink_port, g_hvs_version, dma_request);
+    const uint32_t dreq = route.dreq;
+#endif
     if (dreq != fdt_dreq) {
         klog("[pectin:audio] HDMI%u BCM2712 D0 silicon overriding C0 FDT DREQ %u -> %u\n",
              g_sink_port, fdt_dreq, dreq);
@@ -575,7 +593,11 @@ bool prepare() noexcept {
         g_buffer.release();
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     g_dma_config = kDmaProtection | (dma_request & kDmaRequestCsFlags);
+#else
+    g_dma_config = route.config;
+#endif
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
          g_sink_port, g_controller_compatible, dreq, static_cast<unsigned long long>(ring_fifo()));
     return true;
@@ -585,10 +607,15 @@ static bool stop_locked() noexcept;
 
 namespace {
 struct StreamStart {
+#ifdef PECTIN_CPP_REFERENCE
     const PcmRate &rate;
     const StreamFormat &format;
     StreamWords words;
     uint32_t tmds;
+#else
+    const StreamFormat &format;
+    const StreamPlan &plan;
+#endif
     bool configured = false;
 
     bool current() const noexcept { return same_stream_link(); }
@@ -599,9 +626,17 @@ struct StreamStart {
         return false;
     }
     bool program() noexcept {
+#ifndef PECTIN_CPP_REFERENCE
+        const auto &words = plan.words;
+#endif
         const transaction::Words settings{
+#ifdef PECTIN_CPP_REFERENCE
             .divider = rate.mai_divider, .reset = kMai.reset, .run = words.run,
             .format = rate.mai_format(), .thresholds = mai_thresholds(),
+#else
+            .divider = plan.divider, .reset = kMai.reset, .run = words.run,
+            .format = plan.pcm, .thresholds = plan.thresholds,
+#endif
             .config = words.config, .mapping = words.mapping,
             .packet = words.packet, .recovery_n = words.recovery_n, .cts = words.cts,
         };
@@ -610,7 +645,11 @@ struct StreamStart {
         configured = result.status == operations::Status::complete;
         return configured;
     }
+#ifdef PECTIN_CPP_REFERENCE
     bool verify_packet() const noexcept { return enable_audio_info_frame(format.channels); }
+#else
+    bool verify_packet() const noexcept { return enable_audio_info_frame(plan.info); }
+#endif
     bool publish() const noexcept {
         g_dma.wr32(kDmaCb, static_cast<uint32_t>((g_buffer.phys + kMaxDmaBytes) >> 5));
         return true;
@@ -631,8 +670,13 @@ struct StreamStart {
         return state.status == outcome::matched;
     }
     void report() const noexcept {
+#ifdef PECTIN_CPP_REFERENCE
         vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
              g_sink_port, rate.hz, format.channels, format.bits, tmds);
+#else
+        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
+             g_sink_port, format.hz, format.channels, format.bits, plan.tmds);
+#endif
     }
     void cleanup() const noexcept { (void)stop_locked(); }
 };
@@ -647,7 +691,11 @@ bool offered_rates(LpcmRates &out) noexcept {
             Sample{g_rm, kRmOffset}, Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
             Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
     const auto &[rm, ref, post, vco, line_a, line_b, depth] = mode;
+#ifdef PECTIN_CPP_REFERENCE
     out = fitting_rates(g_sink_rates, packets_per_second(tmds_clock(rm, vco, ref, post), line_a, line_b, depth));
+#else
+    out = pectin_audio_offered_rates(kPcmRates, g_sink_rates, {rm, ref, post, vco, line_a, line_b, depth});
+#endif
     return true;
 }
 
@@ -683,20 +731,33 @@ bool start(const StreamFormat &format) noexcept {
             Sample{g_phy, kPhyRef}, Sample{g_phy, kPhyPost}, Sample{g_phy, kPhyVco},
             Sample{g_hdmi, kHorizontalA}, Sample{g_hdmi, kHorizontalB}, Sample{g_hdmi, kColorDepth})) return false;
     const auto &[config, rm, ref, post, vco, line_a, line_b, depth] = transmitter;
+#ifdef PECTIN_CPP_REFERENCE
     const uint32_t tmds = tmds_clock(rm, vco, ref, post);
+#endif
     if (!idle_dma(/*report_busy=*/true)) return false;
     if ((config & kPacketEnable) == 0) {
         vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     const PcmRate *rate = supported_format(g_sink_rates, format);
     if (!rate || !fits_link(format.channels, format.hz, packets_per_second(tmds, line_a, line_b, depth))) {
+#else
+    StreamPlan plan;
+    const auto status = pectin_audio_plan(kPcmRates, g_sink_rates, {rm, ref, post, vco, line_a, line_b, depth},
+                                          format, g_hvs_version, &plan);
+    if (status == StreamStatus::unavailable) {
+#endif
         vlog("[pectin:audio] start rejected: PCM %u Hz %u ch %u bit unavailable\n",
              format.hz, format.channels, format.bits);
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     const auto words = stream_words(tmds, *rate, format.channels);
     if (!words.cts) {
+#else
+    if (status != StreamStatus::ready) {
+#endif
         vlog("[pectin:audio] start rejected: invalid HDMI%u clock for audio\n", g_sink_port);
         return false;
     }
@@ -719,14 +780,23 @@ bool start(const StreamFormat &format) noexcept {
         return false;
     }
     g_owned = true;
+#ifdef PECTIN_CPP_REFERENCE
     __atomic_store_n(&g_iec_rate, rate->iec_code, __ATOMIC_RELAXED);
     __atomic_store_n(&g_word_length, iec_word_length(format.bits), __ATOMIC_RELAXED);
+#else
+    __atomic_store_n(&g_iec_rate, plan.iec_rate, __ATOMIC_RELAXED);
+    __atomic_store_n(&g_word_length, plan.word_length, __ATOMIC_RELAXED);
+#endif
     __atomic_store_n(&g_channels, format.channels, __ATOMIC_RELAXED);
     if (!describe_ring()) {
         (void)stop_locked();
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     StreamStart stream{*rate, format, words, tmds};
+#else
+    StreamStart stream{format, plan};
+#endif
     return transaction::start(stream);
 }
 

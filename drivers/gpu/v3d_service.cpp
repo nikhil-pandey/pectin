@@ -27,6 +27,9 @@
 #include "hevc_service.hpp"
 #include "vma2_kpi.hpp"
 #include "uart_log.hpp"
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+#include "../../crates/driver-display/native/direct.hpp"
+#endif
 
 namespace pectin::v3d_svc {
 
@@ -91,19 +94,44 @@ struct ClientUsage {
     uint64_t last_ns;
     bool dirty;
 };
+#ifndef PECTIN_CPP_REFERENCE
+using v3d::QueueStatus;
+static_assert(PECTIN_QUEUE_WORDS == 7 && PECTIN_QUEUE_PAIRED == 5 && PECTIN_QUEUE_FAULT == 6);
+static_assert(sizeof(QueueStatus) == 56 && alignof(QueueStatus) == 8);
+static_assert(offsetof(QueueStatus, submitted) == 0 && offsetof(QueueStatus, completed) == 8);
+static_assert(offsetof(QueueStatus, last_failed) == 16 && offsetof(QueueStatus, failed_jobs) == 24);
+static_assert(offsetof(QueueStatus, queued) == 32 && offsetof(QueueStatus, paired) == 40);
+static_assert(offsetof(QueueStatus, outcome) == 48 && offsetof(QueueStatus, fault) == 49);
+extern "C" IOReturn pectin_gpu_queue_reply(const QueueStatus *, const uint64_t *, bool,
+                                          uint64_t *, uint32_t *) noexcept;
+
+static_assert(kMaxTrackedClients == 64 && sizeof(ClientUsage) == 40 && alignof(ClientUsage) == 8);
+static_assert(offsetof(ClientUsage, svc) == 0 && offsetof(ClientUsage, owner) == 8);
+static_assert(offsetof(ClientUsage, gpu_ns) == 16 && offsetof(ClientUsage, last_ns) == 24);
+static_assert(offsetof(ClientUsage, dirty) == 32);
+extern "C" void pectin_gpu_register_client(ClientUsage *, void *) noexcept;
+extern "C" void pectin_gpu_remove_client(ClientUsage *, uintptr_t) noexcept;
+extern "C" void pectin_gpu_account_time(ClientUsage *, uintptr_t, uint64_t, uint64_t) noexcept;
+extern "C" void pectin_gpu_collect_usage(ClientUsage *, void *,
+                                         void (*)(void *, void *, uint64_t, uint64_t) noexcept) noexcept;
+#endif
 IOLock *g_client_lock = nullptr;
 ClientUsage *g_client_usage = nullptr;
 
 void track_client_add(void *self) noexcept {
     if (!g_client_lock || !g_client_usage) return;
-    const uintptr_t owner = reinterpret_cast<uintptr_t>(self);
     kpi_IOLockLock(g_client_lock);
+#ifdef PECTIN_CPP_REFERENCE
+    const uintptr_t owner = reinterpret_cast<uintptr_t>(self);
     for (uint32_t i = 0u; i < kMaxTrackedClients; ++i) {
         if (!g_client_usage[i].owner) {
             g_client_usage[i] = {static_cast<IOService *>(self), owner, 0ULL, 0ULL, true};
             break;
         }
     }
+#else
+    pectin_gpu_register_client(g_client_usage, self);
+#endif
     kpi_IOLockUnlock(g_client_lock);
 }
 
@@ -111,12 +139,16 @@ void track_client_remove(void *self) noexcept {
     if (!g_client_lock || !g_client_usage) return;
     const uintptr_t owner = reinterpret_cast<uintptr_t>(self);
     kpi_IOLockLock(g_client_lock);
+#ifdef PECTIN_CPP_REFERENCE
     for (uint32_t i = 0u; i < kMaxTrackedClients; ++i) {
         if (g_client_usage[i].owner == owner) {
             g_client_usage[i] = {};
             break;
         }
     }
+#else
+    pectin_gpu_remove_client(g_client_usage, owner);
+#endif
     kpi_IOLockUnlock(g_client_lock);
 }
 
@@ -130,6 +162,7 @@ void publish_client_usage() noexcept {
     Snapshot batch[kMaxTrackedClients];
     uint32_t count = 0u;
     kpi_IOLockLock(g_client_lock);
+#ifdef PECTIN_CPP_REFERENCE
     for (uint32_t i = 0u; i < kMaxTrackedClients; ++i) {
         auto &e = g_client_usage[i];
         if (e.owner && e.dirty) {
@@ -138,6 +171,16 @@ void publish_client_usage() noexcept {
             e.dirty = false;
         }
     }
+#else
+    Snapshot *next = batch;
+    pectin_gpu_collect_usage(g_client_usage, &next,
+        [](void *out, void *service, uint64_t gpu_ns, uint64_t last_ns) noexcept {
+            kpi_OSObject_retain(static_cast<const OSObject *>(service));
+            auto &cursor = *static_cast<Snapshot **>(out);
+            *cursor++ = {static_cast<IOService *>(service), gpu_ns, last_ns};
+        });
+    count = static_cast<uint32_t>(next - batch);
+#endif
     kpi_IOLockUnlock(g_client_lock);
     for (uint32_t i = 0u; i < count; ++i) {
         if (OSArray *arr = kpi_OSArray_withCapacity(1u)) {
@@ -238,10 +281,12 @@ IOReturn uc_clientMemoryForType(void *self, uint32_t type, IOOptionBits *options
     return kIOReturnSuccess;
 }
 
+#if !defined(PECTIN_RUST_DISPLAY) || defined(PECTIN_CPP_REFERENCE)
 /* Optional first input of the framebuffer queries. */
 uint32_t requested_display(const IOExternalMethodArguments &args) noexcept {
     return args.scalarInput && args.scalarInputCount && args.scalarInput[0] == 1u ? 1u : 0u;
 }
+#endif
 
 IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArguments *args,
                            IOExternalMethodDispatch *, OSObject *, void *) noexcept {
@@ -307,6 +352,14 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                                              uc_owner(self), buffer);
             });
         case PECTIN_FRAMEBUFFER_INFO: {  /* GET_FB_INFO([display]) -> [0]=framebuffer generation (HDMI hot-plug), [1]=w, [2]=h, [3]=stride, [4]=size[, [5]=nits of white in HDR10, 0 in SDR] */
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+            const auto request = display::scanout_request(selector, *args);
+            if (!request.valid) return kIOReturnBadArgument;
+            display::FramebufferDesc fb{};
+            const auto generation = display::fb_snapshot(fb, static_cast<uint32_t>(request.argument));
+            display::pectin_scanout_framebuffer_reply(&fb, generation, args->scalarOutput, request.words);
+            args->scalarOutputCount = request.words;
+#else
             if (!args->scalarOutput || args->scalarOutputCount < 5u) return kIOReturnBadArgument;
             display::FramebufferDesc fb{};
             /* not the physical address: a generation that changes when the framebuffer is replaced */
@@ -317,11 +370,17 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             args->scalarOutput[4] = fb.size;
             if (args->scalarOutputCount > 5u) args->scalarOutput[5] = fb.hdr_white;
             args->scalarOutputCount = args->scalarOutputCount > 5u ? 6u : 5u;
+#endif
             return kIOReturnSuccess;
         }
         case PECTIN_FRAMEBUFFER_VA:
             return publish_buffer(*args, kIOReturnNotFound, [&](auto &buffer) {
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+                const auto request = display::scanout_request(selector, *args);
+                const uint32_t which = static_cast<uint32_t>(request.argument);
+#else
                 const uint32_t which = requested_display(*args);
+#endif
                 display::FramebufferDesc fb{};
                 (void)display::fb_snapshot(fb, which);
                 return v3d::map_screen_buffer(which, 0u, fb.phys_addr, fb.size, buffer);
@@ -340,6 +399,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             } else {
                 v3d::query_queue(st);
             }
+#ifdef PECTIN_CPP_REFERENCE
             /* scalarOut: [0] completed, [1] submitted, [2] last_failed, [3] failed_jobs, [4] queued,
              * [5] paired, [6] PectinJobFault of last_failed */
             if (args->scalarOutput) {
@@ -360,14 +420,24 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                 if (st.outcome != v3d::JobOutcome::Succeeded) return kIOReturnIOError;
             }
             return kIOReturnSuccess;
+#else
+            const auto *sequence = selector == PECTIN_WAIT_SEQNO ? args->scalarInput : nullptr;
+            return pectin_gpu_queue_reply(&st, sequence, done, args->scalarOutput, &args->scalarOutputCount);
+#endif
         }
         case PECTIN_ACQUIRE_SCANOUT: {  /* SCANOUT_ACQUIRE */
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+            const auto request = display::scanout_request(selector, *args);
+            if (!request.valid) return kIOReturnBadArgument;
+            const uint64_t timeout_us = request.argument;
+#else
             if (args->scalarInputCount < 1u || !args->scalarInput || !args->scalarOutput ||
                 args->scalarOutputCount < 4u) {
                 return kIOReturnBadArgument;
             }
             uint64_t timeout_us = args->scalarInput[0];
             if (timeout_us > 200000ULL) timeout_us = 200000ULL;
+#endif
             display::ScanoutBuffer buf;
             mem_zero(&buf, sizeof(buf));
             const display::ScanoutResult r = display::scanout_acquire(uc_owner(self), timeout_us, buf);
@@ -379,6 +449,10 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             const bool mapped = (buf.index == 0u) ? v3d::map_screen_buffer(0u, 0u, fb.phys_addr, fb.size, res)
                                                   : v3d::map_screen_buffer(0u, 1u, buf.phys, buf.size, res);
             if (!mapped) return kIOReturnNoMemory;
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+            display::pectin_scanout_acquired(&buf, res.gpu_va, res.handle, args->scalarOutput, request.words);
+            args->scalarOutputCount = request.words;
+#else
             args->scalarOutput[0] = buf.index;
             args->scalarOutput[1] = res.gpu_va;
             args->scalarOutput[2] = buf.size;
@@ -389,9 +463,20 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             } else {
                 args->scalarOutputCount = 4u;
             }
+#endif
             return kIOReturnSuccess;
         }
         case PECTIN_FLIP_SCANOUT: {  /* SCANOUT_FLIP */
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+            const auto request = display::scanout_request(selector, *args);
+            if (!request.valid) return kIOReturnBadArgument;
+            uint32_t frame = 0;
+            const auto r = display::scanout_flip(uc_owner(self), static_cast<uint32_t>(request.argument), &frame);
+            if (request.words) {
+                args->scalarOutput[0] = frame;
+                args->scalarOutputCount = request.words;
+            }
+#else
             if (args->scalarInputCount < 1u || !args->scalarInput) return kIOReturnBadArgument;
             uint32_t frame = 0u;
             const display::ScanoutResult r =
@@ -400,6 +485,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                 args->scalarOutput[0] = frame;
                 args->scalarOutputCount = 1u;
             }
+#endif
             switch (r) {
                 case display::ScanoutResult::kOk:       return kIOReturnSuccess;
                 case display::ScanoutResult::kBusy:     return kIOReturnBusy;
@@ -460,6 +546,13 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
                      *                 (11, surface, conversion, pitch, tint, display): shows that picture again from its new
                      *                 conversion, or without one. 0 and 9 -> also the tint, the matrix (32.32, by rows) and
                      *                 the tone (contrast in 16.16, bit 31 inverts). */
+#if defined(PECTIN_RUST_DISPLAY) && !defined(PECTIN_CPP_REFERENCE)
+            display::DirectCommand command;
+            if (!display::pectin_scanout_direct(args->scalarInput, args->scalarInputCount,
+                                                 args->scalarOutput ? args->scalarOutputCount : 0u, &command))
+                return kIOReturnBadArgument;
+            return display::dispatch_direct(command, client_task(self), uc_owner(self), *args);
+#else
             if (!args->scalarInput || args->scalarInputCount < 3u) return kIOReturnBadArgument;
             const auto *in = args->scalarInput;
             for (uint32_t i = 0; i < args->scalarInputCount && i < 6u; ++i) {
@@ -571,6 +664,7 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             args->scalarOutput[14] = buf.colors.tone();
             args->scalarOutputCount = 15u;
             return kIOReturnSuccess;
+#endif
         }
         default:
             return kIOReturnUnsupported;
@@ -887,6 +981,7 @@ void update_perf_stats() noexcept {
 
 void account_gpu_time(uintptr_t owner, uint64_t busy_us) noexcept {
     if (!owner || !busy_us || !g_client_lock || !g_client_usage) return;
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t now_ns = now_usec() * 1000ULL;
     const uint64_t busy_ns = busy_us * 1000ULL;
     kpi_IOLockLock(g_client_lock);
@@ -899,6 +994,11 @@ void account_gpu_time(uintptr_t owner, uint64_t busy_us) noexcept {
             break;
         }
     }
+#else
+    const uint64_t now = now_usec();
+    kpi_IOLockLock(g_client_lock);
+    pectin_gpu_account_time(g_client_usage, owner, busy_us, now);
+#endif
     kpi_IOLockUnlock(g_client_lock);
 }
 

@@ -16,6 +16,19 @@ Shared callbacks use relaxed `AtomicU8` loads and stores so they can operate on 
 exclusive Rust borrow. A write reads the mask and current byte, stores the result, then advances to the next
 address. A masked update or multi-byte transfer can still interleave with another callback.
 
+## DMA ranges
+
+The [range calculations](src/dma.rs) translate the page splitting, descriptor limits and dedicated ring capacity
+checks in [apple_usb_dma.cpp](../../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. They retain
+[Cam396’s Project Malum credit](../../docs/apple-usb.md#source-and-credit), copyright (c) 2026 cam396,
+under the [MIT license](../../third_party/licenses/cam396.txt).
+
+Rust clips each transfer to its descriptor and returns a page plan in one call per physical segment. A standalone
+output segment has no descriptor cursor. A range outside the 16 GiB physical aperture still advances the descriptor
+cursor and skips cache maintenance. Native code queries the descriptor, translates each 16 KiB page separately and
+performs the cache operations and barriers in order. The ring mapping keeps both invalidations around the cache
+attribute change.
+
 ## Verification
 
 Run `bazelisk test //crates/driver-usb:tests` for the [direct Rust bridge checks](src/bridge/tests.rs),

@@ -8,9 +8,12 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::format::{self, AudioFormat, PcmRate, Rates, SampleRate, StreamFormat, StreamWords};
+use crate::format::{
+    self, AudioFormat, Available, PcmRate, Rates, SampleRate, StreamFormat, StreamWords,
+};
 use crate::loan::Loan;
 use crate::sink::{self, LpcmRates};
+use crate::stream::{self, Mode, Plan, Route, Status};
 use crate::transport::{self, Subframe};
 use crate::volume;
 
@@ -26,10 +29,24 @@ const _: () = {
     assert!(offset_of!(AudioFormat, driver_tag) == 20);
     assert!(size_of::<SampleRate>() == 8 && align_of::<SampleRate>() == 4);
     assert!(offset_of!(SampleRate, whole) == 0 && offset_of!(SampleRate, fraction) == 4);
+    assert!(size_of::<Available>() == 32 && align_of::<Available>() == 4);
+    assert!(offset_of!(Available, format) == 0 && offset_of!(Available, rate) == 24);
     assert!(size_of::<StreamWords>() == 24 && align_of::<StreamWords>() == 4);
     assert!(offset_of!(StreamWords, config) == 4 && offset_of!(StreamWords, mapping) == 8);
     assert!(offset_of!(StreamWords, packet) == 12 && offset_of!(StreamWords, recovery_n) == 16);
     assert!(offset_of!(StreamWords, cts) == 20);
+    assert!(size_of::<Mode>() == 28 && align_of::<Mode>() == 4);
+    assert!(offset_of!(Mode, rm) == 0 && offset_of!(Mode, reference) == 4);
+    assert!(offset_of!(Mode, post) == 8 && offset_of!(Mode, vco) == 12);
+    assert!(offset_of!(Mode, horizontal_a) == 16 && offset_of!(Mode, horizontal_b) == 20);
+    assert!(offset_of!(Mode, depth) == 24);
+    assert!(size_of::<Plan>() == 80 && align_of::<Plan>() == 4);
+    assert!(offset_of!(Plan, words) == 0 && offset_of!(Plan, tmds) == 24);
+    assert!(offset_of!(Plan, divider) == 28 && offset_of!(Plan, pcm) == 32);
+    assert!(offset_of!(Plan, thresholds) == 36 && offset_of!(Plan, info) == 40);
+    assert!(offset_of!(Plan, iec_rate) == 76 && offset_of!(Plan, word_length) == 77);
+    assert!(size_of::<Route>() == 8 && align_of::<Route>() == 4);
+    assert!(offset_of!(Route, dreq) == 0 && offset_of!(Route, config) == 4);
     assert!(size_of::<PcmRate>() == 16 && align_of::<PcmRate>() == 4);
     assert!(offset_of!(PcmRate, mai_divider) == 4 && offset_of!(PcmRate, cta_bit) == 8);
     assert!(offset_of!(PcmRate, mai_code) == 9 && offset_of!(PcmRate, iec_code) == 10);
@@ -45,6 +62,63 @@ const _: () = {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_format(stream: StreamFormat) -> AudioFormat {
     AudioFormat::new(stream)
+}
+
+/// # Safety
+/// Lend the immutable kPcmRates array and disjoint, exclusive output storage.
+/// Only a nonzero cursor initializes the output.
+// SAFETY: add_formats uses a local record for each synchronous publication.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_next_format(
+    table: &Rates,
+    sink: LpcmRates,
+    cursor: u32,
+    out: &mut MaybeUninit<Available>,
+) -> u32 {
+    let Some((next, available)) = format::next_format(table, sink, cursor) else {
+        return 0;
+    };
+    out.write(available);
+    next
+}
+
+/// # Safety
+/// Supply one validated frame of at most eight channels at 16, 20 or 24
+/// bits. Each input is a readable binary32 word. PCM storage must be
+/// writable and aligned for i16 at 16 bits, otherwise i32. The caller
+/// keeps both buffers live and free from concurrent access through return
+/// and exclusively lends a disjoint, initialized eight-sample output.
+// SAFETY: The IOAudioFamily callback validates the format and ring range
+// before passing the corresponding offsets into the mix and PCM buffers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_clip_frame(
+    mix: *const u8,
+    pcm: *mut u8,
+    channels: u32,
+    depth: u8,
+    applied: u32,
+    target: u32,
+    samples: &mut [i32; 8],
+) -> u32 {
+    volume::clip(
+        channels,
+        depth,
+        applied,
+        target,
+        samples,
+        // SAFETY: The mix may be unaligned. Read each channel before its
+        // corresponding store, without creating overlapping references.
+        |channel| unsafe { mix.cast::<u32>().add(channel).read_unaligned() },
+        // SAFETY: The validated depth determines the PCM stride and the
+        // caller lends this frame for the duration of the operation.
+        |channel, value| unsafe {
+            if depth == 16 {
+                pcm.cast::<i16>().add(channel).write(value as i16);
+            } else {
+                pcm.cast::<i32>().add(channel).write(value);
+            }
+        },
+    )
 }
 
 /// # Safety
@@ -132,10 +206,11 @@ pub unsafe extern "C" fn pectin_audio_default_format(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_fitting_rates(
     table: &Rates,
-    sink: LpcmRates,
+    mut sink: LpcmRates,
     packets: u32,
 ) -> LpcmRates {
-    format::fitting_rates(table, sink, packets)
+    format::filter_rates(table, &mut sink, packets);
+    sink
 }
 
 // SAFETY: The timing registers are copied by value.
@@ -150,22 +225,45 @@ pub extern "C" fn pectin_audio_fits_link(channels: u32, hz: u32, packets: u32) -
     format::fits_link(channels, hz, packets)
 }
 
-// SAFETY: Only scalar inputs and a checked-layout result cross the boundary.
-// A zero CTS signals failure. Every valid clock yields a positive CTS.
+/// # Safety
+/// Supply the aligned, initialized, immutable kPcmRates array for this call.
+// SAFETY: The driver copies the generation-checked mode and current sink.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_stream_words(
-    tmds_hz: u32,
-    sample_hz: u32,
-    n: u32,
-    channels: u32,
-) -> StreamWords {
-    format::stream_words(tmds_hz, sample_hz, n, channels).unwrap_or_default()
+pub unsafe extern "C" fn pectin_audio_offered_rates(
+    table: &Rates,
+    mut sink: LpcmRates,
+    mode: Mode,
+) -> LpcmRates {
+    mode.filter_rates(table, &mut sink);
+    sink
 }
 
-// SAFETY: The stream supplies the sample width by value.
+/// # Safety
+/// Supply the same immutable table as offered_rates and exclusive, aligned
+/// storage for a plan. Read the plan only on success.
+// SAFETY: start lends its local plan and retains all register and DMA ownership.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_word_length(bits: u32) -> u8 {
-    transport::word_length(bits)
+pub unsafe extern "C" fn pectin_audio_plan(
+    table: &Rates,
+    sink: LpcmRates,
+    mode: Mode,
+    stream: StreamFormat,
+    revision: u32,
+    out: &mut MaybeUninit<Plan>,
+) -> Status {
+    match mode.plan(table, sink, stream, revision) {
+        Ok(plan) => {
+            out.write(plan);
+            Status::Ready
+        }
+        Err(status) => status,
+    }
+}
+
+// SAFETY: Only the port number, HVS revision and firmware DMA word cross the ABI.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_dma_route(port: u32, revision: u32, request: u32) -> Route {
+    stream::dma_route(port, revision, request)
 }
 
 // SAFETY: The native writer receives one checked-layout slot and word by value.

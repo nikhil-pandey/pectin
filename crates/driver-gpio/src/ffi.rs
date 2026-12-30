@@ -8,7 +8,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::events::{Collection, Events};
 use crate::pins::{self, Mux};
-use crate::requests::{self, RequestHeader};
+use crate::requests::{self, Inventory, RequestHeader};
 
 const _: () = {
     assert!(size_of::<Events>() == 8 && align_of::<Events>() == 4);
@@ -17,6 +17,10 @@ const _: () = {
     assert!(offset_of!(Collection, edges) == 0 && offset_of!(Collection, ready) == 4);
     assert!(size_of::<Mux>() == 8 && align_of::<Mux>() == 4);
     assert!(offset_of!(Mux, control) == 0 && offset_of!(Mux, pad) == 4);
+    assert!(size_of::<Inventory>() == 20 && align_of::<Inventory>() == 4);
+    assert!(offset_of!(Inventory, reserved) == 0 && offset_of!(Inventory, claimed) == 4);
+    assert!(offset_of!(Inventory, i2c_hz) == 8 && offset_of!(Inventory, spi_mask) == 12);
+    assert!(offset_of!(Inventory, interrupts) == 16);
     assert!(size_of::<RequestHeader>() == 40 && align_of::<RequestHeader>() == 4);
     assert!(offset_of!(RequestHeader, version) == 0 && offset_of!(RequestHeader, target) == 4);
     assert!(offset_of!(RequestHeader, direction) == 8 && offset_of!(RequestHeader, bias) == 12);
@@ -26,6 +30,20 @@ const _: () = {
         offset_of!(RequestHeader, read_count) == 32 && offset_of!(RequestHeader, timeout_ms) == 36
     );
 };
+
+// SAFETY: The driver copies the controller and claim state under its lock or before publication.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_gpio_inventory(
+    port: u8,
+    reserved: u32,
+    claimed: u32,
+    enabled: u32,
+    i2c_hz: u32,
+    spi0_hz: u32,
+    spi1_hz: u32,
+) -> Inventory {
+    requests::inventory(port, reserved, claimed, enabled, i2c_hz, [spi0_hz, spi1_hz])
+}
 
 // SAFETY: The interrupt handler passes both counters and the sampled edge bits by value.
 #[unsafe(no_mangle)]

@@ -5,6 +5,7 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::bridge::Bridge;
+use crate::dma::{self, Pages, Transfer};
 use crate::handoff::{self, Capabilities, Register, Registers, Tuning};
 
 // The native caller lends the register mapping for one probe or reset.
@@ -22,6 +23,11 @@ const _: () = {
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, operational) == 24);
     assert!(size_of::<Bridge>() == 512 && align_of::<Bridge>() == 1);
+    assert!(size_of::<Transfer>() == 16 && align_of::<Transfer>() == 8);
+    assert!(offset_of!(Transfer, offset) == 0 && offset_of!(Transfer, remaining) == 8);
+    assert!(size_of::<Pages>() == 12 && align_of::<Pages>() == 4);
+    assert!(offset_of!(Pages, first_bytes) == 0 && offset_of!(Pages, full_pages) == 4);
+    assert!(offset_of!(Pages, last_bytes) == 8 && size_of::<usize>() == 8);
     assert!(size_of::<Capabilities>() == 20 && align_of::<Capabilities>() == 4);
     assert!(offset_of!(Capabilities, operational) == 0 && offset_of!(Capabilities, version) == 4);
     assert!(offset_of!(Capabilities, synopsys) == 8 && offset_of!(Capabilities, runtime) == 12);
@@ -32,6 +38,29 @@ const _: () = {
     assert!(offset_of!(Tuning, nak_fs) == 4 && offset_of!(Tuning, park_ss) == 5);
     assert!(offset_of!(Tuning, park_hs) == 6 && offset_of!(Tuning, park_fsls) == 7);
 };
+
+// SAFETY: The caller passes only descriptor lengths and receives a cursor by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_dma_transfer(total: u64, offset: u64, length: u64) -> Transfer {
+    Transfer::new(total, offset, length)
+}
+
+// SAFETY: usb.hpp passes null for a standalone range or lends its exclusive,
+// initialized cursor for this call. The physical address is never dereferenced.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_dma_pages(
+    physical: u64,
+    length: u64,
+    transfer: Option<&mut Transfer>,
+) -> Pages {
+    dma::pages(physical, length, transfer)
+}
+
+// SAFETY: Both values are LP64 integers. No memory is accessed through the address.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_usb_dma_capacity(address: usize, bytes: usize) -> usize {
+    dma::capacity(address, bytes)
+}
 
 impl Registers for Callbacks {
     fn read(&self, register: Register) -> u32 {

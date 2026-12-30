@@ -85,6 +85,55 @@ pub enum Outcome {
     Expired,
 }
 
+// IOAccelV3DUserClient returns the same seven-word prefix on query, success
+// and failure. The requested outcome is independent of the last fault.
+#[repr(C)]
+pub struct Status {
+    pub submitted: u64,
+    pub completed: u64,
+    pub last_failed: u64,
+    pub failed_jobs: u64,
+    pub queued: u32,
+    pub paired: u64,
+    pub outcome: Outcome,
+    pub fault: u8,
+}
+
+impl Status {
+    pub fn write(&self, output: &mut [core::mem::MaybeUninit<u64>]) {
+        // An array copy can pull in the freestanding memcpy that uses x18.
+        let mut slots = output.iter_mut();
+        let mut write = |word| {
+            if let Some(slot) = slots.next() {
+                slot.write(word);
+            }
+        };
+        write(self.completed);
+        write(self.submitted);
+        write(self.last_failed);
+        write(self.failed_jobs);
+        write(self.queued.into());
+        write(self.paired);
+        write(self.fault.into());
+    }
+
+    // Darwin IOReturn values from kernel/runtime/darwin_abi.hpp and
+    // the timeout in the WAIT_SEQNO service.
+    pub fn wait_result(&self, unfinished: Option<u64>) -> i32 {
+        let code: u32 = match unfinished {
+            Some(sequence) if sequence > self.submitted => 0xe000_02c2, // Bad argument
+            Some(_) => 0xe000_02d6,                                     // Timeout
+            None => match self.outcome {
+                Outcome::Succeeded => 0,
+                Outcome::Cancelled => 0xe000_02eb, // Aborted
+                Outcome::Expired => 0xe000_02f0,   // Not found
+                Outcome::Failed | Outcome::Pending => 0xe000_02ca, // I/O error
+            },
+        };
+        code as i32
+    }
+}
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct Exception {

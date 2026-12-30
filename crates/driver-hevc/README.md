@@ -12,6 +12,17 @@ that private copy, checks the [commands](../hevc-registers/src/check.rs) and pla
 [both register lists](../hevc-registers/src/regs.rs). Each job borrows the immutable session map and supplies
 its own two input windows. The service rechecks session and reference state under its lock before queueing.
 
+The [session policy](src/session.rs) checks the five selector shapes using counts and presence flags.
+The submit selector still allows a mapped descriptor. Its header is checked after the driver resolves
+the source. A validated job leaves a 20-byte picture record in its reserved stream. The driver lends
+that record and the session's zeroed 584-byte progress record to Rust under the same lock. No borrow
+crosses a sleep, unlock or DMA operation.
+
+A queued picture can refer to a waiting writer. Before starting the job, the worker checks actual
+reference and motion availability again. A late failure changes accepted state only if that job is
+still the newest writer. Completion and cancellation update the same 16-entry ring. Waiters recheck
+the session after each wake and receive a copy of the last matching nonzero serial.
+
 Run `bazelisk test //crates/driver-hevc:tests //crates/hevc-commands:tests` for the Rust checks and host comparisons.
 The [identity script](../../tests/drivers/run_hevc_identity_tests.sh) uses local firmware trees. Optimized macOS
 checks build the driver with the same abort strategy as the layout library. Rust rejects linking that library

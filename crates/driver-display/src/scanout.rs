@@ -6,6 +6,7 @@
 
 use crate::{hdr, link};
 
+pub mod direct;
 #[cfg(test)]
 mod tests;
 

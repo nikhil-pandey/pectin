@@ -39,7 +39,9 @@ The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address de
 [Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit). The same credit applies to the
 [Rust device tree builder](crates/tools-device-tree/src/usb.rs), which translates the PCI bridge properties
-from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`.
+from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`. The [Rust DMA range planner](crates/driver-usb/src/dma.rs)
+translates segment clipping, page splitting and allocation rounding from [the USB adapter](drivers/usb/apple_usb_dma.cpp)
+at `0fdb947d` under the same credit and license.
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
 translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading

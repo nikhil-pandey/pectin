@@ -8,7 +8,7 @@ use pectin_hevc_registers::{
 };
 
 const VERSION: u32 = 1;
-const MAX_FRAMES: u32 = 20;
+pub const MAX_FRAMES: u32 = 20;
 pub const MAX_STREAMS: u32 = 4;
 const BITSTREAM_BASE: u64 = 0x10000;
 pub const MAX_FIFO: u32 = 8192;

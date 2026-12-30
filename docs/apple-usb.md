@@ -36,6 +36,9 @@ Pectin adapts [Cam396’s USB bridge for Project Malum](https://github.com/Cam39
 Copyright (c) 2026 cam396. See [Project Malum’s MIT license and scope note](../third_party/licenses/cam396.txt).
 The [Rust translation](../crates/driver-usb/src/bridge.rs) retains the address fields and BAR routing from
 [Pectin’s PCI bridge](../drivers/usb/apple_usb_bridge.hpp) at `0f46335` and the configuration access rules at `fa7c578`.
+The [DMA planner](../crates/driver-usb/src/dma.rs) translates the segment, page and capacity decisions from
+[the C++ adapter](../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. The adapter retains descriptor calls,
+address translation, cache maintenance and barriers.
 
 | Project Malum | Pectin |
 | --- | --- |

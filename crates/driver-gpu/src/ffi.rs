@@ -6,11 +6,11 @@
 )]
 
 use core::ffi::c_void;
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
-use crate::performance::{BusyTime, Utilization};
+use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
 use crate::recovery::{self, Overflow, Reserve};
 use crate::submission::{self, CachePlan, Commands, Handles, Job, Mapping, SyncSpan};
@@ -55,6 +55,18 @@ const _: () = {
     assert!(offset_of!(Work, private_memory) == 28 && offset_of!(Work, compute) == 29);
     assert!(offset_of!(Work, cancelled) == 30 && offset_of!(Work, cache_sync) == 31);
     assert!(size_of::<queue::Overlap>() == 1);
+    assert!(size_of::<queue::Status>() == 56 && align_of::<queue::Status>() == 8);
+    assert!(offset_of!(queue::Status, submitted) == 0 && offset_of!(queue::Status, completed) == 8);
+    assert!(
+        offset_of!(queue::Status, last_failed) == 16
+            && offset_of!(queue::Status, failed_jobs) == 24
+    );
+    assert!(offset_of!(queue::Status, queued) == 32 && offset_of!(queue::Status, paired) == 40);
+    assert!(offset_of!(queue::Status, outcome) == 48 && offset_of!(queue::Status, fault) == 49);
+    assert!(size_of::<ClientUsage>() == 40 && align_of::<ClientUsage>() == 8);
+    assert!(offset_of!(ClientUsage, service) == 0 && offset_of!(ClientUsage, owner) == 8);
+    assert!(offset_of!(ClientUsage, gpu_ns) == 16 && offset_of!(ClientUsage, last_ns) == 24);
+    assert!(offset_of!(ClientUsage, dirty) == 32 && size_of::<Clients>() == 64 * 40);
     assert!(size_of::<BusyTime>() == 24 && align_of::<BusyTime>() == 8);
     assert!(offset_of!(BusyTime, cl_us) == 0 && offset_of!(BusyTime, csd_us) == 8);
     assert!(offset_of!(BusyTime, tfu_us) == 16);
@@ -381,6 +393,81 @@ pub unsafe extern "C" fn pectin_gpu_cache_plan(
     // the whole array live, including when the prefix is empty.
     let spans = unsafe { slice::from_raw_parts_mut(spans, count as usize) };
     submission::cache_plan(spans, commands, d4)
+}
+
+/// # Safety
+/// Lend a local status, distinct from the IOKit scalar buffers. A wait supplies
+/// a readable sequence and a query supplies null. For non-null output, lend
+/// the writable prefix of up to seven words and its separate capacity field.
+// SAFETY: The service has completed the query or wait and owns the scalar buffers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_queue_reply(
+    status: &queue::Status,
+    sequence: *const u64,
+    done: bool,
+    output: *mut MaybeUninit<u64>,
+    count: &mut u32,
+) -> i32 {
+    if !output.is_null() {
+        let length = (*count).min(7);
+        // SAFETY: The caller supplies the capacity, including for short replies.
+        status.write(unsafe { slice::from_raw_parts_mut(output, length as usize) });
+        *count = length;
+    }
+    if sequence.is_null() {
+        return 0;
+    }
+    // SAFETY: The wait validated two inputs. Preserve the service's read
+    // after the output borrow ends, even if the scalar buffers overlap.
+    let unfinished = (!done).then(|| unsafe { sequence.read() });
+    status.wait_result(unfinished)
+}
+
+/// # Safety
+/// The caller holds the client lock and lends the initialized 64-slot table
+/// exclusively. The service remains live until removal under the same lock.
+// SAFETY: track_client_add passes the original opaque IOService pointer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_register_client(clients: &mut Clients, service: *mut c_void) {
+    performance::register(clients, service);
+}
+
+/// # Safety
+/// Lend the same locked table exclusively before destroying the client.
+// SAFETY: track_client_remove uses the service address as its owner token.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_remove_client(clients: &mut Clients, owner: usize) {
+    performance::remove(clients, owner);
+}
+
+/// # Safety
+/// Lend the initialized table exclusively under the client lock.
+// SAFETY: account_gpu_time checks both the owner and duration before sampling the clock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_account_time(
+    clients: &mut Clients,
+    owner: usize,
+    busy_us: u64,
+    now_us: u64,
+) {
+    performance::account(clients, owner, busy_us, now_us);
+}
+
+/// # Safety
+/// Lend the locked table exclusively and provide a disjoint batch with space
+/// for all 64 snapshots. The callback must not unwind or reenter the table.
+// SAFETY: publish_client_usage keeps the batch and all live services valid.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_gpu_collect_usage(
+    clients: &mut Clients,
+    batch: *mut c_void,
+    capture: unsafe extern "C" fn(*mut c_void, *mut c_void, u64, u64),
+) {
+    performance::collect(clients, |slot| {
+        // SAFETY: At most one capture per live slot. The native callback
+        // retains the service before saving it for publication after unlock.
+        unsafe { capture(batch, slot.service, slot.gpu_ns, slot.last_ns) };
+    });
 }
 
 // SAFETY: The service supplies both counter snapshots and elapsed time by value.

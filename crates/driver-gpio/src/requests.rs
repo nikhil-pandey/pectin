@@ -1,4 +1,4 @@
-//! Fixed inline request checks from drivers/gpio/requests.hpp.
+//! Request checks and controller inventory from drivers/gpio/requests.hpp and header.cpp.
 #![forbid(unsafe_code)]
 
 use crate::pins::{PIN_COUNT, PULL_DOWN};
@@ -15,8 +15,44 @@ const VERSION: u32 = 1;
 const MAX_BYTES: u32 = 256;
 const OUTPUT: u32 = 1;
 
+const GPIO: u8 = 0;
 const I2C: u8 = 1;
 const SPI: u8 = 2;
+
+/// The open service exposes only its own fields in an RP1 inventory reply.
+#[repr(C)]
+#[derive(Default)]
+pub struct Inventory {
+    pub reserved: u32,
+    pub claimed: u32,
+    pub i2c_hz: u32,
+    pub spi_mask: u32,
+    pub interrupts: u32,
+}
+
+pub fn inventory(
+    port: u8,
+    reserved: u32,
+    claimed: u32,
+    enabled: u32,
+    i2c_hz: u32,
+    spi_hz: [u32; 2],
+) -> Inventory {
+    let mut result = Inventory::default();
+    match port {
+        GPIO => {
+            result.reserved = reserved;
+            result.claimed = claimed;
+            result.interrupts = enabled & 1;
+        }
+        I2C => result.i2c_hz = i2c_hz,
+        SPI => {
+            result.spi_mask = u32::from(spi_hz[0] != 0) | (u32::from(spi_hz[1] != 0) << 1);
+        }
+        _ => {}
+    }
+    result
+}
 
 pub fn accepts(port: u8, op: u32) -> bool {
     if op == INVENTORY {

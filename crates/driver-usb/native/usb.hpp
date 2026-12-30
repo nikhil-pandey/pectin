@@ -18,6 +18,21 @@ extern "C" void pectin_usb_config_write(Bridge *, const ConfigSpace *mask, uint3
 extern "C" int32_t pectin_usb_controller(const Bridge *, uint32_t device) noexcept;
 extern "C" int32_t pectin_usb_controller_for_space(const Bridge *, uint32_t space) noexcept;
 
+// DMA arithmetic from apple_usb_dma.cpp, copyright (c) 2026 cam396 (MIT).
+// See docs/apple-usb.md and third_party/licenses/cam396.txt.
+struct DmaTransfer { uint64_t offset, remaining; };
+struct DmaPages { uint32_t first_bytes, full_pages, last_bytes; };
+static_assert(sizeof(DmaTransfer) == 16 && alignof(DmaTransfer) == 8);
+static_assert(offsetof(DmaTransfer, offset) == 0 && offsetof(DmaTransfer, remaining) == 8);
+static_assert(sizeof(DmaPages) == 12 && alignof(DmaPages) == 4);
+static_assert(offsetof(DmaPages, first_bytes) == 0 && offsetof(DmaPages, full_pages) == 4);
+static_assert(offsetof(DmaPages, last_bytes) == 8 && sizeof(size_t) == 8 && sizeof(uintptr_t) == 8);
+
+extern "C" DmaTransfer pectin_usb_dma_transfer(uint64_t total, uint64_t offset, uint64_t length) noexcept;
+// A descriptor lends its cursor exclusively until return. Standalone ranges pass null.
+extern "C" DmaPages pectin_usb_dma_pages(uint64_t physical, uint64_t length, DmaTransfer *) noexcept;
+extern "C" size_t pectin_usb_dma_capacity(uintptr_t address, size_t bytes) noexcept;
+
 } // namespace pectin::apple_usb
 
 namespace pectin::xhci::host {

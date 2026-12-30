@@ -11,5 +11,6 @@ mod ffi;
 mod format;
 mod loan;
 mod sink;
+mod stream;
 mod transport;
 mod volume;

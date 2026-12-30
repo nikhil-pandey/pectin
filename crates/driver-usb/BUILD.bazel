@@ -5,6 +5,7 @@ exports_files(["native/usb.hpp"], visibility = ["//tests/drivers:__pkg__"])
 
 USB_SRCS = [
     "src/bridge.rs",
+    "src/dma.rs",
     "src/ffi.rs",
     "src/handoff.rs",
     "src/lib.rs",

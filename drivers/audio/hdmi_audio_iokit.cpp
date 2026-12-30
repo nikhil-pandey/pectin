@@ -43,7 +43,17 @@ static_assert(offsetof(AudioFormat, representation) == 8 && offsetof(AudioFormat
 static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignment) == 14);
 static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
 static_assert(offsetof(SampleRate, whole) == 0 && offsetof(SampleRate, fraction) == 4);
+struct AvailableFormat {
+    AudioFormat format;
+    SampleRate rate;
+};
+static_assert(sizeof(AvailableFormat) == 32 && alignof(AvailableFormat) == 4);
+static_assert(offsetof(AvailableFormat, format) == 0 && offsetof(AvailableFormat, rate) == 24);
+static_assert(kMaxChannels == 8);
 extern "C" AudioFormat pectin_audio_format(StreamFormat) noexcept;
+extern "C" uint32_t pectin_audio_next_format(const PcmRate *, LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
+extern "C" uint32_t pectin_audio_clip_frame(const uint8_t *mix, uint8_t *pcm, uint32_t channels, uint8_t depth,
+                                            uint32_t applied, uint32_t target, int32_t samples[kMaxChannels]) noexcept;
 extern "C" bool pectin_audio_change(const PcmRate *, LpcmRates, StreamFormat *,
                                    const AudioFormat *, const SampleRate *) noexcept;
 extern "C" bool pectin_audio_valid_buffer(const AudioFormat *, StreamFormat, uint32_t, uint32_t) noexcept;
@@ -284,6 +294,7 @@ IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_
     const auto *bits = static_cast<const uint8_t *>(mix);
     const uint32_t gain = __atomic_load_n(&g_muted, __ATOMIC_RELAXED) ? 0 : __atomic_load_n(&g_volume, __ATOMIC_RELAXED);
     for (uint32_t frame = first; frame < first + count; ++frame) {
+#ifdef PECTIN_CPP_REFERENCE
         g_applied_gain = volume::approach(g_applied_gain, gain);
         int32_t samples[kMaxChannels]{};
         for (uint32_t channel = 0; channel < format->channels; ++channel) {
@@ -296,6 +307,15 @@ IOReturn clip(AudioEngine *, const void *mix, void *pcm, uint32_t first, uint32_
             else static_cast<int32_t *>(pcm)[index] = sample << (32 - format->depth);
         }
         write_frame(frame, samples);
+#else
+        const uint32_t index = frame * format->channels;
+        const auto *input = bits + index * sizeof(uint32_t);
+        auto *output = static_cast<uint8_t *>(pcm) + index * (format->width / 8);
+        int32_t samples[kMaxChannels]{};
+        g_applied_gain = pectin_audio_clip_frame(input, output, format->channels, format->depth,
+                                                 g_applied_gain, gain, samples);
+        write_frame(frame, samples);
+#endif
     }
     write_barrier();
     return kIOReturnSuccess;
@@ -453,6 +473,7 @@ bool add_controls(AudioEngine *engine) noexcept {
 }
 
 void add_formats() noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     for (auto channels : hdmi_packets::kLpcmChannels)
         for (auto bits : hdmi_packets::kLpcmBits)
             for (const auto &rate : kPcmRates) {
@@ -462,6 +483,13 @@ void add_formats() noexcept {
                 const SampleRate hz{rate.hz, 0};
                 kpi_IOAudioStream_addAvailableFormat(g_stream, &available, &hz, &hz, nullptr, 0);
             }
+#else
+    uint32_t cursor = 0;
+    AvailableFormat available;
+    while ((cursor = pectin_audio_next_format(kPcmRates, g_rates, cursor, &available)) != 0) {
+        kpi_IOAudioStream_addAvailableFormat(g_stream, &available.format, &available.rate, &available.rate, nullptr, 0);
+    }
+#endif
 }
 
 // The speaker of each channel, as numbered in IOAudioTypes.h.

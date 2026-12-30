@@ -30,6 +30,7 @@ namespace {
 using namespace pectin;
 using v3d::CodecPin;
 constexpr uint32_t max_sessions=4, max_queue=max_sessions*MH_MAX_BITSTREAMS, history=16;
+static_assert(history==16);
 constexpr uint32_t map_anywhere=1u, map_read_only=0x1000u;    // kIOMapAnywhere, kIOMapReadOnly
 constexpr uint32_t fifo_bytes=MH_MAX_FIFO*8u, max_stream=16u<<20;
 constexpr uint64_t max_wait_us=10000000u;
@@ -43,9 +44,11 @@ struct Memory { IOMemoryDescriptor *md; uint8_t *cpu; size_t bytes; bool prepare
 enum Content : uint8_t { none, waiting, good, failed };
 struct Frame {
     CodecPin pin;
+#ifdef PECTIN_CPP_REFERENCE
     uint64_t writer;                    // last accepted job that writes it
     Content accepted, actual;           // after all accepted jobs, and right now
     bool accepted_motion, actual_motion;
+#endif
 };
 struct Stream {                         // a bitstream buffer and its one job
     CodecPin pin;
@@ -53,19 +56,29 @@ struct Stream {                         // a bitstream buffer and its one job
     bool busy;
     uint32_t used, commands;
     uint64_t serial;
+#ifdef PECTIN_CPP_REFERENCE
     uint8_t frame, refs, collocated;    // collocated is a frame, or 0xff
     bool motion;
     uint8_t ref[HFE_MAX_REFS];
+#else
+    Picture picture;
+#endif
     hfe_write one[HFE_PHASE1_WRITES], two[HFE_PHASE2_WRITES];
 };
+#ifdef PECTIN_CPP_REFERENCE
 struct Result { uint64_t serial; uint32_t state,us; };
+#endif
 struct Session {
     uintptr_t owner;
     uint32_t id, width, height, depth, frames, streams;
     bool open;
     uint32_t users;                     // calls and the job that use it unlocked
+#ifdef PECTIN_CPP_REFERENCE
     uint32_t results;
     Result result[history];
+#else
+    Progress progress;
+#endif
     Space space;
     hfe_buffers map;
     hfe_window source[MH_MAX_BITSTREAMS], fifo[MH_MAX_BITSTREAMS];
@@ -244,11 +257,15 @@ Session *find(uintptr_t owner,uint64_t id) noexcept {
     return nullptr;
 }
 void finish(Session &s,Stream &b,uint32_t state,uint32_t us) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
     for (auto &r:s.result) if (r.serial==b.serial) { r.state=state; r.us=us; }
     auto &f=s.frame[b.frame];
     f.actual=state==MH_DONE ? good : failed;
     f.actual_motion=state==MH_DONE && b.motion;
     if (f.writer==b.serial) f.accepted=f.actual;
+#else
+    pectin_hevc_finish(&s.progress,&b.picture,{b.serial,state,us});
+#endif
     b.busy=false;
     (state==MH_DONE ? g.done : g.errors)++;
     changed();
@@ -338,10 +355,12 @@ void close_session(Session *s) noexcept {
 }
 
 // ---- the one job ----
+#ifdef PECTIN_CPP_REFERENCE
 bool readable(const Session &s,const Stream &b) noexcept {
     for (uint32_t i=0;i<b.refs;++i) if (s.frame[b.ref[i]].actual!=good) return false;
     return b.collocated==0xff || s.frame[b.collocated].actual_motion;
 }
+#endif
 void worker(void *) noexcept {
     kpi_IOLockLock(g.lock);
     for (;;) {
@@ -353,10 +372,15 @@ void worker(void *) noexcept {
         auto &b=s.stream[e.slot];
         if (!engine::usable()) { finish(s,b,MH_DEAD,0); continue; }
         // A reference may have failed after this job was accepted.
+#ifdef PECTIN_CPP_REFERENCE
         if (!readable(s,b)) { finish(s,b,MH_ERROR,0); continue; }
         auto &f=s.frame[b.frame];
         f.actual=waiting;
         f.actual_motion=false;
+#else
+        if (!pectin_hevc_begin(&s.progress,&b.picture)) { finish(s,b,MH_ERROR,0); continue; }
+        auto &f=s.frame[b.picture.frame];
+#endif
         g.running=true;
         ++s.users;
         kpi_IOLockUnlock(g.lock);
@@ -422,7 +446,7 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
 #ifndef PECTIN_CPP_REFERENCE
     auto *fifo=reinterpret_cast<uint64_t *>(s.commands.cpu+slot*fifo_bytes);
     const Decode decode{s.width,s.height,s.depth,s.frames,s.source[slot].iova,s.fifo[slot]};
-    if (!pectin_hevc_accept(&j,&decode,&s.map,fifo,&b.ref,&b.one,&b.two,&b.collocated)) return false;
+    if (!pectin_hevc_accept(&j,&decode,&s.map,fifo,&b.picture,&b.one,&b.two)) return false;
 #else
     if (j.frame>=s.frames || j.ref_count>MH_MAX_REFS || j.write_motion>1 || j.has_collocated>1 ||
         j.log2_ctb<4 || j.log2_ctb>6 || (j.has_collocated && j.collocated>=j.ref_count)) return false;
@@ -476,12 +500,12 @@ bool accept(Session &s,uint32_t slot,const mh_job &j) noexcept {
 #endif
     b.used=j.bitstream_bytes;
     b.commands=j.fifo_entries;
+#ifdef PECTIN_CPP_REFERENCE
     b.frame=j.frame;
     b.refs=j.ref_count;
-#ifdef PECTIN_CPP_REFERENCE
     b.collocated=j.has_collocated ? j.ref_frame[j.collocated] : 0xff;
-#endif
     b.motion=j.write_motion;
+#endif
     return true;
 }
 IOReturn submit(uintptr_t owner,IOExternalMethodArguments &a,uint64_t &serial) noexcept {
@@ -513,20 +537,26 @@ IOReturn submit(uintptr_t owner,IOExternalMethodArguments &a,uint64_t &serial) n
     if (!fine) r=kIOReturnBadArgument;
     else if (!s->open) r=kIOReturnNotOpen;
     else if (!engine::usable()) r=kIOReturnOffline;
+#ifdef PECTIN_CPP_REFERENCE
     for (uint32_t i=0;!r && i<b.refs;++i) {
         const auto &f=s->frame[b.ref[i]];
         if (f.accepted!=good && f.accepted!=waiting) r=kIOReturnNotReady;
     }
     if (!r && b.collocated!=0xff && !s->frame[b.collocated].accepted_motion) r=kIOReturnNotReady;
+#else
+    if (!r && !pectin_hevc_enqueue(&s->progress,&b.picture,g.serial+1)) r=kIOReturnNotReady;
+#endif
     if (r) { b.busy=false; changed(); return r; }
     // Jobs run strictly in this order, one at a time. So a frame is rewritten
     // only after its own last job and every job accepted to read it.
     b.serial=serial=++g.serial;
+#ifdef PECTIN_CPP_REFERENCE
     auto &f=s->frame[b.frame];
     f.writer=serial;
     f.accepted=waiting;
     f.accepted_motion=b.motion;
     s->result[s->results++%history]={serial,MH_PENDING,0};
+#endif
     g.queue[(g.head+g.count++)%max_queue]={s,j.bitstream};
     kpi_IOLockWakeup(g.lock,&g.work,true);
     return kIOReturnSuccess;
@@ -540,11 +570,18 @@ IOReturn wait(uintptr_t owner,uint64_t id,uint64_t serial,uint64_t timeout,uint6
     for (;;) {
         auto *s=find(owner,id);     // again after every sleep: it may be closed
         if (!s) return kIOReturnNotOpen;
+#ifdef PECTIN_CPP_REFERENCE
         const Result *r=nullptr;
         for (auto &x:s->result) if (x.serial==serial) r=&x;
         if (!serial || !r) return kIOReturnBadArgument;
         state=r->state;
         us=r->us;
+#else
+        const auto completion=pectin_hevc_completion(&s->progress,serial);
+        if (!completion.serial) return kIOReturnBadArgument;
+        state=completion.state;
+        us=completion.micros;
+#endif
         if (state!=MH_PENDING || !timeout) return kIOReturnSuccess;
         kpi_clock_get_uptime(&now);
         if (now>=deadline) return kIOReturnSuccess;     // still MH_PENDING, ask again
@@ -580,15 +617,25 @@ IOReturn call(uintptr_t owner,uint32_t selector,IOExternalMethodArguments &a) no
     if (!g.lock || !g.setup || !owner) return kIOReturnUnsupported;
     const auto *in=a.scalarInput;
     auto *out=a.scalarOutput;
+#ifdef PECTIN_CPP_REFERENCE
     const auto shape=[&](uint32_t scalars,size_t bytes,uint32_t results) noexcept {
         return !a.asyncWakePort && a.scalarInputCount==scalars && (in || !scalars) &&
             (bytes ? a.structureInput && a.structureInputSize==bytes && !a.structureInputDescriptor
                    : !a.structureInputSize && !a.structureInputDescriptor) &&
             a.scalarOutputCount==results && (out || !results) && !a.structureOutputDescriptor;
     };
+#else
+    if (selector<MH_SEL_QUERY || selector>MH_SEL_CLOSE) return kIOReturnUnsupported;
+    const Request request{a.scalarInputCount,a.structureInputSize,a.scalarOutputCount,a.structureOutputSize,
+                          a.asyncWakePort!=0,in!=nullptr,a.structureInput!=nullptr,a.structureInputDescriptor!=nullptr,
+                          out!=nullptr,a.structureOutput!=nullptr,a.structureOutputDescriptor!=nullptr};
+    if (!pectin_hevc_request(selector,&request)) return kIOReturnBadArgument;
+#endif
     switch (selector) {
         case MH_SEL_QUERY: {
+#ifdef PECTIN_CPP_REFERENCE
             if (!shape(0,0,0) || !a.structureOutput || a.structureOutputSize!=sizeof(mh_caps)) return kIOReturnBadArgument;
+#endif
             // Clients take 0 for a decoder that is gone for good. Being warm or
             // having four sessions already is answered by OPEN.
             const mh_caps c={MH_VERSION,engine::usable() && engine::suitable(),HFE_MAX_SIDE,HFE_MAX_SIDE,
@@ -597,21 +644,29 @@ IOReturn call(uintptr_t owner,uint32_t selector,IOExternalMethodArguments &a) no
             return kIOReturnSuccess;
         }
         case MH_SEL_OPEN: {
+#ifdef PECTIN_CPP_REFERENCE
             if (!shape(0,sizeof(mh_open),1) || a.structureOutputSize) return kIOReturnBadArgument;
+#endif
             mh_open o;
             mem_copy(&o,a.structureInput,sizeof(o));
             Setup one;
             return open_session(owner,o,out[0]);
         }
         case MH_SEL_SUBMIT:
+#ifdef PECTIN_CPP_REFERENCE
             if (a.asyncWakePort || a.scalarInputCount || a.scalarOutputCount!=1u || !out ||
                 a.structureOutputSize || a.structureOutputDescriptor) return kIOReturnBadArgument;
+#endif
             return submit(owner,a,out[0]);
         case MH_SEL_WAIT:
+#ifdef PECTIN_CPP_REFERENCE
             if (!shape(3,0,2) || a.structureOutputSize) return kIOReturnBadArgument;
+#endif
             return wait(owner,in[0],in[1],in[2],out[0],out[1]);
         case MH_SEL_CLOSE: {
+#ifdef PECTIN_CPP_REFERENCE
             if (!shape(1,0,0) || a.structureOutputSize) return kIOReturnBadArgument;
+#endif
             Setup one;
             Session *s;
             {

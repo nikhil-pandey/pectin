@@ -12,4 +12,5 @@ mod engine;
 mod ffi;
 mod identity;
 mod probe;
+mod session;
 mod submission;

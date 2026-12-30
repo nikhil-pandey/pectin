@@ -6,6 +6,59 @@ extern "C" {
 #include <stddef.h>
 
 namespace pectin::hevc::service {
+// Only counts and presence flags cross the request boundary. Session progress
+// stays under the driver lock and is zeroed with the rest of the allocation.
+struct Request {
+    uint32_t inputs, input_bytes, outputs, output_bytes;
+    bool asynchronous, scalar_input, structure_input, input_descriptor;
+    bool scalar_output, structure_output, output_descriptor;
+};
+struct Picture {
+    uint8_t frame, count, collocated, motion;
+    uint8_t references[MH_MAX_REFS];
+};
+struct FrameStatus {
+    uint64_t writer;
+    uint8_t accepted, actual, accepted_motion, actual_motion;
+};
+struct Completion { uint64_t serial; uint32_t state, micros; };
+struct Progress {
+    uint32_t count;
+    Completion history[16];
+    FrameStatus frames[MH_MAX_FRAMES];
+};
+
+static_assert(MH_SEL_QUERY == 32 && MH_SEL_OPEN == 33 && MH_SEL_SUBMIT == 34 &&
+              MH_SEL_WAIT == 35 && MH_SEL_CLOSE == 36 && MH_PENDING == 0 && MH_DONE == 1);
+static_assert(sizeof(mh_open) == 120 && sizeof(mh_caps) == 32);
+static_assert(sizeof(Request) == 24 && alignof(Request) == 4);
+static_assert(offsetof(Request, inputs) == 0 && offsetof(Request, input_bytes) == 4);
+static_assert(offsetof(Request, outputs) == 8 && offsetof(Request, output_bytes) == 12);
+static_assert(offsetof(Request, asynchronous) == 16 && offsetof(Request, scalar_input) == 17);
+static_assert(offsetof(Request, structure_input) == 18 && offsetof(Request, input_descriptor) == 19);
+static_assert(offsetof(Request, scalar_output) == 20 && offsetof(Request, structure_output) == 21);
+static_assert(offsetof(Request, output_descriptor) == 22);
+static_assert(sizeof(Picture) == 20 && alignof(Picture) == 1);
+static_assert(offsetof(Picture, frame) == 0 && offsetof(Picture, count) == 1);
+static_assert(offsetof(Picture, collocated) == 2 && offsetof(Picture, motion) == 3);
+static_assert(offsetof(Picture, references) == 4);
+static_assert(sizeof(FrameStatus) == 16 && alignof(FrameStatus) == 8);
+static_assert(offsetof(FrameStatus, writer) == 0 && offsetof(FrameStatus, accepted) == 8);
+static_assert(offsetof(FrameStatus, actual) == 9 && offsetof(FrameStatus, accepted_motion) == 10);
+static_assert(offsetof(FrameStatus, actual_motion) == 11);
+static_assert(sizeof(Completion) == 16 && alignof(Completion) == 8);
+static_assert(offsetof(Completion, serial) == 0 && offsetof(Completion, state) == 8);
+static_assert(offsetof(Completion, micros) == 12);
+static_assert(sizeof(Progress) == 584 && alignof(Progress) == 8);
+static_assert(offsetof(Progress, count) == 0 && offsetof(Progress, history) == 8);
+static_assert(offsetof(Progress, frames) == 264);
+
+extern "C" bool pectin_hevc_request(uint32_t selector, const Request *) noexcept;
+extern "C" bool pectin_hevc_enqueue(Progress *, const Picture *, uint64_t serial) noexcept;
+extern "C" bool pectin_hevc_begin(Progress *, const Picture *) noexcept;
+extern "C" void pectin_hevc_finish(Progress *, const Picture *, Completion) noexcept;
+extern "C" Completion pectin_hevc_completion(const Progress *, uint64_t serial) noexcept;
+
 struct Layout {
     uint64_t at, padding;
     uint32_t step, streams, frames, stream_bytes[MH_MAX_BITSTREAMS], tables;
@@ -61,6 +114,6 @@ extern "C" bool pectin_hevc_submission(const mh_job *, size_t size) noexcept;
 // Only the reserved stream's private kernel copy is relocated. The session
 // stays live and no other thread or device uses this FIFO until publication.
 extern "C" bool pectin_hevc_accept(const mh_job *, const Decode *, const hfe_buffers *, uint64_t *fifo,
-                                   uint8_t (*refs)[MH_MAX_REFS], hfe_write (*one)[HFE_PHASE1_WRITES],
-                                   hfe_write (*two)[HFE_PHASE2_WRITES], uint8_t *collocated) noexcept;
+                                   Picture *, hfe_write (*one)[HFE_PHASE1_WRITES],
+                                   hfe_write (*two)[HFE_PHASE2_WRITES]) noexcept;
 } // namespace pectin::hevc::service

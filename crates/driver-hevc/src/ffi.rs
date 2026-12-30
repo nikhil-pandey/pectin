@@ -6,13 +6,14 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use pectin_hevc_layout::{Buffers, Sizes};
-use pectin_hevc_registers::{MAX_REFS, PHASE1_WRITES, PHASE2_WRITES, Write};
+use pectin_hevc_registers::{PHASE1_WRITES, PHASE2_WRITES, Write};
 use pectin_platform_firmware::Tree;
 
 use crate::address::{self, Layout, Mapping, Streams};
 use crate::engine::{self, Health};
 use crate::identity;
 use crate::probe;
+use crate::session::{Completion, Picture, Progress, Request};
 use crate::submission::{self, Decode, Job};
 
 const _: () = {
@@ -154,7 +155,7 @@ pub unsafe extern "C" fn pectin_hevc_submission(job: &Job, size: usize) -> bool 
 /// # Safety
 /// Lend aligned, initialized and immutable job, geometry and session map
 /// records. Reserve disjoint, aligned storage for the initialized reference
-/// slots, both register lists and the collocated index. The FIFO must cover
+/// slots, picture fields and both register lists. The FIFO must cover
 /// job.fifo_entries initialized words in one allocation. Exclude other CPU
 /// and DMA access to the stream until return. Publish only after admission.
 // SAFETY: hevc_service.cpp reserves this slot and copies from the client before
@@ -165,10 +166,9 @@ pub unsafe extern "C" fn pectin_hevc_accept(
     decode: &Decode,
     map: &Buffers,
     fifo: *mut u64,
-    refs: &mut [u8; MAX_REFS],
+    picture: &mut Picture,
     one: &mut [MaybeUninit<Write>; PHASE1_WRITES],
     two: &mut [MaybeUninit<Write>; PHASE2_WRITES],
-    collocated: &mut MaybeUninit<u8>,
 ) -> bool {
     if fifo.is_null()
         || !fifo.is_aligned()
@@ -179,11 +179,65 @@ pub unsafe extern "C" fn pectin_hevc_accept(
     // SAFETY: The kernel owns the complete aligned prefix, at most 64 KiB,
     // with no overlapping client, device or other stream access during the call.
     let entries = unsafe { core::slice::from_raw_parts_mut(fifo, job.fifo_entries as usize) };
-    let Some(frame) = decode.accept(job, map, entries, refs, one, two) else {
+    let Some(frame) = decode.accept(job, map, entries, &mut picture.references, one, two) else {
         return false;
     };
-    collocated.write(frame);
+    picture.frame = job.frame;
+    picture.count = job.ref_count;
+    picture.collocated = frame;
+    picture.motion = job.write_motion;
     true
+}
+
+/// # Safety
+/// Supply an initialized request copied from the external method arguments.
+// SAFETY: The adapter only records counts and presence flags, never client addresses.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_request(selector: u32, request: &Request) -> bool {
+    request.valid(selector)
+}
+
+/// # Safety
+/// Hold the session lock and lend exclusive initialized progress and the disjoint
+/// reserved stream's validated picture until return.
+// SAFETY: The driver publishes the queue entry under the same lock on success.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_enqueue(
+    progress: &mut Progress,
+    picture: &Picture,
+    serial: u64,
+) -> bool {
+    progress.enqueue(picture, serial)
+}
+
+/// # Safety
+/// Hold the session lock, lend exclusive initialized progress and keep the
+/// disjoint queued picture immutable for this call.
+// SAFETY: The worker performs this transition before lending the frame to DMA.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_begin(progress: &mut Progress, picture: &Picture) -> bool {
+    progress.begin(picture)
+}
+
+/// # Safety
+/// Hold the session lock, lend exclusive initialized progress and the disjoint
+/// immutable picture for a completed or cancelled job.
+// SAFETY: The driver releases the stream and wakes waiters only after return.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_finish(
+    progress: &mut Progress,
+    picture: &Picture,
+    result: Completion,
+) {
+    progress.finish(picture, result);
+}
+
+/// # Safety
+/// Lend the live session's initialized progress under its lock until return.
+// SAFETY: Only the completion value survives a sleep, never a session borrow.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_hevc_completion(progress: &Progress, serial: u64) -> Completion {
+    progress.completion(serial)
 }
 
 #[cfg(target_os = "none")]

@@ -7,7 +7,7 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::ssi::{self, Bus, Register};
+use crate::ssi::{self, Bus, Rates, Register, StatusCode, Transfer};
 
 // Only the native adapter constructs this record. Its context and callbacks
 // stay paired and are borrowed together for one operation under the bus lock.
@@ -22,6 +22,13 @@ pub struct Callbacks {
 }
 
 const _: () = {
+    assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
+    assert!(offset_of!(Rates, source) == 0 && offset_of!(Rates, requested) == 4);
+    assert!(offset_of!(Rates, maximum) == 8);
+    assert!(size_of::<StatusCode>() == 4 && StatusCode::Failed as u32 == 2);
+    assert!(size_of::<Transfer>() == 12 && align_of::<Transfer>() == 4);
+    assert!(offset_of!(Transfer, status) == 0 && offset_of!(Transfer, hz) == 4);
+    assert!(offset_of!(Transfer, count) == 8);
     assert!(size_of::<Callbacks>() == 48 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, time) == 24);
@@ -56,12 +63,6 @@ impl Bus for Callbacks {
     }
 }
 
-// SAFETY: Unique ssi.hpp symbol taking clock rates by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_spi_divisor(source: u32, limit: u32) -> u32 {
-    ssi::divisor(source, limit)
-}
-
 /// # Safety
 /// Supply the live, paired context and non-throwing callbacks from ssi.hpp.
 /// For this call each nonempty, non-null buffer must span its declared length in
@@ -71,20 +72,19 @@ pub extern "C" fn pectin_spi_divisor(source: u32, limit: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_spi_exchange(
     bus: &Callbacks,
-    source: u32,
-    limit: u32,
+    rates: Rates,
     mode: u32,
     cs: u32,
     tx: *const u8,
     rx: *mut MaybeUninit<u8>,
     count: u32,
-) -> bool {
+) -> Transfer {
     if count == 0 || tx.is_null() || rx.is_null() {
-        return false;
+        return Transfer::FAILED;
     }
     // SAFETY: Non-null request bytes as above. A u32 length fits isize on the 64-bit ABI.
     let tx = unsafe { core::slice::from_raw_parts(tx, count as usize) };
     // SAFETY: Exclusive non-null reply storage, with the same length bound.
     let rx = unsafe { core::slice::from_raw_parts_mut(rx, count as usize) };
-    ssi::exchange(bus, source, limit, mode, cs, tx, rx)
+    ssi::exchange(bus, rates, mode, cs, tx, rx)
 }
