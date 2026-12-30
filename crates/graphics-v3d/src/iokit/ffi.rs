@@ -100,6 +100,7 @@ unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool 
 /// # Safety
 /// Supply exclusive client storage, a connection borrowed until close and
 /// null or a writable FILE. Keep the environment stable during the probe.
+#[cfg(not(test))]
 pub(crate) unsafe fn attach(slot: *mut Client, conn: u32, log: *mut c_void) -> bool {
     // SAFETY: Zero is valid for all fields. Mark the port borrowed before
     // probing so a failed GET_INFO cannot close another user's connection.
