@@ -179,6 +179,8 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [Shared renderer](rust-ffi.md#current-interfaces) | `cb2c523`, `8452438` and `a7236b7` removed eight cross-component exports. The plug-in links one renderer archive. | Keep [standalone fixture links](issues/fixed/111-renderer-fixture-links.md) and recheck remaining AIR, transfer and job callbacks. |
 | [Metal heaps](../crates/graphics-metal/src/heap.rs) and [libraries](../crates/graphics-metal/src/metallib.rs) | `63f7599`, `9d969cd` and `8cd2e6c` removed production use of `heap_cache.h`, the unsynchronized mapping cache and duplicate shader-name decisions. | Retain the header fixture. Check texture reuse and [concurrent first lookup](issues/fixed/114-library-publication.md). |
 | [AIR and V3D](rust-migration.md#air-cache-and-metal-libraries) | From `225c8b7` through `dc9c740`, stage translation, block sampling, pass timing, prediction checks and cache operations use Rust calls. | The [compositor fixture](issues/fixed/113-compositor-capacity.md) retains its capacity query. Check remaining native callbacks and both signed slices. |
+| [RTC and power button](rust-migration.md#rtc-power-button-and-graphics-queues) | `98c9293` and `0d3b850` reduced 25 exports to 12. Both builds use the same interface. | Trace the [mailbox channel](rust-ffi.md#driver-callback-tables) and verify alarms, startup and key events. |
+| [Loop cleanup](../crates/graphics-air/src/air2nir/unroll.rs) and [render queue](../crates/graphics-v3d/src/iokit/compiler.rs) | `d6875c2` removed the native loop callback. `53b9fb2` removed six production queue exports. | Keep comparison hooks for the queue and mip workloads. Check timing, waits and post-sync behavior. |
 
 ### Changes after d970067
 

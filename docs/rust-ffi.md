@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**December 29, 2026 · Linux ARM64 through `0d3b850`.** The 26 hosted and freestanding driver
+archives match on 457 names. After [RTC](../crates/driver-rtc/README.md) went from 12 to six exports
+and the [power button](../crates/driver-power/README.md) from 13 to six, each synthetic link selected
+416 functions and one data symbol, with 635 direct branches to those functions. There are still
+[callbacks through firmware](#driver-callback-tables).
+
+At `d6875c2`, the AIR unroll pass stopped calling Rust from a native options wrapper.
+At `53b9fb2`, the [compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs) replaced six
+production IOKit forwarding entries with direct calls. The ARM64 and Intel renderer archives each
+defined 179 project names. Both direct scans found zero pairs in 114 units at `0d3b850`.
+The compiler callback scan at `53b9fb2` found 17 roots with 80 possible pairs. The separate
+[Metal device](../graphics/metal/device.m) scan found `mf_stream_start` passing `rv_ahead_run`,
+which calls `mf_stream_next` and `mf_stream_awaited` from `rv_ahead_shown` in either diagnostic mode.
+
 **December 29, 2026 · Linux ARM64 through `dc9c740`.** The [renderer](../graphics/build.sh) now links
 the Rust compiler, AIR, compositor and V3D once. The separate `libair2nir.a` contains the native pipeline,
 LLVM and Mesa objects. Both Darwin architectures had the same renderer name counts. The callback scan
@@ -869,6 +883,21 @@ The mixed compiler scan found 31 possible roots and 253 pairs after the buffer r
 The new cache and release entries reach V3D destructors. Neither of the other mixed units had a pair.
 
 #### Driver callback tables
+
+**December 29, 2026 · `0d3b850`.** Include structures passed by value. Trace `insertvalue`,
+`extractvalue`, aggregate loads and `memcpy` back to each initializer across translation units. The
+earlier pointer scan missed [the RTC mailbox](../platform/bcm2712/vc_mailbox.cpp) passed as two
+pointers in one argument. The 35 address loads in the linked driver also miss those edges.
+
+| Source at this revision | Native step | Rust destination |
+| --- | --- | --- |
+| RTC `sample`, `inspect`, `charge`, `begin`, `store` | `rtc_mailbox` sender → `call_property_locked` | `pectin_mailbox_drain` and `pectin_mailbox_send` |
+| `pectin_mailbox_single` | `display_word` sender → property transport and reply validation | Both FIFO calls and `pectin_mailbox_frame` |
+
+Both scans identified the ten RTC pairs. With production optimization the 47 driver units also exposed
+the three display pairs and the four unrelated keystore metadata addresses described below. Other
+senders can hide a function pointer behind a second pointer. Inspect caller arguments before claiming
+complete coverage.
 
 At `e00e009`, a second pass over the 47 C++ units in the synthetic build accounted for tables the
 address-load scan can miss. Emit LLVM IR with the [driver flags](../kernel/interfaces/build.py) and

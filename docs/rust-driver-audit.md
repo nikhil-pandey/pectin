@@ -126,6 +126,13 @@ The table already counts these functions.
   to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
   At `2425270`, the [simulated register bank](../crates/driver-rtc/src/tests/firmware.rs) began
   implementing the same Rust transport directly. Check persistence and alarm behavior on the Pi.
+  At `98c9293`, [calendar startup and writes](../crates/driver-rtc/src/clock.rs) combined nine helper
+  exports into three operations. Native callers hold the clock lock through publication and start storage.
+  The [RTC sender](../platform/bcm2712/vc_mailbox.cpp) still calls the Rust FIFO through C++.
+- **Power button.** At `0d3b850`, the [driver](../drivers/power/pwrbtn_bcm2712.cpp) began calling
+  [one poll operation](../crates/driver-power/src/button.rs) for arming, debounce, counters and HID
+  reporting. The native work loop publishes a separate atomic snapshot for concurrent event queries.
+  Keep interrupt acknowledgement, timer scheduling and HID dispatch on the IOKit side.
 - **RP1 interrupts.** At `a49035a`, [MSI-X setup](../crates/platform-rp1/src/msi.rs) began planning
   three page ranges directly with [kernel-io-pages](../crates/kernel-io-pages/README.md). The live
   [native adapter](../platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first

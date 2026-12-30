@@ -327,6 +327,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `53b9fb2`, both 26B131 keys selected 1,272 inputs, including the
+[RTC calendar](../crates/driver-rtc/src/clock.rs), [loop cleanup](../crates/graphics-air/src/air2nir/unroll.rs)
+and [V3D compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs).
+
 At `dc9c740`, both Intel settings selected 1,270 distinct inputs. The [heap adapter](../crates/graphics-metal/src/heap_ffi.rs),
 [shader library reader](../crates/graphics-metal/src/metallib.rs) and relocated
 [LLVM compatibility symbols](../crates/graphics-air/src/zstd_stubs.rs) participate. The retained

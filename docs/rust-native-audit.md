@@ -82,6 +82,12 @@ directly for translation, block samples, predicted fragment inputs, timing and c
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
 through object ownership and backend dispatch before moving the production entry points.
 
+At `53b9fb2`, the [compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs) stopped using six
+IOKit forwarding functions in production. The three AIR adapters had no imports from Rust in the host
+objects. The [Objective-C worker](../graphics/metal/device.m) still calls `mf_stream_next` and
+`mf_stream_awaited` from the Rust consumer callback. Preserve the order of the lookahead, swap query
+and four-millisecond wait when moving the decision.
+
 At `bb10e90` and `7f620c4`, the [compute cache](../crates/graphics-compiler/src/compiler_ffi/cache.rs)
 began driving resource and divergence scans, hoisting, workgroup preparation and imageblock stores.
 At `549d74b` [snapshot ownership](issues/fixed/108-imageblock-snapshot.md) moved to Rust. Mesa owns the
