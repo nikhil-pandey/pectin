@@ -33,6 +33,7 @@ unsafe extern "C" fn visit(context: *mut c_void, instruction: Instruction) {
 /// must pass the context unchanged to sequential visits on this thread,
 /// retain neither argument, and never unwind.
 // SAFETY: Sole implementation of pectin_texture_scan in mfcs_tmu.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texture_scan(
     shader: *mut c_void,
@@ -55,10 +56,19 @@ pub(crate) unsafe fn scan(shader: *mut c_void, walk: Walk, capacity: Option<u32>
     })
 }
 
-// SAFETY: Sole value-only implementation of pectin_texture_unsampled in mfcs_tmu.h.
+/// # Safety
+/// Supply the live template and synchronous walker accepted by scan.
+/// mfcs_tmu.h verifies that compute variants have sixteen texture units.
+// SAFETY: Sole compute texture query declared in mfcs_tmu.h.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_texture_unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
-    tmu::unsampled(read_mask, tmu_textures)
+unsafe extern "C" fn pectin_compute_unsampled(
+    shader: *mut c_void,
+    walk: Walk,
+    read_mask: u32,
+) -> u32 {
+    // SAFETY: The template stays unchanged for both scans.
+    let usage = unsafe { scan(shader, walk, Some(SLOTS as u32)) };
+    tmu::unsampled(read_mask, usage.tmu_textures)
 }
 
 // The first compiled variant supplies one unit table for the whole dispatch.
@@ -181,6 +191,7 @@ impl ComputeResources {
 }
 
 // SAFETY: Unique value-only implementation of pectin_record_fetch.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_record_fetch(
     uses: tmu::Fetches,
@@ -194,6 +205,7 @@ extern "C" fn pectin_record_fetch(
 /// Supply valid, aligned and initialized arrays of 16 texture and 31 buffer
 /// handles with no mutations through the duration of the call.
 // SAFETY: Sole implementation of pectin_base_copy in texture_access.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_base_copy(
     uses: tmu::Fetches,
@@ -209,6 +221,7 @@ unsafe extern "C" fn pectin_base_copy(
 /// Each array must hold three live, aligned, initialized and immutable
 /// dimensions. A null threads pointer selects groups times local dimensions.
 // SAFETY: Sole implementation of pectin_raster_reads in texture_access.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_raster_reads(
     view: tmu::View,

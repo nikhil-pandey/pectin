@@ -47,7 +47,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     libmfv3d_standalone.a -o draw_rust
 ./draw_rust
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
-    -Wl,-dead_strip "$out/lib/libmfv3d.a" -o texture_access
+    -Wl,-dead_strip "$compiler_comparison" -o texture_access
 ./texture_access
 ./diagnostics disabled
 ROOT="$root/graphics"

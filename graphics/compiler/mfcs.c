@@ -5,7 +5,9 @@
 #include "mfcs_render.h"
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
+#ifdef PECTIN_COMPILER_COMPARISON
 #include "texture_access.h"
+#endif
 
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -2815,6 +2817,7 @@ struct mfrp_pipeline {
    struct mfrp_pipeline *share_next;
 };
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* The standalone TMU fixture compares each scan on its own shader. */
 static inline void
 rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
@@ -2832,12 +2835,17 @@ rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, u
    *smp_ok = usage.tmu_samplers;
    memcpy(tex_smp, usage.pairs, sizeof(usage.pairs));
 }
+#endif
 
 uint32_t
 mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 {
+#if 0 /* Scan the template and apply its read mask together. */
    const struct pectin_texture_usage usage = pectin_texture_scan(p->tmpl, walk_textures, true, MF_CS_MAX_TEXTURES);
    return pectin_texture_unsampled(p->usage.tex_read_mask, usage.tmu_textures);
+#else
+   return pectin_compute_unsampled(p->tmpl, walk_textures, p->usage.tex_read_mask);
+#endif
 }
 
 /* Applications and WindowServer keep many specialized PSOs. Retain their
@@ -5086,10 +5094,15 @@ rp_ensure_translated(struct mfrp_pipeline *p, char *err, size_t err_size)
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
 {
+#if 0 /* Read the stage masks only after the Rust translation request succeeds. */
    char err[256];
    if (!rp_ensure_translated(p, err, sizeof(err)))
       return 0;
    return pectin_render_unsampled(stage != 0, p->vs.tex_mask, p->fs.tex_mask, p->fs.tmu_tex_mask);
+#else
+   struct rp_compile_job work;
+   return pectin_pipeline_unsampled(&rp_variant_ops, p, stage != 0, &work);
+#endif
 }
 
 #if 0 /* Rust retains the disk key only for the synchronous Mesa digest. */

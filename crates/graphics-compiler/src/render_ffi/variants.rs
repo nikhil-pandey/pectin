@@ -721,6 +721,32 @@ impl Draw {
 }
 
 /// # Safety
+/// The caller retains the pipeline, operation table and exclusive compile
+/// scratch throughout translation and the following stage mask lookup.
+// SAFETY: Unique render texture query in mfcs_render.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_pipeline_unsampled(
+    ops: &Ops,
+    pipeline: Pipeline,
+    fragment: bool,
+    job: Scratch,
+) -> u32 {
+    let mut error = [0; 256];
+    let context = Context {
+        lookup: ops.lenders.lookup,
+        pipeline,
+        error: error.as_mut_ptr(),
+        size: error.len(),
+    };
+    if !context.ensure(ops, job) {
+        return 0;
+    }
+    // SAFETY: Completion publishes both stage masks before releasing waiters.
+    let shader = unsafe { (context.lookup.shader)(pipeline) };
+    crate::render::draw::unsampled(fragment, shader.vs_tex, shader.fs_tex, shader.tmu_tex)
+}
+
+/// # Safety
 /// Retain the pipeline and exclusive diagnostic and native compile scratch
 /// for every wait, translation and nested compile. Callbacks must not unwind.
 // SAFETY: Sole synchronous translation entry declared in mfcs_render.h.

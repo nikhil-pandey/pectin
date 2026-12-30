@@ -62,8 +62,10 @@ _Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pect
 
 typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
 typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
+#ifdef PECTIN_COMPILER_COMPARISON
 struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_texture_walk, bool tmu, uint32_t capacity);
-uint32_t pectin_texture_unsampled(uint32_t read_mask, uint32_t tmu_textures);
+#endif
+uint32_t pectin_compute_unsampled(nir_shader *, pectin_texture_walk, uint32_t read_mask);
 /* The original instruction and all its sources stay linked through this call.
  * Only selected memory reads need the result shape or a sampling descriptor. */
 struct pectin_texture_shape {

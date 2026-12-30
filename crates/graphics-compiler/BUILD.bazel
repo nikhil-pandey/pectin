@@ -124,6 +124,7 @@ rust_static_library(
         "//crates/graphics-v3d:renderer_comparison",
     ],
     visibility = [
+        "//tests/graphics:__pkg__",
         "//tests/graphics/dispatch:__pkg__",
         "//tests/graphics/pass:__pkg__",
         "//tests/graphics/render:__pkg__",

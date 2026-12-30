@@ -105,13 +105,14 @@ cc_test(
     srcs = [
         "test_texture_access.c",
         "//graphics/compiler:mfcs.h",
+        "//graphics/compiler:mfcs_dispatch.h",
         "//graphics/compiler:texture_access.h",
     ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-compiler:__pkg__"],
     deps = [
         ":compiler_link",
-        "//crates/graphics-compiler",
+        "//crates/graphics-compiler:comparison",
     ],
 )
 

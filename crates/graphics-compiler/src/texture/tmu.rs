@@ -330,7 +330,7 @@ impl Instruction {
 pub(crate) struct Usage {
     textures: u32,
     samplers: u32,
-    tmu_textures: u32,
+    pub(crate) tmu_textures: u32,
     tmu_samplers: u32,
     pairs: [u32; SLOTS],
 }

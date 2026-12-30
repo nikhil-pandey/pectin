@@ -637,17 +637,6 @@ extern "C" fn pectin_render_can_join(
     render::draw::can_join(fixed, writes, vertex, fragment)
 }
 
-// SAFETY: Value-only export matching mfcs_render.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_unsampled(
-    fragment: bool,
-    vertex: u32,
-    textures: u32,
-    sampled: u32,
-) -> u32 {
-    render::draw::unsampled(fragment, vertex, textures, sampled)
-}
-
 use crate::render::templates;
 #[cfg(feature = "comparison")]
 use crate::render::templates::Header;

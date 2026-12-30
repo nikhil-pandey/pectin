@@ -44,6 +44,7 @@ cc_library(
 exports_files(
     ["mfcs_dispatch.h"],
     visibility = [
+        "//tests/graphics:__pkg__",
         "//tests/graphics/dispatch:__pkg__",
         "//tests/graphics/texture:__pkg__",
     ],

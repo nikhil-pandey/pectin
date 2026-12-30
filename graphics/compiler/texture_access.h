@@ -1,10 +1,7 @@
 #pragma once
 #include <stdbool.h>
 #include "mfcs.h"
-
-struct compute_fetches {
-   uint32_t base, other;
-};
+#include "mfcs_dispatch.h"
 
 struct pectin_texture_view {
    uint32_t handle, width, height, kind, layers, levels;
@@ -12,9 +9,6 @@ struct pectin_texture_view {
 
 _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_BUFFERS == 31 && MFCS_MAX_LEVELS == 15 &&
                MFCS_TEX_2D == 0, "compute texture limits");
-_Static_assert(sizeof(struct compute_fetches) == 8 && _Alignof(struct compute_fetches) == 4 &&
-               offsetof(struct compute_fetches, base) == 0 && offsetof(struct compute_fetches, other) == 4,
-               "compute_fetches");
 _Static_assert(sizeof(struct pectin_texture_view) == 24 && _Alignof(struct pectin_texture_view) == 4 &&
                offsetof(struct pectin_texture_view, handle) == 0 && offsetof(struct pectin_texture_view, width) == 4 &&
                offsetof(struct pectin_texture_view, height) == 8 && offsetof(struct pectin_texture_view, kind) == 12 &&
