@@ -1,9 +1,9 @@
 //! SDIO, radio firmware, channel and Skywalk queue workloads from tests/wifi.
 use crate::apple::wide_channel_flag;
-use crate::radio::{copy_bytes, firmware_crc32};
 use crate::sdio::extended;
 use crate::skywalk::{CATEGORIES, Cursor, SLOTS, select};
 use core::mem::MaybeUninit;
+use pectin_platform_firmware::radio::{copy_bytes, firmware_crc32};
 
 // CMD53 cases from test_wifi_sdio.cpp. Decode fields independently of the encoder.
 #[test]

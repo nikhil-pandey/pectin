@@ -4,7 +4,9 @@
 
 use core::mem::MaybeUninit;
 
-fn bytes(
+/// Read a byte range using aligned little-endian words. The caller supplies
+/// the mapping through the last whole word, including any Stage 1 padding.
+pub fn bytes(
     mut read_word: impl FnMut(u32) -> u32,
     offset: u32,
     length: usize,

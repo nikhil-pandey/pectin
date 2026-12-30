@@ -8,11 +8,10 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
-use pectin_platform_firmware::{FDT_MAX, property};
+use pectin_platform_firmware::{FDT_MAX, property, radio};
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
-use crate::radio;
 use crate::sdio::{self, CisInfo, Core, Cores, Transfer};
 use crate::station_ffi::ByteView;
 

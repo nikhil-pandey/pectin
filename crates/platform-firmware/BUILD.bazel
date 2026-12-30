@@ -12,10 +12,12 @@ rust_library(
         "src/fdt.rs",
         "src/ffi.rs",
         "src/lib.rs",
+        "src/radio.rs",
     ],
     crate_name = "pectin_platform_firmware",
     edition = "2024",
     visibility = [
+        "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-hevc:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-sensors:__pkg__",
