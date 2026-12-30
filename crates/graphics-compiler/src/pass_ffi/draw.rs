@@ -16,14 +16,14 @@ use crate::render_ffi::variants;
 use crate::resources::{self, FixedLayout};
 use crate::shadow::JobView;
 use crate::shadow_ffi::{Views, acquisition::Job, active};
-use crate::texture::SLOTS;
 use crate::texture::tmu::{Binding, Stage};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::transfer::Buffer as Bo;
 use pectin_graphics_v3d::compiler as v3d;
 use state::{Frame, Inputs};
+use std::io::Write;
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
 
@@ -67,8 +67,6 @@ struct Ops {
     perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
     budget: unsafe extern "C" fn(*mut c_void, &mut Views, &mut Views) -> Budget,
     inputs: unsafe extern "C" fn(*mut c_void, bool) -> Inputs,
-    trace_vertex: unsafe extern "C" fn(*mut c_void, bool),
-    trace_bindings: unsafe extern "C" fn(*mut c_void, &[u8; SLOTS]),
     tables: unsafe extern "C" fn(*mut c_void) -> bool,
     arena: unsafe extern "C" fn(*mut c_void) -> Arena,
     attach: unsafe extern "C" fn(*mut c_void),
@@ -95,19 +93,18 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 192 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
-    assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
-    assert!(offset_of!(Ops, tables) == 48 && offset_of!(Ops, arena) == 56);
-    assert!(offset_of!(Ops, attach) == 64 && offset_of!(Ops, ubo) == 72);
-    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, viewport) == 88);
-    assert!(offset_of!(Ops, counter) == 96 && offset_of!(Ops, raster) == 104);
-    assert!(offset_of!(Ops, vertex) == 112 && offset_of!(Ops, slots) == 120);
-    assert!(offset_of!(Ops, fixed) == 128 && offset_of!(Ops, split) == 136);
-    assert!(offset_of!(Ops, completion) == 144 && offset_of!(Ops, variants) == 152);
-    assert!(offset_of!(Ops, selection) == 160 && offset_of!(Ops, trace_texture) == 168);
-    assert!(offset_of!(Ops, bind_texture) == 176 && offset_of!(Ops, used) == 184);
+    assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
+    assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, ubo) == 56);
+    assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
+    assert!(offset_of!(Ops, counter) == 80 && offset_of!(Ops, raster) == 88);
+    assert!(offset_of!(Ops, vertex) == 96 && offset_of!(Ops, slots) == 104);
+    assert!(offset_of!(Ops, fixed) == 112 && offset_of!(Ops, split) == 120);
+    assert!(offset_of!(Ops, completion) == 128 && offset_of!(Ops, variants) == 136);
+    assert!(offset_of!(Ops, selection) == 144 && offset_of!(Ops, trace_texture) == 152);
+    assert!(offset_of!(Ops, bind_texture) == 160 && offset_of!(Ops, used) == 168);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -247,19 +244,84 @@ impl Native<'_> {
         self.upload(bytes).is_some_and(|dst| publish(dst.as_ptr()))
     }
 
+    fn trace(&self, p: &Inputs) {
+        // SAFETY: The selected pipeline retains a terminated name under
+        // the compiler lock. Preserve its bytes without a UTF-8 conversion.
+        let name = unsafe { CStr::from_ptr(p.name).to_bytes() };
+        draw::trace(|dst| {
+            if draw::trace_size(p.width, p.height) {
+                // SAFETY: The pipeline has a zero-initialized attribute
+                // table even without an active first vertex layout.
+                let (index, stride, vertices, indexed, primitive) = unsafe {
+                    let index = if p.attributes != 0 {
+                        (*p.indices)[0]
+                    } else {
+                        0
+                    };
+                    let layout = (*p.layouts)[usize::from(index)].as_ptr();
+                    (
+                        index,
+                        (*layout).stride,
+                        (*p.draw).vertex_count,
+                        (*p.draw).indexed,
+                        (*p.draw).primitive,
+                    )
+                };
+                write!(
+                    dst,
+                    "V{vertices}/i{indexed}/p{primitive}/f{}/a{index},{},{stride},{}/",
+                    u8::from(p.fixed),
+                    p.first_offset,
+                    p.first_components
+                )?;
+                dst.write_all(name)?;
+                write!(dst, "/q{}", p.instructions)
+            } else {
+                dst.write_all(b"N")?;
+                dst.write_all(name)?;
+                write!(dst, "/i{}", p.instructions)
+            }
+        });
+        let modes = draw::trace_bindings(p.fragment_textures, p.raster, |slot| {
+            // SAFETY: Only selected handles and bound dimensions are read.
+            unsafe {
+                let t = (*p.state).fs.textures[slot].as_ptr();
+                ((*t).handle != 0).then(|| ((*t).width, (*t).height))
+            }
+        });
+        for (slot, mode) in modes.into_iter().enumerate() {
+            if mode == 0 {
+                continue;
+            }
+            draw::trace(|dst| {
+                // SAFETY: Only a bound, selected texture can have a mode.
+                // The current pass retains its optional first target.
+                let (handle, offset, generation, format, width, height, target) = unsafe {
+                    let t = (*p.state).fs.textures[slot].as_ptr();
+                    let bo = *p.target;
+                    (
+                        (*t).handle,
+                        (*t).offset,
+                        (*t).generation,
+                        (*t).pixel_format,
+                        (*t).width,
+                        (*t).height,
+                        if bo.is_null() { 0 } else { (*bo).handle },
+                    )
+                };
+                write!(
+                    dst,
+                    "B{handle}.{offset}/g{generation}/f{format}/{width}x{height}/s{slot}/{}/h{target}/",
+                    char::from(mode)
+                )?;
+                dst.write_all(name)
+            });
+        }
+    }
+
     fn parameters(&self, p: &Inputs) -> bool {
         if p.tracing {
-            // SAFETY: Trace only the current subdraw, before table allocation.
-            unsafe { (self.ops.trace_vertex)(self.context, draw::trace_size(p.width, p.height)) };
-            let modes = draw::trace_bindings(p.fragment_textures, p.raster, |slot| {
-                // SAFETY: Only selected handles and bound dimensions are read.
-                unsafe {
-                    let t = (*p.state).fs.textures[slot].as_ptr();
-                    ((*t).handle != 0).then(|| ((*t).width, (*t).height))
-                }
-            });
-            // SAFETY: The callback only borrows the completed mode array.
-            unsafe { (self.ops.trace_bindings)(self.context, &modes) };
+            self.trace(p);
         }
 
         // SAFETY: Native code owns both allocations and frees each at Finish.

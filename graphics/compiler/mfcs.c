@@ -7430,6 +7430,7 @@ rp_recording(void *data)
       .pass = ps, .job = &ps->job, .commands = &job->commands, .gpu_us = &ps->gpu_us, .output = job->gpu_us,
       .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
       .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
+      .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
    };
 }
 
@@ -7488,7 +7489,6 @@ rp_wait_submission(void *data)
    const struct rp_completion *job = data;
    mf_iokit_wait_seqno(g_kio_used, job->pass->receipt);
 }
-#endif
 
 static void
 rp_trace_submission(void *data, uint64_t copies, uint64_t elapsed)
@@ -7501,6 +7501,7 @@ rp_trace_submission(void *data, uint64_t copies, uint64_t elapsed)
 static const struct pectin_submit_trace rp_submit_trace = {
    .fail = rp_fail_ticket, .report = rp_trace_submission,
 };
+#endif
 #endif
 #endif
 
@@ -8626,9 +8627,12 @@ rp_draw_inputs(void *data, bool tracing)
       .has_zs = ps->job.has_zs, .has_depth = ps->job.has_zs && ps->has_depth,
       .has_stencil = ps->job.has_zs && ps->has_stencil,
       .units = ctx->v->units, .samplers = ctx->samplers,
+      .name = p->name, .target = &ps->rts[0].surf.bo, .instructions = ctx->v->rp.fs.qpu_count,
+      .first_offset = p->attr_off[0], .first_components = p->attr_comps[0], .fixed = p->qc_fixed_position,
    };
 }
 
+#if 0 /* Rust writes vertex and texture events from the selected draw. */
 static void
 rp_draw_trace_vertex(void *data, bool detailed)
 {
@@ -8660,6 +8664,8 @@ rp_draw_trace_bindings(void *data, const uint8_t modes[MFCS_MAX_TEXTURES])
                     ps->rts[0].surf.bo ? ps->rts[0].surf.bo->handle : 0u, ctx->st->pipeline->name);
    }
 }
+
+#endif
 
 static bool
 rp_draw_tables(void *data)
@@ -9299,7 +9305,7 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    ctx.err_size = err_size;
    static const struct pectin_draw_ops ops = {
       .stencil = rp_draw_stencil, .perform = rp_draw_step, .budget = rp_draw_budget,
-      .inputs = rp_draw_inputs, .trace_vertex = rp_draw_trace_vertex, .trace_bindings = rp_draw_trace_bindings,
+      .inputs = rp_draw_inputs,
       .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .ubo = rp_draw_ubo, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
@@ -9409,8 +9415,7 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
       .count = job->draw_count, .bbox_only = job->render_bbox_only, .draws = ps->qc,
       .job = job, .tile_cover = &job->tile_cover, .lookup = lookup, .context = ctx,
    };
-   if (pectin_bound_draws(&bounds) && mf_perf_tracing())
-      mf_perf_trace("Q%u/b%u,%u,%u,%u", job->draw_count, job->bb_x0, job->bb_y0, job->bb_x1, job->bb_y1);
+   (void)pectin_bound_draws(&bounds);
 }
 
 uint32_t
@@ -9501,7 +9506,7 @@ rp_record_final(struct mfrp_pass *ps, uint64_t start, bool ok)
                        ps->job.perf_st_emit, ps->job.perf_st_grid);
    }
 }
-#else
+
 static void
 rp_trace_final(struct mfrp_pass *ps, uint64_t ns, bool ok)
 {
@@ -9582,7 +9587,7 @@ rp_cache_target(void *data, uint32_t index, bool depth_stencil)
 }
 
 static bool
-rp_finish_step(void *data, uint8_t step, uint64_t elapsed)
+rp_finish_step(void *data, uint8_t step)
 {
    struct rp_completion *job = data;
    struct mfrp_pass *ps = job->pass;
@@ -9664,14 +9669,12 @@ rp_finish_step(void *data, uint8_t step, uint64_t elapsed)
       return true;
 #endif
 
+#if 0 /* Rust writes both final events after recording the elapsed time. */
    case RP_RECORD_FINAL:
    case RP_RECORD_FAILURE:
-#if 0 /* Rust owns job completion and timing under the compiler lock. */
       rp_record_final(ps, job->start, step == RP_RECORD_FINAL);
-#else
-      rp_trace_final(ps, elapsed, step == RP_RECORD_FINAL);
-#endif
       return true;
+#endif
    default: abort();
    }
 }
@@ -9685,7 +9688,7 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .colors = rp_color_state, .mip = rp_cache_mip, .setup_error = rp_setup_error,
    .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
-   .trace = &rp_submit_trace,
+   .fail_ticket = rp_fail_ticket,
 #endif
 };
 

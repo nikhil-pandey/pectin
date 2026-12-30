@@ -1,7 +1,7 @@
 //! Locked raster-to-UIF texture copies for immediate and deferred sampling.
 //! Translated from graphics/compiler/mfcs.c::tfu_fill_shadow_locked at 28024b1.
 
-use crate::render::draw::trace_size;
+use crate::render::draw::{trace, trace_size};
 use crate::shadow::Transfers;
 use core::ffi::c_char;
 use core::mem::offset_of;
@@ -12,17 +12,17 @@ use std::io::Write;
 
 #[repr(C)]
 pub(super) struct Projection {
-    destination: *const Surface,
-    tree: *const Miptree,
-    offsets: *const u32,
-    pitches: *const u32,
-    receipts: *mut u64,
-    error: *mut c_char,
-    capacity: usize,
-    width: u32,
-    height: u32,
-    format: u32,
-    levels: u32,
+    pub(super) destination: *const Surface,
+    pub(super) tree: *const Miptree,
+    pub(super) offsets: *const u32,
+    pub(super) pitches: *const u32,
+    pub(super) receipts: *mut u64,
+    pub(super) error: *mut c_char,
+    pub(super) capacity: usize,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) format: u32,
+    pub(super) levels: u32,
 }
 
 #[repr(u8)]
@@ -52,11 +52,8 @@ const _: () = {
 
 impl Projection {
     fn trace(&self, offset: u32, handle: u32, clean: bool) {
-        // Match mf_perf_trace's second flag check before formatting.
-        if v3d::tracing() {
-            let mut event = [0; 159];
-            let mut dst = &mut event[..];
-            let _ = write!(
+        trace(|dst| {
+            write!(
                 dst,
                 "S{handle}.{offset}/f{}/{}x{}/l{}/c{}",
                 self.format,
@@ -64,10 +61,8 @@ impl Projection {
                 self.height,
                 self.levels,
                 u8::from(clean)
-            );
-            let len = 159 - dst.len();
-            v3d::append_trace(&event[..len]);
-        }
+            )
+        });
     }
 
     /// # Safety

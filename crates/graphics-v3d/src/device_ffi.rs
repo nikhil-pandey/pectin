@@ -493,6 +493,33 @@ unsafe extern "C" fn mf_perf_record_mfrp(ns: u64, job: *const Job, reason: u32, 
 }
 
 /// # Safety
+/// Keep the current job alive and its draw count stable under the
+/// compiler lock, including on a failed final submission.
+#[cfg(not(test))]
+pub unsafe fn job_draw_count(job: *const c_void) -> u32 {
+    // SAFETY: The count is initialized before any draw can be recorded.
+    unsafe { (*job.cast::<Job>()).draw_count }
+}
+
+/// # Safety
+/// Supply a live locked job after all coverage updates have completed.
+#[cfg(not(test))]
+pub unsafe fn job_bounds(job: *const c_void) -> [u32; 4] {
+    let job = job.cast::<Job>();
+    // SAFETY: The caller retains the job with a stable clip union.
+    unsafe { [(*job).bb_x0, (*job).bb_y0, (*job).bb_x1, (*job).bb_y1] }
+}
+
+/// # Safety
+/// Lend a successfully encoded final job with a live first render target.
+#[cfg(not(test))]
+pub unsafe fn job_tiles(job: *const c_void) -> (u32, u32, u32) {
+    let job = job.cast::<Job>();
+    // SAFETY: Encoding published the tile counters and target load action.
+    unsafe { ((*job).rt[0].load, (*job).perf_st_emit, (*job).perf_st_grid) }
+}
+
+/// # Safety
 /// Lend null or a retained mf_job. A pending job keeps its first target
 /// live, and a successful job has initialized command lists.
 pub unsafe fn record_render_pass(ns: u64, job: *const c_void, reason: u32, pending: u32) {

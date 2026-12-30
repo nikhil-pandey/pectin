@@ -7,6 +7,8 @@ use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_layout::transfer::Buffer;
+use pectin_graphics_v3d::compiler as v3d;
+use std::io::Write;
 
 type Rect = [i32; 4];
 
@@ -186,6 +188,13 @@ unsafe extern "C" fn pectin_bound_draws(bounds: &Bounds) -> bool {
                 return false;
             }
         }
+    }
+    if v3d::tracing() {
+        // SAFETY: All admitted draws have updated the retained job's
+        // coverage, and the caller still owns it exclusively.
+        let (count, [x0, y0, x1, y1]) =
+            unsafe { (v3d::job_draw_count(bounds.job), v3d::job_bounds(bounds.job)) };
+        render::draw::trace(|dst| write!(dst, "Q{count}/b{x0},{y0},{x1},{y1}"));
     }
     true
 }

@@ -211,7 +211,7 @@ impl ShaderInputs {
 
 #[repr(C)]
 pub struct VertexLayout {
-    stride: u32,
+    pub(crate) stride: u32,
     pub(crate) step_function: u8,
     step_rate: u32,
 }

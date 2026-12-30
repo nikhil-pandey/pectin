@@ -26,6 +26,20 @@ pub(crate) fn unsampled(fragment: bool, vertex: u32, textures: u32, sampled: u32
     }
 }
 
+// mf_perf_trace checks the enable flag again for each event. A short
+// write preserves the same 159-byte prefix as the native 160-byte buffer,
+// even when truncation splits a non-UTF-8 pipeline name.
+pub(crate) fn trace(format: impl FnOnce(&mut &mut [u8]) -> std::io::Result<()>) {
+    use pectin_graphics_v3d::compiler as v3d;
+    if v3d::tracing() {
+        let mut event = [0u8; 159];
+        let mut dst = &mut event[..];
+        let _ = format(&mut dst);
+        let len = 159 - dst.len();
+        v3d::append_trace(&event[..len]);
+    }
+}
+
 // Large passes include vertex details. Texture bindings and shadow copies
 // use the same threshold independently of the pass size.
 pub(crate) fn trace_size(width: u32, height: u32) -> bool {

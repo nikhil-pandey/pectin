@@ -6,7 +6,7 @@ use crate::compiler::BUFFERS;
 use crate::render::{Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, BoundDraw};
 use crate::texture::{INLINE, Key, SLOTS, Sampler, tmu::Unit};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 
 #[repr(C)]
@@ -49,7 +49,7 @@ pub(super) struct State {
 
 #[repr(C)]
 pub(super) struct Draw {
-    primitive: u8,
+    pub(super) primitive: u8,
     vertex_start: u32,
     pub(super) vertex_count: u32,
     pub(super) instance_count: u32,
@@ -92,6 +92,12 @@ pub(super) struct Inputs {
     has_stencil: bool,
     pub(super) units: *const Unit,
     pub(super) samplers: *const [Key; SLOTS + INLINE],
+    pub(super) name: *const c_char,
+    pub(super) target: *const *mut super::Bo,
+    pub(super) instructions: u32,
+    pub(super) first_offset: u32,
+    pub(super) first_components: u8,
+    pub(super) fixed: bool,
 }
 
 const _: () = {
@@ -117,7 +123,7 @@ const _: () = {
     assert!(offset_of!(Draw, base_instance) == 16 && offset_of!(Draw, indexed) == 20);
     assert!(offset_of!(Draw, index_type) == 21 && offset_of!(Draw, base_vertex) == 72);
     assert!(offset_of!(Draw, index) == 24);
-    assert!(size_of::<Inputs>() == 144 && align_of::<Inputs>() == 8);
+    assert!(size_of::<Inputs>() == 176 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, state) == 0 && offset_of!(Inputs, draw) == 8);
     assert!(offset_of!(Inputs, colors) == 16 && offset_of!(Inputs, formats) == 24);
     assert!(offset_of!(Inputs, stride) == 32 && offset_of!(Inputs, ubos) == 40);
@@ -140,6 +146,9 @@ const _: () = {
     assert!(offset_of!(Inputs, software) == 124 && offset_of!(Inputs, has_zs) == 125);
     assert!(offset_of!(Inputs, has_depth) == 126 && offset_of!(Inputs, has_stencil) == 127);
     assert!(offset_of!(Inputs, units) == 128 && offset_of!(Inputs, samplers) == 136);
+    assert!(offset_of!(Inputs, name) == 144 && offset_of!(Inputs, target) == 152);
+    assert!(offset_of!(Inputs, instructions) == 160 && offset_of!(Inputs, first_offset) == 164);
+    assert!(offset_of!(Inputs, first_components) == 168 && offset_of!(Inputs, fixed) == 169);
 };
 
 // Only constructed from the locked inputs callback, after the variant

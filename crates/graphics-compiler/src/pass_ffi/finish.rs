@@ -7,6 +7,7 @@ use crate::pass::{
     self,
     targets::{self, Aspect, Color},
 };
+use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Job, Step};
 use crate::shadow_ffi::{
     self, CopyOps,
@@ -16,6 +17,7 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use pectin_graphics_v3d::compiler as v3d;
+use std::io::Write;
 
 #[repr(C)]
 struct Cursor {
@@ -44,12 +46,6 @@ struct Queue {
 }
 
 #[repr(C)]
-struct Trace {
-    fail: unsafe extern "C" fn(*mut c_void),
-    report: unsafe extern "C" fn(*mut c_void, u64, u64),
-}
-
-#[repr(C)]
 struct Recording {
     pass: *mut c_void,
     job: *mut c_void,
@@ -62,6 +58,9 @@ struct Recording {
     draws: *const u32,
     reason: u32,
     post: *mut bool,
+    width: u32,
+    height: u32,
+    target: *const *mut pectin_graphics_layout::transfer::Buffer,
 }
 
 #[repr(C)]
@@ -99,7 +98,7 @@ struct Visibility {
 
 #[repr(C)]
 pub(super) struct Ops {
-    perform: unsafe extern "C" fn(*mut c_void, FinishStep, u64) -> bool,
+    perform: unsafe extern "C" fn(*mut c_void, FinishStep) -> bool,
     submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
     cursor: unsafe extern "C" fn(*mut c_void) -> Cursor,
     copies: &'static CopyOps,
@@ -116,7 +115,7 @@ pub(super) struct Ops {
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
     target: unsafe extern "C" fn(*mut c_void, u32, bool) -> Invalidation,
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
-    trace: Option<&'static Trace>,
+    fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
     last_us: unsafe extern "C" fn() -> u64,
 }
 
@@ -125,16 +124,14 @@ const _: () = {
     assert!(size_of::<Share>() == 4 && offset_of!(Share, writes_memory) == 2);
     assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
     assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
-    assert!(size_of::<Trace>() == 16 && align_of::<Trace>() == 8);
-    assert!(offset_of!(Trace, fail) == 0);
-    assert!(offset_of!(Trace, report) == 8);
-    assert!(size_of::<Recording>() == 88 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
     assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
     assert!(offset_of!(Recording, receipt) == 48 && offset_of!(Recording, shared) == 56);
     assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
-    assert!(offset_of!(Recording, post) == 80);
+    assert!(offset_of!(Recording, post) == 80 && offset_of!(Recording, width) == 88);
+    assert!(offset_of!(Recording, height) == 92 && offset_of!(Recording, target) == 96);
     assert!(size_of::<Preserve>() == 56 && align_of::<Preserve>() == 8);
     assert!(offset_of!(Preserve, scratch) == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
@@ -156,7 +153,7 @@ const _: () = {
     assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
     assert!(offset_of!(Ops, setup_error) == 104 && offset_of!(Ops, depth) == 112);
     assert!(offset_of!(Ops, target) == 120 && offset_of!(Ops, visibility) == 128);
-    assert!(offset_of!(Ops, trace) == 136 && offset_of!(Ops, last_us) == 144);
+    assert!(offset_of!(Ops, fail_ticket) == 136 && offset_of!(Ops, last_us) == 144);
 };
 
 pub(super) struct Native<'a> {
@@ -199,7 +196,7 @@ impl<'a> Native<'a> {
 
     fn perform(&self, step: FinishStep) -> bool {
         // SAFETY: Each native action runs without outstanding pass borrows.
-        unsafe { (self.ops.perform)(self.context, step, 0) }
+        unsafe { (self.ops.perform)(self.context, step) }
     }
 
     fn queued(&self) -> bool {
@@ -242,8 +239,36 @@ impl<'a> Native<'a> {
                     .write(r.draws_done.read().wrapping_add(*r.draws))
             };
         } else if v3d::tracing() {
-            // SAFETY: Native formatting inspects only this retained job.
-            unsafe { (self.ops.perform)(self.context, step, ns) };
+            // SAFETY: The pass and first target slot remain live until
+            // publication is complete, including on a failed submission.
+            let bo = unsafe { *r.target };
+            if bo.is_null() {
+                return;
+            }
+            // SAFETY: Only the completed draw count and retained BO handle
+            // are needed on failure. The prior splits use unsigned addition.
+            let (draws, handle) = unsafe {
+                (
+                    (*r.draws_done).wrapping_add(v3d::job_draw_count(r.job)),
+                    (*bo).handle,
+                )
+            };
+            trace(|dst| {
+                write!(
+                    dst,
+                    "P{}x{}/h{handle}/d{draws}:{}",
+                    r.width,
+                    r.height,
+                    ns / 1000
+                )
+            });
+            if !job.is_null() {
+                // SAFETY: Only a successfully completed job supplies its
+                // final clip union and emitted supertile counts.
+                let ([x0, y0, x1, y1], (load, emitted, grid)) =
+                    unsafe { (v3d::job_bounds(job), v3d::job_tiles(job)) };
+                trace(|dst| write!(dst, "R{load}/b{x0},{y0},{x1},{y1}/s{emitted},{grid}"));
+            }
         }
     }
 
@@ -471,7 +496,7 @@ impl<'a> Native<'a> {
                     unsafe { self.pending.queue().submit(self.recording.commands) }
                 }
                 Step::SubmitAsync => {
-                    let timing = self.ops.trace.and_then(|trace| {
+                    let timing = self.ops.fail_ticket.and_then(|fail_ticket| {
                         let traced = v3d::tracing();
                         // Diagnostic builds sample the submission clock even
                         // when the per-frame trace flag is currently off.
@@ -483,10 +508,10 @@ impl<'a> Native<'a> {
                         let start = v3d::now_ns();
                         if !self.pass.copies() {
                             // SAFETY: The ticket belongs to this queued pass.
-                            unsafe { (trace.fail)(self.context) };
+                            unsafe { fail_ticket(self.context) };
                         }
                         let end = v3d::now_ns();
-                        Some((trace, end.wrapping_sub(start), end))
+                        Some((end.wrapping_sub(start), end))
                     });
                     let r = &self.recording;
                     let queue = self.pending.queue();
@@ -507,12 +532,20 @@ impl<'a> Native<'a> {
                     });
                     // SAFETY: All writes are now recorded. Publish once.
                     unsafe { (self.ops.publish)(self.context) };
-                    if let Some((trace, copies, start)) = timing {
+                    if let Some((copies, start)) = timing {
                         // SAFETY: The published receipt stays live under the lock.
                         unsafe { queue.wait(receipt) };
                         let elapsed = v3d::now_ns().wrapping_sub(start);
-                        // SAFETY: Only the current pass dimensions are needed.
-                        unsafe { (trace.report)(self.context, copies / 1000, elapsed / 1000) };
+                        trace(|dst| {
+                            write!(
+                                dst,
+                                "G{}x{}/c{}:{}",
+                                r.width,
+                                r.height,
+                                copies / 1000,
+                                elapsed / 1000
+                            )
+                        });
                     }
                     true
                 }

@@ -34,8 +34,9 @@ pub mod compiler {
     pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
-        append_trace, now_ns, record_render_pass, record_setup, record_shadow_hit,
-        record_shadow_miss, record_shadow_tfu, record_sync, tracing,
+        append_trace, job_bounds, job_draw_count, job_tiles, now_ns, record_render_pass,
+        record_setup, record_shadow_hit, record_shadow_miss, record_shadow_tfu, record_sync,
+        tracing,
     };
     pub use crate::iokit::compiler::RenderQueue;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
