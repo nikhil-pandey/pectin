@@ -8,6 +8,7 @@ mod plan;
 mod restore;
 #[cfg(test)]
 mod tests;
+mod xart;
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
@@ -26,6 +27,11 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
             io::stdin().lock().read_to_end(&mut ids)?;
             gpt::partition_map(size, &ids)?
         }
+        [command] if command == "xart" => {
+            let mut checkpoints = Vec::new();
+            io::stdin().lock().read_to_end(&mut checkpoints)?;
+            xart::updates(&mut checkpoints)?
+        }
         [command] if command == "extents" => plan::extents(&template()?)?.into_bytes(),
         [command, boot, backup] if command == "writes" => {
             plan::writes(&template()?, boot.parse()?, backup.parse()?)?.into_bytes()
@@ -38,7 +44,7 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected im4p KIND, gpt SIZE, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };

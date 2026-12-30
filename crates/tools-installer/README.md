@@ -1,19 +1,21 @@
-# Restore payloads, partition map, per-drive boot settings and write plan
+# Restore payloads and per-drive installation data
 
 [`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to read IM4P payloads, generate the GPT
-partition map, render two BOOT files and plan the drive writes on the preparation Mac. [layout.py](../../tools/prepare/layout.py)
-creates the UUIDs and passes the same system partition UUID to the map and BOOT renderers. The tool runs without
-elevated privileges and has no drive or volume interface.
+partition map, render two BOOT files, encode the xART role and plan the drive writes on the preparation Mac.
+[layout.py](../../tools/prepare/layout.py) creates the UUIDs and passes the same system partition UUID to the map
+and BOOT renderers. The tool runs without elevated privileges and has no drive or volume interface.
 
 ## Installer interface
 
-The [command](src/main.rs) reads a verified archive member, binary GUIDs, UTF-8 templates or extent records from
-standard input. It writes the result to standard output or reports an error on standard error and exits unsuccessfully.
+The [command](src/main.rs) reads a verified archive member, binary GUIDs, APFS checkpoints, UTF-8 templates or extent
+records from standard input. It writes the result to standard output or reports an error on standard error and exits
+unsuccessfully.
 
 | Arguments | Input and effect |
 | --- | --- |
 | `im4p KIND` | Read a single [IM4P container](src/restore.rs) and return its compressed content bytes. The installer requests `krnl` and `dtre`. |
 | `gpt SIZE` | Read four type and partition GUID pairs followed by the disk GUID. Generate the [partition map](src/gpt.rs) for a drive of `SIZE` bytes. |
+| `xart` | Read the volume UUID and its [iBoot checkpoints](src/xart.rs). Return the new checksum and role for each in input order. |
 | `cmdline ROOT HDMI UART` | Bind the [command template](../../config/cmdline.txt) to the macOS partition UUID. Preserve default spacing and update the console, quiet and verbose options for other selections. |
 | `config UART CONSOLE FAN` | Apply firmware logging, board-specific header UART edits and the optional quiet fan curve to the runtime's [firmware configuration](../../config/config.txt). |
 | `extents` | Read one sparse image description and emit its JSON entries for the existing installer fixture. |
@@ -41,6 +43,16 @@ transfer and read-back.
 The [installer options](../../tools/prepare/README.md#boot-settings) supply the modes. The renderer checks them
 again, including the verbose HDMI and UART conflict and the requirement to enable logging for the header console.
 
+### Detached iBoot checkpoints
+
+[apfs.py](../../tools/prepare/apfs.py) detaches the private image and checks its geometry. It selects aligned
+APSB copies with the xART volume UUID. The tool receives the 16 UUID bytes in APFS order followed by one
+4,096-byte block per copy. It validates each signature, UUID, checksum, name and unassigned role before
+emitting any output. Each result contains an eight-byte checksum followed by the two-byte role in little-endian
+order. Python checks the result size, role and checksum independently on private copies before writing any
+block at its original offset. Python then flushes the mapping, reattaches the image read-only, checks the roles
+and runs `diskutil verifyVolume`. The existing `test_detached_role_change` exercises the source path.
+
 ### Write planning
 
 [apfs.py](../../tools/prepare/apfs.py) calls `SEEK_DATA` and `SEEK_HOLE` on the detached iBoot and system
@@ -62,7 +74,8 @@ invocation, at the first IM4P member. Build or generation errors stop preparatio
 It excludes the per-drive modules and command template. Drive preparation creates a fresh map, BOOT files
 and write plan even on a runtime cache hit. The `build` command stops before drive assembly.
 
-An explicit `--runtime` uses `prebuilt_payload` in [restore.py](../../tools/prepare/restore.py) and `prebuilt_partition_map`,
+An explicit `--runtime` keeps the Python role assignment in [apfs.py](../../tools/prepare/apfs.py). It uses
+`prebuilt_payload` in [restore.py](../../tools/prepare/restore.py) and `prebuilt_partition_map`,
 `prebuilt_boot_command`, `prebuilt_boot_config` and `prebuilt_write_plan` in [layout.py](../../tools/prepare/layout.py).
 These functions also serve as the Python reference. The installer never runs a host tool from the supplied runtime.
 The format 5 receipt and signature checks are unchanged.

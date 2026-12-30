@@ -342,7 +342,7 @@ def assemble(work, release, runtime, size, user, *, auto_login=False, ssh=False,
     volume(boot, fat, "BOOT", "MS-DOS FAT32", BOOT)
     isc = work / "isc.raw"
     with progress.activity("Preparing and checking the iBoot container"):
-        apfs.iboot(isc, ISC_SIZE)
+        apfs.iboot(isc, ISC_SIZE, prebuilt=prebuilt)
     shutil.copytree(runtime / "Library/GPUBundles/PectinMetal.bundle", work / "PectinMetal.bundle")
     shutil.copytree(Path(__file__).resolve().parents[2] / "platform/PectinTypes.bundle", work / "PectinTypes.bundle",
                     ignore=shutil.ignore_patterns(".DS_Store"))

@@ -11,6 +11,7 @@ import subprocess
 from uuid import UUID
 
 import progress
+from sources import installer_output
 
 DISKUTIL = "/usr/sbin/diskutil"
 
@@ -69,7 +70,24 @@ def checksum(block):
     return struct.pack("<II", low, mod - (total + low) % mod)
 
 
-def assign_xart(image, volume_id):
+def encode_xart(volume_id, blocks):
+    # Send only complete copies, in scan order. The tool has no image handle
+    # or offsets and returns just the two fields to replace in each copy.
+    request = volume_id.bytes + b"".join(blocks)
+    fields = installer_output(request, "xart", failure="Failed to prepare xART volume superblocks")
+    update = struct.Struct("<8sH")
+    if len(fields) != len(blocks) * update.size:
+        raise ValueError("Unexpected xART update size")
+    for block, (digest, role) in zip(blocks, update.iter_unpack(fields), strict=True):
+        if role != 4 << 6:
+            raise ValueError("Unexpected xART volume role")
+        struct.pack_into("<H", block, 0x3C4, role)
+        if digest != checksum(block):
+            raise ValueError("Unexpected xART volume checksum")
+        block[:8] = digest
+
+
+def assign_xart(image, volume_id, *, prebuilt=False):
     """Only for the freshly created, detached iSC. Never edit a disk device."""
     # Apple File System Reference, apfs_superblock_t and APFS_VOL_ROLE_XART.
     # Check every checkpoint copy before changing any of them.
@@ -88,20 +106,25 @@ def assign_xart(image, volume_id):
             block = bytearray(raw[start:start+4096])
             if block[0xF0:0x100] != volume_id.bytes:
                 continue
-            if (block[:8] != checksum(block) or block[0x2C0:0x2C5] != b"xART\0" or
-                    struct.unpack_from("<H", block, 0x3C4)[0] != 0):
+            if prebuilt:
+                if (block[:8] != checksum(block) or block[0x2C0:0x2C5] != b"xART\0" or
+                        struct.unpack_from("<H", block, 0x3C4)[0] != 0):
+                    raise ValueError("Unexpected xART volume superblock")
+                struct.pack_into("<H", block, 0x3C4, 4 << 6)
+                block[:8] = checksum(block)
+            elif len(block) != 4096:
                 raise ValueError("Unexpected xART volume superblock")
-            struct.pack_into("<H", block, 0x3C4, 4 << 6)
-            block[:8] = checksum(block)
             updates[start] = block
         if not updates:
             raise ValueError("Missing xART superblock")
+        if not prebuilt:
+            encode_xart(volume_id, updates.values())
         for start, block in updates.items():
             raw[start:start+4096] = block
         raw.flush()
 
 
-def iboot(image, size):
+def iboot(image, size, *, prebuilt=False):
     with image.open("xb") as f:
         f.truncate(size)
     with attached(image) as dev:
@@ -112,7 +135,7 @@ def iboot(image, size):
         disk("apfs", "addVolume", ref, "APFS", "Hardware", "-role", "H", "-nomount")
         vol, = [v for v in container(dev)["Volumes"] if v["Name"] == "xART" and not v["Roles"]]
         identity = UUID(vol["APFSVolumeUUID"])
-    assign_xart(image, identity)
+    assign_xart(image, identity, prebuilt=prebuilt)
     with attached(image, readonly=True) as dev:
         item = container(dev)
         roles(item, {"Preboot", "xART", "Hardware"})
