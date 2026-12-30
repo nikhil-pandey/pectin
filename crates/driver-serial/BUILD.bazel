@@ -10,6 +10,7 @@ SERIAL_SRCS = [
     "src/ffi.rs",
     "src/lib.rs",
     "src/line.rs",
+    "src/port.rs",
     "src/pump.rs",
     "src/queue.rs",
 ]

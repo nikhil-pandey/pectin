@@ -6,13 +6,13 @@ use pectin_driver_serial_stream::state::RX_ENABLE;
 
 use crate::queue::{CAPACITY, Flow, Queue, transmitting};
 
-const DATA: u32 = 0;
+pub const DATA: u32 = 0;
 const CLEAR_ERRORS: u32 = 4;
-const FLAGS: u32 = 0x18;
-const INTERRUPT_MASK: u32 = 0x38;
-const RX_EMPTY: u32 = 16;
+pub const FLAGS: u32 = 0x18;
+pub const INTERRUPT_MASK: u32 = 0x38;
+pub const RX_EMPTY: u32 = 16;
 const TX_FULL: u32 = 32;
-const RX_STOP: u32 = 16;
+pub const RX_STOP: u32 = 16;
 
 pub trait Registers {
     fn read(&self, offset: u32) -> u32;
@@ -38,7 +38,6 @@ pub fn service(
     rx: &mut Queue,
     flow: &mut Flow,
     flags: u32,
-    wired: bool,
     tx_interrupt: bool,
 ) {
     let receive = flags & RX_ENABLE != 0;
@@ -79,7 +78,7 @@ pub fn service(
         }
     }
 
-    let mut mask = if wired { 2 } else { 0 };
+    let mut mask = if flow.wired { 2 } else { 0 };
     if receive && rx.cursor.count < CAPACITY {
         mask |= 0x7d0; // RX data, timeout and errors
     }

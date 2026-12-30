@@ -135,7 +135,6 @@ _HEADER_DRIVERS = [
             "//:drivers/gpio/RP1IO.h",
             "//:drivers/gpio/pins.hpp",
             "//:drivers/i2c/designware.hpp",
-            "//:drivers/serial/queue.hpp",
             "//:drivers/serial/stream.hpp",
         ] + headers,
         copts = [
@@ -160,6 +159,7 @@ _HEADER_DRIVERS = [
                 "//:drivers/gpio/requests.hpp",
                 "//:drivers/i2c/transaction.hpp",
                 "//:drivers/serial/line.hpp",
+                "//:drivers/serial/queue.hpp",
                 "//:drivers/spi/ssi.hpp",
             ],
         ),

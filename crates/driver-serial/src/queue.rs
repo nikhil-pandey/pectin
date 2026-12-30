@@ -2,11 +2,12 @@
 //! The caller checks available space or data before each operation.
 #![forbid(unsafe_code)]
 
-use pectin_driver_serial_stream::state::TX_ENABLE;
+use crate::line::receive_event;
+use pectin_driver_serial_stream::{event, state::TX_ENABLE};
 
 pub const CAPACITY: u32 = 4096;
-const TX_STOP: u32 = 8;
-const ANY_RESTART: u32 = 0x400;
+pub const TX_STOP: u32 = 8;
+pub const ANY_RESTART: u32 = 0x400;
 
 #[repr(C)]
 pub struct Cursor {
@@ -35,6 +36,33 @@ pub struct Queue {
 }
 
 impl Queue {
+    pub fn clear(&mut self) {
+        self.cursor.first = 0;
+        self.cursor.count = 0;
+    }
+
+    pub fn event(&self) -> u32 {
+        if self.cursor.count == 0 {
+            event::END_OF_QUEUE
+        } else {
+            receive_event(u32::from(
+                self.bytes[(self.cursor.first % CAPACITY) as usize],
+            ))
+        }
+    }
+
+    pub fn dequeue(&mut self) -> u32 {
+        // An overrun belongs to the preceding transfer. Deliver it once,
+        // leaving the sample in the queue for the next client read.
+        let sample = &mut self.bytes[(self.cursor.first % CAPACITY) as usize];
+        if *sample & 0x800 != 0 {
+            *sample &= !0x800;
+            0
+        } else {
+            u32::from(self.pop())
+        }
+    }
+
     pub fn push(&mut self, sample: u16) {
         self.bytes[self.cursor.push() as usize] = sample;
     }
@@ -48,10 +76,11 @@ impl Queue {
 #[repr(C)]
 pub struct Flow {
     pub flags: u32,
-    pub xon: u8,
-    pub xoff: u8,
+    pub wired: bool,
     pub paused: bool,
     pub throttled: bool,
+    pub xon: u8,
+    pub xoff: u8,
     pub urgent: u8,
     pub control_pending: bool,
     pub awaiting_tx: bool,

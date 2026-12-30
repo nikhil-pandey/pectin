@@ -9,8 +9,22 @@
 namespace pectin::header {
 namespace {
 using namespace serial;
+#ifdef PECTIN_CPP_REFERENCE
 constexpr unsigned txStop=8, rxStop=16, anyRestart=0x400;
 constexpr unsigned hardwareFlow=kPdRs232SRts|kPdRs232SCts;
+#else
+IOReturn serialResult(Status status) {
+    switch (status) {
+        case Status::success: return kIOReturnSuccess;
+        case Status::notOpen: return kIOReturnNotOpen;
+        case Status::unsupported: return kIOReturnUnsupported;
+        case Status::badArgument: return kIOReturnBadArgument;
+        case Status::busy: return kIOReturnBusy;
+        case Status::wait: return kIOReturnError; // Native wait loops consume this first.
+    }
+    return kIOReturnError;
+}
+#endif
 
 struct Port {
     alignas(8) uint8_t base[256]; // IORS232SerialStreamSync, size checked before construction
@@ -18,13 +32,23 @@ struct Port {
     IOSimpleLock *lock;
     Line line;
     Queue tx,rx;
+#ifdef PECTIN_CPP_REFERENCE
     unsigned vector, flags, flow;
     bool wired, paused, throttled;
     uint8_t xon,xoff,urgent;
     bool controlPending, awaitingTx;
+#else
+    unsigned vector, flags;
+    Flow flow;
+
+    Locked locked() {
+        return {{&line,&tx,&rx,&flags,&flow},serial::registers(io)};
+    }
+#endif
 
     bool active() const { return flags&kPdSActive; }
     void wake() { kpi_thread_wakeup_prim(this,false,kThreadAwakened); }
+#ifdef PECTIN_CPP_REFERENCE
     void control() {
         uint32_t value=active() ? 0x301 : 0;
         if (wired && active()) {
@@ -42,7 +66,6 @@ struct Port {
         io.wr32(0x2c,line.format());
         control();
     }
-#ifdef PECTIN_CPP_REFERENCE
     void receive(uint8_t c) {
         if (flow&txStop) {
             if (c==xoff) { paused=true; return; }
@@ -84,22 +107,6 @@ struct Port {
         if (awaitingTx) mask|=32;
         io.wr32(0x38,mask);
     }
-#else
-    void pump(bool txInterrupt=false) {
-        // During publication, IRQ routing precedes the first unlocked reset.
-        // Never lend either queue until the port has been activated.
-        if (!active()) return;
-        static_assert(txStop==8 && rxStop==16 && anyRestart==0x400);
-        const auto uart=serial::registers(io);
-        Flow state{flow,xon,xoff,paused,throttled,urgent,controlPending,awaitingTx};
-        pectin_serial_pump(&uart,&tx,&rx,&state,flags,wired,txInterrupt);
-        paused=state.paused;
-        throttled=state.throttled;
-        urgent=state.urgent;
-        controlPending=state.controlPending;
-        awaitingTx=state.awaitingTx;
-    }
-#endif
     uint32_t state() const {
         auto result=flags|tx.flags()|(rx.flags()>>7);
         if (active()) {
@@ -120,6 +127,22 @@ struct Port {
         throttled=paused=controlPending=awaitingTx=false;
         wake();
     }
+#else
+    void initialStop() {
+        // Routing can deliver an IRQ here, before the first guarded acquire.
+        // Keep the original inactive reset native and never lend the port
+        // or queues to Rust while the guard is absent.
+        flags &= kPdSAcquired;
+        io.wr32(0x38,0);
+        io.wr32(0x30,0);
+        io.wr32(0x44,0x7ff);
+        io.wr32(0x2c,0);
+        tx.first=tx.count=0;
+        rx.first=rx.count=0;
+        flow.throttled=flow.paused=flow.controlPending=flow.awaitingTx=false;
+        wake();
+    }
+#endif
 };
 
 // All queue changes (including the ISR) hold the same simple lock. Enroll
@@ -131,14 +154,22 @@ struct Guard {
     void take() { previous=kpi_ml_set_interrupts_enabled(false); kpi_IOSimpleLockLock(p.lock); }
     void drop() { kpi_IOSimpleLockUnlock(p.lock); kpi_ml_set_interrupts_enabled(previous); }
     ~Guard() { drop(); }
+#ifdef PECTIN_CPP_REFERENCE
     bool wait(bool drain=false) {
+#else
+    bool wait(uint64_t drain=0) {
+#endif
         uint64_t deadline=0;
         if (drain) {
             // PL011 interrupts at a FIFO threshold, not when the shifter
             // empties. Only a client waiting for drain needs a timed wake.
             uint64_t delta;
             kpi_clock_get_uptime(&deadline);
+#ifdef PECTIN_CPP_REFERENCE
             kpi_nanoseconds_to_absolutetime(20000000000ull/p.line.rate+100000,&delta);
+#else
+            kpi_nanoseconds_to_absolutetime(drain,&delta);
+#endif
             deadline+=delta;
         }
         constexpr int abortSafe=2, interrupted=2;
@@ -155,7 +186,14 @@ void interrupt(OSObject *,void *arg,IOService *,int) {
     kpi_IOSimpleLockLock(p.lock);
     const auto pending=p.io.rd32(0x40);
     p.io.wr32(0x44,pending);
+#ifdef PECTIN_CPP_REFERENCE
     p.pump(pending&32);
+#else
+    if (p.active()) {
+        auto view=p.locked();
+        pectin_serial_pump(&view,pending&32);
+    }
+#endif
     board->irq.acknowledge(p.vector);
     p.wake();
     kpi_IOSimpleLockUnlock(p.lock);
@@ -167,19 +205,31 @@ IOReturn acquire(void *self,bool sleep) {
         if (!sleep) return kIOReturnExclusiveAccess;
         if (!g.wait()) return kIOReturnAborted;
     }
+#ifdef PECTIN_CPP_REFERENCE
     p.flags=kPdSAcquired;
     p.line={230400,16,1,2,false};
     p.flow=0;
     p.xon=0x11;
     p.xoff=0x13;
+#else
+    auto view=p.locked();
+    pectin_serial_acquire(&view);
+#endif
     return kIOReturnSuccess;
 }
 IOReturn release(void *self) {
     Guard g(self);
+#ifdef PECTIN_CPP_REFERENCE
     g.p.stop();
+#else
+    auto view=g.p.locked();
+    pectin_serial_stop(&view);
+    g.p.wake();
+#endif
     g.p.flags=0;
     return kIOReturnSuccess;
 }
+#ifdef PECTIN_CPP_REFERENCE
 uint32_t get(void *self) { Guard g(self); return g.p.state(); }
 IOReturn set(void *self,unsigned value,unsigned mask) {
     Guard g(self);
@@ -330,6 +380,107 @@ IOReturn enqueue(void *self,unsigned event,unsigned value,bool sleep) {
     return execute(self,event,value);
 }
 
+#else
+uint32_t get(void *self) {
+    Guard g(self);
+    const auto view=g.p.locked();
+    return pectin_serial_observe(&view,0,0).flags;
+}
+IOReturn set(void *self,unsigned value,unsigned mask) {
+    Guard g(self);
+    auto view=g.p.locked();
+    const auto status=pectin_serial_set(&view,value,mask);
+    if (status==Status::success) g.p.wake();
+    return serialResult(status);
+}
+IOReturn watchState(void *self,unsigned *value,unsigned mask) {
+    if (!value || !mask) return kIOReturnBadArgument;
+    Guard g(self);
+    const auto desired=*value;
+    for (;;) {
+        const auto view=g.p.locked();
+        const auto current=pectin_serial_observe(&view,desired,mask);
+        *value=current.flags;
+        if (current.status!=Status::wait) return serialResult(current.status);
+        if (!g.wait(current.drainNs)) return kIOReturnAborted;
+    }
+}
+IOReturn execute(void *self,unsigned event,unsigned value) {
+    Guard g(self);
+    auto view=g.p.locked();
+    const auto status=pectin_serial_execute(&view,event,value);
+    if (status==Status::success) g.p.wake();
+    return serialResult(status);
+}
+IOReturn request(void *self,unsigned event,unsigned *v) {
+    if (!v) return kIOReturnBadArgument;
+    Guard g(self);
+    const auto view=g.p.locked();
+    const auto result=pectin_serial_request(&view,event);
+    if (!result.supported) return kIOReturnUnsupported;
+    *v=result.value;
+    return kIOReturnSuccess;
+}
+IOReturn send(void *self,uint8_t *bytes,unsigned size,unsigned *done,bool sleep) {
+    if (!done || (size && !bytes)) return kIOReturnBadArgument;
+    Guard g(self);
+    *done=0;
+    while (*done<size) {
+        auto view=g.p.locked();
+        const auto result=pectin_serial_send(&view,bytes+*done,size-*done);
+        if (result.status==Status::wait) {
+            if (!sleep) break;
+            if (!g.wait()) return kIOReturnAborted;
+            continue;
+        }
+        if (result.status!=Status::success) return serialResult(result.status);
+        *done+=result.count;
+        g.p.wake();
+    }
+    return kIOReturnSuccess;
+}
+IOReturn readBytes(void *self,uint8_t *bytes,unsigned size,unsigned *done,unsigned minimum) {
+    if (!done || (size && !bytes) || minimum>size) return kIOReturnBadArgument;
+    Guard g(self);
+    *done=0;
+    for (;;) {
+        auto view=g.p.locked();
+        const auto result=pectin_serial_read(&view,size ? bytes+*done : nullptr,size-*done,minimum-*done);
+        *done+=result.count;
+        if (result.status!=Status::wait) return serialResult(result.status);
+        if (!g.wait()) return kIOReturnAborted;
+    }
+}
+uint32_t nextEvent(void *self) {
+    Guard g(self);
+    return pectin_serial_next(&g.p.rx);
+}
+IOReturn dequeue(void *self,unsigned *event,unsigned *value,bool sleep) {
+    if (!event || !value) return kIOReturnBadArgument;
+    Guard g(self);
+    for (;;) {
+        auto view=g.p.locked();
+        const auto result=pectin_serial_dequeue(&view,sleep);
+        if (result.status==Status::wait) {
+            if (!g.wait()) return kIOReturnAborted;
+            continue;
+        }
+        if (result.status!=Status::success) return serialResult(result.status);
+        *event=result.code;
+        *value=result.value;
+        return kIOReturnSuccess;
+    }
+}
+IOReturn enqueue(void *self,unsigned event,unsigned value,bool sleep) {
+    const auto delay=pectin_serial_delay(event,value,sleep);
+    if (delay.supported) {
+        kpi_IOSleep(delay.value);
+        return kIOReturnSuccess;
+    }
+    return execute(self,event,value);
+}
+
+#endif
 const OSMetaClass *meta(void *) { return board->serialClass.as_meta(); }
 OSObject *noFactory(const OSMetaClass *) { return nullptr; }
 void freePort(void *) {} // permanently attached platform device
@@ -372,7 +523,11 @@ bool publish(unsigned i) {
         kpi_IOFreeData(p,sizeof(Port));
         return false;
     }
+#ifdef PECTIN_CPP_REFERENCE
     p->wired=b.config.flow&bit(i);
+#else
+    p->flow.wired=b.config.flow&bit(i);
+#endif
     p->vector=i+1;
     auto *svc=reinterpret_cast<IOService *>(p);
     kpi_IORS232SerialStreamSync_ctor(p,b.serialClass.as_meta());
@@ -386,13 +541,23 @@ bool publish(unsigned i) {
     kpi_IORegistryEntry_setPropStr(svc,"IOTTYSuffix",name+4);
     kpi_IORegistryEntry_setPropStr(svc,"compatible","arm,pl011-axi");
     kpi_IORegistryEntry_setPropU64(svc,"RP1RegisterOffset",uartOffset(i),32);
+#ifdef PECTIN_CPP_REFERENCE
     kpi_IORegistryEntry_setPropU64(svc,"GPIOPinMask",uartPins(i,p->wired),32);
     if (!b.irq.route(p->vector,interrupt,p)) return false;
     p->stop();
+#else
+    kpi_IORegistryEntry_setPropU64(svc,"GPIOPinMask",uartPins(i,p->flow.wired),32);
+    if (!b.irq.route(p->vector,interrupt,p)) return false;
+    p->initialStop();
+#endif
     auto pin=txPin(i), alt=i ? 2u : 4u;
     b.bank.mux(pin,alt,RP1NoPull);
     b.bank.mux(pin+1,alt,RP1PullUp);
+#ifdef PECTIN_CPP_REFERENCE
     if (p->wired) {
+#else
+    if (p->flow.wired) {
+#endif
         b.bank.mux(pin+2,alt,RP1PullUp);
         b.bank.mux(pin+3,alt,RP1NoPull);
     }

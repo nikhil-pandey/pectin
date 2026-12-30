@@ -8,6 +8,7 @@ use pectin_driver_serial_stream::state::{TX_EMPTY, TX_FULL, TX_HIGH, TX_LOW};
 
 /// IOSerialFamily supplies rates and frame lengths in half units.
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct Line {
     pub rate: u32,
     pub bits: u32,

@@ -74,6 +74,63 @@ struct Ssi {
 int main(){
     using namespace header;
     constexpr serial::Line wire{230400,16,1,2,false};
+#ifdef PECTIN_RUST_HEADER
+    // Observe the same divisor and line format through the real activation writes.
+    struct SerialRegisters {
+        mutable uint32_t integer{}, fraction{}, format{};
+        uint32_t rd32(uint32_t) const { return 0x30; } // RX empty, TX full
+        void wr32(uint32_t offset,uint32_t value) const {
+            if (offset==0x24) integer=value;
+            if (offset==0x28) fraction=value;
+            if (offset==0x2c) format=value;
+        }
+    } uart;
+    serial::Line line{};
+    serial::Queue q{}, spare{};
+    serial::Flow flow{};
+    uint32_t flags{};
+    serial::Locked sending{{&line,&q,&spare,&flags,&flow},serial::registers(uart)};
+    serial::Locked receiving{{&line,&spare,&q,&flags,&flow},serial::registers(uart)};
+    auto activate=[&](serial::Line settings) {
+        serial::pectin_serial_acquire(&sending);
+        line=settings;
+        return serial::pectin_serial_execute(&sending,serial::kPdEActive,1)==serial::Status::success;
+    };
+    CHECK_LINE(activate(wire) && uart.format==0x70 && ((uart.integer<<6)|uart.fraction)==1736);
+    CHECK_LINE(activate({19200,14,3,4,false}) && uart.format==0x5e);
+    line=wire;
+    auto invalid=[&](uint32_t event,uint32_t value) {
+        return serial::pectin_serial_execute(&sending,event,value)==serial::Status::badArgument;
+    };
+    CHECK_LINE(invalid(serial::kPdEDataRate,0));
+    CHECK_LINE(invalid(serial::kPdEDataRate,94));
+    CHECK_LINE(invalid(serial::kPdEDataSize,15));
+    auto event=[&](uint16_t sample) {
+        q.bytes[0]=sample;
+        q.count=1;
+        return serial::pectin_serial_next(&q);
+    };
+    CHECK_LINE(event(0x872)==serial::pd_op(26));
+    CHECK_LINE(event(0x221)==serial::pd_op(24));
+    CHECK_LINE(event(0x1ff)==serial::pd_op(23));
+    q.count=0;
+
+    // A full queue accepts only the initial 4096 bytes. Resume the same
+    // transfer one slot at a time, using the queue as RX to check each byte.
+    uint8_t stream[q.capacity+150];
+    for (unsigned i=0;i<sizeof(stream);++i) stream[i]=uint8_t(i);
+    unsigned sent=serial::pectin_serial_send(&sending,stream,sizeof(stream)).count;
+    assert(serial::pectin_serial_observe(&sending,0,0).flags&serial::kPdSTxqFull);
+    for (unsigned i=0;i<150;++i) {
+        assert(serial::pectin_serial_dequeue(&receiving,false).value==i);
+        sent+=serial::pectin_serial_send(&sending,stream+sent,sizeof(stream)-sent).count;
+    }
+    uint8_t received[q.capacity]{};
+    const auto read=serial::pectin_serial_read(&receiving,received,q.capacity,q.capacity);
+    assert(read.count==q.capacity);
+    for (unsigned i=0;i<q.capacity;++i) assert(received[i]==uint8_t(i+150));
+    assert(serial::pectin_serial_observe(&sending,0,0).flags&serial::kPdSTxqEmpty);
+#else
     CHECK_LINE(wire.valid() && wire.format()==0x70 && wire.divisor()==1736);
     CHECK_LINE(serial::Line{19200,14,3,4,false}.format()==0x5e);
     CHECK_LINE(!serial::Line{0,16,1,2,false}.valid());
@@ -88,6 +145,7 @@ int main(){
     for (unsigned i=0;i<150;++i) { assert(q.pop()==i); q.push(i); }
     for (unsigned i=0;i<q.capacity;++i) assert(q.pop()==uint8_t(i+150));
     assert(q.flags()&serial::kPdSTxqEmpty);
+#endif
     Bank<Registers> pins{};
     Claims claims{};
     int owner, other;

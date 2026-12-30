@@ -85,7 +85,7 @@ NON_RUNTIME_SOURCES = {
     "drivers/power": {"cpu_dvfs_governor.hpp", "cpu_report.hpp", "pmic.hpp", "pwrbtn_bcm2712.hpp"},
     "drivers/rtc": {"pmic_clock.hpp", "rtc_bcm2712.hpp"},
     "drivers/sensors": {"fan_control.hpp", "smc_keys.hpp"},
-    "drivers/serial": {"line.hpp"},
+    "drivers/serial": {"line.hpp", "queue.hpp"},
     "drivers/spi": {"ssi.hpp"},
     "drivers/storage": {"block_io.hpp"},
     "drivers/storage/nvme": {"controller.hpp", "host_memory.hpp", "pages.hpp", "queue.hpp", "smart.hpp"},
