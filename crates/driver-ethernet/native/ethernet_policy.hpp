@@ -53,11 +53,6 @@ struct Consumer {
     void (*release)(void *, void *) noexcept;
 };
 
-struct Secondary {
-    uint32_t offset, rx, tx;
-    bool enabled;
-};
-
 static_assert(sizeof(Receive) == 8 && alignof(Receive) == 4);
 static_assert(offsetof(Receive, low) == 0 && offsetof(Receive, high) == 4);
 static_assert(sizeof(Transmit) == 16 && alignof(Transmit) == 4);
@@ -80,19 +75,13 @@ static_assert(sizeof(Consumer) == 40 && alignof(Consumer) == 8);
 static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 8 &&
               offsetof(Consumer, take) == 16 && offsetof(Consumer, reset) == 24 &&
               offsetof(Consumer, release) == 32);
-static_assert(sizeof(Secondary) == 16 && alignof(Secondary) == 4);
-static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
-static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
 
 extern "C" {
-uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
-Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
 Submission pectin_ethernet_submit(const Producer *, void *, unsigned length, Fragment *, unsigned capacity,
                                  unsigned head, unsigned tail, unsigned mask, bool busy) noexcept;
 unsigned pectin_ethernet_reclaim(const Consumer *, unsigned *tail, unsigned head, unsigned mask, bool *busy) noexcept;
 bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
 bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
-Secondary pectin_ethernet_secondary(unsigned index, uint32_t enabled, uint64_t parked) noexcept;
 }
 
 template<class Packet, class Port>
@@ -162,6 +151,92 @@ unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsi
         },
     };
     return pectin_ethernet_reclaim(&consumer, &tail, head, mask, &linear_busy);
+}
+
+struct PageOps {
+    void *context;
+    bool (*allocate)(void *, unsigned, bool) noexcept;
+    bool (*prepare)(void *, unsigned, bool) noexcept;
+};
+
+struct RingOps {
+    void *context;
+    void (*park)(void *, uint32_t, uint32_t) noexcept;
+    void (*reset_tx)(void *, unsigned, uint32_t) noexcept;
+    void (*finish_tx)(void *) noexcept;
+    uint64_t (*allocate_rx)(void *, unsigned) noexcept;
+    void (*arm_rx)(void *, unsigned, Receive) noexcept;
+};
+
+struct QueueOps {
+    void *context;
+    void (*configure)(void *, uint32_t, uint32_t) noexcept;
+    void (*write)(void *, uint32_t, uint32_t) noexcept;
+};
+
+static_assert(sizeof(PageOps) == 24 && alignof(PageOps) == 8);
+static_assert(offsetof(PageOps, context) == 0 && offsetof(PageOps, allocate) == 8 && offsetof(PageOps, prepare) == 16);
+static_assert(sizeof(RingOps) == 48 && alignof(RingOps) == 8);
+static_assert(offsetof(RingOps, context) == 0 && offsetof(RingOps, park) == 8);
+static_assert(offsetof(RingOps, reset_tx) == 16 && offsetof(RingOps, finish_tx) == 24);
+static_assert(offsetof(RingOps, allocate_rx) == 32 && offsetof(RingOps, arm_rx) == 40);
+static_assert(sizeof(QueueOps) == 24 && alignof(QueueOps) == 8);
+static_assert(offsetof(QueueOps, context) == 0 && offsetof(QueueOps, configure) == 8 && offsetof(QueueOps, write) == 16);
+
+extern "C" {
+bool pectin_ethernet_allocate(const PageOps *) noexcept;
+bool pectin_ethernet_initialize(const RingOps *, unsigned rx_mask, unsigned tx_mask) noexcept;
+uint32_t pectin_ethernet_program(const QueueOps *, uint64_t rx, uint64_t tx, uint64_t parked,
+                                 uint32_t dcfg6, unsigned buffer_bytes) noexcept;
+}
+
+template<class Memory, class Owner>
+bool allocate(Memory &memory, Owner *owners, void **mapped, uint64_t *addresses) {
+    struct Context {
+        Memory &memory;
+        Owner *owners;
+        void **mapped;
+        uint64_t *addresses;
+    } context{memory, owners, mapped, addresses};
+    const PageOps pages{
+        &context,
+        [](void *ctx, unsigned index, bool uncached) noexcept {
+            auto &p = *static_cast<Context *>(ctx);
+            p.owners[index] = p.memory.allocate(uncached);
+            return p.owners[index] != 0;
+        },
+        [](void *ctx, unsigned index, bool uncached) noexcept {
+            auto &p = *static_cast<Context *>(ctx);
+            p.mapped[index] = p.memory.prepare(p.owners[index], p.addresses[index], uncached);
+            return p.mapped[index] != nullptr;
+        },
+    };
+    return pectin_ethernet_allocate(&pages);
+}
+
+template<class Port>
+bool initialize(Port &port, unsigned rx_mask, unsigned tx_mask) noexcept {
+    const RingOps rings{
+        &port,
+        [](void *ctx, uint32_t rx, uint32_t tx) noexcept { static_cast<Port *>(ctx)->park(rx, tx); },
+        [](void *ctx, unsigned slot, uint32_t status) noexcept { static_cast<Port *>(ctx)->reset_tx(slot, status); },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->finish_tx(); },
+        [](void *ctx, unsigned slot) noexcept { return static_cast<Port *>(ctx)->allocate_rx(slot); },
+        [](void *ctx, unsigned slot, Receive words) noexcept { static_cast<Port *>(ctx)->arm_rx(slot, words); },
+    };
+    return pectin_ethernet_initialize(&rings, rx_mask, tx_mask);
+}
+
+template<class Device>
+uint32_t program(Device &device, uint64_t rx, uint64_t tx, uint64_t parked, uint32_t dcfg6, unsigned buffer_bytes) {
+    const QueueOps regs{
+        &device,
+        [](void *ctx, uint32_t pipeline, uint32_t dma) noexcept {
+            static_cast<Device *>(ctx)->configure(pipeline, dma);
+        },
+        [](void *ctx, uint32_t offset, uint32_t data) noexcept { static_cast<Device *>(ctx)->wr32(offset, data); },
+    };
+    return pectin_ethernet_program(&regs, rx, tx, parked, dcfg6, buffer_bytes);
 }
 
 enum class Operation : uint32_t { write = 1, read = 2 };

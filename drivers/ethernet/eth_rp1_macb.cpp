@@ -164,6 +164,7 @@ inline constexpr uint32_t kNcrTstart     = (1u << 9);
 inline constexpr uint32_t kNcrThalt      = (1u << 10);
 inline constexpr uint32_t kTsrTgo        = (1u << 3);  /* a frame is being transmitted */
 
+#ifdef PECTIN_CPP_REFERENCE
 /* DMACFG bits */
 inline constexpr uint32_t kDmacfgFbldo16 = 16u;
 inline constexpr uint32_t kDmacfgRxbms3  = (3u << 8);
@@ -171,6 +172,7 @@ inline constexpr uint32_t kDmacfgTxpbms  = (1u << 10);
 inline constexpr uint32_t kDmacfgTxcoen  = (1u << 11);
 inline constexpr uint32_t kDmacfgRxbs2k  = ((kRxBufSize / 64u) << 16);
 inline constexpr uint32_t kDmacfgAddr64  = (1u << 30);
+#endif
 
 /* Darwin BSD networking constants (verified against xnu-11215.1.10) */
 inline constexpr uint32_t kIftEther          = 6u;
@@ -723,9 +725,62 @@ mbuf_t alloc_rx_mbuf(uint64_t *out_pa) noexcept {
     return m;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 void arm_rx_desc(uint32_t idx, uint64_t dma_pa) noexcept {
     RxRing::receive(g_drv->rx_ring, idx, dma_pa, platform::dsb_st);
 }
+#else
+struct RingStartup {
+    DriverState &driver;
+
+    void park(uint32_t rx, uint32_t tx) const {
+        driver.dummy_desc[0].low = rx;
+        driver.dummy_desc[0].status = 0;
+        driver.dummy_desc[1].low = 0;
+        driver.dummy_desc[1].status = tx;
+    }
+
+    void reset_tx(unsigned slot, uint32_t status) const {
+        auto &entry = driver.tx_ring[slot];
+        entry.low = 0;
+        entry.high = 0;
+        entry.reserved = 0;
+        entry.status = status;
+        driver.tx_meta[slot] = {};
+    }
+
+    void finish_tx() const {
+        driver.tx_lin_busy = false;
+        platform::dsb_sy();
+    }
+
+    uint64_t allocate_rx(unsigned slot) const {
+        uint64_t address = 0;
+        mbuf_t packet = alloc_rx_mbuf(&address);
+        if (!packet) {
+            klog("[pectin:ethernet] failed to allocate RX mbuf #%u\n", slot);
+            return 0;
+        }
+        driver.rx_mbufs[slot] = packet;
+        return address;
+    }
+
+    void arm_rx(unsigned slot, gem::Receive words) const {
+        gem::write_rx(driver.rx_ring[slot], words, platform::dsb_st);
+    }
+};
+
+struct QueueRegisters {
+    MmioRegion &regs;
+
+    void configure(uint32_t pipeline, uint32_t dma) const {
+        regs.wr32(kRegAmp, pipeline);
+        regs.wr32(kRegDmacfg, dma);
+    }
+
+    void wr32(uint32_t offset, uint32_t data) const { regs.wr32(offset, data); }
+};
+#endif
 
 // Descriptor rings and the parked page are write-combined, the only CPU mapping
 // of each, as Apple allocates uncached DMA memory. The linear copy stays cached.
@@ -760,6 +815,7 @@ bool init_rings() noexcept {
     g_drv->dummy_desc = static_cast<gem::Descriptor *>(mapped[gem::parked]);
     g_drv->tx_lin_va = static_cast<uint8_t *>(mapped[gem::linear]);
 
+#ifdef PECTIN_CPP_REFERENCE
     /* Parked dummy descriptors for unused secondary GEM hardware queues */
     g_drv->dummy_desc[0].low = gem::rx_owned | gem::rx_wrap;
     g_drv->dummy_desc[0].status = 0u;
@@ -788,6 +844,10 @@ bool init_rings() noexcept {
         g_drv->rx_mbufs[i] = m;
         arm_rx_desc(i, dma_pa);
     }
+#else
+    RingStartup rings{*g_drv};
+    if (!gem::initialize(rings, RxRing::mask, TxRing::mask)) return false;
+#endif
     g_drv->rx_tail = 0u;
     g_drv->tx_head = 0u;
     g_drv->tx_tail = 0u;
@@ -1498,14 +1558,22 @@ bool register_ethernet() noexcept {
     }
 
     /* Program RP1 line-rate AXI pipelining (rp1.dtsi: ar2r=8, aw2w=8, aw2b_fill=1) & DMACFG BEFORE ring bases! */
+#ifdef PECTIN_CPP_REFERENCE
     g_drv->mmio.wr32(kRegAmp, 0x00010808u);
     uint32_t dmacfg = kDmacfgFbldo16 | kDmacfgRxbms3 | kDmacfgTxpbms | kDmacfgTxcoen | kDmacfgRxbs2k;
     if ((dcfg6 & (1u << 23)) != 0u) dmacfg |= kDmacfgAddr64;
     g_drv->mmio.wr32(kRegDmacfg, dmacfg);
+#endif
 
     const auto rx = to_rp1_dma(g_drv->physical[gem::receive]);
     const auto tx = to_rp1_dma(g_drv->physical[gem::transmit]);
+#ifdef PECTIN_CPP_REFERENCE
     gem::program_queues(g_drv->mmio, rx, tx, to_rp1_dma(g_drv->physical[gem::parked]), dcfg6);
+#else
+    QueueRegisters registers{g_drv->mmio};
+    const auto parked = to_rp1_dma(g_drv->physical[gem::parked]);
+    const auto dmacfg = gem::program_queues(registers, rx, tx, parked, dcfg6, kRxBufSize);
+#endif
     klog("[pectin:ethernet] Rings rx_dma=0x%llx tx_dma=0x%llx DMACFG=0x%08x\n",
          static_cast<unsigned long long>(rx), static_cast<unsigned long long>(tx), dmacfg);
 

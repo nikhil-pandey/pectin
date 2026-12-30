@@ -2,6 +2,8 @@
 //! Native code owns the DMA rings, mbufs, register writes and fences.
 #![forbid(unsafe_code)]
 
+pub mod queues;
+
 use core::mem::MaybeUninit;
 
 use crate::interface::{Checksum, checksum};
@@ -323,25 +325,6 @@ pub fn reclaim(
 pub fn restart(pointer: u32, base: u32, head: u32, mask: u32) -> bool {
     let next = pointer.wrapping_sub(base) / DESCRIPTOR_BYTES;
     next & mask != head
-}
-
-#[repr(C)]
-pub struct Secondary {
-    pub offset: u32,
-    pub rx: u32,
-    pub tx: u32,
-    pub enabled: bool,
-}
-
-// DCFG6 bits 1..7 enumerate unused priority queues. Each enabled queue
-// points at the same pair of parked descriptors.
-pub fn secondary(index: u32, enabled: u32, parked: u64) -> Secondary {
-    Secondary {
-        offset: index.wrapping_mul(4),
-        rx: parked as u32,
-        tx: (parked as u32).wrapping_add(DESCRIPTOR_BYTES),
-        enabled: index < 7 && enabled & (2 << index) != 0,
-    }
 }
 
 #[cfg(test)]

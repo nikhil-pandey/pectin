@@ -8,6 +8,14 @@ using namespace pectin::eth::gem;
 #ifndef PECTIN_CPP_REFERENCE
 // Submit the fixture's mapped fragments as one packet on an empty ring.
 struct FixtureRing : Ring<512> {
+    Receive received[512]{};
+    uint32_t status[512]{};
+    void park(uint32_t, uint32_t) {}
+    void reset_tx(unsigned slot, uint32_t idle) { status[slot] = idle; }
+    void finish_tx() {}
+    uint64_t allocate_rx(unsigned) { return 0x1033221100; }
+    void arm_rx(unsigned slot, Receive words) { received[slot] = words; }
+
     template<unsigned Capacity, class Fence>
     static unsigned transmit(Descriptor *ring, unsigned head, const Fragment (&parts)[Capacity],
                              unsigned count, Fence store) {
@@ -40,6 +48,8 @@ static void rings() {
     using R = Ring<512>;
 #else
     using R = FixtureRing;
+    FixtureRing startup{};
+    initialize(startup, R::mask, R::mask);
 #endif
     Descriptor ring[512]{};
     for (unsigned head = 0; head < 512; head++) {
@@ -51,15 +61,24 @@ static void rings() {
         ring[head].low = 1;
         ring[head].status = 123;
         int fences = 0;
-        R::receive(ring, head, 0x1033221100, [&] {
+        auto store = [&] {
             assert(ring[head].high == 0x10 && !ring[head].status);
             assert(ring[head].low == (fences ? (head == 511 ? 0x33221102u : 0x33221100u) : 1u));
             ++fences;
-        });
+        };
+#ifdef PECTIN_CPP_REFERENCE
+        R::receive(ring, head, 0x1033221100, store);
+#else
+        write_rx(ring[head], startup.received[head], store);
+#endif
         assert(fences == 2);
     }
     const Fragment fragments[] = {{0x1033221100, 100}, {0x1122334400, 200}, {0x1200000000, 300}};
+#ifdef PECTIN_CPP_REFERENCE
     ring[510].status = R::idle(510);
+#else
+    ring[510].status = startup.status[510];
+#endif
     unsigned fences = 0;
     const auto next = R::transmit(ring, 510, fragments, 3, [&] {
         assert(ring[510].high == 0x10 && ring[510].low == 0x33221100);
@@ -277,6 +296,9 @@ struct Registers {
     struct Write { unsigned offset, data; };
     Write records[25];
     unsigned count = 0, checked = 0;
+#ifndef PECTIN_CPP_REFERENCE
+    void configure(uint32_t, uint32_t) {} // Only queue base and IRQ writes are recorded here.
+#endif
     void wr32(unsigned offset, unsigned data) {
         assert(count < 25);
         records[count++] = {offset, data};
@@ -298,7 +320,11 @@ static void queues() {
     }
     for (unsigned flags = 0; flags < 256; ++flags) {
         Registers regs{};
+#ifdef PECTIN_CPP_REFERENCE
         program_queues(regs, 0x1180010000ull, 0x12f0040000ull, 0x1400060000ull, flags);
+#else
+        program_queues(regs, 0x1180010000ull, 0x12f0040000ull, 0x1400060000ull, flags, 2048);
+#endif
         regs.expect(0x18, 0x80010000);
         regs.expect(0x4d4, 17);
         regs.expect(0x1c, 0xf0040000);

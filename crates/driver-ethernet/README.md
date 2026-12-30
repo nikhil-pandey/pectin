@@ -15,6 +15,13 @@ The pre-reset ID reads and host MDIO fixture use the single transaction entry po
 and link polling call that same Rust operation directly. The [negotiated mode assertions](src/gem/tests.rs)
 check the original auxiliary status values without a separate driver export.
 
+The [queue startup](src/ring/queues.rs) requests all four DMA pages before attempting any mappings.
+The native driver owns the IOKit descriptors and keeps the linear transmit buffer cached. Rust parks
+unused queues and initializes the transmit ring, then requests and arms each receive mbuf in turn.
+After the ring setup succeeds, Rust programs the AXI pipeline and DMA controls before the primary
+queue addresses and the enabled secondary queues. [Native operations](src/ffi/queues.rs) keep the
+volatile writes, barriers and object lifetimes in the driver.
+
 Under the driver's transmit lock, the [ring policy](src/ring.rs) walks the mbuf chain, skipping empty
 segments. The native driver maps each segment and cleans its cache lines. A mapping failure or a 25th
 nonempty segment selects the shared linear buffer. The driver holds the packet for retry if that buffer
