@@ -118,6 +118,12 @@ Rust reads only the four position floats in each referenced vertex. A partial sc
 Each completed draw updates V3D tile coverage in order. A missing mapping or an invalid position disables
 coverage for the job, preserving the previous draws' updates and the original conservative render bounds.
 
+[Late stores](src/pass/targets.rs) update the retained attachments and the active job. Color requests
+validate the attachment and its resolve texture before taking the compiler lock. Disabling resolve clears
+only the selected target and preserves the texture for a later request. The encoder owns the depth and
+stencil update exclusively. A transient scratch aspect can be discarded but cannot become a final store.
+Only a successful nonempty barrier increments the count of jobs split by barriers.
+
 [Pass completion](src/pass_ffi/finish.rs) runs final jobs, barriers and draw-triggered splits through the same
 submission and shadow-copy code. A split preserves targets before mirror preparation and reloads the retained
 colors only after the previous job has been destroyed. A final job checks visibility after successful submission

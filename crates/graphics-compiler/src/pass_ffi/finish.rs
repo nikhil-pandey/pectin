@@ -611,18 +611,44 @@ unsafe extern "C" fn pectin_complete_pass(mip: bool, context: *mut c_void, ops: 
 }
 
 /// # Safety
-/// Supply a locked job as for Native::new. The mirror callback is required
-/// only for a nonempty split with prepare enabled.
+/// Supply a locked job as for Native::new and the disjoint pass flags
+/// and draw count. The pass survives any restart. Provide writable error
+/// storage as for report. Only a nonempty split can prepare the mirror.
 // SAFETY: Sole production barrier entry in mfcs_pass.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_complete_barrier(
-    failed: bool,
-    draws: u32,
+    failed: *mut bool,
+    barriers: *mut u32,
+    draws: *const u32,
     prepare: bool,
     context: *mut c_void,
     ops: &Ops,
-) -> resources::Barrier {
+    error: *mut u8,
+    size: usize,
+) -> bool {
+    // SAFETY: Snapshot the prior job before any callback may replace it.
+    let prior_failure = unsafe { *failed };
+    let count = if prior_failure {
+        0
+    } else {
+        // SAFETY: A live recording owns an initialized job.
+        unsafe { *draws }
+    };
     // SAFETY: The barrier holds the lock through any split and restart.
     let job = unsafe { Native::new(context, ops) };
-    resources::barrier(failed, draws, prepare, |step| job.step(step))
+    let result = resources::barrier(prior_failure, count, prepare, |step| job.step(step));
+    if matches!(result, resources::Barrier::Failed) {
+        // SAFETY: The caller supplied this capacity. A rejected split
+        // keeps the more specific diagnostic from its failed operation.
+        unsafe {
+            super::report(
+                error,
+                size,
+                format_args!("barrier in a render pass that has failed"),
+            )
+        };
+    }
+    // SAFETY: All callbacks have returned. No references to these pass
+    // fields are held across any call that could read or replace them.
+    unsafe { result.record(&mut *failed, &mut *barriers) }
 }

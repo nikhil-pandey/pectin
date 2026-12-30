@@ -9490,6 +9490,7 @@ mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
    }
    pthread_mutex_lock(&g_lock);
    struct rp_completion job = {.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = err_size};
+#if 0 /* Rust records a successful split or marks the failed pass after callbacks return. */
    const uint32_t draws = ps->failed ? 0 : ps->job.draw_count;
    const uint8_t result = pectin_complete_barrier(ps->failed, draws, draws && ps->prepare_split,
                                                    &job, &rp_completion_ops);
@@ -9504,11 +9505,18 @@ mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
    }
    pthread_mutex_unlock(&g_lock);
    return result == RP_BARRIER_EMPTY || result == RP_BARRIER_SPLIT;
+#else
+   const bool ok = pectin_complete_barrier(&ps->failed, &ps->barriers, &ps->job.draw_count,
+                                            ps->prepare_split != NULL, &job, &rp_completion_ops, err, err_size);
+   pthread_mutex_unlock(&g_lock);
+   return ok;
+#endif
 }
 
 int
 mfrp_pass_set_zs_store(struct mfrp_pass *ps, uint8_t stencil, uint8_t store)
 {
+#if 0 /* Rust checks scratch ownership and updates both aspect pairs. */
    if (!ps || stencil > 1)
       return 0;
    const bool bound = store && ps->zs[stencil].surf.bo;
@@ -9516,6 +9524,18 @@ mfrp_pass_set_zs_store(struct mfrp_pass *ps, uint8_t stencil, uint8_t store)
       return 0;
    ps->zs[stencil].store = ps->job.zs[stencil].store = store != 0;
    return 1;
+#else
+   return ps && pectin_set_aspect_store(&ps->zs, &ps->job.zs, &ps->zs_scratch, stencil, store);
+#endif
+}
+
+static struct mf_rt_target *
+rp_lock_colors(void *context, uint32_t *count)
+{
+   struct mfrp_pass *ps = context;
+   pthread_mutex_lock(&g_lock);
+   *count = ps->job.nrt;
+   return ps->job.rt;
 }
 
 int
@@ -9523,6 +9543,7 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
                           size_t err_size)
 {
    err[0] = 0;
+#if 0 /* Rust validates before locking and updates the retained and active targets. */
    const bool bound = ps && index < ps->nrt && ps->rts[index].surf.bo;
    const struct pectin_pass_diagnostic reason =
       pectin_color_store(index, bound, resolve, bound && resolve && ps->resolve_surf[index].bo);
@@ -9542,6 +9563,15 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
       /* (its BO joins the job's list when the store packet is emitted, mfv3d_cl.h) */
       ps->job.rt[index].resolve = ps->rts[index].resolve;
    }
+#else
+   const struct pectin_pass_diagnostic reason =
+      pectin_set_color_store(ps ? ps->rts : NULL, ps ? ps->resolve_surf : NULL, ps ? ps->nrt : 0,
+                             index, store, resolve, ps, rp_lock_colors);
+   if (reason.text[0]) {
+      snprintf(err, err_size, "%s", reason.text);
+      return 0;
+   }
+#endif
    pthread_mutex_unlock(&g_lock);
    return 1;
 }

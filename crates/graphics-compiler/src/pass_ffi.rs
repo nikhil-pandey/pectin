@@ -514,13 +514,71 @@ unsafe extern "C" fn mfrp_metal_error(
     code
 }
 
+use crate::pass::targets::{Aspect, Color, Surface};
+
+/// # Safety
+/// Lend the encoder's initialized pass and active job aspects exclusively.
+/// The two scratch slots are disjoint and remain live for the call.
+// SAFETY: Unique late depth/stencil action declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_set_aspect_store(
+    pass: &mut [Aspect; 2],
+    job: &mut [Aspect; 2],
+    scratch: &[*mut c_void; 2],
+    stencil: u8,
+    store: bool,
+) -> bool {
+    crate::pass::targets::set_aspect_store(pass, job, scratch, stencil, store)
+}
+
+/// # Safety
+/// Lend the encoder's disjoint color and resolve arrays for the full count
+/// (at most eight). Both may be null with zero count. The lock callback
+/// only takes the compiler mutex and exposes the distinct, initialized job
+/// prefix. The caller must unlock on success, before releasing the pass.
+// SAFETY: Unique late color action declared in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_set_color_store(
+    pass: *mut Color,
+    resolves: *const Surface,
+    count: u32,
+    index: u32,
+    store: bool,
+    resolve: bool,
+    context: *mut c_void,
+    lock: unsafe extern "C" fn(*mut c_void, *mut u32) -> *mut Color,
+) -> Diagnostic {
+    if count == 0 {
+        return crate::pass::color_store(index, false, resolve, false);
+    }
+    // SAFETY: The caller retains both initialized prefixes. Resolving a
+    // target copies its descriptor, without dereferencing the retained BO.
+    let (colors, surfaces) = unsafe {
+        (
+            core::slice::from_raw_parts_mut(pass, count as usize),
+            core::slice::from_raw_parts(resolves, count as usize),
+        )
+    };
+    crate::pass::targets::set_color_store(colors, surfaces, index, store, resolve, || {
+        let mut used = 0;
+        // SAFETY: Called once after validation. Even an empty job returns
+        // the aligned base of its embedded array with the mutex held.
+        unsafe {
+            let job = lock(context, &mut used);
+            core::slice::from_raw_parts_mut(job, used as usize)
+        }
+    })
+}
+
 // SAFETY: Unique scalar implementation matching mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_aspect_store(store: bool, bound: bool, scratch: bool) -> bool {
     crate::pass::aspect_store(store, bound, scratch)
 }
 
 // SAFETY: Unique by-value implementation matching mfcs_pass.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_color_store(
     index: u32,

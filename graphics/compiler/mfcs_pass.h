@@ -393,8 +393,22 @@ struct pectin_pass_diagnostic {
    char text[192];
 };
 
+/* The encoder owns two initialized, disjoint aspect pairs and scratch slots.
+ * Store changes update the pass and the active job before either is reused. */
+bool pectin_set_aspect_store(struct mf_zs_target (*pass)[2], struct mf_zs_target (*job)[2],
+                             struct mf_bo *const (*scratch)[2], uint8_t stencil, bool store);
+/* Supply disjoint color and resolve arrays for count targets (at most eight),
+ * or NULL for count zero. Only a valid request calls lock. It returns the
+ * active job's array and count with g_lock held. Unlock on success. */
+struct pectin_pass_diagnostic
+pectin_set_color_store(struct mf_rt_target *pass, const struct mf_surface *resolves, uint32_t count,
+                       uint32_t index, bool store, bool resolve, void *context,
+                       struct mf_rt_target *(*lock)(void *, uint32_t *));
+
+#ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_aspect_store(bool store, bool bound, bool scratch);
 struct pectin_pass_diagnostic pectin_color_store(uint32_t index, bool bound, bool resolve, bool destination);
+#endif
 
 /* Supply status, slot and mip level from the same stage key. Keep slot storage
  * aligned and immutable until the diagnostic returns. Unbound
@@ -620,8 +634,10 @@ _Static_assert(sizeof(struct pectin_completion_ops) == 152 && _Alignof(struct pe
                offsetof(struct pectin_completion_ops, last_us) == 144, "pectin_completion_ops");
 
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
-uint8_t pectin_complete_barrier(bool failed, uint32_t draws, bool prepare, void *context,
-                                const struct pectin_completion_ops *ops);
+/* The pass remains locked through all callbacks and the final state update.
+ * Read draws before splitting. The callback can replace the active job. */
+bool pectin_complete_barrier(bool *failed, uint32_t *barriers, const uint32_t *draws, bool prepare,
+                             void *context, const struct pectin_completion_ops *ops, char *error, size_t size);
 
 #ifdef PECTIN_COMPILER_COMPARISON
 struct mf_bo *pectin_test_wrap(struct pectin_wrappers, struct pectin_access, uint32_t size, bool no_sync,

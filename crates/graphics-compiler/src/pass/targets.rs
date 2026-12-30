@@ -152,3 +152,64 @@ impl Target {
         }
     }
 }
+
+// A late action changes both the pass used on restart and the current
+// job, which does not emit its stores until the end of the job.
+pub(crate) fn set_aspect_store(
+    pass: &mut [Aspect; 2],
+    job: &mut [Aspect; 2],
+    scratch: &[*mut core::ffi::c_void; 2],
+    stencil: u8,
+    store: bool,
+) -> bool {
+    let index = usize::from(stencil);
+    let Some(aspect) = pass.get_mut(index) else {
+        return false;
+    };
+    let bound = store && !aspect.surface.bo.is_null();
+    if !super::aspect_store(store, bound, bound && !scratch[index].is_null()) {
+        return false;
+    }
+    job[index].store = store;
+    aspect.store = store;
+    true
+}
+
+pub(crate) fn set_color_store<'a>(
+    pass: &mut [Color],
+    resolves: &[Surface],
+    index: u32,
+    store: bool,
+    resolve: bool,
+    lock_job: impl FnOnce() -> &'a mut [Color],
+) -> super::Diagnostic {
+    let slot = index as usize;
+    let color = pass.get_mut(slot);
+    let bound = color
+        .as_ref()
+        .is_some_and(|color| !color.surface.bo.is_null());
+    let status = super::color_store(
+        index,
+        bound,
+        resolve,
+        bound && resolve && !resolves[slot].bo.is_null(),
+    );
+    if let Some(color) = color
+        && status.text[0] == 0
+    {
+        let job = lock_job();
+        color.store = store;
+        color.resolve = if resolve {
+            resolves[slot]
+        } else {
+            Surface::default()
+        };
+        // V3D can trim unused trailing targets. A resolve BO joins the job
+        // when the store packet is emitted, never when the action changes.
+        if let Some(active) = job.get_mut(slot) {
+            active.store = store;
+            active.resolve = color.resolve;
+        }
+    }
+    status
+}

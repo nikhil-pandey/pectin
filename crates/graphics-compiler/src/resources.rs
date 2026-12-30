@@ -645,6 +645,25 @@ pub(crate) enum Barrier {
     Rejected,
 }
 
+impl Barrier {
+    // A rejected split fails the pass. Empty barriers succeed without
+    // changing the count of jobs actually ended by a barrier.
+    pub(crate) fn record(self, failed: &mut bool, barriers: &mut u32) -> bool {
+        match self {
+            Self::Failed => false,
+            Self::Empty => true,
+            Self::Split => {
+                *barriers = barriers.wrapping_add(1);
+                true
+            }
+            Self::Rejected => {
+                *failed = true;
+                false
+            }
+        }
+    }
+}
+
 // Only work issued since the previous barrier needs to become visible.
 pub(crate) fn barrier(
     failed: bool,
