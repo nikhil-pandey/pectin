@@ -327,10 +327,21 @@ pub fn finish(port: &impl Producer, regs: &impl Control, frame: Submission) -> S
 
 pub trait Reclaimer {
     type Packet;
+    fn acquire(&self);
     fn status(&self, slot: u32) -> u32;
     fn take(&self, slot: u32) -> (Option<Self::Packet>, u32, bool);
     fn reset(&self, slot: u32, status: u32);
     fn release(&self, packet: Self::Packet);
+    fn publish(&self);
+}
+
+// Submission acknowledges the low status byte before inspecting the ring.
+// The interrupt worker has its own ISR acknowledgement and skips this one.
+pub fn acknowledge(regs: &impl Control) {
+    let status = regs.read(TSR) & 0xff;
+    if status != 0 {
+        regs.write(TSR, status);
+    }
 }
 
 // Only the head carries ownership. Retire all of its descriptors before
@@ -342,6 +353,7 @@ pub fn reclaim(
     mask: u32,
     busy: &mut bool,
 ) -> u32 {
+    ring.acquire();
     let mut done = 0;
     while *tail != head && ring.status(*tail) & TX_OWNED != 0 {
         let (packet, descriptors, linear) = ring.take(*tail);
@@ -356,6 +368,9 @@ pub fn reclaim(
             ring.release(packet);
         }
         done += 1;
+    }
+    if done != 0 {
+        ring.publish();
     }
     done
 }

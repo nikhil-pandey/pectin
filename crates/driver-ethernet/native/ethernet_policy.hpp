@@ -62,6 +62,9 @@ struct Consumer {
     Completed (*take)(void *, unsigned) noexcept;
     void (*reset)(void *, unsigned, uint32_t) noexcept;
     void (*release)(void *, void *) noexcept;
+    const TxControl *ack;
+    void (*acquire)() noexcept;
+    void (*publish)() noexcept;
 };
 
 struct Position {
@@ -100,10 +103,11 @@ static_assert(offsetof(Submission, linear) == 8 && offsetof(Submission, result) 
 static_assert(sizeof(Completed) == 16 && alignof(Completed) == 8);
 static_assert(offsetof(Completed, packet) == 0 && offsetof(Completed, descriptors) == 8 &&
               offsetof(Completed, linear) == 12);
-static_assert(sizeof(Consumer) == 40 && alignof(Consumer) == 8);
+static_assert(sizeof(Consumer) == 64 && alignof(Consumer) == 8);
 static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 8 &&
               offsetof(Consumer, take) == 16 && offsetof(Consumer, reset) == 24 &&
               offsetof(Consumer, release) == 32);
+static_assert(offsetof(Consumer, ack) == 40 && offsetof(Consumer, acquire) == 48 && offsetof(Consumer, publish) == 56);
 static_assert(sizeof(Position) == 16 && alignof(Position) == 4);
 static_assert(offsetof(Position, head) == 0 && offsetof(Position, tail) == 4);
 static_assert(offsetof(Position, mask) == 8 && offsetof(Position, base) == 12);
@@ -147,8 +151,8 @@ TxControl tx_control(Registers &regs) noexcept {
     };
 }
 
-template<class Packet, class Port, class Registers, unsigned Capacity>
-Submission submit(Port &port, Registers &regs, Packet packet, unsigned length, Fragment (&parts)[Capacity],
+template<class Packet, class Port, unsigned Capacity>
+Submission submit(Port &port, const TxControl &regs, Packet packet, unsigned length, Fragment (&parts)[Capacity],
                   unsigned head, unsigned tail, unsigned mask, bool busy) noexcept {
     static_assert(Capacity > 0);
     const Producer producer{
@@ -165,7 +169,7 @@ Submission submit(Port &port, Registers &regs, Packet packet, unsigned length, F
         },
         [](void *ctx) noexcept { static_cast<Port *>(ctx)->mark_pending(); },
         [](void *ctx) noexcept { static_cast<Port *>(ctx)->sent(); },
-        tx_control(regs),
+        regs,
     };
     return pectin_ethernet_submit(&producer, packet, length, parts, Capacity, head, tail, mask, busy);
 }
@@ -180,14 +184,22 @@ void write_tx(Entry *ring, Transmit words, bool first, Fence &store) noexcept {
     entry.status = words.status;
 }
 
+template<class Release>
+struct TxCompletion {
+    Release release;
+    const TxControl *ack;
+    void (*acquire)() noexcept;
+    void (*publish)() noexcept;
+};
+
 template<class Entry, class Meta, class Release>
 unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsigned mask,
-                 bool &linear_busy, Release &release) noexcept {
+                 bool &linear_busy, TxCompletion<Release> &ops) noexcept {
     struct Context {
         Entry *ring;
         Meta *records;
         Release &release;
-    } context{ring, records, release};
+    } context{ring, records, ops.release};
     const Consumer consumer{
         &context,
         [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].status; },
@@ -203,6 +215,7 @@ unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsi
         [](void *ctx, void *mbuf) noexcept {
             static_cast<Context *>(ctx)->release(static_cast<decltype(Meta::mbuf)>(mbuf));
         },
+        ops.ack, ops.acquire, ops.publish,
     };
     return pectin_ethernet_reclaim(&consumer, &tail, head, mask, &linear_busy);
 }

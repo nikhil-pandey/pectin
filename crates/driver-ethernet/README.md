@@ -34,11 +34,13 @@ then a second barrier before committing the packet record and advancing the head
 GEM is still sending and records a pending kick if necessary. Both initial submission and recovery
 set TSTART through the same read-modify-write operation. The driver counts the sent packet afterward.
 
-Completion uses the head's ownership bit from the device and the descriptor count from software. The
+Before reclamation on submission, Rust acknowledges the low status byte only if nonzero. The interrupt
+worker skips this step. Both paths issue a load barrier before reading the ring and a store barrier
+only when progress was made. Completion uses the head's ownership bit and the software descriptor count. The
 [consumer](src/ffi/transmit.rs) detaches the head record before releasing the shared copy buffer. Rust
 restores each idle status and advances the tail around the ring before the native driver frees the packet.
-The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) retains the load and store barriers around
-reclamation. After releasing the Rust borrows of the tail and busy flag, Rust restarts a stalled
+The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) supplies both barrier instructions.
+After releasing the Rust borrows of the tail and busy flag, Rust restarts a stalled
 interface on progress, then checks for a missed transmit start. It clears the pending flag only when
 GEM has stopped and compares the device's next descriptor against the producer head before retrying.
 

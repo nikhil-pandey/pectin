@@ -895,19 +895,25 @@ void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
 
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
  * restarts a start callback that stopped on a full ring. */
+#ifdef PECTIN_CPP_REFERENCE
 uint32_t reclaim_tx_locked() noexcept {
     platform::dsb_ld();
     const unsigned total = gem::retire<kTxRingSize>(
         g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy,
         [](mbuf_t m) { kpi_mbuf_freem(m); });
     if (total) platform::dsb_st();
-#ifdef PECTIN_CPP_REFERENCE
     if (total && g_drv->tx_stalled && g_drv->ifp) {
         g_drv->tx_stalled = false;
         kpi_ifnet_start(g_drv->ifp);
     }
     restart_tx_locked();
 #else
+uint32_t reclaim_tx_locked(const gem::TxControl *ack = nullptr) noexcept {
+    const gem::TxCompletion completion{
+        [](mbuf_t m) { kpi_mbuf_freem(m); }, ack, platform::dsb_ld, platform::dsb_st,
+    };
+    const unsigned total = gem::retire<kTxRingSize>(
+        g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy, completion);
     // Return the exclusive tail and busy flag before waking the interface.
     recover_tx_locked(*g_drv, total);
 #endif
@@ -1111,10 +1117,10 @@ using Queued = gem::Queued;
 Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     platform::ScopedIoLock guard(d.tx_lock);
     if (!d.running) return Queued::dropped;
+#ifdef PECTIN_CPP_REFERENCE
     const auto status = d.mmio.rd32(kRegTsr) & 255;
     if (status) d.mmio.wr32(kRegTsr, status);
     reclaim_tx_locked();
-#ifdef PECTIN_CPP_REFERENCE
     gem::Outgoing<kTxMaxSegs> frame;
     OutputMapping mapping;
     const auto head = d.tx_head;
@@ -1139,9 +1145,11 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     ++d.tx_packets;
     return Queued::sent;
 #else
+    const auto regs = gem::tx_control(d.mmio);
+    reclaim_tx_locked(&regs);
     OutputMapping mapping{d, packet, length};
     gem::Fragment parts[kTxMaxSegs];
-    return gem::submit(mapping, d.mmio, packet, length, parts, d.tx_head, d.tx_tail,
+    return gem::submit(mapping, regs, packet, length, parts, d.tx_head, d.tx_tail,
                        TxRing::mask, d.tx_lin_busy).result;
 #endif
 }

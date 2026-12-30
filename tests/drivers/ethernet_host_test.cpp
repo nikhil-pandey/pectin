@@ -45,7 +45,7 @@ struct FixtureRing : Ring<512> {
             length += parts[i].bytes;
         }
         Port port{{}, ring, store, chain + count};
-        const auto result = submit(port, port, chain, length, mapped, head, head, mask, true);
+        const auto result = submit(port, tx_control(port), chain, length, mapped, head, head, mask, true);
         return result.next;
     }
 };
@@ -251,7 +251,7 @@ struct Outgoing {
         unsigned length = 0;
         for (auto *part = packet; part; part = part->next) length += part->length;
         // A four-slot ring with these cursors leaves exactly 'available' free.
-        const auto frame = submit(port, port, packet, length, parts, 0, available + 1, 3, busy);
+        const auto frame = submit(port, tx_control(port), packet, length, parts, 0, available + 1, 3, busy);
         count = frame.count;
         linear = frame.linear;
         return frame.result == Queued::sent;
@@ -281,7 +281,12 @@ static void send() {
     records[2] = {&tail, 1, true};
     unsigned cursor = 7, freed = 0;
     bool busy = true;
-    auto release = [&](Part *p) { assert(p == (freed ? &tail : &head)); ++freed; };
+    auto free_packet = [&](Part *p) { assert(p == (freed ? &tail : &head)); ++freed; };
+#ifdef PECTIN_CPP_REFERENCE
+    auto release = free_packet;
+#else
+    const TxCompletion release{free_packet, nullptr, []() noexcept {}, []() noexcept {}};
+#endif
     assert(!retire<8>(ring, records, cursor, 3, busy, release));
     ring[7].status = tx_owned;
     assert(retire<8>(ring, records, cursor, 3, busy, release) == 1);

@@ -45,12 +45,15 @@ struct Completed {
 }
 
 #[repr(C)]
-struct Consumer {
+struct Consumer<'a> {
     context: Context,
     status: unsafe extern "C" fn(Context, u32) -> u32,
     take: unsafe extern "C" fn(Context, u32) -> Completed,
     reset: unsafe extern "C" fn(Context, u32, u32),
     release: unsafe extern "C" fn(Context, Packet),
+    ack: Option<&'a Control>,
+    acquire: unsafe extern "C" fn(),
+    publish: unsafe extern "C" fn(),
 }
 
 #[repr(C)]
@@ -84,10 +87,11 @@ const _: () = {
     assert!(size_of::<Completed>() == 16 && align_of::<Completed>() == 8);
     assert!(offset_of!(Completed, packet) == 0 && offset_of!(Completed, descriptors) == 8);
     assert!(offset_of!(Completed, linear) == 12);
-    assert!(size_of::<Consumer>() == 40 && align_of::<Consumer>() == 8);
+    assert!(size_of::<Consumer>() == 64 && align_of::<Consumer>() == 8);
     assert!(offset_of!(Consumer, context) == 0 && offset_of!(Consumer, status) == 8);
     assert!(offset_of!(Consumer, take) == 16 && offset_of!(Consumer, reset) == 24);
-    assert!(offset_of!(Consumer, release) == 32);
+    assert!(offset_of!(Consumer, release) == 32 && offset_of!(Consumer, ack) == 40);
+    assert!(offset_of!(Consumer, acquire) == 48 && offset_of!(Consumer, publish) == 56);
     assert!(size_of::<Position>() == 16 && align_of::<Position>() == 4);
     assert!(offset_of!(Position, head) == 0 && offset_of!(Position, tail) == 4);
     assert!(offset_of!(Position, mask) == 8 && offset_of!(Position, base) == 12);
@@ -104,7 +108,7 @@ impl ring::Control for Control {
     }
 
     fn write(&self, offset: u32, value: u32) {
-        // SAFETY: The GEM control register stays mapped under the TX lock.
+        // SAFETY: GEM control and status stay mapped under the TX lock.
         unsafe { (self.write)(self.context, offset, value) }
     }
 }
@@ -202,8 +206,13 @@ unsafe extern "C" fn pectin_ethernet_submit(
     ring::finish(port, &port.regs, frame.submission(next))
 }
 
-impl ring::Reclaimer for Consumer {
+impl ring::Reclaimer for Consumer<'_> {
     type Packet = Packet;
+
+    fn acquire(&self) {
+        // SAFETY: The native barrier applies to the live DMA ring.
+        unsafe { (self.acquire)() }
+    }
 
     fn status(&self, slot: u32) -> u32 {
         // SAFETY: The native descriptor stays mapped for this volatile read.
@@ -226,6 +235,11 @@ impl ring::Reclaimer for Consumer {
         // SAFETY: A detached non-null packet is released once after reset.
         unsafe { (self.release)(self.context, packet) }
     }
+
+    fn publish(&self) {
+        // SAFETY: Native code fences the reset descriptors before recovery.
+        unsafe { (self.publish)() }
+    }
 }
 
 /// # Safety
@@ -234,15 +248,19 @@ impl ring::Reclaimer for Consumer {
 /// Head and tail are valid cursors. Each queued head owns a disjoint packet
 /// chain ending by head. Native operations cannot reenter or access the two
 /// borrowed fields. The controller supplies only the volatile status word.
+/// Submission also lends a mapped GEM for the initial acknowledgement.
 // SAFETY: The adapter retains the ring, records and release operation until return.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_reclaim(
-    consumer: &Consumer,
+    consumer: &Consumer<'_>,
     tail: &mut u32,
     head: u32,
     mask: u32,
     busy: &mut bool,
 ) -> u32 {
+    if let Some(regs) = consumer.ack {
+        ring::acknowledge(regs);
+    }
     ring::reclaim(consumer, tail, head, mask, busy)
 }
 
