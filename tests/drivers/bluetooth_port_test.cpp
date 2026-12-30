@@ -165,7 +165,8 @@ static bool half_sent() {
     // Stop the production pump after the same seven bytes.
     chip.pause_after = 7;
     kpi_IOLockLock(&p.lock);
-    (void)pump_locked(&p.s, false);
+    uint64_t last_io = 0;
+    (void)pump_locked(&p.s, last_io);
     kpi_IOLockUnlock(&p.lock);
     chip.cts = true;
 #endif

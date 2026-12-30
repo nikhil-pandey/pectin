@@ -9,7 +9,7 @@ mod port;
 
 use core::mem::{align_of, offset_of, size_of};
 
-use crate::h4::{self, ChipReports, H4Commands, H4Data, H4Receive, Publication};
+use crate::h4::{ChipReports, H4Commands, H4Data, H4Receive, Publication};
 use crate::hcd;
 
 const _: () = {
@@ -52,14 +52,6 @@ pub unsafe extern "C" fn pectin_bluetooth_hcd_descriptor(
     crc32: u32,
 ) -> bool {
     hcd::valid_descriptor(data, address, size, crc32)
-}
-
-/// # Safety
-/// Lend the 32 initialized bytes of the process name immutably for this call.
-// SAFETY: bt_acquire_port clears the local name buffer before kpi_proc_selfname.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_bluetooth_is_bluetool(process: &[u8; 32]) -> bool {
-    h4::is_bluetool(process)
 }
 
 /// # Safety

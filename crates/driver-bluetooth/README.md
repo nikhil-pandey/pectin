@@ -30,6 +30,14 @@ callbacks access UART registers, uptime, wait channels and separate diagnostic c
 sleep, unlocking or registry publication. The original worker and queue operations from `9929916` remain in the
 driver under `PECTIN_CPP_REFERENCE`.
 
+The [session](src/session.rs) applies the [IOSerialFamily protocol](../driver-serial-stream/README.md) to each
+open, release, event and masked state change. It keeps the requested line settings for queries while UARTA runs
+at 3 Mbps. A waiting caller retries with a fresh locked view after XNU wakes it. The worker computes the UART
+interrupt and ready masks together. Native code rechecks the status under the interrupt lock before waiting up
+to five seconds. Without an interrupt, the worker polls every millisecond for the first 50 ms of inactivity
+and every four milliseconds afterward. The BlueTool flag and byte totals remain in native storage because
+the driver logs them after unlocking.
+
 The [host framing fixture](../../tests/drivers/bluetooth_host_test.cpp) and
 [port model](../../tests/drivers/bluetooth_port_test.cpp) exercise the later H4 stream and worker.
 The [SDIO fixture](../../tests/wifi/test_wifi_sdio.cpp) checks the shared word reader and Bluetooth descriptor.

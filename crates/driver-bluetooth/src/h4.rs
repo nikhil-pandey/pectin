@@ -237,6 +237,18 @@ pub struct H4Receive {
 }
 
 impl H4Receive {
+    pub fn clear(&mut self) {
+        self.data = H4Data {
+            remaining: 0,
+            header: 0,
+            low: 0,
+            kind: 0,
+        };
+        self.packet.fill(0);
+        self.used = 0;
+        self.passthrough = 0;
+    }
+
     pub fn idle(&self) -> bool {
         self.used == 0 && self.passthrough == 0 && self.data.idle()
     }

@@ -37,7 +37,8 @@ struct Link {
     Bytes rx_buffer = Bytes(16384), tx_buffer = Bytes(8192);
     uint32_t rx_head{}, rx_tail{}, rx_count{}, tx_head{}, tx_tail{}, tx_count{};
     uint32_t flags{}, used{};
-    uint64_t last_rx{};
+    uint64_t last_rx{}, last_io{};
+    PortSession session{.acquired = true, .active = true};
     bool deliver{};
     uint8_t command[264]{};
     const uint8_t *input{};
@@ -48,7 +49,7 @@ struct Link {
             {
                 {rx_buffer.data(), &rx_head, &rx_tail, &rx_count},
                 {tx_buffer.data(), &tx_head, &tx_tail, &tx_count},
-                &flags, &last_rx, &deliver, &rx, &tx, &counts, &command, &used,
+                &flags, &last_rx, &deliver, &rx, &tx, &counts, &command, &used, &session,
             },
             {
                 this,
@@ -63,6 +64,7 @@ struct Link {
                 [](void *, Channel) noexcept {},
                 [](void *, bool) noexcept {},
                 [](uint16_t) noexcept {},
+                [](void *, bool) noexcept {},
             },
         };
     }
@@ -71,8 +73,8 @@ struct Link {
         auto port = view();
         size_t sent = 0;
         while (sent < packet.size()) {
-            sent += pectin_bluetooth_enqueue(&port, packet.data() + sent, packet.size() - sent, false);
-            while (tx_count) pectin_bluetooth_pump(&port, true, true, false, false);
+            sent += pectin_bluetooth_enqueue(&port, packet.data() + sent, packet.size() - sent, false).count;
+            while (tx_count) pectin_bluetooth_pump(&port, false, true, &last_io);
         }
     }
 
@@ -81,11 +83,11 @@ struct Link {
         input = packet.data();
         left = packet.size();
         while (left) {
-            pectin_bluetooth_pump(&port, true, true, false, false);
+            pectin_bluetooth_pump(&port, false, true, &last_io);
             if (rx_count) {
                 const auto start = output.size();
                 output.resize(start + rx_count);
-                pectin_bluetooth_dequeue(&port, output.data() + start, rx_count, false);
+                pectin_bluetooth_dequeue(&port, output.data() + start, rx_count, 0, false);
             }
         }
     }

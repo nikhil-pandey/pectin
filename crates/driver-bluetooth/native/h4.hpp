@@ -94,6 +94,14 @@ struct ByteRing {
     uint32_t *head, *tail, *count;
 };
 
+// Same fields and layout as the original service from reported_baud
+// through active. The diagnostic BlueTool flag remains outside this view.
+struct PortSession {
+    uint32_t baud, bits, parity, stops, flow, latency;
+    uint8_t xon, xoff;
+    bool acquired, active;
+};
+
 struct PortView {
     ByteRing rx, tx;
     uint32_t *flags;
@@ -104,6 +112,7 @@ struct PortView {
     ChipReports *reports;
     uint8_t (*packet)[264];
     uint32_t *used;
+    PortSession *session;
 };
 
 struct PortEffects {
@@ -115,6 +124,7 @@ struct PortEffects {
     void (*wake)(void *, Channel) noexcept;
     void (*account)(void *, bool) noexcept;
     void (*probe)(uint16_t) noexcept;
+    void (*select_client)(void *, bool) noexcept;
 };
 
 struct LockedPort {
@@ -122,13 +132,19 @@ struct LockedPort {
     PortEffects io;
 };
 
+enum class PortSchedule : uint8_t { progress, interrupt, poll };
+enum class PortStatus : uint8_t { ready, closed, wait };
+enum class PortAction : uint8_t { done, closed, wake_worker };
+
 struct PortWork {
-    bool progress;
-    uint8_t interrupts;
+    uint64_t sleep_ns;
+    PortSchedule schedule;
+    uint8_t interrupts, ready;
 };
 
-struct PortRead {
+struct PortTransfer {
     uint32_t count;
+    PortStatus status;
     bool resume;
 };
 
@@ -137,33 +153,56 @@ static_assert(uint8_t(Channel::rx) == 0 && uint8_t(Channel::tx) == 1 && uint8_t(
 static_assert(sizeof(ByteRing) == 32 && alignof(ByteRing) == 8);
 static_assert(offsetof(ByteRing, bytes) == 0 && offsetof(ByteRing, head) == 8);
 static_assert(offsetof(ByteRing, tail) == 16 && offsetof(ByteRing, count) == 24);
-static_assert(sizeof(PortView) == 128 && alignof(PortView) == 8);
+static_assert(sizeof(PortView) == 136 && alignof(PortView) == 8);
 static_assert(offsetof(PortView, rx) == 0 && offsetof(PortView, tx) == 32);
 static_assert(offsetof(PortView, flags) == 64 && offsetof(PortView, last_rx) == 72);
 static_assert(offsetof(PortView, deliver) == 80 && offsetof(PortView, receiver) == 88);
 static_assert(offsetof(PortView, sent) == 96 && offsetof(PortView, reports) == 104);
 static_assert(offsetof(PortView, packet) == 112 && offsetof(PortView, used) == 120);
-static_assert(sizeof(PortEffects) == 64 && alignof(PortEffects) == 8);
+static_assert(sizeof(PortEffects) == 72 && alignof(PortEffects) == 8);
 static_assert(offsetof(PortEffects, context) == 0 && offsetof(PortEffects, status) == 8);
 static_assert(offsetof(PortEffects, receive) == 16 && offsetof(PortEffects, transmit) == 24);
 static_assert(offsetof(PortEffects, now) == 32 && offsetof(PortEffects, wake) == 40);
 static_assert(offsetof(PortEffects, account) == 48 && offsetof(PortEffects, probe) == 56);
-static_assert(sizeof(LockedPort) == 192 && alignof(LockedPort) == 8);
-static_assert(offsetof(LockedPort, port) == 0 && offsetof(LockedPort, io) == 128);
-static_assert(sizeof(PortWork) == 2 && alignof(PortWork) == 1);
-static_assert(offsetof(PortWork, progress) == 0 && offsetof(PortWork, interrupts) == 1);
-static_assert(sizeof(PortRead) == 8 && alignof(PortRead) == 4);
-static_assert(offsetof(PortRead, count) == 0 && offsetof(PortRead, resume) == 4);
+static_assert(offsetof(PortView, session) == 128 && offsetof(PortEffects, select_client) == 64);
+static_assert(sizeof(LockedPort) == 208 && alignof(LockedPort) == 8);
+static_assert(offsetof(LockedPort, port) == 0 && offsetof(LockedPort, io) == 136);
+static_assert(sizeof(PortSession) == 28 && alignof(PortSession) == 4);
+static_assert(offsetof(PortSession, baud) == 0 && offsetof(PortSession, bits) == 4);
+static_assert(offsetof(PortSession, parity) == 8 && offsetof(PortSession, stops) == 12);
+static_assert(offsetof(PortSession, flow) == 16 && offsetof(PortSession, latency) == 20);
+static_assert(offsetof(PortSession, xon) == 24 && offsetof(PortSession, xoff) == 25);
+static_assert(offsetof(PortSession, acquired) == 26 && offsetof(PortSession, active) == 27);
+static_assert(sizeof(PortSchedule) == 1 && alignof(PortSchedule) == 1);
+static_assert(uint8_t(PortSchedule::progress) == 0 && uint8_t(PortSchedule::interrupt) == 1 &&
+              uint8_t(PortSchedule::poll) == 2);
+static_assert(sizeof(PortStatus) == 1 && alignof(PortStatus) == 1);
+static_assert(uint8_t(PortStatus::ready) == 0 && uint8_t(PortStatus::closed) == 1 && uint8_t(PortStatus::wait) == 2);
+static_assert(sizeof(PortAction) == 1 && alignof(PortAction) == 1);
+static_assert(uint8_t(PortAction::done) == 0 && uint8_t(PortAction::closed) == 1 && uint8_t(PortAction::wake_worker) == 2);
+static_assert(sizeof(PortWork) == 16 && alignof(PortWork) == 8);
+static_assert(offsetof(PortWork, sleep_ns) == 0 && offsetof(PortWork, schedule) == 8);
+static_assert(offsetof(PortWork, interrupts) == 9 && offsetof(PortWork, ready) == 10);
+static_assert(sizeof(PortTransfer) == 8 && alignof(PortTransfer) == 4);
+static_assert(offsetof(PortTransfer, count) == 0 && offsetof(PortTransfer, status) == 4);
+static_assert(offsetof(PortTransfer, resume) == 5);
+
+extern "C" {
+Publication pectin_bluetooth_publication(const ChipReports *before, const ChipReports *report) noexcept;
+uint32_t pectin_bluetooth_initialize(PortSession *) noexcept;
 
 // The caller holds the port lock and supplies 16 KiB RX and 8 KiB TX
 // allocations. Only the count bytes starting at each head are readable.
-extern "C" {
-bool pectin_bluetooth_is_bluetool(const char (*process)[32]) noexcept;
-Publication pectin_bluetooth_publication(const ChipReports *before, const ChipReports *report) noexcept;
-PortWork pectin_bluetooth_pump(LockedPort *, bool acquired, bool active, bool bluetool, bool rx_only) noexcept;
-void pectin_bluetooth_discard(LockedPort *, bool rx, bool tx) noexcept;
-uint32_t pectin_bluetooth_enqueue(LockedPort *, const uint8_t *input, uint32_t length, bool bluetool) noexcept;
-PortRead pectin_bluetooth_dequeue(LockedPort *, uint8_t *output, uint32_t length, bool event) noexcept;
+PortWork pectin_bluetooth_pump(LockedPort *, bool bluetool, bool irq, uint64_t *last_io) noexcept;
+void pectin_bluetooth_acquire(LockedPort *, const char (*process)[32]) noexcept;
+bool pectin_bluetooth_release(LockedPort *) noexcept;
+bool pectin_bluetooth_set_state(LockedPort *, uint32_t value, uint32_t mask) noexcept;
+PortStatus pectin_bluetooth_watch(const PortSession *, uint32_t flags, uint32_t desired, uint32_t mask) noexcept;
+uint32_t pectin_bluetooth_next(const PortSession *, uint32_t received) noexcept;
+PortAction pectin_bluetooth_execute(LockedPort *, uint32_t event, uint32_t data, bool bluetool) noexcept;
+uint32_t pectin_bluetooth_request(const PortSession *, uint32_t event, uint32_t rx, uint32_t tx) noexcept;
+PortTransfer pectin_bluetooth_enqueue(LockedPort *, const uint8_t *input, uint32_t length, bool bluetool) noexcept;
+PortTransfer pectin_bluetooth_dequeue(LockedPort *, uint8_t *output, uint32_t length, uint32_t min, bool event) noexcept;
 }
 
 } // namespace pectin::bt

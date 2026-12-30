@@ -4,8 +4,8 @@
 
 use crate::h4::{self, BlueToolCommand, ChipReports, H4Commands, H4Receive};
 use crate::ring::{RX, Ring, TX};
+use crate::session::{Session, Status};
 use core::mem::MaybeUninit;
-
 use pectin_driver_serial_stream::state::{
     RX_EMPTY, RX_EVENT, RX_FULL, RX_HIGH, TX_BUSY, TX_EMPTY, TX_FULL, TX_HIGH, TX_LOW,
 };
@@ -29,6 +29,7 @@ pub trait Effects {
     fn wake(&self, channel: Channel);
     fn account(&self, tx: bool);
     fn probe(&self, opcode: u16);
+    fn select_client(&self, bluetool: bool);
 }
 
 #[repr(C)]
@@ -43,18 +44,39 @@ pub struct Port<'a> {
     pub reports: &'a mut ChipReports,
     pub packet: &'a mut [u8; 264],
     pub used: &'a mut u32,
+    pub session: &'a mut Session,
+}
+
+#[repr(u8)]
+pub enum Schedule {
+    Progress,
+    Interrupt,
+    Poll,
 }
 
 #[repr(C)]
 pub struct Work {
-    pub progress: bool,
+    pub sleep_ns: u64,
+    pub schedule: Schedule,
     pub interrupts: u8,
+    pub ready: u8,
 }
 
 #[repr(C)]
-pub struct Read {
+pub struct Transfer {
     pub count: u32,
+    pub status: Status,
     pub resume: bool,
+}
+
+impl Transfer {
+    fn empty(status: Status) -> Self {
+        Self {
+            count: 0,
+            status,
+            resume: false,
+        }
+    }
 }
 
 impl Port<'_> {
@@ -96,7 +118,38 @@ impl Port<'_> {
         }
     }
 
-    pub fn pump(&mut self, io: &impl Effects, opened: bool, rx_only: bool) -> Work {
+    pub fn service(
+        &mut self,
+        io: &impl Effects,
+        bluetool: bool,
+        irq: bool,
+        last_io: &mut u64,
+    ) -> Work {
+        let mut work = Work {
+            sleep_ns: 0,
+            schedule: Schedule::Progress,
+            interrupts: 0,
+            ready: 0,
+        };
+        if self.pump(io, bluetool, false) {
+            *last_io = io.now();
+        } else if irq {
+            let rx = u8::from(self.rx.room() >= HEADROOM);
+            let tx = u8::from(self.tx.count() != 0);
+            work.schedule = Schedule::Interrupt;
+            work.sleep_ns = 5_000_000_000;
+            work.interrupts = rx | (tx << 1);
+            work.ready = (rx * RX_READY as u8) | (tx * TX_READY as u8);
+        } else {
+            let idle = io.now().wrapping_sub(*last_io);
+            work.schedule = Schedule::Poll;
+            work.sleep_ns = if idle < 50_000 { 1_000_000 } else { 4_000_000 };
+        }
+        work
+    }
+
+    pub fn pump(&mut self, io: &impl Effects, bluetool: bool, rx_only: bool) -> bool {
+        let opened = self.session.open() && !bluetool;
         let mut received = false;
         for _ in 0..64 {
             // Reserve a whole Command Complete even if it spans batches.
@@ -135,12 +188,7 @@ impl Port<'_> {
                 self.update_tx(io);
             }
         }
-        let rx = u8::from(self.rx.room() >= HEADROOM);
-        let tx = u8::from(self.tx.count() != 0);
-        Work {
-            progress: received || transmitted,
-            interrupts: rx | (tx << 1),
-        }
+        received || transmitted
     }
 
     pub fn discard(&mut self, io: &impl Effects, rx: bool, tx: bool) {
@@ -167,7 +215,10 @@ impl Port<'_> {
         }
     }
 
-    pub fn enqueue(&mut self, io: &impl Effects, input: &[u8], bluetool: bool) -> u32 {
+    pub fn enqueue(&mut self, io: &impl Effects, input: &[u8], bluetool: bool) -> Transfer {
+        if !self.session.open() {
+            return Transfer::empty(Status::Closed);
+        }
         let mut sent = 0;
         for &byte in input {
             if bluetool {
@@ -197,10 +248,31 @@ impl Port<'_> {
             sent += 1;
         }
         self.update_tx(io);
-        sent
+        Transfer {
+            count: sent,
+            status: if sent as usize == input.len() {
+                Status::Ready
+            } else {
+                Status::Wait
+            },
+            resume: !bluetool || self.tx.count() != 0,
+        }
     }
 
-    pub fn dequeue(&mut self, output: &mut [MaybeUninit<u8>], event: bool) -> Read {
+    pub fn dequeue(
+        &mut self,
+        output: &mut [MaybeUninit<u8>],
+        minimum: u32,
+        event: bool,
+    ) -> Transfer {
+        // Even after close, return queued data when it already meets the minimum.
+        if self.rx.count() < minimum.min(output.len() as u32) {
+            return Transfer::empty(if self.session.open() {
+                Status::Wait
+            } else {
+                Status::Closed
+            });
+        }
         let throttled = self.rx.room() < HEADROOM;
         let mut count = 0;
         for slot in output {
@@ -218,8 +290,9 @@ impl Port<'_> {
         } else if !event && self.rx.room() != 0 {
             *self.flags &= !RX_FULL;
         }
-        Read {
+        Transfer {
             count,
+            status: Status::Ready,
             resume: throttled && self.rx.room() >= HEADROOM,
         }
     }

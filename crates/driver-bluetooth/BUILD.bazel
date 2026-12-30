@@ -16,6 +16,7 @@ BLUETOOTH_SRCS = [
     "src/lib.rs",
     "src/port.rs",
     "src/ring.rs",
+    "src/session.rs",
 ]
 
 rust_static_library(

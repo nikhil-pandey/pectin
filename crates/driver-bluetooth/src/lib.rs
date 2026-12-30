@@ -1,4 +1,4 @@
-//! CYW43455 Bluetooth firmware handoff, H4 framing and controller reports.
+//! CYW43455 Bluetooth firmware, H4 framing, serial sessions and worker scheduling.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -13,3 +13,4 @@ mod h4;
 mod hcd;
 mod port;
 mod ring;
+mod session;
