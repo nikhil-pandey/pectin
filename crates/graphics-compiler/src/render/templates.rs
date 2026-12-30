@@ -36,7 +36,14 @@ pub(crate) enum Step {
 }
 
 impl Header {
-    pub(crate) fn restore_pair(bytes: &[u8], step: impl FnMut(Step) -> bool) -> bool {
+    pub(crate) fn lengths(self) -> [usize; 2] {
+        [self.vertex as usize, self.fragment as usize]
+    }
+
+    pub(crate) fn restore_pair(
+        bytes: &[u8],
+        mut step: impl FnMut(Step, [&[u8]; 2]) -> bool,
+    ) -> bool {
         // rp_disk_pair starts with this header, then two native AIR info
         // records. Read only their stage words before validating the payload.
         // Other bytes can include padding and are never typed as Rust fields.
@@ -46,13 +53,17 @@ impl Header {
         let word = |offset: usize| {
             u32::from_ne_bytes(pair[offset..offset + 4].try_into().expect("pair word"))
         };
-        Self {
+        let header = Self {
             vertex: word(0),
             fragment: word(4),
             varyings: word(8),
             reserved: word(12),
-        }
-        .restore(payload.len(), word(16) as i32, word(720) as i32, step)
+        };
+        header.restore(payload.len(), word(16) as i32, word(720) as i32, |op| {
+            // The length check precedes every callback, including Reset.
+            let (vertex, fragment) = payload.split_at(header.vertex as usize);
+            step(op, [vertex, fragment])
+        })
     }
 
     pub(crate) fn restore(
@@ -146,13 +157,11 @@ pub(crate) struct Stages {
     pub fragment_linked: bool,
 }
 
-#[repr(u8)]
-pub(crate) enum Create {
+pub(crate) enum Create<'a> {
     VertexOnly,
-    BadSamples,
-    Allocate,
-    Colors,
-    RejectLinked,
+    Reject(core::fmt::Arguments<'a>),
+    Allocate(&'a super::Samples),
+    Colors(&'a super::ColorPlan),
     Free,
     Defer,
     Translate,
@@ -164,7 +173,7 @@ impl Stages {
         &self,
         state: &super::PipelineState,
         deferred: bool,
-        mut step: impl FnMut(Create, &super::Samples, Option<&super::ColorPlan>) -> bool,
+        mut step: impl FnMut(Create<'_>) -> bool,
     ) -> bool {
         use Create::*;
         let samples = super::samples(
@@ -173,45 +182,59 @@ impl Stages {
             state.has_sample_mask != 0,
         );
         let rasterize = state.rasterization_enabled != 0;
-        let mut apply = |action| {
-            // VertexOnly clears the fragment module before attachment validation.
-            let colors = matches!(action, Colors).then(|| {
-                super::color_plan(
-                    &state.color,
-                    rasterize && self.fragment,
-                    samples.msaa,
-                    state.alpha_to_one != 0,
-                    pectin_graphics_layout::image::blends,
-                )
-            });
-            step(action, &samples, colors.as_ref())
-        };
         if !rasterize && self.fragment {
-            apply(VertexOnly);
+            step(VertexOnly);
         }
         if samples.count == 0 {
-            apply(BadSamples);
+            step(Reject(format_args!(
+                "{} samples per pixel: V3D rasterises 1 or 4 (rasterSampleCount)",
+                state.sample_count
+            )));
             return false;
         }
-        if !apply(Allocate) {
+        if !step(Allocate(&samples)) {
             return false;
         }
-        if !apply(Colors) {
-            apply(Free);
+        // Allocation failure takes precedence over an invalid attachment.
+        let colors = super::color_plan(
+            &state.color,
+            rasterize && self.fragment,
+            samples.msaa,
+            state.alpha_to_one != 0,
+            pectin_graphics_layout::image::blends,
+        );
+        let i = usize::from(colors.failed);
+        let accepted = match colors.error {
+            super::ColorError::None => step(Colors(&colors)),
+            super::ColorError::Format => step(Reject(format_args!(
+                "colour attachment {i}: pixel format {} is not supported as a render target",
+                state.color[i].pixel_format
+            ))),
+            super::ColorError::Xr => step(Reject(format_args!(
+                "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one"
+            ))),
+            super::ColorError::Blend => step(Reject(format_args!(
+                "colour attachment {i}: unknown blend factor or operation"
+            ))),
+        };
+        if !accepted {
+            step(Free);
             return false;
         }
         if deferred && rasterize && self.fragment {
             if self.vertex_linked || self.fragment_linked {
-                apply(RejectLinked);
-                apply(Free);
+                step(Reject(format_args!(
+                    "linked functions are not taken with deferred translation"
+                )));
+                step(Free);
                 return false;
             }
             // The queue takes ownership, including cleanup on failure.
-            return apply(Defer);
+            return step(Defer);
         }
         // Validate application AIR now. Draws request compiled variants later.
-        if !apply(Translate) {
-            apply(Destroy);
+        if !step(Translate) {
+            step(Destroy);
             return false;
         }
         true

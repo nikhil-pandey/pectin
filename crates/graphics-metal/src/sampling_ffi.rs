@@ -5,8 +5,8 @@
 )]
 
 use crate::sampling::{
-    Binding, Filter, Level, Mirror, MirrorPlan, MirrorSource, Samples, Sampling, Source, Storage,
-    SurfaceLevels, Texture, Vertex, View,
+    AttachmentSlice, Binding, Filter, Level, Mirror, MirrorPlan, MirrorSource, Samples, Sampling,
+    Source, Storage, SurfaceLevels, Texture, Vertex, View,
 };
 use core::mem::{MaybeUninit, offset_of};
 
@@ -16,16 +16,6 @@ const _: () = {
     assert!(offset_of!(Storage, width) == 16 && offset_of!(Storage, height) == 24);
     assert!(offset_of!(Storage, levels) == 32 && offset_of!(Storage, offsets) == 40);
     assert!(offset_of!(Storage, pitches) == 48);
-    assert!(size_of::<Binding>() == 184 && align_of::<Binding>() == 8);
-    assert!(offset_of!(Binding, handle) == 0 && offset_of!(Binding, va) == 4);
-    assert!(offset_of!(Binding, offset) == 8 && offset_of!(Binding, width) == 12);
-    assert!(offset_of!(Binding, height) == 16 && offset_of!(Binding, pitch) == 20);
-    assert!(offset_of!(Binding, pixel_format) == 24 && offset_of!(Binding, swizzle) == 28);
-    assert!(offset_of!(Binding, kind) == 32 && offset_of!(Binding, layers) == 36);
-    assert!(offset_of!(Binding, levels) == 40 && offset_of!(Binding, level_offset) == 44);
-    assert!(offset_of!(Binding, level_pitch) == 104 && offset_of!(Binding, generation) == 168);
-    assert!(offset_of!(Binding, gpu_clean) == 176 && offset_of!(Binding, no_post_sync) == 177);
-    assert!(offset_of!(Binding, owned_bo) == 178 && offset_of!(Binding, surface_id) == 180);
     assert!(size_of::<MirrorSource>() == 48 && align_of::<MirrorSource>() == 8);
     assert!(offset_of!(MirrorSource, pitch) == 0 && offset_of!(MirrorSource, height) == 8);
     assert!(offset_of!(MirrorSource, capacity) == 16 && offset_of!(MirrorSource, depth) == 24);
@@ -42,7 +32,10 @@ const _: () = {
     assert!(size_of::<Mirror>() == 16 && align_of::<Mirror>() == 8);
     assert!(offset_of!(Mirror, handle) == 0 && offset_of!(Mirror, va) == 4);
     assert!(offset_of!(Mirror, generation) == 8);
-    assert!(size_of::<View>() == 136 && align_of::<View>() == 8);
+    assert!(size_of::<AttachmentSlice>() == 72 && align_of::<AttachmentSlice>() == 8);
+    assert!(offset_of!(AttachmentSlice, storage) == 0 && offset_of!(AttachmentSlice, level) == 56);
+    assert!(offset_of!(AttachmentSlice, index) == 64);
+    assert!(size_of::<View>() == 152 && align_of::<View>() == 8);
     assert!(offset_of!(View, storage) == 0 && offset_of!(View, parent_offset) == 56);
     assert!(offset_of!(View, pixel) == 64 && offset_of!(View, depth) == 72);
     assert!(offset_of!(View, images) == 80 && offset_of!(View, alpha_pitch) == 88);
@@ -53,7 +46,9 @@ const _: () = {
     assert!(offset_of!(View, root_owned) == 127 && offset_of!(View, root_buffer) == 128);
     assert!(offset_of!(View, root_imported) == 129 && offset_of!(View, clean) == 130);
     assert!(offset_of!(View, window_server) == 131 && offset_of!(View, compute) == 132);
-    assert!(offset_of!(View, mirrored) == 133);
+    assert!(offset_of!(View, mirrored) == 133 && offset_of!(View, shader) == 134);
+    assert!(offset_of!(View, shader_allocated) == 135 && offset_of!(View, shader_format) == 136);
+    assert!(offset_of!(View, attachment) == 144);
     assert!(size_of::<Level>() == 32 && align_of::<Level>() == 8);
     assert!(offset_of!(Level, offset) == 0 && offset_of!(Level, pitch) == 8);
     assert!(offset_of!(Level, width) == 16 && offset_of!(Level, height) == 24);
@@ -145,8 +140,9 @@ unsafe extern "C" fn pectin_metal_bind_mirror(
 
 /// # Safety
 /// Lend the zero-initialized compiler record with the native mapping filled
-/// in. Keep the retained view and both immutable mip tables live and disjoint
-/// from the record. No pixel address is dereferenced or retained.
+/// in. Keep the retained view, optional attachment selection and their immutable
+/// mip tables live and disjoint from the record. No pixel address is dereferenced
+/// or retained.
 // SAFETY: Sole native/sampling.h entry for both AIR binding paths.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_bind_texture(view: &View<'_>, image: &mut Binding) -> bool {

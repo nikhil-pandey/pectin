@@ -3,6 +3,7 @@
 #ifndef PECTIN_MFCS_HOIST_H
 #define PECTIN_MFCS_HOIST_H
 
+#if 0 /* Rust follows the scalar opcode and requests only its selected sources. */
 enum {
    IB_OTHER, IB_LOCAL, IB_INDEX, IB_MOV, IB_CAST8, IB_CAST, IB_VEC,
    IB_MUL, IB_SHL, IB_OR, IB_ADD, IB_NOT, IB_EQ, IB_NE, IB_AND, IB_CONSTANT,
@@ -73,6 +74,63 @@ ib_step(nir_def *value, uint32_t channel)
    return step;
 }
 
+#endif
+
+struct ib_scalar {
+   const char *name;
+   uint32_t literal;
+   uint8_t type, bits, inputs;
+};
+
+static struct ib_scalar
+ib_scalar(nir_def *value, uint32_t channel)
+{
+   if (channel >= value->num_components)
+      return (struct ib_scalar){0};
+   nir_instr *i = wg_producer(value);
+   struct ib_scalar scalar = {.type = i->type};
+   if (i->type == nir_instr_type_load_const) {
+      scalar.bits = value->bit_size;
+      scalar.literal = (uint32_t)nir_scalar_as_uint((nir_scalar){.def = value, .comp = channel});
+   } else if (i->type == nir_instr_type_intrinsic) {
+      scalar.name = nir_intrinsic_infos[nir_instr_as_intrinsic(i)->intrinsic].name;
+   } else if (i->type == nir_instr_type_alu) {
+      const nir_op_info *op = &nir_op_infos[nir_instr_as_alu(i)->op];
+      scalar.name = op->name;
+      scalar.inputs = op->num_inputs;
+   }
+   return scalar;
+}
+
+static bool
+ib_scalar_input(nir_def *value, uint32_t index, uint32_t channel, uint8_t *swizzle, nir_def **source)
+{
+   nir_instr *i = wg_producer(value);
+   if (i->type != nir_instr_type_alu)
+      abort();
+   nir_alu_instr *alu = nir_instr_as_alu(i);
+   if (index >= nir_op_infos[alu->op].num_inputs || channel >= value->num_components ||
+       channel >= NIR_MAX_VEC_COMPONENTS)
+      abort();
+   *swizzle = alu->src[index].swizzle[channel];
+   *source = alu->src[index].src.ssa;
+   return *source != NULL;
+}
+
+struct ib_scalar_ops {
+   struct ib_scalar (*inspect)(nir_def *, uint32_t);
+   bool (*input)(nir_def *, uint32_t, uint32_t, uint8_t *, nir_def **);
+};
+static const struct ib_scalar_ops ib_scalars = {.inspect = ib_scalar, .input = ib_scalar_input};
+_Static_assert(sizeof(struct ib_scalar) == 16 && _Alignof(struct ib_scalar) == 8 &&
+               offsetof(struct ib_scalar, name) == 0 && offsetof(struct ib_scalar, literal) == 8 &&
+               offsetof(struct ib_scalar, type) == 12 && offsetof(struct ib_scalar, bits) == 13 &&
+               offsetof(struct ib_scalar, inputs) == 14, "ib_scalar");
+_Static_assert(sizeof(struct ib_scalar_ops) == 16 && _Alignof(struct ib_scalar_ops) == 8 &&
+               offsetof(struct ib_scalar_ops, inspect) == 0 && offsetof(struct ib_scalar_ops, input) == 8,
+               "ib_scalar_ops");
+
+#if 0 /* The workgroup cursor now includes these details. */
 enum { IB_ORDINARY, IB_NOP, IB_RETURN, IB_FLUSH, IB_INDIRECT_FLUSH };
 
 static uint8_t
@@ -86,6 +144,13 @@ ib_detail(nir_instr *i)
    if (i->type == nir_instr_type_jump && nir_instr_as_jump(i)->type == nir_jump_return)
       return IB_RETURN;
    return IB_ORDINARY;
+}
+#endif
+
+static bool
+ib_fixed_flush(nir_instr *i)
+{
+   return is_ib_flush(wg_attached(i)) && nir_src_is_const(nir_instr_as_intrinsic(i)->src[0]);
 }
 
 static bool
@@ -135,7 +200,7 @@ struct ib_descriptor {
 static struct ib_descriptor
 ib_descriptor(nir_instr *i)
 {
-   if (ib_detail(i) != IB_FLUSH)
+   if (!ib_fixed_flush(i))
       abort();
    nir_intrinsic_instr *in = nir_instr_as_intrinsic(i);
    return (struct ib_descriptor) {
@@ -147,7 +212,7 @@ ib_descriptor(nir_instr *i)
 static nir_builder *
 ib_after_guard(struct wg_context *ctx, nir_cf_node *guard, nir_instr *flush)
 {
-   if (ib_detail(flush) != IB_FLUSH || guard->type != nir_cf_node_if)
+   if (!ib_fixed_flush(flush) || guard->type != nir_cf_node_if)
       abort();
    nir_instr_remove(flush);
    /* The mailbox guard must not split merge phis from their predecessors. */
@@ -175,24 +240,24 @@ ib_emit_flush(nir_builder *b, nir_def *slot, nir_def *dst, nir_def *member, nir_
 }
 
 #define IB_HOIST_OPS(X) \
-   X(0, ib_step, struct ib_step, nir_def *, uint32_t) \
-   X(1, ib_detail, uint8_t, nir_instr *) \
-   X(2, ib_block_local, bool, nir_instr *) \
-   X(3, ib_promote, void, nir_instr *, nir_cf_node *, bool, bool) \
-   X(4, ib_descriptor, struct ib_descriptor, nir_instr *) \
-   X(5, ib_after_guard, nir_builder *, struct wg_context *, nir_cf_node *, nir_instr *) \
-   X(6, emit_wg_shared_barrier, void, nir_builder *) \
-   X(7, ib_store_field, void, nir_builder *, nir_def *, nir_def *) \
-   X(8, ib_load_field, nir_def *, nir_builder *, nir_def *, unsigned) \
-   X(9, nir_ine_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
-   X(10, ib_emit_flush, void, nir_builder *, nir_def *, nir_def *, nir_def *, nir_def *, nir_def *, uint32_t)
+   X(1, ib_block_local, bool, nir_instr *) \
+   X(2, ib_promote, void, nir_instr *, nir_cf_node *, bool, bool) \
+   X(3, ib_descriptor, struct ib_descriptor, nir_instr *) \
+   X(4, ib_after_guard, nir_builder *, struct wg_context *, nir_cf_node *, nir_instr *) \
+   X(5, emit_wg_shared_barrier, void, nir_builder *) \
+   X(6, ib_store_field, void, nir_builder *, nir_def *, nir_def *) \
+   X(7, ib_load_field, nir_def *, nir_builder *, nir_def *, unsigned) \
+   X(8, nir_ine_imm, nir_def *, nir_builder *, nir_def *, uint64_t) \
+   X(9, ib_emit_flush, void, nir_builder *, nir_def *, nir_def *, nir_def *, nir_def *, nir_def *, uint32_t)
 
 struct ib_hoist_ops {
+   const struct ib_scalar_ops *scalars;
 #define IB_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
    IB_HOIST_OPS(IB_FIELD)
 #undef IB_FIELD
 };
 static const struct ib_hoist_ops hoist_ops = {
+   .scalars = &ib_scalars,
 #define IB_BIND(index, fn, type, ...) .fn = fn,
    IB_HOIST_OPS(IB_BIND)
 #undef IB_BIND
@@ -201,21 +266,12 @@ static const struct ib_hoist_ops hoist_ops = {
 IB_HOIST_OPS(IB_CHECK)
 #undef IB_CHECK
 #undef IB_HOIST_OPS
-_Static_assert(sizeof(struct ib_hoist_ops) == 11 * 8 && _Alignof(struct ib_hoist_ops) == 8, "ib_hoist_ops");
-_Static_assert(sizeof(struct ib_step) == 24 && _Alignof(struct ib_step) == 8 &&
-               offsetof(struct ib_step, x) == 0 && offsetof(struct ib_step, y) == 8 &&
-               offsetof(struct ib_step, cx) == 16 && offsetof(struct ib_step, cy) == 17 &&
-               offsetof(struct ib_step, op) == 18 && offsetof(struct ib_step, bits) == 19 &&
-               offsetof(struct ib_step, literal) == 20, "ib_step");
+_Static_assert(sizeof(struct ib_hoist_ops) == 10 * 8 && _Alignof(struct ib_hoist_ops) == 8, "ib_hoist_ops");
+_Static_assert(offsetof(struct ib_hoist_ops, scalars) == 0, "ib_hoist_ops scalars");
 _Static_assert(sizeof(struct ib_descriptor) == 40 && _Alignof(struct ib_descriptor) == 8 &&
                offsetof(struct ib_descriptor, dst) == 0 && offsetof(struct ib_descriptor, member) == 8 &&
                offsetof(struct ib_descriptor, origin) == 16 && offsetof(struct ib_descriptor, lod) == 24 &&
                offsetof(struct ib_descriptor, slot) == 32 && offsetof(struct ib_descriptor, format) == 36,
                "ib_descriptor");
-
-#ifdef PECTIN_COMPILER_COMPARISON
-uint32_t pectin_imageblock_hoist(const struct wg_operations *, const struct ib_hoist_ops *,
-                                struct wg_context *, const uint32_t local[3], uint32_t shared_size);
-#endif
 
 #endif

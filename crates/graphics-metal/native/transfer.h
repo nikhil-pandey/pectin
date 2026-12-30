@@ -3,11 +3,6 @@
 // Included by graphics/metal/transfer.h after its value types. Block dimensions
 // come from pixels.h. All texture and buffer memory stays in Objective-C.
 typedef struct {
-    PectinLevel level;
-    PectinBox box;
-} PectinMetalBlocks;
-
-typedef struct {
     size_t width, height, images, levels;
     bool volume;
 } PectinMetalTexture;
@@ -16,11 +11,6 @@ typedef enum {
     PectinBlitOK, PectinBlitSlice, PectinBlitDepth, PectinBlitTwoPlane, PectinBlitLevel,
     PectinBlitBlocks, PectinBlitBounds,
 } PectinBlitError;
-
-typedef struct {
-    size_t width, height, images, first_image, columns, rows, row_bytes;
-    PectinBlitError error;
-} PectinMetalBlit;
 
 typedef struct {
     size_t source_level, destination_level, levels, slices;
@@ -40,8 +30,18 @@ typedef struct {
 } PectinMetalBufferPlan;
 
 typedef struct {
+    PectinStrides strides;
     size_t offset, length;
-} PectinMetalSpan;
+} PectinMetalBufferRegion;
+
+typedef struct {
+    size_t width, height, images, first_image, columns, rows, row_bytes;
+    PectinBlitError error;
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
+    bool base_image, tfu;
+    PectinMetalBufferPlan buffer;
+#endif
+} PectinMetalBlit;
 
 #ifndef PECTIN_METAL_TEXTURE_REFERENCE
 _Static_assert(sizeof(PectinBlitError) == 4 && sizeof(PectinRunError) == 4 && sizeof(PectinBufferError) == 4,
@@ -68,19 +68,18 @@ _Static_assert(sizeof(PectinTransfer) == 64 && _Alignof(PectinTransfer) == 8 &&
                offsetof(PectinTransfer, offset) == 32 && offsetof(PectinTransfer, bytes) == 40 &&
                offsetof(PectinTransfer, rows) == 48 && offsetof(PectinTransfer, planes) == 56,
                "Metal Transfer layout");
-_Static_assert(sizeof(PectinMetalBlocks) == 104 && _Alignof(PectinMetalBlocks) == 8 &&
-               offsetof(PectinMetalBlocks, level) == 0 && offsetof(PectinMetalBlocks, box) == 56,
-               "Metal Blocks layout");
 _Static_assert(sizeof(PectinMetalTexture) == 40 && _Alignof(PectinMetalTexture) == 8 &&
                offsetof(PectinMetalTexture, width) == 0 && offsetof(PectinMetalTexture, height) == 8 &&
                offsetof(PectinMetalTexture, images) == 16 && offsetof(PectinMetalTexture, levels) == 24 &&
                offsetof(PectinMetalTexture, volume) == 32,
                "Metal Texture layout");
-_Static_assert(sizeof(PectinMetalBlit) == 64 && _Alignof(PectinMetalBlit) == 8 &&
+_Static_assert(sizeof(PectinMetalBlit) == 80 && _Alignof(PectinMetalBlit) == 8 &&
                offsetof(PectinMetalBlit, width) == 0 && offsetof(PectinMetalBlit, height) == 8 &&
                offsetof(PectinMetalBlit, images) == 16 && offsetof(PectinMetalBlit, first_image) == 24 &&
                offsetof(PectinMetalBlit, columns) == 32 && offsetof(PectinMetalBlit, rows) == 40 &&
-               offsetof(PectinMetalBlit, row_bytes) == 48 && offsetof(PectinMetalBlit, error) == 56,
+               offsetof(PectinMetalBlit, row_bytes) == 48 && offsetof(PectinMetalBlit, error) == 56 &&
+               offsetof(PectinMetalBlit, base_image) == 60 && offsetof(PectinMetalBlit, tfu) == 61 &&
+               offsetof(PectinMetalBlit, buffer) == 64,
                "Metal Blit layout");
 _Static_assert(sizeof(PectinMetalRun) == 32 && _Alignof(PectinMetalRun) == 8 &&
                offsetof(PectinMetalRun, source_level) == 0 && offsetof(PectinMetalRun, destination_level) == 8 &&
@@ -89,28 +88,35 @@ _Static_assert(sizeof(PectinMetalRun) == 32 && _Alignof(PectinMetalRun) == 8 &&
 _Static_assert(sizeof(PectinMetalBufferPlan) == 16 && _Alignof(PectinMetalBufferPlan) == 8 &&
                offsetof(PectinMetalBufferPlan, pitch) == 0 && offsetof(PectinMetalBufferPlan, error) == 8,
                "Metal BufferPlan layout");
-_Static_assert(sizeof(PectinMetalSpan) == 16 && _Alignof(PectinMetalSpan) == 8 &&
-               offsetof(PectinMetalSpan, offset) == 0 && offsetof(PectinMetalSpan, length) == 8,
-               "Metal Span layout");
+_Static_assert(sizeof(PectinMetalBufferRegion) == 32 && _Alignof(PectinMetalBufferRegion) == 8 &&
+               offsetof(PectinMetalBufferRegion, strides) == 0 && offsetof(PectinMetalBufferRegion, offset) == 16 &&
+               offsetof(PectinMetalBufferRegion, length) == 24, "Metal buffer region");
 
-PectinMetalBlocks pectin_metal_blocks(PectinLevel level, PectinBox box, PectinBlock block);
-PectinTransfer pectin_metal_transfer(PectinLevel level, PectinBox box, PectinStrides host);
+// A texture-to-texture copy passes NULL. Other copies lend the buffer description until return.
 PectinMetalBlit pectin_metal_blit(PectinMetalTexture texture, size_t slice, size_t level, PectinBox box,
-                                  PectinBlock block, size_t pixel_bytes, bool two_plane);
+                                  PectinBlock block, size_t pixel_bytes, bool two_plane,
+                                  const PectinMetalBufferRegion *buffer);
 PectinMetalRun pectin_metal_matching_levels(PectinMetalTexture source, PectinMetalTexture destination);
 PectinRunError pectin_metal_check_run(PectinMetalRun run, PectinMetalTexture source, PectinMetalTexture destination,
                                       size_t source_slice, size_t destination_slice);
-PectinMetalBufferPlan pectin_metal_buffer_plan(PectinStrides host, size_t offset, size_t length,
-                                              size_t bytes, size_t rows, size_t depth);
-PectinMetalSpan pectin_metal_blit_span(PectinLevel level, size_t x, size_t y, size_t bytes, size_t rows, PectinBlock block);
 
 #ifdef PECTIN_METAL_TRANSFER_COMPARISON
+typedef struct {
+    PectinLevel level;
+    PectinBox box;
+} PectinMetalBlocks;
+
+_Static_assert(sizeof(PectinMetalBlocks) == 104 && _Alignof(PectinMetalBlocks) == 8 &&
+               offsetof(PectinMetalBlocks, level) == 0 && offsetof(PectinMetalBlocks, box) == 56,
+               "Metal Blocks layout");
+
+PectinMetalBlocks pectin_metal_blocks(PectinLevel level, PectinBox box, PectinBlock block);
+PectinTransfer pectin_metal_transfer(PectinLevel level, PectinBox box, PectinStrides host);
 bool pectin_metal_block_range(size_t origin, size_t extent, size_t limit, size_t side);
 
 static inline int pectin_block_range(size_t origin, size_t extent, size_t limit, size_t side) {
     return pectin_metal_block_range(origin, extent, limit, side);
 }
-#endif
 
 static inline int pectin_block_region(PectinLevel *level, PectinBox *box, PectinBlock block) {
     PectinMetalBlocks result = pectin_metal_blocks(*level, *box, block);
@@ -126,4 +132,5 @@ static inline int pectin_transfer_plan(PectinLevel level, PectinBox box, PectinS
     *out = plan;
     return 1;
 }
+#endif
 #endif

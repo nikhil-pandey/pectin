@@ -3,7 +3,8 @@
 #![forbid(unsafe_code)]
 
 use super::format::{self, Format, UNSUPPORTED};
-use super::{INLINE, Key, ONE_D, SLOTS, State, THREE_D, normalize};
+use super::sampling::Sample;
+use super::{CUBE, INLINE, Key, ONE_D, SLOTS, State, THREE_D, normalize};
 use crate::pass::Texture;
 use crate::sampling_nir::{Builder, Def};
 use core::mem::offset_of;
@@ -12,14 +13,15 @@ pub(crate) const DRAW_UNITS: usize = 24;
 const FETCH_SAMPLER: u8 = 0xff;
 const TWO_D: u8 = 2;
 
-// Values supplied by texture_op in mfcs_tmu.h.
-#[repr(u8)]
+// Mesa tags checked by mfcs_sample.h and mfcs_tmu.h. The resource scan,
+// TMU planner and memory sampler consume the same opcode.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Operation {
+pub(crate) enum Operation {
     Other,
     Tex,
     Txl,
-    Filtered,
+    Bias,
+    Gradient,
     Fetch,
     FetchMs,
     Gather,
@@ -29,7 +31,38 @@ enum Operation {
 }
 use Operation::*;
 
-#[repr(u8)]
+impl From<u32> for Operation {
+    fn from(opcode: u32) -> Self {
+        match opcode {
+            0 => Tex,
+            1 => Bias,
+            2 => Txl,
+            3 => Gradient,
+            4 => Fetch,
+            5 => FetchMs,
+            8 => Size,
+            9 => Lod,
+            10 => Gather,
+            11 => Levels,
+            _ => Other,
+        }
+    }
+}
+
+pub(crate) fn dimension(raw: u32) -> u8 {
+    match raw {
+        0 => ONE_D,
+        1 => TWO_D,
+        2 => THREE_D,
+        3 => CUBE,
+        _ => 0,
+    }
+}
+
+pub(crate) fn integer_store(base: u32) -> bool {
+    matches!(base, 2 | 4)
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ReturnType {
     Other,
@@ -38,6 +71,95 @@ enum ReturnType {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct SampleInfo {
+    pub(crate) opcode: u32,
+    dimension: u32,
+    array: bool,
+    shadow: bool,
+}
+
+#[repr(C)]
+pub(crate) struct SampleSources<'a> {
+    offset: Option<Def<'a>>,
+    comparison: Option<Def<'a>>,
+    lod: Option<Def<'a>>,
+    bias: Option<Def<'a>>,
+    minimum: Option<Def<'a>>,
+    coord_components: u8,
+    component: u8,
+    offset_channels: u8,
+    fragment: bool,
+}
+
+impl SampleInfo {
+    pub(crate) fn lower<'a>(
+        self,
+        builder: Builder<'a>,
+        sampler: Key,
+        coord: Def<'a>,
+        read: impl FnOnce(bool, bool, bool) -> SampleSources<'a>,
+    ) -> Def<'a> {
+        let op = Operation::from(self.opcode);
+        let explicit_lod = op == Txl;
+        let sources = read(self.shadow, explicit_lod, op == Bias);
+        Sample {
+            builder,
+            coord,
+            offset: sources.offset,
+            comparison: sources.comparison,
+            lod: sources.lod,
+            bias: sources.bias,
+            minimum: sources.minimum,
+            sampler,
+            dimension: dimension(self.dimension),
+            array_channel: if self.array {
+                sources.coord_components.wrapping_sub(1)
+            } else {
+                0
+            },
+            component: sources.component,
+            offset_channels: sources.offset_channels,
+            explicit_lod,
+            implicit_lod: sources.fragment && matches!(op, Tex | Bias | Lod),
+            gather: op == Gather,
+            query: op == Lod,
+        }
+        .lower()
+    }
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct TextureFields {
+    texture: u32,
+    sampler: u32,
+    result: u32,
+    pub(crate) sample: SampleInfo,
+    offset: bool,
+    minimum: bool,
+}
+
+impl TextureFields {
+    pub(crate) fn decode(self) -> Instruction {
+        Instruction {
+            texture: self.texture,
+            sampler: self.sampler,
+            op: self.sample.opcode.into(),
+            dimension: dimension(self.sample.dimension),
+            result: match self.result {
+                160 => ReturnType::Float,
+                34 | 36 => ReturnType::Integer,
+                _ => ReturnType::Other,
+            },
+            array: self.sample.array,
+            shadow: self.sample.shadow,
+            offset: self.offset,
+            minimum: self.minimum,
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Instruction {
     pub(crate) texture: u32,
@@ -107,6 +229,24 @@ pub(crate) enum Stage<'a> {
 }
 
 impl Unit {
+    // The render trace uses the original sampler before variant selection.
+    // A texture fetch has no sampler and reports -1 for all six fields.
+    pub(crate) fn sampler_trace(self, samplers: &[Key; SLOTS + INLINE]) -> [i32; 6] {
+        if self.sampler == FETCH_SAMPLER {
+            return [-1; 6];
+        }
+        let key = samplers[usize::from(self.sampler)];
+        [
+            self.sampler,
+            key.min_linear,
+            key.mag_linear,
+            key.addr_s,
+            key.addr_t,
+            key.normalized,
+        ]
+        .map(i32::from)
+    }
+
     pub(crate) fn bind(
         self,
         texture: &Texture,
@@ -202,7 +342,7 @@ impl Instruction {
     }
 
     fn sampled(self) -> bool {
-        matches!(self.op, Tex | Txl | Filtered)
+        matches!(self.op, Tex | Txl | Bias | Gradient)
     }
 
     // A per-instruction minimum cannot be represented by the TMU sampler
@@ -247,8 +387,8 @@ impl Instruction {
             Fetch => Action::Fetch,
             FetchMs => Action::FetchMs,
             Gather if matches!(self.dimension, ONE_D | THREE_D) => Action::BadGather,
-            Gather | Tex | Txl | Filtered if key.used == 0 => Action::NoSampler,
-            Gather | Tex | Txl | Filtered => Action::Sample,
+            Gather | Tex | Txl | Bias | Gradient if key.used == 0 => Action::NoSampler,
+            Gather | Tex | Txl | Bias | Gradient => Action::Sample,
             _ => Action::BadOperation,
         }
     }
@@ -487,22 +627,27 @@ impl<'a> Builder<'a> {
 }
 
 const _: () = {
-    assert!(Other as u8 == 0 && Tex as u8 == 1 && Txl as u8 == 2 && Filtered as u8 == 3);
-    assert!(Fetch as u8 == 4 && FetchMs as u8 == 5 && Gather as u8 == 6);
-    assert!(Size as u8 == 7 && Levels as u8 == 8 && Lod as u8 == 9);
+    assert!(size_of::<SampleInfo>() == 12 && align_of::<SampleInfo>() == 4);
+    assert!(offset_of!(SampleInfo, opcode) == 0 && offset_of!(SampleInfo, dimension) == 4);
+    assert!(offset_of!(SampleInfo, array) == 8 && offset_of!(SampleInfo, shadow) == 9);
+    assert!(size_of::<SampleSources>() == 48 && align_of::<SampleSources>() == 8);
+    assert!(offset_of!(SampleSources, offset) == 0 && offset_of!(SampleSources, comparison) == 8);
+    assert!(offset_of!(SampleSources, lod) == 16 && offset_of!(SampleSources, bias) == 24);
     assert!(
-        ReturnType::Other as u8 == 0
-            && ReturnType::Float as u8 == 1
-            && ReturnType::Integer as u8 == 2
+        offset_of!(SampleSources, minimum) == 32
+            && offset_of!(SampleSources, coord_components) == 40
     );
+    assert!(
+        offset_of!(SampleSources, component) == 41
+            && offset_of!(SampleSources, offset_channels) == 42
+    );
+    assert!(offset_of!(SampleSources, fragment) == 43);
+    assert!(size_of::<TextureFields>() == 28 && align_of::<TextureFields>() == 4);
+    assert!(offset_of!(TextureFields, texture) == 0 && offset_of!(TextureFields, sampler) == 4);
+    assert!(offset_of!(TextureFields, result) == 8 && offset_of!(TextureFields, sample) == 12);
+    assert!(offset_of!(TextureFields, offset) == 24 && offset_of!(TextureFields, minimum) == 25);
     assert!(size_of::<Unit>() == 2 && align_of::<Unit>() == 1);
     assert!(offset_of!(Unit, texture) == 0 && offset_of!(Unit, sampler) == 1);
-    assert!(size_of::<Instruction>() == 16 && align_of::<Instruction>() == 4);
-    assert!(offset_of!(Instruction, texture) == 0 && offset_of!(Instruction, sampler) == 4);
-    assert!(offset_of!(Instruction, op) == 8 && offset_of!(Instruction, dimension) == 9);
-    assert!(offset_of!(Instruction, result) == 10 && offset_of!(Instruction, array) == 11);
-    assert!(offset_of!(Instruction, shadow) == 12 && offset_of!(Instruction, offset) == 13);
-    assert!(offset_of!(Instruction, minimum) == 14);
     assert!(size_of::<Usage>() == 80 && align_of::<Usage>() == 4);
     assert!(offset_of!(Usage, textures) == 0 && offset_of!(Usage, samplers) == 4);
     assert!(offset_of!(Usage, tmu_textures) == 8 && offset_of!(Usage, tmu_samplers) == 12);

@@ -8,7 +8,9 @@ pub(crate) mod imageblock;
 pub(crate) mod lower;
 
 use crate::pass::params;
-use crate::texture::{Key, format::Format};
+#[cfg(feature = "comparison")]
+use crate::texture::tmu::SampleInfo;
+use crate::texture::{Key, format::Format, tmu::SampleSources};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -243,45 +245,7 @@ const _: () = {
     assert!(offset_of!(Builder, render) == 48);
     assert!(offset_of!(Builder, mip_used) == 56);
     assert!(size_of::<Option<&Cell<u32>>>() == 8);
-    assert!(size_of::<Sample>() == 136 && align_of::<Sample>() == 8);
-    assert!(offset_of!(Sample, builder) == 0);
-    assert!(offset_of!(Sample, coord) == 64);
-    assert!(offset_of!(Sample, offset) == 72);
-    assert!(offset_of!(Sample, comparison) == 80);
-    assert!(offset_of!(Sample, lod) == 88);
-    assert!(offset_of!(Sample, bias) == 96);
-    assert!(offset_of!(Sample, minimum) == 104);
-    assert!(offset_of!(Sample, sampler) == 112);
-    assert!(offset_of!(Sample, dimension) == 128);
-    assert!(offset_of!(Sample, array_channel) == 129);
-    assert!(offset_of!(Sample, component) == 130);
-    assert!(offset_of!(Sample, offset_channels) == 131);
-    assert!(offset_of!(Sample, explicit_lod) == 132);
-    assert!(offset_of!(Sample, implicit_lod) == 133);
-    assert!(offset_of!(Sample, gather) == 134);
-    assert!(offset_of!(Sample, query) == 135);
 };
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Sample<'a> {
-    pub(crate) builder: Builder<'a>,
-    pub(crate) coord: Def<'a>,
-    pub(crate) offset: Option<Def<'a>>,
-    pub(crate) comparison: Option<Def<'a>>,
-    pub(crate) lod: Option<Def<'a>>,
-    pub(crate) bias: Option<Def<'a>>,
-    pub(crate) minimum: Option<Def<'a>>,
-    pub(crate) sampler: Key,
-    pub(crate) dimension: u8,
-    pub(crate) array_channel: u8,
-    pub(crate) component: u8,
-    pub(crate) offset_channels: u8,
-    pub(crate) explicit_lod: bool,
-    pub(crate) implicit_lod: bool,
-    pub(crate) gather: bool,
-    pub(crate) query: bool,
-}
 
 impl<'a> Alu<'a> {
     pub(crate) fn parameter(self, offset: u32, words: u32) -> Def<'a> {
@@ -348,12 +312,14 @@ impl<'a> Builder<'a> {
     }
 }
 
+type SampleReader<'a> = unsafe extern "C" fn(Ptr, Ptr, bool, bool, bool) -> SampleSources<'a>;
+
 /// Build one raw-memory texture sample, gather or LOD query.
 ///
 /// # Safety
-/// `lower_sample` must provide a fully initialized, immutable request with a
-/// live builder, its matching operations table and lower context, and exclusive
-/// access to the shader during this call. A non-null mip mask must be a
+/// `lower_sample` must lend a live builder, its operations table, a texture
+/// instruction matching the copied fields and the sample_sources reader.
+/// The shader is exclusive for this call. A non-null mip mask must be a
 /// live, initialized, exclusively lent u32. All present definitions
 /// must belong to that shader and match the texture operation's operand sizes.
 /// The format must come from the format table, or be absent for a query.
@@ -362,8 +328,19 @@ impl<'a> Builder<'a> {
 // SAFETY: This is the unique export declared by mfcs_sample.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn pectin_sample_lower<'a>(sample: &Sample<'a>) -> Def<'a> {
-    sample.lower()
+unsafe extern "C" fn pectin_sample_lower<'a>(
+    builder: Builder<'a>,
+    info: SampleInfo,
+    key: Key,
+    coord: Def<'a>,
+    tex: Ptr,
+    read: SampleReader<'a>,
+) -> Def<'a> {
+    info.lower(builder, key, coord, |comparison, level, bias| {
+        // SAFETY: The fixture owns the detached instruction and every source
+        // in this shader until lowering has consumed the returned definitions.
+        unsafe { read(builder.nir, tex, comparison, level, bias) }
+    })
 }
 
 /// # Safety

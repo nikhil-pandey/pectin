@@ -93,7 +93,7 @@ pub(crate) struct ShaderInputs {
 }
 
 #[repr(u8)]
-enum InputError {
+pub(crate) enum InputError {
     Ready,
     WrongStages,
     IndirectResources,
@@ -107,8 +107,8 @@ enum InputError {
 
 #[repr(C)]
 pub(crate) struct InputStatus {
-    error: InputError,
-    index: u8,
+    pub(crate) error: InputError,
+    pub(crate) index: u8,
 }
 
 const _: () = {
@@ -276,8 +276,8 @@ pub(crate) struct VertexSlots {
     divisors: [u32; 16],
     slots: [u8; 16],
     count: u8,
-    status: VertexStatus,
-    buffer: u8,
+    pub(crate) status: VertexStatus,
+    pub(crate) buffer: u8,
 }
 
 const _: () = {

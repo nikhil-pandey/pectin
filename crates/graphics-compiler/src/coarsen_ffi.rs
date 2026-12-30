@@ -11,8 +11,9 @@ pub(crate) mod hoist;
 pub(crate) mod instructions;
 pub(crate) mod passes;
 
-use crate::coarsen::{self, Edit, Item, List, Pass, Piece};
-use core::ffi::c_void;
+use crate::coarsen::{self, Edit, Item, Kind, List, Pass, Piece};
+use crate::compiler::variant::CleanupPass;
+use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
@@ -64,34 +65,40 @@ pub(crate) struct Shape {
     pub(crate) bits: u32,
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[expect(
-    dead_code,
-    reason = "Instruction tags are constructed in wg_kind and wg_next_site"
-)]
-pub(crate) enum Kind {
-    Other,
-    If,
-    Loop,
-    Jump,
-    Phi,
-    Constant,
-    Alu,
-    Barrier,
-    Flush,
-    GroupId,
-    GroupCount,
-    GroupSize,
-    Ubo,
-    LocalIndex,
-    LocalId,
-    GlobalId,
-    SubgroupId,
-    SubgroupCount,
-    Load,
-    Store,
-    UnevenLoop,
+#[repr(C)]
+struct Fields {
+    name: *const c_char,
+    ty: u8,
+    scope: u8,
+    dimension: u8,
+    jump: u8,
+    coherent: bool,
+    fixed: bool,
+    divergent: bool,
+    barriers: bool,
+}
+
+impl Fields {
+    /// # Safety
+    /// Only use a record returned by wg_instruction, with a null name or
+    /// a pointer to a NUL-terminated name in Mesa's intrinsic table.
+    unsafe fn instruction(&self) -> Kind {
+        let name = if self.name.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: Mesa's static name outlives this instruction.
+            unsafe { CStr::from_ptr(self.name) }.to_bytes()
+        };
+        Kind::instruction(
+            self.ty,
+            name,
+            self.scope,
+            self.dimension,
+            self.jump,
+            self.coherent,
+            self.fixed,
+        )
+    }
 }
 
 #[repr(u8)]
@@ -121,6 +128,12 @@ struct Cursor<'a> {
 }
 
 const _: () = {
+    assert!(size_of::<Fields>() == 16 && align_of::<Fields>() == 8);
+    assert!(offset_of!(Fields, name) == 0 && offset_of!(Fields, ty) == 8);
+    assert!(offset_of!(Fields, scope) == 9 && offset_of!(Fields, dimension) == 10);
+    assert!(offset_of!(Fields, jump) == 11 && offset_of!(Fields, coherent) == 12);
+    assert!(offset_of!(Fields, fixed) == 13 && offset_of!(Fields, divergent) == 14);
+    assert!(offset_of!(Fields, barriers) == 15);
     assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
     assert!(offset_of!(Cursor, node) == 0 && offset_of!(Cursor, instruction) == 8);
     assert!(size_of::<Edge>() == 32 && align_of::<Edge>() == 8);
@@ -174,8 +187,8 @@ macro_rules! operations {
 operations! {
     0 prepare(Ctx<'a>) -> bool;
     1 finish(Ctx<'a>) -> ();
-    2 kind(Instr<'a>) -> Kind;
-    3 next_site(Ctx<'a>, Option<Flow<'a>>, bool, &mut Cursor<'a>, &mut MaybeUninit<Site<'a>>, &mut Kind) -> bool;
+    2 instruction(Instr<'a>) -> Fields;
+    3 next_site(Ctx<'a>, Option<Flow<'a>>, bool, &mut Cursor<'a>, &mut MaybeUninit<Site<'a>>, &mut MaybeUninit<Fields>) -> bool;
     4 sources(Site<'a>, *mut Edge<'a>, usize) -> usize;
     5 next_use(Def<'a>, Option<Source<'a>>, &mut MaybeUninit<Edge<'a>>) -> bool;
     6 def(Instr<'a>) -> Option<Def<'a>>;
@@ -294,8 +307,9 @@ impl<'a> Read<'a> {
     }
 
     pub(crate) fn kind(&self, i: Instr<'a>) -> Kind {
-        // SAFETY: wg_kind checks the pass-local instruction before decoding.
-        unsafe { (self.0.kind)(i) }
+        // SAFETY: wg_instruction verifies membership and returns a static
+        // intrinsic name or null. No graph references leave the projection.
+        unsafe { (self.0.instruction)(i).instruction() }
     }
 
     pub(crate) fn operands(&self, site: Site<'a>) -> Vec<Edge<'a>> {
@@ -326,7 +340,7 @@ impl<'a> Graph<'a> {
         let mut items = Vec::new();
         let mut cursor = Cursor::default();
         let mut site = MaybeUninit::uninit();
-        let mut kind = Kind::Other;
+        let mut fields = MaybeUninit::uninit();
         // SAFETY: The entry point and optional parent belong to this graph.
         // The list stays immutable until this private cursor is discarded.
         while unsafe {
@@ -336,12 +350,21 @@ impl<'a> Graph<'a> {
                 alternate,
                 &mut cursor,
                 &mut site,
-                &mut kind,
+                &mut fields,
             )
         } {
-            // SAFETY: Each successful step initializes one instruction or
-            // control-flow site and its corresponding tag.
-            items.push((unsafe { site.assume_init_read() }, kind));
+            // SAFETY: Each advance fills both records. Instruction records
+            // come from wg_instruction, including its static name contract.
+            let (site, fields) = unsafe { (site.assume_init_read(), fields.assume_init_read()) };
+            let kind = if site.flow().is_some() {
+                Kind::flow(fields.ty, fields.divergent)
+            } else {
+                // SAFETY: This is the instruction case of wg_next_site.
+                unsafe { fields.instruction() }
+            };
+            if !fields.barriers || kind.control_instruction() {
+                items.push((site, kind));
+            }
         }
         items
     }
@@ -581,10 +604,19 @@ unsafe fn transform<'a>(
 /// dimensions. Each synchronous callback must honor its Mesa signature,
 /// produce the documented tags and valid pass-local identities, retain no
 /// visitor data, and never unwind.
-unsafe fn apply_coarsening<'a>(ops: &'a Ops<'a>, ctx: Ctx<'a>, logical: &[u32; 3]) -> bool {
+unsafe fn apply_coarsening<'a>(
+    ops: &'a Ops<'a>,
+    ctx: Ctx<'a>,
+    logical: &[u32; 3],
+    mut cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    use CleanupPass::{DeadCode, LowerVarsToSsa, RemoveDeadVariables};
+
     let Some(count) = coarsen::logical_count(*logical) else {
         return false;
     };
+    cleanup(LowerVarsToSsa);
+    cleanup(RemoveDeadVariables);
     // SAFETY: The caller supplied a fresh, exclusive context. No handle
     // into the shader has yet been lent to Rust.
     if !unsafe { (ops.prepare)(ctx) } {
@@ -598,6 +630,11 @@ unsafe fn apply_coarsening<'a>(ops: &'a Ops<'a>, ctx: Ctx<'a>, logical: &[u32; 3
     // SAFETY: transform has returned and dropped all graph state. DCE
     // and SSA conversion may now invalidate every pass-local handle.
     unsafe { (ops.finish)(ctx) };
+    cleanup(DeadCode);
+    cleanup(RemoveDeadVariables);
+    cleanup(LowerVarsToSsa);
+    cleanup(DeadCode);
+    cleanup(RemoveDeadVariables);
     true
 }
 
@@ -611,9 +648,11 @@ unsafe extern "C" fn pectin_coarsen<'a>(
     ops: &'a Ops<'a>,
     ctx: Ctx<'a>,
     logical: &[u32; 3],
+    shader: *mut c_void,
+    cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
 ) -> bool {
     // SAFETY: The fixture owns the clone through the final cleanup pass.
-    unsafe { apply_coarsening(ops, ctx, logical) }
+    unsafe { apply_coarsening(ops, ctx, logical, |pass| cleanup(shader, pass)) }
 }
 
 #[cfg(feature = "comparison")]

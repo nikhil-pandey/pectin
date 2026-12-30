@@ -45,7 +45,7 @@ pub(crate) struct CopyOps {
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     access: unsafe extern "C" fn(*mut c_void, u32) -> crate::resources::Access,
     copy: unsafe extern "C" fn(*mut c_void, u32, bool, &mut Surface) -> transfer::Projection,
-    tfu: &'static transfer::Ops,
+    queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
 }
 
 const _: () = {
@@ -58,7 +58,7 @@ const _: () = {
     assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
     assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
     assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, access) == 24);
-    assert!(offset_of!(CopyOps, copy) == 32 && offset_of!(CopyOps, tfu) == 40);
+    assert!(offset_of!(CopyOps, copy) == 32 && offset_of!(CopyOps, queue) == 40);
 };
 
 /// # Safety
@@ -108,7 +108,7 @@ pub(crate) unsafe fn copy_shadows(
                     // Only queued copies supply writable receipt slots.
                     unsafe {
                         let copy = (ops.copy)(context, index, queued, &mut source);
-                        copy.run(ops.tfu, &source, mask)
+                        copy.run(ops.queue, &source, mask)
                     }
                 },
             );

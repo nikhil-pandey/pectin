@@ -213,10 +213,7 @@ impl Frame {
                 // Publish the active texture prefix before the final count.
                 native.perform(step, arg);
                 let (current, new) = native.buffers();
-                let count = current.wrapping_add(new);
-                // SAFETY: This draw owns the diagnostic slot until Finish.
-                unsafe { native.recording.buffers.write(count) };
-                count
+                current.wrapping_add(new)
             }
             Step::Encode => {
                 let recording = &native.recording;

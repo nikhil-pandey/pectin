@@ -11,13 +11,13 @@ use super::{
 use super::{finish, wrappers::Wrappers};
 use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
-use crate::render::{DrawTarget, raster};
+use crate::render::{DrawTarget, VertexStatus, raster};
 use crate::render_ffi::variants;
 use crate::resources::{self, FixedLayout};
 use crate::shadow::JobView;
 use crate::shadow_ffi::{acquisition::Job, active};
 use crate::texture::tmu::{Binding, Stage, Unit};
-use core::ffi::{CStr, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::transfer::Buffer as Bo;
@@ -90,14 +90,17 @@ struct Recording {
     job: *mut c_void,
     draw: *const c_void,
     jobs: *const u32,
-    buffers: *mut u32,
+    name: *const c_char,
+    error: *mut c_char,
+    size: usize,
 }
 
 const _: () = {
-    assert!(size_of::<Recording>() == 40 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 56 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, draw) == 16 && offset_of!(Recording, jobs) == 24);
-    assert!(offset_of!(Recording, buffers) == 32);
+    assert!(offset_of!(Recording, name) == 32 && offset_of!(Recording, error) == 40);
+    assert!(offset_of!(Recording, size) == 48);
 };
 
 #[repr(C)]
@@ -119,19 +122,21 @@ struct Ops {
     ),
     counter: unsafe extern "C" fn(*mut c_void) -> super::counters::Storage,
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
-    slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,
+    slots: unsafe extern "C" fn(*mut c_void, &VertexSlots),
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
     split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
     completion: &'static finish::Ops,
     variants: &'static variants::Ops,
     selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
-    trace_texture: unsafe extern "C" fn(*mut c_void, u32, Option<&Binding>),
+    log: unsafe extern "C" fn(*const c_char, ...),
     bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
     used: unsafe extern "C" fn(*mut c_void, u32) -> *mut *mut Bo,
+    release_tables: unsafe extern "C" fn(*mut c_void),
+    failed: unsafe extern "C" fn(*mut c_void),
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 184 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
@@ -141,8 +146,9 @@ const _: () = {
     assert!(offset_of!(Ops, slots) == 96);
     assert!(offset_of!(Ops, fixed) == 104 && offset_of!(Ops, split) == 112);
     assert!(offset_of!(Ops, completion) == 120 && offset_of!(Ops, variants) == 128);
-    assert!(offset_of!(Ops, selection) == 136 && offset_of!(Ops, trace_texture) == 144);
+    assert!(offset_of!(Ops, selection) == 136 && offset_of!(Ops, log) == 144);
     assert!(offset_of!(Ops, bind_texture) == 152 && offset_of!(Ops, used) == 160);
+    assert!(offset_of!(Ops, release_tables) == 168 && offset_of!(Ops, failed) == 176);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -224,14 +230,20 @@ impl Native<'_> {
             binding.format().map(|format| (binding, format, texture))
         });
         let Some((binding, format, texture)) = selected else {
-            // SAFETY: Only the compiled texture index is needed for the error.
-            unsafe { (self.ops.trace_texture)(self.context, index, None) };
-            return false;
+            return self.report(Error::TextureChanged(unit.texture));
         };
         if inputs.logging {
-            // SAFETY: The trace borrows the selected unit and sampler before
-            // any attempt to acquire a shadow, even on allocation failure.
-            unsafe { (self.ops.trace_texture)(self.context, index, Some(&binding)) };
+            let [sampler, min, mag, s, t, normalized] = unit.sampler_trace(samplers);
+            // SAFETY: Log the selected descriptor before shadow acquisition.
+            // Texture fields are unsigned ints and sampler fields are ints.
+            unsafe {
+                (self.ops.log)(
+                    c"mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d".as_ptr(),
+                    index, u32::from(unit.texture), texture.pixel_format, texture.width,
+                    texture.height, texture.pitch, texture.offset, texture.handle,
+                    sampler, min, mag, s, t, normalized,
+                );
+            }
         }
         let effective = binding.effective(texture);
         // SAFETY: This pass still holds the compiler lock. It retains the
@@ -245,7 +257,38 @@ impl Native<'_> {
     }
 
     fn report(&self, error: Error) -> bool {
-        self.perform(Step::Report, error as u32);
+        use crate::compiler_ffi::snprintf;
+        let Recording {
+            name,
+            error: out,
+            size,
+            ..
+        } = self.recording;
+        // SAFETY: The draw retains a NUL-terminated pipeline name and a
+        // disjoint writable error span through every rejection, including
+        // preflight before the global lock. All counts are C unsigned ints.
+        unsafe {
+            match error {
+                Error::Stencil => snprintf(out, size, c"%s: [[stencil]] is supported with passing tests and the operation replace only".as_ptr(), name),
+                Error::Format => snprintf(out, size, c"BGR10_XR pipeline and render pass formats must match".as_ptr()),
+                Error::Samples { pipeline, pass } => {
+                    let suffix = if pipeline == 1 { c"" } else { c"s" };
+                    snprintf(out, size, c"%s: pipeline rasterises %u sample%s per pixel, the pass's attachments have %u".as_ptr(),
+                        name, pipeline, suffix.as_ptr(), pass)
+                }
+                Error::Targets { pipeline, pass } => snprintf(out, size, c"%s: pipeline has %u colour attachments, the pass %u".as_ptr(), name, pipeline, pass),
+                Error::DrawSize => snprintf(out, size, c"%s: draw too large for one GPU job".as_ptr(), name),
+                Error::Buffers(count) => snprintf(out, size, c"%s: one draw references %u buffers; a V3D job takes at most %u".as_ptr(), name, count, draw::MAX_JOB_BUFFERS),
+                Error::Parameters => snprintf(out, size, c"%s: out of memory".as_ptr(), name),
+                Error::Upload => snprintf(out, size, c"%s: out of upload memory".as_ptr(), name),
+                Error::Wrap => snprintf(out, size, c"out of memory".as_ptr()),
+                Error::Index => snprintf(out, size, c"%s: index buffer has no GPU memory".as_ptr(), name),
+                Error::VertexFull => snprintf(out, size, c"%s: attributes from more than 5 vertex buffers".as_ptr(), name),
+                Error::VertexUnbound(slot) => snprintf(out, size, c"%s: vertex buffer %u is not bound".as_ptr(), name, u32::from(slot)),
+                Error::TextureChanged(slot) => snprintf(out, size, c"%s: texture %u changed format".as_ptr(), name, u32::from(slot)),
+                Error::Encoding => snprintf(out, size, c"%s: draw encoding failed".as_ptr(), name),
+            };
+        }
         false
     }
 
@@ -600,7 +643,7 @@ impl Native<'_> {
         };
         // SAFETY: Selected layouts and buffers supply the fields read by
         // bind_vertices. Even on failure publish the completed prefix.
-        unsafe {
+        let slots = unsafe {
             let slots = bind_vertices(
                 p.attributes,
                 &*p.indices,
@@ -608,7 +651,14 @@ impl Native<'_> {
                 &(*p.state).vs.buffers,
                 bind,
             );
-            (self.ops.slots)(self.context, &slots)
+            (self.ops.slots)(self.context, &slots);
+            slots
+        };
+        match slots.status {
+            VertexStatus::Ready => true,
+            VertexStatus::Full => self.report(Error::VertexFull),
+            VertexStatus::Unbound => self.report(Error::VertexUnbound(slots.buffer)),
+            VertexStatus::UploadFailed => self.report(Error::Upload),
         }
     }
 }
@@ -623,8 +673,9 @@ impl Native<'_> {
 /// mfcs_shadow.h and release all borrowed input pointers before returning.
 /// Keep the source draw readable and the recording addresses stationary.
 /// Under the lock, exclusively lend the job with CPU-owned command mappings,
-/// a disjoint draw and a writable count. Retain all bound resources through
-/// GPU completion, including after a split replaces the job in place.
+/// a disjoint draw and the initialized tables. Retain the NUL-terminated
+/// pipeline name and writable error buffer even before locking. Keep bound
+/// resources through GPU completion, including after a job split.
 // SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_encode(
@@ -645,6 +696,7 @@ unsafe extern "C" fn pectin_render_encode(
         },
     };
     let mut frame = None;
+    let mut tables = false;
     let mut selection = None;
     batch.run(
         // SAFETY: Called only for active stencil output, before a subdraw.
@@ -692,10 +744,25 @@ unsafe extern "C" fn pectin_render_encode(
                     return job.split(prepare).into();
                 }
                 Step::Params => {
+                    // Both allocation slots are initialized even on failure.
+                    tables = true;
                     frame = Frame::begin(&native);
                     return frame.is_some().into();
                 }
-                Step::Finish => frame = None,
+                Step::Finish => {
+                    frame = None;
+                    // SAFETY: A missing variant skipped Params entirely.
+                    // Otherwise release even partially allocated tables
+                    // before recording failure and unlocking below.
+                    unsafe {
+                        if core::mem::take(&mut tables) {
+                            (ops.release_tables)(context);
+                        }
+                        if arg == 0 {
+                            (ops.failed)(context);
+                        }
+                    }
+                }
                 _ => {}
             }
             if let Some(active) = &mut frame {
@@ -705,5 +772,8 @@ unsafe extern "C" fn pectin_render_encode(
             }
         },
         || native.budget(),
+        |error| {
+            native.report(error);
+        },
     )
 }

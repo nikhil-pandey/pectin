@@ -5,13 +5,95 @@
 
 pub(crate) mod hoist;
 
-use crate::coarsen_ffi::{Def, Emit, Flow, Graph, Instr, Kind, Name, Read, Shape, Site, Var};
+use crate::coarsen_ffi::{Def, Emit, Flow, Graph, Instr, Name, Read, Shape, Site, Var};
 use std::collections::{HashMap, HashSet};
 
 const HARDWARE: u32 = 256;
 const MAX_LOGICAL: u32 = 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    Other,
+    Nop,
+    If,
+    Loop,
+    Jump { returns: bool },
+    Phi,
+    Constant,
+    Alu,
+    Barrier,
+    Flush,
+    DeferredFlush { fixed: bool },
+    GroupId,
+    GroupCount,
+    GroupSize,
+    Ubo,
+    LocalIndex,
+    LocalId,
+    GlobalId,
+    SubgroupId,
+    SubgroupCount,
+    Load,
+    Store,
+    UnevenLoop,
+}
+
 impl Kind {
+    // The native cursor checks the Mesa tags in mfcs_coarsen.h. A memory-only
+    // barrier has no execution scope. Only a promoted store is collective.
+    pub(crate) fn instruction(
+        ty: u8,
+        name: &[u8],
+        scope: u8,
+        dimension: u8,
+        jump: u8,
+        coherent: bool,
+        fixed: bool,
+    ) -> Self {
+        match ty {
+            0 => Self::Alu,
+            4 => match name {
+                b"barrier" if scope != 0 => Self::Barrier,
+                b"image_store" if dimension == 9 && coherent => Self::Flush,
+                b"image_store" if dimension == 9 => Self::DeferredFlush { fixed },
+                b"nop" => Self::Nop,
+                b"load_workgroup_id" => Self::GroupId,
+                b"load_num_workgroups" => Self::GroupCount,
+                b"load_workgroup_size" => Self::GroupSize,
+                b"load_ubo" => Self::Ubo,
+                b"load_local_invocation_index" => Self::LocalIndex,
+                b"load_local_invocation_id" => Self::LocalId,
+                b"load_global_invocation_id" => Self::GlobalId,
+                b"load_subgroup_id" => Self::SubgroupId,
+                b"load_num_subgroups" => Self::SubgroupCount,
+                b"load_deref" => Self::Load,
+                b"store_deref" => Self::Store,
+                _ => Self::Other,
+            },
+            5 | 7 => Self::Constant,
+            6 => Self::Jump { returns: jump == 0 },
+            8 => Self::Phi,
+            _ => Self::Other,
+        }
+    }
+
+    pub(crate) fn flow(ty: u8, divergent: bool) -> Self {
+        match ty {
+            1 => Self::If,
+            2 if divergent => Self::UnevenLoop,
+            2 => Self::Loop,
+            _ => unreachable!("Mesa returned a non-control node"),
+        }
+    }
+
+    fn jump(self) -> bool {
+        matches!(self, Self::Jump { .. })
+    }
+
+    pub(crate) fn control_instruction(self) -> bool {
+        self.collective() || self.jump()
+    }
+
     fn hoistable(self) -> bool {
         matches!(self, Self::Constant | Self::GroupId | Self::GroupCount)
     }
@@ -71,8 +153,7 @@ impl<'a> Item<'a> {
     }
 
     fn jump(&self) -> bool {
-        self.kind == Kind::Jump
-            || (self.kind == Kind::If && self.children.iter().any(|child| child.jump))
+        self.kind.jump() || (self.kind == Kind::If && self.children.iter().any(|child| child.jump))
     }
 
     fn boundary(&self, in_barrier_loop: bool) -> bool {
@@ -201,7 +282,7 @@ impl<'a> Placement<'a> {
     fn assign(&mut self, ops: &Graph<'a>, list: &List<'a>, in_barrier_loop: bool) {
         let mut current = 0;
         for item in &list.items {
-            if item.boundary(in_barrier_loop) || item.kind == Kind::Jump {
+            if item.boundary(in_barrier_loop) || item.kind.jump() {
                 // All invocations leave a barrier loop in the same round.
                 // A conditional exit in that loop therefore runs once.
                 current = 0;
@@ -673,7 +754,7 @@ pub(crate) fn control<'a>(
     let mut result = Control::default();
     let mut ends_in_jump = false;
     for (site, kind) in ops.walk(parent, alternate) {
-        ends_in_jump = kind == Kind::Jump;
+        ends_in_jump = kind.jump();
         match kind {
             Kind::If => {
                 let (left, left_jump) = control(ops, site.flow(), false);

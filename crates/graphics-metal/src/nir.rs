@@ -29,9 +29,9 @@ pub(crate) struct Variable<'a>(Ptr, Scope<'a>);
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Stage {
-    Vertex,
-    Fragment,
-    Compute,
+    Vertex = 0,
+    Fragment = 1,
+    Compute = 2,
 }
 
 #[repr(u32)]

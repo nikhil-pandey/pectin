@@ -233,16 +233,6 @@ is_parallel_ib_flush(const nir_instr *instr)
    return (nir_intrinsic_access(nir_instr_as_intrinsic(instr)) & ACCESS_COHERENT) != 0;
 }
 
-static bool
-is_wg_barrier(const nir_instr *instr)
-{
-   if (instr->type != nir_instr_type_intrinsic)
-      return false;
-   const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-   return in->intrinsic == nir_intrinsic_barrier &&
-          nir_intrinsic_execution_scope(in) != SCOPE_NONE;
-}
-
 #include "mfcs_coarsen.h"
 
 /* Resume the same function, block and instruction walk as nir_foreach_*.
@@ -464,48 +454,28 @@ cs_dump(void *context, const char *path)
    }
 }
 
-static bool
-cs_create_step(void *context, uint8_t step)
+static struct mfcs_pipeline *
+cs_allocate_template(void *data)
 {
-   struct cs_creation *job = context;
-   struct mfcs_pipeline *p = job->pipeline;
-   const char *name = job->name;
-   switch (step) {
-   case CS_PIPELINE_NO_BACKEND:
-      snprintf(job->err, job->err_size, "mfcs: GPU back end not initialised");
-      break;
-   case CS_PIPELINE_ALLOCATE:
-      job->pipeline = calloc(1, sizeof(*p));
-      if (!job->pipeline)
-         snprintf(job->err, job->err_size, "out of memory");
-      return job->pipeline != NULL;
-   case CS_PIPELINE_IS_KERNEL:
-      return p->info.stage == MESA_SHADER_COMPUTE;
-   case CS_PIPELINE_WRONG_STAGE:
-      snprintf(job->err, job->err_size, "%s is not a kernel function", name);
-      break;
-   case CS_PIPELINE_RELEASE_SHADER:
-      ralloc_free(p->tmpl);
-      break;
-   case CS_PIPELINE_FREE:
-      free(p);
-      break;
-   case CS_PIPELINE_SCAN:
-      snprintf(p->name, sizeof(p->name), "%s", name);
-      break;
-   case CS_PIPELINE_PRINT_SHADER:
-      if (g_log && getenv("MFCS_LOG_NIR"))
-         nir_print_shader(p->tmpl, g_log);
-      break;
-   case CS_PIPELINE_LOG:
-      logf_("mfcs: pipeline %s: %u LLVM instructions, buffers 0x%x textures r 0x%x w 0x%x q 0x%x, "
-            "samplers 0x%x (+%u inline), %s", name, p->info.instructions, p->info.buffer_mask,
-            p->usage.tex_read_mask, p->usage.tex_write_mask, p->usage.tex_query_mask, p->usage.smp_mask,
-            p->info.inline_sampler_count, p->usage.retile_ok ? "re-tileable" : "fixed threadgroup shape");
-      break;
-   default: abort();
-   }
-   return true;
+   struct cs_creation *job = data;
+   job->pipeline = calloc(1, sizeof(*job->pipeline));
+   return job->pipeline;
+}
+
+static struct pectin_cs_template
+cs_template_fields(struct mfcs_pipeline *p)
+{
+   _Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(p->name) == 128, "compute stage and name");
+   return (struct pectin_cs_template){
+      p->name, p->tmpl, &p->usage, p->info.stage, p->info.instructions, p->info.buffer_mask, p->info.inline_sampler_count,
+   };
+}
+
+static void
+cs_print_template(void *shader)
+{
+   if (g_log && getenv("MFCS_LOG_NIR"))
+      nir_print_shader(shader, g_log);
 }
 
 static struct mfcs_pipeline *
@@ -517,8 +487,11 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
-   return pectin_cs_create(g_ok, &job, name, cs_dump, cs_create_step, &cs_analysis, cs_begin_translation, cs_end_translation)
-             ? job.pipeline : NULL;
+   static const struct pectin_cs_creation ops = {
+      .dump = cs_dump, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = cs_end_translation,
+      .fields = cs_template_fields, .analysis = &cs_analysis, .print = cs_print_template, .log = logf_,
+   };
+   return pectin_cs_create(g_ok, &job, name, err, err_size, &ops) ? job.pipeline : NULL;
 }
 
 struct mfcs_pipeline *
@@ -782,26 +755,6 @@ emit_wg_shared_barrier(nir_builder *b)
 
 #include "mfcs_imageblock.h"
 
-static bool
-cs_cleanup_pass(void *shader, uint8_t pass)
-{
-   nir_shader *s = shader;
-   bool progress = false;
-   switch (pass) {
-   case CS_LOWER_VARS_TO_SSA: NIR_PASS(_, s, nir_lower_vars_to_ssa); break;
-   case CS_COPY_PROP: NIR_PASS(progress, s, nir_opt_copy_prop); break;
-   case CS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
-   case CS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
-   case CS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
-   case CS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
-   case CS_CONVERT_TO_LCSSA: nir_convert_to_lcssa(s, true, true); break;
-   case CS_DIVERGENCE_ANALYSIS: nir_divergence_analysis(s); break;
-   case CS_REMOVE_DEAD_VARIABLES: NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL); break;
-   default: abort();
-   }
-   return progress;
-}
-
 static struct cs_scan_source
 cs_clone_for_divergence(struct cs_scan *scan, const nir_shader *tmpl)
 {
@@ -821,180 +774,6 @@ struct variant_context {
    struct cs_scan scan;
    char *err;
    size_t err_size;
-};
-
-/* A single pass borrows the job's workgroup context until all its graph
- * edits have finished. Divergence later uses it on a separate clone. */
-static struct wg_context *
-cs_workgroup(void *storage, bool entry)
-{
-   struct variant_context *ctx = storage;
-   ctx->scan.workgroup = (struct wg_context){
-      .shader = ctx->s, .impl = entry ? nir_shader_get_entrypoint(ctx->s) : NULL,
-   };
-   return &ctx->scan.workgroup;
-}
-
-static void
-cs_finish_hoist(void *storage, uint32_t shared)
-{
-   struct variant_context *ctx = storage;
-   ctx->s->info.shared_size = shared;
-   nir_progress(true, ctx->scan.workgroup.impl, nir_metadata_none);
-   NIR_PASS(_, ctx->s, nir_opt_dce);
-}
-
-static void
-cs_coarsen_failed(void *storage)
-{
-   const struct variant_context *ctx = storage;
-   const struct variant_key *key = ctx->key;
-   snprintf(ctx->lc.err, ctx->lc.err_size, "%s: workgroup coarsening failed (local %ux%ux%u)", ctx->p->name,
-            key->local[0], key->local[1], key->local[2]);
-}
-
-struct cs_guard {
-   nir_builder *builder;
-   nir_def *id, *limit;
-};
-_Static_assert(sizeof(struct cs_guard) == 24 && _Alignof(struct cs_guard) == 8 &&
-               offsetof(struct cs_guard, builder) == 0 && offsetof(struct cs_guard, id) == 8 &&
-               offsetof(struct cs_guard, limit) == 16, "cs_guard");
-
-static void
-cs_begin_guard(void *storage, struct cs_guard *out)
-{
-   struct wg_context *wg = cs_workgroup(storage, true);
-   nir_cf_extract(&wg->extracted, nir_before_impl(wg->impl), nir_after_impl(wg->impl));
-   nir_builder *b = &wg->at;
-   *b = nir_builder_at(nir_before_impl(wg->impl));
-   nir_def *id = nir_load_global_invocation_id(b, 32);
-   nir_def *limit = param(b, PARAM_GRID, 3);
-   if (!id || !limit)
-      abort();
-   *out = (struct cs_guard){ b, id, limit };
-}
-
-static void
-cs_finish_guard(void *storage, nir_def *predicate)
-{
-   struct variant_context *ctx = storage;
-   struct wg_context *wg = &ctx->scan.workgroup;
-   nir_push_if(&wg->at, predicate);
-   nir_cf_reinsert(&wg->extracted, wg->at.cursor);
-   nir_pop_if(&wg->at, NULL);
-   nir_progress(true, wg->impl, nir_metadata_none);
-}
-
-/* The Rust pass collects all original stores before emitting replacements. */
-static void
-cs_begin_flushes(void *storage)
-{
-   struct variant_context *ctx = storage;
-   nir_shader *s = ctx->s;
-   NIR_PASS(_, s, nir_opt_constant_folding);
-   NIR_PASS(_, s, nir_opt_algebraic);
-   nir_block *block = nir_start_block(nir_shader_get_entrypoint(s));
-   ctx->scan.walk = (struct shader_scan){ .block = block, .instruction = nir_block_first_instr(block) };
-}
-
-static nir_intrinsic_instr *
-cs_next_flush(void *storage)
-{
-   struct variant_context *ctx = storage;
-   nir_instr *instr;
-   while ((instr = scan_next_instruction(&ctx->scan.walk))) {
-      if (is_ib_flush(instr))
-         return nir_instr_as_intrinsic(instr);
-   }
-   return NULL;
-}
-
-static uint32_t
-cs_flush_slot(nir_intrinsic_instr *in)
-{
-   return nir_src_as_uint(in->src[0]);
-}
-
-static void
-cs_flush_input(void *storage, nir_intrinsic_instr *in, const struct fmt_desc *format, uint32_t slot,
-               uint32_t physical, struct pectin_ib_flush *out)
-{
-   struct variant_context *ctx = storage;
-   nir_builder *b = &ctx->scan.workgroup.at;
-   *b = nir_builder_at(nir_before_instr(&in->instr));
-   *out = (struct pectin_ib_flush){
-      .builder = sample_builder(b, &ctx->lc, format, slot),
-      .ops = &ib_ops,
-      .dst_size = in->src[1].ssa, .member = in->src[2].ssa,
-      .origin = in->src[3].ssa, .lod = in->src[4].ssa,
-      .format = nir_intrinsic_format(in),
-      .physical = physical, .width = ctx->lc.ib_w,
-      .base = ctx->p->info.imageblock_shared_base, .pixel_bytes = ctx->p->info.imageblock_pixel_bytes,
-      .coherent = is_parallel_ib_flush(&in->instr),
-   };
-}
-
-static void
-cs_remove_flush(nir_intrinsic_instr *in)
-{
-   nir_instr_remove(&in->instr);
-}
-
-enum { CS_FLUSH_EMPTY, CS_FLUSH_DONE, CS_FLUSH_MISSING, CS_FLUSH_UNSUPPORTED };
-
-static void
-cs_finish_flushes(void *storage, uint8_t result, uint32_t slot)
-{
-   struct variant_context *ctx = storage;
-   struct lower_ctx *lc = &ctx->lc;
-   if (result == CS_FLUSH_MISSING) {
-      snprintf(lc->err, lc->err_size, "texture %u (write): no texture bound or unsupported pixel format", slot);
-      lc->failed = true;
-   } else if (result == CS_FLUSH_UNSUPPORTED) {
-      snprintf(lc->err, lc->err_size, "imageblock flush: unsupported slice format");
-      lc->failed = true;
-   }
-   if (result != CS_FLUSH_DONE)
-      return;
-   nir_shader *s = ctx->s;
-   nir_progress(true, nir_shader_get_entrypoint(s), nir_metadata_none);
-   NIR_PASS(_, s, nir_lower_vars_to_ssa);
-   NIR_PASS(_, s, nir_opt_dce);
-   NIR_PASS(_, s, nir_remove_dead_variables, nir_var_function_temp, NULL);
-}
-
-struct pectin_cs_passes {
-   const struct wg_operations *workgroup;
-   const struct ib_hoist_ops *hoisting;
-   struct wg_context *(*context)(void *, bool);
-   void (*finish_hoist)(void *, uint32_t);
-   void (*coarsen_failed)(void *);
-   void (*guard)(void *, struct cs_guard *);
-   void (*finish_guard)(void *, nir_def *);
-   void (*flushes)(void *);
-   nir_intrinsic_instr *(*next)(void *);
-   uint32_t (*slot)(nir_intrinsic_instr *);
-   void (*input)(void *, nir_intrinsic_instr *, const struct fmt_desc *, uint32_t, uint32_t, struct pectin_ib_flush *);
-   void (*remove)(nir_intrinsic_instr *);
-   void (*finish_flushes)(void *, uint8_t, uint32_t);
-};
-
-_Static_assert(sizeof(struct pectin_cs_passes) == 104 && _Alignof(struct pectin_cs_passes) == 8 &&
-               offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8 &&
-               offsetof(struct pectin_cs_passes, context) == 16 && offsetof(struct pectin_cs_passes, finish_hoist) == 24 &&
-               offsetof(struct pectin_cs_passes, coarsen_failed) == 32 && offsetof(struct pectin_cs_passes, guard) == 40 &&
-               offsetof(struct pectin_cs_passes, finish_guard) == 48 && offsetof(struct pectin_cs_passes, flushes) == 56 &&
-               offsetof(struct pectin_cs_passes, next) == 64 && offsetof(struct pectin_cs_passes, slot) == 72 &&
-               offsetof(struct pectin_cs_passes, input) == 80 && offsetof(struct pectin_cs_passes, remove) == 88 &&
-               offsetof(struct pectin_cs_passes, finish_flushes) == 96,
-               "pectin_cs_passes");
-
-static const struct pectin_cs_passes cs_passes = {
-   .workgroup = &wg_ops, .hoisting = &hoist_ops, .context = cs_workgroup, .finish_hoist = cs_finish_hoist,
-   .coarsen_failed = cs_coarsen_failed, .guard = cs_begin_guard, .finish_guard = cs_finish_guard,
-   .flushes = cs_begin_flushes, .next = cs_next_flush, .slot = cs_flush_slot, .input = cs_flush_input,
-   .remove = cs_remove_flush, .finish_flushes = cs_finish_flushes,
 };
 
 #include "compute_pass.h"
@@ -1045,8 +824,9 @@ cs_next_variant(void *context, bool *compiled)
 }
 
 static bool
-cs_lower_variant(struct variant_context *ctx, uint32_t forbidden)
+cs_lower_variant(void *data, uint32_t forbidden)
 {
+   struct variant_context *ctx = data;
    struct variant *v = ctx->v;
    const struct variant_key *key = ctx->key;
    struct mfcs_pipeline *p = ctx->p;
@@ -1135,60 +915,15 @@ cs_compile_target(void *context, bool uneven)
    };
 }
 
-static bool
-cs_report_variant(struct variant_context *ctx, bool ok)
+static struct pectin_cs_entry
+cs_allocate_variant(void *context)
 {
-   struct variant *v = ctx->v;
-   struct mfcs_pipeline *p = ctx->p;
-   const struct variant_key *key = ctx->key;
-   v->ok = ok;
-   if (!v->ok) {
-      snprintf(ctx->err, ctx->err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name,
-               key->local[0], key->local[1], key->local[2]);
-      logf_("mfcs: %s", ctx->err);
-      return false;
-   }
-   logf_("mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s",
-         p->name, p->nvariants, key->local[0], key->local[1], key->local[2],
-         key->bounded ? " bounded" : "", key->coarsened ? " coarsened" : "",
-         key->ib_w, key->ib_h, v->cp.shared_size, v->nunits, v->cp.cs.qpu_count, v->uneven ? ", uneven loops" : "");
-   return true;
-}
-
-static bool
-cs_cache_step(void *context, uint8_t step, uint32_t argument)
-{
-   struct variant_context *ctx = context;
-   struct mfcs_pipeline *p = ctx->p;
-   switch (step) {
-   case CS_CACHE_PREVIOUS_FAILURE:
-      snprintf(ctx->err, ctx->err_size, "%s: this binding/threadgroup combination failed to compile earlier", p->name);
-      break;
-   case CS_CACHE_INSERT:
-      ctx->v = calloc(1, sizeof(*ctx->v));
-      if (!ctx->v)
-         return false;
-      ctx->v->key = *ctx->key;
-      ctx->v->next = p->variants;
-      p->variants = ctx->v;
-      p->nvariants = argument;
-      break;
-   case CS_CACHE_LOWER:
-      return cs_lower_variant(ctx, argument);
-   case CS_CACHE_DISCARD:
-      ralloc_free(ctx->s);
-      if (ctx->lc.failed)
-         logf_("mfcs: %s: %s", p->name, ctx->err);
-      else
-         logf_("mfcs: %s", ctx->err);
-      break;
-   case CS_CACHE_HAS_SHARED:
-      return ctx->s->info.shared_size > 0;
-   case CS_CACHE_COMPILE:
-      return cs_report_variant(ctx, argument != 0);
-   default: abort();
-   }
-   return true;
+   const struct variant_context *ctx = context;
+   struct variant *v = calloc(1, sizeof(*v));
+   if (!v)
+      return (struct pectin_cs_entry){0};
+   v->key = *ctx->key;
+   return (struct pectin_cs_entry){v, &v->next, &v->ok, &v->cp.shared_size, &v->nunits, &v->cp.cs.qpu_count};
 }
 
 static void *
@@ -1206,9 +941,9 @@ cs_free_variant(void *context)
 }
 
 static const struct pectin_cs_cache_ops cs_cache_ops = {
-   .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
+   .next = cs_next_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
-   .target = cs_compile_target, .open = cs_open_pass,
+   .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
 static struct pectin_cs_request
@@ -1216,7 +951,11 @@ cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct va
            char *err, size_t err_size, struct variant **output)
 {
    *ctx = (struct variant_context){.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
-   return (struct pectin_cs_request){ctx, &ctx->v, output, p->nvariants, p->exact_tex_mask, p->usage.tex_write_mask};
+   return (struct pectin_cs_request){
+      .context = ctx, .current = &ctx->v, .output = output, .head = &p->variants, .count = &p->nvariants,
+      .name = p->name, .error = err, .capacity = err_size, .failed = &ctx->lc.failed,
+      .exact = p->exact_tex_mask, .writes = p->usage.tex_write_mask,
+   };
 }
 
 static void
@@ -1287,23 +1026,15 @@ cs_shadow_hold(void *context, uint32_t index)
 }
 
 static void
-cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_result total)
+cs_finish_log(void *context, uint8_t step, uint32_t index, uint64_t us, const char *suffix)
 {
-   struct cs_submission *job = context;
+   const struct cs_submission *job = context;
    const struct mf_compute_dispatch *d = job->dispatch;
    const uint32_t *whole = job->plan->whole;
    switch (step) {
-   case CS_RECORD:
-      if (!total.ok)
-         snprintf(job->err, job->err_size,
-                  "%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group",
-                  job->pipeline->name, rp_last_kr(), total.slices, d->all_x, d->all_y, d->all_z,
-                  whole[0], whole[1], whole[2], total.us_per_wg);
-      break;
-
    case CS_LOG_DISPATCH:
       logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
-            whole[0], whole[1], whole[2], (unsigned long long)total.us, total.slices > job->plan->count ? " sliced" : "");
+            whole[0], whole[1], whole[2], (unsigned long long)us, suffix);
       break;
    case CS_LOG_TEXTURE: {
       const struct mfcs_texture *t = &job->bindings->textures[index];
@@ -1371,11 +1102,6 @@ static void
 cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *binding)
 {
    struct cs_submission *job = context;
-   if (!binding) {
-      const struct rp_unit *un = &job->variants[0]->units[unit];
-      snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
-      return;
-   }
    struct mf_texture_binding *tb = &job->dispatch->textures[unit];
    tb->surface = &job->shadows[slot].dst;
    rp_sampler_state(tb, binding->state);
@@ -1444,7 +1170,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    };
    struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
    static const struct pectin_cs_launch_ops ops = {
-      .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
+      .select_box = cs_select_box, .record_box = cs_record_box, .last_status = rp_last_kr, .log = cs_finish_log,
    };
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
@@ -1479,7 +1205,6 @@ _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the pa
 /* Rust drives the render visitors. Mesa owns the graph, variables and metadata. */
 _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
 
-enum { RP_KEEP_OUTPUT, RP_TEMP_OUTPUT, RP_CLEAR_WRITTEN };
 
 #define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
@@ -1611,19 +1336,6 @@ mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
  * Pack before publishing RP_X_DONE. Each compiler gets a private reader. */
-static bool
-rp_pack_template(struct rp_stage *stage)
-{
-   stage->options = stage->tmpl->options;
-   blob_init(&stage->packed);
-   nir_serialize(&stage->packed, stage->tmpl, false);
-   if (stage->packed.out_of_memory)
-      return false;
-   ralloc_free(stage->tmpl);
-   stage->tmpl = NULL;
-   return true;
-}
-
 static nir_shader *
 rp_clone_template(const struct rp_stage *stage)
 {
@@ -1722,12 +1434,6 @@ _Static_assert(sizeof(struct rp_disk_pair) == 1424 && _Alignof(struct rp_disk_pa
 _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
                "template stage identifiers and varying limit");
 
-struct rp_templates {
-   struct mfrp_pipeline *pipeline;
-   struct mf_air_varyings *vary;
-   const struct rp_disk_pair *pair;
-};
-
 struct rp_translate_context {
    struct mfrp_pipeline *pipeline;
    const struct mfrp_pipeline_desc *desc;
@@ -1757,88 +1463,6 @@ _Static_assert(sizeof(struct rp_air_cache) == 16 && _Alignof(struct rp_air_cache
                offsetof(struct rp_air_cache, device) == 0 && offsetof(struct rp_air_cache, digest) == 8,
                "AIR cache key");
 
-struct rp_serialized {
-   void *data;
-   size_t size;
-};
-_Static_assert(sizeof(struct rp_serialized) == 16 && _Alignof(struct rp_serialized) == 8 &&
-               offsetof(struct rp_serialized, data) == 0 && offsetof(struct rp_serialized, size) == 8,
-               "serialized AIR data");
-
-static bool
-rp_restore_template(void *data, uint8_t step)
-{
-   struct rp_templates *ctx = data;
-   struct mfrp_pipeline *p = ctx->pipeline;
-   const struct rp_disk_pair *pair = ctx->pair;
-   switch (step) {
-   case RP_TEMPLATE_COPY: {
-      const uint8_t *bytes = (const uint8_t *)(pair + 1);
-      blob_init(&p->vs.packed);
-      blob_init(&p->fs.packed);
-      blob_write_bytes(&p->vs.packed, bytes, pair->header.vs_size);
-      blob_write_bytes(&p->fs.packed, bytes + pair->header.vs_size, pair->header.fs_size);
-      return !p->vs.packed.out_of_memory && !p->fs.packed.out_of_memory;
-   }
-   case RP_TEMPLATE_CLONE:
-      p->vs.info = pair->vs;
-      p->fs.info = pair->fs;
-      ctx->vary->count = pair->header.varying_count;
-      p->vs.options = p->fs.options = mf_nir_options(&g_dev);
-      p->vs.tmpl = rp_clone_template(&p->vs);
-      p->fs.tmpl = rp_clone_template(&p->fs);
-      return p->vs.tmpl && p->fs.tmpl;
-   case RP_TEMPLATE_RESET:
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      memset(&p->vs.info, 0, sizeof(p->vs.info));
-      memset(&p->fs.info, 0, sizeof(p->fs.info));
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      ctx->vary->count = 0;
-      blob_finish(&p->vs.packed);
-      blob_finish(&p->fs.packed);
-      blob_init(&p->vs.packed);
-      blob_init(&p->fs.packed);
-      return true;
-   default: return false;
-   }
-}
-
-static bool
-rp_restore_pair(struct rp_translate_context *ctx, const struct rp_disk_pair *pair, uint8_t step)
-{
-   struct rp_templates templates = {ctx->pipeline, &ctx->vary, pair};
-   return rp_restore_template(&templates, step);
-}
-
-static void
-rp_packed_sizes(struct mfrp_pipeline *p, size_t sizes[2])
-{
-   sizes[0] = p->vs.packed.size;
-   sizes[1] = p->fs.packed.size;
-}
-
-static struct rp_serialized
-rp_serialize_pair(struct mfrp_pipeline *p, struct pectin_template_header header)
-{
-   struct rp_disk_pair pair;
-   pair.header = header;
-   /* Preserve the initialized object representations, including internal padding. */
-   memcpy(&pair.vs, &p->vs.info, sizeof(pair.vs));
-   memcpy(&pair.fs, &p->fs.info, sizeof(pair.fs));
-   struct blob data;
-   blob_init(&data);
-   blob_write_bytes(&data, &pair, sizeof(pair));
-   blob_write_bytes(&data, p->vs.packed.data, pair.header.vs_size);
-   blob_write_bytes(&data, p->fs.packed.data, pair.header.fs_size);
-   if (data.out_of_memory) {
-      blob_finish(&data);
-      return (struct rp_serialized){0};
-   }
-   /* blob_init uses realloc storage. Transfer it without an extra trim. */
-   return (struct rp_serialized){data.data, data.size};
-}
-
 /* A Metal render pipeline without a fragment function still tests and writes
  * depth and stencil and leaves the colour attachments alone. V3D always runs a
  * fragment shader, so it gets one that writes nothing, as v3dv does. */
@@ -1851,22 +1475,7 @@ rp_null_fs(struct mf_air_info *info)
    return b.shader;
 }
 
-/* rasterizationEnabled NO: the vertex function runs for what it writes to buffers. Every vertex is
- * put outside the view volume, so the binner drops the primitives. */
-static void
-rp_outside_view(nir_shader *vs)
-{
-   nir_function_impl *impl = nir_shader_get_entrypoint(vs);
-   nir_variable *pos = nir_find_variable_with_location(vs, nir_var_shader_out, VARYING_SLOT_POS);
-   if (!pos) {
-      pos = nir_variable_create(vs, nir_var_shader_out, glsl_vec4_type(), "air.position");
-      pos->data.location = VARYING_SLOT_POS;
-      vs->info.outputs_written |= VARYING_BIT_POS;
-   }
-   nir_builder b = nir_builder_at(nir_after_impl(impl));
-   nir_store_var(&b, pos, nir_imm_vec4(&b, -3.0f, -3.0f, -3.0f, 1.0f), 0xf);
-   nir_progress(true, impl, nir_metadata_control_flow);
-}
+#include "template_pass.h"
 
 static bool
 rp_float_input(const struct mfrp_pipeline *p, uint8_t loc)
@@ -1891,11 +1500,12 @@ struct rp_validation {
    struct pectin_shader_inputs stages;
    uint32_t samples, arguments[2];
    bool addresses[2];
+   const char *name;
 };
-_Static_assert(sizeof(struct rp_validation) == 36 && _Alignof(struct rp_validation) == 4 &&
+_Static_assert(sizeof(struct rp_validation) == 48 && _Alignof(struct rp_validation) == 8 &&
                offsetof(struct rp_validation, stages) == 0 && offsetof(struct rp_validation, samples) == 20 &&
-               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32,
-               "pipeline validation");
+               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32 &&
+               offsetof(struct rp_validation, name) == 40, "pipeline validation");
 
 static struct rp_validation
 rp_shader_inputs(const struct rp_translate_context *ctx)
@@ -1914,49 +1524,8 @@ rp_shader_inputs(const struct rp_translate_context *ctx)
    return (struct rp_validation){
       .stages = stages, .samples = p->samples,
       .arguments = {p->vs.info.arg_resource_count, p->fs.info.arg_resource_count},
-      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
+      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses}, .name = p->name,
    };
-}
-
-static bool
-rp_report_inputs(const struct rp_translate_context *ctx, struct pectin_input_status status)
-{
-   const struct mfrp_pipeline *p = ctx->pipeline;
-   const struct mfrp_pipeline_desc *d = ctx->desc;
-   char *err = ctx->err;
-   size_t err_size = ctx->err_size;
-   const unsigned i = status.index;
-   switch (status.error) {
-   case PECTIN_INPUT_READY:
-      return true;
-   case PECTIN_INPUT_WRONG_STAGES:
-      snprintf(err, err_size, "%s / %s are not a vertex and a fragment function", d->vs_name, d->fs_name);
-      break;
-   case PECTIN_INPUT_INDIRECT_RESOURCES:
-      snprintf(err, err_size, "%s: textures or addresses in an argument buffer", p->name);
-      break;
-   case PECTIN_INPUT_MISSING_COLOR:
-      snprintf(err, err_size, "%s reads colour attachment %u, which the pipeline does not have", d->fs_name, i);
-      break;
-   case PECTIN_INPUT_ALPHA_OUTPUTS:
-      snprintf(err, err_size, "%s: alpha to coverage with alpha to one and more than one colour output is not "
-               "supported", d->fs_name);
-      break;
-   case PECTIN_INPUT_MULTISAMPLE_FETCH:
-      snprintf(err, err_size, "%s reads colour attachments (framebuffer fetch) in a 4x multisampled pipeline, "
-               "which is not supported", d->fs_name);
-      break;
-   case PECTIN_INPUT_MISSING_DESCRIPTOR:
-      snprintf(err, err_size, "%s has [[stage_in]] attributes but the pipeline has no vertex descriptor", d->vs_name);
-      break;
-   case PECTIN_INPUT_UNSUPPORTED_FORMAT:
-      snprintf(err, err_size, "vertex attribute %u: format %u is not supported", i, d->attr[i].format);
-      break;
-   case PECTIN_INPUT_CONSTANT_STEP:
-      snprintf(err, err_size, "vertex attribute %u: constant step function is not supported", i);
-      break;
-   }
-   return false;
 }
 
 static void
@@ -2021,148 +1590,7 @@ rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
                                     d->vs_linked_count, false, &p->vs.info, &p->vs.tmpl, ctx->err, ctx->err_size };
 }
 
-static bool
-rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
-{
-   struct mfrp_pipeline *p = ctx->pipeline;
-   switch (step) {
-   case RP_TEMPLATE_HIT:
-      logf_("mfrp: AIR disk hit %s", p->name);
-      return true;
-   case RP_TEMPLATE_LOCK:
-      pthread_mutex_lock(&g_front_lock);
-      return true;
-   case RP_TEMPLATE_NULL_FRAGMENT:
-      p->fs.tmpl = rp_null_fs(&p->fs.info);
-      return p->fs.tmpl != NULL;
-   case RP_TEMPLATE_UNLOCK:
-      pthread_mutex_unlock(&g_front_lock);
-      return true;
-   case RP_TEMPLATE_STAGES_READY:
-      ctx->elapsed = rp_now_us() - ctx->start;
-      return p->vs.tmpl && p->fs.tmpl;
-   case RP_TEMPLATE_VALIDATE:
-   case RP_TEMPLATE_VALIDATE_VERTEX_ONLY:
-      p->vertex_only = step == RP_TEMPLATE_VALIDATE_VERTEX_ONLY;
-      if (p->vertex_only)
-         rp_outside_view(p->vs.tmpl);
-      return true;
-   case RP_TEMPLATE_INSPECT:
-      /* WindowServer can query these two flags before translation is published.
-       * Each is written once. Neither grants access to the rest of the stage. */
-      __atomic_store_n(&p->vs.read_only, !p->vs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
-      __atomic_store_n(&p->fs.read_only, !p->fs.tmpl->info.writes_memory, __ATOMIC_RELAXED);
-      return true;
-   case RP_TEMPLATE_RELEASE:
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      return true;
-   case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
-   case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
-   case RP_TEMPLATE_PACK_FAILED:
-      snprintf(ctx->err, ctx->err_size, "out of memory storing translated shader");
-      return true;
-   default: return false;
-   }
-}
-
-static uint64_t
-rp_translation_start(struct mfrp_pipeline *p)
-{
-   const uint64_t start = rp_now_us();
-   p->cacheable = false;
-   return start;
-}
-
 static const struct pectin_creation_ops rp_creation_ops;
-
-struct rp_create_context {
-   const struct mfrp_pipeline_desc *desc;
-   struct mfrp_pipeline_desc vertex_only;
-   struct mfrp_pipeline *pipeline;
-   char *err;
-   size_t err_size;
-};
-
-static struct pectin_template_source
-rp_create_source(void *data)
-{
-   const struct rp_create_context *ctx = data;
-   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
-   return (struct pectin_template_source){ctx->pipeline, ctx->desc, ctx->err, ctx->err_size};
-}
-
-static bool
-rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
-               const struct pectin_color_plan *plan)
-{
-   struct rp_create_context *ctx = data;
-   const struct mfrp_pipeline_desc *d = ctx->desc;
-   struct mfrp_pipeline *p = ctx->pipeline;
-   char *err = ctx->err;
-   size_t err_size = ctx->err_size;
-   switch (step) {
-   case RP_CREATE_VERTEX_ONLY:
-      ctx->vertex_only = *d;
-      ctx->vertex_only.fs_bitcode = NULL;
-      ctx->desc = &ctx->vertex_only;
-      return true;
-   case RP_CREATE_BAD_SAMPLES:
-      snprintf(err, err_size, "%u samples per pixel: V3D rasterises 1 or 4 (rasterSampleCount)", d->sample_count);
-      return true;
-   case RP_CREATE_ALLOCATE:
-      ctx->pipeline = p = calloc(1, sizeof(*p));
-      if (!p) {
-         snprintf(err, err_size, "out of memory");
-         return false;
-      }
-      snprintf(p->name, sizeof(p->name), "%s+%s", d->vs_name, d->fs_bitcode ? d->fs_name : "-");
-      pthread_mutex_init(&p->lock, NULL);
-      pthread_cond_init(&p->cond, NULL);
-      p->samples = samples->count;
-      p->ms.msaa = samples->msaa;
-      p->topology_class = d->topology_class;
-      p->ms.alpha_to_coverage = samples->coverage;
-      p->ms.alpha_to_one = d->alpha_to_one != 0;
-      p->ms.logic_op = d->logic_op;
-      p->opengl = d->opengl;
-      p->has_sample_mask = samples->mask;
-      p->sample_mask = d->sample_mask;
-      p->sample_coverage = d->sample_coverage;
-      return true;
-   case RP_CREATE_COLORS: {
-      if (plan->error != PECTIN_COLOR_OK) {
-         const unsigned i = plan->failed;
-         if (plan->error == PECTIN_COLOR_FORMAT)
-            snprintf(err, err_size, "colour attachment %u: pixel format %u is not supported as a render target", i,
-                     d->color[i].pixel_format);
-         else if (plan->error == PECTIN_COLOR_XR)
-            snprintf(err, err_size, "BGR10_XR requires single-sample colour 0 without fixed blending or alpha-to-one");
-         else
-            snprintf(err, err_size, "colour attachment %u: unknown blend factor or operation", i);
-         return false;
-      }
-      p->nrt = plan->count;
-      p->ms.software_blend = plan->software;
-      memcpy(p->color, plan->colors, sizeof(plan->colors));
-      memcpy(p->rt_fmt, plan->formats, sizeof(plan->formats));
-      memcpy(p->ms.blend, plan->blends, sizeof(plan->blends));
-      memcpy(p->layout, d->layout, sizeof(p->layout));
-      return true;
-   }
-   case RP_CREATE_REJECT_LINKED:
-      snprintf(err, err_size, "linked functions are not taken with deferred translation");
-      return true;
-   case RP_CREATE_FREE:
-      free(p);
-      return true;
-   case RP_CREATE_DESTROY:
-      logf_("mfrp: pipeline %s refused: %s", p->name, err);
-      return true;
-   default: return false;
-   }
-}
 
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
@@ -2172,8 +1600,7 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
-   struct rp_create_context ctx = { .desc = d, .err = err, .err_size = err_size };
-   return pectin_render_create(d, &ctx, &rp_creation_ops);
+   return pectin_render_create(d, err, err_size, &rp_creation_ops);
 }
 
 void
@@ -2240,11 +1667,11 @@ rp_deserialize_fragment(void *data, const uint8_t *bytes, size_t n)
    ctx->stage.tmpl = nir_deserialize(NULL, ctx->p->fs.options, &reader);
 }
 
-static struct rp_serialized
-rp_packed_fragment(void *data)
+static struct rp_template_stage
+rp_fragment_stage(void *data)
 {
-   const struct rp_fragment *ctx = data;
-   return (struct rp_serialized){ctx->stage.packed.data, ctx->stage.packed.size};
+   struct rp_fragment *ctx = data;
+   return (struct rp_template_stage){&ctx->stage, &ctx->stage.packed};
 }
 
 static bool
@@ -2266,14 +1693,6 @@ rp_fragment_step(void *data, uint8_t step)
    case RP_FS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
    case RP_FS_ALGEBRAIC: NIR_PASS(progress, s, nir_opt_algebraic); break;
    case RP_FS_CSE: NIR_PASS(progress, s, nir_opt_cse); break;
-   case RP_FS_PACK:
-      return rp_pack_template(stage);
-   case RP_FS_STORE:
-      stage->tmpl = rp_clone_template(stage);
-      break;
-   case RP_FS_FINISH:
-      blob_finish(&stage->packed);
-      break;
    }
    return progress;
 }
@@ -2373,11 +1792,9 @@ struct rp_compile_job {
    struct rp_cs_job coordinate;
    pthread_t coordinate_thread;
    struct rp_vs_job vertex;
-   uint64_t start, fs_us, vs_us, t0;
+   uint64_t fs_us, t0;
    struct rp_fragment fragment;
    nir_builder attributes;
-   nir_variable *point_size, *position, *stencil;
-   unsigned point_bits;
 };
 
 static struct pectin_fragment_target
@@ -2395,117 +1812,7 @@ rp_fragment_target(void *storage, bool layered)
    };
 }
 
-struct rp_attribute_input {
-   struct pectin_nir_alu alu;
-   nir_def *value;
-};
-
-_Static_assert(sizeof(struct rp_attribute_input) == 24 && _Alignof(struct rp_attribute_input) == 8 &&
-               offsetof(struct rp_attribute_input, alu) == 0 && offsetof(struct rp_attribute_input, value) == 16,
-               "rp_attribute_input");
-
-static bool
-rp_begin_point(void *storage, struct rp_attribute_input *input)
-{
-   struct rp_compile_job *job = storage;
-   nir_variable *ps = nir_find_variable_with_location(job->vs, nir_var_shader_out, VARYING_SLOT_PSIZ);
-   nir_variable *pos = nir_find_variable_with_location(job->vs, nir_var_shader_out, VARYING_SLOT_POS);
-   if (!ps || !pos || !glsl_type_is_scalar(ps->type) || glsl_get_vector_elements(pos->type) != 4 ||
-       glsl_get_bit_size(pos->type) != 32)
-      return false;
-   job->point_size = ps;
-   job->position = pos;
-   job->attributes = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(job->vs)));
-   nir_builder *b = &job->attributes;
-   nir_def *size = nir_load_var(b, ps);
-   if (!size)
-      abort();
-   job->point_bits = size->bit_size;
-   if (job->point_bits != 32)
-      size = nir_f2f32(b, size);
-   if (!size)
-      abort();
-   *input = (struct rp_attribute_input){ nir_alu_builder(b), size };
-   return true;
-}
-
-static nir_def *
-rp_store_point_size(void *storage, nir_def *size)
-{
-   struct rp_compile_job *job = storage;
-   nir_builder *b = &job->attributes;
-   const unsigned bits = job->point_bits;
-   nir_store_var(b, job->point_size, bits != 32 ? nir_f2fN(b, size, bits) : size, 0x1);
-   nir_def *position = nir_load_var(b, job->position);
-   if (!position)
-      abort();
-   return position;
-}
-
-static void
-rp_store_position(void *storage, nir_def *position)
-{
-   struct rp_compile_job *job = storage;
-   nir_store_var(&job->attributes, job->position, position, 0xf);
-   nir_progress(true, job->attributes.impl, nir_metadata_control_flow);
-}
-
-static bool
-rp_begin_stencil(void *storage, bool discard, struct rp_attribute_input *input)
-{
-   struct rp_compile_job *job = storage;
-   job->stencil = nir_find_variable_with_location(job->fs, nir_var_shader_out, FRAG_RESULT_STENCIL);
-   if (!discard || !job->stencil)
-      return false;
-   job->attributes = nir_builder_at(nir_after_impl(nir_shader_get_entrypoint(job->fs)));
-   nir_builder *b = &job->attributes;
-   nir_def *value = nir_load_var(b, job->stencil);
-   if (!value)
-      abort();
-   *input = (struct rp_attribute_input){ nir_alu_builder(b), value };
-   return true;
-}
-
-static void
-rp_finish_stencil(void *storage, nir_def *discard, const uint8_t actions[2][2])
-{
-   struct rp_compile_job *job = storage;
-   nir_shader *fs = job->fs;
-   if (discard) {
-      nir_demote_if(&job->attributes, discard);
-      fs->info.fs.uses_discard = true;
-   }
-   nir_foreach_shader_out_variable_safe(out, fs) {
-      const uint8_t action = actions[out == job->stencil][out->data.location == FRAG_RESULT_SAMPLE_MASK];
-      if (action == RP_KEEP_OUTPUT)
-         continue;
-      out->data.mode = nir_var_shader_temp;
-      if (action == RP_CLEAR_WRITTEN)
-         fs->info.outputs_written &= ~BITFIELD64_BIT(out->data.location);
-   }
-   nir_progress(true, nir_shader_get_entrypoint(fs), nir_metadata_control_flow);
-   nir_fixup_deref_modes(fs);
-   NIR_PASS(_, fs, nir_lower_global_vars_to_local);
-   NIR_PASS(_, fs, nir_lower_vars_to_ssa);
-}
-
-struct pectin_attribute_ops {
-   bool (*point)(void *, struct rp_attribute_input *);
-   nir_def *(*size)(void *, nir_def *);
-   void (*position)(void *, nir_def *);
-   bool (*stencil)(void *, bool, struct rp_attribute_input *);
-   void (*finish)(void *, nir_def *, const uint8_t [2][2]);
-};
-
-_Static_assert(sizeof(struct pectin_attribute_ops) == 40 && _Alignof(struct pectin_attribute_ops) == 8 &&
-               offsetof(struct pectin_attribute_ops, point) == 0 && offsetof(struct pectin_attribute_ops, size) == 8 &&
-               offsetof(struct pectin_attribute_ops, position) == 16 && offsetof(struct pectin_attribute_ops, stencil) == 24 &&
-               offsetof(struct pectin_attribute_ops, finish) == 32, "pectin_attribute_ops");
-
-static const struct pectin_attribute_ops rp_attribute_ops = {
-   .point = rp_begin_point, .size = rp_store_point_size, .position = rp_store_position,
-   .stencil = rp_begin_stencil, .finish = rp_finish_stencil,
-};
+#include "attribute_pass.h"
 
 struct rp_fragment_source {
    void *context;
@@ -2549,22 +1856,24 @@ struct pectin_fragment_ops {
    void (*rewrite)(void *, nir_intrinsic_instr *, uint32_t);
    struct rp_air_cache (*digest)(void *);
    void (*deserialize)(void *, const uint8_t *, size_t);
-   struct rp_serialized (*packed)(void *);
+   struct rp_template_stage (*stage)(void *);
    void (*open)(void *, uint8_t, struct pectin_nir_pass *);
+   const struct rp_template_storage *storage;
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 72 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 80 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
                offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
                offsetof(struct pectin_fragment_ops, rewrite) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
-               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56 &&
-               offsetof(struct pectin_fragment_ops, open) == 64,
+               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, stage) == 56 &&
+               offsetof(struct pectin_fragment_ops, open) == 64 && offsetof(struct pectin_fragment_ops, storage) == 72,
                "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
    .release = rp_release_fields, .rewrite = rp_rewrite_buffer,
-   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
+   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment,
+   .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
 };
 
 static void
@@ -2576,22 +1885,13 @@ rp_vertex_prepared(void *storage)
    job->ms.clip_distances = job->vs->info.clip_distance_array_size;
 }
 
-static void
-rp_vertex_mismatch(void *storage)
-{
-   const struct rp_compile_job *job = storage;
-   logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
-         job->p->name, job->v->serial);
-}
-
 static struct pectin_vertex_target
 rp_vertex_target(void *storage)
 {
    struct rp_compile_job *job = storage;
    return (struct pectin_vertex_target){
       .stages = {&g_dev, &job->vs, &job->coordinate.cs, &job->vertex.out, &job->v->rp, g_log},
-      .coordinate = &job->coordinate.work, .start = &job->start,
-      .prepared = rp_vertex_prepared, .mismatch = rp_vertex_mismatch,
+      .coordinate = &job->coordinate.work, .prepared = rp_vertex_prepared,
    };
 }
 
@@ -2636,15 +1936,11 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 }
 
 static bool
-rp_compile_step(void *context, uint8_t step, uint8_t primitive)
+rp_compile_step(void *context, uint8_t step)
 {
    struct rp_compile_job *job = context;
    struct mfrp_pipeline *p = job->p;
    switch (step) {
-   case RP_CLEAN_XR:
-      NIR_PASS(_, job->fs, nir_opt_dce);
-      NIR_PASS(_, job->fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
-      break;
    case RP_VALIDATE_FS:
       job->fs->info.num_textures = 0;
       job->fs->info.num_images = 0;
@@ -2652,7 +1948,6 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       break;
    case RP_CLONE_VS:
       job->vs = rp_clone_template(&p->vs);
-      NIR_PASS(_, job->vs, nir_lower_returns);
       break;
    case RP_PREPARE_VS:
       job->vs->info.num_textures = 0;
@@ -2674,7 +1969,6 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
    case RP_JOIN_VS:
       pthread_join(job->vertex.t, NULL);
       return job->vertex.work.ok;
-   case RP_STOP_VS_TIMER: job->vs_us = rp_now_us() - job->start; break;
    default: return false;
    }
    return true;
@@ -2696,49 +1990,17 @@ rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
    };
 }
 
-static void
-rp_report_compile(void *storage, uint8_t result)
+static struct pectin_compile_stats
+rp_compile_stats(const void *storage)
 {
    const struct rp_compile_job *job = storage;
-   struct mfrp_pipeline *p = job->p;
-   struct rp_variant *v = job->v;
-   const struct rp_key *key = &v->key;
-   const uint64_t t0 = job->t0;
-   switch (result) {
-   case RP_INVALID_XR:
-      snprintf(v->err, sizeof(v->err), "BGR10_XR requires a floating RGB or RGBA colour");
-      return;
-   case RP_LOWER_FAILED:
-      logf_("mfrp: %s: %s", p->name, v->err);
-      return;
-   case RP_COMPILE_FAILED:
-   case RP_LAYER_FAILED:
-      snprintf(v->err, sizeof(v->err), "%s: %s", p->name, result == RP_LAYER_FAILED
-               ? "V3D compile of the layered vertex stage failed" : "V3D compile failed");
-      logf_("mfrp: %s", v->err);
-      return;
-   case RP_LAYERED:
-      logf_("mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)", p->name,
-            v->serial, key->points ? " (points)" : "", v->rp.vs.qpu_count, v->rp.gs.qpu_count,
-            key->layer_prim == 1 ? "points" : key->layer_prim == 2 ? "lines" : "triangles", v->rp.fs.qpu_count,
-            (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job->fs_us / 1000));
-      return;
-   }
-   logf_("mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units "
-         "(%llu ms: FS %llu, CS %llu alongside, VS %llu%s)", p->name, v->serial, key->points ? " (points)" : "",
-         v->rp.vs.qpu_count,
-         result == RP_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
-         (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job->fs_us / 1000),
-         (unsigned long long)(job->coordinate.work.elapsed / 1000),
-         (unsigned long long)((result == RP_PARALLEL ? job->vertex.work.elapsed : job->vs_us) / 1000),
-         result == RP_PARALLEL ? " alongside" : "");
-}
-
-static void
-rp_translating_locked(struct mfrp_pipeline *p)
-{
-   p->xlate = RP_X_RUNNING;
-   p->runner = pthread_self();
+   const struct rp_variant *v = job->v;
+   return (struct pectin_compile_stats){
+      .start = job->t0, .fragment = job->fs_us,
+      .coordinate = job->coordinate.work.elapsed, .parallel = job->vertex.work.elapsed,
+      .vs = v->rp.vs.qpu_count, .gs = v->rp.gs.qpu_count, .fs = v->rp.fs.qpu_count,
+      .spill = v->rp.spill_size_per_thread, .units = v->nunits,
+   };
 }
 
 /* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
@@ -2772,72 +2034,22 @@ rp_allocate_variant(const struct rp_key *key, uint8_t state)
    return v;
 }
 
-struct rp_variant_request {
-   struct mfrp_pipeline *p;
-   const struct rp_key *key;
-   struct rp_variant *v;
-   char *err;
-   size_t err_size;
-   uint64_t wait_start;
-};
-
-_Static_assert(sizeof(struct rp_variant_request) == 48 && _Alignof(struct rp_variant_request) == 8 &&
-               offsetof(struct rp_variant_request, p) == 0 &&
-               offsetof(struct rp_variant_request, key) == 8 &&
-               offsetof(struct rp_variant_request, v) == 16 &&
-               offsetof(struct rp_variant_request, err) == 24 &&
-               offsetof(struct rp_variant_request, err_size) == 32 &&
-               offsetof(struct rp_variant_request, wait_start) == 40, "rp_variant_request");
-
-static bool
-rp_check_variant(const struct rp_variant_request *job)
+/* The native runner identity and QoS override must stay paired across a wait.
+ * A null variant selects the translator that owns the entire pipeline. */
+static void
+rp_claim_runner(struct mfrp_pipeline *p, struct rp_variant *v)
 {
-   const struct rp_variant *v = job->v;
-   if (!v->ok)
-      snprintf(job->err, job->err_size, "%s", v->err[0] ? v->err : "variant failed to compile");
-   return v->ok;
+   if (v)
+      v->runner = pthread_self();
+   else
+      p->runner = pthread_self();
 }
 
-static bool
-rp_variant_step(void *data, uint8_t step)
+static uint8_t
+rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
 {
-   struct rp_variant_request *job = data;
-   struct mfrp_pipeline *p = job->p;
-   struct rp_variant *v = job->v;
-   switch (step) {
-   case RP_TAKE_VARIANT:
-      v->state = RP_V_COMPILING;
-      v->runner = pthread_self();
-      return true;
-   case RP_RELEASE_VARIANT:
-      v->state = RP_V_DONE;
-      v->ok = false;
-      snprintf(v->err, sizeof(v->err), "%s: released before it was compiled", p->name);
-      return true;
-   case RP_BEGIN_WAIT:
-      job->wait_start = rp_now_us();
-      return true;
-   case RP_WAIT_VARIANT:
-      rp_wait_locked(p, v->runner);
-      return v->state == RP_V_DONE;
-   case RP_END_WAIT:
-      logf_("mfrp: %s: waited %llu ms for its compile", p->name,
-            (unsigned long long)((rp_now_us() - job->wait_start) / 1000));
-      return true;
-   case RP_UNLOCK_PIPELINE:
-      pthread_mutex_unlock(&p->lock);
-      return true;
-
-   case RP_RELOCK_PIPELINE:
-      pthread_mutex_lock(&p->lock);
-      return true;
-   case RP_CHECK_VARIANT:
-      return rp_check_variant(job);
-   case RP_VARIANT_OOM:
-      snprintf(job->err, job->err_size, "out of memory");
-      return false;
-   default: abort();
-   }
+   rp_wait_locked(p, v ? v->runner : p->runner);
+   return p->xlate;
 }
 
 /* ---- background compiles ---------------------------------------------------- */
@@ -2901,12 +2113,6 @@ rp_allocate_job(struct mfrp_pipeline *p)
 }
 
 static void
-rp_no_compile_thread(struct mfrp_pipeline *p, bool variant)
-{
-   logf_("mfrp: %s: no compile thread, %s at its first draw", p->name, variant ? "compiled" : "translated");
-}
-
-static void
 rp_free_job(struct rp_job *job)
 {
    free(job);
@@ -2914,53 +2120,11 @@ rp_free_job(struct rp_job *job)
 
 /* ---- deferred translation ------------------------------------------------ */
 
-struct rp_translation {
-   struct mfrp_pipeline *p;
-   char err[256];
-};
-
-_Static_assert(sizeof(struct rp_translation) == 264 && _Alignof(struct rp_translation) == 8 &&
-               offsetof(struct rp_translation, p) == 0 &&
-               offsetof(struct rp_translation, err) == 8, "rp_translation");
-
-static bool
-rp_translation_step(void *data, uint8_t step)
+static void
+rp_discard_templates(struct mfrp_pipeline *p, const char *error)
 {
-   struct rp_translation *job = data;
-   struct mfrp_pipeline *p = job->p;
-   switch (step) {
-   case RP_DISCARD_TEMPLATES:
-      logf_("mfrp: pipeline %s refused: %s", p->name, job->err);
-      ralloc_free(p->vs.tmpl);
-      ralloc_free(p->fs.tmpl);
-      p->vs.tmpl = p->fs.tmpl = NULL;
-      return true;
-   case RP_PUBLISH_FAILURE:
-   case RP_PUBLISH_SUCCESS:
-      pthread_mutex_lock(&p->lock);
-      p->xlate = step == RP_PUBLISH_SUCCESS ? RP_X_DONE : RP_X_FAILED;
-      if (step == RP_PUBLISH_FAILURE)
-         snprintf(p->xlate_err, sizeof(p->xlate_err), "%s", job->err[0] ? job->err : "the AIR does not translate");
-      pthread_cond_broadcast(&p->cond);
-      pthread_mutex_unlock(&p->lock);
-      return true;
-
-   default: abort();
-   }
-}
-
-static uint8_t
-rp_advance_translation(void *data, uint8_t action)
-{
-   struct mfrp_pipeline *p = data;
-   if (action == RP_RUN) {
-      rp_translating_locked(p);
-   } else if (action == RP_RESET) {
-      p->xlate = RP_X_PENDING;
-   } else {
-      rp_wait_locked(p, p->runner);
-   }
-   return p->xlate;
+   rp_creation_refused(p, error);
+   rp_release_templates(p);
 }
 
 static bool
@@ -2991,83 +2155,37 @@ rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipel
    return (struct rp_air_cache){&g_dev, ctx->pipeline->digest};
 }
 
-static struct pectin_fresh_pipeline
-rp_fresh_pipeline(void *data)
-{
-   const struct rp_create_context *ctx = data;
-   struct mfrp_pipeline *p = ctx->pipeline;
-   return (struct pectin_fresh_pipeline){p, &p->refs, &p->dname, &p->dconst};
-}
-
-static struct mfrp_pipeline_desc *
-rp_reserve_descriptor(void *data, bool valid)
-{
-   const struct rp_create_context *ctx = data;
-   struct mfrp_pipeline *p = ctx->pipeline;
-   if (valid)
-      p->ddesc = malloc(sizeof(*p->ddesc));
-   if (!p->ddesc)
-      snprintf(ctx->err, ctx->err_size, "out of memory");
-   return p->ddesc;
-}
-
-/* The translation context, shaders and key stay live only for the duration
- * of the corresponding synchronous operations. No graph is published here. */
-struct pectin_template_ops {
-   uint64_t (*begin)(struct mfrp_pipeline *);
-   bool (*apply)(struct rp_translate_context *, uint8_t);
-   struct rp_air_cache (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
-   bool (*restore)(struct rp_translate_context *, const struct rp_disk_pair *, uint8_t);
-   void (*release)(void *);
-   void (*sizes)(struct mfrp_pipeline *, size_t [2]);
-   struct rp_serialized (*serialize)(struct mfrp_pipeline *, struct pectin_template_header);
-   struct rp_validation (*inputs)(const struct rp_translate_context *);
-   bool (*float_input)(const struct mfrp_pipeline *, uint8_t);
-   void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t);
-   bool (*report)(const struct rp_translate_context *, struct pectin_input_status);
-   struct rp_inspection (*inspect)(struct mfrp_pipeline *);
-   void (*hash)(const struct mfrp_pipeline_desc *, uint8_t [32]);
-   pectin_next_texture next_texture;
-   void (*publish)(const struct rp_translate_context *, const struct pectin_texture_usage *,
-                   const struct pectin_texture_usage *, const struct pectin_texture_usage *);
-   struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
-};
-_Static_assert(sizeof(struct pectin_template_ops) == 128 && _Alignof(struct pectin_template_ops) == 8 &&
-               offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
-               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, restore) == 24 &&
-               offsetof(struct pectin_template_ops, release) == 32 && offsetof(struct pectin_template_ops, sizes) == 40 &&
-               offsetof(struct pectin_template_ops, serialize) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
-               offsetof(struct pectin_template_ops, float_input) == 64 &&
-               offsetof(struct pectin_template_ops, append) == 72 && offsetof(struct pectin_template_ops, report) == 80 &&
-               offsetof(struct pectin_template_ops, inspect) == 88 && offsetof(struct pectin_template_ops, hash) == 96 &&
-               offsetof(struct pectin_template_ops, next_texture) == 104 && offsetof(struct pectin_template_ops, publish) == 112 &&
-               offsetof(struct pectin_template_ops, stage) == 120, "template operations");
-
 static const struct pectin_template_ops rp_template_ops = {
-   .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
-   .restore = rp_restore_pair, .release = free,
-   .sizes = rp_packed_sizes, .serialize = rp_serialize_pair, .inputs = rp_shader_inputs,
+   .begin = rp_template_fields, .lock = rp_lock_frontend, .digest = rp_disk_digest,
+   .storage = &rp_template_storage_ops, .position = rp_vertex_position,
+   .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
-   .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
+   .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
    .next_texture = next_texture, .publish = rp_publish_masks, .stage = rp_air_stage,
+   .unlock = rp_unlock_frontend, .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
+   .release = rp_release_templates, .now = rp_now_us, .log = logf_,
 };
 
 static const struct pectin_creation_ops rp_creation_ops = {
-   .lifetime = &rp_lifetime_ops, .apply = rp_create_step, .fresh = rp_fresh_pipeline,
-   .reserve = rp_reserve_descriptor,
-   .source = rp_create_source, .templates = &rp_template_ops,
+   .lifetime = &rp_lifetime_ops, .allocate = rp_allocate_pipeline, .colors = rp_set_pipeline_colors,
+   .reserve = rp_allocate_descriptor, .count_translation = rp_count_translation,
+   .refused = rp_creation_refused, .templates = &rp_template_ops,
 };
 
 static struct pectin_pipeline_fields
 rp_pipeline_fields(struct mfrp_pipeline *p)
 {
-   return (struct pectin_pipeline_fields){&p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants};
+   _Static_assert(sizeof(p->xlate_err) == 256, "pipeline error capacity");
+   return (struct pectin_pipeline_fields){
+      &p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants, p->name, p->xlate_err,
+   };
 }
 
 static struct pectin_variant_fields
 rp_variant_fields(struct rp_variant *v)
 {
-   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial};
+   _Static_assert(sizeof(v->err) == 256, "variant error capacity");
+   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial, v->err};
 }
 
 static void
@@ -3080,7 +2198,7 @@ static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
    .active = rp_active_cpus, .start = rp_start_compile_worker,
    .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant, .pipeline = rp_pipeline_fields,
-   .log = rp_no_compile_thread, .free = rp_free_job,
+   .log = logf_, .free = rp_free_job,
    .variant = rp_variant_fields, .notify = rp_notify_compiled,
    .lock_refs = rp_lock_refs, .unlock_refs = rp_unlock_refs,
 };
@@ -3155,9 +2273,12 @@ mfrp_can_join(struct mfrp_pipeline *p)
 {
    pthread_mutex_lock(&p->lock);
    /* Translation writes stage fields outside the lock until publication. */
-   const bool ok = p->xlate == RP_X_DONE &&
-                   pectin_render_can_join(p->qc_fixed_position, mfrp_pipeline_writes_memory(p),
-                                          p->vs.tex_mask, p->fs.tex_mask);
+   bool ok = false;
+   if (p->xlate == RP_X_DONE) {
+      const bool vertex = __atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED);
+      const bool fragment = __atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
+      ok = pectin_render_can_join(p->qc_fixed_position, vertex, fragment, p->vs.tex_mask, p->fs.tex_mask);
+   }
    pthread_mutex_unlock(&p->lock);
    return ok;
 }
@@ -3179,6 +2300,7 @@ rp_variant_shader(const struct mfrp_pipeline *p)
       .io = rp_shader_io(p), .topology = p->topology_class, .vertex_only = p->vertex_only,
       .vs_tex = p->vs.tex_mask, .vs_smp = p->vs.smp_mask, .fs_tex = p->fs.tex_mask, .fs_smp = p->fs.smp_mask,
       .tmu_tex = p->fs.tmu_tex_mask, .tmu_smp = p->fs.tmu_smp_mask, .texture_samplers = p->fs.tmu_tex_smp,
+      .name = p->name,
    };
 }
 
@@ -3217,36 +2339,18 @@ rp_variant_values(struct mfrp_pipeline *p, const struct mfrp_draw_state *st)
    };
 }
 
-static void
-rp_variant_error(const struct mfrp_pipeline *p, char *err, size_t err_size, bool fragment,
-                 const struct pectin_pass_diagnostic *reason, uint8_t primitive)
+static const struct mfrp_pipeline_desc *
+rp_worker_descriptor(const struct mfrp_pipeline *p)
 {
-   if (reason)
-      snprintf(err, err_size, "%s: %s %s", p->name, fragment ? "fragment" : "vertex", reason->text);
-   else
-      snprintf(err, err_size, "primitive type %u is not supported", primitive);
-}
-
-static struct pectin_template_source
-rp_worker_source(void *data)
-{
-   struct rp_translation *job = data;
-   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
-   return (struct pectin_template_source){job->p, job->p->ddesc, job->err, sizeof(job->err)};
-}
-
-static void
-rp_translation_error(const struct mfrp_pipeline *p, char *err, size_t err_size)
-{
-   snprintf(err, err_size, "%s", p->xlate_err);
+   rp_count_translation();
+   return p->ddesc;
 }
 
 /* Polling can inspect the published list and enqueue a copy of a missing
  * key. It has no access to the compiler, wait or translation callbacks. */
 static const struct pectin_variant_lookup rp_variant_lookup = {
    .jobs = &rp_pipeline_jobs, .shader = rp_variant_shader, .stages = rp_variant_stages,
-   .half_to_float = _mesa_half_to_float, .config = rp_variant_config, .report = rp_variant_error,
-   .check = rp_check_variant,
+   .half_to_float = _mesa_half_to_float, .config = rp_variant_config,
 };
 
 static const struct pectin_lender_ops rp_lenders = {
@@ -3256,10 +2360,10 @@ static const struct pectin_lender_ops rp_lenders = {
 
 static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
-   .values = rp_variant_values, .request = rp_variant_step,
-   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .report_compile = rp_report_compile,
-   .advance = rp_advance_translation, .source = rp_worker_source,
-   .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
+   .values = rp_variant_values, .claim = rp_claim_runner,
+   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
+   .wait = rp_wait_runner, .descriptor = rp_worker_descriptor,
+   .discard = rp_discard_templates, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 
@@ -3278,12 +2382,7 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
       snprintf(err, err_size, "draw without a pipeline");
       return -1;
    }
-   pthread_mutex_lock(&p->lock);
-   const uint8_t translation = p->xlate;
-   if (translation == RP_X_FAILED)
-      snprintf(err, err_size, "%s", p->xlate_err);
-   pthread_mutex_unlock(&p->lock);
-   return pectin_pipeline_ready(&rp_variant_lookup, p, translation, st, err, err_size);
+   return pectin_pipeline_ready(&rp_variant_lookup, p, st, err, err_size);
 }
 
 /* ---- passes ---------------------------------------------------------------- */
@@ -3488,30 +2587,6 @@ shadow_cache_mip(const struct mf_surface *rt, const struct mfcs_texture *root, u
       .root = root, .format = rt->format, .handle = rt->bo->handle,
    };
 }
-
-static void
-shadow_tfu_report(const struct pectin_shadow_copy *copy, uint8_t failure, uint32_t level, uint32_t width, uint32_t height)
-{
-   switch (failure) {
-   case SHADOW_SYNC_FAILED:
-      snprintf(copy->error, copy->capacity, "mip chain source cache sync failed (%ux%u, format %u)",
-               width, height, copy->format);
-      break;
-   case SHADOW_LEVEL_FAILED:
-      snprintf(copy->error, copy->capacity, "mip level %u copy for sampling failed (%ux%u, format %u)",
-               level, width, height, copy->format);
-      break;
-   case SHADOW_BASE_FAILED:
-      snprintf(copy->error, copy->capacity, "texture copy for sampling failed (%ux%u, format %u)",
-               width, height, copy->format);
-      break;
-   default: abort();
-   }
-}
-
-static const struct pectin_tfu_ops shadow_tfu_ops = {
-   .queue = &rp_queue, .report = shadow_tfu_report,
-};
 
 void
 mfcs_invalidate_bo(uint32_t handle)
@@ -3998,7 +3073,7 @@ rp_copy_cursor(void *data)
 
 static const struct pectin_copy_ops rp_copy_ops = {
    .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
-   .access = rp_copy_access, .copy = rp_copy_inputs, .tfu = &shadow_tfu_ops,
+   .access = rp_copy_access, .copy = rp_copy_inputs, .queue = &rp_queue,
 };
 
 void
@@ -4039,6 +3114,7 @@ rp_recording(void *data)
       .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
       .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
       .buffers = &job->bos, .job_buffers = &ps->job.bo_count,
+      .jobs = &ps->njobs, .error = job->err, .size = job->err_size,
       .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
    };
 }
@@ -4206,7 +3282,7 @@ shadow_output(void *data)
 }
 
 static const struct pectin_shadow_ops shadow_ops = {
-   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .tfu = &shadow_tfu_ops,
+   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
    .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
 
@@ -4292,7 +3368,6 @@ struct rp_draw_context {
    struct mf_bo *upload;
    uint32_t upload_offset;
    struct mf_draw draw;
-   uint32_t referenced_buffers;
    struct mf_draw_rt rts[MF_MAX_RTS];
 };
 
@@ -4425,7 +3500,7 @@ rp_draw_raster(void *data, struct pectin_metal_raster r, struct mf_bo *index)
    d->index_type = r.index_type;
 }
 
-static bool
+static void
 rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
 {
    struct rp_draw_context *ctx = data;
@@ -4438,15 +3513,6 @@ rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
    memcpy(d->attr_divisor, result->divisors, result->count * sizeof(*d->attr_divisor));
    memcpy(d->attr_offsets, p->attr_off, result->count * sizeof(*d->attr_offsets));
    memcpy(d->attr_type, p->attr_type, result->count * sizeof(*d->attr_type));
-   if (result->status == RP_VERTEX_READY)
-      return true;
-   if (result->status == RP_VERTEX_FULL)
-      snprintf(ctx->err, ctx->err_size, "%s: attributes from more than 5 vertex buffers", p->name);
-   else if (result->status == RP_VERTEX_UNBOUND)
-      snprintf(ctx->err, ctx->err_size, "%s: vertex buffer %u is not bound", p->name, result->buffer);
-   else
-      snprintf(ctx->err, ctx->err_size, "%s: out of upload memory", p->name);
-   return false;
 }
 
 static struct mf_bo **
@@ -4558,27 +3624,6 @@ rp_draw_limits(void *data)
 }
 
 static void
-rp_draw_trace_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding)
-{
-   const struct rp_draw_context *ctx = data;
-   const struct mfrp_draw_state *st = ctx->st;
-   struct mfrp_pipeline *p = st->pipeline;
-   const struct rp_unit *un = &ctx->v->units[u];
-   const struct mfcs_texture *bt = &st->fs.textures[un->tex];
-   if (!binding) {
-      snprintf(ctx->err, ctx->err_size, "%s: texture %u changed format", p->name, un->tex);
-      return;
-   }
-   if (g_log) {
-      const struct sampler_key *sk = binding->sampled ? &ctx->samplers[un->smp] : NULL;
-      logf_("mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d",
-            u, un->tex, bt->pixel_format, bt->width, bt->height, bt->pitch, bt->offset, bt->handle,
-            sk ? un->smp : -1, sk ? sk->min_linear : -1, sk ? sk->mag_linear : -1,
-            sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
-   }
-}
-
-static void
 rp_draw_bind_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding, const struct mf_surface *surface)
 {
    struct rp_draw_context *ctx = data;
@@ -4602,49 +3647,20 @@ rp_draw_fixed(void *data, uint32_t slot, struct pectin_fixed_layout layout)
 }
 
 static void
-rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
+rp_release_draw_tables(void *data)
 {
-   const struct mfrp_pipeline *p = ctx->st->pipeline;
-   struct mfrp_pass *ps = ctx->ps;
-   char *err = ctx->err;
-   size_t err_size = ctx->err_size;
-   switch (error) {
-   case RP_DRAW_BAD_STENCIL:
-      snprintf(err, err_size, "%s: [[stencil]] is supported with passing tests and the operation replace only", p->name);
-      break;
-   case RP_DRAW_BAD_FORMAT:
-      snprintf(err, err_size, "BGR10_XR pipeline and render pass formats must match");
-      break;
-   case RP_DRAW_BAD_SAMPLES:
-      snprintf(err, err_size, "%s: pipeline rasterises %u sample%s per pixel, the pass's attachments have %u", p->name,
-               p->samples, p->samples == 1 ? "" : "s", ps->samples);
-      break;
-   case RP_DRAW_BAD_TARGETS:
-      snprintf(err, err_size, "%s: pipeline has %u colour attachments, the pass %u", p->name, p->nrt, ps->job.nrt);
-      break;
-   case RP_DRAW_TOO_LARGE:
-      snprintf(err, err_size, "%s: draw too large for one GPU job", p->name);
-      break;
-   case RP_DRAW_TOO_MANY_BUFFERS:
-      snprintf(err, err_size, "%s: one draw references %u buffers; a V3D job takes at most %u", p->name,
-               ctx->referenced_buffers, MF_MAX_JOB_BOS);
-      break;
-   case RP_DRAW_PARAMETERS_FAILED:
-      snprintf(err, err_size, "%s: out of memory", p->name);
-      break;
-   case RP_DRAW_UPLOAD_FAILED:
-      snprintf(err, err_size, "%s: out of upload memory", p->name);
-      break;
-   case RP_DRAW_WRAP_FAILED:
-      snprintf(err, err_size, "out of memory");
-      break;
-   case RP_DRAW_MISSING_INDEX:
-      snprintf(err, err_size, "%s: index buffer has no GPU memory", p->name);
-      break;
-   case RP_DRAW_ENCODING_FAILED:
-      snprintf(err, err_size, "%s: draw encoding failed", p->name);
-      break;
-   }
+   struct rp_draw_context *ctx = data;
+   free(ctx->ubos);
+   free(ctx->used);
+   free(ctx->offs);
+}
+
+static void
+rp_draw_failed(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   ctx->ps->failed = true;
+   logf_("mfrp: draw failed: %s", ctx->err);
 }
 
 static uint32_t
@@ -4676,19 +3692,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_CLIP:
       ps->qc[arg].clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
       return true;
-   case RP_DRAW_REPORT:
-      rp_draw_report(ctx, arg);
-      return true;
    case RP_DRAW_FINISH:
-      if (ctx->v) {
-         free(ctx->ubos);
-         free(ctx->used);
-         free(ctx->offs);
-      }
-      if (!arg) {
-         ps->failed = true;
-         logf_("mfrp: draw failed: %s", ctx->err);
-      }
       pthread_mutex_unlock(&g_lock);
       return true;
    }
@@ -4745,10 +3749,11 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
-      .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
+      .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
+      .release_tables = rp_release_draw_tables, .failed = rp_draw_failed,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, &ctx.referenced_buffers};
+   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, p->name, err, err_size};
    return pectin_render_encode(batch, recording, &ctx, &ops, &request, &shadow_ops);
 }
 
@@ -4835,17 +3840,6 @@ rp_cache_mip(void *data, uint32_t index)
    return shadow_cache_mip(&job->pass->rts[index].surf, job->root, job->next_gen);
 }
 
-static void
-rp_setup_error(void *data, bool restart)
-{
-   const struct rp_completion *job = data;
-   const struct mfrp_pass *ps = job->pass;
-   if (restart)
-      snprintf(job->err, job->err_size, "render job set-up failed (%ux%u, %u targets)", ps->width, ps->height, ps->nrt);
-   else
-      snprintf(job->err, job->err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
-}
-
 static struct pectin_depth
 rp_depth_state(void *data)
 {
@@ -4854,41 +3848,20 @@ rp_depth_state(void *data)
    return (struct pectin_depth){ps->job.zs, ps->zs_scratch};
 }
 
-static bool
-rp_finish_step(void *data, uint8_t step)
+static void
+rp_prepare_mirrors(struct mfrp_pass *ps)
 {
-   struct rp_completion *job = data;
-   struct mfrp_pass *ps = job->pass;
-   switch (step) {
-   case RP_PREPARE_MIRRORS:
-      ps->prepare_split(ps->prepare_ctx);
-      return true;
-   case RP_ENCODE:
-      snprintf(job->err, job->err_size, "render job encoding failed (%u BOs)", job->bos);
-      return false;
-   case RP_SUBMIT:
-      snprintf(job->err, job->err_size, "render job submit failed (kr 0x%x)", rp_last_kr());
-      return false;
-   case RP_VISIBILITY:
-      snprintf(job->err, job->err_size, "visibility results could not be read back");
-      return false;
-   case RP_RESTART:
-      logf_("mfrp: pass %ux%u split: job %u ran %u draws, %u BOs", ps->width, ps->height, ps->njobs,
-            job->draws, job->bos);
-      return true;
-
-   default: abort();
-   }
+   ps->prepare_split(ps->prepare_ctx);
 }
 
 static const struct pectin_completion_ops rp_completion_ops = {
-   .last_us = rp_last_job_us,
-   .perform = rp_finish_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+   .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
+   .prepare = rp_prepare_mirrors, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
    .submit = rp_in_flight,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,
-   .colors = rp_color_state, .mip = rp_cache_mip, .setup_error = rp_setup_error,
+   .colors = rp_color_state, .mip = rp_cache_mip,
    .depth = rp_depth_state, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .fail_ticket = rp_fail_ticket,

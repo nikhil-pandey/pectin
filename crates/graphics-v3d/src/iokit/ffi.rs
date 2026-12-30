@@ -69,6 +69,14 @@ unsafe fn probe(client: &mut Client, log: *mut c_void) -> bool {
 // SAFETY: Unique constructor declared by mfv3d_iokit.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool {
+    // SAFETY: The caller supplies idle client storage and a borrowed log.
+    unsafe { open(slot, log) }
+}
+
+/// # Safety
+/// As for mf_iokit_open, lend an exclusive unused client and null or a live
+/// writable FILE. Keep the environment stable during the probe.
+pub(crate) unsafe fn open(slot: *mut Client, log: *mut c_void) -> bool {
     // SAFETY: All client fields, including the atomic integers, accept zero.
     let client = unsafe {
         slot.write_bytes(0, 1);

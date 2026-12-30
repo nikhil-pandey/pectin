@@ -83,6 +83,7 @@ V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
     "src/compositor.rs",
     "src/shader/cache.rs",
     "src/shader/ffi.rs",
+    "src/shader/files.rs",
     "src/shader/mesa.rs",
     "src/shader/nir.rs",
     "src/shader/sys.rs",
@@ -164,6 +165,7 @@ rust_library(
     name = "diagnostic",
     srcs = V3D_SRCS + [
         "src/diagnostic.rs",
+        "src/diagnostic/device.rs",
         "src/diagnostic/pipeline.rs",
         "src/diagnostic/render.rs",
     ],

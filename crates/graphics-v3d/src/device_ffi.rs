@@ -210,6 +210,14 @@ pub(crate) unsafe fn initialize(
 // SAFETY: Sole implementation of the mfv3d.h destructor.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_device_finish(dev: *mut Device) {
+    // SAFETY: The caller returns the initialized device after its last use.
+    unsafe { finish(dev) }
+}
+
+/// # Safety
+/// Finish one successfully initialized device under the mf_device_finish
+/// contract, after all jobs retire and before closing the backend.
+pub(crate) unsafe fn finish(dev: *mut Device) {
     // SAFETY: The device owns the scratch buffers and cache. Neither the
     // compiler nor its device info may be freed before these are released.
     unsafe {

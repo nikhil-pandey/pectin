@@ -9,7 +9,7 @@ use crate::pass::Texture;
 use crate::pass_ffi::Buffer;
 use crate::texture::{
     INLINE, Key, SLOTS,
-    tmu::{self, Binding, Instruction, Stage, Unit, Usage},
+    tmu::{self, Binding, Stage, TextureFields, Unit, Usage},
 };
 use crate::texture_ffi::selected_texture;
 use core::ffi::c_void;
@@ -27,7 +27,7 @@ pub(crate) struct Cursor {
 }
 
 pub(crate) type NextTexture =
-    unsafe extern "C" fn(&mut Cursor, &mut MaybeUninit<Instruction>) -> bool;
+    unsafe extern "C" fn(&mut Cursor, &mut MaybeUninit<TextureFields>) -> bool;
 
 const _: () = {
     use core::mem::offset_of;
@@ -65,7 +65,7 @@ pub(crate) unsafe fn scan(shader: *mut c_void, next: NextTexture, capacity: Opti
         let mut out = MaybeUninit::uninit();
         // SAFETY: Each iterator owns its cursor. A successful advance
         // initializes one complete projection without retaining the slots.
-        unsafe { next(&mut cursor, &mut out).then(|| out.assume_init()) }
+        unsafe { next(&mut cursor, &mut out).then(|| out.assume_init().decode()) }
     });
     tmu::scan(capacity, instructions)
 }
@@ -160,16 +160,23 @@ impl ComputeResources {
     /// Keep the compiled unit prefix, keys and descriptor arrays live and
     /// immutable. Select an initialized unit below count. For fetches each
     /// active texture and written buffer supplies a handle.
-    pub(crate) unsafe fn binding(&self, index: u32, active: u32) -> Option<(&Texture, Binding)> {
+    pub(crate) unsafe fn binding(
+        &self,
+        index: u32,
+        active: u32,
+    ) -> Result<(&Texture, Binding, u32), u8> {
         // SAFETY: The dispatcher visits only the first variant's active units.
         let unit = unsafe { *self.units.add(index as usize) };
         let slot = usize::from(unit.texture);
         // SAFETY: Inactive texture slots may be uninitialized.
         let textures = unsafe { &*self.textures };
-        let texture = textures.get(slot).and_then(|t| {
-            // SAFETY: The selected handle and any bound descriptor are initialized.
-            unsafe { selected_texture(t) }
-        })?;
+        let texture = textures
+            .get(slot)
+            .and_then(|t| {
+                // SAFETY: The selected handle and any bound descriptor are initialized.
+                unsafe { selected_texture(t) }
+            })
+            .ok_or(unit.texture)?;
         let base_only = || {
             let textures = core::array::from_fn(|i| {
                 if active & (1 << i) == 0 {
@@ -200,7 +207,8 @@ impl ComputeResources {
                 base_only: &base_only,
             },
         );
-        Some((texture, binding))
+        let format = binding.format().ok_or(unit.texture)?;
+        Ok((texture, binding, format))
     }
 }
 

@@ -416,6 +416,7 @@ pub(crate) trait Formats {
     }
 }
 
+#[cfg(not(feature = "comparison"))]
 const TEX_2D: u8 = 0;
 const TEX_3D: u8 = 4;
 pub(crate) const TEX_2D_MS: u8 = 6;
@@ -452,38 +453,6 @@ impl Texture {
         self.width = 1;
         self.height = 1;
         self.pitch = 8;
-    }
-
-    pub fn bind_depth(&mut self) {
-        // Each mip starts with D32F. Preserve its offset past all previous
-        // planes. Arrays need a separate image stride to skip stencil.
-        if self.pixel_format != DEPTH32_STENCIL8
-            || self.owned_bo == 0
-            || self.kind != TEX_2D
-            || self.layers > 1
-            || self.levels > MAX_LEVELS as u32
-        {
-            return;
-        }
-        self.pixel_format = DEPTH32;
-        self.pitch /= 2;
-        for pitch in &mut self.level_pitch[..self.levels as usize] {
-            *pitch /= 2;
-        }
-    }
-
-    pub fn bind_stencil(&mut self, combined: bool) {
-        if !matches!(self.kind, TEX_2D | TEX_2D_MS) {
-            self.handle = 0;
-            return;
-        }
-        if combined {
-            let scale = if self.kind == TEX_2D_MS { 2 } else { 1 };
-            let image = self.pitch.wrapping_mul(self.height).wrapping_mul(scale);
-            self.offset = self.offset.wrapping_add(image / 2);
-        }
-        self.pixel_format = STENCIL8;
-        self.levels = 1;
     }
 
     pub(crate) fn source_span(&self) -> u32 {

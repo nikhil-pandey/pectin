@@ -702,6 +702,7 @@ cs_dump(void *context, const char *path)
    }
 }
 
+#if 0 /* Rust owns template validation, publication and failure cleanup. */
 static bool
 cs_create_step(void *context, uint8_t step)
 {
@@ -781,6 +782,32 @@ cs_create_step(void *context, uint8_t step)
    return true;
 }
 
+#endif
+
+static struct mfcs_pipeline *
+cs_allocate_template(void *data)
+{
+   struct cs_creation *job = data;
+   job->pipeline = calloc(1, sizeof(*job->pipeline));
+   return job->pipeline;
+}
+
+static struct pectin_cs_template
+cs_template_fields(struct mfcs_pipeline *p)
+{
+   _Static_assert(MESA_SHADER_COMPUTE == 5 && sizeof(p->name) == 128, "compute stage and name");
+   return (struct pectin_cs_template){
+      p->name, p->tmpl, &p->usage, p->info.stage, p->info.instructions, p->info.buffer_mask, p->info.inline_sampler_count,
+   };
+}
+
+static void
+cs_print_template(void *shader)
+{
+   if (g_log && getenv("MFCS_LOG_NIR"))
+      nir_print_shader(shader, g_log);
+}
+
 static struct mfcs_pipeline *
 pipeline_create(const void *bitcode, size_t size, const char *name, const struct mf_air_constants *constants,
                 const struct mfrp_linked_function *linked, unsigned linked_count, bool opencl, char *err, size_t err_size)
@@ -790,8 +817,11 @@ pipeline_create(const void *bitcode, size_t size, const char *name, const struct
       .bitcode = bitcode, .size = size, .name = name, .constants = constants, .linked = linked,
       .linked_count = linked_count, .opencl = opencl, .err = err, .err_size = err_size,
    };
-   return pectin_cs_create(g_ok, &job, name, cs_dump, cs_create_step, &cs_analysis, cs_begin_translation, cs_end_translation)
-             ? job.pipeline : NULL;
+   static const struct pectin_cs_creation ops = {
+      .dump = cs_dump, .allocate = cs_allocate_template, .begin = cs_begin_translation, .end = cs_end_translation,
+      .fields = cs_template_fields, .analysis = &cs_analysis, .print = cs_print_template, .log = logf_,
+   };
+   return pectin_cs_create(g_ok, &job, name, err, err_size, &ops) ? job.pipeline : NULL;
 }
 
 struct mfcs_pipeline *
@@ -1328,7 +1358,7 @@ emit_wg_shared_barrier(nir_builder *b)
 
 #include "mfcs_hoist.h"
 
-#ifdef PECTIN_COMPILER_COMPARISON
+#if 0 /* The comparison entry below runs the complete Rust pass. */
 static void
 hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
 {
@@ -1342,7 +1372,7 @@ hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
 
 #include "mfcs_imageblock.h"
 
-#ifdef PECTIN_COMPILER_COMPARISON
+#if 0 /* The comparison entry below runs the complete Rust pass. */
 static bool
 lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_size,
                          uint32_t ib_shared_base, uint32_t ib_pixel_bytes)
@@ -1486,6 +1516,7 @@ place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
 
 #endif
 
+#if 0 /* The shared compute adapter now supplies these individual Mesa passes. */
 static bool
 cs_cleanup_pass(void *shader, uint8_t pass)
 {
@@ -1505,6 +1536,7 @@ cs_cleanup_pass(void *shader, uint8_t pass)
    }
    return progress;
 }
+#endif
 
 #if 0 /* The Rust cache driver analyzes a separate clone before compilation. */
 /* does a loop run for a different number of rounds from thread to thread? */
@@ -1583,6 +1615,7 @@ struct variant_context {
    size_t err_size;
 };
 
+#if 0 /* Production and comparison now use the same workgroup adapters. */
 /* A single pass borrows the job's workgroup context until all its graph
  * edits have finished. Divergence later uses it on a separate clone. */
 static struct wg_context *
@@ -1756,8 +1789,36 @@ static const struct pectin_cs_passes cs_passes = {
    .flushes = cs_begin_flushes, .next = cs_next_flush, .slot = cs_flush_slot, .input = cs_flush_input,
    .remove = cs_remove_flush, .finish_flushes = cs_finish_flushes,
 };
+#endif
 
 #include "../../crates/graphics-compiler/native/compute_pass.h"
+
+#ifdef PECTIN_COMPILER_COMPARISON
+void pectin_test_imageblock_hoist(const struct pectin_cs_passes *, void *, const uint32_t[3], uint32_t,
+                                  void *, bool (*)(void *, uint8_t));
+bool pectin_test_imageblock_flush(const struct pectin_cs_passes *, void *, uint32_t,
+                                  void *, bool (*)(void *, uint8_t));
+
+static void
+hoist_imageblock_flushes(nir_shader *s, const uint32_t local[3])
+{
+   struct variant_context ctx = {.s = s};
+   pectin_test_imageblock_hoist(&cs_passes, &ctx, local, s->info.shared_size, s, cs_cleanup_pass);
+}
+
+static bool
+lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_size,
+                         uint32_t ib_shared_base, uint32_t ib_pixel_bytes)
+{
+   struct mfcs_pipeline pipe = {.info = {
+      .imageblock_shared_base = ib_shared_base, .imageblock_pixel_bytes = ib_pixel_bytes,
+   }};
+   struct variant_context ctx = {.p = &pipe, .s = s, .lc = *lc};
+   bool ok = pectin_test_imageblock_flush(&cs_passes, &ctx, phys_wg_size, s, cs_cleanup_pass);
+   lc->failed = ctx.lc.failed;
+   return ok;
+}
+#endif
 
 static void
 apply_variant_step(void *data, struct pectin_cs_step step, uint32_t shared_bytes)
@@ -1847,8 +1908,9 @@ cs_next_variant(void *context, bool *compiled)
 }
 
 static bool
-cs_lower_variant(struct variant_context *ctx, uint32_t forbidden)
+cs_lower_variant(void *data, uint32_t forbidden)
 {
+   struct variant_context *ctx = data;
    struct variant *v = ctx->v;
    const struct variant_key *key = ctx->key;
    struct mfcs_pipeline *p = ctx->p;
@@ -1945,6 +2007,7 @@ cs_compile_target(void *context, bool uneven)
    };
 }
 
+#if 0 /* Rust links new cache records and publishes both successful and failed results. */
 static bool
 cs_report_variant(struct variant_context *ctx, bool ok)
 {
@@ -2023,6 +2086,18 @@ cs_cache_step(void *context, uint8_t step, uint32_t argument)
    }
    return true;
 }
+#endif
+
+static struct pectin_cs_entry
+cs_allocate_variant(void *context)
+{
+   const struct variant_context *ctx = context;
+   struct variant *v = calloc(1, sizeof(*v));
+   if (!v)
+      return (struct pectin_cs_entry){0};
+   v->key = *ctx->key;
+   return (struct pectin_cs_entry){v, &v->next, &v->ok, &v->cp.shared_size, &v->nunits, &v->cp.cs.qpu_count};
+}
 
 #if 0 /* Rust destroys successful pipelines before freeing their nodes. */
 static bool
@@ -2058,9 +2133,9 @@ cs_free_variant(void *context)
 }
 
 static const struct pectin_cs_cache_ops cs_cache_ops = {
-   .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
+   .next = cs_next_variant, .allocate = cs_allocate_variant, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
-   .target = cs_compile_target, .open = cs_open_pass,
+   .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
 static struct pectin_cs_request
@@ -2068,7 +2143,11 @@ cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct va
            char *err, size_t err_size, struct variant **output)
 {
    *ctx = (struct variant_context){.p = p, .key = key, .next = p->variants, .err = err, .err_size = err_size};
-   return (struct pectin_cs_request){ctx, &ctx->v, output, p->nvariants, p->exact_tex_mask, p->usage.tex_write_mask};
+   return (struct pectin_cs_request){
+      .context = ctx, .current = &ctx->v, .output = output, .head = &p->variants, .count = &p->nvariants,
+      .name = p->name, .error = err, .capacity = err_size, .failed = &ctx->lc.failed,
+      .exact = p->exact_tex_mask, .writes = p->usage.tex_write_mask,
+   };
 }
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -2254,6 +2333,7 @@ cs_written(void *context, uint32_t index)
 }
 #endif
 
+#if 0 /* Rust reports the failing dispatch before stopping its timer. */
 static void
 cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_result total)
 {
@@ -2299,6 +2379,30 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
    case CS_LOG_DISPATCH:
       logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
             whole[0], whole[1], whole[2], (unsigned long long)total.us, total.slices > job->plan->count ? " sliced" : "");
+      break;
+   case CS_LOG_TEXTURE: {
+      const struct mfcs_texture *t = &job->bindings->textures[index];
+      logf_("mfcs:   texture %u: BO %u va 0x%x+%u %ux%u pitch %u format %u", index, t->handle, t->va,
+            t->offset, t->width, t->height, t->pitch, t->pixel_format);
+      break;
+   }
+   case CS_LOG_ERROR:
+      logf_("mfcs: %s", job->err);
+      break;
+   default: abort();
+   }
+}
+#endif
+static void
+cs_finish_log(void *context, uint8_t step, uint32_t index, uint64_t us, const char *suffix)
+{
+   const struct cs_submission *job = context;
+   const struct mf_compute_dispatch *d = job->dispatch;
+   const uint32_t *whole = job->plan->whole;
+   switch (step) {
+   case CS_LOG_DISPATCH:
+      logf_("mfcs: %s dispatched %ux%ux%u x local %ux%ux%u (%llu us)%s", job->pipeline->name, d->all_x, d->all_y, d->all_z,
+            whole[0], whole[1], whole[2], (unsigned long long)us, suffix);
       break;
    case CS_LOG_TEXTURE: {
       const struct mfcs_texture *t = &job->bindings->textures[index];
@@ -2468,11 +2572,13 @@ static void
 cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *binding)
 {
    struct cs_submission *job = context;
+#if 0 /* Rust reports the original texture slot on binding failure. */
    if (!binding) {
       const struct rp_unit *un = &job->variants[0]->units[unit];
       snprintf(job->err, job->err_size, "%s: texture %u format unsupported for TMU", job->pipeline->name, un->tex);
       return;
    }
+#endif
    struct mf_texture_binding *tb = &job->dispatch->textures[unit];
    tb->surface = &job->shadows[slot].dst;
    rp_sampler_state(tb, binding->state);
@@ -2584,7 +2690,7 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
    };
    struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
    static const struct pectin_cs_launch_ops ops = {
-      .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
+      .select_box = cs_select_box, .record_box = cs_record_box, .last_status = rp_last_kr, .log = cs_finish_log,
    };
    struct pectin_pass_diagnostic reason = {0};
    const bool complete = pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
@@ -2874,6 +2980,7 @@ mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
 /* Applications and WindowServer keep many specialized PSOs. Retain their
  * immutable translation in Mesa's compact form between variant builds.
  * Pack before publishing RP_X_DONE. Each compiler gets a private reader. */
+#if 0 /* Rust owns the template sequence and cache status. */
 static bool
 rp_pack_template(struct rp_stage *stage)
 {
@@ -2886,6 +2993,7 @@ rp_pack_template(struct rp_stage *stage)
    stage->tmpl = NULL;
    return true;
 }
+#endif
 
 static nir_shader *
 rp_clone_template(const struct rp_stage *stage)
@@ -3048,11 +3156,13 @@ _Static_assert(sizeof(struct rp_disk_pair) == 1424 && _Alignof(struct rp_disk_pa
 _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4 && MF_AIR_MAX_VARYINGS == 32,
                "template stage identifiers and varying limit");
 
+#if 0 /* Rust owns the template sequence and cache status. */
 struct rp_templates {
    struct mfrp_pipeline *pipeline;
    struct mf_air_varyings *vary;
    const struct rp_disk_pair *pair;
 };
+#endif
 
 struct rp_translate_context {
    struct mfrp_pipeline *pipeline;
@@ -3083,6 +3193,7 @@ _Static_assert(sizeof(struct rp_air_cache) == 16 && _Alignof(struct rp_air_cache
                offsetof(struct rp_air_cache, device) == 0 && offsetof(struct rp_air_cache, digest) == 8,
                "AIR cache key");
 
+#if 0 /* Rust owns the template sequence and cache status. */
 struct rp_serialized {
    void *data;
    size_t size;
@@ -3196,6 +3307,7 @@ rp_serialize_pair(struct mfrp_pipeline *p, struct pectin_template_header header)
    return (struct rp_serialized){data.data, data.size};
 #endif
 }
+#endif
 
 /* A Metal render pipeline without a fragment function still tests and writes
  * depth and stencil and leaves the colour attachments alone. V3D always runs a
@@ -3209,6 +3321,9 @@ rp_null_fs(struct mf_air_info *info)
    return b.shader;
 }
 
+#include "../../crates/graphics-compiler/native/template_pass.h"
+
+#if 0 /* Rust selects the position output and clip vector before input validation. */
 /* rasterizationEnabled NO: the vertex function runs for what it writes to buffers. Every vertex is
  * put outside the view volume, so the binner drops the primitives. */
 static void
@@ -3225,6 +3340,7 @@ rp_outside_view(nir_shader *vs)
    nir_store_var(&b, pos, nir_imm_vec4(&b, -3.0f, -3.0f, -3.0f, 1.0f), 0xf);
    nir_progress(true, impl, nir_metadata_control_flow);
 }
+#endif
 
 #if 0 /* Rust validates both stage resource counts and address flags. */
 static bool
@@ -3258,11 +3374,12 @@ struct rp_validation {
    struct pectin_shader_inputs stages;
    uint32_t samples, arguments[2];
    bool addresses[2];
+   const char *name;
 };
-_Static_assert(sizeof(struct rp_validation) == 36 && _Alignof(struct rp_validation) == 4 &&
+_Static_assert(sizeof(struct rp_validation) == 48 && _Alignof(struct rp_validation) == 8 &&
                offsetof(struct rp_validation, stages) == 0 && offsetof(struct rp_validation, samples) == 20 &&
-               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32,
-               "pipeline validation");
+               offsetof(struct rp_validation, arguments) == 24 && offsetof(struct rp_validation, addresses) == 32 &&
+               offsetof(struct rp_validation, name) == 40, "pipeline validation");
 
 static struct rp_validation
 rp_shader_inputs(const struct rp_translate_context *ctx)
@@ -3281,10 +3398,11 @@ rp_shader_inputs(const struct rp_translate_context *ctx)
    return (struct rp_validation){
       .stages = stages, .samples = p->samples,
       .arguments = {p->vs.info.arg_resource_count, p->fs.info.arg_resource_count},
-      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
+      .addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses}, .name = p->name,
    };
 }
 
+#if 0 /* Rust formats input failures from the retained pipeline and descriptor. */
 static bool
 rp_report_inputs(const struct rp_translate_context *ctx, struct pectin_input_status status)
 {
@@ -3325,6 +3443,7 @@ rp_report_inputs(const struct rp_translate_context *ctx, struct pectin_input_sta
    }
    return false;
 }
+#endif
 
 static void
 rp_vertex_digest(const struct mfrp_pipeline_desc *d, uint8_t digest[32])
@@ -3395,6 +3514,7 @@ rp_air_stage(const struct rp_translate_context *ctx, bool fragment)
                                     d->vs_linked_count, false, &p->vs.info, &p->vs.tmpl, ctx->err, ctx->err_size };
 }
 
+#if 0 /* Rust checks the stage pair, times translation and handles packing failures. */
 static bool
 rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
 {
@@ -3440,8 +3560,11 @@ rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
    case RP_TEMPLATE_VALIDATE:
    case RP_TEMPLATE_VALIDATE_VERTEX_ONLY:
       p->vertex_only = step == RP_TEMPLATE_VALIDATE_VERTEX_ONLY;
+#if 0 /* Rust runs the position edit immediately after setting this flag. */
       if (p->vertex_only)
          rp_outside_view(p->vs.tmpl);
+#endif
+
       return true;
    case RP_TEMPLATE_INSPECT:
       /* WindowServer can query these two flags before translation is published.
@@ -3454,8 +3577,11 @@ rp_translate_step(struct rp_translate_context *ctx, uint8_t step)
       ralloc_free(p->fs.tmpl);
       p->vs.tmpl = p->fs.tmpl = NULL;
       return true;
+#if 0 /* Rust owns the template sequence and cache status. */
    case RP_TEMPLATE_PACK_VS: return rp_pack_template(&p->vs);
    case RP_TEMPLATE_PACK_FS: return rp_pack_template(&p->fs);
+#endif
+
 #if 0 /* Rust supplies the validated cache header to rp_disk_write. */
    case RP_TEMPLATE_STORE:
       rp_disk_write(p, p->digest, ctx->vary.count);
@@ -3490,9 +3616,11 @@ rp_translation_start(struct mfrp_pipeline *p)
    p->cacheable = false;
    return start;
 }
+#endif
 
 static const struct pectin_creation_ops rp_creation_ops;
 
+#if 0 /* Rust owns descriptor preparation, validation and creation. */
 struct rp_create_context {
    const struct mfrp_pipeline_desc *desc;
    struct mfrp_pipeline_desc vertex_only;
@@ -3596,6 +3724,8 @@ rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
    }
 }
 
+#endif
+
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
@@ -3604,8 +3734,7 @@ mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_s
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
-   struct rp_create_context ctx = { .desc = d, .err = err, .err_size = err_size };
-   return pectin_render_create(d, &ctx, &rp_creation_ops);
+   return pectin_render_create(d, err, err_size, &rp_creation_ops);
 }
 
 #if 0 /* Rust drops the creator claim under the registry lock before final release. */
@@ -3756,11 +3885,20 @@ rp_deserialize_fragment(void *data, const uint8_t *bytes, size_t n)
    ctx->stage.tmpl = nir_deserialize(NULL, ctx->p->fs.options, &reader);
 }
 
+#if 0 /* Rust owns the template sequence and cache status. */
 static struct rp_serialized
 rp_packed_fragment(void *data)
 {
    const struct rp_fragment *ctx = data;
    return (struct rp_serialized){ctx->stage.packed.data, ctx->stage.packed.size};
+}
+#endif
+
+static struct rp_template_stage
+rp_fragment_stage(void *data)
+{
+   struct rp_fragment *ctx = data;
+   return (struct rp_template_stage){&ctx->stage, &ctx->stage.packed};
 }
 
 static bool
@@ -3809,6 +3947,7 @@ rp_fragment_step(void *data, uint8_t step)
    case RP_FS_DCE: NIR_PASS(progress, s, nir_opt_dce); break;
    case RP_FS_ALGEBRAIC: NIR_PASS(progress, s, nir_opt_algebraic); break;
    case RP_FS_CSE: NIR_PASS(progress, s, nir_opt_cse); break;
+#if 0 /* The fragment and stage pair now share the Rust template driver. */
    case RP_FS_PACK:
       return rp_pack_template(stage);
    case RP_FS_STORE:
@@ -3820,6 +3959,8 @@ rp_fragment_step(void *data, uint8_t step)
    case RP_FS_FINISH:
       blob_finish(&stage->packed);
       break;
+#endif
+
    }
    return progress;
 }
@@ -4129,8 +4270,10 @@ struct rp_compile_job {
    uint64_t start, fs_us, vs_us, t0;
    struct rp_fragment fragment;
    nir_builder attributes;
+#if 0 /* The attribute pass now retains these fields only in Rust. */
    nir_variable *point_size, *position, *stencil;
    unsigned point_bits;
+#endif
 };
 
 static struct pectin_fragment_target
@@ -4148,6 +4291,7 @@ rp_fragment_target(void *storage, bool layered)
    };
 }
 
+#if 0 /* The active attribute adapter below lends output variables directly to Rust. */
 struct rp_attribute_input {
    struct pectin_nir_alu alu;
    nir_def *value;
@@ -4259,6 +4403,9 @@ static const struct pectin_attribute_ops rp_attribute_ops = {
    .point = rp_begin_point, .size = rp_store_point_size, .position = rp_store_position,
    .stencil = rp_begin_stencil, .finish = rp_finish_stencil,
 };
+#endif
+
+#include "../../crates/graphics-compiler/native/attribute_pass.h"
 
 struct rp_fragment_source {
    void *context;
@@ -4302,22 +4449,24 @@ struct pectin_fragment_ops {
    void (*rewrite)(void *, nir_intrinsic_instr *, uint32_t);
    struct rp_air_cache (*digest)(void *);
    void (*deserialize)(void *, const uint8_t *, size_t);
-   struct rp_serialized (*packed)(void *);
+   struct rp_template_stage (*stage)(void *);
    void (*open)(void *, uint8_t, struct pectin_nir_pass *);
+   const struct rp_template_storage *storage;
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 72 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 80 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
                offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
                offsetof(struct pectin_fragment_ops, rewrite) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
-               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56 &&
-               offsetof(struct pectin_fragment_ops, open) == 64,
+               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, stage) == 56 &&
+               offsetof(struct pectin_fragment_ops, open) == 64 && offsetof(struct pectin_fragment_ops, storage) == 72,
                "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
    .release = rp_release_fields, .rewrite = rp_rewrite_buffer,
-   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
+   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment,
+   .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -4371,6 +4520,7 @@ rp_vertex_prepared(void *storage)
    job->ms.clip_distances = job->vs->info.clip_distance_array_size;
 }
 
+#if 0 /* Rust diagnoses a failed vertex prediction after joining both workers. */
 static void
 rp_vertex_mismatch(void *storage)
 {
@@ -4378,6 +4528,7 @@ rp_vertex_mismatch(void *storage)
    logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
          job->p->name, job->v->serial);
 }
+#endif
 
 static struct pectin_vertex_target
 rp_vertex_target(void *storage)
@@ -4385,8 +4536,7 @@ rp_vertex_target(void *storage)
    struct rp_compile_job *job = storage;
    return (struct pectin_vertex_target){
       .stages = {&g_dev, &job->vs, &job->coordinate.cs, &job->vertex.out, &job->v->rp, g_log},
-      .coordinate = &job->coordinate.work, .start = &job->start,
-      .prepared = rp_vertex_prepared, .mismatch = rp_vertex_mismatch,
+      .coordinate = &job->coordinate.work, .prepared = rp_vertex_prepared,
    };
 }
 
@@ -4431,7 +4581,7 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 }
 
 static bool
-rp_compile_step(void *context, uint8_t step, uint8_t primitive)
+rp_compile_step(void *context, uint8_t step)
 {
    struct rp_compile_job *job = context;
    struct mfrp_pipeline *p = job->p;
@@ -4455,10 +4605,12 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
    }
    case RP_XR_PACKED: return job->packed;
 #endif
+#if 0 /* Rust now drives these attribute passes. */
    case RP_CLEAN_XR:
       NIR_PASS(_, job->fs, nir_opt_dce);
       NIR_PASS(_, job->fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
       break;
+#endif
 #if 0 /* Rust walks this stage's texture pass before validation. */
    case RP_LOWER_FS: {
       struct lower_ctx lf = {
@@ -4486,7 +4638,9 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
 #endif
    case RP_CLONE_VS:
       job->vs = rp_clone_template(&p->vs);
+#if 0 /* Rust now drives these attribute passes. */
       NIR_PASS(_, job->vs, nir_lower_returns);
+#endif
 #if 0 /* Rust starts the base vertex pass immediately after lowering returns. */
       NIR_PASS(_, job->vs, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
 #endif
@@ -4565,7 +4719,10 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
    case RP_JOIN_VS:
       pthread_join(job->vertex.t, NULL);
       return job->vertex.work.ok;
+#if 0 /* Rust times serial vertex compilation. */
    case RP_STOP_VS_TIMER: job->vs_us = rp_now_us() - job->start; break;
+#endif
+
    default: return false;
    }
    return true;
@@ -4637,6 +4794,7 @@ rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
    };
 }
 
+#if 0 /* Rust reports the outcome before publishing the variant. */
 static void
 rp_report_compile(void *storage, uint8_t result)
 {
@@ -4674,13 +4832,30 @@ rp_report_compile(void *storage, uint8_t result)
          (unsigned long long)((result == RP_PARALLEL ? job->vertex.work.elapsed : job->vs_us) / 1000),
          result == RP_PARALLEL ? " alongside" : "");
 }
+#endif
 
+static struct pectin_compile_stats
+rp_compile_stats(const void *storage)
+{
+   const struct rp_compile_job *job = storage;
+   const struct rp_variant *v = job->v;
+   return (struct pectin_compile_stats){
+      .start = job->t0, .fragment = job->fs_us,
+      .coordinate = job->coordinate.work.elapsed, .parallel = job->vertex.work.elapsed,
+      .vs = v->rp.vs.qpu_count, .gs = v->rp.gs.qpu_count, .fs = v->rp.fs.qpu_count,
+      .spill = v->rp.spill_size_per_thread, .units = v->nunits,
+   };
+}
+
+#ifdef PECTIN_COMPILER_COMPARISON /* The priority fixture runs a native translation. */
 static void
 rp_translating_locked(struct mfrp_pipeline *p)
 {
    p->xlate = RP_X_RUNNING;
    p->runner = pthread_self();
 }
+
+#endif
 
 /* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
  * so it gets the caller's priority for that long. A thread without a QoS class has a fixed one that no class
@@ -4762,6 +4937,7 @@ rp_allocate_variant(const struct rp_key *key, uint8_t state)
    return v;
 }
 
+#if 0 /* Rust owns the locked variant claim, wait loop and result. */
 struct rp_variant_request {
    struct mfrp_pipeline *p;
    const struct rp_key *key;
@@ -4838,6 +5014,26 @@ rp_variant_step(void *data, uint8_t step)
       return false;
    default: abort();
    }
+}
+
+#endif
+
+/* The native runner identity and QoS override must stay paired across a wait.
+ * A null variant selects the translator that owns the entire pipeline. */
+static void
+rp_claim_runner(struct mfrp_pipeline *p, struct rp_variant *v)
+{
+   if (v)
+      v->runner = pthread_self();
+   else
+      p->runner = pthread_self();
+}
+
+static uint8_t
+rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
+{
+   rp_wait_locked(p, v ? v->runner : p->runner);
+   return p->xlate;
 }
 
 #if 0 /* Rust now claims the variant and schedules the request. */
@@ -5086,11 +5282,13 @@ rp_job_translation(struct mfrp_pipeline *p)
 }
 #endif
 
+#if 0 /* Rust reports the kind of work deferred to the first draw. */
 static void
 rp_no_compile_thread(struct mfrp_pipeline *p, bool variant)
 {
    logf_("mfrp: %s: no compile thread, %s at its first draw", p->name, variant ? "compiled" : "translated");
 }
+#endif
 
 static void
 rp_free_job(struct rp_job *job)
@@ -5100,6 +5298,7 @@ rp_free_job(struct rp_job *job)
 
 /* ---- deferred translation ------------------------------------------------ */
 
+#if 0 /* Rust publishes translation results under the pipeline lock. */
 struct rp_translation {
    struct mfrp_pipeline *p;
    char err[256];
@@ -5180,6 +5379,20 @@ rp_advance_translation(void *data, uint8_t action)
       rp_wait_locked(p, p->runner);
    }
    return p->xlate;
+}
+
+#endif
+
+static void
+rp_discard_templates(struct mfrp_pipeline *p, const char *error)
+{
+   rp_creation_refused(p, error);
+#if 0 /* Use the same teardown as successful cache restoration. */
+   ralloc_free(p->vs.tmpl);
+   ralloc_free(p->fs.tmpl);
+   p->vs.tmpl = p->fs.tmpl = NULL;
+#endif
+   rp_release_templates(p);
 }
 
 static bool
@@ -5292,6 +5505,7 @@ discard:
 }
 #endif
 
+#if 0 /* The native allocator now supplies the fresh fields directly. */
 static struct pectin_fresh_pipeline
 rp_fresh_pipeline(void *data)
 {
@@ -5311,6 +5525,7 @@ rp_reserve_descriptor(void *data, bool valid)
       snprintf(ctx->err, ctx->err_size, "out of memory");
    return p->ddesc;
 }
+#endif
 
 #if 0 /* Rust publishes complete pipelines in newest-first order. */
 static void
@@ -5323,20 +5538,20 @@ rp_insert_pipeline(struct mfrp_pipeline *p, struct pectin_pipeline_key key)
 }
 #endif
 
+#if 0 /* Production and comparison use the same template operations in template_pass.h. */
 /* The translation context, shaders and key stay live only for the duration
  * of the corresponding synchronous operations. No graph is published here. */
 struct pectin_template_ops {
    uint64_t (*begin)(struct mfrp_pipeline *);
    bool (*apply)(struct rp_translate_context *, uint8_t);
    struct rp_air_cache (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
-   bool (*restore)(struct rp_translate_context *, const struct rp_disk_pair *, uint8_t);
-   void (*release)(void *);
-   void (*sizes)(struct mfrp_pipeline *, size_t [2]);
-   struct rp_serialized (*serialize)(struct mfrp_pipeline *, struct pectin_template_header);
+   const struct rp_template_storage *storage;
+   struct rp_vertex_position (*position)(struct mfrp_pipeline *);
+   nir_variable *(*create_position)(struct mfrp_pipeline *, const char *);
+   void (*write_position)(nir_function_impl *, nir_variable *, const float [4], uint32_t);
    struct rp_validation (*inputs)(const struct rp_translate_context *);
    bool (*float_input)(const struct mfrp_pipeline *, uint8_t);
    void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t);
-   bool (*report)(const struct rp_translate_context *, struct pectin_input_status);
    struct rp_inspection (*inspect)(struct mfrp_pipeline *);
    void (*hash)(const struct mfrp_pipeline_desc *, uint8_t [32]);
    pectin_next_texture next_texture;
@@ -5344,30 +5559,33 @@ struct pectin_template_ops {
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
    struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 128 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 120 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, apply) == 8 &&
-               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, restore) == 24 &&
-               offsetof(struct pectin_template_ops, release) == 32 && offsetof(struct pectin_template_ops, sizes) == 40 &&
-               offsetof(struct pectin_template_ops, serialize) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
+               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, storage) == 24 &&
+               offsetof(struct pectin_template_ops, position) == 32 && offsetof(struct pectin_template_ops, create_position) == 40 &&
+               offsetof(struct pectin_template_ops, write_position) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
                offsetof(struct pectin_template_ops, float_input) == 64 &&
-               offsetof(struct pectin_template_ops, append) == 72 && offsetof(struct pectin_template_ops, report) == 80 &&
-               offsetof(struct pectin_template_ops, inspect) == 88 && offsetof(struct pectin_template_ops, hash) == 96 &&
-               offsetof(struct pectin_template_ops, next_texture) == 104 && offsetof(struct pectin_template_ops, publish) == 112 &&
-               offsetof(struct pectin_template_ops, stage) == 120, "template operations");
+               offsetof(struct pectin_template_ops, append) == 72 &&
+               offsetof(struct pectin_template_ops, inspect) == 80 && offsetof(struct pectin_template_ops, hash) == 88 &&
+               offsetof(struct pectin_template_ops, next_texture) == 96 && offsetof(struct pectin_template_ops, publish) == 104 &&
+               offsetof(struct pectin_template_ops, stage) == 112, "template operations");
+#endif
 
 static const struct pectin_template_ops rp_template_ops = {
-   .begin = rp_translation_start, .apply = rp_translate_step, .digest = rp_disk_digest,
-   .restore = rp_restore_pair, .release = free,
-   .sizes = rp_packed_sizes, .serialize = rp_serialize_pair, .inputs = rp_shader_inputs,
+   .begin = rp_template_fields, .lock = rp_lock_frontend, .digest = rp_disk_digest,
+   .storage = &rp_template_storage_ops, .position = rp_vertex_position,
+   .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
-   .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
+   .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
    .next_texture = next_texture, .publish = rp_publish_masks, .stage = rp_air_stage,
+   .unlock = rp_unlock_frontend, .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
+   .release = rp_release_templates, .now = rp_now_us, .log = logf_,
 };
 
 static const struct pectin_creation_ops rp_creation_ops = {
-   .lifetime = &rp_lifetime_ops, .apply = rp_create_step, .fresh = rp_fresh_pipeline,
-   .reserve = rp_reserve_descriptor,
-   .source = rp_create_source, .templates = &rp_template_ops,
+   .lifetime = &rp_lifetime_ops, .allocate = rp_allocate_pipeline, .colors = rp_set_pipeline_colors,
+   .reserve = rp_allocate_descriptor, .count_translation = rp_count_translation,
+   .refused = rp_creation_refused, .templates = &rp_template_ops,
 };
 
 #if 0 /* Retain the previous compile limit interface for upstream comparison. */
@@ -5408,13 +5626,17 @@ rp_finish_cancel(struct rp_job *j, uint8_t action)
 static struct pectin_pipeline_fields
 rp_pipeline_fields(struct mfrp_pipeline *p)
 {
-   return (struct pectin_pipeline_fields){&p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants};
+   _Static_assert(sizeof(p->xlate_err) == 256, "pipeline error capacity");
+   return (struct pectin_pipeline_fields){
+      &p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants, p->name, p->xlate_err,
+   };
 }
 
 static struct pectin_variant_fields
 rp_variant_fields(struct rp_variant *v)
 {
-   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial};
+   _Static_assert(sizeof(v->err) == 256, "variant error capacity");
+   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial, v->err};
 }
 
 static void
@@ -5427,7 +5649,7 @@ static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
    .active = rp_active_cpus, .start = rp_start_compile_worker,
    .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant, .pipeline = rp_pipeline_fields,
-   .log = rp_no_compile_thread, .free = rp_free_job,
+   .log = logf_, .free = rp_free_job,
    .variant = rp_variant_fields, .notify = rp_notify_compiled,
    .lock_refs = rp_lock_refs, .unlock_refs = rp_unlock_refs,
 };
@@ -5502,9 +5724,17 @@ mfrp_can_join(struct mfrp_pipeline *p)
 {
    pthread_mutex_lock(&p->lock);
    /* Translation writes stage fields outside the lock until publication. */
+#if 0 /* Rust combines both read-only flags with the join requirements. */
    const bool ok = p->xlate == RP_X_DONE &&
                    pectin_render_can_join(p->qc_fixed_position, mfrp_pipeline_writes_memory(p),
                                           p->vs.tex_mask, p->fs.tex_mask);
+#endif
+   bool ok = false;
+   if (p->xlate == RP_X_DONE) {
+      const bool vertex = __atomic_load_n(&p->vs.read_only, __ATOMIC_RELAXED);
+      const bool fragment = __atomic_load_n(&p->fs.read_only, __ATOMIC_RELAXED);
+      ok = pectin_render_can_join(p->qc_fixed_position, vertex, fragment, p->vs.tex_mask, p->fs.tex_mask);
+   }
    pthread_mutex_unlock(&p->lock);
    return ok;
 }
@@ -5561,6 +5791,7 @@ rp_variant_shader(const struct mfrp_pipeline *p)
       .io = rp_shader_io(p), .topology = p->topology_class, .vertex_only = p->vertex_only,
       .vs_tex = p->vs.tex_mask, .vs_smp = p->vs.smp_mask, .fs_tex = p->fs.tex_mask, .fs_smp = p->fs.smp_mask,
       .tmu_tex = p->fs.tmu_tex_mask, .tmu_smp = p->fs.tmu_smp_mask, .texture_samplers = p->fs.tmu_tex_smp,
+      .name = p->name,
    };
 }
 
@@ -5599,6 +5830,7 @@ rp_variant_values(struct mfrp_pipeline *p, const struct mfrp_draw_state *st)
    };
 }
 
+#if 0 /* Rust reports rejected bindings and primitives directly. */
 static void
 rp_variant_error(const struct mfrp_pipeline *p, char *err, size_t err_size, bool fragment,
                  const struct pectin_pass_diagnostic *reason, uint8_t primitive)
@@ -5608,6 +5840,7 @@ rp_variant_error(const struct mfrp_pipeline *p, char *err, size_t err_size, bool
    else
       snprintf(err, err_size, "primitive type %u is not supported", primitive);
 }
+#endif
 
 #if 0 /* Rust uses the shared variant projection for both lookup and cancellation. */
 static struct rp_variant *
@@ -5624,11 +5857,12 @@ rp_variant_status(struct rp_variant *v, bool *ok)
 }
 #endif
 
+#if 0 /* Rust lends the private worker error span and copies the published result. */
 static struct pectin_template_source
 rp_worker_source(void *data)
 {
    struct rp_translation *job = data;
-   __atomic_fetch_add(&g_rp_ntranslations, 1, __ATOMIC_RELAXED);
+   rp_count_translation();
    return (struct pectin_template_source){job->p, job->p->ddesc, job->err, sizeof(job->err)};
 }
 
@@ -5638,12 +5872,20 @@ rp_translation_error(const struct mfrp_pipeline *p, char *err, size_t err_size)
    snprintf(err, err_size, "%s", p->xlate_err);
 }
 
+#endif
+
+static const struct mfrp_pipeline_desc *
+rp_worker_descriptor(const struct mfrp_pipeline *p)
+{
+   rp_count_translation();
+   return p->ddesc;
+}
+
 /* Polling can inspect the published list and enqueue a copy of a missing
  * key. It has no access to the compiler, wait or translation callbacks. */
 static const struct pectin_variant_lookup rp_variant_lookup = {
    .jobs = &rp_pipeline_jobs, .shader = rp_variant_shader, .stages = rp_variant_stages,
-   .half_to_float = _mesa_half_to_float, .config = rp_variant_config, .report = rp_variant_error,
-   .check = rp_check_variant,
+   .half_to_float = _mesa_half_to_float, .config = rp_variant_config,
 };
 
 static const struct pectin_lender_ops rp_lenders = {
@@ -5653,10 +5895,10 @@ static const struct pectin_lender_ops rp_lenders = {
 
 static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
-   .values = rp_variant_values, .request = rp_variant_step,
-   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .report_compile = rp_report_compile,
-   .advance = rp_advance_translation, .source = rp_worker_source,
-   .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
+   .values = rp_variant_values, .claim = rp_claim_runner,
+   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
+   .wait = rp_wait_runner, .descriptor = rp_worker_descriptor,
+   .discard = rp_discard_templates, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 
@@ -5758,12 +6000,16 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
       snprintf(err, err_size, "draw without a pipeline");
       return -1;
    }
+#if 0 /* Rust snapshots the translation and any failure under the same lock. */
    pthread_mutex_lock(&p->lock);
    const uint8_t translation = p->xlate;
    if (translation == RP_X_FAILED)
       snprintf(err, err_size, "%s", p->xlate_err);
    pthread_mutex_unlock(&p->lock);
    return pectin_pipeline_ready(&rp_variant_lookup, p, translation, st, err, err_size);
+#else
+   return pectin_pipeline_ready(&rp_variant_lookup, p, st, err, err_size);
+#endif
 }
 
 #if 0 /* Rust predicts the key directly from the published stages. */
@@ -6430,6 +6676,7 @@ shadow_tfu_submit(const struct mf_submit_tfu *tfu, bool queued)
 }
 #endif
 
+#if 0 /* Rust formats transfer failures before recording elapsed time. */
 static void
 shadow_tfu_report(const struct pectin_shadow_copy *copy, uint8_t failure, uint32_t level, uint32_t width, uint32_t height)
 {
@@ -6465,6 +6712,8 @@ static const struct pectin_tfu_ops shadow_tfu_ops = {
 static const struct pectin_tfu_ops shadow_tfu_ops = {
    .queue = &rp_queue, .report = shadow_tfu_report,
 };
+#endif
+
 #endif
 
 #if 0 /* The compute controller releases acquired slots in Rust. */
@@ -7552,7 +7801,7 @@ rp_copy_cursor(void *data)
 
 static const struct pectin_copy_ops rp_copy_ops = {
    .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
-   .access = rp_copy_access, .copy = rp_copy_inputs, .tfu = &shadow_tfu_ops,
+   .access = rp_copy_access, .copy = rp_copy_inputs, .queue = &rp_queue,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -7725,6 +7974,7 @@ rp_recording(void *data)
       .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
       .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
       .buffers = &job->bos, .job_buffers = &ps->job.bo_count,
+      .jobs = &ps->njobs, .error = job->err, .size = job->err_size,
       .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
    };
 }
@@ -8549,7 +8799,7 @@ shadow_output(void *data)
 }
 
 static const struct pectin_shadow_ops shadow_ops = {
-   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .tfu = &shadow_tfu_ops,
+   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
    .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
 
@@ -8803,7 +9053,6 @@ struct rp_draw_context {
    struct mf_bo *upload;
    uint32_t upload_offset;
    struct mf_draw draw;
-   uint32_t referenced_buffers;
    struct mf_draw_rt rts[MF_MAX_RTS];
 };
 
@@ -9145,7 +9394,7 @@ rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *
 }
 #endif
 
-static bool
+static void
 rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
 {
    struct rp_draw_context *ctx = data;
@@ -9158,6 +9407,7 @@ rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
    memcpy(d->attr_divisor, result->divisors, result->count * sizeof(*d->attr_divisor));
    memcpy(d->attr_offsets, p->attr_off, result->count * sizeof(*d->attr_offsets));
    memcpy(d->attr_type, p->attr_type, result->count * sizeof(*d->attr_type));
+#if 0 /* Rust reports failure after the completed prefix is installed. */
    if (result->status == RP_VERTEX_READY)
       return true;
    if (result->status == RP_VERTEX_FULL)
@@ -9167,6 +9417,7 @@ rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
    else
       snprintf(ctx->err, ctx->err_size, "%s: out of upload memory", p->name);
    return false;
+#endif
 }
 
 #if 0 /* Retain the previous used-buffer loop for upstream comparison. */
@@ -9378,6 +9629,7 @@ rp_draw_limits(void *data)
    };
 }
 
+#if 0 /* Rust traces the selected texture and sampler before acquiring a shadow. */
 static void
 rp_draw_trace_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding)
 {
@@ -9398,6 +9650,7 @@ rp_draw_trace_texture(void *data, uint32_t u, const struct pectin_tmu_binding *b
             sk ? sk->addr_s : -1, sk ? sk->addr_t : -1, sk ? sk->normalized : -1);
    }
 }
+#endif
 
 static void
 rp_draw_bind_texture(void *data, uint32_t u, const struct pectin_tmu_binding *binding, const struct mf_surface *surface)
@@ -9450,6 +9703,7 @@ rp_draw_fixed(void *data, uint32_t slot, struct pectin_fixed_layout layout)
    };
 }
 
+#if 0 /* Rust formats the selected draw failure and controls cleanup. */
 static void
 rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
 {
@@ -9498,6 +9752,23 @@ rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
       snprintf(err, err_size, "%s: draw encoding failed", p->name);
       break;
    }
+}
+#endif
+static void
+rp_release_draw_tables(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   free(ctx->ubos);
+   free(ctx->used);
+   free(ctx->offs);
+}
+
+static void
+rp_draw_failed(void *data)
+{
+   struct rp_draw_context *ctx = data;
+   ctx->ps->failed = true;
+   logf_("mfrp: draw failed: %s", ctx->err);
 }
 
 static uint32_t
@@ -9599,6 +9870,7 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
    case RP_DRAW_CLIP:
       ps->qc[arg].clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
       return true;
+#if 0 /* Rust releases tables and marks a failed pass before unlocking. */
    case RP_DRAW_REPORT:
       rp_draw_report(ctx, arg);
       return true;
@@ -9612,6 +9884,8 @@ rp_draw_step(void *data, uint8_t step, uint32_t arg)
          ps->failed = true;
          logf_("mfrp: draw failed: %s", ctx->err);
       }
+#endif
+   case RP_DRAW_FINISH:
       pthread_mutex_unlock(&g_lock);
       return true;
    }
@@ -9675,10 +9949,11 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
-      .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
+      .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
+      .release_tables = rp_release_draw_tables, .failed = rp_draw_failed,
    };
    struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, &ctx.referenced_buffers};
+   const struct pectin_draw_recording recording = {dr, &ps->job, &ctx.draw, &ps->njobs, p->name, err, err_size};
    return pectin_render_encode(batch, recording, &ctx, &ops, &request, &shadow_ops);
 }
 
@@ -9984,6 +10259,7 @@ rp_cache_target(void *data, uint32_t index, bool depth_stencil)
 }
 #endif
 
+#if 0 /* Rust handles completion diagnostics before restarting a split. */
 static bool
 rp_finish_step(void *data, uint8_t step)
 {
@@ -10082,10 +10358,16 @@ rp_finish_step(void *data, uint8_t step)
    default: abort();
    }
 }
+#endif
+static void
+rp_prepare_mirrors(struct mfrp_pass *ps)
+{
+   ps->prepare_split(ps->prepare_ctx);
+}
 
 static const struct pectin_completion_ops rp_completion_ops = {
-   .last_us = rp_last_job_us,
-   .perform = rp_finish_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+   .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
+   .prepare = rp_prepare_mirrors, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
 #ifdef PECTIN_COMPILER_COMPARISON
    .submit = rp_submit_step,
 #else
@@ -10094,7 +10376,7 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,
-   .colors = rp_color_state, .mip = rp_cache_mip, .setup_error = rp_setup_error,
+   .colors = rp_color_state, .mip = rp_cache_mip,
    .depth = rp_depth_state, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .fail_ticket = rp_fail_ticket,

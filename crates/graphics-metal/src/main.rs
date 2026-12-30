@@ -3,6 +3,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod bundle;
+mod renderer;
 mod slice;
 
 use std::{env, ffi::OsStr, fs, process::ExitCode};
@@ -17,8 +18,16 @@ fn prepare(input: &OsStr, output: &OsStr) -> Result<(), Box<dyn std::error::Erro
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     let (operation, result) = match args.as_slice() {
-        [input, output] => ("slice", prepare(input, output)),
+        [mode, args @ ..] if mode == "--link" => ("link", renderer::link(args)),
+        [mode, work, arch, output] if mode == "--merge" => {
+            ("merge", renderer::merge(work, arch, output))
+        }
+        [mode, ..] if mode == "--merge" => (
+            "merge",
+            Err("expected working directory, mode and output".into()),
+        ),
         [mode, args @ ..] if mode == "--bundle" => ("bundle", bundle::stage(args)),
+        [input, output] => ("slice", prepare(input, output)),
         _ => (
             "slice",
             Err("expected arm64 input and arm64e output".into()),

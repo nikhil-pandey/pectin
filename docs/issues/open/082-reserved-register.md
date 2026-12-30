@@ -22,6 +22,17 @@ declaration through finalization, then resetting it.
 The [storage build](../../rust-migration.md#storage-requests-and-shader-operands)
 passed the original check. The warning about future compiler support remains open.
 
+On December 30, 2026, the object check rejected two intermediate freestanding builds after `3b4a9627`.
+The [direct scanout decoder](../../../crates/driver-display/src/scanout/direct.rs) copied a 24-byte command
+and a 72-byte matrix. The [queue reply](../../../crates/driver-gpu/src/queue.rs) copied a variable-length
+prefix of seven words. The linked `memcpy` wrote `w18` in both objects. Writing the command in place,
+emitting three coefficients per row and storing only the requested queue words removed the calls.
+The object check then accepted both modules on Linux ARM64. The compiler warning remains.
+
+An intermediate [HDMI rate filter](../../../crates/driver-audio/src/stream.rs) also copied the nine-byte LPCM
+record through a helper that used the reserved register. Filtering the caller's record in place removed that
+copy. Both synthetic driver links passed the existing instruction checks with all three changes together.
+
 ## Next check
 
 Before changing the pin, verify a supported reservation mechanism against the freestanding target. Recheck

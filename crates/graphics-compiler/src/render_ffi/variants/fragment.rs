@@ -1,7 +1,10 @@
 //! The translator collects constant addresses before publication. Later
 //! compilations read the same fields while specializing private clones.
 
-use super::{Entry, Pipeline, Scratch, VariantKey, translation::Serialized};
+use super::{
+    Entry, Pipeline, Scratch, VariantKey,
+    translation::storage::{Storage, Template},
+};
 use crate::nir_ffi::{self, Kind};
 use crate::pass::bindings;
 use crate::sampling_nir::Def;
@@ -34,8 +37,9 @@ pub(super) struct Ops {
     rewrite: unsafe extern "C" fn(Scratch, NonNull<c_void>, u32),
     digest: unsafe extern "C" fn(Scratch) -> AirCache,
     deserialize: unsafe extern "C" fn(Scratch, *const u8, usize),
-    packed: unsafe extern "C" fn(Scratch) -> Serialized,
+    stage: unsafe extern "C" fn(Scratch) -> Template,
     open: nir_ffi::Open,
+    storage: &'static Storage,
 }
 
 const _: () = {
@@ -43,12 +47,12 @@ const _: () = {
     assert!(offset_of!(Source, context) == 0 && offset_of!(Source, fields) == 8);
     assert!(offset_of!(Source, count) == 16 && offset_of!(Source, instructions) == 24);
     assert!(offset_of!(Source, threshold) == 28 && offset_of!(Source, cacheable) == 32);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
     assert!(offset_of!(Ops, next) == 16 && offset_of!(Ops, release) == 24);
     assert!(offset_of!(Ops, rewrite) == 32 && offset_of!(Ops, digest) == 40);
-    assert!(offset_of!(Ops, deserialize) == 48 && offset_of!(Ops, packed) == 56);
-    assert!(offset_of!(Ops, open) == 64);
+    assert!(offset_of!(Ops, deserialize) == 48 && offset_of!(Ops, stage) == 56);
+    assert!(offset_of!(Ops, open) == 64 && offset_of!(Ops, storage) == 72);
 };
 
 #[repr(C)]
@@ -226,15 +230,26 @@ impl Ops {
                 cache = Some(entry);
                 return false;
             }
-            if matches!(step, specialization::Step::Store)
-                && let Some(entry) = &cache
-            {
-                // SAFETY: Pack succeeded. V3D copies queued writes before
-                // Store clones the shader and Finish releases the blob.
-                unsafe {
-                    let packed = (self.packed)(context);
-                    entry.write(packed.data.cast(), packed.size);
+            match step {
+                specialization::Step::Pack => {
+                    // SAFETY: The private specialized graph and empty blob
+                    // belong to this job through the final Finish step.
+                    return unsafe { self.storage.pack((self.stage)(context)) };
                 }
+                specialization::Step::Store => {
+                    let entry = cache.as_ref().expect("missing specialized fragment digest");
+                    // SAFETY: Only a cache miss followed by successful packing
+                    // reaches Store. Reload the shader after queuing the copy.
+                    unsafe { self.storage.reload((self.stage)(context), entry) };
+                    return false;
+                }
+                specialization::Step::Finish => {
+                    // SAFETY: Both successful and failed packing initialized
+                    // the blob. No caller borrows its bytes after Store.
+                    unsafe { self.storage.finish_fragment((self.stage)(context)) };
+                    return false;
+                }
+                _ => {}
             }
             // SAFETY: Each pass only mutates this private shader and blob.
             unsafe { (self.apply)(context, step) }

@@ -2,8 +2,9 @@
 //! separate digest domains. Writers never expose partial files. Compilers
 //! share the in-memory entries and wait for an in-flight compile of a key.
 
+use super::files::{self, Directory, File, Metadata};
 use super::mesa::{Log, Program, digest};
-use super::sys::{self, Array, Bytes, Directory, File, Heap, Metadata, Published, Storage};
+use super::sys::{self, Array, Bytes, Heap, Published, Storage};
 use super::{Key, Stage};
 use core::ffi::CStr;
 use core::sync::atomic::{AtomicBool, Ordering};
@@ -26,7 +27,7 @@ pub(super) fn is_entry(name: &[u8]) -> bool {
 }
 
 pub(super) fn user_path(path: &mut [u8; PATH]) -> Option<&CStr> {
-    let n = sys::user_cache(path);
+    let n = files::user_cache(path);
     if !(2..=PATH).contains(&n) || path[0] != b'/' {
         return None;
     }
@@ -274,7 +275,7 @@ impl Cache {
     }
 
     pub fn set_directory(&self, dir: &CStr) -> bool {
-        if dir.is_empty() || self.build.is_none() || !sys::private_directory(dir, true) {
+        if dir.is_empty() || self.build.is_none() || !files::private_directory(dir, true) {
             return false;
         }
         let Some(copy) = Bytes::copy(dir.to_bytes_with_nul()) else {
@@ -352,7 +353,7 @@ impl Cache {
         let key = digest(&[AIR, self.build.as_ref()?, info, input]);
         let copy = self.locked(|s| s.directory())?;
         let dir = CStr::from_bytes_with_nul(&copy).ok()?;
-        if dir.count_bytes() + HEX + 2 >= PATH || !sys::private_directory(dir, false) {
+        if dir.count_bytes() + HEX + 2 >= PATH || !files::private_directory(dir, false) {
             return None;
         }
         Some((key, path(dir, &key)))

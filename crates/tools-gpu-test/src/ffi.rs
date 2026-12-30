@@ -1,4 +1,4 @@
-//! The native driver owns the Mesa records and the signal-aware mapping probe.
+//! The native ABI handles Mesa builders and the signal-aware mapping probe.
 #![allow(
     unsafe_code,
     reason = "Native launcher, mapped GPU buffers, Mesa builders and libc calls"
@@ -28,29 +28,47 @@ pub(crate) use nir::{GROUP_SIZE, Kernel, Shader};
 #[cfg(not(test))]
 mod native {
     use super::*;
+    use core::ffi::c_void;
+    use core::ptr::null;
     use core::sync::atomic::{AtomicPtr, AtomicU32, AtomicU64, Ordering::SeqCst};
+
+    // pthread.h uses an opaque pointer on Darwin and unsigned long on Linux.
+    #[cfg(target_vendor = "apple")]
+    type Thread = *mut c_void;
+    #[cfg(not(target_vendor = "apple"))]
+    type Thread = usize;
 
     static TIMEOUT: AtomicU32 = AtomicU32::new(2000);
     static DEADLINE: AtomicU64 = AtomicU64::new(0);
     static PHASE: AtomicPtr<c_char> = AtomicPtr::new(null_mut());
 
-    // SAFETY: gpu_test_abi.c supplies these platform APIs. usleep and lrintf
-    // have the POSIX and math.h signatures on both hosts.
+    // SAFETY: gpu_test_abi.c supplies the launcher's reporting and clock.
+    // pthread.h, unistd.h and math.h provide the other signatures on LP64.
     unsafe extern "C" {
         fn pectin_gpu_usage(name: *const c_char);
         safe fn pectin_gpu_now_ns() -> u64;
         fn pectin_gpu_timeout(phase: *const c_char, ms: u32) -> !;
+        fn pthread_create(
+            thread: *mut Thread,
+            attributes: *const c_void,
+            entry: extern "C" fn(*mut c_void) -> *mut c_void,
+            context: *mut c_void,
+        ) -> i32;
         safe fn usleep(micros: u32) -> i32;
         pub(crate) safe fn lrintf(value: f32) -> core::ffi::c_long;
     }
 
     /// # Safety
     /// argv contains argc readable, non-null C strings including the program name.
-    /// The native launcher calls this once and keeps argv live until return.
+    /// The native launcher calls this once and lends argv and stdout until return.
     /// Any MFAP payload must come from test_air2nir using the same Mesa build.
     // SAFETY: Sole entry point called by the native tool's main.
     #[unsafe(no_mangle)]
-    unsafe extern "C" fn pectin_gpu_main(argc: i32, argv: *const *const c_char) -> i32 {
+    unsafe extern "C" fn pectin_gpu_main(
+        argc: i32,
+        argv: *const *const c_char,
+        log: *mut c_void,
+    ) -> i32 {
         if argc < 1 {
             return 2;
         }
@@ -65,15 +83,18 @@ mod native {
         };
         TIMEOUT.store(options.timeout_ms, SeqCst);
         crate::workload::start(&options);
-        // SAFETY: Called once with the launcher's trusted optional shader file.
-        let Some(mut gpu) = (unsafe { Device::open(&options) }) else {
+        let mut thread = Thread::default();
+        // SAFETY: pthread_create writes the thread identifier before returning.
+        // The watchdog uses only process-lifetime state with default attributes.
+        unsafe { pthread_create(&mut thread, null(), watchdog, null_mut()) };
+        // SAFETY: Called once with stdout and the trusted optional shader file.
+        let Some(gpu) = (unsafe { Device::open(&options, log) }) else {
             return 2;
         };
         let Ok(failures) = crate::workload::run(&gpu) else {
             return 2;
         };
-        gpu.report_counters = !options.offline;
-        drop(gpu);
+        gpu.finish();
         crate::workload::finish(options.offline, failures)
     }
 
@@ -95,9 +116,7 @@ mod native {
         (ok, elapsed / 1000)
     }
 
-    // SAFETY: pthread entry point, ignores its context and runs until process exit.
-    #[unsafe(no_mangle)]
-    extern "C" fn pectin_gpu_watchdog(_: *mut core::ffi::c_void) -> *mut core::ffi::c_void {
+    extern "C" fn watchdog(_: *mut c_void) -> *mut c_void {
         loop {
             usleep(10000);
             let deadline = DEADLINE.load(SeqCst);

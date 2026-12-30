@@ -49,10 +49,15 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/hevc:__pkg__"],
-    deps = [
-        "//crates/hevc-decoder:decoder",
-        "//crates/hevc-layout",
-    ],
+    # Only ARM64 includes the provider. The session comparisons below
+    # also exercise the decoder and layout code on Intel.
+    deps = select({
+        "@platforms//cpu:aarch64": [
+            "//crates/hevc-decoder:decoder",
+            "//crates/hevc-layout",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 # The provider test supplies a scripted engine. Session tests supply a scripted

@@ -52,10 +52,11 @@ pub(crate) fn start_vertex(
     true
 }
 
+#[derive(Clone, Copy)]
 #[repr(C)]
 pub(crate) struct Options {
-    layer: u8,
-    points: u8,
+    pub(crate) layer: u8,
+    pub(crate) points: u8,
     stencil: bool,
     targets: u32,
     first: u32,
@@ -89,16 +90,15 @@ pub(crate) enum Step {
     StopTimer = 22,
 }
 
-#[repr(u8)]
 pub(crate) enum Outcome {
-    InvalidXr = 0,
-    LowerFailed = 1,
-    CompileFailed = 2,
-    LayerFailed = 3,
-    Layered = 4,
-    Borrowed = 5,
-    Parallel = 6,
-    Serial = 7,
+    InvalidXr,
+    LowerFailed,
+    CompileFailed,
+    LayerFailed,
+    Layered,
+    Borrowed,
+    Parallel,
+    Serial,
 }
 
 impl Outcome {

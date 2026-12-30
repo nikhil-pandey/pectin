@@ -2,9 +2,10 @@
 //! control-flow list, cursors and instructions behind the store handles.
 
 use super::{Builder, Ctx, Def, Emit, apply_coarsening, hoist};
-use crate::compiler::prepare::{FlushResult, VariantKey};
-use crate::compiler::variant;
+use crate::compiler::prepare::{FlushResult, flushes};
+use crate::compiler::variant::{self, CleanupPass};
 use crate::sampling_nir::imageblock::Flush;
+use crate::sampling_nir::lower::Lower;
 use crate::texture::format::Format;
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -30,7 +31,7 @@ pub(crate) struct Ops {
     coarsen_failed: unsafe extern "C" fn(Job),
     guard: for<'a> unsafe extern "C" fn(Job, &mut MaybeUninit<Guard<'a>>),
     finish_guard: unsafe extern "C" fn(Job, Def<'_>),
-    flushes: unsafe extern "C" fn(Job),
+    flushes: unsafe extern "C" fn(Job) -> *const c_void,
     next: unsafe extern "C" fn(Job) -> Option<Store>,
     slot: unsafe extern "C" fn(Store) -> u32,
     input: for<'a> unsafe extern "C" fn(
@@ -42,7 +43,7 @@ pub(crate) struct Ops {
         &mut MaybeUninit<Flush<'a>>,
     ),
     remove: unsafe extern "C" fn(Store),
-    finish_flushes: unsafe extern "C" fn(Job, FlushResult, u32),
+    finish_flushes: unsafe extern "C" fn(Job),
 }
 
 const _: () = {
@@ -64,7 +65,13 @@ impl Ops {
     /// Supply a locked private variant job and the immutable native tables
     /// from mfcs_coarsen.h and mfcs_hoist.h. All deferred stores must retain
     /// the five live operands required by hoist::apply.
-    pub(crate) unsafe fn hoist(&self, job: Job, local: &[u32; 3], shared: u32) {
+    pub(crate) unsafe fn hoist(
+        &self,
+        job: Job,
+        local: &[u32; 3],
+        shared: u32,
+        mut cleanup: impl FnMut(CleanupPass) -> bool,
+    ) {
         // SAFETY: The native context initializes the shader and entry point.
         // Both callback tables borrow handles only for the duration of apply.
         let updated = unsafe {
@@ -75,18 +82,24 @@ impl Ops {
         };
         // SAFETY: Cleanup may now invalidate all original graph handles.
         unsafe { (self.finish_hoist)(job, updated) };
+        cleanup(CleanupPass::DeadCode);
     }
 
     /// # Safety
     /// The private shader and local dimensions must satisfy
     /// apply_coarsening. Supply the native wg_operations table and a live
     /// diagnostic buffer on the variant job.
-    pub(crate) unsafe fn coarsen(&self, job: Job, local: &[u32; 3]) -> bool {
+    pub(crate) unsafe fn coarsen(
+        &self,
+        job: Job,
+        local: &[u32; 3],
+        cleanup: impl FnMut(CleanupPass) -> bool,
+    ) -> bool {
         // SAFETY: The context supplies a fresh shader with no live cursors.
         let ok = unsafe {
             let ctx = Ctx((self.context)(job, false), PhantomData);
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            apply_coarsening(ops, ctx, local)
+            apply_coarsening(ops, ctx, local, cleanup)
         };
         if !ok {
             // SAFETY: The private diagnostic buffer stays live on failure.
@@ -118,16 +131,27 @@ impl Ops {
     /// stores live until each is lowered or the scan finishes. The input
     /// callback must fill a complete Flush with live slice-store sources,
     /// the native sample and imageblock tables and an exclusive builder.
-    pub(crate) unsafe fn flush(&self, job: Job, key: &VariantKey, physical: u32) -> bool {
-        // SAFETY: Folding completes before the read-only walk begins.
-        unsafe { (self.flushes)(job) };
+    /// The lowering context retains the stage's format and sampler tables
+    /// and an exclusive, writable diagnostic span through the final edit.
+    pub(crate) unsafe fn flush(
+        &self,
+        job: Job,
+        physical: u32,
+        mut cleanup: impl FnMut(CleanupPass) -> bool,
+    ) -> bool {
+        cleanup(CleanupPass::ConstantFolding);
+        cleanup(CleanupPass::Algebraic);
+        // SAFETY: The cursor is initialized after folding. Native callbacks
+        // read the live lower_ctx and mutate only disjoint graph storage.
+        let ctx = unsafe { &*(self.flushes)(job).cast::<Lower<'_>>() };
         // SAFETY: The native cursor enumerates each original store once.
         // Collect all handles before graph changes can affect traversal.
         let stores = core::iter::from_fn(|| unsafe { (self.next)(job) }).collect();
-        let (result, slot) = key.flushes(
+        let result = flushes(
             stores,
             // SAFETY: Inspect the source only before removing this store.
             |store| unsafe { (self.slot)(store) },
+            |slot| ctx.format(slot),
             |store, slot, format| {
                 let mut input = MaybeUninit::uninit();
                 // SAFETY: The selected store is still linked. The descriptor
@@ -143,9 +167,58 @@ impl Ops {
                 true
             },
         );
-        // SAFETY: All handles have expired. Only a completed nonempty
-        // pass updates metadata and runs the final graph cleanup.
-        unsafe { (self.finish_flushes)(job, result, slot) };
-        matches!(result, FlushResult::Empty | FlushResult::Done)
+        match result {
+            FlushResult::Empty => true,
+            FlushResult::Done => {
+                // SAFETY: Every original store was replaced and all graph
+                // handles expired before invalidating the shader metadata.
+                unsafe { (self.finish_flushes)(job) };
+                cleanup(CleanupPass::LowerVarsToSsa);
+                cleanup(CleanupPass::DeadCode);
+                cleanup(CleanupPass::RemoveDeadVariables);
+                true
+            }
+            FlushResult::Missing(slot) => ctx.fail(format_args!(
+                "texture {slot} (write): no texture bound or unsupported pixel format"
+            )),
+            FlushResult::Unsupported => {
+                ctx.fail(format_args!("imageblock flush: unsupported slice format"))
+            }
+        }
     }
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// Supply the private shader, job, tables and dimensions required by
+/// Ops::hoist. The cleanup callback runs synchronously on this shader.
+// SAFETY: Sole comparison export for hoist_imageblock_flushes in mfcs.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_imageblock_hoist(
+    ops: &Ops,
+    job: Job,
+    local: &[u32; 3],
+    shared: u32,
+    shader: Job,
+    cleanup: unsafe extern "C" fn(Job, CleanupPass) -> bool,
+) {
+    // SAFETY: The fixture owns the clone through the last cleanup pass.
+    unsafe { ops.hoist(job, local, shared, |pass| cleanup(shader, pass)) };
+}
+
+#[cfg(feature = "comparison")]
+/// # Safety
+/// The fixture supplies the exclusive clone, lowering context and
+/// callback tables required by Ops::flush for this synchronous call.
+// SAFETY: Sole comparison export for lower_imageblock_flushes in mfcs.c.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_imageblock_flush(
+    ops: &Ops,
+    job: Job,
+    physical: u32,
+    shader: Job,
+    cleanup: unsafe extern "C" fn(Job, CleanupPass) -> bool,
+) -> bool {
+    // SAFETY: The fixture owns the clone through the last cleanup pass.
+    unsafe { ops.flush(job, physical, |pass| cleanup(shader, pass)) }
 }

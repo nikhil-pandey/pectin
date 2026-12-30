@@ -8,6 +8,7 @@ mod bindings;
 mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
+mod creation;
 mod tile;
 
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
@@ -18,8 +19,8 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 
 // SAFETY: stdlib.h and stdio.h. All variadic arguments follow C promotion.
 unsafe extern "C" {
-    fn getenv(name: *const c_char) -> *const c_char;
-    fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
+    pub(crate) fn free(ptr: *mut c_void);
+    pub(crate) fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
 }
 
 #[repr(C)]
@@ -225,7 +226,7 @@ const _: () = {
 /// Nonempty uploads remain readable and disjoint from scratch. Address-reading
 /// pipelines supply the list required by bind_used. The shadow job lends one exclusive
 /// slot per acquired texture until release. Bind_unit consumes the borrowed
-/// sampler binding immediately or reports a format error on null.
+/// sampler binding immediately after the shadow is ready.
 /// A ready pipeline retains a NUL-terminated name through submission.
 // SAFETY: Sole implementation of pectin_cs_dispatch in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
@@ -249,7 +250,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
     request: *mut c_void,
     shadow_ops: &crate::shadow_ffi::acquisition::Ops,
-    bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, Option<&Binding>),
+    bind_unit: unsafe extern "C" fn(*mut c_void, u32, u32, &Binding),
     diagnostic: &mut Diagnostic,
 ) -> bool {
     let copies = crate::shadow_ffi::acquisition::Job {
@@ -302,10 +303,12 @@ unsafe extern "C" fn pectin_cs_dispatch(
             // SAFETY: The binding tables remain live until the lock is released.
             let bindings = unsafe { &*source };
             let allocations = Cell::new(bindings::Used::default());
+            let submission_error = Cell::new(None);
             let upload = |used| {
                 // SAFETY: Every box has compiled, so the first variant and
                 // exclusive scratch are available under the lock.
                 let mut inputs = unsafe { resources(context) };
+                submission_error.set(Some((inputs.error, inputs.capacity)));
                 // SAFETY: Only the validated texture slots contribute parameters.
                 unsafe { inputs.upload(used) };
                 (inputs.count, inputs)
@@ -318,12 +321,22 @@ unsafe extern "C" fn pectin_cs_dispatch(
                         // SAFETY: The compiled prefix, sampler keys and selected
                         // textures stay live through the entire locked dispatch.
                         let selected = unsafe { inputs.binding(unit, used) };
-                        let Some((texture, binding, format)) =
-                            selected.and_then(|(t, b)| b.format().map(|format| (t, b, format)))
-                        else {
-                            // SAFETY: Failure reports only the current compiled unit.
-                            unsafe { bind_unit(context, unit, 0, None) };
-                            return None;
+                        let (texture, binding, format) = match selected {
+                            Ok(binding) => binding,
+                            Err(slot) => {
+                                // SAFETY: The request retains its terminated pipeline
+                                // name and a disjoint writable error through unlock.
+                                unsafe {
+                                    snprintf(
+                                        inputs.error,
+                                        inputs.capacity,
+                                        c"%s: texture %u format unsupported for TMU".as_ptr(),
+                                        name,
+                                        u32::from(slot),
+                                    );
+                                }
+                                return None;
+                            }
                         };
                         let view = JobView::new(texture, format);
                         Some((view, binding.needs_mips, (texture, binding, format)))
@@ -339,7 +352,7 @@ unsafe extern "C" fn pectin_cs_dispatch(
                             }
                         }
                         // SAFETY: This slot owns a completed copy, new or shared.
-                        unsafe { bind_unit(context, unit, slot, Some(&binding)) };
+                        unsafe { bind_unit(context, unit, slot, &binding) };
                         true
                     },
                 )
@@ -367,14 +380,29 @@ unsafe extern "C" fn pectin_cs_dispatch(
                 true
             };
             let start = Cell::new(0);
-            let finish = |step, index, result| {
+            let finish = |step, index, result: RunResult| {
                 use compiler::SubmitStep::*;
                 match step {
                     Begin => start.set(now_ns()),
                     Record => {
-                        // SAFETY: The locked submission formats any failure
-                        // before the timer stops and retains its pipeline name.
-                        unsafe { (ops.finish)(context, step, index, result) };
+                        if result.ok == 0 {
+                            let (out, size) =
+                                submission_error.get().expect("missing compute bindings");
+                            let [x, y, z] = plan.groups;
+                            let [lx, ly, lz] = plan.whole;
+                            // SAFETY: The ready dispatch retains its writable error
+                            // span and name under the lock. Read the device status
+                            // before stopping the timer. Promote the estimate to
+                            // double for the native rounding and formatting rules.
+                            unsafe {
+                                snprintf(
+                                    out, size,
+                                    c"%s: CSD submit failed (kr 0x%x) in slice %u, %ux%ux%u x local %ux%ux%u, %.0f us per group".as_ptr(),
+                                    name, (ops.last_status)(), result.slices, x, y, z,
+                                    lx, ly, lz, f64::from(result.us_per_wg),
+                                );
+                            }
+                        }
                         let ns = now_ns().wrapping_sub(start.get());
                         // SAFETY: Only a ready, bound dispatch can reach Record.
                         let name = unsafe { CStr::from_ptr(name) };
@@ -393,9 +421,17 @@ unsafe extern "C" fn pectin_cs_dispatch(
                             pending.cache().invalidate(handle, sid);
                         }
                     }
-                    // SAFETY: Device timing, scratch arrays and diagnostics
-                    // remain available through their final native use.
-                    _ => unsafe { (ops.finish)(context, step, index, result) },
+                    LogDispatch | LogTexture | LogError => {
+                        let suffix = if result.slices > plan.count {
+                            c" sliced"
+                        } else {
+                            c""
+                        };
+                        // SAFETY: The logger reads the retained dispatch, a
+                        // selected texture or the finished diagnostic. The
+                        // suffix is static and NUL-terminated.
+                        unsafe { (ops.log)(context, step, index, result.us, suffix.as_ptr()) };
+                    }
                 }
             };
             let driver = Driver {
@@ -461,7 +497,8 @@ struct Locked {
 struct LaunchOps {
     select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
     record_box: unsafe extern "C" fn(*mut c_void, u32, RunResult),
-    finish: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
+    last_status: unsafe extern "C" fn() -> u32,
+    log: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, u64, *const c_char),
 }
 
 const _: () = {
@@ -470,9 +507,9 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<LaunchOps>() == 24 && align_of::<LaunchOps>() == 8);
+    assert!(size_of::<LaunchOps>() == 32 && align_of::<LaunchOps>() == 8);
     assert!(offset_of!(LaunchOps, select_box) == 0 && offset_of!(LaunchOps, record_box) == 8);
-    assert!(offset_of!(LaunchOps, finish) == 16);
+    assert!(offset_of!(LaunchOps, last_status) == 16 && offset_of!(LaunchOps, log) == 24);
 };
 
 impl Locked {
@@ -487,86 +524,11 @@ impl Locked {
     }
 }
 
-use crate::compiler::pipeline::{self, Cache, Create};
-use pectin_graphics_air::compiler::{Stage, Varyings};
-use pectin_graphics_v3d::compiler::{now_ns, record_compute, record_setup};
-
-/// # Safety
-/// Supply a live creation context and a synchronous, non-unwinding driver.
-/// A successful translation retains its shader until release or publication.
-/// The kernel name is a live C string. Dump borrows a terminated path only
-/// for this call and writes the original kernel bytes from the creation job.
-/// The begin callback acquires the compiler lock and supplies a stage meeting
-/// Stage::translate's contract. End releases that same lock on either outcome.
-/// The creation job and analysis callbacks must meet the requirements of
-/// analysis::Ops::scan for the newly translated template.
-// SAFETY: Unique implementation of pectin_cs_create in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_create(
-    ready: bool,
-    context: *mut c_void,
-    name: *const c_char,
-    dump: unsafe extern "C" fn(*mut c_void, *const c_char),
-    perform: unsafe extern "C" fn(*mut c_void, Create) -> bool,
-    analysis: &crate::coarsen_ffi::analysis::Ops,
-    begin: unsafe extern "C" fn(*mut c_void) -> Stage,
-    end: unsafe extern "C" fn(),
-) -> bool {
-    pipeline::create(ready, |step| {
-        if matches!(step, Create::Dump) {
-            // SAFETY: Consume the environment pointer immediately. The
-            // creation job keeps the kernel name alive throughout.
-            let dir = unsafe { getenv(c"MFCS_DUMP".as_ptr()) };
-            if !dir.is_null() {
-                // SAFETY: The requested dump has a terminated kernel name.
-                let kernel = unsafe { CStr::from_ptr(name) };
-                if let Some(serial) = pipeline::dump_serial(kernel.to_bytes()) {
-                    let mut path = [0; 512];
-                    // SAFETY: Preserve snprintf's bounded path truncation.
-                    // The native writer retains no pointer to this buffer.
-                    unsafe {
-                        snprintf(
-                            path.as_mut_ptr(),
-                            path.len(),
-                            c"%s/%03d-%s.bc".as_ptr(),
-                            dir,
-                            serial,
-                            name,
-                        );
-                        dump(context, path.as_ptr());
-                    }
-                }
-            }
-            return true;
-        }
-        if matches!(step, Create::Translate) {
-            let mut varyings = Varyings::default();
-            // SAFETY: Allocate has installed a private pipeline. Acquire
-            // the lock before timing translation into its exclusive fields.
-            let stage = unsafe { begin(context) };
-            let start = now_ns();
-            // SAFETY: The creation job retains all inputs and the local
-            // varying table is independent of the new pipeline and log.
-            let ok = unsafe { stage.translate(&mut varyings) };
-            record_setup(now_ns().wrapping_sub(start), 0);
-            // SAFETY: The matching begin acquired this lock on this thread.
-            unsafe { end() };
-            return ok;
-        }
-        let scan = matches!(step, Create::Scan);
-        // SAFETY: All operations use the caller's live context sequentially.
-        let result = unsafe { perform(context, step) };
-        if scan {
-            // SAFETY: Translation has completed. The template is immutable
-            // and the new pipeline's usage record is still unpublished.
-            unsafe { analysis.scan(context) }
-        } else {
-            result
-        }
-    })
-}
+use crate::compiler::pipeline::{self, Cache};
+use pectin_graphics_v3d::compiler::{now_ns, record_compute};
 
 type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
+#[cfg(feature = "comparison")]
 type CacheStep = unsafe extern "C" fn(*mut c_void, Cache, u32) -> bool;
 
 /// # Safety

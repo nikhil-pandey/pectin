@@ -6,50 +6,58 @@ use crate::coarsen::{
     List,
     hoist::{self, Edit},
 };
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[expect(dead_code, reason = "Constructed by ib_step in mfcs_hoist.h")]
-pub(crate) enum Op {
-    Other,
-    Local,
-    Index,
-    Mov,
-    Cast8,
-    Cast,
-    Vec,
-    Mul,
-    Shl,
-    Or,
-    Add,
-    Not,
-    Eq,
-    Ne,
-    And,
-    Constant,
-}
-
-#[repr(u8)]
-#[derive(Clone, Copy, PartialEq, Eq)]
-#[expect(dead_code, reason = "Constructed by ib_detail in mfcs_hoist.h")]
-pub(crate) enum Detail {
-    Ordinary,
-    Nop,
-    Return,
-    Flush,
-    IndirectFlush,
+#[repr(C)]
+struct ScalarFields {
+    name: *const core::ffi::c_char,
+    literal: u32,
+    ty: u8,
+    bits: u8,
+    inputs: u8,
 }
 
 #[repr(C)]
-pub(crate) struct Step<D> {
-    pub(crate) x: Option<D>,
-    pub(crate) y: Option<D>,
-    pub(crate) cx: u8,
-    pub(crate) cy: u8,
-    pub(crate) op: Op,
-    pub(crate) bits: u8,
-    pub(crate) literal: u32,
+pub(crate) struct ScalarOps<D> {
+    inspect: unsafe extern "C" fn(D, u32) -> ScalarFields,
+    input: unsafe extern "C" fn(D, u32, u32, &mut u8, &mut MaybeUninit<D>) -> bool,
+}
+
+impl<D: Copy> ScalarOps<D> {
+    /// # Safety
+    /// The native table and value must belong to the same immutable Mesa
+    /// graph. The caller retains the producer and all of its sources.
+    pub(crate) unsafe fn step(&self, value: D, channel: u32) -> hoist::Step<D> {
+        // SAFETY: The native reader checks the channel before inspecting
+        // the producer. Only constants supply bits and a literal.
+        let fields = unsafe { (self.inspect)(value, channel) };
+        let name = if fields.name.is_null() {
+            &[][..]
+        } else {
+            // SAFETY: Both Mesa opcode tables supply static C strings.
+            unsafe { core::ffi::CStr::from_ptr(fields.name) }.to_bytes()
+        };
+        hoist::Step::read(
+            fields.ty,
+            name,
+            fields.literal,
+            fields.bits,
+            fields.inputs,
+            channel,
+            |index, component| {
+                let mut swizzle = 0;
+                let mut source = MaybeUninit::uninit();
+                // SAFETY: Both indices are checked against the live ALU
+                // producer before Mesa reads its source and swizzle.
+                let present =
+                    unsafe { (self.input)(value, index, component, &mut swizzle, &mut source) };
+                // SAFETY: Success initialized a non-null definition from
+                // this graph. A null source stays outside the typed handle.
+                let src = present.then(|| unsafe { source.assume_init() });
+                (src, swizzle)
+            },
+        )
+    }
 }
 
 #[repr(C)]
@@ -64,8 +72,7 @@ pub(crate) struct Descriptor<'a> {
 
 #[repr(C)]
 pub(super) struct HoistOps<'a> {
-    step: unsafe extern "C" fn(Def<'a>, u32) -> Step<Def<'a>>,
-    detail: unsafe extern "C" fn(Instr<'a>) -> Detail,
+    scalars: &'a ScalarOps<Def<'a>>,
     block_local: unsafe extern "C" fn(Instr<'a>) -> bool,
     promote: unsafe extern "C" fn(Instr<'a>, Option<Flow<'a>>, bool, bool),
     descriptor: unsafe extern "C" fn(Instr<'a>) -> Descriptor<'a>,
@@ -78,24 +85,24 @@ pub(super) struct HoistOps<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<HoistOps>() == 11 * 8 && align_of::<HoistOps>() == 8);
-    assert!(offset_of!(HoistOps, step) == 0);
-    assert!(offset_of!(HoistOps, detail) == 8);
-    assert!(offset_of!(HoistOps, block_local) == 16);
-    assert!(offset_of!(HoistOps, promote) == 24);
-    assert!(offset_of!(HoistOps, descriptor) == 32);
-    assert!(offset_of!(HoistOps, after_guard) == 40);
-    assert!(offset_of!(HoistOps, barrier) == 48);
-    assert!(offset_of!(HoistOps, store) == 56);
-    assert!(offset_of!(HoistOps, load) == 64);
-    assert!(offset_of!(HoistOps, ne) == 72);
-    assert!(offset_of!(HoistOps, flush) == 80);
-    type ScalarStep = Step<Def<'static>>;
-    assert!(size_of::<ScalarStep>() == 24 && align_of::<ScalarStep>() == 8);
-    assert!(offset_of!(ScalarStep, x) == 0 && offset_of!(ScalarStep, y) == 8);
-    assert!(offset_of!(ScalarStep, cx) == 16 && offset_of!(ScalarStep, cy) == 17);
-    assert!(offset_of!(ScalarStep, op) == 18 && offset_of!(ScalarStep, bits) == 19);
-    assert!(offset_of!(ScalarStep, literal) == 20);
+    assert!(size_of::<HoistOps>() == 10 * 8 && align_of::<HoistOps>() == 8);
+    assert!(offset_of!(HoistOps, scalars) == 0);
+    assert!(offset_of!(HoistOps, block_local) == 8);
+    assert!(offset_of!(HoistOps, promote) == 16);
+    assert!(offset_of!(HoistOps, descriptor) == 24);
+    assert!(offset_of!(HoistOps, after_guard) == 32);
+    assert!(offset_of!(HoistOps, barrier) == 40);
+    assert!(offset_of!(HoistOps, store) == 48);
+    assert!(offset_of!(HoistOps, load) == 56);
+    assert!(offset_of!(HoistOps, ne) == 64);
+    assert!(offset_of!(HoistOps, flush) == 72);
+    type Scalars = ScalarOps<Def<'static>>;
+    assert!(size_of::<Scalars>() == 16 && align_of::<Scalars>() == 8);
+    assert!(offset_of!(Scalars, inspect) == 0 && offset_of!(Scalars, input) == 8);
+    assert!(size_of::<ScalarFields>() == 16 && align_of::<ScalarFields>() == 8);
+    assert!(offset_of!(ScalarFields, name) == 0 && offset_of!(ScalarFields, literal) == 8);
+    assert!(offset_of!(ScalarFields, ty) == 12 && offset_of!(ScalarFields, bits) == 13);
+    assert!(offset_of!(ScalarFields, inputs) == 14);
     assert!(size_of::<Descriptor>() == 40 && align_of::<Descriptor>() == 8);
     assert!(offset_of!(Descriptor, dst) == 0 && offset_of!(Descriptor, member) == 8);
     assert!(offset_of!(Descriptor, origin) == 16 && offset_of!(Descriptor, lod) == 24);
@@ -105,15 +112,9 @@ const _: () = {
 pub(crate) struct Inspect<'a>(&'a HoistOps<'a>);
 
 impl<'a> Inspect<'a> {
-    pub(crate) fn step(&self, value: Def<'a>, channel: u32) -> Step<Def<'a>> {
-        // SAFETY: The graph remains immutable throughout planning. ib_step
-        // checks the component index before reading an ALU swizzle.
-        unsafe { (self.0.step)(value, channel) }
-    }
-
-    pub(crate) fn detail(&self, instr: Instr<'a>) -> Detail {
-        // SAFETY: ib_detail checks the live instruction before decoding.
-        unsafe { (self.0.detail)(instr) }
+    pub(crate) fn step(&self, value: Def<'a>, channel: u32) -> hoist::Step<Def<'a>> {
+        // SAFETY: The graph remains immutable throughout planning.
+        unsafe { self.0.scalars.step(value, channel) }
     }
 
     pub(crate) fn block_local(&self, instr: Instr<'a>) -> bool {
@@ -258,21 +259,4 @@ pub(super) unsafe fn apply<'a>(
         }
     }
     plan.shared
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the same fresh context, callbacks, local dimensions and shared
-/// size as apply. The fixture owns the complete shader through return.
-// SAFETY: Sole comparison export for mfcs_hoist.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_imageblock_hoist<'a>(
-    ops: &'a Ops<'a>,
-    extra: &'a HoistOps<'a>,
-    ctx: Ctx<'a>,
-    local: &[u32; 3],
-    shared: u32,
-) -> u32 {
-    // SAFETY: All callbacks and shader handles stay live during the pass.
-    unsafe { apply(ops, extra, ctx, local, shared) }
 }

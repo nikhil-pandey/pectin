@@ -1,11 +1,9 @@
-/* Native storage and ABI adapters for crates/tools-gpu-test. The signal
+/* Native ABI adapters for crates/tools-gpu-test. The signal
  * probe must handle both the fault and siglongjmp inside this C frame. */
 #include "mfv3d.h"
 #include "mfv3d_iokit.h"
-#include "mfv3d_offline.h"
 
 #include <IOKit/IOKitLib.h>
-#include <pthread.h>
 #include <setjmp.h>
 #include <signal.h>
 #include <stddef.h>
@@ -19,8 +17,7 @@
 #include "pipe/p_state.h"
 #include "util/ralloc.h"
 
-extern int pectin_gpu_main(int argc, const char *const *argv);
-extern void *pectin_gpu_watchdog(void *);
+extern int pectin_gpu_main(int argc, const char *const *argv, FILE *log);
 
 uint64_t
 pectin_gpu_now_ns(void)
@@ -53,10 +50,10 @@ probe_fault(int sig)
    siglongjmp(g_probe_jmp, sig);
 }
 
-static bool
-probe_bo_memory(struct mf_device *dev)
+/* Return a negative result on a signal so the owner leaves that mapping alone. */
+int
+pectin_gpu_probe(struct mf_bo *bo)
 {
-   struct mf_bo *bo = mf_bo_create(dev, 8192, "probe");
    if (!bo) {
       printf("FAIL     cannot allocate a probe BO\n");
       return false;
@@ -93,16 +90,14 @@ probe_bo_memory(struct mf_device *dev)
    if (ok)
       printf("bo map:  probe ok (memset/memcpy/unaligned access on a mapped BO), BO 0x%08x\n",
              bo->offset);
-   if (sig == 0)
-      mf_bo_destroy(dev, bo);
-   return ok;
+   return sig == 0 ? ok : -1;
 }
 
 int
 main(int argc, char **argv)
 {
    setvbuf(stdout, NULL, _IOLBF, 0);
-   return pectin_gpu_main(argc, (const char *const *)argv);
+   return pectin_gpu_main(argc, (const char *const *)argv, stdout);
 }
 
 void
@@ -111,34 +106,14 @@ pectin_gpu_usage(const char *name)
    fprintf(stderr, "usage: %s [--offline] [--timeout-ms N] [--air FILE] [--dump DIR]\n", name);
 }
 
-/* Keep backend and Mesa-private layouts on this side of the ABI. The device
- * is the first member so mfv3d can use the same pointer directly. */
-struct gpu_context {
-   struct mf_device device;
-   struct mf_iokit kio;
-   struct mf_offline off;
-};
-
-struct mf_device *
-pectin_gpu_open(bool offline, FILE **log)
+void
+pectin_gpu_identify(const struct mf_iokit *kio, bool failed)
 {
-   *log = stdout;
-   pthread_t wd;
-   pthread_create(&wd, NULL, pectin_gpu_watchdog, NULL);
-
-   struct gpu_context *ctx = calloc(1, sizeof(*ctx));
-   if (!ctx)
-      return NULL;
-   struct mf_device *dev = &ctx->device;
-   struct mf_iokit *kio = &ctx->kio;
-   if (offline) {
-      mf_offline_init(&ctx->off);
-      if (!mf_device_init(dev, &mf_offline_ops, &ctx->off))
-         goto fail;
-   } else {
-      if (!mf_iokit_open(kio, stdout))
-         goto fail;
-      const PectinGpuInfo *info = &kio->info;
+   const PectinGpuInfo *info = &kio->info;
+   if (failed)
+      printf("FAIL     device init: not a V3D 7.1 (core_ident0=0x%08x core_ident1=0x%08x)\n",
+             info->core_ident0, info->core_ident1);
+   else
       printf("device:  hub_ident0=0x%08x ver=%u iprev=%u qpus=%u va_width=%u v3d=%u MHz temp=%u.%u C "
              "self_test=%u csd_self_test=%u jobs: cl=%llu tfu=%llu\n",
              info->hub_ident0, info->ver, info->iprev, info->total_qpus,
@@ -146,54 +121,26 @@ pectin_gpu_open(bool offline, FILE **log)
              (info->temp_millic % 1000) / 100, info->self_test_pass,
              info->csd_self_test_pass, (unsigned long long)info->cl_jobs,
              (unsigned long long)info->tfu_jobs);
-      if (!mf_device_init(dev, &mf_iokit_ops, kio)) {
-         printf("FAIL     device init: not a V3D 7.1 (core_ident0=0x%08x core_ident1=0x%08x)\n",
-                info->core_ident0, info->core_ident1);
-         mf_iokit_close(kio);
-         goto fail;
-      }
-   }
-   printf("device:  V3D %u.%u rev %u, %d QPUs, VPM %d bytes, draw-index record: %s\n",
-          dev->devinfo->ver / 10, dev->devinfo->ver % 10, dev->devinfo->rev, dev->devinfo->qpu_count,
-          dev->devinfo->vpm_size, dev->has_draw_index_record ? "yes" : "no");
-   if (probe_bo_memory(dev))
-      return dev;
-   mf_device_finish(dev);
-   mf_iokit_close(kio);
-fail:
-   free(ctx);
-   return NULL;
-}
-
-uint64_t
-pectin_gpu_kernel_us(struct gpu_context *ctx)
-{
-   return ctx->kio.last_job_us;
-}
-
-uint32_t
-pectin_gpu_last_error(struct gpu_context *ctx)
-{
-   return ctx->kio.last_kr;
 }
 
 void
-pectin_gpu_close(struct gpu_context *ctx, bool counters)
+pectin_gpu_describe(const struct mf_device *dev)
 {
-   struct mf_iokit *kio = &ctx->kio;
-   mf_device_finish(&ctx->device);
-   if (counters) {
-      PectinGpuInfo after;
-      size_t sz = sizeof(after);
-      if (IOConnectCallStructMethod(kio->conn, 0, NULL, 0, &after, &sz) == KERN_SUCCESS)
-         printf("\nkernel job counters: cl %llu -> %llu, tfu %llu -> %llu; BOs still held: %u\n",
-                (unsigned long long)kio->info.cl_jobs, (unsigned long long)after.cl_jobs,
-                (unsigned long long)kio->info.tfu_jobs, (unsigned long long)after.tfu_jobs,
-                kio->live_bos);
-   }
-   if (kio->conn)
-      mf_iokit_close(kio);
-   free(ctx);
+   printf("device:  V3D %u.%u rev %u, %d QPUs, VPM %d bytes, draw-index record: %s\n",
+          dev->devinfo->ver / 10, dev->devinfo->ver % 10, dev->devinfo->rev, dev->devinfo->qpu_count,
+          dev->devinfo->vpm_size, dev->has_draw_index_record ? "yes" : "no");
+}
+
+void
+pectin_gpu_counters(const struct mf_iokit *kio)
+{
+   PectinGpuInfo after;
+   size_t sz = sizeof(after);
+   if (IOConnectCallStructMethod(kio->conn, 0, NULL, 0, &after, &sz) == KERN_SUCCESS)
+      printf("\nkernel job counters: cl %llu -> %llu, tfu %llu -> %llu; BOs still held: %u\n",
+             (unsigned long long)kio->info.cl_jobs, (unsigned long long)after.cl_jobs,
+             (unsigned long long)kio->info.tfu_jobs, (unsigned long long)after.tfu_jobs,
+             kio->live_bos);
 }
 
 /* Match the shared Rust V3D records in job.rs and abi.rs. */
@@ -428,12 +375,16 @@ pectin_gpu_compute_destroy(struct mf_device *dev, struct mf_compute_pipeline *pi
 #endif
 
 /* The native decoder consumes borrowed, fully encoded records. */
+extern uint32_t pectin_validate_submit(struct mf_device *, const struct mf_submit_cl *,
+                                       struct mf_bo *const *, uint32_t, struct mf_cl_stats *,
+                                       FILE *, const struct mf_block astc[14]);
+
 bool
 pectin_gpu_validate(const struct mf_job *job, const struct mf_submit_cl *submit,
-                    const char *name, const char *dir)
+                    const char *name, const char *dir, const struct mf_block astc[14])
 {
    struct mf_cl_stats st;
-   uint32_t errors = mf_validate_submit(job->dev, submit, job->bos, job->bo_count, &st, stdout);
+   uint32_t errors = pectin_validate_submit(job->dev, submit, job->bos, job->bo_count, &st, stdout, astc);
    printf("         %s encoded: BCL %u packets, RCL %u, tile list %u, %u draw(s), %u supertiles, "
           "%u BOs; validation %u error(s)\n",
           name, st.bcl_packets, st.rcl_packets, st.gtl_packets, st.draws, st.supertiles,

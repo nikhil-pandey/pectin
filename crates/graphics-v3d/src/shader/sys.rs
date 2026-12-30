@@ -15,25 +15,7 @@ unsafe extern "C" {
     fn free(p: *mut c_void);
     fn getenv(key: *const c_char) -> *const c_char;
     fn strtod(value: *const c_char, end: *mut *const c_char) -> f64;
-    fn pectin_shader_uuid(id: *mut u8) -> bool;
-    fn pectin_shader_user_cache(path: *mut u8, capacity: usize) -> usize;
-    fn pectin_shader_directory(dir: *const c_char, create: bool) -> bool;
-    fn pectin_shader_open(path: *const c_char, size: *mut u64) -> i32;
-    fn pread(fd: i32, dst: *mut u8, size: usize, offset: i64) -> isize;
-    fn futimes(fd: i32, times: *const c_void) -> i32;
-    fn close(fd: i32) -> i32;
-    fn pectin_shader_write(
-        path: *const c_char,
-        serial: u32,
-        header: *const u8,
-        size: usize,
-        data: *const u8,
-        len: usize,
-    ) -> bool;
-    fn pectin_shader_opendir(path: *const c_char) -> *mut c_void;
-    fn pectin_shader_closedir(dir: *mut c_void);
-    fn pectin_shader_next(dir: *mut c_void, metadata: *mut Metadata) -> *const c_char;
-    fn pectin_shader_unlink(dir: *mut c_void, name: *const c_char) -> bool;
+    fn pectin_shader_commands(count: *mut u32) -> *const u8;
     fn time(result: *mut i64) -> i64;
 }
 
@@ -59,19 +41,28 @@ pub(super) fn cache_limit() -> u64 {
 }
 
 pub(super) fn image_uuid() -> Option<[u8; 16]> {
-    let mut id = [0; 16];
-    // SAFETY: A Mach-O LC_UUID command contains exactly 16 bytes.
-    unsafe { pectin_shader_uuid(id.as_mut_ptr()) }.then_some(id)
-}
-
-pub(super) fn user_cache(path: &mut [u8]) -> usize {
-    // SAFETY: confstr is bounded by the supplied capacity, including the NUL.
-    unsafe { pectin_shader_user_cache(path.as_mut_ptr(), path.len()) }
-}
-
-pub(super) fn private_directory(dir: &CStr, create: bool) -> bool {
-    // SAFETY: The bridge uses the live, terminated path only during this call.
-    unsafe { pectin_shader_directory(dir.as_ptr(), create) }
+    let mut count = 0;
+    // SAFETY: The SDK adapter returns the load commands of this loaded image,
+    // or null. dyld has validated all count commands and keeps them mapped
+    // while the plug-in is executing. No image pointer escapes this call.
+    unsafe {
+        let mut command = pectin_shader_commands(&mut count);
+        if command.is_null() {
+            return None;
+        }
+        for _ in 0..count {
+            let [kind, size] = command.cast::<[u32; 2]>().read_unaligned();
+            if kind == 0x1b {
+                // LC_UUID holds the image identifier immediately after the header.
+                return (size >= 24).then(|| command.add(8).cast::<[u8; 16]>().read());
+            }
+            if size < 8 {
+                return None;
+            }
+            command = command.add(size as usize);
+        }
+    }
+    None
 }
 
 // A fallible allocation for list nodes and queued writes. Keep ownership
@@ -188,98 +179,6 @@ impl Drop for Bytes {
     }
 }
 
-pub(super) struct File {
-    fd: i32,
-    pub size: u64,
-}
-
-impl File {
-    pub fn open(path: &CStr) -> Option<Self> {
-        let mut size = 0;
-        // SAFETY: The bridge checks ownership and type on the opened descriptor.
-        let fd = unsafe { pectin_shader_open(path.as_ptr(), &mut size) };
-        if fd < 0 {
-            None
-        } else {
-            Some(Self { fd, size })
-        }
-    }
-
-    pub fn read(&self, dst: &mut [u8], offset: usize) -> bool {
-        // SAFETY: pread can only write the provided range of the live slice.
-        unsafe { pread(self.fd, dst.as_mut_ptr(), dst.len(), offset as i64) == dst.len() as isize }
-    }
-
-    pub fn touch(&self) {
-        // SAFETY: A null times array uses the current time for both timestamps.
-        unsafe { futimes(self.fd, core::ptr::null()) };
-    }
-
-    pub fn write(path: &CStr, header: &[u8], data: &[u8]) -> bool {
-        use core::sync::atomic::{AtomicU32, Ordering};
-        static SERIAL: AtomicU32 = AtomicU32::new(0);
-        let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
-        // SAFETY: All buffers are live for the synchronous temporary-file write.
-        unsafe {
-            pectin_shader_write(
-                path.as_ptr(),
-                serial,
-                header.as_ptr(),
-                header.len(),
-                data.as_ptr(),
-                data.len(),
-            )
-        }
-    }
-}
-
-impl Drop for File {
-    fn drop(&mut self) {
-        // SAFETY: The descriptor belongs to this File alone.
-        unsafe { close(self.fd) };
-    }
-}
-
-pub(super) struct Directory(NonNull<c_void>);
-
-#[derive(Default, Copy, Clone)]
-#[repr(C)]
-pub(super) struct Metadata {
-    pub size: u64,
-    pub seconds: i64,
-    pub nanos: i64,
-}
-
-impl Directory {
-    pub fn open(path: &CStr) -> Option<Self> {
-        // SAFETY: The NUL-terminated path remains live until opendir returns.
-        NonNull::new(unsafe { pectin_shader_opendir(path.as_ptr()) }).map(Self)
-    }
-
-    pub fn next(&mut self) -> Option<(&CStr, Metadata)> {
-        let mut metadata = Metadata::default();
-        // SAFETY: readdir owns this string until the next mutable call or close.
-        let name = unsafe { pectin_shader_next(self.0.as_ptr(), &mut metadata) };
-        if name.is_null() {
-            return None;
-        }
-        // SAFETY: The borrow prevents advancing or closing this directory.
-        Some((unsafe { CStr::from_ptr(name) }, metadata))
-    }
-
-    pub fn unlink(&self, name: &CStr) -> bool {
-        // SAFETY: Both the DIR handle and name remain valid for unlinkat.
-        unsafe { pectin_shader_unlink(self.0.as_ptr(), name.as_ptr()) }
-    }
-}
-
-impl Drop for Directory {
-    fn drop(&mut self) {
-        // SAFETY: The DIR has one owner and no outstanding readdir results.
-        unsafe { pectin_shader_closedir(self.0.as_ptr()) };
-    }
-}
-
 pub(super) fn now() -> i64 {
     // SAFETY: time(NULL) returns seconds directly on LP64 Darwin and Linux.
     unsafe { time(null_mut()) }
@@ -290,65 +189,92 @@ use crate::abi::Device;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-// SAFETY: mfv3d_shader_abi.c owns the SDK's opaque pthread and dispatch objects.
-// Publication happens after creation. Drain before freeing any borrowed data.
+#[repr(C)]
+struct Handles {
+    lock: *mut c_void,
+    done: *mut c_void,
+    writer: *mut c_void,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Handles>() == 24 && align_of::<Handles>() == 8);
+    assert!(offset_of!(Handles, lock) == 0 && offset_of!(Handles, done) == 8);
+    assert!(offset_of!(Handles, writer) == 16);
+};
+
+// SAFETY: mfv3d_shader_abi.c owns the opaque objects. Signatures match
+// pthread.h and dispatch/queue.h. The non-Darwin comparison headers can
+// implement the two dispatch operations as macros.
 unsafe extern "C" {
-    fn pectin_shader_sync_create() -> *mut c_void;
+    fn pectin_shader_sync_create(handles: *mut Handles) -> *mut c_void;
     fn pectin_shader_sync_free(sync: *mut c_void);
-    fn pectin_shader_lock(sync: *mut c_void);
-    fn pectin_shader_unlock(sync: *mut c_void);
-    fn pectin_shader_wait(sync: *mut c_void);
-    fn pectin_shader_notify(sync: *mut c_void);
-    fn pectin_shader_async(
-        sync: *mut c_void,
+    fn pthread_mutex_lock(lock: *mut c_void) -> i32;
+    fn pthread_mutex_unlock(lock: *mut c_void) -> i32;
+    fn pthread_cond_wait(done: *mut c_void, lock: *mut c_void) -> i32;
+    fn pthread_cond_broadcast(done: *mut c_void) -> i32;
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_async")]
+    fn dispatch_async_f(
+        queue: *mut c_void,
         arg: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
-    ) -> bool;
-    fn pectin_shader_drain(sync: *mut c_void);
+    );
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_drain")]
+    fn dispatch_sync_f(
+        queue: *mut c_void,
+        arg: *mut c_void,
+        callback: unsafe extern "C" fn(*mut c_void),
+    );
 }
 
 pub(super) struct Storage {
-    sync: NonNull<c_void>,
+    owner: NonNull<c_void>,
+    handles: Handles,
     state: UnsafeCell<State>,
 }
 
 impl Storage {
     pub fn new() -> Option<Self> {
-        // SAFETY: Successful creation returns a fresh, fully initialized handle.
-        let sync = NonNull::new(unsafe { pectin_shader_sync_create() })?;
+        let mut handles = core::mem::MaybeUninit::uninit();
+        // SAFETY: Each call receives exclusive output storage. Failure
+        // cleans up the native allocation and leaves the output unread.
+        let owner = NonNull::new(unsafe { pectin_shader_sync_create(handles.as_mut_ptr()) })?;
         Some(Self {
-            sync,
+            owner,
+            // SAFETY: Success initializes all three pointers. A null
+            // writer still permits the in-memory cache and its waiters.
+            handles: unsafe { handles.assume_init() },
             state: UnsafeCell::new(State::default()),
         })
     }
 
     // None requests another go after a pending compilation has finished.
     pub fn until<T>(&self, mut action: impl FnMut(&mut State) -> Option<T>) -> T {
-        let sync = self.sync.as_ptr();
+        let handles = &self.handles;
         // SAFETY: All State access is serialized by this mutex. The borrow
         // cannot escape the callback and ends before each wait or unlock.
         unsafe {
-            pectin_shader_lock(sync);
+            pthread_mutex_lock(handles.lock);
             loop {
                 if let Some(result) = action(&mut *self.state.get()) {
-                    pectin_shader_unlock(sync);
+                    pthread_mutex_unlock(handles.lock);
                     return result;
                 }
-                pectin_shader_wait(sync);
+                pthread_cond_wait(handles.done, handles.lock);
             }
         }
     }
 
     pub fn notify(&self) {
         // SAFETY: The handle outlives all waiting compilers.
-        unsafe { pectin_shader_notify(self.sync.as_ptr()) }
+        unsafe { pthread_cond_broadcast(self.handles.done) };
     }
 }
 
 impl Drop for Storage {
     fn drop(&mut self) {
         // SAFETY: The owning cache either never became public or is drained.
-        unsafe { pectin_shader_sync_free(self.sync.as_ptr()) }
+        unsafe { pectin_shader_sync_free(self.owner.as_ptr()) }
     }
 }
 
@@ -411,16 +337,14 @@ impl Published<'_> {
         }) else {
             return false;
         };
-        let ptr = task.into_raw();
-        // SAFETY: Ownership moves to the queue iff it accepts the callback.
-        // The cache outlives each queued access by the caller's contract.
-        if unsafe { pectin_shader_async(self.storage.sync.as_ptr(), ptr.cast(), perform) } {
-            true
-        } else {
-            // SAFETY: The bridge did not schedule a callback. Reclaim once.
-            drop(unsafe { Heap::from_raw(ptr) });
-            false
+        let writer = self.storage.handles.writer;
+        if writer.is_null() {
+            return false;
         }
+        // SAFETY: The serial queue receives the unique task. The cache
+        // remains live until free_cache drains all accepted callbacks.
+        unsafe { dispatch_async_f(writer, task.into_raw().cast(), perform) };
+        true
     }
 }
 
@@ -428,12 +352,17 @@ impl Published<'_> {
 /// The device is exclusively being torn down after the final compiler
 /// returns. The calling thread must not be its own dispatch queue.
 pub(crate) unsafe fn free_cache(dev: *mut Device) {
+    extern "C" fn drained(_: *mut c_void) {}
+
     // SAFETY: Compilers are quiescent. The queue only borrows the cache
     // allocation and cannot enqueue more writes. Drain before taking ownership.
     unsafe {
         let raw = (*dev).shader_cache.cast::<Cache>();
         if !raw.is_null() {
-            pectin_shader_drain((*raw).storage.sync.as_ptr());
+            let writer = (*raw).storage.handles.writer;
+            if !writer.is_null() {
+                dispatch_sync_f(writer, null_mut(), drained);
+            }
             drop(Heap::from_raw(raw));
             (*dev).shader_cache = null_mut();
         }

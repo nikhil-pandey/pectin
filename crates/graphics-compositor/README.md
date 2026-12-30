@@ -20,8 +20,10 @@ Drawing, blur transfers and submission read the current index again after any wa
 The [thread startup code](src/stream_ffi/startup.rs) calls libdispatch and pthreads directly. The once
 callback allocates the ring and semaphore and publishes the detached worker only after successful creation.
 If startup fails, later calls observe that result. An auxiliary Metal thread uses the same 8 MiB stack and
-inherits the caller’s fixed priority. Only the [Mach adapter](native/stream_abi.c) reads and updates the
-scheduler’s policy records.
+inherits the caller’s fixed priority. Rust [queries Mach](src/stream_ffi/startup/priority.rs) for the caller’s
+round-robin priority and adjusts each new thread after disabling timesharing. The [stream](src/stream_ffi.rs)
+keeps the wake semaphore for the life of the process. The [native adapter](native/stream_abi.c) initializes the
+locks and condition variable, checks SDK layouts and provides the Linux fixture’s inline operations.
 
 The [display tint wait](src/stream_ffi/tint.rs) keeps a separate connection so a sleeping thread cannot
 block memory mapping on the drawing connection. The [native pthread entry](../../graphics/metal/device.m)

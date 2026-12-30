@@ -12,11 +12,15 @@ pub(crate) fn writes_memory(vertex_read_only: bool, fragment_read_only: bool) ->
 
 pub(crate) fn can_join(
     fixed: bool,
-    writes: bool,
+    vertex_read_only: bool,
+    fragment_read_only: bool,
     vertex_textures: u32,
     fragment_textures: u32,
 ) -> bool {
-    fixed && !writes && vertex_textures == 0 && fragment_textures == 0
+    fixed
+        && !writes_memory(vertex_read_only, fragment_read_only)
+        && vertex_textures == 0
+        && fragment_textures == 0
 }
 
 pub(crate) fn unsampled(fragment: bool, vertex: u32, textures: u32, sampled: u32) -> u32 {
@@ -149,29 +153,34 @@ pub(crate) enum Step {
     BoundsSlot,
     Fixed,
     Clip,
-    Report,
-    Finish,
+    #[cfg(feature = "comparison")]
+    Report = 24,
+    Finish = 25,
 }
 
-#[repr(u32)]
+pub(crate) const MAX_JOB_BUFFERS: u32 = 64;
+
 pub(crate) enum Error {
     Stencil,
     Format,
-    Samples,
-    Targets,
+    Samples { pipeline: u32, pass: u32 },
+    Targets { pipeline: u32, pass: u32 },
     DrawSize,
-    Buffers,
+    Buffers(u32),
     Encoding,
     Parameters,
     Upload,
     Wrap,
     Index,
+    VertexFull,
+    VertexUnbound(u8),
+    TextureChanged(u8),
 }
 
 type Perform<'a> = dyn FnMut(Step, u32) -> u32 + 'a;
 
-fn reject(perform: &mut Perform<'_>, error: Error) -> bool {
-    perform(Step::Report, error as u32);
+fn reject(report: &dyn Fn(Error), error: Error) -> bool {
+    report(error);
     false
 }
 
@@ -181,9 +190,10 @@ impl Batch {
         mut stencil: impl FnMut(StencilStep),
         mut perform: impl FnMut(Step, u32) -> u32,
         mut budget: impl FnMut() -> Budget,
+        report: impl Fn(Error),
     ) -> bool {
         if !self.stencil {
-            return self.draw(&mut perform, &mut budget);
+            return self.draw(&mut perform, &mut budget, &report);
         }
         // Repeated draws are valid only for always-passing tests and replace.
         if self.front_compare != 7
@@ -193,28 +203,39 @@ impl Batch {
             || self.depth_compare != 7
             || self.depth_bounds
         {
-            return reject(&mut perform, Error::Stencil);
+            return reject(&report, Error::Stencil);
         }
         let draws = stencil_draws(self.front_mask, self.back_mask, self.depth_write);
         for step in draws.steps.into_iter().take(usize::from(draws.count)) {
             stencil(step);
-            if !self.draw(&mut perform, &mut budget) {
+            if !self.draw(&mut perform, &mut budget, &report) {
                 return false;
             }
         }
         true
     }
 
-    fn draw(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
+    fn draw(
+        &self,
+        perform: &mut Perform<'_>,
+        budget: &mut impl FnMut() -> Budget,
+        report: &dyn Fn(Error),
+    ) -> bool {
         use Step::*;
         if self.first_attached
             && self.targets != 0
             && (self.pipeline_format == BGR10_XR) != (self.pass_format == BGR10_XR)
         {
-            return reject(perform, Error::Format);
+            return reject(report, Error::Format);
         }
         if self.samples != self.pass_samples {
-            return reject(perform, Error::Samples);
+            return reject(
+                report,
+                Error::Samples {
+                    pipeline: self.samples,
+                    pass: self.pass_samples,
+                },
+            );
         }
         if perform(NonEmpty, 0) == 0 {
             return true;
@@ -227,12 +248,17 @@ impl Batch {
         // this point on mark the pass failed, including a missing variant.
         let ready = perform(ValuesVariant, 0) != 0 || perform(GeneralVariant, 0) != 0;
         perform(Lock, 0);
-        let ok = ready && self.encode(perform, budget);
+        let ok = ready && self.encode(perform, budget, report);
         perform(Finish, u32::from(ok));
         ok
     }
 
-    fn encode(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
+    fn encode(
+        &self,
+        perform: &mut Perform<'_>,
+        budget: &mut impl FnMut() -> Budget,
+        report: &dyn Fn(Error),
+    ) -> bool {
         use Step::*;
         let read_only = !writes_memory(self.vertex_read_only, self.fragment_read_only);
         if perform(Params, 0) == 0
@@ -243,8 +269,15 @@ impl Batch {
         {
             return false;
         }
-        if perform(Targets, 0) < self.targets {
-            return reject(perform, Error::Targets);
+        let pass = perform(Targets, 0);
+        if pass < self.targets {
+            return reject(
+                report,
+                Error::Targets {
+                    pipeline: self.targets,
+                    pass,
+                },
+            );
         }
         if perform(Viewport, 0) == 0 {
             return true; // Empty scissor. The draw covers no pixels.
@@ -256,11 +289,11 @@ impl Batch {
         if perform(Vertices, 0) == 0 {
             return false;
         }
-        if !budget().bind(self.layers, perform) {
+        if !budget().bind(self.layers, perform, report) {
             return false;
         }
         if perform(Encode, 0) == 0 {
-            return reject(perform, Error::Encoding);
+            return reject(report, Error::Encoding);
         }
         if !read_only {
             perform(MarkWrite, 0);
@@ -277,7 +310,7 @@ impl Batch {
 }
 
 impl Budget {
-    fn bind(self, layers: u32, perform: &mut Perform<'_>) -> bool {
+    fn bind(self, layers: u32, perform: &mut Perform<'_>, report: &dyn Fn(Error)) -> bool {
         use Step::*;
         let room = Capacity {
             buffers: self
@@ -307,10 +340,11 @@ impl Budget {
             }
         }
         if perform(HasRoom, room.indirect) == 0 {
-            return reject(perform, Error::DrawSize);
+            return reject(report, Error::DrawSize);
         }
-        if perform(Buffers, 0) > 64 {
-            return reject(perform, Error::Buffers);
+        let buffers = perform(Buffers, 0);
+        if buffers > MAX_JOB_BUFFERS {
+            return reject(report, Error::Buffers(buffers));
         }
         true
     }

@@ -1,4 +1,4 @@
-/* Mesa operations for compute imageblock flushes. Include after ib_step
+/* Mesa operations for compute imageblock flushes. Include after ib_scalars
  * from mfcs_hoist.h and texture builders in mfcs.c. */
 #ifndef PECTIN_MFCS_IMAGEBLOCK_H
 #define PECTIN_MFCS_IMAGEBLOCK_H
@@ -45,7 +45,7 @@ ib_end_loop(nir_builder *b, nir_variable *counter, nir_def *next)
 
 struct pectin_ib_ops {
    const uint32_t (*formats)[2][2][4];
-   struct ib_step (*step)(nir_def *, uint32_t);
+   const struct ib_scalar_ops *scalars;
    nir_def *(*invocation)(nir_builder *);
    nir_def *(*udiv)(nir_builder *, nir_def *, nir_def *);
    nir_def *(*load)(nir_builder *, nir_def *, uint32_t, uint32_t, uint32_t, bool);
@@ -56,7 +56,7 @@ struct pectin_ib_ops {
 
 static const struct pectin_ib_ops ib_ops = {
    .formats = &ib_slice_formats,
-   .step = ib_step,
+   .scalars = &ib_scalars,
    .invocation = nir_load_local_invocation_index,
    .udiv = nir_udiv,
    .load = ib_load,
@@ -75,7 +75,7 @@ struct pectin_ib_flush {
 
 _Static_assert(sizeof(struct pectin_ib_ops) == 64 && _Alignof(struct pectin_ib_ops) == 8, "pectin_ib_ops");
 _Static_assert(offsetof(struct pectin_ib_ops, formats) == 0, "formats");
-_Static_assert(offsetof(struct pectin_ib_ops, step) == 8, "step");
+_Static_assert(offsetof(struct pectin_ib_ops, scalars) == 8, "scalars");
 _Static_assert(offsetof(struct pectin_ib_ops, invocation) == 16, "invocation");
 _Static_assert(offsetof(struct pectin_ib_ops, udiv) == 24, "udiv");
 _Static_assert(offsetof(struct pectin_ib_ops, load) == 32, "load");
@@ -95,9 +95,5 @@ _Static_assert(offsetof(struct pectin_ib_flush, width) == 112, "width");
 _Static_assert(offsetof(struct pectin_ib_flush, base) == 116, "base");
 _Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 120, "pixel_bytes");
 _Static_assert(offsetof(struct pectin_ib_flush, coherent) == 124, "coherent");
-
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_imageblock_flush(const struct pectin_ib_flush *);
-#endif
 
 #endif

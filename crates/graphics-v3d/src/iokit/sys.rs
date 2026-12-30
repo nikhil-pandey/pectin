@@ -104,7 +104,7 @@ impl Client {
     /// # Safety
     /// Release only the service and connection acquired by this client. End
     /// all pending operations and mapping use before closing an owned port.
-    pub(super) unsafe fn close(&mut self) {
+    pub(crate) unsafe fn close(&mut self) {
         if self.conn != 0 && !self.borrowed {
             // SAFETY: The owned connection is idle and has not yet been closed.
             unsafe { IOServiceClose(self.conn) };

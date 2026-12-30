@@ -11,8 +11,9 @@ const _: () = {
     assert!(size_of::<Blur>() == 12 && align_of::<Blur>() == 4);
     assert!(offset_of!(Blur, taps) == 0 && offset_of!(Blur, symmetry) == 4);
     assert!(offset_of!(Blur, divide_alpha) == 8 && offset_of!(Blur, valid) == 9);
-    assert!(size_of::<Glass>() == 8 && align_of::<Glass>() == 4);
-    assert!(offset_of!(Glass, opacity) == 0 && offset_of!(Glass, valid) == 4);
+    assert!(size_of::<Glass>() == 12 && align_of::<Glass>() == 4);
+    assert!(offset_of!(Glass, opacity) == 0 && offset_of!(Glass, complement) == 4);
+    assert!(offset_of!(Glass, valid) == 8);
 };
 
 // SAFETY: Sole native/blur.h definition. Both inputs are scalar values.
@@ -76,33 +77,30 @@ unsafe extern "C" fn pectin_metal_blur_edr(base: *const u8, bytes: usize) -> f32
 }
 
 /// # Safety
-/// Supply the complete active fields of GlassBackgroundUniforms, if
-/// present, and a disjoint zeroed matrix as specified in native/blur.h.
+/// Lend the active fields of both optional bindings and a disjoint
+/// zeroed matrix as specified in native/blur.h. Inputs may alias.
 // SAFETY: Sole native/blur.h definition. No pointer escapes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_glass(
     base: *const u8,
     bytes: usize,
+    extension: *const u8,
+    extension_bytes: usize,
     matrix: &mut [f32; 12],
 ) -> Glass {
-    if base.is_null() || bytes < 184 {
-        return Glass::default();
+    let mut glass = Glass::default();
+    if !base.is_null() && bytes >= 184 {
+        // SAFETY: Both fields fit this binding. Leave intervening bytes alone.
+        let words = unsafe { base.add(80).cast::<[u16; 12]>().read_unaligned() };
+        // SAFETY: Opacity occupies the last two required bytes.
+        let opacity = unsafe { base.add(182).cast::<u16>().read_unaligned() };
+        glass = blur::glass(words, opacity, matrix);
     }
-    // SAFETY: Both fields fit this binding. Leave intervening bytes alone.
-    let words = unsafe { base.add(80).cast::<[u16; 12]>().read_unaligned() };
-    // SAFETY: Opacity occupies the last two required bytes.
-    let opacity = unsafe { base.add(182).cast::<u16>().read_unaligned() };
-    blur::glass(words, opacity, matrix)
-}
-
-/// # Safety
-/// A non-null extension of at least 20 bytes supplies a float at 16.
-// SAFETY: Sole native/blur.h definition. No pointer escapes.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_glass_complement(base: *const u8, bytes: usize) -> f32 {
-    if base.is_null() || bytes < 20 {
-        return 0.0;
+    // The extension remains active even when the face is absent or invalid.
+    if !extension.is_null() && extension_bytes >= 20 {
+        // SAFETY: A complete max_luma_complement fits the extension.
+        let value = unsafe { extension.add(16).cast::<f32>().read_unaligned() };
+        glass.complement = blur::scale(value, 0.0);
     }
-    // SAFETY: A complete max_luma_complement fits the extension.
-    blur::scale(unsafe { base.add(16).cast::<f32>().read_unaligned() }, 0.0)
+    glass
 }

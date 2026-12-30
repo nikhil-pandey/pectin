@@ -14,8 +14,8 @@ use crate::render::{
 };
 use crate::schedule::{self, Action, ReferenceEvent, References, Translation, Variant};
 use crate::schedule_ffi::{Job, Queue};
-use core::ffi::c_void;
-use core::mem::offset_of;
+use core::ffi::{c_char, c_void};
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
 use core::sync::atomic::{AtomicU32, Ordering};
 
@@ -25,34 +25,38 @@ type Entry = *mut c_void;
 // The registry lock protects next and key. For a published pipeline the
 // other fields, including every variant link, require its own mutex.
 #[repr(C)]
-struct PipelineFields {
+pub(super) struct PipelineFields {
     next: *mut Pipeline,
     key: *mut OwnedKey,
-    translation: *mut i32,
+    pub(super) translation: *mut i32,
     variants: *mut Entry,
     count: *mut u32,
+    pub(super) name: *const c_char,
+    pub(super) error: *mut c_char,
 }
 
 #[repr(C)]
-struct VariantFields {
+pub(super) struct VariantFields {
     next: *mut Entry,
     key: *const VariantKey,
-    state: *mut u32,
-    ok: *mut bool,
-    serial: *mut u32,
+    pub(super) state: *mut u32,
+    pub(super) ok: *mut bool,
+    pub(super) serial: *mut u32,
+    pub(super) error: *mut c_char,
 }
 
 const _: () = {
-    assert!(size_of::<PipelineFields>() == 40 && align_of::<PipelineFields>() == 8);
+    assert!(size_of::<PipelineFields>() == 56 && align_of::<PipelineFields>() == 8);
     assert!(offset_of!(PipelineFields, next) == 0 && offset_of!(PipelineFields, key) == 8);
     assert!(
         offset_of!(PipelineFields, translation) == 16 && offset_of!(PipelineFields, variants) == 24
     );
-    assert!(offset_of!(PipelineFields, count) == 32);
-    assert!(size_of::<VariantFields>() == 40 && align_of::<VariantFields>() == 8);
+    assert!(offset_of!(PipelineFields, count) == 32 && offset_of!(PipelineFields, name) == 40);
+    assert!(offset_of!(PipelineFields, error) == 48);
+    assert!(size_of::<VariantFields>() == 48 && align_of::<VariantFields>() == 8);
     assert!(offset_of!(VariantFields, next) == 0 && offset_of!(VariantFields, key) == 8);
     assert!(offset_of!(VariantFields, state) == 16 && offset_of!(VariantFields, ok) == 24);
-    assert!(offset_of!(VariantFields, serial) == 32);
+    assert!(offset_of!(VariantFields, serial) == 32 && offset_of!(VariantFields, error) == 40);
 };
 
 /// # Safety
@@ -105,11 +109,11 @@ pub(super) struct Jobs {
     start: unsafe extern "C" fn() -> bool,
     allocate: unsafe extern "C" fn(Pipeline) -> *mut Job,
     allocate_variant: unsafe extern "C" fn(*const c_void, Variant) -> Entry,
-    pipeline: unsafe extern "C" fn(Pipeline) -> PipelineFields,
-    log: unsafe extern "C" fn(Pipeline, bool),
+    pub(super) pipeline: unsafe extern "C" fn(Pipeline) -> PipelineFields,
+    pub(super) log: unsafe extern "C" fn(*const c_char, ...),
     pub(super) free: unsafe extern "C" fn(*mut Job),
-    variant: unsafe extern "C" fn(Entry) -> VariantFields,
-    notify: unsafe extern "C" fn(Pipeline),
+    pub(super) variant: unsafe extern "C" fn(Entry) -> VariantFields,
+    pub(super) notify: unsafe extern "C" fn(Pipeline),
     pub(super) lock_refs: unsafe extern "C" fn(Pipeline, *mut Translation) -> *mut References,
     pub(super) unlock_refs: unsafe extern "C" fn(Pipeline),
 }
@@ -128,6 +132,7 @@ pub(super) struct Ops {
 }
 
 #[repr(C)]
+#[derive(Default)]
 struct Fresh {
     pipeline: Pipeline,
     refs: *mut References,
@@ -138,10 +143,11 @@ struct Fresh {
 #[repr(C)]
 struct Creation {
     lifetime: &'static Ops,
-    apply: unsafe extern "C" fn(*mut c_void, Create, &Samples, Option<&ColorPlan>) -> bool,
-    fresh: unsafe extern "C" fn(*mut c_void) -> Fresh,
-    reserve: unsafe extern "C" fn(*mut c_void, bool) -> *mut Descriptor,
-    source: unsafe extern "C" fn(*mut c_void) -> translation::Source,
+    allocate: unsafe extern "C" fn(*const Descriptor, &Samples, *const c_char) -> Fresh,
+    colors: unsafe extern "C" fn(Pipeline, *const Descriptor, &ColorPlan),
+    reserve: unsafe extern "C" fn(Pipeline) -> *mut Descriptor,
+    count_translation: unsafe extern "C" fn(),
+    refused: unsafe extern "C" fn(Pipeline, *const c_char),
     templates: &'static translation::Ops,
 }
 
@@ -167,10 +173,11 @@ const _: () = {
     assert!(size_of::<Fresh>() == 32 && align_of::<Fresh>() == 8);
     assert!(offset_of!(Fresh, pipeline) == 0 && offset_of!(Fresh, refs) == 8);
     assert!(offset_of!(Fresh, names) == 16 && offset_of!(Fresh, tables) == 24);
-    assert!(size_of::<Creation>() == 48 && align_of::<Creation>() == 8);
-    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, apply) == 8);
-    assert!(offset_of!(Creation, fresh) == 16 && offset_of!(Creation, reserve) == 24);
-    assert!(offset_of!(Creation, source) == 32 && offset_of!(Creation, templates) == 40);
+    assert!(size_of::<Creation>() == 56 && align_of::<Creation>() == 8);
+    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, allocate) == 8);
+    assert!(offset_of!(Creation, colors) == 16 && offset_of!(Creation, reserve) == 24);
+    assert!(offset_of!(Creation, count_translation) == 32 && offset_of!(Creation, refused) == 40);
+    assert!(offset_of!(Creation, templates) == 48);
 };
 
 impl Ops {
@@ -351,8 +358,16 @@ impl Jobs {
                     // SAFETY: The retained job transfers to the queue. A worker
                     // can free it immediately upon unlocking the queue.
                     if unsafe { self.publish(job) } {
-                        // SAFETY: The caller still retains its own pipeline reference.
-                        unsafe { (self.log)(pipeline, variant) };
+                        let action = if variant { c"compiled" } else { c"translated" };
+                        // SAFETY: The caller retains the pipeline's terminated
+                        // name independently of the job published above.
+                        unsafe {
+                            (self.log)(
+                                c"mfrp: %s: no compile thread, %s at its first draw".as_ptr(),
+                                (self.pipeline)(pipeline).name,
+                                action.as_ptr(),
+                            )
+                        };
                     }
                 }
                 // SAFETY: A rejected node was never published or retained.
@@ -406,17 +421,31 @@ impl Creation {
     /// # Safety
     /// Consume one unpublished initialized pipeline. Retain the unlinked
     /// descriptor, stage names and constant arrays throughout lookup.
-    unsafe fn deferred(&self, context: *mut c_void, d: &Descriptor, fresh: &Fresh) -> Pipeline {
+    /// The error destination must be disjoint and writable for size bytes.
+    unsafe fn deferred(
+        &self,
+        d: &Descriptor,
+        fresh: &Fresh,
+        error: *mut c_char,
+        size: usize,
+    ) -> Pipeline {
         let ops = self.lifetime;
         // SAFETY: Both stages are live and their names are terminated.
         let key = unsafe { share_key(d, false) };
         // SAFETY: The newly allocated pipeline exclusively owns both names.
         let valid = !key.bytes.is_null() && unsafe { deferred_names(d, &mut *fresh.names) };
-        // SAFETY: Reserve allocates only after key and name preparation.
-        // On failure it publishes the same native allocation diagnostic.
-        let out = unsafe { (self.reserve)(context, valid) };
+        let out = if valid {
+            // SAFETY: Only this unpublished pipeline can own the new descriptor.
+            unsafe { (self.reserve)(fresh.pipeline) }
+        } else {
+            ptr::null_mut()
+        };
         let mut existing = ptr::null_mut();
-        if !out.is_null() {
+        if out.is_null() {
+            // SAFETY: No registry entry has been published. The caller still
+            // owns the error span, including when name or key preparation failed.
+            unsafe { crate::pass_ffi::report(error.cast(), size, format_args!("out of memory")) };
+        } else {
             // SAFETY: The registry lock pins every candidate and its key.
             // Only the fresh, disjoint descriptor and tables can be written.
             let registry = unsafe { (ops.lock_registry)() };
@@ -466,51 +495,105 @@ impl Creation {
 }
 
 /// # Safety
-/// Supply a live immutable descriptor and exclusive creation context.
-/// All operations obey mfcs_render.h, including callback and lock lifetimes.
-/// Successful allocation publishes the fresh fields to this call alone.
+/// Retain the immutable descriptor, stage names, bitcode and selected constant
+/// rows through creation. Lend a separate writable diagnostic span. Operations
+/// must be synchronous, non-unwinding and obey mfcs_render.h. Only the creator
+/// can access a fresh pipeline until publication.
 // SAFETY: Sole production creation entry in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_create(
     d: &Descriptor,
-    context: *mut c_void,
+    error: *mut c_char,
+    size: usize,
     ops: &Creation,
 ) -> Pipeline {
-    let mut pipeline = ptr::null_mut();
-    let ok = d.stages().create(
-        &d.state,
-        d.defer_translation != 0,
-        |step, samples, colors| {
-            if matches!(step, Create::Translate) {
-                // SAFETY: The fresh pipeline and any vertex-only descriptor
-                // copy remain private until synchronous translation finishes.
-                return unsafe { (ops.source)(context).translate(ops.templates) };
+    let mut fresh = Fresh::default();
+    let mut descriptor = ptr::from_ref(d);
+    let mut vertex_only = MaybeUninit::<Descriptor>::uninit();
+    let ok = d
+        .stages()
+        .create(&d.state, d.defer_translation != 0, |step| {
+            match step {
+                Create::VertexOnly => {
+                    // SAFETY: Copy the full descriptor including inactive linked
+                    // fields into disjoint scratch. Only the fragment module changes.
+                    unsafe {
+                        let copy = vertex_only.as_mut_ptr();
+                        copy.copy_from_nonoverlapping(d, 1);
+                        (*copy).fs_bitcode = ptr::null();
+                        descriptor = copy;
+                    }
+                }
+                Create::Reject(message) => {
+                    // SAFETY: The error span is exclusive through every rejection.
+                    unsafe { crate::pass_ffi::report(error.cast(), size, message) };
+                    return false;
+                }
+                Create::Allocate(samples) => {
+                    // SAFETY: Either descriptor remains live until creation returns.
+                    // Pass raw, terminated stage names without converting to UTF-8.
+                    let fragment = if unsafe { (*descriptor).fs_bitcode.is_null() } {
+                        c"-".as_ptr()
+                    } else {
+                        d.fs_name
+                    };
+                    // SAFETY: The native allocator initializes the pipeline's
+                    // mutex, condition variable and descriptor fields synchronously.
+                    fresh = unsafe { (ops.allocate)(descriptor, samples, fragment) };
+                    if fresh.pipeline.is_null() {
+                        // SAFETY: No ownership transferred on failure.
+                        unsafe {
+                            crate::pass_ffi::report(
+                                error.cast(),
+                                size,
+                                format_args!("out of memory"),
+                            )
+                        };
+                        return false;
+                    }
+                    // SAFETY: Only the creator can access the fresh reference count.
+                    unsafe { *fresh.refs = References::default().update(ReferenceEvent::Create) };
+                }
+                Create::Colors(colors) => {
+                    // SAFETY: Allocation succeeded and the plan passed validation.
+                    unsafe { (ops.colors)(fresh.pipeline, descriptor, colors) };
+                }
+                Create::Free => {
+                    // SAFETY: A rejected descriptor owns only the native allocation.
+                    unsafe { crate::compiler_ffi::free(fresh.pipeline) };
+                }
+                Create::Defer => {
+                    // SAFETY: Only a rasterizing, unlinked pair can reach deferred
+                    // creation. It consumes the original pipeline on all paths.
+                    fresh.pipeline = unsafe { ops.deferred(d, &fresh, error, size) };
+                    return !fresh.pipeline.is_null();
+                }
+                Create::Translate => {
+                    let source = translation::Source {
+                        pipeline: fresh.pipeline,
+                        descriptor,
+                        error,
+                        size,
+                    };
+                    // SAFETY: Translation exclusively owns both unpublished stages.
+                    // Count once, immediately before starting the synchronous work.
+                    return unsafe {
+                        (ops.count_translation)();
+                        source.translate(ops.templates)
+                    };
+                }
+                Create::Destroy => {
+                    // SAFETY: The failed pipeline and terminated error remain live
+                    // through logging. Teardown then consumes this unpublished owner.
+                    unsafe {
+                        (ops.refused)(fresh.pipeline, error);
+                        ops.lifetime.destroy(fresh.pipeline);
+                    }
+                }
             }
-            if matches!(step, Create::Defer) {
-                // SAFETY: Only a successful allocation and validation reach
-                // deferred creation. This consumes even a rejected pipeline.
-                pipeline = unsafe { ops.deferred(context, d, &(ops.fresh)(context)) };
-                return !pipeline.is_null();
-            }
-            let allocate = matches!(step, Create::Allocate);
-            let destroy = matches!(step, Create::Destroy);
-            // SAFETY: Samples and optional color plan are immutable during this
-            // synchronous callback. Destroy logs the diagnostic before teardown.
-            let ok = unsafe { (ops.apply)(context, step, samples, colors) };
-            if allocate && ok {
-                // SAFETY: The callback supplied an exclusive zeroed pipeline.
-                let fields = unsafe { (ops.fresh)(context) };
-                // SAFETY: No other thread can access this unpublished record.
-                unsafe { *fields.refs = References::default().update(ReferenceEvent::Create) };
-                pipeline = fields.pipeline;
-            } else if destroy {
-                // SAFETY: Synchronous translation failed before publication.
-                unsafe { ops.lifetime.destroy(pipeline) };
-            }
-            ok
-        },
-    );
-    if ok { pipeline } else { ptr::null_mut() }
+            true
+        });
+    if ok { fresh.pipeline } else { ptr::null_mut() }
 }
 
 /// # Safety

@@ -32,7 +32,7 @@ pub struct WorkgroupBox {
 #[repr(C)]
 #[derive(Default)]
 pub struct Plan {
-    whole: Dimensions,
+    pub(crate) whole: Dimensions,
     pub(crate) groups: Dimensions,
     grid: Dimensions,
     pub(crate) count: u32,
@@ -51,11 +51,11 @@ pub struct Slice {
 #[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct RunResult {
-    us: u64,
-    slices: u32,
-    us_per_wg: f32,
+    pub(crate) us: u64,
+    pub(crate) slices: u32,
+    pub(crate) us_per_wg: f32,
     peak_us: f32,
-    ok: u32,
+    pub(crate) ok: u32,
 }
 
 // Keep both sides in sync with graphics/compiler/mfcs_dispatch.h.
@@ -500,11 +500,11 @@ const _: () = {
 pub(crate) struct Usage {
     buf_used_mask: u32,
     buf_write_mask: u32,
-    tex_read_mask: u32,
-    tex_write_mask: u32,
-    tex_query_mask: u32,
-    smp_mask: u32,
-    retile_ok: bool,
+    pub(crate) tex_read_mask: u32,
+    pub(crate) tex_write_mask: u32,
+    pub(crate) tex_query_mask: u32,
+    pub(crate) smp_mask: u32,
+    pub(crate) retile_ok: bool,
     coarsen_ok: bool,
     has_subgroup: bool,
     has_barrier: bool,
@@ -527,11 +527,11 @@ pub(crate) enum Access {
 }
 
 impl Access {
-    // Mesa 26.3.2 nir_texop, checked in cs_next_access.
     pub(crate) fn texture(op: u32) -> Self {
-        match op {
-            8 | 11 => Self::Query,
-            4 | 5 => Self::Fetch,
+        use crate::texture::tmu::Operation;
+        match Operation::from(op) {
+            Operation::Size | Operation::Levels => Self::Query,
+            Operation::Fetch | Operation::FetchMs => Self::Fetch,
             _ => Self::Sample,
         }
     }

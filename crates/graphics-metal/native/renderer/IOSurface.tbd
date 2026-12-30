@@ -1,0 +1,28 @@
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
+install-name: '/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface'
+exports:
+  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
+    symbols:
+      - _IOSurfaceGetID
+      - _IOSurfaceGetSeed
+      - _IOSurfaceLookup
+      - _IOSurfaceIncrementUseCount
+      - _IOSurfaceDecrementUseCount
+      - _IOSurfaceCopyValue
+      - _IOSurfaceGetPixelFormat
+      - _IOSurfaceLock
+      - _IOSurfaceUnlock
+      - _IOSurfaceGetBaseAddress
+      - _IOSurfaceGetWidth
+      - _IOSurfaceGetHeight
+      - _IOSurfaceGetBytesPerRow
+      - _IOSurfaceGetAllocSize
+      - _IOSurfaceGetPlaneCount
+      - _IOSurfaceGetBaseAddressOfPlane
+      - _IOSurfaceGetWidthOfPlane
+      - _IOSurfaceGetHeightOfPlane
+      - _IOSurfaceGetBytesPerRowOfPlane
+      - _IOSurfaceGetBytesPerElementOfPlane
+...

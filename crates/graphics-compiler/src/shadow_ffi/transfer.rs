@@ -25,19 +25,6 @@ pub(super) struct Projection {
     pub(super) levels: u32,
 }
 
-#[repr(u8)]
-enum Failure {
-    Sync,
-    Level,
-    Base,
-}
-
-#[repr(C)]
-pub(super) struct Ops {
-    queue: &'static v3d::RenderQueue,
-    report: unsafe extern "C" fn(&Projection, Failure, u32, u32, u32),
-}
-
 const _: () = {
     assert!(size_of::<Projection>() == 72 && align_of::<Projection>() == 8);
     assert!(offset_of!(Projection, destination) == 0 && offset_of!(Projection, tree) == 8);
@@ -46,8 +33,6 @@ const _: () = {
     assert!(offset_of!(Projection, capacity) == 48 && offset_of!(Projection, width) == 56);
     assert!(offset_of!(Projection, height) == 60 && offset_of!(Projection, format) == 64);
     assert!(offset_of!(Projection, levels) == 68);
-    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, queue) == 0 && offset_of!(Ops, report) == 8);
 };
 
 impl Projection {
@@ -71,7 +56,7 @@ impl Projection {
     /// pitches for the selected levels. Queued copies lend exclusive
     /// receipt slots indexed by level. The diagnostic output is separate.
     /// Synchronous callbacks may not retain the submission or metadata.
-    pub(super) unsafe fn run(&self, ops: &Ops, source: &Surface, mask: u32) -> bool {
+    pub(super) unsafe fn run(&self, queue: &v3d::RenderQueue, source: &Surface, mask: u32) -> bool {
         if v3d::tracing() && trace_size(self.width, self.height) {
             // SAFETY: The locked copy retains its source BO during tracing.
             unsafe { self.trace(source.offset, (*source.bo).handle, (*source.bo).no_sync) };
@@ -83,16 +68,25 @@ impl Projection {
         let ok = plan.execute(
             || {
                 // SAFETY: The backend syncs the retained source once.
-                if unsafe { ops.queue.sync(source.bo) } {
+                if unsafe { queue.sync(source.bo) } {
                     return true;
                 }
                 // SAFETY: The original diagnostic buffer remains writable.
-                unsafe { (ops.report)(self, Failure::Sync, 0, self.width, self.height) };
+                unsafe {
+                    crate::pass_ffi::report(
+                        self.error.cast(),
+                        self.capacity,
+                        format_args!(
+                            "mip chain source cache sync failed ({}x{}, format {})",
+                            self.width, self.height, self.format
+                        ),
+                    )
+                };
                 false
             },
             // SAFETY: The plan selects only initialized levels of this
             // pinned copy. Each submit returns before the next callback.
-            |level, chain| unsafe { self.submit(ops, source, level, chain) },
+            |level, chain| unsafe { self.submit(queue, source, level, chain) },
         );
         v3d::record_shadow_tfu(v3d::now_ns().wrapping_sub(start));
         ok
@@ -101,7 +95,13 @@ impl Projection {
     /// # Safety
     /// The locked transfer satisfies run's contract. For a chain, level
     /// is a selected index in the tree, layout and optional receipt array.
-    unsafe fn submit(&self, ops: &Ops, source: &Surface, level: u32, chain: bool) -> bool {
+    unsafe fn submit(
+        &self,
+        queue: &v3d::RenderQueue,
+        source: &Surface,
+        level: u32,
+        chain: bool,
+    ) -> bool {
         // SAFETY: A new allocation or retained entry owns this surface.
         let destination = unsafe { &*self.destination };
         let (src, dst) = if chain {
@@ -111,7 +111,7 @@ impl Projection {
             else {
                 // SAFETY: Rejected native surface construction produced a
                 // zero-sized destination. Report it without reading a BO.
-                unsafe { (ops.report)(self, Failure::Level, level, 0, 0) };
+                unsafe { self.report_level(level, 0, 0) };
                 return false;
             };
             let index = level as usize;
@@ -141,7 +141,7 @@ impl Projection {
             }
             let queued = !self.receipts.is_null();
             // SAFETY: The native backend copies this complete request.
-            let receipt = unsafe { ops.queue.transfer(&tfu.submit, queued) };
+            let receipt = unsafe { queue.transfer(&tfu.submit, queued) };
             if queued {
                 // SAFETY: Store even a zero receipt from a failed submission.
                 // Rejected encodings leave the slot untouched.
@@ -151,13 +151,38 @@ impl Projection {
                 return true;
             }
         }
-        let (kind, width, height) = if chain {
-            (Failure::Level, dst.width, dst.height)
-        } else {
-            (Failure::Base, self.width, self.height)
-        };
         // SAFETY: Report the first failure before recording elapsed time.
-        unsafe { (ops.report)(self, kind, level, width, height) };
+        // The diagnostic buffer stays disjoint from both surfaces.
+        unsafe {
+            if chain {
+                self.report_level(level, dst.width, dst.height);
+            } else {
+                crate::pass_ffi::report(
+                    self.error.cast(),
+                    self.capacity,
+                    format_args!(
+                        "texture copy for sampling failed ({}x{}, format {})",
+                        self.width, self.height, self.format
+                    ),
+                );
+            }
+        }
         false
+    }
+
+    /// # Safety
+    /// Lend the diagnostic span as for run, even for an invalid mip layout.
+    unsafe fn report_level(&self, level: u32, width: u32, height: u32) {
+        // SAFETY: The caller retains the original buffer through reporting.
+        unsafe {
+            crate::pass_ffi::report(
+                self.error.cast(),
+                self.capacity,
+                format_args!(
+                    "mip level {level} copy for sampling failed ({width}x{height}, format {})",
+                    self.format
+                ),
+            );
+        }
     }
 }

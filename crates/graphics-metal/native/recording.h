@@ -28,9 +28,10 @@ _Static_assert(sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) 
 bool pectin_metal_owned_buffer(PectinMetalBacking);
 void pectin_metal_note_mirror(struct rv_mirror_set *, id, PectinMetalBacking, bool window_server, bool mirrored,
                               id (*retain)(id));
+// Supply a successful mapping. Render also registers newly used mirrors here.
 // Refresh the draw state's GPU pointer after every call, including a failed second allocation.
-bool pectin_metal_use_resource(struct rv_used_set *, id, PectinMetalBacking, uint32_t handle, uint32_t va,
-                               id (*retain)(id));
+void pectin_metal_use_resource(struct rv_used_set *, struct rv_mirror_set *, id, PectinMetalBacking,
+                               uint32_t handle, uint32_t va, bool window_server, id (*retain)(id));
 
 // Application and compute bindings use the standard range. WindowServer
 // additionally identifies shared surfaces, and exposes readable fragment

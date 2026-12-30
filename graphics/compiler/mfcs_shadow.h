@@ -27,7 +27,7 @@ _Static_assert(sizeof(struct pectin_job_view) == 28 && _Alignof(struct pectin_jo
 struct mf_surface;
 struct mf_bo;
 struct mf_miptree;
-struct mf_submit_tfu;
+struct pectin_render_queue;
 struct pectin_shadow_copy {
    const struct mf_surface *destination;
    const struct mf_miptree *tree;
@@ -37,12 +37,6 @@ struct pectin_shadow_copy {
    size_t capacity;
    uint32_t width, height, format, levels;
 };
-enum { SHADOW_SYNC_FAILED, SHADOW_LEVEL_FAILED, SHADOW_BASE_FAILED };
-struct pectin_render_queue;
-struct pectin_tfu_ops {
-   const struct pectin_render_queue *queue;
-   void (*report)(const struct pectin_shadow_copy *, uint8_t failure, uint32_t level, uint32_t width, uint32_t height);
-};
 _Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin_shadow_copy) == 8 &&
                offsetof(struct pectin_shadow_copy, destination) == 0 && offsetof(struct pectin_shadow_copy, tree) == 8 &&
                offsetof(struct pectin_shadow_copy, offsets) == 16 && offsetof(struct pectin_shadow_copy, pitches) == 24 &&
@@ -50,10 +44,6 @@ _Static_assert(sizeof(struct pectin_shadow_copy) == 72 && _Alignof(struct pectin
                offsetof(struct pectin_shadow_copy, capacity) == 48 && offsetof(struct pectin_shadow_copy, width) == 56 &&
                offsetof(struct pectin_shadow_copy, height) == 60 && offsetof(struct pectin_shadow_copy, format) == 64 &&
                offsetof(struct pectin_shadow_copy, levels) == 68, "pectin_shadow_copy");
-_Static_assert(sizeof(struct pectin_tfu_ops) == 16 && _Alignof(struct pectin_tfu_ops) == 8 &&
-               offsetof(struct pectin_tfu_ops, queue) == 0 && offsetof(struct pectin_tfu_ops, report) == 8,
-               "pectin_tfu_ops");
-
 /* Under g_lock, lend the copied cursor exclusively. Each slot retains its
  * flag and optional cache pin through fill. The copied state excludes dirty
  * levels, which must be read after waiting for storage. A reader query
@@ -84,7 +74,7 @@ struct pectin_copy_ops {
    uint32_t (*destination)(void *reader, uint32_t slot);
    struct pectin_access (*access)(void *context, uint32_t index);
    struct pectin_shadow_copy (*copy)(void *context, uint32_t index, bool queued, struct mf_surface *source);
-   const struct pectin_tfu_ops *tfu;
+   const struct pectin_render_queue *queue;
 };
 _Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_copy_state) == 4 &&
                offsetof(struct pectin_copy_state, destination) == 0 && offsetof(struct pectin_copy_state, pending) == 4 &&
@@ -98,7 +88,7 @@ _Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_c
 _Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
                offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
                offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, access) == 24 &&
-               offsetof(struct pectin_copy_ops, copy) == 32 && offsetof(struct pectin_copy_ops, tfu) == 40,
+               offsetof(struct pectin_copy_ops, copy) == 32 && offsetof(struct pectin_copy_ops, queue) == 40,
                "pectin_copy_ops");
 
 struct pectin_bo_pool {
@@ -232,14 +222,14 @@ struct pectin_wrappers;
 struct pectin_shadow_ops {
    struct pectin_wrappers (*wrappers)(void *context);
    const struct pectin_cache_ops *cache;
-   const struct pectin_tfu_ops *tfu;
+   const struct pectin_render_queue *queue;
    void *(*calloc)(size_t, size_t);
    uint64_t *clock;
    struct pectin_shadow_output (*output)(void *);
 };
 _Static_assert(sizeof(struct pectin_shadow_ops) == 48 && _Alignof(struct pectin_shadow_ops) == 8 &&
                offsetof(struct pectin_shadow_ops, wrappers) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
-               offsetof(struct pectin_shadow_ops, tfu) == 16 && offsetof(struct pectin_shadow_ops, calloc) == 24 &&
+               offsetof(struct pectin_shadow_ops, queue) == 16 && offsetof(struct pectin_shadow_ops, calloc) == 24 &&
                offsetof(struct pectin_shadow_ops, clock) == 32 && offsetof(struct pectin_shadow_ops, output) == 40,
                "pectin_shadow_ops");
 _Static_assert(sizeof(struct pectin_bo_pool) == 104 && _Alignof(struct pectin_bo_pool) == 4 &&

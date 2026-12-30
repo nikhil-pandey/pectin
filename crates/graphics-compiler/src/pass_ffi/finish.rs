@@ -11,7 +11,7 @@ use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Job, Step};
 use crate::shadow_ffi::{self, CopyOps, storage::Mip};
 use core::cell::Cell;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
@@ -59,6 +59,9 @@ struct Recording {
     target: *const *mut pectin_graphics_layout::transfer::Buffer,
     buffers: *mut u32,
     job_buffers: *const u32,
+    jobs: *const u32,
+    error: *mut c_char,
+    size: usize,
 }
 
 #[repr(C)]
@@ -95,7 +98,7 @@ struct Visibility {
 
 #[repr(C)]
 pub(super) struct Ops {
-    perform: unsafe extern "C" fn(*mut c_void, FinishStep) -> bool,
+    prepare: unsafe extern "C" fn(*mut c_void),
     #[cfg(feature = "comparison")]
     submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
     #[cfg(not(feature = "comparison"))]
@@ -111,11 +114,12 @@ pub(super) struct Ops {
     targets: unsafe extern "C" fn(*mut c_void) -> super::start::Targets,
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
     mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
-    setup_error: unsafe extern "C" fn(*mut c_void, bool),
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
     visibility: unsafe extern "C" fn(*mut c_void) -> Visibility,
     fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
     last_us: unsafe extern "C" fn() -> u64,
+    last_status: unsafe extern "C" fn() -> u32,
+    log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
@@ -129,7 +133,7 @@ const _: () = {
     assert!(offset_of!(Queue, job) == 0 && offset_of!(Queue, ticket) == 20);
     assert!(offset_of!(Queue, queued_compute) == 21 && offset_of!(Queue, output) == 24);
     assert!(offset_of!(Queue, target) == 32);
-    assert!(size_of::<Recording>() == 120 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 144 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
     assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
@@ -138,6 +142,8 @@ const _: () = {
     assert!(offset_of!(Recording, post) == 80 && offset_of!(Recording, width) == 88);
     assert!(offset_of!(Recording, height) == 92 && offset_of!(Recording, target) == 96);
     assert!(offset_of!(Recording, buffers) == 104 && offset_of!(Recording, job_buffers) == 112);
+    assert!(offset_of!(Recording, jobs) == 120 && offset_of!(Recording, error) == 128);
+    assert!(offset_of!(Recording, size) == 136);
     assert!(size_of::<Preserve>() == 56 && align_of::<Preserve>() == 8);
     assert!(offset_of!(Preserve, scratch) == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
@@ -153,18 +159,27 @@ const _: () = {
     assert!(size_of::<Visibility>() == 32 && align_of::<Visibility>() == 8);
     assert!(offset_of!(Visibility, modes) == 0 && offset_of!(Visibility, buffers) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
+    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, prepare) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
     assert!(offset_of!(Ops, targets) == 80);
     assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
-    assert!(offset_of!(Ops, setup_error) == 104 && offset_of!(Ops, depth) == 112);
-    assert!(offset_of!(Ops, visibility) == 120);
-    assert!(offset_of!(Ops, fail_ticket) == 128 && offset_of!(Ops, last_us) == 136);
+    assert!(offset_of!(Ops, depth) == 104);
+    assert!(offset_of!(Ops, visibility) == 112);
+    assert!(offset_of!(Ops, fail_ticket) == 120 && offset_of!(Ops, last_us) == 128);
+    assert!(offset_of!(Ops, last_status) == 136 && offset_of!(Ops, log) == 144);
 };
+
+enum Failure {
+    Scratch,
+    Restart(u32),
+    Encoding,
+    Submission,
+    Visibility,
+}
 
 pub(super) struct Native<'a> {
     context: *mut c_void,
@@ -181,7 +196,7 @@ impl<'a> Native<'a> {
     /// mfcs_pass.h and mfcs_shadow.h. Keep the pass, any split preparation,
     /// and the final root alive through every synchronous, non-unwinding call.
     /// Exclusively lend the stationary recording, command lists, disjoint
-    /// submission and timing outputs. Hold all GPU references through
+    /// submission, diagnostic and timing outputs. Hold all GPU references through
     /// completion. Only a finished split may destroy the current job.
     pub(super) unsafe fn new(context: *mut c_void, ops: &'a Ops) -> Self {
         // SAFETY: The recording pass outlives each wait on earlier jobs.
@@ -204,9 +219,49 @@ impl<'a> Native<'a> {
         resources::split(prepare, |step| self.step(step))
     }
 
-    fn perform(&self, step: FinishStep) -> bool {
-        // SAFETY: Each native action runs without outstanding pass borrows.
-        unsafe { (self.ops.perform)(self.context, step) }
+    fn report(&self, failure: Failure) -> bool {
+        use crate::compiler_ffi::snprintf;
+        let r = &self.recording;
+        // SAFETY: The caller retains the disjoint output through completion.
+        // Encoding failures have saved a buffer count. Only a failed submit
+        // samples the backend status. Both values are C unsigned ints.
+        unsafe {
+            match failure {
+                Failure::Scratch => snprintf(
+                    r.error,
+                    r.size,
+                    c"out of GPU memory for depth/stencil between jobs (%ux%u)".as_ptr(),
+                    r.width,
+                    r.height,
+                ),
+                Failure::Restart(count) => snprintf(
+                    r.error,
+                    r.size,
+                    c"render job set-up failed (%ux%u, %u targets)".as_ptr(),
+                    r.width,
+                    r.height,
+                    count,
+                ),
+                Failure::Encoding => snprintf(
+                    r.error,
+                    r.size,
+                    c"render job encoding failed (%u BOs)".as_ptr(),
+                    *r.buffers,
+                ),
+                Failure::Submission => snprintf(
+                    r.error,
+                    r.size,
+                    c"render job submit failed (kr 0x%x)".as_ptr(),
+                    (self.ops.last_status)(),
+                ),
+                Failure::Visibility => snprintf(
+                    r.error,
+                    r.size,
+                    c"visibility results could not be read back".as_ptr(),
+                ),
+            };
+        }
+        false
     }
 
     fn queued(&self) -> bool {
@@ -323,9 +378,8 @@ impl<'a> Native<'a> {
                         true
                     });
             if !ok {
-                // SAFETY: Report the failure, retaining any allocated BOs.
-                unsafe { (self.ops.setup_error)(self.context, false) };
-                return false;
+                // Retain any scratch BOs allocated before the failure.
+                return self.report(Failure::Scratch);
             }
             // SAFETY: The job copies the pair. As before, attachment errors
             // mark the job failed and are reported at submission.
@@ -391,6 +445,12 @@ impl<'a> Native<'a> {
                 self.pending.drain();
                 true
             }
+            PrepareMirrors => {
+                // SAFETY: Only a split with a registered hook reaches this
+                // step. The native pass still owns its preparation context.
+                unsafe { (self.ops.prepare)(self.recording.pass) };
+                true
+            }
             CopyShadows => {
                 if !self.copy() {
                     return false;
@@ -408,7 +468,7 @@ impl<'a> Native<'a> {
                     // Split failures retain the earlier diagnostic snapshot.
                     unsafe { *r.buffers = *r.job_buffers };
                 }
-                ok || self.perform(step)
+                ok || self.report(Failure::Encoding)
             }
             RecordSplit | RecordFinal | RecordFailure => {
                 self.record(step);
@@ -426,9 +486,8 @@ impl<'a> Native<'a> {
                 true
             }
             TryShare => self.submit(true),
-            // These two native actions format their respective errors.
-            Submit => self.submit(false) || self.perform(step),
-            Visibility => self.visibility() || self.perform(step),
+            Submit => self.submit(false) || self.report(Failure::Submission),
+            Visibility => self.visibility() || self.report(Failure::Visibility),
             InvalidateColors => {
                 self.pass.invalidate_colors();
                 true
@@ -474,7 +533,20 @@ impl<'a> Native<'a> {
                 true
             }
             Restart => {
-                self.perform(step);
+                let r = &self.recording;
+                // SAFETY: Log the current job number and saved split counts
+                // while the pass is locked and before destroying this job.
+                // All five variadic arguments are C unsigned ints.
+                unsafe {
+                    (self.ops.log)(
+                        c"mfrp: pass %ux%u split: job %u ran %u draws, %u BOs".as_ptr(),
+                        r.width,
+                        r.height,
+                        *r.jobs,
+                        *r.draws,
+                        *r.buffers,
+                    );
+                }
                 // SAFETY: The submitted split is complete. Its storage can
                 // now be destroyed before reusing the same job address.
                 unsafe { v3d::destroy_job(self.recording.job) };
@@ -486,13 +558,8 @@ impl<'a> Native<'a> {
                 targets::load_colors(&mut colors, state.job.targets, state.job.jobs);
                 // SAFETY: The new job copies all selected targets in this call.
                 let ok = unsafe { (self.ops.targets)(self.recording.pass).begin(&colors, true) };
-                if !ok {
-                    // SAFETY: This split retains the native diagnostic destination.
-                    unsafe { (self.ops.setup_error)(self.context, true) };
-                }
-                ok
+                ok || self.report(Failure::Restart(state.job.targets))
             }
-            _ => self.perform(step),
         }
     }
 

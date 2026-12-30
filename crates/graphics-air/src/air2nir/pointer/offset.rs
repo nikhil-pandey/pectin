@@ -100,12 +100,12 @@ pub(crate) fn resource_slot(
     let record = records
         .get_mut(*count as usize)
         .ok_or(ResourceError::Full)?;
-    *record = Resource {
-        offset,
-        buffer,
-        slot: slot as u8,
-        sampler,
-    };
+    // The disk cache copies the full eight bytes. Preserve the zeroed
+    // trailing byte from translation setup instead of copying struct padding.
+    record.offset = offset;
+    record.buffer = buffer;
+    record.slot = slot as u8;
+    record.sampler = sampler;
     *mask |= 1 << slot;
     *count += 1;
     Ok(slot)

@@ -3,7 +3,9 @@
 The ARM64 Metal plug-in links `//crates/hevc-videotoolbox` and
 [`native/provider_spi.c`](native/provider_spi.c). The native constructor gives Rust the process name and
 logger. Rust registers for dyld notifications outside WindowServer and supplies the eight VideoToolbox class
-callbacks. The Intel Metal slice omits this provider.
+callbacks. The Intel Metal slice omits this provider. The [Cargo manifest](Cargo.toml) and
+[Bazel target](BUILD.bazel) select the decoder and layout dependencies for ARM64 production only.
+The session comparisons keep both dependencies on either architecture.
 
 The provider lends its CoreMedia storage to the [engine](src/engine_ffi.rs). The engine holds the address
 through the last nested emission and avoids borrowing the whole provider during reentry. It drops the queue

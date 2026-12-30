@@ -233,6 +233,7 @@ pub(crate) enum CleanupPass {
     ConvertToLcssa,
     DivergenceAnalysis,
     RemoveDeadVariables,
+    Algebraic,
 }
 
 impl Cleanup {

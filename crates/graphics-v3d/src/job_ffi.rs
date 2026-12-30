@@ -20,13 +20,9 @@ extern "C" fn mf_format_cpp(format: u32) -> u32 {
     pectin_graphics_layout::image::cpp(format)
 }
 
-// The GPU diagnostic's command decoder queries ASTC block dimensions.
+// Native command decoder fixtures still query block dimensions individually.
 // SAFETY: mfv3d.h returns the two-byte repr(C) mf_block by value.
-#[cfg(any(
-    not(feature = "hosted"),
-    feature = "compiler-test",
-    feature = "diagnostic"
-))]
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_format_block(format: u32) -> pectin_graphics_layout::image::Block {
     pectin_graphics_layout::image::block(format)

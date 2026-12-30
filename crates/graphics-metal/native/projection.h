@@ -88,10 +88,11 @@ _Static_assert(sizeof(PectinVertexBatch) == 16 && _Alignof(PectinVertexBatch) ==
 PectinVertexInputs pectin_metal_vertex_inputs(PectinVertexRequest, const uint8_t formats[8],
                                              const uint8_t buffers[8], PectinVertexBuffer config);
 
-// The device holds a zeroed transform, fills in the optional viewport and
-// lends initialized matrix data (64 bytes of MVP, 16 or 32 texture bytes).
-bool pectin_metal_vertex_mvp(PectinVertexBuffer, PectinVertexTransform *);
-void pectin_metal_vertex_transform(PectinVertexBuffer, bool, bool, size_t, size_t, PectinVertexTransform *);
+// Fill the optional viewport in an exclusive zeroed transform. Lend the
+// complete MVP (64 bytes) and active texture matrix (16 or 32 bytes).
+// Both inputs may alias. An unusable MVP returns false before texture reads.
+bool pectin_metal_vertex_transform(PectinVertexBuffer mvp, PectinVertexBuffer texture, bool first, bool second,
+                                   size_t width, size_t height, PectinVertexTransform *out);
 
 // Use the input plan's count, capped at 65536 and clipped to the index range
 // (count 16-bit entries, or 32-bit when wide). Only the active complete

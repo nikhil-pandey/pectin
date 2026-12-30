@@ -565,8 +565,8 @@ struct pectin_visibility {
    uint8_t *results;
    bool add;
 };
-/* The recording and output slots stay stationary through submission.
- * No job borrow may survive a split. Only the saved draw count crosses it. */
+/* The recording and disjoint diagnostic span stay live through submission.
+ * No job borrow may survive a split. Save the draw and buffer counts first. */
 struct pectin_recording {
    void *pass;
    struct mf_job *job;
@@ -582,8 +582,11 @@ struct pectin_recording {
    struct mf_bo *const *target;
    uint32_t *buffers;
    const uint32_t *job_buffers;
+   const uint32_t *jobs;
+   char *error;
+   size_t size;
 };
-_Static_assert(sizeof(struct pectin_recording) == 120 && _Alignof(struct pectin_recording) == 8 &&
+_Static_assert(sizeof(struct pectin_recording) == 144 && _Alignof(struct pectin_recording) == 8 &&
                offsetof(struct pectin_recording, pass) == 0 && offsetof(struct pectin_recording, job) == 8 &&
                offsetof(struct pectin_recording, commands) == 16 && offsetof(struct pectin_recording, gpu_us) == 24 &&
                offsetof(struct pectin_recording, output) == 32 && offsetof(struct pectin_recording, draws_done) == 40 &&
@@ -591,11 +594,12 @@ _Static_assert(sizeof(struct pectin_recording) == 120 && _Alignof(struct pectin_
                offsetof(struct pectin_recording, draws) == 64 && offsetof(struct pectin_recording, reason) == 72 &&
                offsetof(struct pectin_recording, post) == 80 && offsetof(struct pectin_recording, width) == 88 &&
                offsetof(struct pectin_recording, height) == 92 && offsetof(struct pectin_recording, target) == 96 &&
-               offsetof(struct pectin_recording, buffers) == 104 && offsetof(struct pectin_recording, job_buffers) == 112,
-               "pectin_recording");
+               offsetof(struct pectin_recording, buffers) == 104 && offsetof(struct pectin_recording, job_buffers) == 112 &&
+               offsetof(struct pectin_recording, jobs) == 120 && offsetof(struct pectin_recording, error) == 128 &&
+               offsetof(struct pectin_recording, size) == 136, "pectin_recording");
 struct pectin_cache_mip;
 struct pectin_completion_ops {
-   bool (*perform)(void *, uint8_t);
+   void (*prepare)(struct mfrp_pass *);
 #ifdef PECTIN_COMPILER_COMPARISON
    bool (*submit)(void *, uint8_t);
 #else
@@ -612,11 +616,12 @@ struct pectin_completion_ops {
    struct pectin_job_targets (*targets)(void *pass);
    struct pectin_colors (*colors)(void *);
    struct pectin_cache_mip (*mip)(void *, uint32_t);
-   void (*setup_error)(void *, bool restart);
    struct pectin_depth (*depth)(void *);
    struct pectin_visibility (*visibility)(void *);
    void (*fail_ticket)(void *);
    uint64_t (*last_us)(void);
+   uint32_t (*last_status)(void);
+   void (*log)(const char *, ...);
 };
 _Static_assert(sizeof(struct pectin_copy_cursor) == 16 && offsetof(struct pectin_copy_cursor, count) == 8,
                "pectin_copy_cursor");
@@ -645,18 +650,20 @@ _Static_assert(sizeof(struct pectin_visibility) == 32 && _Alignof(struct pectin_
                offsetof(struct pectin_visibility, modes) == 0 && offsetof(struct pectin_visibility, buffers) == 8 &&
                offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
                "pectin_visibility");
-_Static_assert(sizeof(struct pectin_completion_ops) == 144 && _Alignof(struct pectin_completion_ops) == 8 &&
-               offsetof(struct pectin_completion_ops, perform) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
+_Static_assert(sizeof(struct pectin_completion_ops) == 152 && _Alignof(struct pectin_completion_ops) == 8 &&
+               offsetof(struct pectin_completion_ops, prepare) == 0 && offsetof(struct pectin_completion_ops, submit) == 8 &&
                offsetof(struct pectin_completion_ops, cursor) == 16 && offsetof(struct pectin_completion_ops, copies) == 24 &&
                offsetof(struct pectin_completion_ops, share) == 32 && offsetof(struct pectin_completion_ops, queue) == 40 &&
                offsetof(struct pectin_completion_ops, pending) == 48 && offsetof(struct pectin_completion_ops, recording) == 56 &&
                offsetof(struct pectin_completion_ops, publish) == 64 && offsetof(struct pectin_completion_ops, preserve) == 72 &&
                offsetof(struct pectin_completion_ops, targets) == 80 &&
                offsetof(struct pectin_completion_ops, colors) == 88 && offsetof(struct pectin_completion_ops, mip) == 96 &&
-               offsetof(struct pectin_completion_ops, setup_error) == 104 && offsetof(struct pectin_completion_ops, depth) == 112 &&
-               offsetof(struct pectin_completion_ops, visibility) == 120 &&
-               offsetof(struct pectin_completion_ops, fail_ticket) == 128 &&
-               offsetof(struct pectin_completion_ops, last_us) == 136, "pectin_completion_ops");
+               offsetof(struct pectin_completion_ops, depth) == 104 &&
+               offsetof(struct pectin_completion_ops, visibility) == 112 &&
+               offsetof(struct pectin_completion_ops, fail_ticket) == 120 &&
+               offsetof(struct pectin_completion_ops, last_us) == 128 &&
+               offsetof(struct pectin_completion_ops, last_status) == 136 &&
+               offsetof(struct pectin_completion_ops, log) == 144, "pectin_completion_ops");
 
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
 /* The pass remains locked through all callbacks and the final state update.

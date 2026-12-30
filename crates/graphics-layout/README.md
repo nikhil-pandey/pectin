@@ -11,6 +11,16 @@ It also supplies format sizes, render target blend support and the mip chain sha
 Block sizes are 1, 2, 4, 8 or 16 bytes. Each microtile holds 64 bytes. Rounding functions require a positive
 unit. Size queries use the original unsigned 32-bit rounding and wrapping rules.
 
+The [Metal attachment planner](../graphics-metal/src/attachment.rs) and
+[compiler pixel formats](../graphics-compiler/src/texture/format.rs) use the same 49 Metal render target mappings.
+The planner checks tile-buffer resolve support against the V3D format. The compiler also uses the mapping for
+shader keys and sampling.
+
+[Shader bindings](src/binding.rs) select the depth or stencil plane within a Metal allocation. A depth view
+halves the pitch of each active mip without moving the start of any level. A combined stencil view skips
+the first half of the image, including the doubled row count for multisample storage. Unsupported stencil
+texture kinds clear the binding handle. Metal and the compiler comparison archive use the same transforms.
+
 The [transfer module](src/transfer.rs) builds raster and tiled surface descriptors and encodes V3D 7.1 TFU
 requests. The caller supplies initialized buffer metadata separately. The encoder copies opaque buffer
 pointers into descriptors without dereferencing them and returns synchronization counts with the request.

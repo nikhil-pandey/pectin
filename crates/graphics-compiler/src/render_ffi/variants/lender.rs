@@ -2,7 +2,7 @@
 //! early prediction has only fragment input slots. The final decision
 //! compares the compiled V3D fragment programs after both workers finish.
 
-use super::{Context, Entry, Lookup, Scratch, VariantKey, instructions};
+use super::{Context, Entry, Lookup, Scratch, VariantKey, instructions, snprintf};
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -16,16 +16,35 @@ use pectin_graphics_v3d::compiler::{
 pub(super) struct VertexTarget {
     stages: VertexStages,
     coordinate: *mut VertexWork,
-    start: *mut u64,
     prepared: unsafe extern "C" fn(Scratch),
-    mismatch: unsafe extern "C" fn(Scratch),
 }
 
 const _: () = {
-    assert!(size_of::<VertexTarget>() == 80 && align_of::<VertexTarget>() == 8);
+    assert!(size_of::<VertexTarget>() == 64 && align_of::<VertexTarget>() == 8);
     assert!(offset_of!(VertexTarget, stages) == 0 && offset_of!(VertexTarget, coordinate) == 48);
-    assert!(offset_of!(VertexTarget, start) == 56 && offset_of!(VertexTarget, prepared) == 64);
-    assert!(offset_of!(VertexTarget, mismatch) == 72);
+    assert!(offset_of!(VertexTarget, prepared) == 56);
+};
+
+#[repr(C)]
+pub(super) struct Stats {
+    start: u64,
+    fragment: u64,
+    coordinate: u64,
+    parallel: u64,
+    vs: u32,
+    gs: u32,
+    fs: u32,
+    spill: u32,
+    units: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Stats>() == 56 && align_of::<Stats>() == 8);
+    assert!(offset_of!(Stats, start) == 0 && offset_of!(Stats, fragment) == 8);
+    assert!(offset_of!(Stats, coordinate) == 16 && offset_of!(Stats, parallel) == 24);
+    assert!(offset_of!(Stats, vs) == 32 && offset_of!(Stats, gs) == 36);
+    assert!(offset_of!(Stats, fs) == 40 && offset_of!(Stats, spill) == 44);
+    assert!(offset_of!(Stats, units) == 48);
 };
 
 /// # Safety
@@ -60,7 +79,7 @@ pub(super) struct Lenders {
     pipeline: unsafe extern "C" fn(Entry) -> *const c_void,
     predict: unsafe extern "C" fn(Scratch, &Prediction, compile::Prediction) -> bool,
     target: unsafe extern "C" fn(Scratch, bool) -> Target,
-    now: extern "C" fn() -> u64,
+    pub(super) now: extern "C" fn() -> u64,
 }
 
 const _: () = {
@@ -109,6 +128,9 @@ impl Context<'_> {
         let prediction = Cell::new(None);
         let mut lender = ptr::null_mut();
         let mut packed = false;
+        let start = Cell::new(0);
+        let mut elapsed = 0;
+        let jobs = self.lookup.jobs;
         let result = compile::run(
             options,
             |step, layer| {
@@ -131,9 +153,11 @@ impl Context<'_> {
                             packed = output;
                         }
                         XrPacked => return packed,
+                        CleanXr => ops.attributes.clean_xr(job),
                         FlipPoints => return instructions::run(ops.open, job, Kind::Point).is_ok(),
                         CloneVertex => {
-                            (ops.compile)(job, step, layer);
+                            (ops.compile)(job, step);
+                            ops.attributes.lower_returns(job);
                             return instructions::run(ops.open, job, Kind::Base).is_ok();
                         }
                         LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
@@ -144,7 +168,7 @@ impl Context<'_> {
                         }
                         LowerPointSize => ops.attributes.point(job),
                         PrepareVertex => {
-                            (ops.compile)(job, step, layer);
+                            (ops.compile)(job, step);
                             vertex.stages.prepare();
                             (vertex.prepared)(job);
                         }
@@ -159,7 +183,8 @@ impl Context<'_> {
                                 matches!(step, CompileLayerFragment),
                             );
                         }
-                        _ => return (ops.compile)(job, step, layer),
+                        StopTimer => elapsed = (ops.lenders.now)().wrapping_sub(start.get()),
+                        _ => return (ops.compile)(job, step),
                     }
                 }
                 true
@@ -180,11 +205,15 @@ impl Context<'_> {
                             return !lender.is_null();
                         }
                         VertexStep::DropVertex => vertex.stages.discard_vertex(),
-                        VertexStep::ReportMismatch => (vertex.mismatch)(job),
+                        VertexStep::ReportMismatch => (jobs.log)(
+                            c"mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again".as_ptr(),
+                            (jobs.pipeline)(self.pipeline).name,
+                            *(jobs.variant)(entry).serial,
+                        ),
                         VertexStep::DropCoordinate => vertex.stages.discard_coordinate(),
                         VertexStep::FreeSource => vertex.stages.discard_source(),
                         VertexStep::DropPipeline => vertex.stages.discard_pipeline(),
-                        VertexStep::StartTimer => vertex.start.write((ops.lenders.now)()),
+                        VertexStep::StartTimer => start.set((ops.lenders.now)()),
                         VertexStep::Borrow => {
                             return vertex.stages.borrow((ops.lenders.pipeline)(lender));
                         }
@@ -199,8 +228,95 @@ impl Context<'_> {
         // SAFETY: Reporting reads the joined job and writes the private
         // diagnostic before publication wakes any waiting draws.
         unsafe {
-            (ops.report_compile)(job, result);
-            self.lookup.jobs.publish_compile(self.pipeline, entry, ok);
+            self.report(ops, job, entry, options, result, elapsed);
+            jobs.publish_compile(self.pipeline, entry, ok);
+        }
+    }
+
+    /// # Safety
+    /// Hold the exclusive compiling claim through this call. The joined job
+    /// and both programs must stay live for a successful compilation.
+    unsafe fn report(
+        &self,
+        ops: &super::Ops,
+        job: Scratch,
+        entry: Entry,
+        options: compile::Options,
+        result: compile::Outcome,
+        elapsed: u64,
+    ) {
+        use compile::Outcome::*;
+        let jobs = self.lookup.jobs;
+        // SAFETY: The retained pipeline's name and the entry's serial
+        // stay immutable. Only this thread writes the 256-byte diagnostic
+        // before publication. Lowering has already terminated any error.
+        let (name, fields) =
+            unsafe { ((jobs.pipeline)(self.pipeline).name, (jobs.variant)(entry)) };
+        let error = fields.error;
+        // SAFETY: Each message consumes terminated names. Counts are
+        // unsigned int and millisecond values are unsigned long long.
+        unsafe {
+            match result {
+                InvalidXr => {
+                    snprintf(
+                        error,
+                        256,
+                        c"BGR10_XR requires a floating RGB or RGBA colour".as_ptr(),
+                    );
+                    return;
+                }
+                LowerFailed => {
+                    (jobs.log)(c"mfrp: %s: %s".as_ptr(), name, error);
+                    return;
+                }
+                CompileFailed | LayerFailed => {
+                    let reason = if matches!(result, LayerFailed) {
+                        c"V3D compile of the layered vertex stage failed"
+                    } else {
+                        c"V3D compile failed"
+                    };
+                    snprintf(error, 256, c"%s: %s".as_ptr(), name, reason.as_ptr());
+                    (jobs.log)(c"mfrp: %s".as_ptr(), error);
+                    return;
+                }
+                Layered | Borrowed | Parallel | Serial => {}
+            }
+            let stats = (ops.stats)(job);
+            let ms = (ops.lenders.now)().wrapping_sub(stats.start) / 1000;
+            let points = if options.points != 0 {
+                c" (points)"
+            } else {
+                c""
+            };
+            if matches!(result, Layered) {
+                let primitive = match options.layer {
+                    1 => c"points",
+                    2 => c"lines",
+                    _ => c"triangles",
+                };
+                (jobs.log)(
+                    c"mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)".as_ptr(),
+                    name, *fields.serial, points.as_ptr(), stats.vs, stats.gs, primitive.as_ptr(),
+                    stats.fs, ms, stats.fragment / 1000,
+                );
+                return;
+            }
+            let shared = if matches!(result, Borrowed) {
+                c" (shared)"
+            } else {
+                c""
+            };
+            let (vertex, suffix) = if matches!(result, Parallel) {
+                (stats.parallel, c" alongside")
+            } else {
+                (elapsed, c"")
+            };
+            (jobs.log)(
+                c"mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units (%llu ms: FS %llu, CS %llu alongside, VS %llu%s)".as_ptr(),
+                name, *fields.serial, points.as_ptr(), stats.vs, shared.as_ptr(), stats.fs,
+                stats.spill, stats.units, ms, stats.fragment / 1000, stats.coordinate / 1000,
+                vertex / 1000, suffix.as_ptr(),
+            );
         }
     }
 

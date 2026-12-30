@@ -1,7 +1,7 @@
 //! Straight-line edits on the private compute clone. Each pass uses the
 //! workgroup builder operations while the Mesa cursor owns the traversal.
 
-use super::{Builder, Def, Emit, Instr, Kind, Ops, coarsen};
+use super::{Builder, Def, Emit, Instr, Kind, Ops, Read, coarsen};
 use crate::compiler::{BUFFERS, Placement, variant};
 use crate::nir_ffi::{self, Kind as Pass, Open};
 use core::ffi::c_void;
@@ -84,7 +84,7 @@ impl Edit<'_> {
                 let instr = Instr(NonNull::new(raw).expect("Mesa instruction"), PhantomData);
                 match self {
                     Self::Partial(whole) => {
-                        let index = match (ops.wg.kind)(instr) {
+                        let index = match Read(ops.wg).kind(instr) {
                             Kind::LocalIndex => true,
                             Kind::GlobalId => false,
                             _ => return false,
@@ -97,7 +97,7 @@ impl Edit<'_> {
                         (ops.wg.replace)(old, value);
                     }
                     Self::Place(layout) => {
-                        if (ops.wg.kind)(instr) != Kind::Ubo {
+                        if Read(ops.wg).kind(instr) != Kind::Ubo {
                             return false;
                         }
                         let old = (ops.wg.def)(instr).expect("UBO load");

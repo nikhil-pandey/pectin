@@ -7,7 +7,7 @@ use std::fs::{self, OpenOptions};
 use std::io::{self, Error, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
-use std::process::{self, Command, Stdio};
+use std::process;
 
 const RENDER: [&str; 3] = ["coordinate", "vertex", "fragment"];
 const CAPACITY: usize = 64 * 1024;
@@ -35,33 +35,41 @@ pub(crate) fn manifest(text: &str) -> io::Result<Pins> {
     Ok(pins)
 }
 
-// The Mesa, LLVM and TF-A builds already require shasum. Send exactly one
-// compact JSON object on stdin, with no trailing newline or program name.
-fn digest(record: &str) -> io::Result<String> {
-    let mut child = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let sent = child
-        .stdin
-        .take()
-        .expect("piped stdin")
-        .write_all(record.as_bytes());
-    let output = child.wait_with_output()?;
-    sent?;
-    if !output.status.success() {
-        return Err(Error::other(format!(
-            "shasum failed with {}",
-            output.status
-        )));
-    }
-    let text = str::from_utf8(&output.stdout).map_err(Error::other)?;
-    let hash = text.split_ascii_whitespace().next().unwrap_or_default();
-    if hash.len() != 64 || !hash.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(Error::other("invalid SHA-256 output"));
-    }
-    Ok(hash.to_string())
+// Only these bindings are part of the pinned format. native/fixed.c checks
+// Mesa's quniform_contents and the IDs in shaders/bindings.h by name.
+#[repr(u32)]
+enum Binding {
+    Literal = 0,
+    ViewportXScale = 2,
+    ViewportYScale = 3,
+    ViewportZOffset = 4,
+    ViewportZScale = 5,
+    TmuConfigP0 = 6,
+    TmuConfigP1 = 7,
+    SsboOffset = 19,
+    WorkGroupBase = 29,
+    InlineUbo = 37,
+}
+
+fn binding(kind: u32) -> io::Result<Binding> {
+    Ok(match kind {
+        0 => Binding::Literal,
+        2 => Binding::ViewportXScale,
+        3 => Binding::ViewportYScale,
+        4 => Binding::ViewportZOffset,
+        5 => Binding::ViewportZScale,
+        6 => Binding::TmuConfigP0,
+        7 => Binding::TmuConfigP1,
+        19 => Binding::SsboOffset,
+        29 => Binding::WorkGroupBase,
+        37 => Binding::InlineUbo,
+        _ => {
+            return Err(io::Error::other(format!(
+                "Unsupported built-in uniform {}",
+                kind as i32
+            )));
+        }
+    })
 }
 
 pub(crate) struct Record {
@@ -80,7 +88,7 @@ fn numbers(values: &[u32], separator: &str) -> String {
 }
 
 impl Record {
-    pub(crate) fn new(name: String, program: &Program) -> Self {
+    pub(crate) fn new(name: String, program: &Program) -> io::Result<Self> {
         let mut code: Vec<_> = program
             .words()
             .iter()
@@ -89,12 +97,15 @@ impl Record {
         // The prefetch word belongs to the pinned code. Only the two extra
         // guard words and alignment gaps use the shorter spelling in the header.
         code.push("0000000000000000".into());
-        Self {
+        Ok(Self {
             name,
             code,
-            uniforms: program.uniforms().collect(),
+            uniforms: program
+                .mesa_uniforms()
+                .map(|(kind, value)| Ok((binding(kind)? as u32, value)))
+                .collect::<io::Result<_>>()?,
             state: *program.state(),
-        }
+        })
     }
 
     fn arrays(&self) -> [String; 3] {
@@ -121,7 +132,8 @@ impl Record {
         let [code, uniforms, state] = self.arrays();
         // json.dumps(sort_keys=True, separators=(",", ":")) in the reference.
         let json = format!(r#"{{"code":[{code}],"state":[{state}],"uniforms":[{uniforms}]}}"#);
-        if digest(&json)? != expected {
+        // Hash the compact JSON alone, without a newline or program name.
+        if crate::digest::sha256(json.as_bytes())? != expected {
             return Err(Error::other(format!(
                 "{name} changed its QPU instructions, bindings or pipeline state"
             )));

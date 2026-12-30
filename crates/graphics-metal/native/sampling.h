@@ -83,6 +83,17 @@ _Static_assert(sizeof(PectinWindowSamples) == 3 && _Alignof(PectinWindowSamples)
                offsetof(PectinWindowSamples, has) == 0 && offsetof(PectinWindowSamples, missing) == 2,
                "WindowServer sampled textures");
 
+// For nonzero levels the attachment supplies its own mip layout, which
+// can differ from that of a decoded texture chosen during mapping.
+typedef struct {
+    PectinMipStorage storage;
+    size_t level, index;
+} PectinAttachmentSlice;
+
+_Static_assert(sizeof(PectinAttachmentSlice) == 72 && _Alignof(PectinAttachmentSlice) == 8 &&
+               offsetof(PectinAttachmentSlice, storage) == 0 && offsetof(PectinAttachmentSlice, level) == 56 &&
+               offsetof(PectinAttachmentSlice, index) == 64, "Metal attachment slice");
+
 // The native mapper sets handle, va and the view offset in a zeroed
 // compiler record. Root coherence observations follow surface lookup.
 struct mfcs_texture;
@@ -94,9 +105,12 @@ typedef struct {
     uint32_t root_handle, swizzle, surface_id;
     uint8_t kind;
     bool parent, imported, root_owned, root_buffer, root_imported, clean, window_server, compute, mirrored;
+    bool shader, shader_allocated;
+    size_t shader_format;
+    const PectinAttachmentSlice *attachment;
 } PectinTextureView;
 
-_Static_assert(sizeof(PectinTextureView) == 136 && _Alignof(PectinTextureView) == 8 &&
+_Static_assert(sizeof(PectinTextureView) == 152 && _Alignof(PectinTextureView) == 8 &&
                offsetof(PectinTextureView, storage) == 0 && offsetof(PectinTextureView, parent_offset) == 56 &&
                offsetof(PectinTextureView, pixel) == 64 && offsetof(PectinTextureView, depth) == 72 &&
                offsetof(PectinTextureView, images) == 80 && offsetof(PectinTextureView, alpha_pitch) == 88 &&
@@ -107,7 +121,9 @@ _Static_assert(sizeof(PectinTextureView) == 136 && _Alignof(PectinTextureView) =
                offsetof(PectinTextureView, root_owned) == 127 && offsetof(PectinTextureView, root_buffer) == 128 &&
                offsetof(PectinTextureView, root_imported) == 129 && offsetof(PectinTextureView, clean) == 130 &&
                offsetof(PectinTextureView, window_server) == 131 && offsetof(PectinTextureView, compute) == 132 &&
-               offsetof(PectinTextureView, mirrored) == 133,
+               offsetof(PectinTextureView, mirrored) == 133 && offsetof(PectinTextureView, shader) == 134 &&
+               offsetof(PectinTextureView, shader_allocated) == 135 && offsetof(PectinTextureView, shader_format) == 136 &&
+               offsetof(PectinTextureView, attachment) == 144,
                "Metal texture view");
 
 typedef struct {
@@ -146,7 +162,7 @@ PectinMirrorPlan pectin_metal_mirror_plan(const PectinMirrorSource *, bool uploa
 bool pectin_metal_bind_mirror(struct mfcs_texture *, PectinTextureMirror, const uint64_t *current);
 // Snapshot the root layout before reserving a generation for the color store.
 bool pectin_metal_color_chain(size_t levels, uint8_t kind, bool parent, bool imported, uint32_t handle);
-// False means that a compute view of format 543 lacks its x420 plane.
+// False means a missing x420 plane for compute or an invalid attachment mip.
 bool pectin_metal_bind_texture(const PectinTextureView *, struct mfcs_texture *);
 // Failed lookup leaves the level unchanged.
 bool pectin_metal_level(PectinMipStorage, size_t, PectinMipLevel *);

@@ -2,6 +2,8 @@
 //! The stream worker and auxiliary Metal threads inherit the caller's fixed
 //! priority because WindowServer may wait for either of them.
 
+mod priority;
+
 use super::{Thread, replay};
 use core::ffi::{c_char, c_void};
 use core::mem::MaybeUninit;
@@ -29,7 +31,7 @@ static WORKER: core::sync::atomic::AtomicPtr<c_void> =
 static WORKER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
 // SAFETY: dispatch/once.h, pthread.h and stdlib.h on LP64. stream_abi.c
-// checks the opaque storage bounds and supplies the Mach policy accessors.
+// checks the opaque storage bounds against both platforms.
 // The Linux fixture exports the same synchronous once signature.
 unsafe extern "C" {
     fn dispatch_once_f(
@@ -53,9 +55,6 @@ unsafe extern "C" {
     fn pthread_self() -> ThreadId;
     #[cfg(target_vendor = "apple")]
     fn pthread_setname_np(name: *const c_char) -> i32;
-    safe fn pectin_stream_fixed_priority() -> i32;
-    safe fn pectin_stream_set_fixed() -> u32;
-    fn pectin_stream_precedence(thread: u32, importance: i32);
 }
 
 #[derive(Clone, Copy)]
@@ -69,18 +68,6 @@ struct Start<T> {
     name: *const c_char,
     priority: i32,
     job: T,
-}
-
-fn inherit_priority(wanted: i32) {
-    if wanted != 0 {
-        let thread = pectin_stream_set_fixed();
-        let current = pectin_stream_fixed_priority();
-        if current != 0 && current != wanted {
-            // SAFETY: The port names this thread. Both values are live Mach
-            // round-robin priorities measured before scheduling the work.
-            unsafe { pectin_stream_precedence(thread, wanted - current) };
-        }
-    }
 }
 
 /// # Safety
@@ -101,7 +88,7 @@ pub(super) unsafe fn take<T>(arg: *mut c_void) -> T {
     }
     #[cfg(not(target_vendor = "apple"))]
     let _ = start.name;
-    inherit_priority(start.priority);
+    priority::inherit(start.priority);
     start.job
 }
 
@@ -143,7 +130,7 @@ unsafe fn spawn<T: Copy>(name: *const c_char, job: T, entry: Thread, id: *mut Th
     unsafe {
         record.write(Start {
             name,
-            priority: pectin_stream_fixed_priority(),
+            priority: priority::fixed_priority(),
             job,
         });
         pthread_attr_init(attrs);

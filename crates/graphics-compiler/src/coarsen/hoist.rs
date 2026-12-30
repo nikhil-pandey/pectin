@@ -6,10 +6,94 @@
 use super::{Item, Kind, List, uniform, visit};
 use crate::coarsen_ffi::{
     Def, Flow, Instr, Read,
-    hoist::{Descriptor, Detail, Inspect, Message, Op, Step},
+    hoist::{Descriptor, Inspect, Message},
 };
 
 const MAX_DEPTH: u8 = 12;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Op {
+    Other,
+    Local,
+    Index,
+    Mov,
+    Cast8,
+    Cast,
+    Vec,
+    Mul,
+    Shl,
+    Or,
+    Add,
+    Not,
+    Eq,
+    Ne,
+    And,
+    Constant,
+}
+
+pub(crate) struct Step<D> {
+    x: Option<D>,
+    y: Option<D>,
+    cx: u8,
+    cy: u8,
+    op: Op,
+    bits: u8,
+    literal: u32,
+}
+
+impl<D> Step<D> {
+    // Mesa's ALU and intrinsic tables use separate namespaces. Unsupported
+    // producers and out-of-range components never request an operand.
+    pub(crate) fn read(
+        ty: u8,
+        name: &[u8],
+        literal: u32,
+        bits: u8,
+        inputs: u8,
+        channel: u32,
+        mut input: impl FnMut(u32, u32) -> (Option<D>, u8),
+    ) -> Self {
+        use Op::*;
+        let op = match (ty, name) {
+            (5, _) => Constant,
+            (4, b"load_local_invocation_id") => Local,
+            (4, b"load_local_invocation_index") => Index,
+            (0, b"mov") => Mov,
+            (0, b"u2u8" | b"i2i8") => Cast8,
+            (0, b"u2u16" | b"i2i16" | b"u2u32" | b"i2i32") => Cast,
+            (0, b"vec2" | b"vec3" | b"vec4") => Vec,
+            (0, b"imul") => Mul,
+            (0, b"ishl") => Shl,
+            (0, b"ior") => Or,
+            (0, b"iadd") => Add,
+            (0, b"inot") => Not,
+            (0, b"ieq") => Eq,
+            (0, b"ine") => Ne,
+            (0, b"iand") => And,
+            _ => Other,
+        };
+        let mut step = Self {
+            x: None,
+            y: None,
+            cx: 0,
+            cy: 0,
+            op,
+            bits,
+            literal,
+        };
+        match op {
+            Other | Constant | Local | Index => {}
+            Vec => (step.x, step.cx) = input(channel, 0),
+            _ => {
+                (step.x, step.cx) = input(0, channel);
+                if inputs == 2 {
+                    (step.y, step.cy) = input(1, channel);
+                }
+            }
+        }
+        step
+    }
+}
 
 // The guard matcher and flush lowering inspect the same scalar operations
 // using different shader handles. Casts are transparent here: the original
@@ -195,31 +279,26 @@ pub(crate) struct Plan<'a> {
 }
 
 impl<'a> Item<'a> {
-    fn pure(&self, graph: &Inspect<'a>) -> bool {
-        match self.kind {
+    fn pure(&self) -> bool {
+        matches!(
+            self.kind,
             Kind::Constant
-            | Kind::Alu
-            | Kind::Ubo
-            | Kind::GroupId
-            | Kind::GroupCount
-            | Kind::GroupSize => true,
-            Kind::Other => graph.detail(self.site.instr().unwrap()) == Detail::Nop,
-            _ => false,
-        }
+                | Kind::Alu
+                | Kind::Ubo
+                | Kind::GroupId
+                | Kind::GroupCount
+                | Kind::GroupSize
+                | Kind::Nop
+        )
     }
 
-    fn guarded_flush(&self, graph: &Inspect<'a>) -> Option<(Instr<'a>, bool)> {
+    fn guarded_flush(&self) -> Option<(Instr<'a>, bool)> {
         let mut found = None;
         let mut multiple = false;
         for child in &self.children {
             visit(&child.items, &mut |site, kind| {
-                if kind != Kind::Other {
-                    return;
-                }
-                let instr = site.instr().unwrap();
-                let detail = graph.detail(instr);
-                if matches!(detail, Detail::Flush | Detail::IndirectFlush) {
-                    multiple |= found.replace((instr, detail == Detail::Flush)).is_some();
+                if let Kind::DeferredFlush { fixed } = kind {
+                    multiple |= found.replace((site.instr().unwrap(), fixed)).is_some();
                 }
             });
         }
@@ -242,22 +321,17 @@ impl<'a> Item<'a> {
         condition.thread_zero(truth, local)
             && branch.items.iter().all(|item| {
                 item.site.instr() == Some(flush)
-                    || (item.pure(condition.graph)
-                        && condition.graph.block_local(item.site.instr().unwrap()))
+                    || (item.pure() && condition.graph.block_local(item.site.instr().unwrap()))
             })
     }
 }
 
 // The first non-pure operation after a flush determines its trailing
 // barrier. At the end of a branch, continue in its enclosing list.
-fn trailing<'a>(graph: &Inspect<'a>, rest: &[Item<'a>], outer: bool) -> bool {
-    match rest.iter().find(|item| !item.pure(graph)) {
+fn trailing(rest: &[Item<'_>], outer: bool) -> bool {
+    match rest.iter().find(|item| !item.pure()) {
         None => outer,
-        Some(item) => match item.kind {
-            Kind::Barrier => false,
-            Kind::Jump => graph.detail(item.site.instr().unwrap()) != Detail::Return,
-            _ => true,
-        },
+        Some(item) => !matches!(item.kind, Kind::Barrier | Kind::Jump { returns: true }),
     }
 }
 
@@ -274,10 +348,10 @@ impl<'a> Plan<'a> {
         for (index, item) in list.items.iter().enumerate() {
             // The mailbox's final barrier is inserted after the merge phis.
             // Seeing them in the original list must preserve that barrier.
-            if item.kind == Kind::Phi || item.pure(graph) {
+            if item.kind == Kind::Phi || item.pure() {
                 continue;
             }
-            let after = || trailing(graph, &list.items[index + 1..], outer);
+            let after = || trailing(&list.items[index + 1..], outer);
             if item.kind == Kind::If {
                 let guard = item.site.flow().unwrap();
                 let def = read.operands(item.site)[0].def;
@@ -292,7 +366,7 @@ impl<'a> Plan<'a> {
                     for child in &item.children {
                         self.list(read, graph, child, local, post);
                     }
-                } else if let Some((flush, constant_slot)) = item.guarded_flush(graph) {
+                } else if let Some((flush, constant_slot)) = item.guarded_flush() {
                     // Removing the guard deletes merge phis, even if both
                     // incoming values were defined before the guard.
                     let merge_phi = list
@@ -327,12 +401,7 @@ impl<'a> Plan<'a> {
                     }
                 }
                 preceded = false;
-            } else if item.kind == Kind::Other
-                && matches!(
-                    graph.detail(item.site.instr().unwrap()),
-                    Detail::Flush | Detail::IndirectFlush
-                )
-            {
+            } else if matches!(item.kind, Kind::DeferredFlush { .. }) {
                 let post = after();
                 self.edits.push(Edit::Promote {
                     flush: item.site.instr().unwrap(),

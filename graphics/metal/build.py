@@ -12,135 +12,10 @@ from pathlib import Path
 from notices import NAME, PRINCIPAL, stage_bundle
 
 PROJECT = Path(__file__).resolve().parents[2]
-SRC_M = Path(__file__).with_name("device.m")
-GRAPHICS = PROJECT / "graphics"
-OUT = PROJECT / "build/graphics/out"
 SCRATCH = Path(os.environ["PECTIN_OUTPUT"]) / "Library/GPUBundles"
 WORK = PROJECT / "build/graphics" / NAME
-CLANG = os.environ.get("PECTIN_CLANG", "/opt/homebrew/opt/llvm/bin/clang")
-LD64_LLD = os.environ.get("PECTIN_LD64_LLD", "/opt/homebrew/opt/lld/bin/ld64.lld")
 BUNDLE = SCRATCH / (NAME + ".bundle")
 INTEL = "--intel" in sys.argv[1:]
-LLVM_CONFIG = os.environ.get("LLVM_CONFIG", "/opt/homebrew/opt/llvm/bin/llvm-config")
-
-INC = WORK / "inc"
-TBD = WORK / "tbd"
-
-MATH_H = """#pragma once
-static inline float fabsf(float x) { return __builtin_fabsf(x); }
-static inline float sqrtf(float x) { return __builtin_sqrtf(x); }
-static inline float fminf(float a, float b) { return a < b ? a : b; }
-static inline float fmaxf(float a, float b) { return a > b ? a : b; }
-"""
-
-TBDS = {
-    "libobjc.A.tbd": """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name: '/usr/lib/libobjc.A.dylib'
-exports:
-  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:
-      - _objc_msgSend
-      - _objc_msgSendSuper2
-      - _objc_msgSend_stret
-      - _objc_getClass
-      - _class_getInstanceMethod
-      - _method_getImplementation
-      - _objc_alloc
-      - _objc_alloc_init
-      - _objc_retain
-      - _objc_release
-      - _objc_autorelease
-      - _objc_autoreleasePoolPush
-      - _objc_autoreleasePoolPop
-      - _objc_autoreleaseReturnValue
-      - _objc_retainAutoreleasedReturnValue
-      - _objc_storeStrong
-      - _objc_storeWeak
-      - _objc_loadWeak
-      - _objc_destroyWeak
-      - _protocol_getName
-      - _sel_getName
-      - _object_getClassName
-      - __objc_empty_cache
-    objc-classes:
-      - NSObject
-...
-""",
-    "CoreFoundation.tbd": """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name: '/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation'
-exports:
-  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:
-      - _CFRetain
-      - _CFRelease
-      - _CFEqual
-      - _CFDictionaryGetValue
-      - ___CFConstantStringClassReference
-...
-""",
-    "Foundation.tbd": """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name: '/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation'
-exports:
-  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:
-      - _NSLog
-    objc-classes:
-      - NSString
-      - NSArray
-      - NSDictionary
-      - NSError
-      - NSMethodSignature
-      - NSInvocation
-...
-""",
-    "IOSurface.tbd": """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name: '/System/Library/Frameworks/IOSurface.framework/Versions/A/IOSurface'
-exports:
-  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-    symbols:
-      - _IOSurfaceGetID
-      - _IOSurfaceGetSeed
-      - _IOSurfaceLookup
-      - _IOSurfaceIncrementUseCount
-      - _IOSurfaceDecrementUseCount
-      - _IOSurfaceCopyValue
-      - _IOSurfaceGetPixelFormat
-      - _IOSurfaceLock
-      - _IOSurfaceUnlock
-      - _IOSurfaceGetBaseAddress
-      - _IOSurfaceGetWidth
-      - _IOSurfaceGetHeight
-      - _IOSurfaceGetBytesPerRow
-      - _IOSurfaceGetAllocSize
-      - _IOSurfaceGetPlaneCount
-      - _IOSurfaceGetBaseAddressOfPlane
-      - _IOSurfaceGetWidthOfPlane
-      - _IOSurfaceGetHeightOfPlane
-      - _IOSurfaceGetBytesPerRowOfPlane
-      - _IOSurfaceGetBytesPerElementOfPlane
-...
-""",
-    "Metal.tbd": """--- !tapi-tbd
-tbd-version: 4
-targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-install-name: '/System/Library/Frameworks/Metal.framework/Versions/A/Metal'
-exports:
-  - targets: [ x86_64-macos, arm64-macos, arm64e-macos ]
-    objc-classes:
-      - _MTLDevice
-      - _MTLObjectWithLabel
-      - MTLTextureDescriptor
-...
-""",
-}
 
 
 def bundle_cdhash(arch: str) -> str:
@@ -151,16 +26,6 @@ def bundle_cdhash(arch: str) -> str:
     if len(hashes) != 1 or len(hashes[0]) != 40 or len(bytes.fromhex(hashes[0])) != 20:
         raise ValueError(f"Invalid final {arch} CDHash")
     return hashes[0]
-
-
-def build_slices(slices: list[Path], binary: Path, adapter: Path) -> None:
-    # Each input comes from this build. Only the universal bundle is installed.
-    arm64, arm64e = slices[0], WORK / "device.arm64e"
-    subprocess.run([adapter, arm64, arm64e], check=True)
-    subprocess.run(["xcrun", "lipo", "-create", *slices, arm64e, "-output", binary], check=True)
-    arches = subprocess.check_output(["xcrun", "lipo", "-archs", binary], text=True)
-    if sorted(arches.split()) != ["arm64", "arm64e"] + ["x86_64"] * INTEL:
-        raise ValueError(f"Unexpected Metal architectures: {arches.strip()}")
 
 
 def build_rust() -> tuple[Path, Path]:
@@ -179,107 +44,6 @@ def build_rust() -> tuple[Path, Path]:
     return provider.resolve(strict=True), (crates / "graphics-metal/prepare-slice").resolve(strict=True)
 
 
-def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
-    """Build the plug-in for one architecture."""
-    out = OUT if arch == "arm64" else OUT.with_name(arch)
-    cpu = ["-mcpu=cortex-a76"] if arch == "arm64" else []
-    renderer = out / "lib/libmfv3d.a"
-    res_dir = subprocess.check_output([CLANG, "-print-resource-dir"], text=True).strip()
-    res_inc = f"{res_dir}/include"
-
-    obj = WORK / f"device.{arch}.o"
-    binary = WORK / f"device.{arch}"
-
-    subprocess.run([
-        CLANG, "-target", arch + "-apple-macos15.0", *cpu, "-x", "objective-c",
-        "-nostdinc", "-I", str(INC), "-I", str(SRC_M.parent), "-isystem", res_inc,
-        "-I", str(SRC_M.parent / "freestanding"),
-        "-I", str(OUT / "generated"),
-        "-I", str(OUT / "mesa-build/src/broadcom/cle"),
-        "-I", str(OUT.parent / "mesa/src"),
-        "-O2", "-fno-stack-protector", "-fno-builtin",
-        "-DPECTIN_RUST_V3D_GRID",
-        "-DPECTIN_GRAPHICS_DIAGNOSTICS=" + os.environ.get("PECTIN_GRAPHICS_DIAGNOSTICS", "0"),
-        "-fobjc-runtime=macosx-15.0", "-fno-objc-arc", "-fobjc-weak",
-        # LLVM 22+ emits objc_msgSend$sel / objc_msgSendClass$sel$cls stubs; lld can't
-        # synthesize the class variant. Disable both to get plain objc_msgSend calls.
-        "-fno-objc-msgsend-selector-stubs", "-fno-objc-msgsend-class-selector-stubs",
-        "-I", str(GRAPHICS / "compositor"), "-I", str(GRAPHICS / "compiler"),
-        "-c", str(SRC_M), "-o", str(obj),
-    ], check=True)
-    hevc_objs = []
-    if arch == "arm64":
-        # Clang owns the SDK class records, os_log format and constructor.
-        provider = PROJECT / "crates/hevc-videotoolbox/native/provider_spi.c"
-        adapter = WORK / "hevc_provider_spi.arm64.o"
-        subprocess.run([
-            "xcrun", "clang", "-std=gnu11", "-target", "arm64-apple-macos15.0", "-mcpu=cortex-a76",
-            "-O2", "-I", str(webkit), "-Wall", "-Wextra", "-Werror", "-fvisibility=hidden",
-            "-fno-stack-protector", "-c", provider, "-o", adapter,
-        ], check=True)
-        hevc_objs.extend([str(adapter), "-load_hidden", str(hevc_archive)])
-    # Mesa uses the SDK's libSystem and IOKit. Only emit stubs for the other dependencies.
-    link_libs = [str(TBD / name) for name in TBDS]
-    lib_mtime = renderer.stat().st_mtime
-    compositor_inputs = (
-        "mfws.h", "batch.h", "color_nir.h", "display.h", "draw_plan.h", "drawing.h", "flight.h", "geometry.h",
-        "order.h", "params.h", "picture.h", "pipeline.h", "pool.h", "recording.h", "render.h", "rings.h", "runtime.h",
-        "scanout.h", "schedule.h", "stage.h", "storage.h", "submission.h", "upload.h", "validation.h", "stream.h",
-    )
-    mfws_srcs = [GRAPHICS / "compositor" / name for name in compositor_inputs]
-    compositor = PROJECT / "crates/graphics-compositor"
-    mfws_srcs.append(compositor / "native/damage.h")
-    mfws_srcs.append(compositor / "native/compositor_abi.c")
-    mfws_srcs.append(compositor / "native/stream_abi.c")
-    mfws_srcs.extend((compositor / "src").rglob("*.rs"))
-    # Reject pre-merge archives that lack the compiler half of the renderer.
-    mfws_srcs.append(GRAPHICS / "build.sh")
-    # Both native adapters compile the same Mesa traversal.
-    cursor = PROJECT / "crates/graphics-v3d/native/nir_cursor.h"
-    stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]
-    if cursor.stat().st_mtime > lib_mtime:
-        stale.append(cursor)
-    if stale:
-        raise RuntimeError(
-            "libmfv3d.a is older than "
-            + ", ".join(p.name for p in stale)
-            + " — run make graphics first to avoid renderer ABI mismatch"
-        )
-    # The compiler adapter lives in a separate archive from its Rust callers.
-    compiler = out / "lib/libair2nir.a"
-    native = PROJECT / "crates/graphics-compiler/native"
-    compiler_inputs = [GRAPHICS / "build.sh", native / "compiler_abi.c", cursor, *native.glob("*_pass.h")]
-    compiler_inputs.extend(GRAPHICS / "compiler" / name for name in (
-        "mfcs.h", "mfcs_coarsen.h", "mfcs_dispatch.h", "mfcs_hoist.h", "mfcs_imageblock.h", "mfcs_pass.h",
-        "mfcs_render.h", "mfcs_sample.h", "mfcs_shadow.h", "mfcs_texture.h", "mfcs_tmu.h",
-    ))
-    compiler_mtime = compiler.stat().st_mtime
-    stale = [p.name for p in compiler_inputs if p.stat().st_mtime > compiler_mtime]
-    if stale:
-        raise RuntimeError("libair2nir.a is older than " + ", ".join(stale) + " — run make graphics first")
-    sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
-    rt = Path(subprocess.check_output(["xcrun", "clang", "-print-resource-dir"], text=True).strip())
-    llvm_libdir = subprocess.check_output([LLVM_CONFIG, "--libdir"], text=True).strip()
-    mfcs_libs = [str(compiler), str(renderer), "-L" + llvm_libdir] + (
-        out / "llvm-static.libs").read_text().split()
-    print(f"[METAL] linking the AIR compute back end (mfcs, static LLVM) for {arch}")
-    link_libs = mfcs_libs + [str(out / "lib/libpectin_mesa.a")] + link_libs + [
-        "-syslibroot", sdk, "-framework", "IOKit", "-lexpat", "-lz", "-lc++", "-lSystem",
-        str(rt / "lib" / "darwin" / "libclang_rt.osx.a")]
-    print(f"[METAL] linking the V3D back end from {GRAPHICS}")
-    subprocess.run([
-        LD64_LLD, "-arch", arch, "-platform_version", "macos", "15.0", "15.0",
-        "-fixup_chains", "-bundle", "-adhoc_codesign",
-        # Metal only looks up this class. If the C++ symbols were exported as well, dyld would merge the
-        # weak ones with those of an app that has its own LLVM, and the two versions would share data.
-        "-exported_symbol", f"_OBJC_CLASS_$_{PRINCIPAL}",
-        str(obj), "-load_hidden", str(out / "lib/libpectin_graphics_metal_device.a"), *hevc_objs,
-        *link_libs, "-framework", "CoreFoundation",
-        "-o", str(binary),
-    ], check=True)
-    return binary
-
-
 def main() -> None:
     hevc = PROJECT / "media/hevc"
     webkit = Path(os.environ["PECTIN_INPUTS"]) / "webkit"
@@ -290,29 +54,15 @@ def main() -> None:
             raise SystemExit(f"Missing or mismatched {header}. See docs/runtime.md for the pinned WebKit headers.")
 
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    INC.mkdir(parents=True, exist_ok=True)
-    TBD.mkdir(parents=True, exist_ok=True)
-    (INC / "math.h").write_text(MATH_H)
-    (INC / "string.h").write_text("""#pragma once
-#include <stddef.h>
-void *memcpy(void *dst, const void *src, size_t n);
-void *memset(void *dst, int c, size_t n);
-int strcmp(const char *a, const char *b);
-int strncmp(const char *a, const char *b, size_t n);
-size_t strlen(const char *s);
-""")
-    (INC / "stdio.h").write_text("#pragma once\n")
-    for name, body in TBDS.items():
-        (TBD / name).write_text(body)
-
     hevc_archive, adapter = build_rust()
-    binaries = [link(arch, webkit, hevc_archive) for arch in ["arm64"] + ["x86_64"] * INTEL]
+    mode = "intel" if INTEL else "arm"
+    subprocess.run([adapter, "--link", PROJECT, WORK, mode, webkit, hevc_archive, PRINCIPAL], check=True)
 
     # Seal the final universal bundle, including Info.plist. A thin linker
     # signature does not cover bundle metadata. Export only the signed bytes.
     stage_bundle(adapter, BUNDLE)
     exe = BUNDLE / "Contents/MacOS" / NAME
-    build_slices(binaries, exe, adapter)
+    subprocess.run([adapter, "--merge", WORK, mode, exe], check=True)
     exe.chmod(0o755)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
                     str(BUNDLE)], check=True)

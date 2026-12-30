@@ -61,8 +61,6 @@ _Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_GEOMETRY == 3 &&
                MESA_SHADER_FRAGMENT == 4 && MESA_SHADER_COMPUTE == 5, "stage ids");
 _Static_assert(VARYING_SLOT_PSIZ == 12 && VARYING_SLOT_LAYER == 22 &&
                VARYING_SLOT_VAR0 == 32 && VARYING_SLOT_VAR31 == 63, "vertex outputs");
-#undef SIZE
-#undef FIELD
 
 /* u_format_gen.h is generated during the Mesa build. Fail the native build
  * if a generated enum changes under the host key parity test. */
@@ -205,78 +203,62 @@ pectin_v3d_local_size(const struct v3d_compute_prog_data *pd, uint32_t size[3])
    return pd->shared_size;
 }
 
-/* SDK macros and opaque platform records. */
-bool
-pectin_shader_uuid(uint8_t out[16])
+/* Only dyld supplies this image. Its load commands remain mapped for
+ * the lifetime of the caller. The Linux fixture supplies the same prefix. */
+_Static_assert(LC_UUID == 0x1b && sizeof(struct load_command) == 8 &&
+               offsetof(struct load_command, cmdsize) == 4 && sizeof(struct uuid_command) == 24 &&
+               offsetof(struct uuid_command, uuid) == 8, "Mach-O UUID command");
+
+const uint8_t *
+pectin_shader_commands(uint32_t *count)
 {
    Dl_info info;
-   if (!dladdr((const void *)&pectin_shader_uuid, &info) || !info.dli_fbase)
-      return false;
+   if (!dladdr((const void *)&pectin_shader_commands, &info) || !info.dli_fbase)
+      return NULL;
    const struct mach_header_64 *mh = info.dli_fbase;
    if (mh->magic != MH_MAGIC_64)
-      return false;
-   const uint8_t *p = (const void *)(mh + 1);
-   for (uint32_t i = 0; i < mh->ncmds; i++) {
-      const struct load_command *lc = (const void *)p;
-      if (lc->cmd == LC_UUID) {
-         memcpy(out, ((const struct uuid_command *)(const void *)lc)->uuid, 16);
-         return true;
-      }
-      p += lc->cmdsize;
-   }
-   return false;
+      return NULL;
+   *count = mh->ncmds;
+   return (const void *)(mh + 1);
 }
 
-size_t
-pectin_shader_user_cache(char *path, size_t capacity)
-{
-   return confstr(_CS_DARWIN_USER_CACHE_DIR, path, capacity);
-}
+/* File flags, mode_t and errno come from the host headers. */
+const struct pectin_shader_file_options {
+   int cache, read_flags, create_flags, directory_access;
+} pectin_shader_file_options = {
+   _CS_DARWIN_USER_CACHE_DIR, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
+   O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, W_OK | X_OK,
+};
+SIZE(pectin_shader_file_options, 16);
+_Static_assert(S_IFMT == 0170000 && S_IFDIR == 0040000 && S_IFREG == 0100000 &&
+               sizeof(uid_t) == 4 && sizeof(pid_t) == 4, "cache metadata");
 
 bool
-pectin_shader_directory(const char *dir, bool create)
+pectin_shader_mkdir(const char *path)
 {
-   if (create && mkdir(dir, 0700) != 0 && errno != EEXIST)
-      return false;
-   struct stat st;
-   return lstat(dir, &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == geteuid() &&
-          !(st.st_mode & 077) && (!create || access(dir, W_OK | X_OK) == 0);
+   return !mkdir(path, 0700) || errno == EEXIST;
 }
 
-int
-pectin_shader_open(const char *path, uint64_t *size)
-{
-   int fd = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-   if (fd < 0)
-      return -1;
-   struct stat st;
-   if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 077)) {
-      close(fd);
-      return -1;
-   }
-   *size = st.st_size;
-   return fd;
-}
+/* Keep all stat and DIR accesses on the SDK-selected inode ABI, including
+ * the x86-64 slice. A null path selects the already opened descriptor. */
+struct pectin_shader_status {
+   uint64_t size;
+   uint32_t owner, mode;
+};
+SIZE(pectin_shader_status, 16);
+FIELD(pectin_shader_status, owner, 8);
+FIELD(pectin_shader_status, mode, 12);
 
 bool
-pectin_shader_write(const char *path, uint32_t serial, const uint8_t *header, size_t size,
-                    const uint8_t *data, size_t n)
+pectin_shader_stat(const char *path, int fd, struct pectin_shader_status *out)
 {
-   char tmp[1100];
-   snprintf(tmp, sizeof(tmp), "%s.%d.%u.tmp", path, (int)getpid(), serial);
-   int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-   if (fd < 0)
+   struct stat st;
+   if (path ? lstat(path, &st) : fstat(fd, &st))
       return false;
-   bool ok = write(fd, header, size) == (ssize_t)size && write(fd, data, n) == (ssize_t)n;
-   if (close(fd) || !ok || rename(tmp, path)) {
-      unlink(tmp);
-      return false;
-   }
+   *out = (struct pectin_shader_status){ st.st_size, st.st_uid, st.st_mode };
    return true;
 }
 
-/* Keep the SDK-selected Darwin inode ABI consistent across the complete
- * lifetime of DIR, including the x86-64 slice. */
 DIR *pectin_shader_opendir(const char *path) { return opendir(path); }
 void pectin_shader_closedir(DIR *dir) { closedir(dir); }
 
@@ -284,19 +266,24 @@ struct pectin_shader_metadata {
    uint64_t size;
    int64_t seconds, nanos;
 };
+SIZE(pectin_shader_metadata, 24);
+#undef SIZE
+#undef FIELD
 
 const char *
-pectin_shader_next(DIR *dir, struct pectin_shader_metadata *out)
+pectin_shader_next(DIR *dir, struct pectin_shader_metadata *out, uint32_t *mode)
 {
-   struct dirent *entry;
-   while ((entry = readdir(dir))) {
-      struct stat st;
-      if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW) || !S_ISREG(st.st_mode))
-         continue;
+   struct dirent *entry = readdir(dir);
+   if (!entry)
+      return NULL;
+   struct stat st;
+   if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) {
+      *mode = 0;
+   } else {
+      *mode = st.st_mode;
       *out = (struct pectin_shader_metadata){ st.st_size, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec };
-      return entry->d_name;
    }
-   return NULL;
+   return entry->d_name;
 }
 
 bool
@@ -312,8 +299,21 @@ struct pectin_shader_sync {
    dispatch_queue_t writer;
 };
 
+/* The allocation stays stationary. Rust borrows the three opaque objects
+ * until the last compiler returns and the writer queue has drained. */
+struct pectin_shader_handles {
+   pthread_mutex_t *lock;
+   pthread_cond_t *done;
+   dispatch_queue_t writer;
+};
+_Static_assert(sizeof(struct pectin_shader_handles) == 24 && _Alignof(struct pectin_shader_handles) == 8,
+               "shader handles");
+_Static_assert(offsetof(struct pectin_shader_handles, lock) == 0 &&
+               offsetof(struct pectin_shader_handles, done) == 8 &&
+               offsetof(struct pectin_shader_handles, writer) == 16, "shader handle fields");
+
 struct pectin_shader_sync *
-pectin_shader_sync_create(void)
+pectin_shader_sync_create(struct pectin_shader_handles *out)
 {
    struct pectin_shader_sync *sync = calloc(1, sizeof(*sync));
    if (!sync)
@@ -329,31 +329,24 @@ pectin_shader_sync_create(void)
    }
    sync->writer = dispatch_queue_create("pectin.shader-cache", dispatch_queue_attr_make_with_qos_class(
                                              DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+   *out = (struct pectin_shader_handles){&sync->lock, &sync->done, sync->writer};
    return sync;
 }
 
-void pectin_shader_lock(struct pectin_shader_sync *s) { pthread_mutex_lock(&s->lock); }
-void pectin_shader_unlock(struct pectin_shader_sync *s) { pthread_mutex_unlock(&s->lock); }
-void pectin_shader_wait(struct pectin_shader_sync *s) { pthread_cond_wait(&s->done, &s->lock); }
-void pectin_shader_notify(struct pectin_shader_sync *s) { pthread_cond_broadcast(&s->done); }
-
-bool
-pectin_shader_async(struct pectin_shader_sync *s, void *arg, void (*write_file)(void *))
+#ifndef __APPLE__
+/* The non-Darwin comparison headers can supply dispatch as macros. */
+void
+pectin_shader_async(dispatch_queue_t queue, void *arg, void (*work)(void *))
 {
-   if (!s->writer)
-      return false;
-   dispatch_async_f(s->writer, arg, write_file);
-   return true;
+   dispatch_async_f(queue, arg, work);
 }
-
-static void no_write(void *unused) {}
 
 void
-pectin_shader_drain(struct pectin_shader_sync *s)
+pectin_shader_drain(dispatch_queue_t queue, void *arg, void (*work)(void *))
 {
-   if (s->writer)
-      dispatch_sync_f(s->writer, NULL, no_write);
+   dispatch_sync_f(queue, arg, work);
 }
+#endif
 
 void
 pectin_shader_sync_free(struct pectin_shader_sync *s)

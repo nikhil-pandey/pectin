@@ -15,7 +15,7 @@ use crate::{
     workload::{self, Target},
 };
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{null, null_mut};
+use core::ptr::null;
 use pectin_graphics_v3d::diagnostic::{self as v3d, Context, Draw, Image};
 pub(crate) use pectin_graphics_v3d::diagnostic::{Buffer, Pipeline, Surface};
 use std::ffi::CString;
@@ -30,14 +30,10 @@ pub(crate) enum Format {
     DepthStencil = v3d::D24S8,
 }
 
-// SAFETY: gpu_test_abi.c lends native device storage, checks the surface
-// layout and validates the command records without retaining them.
+// SAFETY: gpu_test_abi.c validates the surface and command records without
+// retaining them.
 // gpu_nir_abi.c implements deserialization with the pinned Mesa version.
 unsafe extern "C" {
-    fn pectin_gpu_open(offline: bool, log: *mut Handle) -> Handle;
-    fn pectin_gpu_close(device: Handle, counters: bool);
-    fn pectin_gpu_kernel_us(device: Handle) -> u64;
-    fn pectin_gpu_last_error(device: Handle) -> u32;
     fn pectin_gpu_tile(uif: *const Image, linear: *mut u32, store: bool);
     fn pectin_gpu_deserialize(device: Handle, bytes: *const u8, size: usize) -> Handle;
     fn ralloc_free(data: Handle);
@@ -46,13 +42,13 @@ unsafe extern "C" {
         submit: *const c_void,
         name: *const c_char,
         dir: *const c_char,
+        astc: &[v3d::Block; 14],
     ) -> bool;
 }
 
 pub(crate) struct Device {
     context: Context,
     pub offline: bool,
-    pub(super) report_counters: bool,
     air: CString,
     dump: Option<CString>,
 }
@@ -71,33 +67,26 @@ pub(crate) struct Job<'a> {
 
 impl Device {
     /// # Safety
-    /// Called once on the main thread. The optional MFAP payload must be
-    /// trusted NIR from the matching test_air2nir build.
-    pub(super) unsafe fn open(options: &Options<'_>) -> Option<Self> {
-        let mut log = null_mut();
-        // SAFETY: The caller serializes the process-wide signal probe and
-        // starts the watchdog once. Success transfers a new context to us.
-        let raw = unsafe { pectin_gpu_open(options.offline, &mut log) };
-        // SAFETY: pectin_gpu_open returns the device at the start of the
-        // owned context and lends stdout for its lifetime. All jobs are synchronous.
-        let context = unsafe { Context::from_raw(raw, log) }?;
+    /// Called once on the main thread with stdout live through teardown.
+    /// The optional MFAP payload must be trusted NIR from test_air2nir.
+    pub(super) unsafe fn open(options: &Options<'_>, log: Handle) -> Option<Self> {
+        // SAFETY: The caller serializes the signal probe. stdout lives through
+        // teardown and the single device submits all jobs synchronously.
+        let context = unsafe { Context::open(options.offline, log) }?;
         Some(Self {
             context,
             offline: options.offline,
-            report_counters: false,
             air: options.air.to_owned(),
             dump: options.dump.map(CStr::to_owned),
         })
     }
 
     pub fn kernel_us(&self) -> u64 {
-        // SAFETY: The single submission thread owns this context.
-        unsafe { pectin_gpu_kernel_us(self.context.as_ptr()) }
+        self.context.kernel_us()
     }
 
     pub fn last_error(&self) -> u32 {
-        // SAFETY: The single submission thread owns this context.
-        unsafe { pectin_gpu_last_error(self.context.as_ptr()) }
+        self.context.last_error()
     }
 
     pub fn buffer(&self, name: &CStr, words: usize) -> Result<Buffer<'_>, ()> {
@@ -206,8 +195,9 @@ impl Device {
         let (job, submit) = encoded.descriptors();
         let dir = self.dump.as_ref().map_or(null(), |dir| dir.as_ptr());
         // SAFETY: The native decoder borrows the stationary command
-        // descriptors and paths only until validation and any CLIF dump finish.
-        let valid = unsafe { pectin_gpu_validate(job, submit, name.as_ptr(), dir) };
+        // descriptors, paths and ASTC dimensions until validation and any CLIF dump finish.
+        let valid =
+            unsafe { pectin_gpu_validate(job, submit, name.as_ptr(), dir, &v3d::astc_blocks()) };
         valid.then_some(Job { gpu: self, encoded })
     }
 
@@ -224,13 +214,11 @@ impl Device {
             kernel,
         })
     }
-}
 
-impl Drop for Device {
-    fn drop(&mut self) {
-        // SAFETY: All dependent jobs, pipelines and BOs borrow this device
-        // and have already completed their last synchronous operation.
-        unsafe { pectin_gpu_close(self.context.as_ptr(), self.report_counters) }
+    pub(super) fn finish(mut self) {
+        if !self.offline {
+            self.context.report_counters_on_close();
+        }
     }
 }
 

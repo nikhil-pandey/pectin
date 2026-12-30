@@ -27,11 +27,13 @@ _Static_assert(sizeof(struct wg_site) == 16 && _Alignof(struct wg_site) == 8 &&
 _Static_assert(sizeof(struct wg_shape) == 8 && _Alignof(struct wg_shape) == 4 &&
                offsetof(struct wg_shape, components) == 0 && offsetof(struct wg_shape, bits) == 4, "wg_shape");
 
+#if 0 /* Original tags produced by wg_kind. */
 enum {
    WG_OTHER, WG_IF, WG_LOOP, WG_JUMP, WG_PHI, WG_CONSTANT, WG_ALU, WG_BARRIER, WG_FLUSH,
    WG_GROUP_ID, WG_GROUP_COUNT, WG_GROUP_SIZE, WG_UBO, WG_LOCAL_INDEX, WG_LOCAL_ID,
    WG_GLOBAL_ID, WG_SUBGROUP_ID, WG_SUBGROUP_COUNT, WG_LOAD, WG_STORE, WG_UNEVEN_LOOP,
 };
+#endif
 
 /* nir_instr_remove_v unlinks the instruction without freeing it. The Mesa
  * exec_node_remove implementation clears both links. Check before touching
@@ -47,6 +49,7 @@ wg_attached(nir_instr *i)
 static nir_instr *wg_producer(nir_def *d) { return wg_attached(nir_def_instr(d)); }
 static nir_def *wg_def(nir_instr *i) { return nir_instr_def(wg_attached(i)); }
 
+#if 0 /* Rust classifies instructions and deferred flushes from one projection. */
 static uint8_t
 wg_kind(nir_instr *i)
 {
@@ -79,7 +82,51 @@ wg_kind(nir_instr *i)
    default: return WG_OTHER;
    }
 }
+#endif
 
+/* The type belongs to the instruction or control node identified by wg_site.
+ * Read only metadata present on that kind of instruction. Mesa's intrinsic
+ * names are static and do not depend on generated opcode numbering. */
+struct wg_fields {
+   const char *name;
+   uint8_t type, scope, dimension, jump;
+   bool coherent, fixed, divergent, barriers;
+};
+_Static_assert(nir_instr_type_alu == 0 && nir_instr_type_intrinsic == 4 && nir_instr_type_load_const == 5 &&
+               nir_instr_type_jump == 6 && nir_instr_type_undef == 7 && nir_instr_type_phi == 8,
+               "Mesa workgroup instruction types");
+_Static_assert(nir_cf_node_if == 1 && nir_cf_node_loop == 2 && nir_jump_return == 0 &&
+               SCOPE_NONE == 0 && GLSL_SAMPLER_DIM_SUBPASS == 9, "Mesa workgroup control flow");
+_Static_assert(sizeof(struct wg_fields) == 16 && _Alignof(struct wg_fields) == 8 &&
+               offsetof(struct wg_fields, name) == 0 && offsetof(struct wg_fields, type) == 8 &&
+               offsetof(struct wg_fields, scope) == 9 && offsetof(struct wg_fields, dimension) == 10 &&
+               offsetof(struct wg_fields, jump) == 11 && offsetof(struct wg_fields, coherent) == 12 &&
+               offsetof(struct wg_fields, fixed) == 13 && offsetof(struct wg_fields, divergent) == 14 &&
+               offsetof(struct wg_fields, barriers) == 15, "wg_fields");
+
+static struct wg_fields
+wg_instruction(nir_instr *i)
+{
+   struct wg_fields fields = {.type = wg_attached(i)->type};
+   if (i->type == nir_instr_type_jump) {
+      fields.jump = nir_instr_as_jump(i)->type;
+   } else if (i->type == nir_instr_type_intrinsic) {
+      const nir_intrinsic_instr *in = nir_instr_as_intrinsic(i);
+      fields.name = nir_intrinsic_infos[in->intrinsic].name;
+      if (in->intrinsic == nir_intrinsic_barrier)
+         fields.scope = nir_intrinsic_execution_scope(in);
+      if (in->intrinsic == nir_intrinsic_image_store) {
+         fields.dimension = nir_intrinsic_image_dim(in);
+         if (fields.dimension == GLSL_SAMPLER_DIM_SUBPASS) {
+            fields.coherent = (nir_intrinsic_access(in) & ACCESS_COHERENT) != 0;
+            fields.fixed = !fields.coherent && nir_src_is_const(in->src[0]);
+         }
+      }
+   }
+   return fields;
+}
+
+#if 0 /* Cleanup ordering now belongs to the Rust workgroup driver. */
 static bool
 wg_prepare(struct wg_context *ctx)
 {
@@ -100,6 +147,22 @@ wg_finish(struct wg_context *ctx)
    NIR_PASS(_, ctx->shader, nir_lower_vars_to_ssa);
    NIR_PASS(_, ctx->shader, nir_opt_dce);
    NIR_PASS(_, ctx->shader, nir_remove_dead_variables, nir_var_function_temp, NULL);
+}
+#endif
+
+static bool
+wg_entrypoint(struct wg_context *ctx)
+{
+   ctx->impl = nir_shader_get_entrypoint(ctx->shader);
+   return exec_list_is_empty(&ctx->impl->locals);
+}
+
+static void
+wg_progress(struct wg_context *ctx)
+{
+   if (ctx->pending)
+      abort();
+   nir_progress(true, ctx->impl, nir_metadata_none);
 }
 
 /* Borrow only instruction and control-flow identities. Mesa may split and
@@ -197,7 +260,7 @@ _Static_assert(sizeof(struct wg_edge_record) == 32 && _Alignof(struct wg_edge_re
  * A block identity is valid only while this read-only cursor is live. */
 static bool
 wg_next_site(struct wg_context *ctx, nir_cf_node *parent, bool alternate, struct wg_walk_cursor *cursor,
-             struct wg_site *site, uint8_t *kind)
+             struct wg_site *site, struct wg_fields *fields)
 {
    nir_cf_node *node = cursor->node;
    if (!node) {
@@ -219,21 +282,21 @@ wg_next_site(struct wg_context *ctx, nir_cf_node *parent, bool alternate, struct
          nir_instr *i = cursor->instruction ? nir_instr_next(cursor->instruction)
                                             : nir_block_first_instr(nir_cf_node_as_block(node));
          cursor->instruction = NULL;
-         for (; i; i = nir_instr_next(i)) {
-            const uint8_t tag = wg_kind(i);
-            if (ctx->scan == WG_FULL || tag == WG_BARRIER || tag == WG_FLUSH || tag == WG_JUMP) {
-               *cursor = (struct wg_walk_cursor){node, i};
-               *site = (struct wg_site){.instr = i};
-               *kind = tag;
-               return true;
-            }
+         if (i) {
+            *cursor = (struct wg_walk_cursor){node, i};
+            *site = (struct wg_site){.instr = i};
+            *fields = wg_instruction(i);
+            fields->barriers = ctx->scan == WG_BARRIERS;
+            return true;
          }
       } else if (node->type == nir_cf_node_if || node->type == nir_cf_node_loop) {
          *cursor = (struct wg_walk_cursor){.node = node};
          *site = (struct wg_site){.node = node};
-         *kind = node->type == nir_cf_node_if ? WG_IF : WG_LOOP;
-         if (ctx->scan == WG_DIVERGENCE && *kind == WG_LOOP && nir_cf_node_as_loop(node)->divergent_break)
-            *kind = WG_UNEVEN_LOOP;
+         *fields = (struct wg_fields){
+            .type = node->type,
+            .divergent = ctx->scan == WG_DIVERGENCE && node->type == nir_cf_node_loop &&
+                         nir_cf_node_as_loop(node)->divergent_break,
+         };
          return true;
       }
    }
@@ -317,7 +380,10 @@ wg_variable(struct wg_context *ctx, struct wg_shape shape, uint8_t name)
 static nir_variable *
 wg_deref(nir_instr *i)
 {
-   if (wg_kind(i) != WG_LOAD && wg_kind(i) != WG_STORE)
+   if (wg_attached(i)->type != nir_instr_type_intrinsic)
+      return NULL;
+   nir_intrinsic_op op = nir_instr_as_intrinsic(i)->intrinsic;
+   if (op != nir_intrinsic_load_deref && op != nir_intrinsic_store_deref)
       return NULL;
    nir_deref_instr *dr = nir_src_as_deref(nir_instr_as_intrinsic(i)->src[0]);
    return dr && dr->deref_type == nir_deref_type_var ? dr->var : NULL;
@@ -405,8 +471,11 @@ wg_split(nir_cf_node *node, struct wg_site stop)
 static void
 wg_hoist(struct wg_context *ctx, nir_instr *i)
 {
-   const uint8_t kind = wg_kind(i);
-   if (kind != WG_CONSTANT && kind != WG_GROUP_ID && kind != WG_GROUP_COUNT)
+   wg_attached(i);
+   if (i->type != nir_instr_type_load_const && i->type != nir_instr_type_undef &&
+       (i->type != nir_instr_type_intrinsic ||
+        (nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_load_workgroup_id &&
+         nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_load_num_workgroups)))
       abort();
    nir_instr_move(nir_before_block(nir_start_block(ctx->impl)), i);
 }
@@ -467,7 +536,7 @@ static void wg_break(nir_builder *b) { nir_jump(b, nir_jump_break); }
 static void
 wg_remove(nir_instr *i)
 {
-   if (wg_kind(i) != WG_STORE)
+   if (wg_attached(i)->type != nir_instr_type_intrinsic || nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_store_deref)
       abort();
    nir_instr_remove(i);
 }
@@ -531,10 +600,10 @@ wg_convert(nir_builder *b, nir_def *value, uint32_t bits)
 /* Keep the signatures checked by the C compiler and the slot offsets
  * checked by both consumers. */
 #define WG_OPERATIONS(X) \
-   X(0, wg_prepare, bool, struct wg_context *) \
-   X(1, wg_finish, void, struct wg_context *) \
-   X(2, wg_kind, uint8_t, nir_instr *) \
-   X(3, wg_next_site, bool, struct wg_context *, nir_cf_node *, bool, struct wg_walk_cursor *, struct wg_site *, uint8_t *) \
+   X(0, wg_entrypoint, bool, struct wg_context *) \
+   X(1, wg_progress, void, struct wg_context *) \
+   X(2, wg_instruction, struct wg_fields, nir_instr *) \
+   X(3, wg_next_site, bool, struct wg_context *, nir_cf_node *, bool, struct wg_walk_cursor *, struct wg_site *, struct wg_fields *) \
    X(4, wg_sources, size_t, struct wg_site, struct wg_edge_record *, size_t) \
    X(5, wg_next_use, bool, nir_def *, nir_src *, struct wg_edge_record *) \
    X(6, wg_def, nir_def *, nir_instr *) \
@@ -607,14 +676,16 @@ static const struct wg_operations wg_ops = {
 #undef WG_OPERATIONS
 
 #ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
+static bool cs_cleanup_pass(void *, uint8_t);
+bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3],
+                    void *, bool (*)(void *, uint8_t));
 bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);
 
 static bool
 coarsen_workgroup(nir_shader *shader, const uint32_t logical[3])
 {
    struct wg_context ctx = {.shader = shader};
-   return pectin_coarsen(&wg_ops, &ctx, logical);
+   return pectin_coarsen(&wg_ops, &ctx, logical, shader, cs_cleanup_pass);
 }
 #endif
 

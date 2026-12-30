@@ -9,7 +9,7 @@ typedef struct {
 } PectinBlur;
 
 typedef struct {
-    float opacity;
+    float opacity, complement;
     bool valid;
 } PectinGlassFace;
 
@@ -20,8 +20,9 @@ typedef struct {
 _Static_assert(sizeof(PectinBlur) == 12 && _Alignof(PectinBlur) == 4 &&
                offsetof(PectinBlur, taps) == 0 && offsetof(PectinBlur, symmetry) == 4 &&
                offsetof(PectinBlur, divide_alpha) == 8 && offsetof(PectinBlur, valid) == 9, "Metal blur taps");
-_Static_assert(sizeof(PectinGlassFace) == 8 && _Alignof(PectinGlassFace) == 4 &&
-               offsetof(PectinGlassFace, opacity) == 0 && offsetof(PectinGlassFace, valid) == 4, "Metal glass face");
+_Static_assert(sizeof(PectinGlassFace) == 12 && _Alignof(PectinGlassFace) == 4 &&
+               offsetof(PectinGlassFace, opacity) == 0 && offsetof(PectinGlassFace, complement) == 4 &&
+               offsetof(PectinGlassFace, valid) == 8, "Metal glass face");
 _Static_assert(sizeof(PectinAlphaColumns) == 8 && _Alignof(PectinAlphaColumns) == 4 &&
                offsetof(PectinAlphaColumns, low) == 0 && offsetof(PectinAlphaColumns, high) == 4, "Metal alpha columns");
 
@@ -38,10 +39,10 @@ PectinBlur pectin_metal_blur(int32_t kind, const uint8_t *, float (*)[16], float
 
 // NULL and short bindings are absent. EDR uses the first half. A glass
 // binding of at least 184 bytes supplies 12 halves at 80 and one at 182.
-// An extension of at least 20 bytes supplies a float at 16.
+// An extension of at least 20 bytes supplies a float at 16 independently
+// of the face binding. Inputs may alias each other, never the output.
 float pectin_metal_blur_edr(const uint8_t *, size_t);
-PectinGlassFace pectin_metal_glass(const uint8_t *, size_t, float (*)[12]);
-float pectin_metal_glass_complement(const uint8_t *, size_t);
+PectinGlassFace pectin_metal_glass(const uint8_t *, size_t, const uint8_t *, size_t, float (*)[12]);
 
 // Zero bytes rejects the dimensions. Otherwise lend a fresh float-aligned
 // table of the returned size with the same dimensions. Source pixels in

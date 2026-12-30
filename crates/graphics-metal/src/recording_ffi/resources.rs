@@ -172,30 +172,32 @@ impl Used {
 }
 
 /// # Safety
-/// Lend the encoder's exclusive zeroed or previously populated set, a live
-/// buffer and its GPU mapping. The synchronous retain must not reenter the
-/// encoder. Refresh borrowed GPU pointers after every call, even on failure.
+/// Lend the encoder's exclusive, disjoint sets, a live buffer and its successful
+/// GPU mapping. The synchronous retain must not reenter the encoder. Refresh
+/// borrowed GPU pointers after every call, even on failure.
 // SAFETY: Both encoders keep the counted objects alive until rv_used_free.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_use_resource(
     used: &mut Used,
+    mirrors: Option<&mut Mirrors>,
     object: Object,
     backing: Backing,
     handle: u32,
     va: u32,
+    window_server: bool,
     retain: Retain,
-) -> bool {
+) {
     let count = used.count as usize;
     if count != 0 {
         // SAFETY: Every counted slot was fully initialized below. End
         // this loan before either allocation can move.
         let gpu = unsafe { slice::from_raw_parts(used.gpu, count) };
         if gpu.iter().any(|buffer| buffer.handle == handle) {
-            return false;
+            return;
         }
     }
     if used.count == used.capacity && !used.grow() {
-        return false;
+        return;
     }
     let binding = Buffer::allocation(&backing, handle, va);
     // SAFETY: Each allocation contains one free slot. Take the single
@@ -205,7 +207,14 @@ unsafe extern "C" fn pectin_metal_use_resource(
         used.objects.add(count).write(retain(object));
     }
     used.count += 1;
-    true
+    // A successful non-direct mapping always has a mirror handle. Only
+    // render tracks it now. Compute waits for an address-reading dispatch.
+    if let Some(mirrors) = mirrors
+        && backing.track(window_server, handle != 0)
+    {
+        // SAFETY: The first retain above pins the buffer independently.
+        unsafe { mirrors.note(object, retain) };
+    }
 }
 
 // SAFETY: The three selectors supply the matching kind and byte bounds.

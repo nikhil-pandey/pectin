@@ -3,6 +3,8 @@
 //! values to and from Metal at the native boundary.
 #![forbid(unsafe_code)]
 
+use crate::capabilities::MULTISAMPLE_COUNT;
+
 pub(crate) const D1: usize = 0;
 pub(crate) const D1_ARRAY: usize = 1;
 pub(crate) const D2: usize = 2;
@@ -123,7 +125,7 @@ impl Descriptor {
             Refusal::MultisampleArray
         } else if (self.kind == MULTISAMPLE || self.samples > 1) && self.compositor {
             Refusal::CompositorSamples
-        } else if self.kind == MULTISAMPLE && self.samples != 4 {
+        } else if self.kind == MULTISAMPLE && self.samples != MULTISAMPLE_COUNT {
             Refusal::SampleCount
         } else if self.kind != MULTISAMPLE && self.samples > 1 {
             Refusal::TypeSamples

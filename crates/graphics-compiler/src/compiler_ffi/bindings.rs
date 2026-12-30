@@ -1,7 +1,7 @@
 //! The caller lends Metal descriptors for the synchronous dispatch. Only
 //! initialized fields of selected slots may be read, including for setBytes.
 
-use super::{ComputeResources, Sampler, Texture, compiler, snprintf};
+use super::{ComputeResources, Sampler, Texture, compiler, free, snprintf};
 use crate::compiler::dispatch::Buffer;
 use crate::compiler::{BUFFERS, BufferAction, BufferBinding, Preparation};
 use crate::pass_ffi::Buffer as Descriptor;
@@ -17,7 +17,6 @@ use pectin_graphics_layout::transfer::Buffer as Bo;
 // the native driver and are released in wrapper-then-list order.
 unsafe extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
-    fn free(ptr: *mut c_void);
 }
 
 #[repr(C)]

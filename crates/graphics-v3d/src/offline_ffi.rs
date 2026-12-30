@@ -13,7 +13,7 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::null_mut;
 
 #[repr(C)]
-struct Offline {
+pub(crate) struct Offline {
     buffers: Buffers<*mut Buffer>,
     // Native submissions may contain uninitialized fields and padding.
     // Log the object representation without reading any field as a Rust value.
@@ -220,6 +220,13 @@ pub(crate) const OFFLINE: Builtin = Builtin {
 // SAFETY: Export the sole constructor declared by mfv3d_offline.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_offline_init(state: *mut Offline) {
+    // SAFETY: The caller lends exclusive, idle backend storage.
+    unsafe { initialize(state) }
+}
+
+/// # Safety
+/// Lend one aligned writable backend without outstanding mappings.
+pub(crate) unsafe fn initialize(state: *mut Offline) {
     // SAFETY: All fields accept zero bits. Initialize in place so no second
     // copy of the nearly 2 MiB command logs lives on the caller's stack.
     unsafe {

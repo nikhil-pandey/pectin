@@ -30,7 +30,7 @@ pub(crate) struct Job<'a> {
 pub(crate) struct Ops {
     wrappers: unsafe extern "C" fn(*mut c_void) -> Wrappers,
     cache: &'static storage::Ops,
-    tfu: &'static transfer::Ops,
+    queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
     calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     clock: *mut u64,
     output: unsafe extern "C" fn(*mut c_void) -> Output,
@@ -39,7 +39,7 @@ pub(crate) struct Ops {
 const _: () = {
     assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, wrappers) == 0 && offset_of!(Ops, cache) == 8);
-    assert!(offset_of!(Ops, tfu) == 16 && offset_of!(Ops, calloc) == 24);
+    assert!(offset_of!(Ops, queue) == 16 && offset_of!(Ops, calloc) == 24);
     assert!(offset_of!(Ops, clock) == 32 && offset_of!(Ops, output) == 40);
 };
 
@@ -144,7 +144,7 @@ impl Storage for Native<'_> {
         };
         // SAFETY: Both surface wrappers and their BOs stay live through
         // the synchronous transfer. The error output is disjoint.
-        unsafe { copy.run(self.ops.tfu, &source, mask) }
+        unsafe { copy.run(self.ops.queue, &source, mask) }
     }
 
     fn recycle(&mut self) {

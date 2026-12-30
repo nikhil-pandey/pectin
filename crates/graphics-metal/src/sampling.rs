@@ -4,6 +4,7 @@
 use crate::math_ffi::{affine, finite, log2f};
 use crate::texture::MAX_LEVELS;
 use core::mem::MaybeUninit;
+pub(crate) use pectin_graphics_layout::binding::Texture as Binding;
 
 #[repr(C)]
 pub(crate) struct Storage<'a> {
@@ -83,30 +84,6 @@ impl Storage<'_> {
         }
         result
     }
-}
-
-// The compiler's mfcs_texture. The native mapper supplies the selected
-// handle, GPU address and offset within the underlying image.
-#[repr(C)]
-pub(crate) struct Binding {
-    pub handle: u32,
-    pub va: u32,
-    pub offset: u32,
-    pub width: u32,
-    pub height: u32,
-    pub pitch: u32,
-    pub pixel_format: u32,
-    pub swizzle: u32,
-    pub kind: u8,
-    pub layers: u32,
-    pub levels: u32,
-    pub level_offset: [u32; MAX_LEVELS],
-    pub level_pitch: [u32; MAX_LEVELS],
-    pub generation: u64,
-    pub gpu_clean: u8,
-    pub no_post_sync: u8,
-    pub owned_bo: u8,
-    pub surface_id: u32,
 }
 
 fn image_count(kind: u8, depth: usize, images: usize) -> usize {
@@ -208,6 +185,34 @@ pub(crate) fn color_chain(
 }
 
 #[repr(C)]
+pub(crate) struct AttachmentSlice<'a> {
+    pub storage: Storage<'a>,
+    pub level: usize,
+    pub index: usize,
+}
+
+impl AttachmentSlice<'_> {
+    fn bind(&self, image: &mut Binding) -> bool {
+        // Level zero uses the mapped binding even without a CPU address.
+        // Higher mips come from the original, possibly compressed texture.
+        if self.level != 0 {
+            let Some(level) = self.storage.level(self.level) else {
+                return false;
+            };
+            image.offset = image.offset.wrapping_add(level.offset as u32);
+            image.width = level.width as u32;
+            image.height = level.height as u32;
+            image.pitch = level.pitch as u32;
+        }
+        let stride = image.pitch.wrapping_mul(image.height);
+        image.offset = image
+            .offset
+            .wrapping_add(stride.wrapping_mul(self.index as u32));
+        true
+    }
+}
+
+#[repr(C)]
 pub(crate) struct View<'a> {
     pub storage: Storage<'a>,
     pub parent_offset: usize,
@@ -230,6 +235,10 @@ pub(crate) struct View<'a> {
     pub window_server: bool,
     pub compute: bool,
     pub mirrored: bool,
+    pub shader: bool,
+    pub shader_allocated: bool,
+    pub shader_format: usize,
+    pub attachment: Option<&'a AttachmentSlice<'a>>,
 }
 
 impl View<'_> {
@@ -281,6 +290,20 @@ impl View<'_> {
             image.levels = 2;
             image.level_offset[1] = image.offset.wrapping_add(delta as u32);
             image.level_pitch[1] = self.alpha_pitch as u32;
+        }
+        if let Some(attachment) = self.attachment {
+            return attachment.bind(image);
+        }
+        // Attachment setup needs the full pitch. Shader reads select a
+        // plane using the original texture's root, even for decoded views.
+        if self.shader && (self.compute || image.handle != 0) {
+            match (image.pixel_format, self.shader_format) {
+                (260, 260) => image.bind_depth(),
+                (261, 260) => image.bind_stencil(true),
+                (_, 253) if self.shader_allocated => image.bind_stencil(false),
+                (253, _) => image.pixel_format = 13, // Stencil in linear rows.
+                _ => {}
+            }
         }
         true
     }

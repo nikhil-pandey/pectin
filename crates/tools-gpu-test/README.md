@@ -11,15 +11,17 @@ Without `--offline`, run the binary only on the Pi with the Pectin driver instal
 own offscreen buffers and reports pixel comparisons. It does not target the live framebuffer.
 The [Rust workloads](src/workload.rs) use [V3D directly](../graphics-v3d/src/diagnostic.rs) for mapped buffers,
 surface layout, texture transfers, [pipeline ownership](../graphics-v3d/src/diagnostic/pipeline.rs) and
-[stationary render jobs](../graphics-v3d/src/diagnostic/render.rs). The [native device bridge](native/gpu_test_abi.c)
-retains signal recovery, device discovery, Mesa tiling and command validation.
+[stationary render jobs](../graphics-v3d/src/diagnostic/render.rs). The [device owner](../graphics-v3d/src/diagnostic/device.rs)
+opens the offline or IOKit backend, allocates the probe buffer and releases scratch buffers before the final counter
+query. The [native probe](native/gpu_test_abi.c) keeps signal recovery in a single C frame. On a signal fault,
+the launcher leaves the faulting mapping alone and exits before submission.
 
 The [shader programs](src/ffi/nir/stages.rs) choose all stages, attributes, varyings and compute operations.
 Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of its shader handles.
 The [Mesa adapter](native/gpu_nir_abi.c) checks the builder layout and supplies individual NIR operations.
 V3D takes ownership of the completed roots. The [build](native/build.sh) links the four native V3D adapters and the
-[C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Keep it available when retiring
-test references.
+[C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Rust lends the decoder all 14 ASTC
+block sizes with each submission. Native callers retain the `mf_validate_submit` interface for the same decoder.
 
 After the build, `make test-graphics` [compares the offline output and CLIF files](../../tests/graphics.sh) with the
 [C reference](../../tools/graphics/gpu_test/gpu_test.c). The [Rust unit tests](BUILD.bazel) cover

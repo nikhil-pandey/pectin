@@ -133,6 +133,70 @@ const _: () = {
     assert!(offset_of!(Miptree, slice) == 8);
 };
 
+/// Translate MTLPixelFormat to the V3D target identifier shared by pass setup,
+/// shader keys and tile-buffer resolve selection. Moved from the compiler's
+/// texture/format.rs at 3b4a9627. The parity fixture checks the native enum.
+pub const fn metal_target(metal: u32) -> Option<u8> {
+    Some(match metal {
+        70 => RGBA8_UNORM,
+        71 => RGBA8_SRGB,
+        80 => BGRA8_UNORM,
+        81 => BGRA8_SRGB,
+        115 => RGBA16F,
+        554 => BGR10_XR,
+        63 => RG16_UINT,
+        65 => RG16F,
+        25 => R16F,
+        125 => RGBA32F,
+        105 => RG32F,
+        55 => R32F,
+        10 => R8_UNORM,
+        30 => RG8_UNORM,
+        90 => RGB10A2_UNORM,
+        94 => BGR10A2_UNORM,
+        92 => RG11B10F,
+        93 => RGB9E5,
+        40 => RGB565,
+        41 => RGB5A1,
+        42 => RGBA4,
+        43 => BGR5A1,
+        53 => R32_UINT,
+        13 => R8_UINT,
+        14 => R8_SINT,
+        23 => R16_UINT,
+        24 => R16_SINT,
+        33 => RG8_UINT,
+        34 => RG8_SINT,
+        54 => R32_SINT,
+        64 => RG16_SINT,
+        73 => RGBA8_UINT,
+        74 => RGBA8_SINT,
+        91 => RGB10A2_UINT,
+        103 => RG32_UINT,
+        104 => RG32_SINT,
+        113 => RGBA16_UINT,
+        114 => RGBA16_SINT,
+        123 => RGBA32_UINT,
+        124 => RGBA32_SINT,
+        20 => R16_UNORM,
+        60 => RG16_UNORM,
+        110 => RGBA16_UNORM,
+        12 => R8_SNORM,
+        32 => RG8_SNORM,
+        72 => RGBA8_SNORM,
+        22 => R16_SNORM,
+        62 => RG16_SNORM,
+        112 => RGBA16_SNORM,
+        _ => return None,
+    } as u8)
+}
+
+/// A render target can use hardware resolves exactly when the tile buffer
+/// can blend it. Unknown Metal formats require a shader resolve.
+pub fn metal_resolves(metal: u32) -> bool {
+    metal_target(metal).is_some_and(|fmt| blends(u32::from(fmt)))
+}
+
 // The V3D tile buffer blends and resolves 8-bit normalized and half-float
 // targets. Integer targets include formats converted in the fragment shader.
 pub fn blends(fmt: u32) -> bool {

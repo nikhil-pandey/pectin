@@ -155,6 +155,7 @@ _Static_assert(sizeof(PectinMetalViewResult) == 328 && _Alignof(PectinMetalViewR
 
 uint32_t pectin_metal_swizzle(uint32_t swizzle);
 PectinMetalCheck pectin_metal_descriptor(PectinMetalDescriptor descriptor);
+extern const PectinMetalLimits pectin_metal_texture_limits;
 PectinMetalSizeCheck pectin_metal_size(PectinMetalLimits limits, size_t kind, size_t width, size_t height,
                                        size_t depth, size_t layers);
 PectinMetalViewResult pectin_metal_view(PectinMetalParent parent, PectinMetalRoot root, PectinMetalRequest request);

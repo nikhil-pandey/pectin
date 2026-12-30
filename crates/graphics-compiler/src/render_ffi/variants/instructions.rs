@@ -5,34 +5,44 @@ use super::Scratch;
 use crate::nir_ffi::{self, Kind, Open};
 use crate::render::xr;
 use crate::sampling_nir::{Alu, Def};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
+// Checked against Mesa in native/render_pass.h.
+const SHADER_IN: u32 = 4;
+const SHADER_OUT: u32 = 8;
+const POINT_COORD: i32 = 25;
+const COLOR_ZERO: i32 = 4;
+const FLOAT: u8 = 2;
+
 #[repr(C)]
 struct Color<'a> {
-    rgba: Option<Def<'a>>,
-    component: u32,
+    rgba: Def<'a>,
     write_mask: u32,
     components: u8,
     bits: u8,
-    floating: bool,
+    base: u8,
 }
 
-type Output = NonNull<c_void>;
+type Variable = NonNull<c_void>;
 
 #[repr(C)]
 struct Ops<'a> {
-    base: unsafe extern "C" fn(Scratch) -> bool,
-    point: unsafe extern "C" fn(Scratch, &mut u8) -> Option<Def<'a>>,
-    color: unsafe extern "C" fn(Scratch, &mut MaybeUninit<Color<'a>>) -> bool,
+    intrinsic: unsafe extern "C" fn(Scratch) -> *const c_char,
+    variable: unsafe extern "C" fn(Scratch, &mut u32) -> Option<Variable>,
+    location: unsafe extern "C" fn(Variable) -> i32,
+    point: unsafe extern "C" fn(Scratch, &mut u8) -> Def<'a>,
+    target: unsafe extern "C" fn(Scratch, &mut u64) -> bool,
+    component: unsafe extern "C" fn(Scratch) -> u32,
+    color: unsafe extern "C" fn(Scratch, Variable, &mut MaybeUninit<Color<'a>>),
     before: unsafe extern "C" fn(Scratch, Scratch),
     after: unsafe extern "C" fn(Scratch, Scratch),
     replace: unsafe extern "C" fn(Scratch, Def<'a>),
     rewrite_after: unsafe extern "C" fn(Def<'a>, Def<'a>),
     tile: unsafe extern "C" fn(Scratch, Def<'a>),
-    output: unsafe extern "C" fn(Scratch) -> Option<Output>,
-    store: unsafe extern "C" fn(Scratch, Scratch, Output, Def<'a>),
+    output: unsafe extern "C" fn(Scratch, i32) -> Option<Variable>,
+    store: unsafe extern "C" fn(Scratch, Scratch, Variable, Def<'a>),
 }
 
 #[repr(C)]
@@ -44,22 +54,27 @@ struct Source<'a> {
 #[repr(C)]
 #[derive(Default)]
 struct Xr {
-    packed: Option<Output>,
+    packed: Option<Variable>,
     mask: u32,
     invalid: bool,
 }
 
 const _: () = {
-    assert!(size_of::<Color>() == 24 && align_of::<Color>() == 8);
-    assert!(offset_of!(Color, rgba) == 0 && offset_of!(Color, component) == 8);
-    assert!(offset_of!(Color, write_mask) == 12 && offset_of!(Color, components) == 16);
-    assert!(offset_of!(Color, bits) == 17 && offset_of!(Color, floating) == 18);
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, base) == 0 && offset_of!(Ops, point) == 8);
-    assert!(offset_of!(Ops, color) == 16 && offset_of!(Ops, before) == 24);
-    assert!(offset_of!(Ops, after) == 32 && offset_of!(Ops, replace) == 40);
-    assert!(offset_of!(Ops, rewrite_after) == 48 && offset_of!(Ops, tile) == 56);
-    assert!(offset_of!(Ops, output) == 64 && offset_of!(Ops, store) == 72);
+    assert!(size_of::<Color>() == 16 && align_of::<Color>() == 8);
+    assert!(offset_of!(Color, rgba) == 0 && offset_of!(Color, write_mask) == 8);
+    assert!(
+        offset_of!(Color, components) == 12
+            && offset_of!(Color, bits) == 13
+            && offset_of!(Color, base) == 14
+    );
+    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, intrinsic) == 0 && offset_of!(Ops, variable) == 8);
+    assert!(offset_of!(Ops, location) == 16 && offset_of!(Ops, point) == 24);
+    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, component) == 40);
+    assert!(offset_of!(Ops, color) == 48 && offset_of!(Ops, before) == 56);
+    assert!(offset_of!(Ops, after) == 64 && offset_of!(Ops, replace) == 72);
+    assert!(offset_of!(Ops, rewrite_after) == 80 && offset_of!(Ops, tile) == 88);
+    assert!(offset_of!(Ops, output) == 96 && offset_of!(Ops, store) == 104);
     assert!(size_of::<Source>() == 16 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, ops) == 0 && offset_of!(Source, mask) == 8);
     assert!(size_of::<Xr>() == 16 && align_of::<Xr>() == 8);
@@ -79,38 +94,51 @@ impl<'a> Ops<'a> {
         // Only a matching kind can emit or replace an instruction. The
         // builder is positioned afresh and no removed SSA value is reused.
         unsafe {
-            match kind {
-                Kind::Base => {
-                    if !(self.base)(instr) {
-                        return false;
-                    }
+            // The Mesa intrinsic table supplies static NUL-terminated names.
+            let name = CStr::from_ptr((self.intrinsic)(instr)).to_bytes();
+            match (kind, name) {
+                (Kind::Base, b"load_base_vertex") => {
                     (self.before)(b, instr);
                     (self.replace)(instr, alu.base_vertex());
                 }
-                Kind::Point => {
-                    let mut components = 0;
-                    let Some(coord) = (self.point)(instr, &mut components) else {
+                (Kind::Point, b"load_deref") => {
+                    let mut mode = 0;
+                    let Some(var) = (self.variable)(instr, &mut mode) else {
                         return false;
                     };
+                    if mode != SHADER_IN || (self.location)(var) != POINT_COORD {
+                        return false;
+                    }
+                    let mut components = 0;
+                    let coord = (self.point)(instr, &mut components);
                     if components != 2 {
                         return false;
                     }
                     (self.after)(b, instr);
                     (self.rewrite_after)(coord, alu.point_coord(coord));
                 }
-                Kind::Xr => {
-                    let mut color = MaybeUninit::uninit();
-                    if !(self.color)(instr, &mut color) {
+                (Kind::Xr, b"load_tlb_color_brcm") => {
+                    let mut target = 0;
+                    if !(self.target)(instr, &mut target) || target != 0 {
                         return false;
                     }
-                    let color = color.assume_init();
-                    let Some(rgba) = color.rgba else {
-                        (self.before)(b, instr);
-                        (self.tile)(instr, alu.xr_load(color.component));
-                        return true;
+                    let component = (self.component)(instr);
+                    (self.before)(b, instr);
+                    (self.tile)(instr, alu.xr_load(component));
+                }
+                (Kind::Xr, b"store_deref") => {
+                    let mut mode = 0;
+                    let Some(var) = (self.variable)(instr, &mut mode) else {
+                        return false;
                     };
+                    if mode != SHADER_OUT || (self.location)(var) != COLOR_ZERO {
+                        return false;
+                    }
+                    let mut color = MaybeUninit::uninit();
+                    (self.color)(instr, var, &mut color);
+                    let color = color.assume_init();
                     if !xr::valid_store(
-                        color.floating,
+                        color.base == FLOAT,
                         color.components,
                         color.bits,
                         color.write_mask,
@@ -121,10 +149,10 @@ impl<'a> Ops<'a> {
                     (self.before)(b, instr);
                     let output = *state
                         .packed
-                        .get_or_insert_with(|| (self.output)(b).expect("XR output"));
-                    (self.store)(b, instr, output, alu.xr_store(rgba, state.mask));
+                        .get_or_insert_with(|| (self.output)(b, COLOR_ZERO).expect("XR output"));
+                    (self.store)(b, instr, output, alu.xr_store(color.rgba, state.mask));
                 }
-                _ => unreachable!("invalid render intrinsic pass"),
+                _ => return false,
             }
         }
         true

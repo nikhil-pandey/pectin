@@ -3,12 +3,52 @@
 use super::{Textures, compute_params, params, render_params};
 use super::{binding_plan, finish};
 use crate::pass::creation::{Descriptor, Surface};
-use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
+use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture, V3d};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, Job, Step, retirement};
 use crate::resources::{Access, Binding, Pools, Store};
 use core::ffi::c_void;
 use core::mem::offset_of;
+use pectin_graphics_layout::binding::Texture as TextureBinding;
+
+// SAFETY: Unique value-only implementations of the Metal pitch API in mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_zs_pitch(width: u32, height: u32) -> u32 {
+    V3d.stencil_pitch(width, height, true)
+}
+
+// SAFETY: Width and height are passed by value as declared in mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_s8_pitch(width: u32, height: u32) -> u32 {
+    V3d.stencil_pitch(width, height, false)
+}
+
+// SAFETY: Unique scalar query from mfcs.h for the retained Metal encoder.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_format_resolves(metal: u32) -> core::ffi::c_int {
+    pectin_graphics_layout::image::metal_resolves(metal).into()
+}
+
+/// # Safety
+/// The caller lends one aligned, initialized mfcs_texture exclusively for
+/// the call. No reference to the descriptor or its backing memory is retained.
+// SAFETY: Unique implementation of mfcs_bind_depth_plane in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_bind_depth_plane(texture: &mut TextureBinding) {
+    texture.bind_depth();
+}
+
+/// # Safety
+/// The caller lends one aligned, initialized mfcs_texture exclusively for
+/// the call. No reference to the descriptor or its backing memory is retained.
+// SAFETY: Unique implementation of mfcs_bind_stencil_plane in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_bind_stencil_plane(
+    texture: &mut TextureBinding,
+    combined: core::ffi::c_int,
+) {
+    texture.bind_stencil(combined != 0);
+}
 
 // SAFETY: Sole scalar implementation declared in mfcs_pass.h.
 #[unsafe(no_mangle)]
@@ -143,6 +183,27 @@ unsafe extern "C" fn pectin_render_draw_batch(
         |step, arg| unsafe { perform(context, step, arg) },
         // SAFETY: Only called with a bound draw and the compiler lock held.
         || unsafe { budget(context) },
+        |error| {
+            use render::draw::Error::*;
+            let code = match error {
+                Stencil => 0,
+                Format => 1,
+                Samples { .. } => 2,
+                Targets { .. } => 3,
+                DrawSize => 4,
+                Buffers(_) => 5,
+                Encoding => 6,
+                Parameters => 7,
+                Upload => 8,
+                Wrap => 9,
+                Index => 10,
+                VertexFull | VertexUnbound(_) | TextureChanged(_) => {
+                    unreachable!("scripted draws supply their own binding steps")
+                }
+            };
+            // SAFETY: Preserve the scripted report at the point of rejection.
+            unsafe { perform(context, render::draw::Step::Report, code) };
+        },
     )
 }
 

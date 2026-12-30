@@ -4,6 +4,7 @@
     reason = "native/texture.h declares the Metal plug-in symbols"
 )]
 
+use crate::capabilities::TEXTURE_LIMITS;
 use crate::descriptor::{self, Check, Descriptor, Limits, SizeCheck};
 use crate::texture::{Allocation, Block, Image, MAX_LEVELS, MipChain};
 use crate::view::{Parent, Request, Root, View};
@@ -133,6 +134,10 @@ extern "C" fn pectin_metal_swizzle(swizzle: u32) -> u32 {
 extern "C" fn pectin_metal_descriptor(descriptor: Descriptor) -> Check {
     descriptor.check()
 }
+
+// SAFETY: Unique texture.h symbol for the immutable device limits read by Metal.
+#[unsafe(no_mangle)]
+static pectin_metal_texture_limits: Limits = TEXTURE_LIMITS;
 
 // SAFETY: Unique texture.h export. The limits and dimensions are unsigned scalars.
 #[unsafe(no_mangle)]

@@ -4,13 +4,33 @@
 mod cube;
 
 use super::{CUBE, Key, ONE_D, THREE_D};
-use crate::sampling_nir::{Builder, Def, Pred, Sample};
+use crate::sampling_nir::{Builder, Def, Pred};
 
 const MIRROR_CLAMP: u8 = 1;
 const REPEAT: u8 = 2;
 const MIRROR_REPEAT: u8 = 3;
 const CLAMP_ZERO: u8 = 4;
 const CLAMP_BORDER: u8 = 5;
+
+#[derive(Clone, Copy)]
+pub(super) struct Sample<'a> {
+    pub(super) builder: Builder<'a>,
+    pub(super) coord: Def<'a>,
+    pub(super) offset: Option<Def<'a>>,
+    pub(super) comparison: Option<Def<'a>>,
+    pub(super) lod: Option<Def<'a>>,
+    pub(super) bias: Option<Def<'a>>,
+    pub(super) minimum: Option<Def<'a>>,
+    pub(super) sampler: Key,
+    pub(super) dimension: u8,
+    pub(super) array_channel: u8,
+    pub(super) component: u8,
+    pub(super) offset_channels: u8,
+    pub(super) explicit_lod: bool,
+    pub(super) implicit_lod: bool,
+    pub(super) gather: bool,
+    pub(super) query: bool,
+}
 
 #[derive(Clone, Copy)]
 struct Level<'a> {

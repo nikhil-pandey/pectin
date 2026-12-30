@@ -38,7 +38,7 @@ pub(crate) struct Ops {
     divergence_source: unsafe extern "C" fn(Context) -> Source,
     function: unsafe extern "C" fn(Context, bool) -> Context,
     access: unsafe extern "C" fn(Context, &mut MaybeUninit<Operand>) -> bool,
-    release: unsafe extern "C" fn(Context),
+    pub(crate) release: unsafe extern "C" fn(Context),
 }
 
 const _: () = {

@@ -70,6 +70,7 @@ mf_clif_dump(struct mf_device *dev, const struct mf_submit_cl *submit,
 
 struct vctx {
    struct mf_device *dev;
+   const struct mf_block *astc;
    struct mf_bo *const *bos;
    uint32_t bo_count;
    struct v3d_spec *spec;
@@ -205,7 +206,7 @@ check_shader(struct vctx *v, uint32_t addr, uint32_t unif, const char *what)
                   bpp = 8;
                struct mf_block block = { 1, 1 };
                if (t.texture_type >= TEXTURE_DATA_FORMAT_ASTC_4X4 && t.texture_type <= TEXTURE_DATA_FORMAT_ASTC_12X12) {
-                  block = mf_format_block(MF_FORMAT_ASTC_4X4 + (t.texture_type - TEXTURE_DATA_FORMAT_ASTC_4X4));
+                  block = v->astc[t.texture_type - TEXTURE_DATA_FORMAT_ASTC_4X4];
                   bpp = 16;
                }
                const uint32_t bytes = ((t.image_width + block.width - 1) / block.width) *
@@ -448,15 +449,19 @@ walk_cl(struct vctx *v, const char *what, uint32_t start, uint32_t end, int term
    return true;
 }
 
+_Static_assert(TEXTURE_DATA_FORMAT_ASTC_12X12 - TEXTURE_DATA_FORMAT_ASTC_4X4 == 13 &&
+               MF_FORMAT_ASTC_12X12 - MF_FORMAT_ASTC_4X4 == 13 && sizeof(struct mf_block) == 2,
+               "ASTC table matches the GPU diagnostic and V3D texture formats");
+
 uint32_t
-mf_validate_submit(struct mf_device *dev, const struct mf_submit_cl *submit,
-                   struct mf_bo *const *bos, uint32_t bo_count, struct mf_cl_stats *stats,
-                   FILE *log)
+pectin_validate_submit(struct mf_device *dev, const struct mf_submit_cl *submit,
+                       struct mf_bo *const *bos, uint32_t bo_count, struct mf_cl_stats *stats,
+                       FILE *log, const struct mf_block astc[14])
 {
    FILE *devnull = fopen("/dev/null", "w");
    struct mf_cl_stats local;
    struct vctx v = {
-      .dev = dev, .bos = bos, .bo_count = bo_count, .st = stats ? stats : &local, .log = log,
+      .dev = dev, .astc = astc, .bos = bos, .bo_count = bo_count, .st = stats ? stats : &local, .log = log,
    };
    memset(v.st, 0, sizeof(*v.st));
    v.spec = v3d_spec_load(dev->devinfo);
@@ -618,4 +623,16 @@ mf_validate_submit(struct mf_device *dev, const struct mf_submit_cl *submit,
    clif_dump_destroy(v.clif);
    fclose(devnull);
    return v.st->errors;
+}
+
+/* The retained native callers still use the format query from mfv3d.h. */
+uint32_t
+mf_validate_submit(struct mf_device *dev, const struct mf_submit_cl *submit,
+                   struct mf_bo *const *bos, uint32_t bo_count, struct mf_cl_stats *stats,
+                   FILE *log)
+{
+   struct mf_block astc[14];
+   for (unsigned i = 0; i < 14; ++i)
+      astc[i] = mf_format_block(MF_FORMAT_ASTC_4X4 + i);
+   return pectin_validate_submit(dev, submit, bos, bo_count, stats, log, astc);
 }

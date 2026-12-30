@@ -169,22 +169,44 @@ pub(crate) fn aspect_store(action: usize, bound: bool) -> AspectStore {
 }
 
 #[repr(C)]
+pub(crate) struct Attachment {
+    pub width: u32,
+    pub height: u32,
+    pub samples: u32,
+    pub pixel_format: u32,
+    pub slot: u8,
+    pub target: bool,
+    pub resolve: bool,
+}
+
+#[repr(C)]
 pub(crate) struct Pass {
     pub width: u32,
     pub height: u32,
     pub samples: u32,
     pub mismatch: bool,
+    pub shader_bit: u8,
+    pub resolve_bit: u8,
 }
 
 impl Pass {
     // Depth and stencil participate in the sample check immediately, but their
     // sizes only constrain the render area after both attachments are accepted.
-    pub(crate) fn include(mut self, samples: u32, size: Option<(u32, u32)>) -> Self {
+    pub(crate) fn include(mut self, attachment: Attachment) -> Self {
+        let Attachment {
+            width,
+            height,
+            samples,
+            pixel_format,
+            slot,
+            target,
+            resolve,
+        } = attachment;
         self.mismatch = samples != 0 && self.samples != 0 && samples != self.samples;
         if samples != 0 {
             self.samples = samples;
         }
-        if let Some((width, height)) = size {
+        if pixel_format != 0 {
             if self.width == 0 || width < self.width {
                 self.width = width;
             }
@@ -192,6 +214,15 @@ impl Pass {
                 self.height = height;
             }
         }
+        // A resolve target reserves a shader slot even if the initial action
+        // does not use it. The encoder may request a resolve before ending.
+        self.shader_bit = if target && !pectin_graphics_layout::image::metal_resolves(pixel_format)
+        {
+            1_u8.checked_shl(u32::from(slot)).unwrap_or(0)
+        } else {
+            0
+        };
+        self.resolve_bit = if resolve { self.shader_bit } else { 0 };
         self
     }
 }

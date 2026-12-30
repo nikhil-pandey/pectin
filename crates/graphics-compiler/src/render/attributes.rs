@@ -51,20 +51,13 @@ impl<'a> Alu<'a> {
     }
 }
 
-#[repr(u8)]
 pub(crate) enum Output {
     Keep,
     Temporary,
     ClearWritten,
 }
 
-// Indexed by whether the output is the stencil variable, then by whether
-// its location is the sample mask. Mesa walks the variable list once.
-pub(crate) fn stencil_outputs(step: u32) -> [[Output; 2]; 2] {
-    [false, true].map(|stencil| [false, true].map(|mask| stencil_output(step, stencil, mask)))
-}
-
-fn stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
+pub(crate) fn stencil_output(step: u32, stencil: bool, sample_mask: bool) -> Output {
     if step == 0 && !stencil {
         Output::Keep
     } else if sample_mask {

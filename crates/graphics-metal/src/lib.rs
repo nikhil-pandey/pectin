@@ -6,6 +6,7 @@
     clippy::undocumented_unsafe_blocks
 )]
 
+mod digest;
 mod link;
 mod nir;
 mod recipes;
@@ -74,9 +75,9 @@ fn compile(
         accept(Group::Pipeline(
             name,
             Box::new([
-                Record::new(cs, &coord),
-                Record::new(vs, &vertex),
-                Record::new(fs, &fragment),
+                Record::new(cs, &coord)?,
+                Record::new(vs, &vertex)?,
+                Record::new(fs, &fragment)?,
             ]),
         ))?;
     }
@@ -84,7 +85,7 @@ fn compile(
     for op in [Operation::Saxpy, Operation::Fill] {
         let name = op.name().to_str().expect("static ASCII kernel name");
         let kernel = compiler.compile(name, recipes::compute(op), None)?;
-        accept(Group::Kernel(name, Record::new(name.into(), &kernel)))?;
+        accept(Group::Kernel(name, Record::new(name.into(), &kernel)?))?;
     }
     Ok(())
 }

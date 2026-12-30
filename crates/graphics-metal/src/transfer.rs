@@ -1,6 +1,8 @@
 //! CPU transfer plans and blit geometry from graphics/metal/{transfer.h,device.m} at a97cc21.
+//! Host access, TFU jobs and GPU byte dispatches follow device.m at 3b4a9627.
 #![forbid(unsafe_code)]
 
+use crate::sampling::Storage;
 use crate::texture::{MAX_LEVELS, level_images};
 
 #[derive(Clone, Copy)]
@@ -22,7 +24,7 @@ pub(crate) struct Level {
     pub planes: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Region {
     pub x: usize,
@@ -33,7 +35,7 @@ pub(crate) struct Region {
     pub depth: usize,
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Strides {
     pub row: usize,
@@ -49,6 +51,63 @@ pub(crate) struct Transfer {
     pub bytes: usize,
     pub rows: usize,
     pub planes: usize,
+}
+
+#[repr(C)]
+pub(crate) struct HostTexture<'a> {
+    pub storage: Storage<'a>,
+    pub capacity: usize,
+    pub base_offset: usize,
+    pub pixel_bytes: usize,
+    pub images: usize,
+    pub block: BlockSize,
+    pub volume: bool,
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct HostTransfer {
+    pub plan: Transfer,
+    pub region: Region,
+}
+
+impl HostTexture<'_> {
+    pub(crate) fn access(
+        self,
+        index: usize,
+        slice: usize,
+        mut region: Region,
+        host: Strides,
+    ) -> Option<HostTransfer> {
+        let mip = self.storage.level(index)?;
+        if self.volume {
+            if slice != 0 {
+                return None;
+            }
+        } else {
+            if region.z != 0 || region.depth > 1 {
+                return None;
+            }
+            region.z = slice;
+            region.depth = 1;
+        }
+        let mut level = Level {
+            capacity: self.capacity,
+            offset: self.base_offset.checked_add(mip.offset)?,
+            pitch: mip.pitch,
+            pixel_bytes: self.pixel_bytes,
+            width: mip.width.max(1),
+            height: mip.height.max(1),
+            planes: level_images(self.images, self.volume, index),
+        };
+        if self.block.width > 1 {
+            (level, region) = region.into_blocks(level, self.block)?;
+        }
+        Some(HostTransfer {
+            plan: region.transfer(level, host)?,
+            region,
+        })
+    }
 }
 
 pub(crate) fn block_range(origin: usize, extent: usize, limit: usize, side: usize) -> bool {
@@ -186,6 +245,27 @@ pub(crate) struct Blit {
     pub rows: usize,
     pub row_bytes: usize,
     pub error: BlitError,
+    pub base_image: bool,
+    pub tfu: bool,
+    pub buffer: BufferPlan,
+}
+
+impl Blit {
+    pub(crate) fn with_buffer(mut self, region: Option<&BufferRegion>, depth: usize) -> Self {
+        // The texture error always precedes buffer pitch and capacity errors.
+        if let Some(region) = region
+            && matches!(self.error, BlitError::None)
+        {
+            self.buffer = region.strides.buffer(
+                region.offset,
+                region.length,
+                self.row_bytes,
+                self.rows,
+                depth,
+            );
+        }
+        self
+    }
 }
 
 #[derive(Default)]
@@ -254,6 +334,9 @@ impl Texture {
                 BlitError::Bounds
             } else {
                 result.first_image = if self.volume { region.z } else { slice };
+                result.base_image = level == 0 && result.first_image == 0 && region.depth <= 1;
+                result.tfu =
+                    result.base_image && region.x == 0 && region.y == 0 && pixel_bytes == 4;
                 result.columns = region.width.div_ceil(block.width.into());
                 result.rows = region.height.div_ceil(block.height.into());
                 result.row_bytes = result.columns.wrapping_mul(pixel_bytes);
@@ -330,8 +413,10 @@ impl Run {
     }
 }
 
+#[derive(Default)]
 #[repr(C)]
 pub(crate) enum BufferError {
+    #[default]
     None,
     Row,
     Plane,
@@ -339,13 +424,21 @@ pub(crate) enum BufferError {
 }
 
 #[repr(C)]
+pub(crate) struct BufferRegion {
+    pub strides: Strides,
+    pub offset: usize,
+    pub length: usize,
+}
+
+#[derive(Default)]
+#[repr(C)]
 pub(crate) struct BufferPlan {
     pub pitch: usize,
     pub error: BufferError,
 }
 
 impl Strides {
-    pub(crate) fn buffer(
+    fn buffer(
         self,
         offset: usize,
         length: usize,
@@ -377,37 +470,260 @@ impl Strides {
     }
 }
 
+#[derive(Default)]
 #[repr(C)]
-pub(crate) struct Span {
+pub(crate) struct BlitMemory {
     pub offset: usize,
     pub length: usize,
+    pub pitch: usize,
+    pub valid: bool,
 }
 
-impl Level {
-    pub(crate) fn blit_span(
-        self,
-        x: usize,
-        y: usize,
-        bytes: usize,
-        rows: usize,
+impl Storage<'_> {
+    pub(crate) fn blit_memory(
+        &self,
+        index: usize,
+        region: BlitRows,
         block: BlockSize,
-    ) -> Span {
+    ) -> Option<BlitMemory> {
+        let mip = self.level(index)?;
+        let BlitRows {
+            x,
+            y,
+            bytes,
+            rows,
+            pixel_bytes,
+        } = region;
         // y runs through all images. Round each image to whole block rows separately.
-        let height = self.height.max(1);
+        let height = mip.height.max(1);
         let block_height = usize::from(block.height).max(1);
         let row = (y / height)
             .wrapping_mul(height.div_ceil(block_height))
             .wrapping_add(y % height / block_height);
         let column = x / usize::from(block.width).max(1);
-        Span {
-            offset: self
+        Some(BlitMemory {
+            offset: mip
                 .offset
-                .wrapping_add(row.wrapping_mul(self.pitch))
-                .wrapping_add(column.wrapping_mul(self.pixel_bytes)),
+                .wrapping_add(row.wrapping_mul(mip.pitch))
+                .wrapping_add(column.wrapping_mul(pixel_bytes)),
             length: rows
                 .wrapping_sub(1)
-                .wrapping_mul(self.pitch)
+                .wrapping_mul(mip.pitch)
                 .wrapping_add(bytes),
+            pitch: mip.pitch,
+            valid: true,
+        })
+    }
+}
+
+#[repr(C)]
+pub(crate) struct BlitRows {
+    pub x: usize,
+    pub y: usize,
+    pub bytes: usize,
+    pub rows: usize,
+    pub pixel_bytes: usize,
+}
+
+#[repr(C)]
+pub(crate) struct GpuMemory {
+    pub handle: u32,
+    pub address: u32,
+    pub offset: usize,
+    pub pitch: usize,
+}
+
+impl GpuMemory {
+    fn mapped(&self) -> bool {
+        self.handle != 0 && self.address != 0
+    }
+
+    fn texture_address(&self) -> Option<u32> {
+        // Add the view or IOSurface displacement at native width before
+        // checking that the resulting TFU address fits its register.
+        let address = (self.address as usize).wrapping_add(self.offset);
+        let address = u32::try_from(address).ok()?;
+        (self.mapped() && address.is_multiple_of(64)).then_some(address)
+    }
+}
+
+// PectinTfuJob in drivers/gpu/jobs.h. A zero configuration declines the job.
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct TfuJob {
+    pub icfg: u32,
+    pub iia: u32,
+    pub iis: u32,
+    pub ica: u32,
+    pub iua: u32,
+    pub ioa: u32,
+    pub ios: u32,
+    pub ioc: u32,
+    pub coef: [u32; 4],
+}
+
+impl TfuJob {
+    // The TFU consumes 32-bit pixels and pitches measured in words.
+    pub(crate) fn raster(
+        source: u32,
+        destination: u32,
+        source_pitch: usize,
+        destination_pitch: usize,
+        width: u32,
+        height: u32,
+    ) -> Self {
+        Self {
+            icfg: 101 << 16,
+            iia: source,
+            iis: (source_pitch >> 2) as u32,
+            ioa: destination,
+            ios: (height << 16) | width,
+            ioc: ((destination_pitch >> 2) as u32) << 16,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn texture(
+        source: GpuMemory,
+        destination: GpuMemory,
+        width: usize,
+        height: usize,
+    ) -> Option<Self> {
+        Some(Self::raster(
+            source.texture_address()?,
+            destination.texture_address()?,
+            source.pitch,
+            destination.pitch,
+            width as u32,
+            height as u32,
+        ))
+    }
+
+    pub(crate) fn buffer(source: GpuMemory, destination: GpuMemory, size: usize) -> Option<Self> {
+        if !source.mapped()
+            || !destination.mapped()
+            || size < 1024
+            || (source.offset | destination.offset | size) & 3 != 0
+        {
+            return None;
+        }
+        // Preserve the buffer selector's 32-bit pixel count and address sums.
+        let pixels = (size >> 2) as u32;
+        let width = [1024, 256, 64]
+            .into_iter()
+            .find(|&width| pixels >= width && pixels.is_multiple_of(width))?;
+        let height = pixels / width;
+        if height > 16384 {
+            return None;
+        }
+        let pitch = width as usize * 4;
+        Some(Self::raster(
+            source.address.wrapping_add(source.offset as u32),
+            destination.address.wrapping_add(destination.offset as u32),
+            pitch,
+            pitch,
+            width,
+            height,
+        ))
+    }
+}
+
+const MAX_GROUPS: usize = 65535;
+const WORDS_PER_GROUP: usize = 64;
+
+#[repr(C)]
+pub(crate) struct ByteRange {
+    pub offset: usize,
+    pub length: usize,
+}
+
+#[repr(C)]
+pub(crate) struct Fill {
+    pub offset: usize,
+    pub words: usize,
+    pub parameters: [u32; 4],
+    pub next: ByteRange,
+}
+
+impl ByteRange {
+    pub(crate) fn fits(&self, capacity: usize) -> bool {
+        self.offset <= capacity && self.length <= capacity - self.offset
+    }
+
+    pub(crate) fn fill(self, value: u8) -> Fill {
+        // Bind the word containing the first byte. A full dispatch ends on
+        // a word boundary, so only the first dispatch can have a leading gap.
+        let head = self.offset & 3;
+        let bytes = self.length.min(MAX_GROUPS * WORDS_PER_GROUP * 4 - head);
+        Fill {
+            offset: self.offset - head,
+            words: (head + bytes).div_ceil(4),
+            parameters: [head as u32, bytes as u32, u32::from_ne_bytes([value; 4]), 0],
+            next: ByteRange {
+                offset: self.offset.wrapping_add(bytes),
+                length: self.length - bytes,
+            },
+        }
+    }
+}
+
+#[repr(C)]
+pub(crate) struct CopyRows {
+    pub destination: usize,
+    pub destination_pitch: usize,
+    pub source: usize,
+    pub source_pitch: usize,
+    pub bytes: usize,
+    pub rows: usize,
+}
+
+#[repr(C)]
+pub(crate) struct CopyChunk {
+    pub destination: usize,
+    pub source: usize,
+    pub parameters: [u32; 8],
+    pub next_row: usize,
+    pub next_column: usize,
+}
+
+impl CopyRows {
+    pub(crate) fn chunk(&self, row: usize, column: usize) -> CopyChunk {
+        // Keep the original column limit. Allow up to three leading bytes
+        // for each row's unaligned start in mfcs_copy_bytes.metal.
+        const MAX_BYTES: usize = (16 << 20) - 1024;
+        let pitch = self.destination_pitch.max(self.source_pitch);
+        let max_rows = (1_usize << 31)
+            .checked_div(pitch)
+            .unwrap_or(MAX_GROUPS)
+            .clamp(1, MAX_GROUPS);
+        let rows = self.rows.saturating_sub(row).min(max_rows);
+        let bytes = self.bytes.saturating_sub(column).min(MAX_BYTES);
+        let address = |base: usize, pitch: usize| {
+            base.wrapping_add(row.wrapping_mul(pitch))
+                .wrapping_add(column)
+        };
+        let dst = address(self.destination, self.destination_pitch);
+        let src = address(self.source, self.source_pitch);
+        let (next_row, next_column) = if column + bytes == self.bytes {
+            (row + rows, 0)
+        } else {
+            (row, column + bytes)
+        };
+        CopyChunk {
+            destination: dst & !3,
+            source: src & !3,
+            parameters: [
+                (dst & 3) as u32,
+                (src & 3) as u32,
+                bytes as u32,
+                rows as u32,
+                self.destination_pitch as u32,
+                self.source_pitch as u32,
+                (3 + bytes).div_ceil(4) as u32,
+                0,
+            ],
+            next_row,
+            next_column,
         }
     }
 }

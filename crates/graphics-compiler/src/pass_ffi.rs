@@ -16,16 +16,7 @@ mod start;
 mod window;
 pub(crate) mod wrappers;
 
-use crate::pass::{Diagnostic, Formats, Pass, Texture, V3d};
-use core::ffi::c_int;
-
-// SAFETY: Unique scalar render-target query from mfcs.h.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_format_resolves(metal: u32) -> c_int {
-    crate::texture::format::target(metal)
-        .is_some_and(|target| V3d.resolvable(u32::from(target)))
-        .into()
-}
+use crate::pass::{Diagnostic, Pass, Texture};
 
 /// # Safety
 /// Lend a disjoint diagnostic buffer of size writable bytes when nonempty.
@@ -64,18 +55,6 @@ unsafe extern "C" fn pectin_binding_diagnostic(
     })
 }
 
-// SAFETY: Unique value-only implementations of the Metal pitch API in mfcs.h.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_zs_pitch(width: u32, height: u32) -> u32 {
-    V3d.stencil_pitch(width, height, true)
-}
-
-// SAFETY: Width and height are passed by value as declared in mfcs.h.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_s8_pitch(width: u32, height: u32) -> u32 {
-    V3d.stencil_pitch(width, height, false)
-}
-
 #[repr(C)]
 struct StencilLayout {
     stride: u32,
@@ -110,24 +89,6 @@ extern "C" fn pectin_stencil_layout(width: u32, height: u32) -> StencilLayout {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pass_texture_span(texture: &Texture) -> u32 {
     texture.source_span()
-}
-
-/// # Safety
-/// The caller lends one aligned, initialized mfcs_texture exclusively for
-/// the call. No reference to the descriptor or its backing memory is retained.
-// SAFETY: Unique implementation of mfcs_bind_depth_plane in mfcs.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_bind_depth_plane(texture: &mut Texture) {
-    texture.bind_depth();
-}
-
-/// # Safety
-/// The caller lends one aligned, initialized mfcs_texture exclusively for
-/// the call. No reference to the descriptor or its backing memory is retained.
-// SAFETY: Unique implementation of mfcs_bind_stencil_plane in mfcs.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_bind_stencil_plane(texture: &mut Texture, combined: c_int) {
-    texture.bind_stencil(combined != 0);
 }
 
 // SAFETY: Direct counter query for the pass comparison archive.

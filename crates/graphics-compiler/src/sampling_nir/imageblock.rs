@@ -2,13 +2,13 @@
 
 use super::{Builder, Def, Ptr};
 use crate::coarsen::hoist;
-use crate::coarsen_ffi::hoist::Step;
+use crate::coarsen_ffi::hoist::ScalarOps;
 use core::mem::offset_of;
 
 #[repr(C)]
 struct Ops<'a> {
     formats: &'a [[[u32; 4]; 2]; 2],
-    step: unsafe extern "C" fn(Def<'a>, u32) -> Step<Def<'a>>,
+    scalars: &'a ScalarOps<Def<'a>>,
     invocation: unsafe extern "C" fn(Ptr) -> Option<Def<'a>>,
     udiv: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Option<Def<'a>>,
     load: unsafe extern "C" fn(Ptr, Def<'a>, u32, u32, u32, bool) -> Option<Def<'a>>,
@@ -36,7 +36,7 @@ pub(crate) struct Flush<'a> {
 const _: () = {
     assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, formats) == 0);
-    assert!(offset_of!(Ops, step) == 8);
+    assert!(offset_of!(Ops, scalars) == 8);
     assert!(offset_of!(Ops, invocation) == 16);
     assert!(offset_of!(Ops, udiv) == 24);
     assert!(offset_of!(Ops, load) == 32);
@@ -65,9 +65,9 @@ impl<'a> Flush<'a> {
 
     pub(crate) fn constant(&self, value: Def<'a>, channel: u32) -> Option<u32> {
         hoist::constant(value, channel, 0, |def, channel| {
-            // SAFETY: ib_step checks the channel of each live producer.
-            // Mixed-width inputs stay inside this read-only walk.
-            unsafe { (self.ops.step)(def, channel) }
+            // SAFETY: The shader and all mixed-width producers remain live
+            // and unchanged through this read-only walk.
+            unsafe { self.ops.scalars.step(def, channel) }
         })
     }
 
@@ -124,17 +124,4 @@ impl<'a> Flush<'a> {
         // nested branches and loops have closed on return from the callback.
         unsafe { (self.ops.end_loop)(b.nir, counter, next) }
     }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The caller must provide the immutable request and callback tables from
-/// mfcs_imageblock.h, borrowing the live shader exclusively as described by
-/// pectin_sample_lower. The four 32-bit sources must belong to the shader
-/// and have the component counts emitted by pectin_nir_slice_store. All
-/// callbacks run synchronously and must not unwind or retain stack pointers.
-// SAFETY: Sole export for pectin_imageblock_flush in mfcs_imageblock.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_imageblock_flush(flush: &Flush<'_>) -> bool {
-    flush.lower()
 }

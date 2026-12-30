@@ -8,9 +8,10 @@ mod fragment;
 mod instructions;
 mod lender;
 
-use super::{lifetime, translation};
+use super::{Descriptor, lifetime, translation};
+use crate::compiler_ffi::snprintf;
+use crate::pass::BindingStatus;
 use crate::pass::Texture;
-use crate::pass::{BindingStatus, Diagnostic};
 use crate::pass_ffi::{Buffer, copy_fragment_value};
 use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
 use crate::render::{Primitive, ShaderIo};
@@ -119,38 +120,6 @@ type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
 #[repr(C)]
-struct VariantRequest {
-    pipeline: Pipeline,
-    key: *const VariantKey,
-    entry: Entry,
-    error: *mut c_char,
-    size: usize,
-    wait_start: u64,
-}
-
-const _: () = {
-    assert!(size_of::<VariantRequest>() == 48 && align_of::<VariantRequest>() == 8);
-    assert!(offset_of!(VariantRequest, pipeline) == 0);
-    assert!(offset_of!(VariantRequest, key) == 8);
-    assert!(offset_of!(VariantRequest, entry) == 16);
-    assert!(offset_of!(VariantRequest, error) == 24);
-    assert!(offset_of!(VariantRequest, size) == 32);
-    assert!(offset_of!(VariantRequest, wait_start) == 40);
-};
-
-#[repr(C)]
-struct TranslationJob {
-    pipeline: Pipeline,
-    error: [c_char; 256],
-}
-
-const _: () = {
-    assert!(size_of::<TranslationJob>() == 264 && align_of::<TranslationJob>() == 8);
-    assert!(offset_of!(TranslationJob, pipeline) == 0);
-    assert!(offset_of!(TranslationJob, error) == 8);
-};
-
-#[repr(C)]
 struct Shader {
     io: ShaderIo,
     topology: u8,
@@ -162,10 +131,11 @@ struct Shader {
     tmu_tex: u32,
     tmu_smp: u32,
     texture_samplers: *const [u32; SLOTS],
+    name: *const c_char,
 }
 
 const _: () = {
-    assert!(size_of::<Shader>() == 40 && align_of::<Shader>() == 8);
+    assert!(size_of::<Shader>() == 48 && align_of::<Shader>() == 8);
     assert!(offset_of!(Shader, io) == 0);
     assert!(offset_of!(Shader, topology) == 3);
     assert!(offset_of!(Shader, vertex_only) == 4);
@@ -175,7 +145,7 @@ const _: () = {
     assert!(offset_of!(Shader, fs_smp) == 20);
     assert!(offset_of!(Shader, tmu_tex) == 24);
     assert!(offset_of!(Shader, tmu_smp) == 28);
-    assert!(offset_of!(Shader, texture_samplers) == 32);
+    assert!(offset_of!(Shader, texture_samplers) == 32 && offset_of!(Shader, name) == 40);
 };
 
 #[repr(C)]
@@ -253,19 +223,15 @@ struct Lookup {
     stages: unsafe extern "C" fn(Pipeline, State, Scratch, *mut [StageInputs<'_>; 2]) -> u32,
     half_to_float: extern "C" fn(u16) -> f32,
     config: unsafe extern "C" fn(State) -> Config,
-    report: unsafe extern "C" fn(Pipeline, *mut c_char, usize, bool, *const Diagnostic, u8),
-    check: unsafe extern "C" fn(*const VariantRequest) -> bool,
 }
 
 const _: () = {
-    assert!(size_of::<Lookup>() == 56 && align_of::<Lookup>() == 8);
+    assert!(size_of::<Lookup>() == 40 && align_of::<Lookup>() == 8);
     assert!(offset_of!(Lookup, jobs) == 0);
     assert!(offset_of!(Lookup, shader) == 8);
     assert!(offset_of!(Lookup, stages) == 16);
     assert!(offset_of!(Lookup, half_to_float) == 24);
     assert!(offset_of!(Lookup, config) == 32);
-    assert!(offset_of!(Lookup, report) == 40);
-    assert!(offset_of!(Lookup, check) == 48);
 };
 
 #[repr(C)]
@@ -274,15 +240,14 @@ pub(crate) struct Ops {
     prediction: unsafe extern "C" fn(*mut Scratch) -> *mut [Texture; SLOTS],
     free_prediction: unsafe extern "C" fn(Scratch),
     values: unsafe extern "C" fn(Pipeline, State) -> Values,
-    request: unsafe extern "C" fn(*mut VariantRequest, schedule::VariantStep) -> bool,
+    claim: unsafe extern "C" fn(Pipeline, Entry),
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
-    compile: unsafe extern "C" fn(Scratch, compile::Step, u8) -> bool,
+    compile: unsafe extern "C" fn(Scratch, compile::Step) -> bool,
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
-    report_compile: unsafe extern "C" fn(Scratch, compile::Outcome),
-    advance: unsafe extern "C" fn(Pipeline, Action) -> Translation,
-    source: unsafe extern "C" fn(*mut TranslationJob) -> translation::Source,
-    translate: unsafe extern "C" fn(*mut TranslationJob, schedule::TranslationStep) -> bool,
-    failure: unsafe extern "C" fn(Pipeline, *mut c_char, usize),
+    stats: unsafe extern "C" fn(*const c_void) -> lender::Stats,
+    wait: unsafe extern "C" fn(Pipeline, Entry) -> Translation,
+    descriptor: unsafe extern "C" fn(Pipeline) -> *const Descriptor,
+    discard: unsafe extern "C" fn(Pipeline, *const c_char),
     templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
@@ -290,24 +255,23 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
     assert!(offset_of!(Ops, values) == 24);
-    assert!(offset_of!(Ops, request) == 32);
+    assert!(offset_of!(Ops, claim) == 32);
     assert!(offset_of!(Ops, begin) == 40);
     assert!(offset_of!(Ops, compile) == 48);
     assert!(offset_of!(Ops, vertex) == 56);
-    assert!(offset_of!(Ops, report_compile) == 64);
-    assert!(offset_of!(Ops, advance) == 72);
-    assert!(offset_of!(Ops, source) == 80);
-    assert!(offset_of!(Ops, translate) == 88);
-    assert!(offset_of!(Ops, failure) == 96);
-    assert!(offset_of!(Ops, templates) == 104);
-    assert!(offset_of!(Ops, fragments) == 112);
-    assert!(offset_of!(Ops, attributes) == 120);
-    assert!(offset_of!(Ops, open) == 128);
+    assert!(offset_of!(Ops, stats) == 64);
+    assert!(offset_of!(Ops, wait) == 72);
+    assert!(offset_of!(Ops, descriptor) == 80);
+    assert!(offset_of!(Ops, discard) == 88);
+    assert!(offset_of!(Ops, templates) == 96);
+    assert!(offset_of!(Ops, fragments) == 104);
+    assert!(offset_of!(Ops, attributes) == 112);
+    assert!(offset_of!(Ops, open) == 120);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -354,15 +318,24 @@ impl Context<'_> {
         unsafe { self.lookup.jobs.status(entry) }
     }
 
-    fn request_data(&self, key: *const VariantKey, entry: Entry) -> VariantRequest {
-        VariantRequest {
-            pipeline: self.pipeline,
-            key,
-            entry,
-            error: self.error,
-            size: self.size,
-            wait_start: 0,
+    /// # Safety
+    /// The pipeline lock pins the completed variant and its diagnostic.
+    unsafe fn check(&self, entry: Entry) -> bool {
+        // SAFETY: The native entry owns a 256-byte terminated error, and
+        // the caller's disjoint output stays live until after unlock.
+        unsafe {
+            let fields = (self.lookup.jobs.variant)(entry);
+            if *fields.ok {
+                return true;
+            }
+            let message = if *fields.error == 0 {
+                c"variant failed to compile".as_ptr()
+            } else {
+                fields.error.cast_const()
+            };
+            snprintf(self.error, self.size, c"%s".as_ptr(), message);
         }
+        false
     }
 
     // Worker requests already own a dequeued job. Other requests look up
@@ -376,38 +349,92 @@ impl Context<'_> {
         job: Scratch,
     ) -> Entry {
         let (_, destroyed) = self.lock();
-        let entry = if mode == Request::Worker {
+        let mut entry = if mode == Request::Worker {
             worker
         } else {
             // SAFETY: Draws and predictions supply a complete private key.
             self.find(unsafe { &*key })
         };
-        let mut request = self.request_data(key, entry);
         let (state, _) = self.status(entry);
+        let mut wait_start = 0;
+        let jobs = self.lookup.jobs;
         let ready = schedule::schedule_variant(state, mode, destroyed, |step| {
-            if matches!(step, schedule::VariantStep::Create) {
-                // SAFETY: Only a locked draw or predictor with a complete
-                // key can claim a missing variant for immediate compilation.
-                request.entry = unsafe {
-                    self.lookup
-                        .jobs
-                        .new_variant(self.pipeline, key.cast(), Variant::Compiling)
-                };
-                !request.entry.is_null()
-            } else if matches!(step, schedule::VariantStep::Compile) {
-                self.compile(ops, job, request.entry);
-                true
-            } else {
-                // SAFETY: The synchronous callback changes the claim or waits
-                // and reports only under lock. OOM reports after unlock.
-                unsafe { (ops.request)(&mut request, step) }
+            use schedule::VariantStep::*;
+            match step {
+                Create => {
+                    // SAFETY: Only a locked draw or predictor with a complete
+                    // key can claim a missing variant for immediate compilation.
+                    entry =
+                        unsafe { jobs.new_variant(self.pipeline, key.cast(), Variant::Compiling) };
+                    return !entry.is_null();
+                }
+                TakeOver => {
+                    // SAFETY: Under the pipeline lock this queued entry cannot
+                    // be cancelled or claimed by another worker.
+                    unsafe {
+                        *(jobs.variant)(entry).state = Variant::Compiling as u32;
+                        (ops.claim)(self.pipeline, entry);
+                    }
+                }
+                Release => {
+                    // SAFETY: The queue handed this entry to the worker. The
+                    // retained pipeline name and entry's error are disjoint.
+                    unsafe {
+                        let fields = (jobs.variant)(entry);
+                        *fields.state = Variant::Done as u32;
+                        *fields.ok = false;
+                        snprintf(
+                            fields.error,
+                            256,
+                            c"%s: released before it was compiled".as_ptr(),
+                            (jobs.pipeline)(self.pipeline).name,
+                        );
+                    }
+                }
+                BeginWait => wait_start = (ops.lenders.now)(),
+                Wait => {
+                    // SAFETY: A compiling entry cannot be detached while the
+                    // wait drops the lock. Read its state only after reacquiring.
+                    unsafe {
+                        (ops.wait)(self.pipeline, entry);
+                        return *(jobs.variant)(entry).state == Variant::Done as u32;
+                    }
+                }
+                EndWait => {
+                    let ms = (ops.lenders.now)().wrapping_sub(wait_start) / 1000;
+                    // SAFETY: The pipeline retains its name. The native logger
+                    // consumes a terminated string and an unsigned long long.
+                    unsafe {
+                        (jobs.log)(
+                            c"mfrp: %s: waited %llu ms for its compile".as_ptr(),
+                            (jobs.pipeline)(self.pipeline).name,
+                            ms,
+                        );
+                    }
+                }
+                Unlock => self.unlock(),
+                Compile => self.compile(ops, job, entry),
+                Relock => {
+                    // SAFETY: The draw retains the pipeline through compilation.
+                    unsafe { (jobs.lock_refs)(self.pipeline, ptr::null_mut()) };
+                }
+                // SAFETY: Only draws inspect completed entries under the lock.
+                CheckResult => return unsafe { self.check(entry) },
+                OutOfMemory => {
+                    // SAFETY: Only a draw reports allocation failure after unlocking.
+                    unsafe {
+                        crate::pass_ffi::report(
+                            self.error.cast(),
+                            self.size,
+                            format_args!("out of memory"),
+                        )
+                    };
+                    return false;
+                }
             }
+            true
         });
-        if ready {
-            request.entry
-        } else {
-            ptr::null_mut()
-        }
+        if ready { entry } else { ptr::null_mut() }
     }
 
     fn build(
@@ -455,17 +482,23 @@ impl Context<'_> {
                     // SAFETY: Only a bound texture can fail format or layout validation.
                     unsafe { texture.assume_init_ref() }
                 });
-            // SAFETY: The diagnostic is copied into the caller's output synchronously.
+            let stage = if binding.fragment {
+                c"fragment"
+            } else {
+                c"vertex"
+            };
+            // SAFETY: The retained pipeline name and local diagnostic are
+            // terminated and disjoint from the caller's error span.
             unsafe {
-                (self.lookup.report)(
-                    self.pipeline,
+                snprintf(
                     self.error,
                     self.size,
-                    binding.fragment,
-                    &reason,
-                    0,
-                )
-            };
+                    c"%s: %s %s".as_ptr(),
+                    shader.name,
+                    stage.as_ptr(),
+                    reason.text.as_ptr().cast::<c_char>(),
+                );
+            }
             return false;
         }
         if !state.is_null() {
@@ -563,18 +596,16 @@ impl Context<'_> {
 
     fn translate(&self, ops: &Ops, job: Scratch) {
         use schedule::TranslationStep::*;
-        let mut translation = TranslationJob {
-            pipeline: self.pipeline,
-            error: [0; 256],
-        };
+        let mut error = [0; 256];
         let mut prediction = MaybeUninit::uninit();
-        // Source borrows the job's diagnostic array by pointer. Capture the
-        // same pointer for publication so the closure does not also borrow
-        // the whole job mutably while translation writes that array.
-        let job_ptr = &raw mut translation;
-        // SAFETY: Only the thread that marked the deferred pipeline running
-        // may read the descriptor and write templates before publication.
-        let source = unsafe { (ops.source)(job_ptr) };
+        let source = translation::Source {
+            pipeline: self.pipeline,
+            // SAFETY: Only the translator may access the retained descriptor
+            // before publication. The native getter counts this translation.
+            descriptor: unsafe { (ops.descriptor)(self.pipeline) },
+            error: error.as_mut_ptr(),
+            size: error.len(),
+        };
         // SAFETY: The worker retains this descriptor through publication.
         let configured = unsafe { source.configured() };
         schedule::run_translation(configured, |step| match step {
@@ -599,29 +630,77 @@ impl Context<'_> {
                 );
                 true
             }
-            // SAFETY: Native template work and publication are synchronous.
-            // The error buffer stays private until publication copies it.
-            _ => unsafe { (ops.translate)(job_ptr, step) },
+            Discard => {
+                // SAFETY: Native cleanup logs before releasing the two graphs.
+                // The diagnostic stays alive through the following publication.
+                unsafe { (ops.discard)(self.pipeline, source.error) };
+                true
+            }
+            PublishFailure | PublishSuccess => {
+                let jobs = self.lookup.jobs;
+                // SAFETY: The worker retains the pipeline through prediction.
+                // Publish the state and any diagnostic before waking waiters.
+                // The two 256-byte arrays are disjoint and the source is terminated.
+                unsafe {
+                    (jobs.lock_refs)(self.pipeline, ptr::null_mut());
+                    let fields = (jobs.pipeline)(self.pipeline);
+                    if matches!(step, PublishFailure) {
+                        *fields.translation = Translation::Failed as i32;
+                        let message = if *source.error == 0 {
+                            c"the AIR does not translate".as_ptr()
+                        } else {
+                            source.error.cast_const()
+                        };
+                        snprintf(fields.error, 256, c"%s".as_ptr(), message);
+                    } else {
+                        *fields.translation = Translation::Done as i32;
+                    }
+                    (jobs.notify)(self.pipeline);
+                    self.unlock();
+                }
+                true
+            }
         });
+    }
+
+    /// # Safety
+    /// Hold the pipeline lock over the transition from pending or queued.
+    unsafe fn claim_translation(&self, ops: &Ops) {
+        // SAFETY: Only this thread can change the state and runner until unlock.
+        unsafe {
+            *(self.lookup.jobs.pipeline)(self.pipeline).translation = Translation::Running as i32;
+            (ops.claim)(self.pipeline, ptr::null_mut());
+        }
+    }
+
+    /// # Safety
+    /// Hold the pipeline lock over the published failure and its diagnostic.
+    unsafe fn translation_error(&self) {
+        // SAFETY: The terminated diagnostic is separate from the caller's output.
+        unsafe {
+            let error = (self.lookup.jobs.pipeline)(self.pipeline).error;
+            snprintf(self.error, self.size, c"%s".as_ptr(), error.cast_const());
+        }
     }
 
     fn ensure(&self, ops: &Ops, job: Scratch) -> bool {
         let (translation, _) = self.lock();
         let ok = schedule::ensure_translated(translation, |action| {
-            let run = matches!(action, Action::Run);
-            // SAFETY: Claim the translation or wait on its runner under lock.
-            let state = unsafe { (ops.advance)(self.pipeline, action) };
-            if run {
+            if matches!(action, Action::Run) {
+                // SAFETY: The lock pins the pending or queued translation.
+                unsafe { self.claim_translation(ops) };
                 self.unlock();
                 self.translate(ops, job);
                 self.lock().0
             } else {
-                state
+                // SAFETY: Wait on the translator's runner and return the
+                // translation state observed under the reacquired mutex.
+                unsafe { (ops.wait)(self.pipeline, ptr::null_mut()) }
             }
         });
         if !ok {
             // SAFETY: The failure message has been published under this lock.
-            unsafe { (ops.failure)(self.pipeline, self.error, self.size) };
+            unsafe { self.translation_error() };
         }
         self.unlock();
         ok
@@ -640,9 +719,8 @@ impl Context<'_> {
         let (variant, ok) = self.status(entry);
         let action = variant.action(Request::Poll, ok, false);
         if matches!(action, Action::Failed) {
-            let request = self.request_data(output.as_ptr(), entry);
             // SAFETY: The lock pins the finished variant and its diagnostic.
-            unsafe { (self.lookup.check)(&request) };
+            unsafe { self.check(entry) };
         }
         self.unlock();
         action
@@ -668,17 +746,14 @@ impl Draw {
             self.restart,
         );
         if primitive.kind == u8::MAX {
-            // SAFETY: A null binding diagnostic selects the primitive error.
+            // SAFETY: The draw retains the diagnostic buffer before selecting a variant.
             unsafe {
-                (ops.lenders.lookup.report)(
-                    self.pipeline,
-                    self.error,
+                crate::pass_ffi::report(
+                    self.error.cast(),
                     self.size,
-                    false,
-                    ptr::null(),
-                    self.metal,
-                )
-            };
+                    format_args!("primitive type {} is not supported", self.metal),
+                );
+            }
             return false;
         }
         // SAFETY: The three outputs are disjoint scratch in the current
@@ -829,9 +904,15 @@ unsafe fn work(
         let (translation, destroyed) = worker.lock();
         let action = translation.action(Request::Worker, destroyed);
         let run = matches!(action, Action::Run);
-        if matches!(action, Action::Run | Action::Reset) {
-            // SAFETY: Only an outstanding queued translation can transition.
-            unsafe { (ops.advance)(pipeline, action) };
+        if run {
+            // SAFETY: This worker claimed an outstanding queued translation.
+            unsafe { worker.claim_translation(ops) };
+        } else if matches!(action, Action::Reset) {
+            // SAFETY: The queue handed the worker a retained pipeline. Only
+            // the locked owner may return this translation to pending.
+            unsafe {
+                *(worker.lookup.jobs.pipeline)(pipeline).translation = Translation::Pending as i32
+            };
         }
         worker.unlock();
         if run {
@@ -846,14 +927,13 @@ unsafe fn work(
 }
 
 /// # Safety
-/// Retain the pipeline, current translation snapshot and immutable selected
+/// Retain the pipeline and immutable selected
 /// draw bindings. The error buffer is disjoint from the draw and pipeline.
 // SAFETY: Sole nonblocking poll entry declared in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pipeline_ready(
     lookup: &Lookup,
     pipeline: Pipeline,
-    translation: Translation,
     state: State,
     error: *mut c_char,
     size: usize,
@@ -865,6 +945,12 @@ unsafe extern "C" fn pectin_pipeline_ready(
         error,
         size,
     };
+    let (translation, _) = context.lock();
+    if matches!(translation, Translation::Failed) {
+        // SAFETY: Polling sees the same locked failure as a waiting draw.
+        unsafe { context.translation_error() };
+    }
+    context.unlock();
     let jobs = lookup.jobs;
     let mut output = MaybeUninit::uninit();
     let key = &raw mut output;

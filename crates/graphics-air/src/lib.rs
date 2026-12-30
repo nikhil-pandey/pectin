@@ -25,6 +25,9 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[cfg(not(test))]
 mod air2nir;
+// The standalone BC recorder needs these modules under cfg(test). Cargo's
+// hosted harness has no decoder entry unless the compiler fixtures request it.
+#[cfg(any(not(test), not(feature = "hosted"), feature = "compiler-test"))]
 mod bc;
 #[cfg(not(test))]
 mod llvm;
@@ -32,6 +35,7 @@ mod llvm;
 mod math;
 #[cfg(not(test))]
 mod metadata;
+#[cfg(any(not(test), not(feature = "hosted"), feature = "compiler-test"))]
 mod nir;
 #[cfg(not(test))]
 mod reflect;

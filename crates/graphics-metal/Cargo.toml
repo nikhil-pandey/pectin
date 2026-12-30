@@ -1,5 +1,6 @@
 [package]
 name = "pectin-graphics-metal"
+default-run = "prepare-slice"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -11,3 +12,7 @@ crate-type = ["staticlib"]
 [[bin]]
 name = "prepare-slice"
 path = "src/main.rs"
+
+[[bin]]
+name = "metallib"
+path = "src/archive.rs"

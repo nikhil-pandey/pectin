@@ -5,7 +5,7 @@
 )]
 
 use crate::attachment::{
-    self, Action, ActionError, AspectStore, ColorStore, Image, ImageError, Pass,
+    self, Action, ActionError, AspectStore, Attachment, ColorStore, Image, ImageError, Pass,
 };
 use core::mem::{align_of, offset_of, size_of};
 
@@ -20,9 +20,15 @@ const _: () = {
     assert!(offset_of!(ColorStore, change) == 0 && offset_of!(ColorStore, store) == 1);
     assert!(offset_of!(ColorStore, resolve) == 2 && offset_of!(ColorStore, shader_resolve) == 3);
     assert!(size_of::<AspectStore>() == 1);
+    assert!(size_of::<Attachment>() == 20 && align_of::<Attachment>() == 4);
+    assert!(offset_of!(Attachment, width) == 0 && offset_of!(Attachment, height) == 4);
+    assert!(offset_of!(Attachment, samples) == 8 && offset_of!(Attachment, pixel_format) == 12);
+    assert!(offset_of!(Attachment, slot) == 16 && offset_of!(Attachment, target) == 17);
+    assert!(offset_of!(Attachment, resolve) == 18);
     assert!(size_of::<Pass>() == 16 && align_of::<Pass>() == 4);
     assert!(offset_of!(Pass, width) == 0 && offset_of!(Pass, height) == 4);
     assert!(offset_of!(Pass, samples) == 8 && offset_of!(Pass, mismatch) == 12);
+    assert!(offset_of!(Pass, shader_bit) == 13 && offset_of!(Pass, resolve_bit) == 14);
 };
 
 // SAFETY: Unique native/attachment.h symbol. Only image counts and indices cross the boundary.
@@ -69,12 +75,6 @@ extern "C" fn pectin_metal_attachment_action(
 
 // SAFETY: Unique native/attachment.h symbol. Both pass records are copied by value.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_pass_attachment(
-    pass: Pass,
-    samples: u32,
-    bound: bool,
-    width: u32,
-    height: u32,
-) -> Pass {
-    pass.include(samples, bound.then_some((width, height)))
+extern "C" fn pectin_metal_pass_attachment(pass: Pass, attachment: Attachment) -> Pass {
+    pass.include(attachment)
 }

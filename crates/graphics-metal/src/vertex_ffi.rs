@@ -104,31 +104,28 @@ const _: () = {
 };
 
 /// # Safety
-/// Lend 64 readable matrix bytes when present and a separate initialized transform.
-// SAFETY: Unique native/projection.h symbol. The device retains both allocations.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_vertex_mvp(buffer: Buffer, out: &mut Transform) -> bool {
-    if buffer.base.is_null() || buffer.length < 64 {
-        return false;
-    }
-    // SAFETY: The full matrix is present. Buffer offsets can be unaligned.
-    out.matrix = unsafe { buffer.base.cast::<[f32; 16]>().read_unaligned() };
-    project::usable(&out.matrix)
-}
-
-/// # Safety
-/// Supply initialized matrix bytes for the active transforms and an exclusive
-/// initialized result with the requested viewport, zero if absent.
-// SAFETY: Unique native/projection.h symbol. The encoder retains the binding.
+/// Lend the 64-byte MVP when present, the active texture matrix fields
+/// when the MVP is usable and a disjoint zeroed transform with the optional
+/// viewport. Both bindings stay live for the call and may share storage.
+// SAFETY: Unique native/projection.h symbol. The encoder retains the bindings.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_vertex_transform(
+    mvp: Buffer,
     buffer: Buffer,
     first: bool,
     second: bool,
     width: usize,
     height: usize,
     out: &mut Transform,
-) {
+) -> bool {
+    if mvp.base.is_null() || mvp.length < 64 {
+        return false;
+    }
+    // SAFETY: The full matrix is present. Buffer offsets can be unaligned.
+    out.matrix = unsafe { mvp.base.cast::<[f32; 16]>().read_unaligned() };
+    if !project::usable(&out.matrix) {
+        return false;
+    }
     let available = if buffer.base.is_null() {
         0
     } else {
@@ -150,6 +147,7 @@ unsafe extern "C" fn pectin_metal_vertex_transform(
         },
         [width, height],
     );
+    true
 }
 
 impl Buffer {

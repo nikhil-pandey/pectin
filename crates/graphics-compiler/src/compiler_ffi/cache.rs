@@ -1,11 +1,11 @@
 //! One locked cache request, including any lowering of the newly inserted
 //! variant. Mesa owns the clone and its current shared-memory requirement.
 
-use super::{CacheStep, NextVariant, VariantKey};
+use super::{NextVariant, VariantKey, snprintf};
 use crate::coarsen_ffi::instructions::Edit;
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
-use core::ffi::c_void;
+use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::{ComputeStage, now_ns, record_setup};
@@ -21,11 +21,27 @@ type Entry = *mut c_void;
 #[repr(C)]
 pub(super) struct Request {
     context: *mut c_void,
-    current: *const Entry,
+    current: *mut Entry,
     output: *mut Entry,
-    count: u32,
+    head: *mut Entry,
+    count: *mut u32,
+    name: *const c_char,
+    error: *mut c_char,
+    capacity: usize,
+    failed: *const bool,
     exact: u32,
     writes: u32,
+}
+
+#[derive(Default)]
+#[repr(C)]
+struct Allocation {
+    entry: Entry,
+    next: *mut Entry,
+    ok: *mut bool,
+    shared: *const u32,
+    units: *const u32,
+    instructions: *const u32,
 }
 
 #[repr(C)]
@@ -38,7 +54,7 @@ struct Program {
 #[repr(C)]
 pub(super) struct Ops {
     next: NextVariant,
-    perform: CacheStep,
+    allocate: unsafe extern "C" fn(*mut c_void) -> Allocation,
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
     apply: unsafe extern "C" fn(*mut c_void, Step, u32),
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
@@ -46,29 +62,92 @@ pub(super) struct Ops {
     passes: &'static crate::coarsen_ffi::passes::Ops,
     target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
     open: crate::nir_ffi::Open,
+    lower: unsafe extern "C" fn(*mut c_void, u32) -> bool,
+    log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
-    assert!(size_of::<Request>() == 40 && align_of::<Request>() == 8);
+    assert!(size_of::<Request>() == 80 && align_of::<Request>() == 8);
     assert!(offset_of!(Request, context) == 0 && offset_of!(Request, current) == 8);
-    assert!(offset_of!(Request, output) == 16 && offset_of!(Request, count) == 24);
-    assert!(offset_of!(Request, exact) == 28 && offset_of!(Request, writes) == 32);
+    assert!(offset_of!(Request, output) == 16 && offset_of!(Request, head) == 24);
+    assert!(offset_of!(Request, count) == 32 && offset_of!(Request, name) == 40);
+    assert!(offset_of!(Request, error) == 48 && offset_of!(Request, capacity) == 56);
+    assert!(offset_of!(Request, failed) == 64 && offset_of!(Request, exact) == 72);
+    assert!(offset_of!(Request, writes) == 76);
+    assert!(size_of::<Allocation>() == 48 && align_of::<Allocation>() == 8);
+    assert!(offset_of!(Allocation, entry) == 0 && offset_of!(Allocation, next) == 8);
+    assert!(offset_of!(Allocation, ok) == 16 && offset_of!(Allocation, shared) == 24);
+    assert!(offset_of!(Allocation, units) == 32 && offset_of!(Allocation, instructions) == 40);
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
+    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, allocate) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
     assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
     assert!(offset_of!(Ops, passes) == 48 && offset_of!(Ops, target) == 56);
-    assert!(offset_of!(Ops, open) == 64);
+    assert!(offset_of!(Ops, open) == 64 && offset_of!(Ops, lower) == 72);
+    assert!(offset_of!(Ops, log) == 80);
 };
 
 impl Request {
     /// # Safety
+    /// The compiler lock pins this freshly inserted entry. The backend has
+    /// consumed the shader and initialized the program fields on success.
+    unsafe fn publish(
+        &self,
+        ops: &Ops,
+        key: &VariantKey,
+        node: &Allocation,
+        uneven: bool,
+        ok: bool,
+    ) -> bool {
+        let [x, y, z] = key.local;
+        // SAFETY: Only this request can publish the result. A failed node
+        // stays linked, so lookup can reject the same key without recompiling.
+        unsafe { *node.ok = ok };
+        if !ok {
+            // SAFETY: Name is terminated. The caller lends a separate error
+            // buffer and the logger consumes the message synchronously.
+            unsafe {
+                snprintf(
+                    self.error,
+                    self.capacity,
+                    c"%s: V3D compile failed (local %ux%ux%u)".as_ptr(),
+                    self.name,
+                    x,
+                    y,
+                    z,
+                );
+                (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+            }
+            return false;
+        }
+        let bounded = if key.bounded != 0 { c" bounded" } else { c"" };
+        let coarsened = if key.coarsened != 0 {
+            c" coarsened"
+        } else {
+            c""
+        };
+        let loops = if uneven { c", uneven loops" } else { c"" };
+        // SAFETY: The locked program and count are live. All variadic counts
+        // are C unsigned ints and all strings remain terminated through logging.
+        unsafe {
+            (ops.log)(
+                c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
+                self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
+                u32::from(key.width), u32::from(key.height), *node.shared, *node.units, *node.instructions, loops.as_ptr(),
+            );
+        }
+        true
+    }
+
+    /// # Safety
     /// Hold the compiler lock throughout. Each cursor result denotes a live
     /// immutable key. Current tracks the cursor or new record and output is
-    /// an exclusive, disjoint slot. Keep the node even on failure. Describe
+    /// an exclusive, disjoint slot. Lend a terminated name and separate
+    /// diagnostic storage. The head and count remain writable through insertion.
+    /// Keep the node even on failure. Describe
     /// lends the clone and its shared-size field until Compile or Discard.
     /// All callbacks are synchronous, never unwind and retain no temporaries.
     pub(super) unsafe fn resolve(self, key: &VariantKey, ops: &Ops) -> bool {
@@ -77,9 +156,11 @@ impl Request {
         // comparison includes all explicit reserved bytes of sampler keys.
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
         let mut start = 0;
+        let mut node = Allocation::default();
         let ok = pipeline::request(
             bytes,
-            self.count,
+            // SAFETY: The compiler lock pins this pipeline's current count.
+            unsafe { *self.count },
             || {
                 let mut compiled = false;
                 // SAFETY: Each step advances the private cursor. The returned
@@ -91,48 +172,96 @@ impl Request {
                 }?;
                 Some((candidate, compiled))
             },
-            |step, serial| {
-                let argument = match step {
-                    Cache::Insert => {
-                        start = now_ns();
-                        serial
+            |step, serial| match step {
+                Cache::PreviousFailure => {
+                    // SAFETY: Lookup retains the pipeline name and error span.
+                    unsafe {
+                        snprintf(
+                            self.error,
+                            self.capacity,
+                            c"%s: this binding/threadgroup combination failed to compile earlier"
+                                .as_ptr(),
+                            self.name,
+                        );
                     }
-                    Cache::Lower => key.forbidden(self.exact, self.writes),
-                    Cache::Pack => {
-                        // SAFETY: The shared clone is exclusively owned until Compile.
-                        return unsafe { Edit::Pack.run(ops.open, context) };
-                    }
-                    Cache::Compile => {
-                        // SAFETY: All lowering and packing has completed.
-                        // Validate this variant and analyze a private clone of
-                        // its template before the backend consumes the shader.
-                        let uneven = unsafe { ops.analysis.uneven(context, ops.cleanup) };
-                        record_setup(0, now_ns().wrapping_sub(start));
-                        // SAFETY: Only the inserted, unpublished entry can
-                        // receive this shader. Compilation takes it on every
-                        // path before the native diagnostic reads the result.
-                        u32::from(unsafe { (ops.target)(context, uneven).compile() })
-                    }
-                    _ => serial,
-                };
-                // SAFETY: Insert publishes the node before lowering. Only
-                // Compile and Discard consume the clone, exactly once.
-                let lower = matches!(step, Cache::Lower);
-                // SAFETY: Only Lower returns a cloned shader with an initialized context.
-                let ok = unsafe { (ops.perform)(context, step, argument) };
-                if ok && lower {
-                    // SAFETY: Successful setup lends a private compute clone to this worker.
-                    return unsafe {
-                        crate::nir_ffi::textures(ops.open, context, crate::nir_ffi::Kind::Compute)
-                    };
+                    true
                 }
-                ok
+                Cache::Insert => {
+                    start = now_ns();
+                    // SAFETY: Native allocation copies the key and returns
+                    // either an unlinked node or a zero record. Publish the
+                    // cursor first and commit the new head only on success.
+                    unsafe {
+                        node = (ops.allocate)(context);
+                        *self.current = node.entry;
+                        if node.entry.is_null() {
+                            return false;
+                        }
+                        *node.next = *self.head;
+                        *self.head = node.entry;
+                        *self.count = serial;
+                    }
+                    true
+                }
+                Cache::Lower => {
+                    let forbidden = key.forbidden(self.exact, self.writes);
+                    // SAFETY: The node owns a fresh clone through all edits.
+                    // Texture lowering starts only after its context is ready.
+                    unsafe {
+                        (ops.lower)(context, forbidden)
+                            && crate::nir_ffi::textures(
+                                ops.open,
+                                context,
+                                crate::nir_ffi::Kind::Compute,
+                            )
+                    }
+                }
+                Cache::Discard => {
+                    // SAFETY: Lower always installs a clone. Release it once
+                    // before reading the independent lower-context diagnostic.
+                    unsafe {
+                        (ops.analysis.release)((ops.describe)(context).shader);
+                        if *self.failed {
+                            (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                        } else {
+                            (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+                        }
+                    }
+                    true
+                }
+                Cache::HasShared => {
+                    // SAFETY: All lowering passed. Read the final live shared
+                    // size before deciding whether to pack the accesses.
+                    unsafe { *(ops.describe)(context).shared != 0 }
+                }
+                Cache::Pack => {
+                    // SAFETY: The shared clone is exclusively owned until Compile.
+                    unsafe { Edit::Pack.run(ops.open, context) }
+                }
+                Cache::Compile => {
+                    // SAFETY: All lowering and packing has completed. Validate
+                    // the variant and analyze a private clone of its template.
+                    let uneven = unsafe { ops.analysis.uneven(context, ops.cleanup) };
+                    record_setup(0, now_ns().wrapping_sub(start));
+                    // SAFETY: The backend consumes this clone even on failure.
+                    // Only this request writes the newly inserted node.
+                    unsafe {
+                        let compiled = (ops.target)(context, uneven).compile();
+                        self.publish(ops, key, &node, uneven, compiled)
+                    }
+                }
+                Cache::Destroy | Cache::Free => unreachable!("only cache teardown frees a node"),
             },
             || {
                 // SAFETY: Lower succeeded, so the active clone is live.
                 let program = unsafe { (ops.describe)(context) };
                 let local = program.variant.local;
                 let whole = program.variant.whole;
+                let cleanup = |pass| {
+                    // SAFETY: Each synchronous pass operates on this clone
+                    // between graph walks, with all borrowed handles dropped.
+                    unsafe { (ops.cleanup)(program.shader, pass) }
+                };
                 program.variant.prepare(|step| {
                     match step.stage {
                         Stage::Partial => {
@@ -140,14 +269,11 @@ impl Request {
                             return unsafe { Edit::Partial(whole).run(ops.open, context) };
                         }
                         Stage::Hoist => {
-                            Cleanup::Hoist.run(|pass| {
-                                // SAFETY: Each synchronous pass operates only on this clone.
-                                unsafe { (ops.cleanup)(program.shader, pass) }
-                            });
+                            Cleanup::Hoist.run(cleanup);
                             // SAFETY: Cleanup left a valid graph with no
                             // outstanding cursors. Read shared size before
                             // emitting any mailboxes.
-                            unsafe { ops.passes.hoist(context, &local, *program.shared) };
+                            unsafe { ops.passes.hoist(context, &local, *program.shared, cleanup) };
                             return true;
                         }
                         Stage::Guard => {
@@ -159,12 +285,14 @@ impl Request {
                         Stage::Coarsen => {
                             // SAFETY: The job retains the entry point and
                             // local dimensions through all edits.
-                            return unsafe { ops.passes.coarsen(context, &local) };
+                            return unsafe { ops.passes.coarsen(context, &local, cleanup) };
                         }
                         Stage::Flush => {
                             // SAFETY: The clone has its final workgroup
                             // shape and live slice-store operands.
-                            return unsafe { ops.passes.flush(context, key, step.physical_size()) };
+                            return unsafe {
+                                ops.passes.flush(context, step.physical_size(), cleanup)
+                            };
                         }
                         Stage::Place => {
                             // SAFETY: Read the current field after any mailbox

@@ -6,6 +6,8 @@ mod cache;
 #[cfg(not(test))]
 pub(crate) mod ffi;
 #[cfg(not(test))]
+mod files;
+#[cfg(not(test))]
 mod mesa;
 #[cfg(not(test))]
 mod nir;

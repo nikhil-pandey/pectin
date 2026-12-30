@@ -111,6 +111,7 @@ pub(crate) fn scale(value: f32, default: f32) -> f32 {
 #[derive(Default)]
 pub(crate) struct Glass {
     pub(crate) opacity: f32,
+    pub(crate) complement: f32,
     pub(crate) valid: bool,
 }
 
@@ -118,5 +119,9 @@ pub(crate) fn glass(words: [u16; 12], opacity: u16, matrix: &mut [f32; 12]) -> G
     *matrix = words.map(|word| half(word, false));
     let opacity = half(opacity, false);
     let valid = matrix.iter().all(|v| (-8.0..=8.0).contains(v)) && (0.0..=1.0).contains(&opacity);
-    Glass { opacity, valid }
+    Glass {
+        opacity,
+        valid,
+        ..Glass::default()
+    }
 }

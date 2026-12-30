@@ -1,17 +1,17 @@
 //! Lower one linked Mesa instruction. The parent pass keeps the shader,
 //! its builder and all stage tables alive until the traversal finishes.
 
-use super::{Alu, Builder, Def, Key, Ptr, Sample};
+use super::{Alu, Builder, Def, Key, Ptr, SampleReader};
 use crate::compiler::variant;
 use crate::texture::{
     INLINE, SLOTS, THREE_D, format,
-    tmu::{self, Action, Fetches, Instruction, Plan, Store, Unit},
+    tmu::{self, Action, Fetches, Instruction, Plan, Store, TextureFields, Unit},
 };
 use core::cell::Cell;
 use core::mem::{MaybeUninit, offset_of};
 
 #[repr(C)]
-struct Lower<'a> {
+pub(crate) struct Lower<'a> {
     formats: Option<&'a [u8; SLOTS]>,
     swizzles: Option<&'a [u32; SLOTS]>,
     samplers: Option<&'a [Key; SLOTS + INLINE]>,
@@ -43,12 +43,11 @@ struct Shape {
 
 #[repr(C)]
 struct Load<'a> {
-    op: Instruction,
+    fields: TextureFields,
     tex: Ptr,
     coord: Option<Def<'a>>,
     lod: Option<Def<'a>>,
     ms_index: Option<Def<'a>>,
-    opcode: u32,
     components: u8,
     compute: bool,
 }
@@ -76,15 +75,15 @@ struct Write<'a> {
     coord: Def<'a>,
     lod: Def<'a>,
     value: Def<'a>,
+    dimension: u32,
+    base: u32,
     bits: u8,
-    dimension: u8,
-    integer: bool,
     array: bool,
 }
 
 #[repr(C)]
 struct Ops<'a> {
-    sample: unsafe extern "C" fn(Builder<'a>, Ptr, Key, Def<'a>) -> Sample<'a>,
+    sample: SampleReader<'a>,
     shape: unsafe extern "C" fn(Def<'a>) -> Shape,
     bind: unsafe extern "C" fn(
         Ptr,
@@ -126,11 +125,11 @@ const _: () = {
     assert!(offset_of!(Lower, failed) == 136);
     assert!(size_of::<Shape>() == 2 && align_of::<Shape>() == 1);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 1);
-    assert!(size_of::<Load>() == 56 && align_of::<Load>() == 8);
-    assert!(offset_of!(Load, op) == 0 && offset_of!(Load, tex) == 16);
-    assert!(offset_of!(Load, coord) == 24 && offset_of!(Load, lod) == 32);
-    assert!(offset_of!(Load, ms_index) == 40 && offset_of!(Load, opcode) == 48);
-    assert!(offset_of!(Load, components) == 52 && offset_of!(Load, compute) == 53);
+    assert!(size_of::<Load>() == 72 && align_of::<Load>() == 8);
+    assert!(offset_of!(Load, fields) == 0 && offset_of!(Load, tex) == 32);
+    assert!(offset_of!(Load, coord) == 40 && offset_of!(Load, lod) == 48);
+    assert!(offset_of!(Load, ms_index) == 56);
+    assert!(offset_of!(Load, components) == 64 && offset_of!(Load, compute) == 65);
     assert!(
         Kind::Ubo as u8 == 0
             && Kind::Workgroup as u8 == 1
@@ -141,11 +140,11 @@ const _: () = {
     assert!(offset_of!(Intrinsic, instr) == 0 && offset_of!(Intrinsic, slot) == 8);
     assert!(offset_of!(Intrinsic, offset) == 16 && offset_of!(Intrinsic, shape) == 24);
     assert!(offset_of!(Intrinsic, kind) == 26);
-    assert!(size_of::<Write>() == 32 && align_of::<Write>() == 8);
+    assert!(size_of::<Write>() == 40 && align_of::<Write>() == 8);
     assert!(offset_of!(Write, coord) == 0 && offset_of!(Write, lod) == 8);
-    assert!(offset_of!(Write, value) == 16 && offset_of!(Write, bits) == 24);
-    assert!(offset_of!(Write, dimension) == 25 && offset_of!(Write, integer) == 26);
-    assert!(offset_of!(Write, array) == 27);
+    assert!(offset_of!(Write, value) == 16 && offset_of!(Write, dimension) == 24);
+    assert!(offset_of!(Write, base) == 28 && offset_of!(Write, bits) == 32);
+    assert!(offset_of!(Write, array) == 33);
     assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, sample) == 0 && offset_of!(Ops, shape) == 8);
     assert!(offset_of!(Ops, bind) == 16 && offset_of!(Ops, rewrite) == 24);
@@ -156,22 +155,24 @@ const _: () = {
 };
 
 impl<'a> Lower<'a> {
-    fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
-        // SAFETY: Both entry points retain a disjoint writable diagnostic span.
+    pub(crate) fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
+        // SAFETY: Each stage retains a disjoint writable diagnostic span.
         unsafe { crate::pass_ffi::report(self.error, self.size, message) };
         self.failed.set(true);
         false
     }
 
+    pub(crate) fn format(&self, slot: u32) -> Option<&'static format::Format> {
+        self.formats
+            .and_then(|keys| keys.get(slot as usize))
+            .and_then(|&key| format::from_key(key))
+    }
+
     fn builder(&'a self, alu: Alu<'a>, slot: u32) -> Builder<'a> {
-        let index = slot as usize;
-        let format = self
-            .formats
-            .and_then(|keys| keys.get(index))
-            .and_then(|&key| format::from_key(key));
+        let format = self.format(slot);
         let swizzle = self
             .swizzles
-            .and_then(|values| values.get(index))
+            .and_then(|values| values.get(slot as usize))
             .copied()
             .unwrap_or(0);
         Builder {
@@ -222,13 +223,21 @@ impl<'a> Lower<'a> {
 }
 
 impl<'a> Load<'a> {
-    fn apply(&self, ctx: &Lower<'a>, b: Builder<'a>, ops: &Ops<'a>, key: Key, plan: Plan) {
+    fn apply(
+        &self,
+        ctx: &Lower<'a>,
+        b: Builder<'a>,
+        ops: &Ops<'a>,
+        key: Key,
+        plan: Plan,
+        op: Instruction,
+    ) {
         let shape = |value| {
             // SAFETY: All definitions passed here are live in this instruction's shader.
             unsafe { (ops.shape)(value) }
         };
-        ctx.bind(&plan, self.op.texture, || {
-            self.op.fetch()
+        ctx.bind(&plan, op.texture, || {
+            op.fetch()
                 && self.lod.is_some_and(|lod| {
                     let s = shape(lod);
                     s.components == 1 && s.bits == 32 && b.is_zero(lod)
@@ -285,8 +294,9 @@ impl<'a> Load<'a> {
 }
 
 fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Ops<'a>) -> bool {
-    let slot = load.op.texture;
-    let sampler = load.op.sampler;
+    let op = load.fields.decode();
+    let slot = op.texture;
+    let sampler = op.sampler;
     let builder = ctx.builder(alu, slot);
     let key = ctx
         .samplers
@@ -309,13 +319,17 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
         ms_index: load.ms_index,
         components: load.components,
     };
-    let (plan, value) = load.op.lower(
+    let (plan, value) = op.lower(
         bindings,
         sources,
         |coord| {
-            // SAFETY: Only a selected sampling operation reads the remaining
-            // original operands. The instruction is still linked and unmodified.
-            unsafe { (ops.sample)(builder, load.tex, key, coord) }.lower()
+            load.fields
+                .sample
+                .lower(builder, key, coord, |comparison, level, bias| {
+                    // SAFETY: Only a selected sampling operation reads the remaining
+                    // original operands. The instruction is still linked and unmodified.
+                    unsafe { (ops.sample)(builder.nir, load.tex, comparison, level, bias) }
+                })
         },
         |value| {
             // SAFETY: The definition was just emitted into this shader.
@@ -325,7 +339,7 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
     );
     let resize = match plan.action {
         Action::Tmu => {
-            load.apply(ctx, builder, ops, key, plan);
+            load.apply(ctx, builder, ops, key, plan, op);
             // The instruction was rewritten even if rounding failed later.
             return true;
         }
@@ -350,11 +364,7 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
             ));
         }
         Action::BadGather => {
-            let dimension = if load.op.dimension == THREE_D {
-                "3D"
-            } else {
-                "1D"
-            };
+            let dimension = if op.dimension == THREE_D { "3D" } else { "1D" };
             return ctx.fail(format_args!(
                 "texture {slot}: gather from a {dimension} texture is not supported"
             ));
@@ -362,7 +372,7 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
         Action::BadOperation => {
             return ctx.fail(format_args!(
                 "texture {slot}: texture operation {} is not supported",
-                load.opcode
+                load.fields.sample.opcode
             ));
         }
     };
@@ -421,7 +431,9 @@ impl<'a> Lower<'a> {
             // SAFETY: Only an ordinary bound store has SSA data to project.
             unsafe { (ops.write)(alu.nir, input.instr) }
         });
-        let integer = operands.as_ref().is_some_and(|v| v.integer);
+        let integer = operands
+            .as_ref()
+            .is_some_and(|v| tmu::integer_store(v.base));
         let bits = operands.as_ref().map_or(0, |v| v.bits);
         match tmu::store(self.render, subpass, format, integer, bits) {
             Store::Render => self.fail(format_args!(
@@ -455,7 +467,13 @@ impl<'a> Lower<'a> {
                     unsafe { (ops.convert)(alu.nir, src.value, matches!(action, Store::Integer)) }
                         .expect("Mesa returned null converting the texel value")
                 };
-                builder.write(src.coord, src.lod, value, src.dimension, src.array);
+                builder.write(
+                    src.coord,
+                    src.lod,
+                    value,
+                    tmu::dimension(src.dimension),
+                    src.array,
+                );
                 true
             }
         }

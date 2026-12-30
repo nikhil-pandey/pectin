@@ -604,11 +604,18 @@ extern "C" fn pectin_render_writes_memory(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_render_can_join(
     fixed: bool,
-    writes: bool,
+    vertex_read_only: bool,
+    fragment_read_only: bool,
     vertex: u32,
     fragment: u32,
 ) -> bool {
-    render::draw::can_join(fixed, writes, vertex, fragment)
+    render::draw::can_join(
+        fixed,
+        vertex_read_only,
+        fragment_read_only,
+        vertex,
+        fragment,
+    )
 }
 
 use crate::render::templates;

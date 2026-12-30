@@ -1,8 +1,8 @@
 //! Private, synchronously submitted buffers for the standalone GPU diagnostic.
-//! The native launcher owns the device and performs the signal-aware map probe.
+//! Device and backend storage stay stationary through the final mapping release.
 #![allow(
     unsafe_code,
-    reason = "The launcher lends a live mf_device and its backend owns the mapped allocations"
+    reason = "The device owns native Mesa records and its backend owns the mapped allocations"
 )]
 
 use crate::abi::{self, SubmitTfu};
@@ -14,16 +14,26 @@ use core::ptr::NonNull;
 pub use crate::job::Surface as Image;
 pub use crate::job::format::{BGRA8_UNORM, D24S8, D32F};
 pub use crate::job::{RASTER, UIF_XOR};
+pub use pectin_graphics_layout::image::Block;
 
+mod device;
 mod pipeline;
 mod render;
 
 pub use pipeline::{Compute, Pipeline};
 pub use render::{Depth, Draw, Index, Job, Stencil};
 
+/// Block sizes in the packet decoder's contiguous V3D ASTC format order.
+pub fn astc_blocks() -> [Block; 14] {
+    use pectin_graphics_layout::image::{block, format};
+    const _: () = assert!(format::ASTC_12X12 - format::ASTC_4X4 == 13);
+    core::array::from_fn(|i| block(format::ASTC_4X4 + i as u32))
+}
+
 pub struct Context {
     device: NonNull<abi::Device>,
     log: *mut c_void,
+    report_counters: bool,
 }
 
 // SAFETY: libc provides fallible storage with the alignment required for
@@ -53,19 +63,6 @@ pub struct Transfer<'a> {
 }
 
 impl Context {
-    /// # Safety
-    /// Supply the single diagnostic device returned by pectin_gpu_open and
-    /// keep it live until this context and its buffers are finished. The
-    /// backend must initialize private mappings and complete CPU/GPU cache
-    /// synchronization and all GPU accesses before returning from submit.
-    /// Lend the native stdout FILE for the lifetime of the context.
-    pub unsafe fn from_raw(device: *mut c_void, log: *mut c_void) -> Option<Self> {
-        Some(Self {
-            device: NonNull::new(device.cast())?,
-            log,
-        })
-    }
-
     pub fn as_ptr(&self) -> *mut c_void {
         self.device.as_ptr().cast()
     }

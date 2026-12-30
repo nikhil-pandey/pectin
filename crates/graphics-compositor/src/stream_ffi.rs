@@ -31,24 +31,62 @@ const _: () = {
 type Run = unsafe extern "C" fn(*const Op) -> bool;
 type Thread = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 static RING_BASE: AtomicPtr<u8> = AtomicPtr::new(null_mut());
+static WAKE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static PENDING_END: AtomicU64 = AtomicU64::new(0);
 
-// SAFETY: These signatures match stream_abi.c and stdlib.h. Lock and
-// semaphore storage is process-global and never relocated or destroyed.
+#[repr(C)]
+struct Locks {
+    record: *mut c_void,
+    state: *mut c_void,
+    done_lock: *mut c_void,
+    done: *mut c_void,
+}
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Locks>() == 32 && align_of::<Locks>() == 8);
+    assert!(offset_of!(Locks, record) == 0 && offset_of!(Locks, state) == 8);
+    assert!(offset_of!(Locks, done_lock) == 16 && offset_of!(Locks, done) == 24);
+};
+
+// SAFETY: stream_abi.c checks the LP64 layout and initializes the locks
+// for the life of the process. These signatures match stdlib.h, pthread.h,
+// os/lock.h, time.h and dispatch/semaphore.h or the Linux stream fixture.
 unsafe extern "C" {
+    #[link_name = "pectin_stream_locks"]
+    static LOCKS: Locks;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut u8;
-    safe fn pectin_stream_time() -> u64;
-    safe fn pectin_stream_record_lock();
-    fn pectin_stream_record_unlock();
-    safe fn pectin_stream_state_lock();
-    fn pectin_stream_state_unlock();
-    safe fn pectin_stream_done_lock();
-    fn pectin_stream_done_unlock();
-    fn pectin_stream_wait();
-    safe fn pectin_stream_notify();
-    fn pectin_stream_semaphore() -> bool;
-    fn pectin_stream_signal();
-    fn pectin_stream_sleep();
+    fn pthread_mutex_lock(lock: *mut c_void) -> i32;
+    fn pthread_mutex_unlock(lock: *mut c_void) -> i32;
+    fn pthread_cond_wait(cond: *mut c_void, lock: *mut c_void) -> i32;
+    fn pthread_cond_broadcast(cond: *mut c_void) -> i32;
+    #[cfg(target_vendor = "apple")]
+    fn os_unfair_lock_lock(lock: *mut c_void);
+    #[cfg(target_vendor = "apple")]
+    fn os_unfair_lock_unlock(lock: *mut c_void);
+    #[cfg(target_vendor = "apple")]
+    fn clock_gettime_nsec_np(clock: u32) -> u64;
+    #[cfg(not(target_vendor = "apple"))]
+    #[link_name = "pectin_stream_time"]
+    safe fn now_ns() -> u64;
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_stream_semaphore")]
+    fn dispatch_semaphore_create(value: isize) -> *mut c_void;
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_stream_signal")]
+    fn dispatch_semaphore_signal(semaphore: *mut c_void) -> isize;
+    #[cfg(target_vendor = "apple")]
+    fn dispatch_semaphore_wait(semaphore: *mut c_void, deadline: u64) -> isize;
+    #[cfg(not(target_vendor = "apple"))]
+    fn pectin_stream_sleep(semaphore: *mut c_void);
+}
+
+// The fixture's os/lock.h uses pthread mutexes for both unfair locks.
+#[cfg(not(target_vendor = "apple"))]
+use {pthread_mutex_lock as os_unfair_lock_lock, pthread_mutex_unlock as os_unfair_lock_unlock};
+
+#[cfg(target_vendor = "apple")]
+fn now_ns() -> u64 {
+    const CLOCK_UPTIME_RAW: u32 = 8;
+    // SAFETY: The native adapter checks this clock ID against the SDK.
+    unsafe { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
 }
 
 fn pause() {
@@ -72,14 +110,14 @@ fn wake() {
     if wake_needed() {
         // SAFETY: Only the worker can set ASLEEP, after semaphore creation.
         unsafe {
-            pectin_stream_signal();
+            dispatch_semaphore_signal(WAKE.load(Relaxed));
         }
     }
 }
 
 fn idle(tail: u64) {
-    let start = pectin_stream_time();
-    while pectin_stream_time().wrapping_sub(start) < IDLE_NS {
+    let start = now_ns();
+    while now_ns().wrapping_sub(start) < IDLE_NS {
         for _ in 0..16 {
             if HEAD.0.load(Acquire) != tail {
                 return;
@@ -90,7 +128,11 @@ fn idle(tail: u64) {
     if should_sleep(tail) {
         // SAFETY: Only the worker calls idle, after semaphore creation.
         unsafe {
-            pectin_stream_sleep();
+            let wake = WAKE.load(Relaxed);
+            #[cfg(target_vendor = "apple")]
+            dispatch_semaphore_wait(wake, u64::MAX); // DISPATCH_TIME_FOREVER
+            #[cfg(not(target_vendor = "apple"))]
+            pectin_stream_sleep(wake);
         }
     }
 }
@@ -114,10 +156,13 @@ impl Consumer {
         self.tail = self.tail.wrapping_add(size.into());
         TAIL.0.store(self.tail, SeqCst);
         if WAITING.load(SeqCst) != 0 {
-            pectin_stream_done_lock();
-            pectin_stream_notify();
-            // SAFETY: This thread holds done_lock.
-            unsafe { pectin_stream_done_unlock() };
+            // SAFETY: The condition and its mutex live for the process.
+            // Hold the same mutex as wait_until across the broadcast.
+            unsafe {
+                pthread_mutex_lock(LOCKS.done_lock);
+                pthread_cond_broadcast(LOCKS.done);
+                pthread_mutex_unlock(LOCKS.done_lock);
+            }
         }
     }
 
@@ -144,7 +189,11 @@ impl Consumer {
                 }
                 pause();
             }
-            pectin_stream_state_lock();
+            // SAFETY: The worker released the native state lock in finish
+            // before acquiring another record.
+            unsafe {
+                os_unfair_lock_lock(LOCKS.state);
+            }
             return Record { op, size, kind };
         }
     }
@@ -154,7 +203,9 @@ impl Consumer {
     /// Relinquish all payload access before allowing the tail to advance.
     unsafe fn finish(&mut self, size: u32, done: bool) {
         // SAFETY: acquire returned with the state lock held.
-        unsafe { pectin_stream_state_unlock() };
+        unsafe {
+            os_unfair_lock_unlock(LOCKS.state);
+        }
         if done {
             self.advance(size);
         } else {
@@ -172,7 +223,9 @@ unsafe fn create_ring() -> bool {
     let base = unsafe { aligned_alloc(16384, RING as usize) };
     RING_BASE.store(base, Relaxed);
     // SAFETY: Only this once callback creates the semaphore, before use.
-    unsafe { pectin_stream_semaphore() && !base.is_null() }
+    let wake = unsafe { dispatch_semaphore_create(0) };
+    WAKE.store(wake, Relaxed);
+    !wake.is_null() && !base.is_null()
 }
 
 fn position() -> u64 {
@@ -204,25 +257,28 @@ fn wait_until(position: u64) {
     }
     AWAITED.fetch_max(position, SeqCst);
     wake();
-    let start = pectin_stream_time();
-    while pectin_stream_time().wrapping_sub(start) < WAIT_NS {
+    let start = now_ns();
+    while now_ns().wrapping_sub(start) < WAIT_NS {
         if TAIL.0.load(Acquire) >= position {
             return;
         }
         pause();
     }
-    pectin_stream_done_lock();
+    // SAFETY: done_lock is statically initialized before any waiter.
+    unsafe {
+        pthread_mutex_lock(LOCKS.done_lock);
+    }
     WAITING.fetch_add(1, SeqCst);
     while TAIL.0.load(SeqCst) < position {
         // SAFETY: done_lock is held and the wait reacquires it before returning.
         unsafe {
-            pectin_stream_wait();
+            pthread_cond_wait(LOCKS.done, LOCKS.done_lock);
         }
     }
     WAITING.fetch_sub(1, SeqCst);
     // SAFETY: This thread still owns done_lock, including after a wait.
     unsafe {
-        pectin_stream_done_unlock();
+        pthread_mutex_unlock(LOCKS.done_lock);
     }
 }
 
@@ -271,7 +327,9 @@ exports! {
         let Some(size) = record_size(bytes) else {
             return null_mut();
         };
-        pectin_stream_record_lock();
+        // SAFETY: The caller has no outstanding reservation. A successful
+        // reservation holds this native lock until the matching end call.
+        unsafe { os_unfair_lock_lock(LOCKS.record); }
         let mut at = HEAD.0.load(Relaxed);
         let skip = padding(at, size);
         if skip != 0 {
@@ -313,7 +371,7 @@ exports! {
     unsafe extern "C" fn mf_stream_end(signal: bool) {
         HEAD.0.store(PENDING_END.load(Relaxed), SeqCst);
         // SAFETY: The matching reservation acquired the record lock.
-        unsafe { pectin_stream_record_unlock(); }
+        unsafe { os_unfair_lock_unlock(LOCKS.record); }
         if signal {
             wake();
         }
@@ -321,7 +379,8 @@ exports! {
     extern "C" fn mf_stream_lock() {
         if !on_worker() {
             LOOKING.fetch_add(1, SeqCst);
-            pectin_stream_state_lock();
+            // SAFETY: The state lock remains live until process exit.
+            unsafe { os_unfair_lock_lock(LOCKS.state); }
             LOOKING.fetch_sub(1, SeqCst);
         }
     }
@@ -330,7 +389,7 @@ exports! {
     unsafe extern "C" fn mf_stream_unlock() {
         if !on_worker() {
             // SAFETY: This thread owns the state lock until this release.
-            unsafe { pectin_stream_state_unlock(); }
+            unsafe { os_unfair_lock_unlock(LOCKS.state); }
         }
     }
 }
