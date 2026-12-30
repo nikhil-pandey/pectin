@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`02acd31`](#shared-jobs-and-render-pass-state) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`52f6c4d`](#fan-startup-and-registry-reports) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,7 +58,7 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
 | Rust workspace | 54 packages and 655 Rust files, including tests |
-| Local builds | [Linux ARM64](#shared-jobs-and-render-pass-state) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Local builds | [Linux ARM64](#fan-startup-and-registry-reports) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [456 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 416. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -79,7 +79,7 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 5–8 | V3D shader traversal, timing and cache teardown, AIR translation and shader lifetime, visible functions, bindings and control flow, compute variants, timing, shared texture binding and transfers, render state, bounds, uploads, pass creation and admission, buffer reuse, pipeline lifetimes, variant selection and vertex reuse, sampler and attachment plans, deferred copies, compositor entries and setup, client textures, draws, mapped writes, pipeline compilation, clears, flush timing, blur, pooled targets and recovery, GPU diagnostic buffers and transfers | Remaining [compiler and compositor logic](rust-native-audit.md), GPU and WindowServer workloads |
 | 9 | Host and EL1 A76 instruction selection, EL1 and EL2, kept slots, scalar transfers, flags, rounding, floating-point operands, IRQ ownership and Rosetta hook | Live exception paths and translated applications |
 | 10 | [Nine native files moved](#phase-10-native-adapters) into five crates | Check remaining consumers of headers and fragments |
-| 11–12 | Fan polling, sensors, shared RTC and display mailbox channel, calendar writes, battery reports, button sampling and HID events, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
+| 11–12 | Fan startup, PWM polling and registry reports, sensors, shared RTC and display mailbox channel, calendar writes, battery reports, button sampling and HID events, load and rail sampling, LED, identity, RP1 mappings, shared tree reader and firmware replies | [Firmware and power](rust-driver-audit.md#firmware-power-and-expansion), interrupts and register ownership |
 | 13–15 | GPIO events, header buses, target discovery, serial policy, NVRAM, journals, kernel runtime, USB, Ethernet PHY polling and Bluetooth startup records | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | Camera including [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, buffer checks and clock recovery, both HEVC address mapping passes | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe initialization, administration, host memory, polling, requests, completion, shutdown and trim, SD initialization, tuning, recovery, partition reads, raw and mapped I/O | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
@@ -142,8 +142,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       [x18 compiler warning](issues/open/082-reserved-register.md) alongside object inspection.
 - [x] Compare both GPT copies at fixed UUIDs and validate interrupted image writes. Preserve consent, parent
       cancellation and independent verification. See [host checks](rust-host-tools.md#partition-layout).
-- [x] Port fan polling, shared temperature hysteresis, GPIO event counts and collection. Run the governor and
-      rail workloads directly in Rust. Keep four fan exports out of the kernel.
+- [x] Move fan startup, shared temperature hysteresis, polling and registry reports into Rust.
+- [x] Port GPIO event counts and collection. Run the governor and rail workloads directly in Rust.
+- [x] Keep four comparison-only fan exports out of the kernel.
 - [x] Move scalar and complex floating-point operand selection and compare both CPU implementations.
 - [x] Compare Metal attachment selection, initial store and resolve actions, sample counts and render bounds.
       See [the file map and run evidence](#partition-maps-render-attachments-and-driver-events).
@@ -399,7 +400,7 @@ flowchart TD
     Native --> Resources["Remaining shared headers<br/>and component resources"]
 
     Pectin --> Fan["11 · Rust fan policy<br/>Host verified and linked"]
-    Fan --> FanPoll["11 · Polling and shared thermal hysteresis"]
+    Fan --> FanPoll["11 · Startup, polling and telemetry"]
     FanPoll --> Code
     Fan --> RTC["11 · RTC policy and direct Rust firmware tests"]
     RTC --> ClockWrites["11 · RTC frame exchange and write history"]
@@ -902,6 +903,8 @@ flowchart TD
     Drivers --> FanDriver[RP1 fan driver]
     FanDriver --> FanPolicy[Fan control and RPM requests]
     FanDriver --> PollSample[Temperature validity and PWM update decision]
+    FanDriver --> FanStart[Connector routing and PWM probe decisions]
+    FanDriver --> FanReport[Registry values from a locked snapshot]
     PollSample --> ClockGuard[Clock hysteresis]
     Mailbox --> ClockGuard
     FanPolicy --> FanTrips[Thermal trips and hysteresis]
@@ -1383,7 +1386,7 @@ flowchart TD
     class ClockHistory,PhyEvents,BootReply,HcdRecord,Deallocate,CardPower,CardRecovery integrated
     class Personal,StationReports,EncoderPlan,SamplerId,EncoderGeometry,DrawRoom,BlurCopy,BlurCrop integrated
     class HalfUses,IdentityDigest integrated
-    class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm integrated
+    class FanPolicy,FanTrips,FanRange,FanFilter,FanPwm,FanStart,FanReport integrated
     class DriveGpt,FloatInputs,PollSample,ClockGuard,GpioEvents,RenderAttachments integrated
     class RtcTime,RtcStart,RtcBattery,RtcFrames integrated
     class Governor,Rates,TimeAtRate,Rails,Button,Key integrated
@@ -2634,10 +2637,10 @@ the optional Intel slice and physical Pi checks.
 
 The [RP1 driver](../drivers/sensors/fan_rp1.cpp) calls the [Rust policy](../crates/driver-sensors/src/fan.rs)
 through [fan_policy.hpp](../crates/driver-sensors/native/fan_policy.hpp). The original
-[fan_control.hpp](../drivers/sensors/fan_control.hpp) at `0fb2d79` remains a test reference. The C++ driver still
-owns discovery, register access, locking and IORegistry publication. It passes the shared
-[clock policy](../platform/bcm2712/clock_policy.hpp) decision to Rust, which updates the throttle state only
-on valid temperature samples.
+[fan_control.hpp](../drivers/sensors/fan_control.hpp) at `0fb2d79` remains a test reference.
+The [sensor crate](../crates/driver-sensors/README.md) discovers the connector, plans the mappings,
+shares [clock hysteresis](../crates/platform-firmware/src/lib.rs) with the mailbox and computes registry
+values. C++ owns register access, locks, the worker thread and IOKit property setters.
 
 | C++ unit in `fan_control.hpp` | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -5244,6 +5247,22 @@ All three Bazel profiles built 378 targets each. Both Rust scans covered 116 uni
 links and four [partial Darwin renderer links](#pipeline-workers-and-graphics-tracing) passed. Both
 installer keys read 1,284 files. No application, fixture or Pi workload ran. The compiler still builds
 from its original C file. A matching object from a trial source split alone cannot close that row.
+
+### Fan startup and registry reports
+
+**December 30, 2026 · Linux ARM64 through `52f6c4d`.** [Startup](../crates/driver-sensors/src/fan.rs)
+requests full cooling before the PWM probe and restores it on an invalid reading or failed worker launch.
+It calls [page coverage](../crates/kernel-io-pages/src/lib.rs) in Rust. The [RP1 adapter](../drivers/sensors/fan_rp1.cpp)
+keeps the shared clock interlock, register order and delays. The worker writes duty under the fan lock and
+reports from a copy after unlocking. The retained C++ fixture still checks PWM rounding and the
+[direct cases](../crates/driver-sensors/src/fan/tests.rs) cover all four levels.
+
+Both synthetic drivers selected 416 [project names](rust-ffi.md#current-interfaces). Code occupied 514,692
+and 514,852 bytes with diagnostics off and on. All 38 freestanding and 378 targets in each of three host
+profiles built. The [compiler](../crates/graphics-compiler/src/compiler/pipeline.rs) at `73582de` also moved
+bitcode dump selection and atomic numbering into Rust. Native file creation retains the exclusive Darwin
+open mode. All 30 fixture links and four partial renderer links passed. No workloads ran. Check the electrical
+probe, automatic curve, missing tachometer and manual release on the reference Pi during final verification.
 
 ### Remaining native work and hardware gates
 

@@ -103,7 +103,9 @@ The table already counts these functions.
   reads counters, requests clocks and publishes the samples. Check the 14-rail snapshot under load.
   [PollState](../crates/driver-sensors/src/fan.rs) handles invalid temperatures, filtering, immediate duty
   changes and rate limiting. It shares [clock hysteresis](../crates/platform-firmware/src/lib.rs) directly with
-  the mailbox. [The driver](../drivers/sensors/fan_rp1.cpp) serializes updates, reads the tachometer and
+  the mailbox. [Startup and reporting](../crates/driver-sensors/README.md) now plan the five RP1 mappings,
+  select full cooling on probe failure and compute the registry values from a locked snapshot.
+  [The driver](../drivers/sensors/fan_rp1.cpp) serializes updates, reads the tachometer and
   writes PWM. On hardware compare clock changes, temperature, RPM and manual control together, including a
   missing tachometer. [Direct governor cases](../crates/driver-power/src/tests.rs) complement the native fixtures.
 - **GPIO and buses.** [Rust](../crates/driver-gpio/src/events.rs) counts rising and falling edges with saturation

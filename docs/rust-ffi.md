@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `52f6c4d`.** Both driver sets expose 456 names. Both synthetic
+links select 415 functions and one data symbol with 630 direct branches. The [fan driver](../crates/driver-sensors/)
+replaced `pectin_fan_{emergency,pwm_ticks,range_ready}` with `pectin_fan_{start,worker_failed,publish}`.
+It no longer imports `pectin_iokit_covering`. The Rust controller calls the page library directly before
+passing ranges to the native mapper. The 47-unit driver scan still flags only the four keystore candidates
+discussed [below](#driver-callback-tables).
+
 **December 30, 2026 · Linux ARM64 through `02acd31`.** The [two renderer slices](rust-migration.md#shared-jobs-and-render-pass-state)
 each define 165 project names. The compiler imports 56 `pectin_*` functions and the Metal device imports
 92. Both 116-unit direct Rust scans and both [cross-file checks](#cross-file-callbacks) found zero pairs.
