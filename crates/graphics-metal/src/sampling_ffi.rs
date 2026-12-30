@@ -5,8 +5,8 @@
 )]
 
 use crate::sampling::{
-    Binding, Filter, Level, Samples, Sampling, Source, Storage, SurfaceLevels, Texture, Vertex,
-    View,
+    Binding, Filter, Level, Mirror, MirrorPlan, MirrorSource, Samples, Sampling, Source, Storage,
+    SurfaceLevels, Texture, Vertex, View,
 };
 use core::mem::{MaybeUninit, offset_of};
 
@@ -26,6 +26,22 @@ const _: () = {
     assert!(offset_of!(Binding, level_pitch) == 104 && offset_of!(Binding, generation) == 168);
     assert!(offset_of!(Binding, gpu_clean) == 176 && offset_of!(Binding, no_post_sync) == 177);
     assert!(offset_of!(Binding, owned_bo) == 178 && offset_of!(Binding, surface_id) == 180);
+    assert!(size_of::<MirrorSource>() == 48 && align_of::<MirrorSource>() == 8);
+    assert!(offset_of!(MirrorSource, pitch) == 0 && offset_of!(MirrorSource, height) == 8);
+    assert!(offset_of!(MirrorSource, capacity) == 16 && offset_of!(MirrorSource, depth) == 24);
+    assert!(offset_of!(MirrorSource, images) == 32 && offset_of!(MirrorSource, kind) == 40);
+    assert!(
+        offset_of!(MirrorSource, block_height) == 41 && offset_of!(MirrorSource, contents) == 42
+    );
+    assert!(offset_of!(MirrorSource, imported) == 43 && offset_of!(MirrorSource, parent) == 44);
+    assert!(offset_of!(MirrorSource, backed) == 45 && offset_of!(MirrorSource, connected) == 46);
+    assert!(offset_of!(MirrorSource, allocated) == 47);
+    assert!(size_of::<MirrorPlan>() == 16 && align_of::<MirrorPlan>() == 8);
+    assert!(offset_of!(MirrorPlan, bytes) == 0 && offset_of!(MirrorPlan, host) == 8);
+    assert!(offset_of!(MirrorPlan, allocate) == 9);
+    assert!(size_of::<Mirror>() == 16 && align_of::<Mirror>() == 8);
+    assert!(offset_of!(Mirror, handle) == 0 && offset_of!(Mirror, va) == 4);
+    assert!(offset_of!(Mirror, generation) == 8);
     assert!(size_of::<View>() == 136 && align_of::<View>() == 8);
     assert!(offset_of!(View, storage) == 0 && offset_of!(View, parent_offset) == 56);
     assert!(offset_of!(View, pixel) == 64 && offset_of!(View, depth) == 72);
@@ -93,6 +109,26 @@ extern "C" fn pectin_metal_level(
     };
     out.write(level);
     true
+}
+
+// SAFETY: Unique native/sampling.h entry borrowing the immutable source
+// snapshot for this call only. No native operations run under this borrow.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_mirror_plan(source: &MirrorSource, upload: bool) -> MirrorPlan {
+    source.plan(upload)
+}
+
+/// # Safety
+/// Lend one initialized, exclusive compiler slot and either a separate
+/// immutable generation on the stack for sampling or NULL for upload.
+// SAFETY: Sole native/sampling.h definition for binding the mirror.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_bind_mirror(
+    image: &mut Binding,
+    mirror: Mirror,
+    current: Option<&u64>,
+) -> bool {
+    mirror.bind(image, current)
 }
 
 /// # Safety

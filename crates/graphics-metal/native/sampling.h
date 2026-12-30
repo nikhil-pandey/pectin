@@ -110,6 +110,40 @@ _Static_assert(sizeof(PectinTextureView) == 136 && _Alignof(PectinTextureView) =
                offsetof(PectinTextureView, mirrored) == 133,
                "Metal texture view");
 
+typedef struct {
+    size_t pitch, height, capacity, depth, images;
+    uint8_t kind, block_height;
+    bool contents, imported, parent, backed, connected, allocated;
+} PectinMirrorSource;
+typedef struct {
+    size_t bytes;
+    bool host, allocate;
+} PectinMirrorPlan;
+typedef struct {
+    uint32_t handle, va;
+    uint64_t generation;
+} PectinTextureMirror;
+
+_Static_assert(sizeof(PectinMirrorSource) == 48 && _Alignof(PectinMirrorSource) == 8 &&
+               offsetof(PectinMirrorSource, pitch) == 0 && offsetof(PectinMirrorSource, height) == 8 &&
+               offsetof(PectinMirrorSource, capacity) == 16 && offsetof(PectinMirrorSource, depth) == 24 &&
+               offsetof(PectinMirrorSource, images) == 32 && offsetof(PectinMirrorSource, kind) == 40 &&
+               offsetof(PectinMirrorSource, block_height) == 41 && offsetof(PectinMirrorSource, contents) == 42 &&
+               offsetof(PectinMirrorSource, imported) == 43 && offsetof(PectinMirrorSource, parent) == 44 &&
+               offsetof(PectinMirrorSource, backed) == 45 && offsetof(PectinMirrorSource, connected) == 46 &&
+               offsetof(PectinMirrorSource, allocated) == 47, "Metal mirror source");
+_Static_assert(sizeof(PectinMirrorPlan) == 16 && _Alignof(PectinMirrorPlan) == 8 &&
+               offsetof(PectinMirrorPlan, bytes) == 0 && offsetof(PectinMirrorPlan, host) == 8 &&
+               offsetof(PectinMirrorPlan, allocate) == 9, "Metal mirror plan");
+_Static_assert(sizeof(PectinTextureMirror) == 16 && _Alignof(PectinTextureMirror) == 8 &&
+               offsetof(PectinTextureMirror, handle) == 0 && offsetof(PectinTextureMirror, va) == 4 &&
+               offsetof(PectinTextureMirror, generation) == 8, "Metal texture mirror");
+
+// Probe host eligibility before flushing. For uploads, zero bytes rejects the request.
+PectinMirrorPlan pectin_metal_mirror_plan(const PectinMirrorSource *, bool upload);
+// Lend the exclusive initialized slot and a separate generation for read-only
+// sampling. A NULL generation publishes the uploaded mapping alone.
+bool pectin_metal_bind_mirror(struct mfcs_texture *, PectinTextureMirror, const uint64_t *current);
 // False means that a compute view of format 543 lacks its x420 plane.
 bool pectin_metal_bind_texture(const PectinTextureView *, struct mfcs_texture *);
 // Failed lookup leaves the level unchanged.

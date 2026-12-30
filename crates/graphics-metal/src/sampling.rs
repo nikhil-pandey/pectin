@@ -112,6 +112,89 @@ pub(crate) struct Binding {
     pub surface_id: u32,
 }
 
+fn image_count(kind: u8, depth: usize, images: usize) -> usize {
+    // At level zero only 3D textures use their depth as the image count.
+    if kind == 4 { depth } else { images }.max(1)
+}
+
+#[repr(C)]
+pub(crate) struct MirrorSource {
+    pub pitch: usize,
+    pub height: usize,
+    pub capacity: usize,
+    pub depth: usize,
+    pub images: usize,
+    pub kind: u8,
+    pub block_height: u8,
+    pub contents: bool,
+    pub imported: bool,
+    pub parent: bool,
+    pub backed: bool,
+    pub connected: bool,
+    pub allocated: bool,
+}
+
+#[derive(Default)]
+#[repr(C)]
+pub(crate) struct MirrorPlan {
+    pub bytes: usize,
+    pub host: bool,
+    pub allocate: bool,
+}
+
+impl MirrorSource {
+    pub(crate) fn plan(&self, upload: bool) -> MirrorPlan {
+        // WindowServer can reuse a current mirror before flushing. Only
+        // uploads need the device connection and a single image that fits.
+        let mut plan = MirrorPlan {
+            host: self.contents && !self.imported && !self.parent && !self.backed,
+            ..MirrorPlan::default()
+        };
+        if !upload
+            || !plan.host
+            || !self.connected
+            || image_count(self.kind, self.depth, self.images) > 1
+            || self.block_height == 0
+        {
+            return plan;
+        }
+        let rows = self.height.div_ceil(usize::from(self.block_height));
+        let bytes = self.pitch.wrapping_mul(rows);
+        if bytes != 0 && bytes <= self.capacity {
+            plan.bytes = bytes;
+            plan.allocate = !self.allocated;
+        }
+        plan
+    }
+}
+
+#[repr(C)]
+pub(crate) struct Mirror {
+    pub handle: u32,
+    pub va: u32,
+    pub generation: u64,
+}
+
+impl Mirror {
+    pub(crate) fn bind(self, image: &mut Binding, current: Option<&u64>) -> bool {
+        // An upload supplies only the mapping. Sampling additionally needs
+        // the generation check, even immediately after a successful upload.
+        if current.is_some_and(|&generation| self.handle == 0 || self.generation != generation) {
+            return false;
+        }
+        image.handle = self.handle;
+        image.va = self.va;
+        image.offset = 0;
+        if current.is_some() {
+            image.generation = self.generation;
+            image.no_post_sync = 1;
+            image.owned_bo = 1;
+            image.gpu_clean = 1;
+        }
+        true
+    }
+}
+
 #[repr(C)]
 pub(crate) struct View<'a> {
     pub storage: Storage<'a>,
@@ -155,12 +238,7 @@ impl View<'_> {
         image.surface_id = self.surface_id;
         image.swizzle = self.swizzle;
         image.kind = self.kind;
-        let images = if self.kind == 4 {
-            self.depth
-        } else {
-            self.images
-        };
-        image.layers = images.max(1) as u32;
+        image.layers = image_count(self.kind, self.depth, self.images) as u32;
         if !self.mirrored && !self.parent {
             image.generation = self.generation;
             image.owned_bo = u8::from(

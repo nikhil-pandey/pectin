@@ -6572,16 +6572,48 @@ static NSUInteger rv_lvl_w(PectinV3DTexture *t, NSUInteger level) {
  * These kernels run from QuartzCore's AIR (rv_ws_air_cs_make, the function's library name and
  * constants); a compute kernel is never executed on the CPU. */
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static PectinMirrorPlan rv_cs_mirror_plan(PectinV3DTexture *t, bool upload) {
+    PectinMirrorSource source = {
+        .contents = t->_contents != NULL, .imported = t->_iosurface != NULL,
+        .parent = t->_parentBuf != nil, .backed = t->_boHandle != 0,
+    };
+    if (upload) {
+        source.pitch = t->_pitch;
+        source.height = t->_height;
+        source.capacity = t->_bytesLen;
+        source.depth = t->_rvDepth;
+        source.images = t->_rvImgs;
+        source.kind = t->_rvKind;
+        source.block_height = pectin_block(t->_pixelFormat).height;
+        source.connected = gDev.conn != 0;
+        source.allocated = t->_csMirH != 0;
+    }
+    return pectin_metal_mirror_plan(&source, upload);
+}
+static PectinTextureMirror rv_cs_uploaded_mirror(PectinV3DTexture *t) {
+    return (PectinTextureMirror){t->_csMirH, t->_csMirVa, t->_csMirGen};
+}
+#endif
+
 /* A texture an AIR compute kernel binds that lives in host memory only (no BO, IOSurface or
  * buffer behind it - WindowServer keeps textures under 64x64 there, which includes CoreImage's
  * small blur intermediates): a GPU mirror BO kept on the texture, refreshed from the contents
  * before the dispatch and copied back after it (the kernel may write it). */
 static BOOL rv_cs_tex_mirror(struct mfcs_texture *mt, PectinV3DTexture *t) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!t || !t->_contents || t->_iosurface || t->_parentBuf || t->_boHandle || !gDev.conn) return NO;
     if (rv_tex_imgs(t, 0) > 1) return NO;   /* textures of several images always have a BO */
     const NSUInteger len = t->_pitch * pectin_blocks(t->_height, pectin_block(t->_pixelFormat).height);
     if (!len || len > t->_bytesLen) return NO;
     if (!t->_csMirH) {
+#else
+    if (!t) return NO;
+    const PectinMirrorPlan plan = rv_cs_mirror_plan(t, true);
+    const NSUInteger len = plan.bytes;
+    if (!len) return NO;
+    if (plan.allocate) {
+#endif
         uint64_t in1 = len, out3[3] = {0, 0, 0};
         uint32_t oc = 3;
         if (IOConnectCallScalarMethod(gDev.conn, 2 /* CREATE_BO */, &in1, 1, out3, &oc) != KERN_SUCCESS || !out3[0]) return NO;
@@ -6601,14 +6633,19 @@ static BOOL rv_cs_tex_mirror(struct mfcs_texture *mt, PectinV3DTexture *t) {
     memcpy(t->_csMirMap, t->_contents, len);
     uint64_t sh = t->_csMirH; IOConnectCallScalarMethod(gDev.conn, 7 /* sync for the GPU */, &sh, 1, NULL, NULL);
     t->_csMirGen = rv_tex_gen(t);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     mt->handle = t->_csMirH;
     mt->va = t->_csMirVa;
     mt->offset = 0;
     return YES;
+#else
+    return pectin_metal_bind_mirror(mt, rv_cs_uploaded_mirror(t), NULL);
+#endif
 }
 /* For a pass that only reads the texture: the mirror as it is, if the texture has not changed since.
  * Only an upload or a compute dispatch writes it, and both wait for the passes that read it. */
 static BOOL rv_cs_tex_mirrored(struct mfcs_texture *mt, PectinV3DTexture *t) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!t->_csMirH || t->_csMirGen != rv_tex_gen(t)) return NO;
     mt->handle = t->_csMirH;
     mt->va = t->_csMirVa;
@@ -6616,6 +6653,12 @@ static BOOL rv_cs_tex_mirrored(struct mfcs_texture *mt, PectinV3DTexture *t) {
     mt->gen = t->_csMirGen;
     mt->gpu_clean = mt->owned_bo = mt->no_post_sync = 1;
     return YES;
+#else
+    const PectinTextureMirror mirror = rv_cs_uploaded_mirror(t);
+    // Only an existing mirror needs a generation read, which can update the texture.
+    const uint64_t current = mirror.handle ? rv_tex_gen(t) : 0;
+    return pectin_metal_bind_mirror(mt, mirror, &current);
+#endif
 }
 static void rv_cs_tex_writeback(PectinV3DTexture *t) {
     if (!t || !t->_csMirMap || !t->_contents) return;
@@ -16059,7 +16102,11 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                 }
                 rv_app_shader_tex(&sb->textures[i], t, &mir);
                 if (!sb->textures[i].handle) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
                     if (!t->_contents || t->_iosurface || t->_parentBuf || t->_boHandle) {
+#else
+                    if (!rv_cs_mirror_plan(t, false).host) {
+#endif
                         bad = "texture without GPU memory";
                         break;
                     }

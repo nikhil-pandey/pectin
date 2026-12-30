@@ -92,6 +92,12 @@ the surface seed. Compute binds mip chains except on host mirrors and requires t
 Render binds chains only for textures with a backing handle and no parent buffer or IOSurface. It keeps
 the full attachment pitch until the shader selects a depth or stencil plane.
 
+The [mirror plan](native/sampling.h) checks host memory eligibility before WindowServer flushes. A current
+mirror can be sampled immediately. An upload checks the device connection, single image and block-row byte count.
+Objective-C allocates or reuses the mapping, waits for readers, copies and synchronizes the bytes, then records
+the generation. Rust publishes only the mapping for compute. WindowServer checks the generation again before
+marking a read-only mirror clean and owned, including immediately after uploading it.
+
 The [draw adapter](src/sampling_ffi.rs) checks all three validity bytes before borrowing any vertex in
 a triangle. The first triangle of greatest absolute area sets the scale. Its denser axis drives both
 minification and mip selection. The [arithmetic adapter](src/math_ffi.rs) keeps the original libSystem
