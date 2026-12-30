@@ -38,6 +38,10 @@ const _: () = {
 };
 
 impl Color {
+    pub(crate) fn buffer(&self) -> *mut pectin_graphics_layout::transfer::Buffer {
+        self.surface.bo
+    }
+
     pub(crate) fn stored(&self) -> bool {
         !self.surface.bo.is_null() && self.store
     }

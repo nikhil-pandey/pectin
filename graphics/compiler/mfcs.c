@@ -5906,8 +5906,8 @@ struct shadow_cache_ent {
    struct mf_surface dst;
 };
 
-/* Rust borrows the initialized metadata up to, but excluding, the native surface. */
-_Static_assert(_Alignof(struct shadow_cache_ent) == 8 &&
+/* The locked Rust cache owns the tiled destination and its metadata. */
+_Static_assert(sizeof(struct shadow_cache_ent) == 584 && _Alignof(struct shadow_cache_ent) == 8 &&
                offsetof(struct shadow_cache_ent, key) == 0 && offsetof(struct shadow_cache_ent, lru_tick) == 152 &&
                offsetof(struct shadow_cache_ent, surface_id) == 160 && offsetof(struct shadow_cache_ent, dirty_levels) == 164 &&
                offsetof(struct shadow_cache_ent, pins) == 168 && offsetof(struct shadow_cache_ent, valid) == 172 &&
@@ -5916,7 +5916,7 @@ _Static_assert(_Alignof(struct shadow_cache_ent) == 8 &&
                offsetof(struct shadow_cache_ent, mt.slice[0].width) == 188 &&
                offsetof(struct shadow_cache_ent, mt.slice[0].height) == 192 &&
                sizeof(((struct mf_miptree *)0)->slice[0]) == 24 && offsetof(struct shadow_cache_ent, dst) == 544,
-               "Rust shadow cache entry prefix");
+               "Rust shadow cache entry");
 
 static struct shadow_cache_ent *g_shadow_cache[RP_SHADOW_CACHE_MAX];
 static uint32_t g_shadow_cache_n = 0;
@@ -5962,6 +5962,7 @@ shadow_cache_clear_locked(void)
 }
 #endif
 
+#if 0 /* Rust snapshots live cache entries before applying the removal plan. */
 static void
 shadow_cache_slots_locked(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX])
 {
@@ -5974,7 +5975,6 @@ shadow_cache_slots_locked(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX])
    }
 }
 
-#if 0 /* Rust applies the removal plan directly to the locked table. */
 static void
 shadow_cache_remove_locked(struct pectin_shadow_removals plan)
 {
@@ -6017,16 +6017,10 @@ rp_buffer_destroy(struct mf_bo *bo)
 }
 #endif
 
-static struct mf_bo *
-shadow_buffer(struct shadow_cache_ent *entry)
-{
-   return entry->dst.bo;
-}
-
 static const struct pectin_cache_ops rp_cache_ops = {
    .entries = &g_shadow_cache, .count = &g_shadow_cache_n, .bytes = &g_shadow_cache_bytes,
    .pool = &g_rp_bo_pool, .pooled = &g_rp_bo_pool_n, .ready = &g_ok,
-   .device = &g_dev, .buffer = shadow_buffer, .free = free, .slots = shadow_cache_slots_locked,
+   .device = &g_dev, .free = free,
 };
 
 static void
@@ -6929,6 +6923,7 @@ static struct pectin_cache_targets
 rp_cache_targets(void *pass)
 {
    const struct mfrp_pass *ps = pass;
+#if 0 /* Rust gathers bound color handles before the first invalidation. */
    struct pectin_cache_targets targets = {.sid = ps->output.sid};
    _Static_assert(ARRAY_SIZE(ps->rts) == ARRAY_SIZE(targets.handles), "render color slots");
    for (uint32_t i = 0; i < ps->nrt; i++) {
@@ -6938,6 +6933,9 @@ rp_cache_targets(void *pass)
       }
    }
    return targets;
+#else
+   return (struct pectin_cache_targets){&ps->rts, ps->nrt, ps->output.sid};
+#endif
 }
 
 static bool

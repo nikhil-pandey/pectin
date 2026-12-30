@@ -23,9 +23,7 @@ pub(crate) struct Ops {
     pooled: *mut u32,
     ready: *const bool,
     device: *mut c_void,
-    buffer: unsafe extern "C" fn(*mut Entry) -> Buffer,
     free: unsafe extern "C" fn(*mut c_void),
-    slots: unsafe extern "C" fn(*mut Slot),
 }
 
 #[repr(C)]
@@ -49,12 +47,11 @@ pub(crate) struct Hold {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, entries) == 0 && offset_of!(Ops, count) == 8);
     assert!(offset_of!(Ops, bytes) == 16 && offset_of!(Ops, pool) == 24);
     assert!(offset_of!(Ops, pooled) == 32 && offset_of!(Ops, ready) == 40);
-    assert!(offset_of!(Ops, device) == 48 && offset_of!(Ops, buffer) == 56);
-    assert!(offset_of!(Ops, free) == 64 && offset_of!(Ops, slots) == 72);
+    assert!(offset_of!(Ops, device) == 48 && offset_of!(Ops, free) == 56);
     assert!(size_of::<Mip>() == 176 && align_of::<Mip>() == 8);
     assert!(offset_of!(Mip, store) == 0 && offset_of!(Mip, root) == 160);
     assert!(offset_of!(Mip, format) == 168 && offset_of!(Mip, handle) == 172);
@@ -197,8 +194,14 @@ impl<'a> Cache<'a> {
     }
 
     pub(super) fn slots(self, slots: &mut [Slot; CAPACITY]) {
-        // SAFETY: The active entries fit the exclusive scratch array.
-        unsafe { (self.0.slots)(slots.as_mut_ptr()) };
+        for (i, slot) in slots[..self.count()].iter_mut().enumerate() {
+            // SAFETY: Every published entry owns a live destination BO.
+            // No removal or device operation runs during this snapshot.
+            unsafe {
+                let entry = &*(*self.0.entries)[i];
+                *slot = entry.slot((*entry.destination.bo).size);
+            }
+        }
     }
 
     /// # Safety
@@ -207,7 +210,7 @@ impl<'a> Cache<'a> {
         // SAFETY: The buffer outlives its final use. Release it before
         // freeing the allocation holding the native surface.
         unsafe {
-            self.give((self.0.buffer)(entry));
+            self.give((*entry).destination.bo.cast());
             (self.0.free)(entry.cast());
         }
     }
@@ -219,10 +222,10 @@ impl<'a> Cache<'a> {
         // reference to the entry or table overlaps the native projections.
         let entry = unsafe { (*self.0.entries)[index] };
         // SAFETY: The active entry owns its native surface and optional BO.
-        let buffer = unsafe { (self.0.buffer)(entry) };
+        let buffer = unsafe { (*entry).destination.bo };
         if !buffer.is_null() {
             // SAFETY: The current entry remains counted until compaction.
-            let bytes = unsafe { (*buffer.cast::<Bo>()).size };
+            let bytes = unsafe { (*buffer).size };
             // SAFETY: The byte total is exclusive under the lock.
             unsafe { *self.0.bytes = (*self.0.bytes).wrapping_sub(u64::from(bytes)) };
         }
@@ -330,7 +333,7 @@ impl<'a> Cache<'a> {
             if !entry.is_null() && unsafe { (*entry).detach() } {
                 // SAFETY: This is the final owner of both allocations.
                 unsafe {
-                    self.discard((self.0.buffer)(entry));
+                    self.discard((*entry).destination.bo.cast());
                     (self.0.free)(entry.cast());
                 }
             }

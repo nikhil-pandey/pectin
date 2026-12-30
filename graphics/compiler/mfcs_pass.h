@@ -216,10 +216,12 @@ struct pectin_pending_copy {
    uint32_t levels, handle;
 };
 struct pectin_cache_targets {
-   uint32_t handles[8], bound, sid;
+   const struct mf_rt_target (*colors)[8];
+   uint32_t count, sid;
 };
-_Static_assert(sizeof(struct pectin_cache_targets) == 40 && _Alignof(struct pectin_cache_targets) == 4 &&
-               offsetof(struct pectin_cache_targets, bound) == 32 && offsetof(struct pectin_cache_targets, sid) == 36,
+_Static_assert(sizeof(struct pectin_cache_targets) == 16 && _Alignof(struct pectin_cache_targets) == 8 &&
+               offsetof(struct pectin_cache_targets, colors) == 0 && offsetof(struct pectin_cache_targets, count) == 8 &&
+               offsetof(struct pectin_cache_targets, sid) == 12,
                "pectin_cache_targets");
 /* The compiler lock protects the client slot. Only comparison workloads
  * substitute their own IOKit operations, keeping the native prototypes. */

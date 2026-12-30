@@ -26,8 +26,8 @@ struct Transfer {
 
 #[repr(C)]
 struct Targets {
-    handles: [u32; 8],
-    bound: u32,
+    colors: *const [crate::pass::targets::Color; 8],
+    count: u32,
     sid: u32,
 }
 
@@ -67,8 +67,9 @@ const _: () = {
             && offset_of!(Transfer, levels) == 8
             && offset_of!(Transfer, handle) == 12
     );
-    assert!(size_of::<Targets>() == 40 && align_of::<Targets>() == 4);
-    assert!(offset_of!(Targets, bound) == 32 && offset_of!(Targets, sid) == 36);
+    assert!(size_of::<Targets>() == 16 && align_of::<Targets>() == 8);
+    assert!(offset_of!(Targets, colors) == 0 && offset_of!(Targets, count) == 8);
+    assert!(offset_of!(Targets, sid) == 12);
     assert!(size_of::<Submission>() == 16 && align_of::<Submission>() == 8);
     assert!(offset_of!(Submission, commands) == 0 && offset_of!(Submission, post) == 8);
     assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
@@ -219,10 +220,20 @@ impl Pass<'_> {
     pub(super) fn invalidate_colors(&self) {
         // SAFETY: The locked pass owns all bound attachments through release.
         let targets = unsafe { (self.pending.0.targets)(self.context) };
-        for (index, handle) in targets.handles.into_iter().enumerate() {
-            if targets.bound & (1 << index) != 0 {
-                self.pending.cache().invalidate(handle, targets.sid);
+        // Read every original handle before any invalidation can release BOs.
+        // Keep holes and duplicates in the same order as the pass.
+        let mut handles = [None; 8];
+        for (i, handle) in handles[..targets.count as usize].iter_mut().enumerate() {
+            // SAFETY: All initialized color slots retain any attached BO.
+            unsafe {
+                let bo = (*targets.colors)[i].buffer();
+                if !bo.is_null() {
+                    *handle = Some((*bo).handle);
+                }
             }
+        }
+        for handle in handles.into_iter().flatten() {
+            self.pending.cache().invalidate(handle, targets.sid);
         }
     }
 

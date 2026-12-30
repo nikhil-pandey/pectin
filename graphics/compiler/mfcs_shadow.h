@@ -143,9 +143,8 @@ struct pectin_shadow_selection {
 
 /* Hold g_lock throughout each operation. The disjoint tables and counters
  * stay live and exclusive. Each active entry owns a native surface and
- * initialized metadata. Each pooled BO has a single owner. The callbacks
- * project native surfaces and free transferred C allocations.
- * No callback retains a borrow or changes either table independently. */
+ * initialized metadata, including a live destination BO. Each pooled BO
+ * has a single owner. The release function consumes C allocations. */
 struct pectin_cache_ops {
    struct shadow_cache_ent *(*entries)[RP_SHADOW_CACHE_MAX];
    uint32_t *count;
@@ -154,9 +153,7 @@ struct pectin_cache_ops {
    uint32_t *pooled;
    const bool *ready;
    struct mf_device *device;
-   struct mf_bo *(*buffer)(struct shadow_cache_ent *);
    void (*free)(void *);
-   void (*slots)(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX]);
 };
 struct pectin_cache_mip {
    struct pectin_mip_store store;
@@ -170,12 +167,11 @@ struct pectin_shadow_hold {
    struct shadow_cache_ent **entry;
    struct mf_bo **buffer;
 };
-_Static_assert(sizeof(struct pectin_cache_ops) == 80 && _Alignof(struct pectin_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cache_ops) == 64 && _Alignof(struct pectin_cache_ops) == 8 &&
                offsetof(struct pectin_cache_ops, entries) == 0 && offsetof(struct pectin_cache_ops, count) == 8 &&
                offsetof(struct pectin_cache_ops, bytes) == 16 && offsetof(struct pectin_cache_ops, pool) == 24 &&
                offsetof(struct pectin_cache_ops, pooled) == 32 && offsetof(struct pectin_cache_ops, ready) == 40 &&
-               offsetof(struct pectin_cache_ops, device) == 48 && offsetof(struct pectin_cache_ops, buffer) == 56 &&
-               offsetof(struct pectin_cache_ops, free) == 64 && offsetof(struct pectin_cache_ops, slots) == 72,
+               offsetof(struct pectin_cache_ops, device) == 48 && offsetof(struct pectin_cache_ops, free) == 56,
                "pectin_cache_ops");
 _Static_assert(sizeof(struct pectin_cache_mip) == 176 && _Alignof(struct pectin_cache_mip) == 8 &&
                offsetof(struct pectin_cache_mip, store) == 0 && offsetof(struct pectin_cache_mip, root) == 160 &&

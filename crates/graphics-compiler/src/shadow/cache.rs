@@ -1,13 +1,12 @@
 //! Cache metadata shared by the compute and render paths under the compiler lock.
 #![forbid(unsafe_code)]
 
-use super::{Acquisition, Key, MipStore, Removals};
+use super::{Acquisition, Key, MipStore, Removals, Slot};
 use core::mem::offset_of;
 use pectin_graphics_layout::image::Miptree;
+use pectin_graphics_layout::transfer::Surface;
 
-// Match the initialized prefix of shadow_cache_ent in mfcs.c. Its final
-// mf_surface and all GPU allocations remain native. Only the dimensions
-// of each mf_miptree slice are needed to recognize a raster mip store.
+// The cache owns a shadow's tiled surface until its last pin is released.
 #[repr(C)]
 pub(crate) struct Entry {
     key: Key,
@@ -18,14 +17,16 @@ pub(crate) struct Entry {
     valid: bool,
     evicted: bool,
     tree: Miptree,
+    pub(crate) destination: Surface,
 }
 
 const _: () = {
-    assert!(size_of::<Entry>() == 544 && align_of::<Entry>() == 8);
+    assert!(size_of::<Entry>() == 584 && align_of::<Entry>() == 8);
     assert!(offset_of!(Entry, key) == 0 && offset_of!(Entry, lru_tick) == 152);
     assert!(offset_of!(Entry, surface_id) == 160 && offset_of!(Entry, dirty_levels) == 164);
     assert!(offset_of!(Entry, pins) == 168 && offset_of!(Entry, valid) == 172);
     assert!(offset_of!(Entry, evicted) == 173 && offset_of!(Entry, tree) == 176);
+    assert!(offset_of!(Entry, destination) == 544);
 };
 
 pub(crate) fn select<'a, Handle>(
@@ -91,6 +92,17 @@ pub(crate) enum Release {
 }
 
 impl Entry {
+    pub(crate) fn slot(&self, bytes: u32) -> Slot {
+        Slot {
+            lru_tick: self.lru_tick,
+            handle: self.key.handle,
+            offset: self.key.level_offset[0],
+            surface_id: self.surface_id,
+            bytes,
+            pins: self.pins,
+        }
+    }
+
     pub(crate) fn dirty_levels(&self) -> u32 {
         self.dirty_levels
     }
