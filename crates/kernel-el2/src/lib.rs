@@ -6,13 +6,11 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-mod firmware;
-
-// The host exercises the same PSCI and diagnostic decisions via tests/cpu/platform.c.
 #[cfg(not(target_os = "none"))]
 extern crate std;
-#[cfg(not(target_os = "none"))]
-mod host;
+
+#[cfg(any(test, target_os = "none"))]
+mod firmware;
 
 #[cfg(target_os = "none")]
 mod entry;

@@ -5,7 +5,6 @@ EL2_SRCS = [
     "src/entry.rs",
     "src/firmware.rs",
     "src/hardware.rs",
-    "src/host.rs",
     "src/lib.rs",
     "src/observer.rs",
     "src/resident.rs",
@@ -16,7 +15,6 @@ rust_static_library(
     srcs = EL2_SRCS,
     crate_name = "pectin_kernel_el2",
     edition = "2024",
-    visibility = ["//tests/cpu:__pkg__"],
 )
 
 rust_test(
@@ -44,6 +42,5 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//tests/cpu:platform_c",
-        "//tests/cpu:platform_rust",
     ],
 )

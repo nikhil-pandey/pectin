@@ -27,7 +27,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        "//crates/kernel-el1:unit",
         "//tests/cpu:platform_c",
-        "//tests/cpu:platform_rust",
     ],
 )

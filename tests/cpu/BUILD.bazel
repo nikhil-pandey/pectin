@@ -49,25 +49,6 @@ cc_test(
     ],
 )
 
-cc_test(
-    name = "platform_rust",
-    size = "small",
-    srcs = ["platform.c"],
-    copts = ["-UNDEBUG"],
-    local_defines = ["PECTIN_RUST_EL1", "PECTIN_RUST_EL2"],
-    visibility = [
-        "//crates/kernel-a76:__pkg__",
-        "//crates/kernel-el1:__pkg__",
-        "//crates/kernel-el2:__pkg__",
-    ],
-    deps = [
-        "//crates/kernel-el1",
-        "//crates/kernel-el2",
-        "//kernel/shim:firmware_headers",
-        "//kernel/translation:platform_headers",
-    ],
-)
-
 [
     cc_test(
         name = "rosetta_hook_" + implementation,

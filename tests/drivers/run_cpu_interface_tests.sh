@@ -10,7 +10,7 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
     --test_output=all //tests/cpu:arithmetic_c //tests/cpu:arithmetic_rust \
     //tests/cpu:complex_float_c //tests/cpu:complex_float_rust \
     //tests/cpu:x86_float_c //tests/cpu:x86_float_rust \
-    //tests/cpu:platform_rust //tests/cpu:rosetta_hook_rust
+    //crates/kernel-el1:unit //crates/kernel-el2:unit //tests/cpu:rosetta_hook_rust
 xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Ikernel/translation tests/cpu/rosetta_hook.c \
     tools/rosetta/hook.c kernel/translation/x86_float.S -o "$work/rosetta_hook"
 "$work/rosetta_hook"

@@ -11,7 +11,9 @@
 mod arithmetic;
 mod complex;
 mod float;
+#[cfg(any(test, target_os = "none"))]
 mod irq;
+#[cfg(any(test, target_os = "none"))]
 mod scalar;
 #[cfg(test)]
 mod tests;

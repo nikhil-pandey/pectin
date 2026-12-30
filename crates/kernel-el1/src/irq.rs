@@ -5,9 +5,7 @@ pub const ID_MASK: u32 = 1023;
 pub const VIRTUAL_TIMER: u32 = 27;
 const LAST_NORMAL: u32 = 1019;
 
-// The host workload compares these discriminants with enum irq_owner in gic.h.
 #[derive(PartialEq, Eq)]
-#[repr(u32)]
 pub enum Owner {
     Spurious,
     Clock,

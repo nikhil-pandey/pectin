@@ -73,7 +73,6 @@ NON_RUNTIME_SOURCES = {
     "crates/kernel-el1/src": {"host.rs", "tests.rs"},
     "crates/kernel-el1/src/gic": {"tests.rs"},
     "crates/kernel-el1/src/scalar": {"tests.rs"},
-    "crates/kernel-el2/src": {"host.rs"},
     "crates/kernel-el2/src/firmware": {"tests.rs"},
     "crates/kernel-keystore/src/journal": {"tests.rs"},
     "crates/platform-rp1/src/firmware/header": {"tests.rs"},

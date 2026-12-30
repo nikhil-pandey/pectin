@@ -4,6 +4,7 @@
 
 // Both the RCpc and unaligned load paths supply a zero-extended scalar.
 // Signed loads targeting W registers also clear the upper 32 bits of X.
+#[cfg(any(test, target_os = "none"))]
 pub fn extend_load(value: u64, width: u32, operation: u32) -> u64 {
     if operation == 1 {
         return value;
