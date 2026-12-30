@@ -25,10 +25,21 @@ struct PacketMap {
     uint64_t (*address)(void *, void *, size_t) noexcept;
 };
 
+struct TxControl {
+    void *context;
+    uint32_t (*read)(void *, uint32_t) noexcept;
+    void (*write)(void *, uint32_t, uint32_t) noexcept;
+};
+
 struct Producer {
     PacketMap mapping;
     uint64_t (*copy)(void *, void *, unsigned) noexcept;
     void (*write)(void *, Transmit, bool) noexcept;
+    void (*stall)(void *) noexcept;
+    void (*commit)(void *, unsigned, bool, unsigned) noexcept;
+    void (*mark_pending)(void *) noexcept;
+    void (*sent)(void *) noexcept;
+    TxControl regs;
 };
 
 enum class Queued : uint8_t { sent, full, dropped };
@@ -62,9 +73,8 @@ struct Recovery {
     void *context;
     void (*wake)(void *) noexcept;
     bool (*pending)(void *) noexcept;
-    uint32_t (*read)(void *, uint32_t) noexcept;
     Position (*clear_pending)(void *) noexcept;
-    void (*write)(void *, uint32_t, uint32_t) noexcept;
+    TxControl regs;
 };
 
 static_assert(sizeof(Receive) == 8 && alignof(Receive) == 4);
@@ -75,8 +85,13 @@ static_assert(offsetof(Transmit, high) == 8 && offsetof(Transmit, status) == 12)
 static_assert(sizeof(PacketMap) == 32 && alignof(PacketMap) == 8);
 static_assert(offsetof(PacketMap, context) == 0 && offsetof(PacketMap, next) == 8);
 static_assert(offsetof(PacketMap, length) == 16 && offsetof(PacketMap, address) == 24);
-static_assert(sizeof(Producer) == 48 && alignof(Producer) == 8);
+static_assert(sizeof(TxControl) == 24 && alignof(TxControl) == 8);
+static_assert(offsetof(TxControl, context) == 0 && offsetof(TxControl, read) == 8 && offsetof(TxControl, write) == 16);
+static_assert(sizeof(Producer) == 104 && alignof(Producer) == 8);
 static_assert(offsetof(Producer, mapping) == 0 && offsetof(Producer, copy) == 32 && offsetof(Producer, write) == 40);
+static_assert(offsetof(Producer, stall) == 48 && offsetof(Producer, commit) == 56);
+static_assert(offsetof(Producer, mark_pending) == 64 && offsetof(Producer, sent) == 72);
+static_assert(offsetof(Producer, regs) == 80);
 static_assert(sizeof(Queued) == 1 && uint8_t(Queued::sent) == 0);
 static_assert(uint8_t(Queued::full) == 1 && uint8_t(Queued::dropped) == 2);
 static_assert(sizeof(Submission) == 12 && alignof(Submission) == 4);
@@ -92,10 +107,10 @@ static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 
 static_assert(sizeof(Position) == 16 && alignof(Position) == 4);
 static_assert(offsetof(Position, head) == 0 && offsetof(Position, tail) == 4);
 static_assert(offsetof(Position, mask) == 8 && offsetof(Position, base) == 12);
-static_assert(sizeof(Recovery) == 48 && alignof(Recovery) == 8);
+static_assert(sizeof(Recovery) == 56 && alignof(Recovery) == 8);
 static_assert(offsetof(Recovery, context) == 0 && offsetof(Recovery, wake) == 8);
-static_assert(offsetof(Recovery, pending) == 16 && offsetof(Recovery, read) == 24);
-static_assert(offsetof(Recovery, clear_pending) == 32 && offsetof(Recovery, write) == 40);
+static_assert(offsetof(Recovery, pending) == 16 && offsetof(Recovery, clear_pending) == 24);
+static_assert(offsetof(Recovery, regs) == 32);
 
 extern "C" {
 Submission pectin_ethernet_submit(const Producer *, void *, unsigned length, Fragment *, unsigned capacity,
@@ -121,8 +136,19 @@ PacketMap packet_map(Port &port) noexcept {
     };
 }
 
-template<class Packet, class Port, unsigned Capacity>
-Submission submit(Port &port, Packet packet, unsigned length, Fragment (&parts)[Capacity],
+template<class Registers>
+TxControl tx_control(Registers &regs) noexcept {
+    return {
+        &regs,
+        [](void *ctx, uint32_t offset) noexcept { return static_cast<Registers *>(ctx)->rd32(offset); },
+        [](void *ctx, uint32_t offset, uint32_t value) noexcept {
+            static_cast<Registers *>(ctx)->wr32(offset, value);
+        },
+    };
+}
+
+template<class Packet, class Port, class Registers, unsigned Capacity>
+Submission submit(Port &port, Registers &regs, Packet packet, unsigned length, Fragment (&parts)[Capacity],
                   unsigned head, unsigned tail, unsigned mask, bool busy) noexcept {
     static_assert(Capacity > 0);
     const Producer producer{
@@ -133,6 +159,13 @@ Submission submit(Port &port, Packet packet, unsigned length, Fragment (&parts)[
         [](void *ctx, Transmit words, bool first) noexcept {
             static_cast<Port *>(ctx)->write(words, first);
         },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->stall(); },
+        [](void *ctx, unsigned count, bool linear, unsigned next) noexcept {
+            static_cast<Port *>(ctx)->commit(count, linear, next);
+        },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->mark_pending(); },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->sent(); },
+        tx_control(regs),
     };
     return pectin_ethernet_submit(&producer, packet, length, parts, Capacity, head, tail, mask, busy);
 }

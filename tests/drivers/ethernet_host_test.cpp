@@ -6,6 +6,14 @@
 using namespace pectin::eth::gem;
 
 #ifndef PECTIN_CPP_REFERENCE
+struct FixtureTx {
+    uint32_t rd32(uint32_t) { return 0; }
+    void wr32(uint32_t, uint32_t) {}
+    void stall() {}
+    void mark_pending() {}
+    void sent() {}
+};
+
 // Submit the fixture's mapped fragments as one packet on an empty ring.
 struct FixtureRing : Ring<512> {
     Receive received[512]{};
@@ -19,7 +27,7 @@ struct FixtureRing : Ring<512> {
     template<unsigned Capacity, class Fence>
     static unsigned transmit(Descriptor *ring, unsigned head, const Fragment (&parts)[Capacity],
                              unsigned count, Fence store) {
-        struct Port {
+        struct Port : FixtureTx {
             Descriptor *ring;
             Fence &store;
             Fragment *end;
@@ -28,6 +36,7 @@ struct FixtureRing : Ring<512> {
             uint64_t map(Fragment *part, size_t) { return part->address; }
             uint64_t copy(Fragment *, unsigned) { return 0; } // shared buffer marked busy
             void write(Transmit words, bool first) { write_tx(ring, words, first, store); }
+            void commit(unsigned, bool, unsigned) { store(); }
         };
         Fragment chain[Capacity], mapped[Capacity];
         unsigned length = 0;
@@ -35,9 +44,8 @@ struct FixtureRing : Ring<512> {
             chain[i] = parts[i];
             length += parts[i].bytes;
         }
-        Port port{ring, store, chain + count};
-        const auto result = submit(port, chain, length, mapped, head, head, mask, true);
-        if (result.result == Queued::sent) store();
+        Port port{{}, ring, store, chain + count};
+        const auto result = submit(port, port, chain, length, mapped, head, head, mask, true);
         return result.next;
     }
 };
@@ -212,7 +220,11 @@ struct Part {
     Part *next;
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 struct Mapping {
+#else
+struct Mapping : FixtureTx {
+#endif
     unsigned maps = 0;
     Part *next(Part *p) { return p->next; }
     unsigned length(Part *p) { return p->length; }
@@ -225,6 +237,7 @@ struct Mapping {
     // These assertions inspect the mapped fragments and admission result.
     uint64_t copy(Part *head, unsigned) { return head->address; }
     void write(Transmit, bool) {}
+    void commit(unsigned, bool, unsigned) {}
 #endif
 };
 
@@ -238,7 +251,7 @@ struct Outgoing {
         unsigned length = 0;
         for (auto *part = packet; part; part = part->next) length += part->length;
         // A four-slot ring with these cursors leaves exactly 'available' free.
-        const auto frame = submit(port, packet, length, parts, 0, available + 1, 3, busy);
+        const auto frame = submit(port, port, packet, length, parts, 0, available + 1, 3, busy);
         count = frame.count;
         linear = frame.linear;
         return frame.result == Queued::sent;

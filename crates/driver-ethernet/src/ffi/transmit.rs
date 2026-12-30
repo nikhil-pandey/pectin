@@ -11,6 +11,13 @@ type Packet = NonNull<c_void>;
 type Write = unsafe extern "C" fn(Context, Transmit, bool);
 
 #[repr(C)]
+struct Control {
+    context: Context,
+    read: unsafe extern "C" fn(Context, u32) -> u32,
+    write: unsafe extern "C" fn(Context, u32, u32),
+}
+
+#[repr(C)]
 struct Mapping {
     context: Context,
     next: unsafe extern "C" fn(Context, Packet) -> Option<Packet>,
@@ -23,6 +30,11 @@ struct Producer {
     mapping: Mapping,
     copy: unsafe extern "C" fn(Context, Packet, u32) -> u64,
     write: Write,
+    stall: unsafe extern "C" fn(Context),
+    commit: unsafe extern "C" fn(Context, u32, bool, u32),
+    mark_pending: unsafe extern "C" fn(Context),
+    sent: unsafe extern "C" fn(Context),
+    regs: Control,
 }
 
 #[repr(C)]
@@ -46,20 +58,24 @@ struct Recovery {
     context: Context,
     wake: unsafe extern "C" fn(Context),
     pending: unsafe extern "C" fn(Context) -> bool,
-    read: unsafe extern "C" fn(Context, u32) -> u32,
     clear_pending: unsafe extern "C" fn(Context) -> Position,
-    write: unsafe extern "C" fn(Context, u32, u32),
+    regs: Control,
 }
 
 const _: () = {
+    assert!(size_of::<Control>() == 24 && align_of::<Control>() == 8);
+    assert!(offset_of!(Control, context) == 0 && offset_of!(Control, read) == 8);
+    assert!(offset_of!(Control, write) == 16);
     assert!(size_of::<Fragment>() == 16 && align_of::<Fragment>() == 8);
     assert!(offset_of!(Fragment, address) == 0 && offset_of!(Fragment, bytes) == 8);
     assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
     assert!(offset_of!(Mapping, context) == 0 && offset_of!(Mapping, next) == 8);
     assert!(offset_of!(Mapping, length) == 16 && offset_of!(Mapping, address) == 24);
-    assert!(size_of::<Producer>() == 48 && align_of::<Producer>() == 8);
+    assert!(size_of::<Producer>() == 104 && align_of::<Producer>() == 8);
     assert!(offset_of!(Producer, mapping) == 0 && offset_of!(Producer, copy) == 32);
-    assert!(offset_of!(Producer, write) == 40);
+    assert!(offset_of!(Producer, write) == 40 && offset_of!(Producer, stall) == 48);
+    assert!(offset_of!(Producer, commit) == 56 && offset_of!(Producer, mark_pending) == 64);
+    assert!(offset_of!(Producer, sent) == 72 && offset_of!(Producer, regs) == 80);
     assert!(size_of::<Queued>() == 1 && Queued::Sent as u8 == 0);
     assert!(Queued::Full as u8 == 1 && Queued::Dropped as u8 == 2);
     assert!(size_of::<Submission>() == 12 && align_of::<Submission>() == 4);
@@ -75,11 +91,23 @@ const _: () = {
     assert!(size_of::<Position>() == 16 && align_of::<Position>() == 4);
     assert!(offset_of!(Position, head) == 0 && offset_of!(Position, tail) == 4);
     assert!(offset_of!(Position, mask) == 8 && offset_of!(Position, base) == 12);
-    assert!(size_of::<Recovery>() == 48 && align_of::<Recovery>() == 8);
+    assert!(size_of::<Recovery>() == 56 && align_of::<Recovery>() == 8);
     assert!(offset_of!(Recovery, context) == 0 && offset_of!(Recovery, wake) == 8);
-    assert!(offset_of!(Recovery, pending) == 16 && offset_of!(Recovery, read) == 24);
-    assert!(offset_of!(Recovery, clear_pending) == 32 && offset_of!(Recovery, write) == 40);
+    assert!(offset_of!(Recovery, pending) == 16 && offset_of!(Recovery, clear_pending) == 24);
+    assert!(offset_of!(Recovery, regs) == 32);
 };
+
+impl ring::Control for Control {
+    fn read(&self, offset: u32) -> u32 {
+        // SAFETY: The native window covers GEM status, control and TX base.
+        unsafe { (self.read)(self.context, offset) }
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: The GEM control register stays mapped under the TX lock.
+        unsafe { (self.write)(self.context, offset, value) }
+    }
+}
 
 impl ring::Mapping for Mapping {
     type Part = Packet;
@@ -101,13 +129,36 @@ impl ring::Mapping for Mapping {
     }
 }
 
+impl ring::Producer for Producer {
+    fn stall(&self) {
+        // SAFETY: The caller holds the lock protecting the stall flag.
+        unsafe { (self.stall)(self.mapping.context) }
+    }
+
+    fn commit(&self, count: u32, linear: bool, next: u32) {
+        // SAFETY: The caller retained the packet and the reserved slots.
+        // Native code fences before publishing the record and new head.
+        unsafe { (self.commit)(self.mapping.context, count, linear, next) }
+    }
+
+    fn mark_pending(&self) {
+        // SAFETY: The same TX lock protects the pending kick flag.
+        unsafe { (self.mark_pending)(self.mapping.context) }
+    }
+
+    fn sent(&self) {
+        // SAFETY: Native accounting runs once with the driver still live.
+        unsafe { (self.sent)(self.mapping.context) }
+    }
+}
+
 /// # Safety
 /// Hold the transmit lock with an optional live packet, stationary mapping and
 /// exclusive fragment scratch array of capacity entries, with capacity > 0.
 /// All callbacks run synchronously without accessing that array. The driver
 /// supplies valid cursors for its power-of-two ring and holds the copy
-/// buffer when free. Fence after a successful return before publishing
-/// the software head or starting the transmitter.
+/// buffer when free. Keep GEM mapped and the packet live until the commit
+/// callback fences the descriptor stores and transfers ownership to the ring.
 // SAFETY: The native queue lends one mapping and one packet at a time.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_submit(
@@ -127,7 +178,7 @@ unsafe extern "C" fn pectin_ethernet_submit(
     let available = ring::available(head, tail, mask);
     let frame = ring::gather(&port.mapping, packet, parts, available, busy);
     if !frame.ready {
-        return frame.submission(head);
+        return ring::finish(port, &port.regs, frame.submission(head));
     }
     let context = port.mapping.context;
     if let (true, Some(packet)) = (frame.linear, packet) {
@@ -148,7 +199,7 @@ unsafe extern "C" fn pectin_ethernet_submit(
         // SAFETY: Admission reserved these slots under the transmit lock.
         unsafe { (port.write)(context, entry, first) }
     });
-    frame.submission(next)
+    ring::finish(port, &port.regs, frame.submission(next))
 }
 
 impl ring::Reclaimer for Consumer {
@@ -206,20 +257,10 @@ impl ring::Recovery for Recovery {
         unsafe { (self.pending)(self.context) }
     }
 
-    fn read(&self, offset: u32) -> u32 {
-        // SAFETY: Only fixed GEM control, status and TX base offsets are used.
-        unsafe { (self.read)(self.context, offset) }
-    }
-
     fn clear_pending(&self) -> Position {
         // SAFETY: Reclaim has returned the tail and the caller still owns
         // the locked software queue. Only a copy of its cursors is returned.
         unsafe { (self.clear_pending)(self.context) }
-    }
-
-    fn write(&self, offset: u32, value: u32) {
-        // SAFETY: The GEM control register remains mapped during recovery.
-        unsafe { (self.write)(self.context, offset, value) }
     }
 }
 
@@ -230,5 +271,5 @@ impl ring::Recovery for Recovery {
 // SAFETY: This phase borrows no driver fields across the wake callback.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_recover(port: &Recovery, completed: u32, stalled: bool) {
-    ring::recover(port, completed, stalled);
+    ring::recover(port, &port.regs, completed, stalled);
 }

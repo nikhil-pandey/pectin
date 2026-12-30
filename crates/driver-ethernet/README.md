@@ -30,7 +30,9 @@ is busy or the ring has too few slots. A completely empty chain is dropped.
 Rust publishes an admitted packet in reverse descriptor order. The
 [native adapter](native/ethernet_policy.hpp) writes each DMA address and the reserved
 word using volatile stores. It issues a store barrier before the head status transfers ownership to GEM,
-then a second barrier before the driver updates its metadata and starts the transmitter.
+then a second barrier before committing the packet record and advancing the head. Rust checks whether
+GEM is still sending and records a pending kick if necessary. Both initial submission and recovery
+set TSTART through the same read-modify-write operation. The driver counts the sent packet afterward.
 
 Completion uses the head's ownership bit from the device and the descriptor count from software. The
 [consumer](src/ffi/transmit.rs) detaches the head record before releasing the shared copy buffer. Rust

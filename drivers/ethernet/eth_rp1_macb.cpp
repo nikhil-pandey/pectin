@@ -160,7 +160,9 @@ inline constexpr uint32_t kNcrRe         = (1u << 2);
 inline constexpr uint32_t kNcrTe         = (1u << 3);
 inline constexpr uint32_t kNcrMpe        = (1u << 4);
 inline constexpr uint32_t kNcrClrstat    = (1u << 5);
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kNcrTstart     = (1u << 9);
+#endif
 inline constexpr uint32_t kNcrThalt      = (1u << 10);
 inline constexpr uint32_t kTsrTgo        = (1u << 3);  /* a frame is being transmitted */
 
@@ -879,16 +881,13 @@ void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
             kpi_ifnet_start(driver.ifp);
         },
         [](void *ctx) noexcept { return static_cast<DriverState *>(ctx)->tx_kick_pending; },
-        [](void *ctx, uint32_t offset) noexcept { return static_cast<DriverState *>(ctx)->mmio.rd32(offset); },
         [](void *ctx) noexcept {
             auto &driver = *static_cast<DriverState *>(ctx);
             driver.tx_kick_pending = false;
             const auto base = uint32_t(to_rp1_dma(driver.physical[gem::transmit]));
             return gem::Position{driver.tx_head, driver.tx_tail, TxRing::mask, base};
         },
-        [](void *ctx, uint32_t offset, uint32_t value) noexcept {
-            static_cast<DriverState *>(ctx)->mmio.wr32(offset, value);
-        },
+        gem::tx_control(d.mmio),
     };
     gem::pectin_ethernet_recover(&recovery, completed, d.tx_stalled);
 }
@@ -1081,6 +1080,8 @@ struct OutputMapping {
     }
 #ifndef PECTIN_CPP_REFERENCE
     DriverState &driver;
+    mbuf_t packet;
+    unsigned bytes;
     uint64_t copy(mbuf_t packet, unsigned length) const {
         kpi_mbuf_copydata(packet, 0, length, driver.tx_lin_va);
         cpu_cache_clean_inv(driver.tx_lin_va, length);
@@ -1089,6 +1090,15 @@ struct OutputMapping {
     void write(gem::Transmit words, bool first) const {
         gem::write_tx(driver.tx_ring, words, first, platform::dsb_st);
     }
+    void stall() const { driver.tx_stalled = true; }
+    void commit(unsigned count, bool linear, unsigned next) const {
+        platform::dsb_st();
+        driver.tx_meta[driver.tx_head] = {packet, uint16_t(count), uint16_t(bytes), linear};
+        if (linear) driver.tx_lin_busy = true;
+        driver.tx_head = next;
+    }
+    void mark_pending() const { driver.tx_kick_pending = true; }
+    void sent() const { ++driver.tx_packets; }
 #endif
 };
 
@@ -1120,18 +1130,6 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
         frame.parts[0] = {to_rp1_dma(d.physical[gem::linear]), length};
     }
     const auto next = TxRing::transmit(d.tx_ring, head, frame.parts, frame.count, platform::dsb_st);
-#else
-    OutputMapping mapping{d};
-    gem::Fragment parts[kTxMaxSegs];
-    const auto head = d.tx_head;
-    const auto frame = gem::submit(mapping, packet, length, parts, head, d.tx_tail, TxRing::mask, d.tx_lin_busy);
-    if (frame.result != Queued::sent) {
-        if (frame.result == Queued::full) d.tx_stalled = true;
-        return frame.result;
-    }
-    platform::dsb_st();
-    const auto next = frame.next;
-#endif
     d.tx_meta[head] = {packet, uint16_t(frame.count), uint16_t(length), frame.linear};
     if (frame.linear) d.tx_lin_busy = true;
     d.tx_head = next;
@@ -1140,6 +1138,12 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
     ++d.tx_packets;
     return Queued::sent;
+#else
+    OutputMapping mapping{d, packet, length};
+    gem::Fragment parts[kTxMaxSegs];
+    return gem::submit(mapping, d.mmio, packet, length, parts, d.tx_head, d.tx_tail,
+                       TxRing::mask, d.tx_lin_busy).result;
+#endif
 }
 
 // XNU's start callback runs on the interface's own thread, one call at a

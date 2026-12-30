@@ -16,6 +16,11 @@ const TX_WRAP: u32 = 1 << 30;
 const FINAL_FRAGMENT: u32 = 1 << 15;
 const HEADER_BYTES: u32 = 14;
 const MAX_FRAME: u32 = 1522;
+const NCR: u32 = 0;
+const TSTART: u32 = 1 << 9;
+const TSR: u32 = 0x14;
+const TGO: u32 = 1 << 3;
+const TBQP: u32 = 0x1c;
 
 // Ring<Size> checks that Size is a power of two and supplies Size - 1.
 pub fn available(head: u32, tail: u32, mask: u32) -> u32 {
@@ -285,6 +290,41 @@ impl Gather {
     }
 }
 
+pub trait Control {
+    fn read(&self, offset: u32) -> u32;
+    fn write(&self, offset: u32, value: u32);
+}
+
+fn start(regs: &impl Control) {
+    regs.write(NCR, regs.read(NCR) | TSTART);
+}
+
+pub trait Producer {
+    fn stall(&self);
+    fn commit(&self, count: u32, linear: bool, next: u32);
+    fn mark_pending(&self);
+    fn sent(&self);
+}
+
+// Commit the packet record only after all descriptors have been written.
+// GEM may ignore a TSTART while transmitting. Keep any previous pending
+// kick until the completion path checks where the transmitter stopped.
+pub fn finish(port: &impl Producer, regs: &impl Control, frame: Submission) -> Submission {
+    match frame.result {
+        Queued::Full => port.stall(),
+        Queued::Dropped => {}
+        Queued::Sent => {
+            port.commit(frame.count, frame.linear, frame.next);
+            if regs.read(TSR) & TGO != 0 {
+                port.mark_pending();
+            }
+            start(regs);
+            port.sent();
+        }
+    }
+    frame
+}
+
 pub trait Reclaimer {
     type Packet;
     fn status(&self, slot: u32) -> u32;
@@ -331,23 +371,16 @@ pub struct Position {
 pub trait Recovery {
     fn wake(&self);
     fn pending(&self) -> bool;
-    fn read(&self, offset: u32) -> u32;
     fn clear_pending(&self) -> Position;
-    fn write(&self, offset: u32, value: u32);
 }
 
 // A TSTART issued while GEM is transmitting can be missed. After
 // reclamation, restart a stalled interface first, then check the device.
-pub fn recover(port: &impl Recovery, completed: u32, stalled: bool) {
-    const TSR: u32 = 0x14;
-    const TGO: u32 = 1 << 3;
-    const TBQP: u32 = 0x1c;
-    const NCR: u32 = 0;
-    const TSTART: u32 = 1 << 9;
+pub fn recover(port: &impl Recovery, regs: &impl Control, completed: u32, stalled: bool) {
     if completed != 0 && stalled {
         port.wake();
     }
-    if !port.pending() || port.read(TSR) & TGO != 0 {
+    if !port.pending() || regs.read(TSR) & TGO != 0 {
         return;
     }
     let ring = port.clear_pending();
@@ -355,9 +388,9 @@ pub fn recover(port: &impl Recovery, completed: u32, stalled: bool) {
         return;
     }
     // TBQP is the low half of the next descriptor's DMA address.
-    let next = port.read(TBQP).wrapping_sub(ring.base) / DESCRIPTOR_BYTES;
+    let next = regs.read(TBQP).wrapping_sub(ring.base) / DESCRIPTOR_BYTES;
     if next & ring.mask != ring.head {
-        port.write(NCR, port.read(NCR) | TSTART);
+        start(regs);
     }
 }
 
