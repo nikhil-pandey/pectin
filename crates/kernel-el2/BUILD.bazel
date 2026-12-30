@@ -1,30 +1,40 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+EL2_SRCS = [
+    "src/entry.rs",
+    "src/firmware.rs",
+    "src/hardware.rs",
+    "src/host.rs",
+    "src/lib.rs",
+    "src/observer.rs",
+    "src/resident.rs",
+]
 
 rust_static_library(
     name = "kernel-el2",
-    srcs = [
-        "src/entry.rs",
-        "src/firmware.rs",
-        "src/hardware.rs",
-        "src/host.rs",
-        "src/lib.rs",
-        "src/observer.rs",
-        "src/resident.rs",
-    ],
+    srcs = EL2_SRCS,
     crate_name = "pectin_kernel_el2",
     edition = "2024",
     visibility = ["//tests/cpu:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = EL2_SRCS + ["src/firmware/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-el2"],
+    targets = [":kernel-el2", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-el2"],
+    targets = [":kernel-el2", ":unit"],
 )
 
 test_suite(
@@ -32,6 +42,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/cpu:platform_c",
         "//tests/cpu:platform_rust",
     ],

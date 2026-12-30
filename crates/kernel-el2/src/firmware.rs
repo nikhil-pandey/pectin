@@ -54,3 +54,6 @@ pub fn should_report(seen: &mut u16) -> bool {
     *seen += 1;
     seen.is_power_of_two()
 }
+
+#[cfg(test)]
+mod tests;
