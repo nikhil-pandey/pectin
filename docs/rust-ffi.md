@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `6a50233`.** The [renderer and device](rust-migration.md#shader-callbacks-and-metal-event-handling)
+define 123 and 96 names. Each 12-object build imports 185 of the 219 names directly. The other 34
+include table entries, standalone APIs and functions used by fixtures. The [GPU decoder](issues/fixed/119-gpu-block-link.md)
+needs a separate link. Inspect address use before changing any export.
+
 **December 30, 2026 · Linux ARM64 through `750e2e9`.** The [shared renderer and device](rust-migration.md#all-original-c-paths-outside-production)
 define 127 and 93 project symbols per architecture. The native compiler imports 35 and the Metal device
 imports 102 `pectin_*` functions. The 12-object links directly import 182 of 220 names. Check comparison
@@ -993,7 +998,7 @@ settings and count each Rust entry and destination once. Both settings gave the 
 | `358342c` | 32 | 24 | 3 | 59 |
 | `6a21f52` | 32 | 24 | 0 | 56 |
 | `90a13a6` | 28 | 24 | 0 | 52 |
-| `b754899` through `750e2e9` | 0 | 24 | 0 | 24 |
+| `b754899` through `6a50233` | 0 | 24 | 0 | 24 |
 
 At `a430ec7`, `pectin_pipeline_unsampled` gained the variant operation table. The new query may trigger
 translation and prediction, exposing nine candidate NIR pairs and two worker pairs. At `479a9c7` the
@@ -1016,6 +1021,22 @@ receives a named Rust function pointer. In each of the default and all-feature b
 TMU scan moved to explicit records. At `750e2e9` two pairs remained in compositor shader construction.
 Separately check named native calls, including V3D half-width and widening passes. Direct calls across
 exported Rust symbols had zero matches in both profiles. None of these scans resolves arbitrary tables.
+
+At `87bb0ca` the [compositor](../crates/graphics-compositor/src/pipeline_ffi.rs) stopped passing the
+two emitters through its native operation table. At `fffc36e` neither V3D conversion pass supplied a
+Rust visitor. Inspect non-call uses too. Collect addresses of defined project functions in LLVM IR
+stores and globals, demangle names and match each use to its caller and native consumer. Review
+operation tables separately from instructions that store a function address.
+
+| Direct function address stores in 116 units | GPU emitters | VideoToolbox | Total in each feature build |
+| --- | ---: | ---: | ---: |
+| `5dd277d` | 7 | 4 | 11 |
+| `6a50233` | 0 | 4 | 4 |
+
+The [GPU tool](../crates/tools-gpu-test/src/ffi/nir.rs) selected five fragment and two compute emitters
+through temporary values. At `6a50233` the only remaining stores in this scan are the two provider factories,
+software completion and memory release. Check the actual framework registration separately.
+Worker starts, dispatch callbacks and pointer tables require their own inventory.
 
 - At `cdeafd3` the tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
   These paths start a separate thread. A table reference alone does not prove the caller launches it.

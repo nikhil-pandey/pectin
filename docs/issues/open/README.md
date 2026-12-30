@@ -51,6 +51,8 @@ Rust follows the one-second threshold at both limits.
 | P109 | [Shared GPU fault can change before retirement](109-gpu-fault-ownership.md) | GPU | `3e0a65b` | Inspected | Pending |
 | P110 | [Concurrent frame snapshots could reach the trace out of order](110-frame-report-order.md) | Graphics | `dfb7704` | Inspected | Pending |
 | P115 | [A failed notification allocation can leave a Metal waiter parked](115-metal-event-delivery.md) | Metal | `6a21f52` | Inspected | Pending |
+| P117 | [A seventeenth Metal signal can run before commit](117-metal-signal-capacity.md) | Metal | `a1a976a` | Inspected | Pending |
+| P118 | [Metal wait logging counters can race across queues](118-metal-wait-logging.md) | Metal | `a1a976a` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 

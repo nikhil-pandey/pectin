@@ -327,6 +327,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `5dd277d` the 26B131 keys read 1,294 sources. Both graphics archives check the
+[shared Mesa cursor](../crates/graphics-v3d/native/nir_cursor.h) for freshness. The standalone GPU change
+at `6a50233` leaves the runtime key unchanged from `58f8b5a`.
+
 At `750e2e9` both Intel settings read 1,292 sources for 26B131. Each includes the
 [compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) and excludes all 38 original C paths.
 The [bundle builder](../graphics/metal/build.py) checks the adapter and its headers for freshness.

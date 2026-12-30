@@ -127,6 +127,7 @@ reference when evaluating the effect of the rewrite.
 | P113 | [Restore the compositor fixture’s job capacity query](113-compositor-capacity.md) | Build | `929545a` | Confirmed | Host only |
 | P114 | [Publish the Metal library mapping and length together](114-library-publication.md) | Metal | `9d969cd` | Inspected | Pending |
 | P116 | [Check the Metal event listener list under its lock](116-metal-event-lock.md) | Metal | `41eaa75` | Inspected | Pending |
+| P119 | [Restore the ASTC query to the standalone GPU diagnostic](119-gpu-block-link.md) | Build | `58f8b5a` | Confirmed | Host only |
 
 ## macOS host verification
 

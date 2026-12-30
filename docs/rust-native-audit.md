@@ -77,6 +77,13 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `6a50233` the [GPU tool](../crates/tools-gpu-test/src/ffi/nir/stages.rs) and
+[compositor](../crates/graphics-compositor/src/pipeline_ffi.rs) each lend local builder storage to Mesa.
+Each shader owns a separate allocation tree. Check the builder size and alignment on each target and
+keep every SSA handle within its shader construction scope. The [V3D pass](../crates/graphics-v3d/src/shader/nir.rs)
+shares the [compiler cursor](../crates/graphics-v3d/native/nir_cursor.h). The native width callback reads
+the live Mesa operand graph using Rust's opcode table. It calls no Rust code.
+
 At `750e2e9` the [native compiler](../crates/graphics-compiler/native/compiler_abi.c) supplies the built entry
 points. The [original](../graphics/compiler/mfcs.c) supplies comparisons. Audit the remaining Mesa layout
 access, compilation workers, cache locks, backend calls, diagnostics and shared headers by operation.
@@ -114,7 +121,7 @@ At `572f1ee`, the [remaining compiler callback candidates](rust-ffi.md#current-i
 render target setup. Vertex and compute stages, scratch and counter buffers, draw uploads, job teardown,
 pool reservation and coverage now call the Rust V3D library. Keep the shader capture callbacks
 in [comparison builds](../tests/graphics.sh) so the NIR and partial workgroup fixtures retain their
-own compiler and submitter. The original compiler still supplies production code.
+own compiler and submitter. The original compiler supplied production code until `750e2e9`.
 
 At `53b9fb2`, the [compiler queue](../crates/graphics-v3d/src/iokit/compiler.rs) stopped using six
 IOKit forwarding functions in production. The three AIR adapters had no imports from Rust in the host
