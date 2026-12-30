@@ -31,25 +31,38 @@ const struct mf_stream_op *mf_stream_next(const struct mf_stream_op *op);
 bool mf_stream_awaited(void);
 #endif
 
-/* WindowServer's worker owns lookahead and commit order. All callbacks and
- * the refusal counter live for the process. A null slow hook disables timing. */
+/* The detached worker keeps this opaque Rust state on its stack. Each
+ * action holds the stream state lock until the next pull. Send the encoder
+ * or commit selector, release its objects and return the result on this
+ * same thread. A null slow hook disables timing. */
+struct pectin_stream_worker {
+   uint64_t storage[10];
+};
+struct pectin_stream_action {
+   const struct mf_stream_op *op;
+   bool set, continues;
+};
 struct pectin_stream_replay {
-   bool (*encode)(const struct mf_stream_op *);
    int (*off)(const char *);
    double (*seconds)(void);
    int (*direct)(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, uint64_t *);
-   void (*commit)(void *, bool set, bool continues);
    int *refuse;
    void (*failed)(uint32_t, int);
    void (*slow)(uint32_t, double);
 };
-_Static_assert(sizeof(struct pectin_stream_replay) == 64 && _Alignof(struct pectin_stream_replay) == 8 &&
-               offsetof(struct pectin_stream_replay, encode) == 0 && offsetof(struct pectin_stream_replay, off) == 8 &&
-               offsetof(struct pectin_stream_replay, seconds) == 16 && offsetof(struct pectin_stream_replay, direct) == 24 &&
-               offsetof(struct pectin_stream_replay, commit) == 32 && offsetof(struct pectin_stream_replay, refuse) == 40 &&
-               offsetof(struct pectin_stream_replay, failed) == 48 && offsetof(struct pectin_stream_replay, slow) == 56,
+_Static_assert(sizeof(struct pectin_stream_worker) == 80 && _Alignof(struct pectin_stream_worker) == 8,
+               "pectin_stream_worker");
+_Static_assert(sizeof(struct pectin_stream_action) == 16 && _Alignof(struct pectin_stream_action) == 8 &&
+               offsetof(struct pectin_stream_action, op) == 0 && offsetof(struct pectin_stream_action, set) == 8 &&
+               offsetof(struct pectin_stream_action, continues) == 9, "pectin_stream_action");
+_Static_assert(sizeof(struct pectin_stream_replay) == 48 && _Alignof(struct pectin_stream_replay) == 8 &&
+               offsetof(struct pectin_stream_replay, off) == 0 && offsetof(struct pectin_stream_replay, seconds) == 8 &&
+               offsetof(struct pectin_stream_replay, direct) == 16 && offsetof(struct pectin_stream_replay, refuse) == 24 &&
+               offsetof(struct pectin_stream_replay, failed) == 32 && offsetof(struct pectin_stream_replay, slow) == 40,
                "pectin_stream_replay");
-bool pectin_stream_start_replay(const struct pectin_stream_replay *);
+bool pectin_stream_start_replay(void *(*entry)(void *), const struct pectin_stream_replay *);
+void pectin_stream_replay_init(void *arg, struct pectin_stream_worker *);
+struct pectin_stream_action pectin_stream_replay_next(struct pectin_stream_worker *, bool done);
 
 /* NULL: too large to record. Nothing is locked then. */
 void *mf_stream_begin(uint32_t kind, void *object, size_t bytes);

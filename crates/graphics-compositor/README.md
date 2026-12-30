@@ -33,9 +33,11 @@ conversion history intact. The retained native comparison uses [the same fixture
 The [WindowServer command worker](src/stream_ffi/replay.rs) uses the same [ring](src/stream_ffi.rs) as the
 standalone stream workload. At a held commit it scans published commands for the next encoder or commit on
 the recording thread before querying the swap. An unanswered query leaves the current record in place for
-up to 4 ms unless another thread needs it. The worker calls the Objective-C encoder and commit selectors,
-then completes a held swap after the command buffer reference is released. The native render reference
-and stream fixture retain the generic callback and lookahead interface.
+up to 4 ms unless another thread needs it. The [native pthread entry](../../graphics/metal/device.m) pulls
+one action at a time. Each Objective-C encoder or commit call runs after Rust returns, on the same thread
+under the stream lock. The next pull completes a held swap after the command buffer reference is released,
+then records slow calls, unlocks and advances the tail. The native render reference and stream fixture
+retain the generic callback and lookahead interface.
 
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.

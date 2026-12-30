@@ -12255,10 +12255,23 @@ _Static_assert(sizeof(struct rv_ahead_picture) == 16 && _Alignof(struct rv_ahead
                offsetof(struct rv_ahead_picture, thread) == 8, "stream picture");
 _Static_assert(sizeof(int) == 4 && _Alignof(int) == 4, "stream refusal counter");
 
-static void rv_ahead_replay_commit(void *object, bool set, bool continues) {
-    PectinV3DCommandBuffer *cb = (PectinV3DCommandBuffer *)object;
-    if (set) cb->_aheadGoesOn = continues;
-    @autoreleasepool { [cb rvCommit]; [cb release]; }
+static void *rv_ahead_worker(void *arg) {
+    struct pectin_stream_worker worker;
+    pectin_stream_replay_init(arg, &worker);
+    bool done = true;
+    for (;;) {
+        // Either selector can enter Rust. Keep the record and native state
+        // lock through the message and its autorelease pool, between pulls.
+        const struct pectin_stream_action action = pectin_stream_replay_next(&worker, done);
+        if (action.op->kind == RV_AHEAD_COMMIT) {
+            PectinV3DCommandBuffer *cb = action.op->object;
+            if (action.set) cb->_aheadGoesOn = action.continues;
+            @autoreleasepool { [cb rvCommit]; [cb release]; }
+            done = true;
+        } else {
+            done = rv_ahead_do(action.op);
+        }
+    }
 }
 static void rv_ahead_failed(uint32_t surface, int kr) {
     PECTIN_PRESENT_LOG("held swap of surface %u failed: 0x%x", surface, kr);
@@ -12268,11 +12281,11 @@ static void rv_ahead_slow(uint32_t kind, double start) {
 }
 static bool rv_ahead_start(void) {
     static const struct pectin_stream_replay replay = {
-        .encode = rv_ahead_do, .off = rv_off_word, .seconds = rv_host_seconds, .direct = rv_direct_call,
-        .commit = rv_ahead_replay_commit, .refuse = &gAheadRefuse, .failed = rv_ahead_failed,
+        .off = rv_off_word, .seconds = rv_host_seconds, .direct = rv_direct_call,
+        .refuse = &gAheadRefuse, .failed = rv_ahead_failed,
         .slow = PECTIN_GRAPHICS_DIAGNOSTICS ? rv_ahead_slow : NULL,
     };
-    return pectin_stream_start_replay(&replay);
+    return pectin_stream_start_replay(rv_ahead_worker, &replay);
 }
 #endif
 

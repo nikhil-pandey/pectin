@@ -95,21 +95,49 @@ fn idle(tail: u64) {
     }
 }
 
-/// # Safety
-/// Run only on the unique consumer with a live ring and semaphore. Run
-/// borrows the record during the call and must not record recursively.
-unsafe fn consume_loop(mut run: impl FnMut(*const Op) -> bool) -> ! {
-    let mut tail = 0u64;
-    loop {
-        if HEAD.0.load(Acquire) == tail {
-            idle(tail);
-            continue;
+// Only the worker owns this cursor. A returned record pins its published
+// bytes and holds the state lock until finish. No Rust borrow spans a
+// native encoder call.
+#[derive(Default)]
+struct Consumer {
+    tail: u64,
+}
+
+struct Record {
+    op: *const Op,
+    size: u32,
+    kind: u32,
+}
+
+impl Consumer {
+    fn advance(&mut self, size: u32) {
+        self.tail = self.tail.wrapping_add(size.into());
+        TAIL.0.store(self.tail, SeqCst);
+        if WAITING.load(SeqCst) != 0 {
+            pectin_stream_done_lock();
+            pectin_stream_notify();
+            // SAFETY: This thread holds done_lock.
+            unsafe { pectin_stream_done_unlock() };
         }
-        let op = slot(tail);
-        // SAFETY: Acquiring HEAD publishes this record. No writer can reuse
-        // its bytes until this thread advances TAIL below.
-        let (size, kind) = unsafe { ((*op).bytes, (*op).kind) };
-        if kind != 0 {
+    }
+
+    /// # Safety
+    /// Only the unique consumer may call this, after ring and semaphore
+    /// creation and after finishing any previous record.
+    unsafe fn acquire(&mut self) -> Record {
+        loop {
+            if HEAD.0.load(Acquire) == self.tail {
+                idle(self.tail);
+                continue;
+            }
+            let op = slot(self.tail);
+            // SAFETY: Acquiring HEAD publishes the header. No writer can
+            // reuse these bytes until this thread advances TAIL.
+            let (size, kind) = unsafe { ((*op).bytes, (*op).kind) };
+            if kind == 0 {
+                self.advance(size);
+                continue;
+            }
             for _ in 0..PAUSES {
                 if LOOKING.load(Relaxed) == 0 {
                     break;
@@ -117,26 +145,21 @@ unsafe fn consume_loop(mut run: impl FnMut(*const Op) -> bool) -> ! {
                 pause();
             }
             pectin_stream_state_lock();
-            let done = run(op);
-            // SAFETY: This thread owns the state lock until this release.
-            unsafe {
-                pectin_stream_state_unlock();
-            }
-            if !done {
-                for _ in 0..PAUSES {
-                    pause();
-                }
-                continue;
-            }
+            return Record { op, size, kind };
         }
-        tail = tail.wrapping_add(size.into());
-        TAIL.0.store(tail, SeqCst);
-        if WAITING.load(SeqCst) != 0 {
-            pectin_stream_done_lock();
-            pectin_stream_notify();
-            // SAFETY: This thread still owns done_lock, including after a wait.
-            unsafe {
-                pectin_stream_done_unlock();
+    }
+
+    /// # Safety
+    /// Finish the acquired record on this same thread, exactly once.
+    /// Relinquish all payload access before allowing the tail to advance.
+    unsafe fn finish(&mut self, size: u32, done: bool) {
+        // SAFETY: acquire returned with the state lock held.
+        unsafe { pectin_stream_state_unlock() };
+        if done {
+            self.advance(size);
+        } else {
+            for _ in 0..PAUSES {
+                pause();
             }
         }
     }
