@@ -147,9 +147,15 @@ struct mfcs_pipeline *mfcs_pipeline_create_raw(const void *bitcode, size_t size,
                                                char *err, size_t err_size);
 void mfcs_pipeline_destroy(struct mfcs_pipeline *p);
 
-/* Largest threadgroup the pipeline runs: 1024 when the kernel only uses
- * thread_position_in_grid (any threadgroup shape can be re-tiled into V3D
- * workgroups of <= 256), else 256 (V3D's workgroup limit). */
+/* The C queries return advertised and capacity. Metal reports the descriptor
+ * limit clamped to capacity, or advertised when requested is zero. A null
+ * template selects the built-in kernel's Metal limits and pixel size. */
+struct mfcs_properties {
+   uint32_t advertised, capacity, reported, execution_width;
+   size_t imageblock;
+};
+struct mfcs_properties mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested,
+                                                size_t width, size_t height);
 uint32_t mfcs_pipeline_most_threads(const struct mfcs_pipeline *p);   /* the largest threadgroup that runs */
 uint32_t mfcs_pipeline_max_threads(const struct mfcs_pipeline *p);
 uint32_t mfcs_pipeline_static_shared(const struct mfcs_pipeline *p);

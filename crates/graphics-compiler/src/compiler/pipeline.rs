@@ -1,6 +1,56 @@
 //! Compute template publication and the per-pipeline variant cache.
 //! Native code retains Mesa shaders and stable, individually allocated records.
+use super::{MAX_COARSENED_GROUP, MAX_GROUP, Usage, image_end};
 use core::sync::atomic::{AtomicI32, Ordering};
+
+#[repr(C)]
+pub(crate) struct Properties {
+    pub(crate) advertised: u32,
+    pub(crate) capacity: u32,
+    pub(crate) reported: u32,
+    pub(crate) execution_width: u32,
+    pub(crate) imageblock: usize,
+}
+
+pub(crate) fn properties(
+    usage: Option<&Usage>,
+    pixel_bytes: u32,
+    requested: usize,
+    width: usize,
+    height: usize,
+) -> Properties {
+    // The C pipeline API defaults to a single hardware group for a null
+    // pipeline. Metal also queries built-in kernels that have no AIR template.
+    let (advertised, capacity, execution_width, imageblock) = match usage {
+        Some(usage) => (
+            usage.thread_limit(true),
+            usage.thread_limit(false),
+            16,
+            // The native ~15u alignment mask clears the high 32 bits even
+            // for NSUInteger dimensions. Dispatch uses the same byte layout.
+            image_end(0, width as u32, height as u32, pixel_bytes) as usize,
+        ),
+        None => (
+            MAX_GROUP,
+            MAX_GROUP,
+            32,
+            width.wrapping_mul(height).wrapping_mul(8),
+        ),
+    };
+    let reported = match (usage, requested) {
+        (None, 0) => MAX_COARSENED_GROUP,
+        (None, limit) => limit.min(MAX_COARSENED_GROUP as usize) as u32,
+        (Some(_), 0) => advertised,
+        (Some(_), limit) => limit.min(capacity as usize) as u32,
+    };
+    Properties {
+        advertised,
+        capacity,
+        reported,
+        execution_width,
+        imageblock,
+    }
+}
 
 // Count each requested, eligible dump, even when exclusive creation fails.
 pub(crate) fn dump_serial(name: &[u8]) -> Option<i32> {

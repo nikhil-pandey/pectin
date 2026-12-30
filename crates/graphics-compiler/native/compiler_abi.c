@@ -573,17 +573,28 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
    free(p);
 }
 
+_Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
+_Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_properties) == 8 &&
+               offsetof(struct mfcs_properties, advertised) == 0 && offsetof(struct mfcs_properties, capacity) == 4 &&
+               offsetof(struct mfcs_properties, reported) == 8 && offsetof(struct mfcs_properties, execution_width) == 12 &&
+               offsetof(struct mfcs_properties, imageblock) == 16, "compute pipeline properties");
+
+struct mfcs_properties
+mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t width, size_t height)
+{
+   return pectin_cs_properties(p ? &p->usage : NULL, p ? p->info.imageblock_pixel_bytes : 0, requested, width, height);
+}
+
 uint32_t
 mfcs_pipeline_max_threads(const struct mfcs_pipeline *p)
 {
-   _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
-   return p ? pectin_cs_thread_limit(p->usage, true) : V3D_MAX_WG;
+   return mfcs_pipeline_properties(p, 0, 0, 0).advertised;
 }
 
 uint32_t
 mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
 {
-   return p ? pectin_cs_thread_limit(p->usage, false) : V3D_MAX_WG;
+   return mfcs_pipeline_properties(p, 0, 0, 0).capacity;
 }
 
 uint32_t

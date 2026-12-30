@@ -847,17 +847,33 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
    free(p);
 }
 
+struct mfcs_properties
+mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t width, size_t height)
+{
+   _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
+   return pectin_cs_properties(p ? &p->usage : NULL, p ? p->info.imageblock_pixel_bytes : 0, requested, width, height);
+}
+
 uint32_t
 mfcs_pipeline_max_threads(const struct mfcs_pipeline *p)
 {
-   _Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
-   return p ? pectin_cs_thread_limit(p->usage, true) : V3D_MAX_WG;
+#if 0 /* Retain the native thread limit from before 212bf17. */
+   /* with SIMD-group operations larger groups work (MetalPerformanceShaders dispatches 2 x 256 without
+    * asking), but an app that asks gets the size the hardware runs in one go */
+   return p && (p->usage.retile_ok || (p->usage.coarsen_ok && !p->usage.has_subgroup)) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+#else
+   return mfcs_pipeline_properties(p, 0, 0, 0).advertised;
+#endif
 }
 
 uint32_t
 mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
 {
-   return p ? pectin_cs_thread_limit(p->usage, false) : V3D_MAX_WG;
+#if 0 /* Retain the native thread limit from before 212bf17. */
+   return p && (p->usage.retile_ok || p->usage.coarsen_ok) ? MFCS_MAX_COARSEN_WG : V3D_MAX_WG;
+#else
+   return mfcs_pipeline_properties(p, 0, 0, 0).capacity;
+#endif
 }
 
 uint32_t

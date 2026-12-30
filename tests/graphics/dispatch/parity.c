@@ -1,6 +1,7 @@
 /* Run the original dispatch planner and submit loop against the Rust archive.
  * Retain only the fields of the native pipeline and command that they access. */
 #define PECTIN_COMPILER_COMPARISON 1
+#include "graphics/compiler/mfcs.h"
 #include "graphics/compiler/mfcs_dispatch.h"
 #include "graphics/compiler/mfcs_shadow.h"
 #include <assert.h>
@@ -438,8 +439,9 @@ compare_preparation(void)
       assert(t.drains == (t.pending && !queued) && t.buffers == (t.pending ? 31 : 0));
       assert(t.textures == (t.pending ? 16 : 0));
       const bool wide = t.usage.retile_ok || (t.usage.coarsen_ok && !t.usage.has_subgroup);
-      assert(pectin_cs_thread_limit(t.usage, true) == (wide ? 1024 : 256));
-      assert(pectin_cs_thread_limit(t.usage, false) == (t.usage.retile_ok || t.usage.coarsen_ok ? 1024 : 256));
+      const struct mfcs_properties properties = pectin_cs_properties(&t.usage, 0, 0, 0, 0);
+      assert(properties.advertised == (wide ? 1024 : 256));
+      assert(properties.capacity == (t.usage.retile_ok || t.usage.coarsen_ok ? 1024 : 256));
    }
    puts("PASS 4096 compute preparation traces");
 }

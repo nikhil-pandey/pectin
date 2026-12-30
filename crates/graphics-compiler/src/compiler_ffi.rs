@@ -138,10 +138,29 @@ unsafe extern "C" fn pectin_cs_finish(
 
 use crate::compiler::Usage;
 
-// SAFETY: Unique value-only export matching mfcs_dispatch.h.
+use crate::compiler::pipeline::Properties;
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Properties>() == 24 && align_of::<Properties>() == 8);
+    assert!(offset_of!(Properties, advertised) == 0 && offset_of!(Properties, capacity) == 4);
+    assert!(offset_of!(Properties, reported) == 8 && offset_of!(Properties, execution_width) == 12);
+    assert!(offset_of!(Properties, imageblock) == 16);
+};
+
+/// # Safety
+/// Lend the immutable usage recorded before publishing this pipeline,
+/// or pass null for a built-in kernel with no AIR template.
+// SAFETY: The native pipeline owner keeps its scan result live for the query.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_cs_thread_limit(usage: Usage, advertised: bool) -> u32 {
-    usage.thread_limit(advertised)
+unsafe extern "C" fn pectin_cs_properties(
+    usage: Option<&Usage>,
+    pixel_bytes: u32,
+    requested: usize,
+    width: usize,
+    height: usize,
+) -> Properties {
+    pipeline::properties(usage, pixel_bytes, requested, width, height)
 }
 
 use crate::pass::Texture;

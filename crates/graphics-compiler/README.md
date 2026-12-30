@@ -30,6 +30,12 @@ the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects s
 editing the graph. Mesa's source iterator counts the operands, then copies them in order into a Rust vector
 while the graph stays unchanged. Only native code participates in its callback.
 
+[Compute properties](src/compiler/pipeline.rs) borrow the pipeline's immutable usage scan. The C API reports
+256 threads for a null pipeline. Metal's built-in kernels instead allow 1024 threads with execution width 32
+and eight bytes per imageblock pixel. AIR pipelines use width 16. A descriptor limit clamps against the largest
+runnable group, which can exceed the advertised size for subgroup kernels. Compiled imageblocks use dispatch's
+wrapping 32-bit alignment, matching the original `~15u` mask even for wider Metal dimensions.
+
 [Binding](src/compiler_ffi/bindings.rs) starts after all boxes compile. The first variant supplies the
 common sampler and texture fields. Rust clears the parameter area and initializes the
 [V3D dispatch](../graphics-v3d/src/compute_ffi.rs) under the compiler lock. A nonempty `setBytes` upload
