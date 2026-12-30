@@ -25,7 +25,9 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from kernel.interfaces import apple_usb, bindings, gen_pwrbtn_kpi, host_kext
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+from freestanding import build_host_tool
+from kernel.interfaces import apple_usb, bindings, host_kext
 from kernel.translation.el1 import KEPT_SITES_VA, SHIM_REGION, SHIM_VA, VIRT_BASE, branch
 
 # Page aligned, so that no section's alignment moves its start.
@@ -254,6 +256,41 @@ def gen_aes_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
         "}  // namespace pectin::kpi\n")
 
 
+def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> None:
+    """Supply the existing symbol and vtable readers to the host generator."""
+    command = [build_host_tool("tools-kernel-pack"), "power-button"]
+    if synthetic:
+        mode = ["--synthetic"]
+        data = None
+    else:
+        mode = ["--reference", kc_ref]
+        query = subprocess.check_output([*command, "--inputs"], text=True)
+        required, optional, tables = [row.split() for row in query.splitlines()]
+        symbols, _ = bindings.load_symbols(kc_ref)
+        raw = kc_ref.read_bytes()
+        values = [str(symbols.get(name, "-")) for name in required]
+        rows = [" ".join(values)]
+        # Let the generator report missing symbols before looking up either table.
+        if "-" not in values:
+            rows.append(" ".join(str(symbols.get(name, "-")) for name in optional))
+            for name in tables:
+                entries = bindings.vtable_slots(raw, symbols[name])
+                rows.append(" ".join(map(str, entries)))
+        data = ("\n".join(rows) + "\n").encode()
+    result = subprocess.run([*command, *mode], input=data, capture_output=True)
+    if result.returncode:
+        message = result.stderr.decode().rstrip("\n")
+        # Preserve the original distinction between a short table and a mismatched slot.
+        if message == "list index out of range":
+            raise IndexError(message)
+        raise SystemExit(message or result.returncode)
+    progress, addresses, header = result.stdout.split(b"\0")
+    if progress:
+        print(progress.decode())
+    (build / "pwrbtn_kpi_addrs.ld").write_bytes(addresses)
+    (build / "pwrbtn_kpi_slots.hpp").write_bytes(header)
+
+
 def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
     command = ["ld.lld", "-r", "--gc-sections"]
     for symbol in exports:
@@ -373,7 +410,7 @@ def main() -> None:
     )
 
     gen_aes_kpi(build, args.kc_ref, args.synthetic_kpi)
-    gen_pwrbtn_kpi.generate(here, build, args.kc_ref, args.synthetic_kpi)
+    gen_pwrbtn_kpi(build, args.kc_ref, args.synthetic_kpi)
     if native_wifi:
         subprocess.run(["python3", str(here / "gen_wifi_native_boot.py"),
                         "--kc", str(args.kc_ref), "--out-dir", str(build),

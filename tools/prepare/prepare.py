@@ -102,6 +102,7 @@ NON_RUNTIME_SOURCES = {
     "graphics/v3d": {
         "mfv3d_cl.h", "mfv3d_device.c", "mfv3d_iokit.c", "mfv3d_job.c", "mfv3d_offline.c", "mfv3d_shader.c",
     },
+    "kernel/interfaces": {"gen_pwrbtn_kpi.py"},
     "kernel/runtime": {"freeze_probe.cpp", "freeze_probe.hpp"},
     "kernel/shim": {"el2.c", "power.h", "sampling.h"},
     "kernel/translation": {
@@ -201,7 +202,7 @@ def source_key(build, intel):
                       "crates/platform-firmware", "crates/platform-mailbox", "crates/platform-mailbox-channel",
                       "crates/platform-pcie", "crates/platform-rp1",
                       "crates/rosetta-hook", "crates/tools-cpu-translate", "crates/tools-device-tree",
-                      "crates/tools-image-builder"]:
+                      "crates/tools-image-builder", "crates/tools-kernel-pack"]:
         for path in sorted(Path(directory).rglob("*")):
             if any(p in ("__pycache__", ".DS_Store") for p in path.parts):
                 continue

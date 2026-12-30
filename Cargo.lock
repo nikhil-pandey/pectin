@@ -461,6 +461,10 @@ name = "pectin-tools-installer"
 version = "0.1.0"
 
 [[package]]
+name = "pectin-tools-kernel-pack"
+version = "0.1.0"
+
+[[package]]
 name = "pectin-tools-lab"
 version = "0.1.0"
 dependencies = [
