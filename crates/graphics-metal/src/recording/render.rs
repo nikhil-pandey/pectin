@@ -3,6 +3,32 @@
 
 use super::Buffer;
 
+// FragmentShaderConfig excludes its tail padding (fragment_inputs.h).
+// WindowServer already selected its start. Application draws consult
+// fragment slot zero, preferring inline bytes over a mapped buffer.
+pub(crate) fn fragment_config(
+    binding: Option<&Buffer>,
+    bytes: *const u8,
+    length: usize,
+) -> Option<(*const u8, usize)> {
+    const SIZE: usize = 49;
+    let (source, count) = match binding {
+        None => (bytes, length.min(SIZE)),
+        Some(slot) if !slot.bytes.is_null() => {
+            (slot.bytes.cast(), (slot.bytes_len as usize).min(SIZE))
+        }
+        Some(slot) => {
+            let offset = slot.offset as usize;
+            let count = (slot.size as usize).min(SIZE);
+            if bytes.is_null() || count > length.checked_sub(offset)? {
+                return None;
+            }
+            (bytes.wrapping_add(offset), count)
+        }
+    };
+    (!source.is_null() && count != 0).then_some((source, count))
+}
+
 #[repr(C)]
 pub(crate) struct Area {
     pub width: u32,

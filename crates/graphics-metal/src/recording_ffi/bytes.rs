@@ -1,11 +1,32 @@
-//! Storage for setBytes: calls. The device owns the slots and frees them
+//! Fragment configuration and setBytes: storage. The device owns the slots and frees them
 //! after the last draw or dispatch. The caller's bytes never escape a setter.
 
 use super::{free, malloc, realloc};
 use crate::encoder::{self, InlineCopy};
-use crate::recording::Buffer;
+use crate::recording::{Buffer, render};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+
+/// # Safety
+/// Lend a separate draw-state array and readable inline bytes or a live
+/// buffer mapping of the stated length. The selected bytes need only stay
+/// accessible during this call.
+// SAFETY: recording.h checks the output size and the slot layout.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_fragment_config(
+    output: &mut [MaybeUninit<u8>; 64],
+    binding: Option<&Buffer>,
+    bytes: *const u8,
+    length: usize,
+) -> u8 {
+    let Some((source, count)) = render::fragment_config(binding, bytes, length) else {
+        return 0;
+    };
+    // SAFETY: The selected prefix is at most 49 bytes from a disjoint
+    // source. A raw copy preserves padding and leaves the suffix untouched.
+    unsafe { ptr::copy_nonoverlapping(source, output.as_mut_ptr().cast(), count) };
+    count as u8
+}
 
 #[repr(C)]
 struct Storage<'a> {

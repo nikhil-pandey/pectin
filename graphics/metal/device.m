@@ -4474,6 +4474,7 @@ static void rv_buf_upload(PectinV3DBuffer *b) {
     rv_mir_unlock();
     uint64_t sh = b->_mirHandle; IOConnectCallScalarMethod(gDev.conn, 7, &sh, 1, NULL, NULL);
 }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_buf_writeback(PectinV3DBuffer *b) {
     if (!b || !b->_mirHandle || (b->_boHandle && b->_gpuVa)) return;
     /* only what differs: the application's memory may be read-only (a constant table) */
@@ -4487,6 +4488,21 @@ static void rv_buf_writeback(PectinV3DBuffer *b) {
     }
     rv_mir_unlock();
 }
+#else
+static bool rv_begin_writeback(id resource, bool attachment, PectinMetalWriteback *view) {
+    PectinV3DBuffer *b;
+    if (attachment) {
+        PectinV3DTexture *root = rv_tex_root((PectinV3DTexture *)resource);
+        b = root ? root->_parentBuf : nil;
+    } else {
+        b = (PectinV3DBuffer *)resource;
+    }
+    if (!b || !b->_mirHandle || (b->_boHandle && b->_gpuVa)) return false;
+    rv_mir_lock();
+    *view = (PectinMetalWriteback){b->_contents, b->_mirMap, b->_length};
+    return true;
+}
+#endif
 /* a set of mirrored buffers a GPU job uses */
 struct rv_mirror_set { PectinV3DBuffer **b; NSUInteger n, cap, uploaded; };
 #ifdef PECTIN_METAL_RENDER_REFERENCE
@@ -4507,8 +4523,8 @@ _Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_s
                offsetof(struct rv_mirror_set, b) == 0 && offsetof(struct rv_mirror_set, n) == 8 &&
                offsetof(struct rv_mirror_set, cap) == 16 && offsetof(struct rv_mirror_set, uploaded) == 24,
                "Metal mirror set");
-static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
-    if (b) pectin_metal_note_mirror(ms, b, rv_buffer_backing(b), gIsWindowServer, b->_mirHandle != 0, rv_rec_retain);
+static void rv_mirror_add(struct rv_mirror_set *ms, PectinV3DBuffer *const *buffers, size_t count) {
+    pectin_metal_note_mirrors(ms, buffers, count, gIsWindowServer, rv_buffer_backing, rv_rec_retain);
 }
 static PectinMetalBufferMapping rv_buffer_mapping(struct rv_mirror_set *mirrors, PectinV3DBuffer *b,
                                                   uint32_t handle, uint32_t va, NSUInteger offset,
@@ -4534,7 +4550,11 @@ static struct mfrp_draw rv_direct_draw(PectinMetalDirect draw, struct rv_mirror_
 }
 #endif
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_upload(ms->b[i]);
+#else
+    pectin_metal_upload_mirrors(ms, PectinUploadCompute, rv_buf_upload);
+#endif
 }
 /* Render passes can submit during a draw as well as at barriers. Prepare only
  * newly retained mirrors: uploading again could overwrite a prior GPU store.
@@ -4545,7 +4565,11 @@ static void rv_mirror_prepare_render(void *ctx) {
     for (; ms->uploaded < ms->n; ++ms->uploaded) rv_buf_upload(ms->b[ms->uploaded]);
 }
 static void rv_mirror_writeback(struct rv_mirror_set *ms) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_writeback(ms->b[i]);
+#else
+    pectin_metal_writeback(ms, NULL, rv_begin_writeback, rv_mir_unlock);
+#endif
 }
 /* Where a texture starts in its GPU memory: a view, or a plane of an IOSurface, starts past the base. */
 static NSUInteger rv_tex_gpu_offset(PectinV3DTexture *t) {
@@ -4561,7 +4585,7 @@ _Static_assert(RV_TEX_3D == 4 && MFCS_TEX_3D == 4, "Metal volume texture");
 static void rv_map_texture(struct mfcs_texture *mt, PectinV3DTexture *t, struct rv_mirror_set *mir) {
     if (t->_parentBuf) {
         uint32_t bh = 0, bva = 0;
-        if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(mir, t->_parentBuf);
+        if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_add(mir, &t->_parentBuf, 1);
         mt->handle = bh;
         mt->va = bva;
         mt->offset = (uint32_t)t->_rvViewBaseOff;
@@ -4608,10 +4632,12 @@ static bool rv_bind_texture(struct mfcs_texture *mt, PectinV3DTexture *t, bool c
 }
 #endif
 /* An attachment made from a buffer lives in that buffer's mirror. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_attachment_writeback(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
     if (root && root->_parentBuf) rv_buf_writeback(root->_parentBuf);
 }
+#endif
 static void rv_mirror_free(struct rv_mirror_set *ms) {
     for (NSUInteger i = 0; i < ms->n; ++i) [ms->b[i] release];
     free(ms->b);
@@ -7196,7 +7222,11 @@ PECTIN_APP_FALLBACK("compute command encoder")
 #endif
     }
     if (mfcs_pipeline_reads_addresses((struct mfcs_pipeline *)_pso->_mfcs)) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         for (uint32_t i = 0; i < _used.n; ++i) rv_mirror_note(&mir, _used.b[i]);
+#else
+        rv_mirror_add(&mir, _used.b, _used.n);
+#endif
         b->used = _used.gpu;
         b->used_count = _used.n;
     }
@@ -11447,12 +11477,18 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
     if (_fragmentConfig) {
         const struct mfcs_buffer *mb = &_st.fs.buffers[0];
         const PectinV3DBuffer *b = _bufs[1][0];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         const uint8_t *config = mb->bytes ? mb->bytes : b && b->_contents ? (const uint8_t *)b->_contents + mb->offset : NULL;
         const uint32_t length = mb->bytes ? mb->bytes_len : mb->size;
         if (config) {
             _st.fs_config_size = (uint8_t)(length < FRAGMENT_CONFIG_SIZE ? length : FRAGMENT_CONFIG_SIZE);
             memcpy(_st.fs_config, config, _st.fs_config_size);
         }
+#else
+        _Static_assert(FRAGMENT_CONFIG_SIZE == 49, "Metal fragment configuration prefix");
+        _st.fs_config_size = pectin_metal_fragment_config(_st.fs_config, mb, b ? b->_contents : NULL,
+                                                        b ? b->_length : 0);
+#endif
     }
     char err[360];
     struct mfrp_draw_state args;
@@ -11775,8 +11811,12 @@ RV_TILE_DIMENSIONS
     uint64_t us = 0;
     /* the results are written when the pass ends: earlier work that uses the buffer has to be done */
     if (_visBuf) (void)rv_buf_cpu(_visBuf);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     rv_mirror_prepare_render(&_mir);
     _mir.uploaded = 0;
+#else
+    pectin_metal_upload_mirrors(&_mir, PectinUploadApplication, rv_buf_upload);
+#endif
     const double t0 = rv_host_seconds();
     // Mirrors require CPU writeback now. A private target can keep the
     // tile lists, constants and texture copies alive until its last use.
@@ -11796,12 +11836,25 @@ RV_TILE_DIMENSIONS
         if (writes) {
             rv_mirror_writeback(&_mir);
         } else {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
                 if (_pd.color[i].store) rv_attachment_writeback(_colorTexs[i]);
                 if (_pd.color[i].resolve) rv_attachment_writeback(_resolveTexs[i]);
             }
             if (_pd.depth.store) rv_attachment_writeback(_zsTexs[0]);
             if (_pd.stencil.store && _zsTexs[1] != _zsTexs[0]) rv_attachment_writeback(_zsTexs[1]);
+#else
+            _Static_assert(sizeof(_zsTexs) == 2 * sizeof(id), "Metal depth and stencil texture slots");
+            PectinMetalStores stores = {
+                .colors = _colorTexs, .resolves = _resolveTexs, .aspects = _zsTexs,
+                .depth = _pd.depth.store, .stencil = _pd.stencil.store,
+            };
+            for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) {
+                stores.store[i] = _pd.color[i].store;
+                stores.resolve[i] = _pd.color[i].resolve;
+            }
+            pectin_metal_writeback(&_mir, &stores, rv_begin_writeback, rv_mir_unlock);
+#endif
         }
         if (_pd.depth.store)
             rv_tex_mark_gpu_wrote(_zsTexs[0], gIsWindowServer ? 1 : 0);
@@ -16547,7 +16600,11 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
             if (b->_iosurface) mfrp_desktop_barrier();
             mfrp_wait_resource(b->_mirHandle);
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         rv_mirror_prepare_render(e->_airMir);
+#else
+        pectin_metal_upload_mirrors(e->_airMir, PectinUploadWindow, rv_buf_upload);
+#endif
     }
     if (gIsWindowServer && dst && dst->_width >= 1280 && dst->_height >= 720 && !rv_off_word("airbbox"))
         mfrp_ws_bound_draws(pass, rv_ws_air_uploaded, e->_airMir);
@@ -16745,8 +16802,12 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
 #endif
     st.fs_values = !rv_off_word("values");
     if (w->d.fs_config && config) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         st.fs_config_size = (uint8_t)(configLength < FRAGMENT_CONFIG_SIZE ? configLength : FRAGMENT_CONFIG_SIZE);
         memcpy(st.fs_config, config, st.fs_config_size);
+#else
+        st.fs_config_size = pectin_metal_fragment_config(st.fs_config, NULL, config, configLength);
+#endif
     }
 #ifdef PECTIN_METAL_RENDER_REFERENCE
     struct mfrp_draw dr;
@@ -16929,6 +16990,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         rv_ws_air_decline(pso, err);
         return NO;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (NSUInteger i = 0; i < mir.n; ++i) {
         if (e->_airMir) rv_mirror_note(e->_airMir, mir.b[i]);
         else {
@@ -16936,6 +16998,17 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
             rv_buf_upload(mir.b[i]);
         }
     }
+#else
+    if (e->_airMir) {
+        rv_mirror_add(e->_airMir, mir.b, mir.n);
+    } else {
+        // This allocation failure needs a compiler barrier before each upload.
+        for (NSUInteger i = 0; i < mir.n; ++i) {
+            mfrp_desktop_barrier();
+            rv_buf_upload(mir.b[i]);
+        }
+    }
+#endif
     rv_mirror_free(&mir);
     ++e->_airDraws;
     static uint32_t sDraws = 0;

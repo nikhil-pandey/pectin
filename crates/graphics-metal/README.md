@@ -26,7 +26,8 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument reflection, record bounds, sampler and texture IDs](src/encoder.rs), [unaligned resource reads](src/encoder_ffi.rs) | Read Metal properties, map storage, write fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds and texture ranges](src/encoder.rs) | Locate bindings, allocate vertex arrays and retain and release each bound object |
 | Compute, application render and WindowServer AIR encoders | [Shader and index buffer bindings](src/recording.rs), [inline copies](src/recording_ffi/bytes.rs), [mirror and allocation tracking](src/recording_ffi/resources.rs) | Retain resources, map storage, free the final copies and submit work against the compositor and AIR interfaces |
-| Application and WindowServer AIR draws | [Depth and stencil defaults](src/pipeline.rs), [render area and direct draw commands](src/recording/render.rs) | Read descriptor properties, reset native slots, map index buffers, preserve selector order and call the render compiler |
+| Compute dispatch and render pass completion | [Mirror uploads and store order](src/recording/mirrors.rs), [registration and writeback](src/recording_ffi/resources/mirrors.rs) | Hold each buffer, wait for GPU work, lock mappings, synchronize uploads and service compiler callbacks |
+| Application and WindowServer AIR draws | [Depth and stencil defaults](src/pipeline.rs), [render area, fragment configuration and direct draw commands](src/recording/render.rs) | Read descriptor properties, reset native slots, map index buffers, preserve selector order and call the render compiler |
 | `rv_ws_air_draw`, `rv_ws_air_shares` and `rv_ws_air_submit_before` | [AIR raster masks, pass boundaries, aliases and ordered reads](../graphics-compiler/src/pass/window.rs) | Query shader readiness, take held clears, describe live GPU surfaces and preserve full-flush timing |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | `useResource:`, `useHeap:`, indirect draws and dispatches | [Buffer ownership and argument decoding](src/recording.rs), [resource and mirror sets](src/recording_ffi/resources.rs) | Identify Metal objects, wait for GPU writes, map and copy buffer bytes, upload mirrors and send direct commands |
@@ -524,7 +525,7 @@ shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5 after mig
 
 The updated device, comparison archive and existing fixture binaries built locally under the default,
 sanitizer and release profiles. ARM64 and Intel object checks covered both diagnostic modes and both
-reference switches. Including direct draws, all 131 production Metal imports matched the Rust archive, and the full native
+reference switches. Including mirror transfers, all 134 production Metal imports matched the Rust archive, and the full native
 reference objects stayed byte-identical. Execution of the updated encoders remains open.
 
 ### Vertex pulls and deferred commands
@@ -635,6 +636,18 @@ Imported, no-copy and heap storage cannot use the direct allocation's write-only
 native mapping, cache synchronization and release calls. The render split hook can run under the compiler lock
 and uploads only newly tracked mirrors to avoid overwriting earlier GPU stores.
 
+The [mirror traversal](src/recording/mirrors.rs) follows [device.m](../../graphics/metal/device.m) at `fb070438`.
+Registration takes a batch of successfully mapped buffers and preserves insertion and retain order. Compute uploads
+every entry. Render completion resumes after any split uploads. Application passes reset the cursor before submission.
+WindowServer keeps it for the compiler's bounds lookup. The split hook and lookup remain native so neither callback
+has to reenter Rust. WindowServer also keeps the per-buffer barriers and waits before upload.
+
+After GPU completion, [writeback](src/recording_ffi/resources/mirrors.rs) visits either all mirrors or just the stored
+attachments. It handles each color before its resolve and skips a stencil texture identical to the depth texture,
+even for a stencil-only store. Objective-C supplies disjoint client and mirror ranges under the mirror lock. Rust
+compares 4,096-byte chunks and the final short chunk, copying only differences because unchanged client memory can
+be read-only. The lock ends before the next object. No Rust borrow spans a GPU wait or object release.
+
 Compute and render encoders share the [compiler buffer layout](../../graphics/compiler/mfcs.h). The
 [binding operation](src/recording_ffi/resources.rs) tracks each mapped buffer before looking up its IOSurface
 identity. Only WindowServer AIR draws record that identity. They expose a CPU address for in-range fragment
@@ -654,8 +667,13 @@ The [direct draw adapter](src/recording_ffi/resources.rs) builds the compiler co
 mapping in one call. An application keeps its buffer before mapping it and preserves the caller's index
 type byte. A missing or invalid object still produces an indexed command with an empty binding. WindowServer
 declines a missing mapping before submission. It draws one instance, keeps the supplied start and selects
-32-bit indices only for type 1. The adapter returns before Objective-C submits the command. Shader readiness,
-fragment configuration and the lifetime of the native pass remain with the caller.
+32-bit indices only for type 1. The adapter returns before Objective-C submits the command. Shader readiness
+and the lifetime of the native pass remain with the caller.
+
+The [fragment configuration copy](src/recording_ffi/bytes.rs) takes up to 49 bytes, excluding the tail padding of
+[FragmentShaderConfig](../../graphics/compositor/fragment_inputs.h). Application draws prefer inline bytes from
+fragment slot zero, then use the mapped buffer at the current offset. An out-of-range mapped prefix leaves the size
+zero. WindowServer lends its already selected source. Both encoders keep their original shader gates and copy timing.
 
 [Indirect commands](src/recording.rs) check four-byte alignment and the complete record before requesting
 CPU access. Dispatch, draw and indexed draw read 12, 16 and 20 bytes respectively. The [checked record

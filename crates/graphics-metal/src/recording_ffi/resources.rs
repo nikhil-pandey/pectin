@@ -1,6 +1,8 @@
 //! The encoder owns two distinct collections. A used BO pins its first
 //! named buffer. A mirror pins each buffer object until writeback.
 
+mod mirrors;
+
 use super::{List, Object, realloc};
 use crate::recording::render::{self, Area, Command, Direct};
 use crate::recording::{Arguments, Backing, Buffer, Change, Draw, Grid, Indirect, Mapping, Role};
@@ -83,25 +85,6 @@ const _: () = {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_owned_buffer(backing: Backing) -> bool {
     backing.owned()
-}
-
-/// # Safety
-/// Lend the exclusive zeroed or previously populated set and a live buffer.
-/// Retain must return one owned reference without reentering the encoder.
-// SAFETY: The split hook reads only the completed prefix between updates.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_note_mirror(
-    mirrors: &mut Mirrors,
-    object: Object,
-    backing: Backing,
-    window_server: bool,
-    mirrored: bool,
-    retain: Retain,
-) {
-    if backing.track(window_server, mirrored) {
-        // SAFETY: The native owner supplies a live buffer for this operation.
-        unsafe { mirrors.note(object, retain) };
-    }
 }
 
 impl Mirrors {

@@ -24,10 +24,46 @@ _Static_assert(sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) 
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, surface_id) == 32 &&
                offsetof(struct mfcs_buffer, owned_bo) == 36 && offsetof(struct mfcs_buffer, contents) == 40,
                "Metal compiler buffer");
+_Static_assert(MFRP_MAX_CONFIG == 64, "Metal fragment configuration storage");
+uint8_t pectin_metal_fragment_config(uint8_t output[MFRP_MAX_CONFIG], const struct mfcs_buffer *binding,
+                                     const void *bytes, size_t length);
 
 bool pectin_metal_owned_buffer(PectinMetalBacking);
-void pectin_metal_note_mirror(struct rv_mirror_set *, id, PectinMetalBacking, bool window_server, bool mirrored,
-                              id (*retain)(id));
+// All counted source buffers already have a successful GPU mapping.
+void pectin_metal_note_mirrors(struct rv_mirror_set *, PectinV3DBuffer *const *, size_t count, bool window_server,
+                               PectinMetalBacking (*backing)(PectinV3DBuffer *), id (*retain)(id));
+typedef enum : uint8_t {
+    PectinUploadCompute, PectinUploadApplication, PectinUploadWindow,
+} PectinMetalUpload;
+
+@class PectinV3DTexture;
+typedef struct {
+    PectinV3DTexture *const *colors, *const *resolves, *const *aspects;
+    uint8_t store[MFRP_MAX_RTS], resolve[MFRP_MAX_RTS], depth, stencil;
+} PectinMetalStores;
+
+typedef struct {
+    uint8_t *client;
+    const uint8_t *mirror;
+    size_t length;
+} PectinMetalWriteback;
+
+_Static_assert(sizeof(PectinMetalUpload) == 1 && PectinUploadCompute == 0 &&
+               PectinUploadApplication == 1 && PectinUploadWindow == 2, "Metal upload scope");
+_Static_assert(MFRP_MAX_RTS == 8 && sizeof(PectinMetalStores) == 48 && _Alignof(PectinMetalStores) == 8 &&
+               offsetof(PectinMetalStores, colors) == 0 && offsetof(PectinMetalStores, resolves) == 8 &&
+               offsetof(PectinMetalStores, aspects) == 16 && offsetof(PectinMetalStores, store) == 24 &&
+               offsetof(PectinMetalStores, resolve) == 32 && offsetof(PectinMetalStores, depth) == 40 &&
+               offsetof(PectinMetalStores, stencil) == 41, "Metal attachment stores");
+_Static_assert(sizeof(PectinMetalWriteback) == 24 && _Alignof(PectinMetalWriteback) == 8 &&
+               offsetof(PectinMetalWriteback, client) == 0 && offsetof(PectinMetalWriteback, mirror) == 8 &&
+               offsetof(PectinMetalWriteback, length) == 16, "Metal mirror writeback");
+
+void pectin_metal_upload_mirrors(struct rv_mirror_set *, PectinMetalUpload, void (*upload)(PectinV3DBuffer *));
+// Supply stores only for an attachment-only pass. A successful begin lends
+// two disjoint ranges under the native mirror lock until the matching end.
+void pectin_metal_writeback(const struct rv_mirror_set *, const PectinMetalStores *,
+                             bool (*begin)(id, bool attachment, PectinMetalWriteback *), void (*end)(void));
 // Supply a successful mapping. Render also registers newly used mirrors here.
 // Refresh the draw state's GPU pointer after every call, including a failed second allocation.
 void pectin_metal_use_resource(struct rv_used_set *, struct rv_mirror_set *, id, PectinMetalBacking,
