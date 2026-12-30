@@ -82,6 +82,12 @@ directly for translation, block samples, predicted fragment inputs, timing and c
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
 through object ownership and backend dispatch before moving the production entry points.
 
+Through `0a40c38`, the [pipeline worker, compute bindings and graphics traces](rust-migration.md#pipeline-workers-and-graphics-tracing)
+use Rust. The [half-width and conversion callbacks](../crates/graphics-v3d/src/shader/nir.rs) enter Rust
+from Mesa. Review [cross-file callbacks](rust-ffi.md#cross-file-callbacks) separately from native
+imports within a single object. Trace job submission, receipt retirement and damage marking even when the
+calling and registering functions belong to different translation units.
+
 At `4ff6d3b`, [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) moved into the
 stream consumer. It looks ahead before the swap query, checks the waiter before a retry and releases
 each command once. At `d4ca4b8`, the [render job starter](../crates/graphics-compiler/src/pass_ffi/start.rs)

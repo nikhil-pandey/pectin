@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `0a40c38`.** Each Darwin renderer defines 167 project
+names. The native compiler imports 56 `pectin_*` functions and the Metal device imports 93 in
+either diagnostic mode. Both 116-unit direct Rust scans found zero pairs. The [cross-file review](#cross-file-callbacks)
+still finds paths through callback registration. The driver counts below are unchanged.
+
 **December 30, 2026 · Linux ARM64 through `25e9c49`.** The 26 hosted and freestanding driver
 archives agree on 456 project names. Both synthetic links selected 415 functions and one data
 symbol, with 632 direct branches. The [shared channel](../crates/platform-mailbox-channel/) closes
@@ -909,6 +914,27 @@ individual review. Queue ownership and pipeline lifetimes still cross the native
 At `e0c0164`, both direct call scans again found zero pairs across 110 units in 52 packages.
 The mixed compiler scan found 31 possible roots and 253 pairs after the buffer release change.
 The new cache and release entries reach V3D destructors. Neither of the other mixed units had a pair.
+
+#### Cross-file callbacks
+
+The per-file search cannot see a formatter or callback implementation in another object. Join the
+unoptimized call graphs of the three AIR adapters, four V3D adapters, compositor, compiler and Metal device.
+Include global initializers. Trace the two arguments of `mfrp_set_shared_jobs` to their stored pointers
+and the surface marker from `mfrp_track_output` to `rp_mark_output`. Repeat with diagnostics off and on.
+Each row counts distinct Rust entry and destination pairs in each build. A shared table can expose a
+callback to an entry that never invokes it. Inspect the selected field before treating a pair as a call.
+
+| Through | Entry points | Possible pairs | What changed |
+| --- | ---: | ---: | --- |
+| `7522e7b`, `e59c18d` | 15 | 39 | The half-width and conversion hooks now enter Rust directly from Mesa. Worker registration still uses pthreads. |
+| `5dbb52e`, `0f26913` | 13 | 35 | Compositor events no longer call the C variadic formatter. |
+| `0a40c38` | 13 | 29 | Compiler tracing also calls the Rust recorder directly. |
+
+At `0a40c38`, 13 candidates led to `mfws_submit`, three to `mfws_call` and 13 to
+`pectin_damage_region`. Follow the [registration](../graphics/metal/device.m),
+[pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) and
+[retirement](../crates/graphics-compiler/src/pass_ffi/pending.rs) together.
+The scan does not resolve arbitrary indirect dispatch or Objective-C selectors.
 
 #### Driver callback tables
 

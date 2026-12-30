@@ -327,6 +327,13 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `67a3778` the [texture binding module](../crates/graphics-compiler/src/shadow_ffi/binding.rs)
+brought both 26B131 keys to 1,284 inputs.
+
+At `0f26913` both 26B131 keys selected 1,283 files. The [compute bindings](../crates/graphics-compiler/src/compiler_ffi/bindings.rs),
+[pipeline registry](../crates/graphics-compiler/src/render_ffi/lifetime.rs), [cache](../crates/graphics-compiler/src/shadow_ffi/storage.rs)
+and [compositor events](../crates/graphics-compositor/src/flight_ffi.rs) all participate.
+
 At `25e9c49` both 26B131 source keys selected 1,282 files. These include [stream replay](../crates/graphics-compositor/src/stream_ffi/replay.rs),
 [render setup](../crates/graphics-v3d/src/job_ffi/setup.rs), [shader inputs](../crates/graphics-v3d/src/shader/nir.rs)
 and [ACT policy](../crates/driver-power/src/led.rs).

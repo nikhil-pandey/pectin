@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`25e9c49`](#shared-mailbox-and-renderer-calls) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`67a3778`](#pipeline-workers-and-graphics-tracing) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,8 +57,8 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 54 packages and 653 Rust files, including tests |
-| Local builds | [Linux ARM64](#shared-mailbox-and-renderer-calls) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 54 packages and 655 Rust files, including tests |
+| Local builds | [Linux ARM64](#pipeline-workers-and-graphics-tracing) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [456 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 416. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -260,6 +260,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Verify activity LED startup and SD callback ownership. Build direct pool, coverage and job setup calls.
 - [x] Move lookahead and waiter reads into the Rust consumer. Remove both
       WindowServer query callbacks and the fragment input allocation callback.
+- [x] Build [pipeline workers, compute bindings and direct graphics tracing](#pipeline-workers-and-graphics-tracing).
+      Inspect callbacks across native translation units with both diagnostic settings.
+- [ ] Eliminate stored callback routes for compositor job sharing and surface damage.
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -371,7 +374,7 @@ flowchart TD
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
     PhiStore --> StageBindings["6 · AIR translation, graph lifetime, bindings and control flow"]
-    StageBindings --> PipelinePlans["6 · Direct AIR translation and cache access, workgroups and variants"]
+    StageBindings --> PipelinePlans["6 · Direct AIR translation, compute bindings and pipeline workers"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
     ShadowCopy --> Code
@@ -1153,7 +1156,7 @@ flowchart TD
     DrawBatch --> BindingTrace[Draw trace selection and texture logs]
     RenderState --> CompileQueue[Background compilation and draw takeover]
     CompileQueue --> PipelineRefs[Variant lifetimes, shared TFU encoding and vertex reuse]
-    CompileQueue --> Admission[Worker assignment, queue admission and cancellation]
+    CompileQueue --> Admission[Worker loop, registry updates, cancellation and publication]
     CompileQueue --> Query[Pipeline status, memory access and draw eligibility]
     CompileQueue --> Acquisition[Deferred translation, polling and variant acquisition]
     Acquisition --> VertexFinish[Parallel vertex completion, sharing and cleanup]
@@ -1208,7 +1211,7 @@ flowchart TD
     Texels --> Texture
     Compiler --> CsSetup[Metal compiler initialization and backend changes]
     Compiler --> Shadow[Texture cache and buffer reuse]
-    Shadow --> CacheState[Texture reuse, mip stores, pinning and eviction]
+    Shadow --> CacheState[Retained surfaces, target invalidation and eviction]
     Shadow --> AcquireTexture[Direct cache selection, layout and reservation]
     AcquireTexture --> Layout
     AcquireTexture --> ShadowOrder[Acquire, fill and release texture copies]
@@ -1453,7 +1456,7 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `compiler_ffi/bindings.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/binding.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` and [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
@@ -5193,6 +5196,31 @@ and on. The [native callback scan](rust-ffi.md#current-interfaces) found no cand
 compiler or Metal device translation units. The separate review of callbacks passed from Rust to native
 libraries still covers Mesa, dispatch, thread and image-loader interfaces. Both installer keys read 1,282
 files. The final kernel images, signed bundles and hardware checks remain open.
+
+### Pipeline workers and graphics tracing
+
+**December 30, 2026 · Linux ARM64 through `67a3778`.** The [graphics scan](rust-ffi.md#cross-file-callbacks)
+now joins callers in ten native translation units. Follow callbacks saved in globals and in each pass's
+output record even when every individual translation unit has zero matches.
+
+| Phase and revision | Rust owner | Native dependency change |
+| --- | --- | --- |
+| 5 · `7522e7b` | [Shader precision](../crates/graphics-v3d/src/shader/nir.rs) | Mesa now calls Rust for both half conversion passes and width decisions. The native adapter still reads NIR fields and instantiates the pass macros. |
+| 6 · `e59c18d` | [Pipeline registry](../crates/graphics-compiler/src/render_ffi/lifetime.rs) | Rust owns creation, list updates, cancellation, worker dispatch and result publication. Native code retains pthread effects and storage for Mesa. |
+| 6 · `afc9ee5` | [Compute bindings](../crates/graphics-compiler/src/compiler_ffi/bindings.rs) | Rust initializes the dispatch, checks bindings, populates uploads and storage, waits for pending users and releases temporary resource lists. |
+| 6 · `0f26913` | [Retained buffers](../crates/graphics-compiler/src/shadow_ffi/storage.rs) | Rust snapshots locked cache entries and collects attachment handles before invalidation can release a buffer. |
+| 6 · `67a3778` | [Texture bindings](../crates/graphics-compiler/src/shadow_ffi/binding.rs) | Rust publishes each cached or deferred surface to a retained slot. Render and compute jobs keep their separate cleanup rules. |
+| 5–7 · `5dbb52e`, `0a40c38` | [Compositor](../crates/graphics-compositor/src/flight_ffi.rs) and [compiler](../crates/graphics-compiler/src/render/draw.rs) | Both record through V3D directly, with the existing 159-byte event limit and per-event logging check. |
+
+All 378 Bazel targets built in the three lint profiles. Both direct scans covered 116 units across 54
+packages. Both installer keys selected 1,284 inputs. The same 30 host graphics fixtures linked as in the
+[previous check](#shared-mailbox-and-renderer-calls). No tests ran.
+
+Four Darwin renderer links combined the two Rust archives, Metal device, native renderer adapters and
+LLVM cleanup passes on ARM64 and Intel with diagnostics off and on. They resolved the project symbols
+with external dependencies left to dynamic lookup. They omit the HEVC provider. Both public WebKit
+headers matched the [pin file](../media/hevc/spi/HEADERS.sha). Building the provider requires the full
+VideoToolbox SDK. The signed plug-in, complete 26B131 images and final Pi checks remain pending.
 
 ### Remaining native work and hardware gates
 
