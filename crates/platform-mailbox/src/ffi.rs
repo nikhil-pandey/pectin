@@ -2,13 +2,21 @@
 #![allow(unsafe_code, reason = "C linkage and caller-owned property buffers")]
 
 use core::mem::{align_of, offset_of, size_of};
+use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
+use crate::decoder::{self, Report};
 use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
-use pectin_platform_mailbox_channel::Sender;
+use pectin_platform_mailbox_channel::{Channel, Sender};
 
 const _: () = {
+    assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
+    assert!(size_of::<Report>() == 32 && align_of::<Report>() == 4);
+    assert!(offset_of!(Report, clock) == 0 && offset_of!(Report, result) == 4);
+    assert!(offset_of!(Report, initial) == 8 && offset_of!(Report, enabled) == 12);
+    assert!(offset_of!(Report, last) == 16 && offset_of!(Report, initial_rate) == 20);
+    assert!(offset_of!(Report, last_rate) == 24 && offset_of!(Report, measured) == 28);
     assert!(size_of::<Range>() == 8 && align_of::<Range>() == 4);
     assert!(offset_of!(Range, low) == 0 && offset_of!(Range, high) == 4);
     assert!(size_of::<Rates>() == 8 && align_of::<Rates>() == 4);
@@ -31,6 +39,23 @@ const _: () = {
     assert!(offset_of!(Diagnostic, allocation_status) == 32 && offset_of!(Diagnostic, base) == 36);
     assert!(offset_of!(Diagnostic, size) == 40 && offset_of!(Diagnostic, pitch) == 44);
 };
+
+/// # Safety
+/// Supply a ready channel after the decoder's exclusive claim. Hold no
+/// mailbox lock. The thermal flag must be a live aligned byte accessed
+/// atomically. The logger may only read its record until return.
+// SAFETY: Sole mailbox.hpp entry for the decoder's boot-time clock request.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_decoder_clocks(
+    channel: &Channel,
+    thermal: *mut bool,
+    log: extern "C" fn(&Report),
+) -> bool {
+    // SAFETY: The watchdog updates this byte with atomic release stores
+    // and every reader uses the matching acquire operation.
+    let thermal = unsafe { AtomicBool::from_ptr(thermal) };
+    decoder::hold(channel, thermal, |report| log(report))
+}
 
 /// # Safety
 /// Lend a live native channel on this thread. A locked sender requires

@@ -11,6 +11,11 @@ already-held lock across a larger transaction such as display selection. Its cal
 owns clock arbitration. Callbacks run synchronously and must never retain a frame, reenter the channel or
 unwind. The native adapter owns MMIO, interrupt waits, volatile copies, barriers and logging.
 
+After the decoder claims both clocks, only its [clock requests](../platform-mailbox/src/decoder.rs) use
+the channel’s dedicated write operation. It checks ownership and the target under the same mailbox lock.
+A rate change also samples the thermal limit immediately before writing. The subsequent enable request
+retains its own separate lock interval.
+
 The [transport](src/transport.rs) drains stale replies before publishing each request. A full write FIFO
 leaves the request unsent. A timeout after a write requires the completion barrier and records a reply to
 drain next time. A matching reply requires the same barrier before copying back the entire frame, including

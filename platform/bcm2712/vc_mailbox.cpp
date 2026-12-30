@@ -304,6 +304,7 @@ bool call_property(uint32_t *words, uint32_t count) noexcept {
 }
 #endif
 
+#ifndef PECTIN_RUST_BOARD
 constexpr bool clock_hz(const char *s, uint32_t &hz) noexcept {
     constexpr char prefix[]="frequency(0)=";
     for (unsigned i=0;i<sizeof(prefix)-1;++i) {
@@ -423,6 +424,7 @@ HoldResult hold_once(HoldReport &r,uint32_t id) noexcept {
     if (__atomic_load_n(&g.thermal_throttled,__ATOMIC_ACQUIRE)) return HoldResult::thermalChanged;
     return HoldResult::ok;
 }
+#endif
 
 bool query_u32(uint32_t tag, uint32_t id, uint32_t *out) noexcept {
     property::Tag<2> request(tag, id);
@@ -587,6 +589,16 @@ bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
     kpi_IOLockUnlock(g.lock);
     MmioRegion regs;
     if (taken || !hevc_clocks_live() || !regs.map(hevc::codec_base,65536u)) return false;
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kTagGetClockRate == 0x30002 && kTagGetMaxClockRate == 0x30004);
+    static_assert(kTagGetTemperature == 0x30006 && kTagGetThrottled == 0x30046);
+    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024);
+    const auto report = [](const property::DecoderClocks *r) noexcept {
+        klog("[pectin:hevc] clock %u result=%u state=%u/%u/%u rate=%u/%u hz=%u\n", r->clock, r->result,
+             r->initial, r->enabled, r->last, r->initial_rate, r->last_rate, r->measured);
+    };
+    if (!property::pectin_mailbox_decoder_clocks(&kChannel, &g.thermal_throttled, report)) return false;
+#else
     static constexpr uint32_t clocks[]={kClkHevc,kClkIsp};
     for (const auto id : clocks) {
         HoldReport r{};
@@ -595,6 +607,7 @@ bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
              r.initial.state,r.enabled.state,r.final.state,r.initial.rate,r.final.rate,r.hz);
         if (result) return false;
     }
+#endif
     version=regs.rd32(hevc::version_offset);
     mapping=reinterpret_cast<volatile uint32_t *>(regs.raw());
     return true;

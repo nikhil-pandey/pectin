@@ -83,6 +83,22 @@ impl Channel {
         }
     }
 
+    /// Vote for one HEVC or ISP clock after the native owner has claimed
+    /// both. Only the rate request must recheck the thermal limit. The
+    /// predicate runs under the mailbox lock and must never reenter it.
+    pub fn vote_decoder_clock(&self, words: &mut [u32], allowed: impl FnOnce() -> bool) -> bool {
+        if !(self.ready)() {
+            return false;
+        }
+        let claimed = (self.lock)();
+        let sent = claimed
+            && transport::changes_decoder_clock(words)
+            && allowed()
+            && self.exchange_locked(words);
+        (self.unlock)();
+        sent
+    }
+
     // The native sender may already own the lock across a clock update or
     // display selection. In that case it also owns readiness and clock policy.
     fn exchange_locked(&self, words: &mut [u32]) -> bool {

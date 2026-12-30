@@ -13,6 +13,7 @@ rust_static_library(
     name = "platform-mailbox",
     srcs = [
         "src/clock.rs",
+        "src/decoder.rs",
         "src/display.rs",
         "src/ffi.rs",
         "src/lib.rs",

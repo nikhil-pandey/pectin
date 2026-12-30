@@ -28,7 +28,19 @@ static_assert(offsetof(FbAllocDiag, alloc_rc) == 32 && offsetof(FbAllocDiag, all
 static_assert(offsetof(FbAllocDiag, alloc_size) == 40 && offsetof(FbAllocDiag, pitch) == 44);
 static_assert(kClkM2mc == 13 && kClkPixelBvb == 14 && kClkDisp == 16);
 
+static_assert(sizeof(bool) == 1 && alignof(bool) == 1);
+struct DecoderClocks {
+    uint32_t clock, result, initial, enabled, last, initial_rate, last_rate, measured;
+};
+static_assert(sizeof(DecoderClocks) == 32 && alignof(DecoderClocks) == 4);
+static_assert(offsetof(DecoderClocks, clock) == 0 && offsetof(DecoderClocks, result) == 4);
+static_assert(offsetof(DecoderClocks, initial) == 8 && offsetof(DecoderClocks, enabled) == 12);
+static_assert(offsetof(DecoderClocks, last) == 16 && offsetof(DecoderClocks, initial_rate) == 20);
+static_assert(offsetof(DecoderClocks, last_rate) == 24 && offsetof(DecoderClocks, measured) == 28);
+
 extern "C" {
+bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
+                                   void (*log)(const DecoderClocks *) noexcept) noexcept;
 bool pectin_mailbox_exchange(Sender, uint32_t *words, uint32_t count) noexcept;
 bool pectin_mailbox_single(Sender, uint32_t *words, uint32_t count, uint32_t tag,
                            uint32_t request_bytes, bool checked) noexcept;

@@ -10,6 +10,12 @@ have separate length and identity rules. Ordinary single tags and framebuffer at
 replies to diagnostics. Display blanking holds the selection lock through the attempt to restore display zero,
 including after a failed select or blank.
 
+The [decoder clock request](src/decoder.rs) runs after the native owner claims both clocks and maps
+the registers. It checks health, requests the maximum HEVC rate and keeps the ISP at its initial rate.
+Each clock must report an enabled state and a nonzero measured frequency before the final state and
+thermal checks. The native logger receives partial observations even on failure. The claim remains in
+place for this boot. Clock changes and thermal transitions still need verification on the Pi.
+
 The original [property encoder](../../platform/bcm2712/properties.hpp) and mailbox transport remain available
 when building the native comparison without `PECTIN_RUST_BOARD`. The
 [mailbox](../../tests/drivers/mailbox_host_test.cpp) and
