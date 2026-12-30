@@ -21,3 +21,20 @@ the reported state with a relaxed atomic store before updating the registry or c
 The [existing contact histories](../../tests/drivers/pwrbtn_host_test.cpp) use the production poll operation.
 `PECTIN_CPP_REFERENCE` retains the original C++ driver for comparison. Live interrupt and HID behavior still
 need verification on the Pi.
+
+## Activity LED
+
+The [ACT policy](src/led.rs) resolves the firmware GPIO, polarity, default state and trigger. The
+[native driver](../../drivers/power/act_led.cpp) maps the always-on bank and passes the direction register
+to Rust. An input pin stays untouched. For an output, Rust samples the data register, applies the configured
+initial state and performs a separate write for the default-on trigger.
+
+Startup publishes both physical levels before enabling SD activity. The
+[SD request callback](../../drivers/storage/sdhci/sdhci_bcm2712.cpp) acquires that publication and writes
+the selected level directly. Each masked write takes the same [GPIO lock](../../platform/bcm2712/aon_gpio.cpp)
+as the card rails. The lock is released before any sleep or load query.
+
+A dedicated IOKit thread runs the fixed 500 ms on and off periods or a pair of 70 ms heartbeat pulses.
+The heartbeat reads the one-minute load once per period. The native worker supplies the sysctl, GPIO write
+and blocking sleep. The [tree workload](../../tests/drivers/led_tree_test.cpp) compares discovery with the
+retained C++ implementation. Pin state, timing and simultaneous SD traffic still need Pi verification.

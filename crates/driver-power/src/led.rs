@@ -1,4 +1,4 @@
-//! ACT LED wiring, initial state and load-dependent heartbeat timing.
+//! ACT LED wiring, initial drive, SD levels and periodic signals.
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
@@ -90,23 +90,87 @@ pub(crate) fn discover(tree: Tree<'_>) -> Config {
     }
 }
 
-pub(crate) fn initial(start: Start, active_low: bool, high: bool) -> bool {
-    match start {
+// Only native effects remain after startup applies both the configured
+// initial level and any default-on override.
+#[repr(u8)]
+#[derive(Default, Clone, Copy)]
+pub(crate) enum Action {
+    #[default]
+    Input,
+    Ready,
+    Sd,
+    Timer,
+    Heartbeat,
+    Unsupported,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub(crate) struct Program {
+    pub(crate) mask: u32,
+    pub(crate) levels: [u32; 2],
+    pub(crate) action: Action,
+}
+
+pub(crate) fn start(
+    config: Config,
+    direction: u32,
+    read_data: impl FnOnce() -> u32,
+    mut write: impl FnMut(u32, u32),
+) -> Program {
+    let Some(mask) = 1u32.checked_shl(u32::from(config.pin)) else {
+        return Program::default();
+    };
+    if direction & mask != 0 {
+        return Program::default();
+    }
+
+    // Preserve the firmware data read even for fixed initial levels. The
+    // keep setting writes the sampled bit back through the shared GPIO lock.
+    let high = read_data() & mask != 0;
+    let levels = if config.active_low {
+        [mask, 0]
+    } else {
+        [0, mask]
+    };
+    let lit = match config.start {
         Start::On => true,
         Start::Off => false,
-        Start::Keep => high != active_low,
+        Start::Keep => high != config.active_low,
+    };
+    write(mask, levels[usize::from(lit)]);
+    let action = match config.trigger {
+        Trigger::None => Action::Ready,
+        Trigger::On => {
+            write(mask, levels[1]);
+            Action::Ready
+        }
+        Trigger::Sd => Action::Sd,
+        Trigger::Timer => Action::Timer,
+        Trigger::Heartbeat => Action::Heartbeat,
+        Trigger::Other => Action::Unsupported,
+    };
+    Program {
+        mask,
+        levels,
+        action,
     }
 }
 
 #[repr(C)]
-pub(crate) struct Heartbeat {
-    pub(crate) beat: u32,
-    pub(crate) short_pause: u32,
-    pub(crate) long_pause: u32,
+pub(crate) struct Load {
+    pub(crate) average: u32,
+    pub(crate) scale: i64,
+}
+
+struct Heartbeat {
+    beat: u32,
+    short_pause: u32,
+    long_pause: u32,
 }
 
 // Two 70 ms pulses, one at the start of a period and one a quarter of the way in.
-pub(crate) fn heartbeat(load: u32, scale: i64) -> Heartbeat {
+fn heartbeat(load: u32, scale: i64) -> Heartbeat {
     let period = if scale <= 0 {
         1260
     } else {
@@ -123,5 +187,34 @@ pub(crate) fn heartbeat(load: u32, scale: i64) -> Heartbeat {
         beat,
         short_pause: (period / 4).wrapping_sub(beat),
         long_pause: (period - period / 4).wrapping_sub(beat),
+    }
+}
+
+// The native thread supplies a blocking sleep and one sysctl sample for
+// each heartbeat period. The fixed timer does not query the system load.
+pub(crate) fn blink(
+    program: Program,
+    load: impl Fn() -> Load,
+    write: impl Fn(u32, u32),
+    sleep: impl Fn(u32),
+) {
+    let [off, on] = program.levels;
+    let pulse = |beat, pause| {
+        write(program.mask, on);
+        sleep(beat);
+        write(program.mask, off);
+        sleep(pause);
+    };
+    match program.action {
+        Action::Timer => loop {
+            pulse(500, 500);
+        },
+        Action::Heartbeat => loop {
+            let sample = load();
+            let timing = heartbeat(sample.average, sample.scale);
+            pulse(timing.beat, timing.short_pause);
+            pulse(timing.beat, timing.long_pause);
+        },
+        _ => {}
     }
 }
