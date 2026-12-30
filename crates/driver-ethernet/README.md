@@ -16,7 +16,19 @@ restores each idle status and advances the tail around the ring before the nativ
 The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) retains the load and store barriers around
 reclamation and the existing interface wake and transmitter restart order.
 
+The [receive loop](src/ffi/receive.rs) borrows the cursor under the receive lock. Both the worker and
+XNU input polling consume the same Rust batch logic. Each acquired descriptor uses a fresh mbuf or
+recycles the original. Native code publishes the high word and clears status before the first store
+barrier, then gives GEM ownership with the low word and fences again. Only then does the adapter pass
+the old packet to the input chain. The worker counts consumed descriptors, including malformed and
+dropped frames. XNU polling returns only delivered packets and their full frame lengths.
+
+The interrupt worker probes the receive and transmit cursors under their respective locks. It releases
+each lock before taking the next, with interrupts restored before either probe. It still checks the
+pending interrupt under the IRQ lock before sleeping.
+
 The [host workload](../../tests/drivers/ethernet_host_test.cpp) builds against the original C++ templates
 and the Rust-backed adapters. Its mapping and descriptor checks use the same submission entry point
-as the kernel. The [standalone assertions](src/ring/tests.rs) check every head and tail combination
-directly in Rust. The interface workload also needs the Darwin SDK.
+as the kernel. The receive fixture uses the production drain path. The
+[standalone assertions](src/ring/tests.rs) check every head and tail combination, receive status bits
+and checksum flags directly in Rust. The interface workload also needs the Darwin SDK.

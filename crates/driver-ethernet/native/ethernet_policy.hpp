@@ -18,11 +18,6 @@ struct Transmit {
     uint32_t low, high, status;
 };
 
-struct Frame {
-    unsigned bytes;
-    bool complete, deliver;
-};
-
 struct PacketMap {
     void *context;
     void *(*next)(void *, void *) noexcept;
@@ -68,8 +63,6 @@ static_assert(offsetof(Receive, low) == 0 && offsetof(Receive, high) == 4);
 static_assert(sizeof(Transmit) == 16 && alignof(Transmit) == 4);
 static_assert(offsetof(Transmit, slot) == 0 && offsetof(Transmit, low) == 4);
 static_assert(offsetof(Transmit, high) == 8 && offsetof(Transmit, status) == 12);
-static_assert(sizeof(Frame) == 8 && alignof(Frame) == 4);
-static_assert(offsetof(Frame, bytes) == 0 && offsetof(Frame, complete) == 4 && offsetof(Frame, deliver) == 5);
 static_assert(sizeof(PacketMap) == 32 && alignof(PacketMap) == 8);
 static_assert(offsetof(PacketMap, context) == 0 && offsetof(PacketMap, next) == 8);
 static_assert(offsetof(PacketMap, length) == 16 && offsetof(PacketMap, address) == 24);
@@ -92,13 +85,11 @@ static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
 static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
 
 extern "C" {
-unsigned pectin_ethernet_advance(unsigned head, unsigned count, unsigned mask) noexcept;
 uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
 Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
 Submission pectin_ethernet_submit(const Producer *, void *, unsigned length, Fragment *, unsigned capacity,
                                  unsigned head, unsigned tail, unsigned mask, bool busy) noexcept;
 unsigned pectin_ethernet_reclaim(const Consumer *, unsigned *tail, unsigned head, unsigned mask, bool *busy) noexcept;
-Frame pectin_ethernet_received(uint32_t status, unsigned capacity) noexcept;
 bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
 bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
 Secondary pectin_ethernet_secondary(unsigned index, uint32_t enabled, uint64_t parked) noexcept;
@@ -173,13 +164,6 @@ unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsi
     return pectin_ethernet_reclaim(&consumer, &tail, head, mask, &linear_busy);
 }
 
-struct Received {
-    uint32_t status;
-    Frame inspect(unsigned capacity) const noexcept { return pectin_ethernet_received(status, capacity); }
-    bool complete() const noexcept { return inspect(0).complete; }
-    uint32_t bytes() const noexcept { return inspect(0).bytes; }
-};
-
 enum class Operation : uint32_t { write = 1, read = 2 };
 
 struct PhySample {
@@ -214,7 +198,6 @@ bool pectin_ethernet_mdio_valid(int32_t value) noexcept;
 PhySample pectin_ethernet_phy_sample(int32_t bmsr, bool known, bool responding) noexcept;
 LinkChange pectin_ethernet_link_change(int32_t aux, Mode previous, bool was_up, bool up) noexcept;
 uint32_t pectin_ethernet_configuration(Mode link, bool promiscuous) noexcept;
-Checksum pectin_ethernet_checksum(uint32_t status) noexcept;
 }
 
 inline uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t data) noexcept {
@@ -223,7 +206,80 @@ inline uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t d
 inline uint32_t configuration(Mode link, bool promiscuous) noexcept {
     return pectin_ethernet_configuration(link, promiscuous);
 }
-inline Checksum checksum(uint32_t status) noexcept { return pectin_ethernet_checksum(status); }
+
+struct Delivery {
+    unsigned bytes, payload;
+    Checksum checked;
+};
+
+struct Batch {
+    unsigned taken, packets, bytes, errors, dropped;
+};
+
+struct Receiver {
+    void *context;
+    void (*acquire)(void *) noexcept;
+    uint32_t (*low)(void *, unsigned) noexcept;
+    uint32_t (*status)(void *, unsigned) noexcept;
+    uint64_t (*replace)(void *, unsigned, Delivery) noexcept;
+    uint64_t (*recycle)(void *, unsigned, bool) noexcept;
+    void (*write)(void *, unsigned, Receive) noexcept;
+    void (*append)(void *) noexcept;
+};
+
+static_assert(sizeof(Delivery) == 16 && alignof(Delivery) == 4);
+static_assert(offsetof(Delivery, bytes) == 0 && offsetof(Delivery, payload) == 4 && offsetof(Delivery, checked) == 8);
+static_assert(sizeof(Batch) == 20 && alignof(Batch) == 4);
+static_assert(offsetof(Batch, taken) == 0 && offsetof(Batch, packets) == 4 && offsetof(Batch, bytes) == 8);
+static_assert(offsetof(Batch, errors) == 12 && offsetof(Batch, dropped) == 16);
+static_assert(sizeof(Receiver) == 64 && alignof(Receiver) == 8);
+static_assert(offsetof(Receiver, context) == 0 && offsetof(Receiver, acquire) == 8);
+static_assert(offsetof(Receiver, low) == 16 && offsetof(Receiver, status) == 24);
+static_assert(offsetof(Receiver, replace) == 32 && offsetof(Receiver, recycle) == 40);
+static_assert(offsetof(Receiver, write) == 48 && offsetof(Receiver, append) == 56);
+
+extern "C" Batch pectin_ethernet_drain(const Receiver *, unsigned *cursor, unsigned mask,
+                                       unsigned budget, unsigned capacity) noexcept;
+
+template<class Entry, class Fence>
+void write_rx(Entry &entry, Receive words, Fence &store) noexcept {
+    entry.status = 0;
+    entry.high = words.high;
+    entry.reserved = 0;
+    store();
+    // GEM owns the buffer as soon as the low word clears RX_USED.
+    entry.low = words.low;
+    store();
+}
+
+template<class Entry, class Port>
+unsigned drain_batch(Entry *ring, unsigned &cursor, unsigned mask, unsigned budget, unsigned capacity, Port &port) {
+    struct Context {
+        Entry *ring;
+        Port &port;
+    } context{ring, port};
+    const Receiver receiver{
+        &context,
+        [](void *ctx) noexcept { static_cast<Context *>(ctx)->port.acquire(); },
+        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].low; },
+        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].status; },
+        [](void *ctx, unsigned slot, Delivery packet) noexcept {
+            return static_cast<Context *>(ctx)->port.replace(slot, packet);
+        },
+        [](void *ctx, unsigned slot, bool dropped) noexcept {
+            return static_cast<Context *>(ctx)->port.reuse(slot, dropped);
+        },
+        [](void *ctx, unsigned slot, Receive words) noexcept {
+            auto &batch = *static_cast<Context *>(ctx);
+            auto store = [&] { batch.port.store(); };
+            write_rx(batch.ring[slot], words, store);
+        },
+        [](void *ctx) noexcept { static_cast<Context *>(ctx)->port.append(); },
+    };
+    const auto batch = pectin_ethernet_drain(&receiver, &cursor, mask, budget, capacity);
+    port.finish(batch);
+    return batch.taken;
+}
 
 } // namespace pectin::eth::gem
 

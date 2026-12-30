@@ -761,6 +761,7 @@ struct InputBatch {
 
     void acquire() const { platform::dsb_ld(); }
 
+#ifdef PECTIN_CPP_REFERENCE
     void recycle(unsigned slot, bool complete) {
         if (complete) {
             ++driver.rx_drops;
@@ -780,11 +781,41 @@ struct InputBatch {
         mbuf_t packet = driver.rx_mbufs[slot];
         driver.rx_mbufs[slot] = replacement;
         arm_rx_desc(slot, address);
+#else
+    mbuf_t detached = nullptr;
+    gem::Delivery delivery{};
+
+    void store() const { platform::dsb_st(); }
+
+    uint64_t reuse(unsigned slot, bool dropped) {
+        if (dropped) ++driver.rx_drops;
+        void *bytes = kpi_mbuf_data(driver.rx_mbufs[slot]);
+        cpu_cache_clean_inv(bytes, kRxBufSize);
+        return to_rp1_dma(kpi_mbuf_data_to_physical(bytes));
+    }
+
+    uint64_t replace(unsigned slot, gem::Delivery frame) {
+        uint64_t address = 0;
+        mbuf_t replacement = alloc_rx_mbuf(&address);
+        if (!replacement) return 0;
+        detached = driver.rx_mbufs[slot];
+        driver.rx_mbufs[slot] = replacement;
+        delivery = frame;
+        return address;
+    }
+
+    // Rust has handed the replacement buffer to GEM before this call.
+    void append() {
+        mbuf_t packet = detached;
+        const auto [length, payload, checked] = delivery;
+#endif
 
         auto *base = static_cast<uint8_t *>(kpi_mbuf_data(packet));
         cpu_cache_clean_inv(base, length + kRxBufOffset);
         auto *header = base + kRxBufOffset;
+#ifdef PECTIN_CPP_REFERENCE
         const unsigned payload = length - gem::header_bytes;
+#endif
         if (driver.rx_frame_logs < kFrameLogMax)
             log_frame("RX", ++driver.rx_frame_logs, header, length, length);
         kpi_mbuf_pkthdr_setheader(packet, header);
@@ -798,10 +829,21 @@ struct InputBatch {
         if (last) kpi_mbuf_setnextpkt(last, packet);
         else first = packet;
         last = packet;
+#ifdef PECTIN_CPP_REFERENCE
         ++stats.packets_in;
         stats.bytes_in += length;
         ++driver.rx_packets;
         return true;
+#else
+        ++driver.rx_packets;
+    }
+
+    void finish(gem::Batch batch) {
+        stats.packets_in = batch.packets;
+        stats.bytes_in = batch.bytes;
+        stats.errors_in = batch.errors;
+        stats.dropped = batch.dropped;
+#endif
     }
 
     void check_status() {

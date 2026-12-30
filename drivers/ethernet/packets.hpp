@@ -28,6 +28,7 @@ constexpr Checksum checksum(uint32_t status) {
 // when the frame is malformed or the replacement allocation fails.
 template<unsigned Size, class Port>
 unsigned drain(Descriptor *ring, unsigned &cursor, unsigned budget, unsigned capacity, Port &port) {
+#ifdef PECTIN_CPP_REFERENCE
     unsigned taken = 0;
     port.acquire();
     while (taken < budget) {
@@ -38,17 +39,16 @@ unsigned drain(Descriptor *ring, unsigned &cursor, unsigned budget, unsigned cap
         const Received frame{descriptor.status};
         cursor = Ring<Size>::advance(slot, 1);
         ++taken;
-#ifdef PECTIN_CPP_REFERENCE
         const unsigned length = frame.bytes();
         const bool complete = frame.complete();
         const bool deliver = complete && length >= header_bytes && length <= capacity;
-#else
-        const auto [length, complete, deliver] = frame.inspect(capacity);
-#endif
         if (deliver && port.deliver(slot, length, checksum(frame.status))) continue;
         port.recycle(slot, complete);
     }
     return taken;
+#else
+    return drain_batch(ring, cursor, Ring<Size>::mask, budget, capacity, port);
+#endif
 }
 
 #ifdef PECTIN_CPP_REFERENCE

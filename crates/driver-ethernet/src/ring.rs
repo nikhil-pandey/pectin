@@ -4,7 +4,10 @@
 
 use core::mem::MaybeUninit;
 
+use crate::interface::{Checksum, checksum};
+
 const DESCRIPTOR_BYTES: u32 = 16;
+const RX_OWNED: u32 = 1;
 const RX_WRAP: u32 = 2;
 const TX_OWNED: u32 = 1 << 31;
 const TX_WRAP: u32 = 1 << 30;
@@ -86,14 +89,13 @@ pub fn publish(
     advance(head, count, mask)
 }
 
-#[repr(C)]
-pub struct Frame {
-    pub bytes: u32,
-    pub complete: bool,
-    pub deliver: bool,
+struct Frame {
+    bytes: u32,
+    complete: bool,
+    deliver: bool,
 }
 
-pub fn received(status: u32, capacity: u32) -> Frame {
+fn received(status: u32, capacity: u32) -> Frame {
     let bytes = status & 0x1fff;
     let complete = status & 0xc000 == 0xc000;
     Frame {
@@ -101,6 +103,84 @@ pub fn received(status: u32, capacity: u32) -> Frame {
         complete,
         deliver: complete && (HEADER_BYTES..=capacity).contains(&bytes),
     }
+}
+
+#[repr(C)]
+pub struct Delivery {
+    pub bytes: u32,
+    pub payload: u32,
+    pub checked: Checksum,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Batch {
+    pub taken: u32,
+    pub packets: u32,
+    pub bytes: u32,
+    pub errors: u32,
+    pub dropped: u32,
+}
+
+pub trait Receiver {
+    fn acquire(&self);
+    fn low(&self, slot: u32) -> u32;
+    fn status(&self, slot: u32) -> u32;
+    fn replace(&self, slot: u32, delivery: Delivery) -> u64;
+    fn recycle(&self, slot: u32, dropped: bool) -> u64;
+    fn write(&self, slot: u32, words: Receive);
+    fn append(&self);
+}
+
+// The worker's budget counts consumed slots. XNU's poll result counts
+// delivered packets and their complete on-wire lengths. Every consumed
+// slot gets a buffer before the old one can enter the input chain.
+pub fn drain(
+    ring: &impl Receiver,
+    cursor: &mut u32,
+    mask: u32,
+    budget: u32,
+    capacity: u32,
+) -> Batch {
+    let mut batch = Batch::default();
+    ring.acquire();
+    while batch.taken < budget {
+        let slot = *cursor;
+        if ring.low(slot) & RX_OWNED == 0 {
+            break;
+        }
+        ring.acquire();
+        let status = ring.status(slot);
+        *cursor = advance(slot, 1, mask);
+        batch.taken += 1;
+        let frame = received(status, capacity);
+        if frame.deliver {
+            let address = ring.replace(
+                slot,
+                Delivery {
+                    bytes: frame.bytes,
+                    payload: frame.bytes - HEADER_BYTES,
+                    checked: checksum(status),
+                },
+            );
+            // alloc_rx_mbuf rejects a zero physical address.
+            if address != 0 {
+                ring.write(slot, receive(address, slot, mask));
+                ring.append();
+                batch.packets += 1;
+                batch.bytes = batch.bytes.wrapping_add(frame.bytes);
+                continue;
+            }
+        }
+        if frame.complete {
+            batch.dropped += 1;
+        } else {
+            batch.errors += 1;
+        }
+        let address = ring.recycle(slot, frame.complete);
+        ring.write(slot, receive(address, slot, mask));
+    }
+    batch
 }
 
 pub fn valid_length(bytes: u64) -> bool {

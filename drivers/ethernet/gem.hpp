@@ -52,10 +52,6 @@ struct Ring {
     }
 #else
     static uint32_t idle(unsigned slot) noexcept { return pectin_ethernet_idle(slot, mask); }
-
-    static unsigned advance(unsigned head, unsigned count) noexcept {
-        return pectin_ethernet_advance(head, count, mask);
-    }
 #endif
 
     template<class Fence>
@@ -63,9 +59,6 @@ struct Ring {
 #ifdef PECTIN_CPP_REFERENCE
         const auto high = uint32_t(address >> 32);
         const auto low = (uint32_t(address) & ~3u) | (slot == mask ? rx_wrap : 0);
-#else
-        const auto [low, high] = pectin_ethernet_receive(address, slot, mask);
-#endif
         auto &d = ring[slot];
         d.status = 0;
         d.high = high;
@@ -74,6 +67,9 @@ struct Ring {
         // GEM owns the buffer as soon as the low word clears RX_USED.
         d.low = low;
         store();
+#else
+        write_rx(ring[slot], pectin_ethernet_receive(address, slot, mask), store);
+#endif
     }
 
 #ifdef PECTIN_CPP_REFERENCE

@@ -4,13 +4,14 @@
     reason = "C linkage, locked descriptor access and the kernel panic trap"
 )]
 
+mod receive;
 mod transmit;
 
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, LinkChange, Mode, PhySample};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
-use crate::ring::{self, Frame, Receive, Secondary, Transmit};
+use crate::ring::{self, Receive, Secondary, Transmit};
 
 const _: () = {
     assert!(size_of::<Receive>() == 8 && align_of::<Receive>() == 4);
@@ -18,9 +19,6 @@ const _: () = {
     assert!(size_of::<Transmit>() == 16 && align_of::<Transmit>() == 4);
     assert!(offset_of!(Transmit, slot) == 0 && offset_of!(Transmit, low) == 4);
     assert!(offset_of!(Transmit, high) == 8 && offset_of!(Transmit, status) == 12);
-    assert!(size_of::<Frame>() == 8 && align_of::<Frame>() == 4);
-    assert!(offset_of!(Frame, bytes) == 0 && offset_of!(Frame, complete) == 4);
-    assert!(offset_of!(Frame, deliver) == 5);
     assert!(size_of::<Secondary>() == 16 && align_of::<Secondary>() == 4);
     assert!(offset_of!(Secondary, offset) == 0 && offset_of!(Secondary, rx) == 4);
     assert!(offset_of!(Secondary, tx) == 8 && offset_of!(Secondary, enabled) == 12);
@@ -47,12 +45,6 @@ const _: () = {
     assert!(offset_of!(MediaReport, copy_count) == 20 && offset_of!(MediaReport, result) == 24);
 };
 
-// SAFETY: Only copied cursor values cross the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_advance(head: u32, count: u32, mask: u32) -> u32 {
-    ring::advance(head, count, mask)
-}
-
 // SAFETY: The native owner performs the actual descriptor store.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_idle(slot: u32, mask: u32) -> u32 {
@@ -63,12 +55,6 @@ pub extern "C" fn pectin_ethernet_idle(slot: u32, mask: u32) -> u32 {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_receive(address: u64, slot: u32, mask: u32) -> Receive {
     ring::receive(address, slot, mask)
-}
-
-// SAFETY: The native caller passes the acquired status and buffer capacity by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_received(status: u32, capacity: u32) -> Frame {
-    ring::received(status, capacity)
 }
 
 // SAFETY: The caller copies the full 64-bit mbuf packet length.
@@ -126,12 +112,6 @@ pub extern "C" fn pectin_ethernet_link_change(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_configuration(link: Mode, promiscuous: bool) -> u32 {
     gem::configuration(link, promiscuous)
-}
-
-// SAFETY: Native code passes the status word after acquiring the descriptor.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_checksum(status: u32) -> Checksum {
-    interface::checksum(status)
 }
 
 // SAFETY: The full Darwin command is copied. The checked Request contains offsets only.
