@@ -35,7 +35,6 @@ struct Bounds {
     draws: *const Draw,
     job: *mut c_void,
     tile_cover: *mut bool,
-    cover: unsafe extern "C" fn(*mut c_void, *const Rect, u32, *const Rect, u32),
     lookup: unsafe extern "C" fn(*mut c_void, u32, u32, *mut usize) -> *const u8,
     context: *mut c_void,
 }
@@ -48,13 +47,12 @@ const _: () = {
     assert!(offset_of!(Draw, count) == 36 && offset_of!(Draw, index_bytes) == 40);
     assert!(offset_of!(Draw, vertex_bytes) == 44 && offset_of!(Draw, clip) == 48);
     assert!(offset_of!(Draw, strip) == 64);
-    assert!(size_of::<Bounds>() == 88 && align_of::<Bounds>() == 8);
+    assert!(size_of::<Bounds>() == 80 && align_of::<Bounds>() == 8);
     assert!(offset_of!(Bounds, shape) == 0 && offset_of!(Bounds, width) == 20);
     assert!(offset_of!(Bounds, height) == 24 && offset_of!(Bounds, count) == 28);
     assert!(offset_of!(Bounds, bbox_only) == 32 && offset_of!(Bounds, draws) == 40);
     assert!(offset_of!(Bounds, job) == 48 && offset_of!(Bounds, tile_cover) == 56);
-    assert!(offset_of!(Bounds, cover) == 64 && offset_of!(Bounds, lookup) == 72);
-    assert!(offset_of!(Bounds, context) == 80);
+    assert!(offset_of!(Bounds, lookup) == 64 && offset_of!(Bounds, context) == 72);
 };
 
 impl Bounds {
@@ -89,7 +87,13 @@ impl Bounds {
             // SAFETY: V3D consumes only this initialized list, updating the
             // separate job before the next draw. No full tiles are claimed.
             unsafe {
-                (self.cover)(self.job, rects.as_ptr(), rects.len() as u32, ptr::null(), 0);
+                pectin_graphics_v3d::compiler::cover_job(
+                    self.job,
+                    rects.as_ptr().cast(),
+                    rects.len() as u32,
+                    ptr::null(),
+                    0,
+                );
             }
             true
         };

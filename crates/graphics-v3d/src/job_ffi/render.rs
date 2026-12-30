@@ -213,8 +213,55 @@ pub(crate) unsafe fn destroy(job: &mut Job) {
 /// Return an exclusive pool to its allocating device after every job using
 /// it has retired. Each non-null BO is a distinct pool-owned allocation.
 // SAFETY: Unique mfv3d.h pool cleanup entry point.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_pool_finish(dev: *mut Device, pool: *mut Pool) {
+    // SAFETY: The fixture transfers all buffers back to the original device.
+    unsafe { release_pool(dev, pool) }
+}
+
+/// # Safety
+/// Lend an initialized, idle mf_job_pool under the compiler lock.
+#[cfg(not(test))]
+pub unsafe fn compact_pool(pool: *const core::ffi::c_void) -> bool {
+    // SAFETY: Only the compiler changes the list sizes of an idle pool.
+    unsafe { (*pool.cast::<Pool>()).bcl_size == 0 }
+}
+
+/// # Safety
+/// Supply the active device and either null or one idle, exclusively
+/// owned mf_job_pool. All its GPU uses must have retired. The allocator
+/// returns zeroed C storage or null, retained by the caller on success.
+#[cfg(not(test))]
+pub unsafe fn prepare_pool(
+    device: *mut core::ffi::c_void,
+    pool: *mut core::ffi::c_void,
+    calloc: unsafe extern "C" fn(usize, usize) -> *mut core::ffi::c_void,
+    binning: u32,
+    indirect: u32,
+) -> *mut core::ffi::c_void {
+    let mut pool = pool.cast::<Pool>();
+    if pool.is_null() {
+        // SAFETY: Every Pool field is a raw pointer or integer word.
+        pool = unsafe { calloc(1, size_of::<Pool>()).cast() };
+        if pool.is_null() {
+            return null_mut();
+        }
+    } else {
+        // SAFETY: All previous uses retired before changing list sizes.
+        unsafe { release_pool(device.cast(), pool) };
+    }
+    // SAFETY: The compiler exclusively owns this reset allocation.
+    unsafe {
+        (*pool).bcl_size = binning;
+        (*pool).indirect_size = indirect;
+    }
+    pool.cast()
+}
+
+/// # Safety
+/// Return the idle pool's live, distinct BOs to their allocating device.
+unsafe fn release_pool(dev: *mut Device, pool: *mut Pool) {
     // SAFETY: The caller initialized the pool and holds it exclusively.
     let p = unsafe { &*pool };
     for bo in [p.bcl, p.rcl, p.indirect, p.tile_alloc, p.tile_state] {

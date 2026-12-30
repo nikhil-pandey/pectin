@@ -104,17 +104,16 @@ struct pectin_pass_bounds {
    const struct rp_qc_bounds *draws;
    struct mf_job *job;
    bool *tile_cover;
-   void (*cover)(struct mf_job *, const struct mf_rect *, uint32_t, const struct mf_rect *, uint32_t);
    mfrp_ws_lookup lookup;
    void *context;
 };
-_Static_assert(sizeof(struct pectin_pass_bounds) == 88 && _Alignof(struct pectin_pass_bounds) == 8 &&
+_Static_assert(sizeof(struct pectin_pass_bounds) == 80 && _Alignof(struct pectin_pass_bounds) == 8 &&
                offsetof(struct pectin_pass_bounds, shape) == 0 && offsetof(struct pectin_pass_bounds, width) == 20 &&
                offsetof(struct pectin_pass_bounds, height) == 24 && offsetof(struct pectin_pass_bounds, count) == 28 &&
                offsetof(struct pectin_pass_bounds, bbox_only) == 32 && offsetof(struct pectin_pass_bounds, draws) == 40 &&
                offsetof(struct pectin_pass_bounds, job) == 48 && offsetof(struct pectin_pass_bounds, tile_cover) == 56 &&
-               offsetof(struct pectin_pass_bounds, cover) == 64 && offsetof(struct pectin_pass_bounds, lookup) == 72 &&
-               offsetof(struct pectin_pass_bounds, context) == 80, "WindowServer draw bounds");
+               offsetof(struct pectin_pass_bounds, lookup) == 64 &&
+               offsetof(struct pectin_pass_bounds, context) == 72, "WindowServer draw bounds");
 bool pectin_bound_draws(const struct pectin_pass_bounds *);
 struct pectin_pass_store {
    struct pectin_pass_job job;
@@ -162,14 +161,6 @@ enum { RP_BARRIER_FAILED, RP_BARRIER_EMPTY, RP_BARRIER_SPLIT, RP_BARRIER_REJECTE
 struct pectin_pools {
    uint16_t allocated, compact, busy;
 };
-struct pectin_pool_plan {
-   uint32_t index, binning, indirect;
-   bool initialize;
-};
-_Static_assert(sizeof(struct pectin_pool_plan) == 16 && _Alignof(struct pectin_pool_plan) == 4 &&
-               offsetof(struct pectin_pool_plan, index) == 0 && offsetof(struct pectin_pool_plan, binning) == 4 &&
-               offsetof(struct pectin_pool_plan, indirect) == 8 && offsetof(struct pectin_pool_plan, initialize) == 12,
-               "render pool plan");
 struct pectin_access {
    uint32_t handle, offset, surface_id;
    bool shared_read;
@@ -401,27 +392,31 @@ struct pectin_begin_view {
    struct mf_zs_target *aspects;
 };
 struct pectin_pool_snapshot {
-   struct pectin_pools pools;
+   struct mf_job_pool *(*pools)[RP_MAX_POOLS];
+   bool (*busy)[RP_MAX_POOLS];
+   struct mf_device *device;
+   void *(*calloc)(size_t, size_t);
    bool window_server, disabled;
 };
 struct pectin_begin_ops {
    bool (*allocate)(void *, const struct pectin_pass *, struct pectin_begin_view *);
    const struct pectin_pending_ops *pending;
    struct pectin_pool_snapshot (*snapshot)(void *);
-   bool (*reserve)(void *, uint32_t, struct pectin_pool_plan);
+   void (*assign)(void *, uint32_t, struct mf_job_pool *);
    bool (*start)(void *, bool, const struct mf_rt_target *);
 };
 _Static_assert(sizeof(struct pectin_begin_view) == 40 && _Alignof(struct pectin_begin_view) == 8 &&
                offsetof(struct pectin_begin_view, wrappers) == 0 && offsetof(struct pectin_begin_view, colors) == 16 &&
                offsetof(struct pectin_begin_view, resolves) == 24 && offsetof(struct pectin_begin_view, aspects) == 32,
                "pectin_begin_view");
-_Static_assert(sizeof(struct pectin_pool_snapshot) == 8 && _Alignof(struct pectin_pool_snapshot) == 2 &&
-               offsetof(struct pectin_pool_snapshot, pools) == 0 &&
-               offsetof(struct pectin_pool_snapshot, window_server) == 6 &&
-               offsetof(struct pectin_pool_snapshot, disabled) == 7, "pectin_pool_snapshot");
+_Static_assert(sizeof(struct pectin_pool_snapshot) == 40 && _Alignof(struct pectin_pool_snapshot) == 8 &&
+               offsetof(struct pectin_pool_snapshot, pools) == 0 && offsetof(struct pectin_pool_snapshot, busy) == 8 &&
+               offsetof(struct pectin_pool_snapshot, device) == 16 && offsetof(struct pectin_pool_snapshot, calloc) == 24 &&
+               offsetof(struct pectin_pool_snapshot, window_server) == 32 &&
+               offsetof(struct pectin_pool_snapshot, disabled) == 33, "pectin_pool_snapshot");
 _Static_assert(sizeof(struct pectin_begin_ops) == 40 && _Alignof(struct pectin_begin_ops) == 8 &&
                offsetof(struct pectin_begin_ops, allocate) == 0 && offsetof(struct pectin_begin_ops, pending) == 8 &&
-               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, reserve) == 24 &&
+               offsetof(struct pectin_begin_ops, snapshot) == 16 && offsetof(struct pectin_begin_ops, assign) == 24 &&
                offsetof(struct pectin_begin_ops, start) == 32, "pectin_begin_ops");
 struct pectin_pass_diagnostic pectin_begin_pass(
    const struct mfrp_pass_desc *descriptor, void *context, const struct pectin_begin_ops *ops);

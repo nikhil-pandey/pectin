@@ -5599,6 +5599,7 @@ rp_pool_snapshot(void)
    const bool server = rp_window_server();
    const char *test = server ? NULL : getenv("MFRP_COMPACT_TEST");
    const bool disabled = test && !strcmp(test, "0");
+#if 0 /* Rust snapshots the tables and reserves an idle pool under g_lock. */
    struct pectin_pools pools = {0};
    for (unsigned i = 0; i < RP_MAX_POOLS; i++) {
       if (g_rp_pools[i])
@@ -5609,8 +5610,12 @@ rp_pool_snapshot(void)
          pools.compact |= 1u << i;
    }
    return (struct pectin_pool_snapshot){pools, server, disabled};
+#else
+   return (struct pectin_pool_snapshot){&g_rp_pools, &g_rp_pool_busy, &g_dev, calloc, server, disabled};
+#endif
 }
 
+#if 0
 static struct mf_job_pool *
 rp_pool_reserve(struct pectin_pool_plan plan)
 {
@@ -5632,7 +5637,7 @@ rp_pool_reserve(struct pectin_pool_plan plan)
    return g_rp_pools[pick];
 }
 
-#if 0 /* Rust returns the pool after releasing all shadow pins. */
+/* Rust returns the pool after releasing all shadow pins. */
 static void
 rp_pool_put(struct mf_job_pool *pool)
 {
@@ -7589,22 +7594,19 @@ rp_begin_snapshot(void *data)
    return rp_pool_snapshot();
 }
 
-static bool
-rp_begin_pool(void *data, uint32_t nrt, struct pectin_pool_plan plan)
+static void
+rp_begin_pool(void *data, uint32_t nrt, struct mf_job_pool *pool)
 {
    struct rp_begin *begin = data;
    const struct mfrp_pass_desc *d = begin->desc;
    struct mfrp_pass *ps = begin->pass;
-   ps->pool = rp_pool_reserve(plan);
-   if (!ps->pool)
-      return false;
+   ps->pool = pool;
    memcpy(ps->rts, begin->targets, sizeof(ps->rts));
    ps->nrt = nrt;
    if (ps->zs_on) {
       ps->zs_clear_depth = d->depth.pixel_format ? (float)d->depth.clear[0] : 1.0f;
       ps->zs_clear_stencil = d->stencil.pixel_format ? (uint8_t)d->stencil.clear[1] : 0;
    }
-   return true;
 }
 
 #if 0 /* The Rust pass starter can retire directly on pool exhaustion. */
@@ -7636,7 +7638,7 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    struct rp_begin begin = {.desc = d};
    static const struct pectin_begin_ops ops = {
       .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
-      .reserve = rp_begin_pool, .start = rp_begin_job,
+      .assign = rp_begin_pool, .start = rp_begin_job,
    };
    const struct pectin_pass_diagnostic error = pectin_begin_pass(d, &begin, &ops);
    if (error.text[0])
@@ -9221,7 +9223,7 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
    const struct pectin_pass_bounds bounds = {
       .shape = rp_job_shape(ps), .width = ps->width, .height = ps->height,
       .count = job->draw_count, .bbox_only = job->render_bbox_only, .draws = ps->qc,
-      .job = job, .tile_cover = &job->tile_cover, .cover = mf_job_cover, .lookup = lookup, .context = ctx,
+      .job = job, .tile_cover = &job->tile_cover, .lookup = lookup, .context = ctx,
    };
    if (pectin_bound_draws(&bounds) && mf_perf_tracing())
       mf_perf_trace("Q%u/b%u,%u,%u,%u", job->draw_count, job->bb_x0, job->bb_y0, job->bb_x1, job->bb_y1);

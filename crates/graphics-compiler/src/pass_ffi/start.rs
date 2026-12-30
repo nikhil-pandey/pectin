@@ -5,9 +5,11 @@ use super::{pending, wrappers::Wrappers};
 use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::targets::{Aspect, Color, Surface as Image};
 use crate::pass::{Attachment, Diagnostic, Pass, Target, V3d};
-use crate::resources::{PoolPlan, Pools};
+use crate::resources::Pools;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
+use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler as v3d;
 
 #[repr(C)]
 struct View {
@@ -19,7 +21,10 @@ struct View {
 
 #[repr(C)]
 struct Snapshot {
-    pools: Pools,
+    pools: *mut [*mut c_void; 16],
+    busy: *mut [bool; 16],
+    device: *mut c_void,
+    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     window_server: bool,
     disabled: bool,
 }
@@ -29,7 +34,7 @@ struct Ops {
     allocate: unsafe extern "C" fn(*mut c_void, &Pass, *mut View) -> bool,
     pending: &'static pending::Ops,
     snapshot: unsafe extern "C" fn(*mut c_void) -> Snapshot,
-    reserve: unsafe extern "C" fn(*mut c_void, u32, PoolPlan) -> bool,
+    assign: unsafe extern "C" fn(*mut c_void, u32, *mut c_void),
     start: unsafe extern "C" fn(*mut c_void, bool, &[Color; 8]) -> bool,
 }
 
@@ -37,14 +42,55 @@ const _: () = {
     assert!(size_of::<View>() == 40 && align_of::<View>() == 8);
     assert!(offset_of!(View, wrappers) == 0 && offset_of!(View, colors) == 16);
     assert!(offset_of!(View, resolves) == 24 && offset_of!(View, aspects) == 32);
-    assert!(size_of::<Snapshot>() == 8 && align_of::<Snapshot>() == 2);
-    assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, window_server) == 6);
-    assert!(offset_of!(Snapshot, disabled) == 7);
+    assert!(size_of::<Snapshot>() == 40 && align_of::<Snapshot>() == 8);
+    assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, busy) == 8);
+    assert!(offset_of!(Snapshot, device) == 16 && offset_of!(Snapshot, calloc) == 24);
+    assert!(offset_of!(Snapshot, window_server) == 32 && offset_of!(Snapshot, disabled) == 33);
     assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, allocate) == 0 && offset_of!(Ops, pending) == 8);
-    assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, reserve) == 24);
+    assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, assign) == 24);
     assert!(offset_of!(Ops, start) == 32);
 };
+
+impl Snapshot {
+    /// # Safety
+    /// Hold the compiler lock. Only an idle pool may be reset and all its
+    /// retained allocations must belong to this device. Keep the table and
+    /// the separate busy array live through reservation.
+    unsafe fn reserve(&self, compact: bool) -> Option<NonNull<c_void>> {
+        let mut state = Pools::default();
+        for i in 0..16 {
+            // SAFETY: Both tables have sixteen initialized slots. A non-null
+            // pool stays allocated even while checked out to another pass.
+            unsafe {
+                let pool = (*self.pools)[i];
+                if !pool.is_null() {
+                    state.allocated |= 1 << i;
+                }
+                if (*self.busy)[i] {
+                    state.busy |= 1 << i;
+                } else if !pool.is_null() && v3d::compact_pool(pool) {
+                    state.compact |= 1 << i;
+                }
+            }
+        }
+        let plan = state.plan(compact, self.window_server)?;
+        // SAFETY: The policy selected a free slot in this locked snapshot.
+        // No table reference crosses reset or allocation. A failed allocation
+        // leaves the slot available for a retry after retiring older passes.
+        unsafe {
+            let mut pool = (*self.pools)[plan.index];
+            if plan.initialize {
+                pool =
+                    v3d::prepare_pool(self.device, pool, self.calloc, plan.binning, plan.indirect);
+                (*self.pools)[plan.index] = pool;
+            }
+            let pool = NonNull::new(pool)?;
+            (*self.busy)[plan.index] = true;
+            Some(pool)
+        }
+    }
+}
 
 impl View {
     /// # Safety
@@ -118,9 +164,15 @@ unsafe extern "C" fn pectin_begin_pass(
             let compact = descriptor
                 .job(count)
                 .compact(current.window_server, current.disabled);
-            let plan = current.pools.plan(compact, current.window_server);
-            // SAFETY: No pool is added or released between planning and reserve.
-            unsafe { (ops.reserve)(context, count, plan) }
+            // SAFETY: The lock protects selection through assignment. Success
+            // transfers this reservation to the partially initialized pass.
+            unsafe {
+                let Some(pool) = current.reserve(compact) else {
+                    return false;
+                };
+                (ops.assign)(context, count, pool.as_ptr());
+            }
+            true
         },
         // SAFETY: Only older pending passes can be retired while allocating.
         || unsafe { pending::Pending::locked(ops.pending).retire_if_pending() },

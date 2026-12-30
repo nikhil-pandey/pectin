@@ -40,6 +40,7 @@ pub mod compiler {
     pub use crate::iokit::compiler::RenderQueue;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;
+    pub use crate::job_ffi::render::{compact_pool, prepare_pool};
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, Fragment, LenderInputs, VertexStages, VertexWork, compatible,
