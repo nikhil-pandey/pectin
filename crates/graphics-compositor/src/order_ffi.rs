@@ -32,7 +32,7 @@ pub(crate) struct BatchStorage {
     job: crate::v3d::JobStorage,
     foreign: crate::storage::Foreign,
     uploads: [crate::storage::Snapshot; crate::recording::MAX_UPLOADS],
-    blur: [u8; 80],
+    pub(crate) blur: [u8; 80],
 }
 
 #[cfg(not(feature = "comparison"))]
@@ -64,8 +64,6 @@ pub(crate) struct Native {
     read: Option<unsafe extern "C" fn(*mut u8, usize)>,
     #[cfg(feature = "comparison")]
     copy_job: unsafe extern "C" fn(bool),
-    #[cfg(not(feature = "comparison"))]
-    trace: unsafe extern "C" fn(u32, bool, bool, bool),
     #[cfg(feature = "comparison")]
     save_clear: unsafe extern "C" fn(),
     #[cfg(feature = "comparison")]
@@ -314,6 +312,7 @@ struct View {
     touches: unsafe extern "C" fn(*const c_void, *const c_void) -> bool,
     #[cfg(feature = "comparison")]
     tracing: unsafe extern "C" fn() -> bool,
+    #[cfg(feature = "comparison")]
     trace: unsafe extern "C" fn(u32, bool, bool, bool),
 }
 
@@ -384,8 +383,23 @@ impl View {
         #[cfg(not(feature = "comparison"))]
         let tracing = crate::v3d::tracing();
         let trace = tracing.then_some(|writes, samples, untouched| {
+            #[cfg(feature = "comparison")]
             // SAFETY: The trace receives only scalar values.
-            unsafe { (self.trace)(dst.handle, writes, samples, untouched) }
+            unsafe {
+                (self.trace)(dst.handle, writes, samples, untouched)
+            }
+            // Preserve the formatter's second check after testing the read set.
+            #[cfg(not(feature = "comparison"))]
+            if crate::v3d::tracing() {
+                let event = crate::runtime::report::Report::<160>::new(format_args!(
+                    "B{}/w{}/r{}/a{}",
+                    dst.handle,
+                    u8::from(writes),
+                    u8::from(samples),
+                    u8::from(untouched),
+                ));
+                crate::v3d::append_trace(event.text().to_bytes());
+            }
         });
         order::passes(
             self.target,
@@ -424,7 +438,6 @@ impl Native {
                 failed: state.failed,
                 second_store: state.second_store,
                 copy: state.copy,
-                trace: self.trace,
             }
         }
     }
@@ -694,9 +707,9 @@ const _: () = {
     }
     #[cfg(not(feature = "comparison"))]
     {
-        assert!(offset_of!(Native, pool) == 80 && offset_of!(Native, finish) == 88);
+        assert!(offset_of!(Native, pool) == 72 && offset_of!(Native, finish) == 80);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
-        assert!(offset_of!(Native, trace) == 72 && size_of::<Native>() == 96);
+        assert!(size_of::<Native>() == 88);
     }
     #[cfg(feature = "comparison")]
     {

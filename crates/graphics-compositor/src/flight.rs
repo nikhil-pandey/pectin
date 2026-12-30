@@ -60,6 +60,34 @@ pub enum Wait {
 
 impl Queue {
     #[cfg(not(feature = "comparison"))]
+    pub(crate) fn submission_trace(
+        &self,
+        slot: usize,
+        elapsed_us: u64,
+        load: i32,
+        render_px: u64,
+        big: bool,
+        blur: &core::ffi::CStr,
+    ) -> runtime::report::Report<160> {
+        let sl = &self.jobs[slot];
+        let marker = if big { "B" } else { "" };
+        let sync = if sl.user_sync { 'U' } else { 'K' };
+        let blur = blur.to_str().expect("internal ASCII blur trace");
+        runtime::report::Report::new(format_args!(
+            "J{}x{}/h{}/d{}/L{load}/r{render_px}/o{:x}/t{}/k{}/u{}{marker}/s{}{sync}{blur}:{elapsed_us}",
+            sl.width,
+            sl.height,
+            sl.target.handle,
+            sl.draws,
+            sl.ops,
+            sl.textures,
+            sl.texture_kib,
+            sl.upload_kib,
+            sl.sync_kib,
+        ))
+    }
+
+    #[cfg(not(feature = "comparison"))]
     pub(crate) fn wait_error(&self, index: i32, status: u32) -> runtime::report::Report<96> {
         let job = &self.jobs[index as usize];
         runtime::report::job_error("WAIT_SEQNO", status, job.draws, job.width, job.height)

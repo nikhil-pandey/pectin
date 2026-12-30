@@ -233,12 +233,6 @@ static const struct pectin_wait_ops g_wait = {
 
 static struct mfws_surface g_clear_dst; /* native surface for replay while g_pclear.active */
 
-static void
-trace_access(uint32_t dst, bool reads_dst, bool samples_target, bool untouched)
-{
-   mf_perf_trace("B%u/w%d/r%d/a%d", dst, reads_dst, samples_target, untouched);
-}
-
 /* Rust mixes initialized picture fields directly. Uploaded texels, unused
  * vertex attributes and reserved program tails may be unwritten. Keep the
  * native byte operation here for those mappings. */
@@ -258,32 +252,14 @@ hash_bytes(uint64_t h, const void *data, size_t n)
    return h ? h : 1;
 }
 
-static void
-trace_picture(bool same)
-{
-   const struct mfws_surface *t = &g_batch.dst;
-   mf_perf_trace("%c%ux%u/h%u/d%u", same ? 'E' : 'e', t->width, t->height, t->handle, g_batch.record.progress.draws);
-}
-
 static struct pectin_history g_synced;
-
-static void
-trace_submission(int idx, uint64_t elapsed_us, int load, uint64_t render_px, bool used_big)
-{
-   const struct pectin_flight *sl = &g_queue.jobs[idx];
-   mf_perf_trace("J%ux%u/h%u/d%u/L%d/r%llu/o%x/t%u/k%u/u%u%s/s%u%c%s:%llu", sl->width, sl->height,
-                 sl->target.handle, sl->draws, load, (unsigned long long)render_px, sl->ops,
-                 sl->textures, sl->texture_kib, sl->upload_kib, used_big ? "B" : "", sl->sync_kib,
-                 sl->user_sync ? 'U' : 'K', g_batch.blur, (unsigned long long)elapsed_us);
-}
 
 static const struct pectin_finish g_finish = {
    .waits = &g_wait, .client = &g_dev.backend, .sources = &g_batch.foreign, .synced = &g_synced,
    .target = &g_batch.dst_bo, .twin = &g_batch.twin_bo.handle, .mix = hash_bytes,
-   .trace_picture = trace_picture, .uploads = &g_uploads,
+   .uploads = &g_uploads,
    .streams = &g_streams,
    .job = &g_batch.job, .device = &g_dev, .job_failed = &g_batch.job.failed,
-   .trace = trace_submission,
 };
 
 static const struct pectin_pool g_pool;
@@ -291,7 +267,7 @@ static const struct pectin_order g_order = {
    .queue = &g_queue, .held = &g_pclear,
    .cache = &g_big_cache.used_in_batch, .load = &g_batch.job.load, .color = &g_batch.job.clear_color,
    .switches = &g_switches, .read = PECTIN_GRAPHICS_DIAGNOSTICS ? read_switches : NULL,
-   .open = &g_batch, .parked = &g_parked, .trace = trace_access,
+   .open = &g_batch, .parked = &g_parked,
    .pool = &g_pool, .finish = &g_finish,
 };
 

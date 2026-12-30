@@ -37,7 +37,6 @@ struct pectin_order {
    uint64_t (*clock)(void);
    void (*elapsed)(uint64_t ns);
 #else
-   void (*trace)(uint32_t, bool, bool, bool);
    const struct pectin_pool *pool;
    const struct pectin_finish *finish;
 #endif
@@ -111,12 +110,11 @@ CHECK_LAYOUT(pectin_order, 128, 8);
 CHECK_FIELD(pectin_order, clock, 112);
 CHECK_FIELD(pectin_order, elapsed, 120);
 #else
-CHECK_FIELD(pectin_order, pool, 80);
-CHECK_FIELD(pectin_order, finish, 88);
+CHECK_FIELD(pectin_order, pool, 72);
+CHECK_FIELD(pectin_order, finish, 80);
 CHECK_FIELD(pectin_order, switches, 56);
 CHECK_FIELD(pectin_order, read, 64);
-CHECK_FIELD(pectin_order, trace, 72);
-CHECK_LAYOUT(pectin_order, 96, 8);
+CHECK_LAYOUT(pectin_order, 88, 8);
 #endif
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_read_raster, 24, 4);

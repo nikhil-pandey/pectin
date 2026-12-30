@@ -74,7 +74,9 @@ struct pectin_finish {
    const struct mf_bo *target;
    const uint32_t *twin;
    uint64_t (*mix)(uint64_t, const void *, size_t);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*trace_picture)(bool same);
+#endif
    const struct pectin_upload_pool *uploads;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    struct pectin_stream_buffers (*streams)(void);
@@ -86,8 +88,8 @@ struct pectin_finish {
    const bool *job_failed;
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*describe_submission)(uint32_t fault, char *, size_t);
-#endif
    void (*trace)(int slot, uint64_t elapsed_us, int load, uint64_t render_px, bool big);
+#endif
 };
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 void pectin_finish_batch(const struct pectin_order *, const struct pectin_finish *, bool discard, bool big);
@@ -156,19 +158,23 @@ CHECK_FIELD(pectin_finish, synced, 24);
 CHECK_FIELD(pectin_finish, target, 32);
 CHECK_FIELD(pectin_finish, twin, 40);
 CHECK_FIELD(pectin_finish, mix, 48);
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_FIELD(pectin_finish, trace_picture, 56);
 CHECK_FIELD(pectin_finish, uploads, 64);
 CHECK_FIELD(pectin_finish, streams, 72);
 CHECK_FIELD(pectin_finish, job, 80);
 CHECK_FIELD(pectin_finish, device, 88);
 CHECK_FIELD(pectin_finish, job_failed, 96);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 CHECK_LAYOUT(pectin_finish, 120, 8);
 CHECK_FIELD(pectin_finish, describe_submission, 104);
 CHECK_FIELD(pectin_finish, trace, 112);
 #else
-CHECK_LAYOUT(pectin_finish, 112, 8);
-CHECK_FIELD(pectin_finish, trace, 104);
+CHECK_LAYOUT(pectin_finish, 96, 8);
+CHECK_FIELD(pectin_finish, uploads, 56);
+CHECK_FIELD(pectin_finish, streams, 64);
+CHECK_FIELD(pectin_finish, job, 72);
+CHECK_FIELD(pectin_finish, device, 80);
+CHECK_FIELD(pectin_finish, job_failed, 88);
 #endif
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT

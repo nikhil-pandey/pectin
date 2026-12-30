@@ -275,6 +275,7 @@ pub(crate) struct Finish<'a> {
     target: *const Buffer,
     twin: *const u32,
     pub(crate) mix: MappedMixer,
+    #[cfg(feature = "comparison")]
     trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
     #[cfg(feature = "comparison")]
@@ -286,6 +287,7 @@ pub(crate) struct Finish<'a> {
     job_failed: *const bool,
     #[cfg(feature = "comparison")]
     describe_submission: unsafe extern "C" fn(flight::Fault, *mut c_char, usize),
+    #[cfg(feature = "comparison")]
     trace: unsafe extern "C" fn(i32, u64, i32, u64, bool),
 }
 
@@ -313,8 +315,30 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn trace_picture(&self, same: bool) {
+        #[cfg(feature = "comparison")]
         // SAFETY: No recording or history borrow survives the comparison.
-        unsafe { (self.ops.trace_picture)(same) }
+        unsafe {
+            (self.ops.trace_picture)(same)
+        }
+        #[cfg(not(feature = "comparison"))]
+        if v3d::tracing() {
+            let batch = self.order.open;
+            // SAFETY: The closed batch retains its initialized destination
+            // and draw count until destruction. Read only these scalar fields.
+            let (width, height, handle, draws) = unsafe {
+                (
+                    (*batch).dst.width,
+                    (*batch).dst.height,
+                    (*batch).dst.reference.handle,
+                    (*batch).record.progress.draws,
+                )
+            };
+            let kind = if same { 'E' } else { 'e' };
+            let event = crate::runtime::report::Report::<160>::new(format_args!(
+                "{kind}{width}x{height}/h{handle}/d{draws}"
+            ));
+            v3d::append_trace(event.text().to_bytes());
+        }
     }
 
     fn encode(&self) -> Option<Encoded> {
@@ -461,8 +485,30 @@ impl flight::Commands for Batch<'_> {
 
     fn trace(&self, job: &Encoded, slot: i32, elapsed_us: u64, big: bool) {
         assert!((0..crate::submission::SLOTS).contains(&slot));
+        #[cfg(feature = "comparison")]
         // SAFETY: The locked slot still contains the completed job's fields.
-        unsafe { (self.ops.trace)(slot, elapsed_us, job.load, job.render_px, big) }
+        unsafe {
+            (self.ops.trace)(slot, elapsed_us, job.load, job.render_px, big)
+        }
+        #[cfg(not(feature = "comparison"))]
+        if v3d::tracing() {
+            // SAFETY: The traced wait left this slot's fields intact. The
+            // locked batch's blur buffer starts empty and snprintf always
+            // terminates its ASCII prefix. No other batch fields are borrowed.
+            let event = unsafe {
+                let blur = &raw const (*self.order.open).blur;
+                let blur = core::ffi::CStr::from_ptr(blur.cast());
+                (&*self.ops.waits.queue).submission_trace(
+                    slot as usize,
+                    elapsed_us,
+                    job.load,
+                    job.render_px,
+                    big,
+                    blur,
+                )
+            };
+            v3d::append_trace(event.text().to_bytes());
+        }
     }
 }
 
@@ -510,15 +556,20 @@ const _: () = {
     assert!(offset_of!(Ops, waits) == 0 && offset_of!(Ops, client) == 8);
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
-    assert!(offset_of!(Ops, mix) == 48 && offset_of!(Ops, trace_picture) == 56);
-    assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, streams) == 72);
-    assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
-    assert!(offset_of!(Ops, job_failed) == 96);
+    assert!(offset_of!(Ops, mix) == 48);
     #[cfg(feature = "comparison")]
     {
+        assert!(offset_of!(Ops, trace_picture) == 56);
+        assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, streams) == 72);
+        assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
+        assert!(offset_of!(Ops, job_failed) == 96);
         assert!(offset_of!(Ops, describe_submission) == 104 && offset_of!(Ops, trace) == 112);
         assert!(size_of::<Ops>() == 120);
     }
     #[cfg(not(feature = "comparison"))]
-    assert!(offset_of!(Ops, trace) == 104 && size_of::<Ops>() == 112);
+    {
+        assert!(offset_of!(Ops, uploads) == 56 && offset_of!(Ops, streams) == 64);
+        assert!(offset_of!(Ops, job) == 72 && offset_of!(Ops, device) == 80);
+        assert!(offset_of!(Ops, job_failed) == 88 && size_of::<Ops>() == 96);
+    }
 };
