@@ -1677,6 +1677,12 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
     if (timing_arr) {
         for (uint32_t i = 0; i < d.mode_count; ++i) {
             const auto &m = d.modes[i];
+#ifdef PECTIN_RUST_DISPLAY
+            IOAVVideoTimingData td{};
+            static_assert(sizeof(td) == 20 * sizeof(uint32_t) && alignof(IOAVVideoTimingData) == alignof(uint32_t));
+            pectin_display_ioav_timing(&m, d.has_edid ? &d.edid_mode.scan : nullptr,
+                                       reinterpret_cast<uint32_t *>(&td));
+#else
             const uint32_t refresh_16_16 =
                 static_cast<uint32_t>((static_cast<uint64_t>(m.refresh_mhz) << 16) / 1000ULL);
             const bool has_dtd = (m.flags & mbox::kEdidFlagHasDtd) != 0u &&
@@ -1714,6 +1720,7 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
             tw[17] = pclk_hz;
             if (d.has_edid)
                 tw[19] = uint32_t(d.edid_mode.scan.timing((m.flags & mbox::kEdidFlagPreferred) != 0u, m.vic));
+#endif
             IOAVVideoTimingElement *te = kpi_IOAVVideoTimingElement_withData(&td, 2u, 4u);
             if (!te) continue;
             auto *raw = reinterpret_cast<uint8_t *>(te);

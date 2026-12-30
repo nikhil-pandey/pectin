@@ -12,6 +12,7 @@ use crate::modes::edid::{self, EdidMode, Preference, Timings};
 use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
 use crate::modes::selection::{Admission, Boot, Hdr, Request, Selection, Status};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
+use crate::scanout::Overscan;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
@@ -93,6 +94,8 @@ const _: () = {
     assert!(
         size_of::<Plane>() == 24 && offset_of!(Plane, mode) == 8 && offset_of!(Plane, pitch) == 16
     );
+    assert!(size_of::<Overscan>() == 3 && align_of::<Overscan>() == 1);
+    assert!(size_of::<[u32; 20]>() == 80 && align_of::<[u32; 20]>() == 4);
     assert!(size_of::<Hdr>() == 2 && align_of::<Hdr>() == 1 && offset_of!(Hdr, peak) == 1);
     assert!(size_of::<Admission>() == 12 && align_of::<Admission>() == 4);
     assert!(offset_of!(Admission, frame_bytes) == 4 && offset_of!(Admission, is_hdmi) == 8);
@@ -411,6 +414,17 @@ pub extern "C" fn pectin_display_modes(
         timings.get(..count as usize).unwrap_or(timings),
     );
     table.count as u32
+}
+
+// SAFETY: The mode and optional scan codes belong to the published display.
+// IOAVVideoTimingData is a separate initialized local of 20 aligned u32 words.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_ioav_timing(
+    entry: &Entry,
+    scan: Option<&Overscan>,
+    words: &mut [u32; 20],
+) {
+    entry.ioav_timing(scan, words);
 }
 
 // SAFETY: Display publication lends its initialized EDID for this call.

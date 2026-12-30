@@ -1,7 +1,4 @@
 #pragma once
-#ifdef PECTIN_RUST_DISPLAY
-#include "../../crates/driver-display/native/scanout_policy.hpp"
-#endif
 #include <stdint.h>
 
 namespace pectin::display::overscan {
@@ -16,9 +13,6 @@ struct Sink {
     Scan preferred, computer, television;
 
     constexpr Scan timing(bool is_preferred, uint8_t vic) const noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-        if (!__builtin_is_constant_evaluated()) return Scan(pectin_scanout_timing(*this, is_preferred, vic));
-#endif
         if (is_preferred && preferred != Scan::none) return preferred;
         return vic > 1 ? television : computer;
     }

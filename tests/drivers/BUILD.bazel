@@ -1134,7 +1134,7 @@ _DISPLAY_EXTENSION = [
                 "//:drivers/display/swap.hpp",
                 "//:drivers/display/text_console.hpp",
             ],
-            _DISPLAY_EXTENSION,
+            _DISPLAY_EXTENSION + ["//crates/driver-display:native/monitor.hpp"],
         ),
     ]
 ]

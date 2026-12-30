@@ -11,6 +11,7 @@ struct EdidMode;
 
 namespace pectin::display {
 struct HvsPlane;
+namespace overscan { struct Sink; }
 namespace hotplug {
 struct EdidId {
     uint8_t b[10];
@@ -195,6 +196,7 @@ bool pectin_display_disjoint(uint64_t, uint32_t, uint64_t, uint32_t, uint32_t) n
 uint32_t pectin_display_dpi(uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_float_bits(uint32_t) noexcept;
 hotplug::Mode pectin_display_boot_mode(const char *) noexcept;
+void pectin_display_ioav_timing(const DisplayModeEntry *, const overscan::Sink *, uint32_t words[20]) noexcept;
 HdrSupport pectin_display_hdr(const mbox::EdidMode *, uint32_t pixels) noexcept;
 ModeAdmission pectin_display_admit(mbox::EdidTiming *, const mbox::EdidMode *) noexcept;
 ModeSelection pectin_display_select(const ModeRequest *, const DisplayModeEntry *, const mbox::EdidMode *) noexcept;

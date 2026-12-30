@@ -2,9 +2,10 @@
 //! HDMI timing selection from display_bcm2712.cpp.
 #![forbid(unsafe_code)]
 
-use super::edid::{EdidMode, cvt_rb};
+use super::edid::{EdidMode, H_POS, PREFERRED, V_POS, cvt_rb};
 use super::{Entry, HAS_DTD, Mode, Timing};
 use crate::link;
+use crate::scanout::Overscan;
 
 impl Timing {
     pub(super) fn in_range(&self) -> bool {
@@ -237,11 +238,7 @@ impl Selection {
             _ => return Status::Unsupported,
         }
         let d = entry.detail;
-        if entry.flags & HAS_DTD != 0
-            && (25_000_000..=600_000_000).contains(&d.pclk_hz)
-            && u32::from(d.h_blank) > u32::from(d.h_fp) + u32::from(d.h_sw)
-            && u32::from(d.v_blank) > u32::from(d.v_fp) + u32::from(d.v_sw)
-        {
+        if entry.has_blanking() && (25_000_000..=600_000_000).contains(&d.pclk_hz) {
             out.width = entry.mode.width as u16;
             out.height = entry.mode.height as u16;
             out.refresh = entry.refresh;
@@ -259,5 +256,65 @@ impl Selection {
         } else {
             Status::Unsupported
         }
+    }
+}
+
+impl Entry {
+    fn has_blanking(&self) -> bool {
+        let d = self.detail;
+        self.flags & HAS_DTD != 0
+            && u32::from(d.h_blank) > u32::from(d.h_fp) + u32::from(d.h_sw)
+            && u32::from(d.v_blank) > u32::from(d.v_fp) + u32::from(d.v_sw)
+    }
+
+    /// Preserve the IOAVVideoTimingData word positions used by
+    /// publish_iomfb_display_attributes. Several native field names differ.
+    pub fn ioav_timing(&self, scan: Option<&Overscan>, words: &mut [u32; 20]) {
+        let refresh = ((u64::from(self.refresh) << 16) / 1000) as u32;
+        let d = self.detail;
+        let detailed = self.has_blanking();
+        let [h_fp, h_sw, h_bp, v_fp, v_sw, v_bp] = if detailed {
+            [
+                u32::from(d.h_fp),
+                u32::from(d.h_sw),
+                u32::from(d.h_blank - d.h_fp - d.h_sw),
+                u32::from(d.v_fp),
+                u32::from(d.v_sw),
+                u32::from(d.v_blank - d.v_fp - d.v_sw),
+            ]
+        } else {
+            [48, 32, 80, 3, 5, 23]
+        };
+        let h_total = self.mode.width.wrapping_add(h_fp + h_sw + h_bp);
+        let v_total = self.mode.height.wrapping_add(v_fp + v_sw + v_bp);
+        let clock = if detailed && d.pclk_hz != 0 {
+            d.pclk_hz
+        } else {
+            let pixels = u64::from(h_total) * u64::from(v_total);
+            (pixels.wrapping_mul(u64::from(self.refresh)) / 1000) as u32
+        };
+
+        words[0] = 0; // progressive
+        words[1] = h_total;
+        words[2] = self.mode.width;
+        words[3] = h_sw;
+        words[4] = h_bp;
+        words[5] = h_fp;
+        words[6] = (u64::from(v_total) * u64::from(refresh) / 1000) as u32;
+        words[7] = u32::from(!detailed || self.flags & H_POS != 0);
+        words[8] = 0;
+        words[9] = v_total;
+        words[10] = self.mode.height;
+        words[11] = v_sw;
+        words[12] = v_bp;
+        words[13] = v_fp;
+        words[14] = refresh;
+        words[15] = u32::from(detailed && self.flags & V_POS != 0);
+        words[16] = 0;
+        words[17] = clock;
+        words[18] = 0;
+        words[19] = scan.map_or(0, |s| {
+            u32::from(s.timing(self.flags & PREFERRED != 0, self.vic))
+        });
     }
 }

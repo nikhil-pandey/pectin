@@ -28,7 +28,6 @@ const _: () = {
     assert!(size_of::<Receipts>() == 12 && align_of::<Receipts>() == 4);
     assert!(size_of::<Awaited>() == 104 && align_of::<Awaited>() == 4);
     assert!(size_of::<SurfaceDisplays>() == 260 && align_of::<SurfaceDisplays>() == 4);
-    assert!(size_of::<Overscan>() == 3 && align_of::<Overscan>() == 1);
     assert!(size_of::<ConsoleMove>() == 12 && align_of::<ConsoleMove>() == 4);
     assert!(size_of::<Matrix>() == 72 && align_of::<Matrix>() == 8);
     assert!(size_of::<ColorFilter>() == 136 && align_of::<ColorFilter>() == 8);
@@ -489,12 +488,6 @@ pub unsafe extern "C" fn pectin_scanout_swapped(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_find(known: &SurfaceDisplays, surface: u32) -> u32 {
     known.find(surface)
-}
-
-// SAFETY: CTA scan codes are passed as three bytes.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_timing(sink: Overscan, preferred: bool, vic: u8) -> u8 {
-    sink.timing(preferred, vic)
 }
 
 /// # Safety

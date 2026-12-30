@@ -7,6 +7,7 @@
 #include "text_console.hpp"
 #ifdef PECTIN_RUST_DISPLAY
 #include "edid_rust.hpp"
+#include "../../crates/driver-display/native/monitor.hpp"
 #endif
 #include <cassert>
 #include <cstdio>
@@ -133,7 +134,18 @@ static void underscan() {
     uint8_t cta[128] = {2, 3, 4, 0};
     const auto scan = [&] {
 #ifdef PECTIN_RUST_DISPLAY
-        return read_extension(cta, true).scan;
+        struct Published {
+            overscan::Sink sink;
+            Scan timing(bool preferred, uint8_t vic) const {
+                DisplayModeEntry entry{};
+                entry.flags = preferred ? pectin::mbox::kEdidFlagPreferred : 0u;
+                entry.vic = vic;
+                uint32_t words[20]{};
+                pectin_display_ioav_timing(&entry, &sink, words);
+                return Scan(words[19]);
+            }
+        };
+        return Published{read_extension(cta, true).scan};
 #else
         return overscan::read(cta);
 #endif

@@ -6,9 +6,9 @@ use super::{Detail, HAS_DTD, Timing};
 mod blocks;
 pub use blocks::{EdidMode, valid};
 
-const PREFERRED: u8 = 1;
-const H_POS: u8 = 4;
-const V_POS: u8 = 8;
+pub(super) const PREFERRED: u8 = 1;
+pub(super) const H_POS: u8 = 4;
+pub(super) const V_POS: u8 = 8;
 
 #[repr(C)]
 pub struct Preference {
