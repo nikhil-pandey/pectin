@@ -20,9 +20,16 @@ struct mf_stream_op {
    uint8_t data[];      /* aligned to 16 bytes */
 };
 
+#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_COMPOSITOR_COMPARISON)
 /* Starts the thread once. false: it cannot run, nothing may be recorded.
  * run() returns whether the operation is done. If not, it is called again soon, and what follows waits. */
 bool mf_stream_start(bool (*run)(const struct mf_stream_op *op));
+
+/* For run(): the next recorded operation after this one, NULL if there is none yet. */
+const struct mf_stream_op *mf_stream_next(const struct mf_stream_op *op);
+/* For run(): some thread waits for this operation or a later one. */
+bool mf_stream_awaited(void);
+#endif
 
 /* WindowServer's worker owns lookahead and commit order. All callbacks and
  * the refusal counter live for the process. A null slow hook disables timing. */
@@ -43,11 +50,6 @@ _Static_assert(sizeof(struct pectin_stream_replay) == 64 && _Alignof(struct pect
                offsetof(struct pectin_stream_replay, failed) == 48 && offsetof(struct pectin_stream_replay, slow) == 56,
                "pectin_stream_replay");
 bool pectin_stream_start_replay(const struct pectin_stream_replay *);
-
-/* For run(): the next recorded operation after this one, NULL if there is none yet. */
-const struct mf_stream_op *mf_stream_next(const struct mf_stream_op *op);
-/* For run(): some thread waits for this operation or a later one. */
-bool mf_stream_awaited(void);
 
 /* NULL: too large to record. Nothing is locked then. */
 void *mf_stream_begin(uint32_t kind, void *object, size_t bytes);

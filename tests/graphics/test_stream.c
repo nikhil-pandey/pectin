@@ -1,4 +1,5 @@
 /* The command stream: order, data, full ring, sleeping, waiting and several recording threads. */
+#define PECTIN_COMPOSITOR_COMPARISON
 #include "stream.h"
 
 #include <mach/mach.h>

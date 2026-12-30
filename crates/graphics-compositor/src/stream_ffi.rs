@@ -6,11 +6,13 @@
 )]
 
 mod replay;
+mod startup;
 
+use self::startup::{Job, on_worker};
 use crate::stream::*;
 use core::ffi::{c_char, c_void};
 use core::ptr::{null, null_mut};
-use core::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering::*};
+use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering::*};
 
 #[repr(C)]
 struct Op {
@@ -24,23 +26,16 @@ const _: () = {
     assert!(offset_of!(Op, bytes) == 0 && offset_of!(Op, kind) == 4);
     assert!(offset_of!(Op, object) == 8);
 };
+#[cfg(any(feature = "comparison", feature = "compiler-test"))]
 type Run = unsafe extern "C" fn(*const Op) -> bool;
 type Thread = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
 static RING_BASE: AtomicPtr<u8> = AtomicPtr::new(null_mut());
 static PENDING_END: AtomicU64 = AtomicU64::new(0);
-static RUNNING: AtomicBool = AtomicBool::new(false);
 
 // SAFETY: These signatures match stream_abi.c and stdlib.h. Lock and
 // semaphore storage is process-global and never relocated or destroyed.
 unsafe extern "C" {
     fn aligned_alloc(alignment: usize, size: usize) -> *mut u8;
-    fn pectin_stream_once(ctx: *mut c_void, init: unsafe extern "C" fn(*mut c_void));
-    fn pectin_stream_thread(
-        worker: bool,
-        name: *const c_char,
-        run: Thread,
-        arg: *mut c_void,
-    ) -> bool;
     safe fn pectin_stream_time() -> u64;
     safe fn pectin_stream_record_lock();
     fn pectin_stream_record_unlock();
@@ -53,7 +48,6 @@ unsafe extern "C" {
     fn pectin_stream_semaphore() -> bool;
     fn pectin_stream_signal();
     fn pectin_stream_sleep();
-    fn pectin_stream_here() -> bool;
 }
 
 fn pause() {
@@ -98,17 +92,6 @@ fn idle(tail: u64) {
             pectin_stream_sleep();
         }
     }
-}
-
-/// # Safety
-/// Start once with a live ring, semaphore and non-null process-lifetime Run
-/// callback. No other consumer may access this ring.
-unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
-    // SAFETY: start_once forwards the original function pointer unchanged.
-    let run = unsafe { core::mem::transmute::<*mut c_void, Run>(ctx) };
-    // SAFETY: The registered consumer borrows each published record only
-    // under the state lock. The worker exclusively owns TAIL.
-    unsafe { consume_loop(|op| run(op)) }
 }
 
 /// # Safety
@@ -159,32 +142,13 @@ unsafe fn consume_loop(mut run: impl FnMut(*const Op) -> bool) -> ! {
 }
 
 /// # Safety
-/// Only dispatch_once_f may call this with the Run pointer from mf_stream_start.
-unsafe extern "C" fn start_once(ctx: *mut c_void) {
-    // SAFETY: dispatch_once_f forwards the generic process-lifetime Run.
-    unsafe { start_worker(ctx, consume) }
-}
-
-/// # Safety
-/// Run inside the stream's dispatch_once_f. The worker and its matching
-/// context must remain valid throughout the life of the process.
-unsafe fn start_worker(ctx: *mut c_void, worker: Thread) {
+/// Run only inside the stream's once callback, before starting any worker.
+unsafe fn create_ring() -> bool {
     // SAFETY: 4 MiB is a multiple of 16 KiB. The stream has process lifetime.
     let base = unsafe { aligned_alloc(16384, RING as usize) };
     RING_BASE.store(base, Relaxed);
     // SAFETY: Only this once callback creates the semaphore, before use.
-    if !unsafe { pectin_stream_semaphore() } || base.is_null() {
-        return;
-    }
-    // SAFETY: The name is static and the callback outlives the detached worker.
-    if unsafe { pectin_stream_thread(true, c"pectin.graphics.stream".as_ptr(), worker, ctx) } {
-        RUNNING.store(true, Release);
-    }
-}
-
-fn on_worker() -> bool {
-    // SAFETY: The release store publishes the process-lifetime worker handle.
-    RUNNING.load(Acquire) && unsafe { pectin_stream_here() }
+    unsafe { pectin_stream_semaphore() && !base.is_null() }
 }
 
 fn position() -> u64 {
@@ -249,22 +213,20 @@ exports! {
     /// argument valid for the detached thread's use.
     unsafe extern "C" fn mf_thread_start(name: *const c_char, run: Thread, arg: *mut c_void) -> bool {
         // SAFETY: The caller supplies a detached-thread entry point and context.
-        unsafe { pectin_stream_thread(false, name, run, arg) }
+        unsafe { startup::spawn(name, Job::Auxiliary(run, arg)) }
     }
     /// # Safety
     /// Supply a non-null callback valid for the process lifetime. It may
     /// inspect records only during the call and must not record recursively.
+    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
     unsafe extern "C" fn mf_stream_start(run: Run) -> bool {
-        // SAFETY: The synchronous once block forwards the function pointer as
-        // its context, as supported by both Darwin targets.
-        unsafe {
-            pectin_stream_once(run as *mut c_void, start_once);
-        }
-        RUNNING.load(Acquire)
+        // SAFETY: The process-lifetime callback borrows each published record.
+        unsafe { startup::start(Job::Callback(run)) }
     }
     extern "C" fn mf_stream_here() -> bool {
         on_worker()
     }
+    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
     extern "C" fn mf_stream_awaited() -> bool {
         awaited()
     }
@@ -279,6 +241,7 @@ exports! {
     }
     /// # Safety
     /// Called by the consumer only, for a live record in its current window.
+    #[cfg(any(feature = "comparison", feature = "compiler-test"))]
     unsafe extern "C" fn mf_stream_next(op: *const Op) -> *const Op {
         // SAFETY: Only the current consumer may inspect later records.
         unsafe { next(op) }

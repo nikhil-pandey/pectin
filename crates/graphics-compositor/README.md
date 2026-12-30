@@ -17,6 +17,12 @@ Production uses a shared atomic byte with relaxed accesses. The mutex continues 
 The [stream adapter](src/storage_ffi.rs) uses the explicit startup index while Rust owns the queue indices.
 Drawing, blur transfers and submission read the current index again after any wait or clear replay.
 
+The [thread startup code](src/stream_ffi/startup.rs) calls libdispatch and pthreads directly. The once
+callback allocates the ring and semaphore and publishes the detached worker only after successful creation.
+If startup fails, later calls observe that result. An auxiliary Metal thread uses the same 8 MiB stack and
+inherits the caller’s fixed priority. Only the [Mach adapter](native/stream_abi.c) reads and updates the
+scheduler’s policy records.
+
 The [WindowServer command worker](src/stream_ffi/replay.rs) uses the same [ring](src/stream_ffi.rs) as the
 standalone stream workload. At a held commit it scans published commands for the next encoder or commit on
 the recording thread before querying the swap. An unanswered query leaves the current record in place for

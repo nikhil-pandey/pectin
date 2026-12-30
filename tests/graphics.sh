@@ -197,7 +197,8 @@ for check in thread address,undefined; do
 done
 xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wl,-dead_strip \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" libmfv3d_standalone.a -o stream
+    -I"$ROOT/compositor" "$root/tests/graphics/test_stream.c" "$out/obj/stream_abi.o" \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o stream
 ./stream
 for check in thread address,undefined; do
     xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \

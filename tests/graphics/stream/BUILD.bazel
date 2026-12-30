@@ -56,7 +56,7 @@ cc_test(
     copts = ["-Igraphics/compositor"],
     visibility = ["//crates/graphics-compositor:__pkg__"],
     deps = [
-        "//crates/graphics-compositor",
+        "//crates/graphics-compositor:comparison",
         ":stream_abi",
     ],
 )

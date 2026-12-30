@@ -3,9 +3,10 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdlib.h>
 typedef sem_t *dispatch_semaphore_t;
-typedef bool dispatch_once_t;
+typedef intptr_t dispatch_once_t;
 #define DISPATCH_TIME_FOREVER (-1)
 static inline dispatch_semaphore_t dispatch_semaphore_create(long value)
 {
@@ -19,7 +20,9 @@ static inline void dispatch_semaphore_wait(dispatch_semaphore_t sem, int unused)
          abort();
 }
 #define dispatch_semaphore_signal sem_post
-static inline void dispatch_once_f(dispatch_once_t *once, void *context, void (*init)(void *))
+/* The Rust consumer calls this libdispatch entry directly. Each fixture
+ * links one native implementation that includes this header. */
+void dispatch_once_f(dispatch_once_t *once, void *context, void (*init)(void *))
 {
    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
    pthread_mutex_lock(&lock);

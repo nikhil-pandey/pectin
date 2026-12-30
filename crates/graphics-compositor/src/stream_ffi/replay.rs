@@ -1,7 +1,7 @@
 //! WindowServer's command stream. The consumer retains the current record
 //! across retries, so later published records remain available for lookahead.
 
-use super::{Op, RUNNING, consume_loop, next, pectin_stream_once, start_worker};
+use super::{Op, consume_loop, next, startup};
 use crate::stream::Replay;
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
@@ -26,7 +26,7 @@ struct Picture {
 }
 
 #[repr(C)]
-struct Ops {
+pub(super) struct Ops {
     encode: unsafe extern "C" fn(*const Op) -> bool,
     off: unsafe extern "C" fn(*const c_char) -> i32,
     seconds: extern "C" fn() -> f64,
@@ -123,11 +123,9 @@ impl Ops {
 }
 
 /// # Safety
-/// Only start_worker may pass the process-lifetime replay table to this
-/// detached consumer, after creating the ring and semaphore.
-unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
-    // SAFETY: The once callback forwards the immutable table unchanged.
-    let ops = unsafe { &*ctx.cast::<Ops>() };
+/// The only worker owns the ring after successful dispatch initialization.
+/// The native replay table and its counter must remain live for the process.
+pub(super) unsafe fn consume(ops: &'static Ops) -> ! {
     let mut replay = Replay::default();
     // SAFETY: The sole consumer reads a complete published record under
     // the state lock. No callback retains the record or unwinds into Rust.
@@ -151,13 +149,6 @@ unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
 }
 
 /// # Safety
-/// Only dispatch_once_f may pass the immutable replay table here.
-unsafe extern "C" fn start(ctx: *mut c_void) {
-    // SAFETY: The process-lifetime table matches the Metal consumer.
-    unsafe { start_worker(ctx, consume) }
-}
-
-/// # Safety
 /// Supply a process-lifetime table, a live aligned atomic counter and
 /// synchronous non-unwinding callbacks. Producers must publish only Metal
 /// records with the payloads and retained objects defined in device.m.
@@ -165,6 +156,5 @@ unsafe extern "C" fn start(ctx: *mut c_void) {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_stream_start_replay(ops: &'static Ops) -> bool {
     // SAFETY: The once callback and detached worker share this static table.
-    unsafe { pectin_stream_once(core::ptr::from_ref(ops).cast_mut().cast(), start) };
-    RUNNING.load(Acquire)
+    unsafe { startup::start(startup::Job::Replay(ops)) }
 }
