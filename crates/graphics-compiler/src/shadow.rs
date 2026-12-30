@@ -21,11 +21,11 @@ const CACHE_BYTES: u64 = 128 << 20;
 #[derive(Clone, Copy, Default)]
 pub(crate) struct JobView {
     pub(crate) handle: u32,
-    offset: u32,
-    pitch: u32,
-    width: u32,
-    height: u32,
-    format: u32,
+    pub(crate) offset: u32,
+    pub(crate) pitch: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) format: u32,
     pub(crate) levels: u32,
 }
 
@@ -129,16 +129,16 @@ impl BufferPool {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Key {
     generation: u64,
     handle: u32,
     width: u32,
     height: u32,
     format: u32,
-    levels: u32,
-    level_offset: [u32; LEVELS],
-    level_pitch: [u32; LEVELS],
+    pub(crate) levels: u32,
+    pub(crate) level_offset: [u32; LEVELS],
+    pub(crate) level_pitch: [u32; LEVELS],
 }
 
 #[repr(C)]
@@ -246,7 +246,7 @@ enum Layout {
 pub(crate) struct Acquisition {
     copy_now: u32,
     layout: Layout,
-    deferred: bool,
+    pub(crate) deferred: bool,
     pub(crate) hit: bool,
 }
 

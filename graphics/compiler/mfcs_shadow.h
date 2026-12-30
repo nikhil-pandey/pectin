@@ -135,12 +135,6 @@ _Static_assert(sizeof(struct pectin_shadow_acquisition) == 8 && _Alignof(struct 
                offsetof(struct pectin_shadow_acquisition, layout) == 4 &&
                offsetof(struct pectin_shadow_acquisition, deferred) == 5 &&
                offsetof(struct pectin_shadow_acquisition, hit) == 6, "pectin_shadow_acquisition");
-struct pectin_shadow_selection {
-   struct pectin_shadow_key key;
-   struct shadow_cache_ent *entry;
-   struct pectin_shadow_acquisition plan;
-};
-
 /* Hold g_lock throughout each operation. The disjoint tables and counters
  * stay live and exclusive. Each active entry owns a native surface and
  * initialized metadata, including a live destination BO. Each pooled BO
@@ -218,58 +212,35 @@ _Static_assert(sizeof(struct pectin_pass_storage) == 56 && _Alignof(struct pecti
                offsetof(struct pectin_pass_storage, busy) == 48, "pectin_pass_storage");
 void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
 
-/* Hold g_lock throughout acquisition. The active table prefix contains
- * live, distinct entries. The clock is exclusive to Rust. Begin borrows
- * the selected key and texture through finish. Each compute slot has a
- * separate output. The views callback initializes up to 32 records for
- * render. Existing receives a live slot or UINT32_MAX at capacity.
- * A miss may compact the table before allocation. Acquire the selected
- * pooled buffer before changing the pool again.
- * Store the mip layout in the request before copying a new chain.
- * Copy uses a selected surface or the new Rust surface if entry is null.
- * Wrap retains the source in the pass. Finish copies all required surface
- * descriptors before the borrowed Rust records expire.
- * create_entry returns an unpublished, initialized entry or null. Rust
- * publishes a new pin on SHADOW_READY. SHADOW_REUSED retains a live pin.
- * The callbacks are synchronous and must not retain scratch pointers. */
-enum {
-   SHADOW_READY, SHADOW_REUSED, SHADOW_LAYOUT_ERROR, SHADOW_BIND_ERROR, SHADOW_MEMORY_ERROR, SHADOW_FILL_ERROR,
+/* Hold g_lock throughout selection, transfer and publication. Compute
+ * lends one writable slot per request. Render lends the entire 32-slot
+ * table with its initialized count. The caller retains the selected pin
+ * or uncached BO through the last GPU use. Error storage is disjoint. */
+struct pectin_shadow_output {
+   struct cs_shadow_ref *compute;
+   struct rp_shadow *render;
+   uint32_t *count;
+   char *error;
+   size_t capacity;
 };
-struct pectin_shadow_result {
-   struct shadow_cache_ent *entry;
-   uint8_t status;
-};
+_Static_assert(sizeof(struct pectin_shadow_output) == 40 && _Alignof(struct pectin_shadow_output) == 8 &&
+               offsetof(struct pectin_shadow_output, compute) == 0 && offsetof(struct pectin_shadow_output, render) == 8 &&
+               offsetof(struct pectin_shadow_output, count) == 16 && offsetof(struct pectin_shadow_output, error) == 24 &&
+               offsetof(struct pectin_shadow_output, capacity) == 32, "pectin_shadow_output");
 struct pectin_wrappers;
 struct pectin_shadow_ops {
-   /* Only render requests lend the locked pass wrapper list. */
    struct pectin_wrappers (*wrappers)(void *context);
    const struct pectin_cache_ops *cache;
-   void (*store_tree)(void *, const struct mf_miptree *);
-   struct pectin_shadow_copy (*copy)(void *, const struct shadow_cache_ent *, const struct mf_surface *);
    const struct pectin_tfu_ops *tfu;
-   struct shadow_cache_ent *(*create_entry)(void *, const struct mf_surface *);
+   void *(*calloc)(size_t, size_t);
    uint64_t *clock;
-   void (*begin)(void *, const struct mfcs_texture *, const struct pectin_shadow_selection *, uint32_t slot);
-   const struct mf_surface *(*finish)(void *, const struct pectin_shadow_selection *, struct pectin_shadow_result,
-                                      uint32_t slot, const struct mf_surface *destination,
-                                      const struct mf_surface *source);
-   uint32_t (*views)(void *, struct pectin_job_view copies[32]);
-   const struct mf_surface *(*existing)(void *, uint32_t slot);
+   struct pectin_shadow_output (*output)(void *);
 };
-_Static_assert(sizeof(struct pectin_shadow_ops) == 88 && _Alignof(struct pectin_shadow_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_shadow_ops) == 48 && _Alignof(struct pectin_shadow_ops) == 8 &&
                offsetof(struct pectin_shadow_ops, wrappers) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
-               offsetof(struct pectin_shadow_ops, store_tree) == 16 && offsetof(struct pectin_shadow_ops, copy) == 24 &&
-               offsetof(struct pectin_shadow_ops, tfu) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40 &&
-               offsetof(struct pectin_shadow_ops, clock) == 48 && offsetof(struct pectin_shadow_ops, begin) == 56 &&
-               offsetof(struct pectin_shadow_ops, finish) == 64 && offsetof(struct pectin_shadow_ops, views) == 72 &&
-               offsetof(struct pectin_shadow_ops, existing) == 80,
+               offsetof(struct pectin_shadow_ops, tfu) == 16 && offsetof(struct pectin_shadow_ops, calloc) == 24 &&
+               offsetof(struct pectin_shadow_ops, clock) == 32 && offsetof(struct pectin_shadow_ops, output) == 40,
                "pectin_shadow_ops");
-_Static_assert(sizeof(struct pectin_shadow_selection) == 168 && _Alignof(struct pectin_shadow_selection) == 8 &&
-               offsetof(struct pectin_shadow_selection, key) == 0 && offsetof(struct pectin_shadow_selection, entry) == 152 &&
-               offsetof(struct pectin_shadow_selection, plan) == 160, "pectin_shadow_selection");
-_Static_assert(sizeof(struct pectin_shadow_result) == 16 && _Alignof(struct pectin_shadow_result) == 8 &&
-               offsetof(struct pectin_shadow_result, entry) == 0 && offsetof(struct pectin_shadow_result, status) == 8,
-               "pectin_shadow_result");
 _Static_assert(sizeof(struct pectin_bo_pool) == 104 && _Alignof(struct pectin_bo_pool) == 4 &&
                offsetof(struct pectin_bo_pool, size) == 0 && offsetof(struct pectin_bo_pool, count) == 96 &&
                offsetof(struct pectin_bo_pool, mapped) == 100, "pectin_bo_pool");

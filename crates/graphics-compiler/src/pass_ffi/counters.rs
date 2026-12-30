@@ -33,17 +33,8 @@ const _: () = {
 
 impl Storage {
     fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
-        if self.error_size != 0 {
-            let text = pass::error(message).text;
-            let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
-            let count = len.min(self.error_size - 1);
-            // SAFETY: The caller lends error_size bytes separate from the
-            // pass. Match snprintf's limit without touching the suffix.
-            unsafe {
-                ptr::copy_nonoverlapping(text.as_ptr(), self.error, count);
-                self.error.add(count).write(0);
-            }
-        }
+        // SAFETY: The caller lends error_size bytes separate from the pass.
+        unsafe { super::report(self.error, self.error_size, message) };
         false
     }
 

@@ -2,6 +2,7 @@
 #![allow(unsafe_code, reason = "C ABI exports for compiler-owned cache records")]
 
 pub(crate) mod acquisition;
+mod binding;
 #[cfg(feature = "comparison")]
 mod comparison;
 pub(crate) mod storage;

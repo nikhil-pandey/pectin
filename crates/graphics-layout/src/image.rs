@@ -117,7 +117,7 @@ pub struct Level {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Miptree {
     pub levels: u32,
     pub size: u32,

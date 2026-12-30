@@ -18,6 +18,23 @@ use crate::pass::{Diagnostic, Formats, Pass, Texture, V3d};
 use core::ffi::c_int;
 
 /// # Safety
+/// Lend a disjoint diagnostic buffer of size writable bytes when nonempty.
+/// Preserve the native snprintf prefix, terminator and untouched suffix.
+pub(crate) unsafe fn report(error: *mut u8, size: usize, message: core::fmt::Arguments<'_>) {
+    if size == 0 {
+        return;
+    }
+    let text = crate::pass::error(message).text;
+    let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
+    let count = len.min(size - 1);
+    // SAFETY: The caller's writable span holds this prefix plus one NUL.
+    unsafe {
+        core::ptr::copy_nonoverlapping(text.as_ptr(), error, count);
+        error.add(count).write(0);
+    }
+}
+
+/// # Safety
 /// Pass the status and indices from the matching Rust stage key. The slot
 /// must be addressable, but only bound textures require initialized fields.
 // SAFETY: Unique implementation of pectin_binding_diagnostic in mfcs_pass.h.

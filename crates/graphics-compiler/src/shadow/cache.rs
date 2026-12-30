@@ -8,15 +8,16 @@ use pectin_graphics_layout::transfer::Surface;
 
 // The cache owns a shadow's tiled surface until its last pin is released.
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Entry {
-    key: Key,
+    pub(crate) key: Key,
     lru_tick: u64,
     surface_id: u32,
     dirty_levels: u32,
     pins: u32,
     valid: bool,
     evicted: bool,
-    tree: Miptree,
+    pub(crate) tree: Miptree,
     pub(crate) destination: Surface,
 }
 
@@ -92,6 +93,16 @@ pub(crate) enum Release {
 }
 
 impl Entry {
+    pub(crate) fn new(key: Key, surface_id: u32, tree: &Miptree, destination: Surface) -> Self {
+        Self {
+            key,
+            surface_id,
+            tree: tree.clone(),
+            destination,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn slot(&self, bytes: u32) -> Slot {
         Slot {
             lru_tick: self.lru_tick,

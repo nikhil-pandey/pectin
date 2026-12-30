@@ -2009,9 +2009,11 @@ struct cs_shadow_ref {
 struct shadow_request {
    struct mfrp_pass *pass;
    struct cs_shadow_ref *compute;
+#if 0 /* Rust keeps the borrowed descriptors and layout within one request. */
    const struct mfcs_texture *texture;
    const struct pectin_shadow_key *key;
    struct mf_miptree mt;
+#endif
    char *err;
    size_t err_size;
 };
@@ -5678,6 +5680,20 @@ _Static_assert(sizeof(struct rp_qc_bounds) == 72 && _Alignof(struct rp_qc_bounds
                offsetof(struct rp_qc_bounds, vertex_bytes) == 44 && offsetof(struct rp_qc_bounds, clip) == 48 &&
                offsetof(struct rp_qc_bounds, strip) == 64, "Rust WindowServer draw records");
 
+_Static_assert(sizeof(struct cs_shadow_ref) == 56 && _Alignof(struct cs_shadow_ref) == 8 &&
+               offsetof(struct cs_shadow_ref, cache_ent) == 0 && offsetof(struct cs_shadow_ref, uncached_bo) == 8 &&
+               offsetof(struct cs_shadow_ref, dst) == 16, "Rust compute shadow output");
+_Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 8 &&
+               offsetof(struct rp_shadow, handle) == 0 && offsetof(struct rp_shadow, offset) == 4 &&
+               offsetof(struct rp_shadow, pitch) == 8 && offsetof(struct rp_shadow, width) == 12 &&
+               offsetof(struct rp_shadow, height) == 16 && offsetof(struct rp_shadow, mtl) == 20 &&
+               offsetof(struct rp_shadow, src) == 24 && offsetof(struct rp_shadow, dst) == 64 &&
+               offsetof(struct rp_shadow, levels) == 104 && offsetof(struct rp_shadow, level_offset) == 108 &&
+               offsetof(struct rp_shadow, level_pitch) == 168 && offsetof(struct rp_shadow, mt) == 228 &&
+               offsetof(struct rp_shadow, cache_ent) == 600 && offsetof(struct rp_shadow, needs_copy) == 608 &&
+               offsetof(struct rp_shadow, receipts) == 616 && RP_MAX_SHADOWS == 32 && MFCS_MAX_LEVELS == 15,
+               "Rust render shadow output");
+
 /* job pools (control lists, tile state) reused across passes */
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
 /* A pass has a pool from mfrp_pass_begin until it retires. An application that encodes on several threads can have
@@ -8097,8 +8113,6 @@ shadow_allocate(void *data, uint32_t need, uint32_t best, const struct mf_miptre
    return bo;
 }
 
-#endif
-
 static void
 shadow_store_tree(void *data, const struct mf_miptree *tree)
 {
@@ -8240,11 +8254,22 @@ shadow_existing(void *data, uint32_t slot)
    return NULL;
 }
 
+#endif
+
+static struct pectin_shadow_output
+shadow_output(void *data)
+{
+   const struct shadow_request *job = data;
+   struct mfrp_pass *ps = job->pass;
+   return (struct pectin_shadow_output){
+      .compute = job->compute, .render = ps ? ps->shadow : NULL, .count = ps ? &ps->nshadow : NULL,
+      .error = job->err, .capacity = job->err_size,
+   };
+}
+
 static const struct pectin_shadow_ops shadow_ops = {
-   .wrappers = shadow_wrappers, .cache = &rp_cache_ops,
-   .store_tree = shadow_store_tree, .copy = shadow_copy_inputs, .tfu = &shadow_tfu_ops,
-   .create_entry = shadow_create_entry, .clock = &g_shadow_lru, .begin = shadow_begin, .finish = shadow_finish,
-   .views = shadow_views, .existing = shadow_existing,
+   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .tfu = &shadow_tfu_ops,
+   .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
