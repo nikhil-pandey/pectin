@@ -37,6 +37,22 @@ const _: () = {
     assert!(offset_of!(Input, elements) == 16 && offset_of!(Input, compact) == 20);
 };
 
+// Checked against the generated Mesa 26.3.2 nir_num_opcodes. A fresh
+// table belongs to one synchronous nir_lower_bit_size invocation.
+const OPCODES: usize = 452;
+type Names = [*const c_char; OPCODES];
+
+#[repr(C)]
+struct Widths {
+    source: u8,
+    target: [u8; OPCODES],
+}
+
+const _: () = {
+    assert!(size_of::<Widths>() == 453 && align_of::<Widths>() == 1);
+    assert!(offset_of!(Widths, source) == 0 && offset_of!(Widths, target) == 1);
+};
+
 // SAFETY: These declarations correspond to Mesa's nir.h, v3d_compiler.h
 // and the generated-builder accessors in mfv3d_shader_abi.c. Unless noted,
 // a pass borrows one valid exclusive shader and retains no caller storage.
@@ -67,10 +83,8 @@ unsafe extern "C" {
         callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
         compared: *mut c_void,
     );
-    fn pectin_nir_widen(
-        nir: *mut c_void,
-        callback: unsafe extern "C" fn(*const c_void, *mut c_void) -> u32,
-    );
+    fn pectin_nir_op_names(out: &mut MaybeUninit<Names>);
+    fn pectin_nir_widen(nir: *mut c_void, widths: &Widths);
     fn pectin_half_conversion(
         instruction: *mut c_void,
         name: *mut *const c_char,
@@ -79,7 +93,6 @@ unsafe extern "C" {
         exact: *mut bool,
     ) -> *mut c_void;
     fn pectin_half_set_exact(alu: *mut c_void);
-    fn pectin_float_widths(instruction: *const c_void, widths: *mut u8) -> *const c_char;
     fn pectin_nir_gather(nir: *mut c_void);
     fn pectin_nir_samples(nir: *mut c_void, msaa: bool);
     fn pectin_nir_sample_mask(nir: *mut c_void);
@@ -234,20 +247,29 @@ unsafe extern "C" fn mark_exact(
     convert
 }
 
-/// # Safety
-/// Mesa's nir_lower_bit_size_callback lends a live, read-only instruction
-/// and its operands until the width decision returns.
-unsafe extern "C" fn half_alu_width(instruction: *const c_void, _data: *mut c_void) -> u32 {
-    let mut widths = [0; 17];
-    // SAFETY: The adapter checks the instruction tag and fills at most
-    // one result and NIR_ALU_MAX_INPUTS (16) source widths.
-    let name = unsafe { pectin_float_widths(instruction, widths.as_mut_ptr()) };
-    if name.is_null() || !widths.contains(&16) {
-        return 0;
+// Mesa lowers instructions while traversing the graph. Decide widths by
+// immutable opcode name here, then let the native callback read each live
+// instruction's current floating-point widths in Mesa's original order.
+fn half_widths() -> Widths {
+    let mut names = MaybeUninit::<Names>::uninit();
+    // SAFETY: The adapter copies all entries from Mesa's static opcode table.
+    // No graph or shader-specific state is consulted or retained.
+    let names = unsafe {
+        pectin_nir_op_names(&mut names);
+        names.assume_init()
+    };
+    Widths {
+        source: 16,
+        target: names.map(|name| {
+            // SAFETY: Each copied pointer names a terminated static opcode string.
+            half_alu_width(unsafe { CStr::from_ptr(name) }.to_bytes())
+        }),
     }
-    // Keep V3D 7.1's seven native operations plus moves and conversions.
-    // SAFETY: The NIR bridge supplies a static, terminated opcode name.
-    match unsafe { CStr::from_ptr(name) }.to_bytes() {
+}
+
+// Keep V3D 7.1's seven native operations plus moves and conversions.
+fn half_alu_width(name: &[u8]) -> u8 {
+    match name {
         b"fadd"
         | b"fsub"
         | b"fmul"
@@ -399,7 +421,7 @@ impl Nir {
         unsafe {
             pectin_nir_scalar(s);
             pectin_nir_half(s, mark_exact, null_mut());
-            pectin_nir_widen(s, half_alu_width);
+            pectin_nir_widen(s, &half_widths());
             pectin_nir_half(s, mark_exact, s);
             v3d_optimize_nir(null_mut(), s);
             pectin_nir_gather(s);

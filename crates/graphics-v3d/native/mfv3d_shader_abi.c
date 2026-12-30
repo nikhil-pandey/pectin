@@ -481,7 +481,7 @@ pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
    return NULL;
 }
 
-#if 0 /* Mesa calls the Rust instruction and width callbacks directly. */
+#if 0 /* The Rust width policy supplies decisions for the native callback. */
 extern bool pectin_half_convert(nir_alu_instr *alu, const char *name, uint32_t components, bool compared);
 extern uint32_t pectin_half_width(const char *name);
 
@@ -536,22 +536,38 @@ pectin_half_set_exact(nir_alu_instr *alu)
    alu->fp_math_ctrl |= nir_op_valid_fp_math_ctrl(alu->op, nir_fp_exact);
 }
 
-/* The first byte describes the result and the remaining bytes describe
- * source operands in order. The caller clears unused and non-float slots. */
-_Static_assert(NIR_ALU_MAX_INPUTS == 16, "Rust width callback operand count");
-const char *
-pectin_float_widths(const nir_instr *instr, uint8_t widths[1 + NIR_ALU_MAX_INPUTS])
+/* Rust selects one target width per opcode. nir_lower_bit_size requires
+ * a callback and may rewrite operands before reaching later instructions.
+ * Read current Mesa widths only when it asks about each instruction. */
+struct pectin_alu_widths {
+   uint8_t source, target[nir_num_opcodes];
+};
+
+_Static_assert(nir_num_opcodes == 452 && sizeof(struct pectin_alu_widths) == 453 &&
+               _Alignof(struct pectin_alu_widths) == 1 && offsetof(struct pectin_alu_widths, source) == 0 &&
+               offsetof(struct pectin_alu_widths, target) == 1, "Mesa floating point width table");
+
+void
+pectin_nir_op_names(const char *(*names)[nir_num_opcodes])
+{
+   for (unsigned op = 0; op < nir_num_opcodes; ++op)
+      (*names)[op] = nir_op_infos[op].name;
+}
+
+static unsigned
+pectin_alu_width(const nir_instr *instr, void *data)
 {
    if (instr->type != nir_instr_type_alu)
-      return NULL;
+      return 0;
+   const struct pectin_alu_widths *widths = data;
    const nir_alu_instr *alu = nir_instr_as_alu(instr);
    const nir_op_info *info = &nir_op_infos[alu->op];
-   if (nir_alu_type_get_base_type(info->output_type) == nir_type_float)
-      widths[0] = alu->def.bit_size;
+   bool match = nir_alu_type_get_base_type(info->output_type) == nir_type_float &&
+                alu->def.bit_size == widths->source;
    for (unsigned i = 0; i < info->num_inputs; i++)
-      if (nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float)
-         widths[i + 1] = alu->src[i].src.ssa->bit_size;
-   return info->name;
+      match |= nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float &&
+               alu->src[i].src.ssa->bit_size == widths->source;
+   return match ? widths->target[alu->op] : 0;
 }
 
 static unsigned
@@ -664,9 +680,9 @@ pectin_nir_half(nir_shader *s, nir_instr_pass_cb mark_exact, void *compared)
 }
 
 void
-pectin_nir_widen(nir_shader *s, nir_lower_bit_size_callback half_alu_width)
+pectin_nir_widen(nir_shader *s, const struct pectin_alu_widths *widths)
 {
-   NIR_PASS(_, s, nir_lower_bit_size, half_alu_width, NULL);
+   NIR_PASS(_, s, nir_lower_bit_size, pectin_alu_width, (void *)widths);
 }
 #endif
 PASS(sample_mask, nir_shader_intrinsics_pass, lower_single_sample_mask, nir_metadata_control_flow, NULL)
