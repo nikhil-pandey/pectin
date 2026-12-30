@@ -291,6 +291,13 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `58a274d8`, [EDID discovery](../crates/driver-display/src/ddc/discovery.rs) replaced the comparison
+header `drivers/display/record_pair.hpp` in both keys. Each covered 1,343 inputs including 868 crate files.
+
+At `a99b21e`, both Intel settings covered 1,343 inputs including 867 crate files. The [serial library](../crates/driver-serial-stream/),
+Bluetooth session and all three new Metal tile files were present. The 38 original C paths and
+standalone `tests.rs` modules were absent.
+
 At `357648e`, each Intel setting covered 1,335 paths including 859 crate files. Both included the new
 Bluetooth queue, ring and adapter modules, camera capture and compiler pipeline policy. Neither included
 the original 38 C paths or standalone `tests.rs` modules.

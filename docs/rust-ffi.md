@@ -5,6 +5,25 @@
 
 ## Current interfaces
 
+At `58a274d8` the driver sets match on 458 names. Each synthetic link selects 417 functions and one datum
+with 619 direct branches and 44 callback addresses. Neither feature scan found a direct Rust export pair.
+The [DDC adapter](../crates/driver-display/src/edid_ffi.rs) adds discovery and later extension reads.
+The Rust owner calls the checksum and parsing functions directly, retiring `pectin_display_edid_valid`.
+
+**December 30, 2026 · Linux ARM64 through `59b3f021`.** [The serial and camera ports](rust-migration.md#shared-serial-definitions-camera-receivers-and-metal-tiles)
+leave 457 matching names across both driver archive sets. The two synthetic links at `a99b21e` each
+selected 416 functions and one datum. Review of 620 branches and 43 callback addresses found no confirmed
+path back into Rust. Four startup and shutdown calls became two in the camera driver. Bluetooth replaced
+discard and BlueTool recognition with eight native session operations. All 15 Bluetooth exports have
+native callers. The [shared serial library](../crates/driver-serial-stream/) exports no C interface.
+
+The renderer exports 127 names and the Metal device exports 101 per Darwin architecture. Native objects
+directly import 197 of those 228 names. The three new calls cover tile preflight, dispatch and pipeline
+layout. Descriptor callbacks read framework properties. The texture callback copies selected fields.
+In both feature sets the 120 units from 56 packages showed no direct Rust export pair. The private call
+scan still found the six VideoToolbox test name matches. The native scan still identified 28 possible
+worker routes. Check new callback targets separately from direct calls.
+
 **December 30, 2026 · Linux ARM64 through `357648e`.** [Camera and Bluetooth](rust-migration.md#camera-capture-bluetooth-queues-and-compute-limits)
 leave 453 matching names across all 26 hosted and freestanding driver archives. Both synthetic links
 selected 412 functions and one datum. The 615 direct branches and 43 callback addresses showed no confirmed

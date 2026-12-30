@@ -540,6 +540,13 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 
 ## Metal headers
 
+At `374082a` both Metal encoders use the [tile planner](../crates/graphics-compiler/src/compiler/tile.rs).
+The encoder checks pass compatibility before flushing. The planner then reads just the referenced
+textures, checks level, slice and format, and returns the bindings and group counts. The application
+encoder reloads every attached color after the tile pass. At `59b3f021` pipeline creation rejects
+unsupported imageblocks and high target bits before the first descriptor read. Only the native owner
+destroys a rejected pipeline.
+
 At `8fc0bfb` the [encoder](../crates/graphics-metal/src/encoder.rs) searches a borrowed tree for
 reflected fields. At `66683d3` the [AIR renderer](../crates/graphics-air/src/reflect/metal.rs) builds the
 Metal bindings and indexes the private OpenCL list in insertion order. This requires immutable reflection

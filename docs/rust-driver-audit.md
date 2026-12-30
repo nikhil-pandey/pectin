@@ -183,9 +183,11 @@ The table already counts these functions.
   checksums and reads the base descriptors, CEA data and later DisplayID extensions. It uses the
   [existing decoder](../crates/driver-display/src/edid.rs) for detailed timings and sink fields. The
   [adapter](../crates/driver-display/native/edid_modes.hpp) checks the 1,028-byte `EdidMode` layout.
-  [The mailbox](../platform/bcm2712/vc_mailbox.cpp) still owns DDC reads, retries, per-port storage and
-  status capture. Each [Rust call](../crates/driver-display/src/monitor_ffi.rs) borrows one 128-byte block
-  and returns before the next read. Only the first extension sets overscan. For a malformed DisplayID
+  At `58a274d8` [Rust discovery](../crates/driver-display/src/ddc/discovery.rs) owns both reads of a
+  128- or 256-byte record and retries under a 500 ms budget. [The mailbox](../platform/bcm2712/vc_mailbox.cpp)
+  maps controllers and allocates per-port storage before Rust borrows it.
+  Each later block is read in four 32-byte transfers. Preserve partial writes to the native cache.
+  Only the first extension sets overscan. For a malformed DisplayID
   timing with a zero total period, checked division yields zero refresh and the timing filter rejects it.
   Verify both physical ports through hot-plug and refresh changes.
 - **EDID comparisons.** The C++ and mixed drivers at `dc76fb7` and the revised Rust parser matched
@@ -257,6 +259,8 @@ The table already counts these functions.
   used Rust for the DMA register sequence. At `357648e` the [capture operation](../crates/driver-camera/src/capture.rs)
   also checks the 16 MiB slot limit and selects the next buffer on frame end or acknowledgement. It
   calls the shared PCIe conversion directly. The driver retains the barriers and publishes the sequence.
+  At `44f1d53` the same crate starts the D-PHY and CSI receiver and arms the first slot. If sensor
+  stream-on fails, it stops the channel and PHY. Only a live stream also clears status and masks interrupts.
   Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
 - **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
@@ -398,7 +402,11 @@ The table already counts these functions.
   [command deadlines](issues/open/125-bluetooth-deadline.md) and [port logs](issues/open/127-bluetooth-session-log.md). The
   [port mock](../tests/drivers/bluetooth_port_test.cpp) now reaches the [Rust worker](../crates/driver-bluetooth/src/port.rs)
   through the locked port. At `1fdde29` only occupied ring slots are read. The worker reserves 260 bytes
-  for a reply and keeps partially sent commands across flushes. Check cold initialization
+  for a reply and keeps partially sent commands across flushes. At `a99b21e` [Rust](../crates/driver-bluetooth/src/session.rs)
+  also selects port status, line events and wake actions. The 28-byte session excludes both the native
+  client flag and the counters used by the unlocked log. The [shared serial definitions](../crates/driver-serial-stream/)
+  preserve distinct low-water rules. Bluetooth requires less than a quarter of the queue, PL011 accepts
+  exactly a quarter too. Check cold initialization
   and pairing with Wi-Fi active.
 - **SDIO discovery.** At `93af4d5`, [Rust](../crates/driver-wifi/src/sdio.rs) began reading the CIS
   pointer, selecting backplane windows and planning aligned word reads. A failed window write invalidates
