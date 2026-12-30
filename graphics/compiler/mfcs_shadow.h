@@ -74,7 +74,6 @@ struct pectin_copy_ops {
    struct pectin_copy_slot (*slot)(void *context, uint32_t index);
    void *(*reader)(uint32_t index, uint32_t *views);
    uint32_t (*destination)(void *reader, uint32_t slot);
-   uint64_t (*retire_step)(void *reader, uint8_t step, uint64_t value);
    struct pectin_access (*access)(void *context, uint32_t index);
    struct pectin_shadow_copy (*copy)(void *context, uint32_t index, bool queued, struct mf_surface *source);
    const struct pectin_tfu_ops *tfu;
@@ -88,11 +87,10 @@ _Static_assert(sizeof(struct pectin_copy_state) == 16 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_copy_slot) == 32 && _Alignof(struct pectin_copy_slot) == 8 &&
                offsetof(struct pectin_copy_slot, state) == 0 && offsetof(struct pectin_copy_slot, needs_copy) == 16 &&
                offsetof(struct pectin_copy_slot, entry) == 24, "pectin_copy_slot");
-_Static_assert(sizeof(struct pectin_copy_ops) == 56 && _Alignof(struct pectin_copy_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_copy_ops) == 48 && _Alignof(struct pectin_copy_ops) == 8 &&
                offsetof(struct pectin_copy_ops, slot) == 0 && offsetof(struct pectin_copy_ops, reader) == 8 &&
-               offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, retire_step) == 24 &&
-               offsetof(struct pectin_copy_ops, access) == 32 && offsetof(struct pectin_copy_ops, copy) == 40 &&
-               offsetof(struct pectin_copy_ops, tfu) == 48,
+               offsetof(struct pectin_copy_ops, destination) == 16 && offsetof(struct pectin_copy_ops, access) == 24 &&
+               offsetof(struct pectin_copy_ops, copy) == 32 && offsetof(struct pectin_copy_ops, tfu) == 40,
                "pectin_copy_ops");
 
 struct pectin_bo_pool {

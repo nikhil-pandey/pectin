@@ -213,8 +213,8 @@ pub(crate) fn pass_queues(ticket: bool, queued_compute: bool) -> bool {
     ticket && queued_compute
 }
 
-pub(crate) fn can_share(surface: bool, callback: bool, writes_memory: bool, failed: bool) -> bool {
-    surface && callback && !writes_memory && !failed
+pub(crate) fn can_share(surface: bool, writes_memory: bool, failed: bool) -> bool {
+    surface && !writes_memory && !failed
 }
 
 // Preserve wrapper order, including distinct bindings of the same handle.

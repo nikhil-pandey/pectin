@@ -6740,13 +6740,23 @@ rp_mark_store(const struct mfrp_pass *ps, bool ok)
 #endif
 
 static bool
+rp_tracks_output(const struct mfrp_output *output)
+{
+#ifdef PECTIN_COMPILER_COMPARISON
+   return output->mark != NULL;
+#else
+   return output->damage != NULL;
+#endif
+}
+
+static bool
 rp_store_state(void *data, struct pectin_pass_store *store)
 {
    const struct mfrp_pass *ps = data;
    const struct mfrp_output *out = &ps->output;
    const struct mf_rt_target *rt = &ps->job.rt[0];
    const struct mf_surface *s = &rt->surf;
-   if (!out->mark || ps->failed || !s->bo)
+   if (!rp_tracks_output(out) || ps->failed || !s->bo)
       return false;
    *store = (struct pectin_pass_store){
       .job = rp_job_shape(ps), .handle = s->bo->handle, .offset = s->offset, .stride = s->stride,
@@ -6759,6 +6769,7 @@ rp_store_state(void *data, struct pectin_pass_store *store)
    return true;
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static void
 rp_mark_output(void *data, bool partial)
 {
@@ -6768,6 +6779,15 @@ rp_mark_output(void *data, bool partial)
    const struct mf_rect r = partial ? ps->job.store_bounds : (struct mf_rect){0};
    out->mark(out->sid, out->width, out->height, r.x0, r.y0, r.x1, r.y1);
 }
+#else
+static struct pectin_damage
+rp_mark_output(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   const struct mfrp_output *out = &ps->output;
+   return (struct pectin_damage){out->damage, &ps->job.store_bounds, out->sid, out->width, out->height};
+}
+#endif
 
 #if 0 /* The Rust queue owns the corresponding wait. */
 static bool
@@ -6807,6 +6827,7 @@ rp_pending_copy(void *data, uint32_t index)
    return (struct pectin_pending_copy){sh->receipts, sh->levels, sh->handle};
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static int (*g_call_job)(const void *surface, struct mf_job *part, uint64_t *receipt);
 static void (*g_submit_jobs)(void);
 
@@ -6818,6 +6839,7 @@ mfrp_set_shared_jobs(int (*call)(const void *surface, struct mf_job *part, uint6
    g_submit_jobs = submit;
    pthread_mutex_unlock(&g_lock);
 }
+#endif
 
 void
 mfrp_pass_share(struct mfrp_pass *ps, const void *surface)
@@ -6838,9 +6860,11 @@ rp_retire_step(void *context, uint8_t step, uint64_t value)
       __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
       break;
    case RP_RETIRE_RECEIPT: return __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
+#ifdef PECTIN_COMPILER_COMPARISON
    case RP_RETIRE_SUBMIT:
       g_submit_jobs();
       break;
+#endif
 #if 0 /* The Rust queue finishes the submitted descriptor after acquiring its receipt. */
    case RP_RETIRE_RENDER: return mf_iokit_finish_cl(g_kio_used, &ps->submitted, value, ps->post_sync);
 #endif
@@ -7302,7 +7326,7 @@ rp_copy_cursor(void *data)
 
 static const struct pectin_copy_ops rp_copy_ops = {
    .slot = rp_copy_slot, .reader = rp_copy_reader, .destination = rp_reader_destination,
-   .retire_step = rp_retire_step, .access = rp_copy_access, .copy = rp_copy_inputs, .tfu = &shadow_tfu_ops,
+   .access = rp_copy_access, .copy = rp_copy_inputs, .tfu = &shadow_tfu_ops,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -7418,7 +7442,12 @@ rp_share_state(void *data)
 {
    const struct rp_completion *job = data;
    const struct mfrp_pass *ps = job->pass;
-   return (struct pectin_share){ps->share != NULL, g_call_job != NULL, ps->writes_memory, ps->failed};
+   return (struct pectin_share){
+      .surface = ps->share, .writes_memory = ps->writes_memory, .failed = ps->failed,
+#ifdef PECTIN_COMPILER_COMPARISON
+      .callback = g_call_job != NULL,
+#endif
+   };
 }
 
 static struct pectin_queue
@@ -7427,7 +7456,7 @@ rp_queue_state(void *data)
    const struct rp_completion *job = data;
    const struct mfrp_pass *ps = job->pass;
    const struct mf_bo *target = ps->job.rt[0].surf.bo;
-   const bool tracked = ps->output.mark != NULL;
+   const bool tracked = rp_tracks_output(&ps->output);
    const bool check = tracked && target && ps->output.sid;
    return (struct pectin_queue){
       .job = rp_job_shape(ps), .sid = ps->output.sid, .handle = ps->output.handle,
@@ -7585,6 +7614,7 @@ rp_publish_submission(void *data)
 #endif
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static bool
 rp_submit_step(void *data, uint8_t step)
 {
@@ -7610,6 +7640,7 @@ rp_submit_step(void *data, uint8_t step)
    default: abort();
    }
 }
+#endif
 
 #if 0 /* Sharing and submission now use the same locked Rust controller. */
 /* The pass's draws become part of the compositor's job on the same surface. */
@@ -9706,7 +9737,12 @@ rp_finish_step(void *data, uint8_t step)
 
 static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us,
-   .perform = rp_finish_step, .submit = rp_submit_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+   .perform = rp_finish_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
+#ifdef PECTIN_COMPILER_COMPARISON
+   .submit = rp_submit_step,
+#else
+   .submit = rp_in_flight,
+#endif
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,

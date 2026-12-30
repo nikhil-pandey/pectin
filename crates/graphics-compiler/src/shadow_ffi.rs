@@ -8,7 +8,6 @@ mod comparison;
 pub(crate) mod storage;
 mod transfer;
 
-use crate::resources::retirement;
 use crate::shadow::cache::Entry;
 use crate::shadow::{CopyState, JobView};
 use core::ffi::c_void;
@@ -37,7 +36,6 @@ pub(crate) struct CopyOps {
     slot: unsafe extern "C" fn(*mut c_void, u32) -> CopySlot,
     reader: unsafe extern "C" fn(u32, *mut u32) -> *mut c_void,
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
-    retire_step: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
     access: unsafe extern "C" fn(*mut c_void, u32) -> crate::resources::Access,
     copy: unsafe extern "C" fn(*mut c_void, u32, bool, &mut Surface) -> transfer::Projection,
     tfu: &'static transfer::Ops,
@@ -47,11 +45,10 @@ const _: () = {
     assert!(size_of::<CopySlot>() == 32 && align_of::<CopySlot>() == 8);
     assert!(offset_of!(CopySlot, state) == 0 && offset_of!(CopySlot, needs_copy) == 16);
     assert!(offset_of!(CopySlot, entry) == 24);
-    assert!(size_of::<CopyOps>() == 56 && align_of::<CopyOps>() == 8);
+    assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
     assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
-    assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, retire_step) == 24);
-    assert!(offset_of!(CopyOps, access) == 32 && offset_of!(CopyOps, copy) == 40);
-    assert!(offset_of!(CopyOps, tfu) == 48);
+    assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, access) == 24);
+    assert!(offset_of!(CopyOps, copy) == 32 && offset_of!(CopyOps, tfu) == 40);
 };
 
 /// # Safety
@@ -84,7 +81,7 @@ pub(crate) unsafe fn copy_shadows(
                 // SAFETY: Only query the views returned for this live reader.
                 |pass, view| unsafe { (ops.destination)(pass, view) },
                 // SAFETY: Receipt acquisition and submission retain the reader.
-                |pass, step, value| unsafe { (ops.retire_step)(pass, step, value) },
+                |pass, step, value| unsafe { pending.retire_step(pass, step, value) },
                 // SAFETY: The source is bound and the current pass cannot retire.
                 || pending.wait(unsafe { (ops.access)(context, index) }),
                 // SAFETY: The pin survives a wait. End the borrow before fill.

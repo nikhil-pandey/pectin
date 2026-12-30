@@ -27,10 +27,11 @@ struct Cursor {
 
 #[repr(C)]
 struct Share {
-    surface: bool,
-    callback: bool,
+    surface: *const c_void,
     writes_memory: bool,
     failed: bool,
+    #[cfg(feature = "comparison")]
+    callback: bool,
 }
 
 #[repr(C)]
@@ -54,7 +55,7 @@ struct Recording {
     output: *mut u64,
     draws_done: *mut u32,
     receipt: *mut u64,
-    shared: *const bool,
+    shared: *mut bool,
     draws: *const u32,
     reason: u32,
     post: *mut bool,
@@ -99,7 +100,10 @@ struct Visibility {
 #[repr(C)]
 pub(super) struct Ops {
     perform: unsafe extern "C" fn(*mut c_void, FinishStep) -> bool,
+    #[cfg(feature = "comparison")]
     submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
+    #[cfg(not(feature = "comparison"))]
+    submit: unsafe extern "C" fn(*mut c_void),
     cursor: unsafe extern "C" fn(*mut c_void) -> Cursor,
     copies: &'static CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
@@ -121,7 +125,11 @@ pub(super) struct Ops {
 
 const _: () = {
     assert!(size_of::<Cursor>() == 16 && offset_of!(Cursor, count) == 8);
-    assert!(size_of::<Share>() == 4 && offset_of!(Share, writes_memory) == 2);
+    assert!(size_of::<Share>() == 16 && align_of::<Share>() == 8);
+    assert!(offset_of!(Share, surface) == 0 && offset_of!(Share, writes_memory) == 8);
+    assert!(offset_of!(Share, failed) == 9);
+    #[cfg(feature = "comparison")]
+    assert!(offset_of!(Share, callback) == 10);
     assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
     assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
     assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
@@ -380,12 +388,7 @@ impl<'a> Native<'a> {
                 }
                 true
             }
-            TryShare => {
-                // SAFETY: Inspect the current sharing hooks only after copies.
-                let s = unsafe { (self.ops.share)(self.context) };
-                resources::can_share(s.surface, s.callback, s.writes_memory, s.failed)
-                    && self.submit(true)
-            }
+            TryShare => self.submit(true),
             // These two native actions format their respective errors.
             Submit => self.submit(false) || self.perform(step),
             Visibility => self.visibility() || self.perform(step),
@@ -457,11 +460,54 @@ impl<'a> Native<'a> {
     }
 
     pub(super) fn submit(&self, share: bool) -> bool {
+        // SAFETY: The encoder keeps this surface until pass end. Waiting
+        // for earlier jobs cannot replace the recording's destination.
+        let s = unsafe { (self.ops.share)(self.context) };
+        if share && !resources::can_share(!s.surface.is_null(), s.writes_memory, s.failed) {
+            return false;
+        }
+        #[cfg(feature = "comparison")]
+        if share && !s.callback {
+            return false;
+        }
         resources::submit(share, |step| {
-            // SAFETY: The job and its native command storage remain live
-            // across submission, publication and any synchronous wait.
-            let perform = |step| unsafe { (self.ops.submit)(self.context, step) };
             match step {
+                #[cfg(feature = "comparison")]
+                Step::FlushEarlier | Step::Join | Step::TrackShared => {
+                    // SAFETY: The fixture retains its registered operations
+                    // and the complete recording under the compiler lock.
+                    unsafe { (self.ops.submit)(self.context, step) }
+                }
+                #[cfg(not(feature = "comparison"))]
+                Step::FlushEarlier => {
+                    if !s.surface.is_null() {
+                        self.pending.submit_shared();
+                    }
+                    true
+                }
+                #[cfg(not(feature = "comparison"))]
+                Step::Join => {
+                    let r = &self.recording;
+                    // SAFETY: The compiler lock is held and the compositor
+                    // lock is free on this thread. An accepted part stays
+                    // queued with a stationary job and receipt until retirement.
+                    let joined = unsafe {
+                        pectin_graphics_compositor::compiler::join(s.surface, r.job, r.receipt)
+                    };
+                    if joined {
+                        // SAFETY: Only this recording writes its shared flag.
+                        // The compositor may already be publishing the receipt.
+                        unsafe { r.shared.write(true) };
+                    }
+                    joined
+                }
+                #[cfg(not(feature = "comparison"))]
+                Step::TrackShared => {
+                    // SAFETY: MakeRoom reserved capacity. Publish the ticket
+                    // and queue entry after marking the accepted part's output.
+                    unsafe { (self.ops.submit)(self.recording.pass) };
+                    true
+                }
                 Step::CanQueue => {
                     // SAFETY: Sample the live job and tracked output together.
                     let q = unsafe { (self.ops.queue)(self.context) };
@@ -549,7 +595,6 @@ impl<'a> Native<'a> {
                     }
                     true
                 }
-                _ => perform(step),
             }
         })
     }

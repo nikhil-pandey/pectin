@@ -13,7 +13,9 @@ static bool keep_and_compile(struct mf_device *dev, nir_shader *s, uint32_t tex3
 static bool run_job(struct mf_device *dev, const struct mf_compute_dispatch *job);
 #define mf_compute_compile keep_and_compile
 #define mf_compute_run run_job
+#define PECTIN_COMPILER_COMPARISON 1
 #include "mfcs.c"
+#undef PECTIN_COMPILER_COMPARISON
 #undef mf_compute_compile
 #undef mf_compute_run
 

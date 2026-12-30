@@ -254,6 +254,24 @@ _Static_assert(sizeof(struct pectin_render_queue) == 24 && _Alignof(struct pecti
 _Static_assert(sizeof(struct pectin_submission) == 16 && _Alignof(struct pectin_submission) == 8 &&
                offsetof(struct pectin_submission, commands) == 0 && offsetof(struct pectin_submission, post) == 8,
                "pectin_submission");
+/* The locked pass owns the bounds. Read them only for a partial store.
+ * A tracked output retains its damage lock and table through dequeue. */
+struct pectin_damage {
+   const struct mfrp_damage *sink;
+   const struct mf_rect *bounds;
+   uint32_t sid, width, height;
+};
+_Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) == 8 &&
+               offsetof(struct mfrp_damage, table) == 0 && offsetof(struct mfrp_damage, lock) == 8 &&
+               offsetof(struct mfrp_damage, acquire) == 16 && offsetof(struct mfrp_damage, release) == 24,
+               "mfrp_damage");
+_Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
+               offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
+               offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12, "mf_rect");
+_Static_assert(sizeof(struct pectin_damage) == 32 && _Alignof(struct pectin_damage) == 8 &&
+               offsetof(struct pectin_damage, sink) == 0 && offsetof(struct pectin_damage, bounds) == 8 &&
+               offsetof(struct pectin_damage, sid) == 16 && offsetof(struct pectin_damage, width) == 20 &&
+               offsetof(struct pectin_damage, height) == 24, "pectin_damage");
 struct pectin_pass_storage;
 struct pectin_pending_ops {
    uint32_t (*count)(void);
@@ -268,7 +286,11 @@ struct pectin_pending_ops {
    const struct pectin_render_queue *queue;
    struct pectin_cache_targets (*targets)(void *);
    bool (*store)(void *, struct pectin_pass_store *);
+#ifdef PECTIN_COMPILER_COMPARISON
    void (*mark)(void *, bool partial);
+#else
+   struct pectin_damage (*mark)(void *);
+#endif
    bool (*outstanding)(const void *ticket);
    struct pectin_submission (*submission)(void *);
 };
@@ -477,7 +499,11 @@ struct pectin_copy_cursor {
    uint32_t count;
 };
 struct pectin_share {
-   bool surface, callback, writes_memory, failed;
+   const void *surface;
+   bool writes_memory, failed;
+#ifdef PECTIN_COMPILER_COMPARISON
+   bool callback;
+#endif
 };
 struct pectin_queue {
    struct pectin_pass_job job;
@@ -514,7 +540,7 @@ struct pectin_recording {
    uint64_t *gpu_us, *output;
    uint32_t *draws_done;
    uint64_t *receipt;
-   const bool *shared;
+   bool *shared;
    const uint32_t *draws;
    uint32_t reason;
    bool *post;
@@ -534,7 +560,11 @@ struct pectin_cache_mip;
 struct pectin_invalidation;
 struct pectin_completion_ops {
    bool (*perform)(void *, uint8_t);
+#ifdef PECTIN_COMPILER_COMPARISON
    bool (*submit)(void *, uint8_t);
+#else
+   void (*submit)(struct mfrp_pass *);
+#endif
    struct pectin_copy_cursor (*cursor)(void *);
    const struct pectin_copy_ops *copies;
    struct pectin_share (*share)(void *);
@@ -555,8 +585,13 @@ struct pectin_completion_ops {
 };
 _Static_assert(sizeof(struct pectin_copy_cursor) == 16 && offsetof(struct pectin_copy_cursor, count) == 8,
                "pectin_copy_cursor");
-_Static_assert(sizeof(struct pectin_share) == 4 && offsetof(struct pectin_share, writes_memory) == 2,
+_Static_assert(sizeof(struct pectin_share) == 16 && _Alignof(struct pectin_share) == 8 &&
+               offsetof(struct pectin_share, surface) == 0 && offsetof(struct pectin_share, writes_memory) == 8 &&
+               offsetof(struct pectin_share, failed) == 9,
                "pectin_share");
+#ifdef PECTIN_COMPILER_COMPARISON
+_Static_assert(offsetof(struct pectin_share, callback) == 10, "pectin_share fixture callback");
+#endif
 _Static_assert(sizeof(struct pectin_queue) == 40 && offsetof(struct pectin_queue, sid) == 20 &&
                offsetof(struct pectin_queue, target_sid) == 28 && offsetof(struct pectin_queue, tracked) == 36,
                "pectin_queue");

@@ -129,6 +129,13 @@ to render and compute work. A storage wait finds the newest conflict before reti
 through that pass. Each retirement checks all queued copies, resolves the render receipt and publishes any fault
 before removing the pass and releasing its storage. A ticket wait stops when that ticket has no outstanding jobs.
 
+WindowServer passes join [compositor jobs](../graphics-compositor/src/entry_ffi.rs) directly under the compiler
+lock. A declined join still flushes earlier work before the pass waits for its inputs. An accepted part keeps
+its job and receipt until retirement. Retirement and shadow copies both acquire the receipt, force submission
+if needed and acquire it again. The compositor can publish a receipt while another thread holds the compiler lock.
+Submission and completion both mark scanout damage under the same Metal lock. Empty bounds invalidate the record.
+Only the shared-job and mip-cache comparisons register native callbacks for these operations.
+
 The recording pass retains its wrapper chunks through these waits. A chunk preserves binding order, including
 duplicate handles. Each required storage wait precedes its writer wait. A failed writer wait stops submission.
 Accepted asynchronous jobs publish writes to the backend's existing writer table, skipping only proven shared reads.

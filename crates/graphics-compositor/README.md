@@ -35,6 +35,11 @@ and held-clear queries check startup before taking the mutex. Scanout detachment
 render-pass attachment check it after locking. Pairing, write notifications and backend installation always
 take the mutex.
 
+The [render-pass compiler](../graphics-compiler/src/pass_ffi/finish.rs) calls the same attachment and
+submission functions directly. It enters with the compiler lock held and the compositor mutex free on that
+thread. The compositor must never re-enter the compiler while holding its mutex. Pass damage updates share
+the [Metal table and lock](native/damage.h) with draw recording and scanout conversion.
+
 Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. It snapshots a failed wait
 or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
 failures and waits read the active backend. [Statistics](src/runtime/report.rs) sample the counters before

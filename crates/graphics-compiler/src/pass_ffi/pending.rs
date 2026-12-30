@@ -37,6 +37,36 @@ struct Submission {
     post: bool,
 }
 
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+struct DamageSink {
+    table: *mut pectin_graphics_compositor::compiler::Damage,
+    lock: *mut c_void,
+    acquire: unsafe extern "C" fn(*mut c_void),
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+struct Damage {
+    sink: Option<&'static DamageSink>,
+    bounds: *const [i32; 4],
+    sid: u32,
+    width: u32,
+    height: u32,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    assert!(size_of::<DamageSink>() == 32 && align_of::<DamageSink>() == 8);
+    assert!(offset_of!(DamageSink, table) == 0 && offset_of!(DamageSink, lock) == 8);
+    assert!(offset_of!(DamageSink, acquire) == 16 && offset_of!(DamageSink, release) == 24);
+    assert!(size_of::<Damage>() == 32 && align_of::<Damage>() == 8);
+    assert!(offset_of!(Damage, sink) == 0 && offset_of!(Damage, bounds) == 8);
+    assert!(offset_of!(Damage, sid) == 16 && offset_of!(Damage, width) == 20);
+    assert!(offset_of!(Damage, height) == 24);
+};
+
 #[repr(C)]
 pub(crate) struct Ops {
     count: unsafe extern "C" fn() -> u32,
@@ -51,7 +81,10 @@ pub(crate) struct Ops {
     queue: &'static RenderQueue,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
     store: unsafe extern "C" fn(*mut c_void, &mut MaybeUninit<Store>) -> bool,
+    #[cfg(feature = "comparison")]
     mark: unsafe extern "C" fn(*mut c_void, bool),
+    #[cfg(not(feature = "comparison"))]
+    mark: unsafe extern "C" fn(*mut c_void) -> Damage,
     outstanding: unsafe extern "C" fn(*const c_void) -> bool,
     submission: unsafe extern "C" fn(*mut c_void) -> Submission,
 }
@@ -122,6 +155,33 @@ impl<'a> Pending<'a> {
 
     pub(super) fn queue(self) -> &'a RenderQueue {
         self.0.queue
+    }
+
+    #[cfg(not(feature = "comparison"))]
+    pub(super) fn submit_shared(self) {
+        // SAFETY: The compiler lock serializes the pending queue. Enter
+        // without the compositor lock. Each queued pass stays live through
+        // the acquire load of its receipt and the corresponding GPU wait.
+        unsafe { pectin_graphics_compositor::compiler::submit() }
+    }
+
+    /// # Safety
+    /// Keep this reader or retiring pass live in the locked pending queue.
+    /// Only the retiring front pass may perform steps beyond receipt lookup.
+    pub(crate) unsafe fn retire_step(
+        self,
+        context: *mut c_void,
+        step: retirement::Step,
+        value: u64,
+    ) -> u64 {
+        #[cfg(not(feature = "comparison"))]
+        if matches!(step, retirement::Step::SubmitShared) {
+            self.submit_shared();
+            return 0;
+        }
+        // SAFETY: The queue owns the pass and its atomic receipt until
+        // dequeue. The comparison fixture supplies its own submission hook.
+        unsafe { (self.0.perform)(context, step, value) }
     }
 
     fn conflicts(self, index: u32, access: Access) -> bool {
@@ -204,7 +264,7 @@ impl<'a> Pending<'a> {
                 0
             }
             // SAFETY: Every step, including dequeue, keeps the job alive.
-            _ => unsafe { (self.0.perform)(context, step, value) },
+            _ => unsafe { self.retire_step(context, step, value) },
         });
         // SAFETY: No pass storage is borrowed after the final dequeue.
         unsafe { self.0.storage.release(context) };
@@ -267,8 +327,31 @@ impl Pass<'_> {
             && unsafe {
                 (ops.store)(self.context, &mut store) && store.assume_init_ref().partial()
             };
+        #[cfg(feature = "comparison")]
         // SAFETY: The output and optional mark hook belong to this pass.
-        unsafe { (ops.mark)(self.context, partial) };
+        unsafe {
+            (ops.mark)(self.context, partial)
+        };
+        #[cfg(not(feature = "comparison"))]
+        {
+            // SAFETY: The locked pass owns these bounds. Its optional
+            // damage sink is an immutable process-lifetime descriptor.
+            let output = unsafe { (ops.mark)(self.context) };
+            let Some(sink) = output.sink else { return };
+            let bounds = if partial {
+                // SAFETY: Only a successful partial store supplies bounds.
+                unsafe { output.bounds.read() }.map(|coordinate| coordinate as u32)
+            } else {
+                [0; 4]
+            };
+            // SAFETY: The native lock grants exclusive access to the
+            // initialized table. The borrow ends before releasing that lock.
+            unsafe {
+                (sink.acquire)(sink.lock);
+                (*sink.table).region(output.sid, [output.width, output.height], bounds);
+                (sink.release)(sink.lock);
+            }
+        }
     }
 
     // Snapshot one immutable chunk before a wait can retire an earlier

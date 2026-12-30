@@ -440,18 +440,30 @@ uint32_t mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage);
 
 struct mfrp_pass;
 struct mfrp_pass *mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size);
-/* Optional damage sink for an entire raster surface. Called under the compiler
- * lock before submission and at completion. Empty bounds invalidate prior contents. */
+/* Supply an immutable damage descriptor for the life of the process.
+ * Keep the damage table and lock alive through retirement.
+ * The compiler borrows the table exclusively between acquire and release.
+ * Empty bounds invalidate prior contents. */
+struct mfrp_damage {
+   void *table, *lock;
+   void (*acquire)(void *);
+   void (*release)(void *);
+};
 struct mfrp_output {
    uint32_t sid, handle, width, height, pitch;
+#ifdef PECTIN_COMPILER_COMPARISON
    void (*mark)(uint32_t sid, uint32_t width, uint32_t height,
                 uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
+#else
+   const struct mfrp_damage *damage;
+#endif
 };
 void mfrp_track_output(struct mfrp_pass *pass, struct mfrp_output output);
 
 /* whether a 4x pass resolves this pixel format itself (resolve_handle) */
 int mfrp_format_resolves(uint32_t pixel_format);
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* Lets a pass join the compositor's open job on the same surface instead of running as its own job. 'call' takes the
  * pass's recorded job (mfws_call); 'submit' sends off whatever the compositor holds. Both are called under the
  * compiler lock, so they must not enter this backend. mfrp_pass_share names the surface for 'call' and promises that
@@ -459,6 +471,10 @@ int mfrp_format_resolves(uint32_t pixel_format);
 struct mf_job;
 void mfrp_set_shared_jobs(int (*call)(const void *surface, struct mf_job *part, uint64_t *receipt),
                           void (*submit)(void));
+#endif
+/* Supply an mfws_surface through pass end. The compositor's open job must
+ * write nothing this pass reads. Submission takes the compositor lock while
+ * holding the compiler lock. The compositor cannot re-enter the compiler. */
 void mfrp_pass_share(struct mfrp_pass *pass, const void *surface);
 /* Set on the owning encoder thread before drawing. The pass calls prepare(ctx)
  * synchronously before each intermediate job's texture copies and submit, with

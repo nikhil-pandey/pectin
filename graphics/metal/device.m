@@ -652,8 +652,11 @@ extern void os_unfair_lock_lock(void *lock);
 extern void os_unfair_lock_unlock(void *lock);
 #define os_unfair_lock rv_sd_lock_t
 #define OS_UNFAIR_LOCK_INIT 0u
-#ifdef PECTIN_RUST_COMPOSITOR_DAMAGE
+#ifndef PECTIN_COMPILER_COMPARISON
 #include "../../crates/graphics-compositor/native/damage.h"
+static const struct mfrp_damage gRvOutputDamage = {
+    &gRvSd, &gRvSdLock, os_unfair_lock_lock, os_unfair_lock_unlock
+};
 #else
 #include "stage_damage.inc"
 #endif
@@ -15538,15 +15541,21 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (shared && !(e->_airShare = malloc(sizeof(share)))) mfws_submit();
         if (e->_airShare) {
             memcpy(e->_airShare, &share, sizeof(share));
+#ifdef PECTIN_COMPILER_COMPARISON
             static int sHooks;
             if (!__atomic_exchange_n(&sHooks, 1, __ATOMIC_ACQ_REL))
                 mfrp_set_shared_jobs(mfws_call_shared, mfws_submit);
+#endif
             mfrp_pass_share((struct mfrp_pass *)e->_airPass, e->_airShare);
         }
         if (gIsWindowServer && dst->_iosurface && !dst->_viewOf) {
             mfrp_track_output(e->_airPass, (struct mfrp_output){
                 IOSurfaceGetID(dst->_iosurface), dst->_boHandle, (uint32_t)dst->_width,
+#ifdef PECTIN_COMPILER_COMPARISON
                 (uint32_t)dst->_height, (uint32_t)dst->_pitch, rv_sd_region});
+#else
+                (uint32_t)dst->_height, (uint32_t)dst->_pitch, &gRvOutputDamage});
+#endif
         }
         if (!e->_airMir) e->_airMir = (struct rv_mirror_set *)calloc(1, sizeof(struct rv_mirror_set));
         if (e->_airMir) mfrp_pass_set_prepare_split(e->_airPass, rv_mirror_prepare_render, e->_airMir);

@@ -241,24 +241,30 @@ unsafe extern "C" fn mfws_take_clear(dst: *const Source) -> i32 {
     .into()
 }
 
+/// Add a pass to the compositor's open recording.
+///
 /// # Safety
-/// Enter unlocked with a live destination and a distinct initialized job.
-/// Retain its BOs and aligned receipt through completion per mfws_call.
-// SAFETY: Sole production render-pass attachment in mfws.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_call(
-    dst: *const c_void,
-    part: *mut c_void,
-    receipt: Option<Receipt>,
-) -> i32 {
+/// Enter without the compositor lock. Lend a live mfws_surface and a
+/// distinct initialized job. Keep the job, its BOs and its aligned receipt
+/// stationary through completion. Acquire the published receipt atomically.
+pub unsafe fn join(dst: *const c_void, part: *mut c_void, receipt: *mut u64) -> bool {
     let ctx = context();
+    let receipt = Receipt::new(receipt);
     // SAFETY: The caller grants exclusive job access during attachment.
     unsafe {
         ctx.draw
             .session
             .locked(|| pool_ffi::join_part(ctx.pool, ctx.draw.setup.started(), dst, part, receipt))
     }
-    .into()
+}
+
+/// # Safety
+/// Same as join.
+// SAFETY: Unique mfws.h attachment entry for standalone native callers.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfws_call(dst: *const c_void, part: *mut c_void, receipt: *mut u64) -> i32 {
+    // SAFETY: The native caller retains all three inputs as for join.
+    unsafe { join(dst, part, receipt) }.into()
 }
 
 /// # Safety
@@ -281,11 +287,12 @@ unsafe extern "C" fn mfws_submit_nowait() -> u64 {
     unsafe { ctx.submit(|native| order::nowait(&mut native.driver())) }
 }
 
+/// Send the open recording to the GPU without waiting for it.
+///
 /// # Safety
-/// Enter unlocked and retain submitted BOs.
-// SAFETY: Sole production submission entry in mfws.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_submit() {
+/// Enter without the compositor lock and retain submitted BOs and any
+/// shared render-pass receipts until completion.
+pub unsafe fn submit() {
     let ctx = context();
     // SAFETY: The controller has exclusive access through submission.
     unsafe {
@@ -293,6 +300,15 @@ unsafe extern "C" fn mfws_submit() {
             order::submit(&mut native.driver(), order::SUBMIT);
         })
     }
+}
+
+/// # Safety
+/// Same as submit.
+// SAFETY: Sole production submission entry in mfws.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfws_submit() {
+    // SAFETY: The native caller retains all submitted storage.
+    unsafe { submit() }
 }
 
 /// # Safety
