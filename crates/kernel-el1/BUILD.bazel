@@ -36,7 +36,10 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/cpu:__pkg__"],
-    deps = ["//crates/kernel-a76"],
+    deps = select({
+        "@platforms//os:none": ["//crates/kernel-a76"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

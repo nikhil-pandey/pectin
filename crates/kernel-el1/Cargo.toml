@@ -8,5 +8,8 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
-[dependencies]
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-kernel-a76 = { path = "../kernel-a76" }
+
+[dev-dependencies]
 pectin-kernel-a76 = { path = "../kernel-a76" }
