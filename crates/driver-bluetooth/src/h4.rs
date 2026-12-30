@@ -5,9 +5,9 @@
 
 use core::slice;
 
-const RESET: u16 = 0x0c03;
+pub const RESET: u16 = 0x0c03;
 const READ_CHIP_VERSION: u16 = 0xfc79;
-const READ_LOCAL_VERSION: u16 = 0x1001;
+pub const READ_LOCAL_VERSION: u16 = 0x1001;
 const LE_CREATE_CONNECTION_CANCEL: u16 = 0x200e;
 const COMMAND_COMPLETE: u8 = 0x0e;
 const LE_META_EVENT: u8 = 0x3e;
@@ -17,7 +17,7 @@ const RESET_REPLY: &[u8; 7] = &[4, 0x0e, 4, 1, 3, 0x0c, 0];
 const CHIP_REPLY: &[u8; 13] = &[4, 0x0e, 10, 1, 0x79, 0xfc, 0, 0x5c, 0, 0, 0, 0, 0];
 const LOCAL_VERSION_REPLY: &[u8; 15] = &[4, 0x0e, 12, 1, 1, 0x10, 0, 8, 0, 0, 8, 0x0f, 0, 0x86, 0];
 
-#[repr(u8)]
+#[derive(PartialEq, Eq)]
 pub enum CommandReply {
     Ignore,
     Success,

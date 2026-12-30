@@ -7,7 +7,9 @@ exports_files(
 )
 
 BLUETOOTH_SRCS = [
+    "src/boot.rs",
     "src/ffi.rs",
+    "src/ffi/boot.rs",
     "src/h4.rs",
     "src/hcd.rs",
     "src/lib.rs",

@@ -4,33 +4,41 @@
 
 namespace pectin::bt {
 
-struct HcdRecord {
-    uint16_t opcode;
-    uint8_t length;
-    bool truncated;
+// The asynchronous bring-up thread lends the UART and verified firmware
+// mappings only until the synchronous operation returns.
+enum class BootFailure : uint8_t { romReset, minidriver, firmwareReset, operationalBaud, verification };
+
+struct BootController {
+    const void *uart;
+    uint32_t (*read)(const void *, uint32_t) noexcept;
+    void (*write)(const void *, uint32_t, uint32_t) noexcept;
+    uint64_t (*now)() noexcept;
+    void (*delay_us)(uint32_t) noexcept;
+    void (*sleep_ms)(uint32_t) noexcept;
+    void (*failed)(const void *, BootFailure) noexcept;
+    void (*ready)(uint32_t) noexcept;
+    void (*truncated)(uint32_t, uint32_t) noexcept;
+    void (*rejected)(uint32_t, uint16_t, uint8_t) noexcept;
+    void (*version)(uint32_t, uint8_t, uint16_t, uint16_t, uint16_t) noexcept;
+    void (*address)(const uint8_t *) noexcept;
 };
 
-enum class CommandReply : uint8_t { Ignore = 0, Success = 1, Failure = 2 };
-
-struct BaudPayload {
-    uint8_t bytes[6];
-};
-
-// Firmware bring-up lends local copies only. The event buffer contains
-// exactly length initialized bytes, including for a short or empty event.
 extern "C" {
-HcdRecord pectin_bluetooth_hcd_record(const uint8_t (*header)[3], uint32_t remaining) noexcept;
-CommandReply pectin_bluetooth_command_reply(uint16_t opcode, uint8_t event,
-                                             const uint8_t *parameters, uint8_t length) noexcept;
-BaudPayload pectin_bluetooth_baud_payload(uint32_t baud) noexcept;
+bool pectin_bluetooth_upload(const BootController *, const void *hcd, uint32_t size) noexcept;
+bool pectin_bluetooth_finish(const BootController *, const uint8_t (*mac)[6], bool found) noexcept;
 }
 
-static_assert(sizeof(HcdRecord) == 4 && alignof(HcdRecord) == 2);
-static_assert(offsetof(HcdRecord, opcode) == 0 && offsetof(HcdRecord, length) == 2);
-static_assert(offsetof(HcdRecord, truncated) == 3);
-static_assert(sizeof(CommandReply) == 1 && alignof(CommandReply) == 1);
-static_assert(sizeof(BaudPayload) == 6 && alignof(BaudPayload) == 1);
-static_assert(offsetof(BaudPayload, bytes) == 0);
+static_assert(sizeof(BootFailure) == 1 && alignof(BootFailure) == 1);
+static_assert(uint8_t(BootFailure::romReset) == 0 && uint8_t(BootFailure::minidriver) == 1);
+static_assert(uint8_t(BootFailure::firmwareReset) == 2 && uint8_t(BootFailure::operationalBaud) == 3);
+static_assert(uint8_t(BootFailure::verification) == 4);
+static_assert(sizeof(BootController) == 96 && alignof(BootController) == 8);
+static_assert(offsetof(BootController, uart) == 0 && offsetof(BootController, read) == 8);
+static_assert(offsetof(BootController, write) == 16 && offsetof(BootController, now) == 24);
+static_assert(offsetof(BootController, delay_us) == 32 && offsetof(BootController, sleep_ms) == 40);
+static_assert(offsetof(BootController, failed) == 48 && offsetof(BootController, ready) == 56);
+static_assert(offsetof(BootController, truncated) == 64 && offsetof(BootController, rejected) == 72);
+static_assert(offsetof(BootController, version) == 80 && offsetof(BootController, address) == 88);
 
 struct H4Commands;
 struct ChipReports;

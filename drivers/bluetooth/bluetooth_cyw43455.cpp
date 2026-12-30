@@ -36,23 +36,29 @@ inline constexpr uint32_t kBtOnBit  = 1u << 29;
 /* BCM7271 / 16550A UART registers (reg-shift = 2, 32-bit access) */
 inline constexpr uint32_t kUartRbrThrDll = 0x00u;
 inline constexpr uint32_t kUartIerDlh    = 0x04u;
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kUartIirFcr    = 0x08u;
 inline constexpr uint32_t kUartLcr       = 0x0cu;
 inline constexpr uint32_t kUartMcr       = 0x10u;
+#endif
 inline constexpr uint32_t kUartLsr       = 0x14u;
 inline constexpr uint32_t kUartMsr       = 0x18u;
 
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kUartClkHz     = 96000000u; /* clk_sw_baud = 0x5b8d800 */
 inline constexpr uint32_t kBaudInit      = 115200u;
+#endif
 inline constexpr uint32_t kBaudHigh      = 3000000u;
 
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint32_t kLcr8n1        = 0x03u;
 inline constexpr uint32_t kLcrDlab       = 0x80u;
 inline constexpr uint32_t kFcrEnableRst  = 0x07u; /* FIFO enable + RX/TX FIFO clear */
 inline constexpr uint32_t kMcrRtsAfe     = 0x22u; /* RTS (bit 1) | Auto Flow Control (bit 5) */
+#endif
 inline constexpr uint32_t kLsrDr         = 0x01u;
 inline constexpr uint32_t kLsrThre       = 0x20u;
-inline constexpr uint32_t kLsrTemt       = 0x40u;
+[[maybe_unused]] inline constexpr uint32_t kLsrTemt       = 0x40u;
 inline constexpr uint32_t kIerErbi       = 0x01u; /* RX data available / character timeout */
 inline constexpr uint32_t kIerEtbei      = 0x02u; /* TX holding register empty */
 inline constexpr unsigned kUartaIntId    = 308u;  /* BCM2712 UARTA GIC SPI 276 */
@@ -180,6 +186,7 @@ void power_cycle_cyw43455(const MmioRegion &gio) noexcept {
     kpi_IOSleep(150u);
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 void uarta_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
     uint32_t div = (kUartClkHz + baud * 8u) / (baud * 16u);
     if (div == 0u) div = 1u;
@@ -269,7 +276,6 @@ bool hci_cmd_sync(const MmioRegion &uarta, uint16_t opcode,
             if (!uarta_rx_byte_poll(uarta, &buf[i], 200000u)) return false;
         }
 
-#ifdef PECTIN_CPP_REFERENCE
         if (evt_code == 0x0eu && evt_len >= 4u) {
             const uint16_t rsp_op = static_cast<uint16_t>(buf[1]) |
                                     (static_cast<uint16_t>(buf[2]) << 8);
@@ -282,16 +288,6 @@ bool hci_cmd_sync(const MmioRegion &uarta, uint16_t opcode,
                 return buf[3] == 0x00u; /* status == Success */
             }
         }
-#else
-        const auto reply = pectin_bluetooth_command_reply(opcode, evt_code, buf, evt_len);
-        if (reply == CommandReply::Ignore) continue;
-        if (resp && resp_cap > 0u) {
-            const uint32_t n = (evt_len < resp_cap) ? evt_len : resp_cap;
-            mem_copy(resp, buf, n);
-        }
-        if (resp_len) *resp_len = evt_len;
-        return reply == CommandReply::Success;
-#endif
     }
     return false;
 }
@@ -309,7 +305,6 @@ bool hci_reset_retry(const MmioRegion &uarta, uint32_t attempts) noexcept {
 }
 
 bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
     const uint8_t p[6] = {
         0x00u, 0x00u,
         static_cast<uint8_t>(baud & 0xffu),
@@ -317,10 +312,6 @@ bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
         static_cast<uint8_t>((baud >> 16) & 0xffu),
         static_cast<uint8_t>((baud >> 24) & 0xffu),
     };
-#else
-    const auto payload = pectin_bluetooth_baud_payload(baud);
-    const uint8_t *p = payload.bytes;
-#endif
     uint8_t resp[16];
     uint32_t rlen = 0;
     if (!hci_cmd_sync(uarta, 0xfc18u, p, 6u, resp, sizeof(resp), &rlen, 500u)) {
@@ -331,6 +322,7 @@ bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
     kpi_IOSleep(10u);
     return true;
 }
+#endif
 
 bool map_hcd(MmioRegion &hcd) noexcept {
     IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
@@ -352,6 +344,7 @@ bool map_hcd(MmioRegion &hcd) noexcept {
     return true;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) noexcept {
     uint8_t resp[32];
     uint32_t rlen = 0;
@@ -383,16 +376,9 @@ bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) no
         uint8_t header[3];
         if (boot::kBluetoothHcdBytes - off < sizeof(header)) return false;
         boot::copy_bytes(word, off, header, sizeof(header));
-#ifdef PECTIN_CPP_REFERENCE
         const uint16_t op = static_cast<uint16_t>(header[0]) | (static_cast<uint16_t>(header[1]) << 8);
         const uint8_t plen = header[2];
         if (off + 3u + plen > boot::kBluetoothHcdBytes) {
-#else
-        const auto record = pectin_bluetooth_hcd_record(&header, boot::kBluetoothHcdBytes - off);
-        const uint16_t op = record.opcode;
-        const uint8_t plen = record.length;
-        if (record.truncated) {
-#endif
             klog("[pectin:bluetooth] HCD truncated at rec=%u off=%u\n", rec, off);
             return false;
         }
@@ -448,6 +434,69 @@ bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) no
     klog("[pectin:bluetooth] Operational 3,000,000 baud H4 link verified\n");
     return true;
 }
+#else
+bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) noexcept {
+    const BootController controller{
+        &uarta,
+        [](const void *ctx, uint32_t offset) noexcept {
+            return static_cast<const MmioRegion *>(ctx)->rd32(offset);
+        },
+        [](const void *ctx, uint32_t offset, uint32_t value) noexcept {
+            static_cast<const MmioRegion *>(ctx)->wr32(offset, value);
+        },
+        []() noexcept { return now_usec(); },
+        [](uint32_t us) noexcept { udelay(us); },
+        [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
+        [](const void *ctx, BootFailure failure) noexcept {
+            const auto &uart = *static_cast<const MmioRegion *>(ctx);
+            switch (failure) {
+            case BootFailure::romReset:
+                klog("[pectin:bluetooth] CYW43455 ROM HCI_Reset failed (LSR=0x%x MSR=0x%x)\n",
+                     uart.rd32(kUartLsr), uart.rd32(kUartMsr));
+                break;
+            case BootFailure::minidriver:
+                klog("[pectin:bluetooth] BCM_DOWNLOAD_MINIDRIVER (0xfc2e) failed\n");
+                break;
+            case BootFailure::firmwareReset:
+                klog("[pectin:bluetooth] Post-firmware HCI_Reset failed at 115200\n");
+                break;
+            case BootFailure::operationalBaud:
+                klog("[pectin:bluetooth] Failed to switch CYW43455 operational baud to 3000000\n");
+                break;
+            case BootFailure::verification:
+                klog("[pectin:bluetooth] HCI_Reset verification failed at 3000000 baud\n");
+                break;
+            }
+        },
+        [](uint32_t baud) noexcept {
+            klog("[pectin:bluetooth] CYW43455 ROM ready (download baud=%u)\n", baud);
+        },
+        [](uint32_t rec, uint32_t off) noexcept {
+            klog("[pectin:bluetooth] HCD truncated at rec=%u off=%u\n", rec, off);
+        },
+        [](uint32_t rec, uint16_t op, uint8_t plen) noexcept {
+            klog("[pectin:bluetooth] HCD record %u (op=0x%04x len=%u) failed\n", rec, op, plen);
+        },
+        [](uint32_t rec, uint8_t version, uint16_t rev, uint16_t mfr, uint16_t sub) noexcept {
+            klog("[pectin:bluetooth] CYW43455 firmware live (%u records, %u B): HCI=0x%02x rev=0x%04x mfr=0x%04x LMP_sub=0x%04x\n",
+                 rec, boot::kBluetoothHcdBytes, version, rev, mfr, sub);
+        },
+        [](const uint8_t *mac) noexcept {
+            klog("[pectin:bluetooth] BD_ADDR=%02x:%02x:%02x:%02x:%02x:%02x\n",
+                 mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+        },
+    };
+    if (!pectin_bluetooth_upload(&controller, &hcd, boot::kBluetoothHcdBytes)) return false;
+
+    // Resolve board identity outside either Rust call. Mailbox transport has
+    // its own Rust owner and may also fall through to the Ethernet driver.
+    uint8_t mac[6] = {0x02u, 0x27u, 0x12u, 0x43u, 0x45u, 0x55u};
+    const bool found = mbox::get_board_mac(mac) || eth::get_mac_address(mac);
+    if (!pectin_bluetooth_finish(&controller, &mac, found)) return false;
+    klog("[pectin:bluetooth] Operational 3,000,000 baud H4 link verified\n");
+    return true;
+}
+#endif
 
 /* --------------------------------------------------------------------------
  * Ring buffer helpers (caller holds g_bt->lock)
@@ -1215,7 +1264,9 @@ void bt_bringup_thread(void *arg) {
     bool fw_ok = false;
     for (unsigned attempt = 0; attempt < 2u && !fw_ok; ++attempt) {
         power_cycle_cyw43455(s->gio);
+#ifdef PECTIN_CPP_REFERENCE
         uarta_set_baud(s->uarta, kBaudInit);
+#endif
         fw_ok = upload_cyw43455_firmware(s->uarta, hcd);
     }
     if (!fw_ok) {

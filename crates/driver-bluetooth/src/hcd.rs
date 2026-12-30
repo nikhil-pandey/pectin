@@ -14,7 +14,6 @@ pub fn valid_descriptor(data: &[u8], address: u32, size: u32, crc32: u32) -> boo
         .eq([address, 0, size, 0, crc32, 0])
 }
 
-#[repr(C)]
 pub struct Record {
     pub opcode: u16,
     pub length: u8,
