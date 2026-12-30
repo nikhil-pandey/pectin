@@ -229,17 +229,13 @@ void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
  * render. Existing receives a live slot or UINT32_MAX at capacity.
  * A miss may compact the table before allocation. Acquire the selected
  * pooled buffer before changing the pool again.
- * Allocation reports the actual pooled BO size and current cache totals.
+ * Store the mip layout in the request before copying a new chain.
  * Copy uses a selected surface or the new Rust surface if entry is null.
  * Wrap retains the source in the pass. Finish copies all required surface
  * descriptors before the borrowed Rust records expire.
  * create_entry returns an unpublished, initialized entry or null. Rust
  * publishes a new pin on SHADOW_READY. SHADOW_REUSED retains a live pin.
  * The callbacks are synchronous and must not retain scratch pointers. */
-struct pectin_shadow_allocation {
-   uint64_t used;
-   uint32_t count, bytes;
-};
 enum {
    SHADOW_READY, SHADOW_REUSED, SHADOW_LAYOUT_ERROR, SHADOW_BIND_ERROR, SHADOW_MEMORY_ERROR, SHADOW_FILL_ERROR,
 };
@@ -252,8 +248,7 @@ struct pectin_shadow_ops {
    /* Only render requests lend the locked pass wrapper list. */
    struct pectin_wrappers (*wrappers)(void *context);
    const struct pectin_cache_ops *cache;
-   struct mf_bo *(*allocate)(void *, uint32_t need, uint32_t best, const struct mf_miptree *,
-                             struct pectin_shadow_allocation *);
+   void (*store_tree)(void *, const struct mf_miptree *);
    struct pectin_shadow_copy (*copy)(void *, const struct shadow_cache_ent *, const struct mf_surface *);
    const struct pectin_tfu_ops *tfu;
    struct shadow_cache_ent *(*create_entry)(void *, const struct mf_surface *);
@@ -265,12 +260,9 @@ struct pectin_shadow_ops {
    uint32_t (*views)(void *, struct pectin_job_view copies[32]);
    const struct mf_surface *(*existing)(void *, uint32_t slot);
 };
-_Static_assert(sizeof(struct pectin_shadow_allocation) == 16 && _Alignof(struct pectin_shadow_allocation) == 8 &&
-               offsetof(struct pectin_shadow_allocation, used) == 0 && offsetof(struct pectin_shadow_allocation, count) == 8 &&
-               offsetof(struct pectin_shadow_allocation, bytes) == 12, "pectin_shadow_allocation");
 _Static_assert(sizeof(struct pectin_shadow_ops) == 88 && _Alignof(struct pectin_shadow_ops) == 8 &&
                offsetof(struct pectin_shadow_ops, wrappers) == 0 && offsetof(struct pectin_shadow_ops, cache) == 8 &&
-               offsetof(struct pectin_shadow_ops, allocate) == 16 && offsetof(struct pectin_shadow_ops, copy) == 24 &&
+               offsetof(struct pectin_shadow_ops, store_tree) == 16 && offsetof(struct pectin_shadow_ops, copy) == 24 &&
                offsetof(struct pectin_shadow_ops, tfu) == 32 && offsetof(struct pectin_shadow_ops, create_entry) == 40 &&
                offsetof(struct pectin_shadow_ops, clock) == 48 && offsetof(struct pectin_shadow_ops, begin) == 56 &&
                offsetof(struct pectin_shadow_ops, finish) == 64 && offsetof(struct pectin_shadow_ops, views) == 72 &&

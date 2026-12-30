@@ -5572,6 +5572,7 @@ rp_pool_put(struct mf_job_pool *pool)
 static struct mf_bo *g_rp_bo_pool[RP_BO_POOL_MAX];
 static uint32_t g_rp_bo_pool_n;
 
+#if 0 /* Rust chooses the buffer and handles returns under g_lock. */
 static struct pectin_bo_pool
 rp_bo_pool_locked(void)
 {
@@ -5605,7 +5606,6 @@ rp_bo_acquire_locked(uint32_t size, bool need_map, const char *tag, uint32_t bes
    return bo;
 }
 
-#if 0 /* Rust chooses the buffer and handles returns under g_lock. */
 static struct mf_bo *
 rp_bo_take_locked(uint32_t size, bool need_map, const char *tag)
 {
@@ -7349,6 +7349,7 @@ mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void 
    ps->prepare_ctx = ctx;
 }
 
+#if 0 /* Rust preserves the selected aspects and colors for each split. */
 static bool
 rp_allocate_aspect(void *data, uint32_t index, uint32_t best, const struct pectin_pass_target *layout,
                    struct mf_surface *surface)
@@ -7362,7 +7363,6 @@ rp_allocate_aspect(void *data, uint32_t index, uint32_t best, const struct pecti
    return true;
 }
 
-#if 0 /* Rust preserves the selected aspects and colors for each split. */
 static bool
 rp_preserve_targets(struct mfrp_pass *ps, char *err, size_t err_size)
 {
@@ -7391,6 +7391,7 @@ rp_preserve(void *data)
    struct pectin_preserve state = {.colors = ps->job.rt, .count = ps->job.nrt};
    if (ps->zs_on) {
       state.next = ps->zs;
+      state.scratch = &ps->zs_scratch;
       state.plan = (struct pectin_pass){
          .width = ps->width, .height = ps->height, .samples = ps->samples, .layers = ps->layers,
          .zs_format = ps->zs_fmt, .has_depth = ps->has_depth, .has_stencil = ps->has_stencil, .zs_on = true,
@@ -7809,6 +7810,7 @@ shadow_wrappers(void *data)
    return rp_wrappers(job->pass);
 }
 
+#if 0 /* Rust checks out the BO and records its actual size. */
 static struct mf_bo *
 shadow_allocate(void *data, uint32_t need, uint32_t best, const struct mf_miptree *tree,
                 struct pectin_shadow_allocation *allocation)
@@ -7821,6 +7823,15 @@ shadow_allocate(void *data, uint32_t need, uint32_t best, const struct mf_miptre
       job->mt = *tree;
    *allocation = (struct pectin_shadow_allocation){g_shadow_cache_bytes, g_shadow_cache_n, bo->size};
    return bo;
+}
+
+#endif
+
+static void
+shadow_store_tree(void *data, const struct mf_miptree *tree)
+{
+   struct shadow_request *job = data;
+   job->mt = *tree;
 }
 
 static struct pectin_shadow_copy
@@ -7959,7 +7970,7 @@ shadow_existing(void *data, uint32_t slot)
 
 static const struct pectin_shadow_ops shadow_ops = {
    .wrappers = shadow_wrappers, .cache = &rp_cache_ops,
-   .allocate = shadow_allocate, .copy = shadow_copy_inputs, .tfu = &shadow_tfu_ops,
+   .store_tree = shadow_store_tree, .copy = shadow_copy_inputs, .tfu = &shadow_tfu_ops,
    .create_entry = shadow_create_entry, .clock = &g_shadow_lru, .begin = shadow_begin, .finish = shadow_finish,
    .views = shadow_views, .existing = shadow_existing,
 };
@@ -8377,6 +8388,7 @@ rp_draw_tables(void *data)
 static struct pectin_upload_arena
 rp_draw_arena(void *data)
 {
+#if 0 /* Rust selects, retains and clears the next mapped upload. */
    const struct rp_draw_context *ctx = data;
    const struct mfrp_pass *ps = ctx->ps;
    _Static_assert(ARRAY_SIZE(ps->arena) == 64, "Rust upload arena limit");
@@ -8403,6 +8415,14 @@ rp_draw_map(void *data, struct pectin_upload plan, uint32_t best)
    memset(p, 0, plan.end - plan.offset);
    return p;
 }
+
+#else
+   struct rp_draw_context *ctx = data;
+   struct mfrp_pass *ps = ctx->ps;
+   _Static_assert(ARRAY_SIZE(ps->arena) == 64, "Rust upload arena limit");
+   return (struct pectin_upload_arena){&ps->arena, &ps->narena, &ps->arena_used, &ctx->upload, &ctx->upload_offset};
+}
+#endif
 
 static void
 rp_draw_attach(void *data)
@@ -8981,7 +9001,7 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    static const struct pectin_draw_ops ops = {
       .stencil = rp_draw_stencil, .perform = rp_draw_step, .budget = rp_draw_budget,
       .inputs = rp_draw_inputs, .trace_vertex = rp_draw_trace_vertex, .trace_bindings = rp_draw_trace_bindings,
-      .tables = rp_draw_tables, .arena = rp_draw_arena, .pool = rp_bo_pool_locked, .map = rp_draw_map,
+      .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .ubo = rp_draw_ubo, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
       .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
@@ -9348,7 +9368,7 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .perform = rp_finish_step, .submit = rp_submit_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
-   .preserve = rp_preserve, .allocate = rp_allocate_aspect, .install = rp_install_aspects,
+   .preserve = rp_preserve, .install = rp_install_aspects,
    .colors = rp_color_state, .mip = rp_cache_mip, .restart = rp_restart,
    .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS

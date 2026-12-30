@@ -7,75 +7,29 @@ use core::mem::{MaybeUninit, offset_of};
 
 // Uploads use 256-byte slots. New buffers have a 256 KiB minimum and the
 // backend rounds them to a 4 KiB page before allocating device memory.
-#[repr(C)]
-#[derive(Default)]
 pub(crate) struct Upload {
-    allocate: u32,
-    offset: u32,
-    end: u32,
-    accepted: bool,
+    pub(crate) allocate: u32,
+    pub(crate) offset: u32,
+    pub(crate) end: u32,
 }
 
-const _: () = {
-    assert!(size_of::<Upload>() == 16 && align_of::<Upload>() == 4);
-    assert!(offset_of!(Upload, allocate) == 0 && offset_of!(Upload, offset) == 4);
-    assert!(offset_of!(Upload, end) == 8 && offset_of!(Upload, accepted) == 12);
-};
-
-#[repr(C)]
-pub(crate) struct Arena {
-    count: u32,
-    used: u32,
-    capacity: u32,
-}
-
-const _: () = {
-    assert!(size_of::<Arena>() == 12 && align_of::<Arena>() == 4);
-    assert!(offset_of!(Arena, count) == 0 && offset_of!(Arena, used) == 4);
-    assert!(offset_of!(Arena, capacity) == 8);
-};
-
-impl Arena {
-    // Consult the locked pool only when the arena needs another mapped BO.
-    pub(crate) fn plan(
-        self,
-        bytes: u32,
-        pool: impl FnOnce() -> crate::shadow::BufferPool,
-    ) -> Option<(Upload, u32)> {
-        let plan = upload(self.count, self.used, self.capacity, bytes);
-        if !plan.accepted {
-            return None;
-        }
-        let best = if plan.allocate != 0 {
-            pool().take(plan.allocate, true).unwrap_or(u32::MAX)
-        } else {
-            u32::MAX
-        };
-        Some((plan, best))
-    }
-}
-
-fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Upload {
-    if bytes.checked_next_multiple_of(4096).is_none() {
-        return Upload::default();
-    }
+pub(crate) fn upload(count: u32, used: u32, capacity: u32, bytes: u32) -> Option<Upload> {
+    bytes.checked_next_multiple_of(4096)?;
     let size = bytes.next_multiple_of(256);
     if count != 0 && used <= capacity && size <= capacity - used {
-        Upload {
+        Some(Upload {
             allocate: 0,
             offset: used,
             end: used + size,
-            accepted: true,
-        }
+        })
     } else if count < 64 {
-        Upload {
+        Some(Upload {
             allocate: size.max(256 << 10),
             offset: 0,
             end: size,
-            accepted: true,
-        }
+        })
     } else {
-        Upload::default()
+        None
     }
 }
 

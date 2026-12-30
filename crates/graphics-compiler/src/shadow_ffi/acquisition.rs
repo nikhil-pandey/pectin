@@ -30,13 +30,7 @@ pub(crate) struct Job<'a> {
 pub(crate) struct Ops {
     wrappers: unsafe extern "C" fn(*mut c_void) -> Wrappers,
     cache: &'static storage::Ops,
-    allocate: unsafe extern "C" fn(
-        *mut c_void,
-        u32,
-        u32,
-        Option<&Miptree>,
-        *mut Allocation,
-    ) -> *mut Buffer,
+    store_tree: unsafe extern "C" fn(*mut c_void, &Miptree),
     copy: unsafe extern "C" fn(*mut c_void, *const Entry, &Surface) -> transfer::Projection,
     tfu: &'static transfer::Ops,
     create_entry: unsafe extern "C" fn(*mut c_void, &Surface) -> *mut Entry,
@@ -70,7 +64,7 @@ struct Reservation {
 const _: () = {
     assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, wrappers) == 0 && offset_of!(Ops, cache) == 8);
-    assert!(offset_of!(Ops, allocate) == 16 && offset_of!(Ops, copy) == 24);
+    assert!(offset_of!(Ops, store_tree) == 16 && offset_of!(Ops, copy) == 24);
     assert!(offset_of!(Ops, tfu) == 32 && offset_of!(Ops, create_entry) == 40);
     assert!(offset_of!(Ops, clock) == 48 && offset_of!(Ops, begin) == 56);
     assert!(offset_of!(Ops, finish) == 64 && offset_of!(Ops, views) == 72);
@@ -133,16 +127,14 @@ impl Storage for Native<'_> {
     }
 
     fn allocate(&mut self, need: u32, tree: Option<&Miptree>) -> Option<Allocation> {
-        let mut allocation = Allocation::default();
-        let best = self.cache.best(need);
-        // SAFETY: The job owns the destination and copies the borrowed layout.
-        // The callback fills the disjoint output on success.
-        let bo = unsafe { (self.ops.allocate)(self.context, need, best, tree, &mut allocation) };
-        if bo.is_null() {
-            return None;
-        }
+        let (bo, allocation) = self.cache.shadow(need)?;
         self.destination = match tree {
-            Some(tree) => miptree_base(tree, bo, 0, self.format),
+            Some(tree) => {
+                // SAFETY: The locked job copies the borrowed layout into
+                // its own storage before any copy or publication.
+                unsafe { (self.ops.store_tree)(self.context, tree) };
+                miptree_base(tree, bo, 0, self.format)
+            }
             None => uif_surface(bo, 0, self.texture.width, self.texture.height, self.format),
         };
         self.bytes = allocation.bytes;
@@ -192,8 +184,16 @@ impl Storage for Native<'_> {
 
 impl Job<'_> {
     /// # Safety
+    /// Hold the compiler lock throughout the lifetime of the returned
+    /// view. This request must retain the device and its buffer pool.
+    pub(crate) unsafe fn cache(&self) -> Cache<'_> {
+        // SAFETY: The request lends its live, locked storage operations.
+        unsafe { Cache::locked(self.ops.cache) }
+    }
+
+    /// # Safety
     /// Borrow only from a render request under the compiler lock. The
-    /// wrapper list and allocation callback are live through this subdraw.
+    /// wrapper list and buffer pool are live through this subdraw.
     pub(crate) unsafe fn wrappers(&self) -> Wrappers {
         // SAFETY: Render retains the pass through the matching Finish.
         unsafe { (self.ops.wrappers)(self.context) }
@@ -234,7 +234,7 @@ impl Job<'_> {
     /// slot is exclusive and survives all storage operations.
     unsafe fn acquire(&self, texture: &Texture, format: u32, slot: u32, render: bool) -> Bound {
         // SAFETY: The lock covers selection, any compaction and publication.
-        let cache = unsafe { Cache::locked(self.ops.cache) };
+        let cache = unsafe { self.cache() };
         let key = Key::new(texture, format);
         let (entry, plan, count) = cache.select(&key, render);
         let selection = Selection { key, entry, plan };

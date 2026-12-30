@@ -261,11 +261,9 @@ pub(crate) enum AcquireStatus {
 }
 
 // Measure the actual pooled buffer against the cache after eviction.
-#[repr(C)]
-#[derive(Default)]
 pub(crate) struct Allocation {
-    used: u64,
-    count: u32,
+    pub(crate) used: u64,
+    pub(crate) count: u32,
     pub(crate) bytes: u32,
 }
 
@@ -382,9 +380,6 @@ impl Acquisition {
 }
 
 const _: () = {
-    assert!(size_of::<Allocation>() == 16 && align_of::<Allocation>() == 8);
-    assert!(offset_of!(Allocation, used) == 0 && offset_of!(Allocation, count) == 8);
-    assert!(offset_of!(Allocation, bytes) == 12);
     assert!(Layout::Cached as u8 == 0 && Layout::Single as u8 == 1);
     assert!(Layout::Chain as u8 == 2 && Layout::Invalid as u8 == 3);
     assert!(size_of::<Acquisition>() == 8 && align_of::<Acquisition>() == 4);

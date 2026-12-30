@@ -1,5 +1,5 @@
 //! Draw bindings are live only for the current variant under the compiler lock.
-//! Native code retains each table and publishes the BO and offset of a newly
+//! Rust updates the retained draw tables with the BO and offset of a newly
 //! mapped upload before the next binding can reuse the arena.
 
 mod state;
@@ -13,9 +13,8 @@ use crate::render::StencilStep;
 use crate::render::draw::{self, Batch, Budget, Error, Step};
 use crate::render::{DrawTarget, raster};
 use crate::render_ffi::variants;
-use crate::resources::FixedLayout;
-use crate::resources::{Arena, Upload};
-use crate::shadow::{BufferPool, JobView};
+use crate::resources::{self, FixedLayout};
+use crate::shadow::JobView;
 use crate::shadow_ffi::{Views, acquisition::Job, active};
 use crate::texture::SLOTS;
 use crate::texture::tmu::{Binding, Stage};
@@ -27,6 +26,22 @@ use pectin_graphics_v3d::compiler as v3d;
 use state::{Frame, Inputs};
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
+
+#[repr(C)]
+struct Arena {
+    buffers: *mut [*mut Bo; 64],
+    count: *mut u32,
+    used: *mut u32,
+    upload: *mut *mut Bo,
+    offset: *mut u32,
+}
+
+const _: () = {
+    assert!(size_of::<Arena>() == 40 && align_of::<Arena>() == 8);
+    assert!(offset_of!(Arena, buffers) == 0 && offset_of!(Arena, count) == 8);
+    assert!(offset_of!(Arena, used) == 16 && offset_of!(Arena, upload) == 24);
+    assert!(offset_of!(Arena, offset) == 32);
+};
 
 // A split replaces the job in place. Retain its address, never a borrow,
 // between the initial preflight, texture copies and final admission.
@@ -56,8 +71,6 @@ struct Ops {
     trace_bindings: unsafe extern "C" fn(*mut c_void, &[u8; SLOTS]),
     tables: unsafe extern "C" fn(*mut c_void) -> bool,
     arena: unsafe extern "C" fn(*mut c_void) -> Arena,
-    pool: unsafe extern "C" fn() -> BufferPool,
-    map: unsafe extern "C" fn(*mut c_void, Upload, u32) -> *mut c_void,
     attach: unsafe extern "C" fn(*mut c_void),
     ubo: unsafe extern "C" fn(*mut c_void, bool, bindings::Binding, *mut c_void, *mut Bo) -> bool,
     targets: unsafe extern "C" fn(*mut c_void, &[DrawTarget; 8], Option<&[u8; 256]>) -> u32,
@@ -82,20 +95,19 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 208 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 192 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, budget) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, trace_vertex) == 32 && offset_of!(Ops, trace_bindings) == 40);
     assert!(offset_of!(Ops, tables) == 48 && offset_of!(Ops, arena) == 56);
-    assert!(offset_of!(Ops, pool) == 64 && offset_of!(Ops, map) == 72);
-    assert!(offset_of!(Ops, attach) == 80 && offset_of!(Ops, ubo) == 88);
-    assert!(offset_of!(Ops, targets) == 96 && offset_of!(Ops, viewport) == 104);
-    assert!(offset_of!(Ops, counter) == 112 && offset_of!(Ops, raster) == 120);
-    assert!(offset_of!(Ops, vertex) == 128 && offset_of!(Ops, slots) == 136);
-    assert!(offset_of!(Ops, fixed) == 144 && offset_of!(Ops, split) == 152);
-    assert!(offset_of!(Ops, completion) == 160 && offset_of!(Ops, variants) == 168);
-    assert!(offset_of!(Ops, selection) == 176 && offset_of!(Ops, trace_texture) == 184);
-    assert!(offset_of!(Ops, bind_texture) == 192 && offset_of!(Ops, used) == 200);
+    assert!(offset_of!(Ops, attach) == 64 && offset_of!(Ops, ubo) == 72);
+    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, viewport) == 88);
+    assert!(offset_of!(Ops, counter) == 96 && offset_of!(Ops, raster) == 104);
+    assert!(offset_of!(Ops, vertex) == 112 && offset_of!(Ops, slots) == 120);
+    assert!(offset_of!(Ops, fixed) == 128 && offset_of!(Ops, split) == 136);
+    assert!(offset_of!(Ops, completion) == 144 && offset_of!(Ops, variants) == 152);
+    assert!(offset_of!(Ops, selection) == 160 && offset_of!(Ops, trace_texture) == 168);
+    assert!(offset_of!(Ops, bind_texture) == 176 && offset_of!(Ops, used) == 184);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -188,12 +200,43 @@ impl Native<'_> {
     }
 
     fn upload(&self, bytes: u32) -> Option<NonNull<c_void>> {
-        // SAFETY: The lock protects both snapshots until map consumes the
-        // selected BO. New or recycled mappings are exclusively writable.
+        // SAFETY: The locked pass supplies disjoint fields and retains each
+        // mapped BO in the initialized arena prefix through GPU completion.
+        let (arena, cache) = unsafe { ((self.ops.arena)(self.context), self.copies.cache()) };
+        // SAFETY: The last retained buffer, when present, owns this prefix.
+        let (count, used, current) = unsafe {
+            let count = *arena.count;
+            let current = count.checked_sub(1).map(|i| (*arena.buffers)[i as usize]);
+            (count, *arena.used, current)
+        };
+        // SAFETY: A retained BO lives until this pass is destroyed.
+        let capacity = current.map_or(0, |bo| unsafe { (*bo).size });
+        let plan = resources::upload(count, used, capacity, bytes)?;
+        let bo = if plan.allocate == 0 {
+            current?
+        } else {
+            let bo = cache.acquire(plan.allocate, true, c"mfrp_upload")?.as_ptr();
+            // SAFETY: The plan reserved a free slot. No pass fields have
+            // been borrowed across allocation or pool compaction.
+            unsafe {
+                if (*bo).map.is_null() {
+                    return None;
+                }
+                (*arena.buffers)[count as usize] = bo;
+                *arena.count = count + 1;
+            }
+            bo
+        };
+        // SAFETY: The plan fits in the exclusively writable mapping. Publish
+        // only this upload prefix, preserving mf_bo_wrote's nonzero marker.
         unsafe {
-            let arena = (self.ops.arena)(self.context);
-            let (plan, best) = arena.plan(bytes, || (self.ops.pool)())?;
-            NonNull::new((self.ops.map)(self.context, plan, best))
+            *arena.upload = bo;
+            *arena.offset = plan.offset;
+            *arena.used = plan.end;
+            (*bo).upload_bytes = plan.end.max(1);
+            let dst = (*bo).map.cast::<u8>().add(plan.offset as usize);
+            dst.write_bytes(0, (plan.end - plan.offset) as usize);
+            NonNull::new(dst.cast())
         }
     }
 

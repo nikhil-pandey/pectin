@@ -13,7 +13,7 @@ pub(crate) mod pending;
 mod start;
 pub(crate) mod wrappers;
 
-use crate::pass::{Diagnostic, Formats, Pass, Target, Texture, V3d};
+use crate::pass::{Diagnostic, Formats, Pass, Texture, V3d};
 use core::ffi::c_int;
 
 /// # Safety

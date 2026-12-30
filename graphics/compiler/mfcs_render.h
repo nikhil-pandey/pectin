@@ -921,7 +921,10 @@ struct pectin_draw_inputs {
    const struct sampler_key *samplers;
 };
 struct pectin_upload_arena {
-   uint32_t count, used, capacity;
+   struct mf_bo *(*buffers)[64];
+   uint32_t *count, *used;
+   struct mf_bo **upload;
+   uint32_t *offset;
 };
 _Static_assert(MFRP_MAX_RTS == 8 && MF_MAX_RTS == 8 && MFRP_MAX_ATTRS == 16 && sizeof(enum mf_format) == 4,
                "draw target and attribute arrays");
@@ -982,17 +985,15 @@ _Static_assert(sizeof(struct pectin_draw_inputs) == 144 && _Alignof(struct pecti
                offsetof(struct pectin_draw_inputs, has_stencil) == 127 &&
                offsetof(struct pectin_draw_inputs, units) == 128 && offsetof(struct pectin_draw_inputs, samplers) == 136,
                "pectin_draw_inputs");
-_Static_assert(sizeof(struct pectin_upload_arena) == 12 && _Alignof(struct pectin_upload_arena) == 4 &&
-               offsetof(struct pectin_upload_arena, count) == 0 && offsetof(struct pectin_upload_arena, used) == 4 &&
-               offsetof(struct pectin_upload_arena, capacity) == 8,
-               "pectin_upload_arena");
+_Static_assert(sizeof(struct pectin_upload_arena) == 40 && _Alignof(struct pectin_upload_arena) == 8 &&
+               offsetof(struct pectin_upload_arena, buffers) == 0 && offsetof(struct pectin_upload_arena, count) == 8 &&
+               offsetof(struct pectin_upload_arena, used) == 16 && offsetof(struct pectin_upload_arena, upload) == 24 &&
+               offsetof(struct pectin_upload_arena, offset) == 32, "pectin_upload_arena");
 
-/* The map callback consumes a plan for the current locked arena and pool.
- * Return a word-aligned, exclusive mapping for the entire upload or NULL.
+/* Each arena projection lends disjoint fields of the locked draw and pass.
+ * All retained BOs own word-aligned, writable mappings of the stated size.
  * Consume the new BO and offset before any further upload. Trace modes and
  * vertex slot results are borrowed only for the synchronous callback. */
-struct pectin_bo_pool;
-struct pectin_upload;
 struct pectin_ubo;
 struct pectin_viewport;
 struct pectin_depth_stencil;
@@ -1021,8 +1022,6 @@ struct pectin_draw_ops {
    void (*trace_bindings)(void *, const uint8_t modes[MFCS_MAX_TEXTURES]);
    bool (*tables)(void *);
    struct pectin_upload_arena (*arena)(void *);
-   struct pectin_bo_pool (*pool)(void);
-   void *(*map)(void *, struct pectin_upload, uint32_t);
    void (*attach)(void *);
    bool (*ubo)(void *, bool, struct pectin_ubo, void *, struct mf_bo *);
    uint32_t (*targets)(void *, const struct mf_draw_rt targets[MF_MAX_RTS], const char *log);
@@ -1044,21 +1043,20 @@ struct pectin_draw_ops {
     * prefix still belongs to the caller through Finish. */
    struct mf_bo **(*used)(void *, uint32_t count);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 208 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 192 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, budget) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, trace_vertex) == 32 &&
                offsetof(struct pectin_draw_ops, trace_bindings) == 40 && offsetof(struct pectin_draw_ops, tables) == 48 &&
-               offsetof(struct pectin_draw_ops, arena) == 56 && offsetof(struct pectin_draw_ops, pool) == 64 &&
-               offsetof(struct pectin_draw_ops, map) == 72 && offsetof(struct pectin_draw_ops, attach) == 80 &&
-               offsetof(struct pectin_draw_ops, ubo) == 88 && offsetof(struct pectin_draw_ops, targets) == 96 &&
-               offsetof(struct pectin_draw_ops, viewport) == 104 && offsetof(struct pectin_draw_ops, counter) == 112 &&
-               offsetof(struct pectin_draw_ops, raster) == 120 && offsetof(struct pectin_draw_ops, vertex) == 128 &&
-               offsetof(struct pectin_draw_ops, slots) == 136 && offsetof(struct pectin_draw_ops, fixed) == 144 &&
-               offsetof(struct pectin_draw_ops, split) == 152 && offsetof(struct pectin_draw_ops, completion) == 160 &&
-               offsetof(struct pectin_draw_ops, variants) == 168 && offsetof(struct pectin_draw_ops, selection) == 176 &&
-               offsetof(struct pectin_draw_ops, trace_texture) == 184 &&
-               offsetof(struct pectin_draw_ops, bind_texture) == 192 && offsetof(struct pectin_draw_ops, used) == 200,
+               offsetof(struct pectin_draw_ops, arena) == 56 && offsetof(struct pectin_draw_ops, attach) == 64 &&
+               offsetof(struct pectin_draw_ops, ubo) == 72 && offsetof(struct pectin_draw_ops, targets) == 80 &&
+               offsetof(struct pectin_draw_ops, viewport) == 88 && offsetof(struct pectin_draw_ops, counter) == 96 &&
+               offsetof(struct pectin_draw_ops, raster) == 104 && offsetof(struct pectin_draw_ops, vertex) == 112 &&
+               offsetof(struct pectin_draw_ops, slots) == 120 && offsetof(struct pectin_draw_ops, fixed) == 128 &&
+               offsetof(struct pectin_draw_ops, split) == 136 && offsetof(struct pectin_draw_ops, completion) == 144 &&
+               offsetof(struct pectin_draw_ops, variants) == 152 && offsetof(struct pectin_draw_ops, selection) == 160 &&
+               offsetof(struct pectin_draw_ops, trace_texture) == 168 &&
+               offsetof(struct pectin_draw_ops, bind_texture) == 176 && offsetof(struct pectin_draw_ops, used) == 184,
                "pectin_draw_ops");
 /* The pass's job can be replaced in place during a split. The compiler
  * accesses job, draw, jobs and the diagnostic count only while locked. */

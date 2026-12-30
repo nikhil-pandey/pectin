@@ -2,10 +2,10 @@
 //! Native state remains opaque. Each projection observes the current pass
 //! after all earlier waits, preparation, copies and publication callbacks.
 
-use super::{Pass, Target, pending, read_visibility};
+use super::{Pass, pending, read_visibility};
 use crate::pass::{
     self,
-    targets::{self, Aspect, Color, Surface},
+    targets::{self, Aspect, Color},
 };
 use crate::resources::{self, Binding, FinishStep, Job, Step};
 use crate::shadow_ffi::{
@@ -70,6 +70,7 @@ struct Preserve {
     count: u32,
     colors: *mut [Color; 8],
     next: *mut [Aspect; 2],
+    scratch: *mut [*mut c_void; 2],
 }
 
 #[repr(C)]
@@ -108,7 +109,6 @@ pub(super) struct Ops {
     recording: unsafe extern "C" fn(*mut c_void) -> Recording,
     publish: unsafe extern "C" fn(*mut c_void),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
-    allocate: unsafe extern "C" fn(*mut c_void, u32, u32, &Target, &mut Surface) -> bool,
     install: unsafe extern "C" fn(*mut c_void, Option<&[Aspect; 2]>),
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
     mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
@@ -135,7 +135,8 @@ const _: () = {
     assert!(offset_of!(Recording, receipt) == 48 && offset_of!(Recording, shared) == 56);
     assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
     assert!(offset_of!(Recording, post) == 80);
-    assert!(size_of::<Preserve>() == 48 && offset_of!(Preserve, count) == 24);
+    assert!(size_of::<Preserve>() == 56 && align_of::<Preserve>() == 8);
+    assert!(offset_of!(Preserve, scratch) == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
     assert!(
         size_of::<Colors>() == 32
@@ -145,17 +146,17 @@ const _: () = {
     assert!(size_of::<Depth>() == 3 && offset_of!(Depth, same) == 2);
     assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
-    assert!(offset_of!(Ops, allocate) == 80 && offset_of!(Ops, install) == 88);
-    assert!(offset_of!(Ops, colors) == 96 && offset_of!(Ops, mip) == 104);
-    assert!(offset_of!(Ops, restart) == 112 && offset_of!(Ops, depth) == 120);
-    assert!(offset_of!(Ops, target) == 128 && offset_of!(Ops, visibility) == 136);
-    assert!(offset_of!(Ops, trace) == 144 && offset_of!(Ops, last_us) == 152);
+    assert!(offset_of!(Ops, install) == 80);
+    assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
+    assert!(offset_of!(Ops, restart) == 104 && offset_of!(Ops, depth) == 112);
+    assert!(offset_of!(Ops, target) == 120 && offset_of!(Ops, visibility) == 128);
+    assert!(offset_of!(Ops, trace) == 136 && offset_of!(Ops, last_us) == 144);
 };
 
 pub(super) struct Native<'a> {
@@ -272,10 +273,19 @@ impl<'a> Native<'a> {
                 state
                     .plan
                     .preserve_aspects(next, &mut intermediate, |index, layout, surface| {
-                        let best = self.pending.cache().best(layout.bytes);
-                        // SAFETY: The allocator owns separate scratch slots. The
-                        // output is a reborrow of just this selected aspect.
-                        unsafe { (self.ops.allocate)(self.context, index, best, layout, surface) }
+                        let buffer = self
+                            .pending
+                            .cache()
+                            .acquire(layout.bytes, false, c"mfrp_zs");
+                        // SAFETY: The pass supplies separate scratch slots.
+                        // Publish null on failure and retain earlier successes.
+                        unsafe {
+                            (*state.scratch)[index as usize] =
+                                buffer.map_or(core::ptr::null_mut(), |bo| bo.as_ptr().cast());
+                        }
+                        let Some(bo) = buffer else { return false };
+                        *surface = layout.surface(bo.as_ptr(), true);
+                        true
                     });
             // SAFETY: The encoder copies the pair before returning. A null
             // pair only reports the failure, retaining any allocated BOs.

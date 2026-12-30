@@ -111,11 +111,11 @@ impl Target {
     pub(crate) fn surface(
         &self,
         bo: *mut pectin_graphics_layout::transfer::Buffer,
-        stencil: bool,
+        tiled: bool,
     ) -> Surface {
         use pectin_graphics_layout::transfer::{raster_surface, uif_surface};
         let format = u32::from(self.format);
-        if stencil {
+        if tiled {
             uif_surface(bo, self.offset, self.width, self.height, format)
         } else {
             raster_surface(bo, self.offset, self.width, self.height, self.pitch, format)

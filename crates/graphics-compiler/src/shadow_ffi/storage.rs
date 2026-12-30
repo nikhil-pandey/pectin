@@ -6,9 +6,9 @@ use crate::pass::{COUNTERS, MAX_COUNTERS, Texture};
 use crate::pass_ffi::wrappers::Wrappers;
 use crate::shadow::cache::{self, Entry, Release};
 use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, POOL_CAPACITY, Removals, Slot};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::mem::offset_of;
-use core::ptr;
+use core::ptr::{self, NonNull};
 use pectin_graphics_layout::transfer::Buffer as Bo;
 use pectin_graphics_v3d::compiler as v3d;
 
@@ -110,7 +110,7 @@ impl<'a> Cache<'a> {
         }
     }
 
-    pub(crate) fn snapshot(self) -> BufferPool {
+    fn snapshot(self) -> BufferPool {
         // SAFETY: The compiler lock protects the initialized prefix and
         // all of its retained device allocations.
         unsafe {
@@ -143,8 +143,33 @@ impl<'a> Cache<'a> {
         }
     }
 
-    pub(crate) fn best(self, bytes: u32) -> u32 {
-        self.snapshot().take(bytes, false).unwrap_or(u32::MAX)
+    pub(crate) fn acquire(self, bytes: u32, mapped: bool, tag: &CStr) -> Option<NonNull<Bo>> {
+        let Some(index) = self.snapshot().take(bytes, mapped) else {
+            // SAFETY: The locked device owns the backend. No table borrow
+            // extends over a new allocation or the synchronous tag copy.
+            return NonNull::new(unsafe {
+                v3d::create_buffer(self.0.device, bytes, tag, mapped).cast()
+            });
+        };
+        let buffer = self.remove_buffer(index as usize).cast::<Bo>();
+        // SAFETY: The selected buffer is no longer pooled or in flight.
+        // Discard the former upload prefix before the next user sees it.
+        unsafe { (*buffer).upload_bytes = 0 };
+        NonNull::new(buffer)
+    }
+
+    pub(super) fn shadow(self, bytes: u32) -> Option<(*mut Bo, shadow::Allocation)> {
+        let bo = self.acquire(bytes, false, c"mfrp_tex")?.as_ptr();
+        // SAFETY: The cache is locked and the new allocation belongs to
+        // this request. Reuse may supply a larger BO than requested.
+        let allocation = unsafe {
+            shadow::Allocation {
+                used: *self.0.bytes,
+                count: *self.0.count,
+                bytes: (*bo).size,
+            }
+        };
+        Some((bo, allocation))
     }
 
     /// # Safety
