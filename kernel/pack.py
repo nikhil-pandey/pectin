@@ -1,8 +1,6 @@
 """Assemble the 26B131 runtime, device tree and firmware for Pi 5 and CM5."""
 import argparse, os, struct, subprocess, sys, tempfile
 import hashlib
-import re
-import zlib
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -39,7 +37,13 @@ DT_PA     = 0x48200000
 BA_PA     = 0x48280000
 RD_PA     = 0x48400000
 
-def load_wifi_firmware(directory: Path, require_rpt4: bool) -> tuple[bytes, bytes]:
+def radio_data(tool, operation, data, *fields):
+    result = subprocess.run([tool, "radio", operation, *map(str, fields)], input=data, capture_output=True)
+    if result.returncode:
+        raise SystemExit(result.stderr.decode().strip() or "Radio firmware preparation failed")
+    return result.stdout
+
+def load_wifi_firmware(tool, directory: Path, require_rpt4: bool) -> tuple[bytes, bytes]:
     # Keep the three original files distinct. The driver validates the handoff before
     # parsing NVRAM or uploading anything to the radio.
     names = ("brcmfmac43455-sdio.bin", "brcmfmac43455-sdio.txt", "brcmfmac43455-sdio.clm_blob")
@@ -62,23 +66,21 @@ def load_wifi_firmware(directory: Path, require_rpt4: bool) -> tuple[bytes, byte
         files.append(contents)
         remaining -= len(contents)
     payload = b"".join(files)
-    checksum = zlib.crc32(payload)
-    descriptor = struct.pack("<QQIIII", WIFI_FW_PA, len(payload), *map(len, files), checksum)
+    descriptor = radio_data(tool, "wifi", payload, WIFI_FW_PA, *map(len, files))
     return payload, descriptor
 
-def load_bluetooth_hcd() -> tuple[bytes, bytes]:
+def load_bluetooth_hcd(tool) -> tuple[bytes, bytes]:
     firmware = Path(os.environ["PECTIN_INPUTS"]) / "firmware"
     if os.environ.get("PECTIN_SETUP") == "1":
         source = firmware / "BCM4345C0.hcd"
         payload = source.read_bytes()
     else:
         source = firmware / "bcm4345c0_fw.hpp"
-        match = re.search(r"kBcm4345C0Hcd\[63806\]\s*= \{([^}]+)\};", source.read_text())
-        payload = bytes(int(value, 16) for value in re.findall(r"0x([0-9a-f]{2})u", match[1])) if match else b""
+        payload = radio_data(tool, "header", source.read_text().encode())
     if (len(payload) != 63806 or len(payload) > RADIO_FW_LIMIT - BT_HCD_PA or
             hashlib.sha256(payload).hexdigest() != "51c45e77ddad91a19e96dc8fb75295b2087c279940df2634b23baf71b6dea42c"):
         raise SystemExit(f"Unexpected Bluetooth HCD bytes in {source}")
-    return payload, struct.pack("<QQII", BT_HCD_PA, len(payload), zlib.crc32(payload), 0)
+    return payload, radio_data(tool, "bluetooth", payload, BT_HCD_PA)
 
 def build_el2() -> bytes:
     # A local diagnostic copy can supply the vector assembly and resident map.
@@ -111,14 +113,13 @@ def serial_device_offset(dt_blob: bytes, location: tuple[int, int]) -> int:
 
 
 def build_tree(tool, template, args, seed, dram_size, managed_mem, panic_pa, trust_size, fb_fallback_pa,
-               fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio, hcd_descriptor, wifi_descriptor,
-               panic_guard):
+               fb_reserve, rd_sz, frame_pa, hevc_irq, wifi_irq, hcd_descriptor, wifi_descriptor, panic_guard):
     """Receive the tree and the Stage 1 patch groups in assembly order."""
     policy = struct.pack("<Q", int(args.sip_config, 0)) if args.sip_config else b""
     numbers = struct.pack(
         "<17Q", PHYS_BASE, dram_size, managed_mem, panic_pa, PANIC_SIZE, TC_PA, trust_size,
         fb_fallback_pa, fb_reserve, RD_PA, rd_sz, frame_pa, BCM_UART10_PA, PI5_FREQ,
-        args.keep_rtc, "pi5_hevc_irq=0" not in radio_args, wifi_irq or wifi_radio,
+        args.keep_rtc, hevc_irq, wifi_irq,
     )
 
     def optional_name(value):
@@ -215,24 +216,18 @@ def main():
     fb_width, fb_height, fb_stride, fb_reserve, fb_fallback_pa, managed_mem, panic_pa, dram_size = boot_addresses(
         tool, "memory", args.mem_gb, PHYS_BASE, PANIC_SIZE, EL2_PA, EL2_BYTES, WIFI_FW_PA, BT_HCD_PA,
         RADIO_FW_LIMIT, DT_PA)
-    hcd_payload, hcd_descriptor = load_bluetooth_hcd()
+    hcd_payload, hcd_descriptor = load_bluetooth_hcd(tool)
+    hcd_crc = struct.unpack_from("<I", hcd_descriptor, 16)[0]
     print(f"[pectin:pack] Bluetooth HCD: PA={BT_HCD_PA:#x}, bytes={len(hcd_payload)}, "
-          f"CRC32={zlib.crc32(hcd_payload):08x}")
+          f"CRC32={hcd_crc:08x}")
     wifi_payload, wifi_descriptor = b"", b""
-    radio_args = (args.extra_args or "").split()
-    wifi_radio = "pi5_wifi_fw=1" in radio_args
-    wifi_scan = "pi5_wifi_scan=1" in radio_args
-    wifi_irq = "pi5_wifi_irq=1" in radio_args
-    if wifi_irq and not wifi_scan:
-        raise SystemExit("pi5_wifi_irq=1 requires pi5_wifi_scan=1")
-    if wifi_scan and not wifi_radio:
-        raise SystemExit("pi5_wifi_scan=1 requires pi5_wifi_fw=1")
-    if wifi_radio and (args.wifi_firmware_dir is None or "pi5_wifi=1" not in radio_args):
-        raise SystemExit("pi5_wifi_fw=1 requires pi5_wifi=1 and --wifi-firmware-dir")
+    wifi_radio, hevc_irq, wifi_irq = radio_data(
+        tool, "options", (args.extra_args or "").encode(), str(args.wifi_firmware_dir is not None).lower())
     if args.wifi_firmware_dir is not None:
-        wifi_payload, wifi_descriptor = load_wifi_firmware(args.wifi_firmware_dir, wifi_radio)
+        wifi_payload, wifi_descriptor = load_wifi_firmware(tool, args.wifi_firmware_dir, wifi_radio)
+        wifi_crc = struct.unpack_from("<I", wifi_descriptor, 28)[0]
         print(f"[pectin:pack] Wi-Fi firmware: PA={WIFI_FW_PA:#x}, bytes={len(wifi_payload)}, "
-              f"CRC32={zlib.crc32(wifi_payload):08x}, reserved_end={BT_HCD_PA:#x}")
+              f"CRC32={wifi_crc:08x}, reserved_end={BT_HCD_PA:#x}")
 
     # 1. Link the resident EL2 services for BCM2712.
     el2_blob = build_el2()
@@ -366,7 +361,7 @@ def main():
         raise ValueError("Missing linked Apple USB MSI frame")
     dt_blob, removed_util, patches = build_tree(
         build_host_tool("tools-device-tree"), template, args, os.urandom(256), dram_size, managed_mem,
-        panic_pa, len(tc_blob), fb_fallback_pa, fb_reserve, rd_sz, frame_pa, radio_args, wifi_irq, wifi_radio,
+        panic_pa, len(tc_blob), fb_fallback_pa, fb_reserve, rd_sz, frame_pa, hevc_irq, wifi_irq,
         hcd_descriptor, wifi_descriptor, panic_guard,
     )
     print("[pectin:pack] DT: /chosen/machine-timeouts debug-ack=1 s (scale 1)")

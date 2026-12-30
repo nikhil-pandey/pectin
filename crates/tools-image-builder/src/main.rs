@@ -5,6 +5,7 @@
 mod boot_args;
 mod layout;
 mod memory;
+mod radio;
 mod stage1;
 #[cfg(test)]
 mod tests;
@@ -53,6 +54,15 @@ fn build() -> Result<(), Box<dyn std::error::Error>> {
     let [command, fields @ ..] = args.as_slice() else {
         return boot_arguments();
     };
+    if command == "radio" {
+        let mut input = Vec::new();
+        io::stdin().lock().read_to_end(&mut input)?;
+        let record = radio::build(fields, &input)?;
+        let mut output = io::stdout().lock();
+        output.write_all(&record)?;
+        output.flush()?;
+        return Ok(());
+    }
     if matches!(command.as_str(), "memory" | "kernel") {
         let values = fields
             .iter()

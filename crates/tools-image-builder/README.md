@@ -20,6 +20,30 @@ payloads. Both commands take decimal integers and return little-endian 64-bit wo
   the physical frame address and its offset in the kernel. The packer checks the frame bytes in the loaded image.
   Stage 1 uses the guard when checking RAM detected from the board revision.
 
+## Radio firmware
+
+The [radio encoder](src/radio.rs) ports the Bluetooth header reader, boot option checks and two
+`/chosen` records from [kernel/pack.py](../../kernel/pack.py) at `21108cf`. The packer checks the memory
+reservations before reading firmware. It still owns file access, the size limits and all SHA-256 pins.
+Both manual and installer source builds run these private commands locally. The prebuilt installer uses
+the packaged image without invoking the encoder.
+
+- `radio header` reads the manual build's UTF-8 C++ firmware header and returns the lowercase `0xNNu` bytes
+  in the first matching `kBcm4345C0Hcd[63806]` array. Installer source builds read the raw HCD directly.
+  The packer checks the same payload length and digest on both paths.
+- `radio bluetooth ADDRESS` consumes those checked bytes and returns the 24-byte `pi5-bluetooth-hcd` record.
+  The little-endian 64-bit address and length precede the 32-bit IEEE CRC32 and a zero reserved word.
+- `radio options DIRECTORY_PRESENT` reads the extra boot argument string after the Bluetooth record is ready.
+  It checks the interrupt, scan and firmware prerequisites in that order. The three output bytes select the
+  pinned Wi-Fi firmware check and the HEVC and Wi-Fi interrupt providers.
+- `radio wifi ADDRESS BINARY_BYTES NVRAM_BYTES CLM_BYTES` consumes the three files in that order and returns
+  the 32-byte `pi5-wifi-firmware` record. It starts with the same address and length fields, followed by the three
+  little-endian 32-bit file lengths and the IEEE CRC32 of the concatenated bytes. The packer still reads and
+  checks each file against the remaining reservation before opening the next one.
+
+The [Wi-Fi image verifier](../../tests/wifi/verify_wifi_image.py) independently decodes both records and compares
+the payloads. Its [prefix layout limitation](../../docs/issues/open/098-wifi-image-layout.md) remains open.
+
 ## ARM boot arguments
 
 The packer sends eleven little-endian 64-bit integers in the field order of [BootArguments](src/boot_args.rs),

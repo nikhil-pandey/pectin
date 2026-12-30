@@ -6,6 +6,7 @@ IMAGE_SRCS = [
     "src/layout.rs",
     "src/main.rs",
     "src/memory.rs",
+    "src/radio.rs",
     "src/stage1.rs",
 ]
 
