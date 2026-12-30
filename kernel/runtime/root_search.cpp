@@ -80,6 +80,7 @@ void start_addon() {
 }
 
 void start_flag_sites() {
+    static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
     auto *sites = static_cast<uint64_t *>(kpi_IOMallocData(KEPT_SITES * sizeof(uint64_t)));
     if (!sites) return;
     for (unsigned i = 0; i < KEPT_SITES; ++i) const_cast<volatile uint64_t *>(sites)[i] = 0;

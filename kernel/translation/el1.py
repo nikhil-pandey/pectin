@@ -11,7 +11,6 @@ import sys
 from pathlib import Path
 
 SRC = Path(__file__).resolve().parent
-EL1_BINDINGS = SRC.parents[1] / "crates/kernel-el1/native/el1_bindings.c"
 sys.path.insert(0, str(SRC.parents[1] / "tools"))
 from freestanding import build_archive, verify_code
 
@@ -183,13 +182,13 @@ def link(work: Path, sites: tuple[InterruptSite, ...]) -> Platform:
                        xnu_recover_fault=0xfffffe000a0a6020, xnu_unknown_fault=0xfffffe000a0a64e4)
     program = work / "platform.elf"
     binary = program.with_suffix(".bin")
-    # Keep the shared header helpers small enough for the coherency code
-    # that follows .support in the same 16 KiB reservation.
-    subprocess.run(["aarch64-elf-gcc", "-mcpu=cortex-a76", "-Os", "-Wall", "-Wextra",
-                    "-mgeneral-regs-only", "-ffixed-x18", "-ffreestanding", "-nostdlib", "-fno-pic",
-                    "-fno-stack-protector", "-fno-tree-loop-distribute-patterns", "-static", "-no-pie", "-Wl,--build-id=none",
+    # The Rust object and assembly share the 16 KiB reservation with the
+    # coherency code that patch.py links at the end of .support.
+    subprocess.run(["aarch64-elf-gcc", "-mcpu=cortex-a76", "-Wall", "-Wextra",
+                    "-mgeneral-regs-only", "-ffixed-x18", "-ffreestanding", "-nostdlib",
+                    "-fno-pic", "-static", "-no-pie", "-Wl,--build-id=none",
                     *[f"-Wl,--defsym={key}={value:#x}" for key, value in definitions.items()],
-                    "-I", SRC, "-T", SRC / "platform.ld", support_object(work), EL1_BINDINGS,
+                    "-T", SRC / "platform.ld", support_object(work),
                     SRC / "interrupts.S", SRC / "fast_path.S", SRC / "x86_float.S",
                     SRC / "complex_float.S", SRC / "unaligned.S", "-o", program], check=True)
     names = subprocess.check_output(["aarch64-elf-nm", "--defined-only", "--extern-only",

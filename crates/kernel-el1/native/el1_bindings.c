@@ -1,4 +1,4 @@
-// C linkage for the header-only operations shared with the host CPU suites.
+// Compile the C comparison's ABI checks alongside the CPU fixtures in tests/cpu/run.py.
 #include "gic.h"
 #include "kept_sites.h"
 #include "lanes.h"
@@ -8,7 +8,7 @@
 _Static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
 _Static_assert(PriorityMask == 1 && Acknowledge == 3 && Complete == 4 && Peek == 6 &&
                Enable == 0x100 / 4 && IdMask == 1023 && VirtualTimer == 27 && LastNormal == 1019,
-               "GIC registers in hardware.rs and interrupt IDs in irq.rs");
+               "GIC registers in gic.rs and hardware.rs and interrupt IDs in irq.rs");
 _Static_assert(Unsupported == 0 && XorThree == 1 && BitClearXor == 2 && RotateXor == 3 && XorRotate == 4 &&
                HashFirst == 5 && ScheduleSecond == 8 && sizeof(enum lane_op) == 4, "lane operation codes in the C comparison");
 _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_operands) == 8 &&
