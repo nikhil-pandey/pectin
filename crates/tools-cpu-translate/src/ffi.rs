@@ -2,23 +2,38 @@
 //! error as a short write, changing the converter's exit status.
 #![allow(unsafe_code, reason = "C linkage for stdio and process startup")]
 
-// SAFETY: native/host_abi.c uses size_t for byte counts and int for stream status. The
-// status calls use the process's standard streams and have no preconditions.
+use core::ffi::{c_int, c_void};
+
+// SAFETY: Darwin's _stdio.h maps stdin and stdout to __stdinp and __stdoutp.
+// Linux stdio.h exports the pointers under their C names. FILE stays opaque.
+// Both use size_t for element sizes and counts and int for stream status.
 unsafe extern "C" {
-    pub(super) safe fn a76_input_error() -> i32;
-    pub(super) safe fn a76_flush() -> i32;
-    fn a76_read(data: *mut u8, bytes: usize) -> usize;
-    fn a76_write(data: *const u8, bytes: usize) -> usize;
+    #[cfg_attr(target_os = "macos", link_name = "__stdinp")]
+    static mut stdin: *mut c_void;
+    #[cfg_attr(target_os = "macos", link_name = "__stdoutp")]
+    static mut stdout: *mut c_void;
+    fn fread(data: *mut c_void, size: usize, count: usize, stream: *mut c_void) -> usize;
+    fn fwrite(data: *const c_void, size: usize, count: usize, stream: *mut c_void) -> usize;
+    fn ferror(stream: *mut c_void) -> c_int;
+    fn fflush(stream: *mut c_void) -> c_int;
 }
 
 pub(super) fn read(buffer: &mut [u8]) -> usize {
-    // SAFETY: fread writes at most the borrowed byte count and retains no pointer.
-    unsafe { a76_read(buffer.as_mut_ptr(), buffer.len()) }
+    // SAFETY: The single-threaded converter never replaces or closes stdin.
+    // fread writes at most buffer.len() bytes and retains no slice pointer.
+    unsafe { fread(buffer.as_mut_ptr().cast(), 1, buffer.len(), stdin) }
 }
 
 pub(super) fn write(buffer: &[u8]) -> usize {
-    // SAFETY: fwrite reads the initialized slice synchronously without modifying it.
-    unsafe { a76_write(buffer.as_ptr(), buffer.len()) }
+    // SAFETY: The converter keeps stdout open and unchanged. fwrite reads
+    // only the initialized slice and retains no pointer to it.
+    unsafe { fwrite(buffer.as_ptr().cast(), 1, buffer.len(), stdout) }
+}
+
+pub(super) fn finish() -> i32 {
+    // SAFETY: Both streams remain live and exclusive to the converter.
+    // Preserve the input-error short circuit before the explicit flush.
+    unsafe { i32::from(ferror(stdin) != 0 || fflush(stdout) != 0) }
 }
 
 // Enter through libc to preserve the caller's SIGPIPE disposition. Rust's

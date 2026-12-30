@@ -14,8 +14,7 @@ fn convert() -> i32 {
     loop {
         let count = ffi::read(&mut buffer);
         if count == 0 {
-            let failed = ffi::a76_input_error() != 0 || ffi::a76_flush() != 0;
-            return i32::from(failed);
+            return ffi::finish();
         }
         // Reject a truncated final block before writing any of it.
         let (words, tail) = buffer[..count].as_chunks_mut::<4>();

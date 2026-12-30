@@ -73,6 +73,7 @@ NON_RUNTIME_SOURCES = {
     "crates/kernel-el2/src": {"host.rs"},
     "crates/kernel-keystore/src/journal": {"tests.rs"},
     "crates/platform-rp1/src/firmware/header": {"tests.rs"},
+    "crates/tools-cpu-translate/native": {"host_abi.c"},
     "crates/tools-device-tree/src/tree": {"tests.rs"},
     "crates/tools-device-tree/src/usb": {"tests.rs"},
     "crates/tools-image-builder/src": {"tests.rs"},
