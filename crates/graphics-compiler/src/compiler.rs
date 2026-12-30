@@ -4,6 +4,7 @@
 pub(crate) mod dispatch;
 pub(crate) mod pipeline;
 pub(crate) mod prepare;
+pub(crate) mod tile;
 pub(crate) mod variant;
 
 use core::array::from_fn;

@@ -7802,6 +7802,29 @@ static PectinV3DComputeCommandEncoder *rv_tile_ce(PectinV3DComputeCommandEncoder
     }
     return *slot;
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-compiler/native/tile_pass.h"
+
+struct rv_tile_targets {
+    PectinV3DRenderPipelineState *pipeline;
+    PectinV3DTexture *const *textures;
+    const NSUInteger *levels, *images;
+};
+
+// Rust has checked the encoder's attachment count and the pipeline's target
+// mask. Read the retained texture's fields without messaging the encoder.
+static struct pectin_tile_attachment rv_tile_target(const void *context, uint32_t index) {
+    const struct rv_tile_targets *targets = context;
+    PectinV3DTexture *texture = targets->textures[index];
+    if (!texture) return (struct pectin_tile_attachment){0};
+    return (struct pectin_tile_attachment){
+        .level = targets->levels ? targets->levels[index] : 0,
+        .image = targets->images ? targets->images[index] : 0,
+        .format = texture->_pixelFormat, .expected = targets->pipeline->_rvTilePf[index], .present = true,
+    };
+}
+#endif
+
 /* -dispatchThreadsPerTile: once the pass's draws so far are in the attachments' memory: one
  * threadgroup of 'tpt' threads per tw x th tile of the w x h render area, the attachments of the
  * tile memory's render targets at MFCS_TILE_RT_SLOT (rts[i] = colour attachment i, of mipmap level
@@ -7814,6 +7837,7 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
     struct mfcs_pipeline *mp = cs ? (struct mfcs_pipeline *)cs->_mfcs : NULL;
     if (!mp) { snprintf(why, whyLen, "dispatchThreadsPerTile: the pipeline state is not a tile render pipeline"); return NO; }
     const char *fn = cs->_fnName ? [cs->_fnName UTF8String] : "?";
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const uint32_t mask = mfcs_pipeline_tile_rt_mask(mp);
     const NSUInteger maxT = mfcs_pipeline_max_threads(mp);
     if (!w || !h) { snprintf(why, whyLen, "dispatchThreadsPerTile %s: the pass has no render area", fn); return NO; }
@@ -7877,6 +7901,36 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
         [ce setTexture:saved[i] atIndex:MFCS_TILE_RT_SLOT(i)];
         if (saved[i]) [saved[i] release];
     }
+#else
+    const struct rv_tile_targets targets = {pso, rts, lvls, imgs};
+    const struct pectin_tile_dispatch request = {
+        .threads = {tpt.width, tpt.height, tpt.depth}, .width = w, .height = h,
+        .tile_width = tw, .tile_height = th, .attachments = nrts, .match_tile = pso->_rvTileTgMatch,
+    };
+    struct pectin_tile_plan plan;
+    struct pectin_tile_reason reason;
+    if (!mfcs_pipeline_tile_plan(mp, request, &targets, rv_tile_target, &plan, &reason)) {
+        snprintf(why, whyLen, "dispatchThreadsPerTile %s: %s", fn, reason.text);
+        return NO;
+    }
+    PectinV3DTexture *saved[MFRP_MAX_RTS] = { nil };
+    for (unsigned i = 0; i < plan.count; ++i) {
+        const struct pectin_tile_binding b = plan.bindings[i];
+        saved[i] = ce->_boundTexs[b.slot];
+        if (saved[i]) [saved[i] retain];
+        [ce setTexture:rts[b.target] atIndex:b.slot];
+    }
+    [ce setComputePipelineState:cs];
+    [ce setImageblockWidth:tw height:th];
+    PectinV3DCommandBuffer *cb = ce->_cb;
+    const int hadErr = cb && cb->_rvErr[0];
+    const MTLSize groups = {plan.groups[0], plan.groups[1], 1};
+    [ce dispatchThreadgroups:groups threadsPerThreadgroup:tpt];
+    for (unsigned i = 0; i < plan.count; ++i) {
+        [ce setTexture:saved[i] atIndex:plan.bindings[i].slot];
+        if (saved[i]) [saved[i] release];
+    }
+#endif
     return !(cb && cb->_rvErr[0] && !hadErr);
 }
 #define RV_TILE_SETTERS \
@@ -7901,9 +7955,16 @@ static BOOL rv_tile_dispatch(PectinV3DComputeCommandEncoder *ce, PectinV3DRender
 } \
 - (void)setThreadgroupMemoryLength:(NSUInteger)len offset:(NSUInteger)off atIndex:(NSUInteger)i { \
     (void)off; [[self rvTileCE] setThreadgroupMemoryLength:len atIndex:i]; \
-} \
+}
+#ifdef PECTIN_METAL_RENDER_REFERENCE
+#define RV_TILE_DIMENSIONS \
 - (NSUInteger)tileWidth { return _tileW ? _tileW : 32u; } \
 - (NSUInteger)tileHeight { return _tileH ? _tileH : 32u; }
+#else
+#define RV_TILE_DIMENSIONS \
+- (NSUInteger)tileWidth { return pectin_cs_tile_start(_tileW, _tileH, NULL).width; } \
+- (NSUInteger)tileHeight { return pectin_cs_tile_start(_tileW, _tileH, NULL).height; }
+#endif
 static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, NSUInteger pt,
                            NSUInteger vstart, NSUInteger cnt, BOOL indexed, id ibObj, NSUInteger ibo,
                            NSUInteger it, NSInteger bv, BOOL dynamicShader, const uint8_t *config, NSUInteger configLength);
@@ -9379,16 +9440,27 @@ PECTIN_RESOLVE_FALLBACK
     pectin_assign_retained((id *)&_pso, pso, "PectinV3DRenderPipelineState");
 }
 RV_TILE_SETTERS
+RV_TILE_DIMENSIONS
 /* the tile function on colour attachment 0 once what the encoder drew so far is in its memory */
 - (void)dispatchThreadsPerTile:(MTLSize)tpt {
     char why[400];
     why[0] = 0;
     if (!_cb) return;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
+    const uint32_t tw = _tileW ? _tileW : 32u, th = _tileH ? _tileH : 32u;
     if (!_tilePso) {
         snprintf(why, sizeof(why), "dispatchThreadsPerTile: without a tile render pipeline state");
     } else if (!_colorTex) {
         snprintf(why, sizeof(why), "dispatchThreadsPerTile: the pass has no colour attachment");
     } else {
+#else
+    const struct pectin_tile_pass pass = { .pipeline = _tilePso != nil, .color = _colorTex != nil };
+    const struct pectin_tile_start start = pectin_cs_tile_start(_tileW, _tileH, &pass);
+    const uint32_t tw = start.width, th = start.height;
+    if (start.error) {
+        snprintf(why, sizeof(why), "%s", start.error);
+    } else {
+#endif
         rv_ws_air_pass_end(self);   /* the AIR draws so far */
         mfrp_desktop_barrier();
         mfws_flush();               /* and the hand paths' queued draws */
@@ -9406,14 +9478,14 @@ RV_TILE_SETTERS
         PectinV3DTexture *rt0[1] = { _colorTex };
         rv_tex_damage_all(_colorTex);
         if (rv_tile_dispatch([self rvTileCE], _tilePso, rt0, NULL, NULL, 1, (uint32_t)_colorTex->_width,
-                             (uint32_t)_colorTex->_height, _tileW ? _tileW : 32u, _tileH ? _tileH : 32u, tpt, why, sizeof(why))) {
+                             (uint32_t)_colorTex->_height, tw, th, tpt, why, sizeof(why))) {
             static int sLogs = 0;
             if (sLogs < 8) {
                 ++sLogs;
                 rv_ws_air_log("tile dispatch %s on %lux%lu pf=%lu: %lux%lu threads per %ux%u tile",
                               _tilePso->_fragName ? [_tilePso->_fragName UTF8String] : "?", (unsigned long)_colorTex->_width,
                               (unsigned long)_colorTex->_height, (unsigned long)_colorTex->_pixelFormat,
-                              (unsigned long)tpt.width, (unsigned long)tpt.height, _tileW ? _tileW : 32u, _tileH ? _tileH : 32u);
+                              (unsigned long)tpt.width, (unsigned long)tpt.height, tw, th);
             }
             return;
         }
@@ -11052,11 +11124,14 @@ static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, P
     if (_tileCE) { [_tileCE release]; _tileCE = nil; }
 }
 RV_TILE_SETTERS
+RV_TILE_DIMENSIONS
 /* The tile function runs on the attachments in memory: the pass so far is run (its draws land),
  * then the kernel (rv_tile_dispatch), then the pass continues on what is there (load actions
  * Load). The tile kernel only binds colour attachments. */
 - (void)dispatchThreadsPerTile:(MTLSize)tpt {
     if (_failed || _ended) return;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
+    const uint32_t tw = _tileW ? _tileW : 32u, th = _tileH ? _tileH : 32u;
     if (!_tilePso) { [self rvFail:"dispatchThreadsPerTile: without a tile render pipeline state"]; return; }
     if (_pd.depth.pixel_format || _pd.stencil.pixel_format) {
         [self rvFail:"dispatchThreadsPerTile: depth/stencil attachments are unsupported"];
@@ -11071,18 +11146,32 @@ RV_TILE_SETTERS
                      "attachment here)"];
         return;
     }
+#else
+    struct pectin_tile_pass pass = {
+        .samples = _pd.samples, .layers = _pd.layers, .pipeline = _tilePso != nil, .color = true,
+        .depth = _pd.depth.pixel_format != 0, .stencil = _pd.stencil.pixel_format != 0,
+    };
+    for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) pass.formats[i] = _pd.color[i].pixel_format;
+    const struct pectin_tile_start start = pectin_cs_tile_start(_tileW, _tileH, &pass);
+    if (start.error) { [self rvFail:start.error]; return; }
+    const uint32_t tw = start.width, th = start.height;
+#endif
     if (![self rvRunPass]) return;
     char why[400];
     for (unsigned i = 0; i < MFRP_MAX_RTS; ++i) rv_tex_damage_all(_colorTexs[i]);
     if (!rv_tile_dispatch([self rvTileCE], _tilePso, _colorTexs, _colorLvl, _colorImg, MFRP_MAX_RTS, _rtW, _rtH,
-                          _tileW ? _tileW : 32u, _tileH ? _tileH : 32u, tpt, why, sizeof(why))) {
+                          tw, th, tpt, why, sizeof(why))) {
         if (why[0]) [self rvFail:why];
         else _failed = YES;   /* the command buffer has the reason */
         return;
     }
     struct mfrp_pass_desc pd = _pd;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (unsigned i = 0; i < MFRP_MAX_RTS; ++i)
         if (pd.color[i].pixel_format) pd.color[i].load = 1;   /* MTLLoadActionLoad */
+#else
+    for (unsigned i = 0; i < start.count; ++i) pd.color[start.resume[i]].load = 1;   /* MTLLoadActionLoad */
+#endif
     char err[360];
     _pass = mfrp_pass_begin(&pd, err, sizeof(err));
     if (_pass) mfrp_pass_set_prepare_split(_pass, rv_mirror_prepare_render, &_mir);

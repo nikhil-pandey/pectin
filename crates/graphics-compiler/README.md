@@ -36,6 +36,13 @@ and eight bytes per imageblock pixel. AIR pipelines use width 16. A descriptor l
 runnable group, which can exceed the advertised size for subgroup kernels. Compiled imageblocks use dispatch's
 wrapping 32-bit alignment, matching the original `~15u` mask even for wider Metal dimensions.
 
+[Tile dispatch](src/compiler/tile.rs) checks pass compatibility before either encoder flushes its draws. Only
+the single-attachment encoder requires color attachment zero at this point. The application encoder keeps its
+attachment formats for the entire pass, so Rust can identify all colors to reload when the pass resumes.
+After the flush, Rust checks the kernel's thread dimensions and requests only the attachments named by its
+target mask. The [reader](native/tile_pass.h) copies retained texture fields without messaging the encoder.
+Objective-C saves the selected texture slots, dispatches the kernel and restores them in the same order.
+
 [Binding](src/compiler_ffi/bindings.rs) starts after all boxes compile. The first variant supplies the
 common sampler and texture fields. Rust clears the parameter area and initializes the
 [V3D dispatch](../graphics-v3d/src/compute_ffi.rs) under the compiler lock. A nonempty `setBytes` upload

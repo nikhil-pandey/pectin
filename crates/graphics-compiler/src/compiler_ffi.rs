@@ -8,6 +8,7 @@ mod bindings;
 mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
+mod tile;
 
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};

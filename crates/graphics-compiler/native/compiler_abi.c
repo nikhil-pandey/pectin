@@ -8,6 +8,7 @@
 #include "mfcs_render.h"
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
+#include "tile_pass.h"
 
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -583,6 +584,13 @@ struct mfcs_properties
 mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t width, size_t height)
 {
    return pectin_cs_properties(p ? &p->usage : NULL, p ? p->info.imageblock_pixel_bytes : 0, requested, width, height);
+}
+
+bool
+mfcs_pipeline_tile_plan(const struct mfcs_pipeline *p, struct pectin_tile_dispatch request, const void *context,
+                        pectin_tile_reader read, struct pectin_tile_plan *plan, struct pectin_tile_reason *reason)
+{
+   return pectin_cs_tile_plan(&p->usage, p->info.tile_rt_mask, request, context, read, plan, reason);
 }
 
 uint32_t
