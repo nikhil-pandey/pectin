@@ -3,7 +3,7 @@
 use crate::context::Context;
 use crate::float::Operands;
 use crate::hardware::El1;
-use crate::instructions::VectorOp;
+use crate::lanes::VectorOp;
 use crate::memory::{self, Fault};
 use crate::{arithmetic, complex, float, unaligned};
 use pectin_kernel_a76::Space;

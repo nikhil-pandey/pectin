@@ -1,16 +1,12 @@
-//! Operand snapshots and native instruction helpers shared with the CPU suites.
-#![allow(
-    unsafe_code,
-    reason = "C instruction helpers and native floating-point assembly"
-)]
+//! Operand snapshots for native floating-point assembly.
+#![allow(unsafe_code, reason = "native floating-point assembly")]
 
 use crate::float::{Operands, Vector};
 use crate::hardware::Masked;
 use crate::{complex, float};
 
-// SAFETY: el1_bindings.c takes the declared integer widths. x86_float.S
-// and complex_float.S use the AArch64 C ABI and 16-byte snapshots. None
-// of these helpers retain pointers.
+// SAFETY: x86_float.S and complex_float.S use the AArch64 C ABI and
+// 16-byte snapshots. Neither helper retains pointers.
 unsafe extern "C" {
     fn x86_run(operation: u32, wide: u32, values: &mut Vector, fpcr: u32) -> u32;
     fn vector_run(
@@ -21,9 +17,6 @@ unsafe extern "C" {
         m: &Vector,
         fpcr: u32,
     ) -> u32;
-    safe fn el1_vector_op(word: u32) -> u32;
-    fn el1_sha512_result(op: u32, d: &Vector, n: &Vector, m: &Vector, result: &mut Vector);
-    fn el1_lane_result(op: u32, n: u64, m: u64, a: u64, rotate: u32) -> u64;
 }
 
 impl Masked {
@@ -49,36 +42,5 @@ impl Masked {
                 unsafe { x86_run(operation, wide, values, control) }
             },
         )
-    }
-}
-
-// enum lane_op from lanes.h. Keep the original discriminant private so that
-// neither helper can receive an incompatible operation from safe Rust.
-pub struct VectorOp(u32);
-
-impl VectorOp {
-    pub fn decode(word: u32) -> Option<Self> {
-        let op = el1_vector_op(word);
-        (1..=8).contains(&op).then_some(Self(op))
-    }
-
-    pub fn third_register(&self, word: u32) -> Option<u32> {
-        match self.0 {
-            1 | 2 => Some(word >> 10), // XorThree or BitClearXor
-            3 | 4 => None,
-            _ => Some(word), // whole-register operations also read the destination
-        }
-    }
-
-    pub fn result(self, n: Vector, m: Vector, a: Vector, shift: u32) -> Vector {
-        if self.0 >= 5 {
-            let mut result = [0; 2];
-            // SAFETY: Only whole-register operations reach this helper.
-            // The inputs are snapshots and the output is distinct.
-            unsafe { el1_sha512_result(self.0, &a, &n, &m, &mut result) };
-            return result;
-        }
-        // SAFETY: lanes.h accepts these four operations and a six-bit rotation.
-        core::array::from_fn(|i| unsafe { el1_lane_result(self.0, n[i], m[i], a[i], shift & 63) })
     }
 }

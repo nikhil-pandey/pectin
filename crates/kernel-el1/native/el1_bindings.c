@@ -10,24 +10,11 @@ _Static_assert(PriorityMask == 1 && Acknowledge == 3 && Complete == 4 && Peek ==
                Enable == 0x100 / 4 && IdMask == 1023 && VirtualTimer == 27 && LastNormal == 1019,
                "GIC registers in hardware.rs and interrupt IDs in irq.rs");
 _Static_assert(Unsupported == 0 && XorThree == 1 && BitClearXor == 2 && RotateXor == 3 && XorRotate == 4 &&
-               HashFirst == 5 && ScheduleSecond == 8 && sizeof(enum lane_op) == 4, "lane operations in instructions.rs");
+               HashFirst == 5 && ScheduleSecond == 8 && sizeof(enum lane_op) == 4, "lane operation codes in the C comparison");
 _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_operands) == 8 &&
                offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
                ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
                "float operands in fast_path.S and float.rs");
-
-enum lane_op el1_vector_op(uint32_t word) {
-    return vector_op(word);
-}
-
-void el1_sha512_result(enum lane_op op, const uint64_t d[2], const uint64_t n[2],
-                       const uint64_t m[2], uint64_t result[2]) {
-    sha512_result(op, d, n, m, result);
-}
-
-uint64_t el1_lane_result(enum lane_op op, uint64_t n, uint64_t m, uint64_t a, unsigned rotate) {
-    return lane_result(op, n, m, a, rotate);
-}
 
 void el1_gic_shared(RegisterBank distributor, unsigned lines) {
     gic_shared(distributor, lines);

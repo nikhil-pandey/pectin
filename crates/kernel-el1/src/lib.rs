@@ -13,6 +13,8 @@ mod complex;
 mod float;
 mod irq;
 mod scalar;
+#[cfg(test)]
+mod tests;
 
 // Hosted workloads exercise the same value-only decisions without linking
 // XNU's entry points, privileged instructions or assembly bindings.
@@ -35,6 +37,8 @@ mod hardware;
 mod instructions;
 #[cfg(target_os = "none")]
 mod kept_sites;
+#[cfg(any(test, target_os = "none"))]
+mod lanes;
 #[cfg(target_os = "none")]
 mod memory;
 #[cfg(target_os = "none")]

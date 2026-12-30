@@ -1,42 +1,55 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+EL1_SRCS = [
+    "src/arithmetic.rs",
+    "src/complex.rs",
+    "src/context.rs",
+    "src/controller.rs",
+    "src/entry.rs",
+    "src/flag_sites.rs",
+    "src/float.rs",
+    "src/hardware.rs",
+    "src/host.rs",
+    "src/instructions.rs",
+    "src/irq.rs",
+    "src/kept_sites.rs",
+    "src/lanes.rs",
+    "src/lib.rs",
+    "src/memory.rs",
+    "src/scalar.rs",
+    "src/shim.rs",
+    "src/unaligned.rs",
+    "src/user_access.rs",
+]
 
 rust_static_library(
     name = "kernel-el1",
-    srcs = [
-        "src/arithmetic.rs",
-        "src/complex.rs",
-        "src/context.rs",
-        "src/controller.rs",
-        "src/entry.rs",
-        "src/flag_sites.rs",
-        "src/float.rs",
-        "src/hardware.rs",
-        "src/host.rs",
-        "src/instructions.rs",
-        "src/irq.rs",
-        "src/kept_sites.rs",
-        "src/lib.rs",
-        "src/memory.rs",
-        "src/scalar.rs",
-        "src/shim.rs",
-        "src/unaligned.rs",
-        "src/user_access.rs",
-    ],
+    srcs = EL1_SRCS,
     crate_name = "pectin_kernel_el1",
     edition = "2024",
     visibility = ["//tests/cpu:__pkg__"],
     deps = ["//crates/kernel-a76"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = EL1_SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//crates/kernel-a76:__pkg__"],
+    deps = ["//crates/kernel-a76"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-el1"],
+    targets = [":kernel-el1", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-el1"],
+    targets = [":kernel-el1", ":unit"],
 )
 
 test_suite(
@@ -44,6 +57,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/cpu:arithmetic_c",
         "//tests/cpu:arithmetic_rust",
         "//tests/cpu:complex_float_c",
