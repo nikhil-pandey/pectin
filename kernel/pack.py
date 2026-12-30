@@ -221,8 +221,11 @@ def main():
     print(f"[pectin:pack] Bluetooth HCD: PA={BT_HCD_PA:#x}, bytes={len(hcd_payload)}, "
           f"CRC32={hcd_crc:08x}")
     wifi_payload, wifi_descriptor = b"", b""
+    # A surrogateescaped argv byte was a non-whitespace character in str.split().
+    # Use '?' only for this option scan. Encode the original boot arguments strictly below.
+    options = (args.extra_args or "").encode(errors="replace")
     wifi_radio, hevc_irq, wifi_irq = radio_data(
-        tool, "options", (args.extra_args or "").encode(), str(args.wifi_firmware_dir is not None).lower())
+        tool, "options", options, str(args.wifi_firmware_dir is not None).lower())
     if args.wifi_firmware_dir is not None:
         wifi_payload, wifi_descriptor = load_wifi_firmware(tool, args.wifi_firmware_dir, wifi_radio)
         wifi_crc = struct.unpack_from("<I", wifi_descriptor, 28)[0]
