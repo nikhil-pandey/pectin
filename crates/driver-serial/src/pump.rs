@@ -2,6 +2,8 @@
 //! The active port and both queues stay locked throughout the call.
 #![forbid(unsafe_code)]
 
+use pectin_driver_serial_stream::state::RX_ENABLE;
+
 use crate::queue::{CAPACITY, Flow, Queue, transmitting};
 
 const DATA: u32 = 0;
@@ -10,7 +12,6 @@ const FLAGS: u32 = 0x18;
 const INTERRUPT_MASK: u32 = 0x38;
 const RX_EMPTY: u32 = 16;
 const TX_FULL: u32 = 32;
-const RX_ENABLE: u32 = 0x0040_0000;
 const RX_STOP: u32 = 16;
 
 pub trait Registers {

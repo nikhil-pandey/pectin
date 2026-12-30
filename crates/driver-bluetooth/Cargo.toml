@@ -9,4 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-driver-serial-stream = { path = "../driver-serial-stream" }
 pectin-platform-firmware = { path = "../platform-firmware" }

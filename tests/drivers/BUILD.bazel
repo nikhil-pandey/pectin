@@ -147,7 +147,10 @@ _HEADER_DRIVERS = [
             "-Idrivers/spi",
         ],
         local_defines = ["PECTIN_RUST_HEADER"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
-        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS] + ["//crates/driver-i2c-timing:__pkg__"],
+        visibility = [driver + ":__pkg__" for driver in _HEADER_DRIVERS] + [
+            "//crates/driver-i2c-timing:__pkg__",
+            "//crates/driver-serial-stream:__pkg__",
+        ],
         deps = _HEADER_DRIVERS if implementation == "rust" else [],
     )
     for implementation, headers in [
@@ -555,7 +558,10 @@ _BLUETOOTH_PORT_COPTS = [
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
         # The driver compiles its ARM64 hypervisor call even with the mock kernel.
         target_compatible_with = ["@platforms//cpu:aarch64"] if suite == "port" else [],
-        visibility = ["//crates/driver-bluetooth:__pkg__"],
+        visibility = [
+            "//crates/driver-bluetooth:__pkg__",
+            "//crates/driver-serial-stream:__pkg__",
+        ],
         # Only the full port uses the shared radio firmware reader.
         deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []) + (
             ["//crates/driver-wifi"] if suite == "port" and implementation == "rust" else []

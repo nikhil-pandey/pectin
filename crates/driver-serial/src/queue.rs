@@ -2,10 +2,11 @@
 //! The caller checks available space or data before each operation.
 #![forbid(unsafe_code)]
 
+use pectin_driver_serial_stream::state::TX_ENABLE;
+
 pub const CAPACITY: u32 = 4096;
 const TX_STOP: u32 = 8;
 const ANY_RESTART: u32 = 0x400;
-const TX_ENABLE: u32 = 0x2000_0000;
 
 #[repr(C)]
 pub struct Cursor {

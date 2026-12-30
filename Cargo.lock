@@ -179,6 +179,7 @@ version = "0.1.0"
 name = "pectin-driver-bluetooth"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-serial-stream",
  "pectin-platform-firmware",
 ]
 
@@ -269,6 +270,13 @@ dependencies = [
 
 [[package]]
 name = "pectin-driver-serial"
+version = "0.1.0"
+dependencies = [
+ "pectin-driver-serial-stream",
+]
+
+[[package]]
+name = "pectin-driver-serial-stream"
 version = "0.1.0"
 
 [[package]]

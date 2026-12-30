@@ -6,15 +6,10 @@ use crate::h4::{self, BlueToolCommand, ChipReports, H4Commands, H4Receive};
 use crate::ring::{RX, Ring, TX};
 use core::mem::MaybeUninit;
 
-const RX_EMPTY: u32 = 0x0008_0000;
-const RX_HIGH: u32 = 0x0002_0000;
-const RX_FULL: u32 = 0x0001_0000;
-const RX_EVENT: u32 = 0x0010_0000;
-const TX_EMPTY: u32 = 0x0400_0000;
-const TX_LOW: u32 = 0x0200_0000;
-const TX_HIGH: u32 = 0x0100_0000;
-const TX_FULL: u32 = 0x0080_0000;
-const TX_BUSY: u32 = 0x1000_0000;
+use pectin_driver_serial_stream::state::{
+    RX_EMPTY, RX_EVENT, RX_FULL, RX_HIGH, TX_BUSY, TX_EMPTY, TX_FULL, TX_HIGH, TX_LOW,
+};
+
 const RX_READY: u32 = 1;
 const TX_READY: u32 = 0x20;
 const HEADROOM: u32 = 260;

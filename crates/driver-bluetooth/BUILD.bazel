@@ -23,7 +23,10 @@ rust_static_library(
     srcs = BLUETOOTH_SRCS,
     crate_name = "pectin_driver_bluetooth",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/driver-serial-stream",
+        "//crates/platform-firmware",
+    ],
     visibility = [
         "//tests/drivers:__pkg__",
         "//tests/wifi:__pkg__",
@@ -36,7 +39,10 @@ rust_test(
     srcs = BLUETOOTH_SRCS + ["src/hcd/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/driver-serial-stream",
+        "//crates/platform-firmware",
+    ],
 )
 
 rust_clippy_test(

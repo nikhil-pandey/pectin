@@ -1,0 +1,35 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+rust_library(
+    name = "driver-serial-stream",
+    srcs = ["src/lib.rs"],
+    crate_name = "pectin_driver_serial_stream",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-bluetooth:__pkg__",
+        "//crates/driver-serial:__pkg__",
+    ],
+)
+
+rust_clippy_test(
+    name = "clippy",
+    targets = [":driver-serial-stream"],
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    targets = [":driver-serial-stream"],
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+        "//tests/drivers:bluetooth_port_cpp",
+        "//tests/drivers:bluetooth_port_rust",
+        "//tests/drivers:header_cpp",
+        "//tests/drivers:header_rust",
+    ],
+)
