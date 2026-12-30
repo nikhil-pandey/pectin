@@ -48,12 +48,14 @@ jobs:
             //crates/driver-camera //crates/driver-display \
             //crates/driver-ethernet //crates/driver-gpio //crates/driver-gpu //crates/driver-hevc \
             //crates/driver-i2c //crates/driver-i2c-timing //crates/driver-nvme //crates/driver-nvram //crates/driver-power \
-            //crates/driver-rtc //crates/driver-sdhci //crates/driver-sensors //crates/driver-serial \
+            //crates/driver-rtc //crates/driver-sdhci //crates/driver-sensors \
+            //crates/driver-serial //crates/driver-serial-stream \
             //crates/driver-spi //crates/driver-storage //crates/driver-usb //crates/driver-wifi \
             //crates/hevc-layout //crates/hevc-registers \
             //crates/kernel-a76 //crates/kernel-el1 //crates/kernel-el2 //crates/kernel-io-pages //crates/kernel-iokit \
             //crates/kernel-keystore //crates/kernel-runtime //crates/platform-bcm2712 //crates/platform-firmware \
-            //crates/platform-mailbox //crates/platform-pcie //crates/platform-rp1 //crates/rosetta-hook
+            //crates/platform-mailbox //crates/platform-mailbox-channel \
+            //crates/platform-pcie //crates/platform-rp1 //crates/rosetta-hook
 
   rust-trusted:
     name: Trusted Rust parity (${{ matrix.os }})
