@@ -4,11 +4,28 @@
     reason = "Native clock policy symbols and IORegistry buffers"
 )]
 
+use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::dvfs::reporting::{Readings, Schedule, Summary, TEXT_BYTES};
 use crate::dvfs::{self, Load, MAX_CPUS, MAX_LEVELS, OperatingPoint, Params, State, Table};
 
 const _: () = {
+    assert!(size_of::<Schedule>() == 40 && align_of::<Schedule>() == 8);
+    assert!(offset_of!(Schedule, period_ns) == 0 && offset_of!(Schedule, next_pmic) == 8);
+    assert!(offset_of!(Schedule, next_publish) == 16 && offset_of!(Schedule, next_summary) == 24);
+    assert!(offset_of!(Schedule, sleep_ms) == 32 && offset_of!(Schedule, sample_rails) == 36);
+    assert!(offset_of!(Schedule, publish) == 37 && offset_of!(Schedule, summarize) == 38);
+    assert!(size_of::<Readings>() == 32 && align_of::<Readings>() == 8);
+    assert!(offset_of!(Readings, core_uv) == 0 && offset_of!(Readings, core_ua) == 8);
+    assert!(offset_of!(Readings, arm_hz) == 16 && offset_of!(Readings, measured_hz) == 20);
+    assert!(offset_of!(Readings, milli_c) == 24 && offset_of!(Readings, paired) == 28);
+    assert!(size_of::<Summary>() == 56 && align_of::<Summary>() == 8);
+    assert!(offset_of!(Summary, average) == 0 && offset_of!(Summary, average_tenth) == 8);
+    assert!(offset_of!(Summary, core_uv) == 16 && offset_of!(Summary, core_ua) == 24);
+    assert!(offset_of!(Summary, arm_mhz) == 32 && offset_of!(Summary, measured_mhz) == 36);
+    assert!(offset_of!(Summary, peak) == 40 && offset_of!(Summary, peak_tenth) == 44);
+    assert!(offset_of!(Summary, degrees) == 48 && offset_of!(Summary, degree_tenth) == 52);
     assert!(size_of::<Table>() == 132 && align_of::<Table>() == 4 && offset_of!(Table, hz) == 4);
     assert!(size_of::<Params>() == 12 && align_of::<Params>() == 4);
     assert!(offset_of!(Params, down_factor) == 4 && offset_of!(Params, target_permille) == 8);
@@ -22,6 +39,54 @@ const _: () = {
     assert!(offset_of!(Load, weighted) == 40 && offset_of!(Load, ms) == 48);
     assert!(offset_of!(Load, peak) == 56);
 };
+
+// SAFETY: The initial schedule and all clock readings cross by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_dvfs_reporting(
+    now: u64,
+    period_s: u32,
+    enabled: bool,
+    sample_ms: u32,
+    multiplier: u32,
+) -> Schedule {
+    Schedule::start(now, period_s, enabled, sample_ms, multiplier)
+}
+
+/// # Safety
+/// Exclusively lend the schedule returned by pectin_dvfs_reporting.
+// SAFETY: The governor thread owns the initialized local schedule.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_dvfs_tick(
+    schedule: &mut Schedule,
+    now: u64,
+    enabled: bool,
+    sample_ms: u32,
+    multiplier: u32,
+) {
+    schedule.tick(now, enabled, sample_ms, multiplier);
+}
+
+/// # Safety
+/// Supply disjoint, initialized counters, table and readings. Exclusively
+/// lend the load window and full text buffer. The logger must return
+/// synchronously without reentry or unwinding and may only read the
+/// supplied summary and terminated text through return.
+// SAFETY: The native governor thread owns the reporting window and buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_dvfs_summary(
+    table: &Table,
+    load: &mut Load,
+    times: &[u64; MAX_LEVELS],
+    readings: &Readings,
+    text: &mut [MaybeUninit<u8>; TEXT_BYTES],
+    log: unsafe extern "C" fn(&Summary, *const c_char),
+) {
+    load.summarize(table, times, readings, text, |summary, text| {
+        // SAFETY: Table::format_time initializes through the terminator in
+        // this nonempty buffer. The logger retains neither borrow.
+        unsafe { log(summary, text.as_ptr().cast()) }
+    });
+}
 
 // SAFETY: Two u32 parameters and the layout-checked result are passed by value.
 #[unsafe(no_mangle)]

@@ -15,6 +15,7 @@ POWER_SRCS = [
     "src/button.rs",
     "src/button_ffi.rs",
     "src/dvfs.rs",
+    "src/dvfs/reporting.rs",
     "src/dvfs_ffi.rs",
     "src/led.rs",
     "src/led_ffi.rs",

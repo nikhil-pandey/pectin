@@ -3,6 +3,18 @@
 This crate supplies the [CPU governor](src/dvfs.rs), [PMIC telemetry](src/pmic.rs), [ACT LED](src/led.rs)
 and [power button](src/button.rs) policies. Native drivers own the hardware registers, locks and IOKit services.
 
+## CPU reporting
+
+The [governor thread](../../platform/bcm2712/vc_mailbox.cpp) owns the [report schedule](src/dvfs/reporting.rs)
+and uses the timestamp sampled immediately after waking for all deadlines. A rail sample requests publication
+on the same wakeup. The thread samples the rails first, publishes to IORegistry next and logs the summary
+last when all three are due. A disabled governor continues to wake every two seconds.
+
+The [reporting interface](native/dvfs_policy.hpp) lends a fixed residency buffer and the current load window
+for one synchronous summary. Rust calls the same time-in-state formatter used for IORegistry. The native
+logger borrows the text and readings until it returns. Only then does Rust clear the load totals and peak.
+Firmware reads, sleep timing and the resulting reports still need verification on the Pi.
+
 ## Power button
 
 The [HID service](../../drivers/power/pwrbtn_bcm2712.cpp) reads the boot mode before touching hardware.

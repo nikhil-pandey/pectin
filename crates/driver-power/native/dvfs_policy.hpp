@@ -40,7 +40,48 @@ static_assert(sizeof(Load) == 64 && alignof(Load) == 8);
 static_assert(offsetof(Load, prev_idle) == 0 && offsetof(Load, prev_sample_ns) == 32);
 static_assert(offsetof(Load, weighted) == 40 && offsetof(Load, ms) == 48 && offsetof(Load, peak) == 56);
 
+// Local to the governor thread. A poll may request all three operations
+// together. Sample the rails before publication and summarize last.
+struct Schedule {
+    uint64_t period_ns, next_pmic, next_publish, next_summary;
+    uint32_t sleep_ms;
+    bool sample_rails, publish, summarize;
+};
+struct Readings {
+    uint64_t core_uv, core_ua;
+    uint32_t arm_hz, measured_hz, milli_c;
+    bool paired;
+};
+struct Summary {
+    uint64_t average, average_tenth, core_uv, core_ua;
+    uint32_t arm_mhz, measured_mhz, peak, peak_tenth, degrees, degree_tenth;
+};
+
+static_assert(sizeof(Schedule) == 40 && alignof(Schedule) == 8);
+static_assert(offsetof(Schedule, period_ns) == 0 && offsetof(Schedule, next_pmic) == 8);
+static_assert(offsetof(Schedule, next_publish) == 16 && offsetof(Schedule, next_summary) == 24);
+static_assert(offsetof(Schedule, sleep_ms) == 32 && offsetof(Schedule, sample_rails) == 36);
+static_assert(offsetof(Schedule, publish) == 37 && offsetof(Schedule, summarize) == 38);
+static_assert(sizeof(Readings) == 32 && alignof(Readings) == 8);
+static_assert(offsetof(Readings, core_uv) == 0 && offsetof(Readings, core_ua) == 8);
+static_assert(offsetof(Readings, arm_hz) == 16 && offsetof(Readings, measured_hz) == 20);
+static_assert(offsetof(Readings, milli_c) == 24 && offsetof(Readings, paired) == 28);
+static_assert(sizeof(Summary) == 56 && alignof(Summary) == 8);
+static_assert(offsetof(Summary, average) == 0 && offsetof(Summary, average_tenth) == 8);
+static_assert(offsetof(Summary, core_uv) == 16 && offsetof(Summary, core_ua) == 24);
+static_assert(offsetof(Summary, arm_mhz) == 32 && offsetof(Summary, measured_mhz) == 36);
+static_assert(offsetof(Summary, peak) == 40 && offsetof(Summary, peak_tenth) == 44);
+static_assert(offsetof(Summary, degrees) == 48 && offsetof(Summary, degree_tenth) == 52);
+
 extern "C" {
+Schedule pectin_dvfs_reporting(uint64_t now_ns, uint32_t period_s, bool enabled, uint32_t sample_ms,
+                               uint32_t multiplier) noexcept;
+void pectin_dvfs_tick(Schedule *, uint64_t now_ns, bool enabled, uint32_t sample_ms,
+                      uint32_t multiplier) noexcept;
+// The callback reads only its arguments and the native thread's separate
+// state label and lifetime counters. It must neither reenter nor retain data.
+void pectin_dvfs_summary(const Table *, Load *, const uint64_t times[kMaxLevels], const Readings *,
+                         char text[kMaxLevels * 14], void (*log)(const Summary *, const char *) noexcept) noexcept;
 Params pectin_dvfs_params(uint32_t up_permille, uint32_t down_factor) noexcept;
 void pectin_dvfs_build(uint32_t min_hz, uint32_t max_hz, Table *) noexcept;
 uint32_t pectin_dvfs_nearest(const Table *, uint64_t hz) noexcept;

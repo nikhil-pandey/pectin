@@ -5,6 +5,8 @@
 
 use core::mem::MaybeUninit;
 
+pub(crate) mod reporting;
+
 pub const MAX_LEVELS: usize = 32;
 pub const MAX_CPUS: usize = 8;
 const STEP_HZ: u32 = 100_000_000;

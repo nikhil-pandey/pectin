@@ -1784,8 +1784,10 @@ namespace {
 namespace dv = pectin::dvfs;
 
 constexpr uint32_t kDvfsBootHoldMs  = 60000u;
+#ifdef PECTIN_CPP_REFERENCE
 constexpr uint32_t kDvfsPublishMs   = 2000u;
 constexpr uint32_t kDvfsSummaryMs   = 60000u;
+#endif
 constexpr uint32_t kDvfsMaxFailures = 20u;
 constexpr uint32_t kDvfsSkipTurbo   = 0u;   /* as Linux: let the firmware follow with turbo */
 constexpr int kProcessorCpuLoadInfo = 2;      /* PROCESSOR_CPU_LOAD_INFO */
@@ -2040,6 +2042,7 @@ void dvfs_summary() noexcept {
     uint32_t meas = 0u, temp = 0u;
     get_clock_measured(kClkArm, &meas);
     get_temperature(&temp);
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t avg = gd.load.ms ? gd.load.weighted / gd.load.ms : 0u;
     (void)dv::format_time_in_state(gd.table, gd.tis_ns, g_tis_text, sizeof(g_tis_text));
     klog("[pectin:clock] %s arm=%u MHz meas=%u MHz busiest-cpu load avg=%llu.%llu%% peak=%u.%u%% "
@@ -2052,6 +2055,18 @@ void dvfs_summary() noexcept {
     gd.load.weighted = 0u;
     gd.load.ms = 0u;
     gd.load.peak = 0u;
+#else
+    const dv::Readings sample{gd.pmic_uv, gd.pmic_ua, gd.cur_hz, meas, temp, gd.pmic_ok};
+    const auto report = [](const dv::Summary *s, const char *times) noexcept {
+        klog("[pectin:clock] %s arm=%u MHz meas=%u MHz busiest-cpu load avg=%llu.%llu%% peak=%u.%u%% "
+             "transitions=%llu set-failures=%llu v3d-restores=%llu die=%u.%u C core=%llu uV %llu uA "
+             "tis[s] %s\n",
+             gd.state, s->arm_mhz, s->measured_mhz, s->average, s->average_tenth,
+             s->peak, s->peak_tenth, gd.transitions, gd.set_failures, gd.v3d_restores,
+             s->degrees, s->degree_tenth, s->core_uv, s->core_ua, times);
+    };
+    dv::pectin_dvfs_summary(&gd.table, &gd.load, gd.tis_ns, &sample, g_tis_text, report);
+#endif
 }
 
 /* Governor off (self-test or repeated mailbox failures): back to the fixed clock. */
@@ -2089,14 +2104,22 @@ void cpu_dvfs_thread(void *) {
     now = now_nsec();
     gd.load.prev_sample_ns = now;
     for (uint32_t c = 0; c < gd.ncpu; ++c) (void)read_idle_ticks(c, &gd.load.prev_idle[c]);
+#ifdef PECTIN_CPP_REFERENCE
     const uint64_t pmic_ns = static_cast<uint64_t>(g_pmic_period_s) * 1000000000ull;
     uint64_t next_publish = 0u, next_pmic = now + pmic_ns;
     uint64_t next_summary = now + kDvfsSummaryMs * 1000000ull;
+#else
+    auto reports = dv::pectin_dvfs_reporting(now, g_pmic_period_s, gd.enabled, gd.sample_ms, gd.st.rate_mult);
+#endif
 
     for (;;) {
+#ifdef PECTIN_CPP_REFERENCE
         const uint32_t mult = gd.enabled ? (gd.st.rate_mult ? gd.st.rate_mult : 1u) : 1u;
         const uint32_t sleep_ms = gd.enabled ? gd.sample_ms * mult : kDvfsPublishMs;
         kpi_IOSleep(sleep_ms);
+#else
+        kpi_IOSleep(reports.sleep_ms);
+#endif
         now = now_nsec();
         account_time(now);
 
@@ -2111,6 +2134,7 @@ void cpu_dvfs_thread(void *) {
             if (gd.consecutive_failures >= kDvfsMaxFailures)
                 dvfs_give_up("SET_CLOCK_RATE kept failing");
         }
+#ifdef PECTIN_CPP_REFERENCE
         const bool pmic_due = g_pmic_period_s != 0u && now >= next_pmic;
         if (pmic_due) {
             sample_rails();
@@ -2124,6 +2148,12 @@ void cpu_dvfs_thread(void *) {
             dvfs_summary();
             next_summary = now + kDvfsSummaryMs * 1000000ull;
         }
+#else
+        dv::pectin_dvfs_tick(&reports, now, gd.enabled, gd.sample_ms, gd.st.rate_mult);
+        if (reports.sample_rails) sample_rails();
+        if (reports.publish) dvfs_publish();
+        if (reports.summarize) dvfs_summary();
+#endif
     }
 }
 
