@@ -17,7 +17,11 @@
 #include "paired_start.hpp"
 #include "producer_stop.hpp"
 #include "receiver_gate.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/sink.hpp"
+#else
 #include "sink_handshake.hpp"
+#endif
 #include "startup_report.hpp"
 
 namespace pectin::hdmi_kms::native {

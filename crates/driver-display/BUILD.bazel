@@ -8,6 +8,7 @@ exports_files(
         "native/link_policy.hpp",
         "native/monitor.hpp",
         "native/scanout_policy.hpp",
+        "native/sink.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
 )
@@ -21,6 +22,7 @@ DISPLAY_SRCS = [
     "src/hotplug.rs",
     "src/lib.rs",
     "src/link.rs",
+    "src/link/sink.rs",
     "src/link_ffi.rs",
     "src/modes.rs",
     "src/modes/edid.rs",

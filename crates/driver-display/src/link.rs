@@ -2,6 +2,8 @@
 //! BCM2712 modesetting calculations for both HDMI ports. The native driver stages
 //! the images together before changing any registers or shared clocks.
 
+pub mod sink;
+
 const MIN_PIXEL_HZ: u32 = 25_000_000;
 const MAX_PIXEL_HZ: u32 = 600_000_000;
 const ORDINARY_MAX_HZ: u32 = 340_000_000;

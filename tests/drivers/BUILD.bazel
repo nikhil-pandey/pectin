@@ -1201,7 +1201,6 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/rgb_identity.hpp",
     "//:drivers/display/sampling_grid.hpp",
     "//:drivers/display/scanout.hpp",
-    "//:drivers/display/sink_handshake.hpp",
     "//:drivers/display/startup_report.hpp",
     "//:drivers/display/static_program.hpp",
     "//:drivers/display/timing_program.hpp",
@@ -1235,10 +1234,10 @@ _HDMI_KMS_HEADERS = [
         deps = deps + source_deps,
     )
     for implementation, headers, defines, deps in [
-        ("cpp", [], ["PECTIN_CPP_REFERENCE"], []),
+        ("cpp", ["//:drivers/display/sink_handshake.hpp"], ["PECTIN_CPP_REFERENCE"], []),
         (
             "rust",
-            [_DISPLAY_EDID, _DISPLAY_LINK, _DISPLAY_SCANOUT],
+            [_DISPLAY_EDID, _DISPLAY_LINK, _DISPLAY_SCANOUT, "//crates/driver-display:native/sink.hpp"],
             ["PECTIN_RUST_DISPLAY"],
             ["//crates/driver-display"],
         ),

@@ -1,14 +1,26 @@
 // SPDX-License-Identifier: MIT
-//! Synchronous link synthesis ABI declared by native/link_policy.hpp.
+//! Synchronous link synthesis ABI declared by native/link_policy.hpp and native/sink.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::link::sink::{Phase, State, Step};
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
 
 const _: () = {
+    assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
+    assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
+    assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
+    assert!(offset_of!(State, clear) == 1 && offset_of!(State, completed) == 2);
+    assert!(size_of::<Step>() == 6 && align_of::<Step>() == 1);
+    assert!(offset_of!(Step, writes) == 1 && offset_of!(Step, delay_ms) == 2);
+    assert!(
+        offset_of!(Step, offset) == 3
+            && offset_of!(Step, value) == 4
+            && offset_of!(Step, success) == 5
+    );
     assert!(size_of::<Axis>() == 8 && align_of::<Axis>() == 2);
     assert!(
         offset_of!(Axis, blanking) == 2
@@ -51,6 +63,23 @@ const _: () = {
     assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
 };
+
+/// # Safety
+/// Supply the initialized, exclusively held port state for this call. Resume
+/// only the returned phase and write count with the result of its SCDC write.
+// SAFETY: native/sink.hpp serializes both ports under hdmi_access::Guard. Each
+// borrow ends before the native caller maps the controller, writes or sleeps.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_sink(
+    state: &mut State,
+    phase: Phase,
+    hz: u64,
+    high_supported: bool,
+    writes: u8,
+    acknowledged: bool,
+) -> Step {
+    state.step(phase, hz, high_supported, writes, acknowledged)
+}
 
 // SAFETY: tmds_link.hpp checks the three integer codes before casting to Rate.
 #[unsafe(no_mangle)]
