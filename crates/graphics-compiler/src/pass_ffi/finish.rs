@@ -726,22 +726,50 @@ unsafe extern "C" fn pectin_complete_pass(mip: bool, context: *mut c_void, ops: 
     ok
 }
 
-/// # Safety
-/// Supply a locked job as for Native::new and the disjoint pass flags
-/// and draw count. The pass survives any restart. Provide writable error
-/// storage as for report. Only a nonempty split can prepare the mirror.
-// SAFETY: Sole production barrier entry in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_complete_barrier(
+#[repr(C)]
+struct Barrier {
     failed: *mut bool,
     barriers: *mut u32,
     draws: *const u32,
     prepare: bool,
+}
+
+const _: () = {
+    assert!(size_of::<Barrier>() == 32 && align_of::<Barrier>() == 8);
+    assert!(offset_of!(Barrier, failed) == 0 && offset_of!(Barrier, barriers) == 8);
+    assert!(offset_of!(Barrier, draws) == 16 && offset_of!(Barrier, prepare) == 24);
+};
+
+/// # Safety
+/// For a live pass, lock must acquire the compiler mutex and lend the
+/// disjoint pass flags and job count. The job then meets Native::new's
+/// requirements. The pass survives any restart. Unlock releases the mutex.
+/// Supply a separate error span with a writable first byte even at size zero.
+// SAFETY: Sole production barrier entry in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_complete_barrier(
+    pass: *mut c_void,
     context: *mut c_void,
     ops: &Ops,
+    lock: unsafe extern "C" fn(*mut c_void) -> Barrier,
+    unlock: unsafe extern "C" fn(),
     error: *mut u8,
     size: usize,
 ) -> bool {
+    // SAFETY: The native entry always requires a writable first byte.
+    unsafe { error.write(0) };
+    if pass.is_null() {
+        // SAFETY: The caller supplies the writable diagnostic span.
+        unsafe { super::report(error, size, format_args!("barrier outside a render pass")) };
+        return false;
+    }
+    // SAFETY: A non-null pass stays live through unlock.
+    let Barrier {
+        failed,
+        barriers,
+        draws,
+        prepare,
+    } = unsafe { lock(pass) };
     // SAFETY: Snapshot the prior job before any callback may replace it.
     let prior_failure = unsafe { *failed };
     let count = if prior_failure {
@@ -766,5 +794,8 @@ unsafe extern "C" fn pectin_complete_barrier(
     }
     // SAFETY: All callbacks have returned. No references to these pass
     // fields are held across any call that could read or replace them.
-    unsafe { result.record(&mut *failed, &mut *barriers) }
+    let ok = unsafe { result.record(&mut *failed, &mut *barriers) };
+    // SAFETY: The pass flags have been published and all borrows ended.
+    unsafe { unlock() };
+    ok
 }

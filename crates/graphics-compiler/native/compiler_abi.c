@@ -189,6 +189,16 @@ struct mfcs_pipeline {
    uint32_t nvariants;
 };
 
+/* The immutable prefix ends before the sampling override and variant list. */
+_Static_assert(_Alignof(struct mfcs_pipeline) == 8 && offsetof(struct mfcs_pipeline, tmpl) == 0 &&
+               offsetof(struct mfcs_pipeline, info) == 8 && offsetof(struct mfcs_pipeline, name) == 712 &&
+               offsetof(struct mfcs_pipeline, usage) == 840 && offsetof(struct mfcs_pipeline, exact_tex_mask) == 872,
+               "compute pipeline metadata");
+_Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg_resource) == 4 &&
+               offsetof(struct mfcs_arg_resource, offset) == 0 && offsetof(struct mfcs_arg_resource, buffer) == 4 &&
+               offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
+               "argument buffer resource");
+
 static bool
 is_ib_flush(const nir_instr *instr)
 {
@@ -505,95 +515,10 @@ _Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_prop
                offsetof(struct mfcs_properties, reported) == 8 && offsetof(struct mfcs_properties, execution_width) == 12 &&
                offsetof(struct mfcs_properties, imageblock) == 16, "compute pipeline properties");
 
-struct mfcs_properties
-mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t width, size_t height)
-{
-   return pectin_cs_properties(p ? &p->usage : NULL, p ? p->info.imageblock_pixel_bytes : 0, requested, width, height);
-}
-
-bool
-mfcs_pipeline_layout(const struct mfcs_pipeline *p, const struct pectin_tile_descriptor *descriptor,
-                     struct pectin_pipeline_layout *layout, struct pectin_tile_reason *reason)
-{
-   return pectin_cs_pipeline_layout(&p->usage, p->info.tile_rt_mask, p->info.imageblock_pixel_bytes,
-                                    descriptor, layout, reason);
-}
-
-bool
-mfcs_pipeline_tile_plan(const struct mfcs_pipeline *p, struct pectin_tile_dispatch request, const void *context,
-                        pectin_tile_reader read, struct pectin_tile_plan *plan, struct pectin_tile_reason *reason)
-{
-   return pectin_cs_tile_plan(&p->usage, p->info.tile_rt_mask, request, context, read, plan, reason);
-}
-
-uint32_t
-mfcs_pipeline_max_threads(const struct mfcs_pipeline *p)
-{
-   return mfcs_pipeline_properties(p, 0, 0, 0).advertised;
-}
-
-uint32_t
-mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
-{
-   return mfcs_pipeline_properties(p, 0, 0, 0).capacity;
-}
-
 uint32_t
 mfcs_pipeline_static_shared(const struct mfcs_pipeline *p)
 {
    return p ? p->tmpl->info.shared_size : 0;
-}
-
-uint32_t
-mfcs_pipeline_tg_buffer_mask(const struct mfcs_pipeline *p)
-{
-   return p ? p->info.tg_buffer_mask : 0;
-}
-
-uint32_t
-mfcs_pipeline_tg_buffer_size(const struct mfcs_pipeline *p, unsigned n)
-{
-   return p && n < MFCS_MAX_TG_BUFFERS ? p->info.tg_buffer_size[n] : 0;
-}
-
-uint32_t
-mfcs_pipeline_imageblock_pixel_bytes(const struct mfcs_pipeline *p)
-{
-   return p ? p->info.imageblock_pixel_bytes : 0;
-}
-
-uint32_t
-mfcs_pipeline_tile_rt_mask(const struct mfcs_pipeline *p)
-{
-   return p ? p->info.tile_rt_mask : 0;
-}
-
-uint32_t
-mfcs_pipeline_tex_write_mask(const struct mfcs_pipeline *p)
-{
-   return p ? p->usage.tex_write_mask : 0;
-}
-
-int
-mfcs_pipeline_reads_addresses(const struct mfcs_pipeline *p)
-{
-   return p && p->info.reads_addresses;
-}
-
-static int
-arg_resource(const struct mf_air_info *info, uint32_t i, struct mfcs_arg_resource *out)
-{
-   if (i >= info->arg_resource_count)
-      return 0;
-   const struct mf_air_arg_resource *r = &info->arg_resources[i];
-   *out = (struct mfcs_arg_resource){ .offset = r->offset, .buffer = r->buffer, .slot = r->slot, .sampler = r->sampler };
-   return 1;
-}
-
-int
-mfcs_pipeline_arg_resource(const struct mfcs_pipeline *p, uint32_t i, struct mfcs_arg_resource *out)
-{
-   return arg_resource(&p->info, i, out);
 }
 
 void
@@ -1208,7 +1133,7 @@ rp_clone_template(const struct rp_stage *stage)
 int
 mfrp_pipeline_arg_resource(const struct mfrp_pipeline *p, int stage, uint32_t i, struct mfcs_arg_resource *out)
 {
-   return arg_resource(stage ? &p->fs.info : &p->vs.info, i, out);
+   return pectin_render_arg_resource(&p->vs.info, &p->fs.info, stage, i, out);
 }
 
 static const struct pectin_lifetime_ops rp_lifetime_ops;
@@ -1456,12 +1381,7 @@ static const struct pectin_creation_ops rp_creation_ops;
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
-   err[0] = 0;
-   if (!g_ok) {
-      snprintf(err, err_size, "GPU back end not initialised");
-      return NULL;
-   }
-   return pectin_render_create(d, err, err_size, &rp_creation_ops);
+   return pectin_render_create(g_ok, d, err, err_size, &rp_creation_ops);
 }
 
 void
@@ -2230,13 +2150,7 @@ static const struct pectin_variant_ops rp_variant_ops = {
 int
 mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
 {
-   err[0] = 0;
-   struct mfrp_pipeline *p = st->pipeline;
-   if (!p) {
-      snprintf(err, err_size, "draw without a pipeline");
-      return -1;
-   }
-   return pectin_pipeline_ready(&rp_variant_lookup, p, st, err, err_size);
+   return pectin_pipeline_ready(&rp_variant_lookup, st->pipeline, st, err, err_size);
 }
 
 /* ---- passes ---------------------------------------------------------------- */
@@ -3509,20 +3423,19 @@ mfrp_debug_pass_barriers(const struct mfrp_pass *ps)
    return ps ? ps->barriers : 0;
 }
 
+static struct pectin_barrier
+rp_lock_barrier(void *pass)
+{
+   struct mfrp_pass *ps = pass;
+   pthread_mutex_lock(&g_lock);
+   return (struct pectin_barrier){&ps->failed, &ps->barriers, &ps->job.draw_count, ps->prepare_split != NULL};
+}
+
 int
 mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
 {
-   err[0] = 0;
-   if (!ps) {
-      snprintf(err, err_size, "barrier outside a render pass");
-      return 0;
-   }
-   pthread_mutex_lock(&g_lock);
    struct rp_completion job = {.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = err_size};
-   const bool ok = pectin_complete_barrier(&ps->failed, &ps->barriers, &ps->job.draw_count,
-                                            ps->prepare_split != NULL, &job, &rp_completion_ops, err, err_size);
-   pthread_mutex_unlock(&g_lock);
-   return ok;
+   return pectin_complete_barrier(ps, &job, &rp_completion_ops, rp_lock_barrier, compiler_unlock, err, err_size);
 }
 
 int
@@ -3544,16 +3457,8 @@ int
 mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, uint8_t resolve, char *err,
                           size_t err_size)
 {
-   err[0] = 0;
-   const struct pectin_pass_diagnostic reason =
-      pectin_set_color_store(ps ? ps->rts : NULL, ps ? ps->resolve_surf : NULL, ps ? ps->nrt : 0,
-                             index, store, resolve, ps, rp_lock_colors);
-   if (reason.text[0]) {
-      snprintf(err, err_size, "%s", reason.text);
-      return 0;
-   }
-   pthread_mutex_unlock(&g_lock);
-   return 1;
+   return pectin_set_color_store(ps ? ps->rts : NULL, ps ? ps->resolve_surf : NULL, ps ? ps->nrt : 0,
+                                 index, store, resolve, ps, rp_lock_colors, compiler_unlock, err, err_size);
 }
 
 static struct pectin_colors

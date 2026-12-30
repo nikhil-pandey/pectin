@@ -9,6 +9,7 @@ mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
 mod creation;
+mod metadata;
 mod tile;
 
 use crate::compiler::{self, RunResult, Slice, WorkgroupBox};
@@ -155,7 +156,8 @@ const _: () = {
 /// # Safety
 /// Lend the immutable usage recorded before publishing this pipeline,
 /// or pass null for a built-in kernel with no AIR template.
-// SAFETY: The native pipeline owner keeps its scan result live for the query.
+#[cfg(feature = "comparison")]
+// SAFETY: The comparison fixture lends the scan result for this query.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_properties(
     usage: Option<&Usage>,

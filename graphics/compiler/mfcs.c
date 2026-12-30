@@ -329,6 +329,16 @@ struct mfcs_pipeline {
    uint32_t nvariants;
 };
 
+/* The immutable prefix ends before the sampling override and variant list. */
+_Static_assert(_Alignof(struct mfcs_pipeline) == 8 && offsetof(struct mfcs_pipeline, tmpl) == 0 &&
+               offsetof(struct mfcs_pipeline, info) == 8 && offsetof(struct mfcs_pipeline, name) == 712 &&
+               offsetof(struct mfcs_pipeline, usage) == 840 && offsetof(struct mfcs_pipeline, exact_tex_mask) == 872,
+               "compute pipeline metadata");
+_Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg_resource) == 4 &&
+               offsetof(struct mfcs_arg_resource, offset) == 0 && offsetof(struct mfcs_arg_resource, buffer) == 4 &&
+               offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
+               "argument buffer resource");
+
 static bool
 is_ib_flush(const nir_instr *instr)
 {
@@ -958,6 +968,13 @@ mfcs_pipeline_destroy(struct mfcs_pipeline *p)
    pectin_cs_destroy(p, p->variants, p->tmpl, &g_dev, cs_inspect_variant, compiler_unlock, ralloc_free);
 }
 
+_Static_assert(V3D_MAX_WG == 256 && MFCS_MAX_COARSEN_WG == 1024, "Rust workgroup limits");
+_Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_properties) == 8 &&
+               offsetof(struct mfcs_properties, advertised) == 0 && offsetof(struct mfcs_properties, capacity) == 4 &&
+               offsetof(struct mfcs_properties, reported) == 8 && offsetof(struct mfcs_properties, execution_width) == 12 &&
+               offsetof(struct mfcs_properties, imageblock) == 16, "compute pipeline properties");
+
+#if 0 /* Rust reads the published pipeline metadata directly. */
 struct mfcs_properties
 mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t width, size_t height)
 {
@@ -986,13 +1003,14 @@ mfcs_pipeline_most_threads(const struct mfcs_pipeline *p)
    return mfcs_pipeline_properties(p, 0, 0, 0).capacity;
 #endif
 }
-
+#endif
 uint32_t
 mfcs_pipeline_static_shared(const struct mfcs_pipeline *p)
 {
    return p ? p->tmpl->info.shared_size : 0;
 }
 
+#if 0 /* The AIR translator supplies these read-only queries to Rust. */
 uint32_t
 mfcs_pipeline_tg_buffer_mask(const struct mfcs_pipeline *p)
 {
@@ -1044,7 +1062,7 @@ mfcs_pipeline_arg_resource(const struct mfcs_pipeline *p, uint32_t i, struct mfc
 {
    return arg_resource(&p->info, i, out);
 }
-
+#endif
 void
 mfcs_pipeline_set_exact_sampling(struct mfcs_pipeline *p, uint32_t tex_mask)
 {
@@ -3144,7 +3162,10 @@ rp_clone_template(const struct rp_stage *stage)
 int
 mfrp_pipeline_arg_resource(const struct mfrp_pipeline *p, int stage, uint32_t i, struct mfcs_arg_resource *out)
 {
+#if 0 /* Rust selects the translated stage and copies the requested resource. */
    return arg_resource(stage ? &p->fs.info : &p->vs.info, i, out);
+#endif
+   return pectin_render_arg_resource(&p->vs.info, &p->fs.info, stage, i, out);
 }
 
 #if 0 /* Rust drains pending work and releases the final key before freeing the pipeline. */
@@ -3867,12 +3888,15 @@ rp_create_step(void *data, uint8_t step, const struct pectin_samples *samples,
 struct mfrp_pipeline *
 mfrp_pipeline_create(const struct mfrp_pipeline_desc *d, char *err, size_t err_size)
 {
+#if 0 /* Rust rejects an unavailable backend before reading the descriptor. */
    err[0] = 0;
    if (!g_ok) {
       snprintf(err, err_size, "GPU back end not initialised");
       return NULL;
    }
    return pectin_render_create(d, err, err_size, &rp_creation_ops);
+#endif
+   return pectin_render_create(g_ok, d, err, err_size, &rp_creation_ops);
 }
 
 #if 0 /* Rust drops the creator claim under the registry lock before final release. */
@@ -6134,6 +6158,7 @@ rp_predict_key(struct mfrp_pipeline *p, struct rp_key *key)
 int
 mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
 {
+#if 0 /* Rust rejects a missing pipeline before polling. */
    err[0] = 0;
    struct mfrp_pipeline *p = st->pipeline;
    if (!p) {
@@ -6150,6 +6175,8 @@ mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
 #else
    return pectin_pipeline_ready(&rp_variant_lookup, p, st, err, err_size);
 #endif
+#endif
+   return pectin_pipeline_ready(&rp_variant_lookup, st->pipeline, st, err, err_size);
 }
 
 #if 0 /* Rust predicts the key directly from the published stages. */
@@ -10270,9 +10297,18 @@ mfrp_debug_pass_barriers(const struct mfrp_pass *ps)
    return ps ? ps->barriers : 0;
 }
 
+static struct pectin_barrier
+rp_lock_barrier(void *pass)
+{
+   struct mfrp_pass *ps = pass;
+   pthread_mutex_lock(&g_lock);
+   return (struct pectin_barrier){&ps->failed, &ps->barriers, &ps->job.draw_count, ps->prepare_split != NULL};
+}
+
 int
 mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
 {
+#if 0 /* Rust rejects a missing pass before acquiring the compiler lock. */
    err[0] = 0;
    if (!ps) {
       snprintf(err, err_size, "barrier outside a render pass");
@@ -10301,6 +10337,9 @@ mfrp_pass_barrier(struct mfrp_pass *ps, char *err, size_t err_size)
    pthread_mutex_unlock(&g_lock);
    return ok;
 #endif
+#endif
+   struct rp_completion job = {.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = err_size};
+   return pectin_complete_barrier(ps, &job, &rp_completion_ops, rp_lock_barrier, compiler_unlock, err, err_size);
 }
 
 int
@@ -10332,6 +10371,7 @@ int
 mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, uint8_t resolve, char *err,
                           size_t err_size)
 {
+#if 0 /* Rust reports invalid actions and unlocks after successful updates. */
    err[0] = 0;
 #if 0 /* Rust validates before locking and updates the retained and active targets. */
    const bool bound = ps && index < ps->nrt && ps->rts[index].surf.bo;
@@ -10364,6 +10404,9 @@ mfrp_pass_set_color_store(struct mfrp_pass *ps, unsigned index, uint8_t store, u
 #endif
    pthread_mutex_unlock(&g_lock);
    return 1;
+#endif
+   return pectin_set_color_store(ps ? ps->rts : NULL, ps ? ps->resolve_surf : NULL, ps ? ps->nrt : 0,
+                                 index, store, resolve, ps, rp_lock_colors, compiler_unlock, err, err_size);
 }
 
 #if 0 /* Rust owns job completion and timing under the compiler lock. */

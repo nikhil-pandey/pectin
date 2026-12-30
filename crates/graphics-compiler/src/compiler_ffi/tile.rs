@@ -1,6 +1,6 @@
 //! Metal owns every texture and performs all command-encoder messages after
 //! validation. Only the native attachment reader runs during planning.
-use super::Usage;
+use super::metadata::Pipeline;
 use crate::compiler::tile::{self, Attachment, Dispatch, Layout, Pass, Plan};
 use crate::pass::Diagnostic;
 use core::ffi::{c_char, c_void};
@@ -36,21 +36,21 @@ const _: () = {
 };
 
 /// # Safety
-/// Lend the live compiled pipeline's usage and either no descriptor for
+/// Lend the live compiled pipeline and either no descriptor for
 /// compute, or a tile descriptor with synchronous non-throwing readers. Keep
 /// its color attachments live during the scan. Supply disjoint writable
 /// output and reason storage. Only the selected result is initialized.
 // SAFETY: native/tile_pass.h declares this layout query. The two native
 // readers send only descriptor messages and keep no Rust pointers.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_pipeline_layout(
-    usage: &Usage,
-    mask: u32,
-    pixel_bytes: u32,
+unsafe extern "C" fn mfcs_pipeline_layout(
+    pipeline: &Pipeline,
     descriptor: Option<&Descriptor>,
     output: *mut Layout,
     reason: *mut Diagnostic,
 ) -> bool {
+    let mask = pipeline.info.tile_rt_mask();
+    let pixel_bytes = pipeline.info.imageblock_pixel_bytes();
     let attachments = descriptor.map(|reader| {
         move || {
             // SAFETY: The native caller lends a live tile descriptor for this call.
@@ -61,7 +61,7 @@ unsafe extern "C" fn pectin_cs_pipeline_layout(
         }
     });
     let mut layout = Layout::default();
-    if let Some(error) = layout.configure(usage, mask, pixel_bytes, attachments) {
+    if let Some(error) = layout.configure(&pipeline.usage, mask, pixel_bytes, attachments) {
         // SAFETY: The adapter supplied room for a NUL-terminated diagnostic.
         unsafe { reason.write(error) };
         false
@@ -101,15 +101,14 @@ unsafe extern "C" fn pectin_cs_tile_start(width: u32, height: u32, pass: Option<
 type Read = unsafe extern "C" fn(*const c_void, u32) -> Attachment;
 
 /// # Safety
-/// Borrow the published pipeline usage and keep each attachment slot below
+/// Borrow the published pipeline and keep each attachment slot below
 /// the supplied count live for synchronous reads. Supply separate, writable
 /// plan and diagnostic storage. Only the selected output is initialized.
 // SAFETY: Sole native/tile_pass.h planner. The native reader copies object
 // fields without sending messages or changing the pipeline or attachments.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_tile_plan(
-    usage: &Usage,
-    mask: u32,
+unsafe extern "C" fn mfcs_pipeline_tile_plan(
+    pipeline: &Pipeline,
     request: Dispatch,
     context: *const c_void,
     read: Read,
@@ -119,7 +118,12 @@ unsafe extern "C" fn pectin_cs_tile_plan(
     // SAFETY: Dispatch checks the attachment index and the 8-slot limit.
     let target = |index| unsafe { read(context, index) };
     let mut plan = Plan::default();
-    if let Some(error) = request.plan(usage, mask, target, &mut plan) {
+    if let Some(error) = request.plan(
+        &pipeline.usage,
+        pipeline.info.tile_rt_mask(),
+        target,
+        &mut plan,
+    ) {
         // SAFETY: The adapter supplied writable storage for one diagnostic.
         unsafe { reason.write(error) };
         false

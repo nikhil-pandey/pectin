@@ -73,9 +73,11 @@ _Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs
                offsetof(struct pectin_cs_usage, bar_in_loop) == 28 &&
                offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 struct mfcs_properties;
 struct mfcs_properties pectin_cs_properties(const struct pectin_cs_usage *, uint32_t pixel_bytes,
                                              size_t requested, size_t width, size_t height);
+#endif
 /* Only compilation can fail. Visit the bindings under g_lock before compiling. */
 enum { CS_DRAIN, CS_WAIT_BUFFER, CS_WAIT_TEXTURE, CS_COMPILE_BOX };
 #ifdef PECTIN_COMPILER_COMPARISON

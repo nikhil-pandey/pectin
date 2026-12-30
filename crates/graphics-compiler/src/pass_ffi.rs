@@ -22,10 +22,17 @@ use crate::pass::{Diagnostic, Pass, Texture};
 /// Lend a disjoint diagnostic buffer of size writable bytes when nonempty.
 /// Preserve the native snprintf prefix, terminator and untouched suffix.
 pub(crate) unsafe fn report(error: *mut u8, size: usize, message: core::fmt::Arguments<'_>) {
+    // SAFETY: Forward the same exclusive diagnostic span.
+    unsafe { report_diagnostic(error, size, &crate::pass::error(message)) };
+}
+
+/// # Safety
+/// Lend a writable span of size bytes separate from the diagnostic.
+unsafe fn report_diagnostic(error: *mut u8, size: usize, diagnostic: &Diagnostic) {
     if size == 0 {
         return;
     }
-    let text = crate::pass::error(message).text;
+    let text = &diagnostic.text;
     let len = text.iter().position(|&b| b == 0).unwrap_or(text.len());
     let count = len.min(size - 1);
     // SAFETY: The caller's writable span holds this prefix plus one NUL.
@@ -506,7 +513,8 @@ unsafe extern "C" fn pectin_set_aspect_store(
 /// Lend the encoder's disjoint color and resolve arrays for the full count
 /// (at most eight). Both may be null with zero count. The lock callback
 /// only takes the compiler mutex and exposes the distinct, initialized job
-/// prefix. The caller must unlock on success, before releasing the pass.
+/// prefix. Unlock releases that mutex. The separate error span must have
+/// a writable first byte even for a zero formatting limit.
 // SAFETY: Unique late color action declared in mfcs_pass.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_set_color_store(
@@ -518,27 +526,42 @@ unsafe extern "C" fn pectin_set_color_store(
     resolve: bool,
     context: *mut c_void,
     lock: unsafe extern "C" fn(*mut c_void, *mut u32) -> *mut Color,
-) -> Diagnostic {
-    if count == 0 {
-        return crate::pass::color_store(index, false, resolve, false);
-    }
-    // SAFETY: The caller retains both initialized prefixes. Resolving a
-    // target copies its descriptor, without dereferencing the retained BO.
-    let (colors, surfaces) = unsafe {
-        (
-            core::slice::from_raw_parts_mut(pass, count as usize),
-            core::slice::from_raw_parts(resolves, count as usize),
-        )
-    };
-    crate::pass::targets::set_color_store(colors, surfaces, index, store, resolve, || {
-        let mut used = 0;
-        // SAFETY: Called once after validation. Even an empty job returns
-        // the aligned base of its embedded array with the mutex held.
+    unlock: unsafe extern "C" fn(),
+    error: *mut u8,
+    size: usize,
+) -> bool {
+    // SAFETY: The native entry always requires a writable first byte.
+    unsafe { error.write(0) };
+    let (colors, surfaces): (&mut [Color], &[Surface]) = if count == 0 {
+        (&mut [], &[])
+    } else {
+        // SAFETY: The caller retains both initialized prefixes. Resolving a
+        // target copies its descriptor, without dereferencing the retained BO.
         unsafe {
-            let job = lock(context, &mut used);
-            core::slice::from_raw_parts_mut(job, used as usize)
+            (
+                core::slice::from_raw_parts_mut(pass, count as usize),
+                core::slice::from_raw_parts(resolves, count as usize),
+            )
         }
-    })
+    };
+    let reason =
+        crate::pass::targets::set_color_store(colors, surfaces, index, store, resolve, || {
+            let mut used = 0;
+            // SAFETY: Called once after validation. Even an empty job returns
+            // the aligned base of its embedded array with the mutex held.
+            unsafe {
+                let job = lock(context, &mut used);
+                core::slice::from_raw_parts_mut(job, used as usize)
+            }
+        });
+    if reason.text[0] != 0 {
+        // SAFETY: A rejected request holds no lock and lends its own diagnostic span.
+        unsafe { report_diagnostic(error, size, &reason) };
+        return false;
+    }
+    // SAFETY: Success acquired the mutex once. The job borrow has ended.
+    unsafe { unlock() };
+    true
 }
 
 // SAFETY: Unique scalar implementation matching mfcs_pass.h.

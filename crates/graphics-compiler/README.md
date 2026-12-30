@@ -55,7 +55,20 @@ format or unsupported slice. Only a completed, nonempty flush invalidates metada
 Production and comparison callers use the same [Mesa callbacks](native/compute_pass.h). The driver runs
 each cleanup pass between walks so no instruction handles survive dead code elimination.
 
-[Compute properties](src/compiler/pipeline.rs) borrow the pipeline's immutable usage scan. The C API reports
+[Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline. Both
+native owners check its layout through the start of the sampling override. Rust reads the published
+[AIR record](../graphics-air/src/nir/interface.rs) and usage scan directly for properties, threadgroup buffers,
+tile planning and argument bindings. A missing binding leaves the caller's output untouched. Render stages
+share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's
+static shared size and texture instructions. The sampling override and mutable variants remain outside the borrow.
+
+The [reference device](../../graphics/metal/device.m) and
+[compute workload](../../tests/graphics/test_mfcs.c) link the comparison archive for six individual
+queries. These return the advertised and maximum thread counts, threadgroup buffer mask and size,
+imageblock pixel size and tile render target mask. Production reads the aggregate properties and layouts.
+The other six metadata operations remain native entry points implemented by Rust.
+
+[Compute properties](src/compiler/pipeline.rs) preserve the separate C and Metal limits. The C API reports
 256 threads for a null pipeline. Metal's built-in kernels instead allow 1024 threads with execution width 32
 and eight bytes per imageblock pixel. AIR pipelines use width 16. A descriptor limit clamps against the largest
 runnable group, which can exceed the advertised size for subgroup kernels. Compiled imageblocks use dispatch's
@@ -82,8 +95,9 @@ temporary `useResource` arrays stay live through the last slice and shadow relea
 allocation follows the same cleanup order. The timing estimate uses a fused multiply-add on ARM64 and
 separate operations on Intel to match the native slice schedule.
 
-[Render creation](src/render/templates.rs) removes the fragment stage from a private descriptor when rasterization
-is disabled. It checks sample count before allocation and validates the color attachments afterward, preserving
+[Render creation](src/render_ffi/lifetime.rs) rejects an unavailable backend before borrowing the descriptor.
+With rasterization disabled, the [stage planner](src/render/templates.rs) removes the fragment stage from a
+private copy. It checks sample count before allocation and validates the color attachments afterward, preserving
 the original error order. The native allocator initializes the pipeline's mutex and condition variable.
 
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
@@ -122,7 +136,8 @@ A reset releases the graphs before finishing and reinitializing both blobs. Cach
 the complete native AIR records, including padding, followed by the vertex and fragment payloads in order.
 
 [Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
-A poll can inspect an existing key and enqueue a copy of a missing one. It has no wait or compile callbacks.
+A poll rejects a missing pipeline before locking. It can inspect an existing key and enqueue a copy of a
+missing one. It has no wait or compile callbacks.
 A draw checks for an already compiled fragment specialization before requesting the general key. A draw or
 prediction can claim queued work under the pipeline lock. The owner releases the lock before compiling and
 keeps a private native job alive until both the coordinate and vertex workers have joined, including when
@@ -258,7 +273,9 @@ coverage for the job, preserving the previous draws' updates and the original co
 validate the attachment and its resolve texture before taking the compiler lock. Disabling resolve clears
 only the selected target and preserves the texture for a later request. The encoder owns the depth and
 stencil update exclusively. A transient scratch aspect can be discarded but cannot become a final store.
-Only a successful nonempty barrier increments the count of jobs split by barriers.
+Rust rejects a missing pass before acquiring the barrier lock. Only a successful nonempty barrier increments
+the count of jobs split by barriers. Barrier and color store failures preserve the caller's diagnostic limit,
+including space for the terminating NUL. Both operations publish any state changes before unlocking.
 
 [Pass completion](src/pass_ffi/finish.rs) runs final jobs, barriers and draw-triggered splits through the same
 submission and shadow-copy code. A split preserves targets before mirror preparation and reloads the retained

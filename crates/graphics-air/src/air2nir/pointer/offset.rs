@@ -64,6 +64,20 @@ const _: () = {
     assert!(offset_of!(Resource, slot) == 5 && offset_of!(Resource, sampler) == 6);
 };
 
+impl crate::nir::interface::Info {
+    /// Byte offset, argument buffer, assigned slot and sampler flag.
+    pub fn argument_resource(&self, index: u32) -> Option<(u32, u8, u8, bool)> {
+        let used = self.arg_resources.get(..self.arg_resource_count as usize)?;
+        let resource = used.get(index as usize)?;
+        Some((
+            resource.offset,
+            resource.buffer,
+            resource.slot,
+            resource.sampler,
+        ))
+    }
+}
+
 pub(crate) enum ResourceError {
     NotFixed,
     Full,

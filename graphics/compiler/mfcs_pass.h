@@ -403,11 +403,11 @@ bool pectin_set_aspect_store(struct mf_zs_target (*pass)[2], struct mf_zs_target
                              struct mf_bo *const (*scratch)[2], uint8_t stencil, bool store);
 /* Supply disjoint color and resolve arrays for count targets (at most eight),
  * or NULL for count zero. Only a valid request calls lock. It returns the
- * active job's array and count with g_lock held. Unlock on success. */
-struct pectin_pass_diagnostic
-pectin_set_color_store(struct mf_rt_target *pass, const struct mf_surface *resolves, uint32_t count,
-                       uint32_t index, bool store, bool resolve, void *context,
-                       struct mf_rt_target *(*lock)(void *, uint32_t *));
+ * active job's array and count with g_lock held. Rust unlocks after both updates. */
+bool pectin_set_color_store(struct mf_rt_target *pass, const struct mf_surface *resolves, uint32_t count,
+                            uint32_t index, bool store, bool resolve, void *context,
+                            struct mf_rt_target *(*lock)(void *, uint32_t *), void (*unlock)(void),
+                            char *error, size_t size);
 
 #ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_aspect_store(bool store, bool bound, bool scratch);
@@ -683,10 +683,20 @@ _Static_assert(sizeof(struct pectin_completion_ops) == 152 && _Alignof(struct pe
 
 /* Consumes the locked pass. Only pending jobs keep their storage. */
 bool pectin_complete_pass(bool mip, void *context, const struct pectin_completion_ops *ops);
-/* The pass remains locked through all callbacks and the final state update.
- * Read draws before splitting. The callback can replace the active job. */
-bool pectin_complete_barrier(bool *failed, uint32_t *barriers, const uint32_t *draws, bool prepare,
-                             void *context, const struct pectin_completion_ops *ops, char *error, size_t size);
+/* Acquire the mutex only for a live pass. Read draws before splitting,
+ * since the callback can replace the active job. Unlock after publication. */
+struct pectin_barrier {
+   bool *failed;
+   uint32_t *barriers;
+   const uint32_t *draws;
+   bool prepare;
+};
+_Static_assert(sizeof(struct pectin_barrier) == 32 && _Alignof(struct pectin_barrier) == 8 &&
+               offsetof(struct pectin_barrier, failed) == 0 && offsetof(struct pectin_barrier, barriers) == 8 &&
+               offsetof(struct pectin_barrier, draws) == 16 && offsetof(struct pectin_barrier, prepare) == 24,
+               "render barrier");
+bool pectin_complete_barrier(void *pass, void *context, const struct pectin_completion_ops *ops,
+                             struct pectin_barrier (*lock)(void *), void (*unlock)(void), char *error, size_t size);
 
 #ifdef PECTIN_COMPILER_COMPARISON
 struct mf_bo *pectin_test_wrap(struct pectin_wrappers, struct pectin_access, uint32_t size, bool no_sync,

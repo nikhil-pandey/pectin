@@ -495,20 +495,36 @@ impl Creation {
 }
 
 /// # Safety
-/// Retain the immutable descriptor, stage names, bitcode and selected constant
-/// rows through creation. Lend a separate writable diagnostic span. Operations
+/// When ready, retain the immutable descriptor, stage names, bitcode and
+/// selected constant rows through creation. Lend a separate diagnostic span
+/// with a writable first byte even for a zero formatting limit. Operations
 /// must be synchronous, non-unwinding and obey mfcs_render.h. Only the creator
 /// can access a fresh pipeline until publication.
 // SAFETY: Sole production creation entry in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_render_create(
-    d: &Descriptor,
+    ready: bool,
+    mut descriptor: *const Descriptor,
     error: *mut c_char,
     size: usize,
     ops: &Creation,
 ) -> Pipeline {
+    // SAFETY: The native entry always requires a writable first byte.
+    unsafe { error.write(0) };
+    if !ready {
+        // SAFETY: No fields of the caller's descriptor have been read yet.
+        unsafe {
+            crate::pass_ffi::report(
+                error.cast(),
+                size,
+                format_args!("GPU back end not initialised"),
+            )
+        };
+        return ptr::null_mut();
+    }
+    // SAFETY: A ready backend requires a live descriptor throughout creation.
+    let d = unsafe { &*descriptor };
     let mut fresh = Fresh::default();
-    let mut descriptor = ptr::from_ref(d);
     let mut vertex_only = MaybeUninit::<Descriptor>::uninit();
     let ok = d
         .stages()

@@ -550,7 +550,10 @@ _Static_assert(sizeof(struct pectin_creation_ops) == 56 && _Alignof(struct pecti
                offsetof(struct pectin_creation_ops, count_translation) == 32 &&
                offsetof(struct pectin_creation_ops, refused) == 40 && offsetof(struct pectin_creation_ops, templates) == 48,
                "pectin_creation_ops");
-struct mfrp_pipeline *pectin_render_create(const struct mfrp_pipeline_desc *, char *, size_t,
+struct mf_air_info;
+int pectin_render_arg_resource(const struct mf_air_info *vertex, const struct mf_air_info *fragment, int stage,
+                               uint32_t index, struct mfcs_arg_resource *out);
+struct mfrp_pipeline *pectin_render_create(bool ready, const struct mfrp_pipeline_desc *, char *, size_t,
                                             const struct pectin_creation_ops *ops);
 
 enum { PECTIN_COLOR_OK, PECTIN_COLOR_FORMAT, PECTIN_COLOR_XR, PECTIN_COLOR_BLEND };

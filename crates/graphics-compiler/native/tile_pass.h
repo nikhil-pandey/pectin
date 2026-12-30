@@ -88,19 +88,13 @@ _Static_assert(sizeof(struct pectin_tile_reason) == 192 && _Alignof(struct pecti
 struct pectin_tile_start pectin_cs_tile_start(uint32_t width, uint32_t height, const struct pectin_tile_pass *pass);
 
 typedef struct pectin_tile_attachment (*pectin_tile_reader)(const void *, uint32_t);
-struct pectin_cs_usage;
 
 /* Query a compiled Metal pipeline before publication. A NULL descriptor
  * selects compute. Only the successful layout or the failure reason is written. */
 bool mfcs_pipeline_layout(const struct mfcs_pipeline *, const struct pectin_tile_descriptor *,
                           struct pectin_pipeline_layout *, struct pectin_tile_reason *);
-bool pectin_cs_pipeline_layout(const struct pectin_cs_usage *, uint32_t mask, uint32_t pixel_bytes,
-                               const struct pectin_tile_descriptor *, struct pectin_pipeline_layout *,
-                               struct pectin_tile_reason *);
 
 /* Use only with a live pipeline. The attachment reader borrows the encoder's
  * arrays for this call. Success initializes the plan, failure the reason. */
 bool mfcs_pipeline_tile_plan(const struct mfcs_pipeline *, struct pectin_tile_dispatch, const void *,
                              pectin_tile_reader, struct pectin_tile_plan *, struct pectin_tile_reason *);
-bool pectin_cs_tile_plan(const struct pectin_cs_usage *, uint32_t mask, struct pectin_tile_dispatch,
-                         const void *, pectin_tile_reader, struct pectin_tile_plan *, struct pectin_tile_reason *);

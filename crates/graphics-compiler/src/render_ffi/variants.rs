@@ -942,8 +942,8 @@ unsafe fn work(
 }
 
 /// # Safety
-/// Retain the pipeline and immutable selected
-/// draw bindings. The error buffer is disjoint from the draw and pipeline.
+/// Retain any supplied pipeline and the selected draw bindings. The separate
+/// error span has a writable first byte even for a zero formatting limit.
 // SAFETY: Sole nonblocking poll entry declared in mfcs_render.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pipeline_ready(
@@ -954,6 +954,15 @@ unsafe extern "C" fn pectin_pipeline_ready(
     size: usize,
 ) -> i32 {
     use schedule::PollStep::*;
+    // SAFETY: The native entry always requires a writable first byte.
+    unsafe { error.write(0) };
+    if pipeline.is_null() {
+        // SAFETY: The caller supplies the writable diagnostic span.
+        unsafe {
+            crate::pass_ffi::report(error.cast(), size, format_args!("draw without a pipeline"))
+        };
+        return -1;
+    }
     let context = Context {
         lookup,
         pipeline,

@@ -52,4 +52,5 @@ pub mod compiler {
     pub use crate::air2nir::interface::Varyings;
     pub use crate::llvm::translate::Stage;
     pub use crate::nir::block_texel;
+    pub use crate::nir::interface::Info;
 }

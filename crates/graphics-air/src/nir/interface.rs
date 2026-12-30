@@ -13,7 +13,7 @@ use core::{ffi::c_char, mem::offset_of, ptr::null};
 // mf_air_to_nir_linked zeroes the entire record before translating the
 // module. Only the current translator may access it until publication.
 #[repr(C)]
-pub(crate) struct Info {
+pub struct Info {
     pub(crate) stage: i32,
     pub(crate) vertex_input_mask: u32,
     pub(crate) vertex_input_components: [u8; 16],
@@ -46,6 +46,31 @@ pub(crate) struct Info {
     pub(crate) writes_addresses: bool,
     pub(crate) arg_resources: [Resource; 32],
     pub(crate) arg_resource_count: u32,
+}
+
+impl Info {
+    pub fn threadgroup_mask(&self) -> u32 {
+        self.tg_buffer_mask
+    }
+
+    pub fn threadgroup_size(&self, index: u32) -> u32 {
+        self.tg_buffer_size
+            .get(index as usize)
+            .copied()
+            .unwrap_or(0)
+    }
+
+    pub fn imageblock_pixel_bytes(&self) -> u32 {
+        self.imageblock_pixel_bytes
+    }
+
+    pub fn tile_rt_mask(&self) -> u32 {
+        self.tile_rt_mask
+    }
+
+    pub fn reads_addresses(&self) -> bool {
+        self.reads_addresses
+    }
 }
 
 const _: () = {
