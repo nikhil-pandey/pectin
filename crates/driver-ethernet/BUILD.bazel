@@ -7,6 +7,7 @@ exports_files(
 )
 
 ETHERNET_SRCS = [
+    "src/ffi/phy.rs",
     "src/ffi/receive.rs",
     "src/ffi/transmit.rs",
     "src/ffi.rs",

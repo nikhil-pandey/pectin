@@ -105,8 +105,6 @@ constexpr uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_
     return (1u << 30) | (uint32_t(op) << 28) | ((phy & 31) << 23) |
            ((reg & 31) << 18) | (2u << 16) | data;
 }
-#endif
-
 // Clause 22 PHY management. Keep both idle waits inside the MDIO lock.
 template<class Registers, class Delay>
 int access(Registers &regs, Delay delay, Operation op, unsigned phy, unsigned reg,
@@ -124,6 +122,7 @@ int access(Registers &regs, Delay delay, Operation op, unsigned phy, unsigned re
     if (!idle()) return -1;
     return op == Operation::read ? int(regs.rd32(management) & 0xffff) : 0;
 }
+#endif
 
 constexpr uint32_t mdc_div96 = 5u << 18;
 

@@ -1,5 +1,11 @@
 # RP1 Ethernet
 
+Each [Clause 22 transaction](src/gem.rs) takes the native MDIO lock once, polls the GEM idle bit,
+writes the maintenance command and polls again before reading a result. Each wait allows 10,000
+attempts with a two-microsecond delay after every busy sample. Either timeout releases the lock and
+returns the driver's original failure value. The [adapter](src/ffi/phy.rs) borrows the register,
+timer and lock operations only for the synchronous request.
+
 Under the driver's transmit lock, the [ring policy](src/ring.rs) walks the mbuf chain, skipping empty
 segments. The native driver maps each segment and cleans its cache lines. A mapping failure or a 25th
 nonempty segment selects the shared linear buffer. The driver holds the packet for retry if that buffer

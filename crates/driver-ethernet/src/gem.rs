@@ -1,14 +1,53 @@
 //! RP1 GEM and BCM54213PE policy from drivers/ethernet/{gem.hpp,eth_rp1_macb.cpp}.
 #![forbid(unsafe_code)]
 
-/// Clause 22 command. The native driver holds the MDIO lock across both idle waits.
-pub fn maintenance(operation: u32, phy: u32, reg: u32, data: u16) -> u32 {
+pub trait Mdio {
+    fn lock(&self);
+    fn unlock(&self);
+    fn read(&self, offset: u32) -> u32;
+    fn write(&self, offset: u32, value: u32);
+    fn delay(&self, us: u32);
+}
+
+const READ: u32 = 2;
+const MANAGEMENT: u32 = 0x34;
+
+fn maintenance(operation: u32, phy: u32, reg: u32, data: u16) -> u32 {
     (1 << 30)
         | (operation << 28)
         | ((phy & 31) << 23)
         | ((reg & 31) << 18)
         | (2 << 16)
         | u32::from(data)
+}
+
+fn idle(bus: &impl Mdio) -> bool {
+    for _ in 0..10_000 {
+        if bus.read(0x08) & 4 != 0 {
+            return true;
+        }
+        bus.delay(2);
+    }
+    false
+}
+
+/// Each Clause 22 access holds the MDIO lock across both idle waits.
+/// Timeout before issuing the command leaves the management register alone.
+pub fn access(bus: &impl Mdio, operation: u32, phy: u32, reg: u32, data: u16) -> i32 {
+    bus.lock();
+    let mut result = -1;
+    if idle(bus) {
+        bus.write(MANAGEMENT, maintenance(operation, phy, reg, data));
+        if idle(bus) {
+            result = if operation == READ {
+                (bus.read(MANAGEMENT) & 0xffff) as i32
+            } else {
+                0
+            };
+        }
+    }
+    bus.unlock();
+    result
 }
 
 /// A timeout returns a negative value. An undriven MDIO bus reads as all ones.

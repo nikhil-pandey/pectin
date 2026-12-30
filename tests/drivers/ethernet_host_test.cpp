@@ -94,6 +94,21 @@ struct Phy {
     }
 };
 
+#ifndef PECTIN_CPP_REFERENCE
+template<class Delay>
+int access(Phy &phy, Delay delay, Operation op, unsigned address, unsigned reg, uint16_t data = 0) {
+    struct Port {
+        Phy &phy;
+        Delay &delay;
+        void lock() {}
+        void unlock() {}
+        uint32_t read(uint32_t offset) { return phy.rd32(offset); }
+        void write(uint32_t offset, uint32_t value) { phy.wr32(offset, value); }
+    } port{phy, delay};
+    return access(mdio(port), op, address, reg, data);
+}
+#endif
+
 static void link() {
     Phy phy;
     auto delay = [&](unsigned us) { assert(us == 2); ++phy.delays; };

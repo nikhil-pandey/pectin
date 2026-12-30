@@ -297,6 +297,7 @@ inline uint64_t to_rp1_dma(uint64_t host_pa) noexcept {
 /* =========================================================================
  * BCM54213PE MDIO PHY Access (Clause 22 via MACB_MAN)
  * ========================================================================= */
+#ifdef PECTIN_CPP_REFERENCE
 int mdio_read(uint32_t phy, uint32_t reg) noexcept {
     platform::ScopedIoLock guard(g_drv->mdio_lock);
     return gem::access(g_drv->mmio, [](unsigned us) { udelay(us); }, gem::Operation::read, phy, reg);
@@ -306,6 +307,26 @@ bool mdio_write(uint32_t phy, uint32_t reg, uint16_t val) noexcept {
     platform::ScopedIoLock guard(g_drv->mdio_lock);
     return gem::access(g_drv->mmio, [](unsigned us) { udelay(us); }, gem::Operation::write, phy, reg, val) == 0;
 }
+#else
+struct PhyPort {
+    DriverState &driver;
+    void lock() const { kpi_IOLockLock(driver.mdio_lock); }
+    void unlock() const { kpi_IOLockUnlock(driver.mdio_lock); }
+    uint32_t read(uint32_t offset) const { return driver.mmio.rd32(offset); }
+    void write(uint32_t offset, uint32_t value) const { driver.mmio.wr32(offset, value); }
+    void delay(uint32_t us) const { udelay(us); }
+};
+
+int mdio_read(uint32_t phy, uint32_t reg) noexcept {
+    PhyPort port{*g_drv};
+    return gem::access(gem::mdio(port), gem::Operation::read, phy, reg);
+}
+
+bool mdio_write(uint32_t phy, uint32_t reg, uint16_t value) noexcept {
+    PhyPort port{*g_drv};
+    return gem::access(gem::mdio(port), gem::Operation::write, phy, reg, value) == 0;
+}
+#endif
 
 void write_mac_hw(const uint8_t mac[6]) noexcept {
     const uint32_t bot = static_cast<uint32_t>(mac[0]) |

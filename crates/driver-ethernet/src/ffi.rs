@@ -4,6 +4,7 @@
     reason = "C linkage, locked descriptor access and the kernel panic trap"
 )]
 
+mod phy;
 mod receive;
 mod transmit;
 
@@ -73,12 +74,6 @@ pub extern "C" fn pectin_ethernet_restart(pointer: u32, base: u32, head: u32, ma
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_secondary(index: u32, enabled: u32, parked: u64) -> Secondary {
     ring::secondary(index, enabled, parked)
-}
-
-// SAFETY: Unique Ethernet symbol taking only scalar Clause 22 command fields.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_maintenance(op: u32, phy: u32, reg: u32, data: u16) -> u32 {
-    gem::maintenance(op, phy, reg, data)
 }
 
 // SAFETY: The native caller copies one signed MDIO result, including timeouts.

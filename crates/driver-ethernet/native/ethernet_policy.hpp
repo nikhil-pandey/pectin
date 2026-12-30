@@ -166,6 +166,32 @@ unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsi
 
 enum class Operation : uint32_t { write = 1, read = 2 };
 
+struct Mdio {
+    void *context;
+    void (*lock)(void *) noexcept;
+    void (*unlock)(void *) noexcept;
+    uint32_t (*read)(void *, uint32_t) noexcept;
+    void (*write)(void *, uint32_t, uint32_t) noexcept;
+    void (*delay)(void *, uint32_t) noexcept;
+};
+
+static_assert(sizeof(Mdio) == 48 && alignof(Mdio) == 8);
+static_assert(offsetof(Mdio, context) == 0 && offsetof(Mdio, lock) == 8);
+static_assert(offsetof(Mdio, unlock) == 16 && offsetof(Mdio, read) == 24);
+static_assert(offsetof(Mdio, write) == 32 && offsetof(Mdio, delay) == 40);
+
+template<class Port>
+Mdio mdio(Port &port) noexcept {
+    return {
+        &port,
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->lock(); },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->unlock(); },
+        [](void *ctx, uint32_t offset) noexcept { return static_cast<Port *>(ctx)->read(offset); },
+        [](void *ctx, uint32_t offset, uint32_t value) noexcept { static_cast<Port *>(ctx)->write(offset, value); },
+        [](void *ctx, uint32_t us) noexcept { static_cast<Port *>(ctx)->delay(us); },
+    };
+}
+
 struct PhySample {
     bool responding, changed, up;
 };
@@ -193,15 +219,15 @@ static_assert(offsetof(LinkChange, changed) == 9);
 static_assert(sizeof(Checksum) == 8 && alignof(Checksum) == 4 && offsetof(Checksum, sum) == 4);
 
 extern "C" {
-uint32_t pectin_ethernet_maintenance(uint32_t op, uint32_t phy, uint32_t reg, uint16_t data) noexcept;
+int32_t pectin_ethernet_access(const Mdio *, uint32_t op, uint32_t phy, uint32_t reg, uint16_t data) noexcept;
 bool pectin_ethernet_mdio_valid(int32_t value) noexcept;
 PhySample pectin_ethernet_phy_sample(int32_t bmsr, bool known, bool responding) noexcept;
 LinkChange pectin_ethernet_link_change(int32_t aux, Mode previous, bool was_up, bool up) noexcept;
 uint32_t pectin_ethernet_configuration(Mode link, bool promiscuous) noexcept;
 }
 
-inline uint32_t maintenance(Operation op, unsigned phy, unsigned reg, uint16_t data) noexcept {
-    return pectin_ethernet_maintenance(uint32_t(op), phy, reg, data);
+inline int access(const Mdio &bus, Operation op, unsigned phy, unsigned reg, uint16_t data = 0) noexcept {
+    return pectin_ethernet_access(&bus, uint32_t(op), phy, reg, data);
 }
 inline uint32_t configuration(Mode link, bool promiscuous) noexcept {
     return pectin_ethernet_configuration(link, promiscuous);
