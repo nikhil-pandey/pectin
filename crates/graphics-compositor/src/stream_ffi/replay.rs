@@ -198,9 +198,9 @@ unsafe extern "C" fn pectin_stream_replay_init(arg: *mut c_void, worker: *mut Wo
 
 /// # Safety
 /// Only the original pthread may use this initialized worker. Complete
-/// each returned action synchronously while the state lock is held. Lend
-/// no record bytes past this call, never record recursively, and pass true
-/// for a commit after its command buffer is released.
+/// each returned action synchronously while the state lock is held. The
+/// returned record is valid only until the next call begins. Never record
+/// recursively. For a commit, release its command buffer before passing true.
 // SAFETY: Unique pull entry for the native loop declared in stream.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_stream_replay_next(worker: &mut Worker, done: bool) -> Action {
