@@ -193,12 +193,14 @@ _Static_assert(sizeof(struct pectin_fragment_load) == 24 && _Alignof(struct pect
 _Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
                "fragment specialization");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* Supply separate output storage for 16 eight-byte constants or 16 value tags.
  * On false the instruction and the output stay untouched. */
 bool pectin_fragment_config(struct pectin_fragment_load, const uint8_t config[MFRP_MAX_CONFIG],
                             uint8_t size, void *constants);
 bool pectin_fragment_values(struct pectin_fragment_load, const struct rp_field fields[RP_MAX_FIELDS],
                             uint32_t count, const uint8_t key[RP_MAX_FIELDS / 4], uint8_t values[16]);
+#endif
 
 /* The caller owns the private shader and executes each step synchronously.
  * Read reports a cache hit, pack reports success and NIR passes report progress. */

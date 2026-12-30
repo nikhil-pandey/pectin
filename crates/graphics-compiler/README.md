@@ -71,6 +71,11 @@ the next block before entering it and the next instruction before an edit. After
 reports the accumulated progress to Mesa. The original validation, debug printing, clone and
 serialization hooks bracket the whole traversal, including a pass that makes no changes.
 
+[Fragment specialization](src/render_ffi/variants/fragment.rs) revisits constant buffer loads after each
+folding round. Partial replacements preserve the access flags, range and scalar alignment of unknown lanes.
+[Render instructions](src/render_ffi/variants/instructions.rs) replace base vertex reads, flip point coordinates
+and reuse one output for all valid XR stores. An invalid XR store fails the variant after the traversal.
+
 [Compute instructions](src/coarsen_ffi/instructions.rs) use the same cursor to recover whole-group IDs,
 replace threadgroup buffer offsets and pack aligned shared loads and stores. A partially covered offset
 range leaves the load intact. Rust finishes inspecting the shader before reporting an unresolved offset.

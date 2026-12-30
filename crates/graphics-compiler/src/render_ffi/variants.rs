@@ -5,6 +5,7 @@
 
 mod attributes;
 mod fragment;
+mod instructions;
 mod lender;
 
 use super::{lifetime, translation};

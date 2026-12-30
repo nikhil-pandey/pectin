@@ -2,7 +2,7 @@
 //! early prediction has only fragment input slots. The final decision
 //! compares the compiled V3D fragment programs after both workers finish.
 
-use super::{Context, Entry, Lookup, Scratch, VariantKey};
+use super::{Context, Entry, Lookup, Scratch, VariantKey, instructions};
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -108,6 +108,7 @@ impl Context<'_> {
         let vertex = unsafe { (ops.vertex)(job) };
         let prediction = Cell::new(None);
         let mut lender = ptr::null_mut();
+        let mut packed = false;
         let result = compile::run(
             options,
             |step, layer| {
@@ -122,6 +123,18 @@ impl Context<'_> {
                         CloneFragment => {
                             let key = &*(ops.lenders.key)(entry);
                             ops.fragments.compile(job, self.pipeline, entry, key);
+                        }
+                        PackXr => {
+                            let Ok(output) = instructions::run(ops.open, job, Kind::Xr) else {
+                                return false;
+                            };
+                            packed = output;
+                        }
+                        XrPacked => return packed,
+                        FlipPoints => return instructions::run(ops.open, job, Kind::Point).is_ok(),
+                        CloneVertex => {
+                            (ops.compile)(job, step, layer);
+                            return instructions::run(ops.open, job, Kind::Base).is_ok();
                         }
                         LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
                         LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),

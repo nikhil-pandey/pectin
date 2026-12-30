@@ -3,7 +3,9 @@
 
 use super::{Entry, Pipeline, Scratch, VariantKey, translation::Serialized};
 use crate::compiler::BUFFERS;
+use crate::nir_ffi::{self, Kind};
 use crate::pass::bindings;
+use crate::sampling_nir::Def;
 use crate::specialization::{self, Fields, Load};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -29,6 +31,7 @@ pub(super) struct Ops {
     digest: unsafe extern "C" fn(Scratch) -> AirCache,
     deserialize: unsafe extern "C" fn(Scratch, *const u8, usize),
     packed: unsafe extern "C" fn(Scratch) -> Serialized,
+    open: nir_ffi::Open,
 }
 
 const _: () = {
@@ -36,14 +39,88 @@ const _: () = {
     assert!(offset_of!(Source, context) == 0 && offset_of!(Source, fields) == 8);
     assert!(offset_of!(Source, count) == 16 && offset_of!(Source, instructions) == 24);
     assert!(offset_of!(Source, threshold) == 28 && offset_of!(Source, cacheable) == 32);
-    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
     assert!(offset_of!(Ops, next) == 16 && offset_of!(Ops, release) == 24);
     assert!(offset_of!(Ops, install) == 32 && offset_of!(Ops, digest) == 40);
     assert!(offset_of!(Ops, deserialize) == 48 && offset_of!(Ops, packed) == 56);
+    assert!(offset_of!(Ops, open) == 64);
+};
+
+#[repr(C)]
+struct Loads<'a> {
+    project: unsafe extern "C" fn(Scratch, &mut MaybeUninit<Load>) -> bool,
+    config: unsafe extern "C" fn(Scratch, Scratch, &specialization::Constants),
+    before: unsafe extern "C" fn(Scratch, Scratch),
+    load: unsafe extern "C" fn(Scratch, Scratch, u32) -> Option<Def<'a>>,
+    floating: unsafe extern "C" fn(Scratch, f64, u8) -> Option<Def<'a>>,
+    integer: unsafe extern "C" fn(Scratch, u32, u8) -> Option<Def<'a>>,
+    replace: unsafe extern "C" fn(Scratch, Scratch, *mut Option<Def<'a>>),
+}
+
+const _: () = {
+    assert!(size_of::<Loads>() == 56 && align_of::<Loads>() == 8);
+    assert!(offset_of!(Loads, project) == 0 && offset_of!(Loads, config) == 8);
+    assert!(offset_of!(Loads, before) == 16 && offset_of!(Loads, load) == 24);
+    assert!(offset_of!(Loads, floating) == 32 && offset_of!(Loads, integer) == 40);
+    assert!(offset_of!(Loads, replace) == 48);
 };
 
 impl Ops {
+    /// # Safety
+    /// Borrow a private fragment clone and its immutable key and fields.
+    /// Only Config and Values may use this generator and its operation table.
+    unsafe fn replace_loads(
+        &self,
+        context: Scratch,
+        key: &VariantKey,
+        fields: &Fields,
+        count: u32,
+        config: bool,
+    ) -> bool {
+        let kind = if config { Kind::Config } else { Kind::Values };
+        // SAFETY: Both kinds supply rp_load_ops and an intrinsic cursor.
+        let pass = unsafe { nir_ffi::begin(self.open, context, kind) };
+        let b = pass.alu.nir;
+        // SAFETY: The projection initializes one complete load on success.
+        // Emit only before that load. Its sources stay linked until the
+        // final replacement. Each inserted SSA definition belongs to b.
+        unsafe {
+            let ops = &*pass.context.cast::<Loads<'_>>();
+            pass.run(|instr| {
+                let mut load = MaybeUninit::uninit();
+                if !(ops.project)(instr, &mut load) {
+                    return false;
+                }
+                let load = load.assume_init();
+                if config {
+                    let Some(constants) = load.config(&key.config, key.config_size) else {
+                        return false;
+                    };
+                    (ops.config)(b, instr, &constants);
+                    return true;
+                }
+                let bits = load.bits;
+                let components = usize::from(load.components);
+                let Some(values) = load.values(fields, count, &key.values) else {
+                    return false;
+                };
+                (ops.before)(b, instr);
+                let mut lanes = [None; 16];
+                for (index, &value) in values[..components].iter().enumerate() {
+                    let lane = match value {
+                        specialization::ANY => (ops.load)(b, instr, index as u32),
+                        specialization::ONE_FLOAT => (ops.floating)(b, 1.0, bits),
+                        _ => (ops.integer)(b, u32::from(value == specialization::ONE_INT), bits),
+                    };
+                    lanes[index] = Some(lane.expect("specialized UBO component"));
+                }
+                (ops.replace)(b, instr, lanes.as_mut_ptr());
+                true
+            })
+        }
+    }
+
     /// # Safety
     /// The translator exclusively owns the unpublished pipeline fields and
     /// count. Keep its private compile storage live through clone disposal.
@@ -84,8 +161,17 @@ impl Ops {
     ) {
         // SAFETY: The non-null entry supplies the key for this private clone.
         let source = unsafe { (self.begin)(job, pipeline, entry) };
-        // SAFETY: The private fragment stage and digest live through install.
-        unsafe { self.specialize(source.context, key, source.cacheable) };
+        // SAFETY: The published fields and count stay immutable across
+        // specialization. Only the private stage and digest are mutable.
+        unsafe {
+            self.specialize(
+                source.context,
+                key,
+                source.cacheable,
+                &*source.fields,
+                *source.count,
+            )
+        };
         let remap = core::array::from_fn(|index| bindings::fragment_ubo(index as u32));
         // SAFETY: Installation consumes the clone and copies indices into
         // the graph synchronously, retaining no pointer into the table.
@@ -95,9 +181,25 @@ impl Ops {
     /// # Safety
     /// Retain the immutable key, published pipeline and device while the
     /// synchronous passes mutate the exclusive fragment stage and digest.
-    unsafe fn specialize(&self, context: Scratch, key: &VariantKey, cacheable: bool) {
+    unsafe fn specialize(
+        &self,
+        context: Scratch,
+        key: &VariantKey,
+        cacheable: bool,
+        fields: &Fields,
+        count: u32,
+    ) {
         let mut cache = None;
         key.specialize_fragment(cacheable, |step| {
+            if matches!(
+                step,
+                specialization::Step::Config | specialization::Step::Values
+            ) {
+                let config = matches!(step, specialization::Step::Config);
+                // SAFETY: Clone supplied a private shader. Folding resumes
+                // only after the visitor has finished all replacements.
+                return unsafe { self.replace_loads(context, key, fields, count, config) };
+            }
             if matches!(step, specialization::Step::Read) {
                 // SAFETY: Both digest inputs stay immutable. The job owns
                 // the resulting digest through any later cache write.
@@ -139,7 +241,9 @@ unsafe extern "C" fn pectin_specialize_fragment(
     context: Scratch,
     key: &VariantKey,
     cacheable: bool,
+    fields: &Fields,
+    count: u32,
 ) {
     // SAFETY: The fixture retains the pipeline and job until this returns.
-    unsafe { ops.specialize(context, key, cacheable) }
+    unsafe { ops.specialize(context, key, cacheable, fields, count) }
 }

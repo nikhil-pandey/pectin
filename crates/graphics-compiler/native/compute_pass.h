@@ -31,12 +31,6 @@ cs_shared_access(nir_instr *instr, struct cs_shared_access *access)
    return true;
 }
 
-static void
-cs_before(nir_builder *b, nir_instr *instr)
-{
-   b->cursor = nir_before_instr(instr);
-}
-
 static nir_def *
 cs_local_id(nir_builder *b)
 {
@@ -100,7 +94,7 @@ struct cs_instruction_ops {
    void (*store)(nir_builder *, nir_instr *, nir_def *);
 };
 static const struct cs_instruction_ops cs_instructions = {
-   .wg = &wg_ops, .before = cs_before, .local = cs_local_id,
+   .wg = &wg_ops, .before = pectin_nir_before, .local = cs_local_id,
    .constants = cs_ubo_constants, .offsets = cs_offset_constants, .unresolved = cs_report_offset,
    .shared = cs_shared_access, .load = cs_load_words, .store = cs_store_words,
 };

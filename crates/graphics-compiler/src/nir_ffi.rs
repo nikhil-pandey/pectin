@@ -17,6 +17,7 @@ use core::ptr::NonNull;
 type Ptr = *mut c_void;
 
 #[repr(u8)]
+#[derive(Clone, Copy)]
 pub(crate) enum Kind {
     Compute,
     Fragment,
@@ -24,6 +25,11 @@ pub(crate) enum Kind {
     Partial,
     Place,
     Pack,
+    Config,
+    Values,
+    Xr,
+    Point,
+    Base,
 }
 
 pub(crate) type Open = for<'a> unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass<'a>>);

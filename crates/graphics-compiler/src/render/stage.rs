@@ -129,9 +129,9 @@ pub(crate) struct VariantKey {
     raster_mask: u32,
     vertex: Bindings,
     fragment: Bindings,
-    config_size: u8,
-    config: specialization::Config,
-    values: specialization::Key,
+    pub(crate) config_size: u8,
+    pub(crate) config: specialization::Config,
+    pub(crate) values: specialization::Key,
     tail: [u8; 3],
 }
 

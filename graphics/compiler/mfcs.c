@@ -2600,14 +2600,11 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
 _Static_assert(RP_PARAM_BYTES <= RP_MIP_TABLE, "render mip table overlaps the parameter slots");
 #define RP_PARAM_BASE_VERTEX PARAM_GRID   /* render stages have no grid: int baseVertex of the draw */
 
-/* Mesa owns graph traversal, cursor lifetimes, variable types and metadata.
- * Rust supplies the render expressions and stencil output policy. */
+/* Rust drives the render visitors. Mesa owns the graph, variables and metadata. */
 _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
 
 enum { RP_KEEP_OUTPUT, RP_TEMP_OUTPUT, RP_CLEAR_WRITTEN };
-nir_def *pectin_render_base_vertex(struct pectin_nir_alu);
-nir_def *pectin_render_point_coord(struct pectin_nir_alu, nir_def *coord);
-
+#if 0 /* Rust now drives the base vertex pass. */
 static bool
 rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
@@ -2618,6 +2615,8 @@ rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
    nir_def_replace(&in->def, pectin_render_base_vertex(nir_alu_builder(b)));
    return true;
 }
+
+#endif
 
 #if 0 /* Rust now drives these passes on the compiler job's NIR cursor. */
 static void
@@ -2677,6 +2676,7 @@ rp_lower_stencil(nir_shader *fs, unsigned step)
 
 #endif
 
+#if 0 /* Rust runs the point input visitor after fragment validation. */
 static bool
 rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
@@ -2690,6 +2690,8 @@ rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
    nir_def_rewrite_uses_after(&in->def, pectin_render_point_coord(nir_alu_builder(b), &in->def));
    return true;
 }
+
+#endif
 
 #define RP_NUM_SMP (MFCS_MAX_SAMPLERS + MF_AIR_MAX_INLINE_SAMPLERS)
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
@@ -3651,6 +3653,7 @@ rp_unlink_pipeline(struct mfrp_pipeline *p)
 #endif
 
 struct rp_fragment {
+   struct pectin_nir_cursor cursor;
    const struct mfrp_pipeline *p;
    const struct rp_key *key;
    struct rp_stage stage;
@@ -3671,6 +3674,9 @@ rp_fragment_load(const nir_intrinsic_instr *in, struct pectin_fragment_load *loa
    return true;
 }
 
+#include "../../crates/graphics-compiler/native/fragment_pass.h"
+
+#if 0 /* Rust selects complete constants and emits partially known loads lane by lane. */
 /* Loads from the configuration in fragment buffer 0 become its values. */
 static bool
 rp_config_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
@@ -3711,6 +3717,8 @@ rp_values_instr(nir_builder *b, nir_intrinsic_instr *in, void *data)
    nir_def_replace(&in->def, nir_vec(b, v, n));
    return true;
 }
+
+#endif
 
 static struct rp_air_cache
 rp_configuration_digest(void *data)
@@ -3772,12 +3780,14 @@ rp_fragment_step(void *data, uint8_t step)
       stage->tmpl = rp_clone_template(&ctx->p->fs);
       NIR_PASS(_, stage->tmpl, nir_lower_returns);
       break;
+#if 0 /* The Rust visitor reports progress to the folding loop. */
    case RP_FS_CONFIG:
       NIR_PASS(progress, s, nir_shader_intrinsics_pass, rp_config_instr, nir_metadata_control_flow, ctx);
       break;
    case RP_FS_VALUES:
       NIR_PASS(progress, s, nir_shader_intrinsics_pass, rp_values_instr, nir_metadata_control_flow, ctx);
       break;
+#endif
    case RP_FS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
    case RP_FS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
    case RP_FS_REMOVE_PHIS: NIR_PASS(progress, s, nir_opt_remove_phis); break;
@@ -4040,16 +4050,16 @@ rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached)
 /* Metal BGR10_XR uses B:G:R in bits 0:10:20 and has no alpha.
  * Use a single uint tile word. The AIR template stays format-independent
  * for disk caching. Specialize its clone before V3D lowers shader I/O. */
+#ifdef PECTIN_COMPILER_COMPARISON
 struct rp_xr_lower {
    nir_variable *packed;
    unsigned mask;
    bool invalid;
 };
 
-nir_def *pectin_render_xr_load(struct pectin_nir_alu, uint32_t component);
-bool pectin_render_xr_valid_store(bool is_float, uint8_t components, uint8_t bits, uint32_t write_mask);
-nir_def *pectin_render_xr_store(struct pectin_nir_alu, nir_def *rgba, uint32_t mask);
+#endif
 
+#if 0 /* Rust visits all color operations even after an invalid output. */
 static bool
 rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
 {
@@ -4085,14 +4095,18 @@ rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
    return true;
 }
 
+#endif
+
+#include "../../crates/graphics-compiler/native/render_pass.h"
+
 struct rp_compile_job {
+   struct rp_render_source source;
    struct pectin_nir_cursor cursor;
    struct lower_ctx lower;
    struct mfrp_pipeline *p;
    struct rp_variant *v;
    nir_shader *fs, *vs;
    struct mf_fs_ms ms;
-   bool packed;
    struct rp_cs_job coordinate;
    pthread_t coordinate_thread;
    struct rp_vs_job vertex;
@@ -4295,29 +4309,32 @@ struct pectin_fragment_ops {
    struct rp_air_cache (*digest)(void *);
    void (*deserialize)(void *, const uint8_t *, size_t);
    struct rp_serialized (*packed)(void *);
+   void (*open)(void *, uint8_t, struct pectin_nir_pass *);
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 64 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 72 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
                offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
                offsetof(struct pectin_fragment_ops, install) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
-               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56,
+               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56 &&
+               offsetof(struct pectin_fragment_ops, open) == 64,
                "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
    .release = rp_release_fields, .install = rp_install_fragment,
-   .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
+   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON
-void pectin_specialize_fragment(const struct pectin_fragment_ops *, void *, const struct rp_key *, bool);
+void pectin_specialize_fragment(const struct pectin_fragment_ops *, void *, const struct rp_key *, bool,
+                                const struct rp_field (*)[RP_MAX_FIELDS], uint32_t);
 
 static nir_shader *
 rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
 {
    struct rp_fragment ctx = { .p = p, .key = key };
-   pectin_specialize_fragment(&rp_fragment_ops, &ctx, key, p->cacheable);
+   pectin_specialize_fragment(&rp_fragment_ops, &ctx, key, p->cacheable, &p->field, p->nfields);
    return ctx.stage.tmpl;
 }
 #endif
@@ -4403,6 +4420,18 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
       };
       PECTIN_NIR_PASS(pass, &job->cursor, job->vs, false, nir_metadata_none, &job->lower);
       break;
+   case PECTIN_NIR_XR:
+      job->source = (struct rp_render_source){ &rp_render_ops, job->p->color[0].write_mask };
+      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, true, nir_metadata_control_flow, &job->source);
+      break;
+   case PECTIN_NIR_POINT:
+      job->source = (struct rp_render_source){ .ops = &rp_render_ops };
+      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, true, nir_metadata_control_flow, &job->source);
+      break;
+   case PECTIN_NIR_BASE:
+      job->source = (struct rp_render_source){ .ops = &rp_render_ops };
+      PECTIN_NIR_PASS(pass, &job->cursor, job->vs, true, nir_metadata_control_flow, &job->source);
+      break;
    default: abort();
    }
 }
@@ -4423,6 +4452,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       rp_remap_fs_buffers(job->fs);
       break;
 #endif
+#if 0 /* Rust keeps XR output state through the pass. */
    case RP_PACK_XR: {
       struct rp_xr_lower x = { .mask = p->color[0].write_mask };
       NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_xr_instr, nir_metadata_control_flow, &x);
@@ -4430,6 +4460,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       return !x.invalid;
    }
    case RP_XR_PACKED: return job->packed;
+#endif
    case RP_CLEAN_XR:
       NIR_PASS(_, job->fs, nir_opt_dce);
       NIR_PASS(_, job->fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
@@ -4454,13 +4485,17 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
 #if 0 /* Rust drives the attribute passes directly. */
    case RP_LOWER_STENCIL: rp_lower_stencil(job->fs, key->stencil_step); break;
 #endif
+#if 0 /* Rust flips point coordinates when the selected variant requires it. */
    case RP_FLIP_POINTS:
       NIR_PASS(_, job->fs, nir_shader_intrinsics_pass, rp_flip_point_coord, nir_metadata_control_flow, NULL);
       break;
+#endif
    case RP_CLONE_VS:
       job->vs = rp_clone_template(&p->vs);
       NIR_PASS(_, job->vs, nir_lower_returns);
+#if 0 /* Rust starts the base vertex pass immediately after lowering returns. */
       NIR_PASS(_, job->vs, nir_shader_intrinsics_pass, rp_lower_base_vertex, nir_metadata_control_flow, NULL);
+#endif
       break;
 #if 0 /* Rust drives the attribute passes directly. */
    case RP_LOWER_POINT_SIZE: rp_lower_point_size(job->vs); break;

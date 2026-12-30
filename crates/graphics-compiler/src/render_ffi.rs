@@ -141,9 +141,8 @@ unsafe extern "C" fn pectin_render_coverage(
     })
 }
 
-use crate::specialization::{self, Fields, Key};
 #[cfg(feature = "comparison")]
-use crate::specialization::{MAX_FIELDS, Wanted};
+use crate::specialization::{self, Fields, Key, MAX_FIELDS, Wanted};
 
 #[cfg(feature = "comparison")]
 /// # Safety
@@ -178,6 +177,7 @@ unsafe extern "C" fn pectin_render_known(
     specialization::known(fields, count, key, buffer, offset, bytes)
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Lend all 64 initialized configuration bytes and exclusive, disjoint
 /// storage for 16 eight-byte Mesa constants. Only read the output on success.
@@ -196,6 +196,7 @@ unsafe extern "C" fn pectin_fragment_config(
     true
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Keep the initialized fields and key immutable and lend exclusive,
 /// disjoint storage for 16 lane tags. Only read the output on success.
@@ -589,56 +590,6 @@ const _: () = {
     assert!(offset_of!(Descriptor, fs_linked_count) == 68);
     assert!(offset_of!(Descriptor, state) == 72);
 };
-
-use crate::sampling_nir::{Alu, Def};
-
-/// # Safety
-/// mfcs.c must provide a live, exclusive NIR cursor and the
-/// immutable sample_ops table. Each callback must synchronously emit into
-/// that shader, return a live definition and never unwind.
-// SAFETY: Sole implementation of pectin_render_base_vertex.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_base_vertex(b: Alu<'_>) -> Def<'_> {
-    b.base_vertex()
-}
-
-/// # Safety
-/// Supply the cursor described by pectin_render_base_vertex and a live
-/// two-component floating-point input in that shader.
-// SAFETY: Sole implementation of pectin_render_point_coord.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_point_coord<'a>(b: Alu<'a>, coord: Def<'a>) -> Def<'a> {
-    b.point_coord(coord)
-}
-
-/// # Safety
-/// Supply the exclusive fragment shader cursor and callbacks described by
-/// pectin_render_base_vertex. Tile reads must return a scalar 32-bit word.
-// SAFETY: Sole implementation of pectin_render_xr_load in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_xr_load(b: Alu<'_>, component: u32) -> Def<'_> {
-    b.xr_load(component)
-}
-
-// SAFETY: Sole value-only implementation of pectin_render_xr_valid_store in mfcs.c.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_xr_valid_store(
-    is_float: bool,
-    components: u8,
-    bits: u8,
-    write_mask: u32,
-) -> bool {
-    render::xr::valid_store(is_float, components, bits, write_mask)
-}
-
-/// # Safety
-/// Supply the cursor described by pectin_render_xr_load and a live 32-bit
-/// floating-point value with at least three components from that shader.
-// SAFETY: Sole implementation of pectin_render_xr_store in mfcs.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_xr_store<'a>(b: Alu<'a>, rgba: Def<'a>, mask: u32) -> Def<'a> {
-    b.xr_store(rgba, mask)
-}
 
 // SAFETY: Value-only export matching mfcs_render.h.
 #[unsafe(no_mangle)]

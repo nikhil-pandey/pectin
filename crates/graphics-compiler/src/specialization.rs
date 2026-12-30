@@ -75,10 +75,10 @@ pub(crate) fn record(
     }
 }
 
-const ANY: u8 = 0;
+pub(crate) const ANY: u8 = 0;
 const ZERO: u8 = 1;
-const ONE_FLOAT: u8 = 2;
-const ONE_INT: u8 = 3;
+pub(crate) const ONE_FLOAT: u8 = 2;
+pub(crate) const ONE_INT: u8 = 3;
 
 pub(crate) fn known(
     fields: &Fields,
@@ -155,8 +155,8 @@ pub(crate) type Values = [u8; 16];
 pub(crate) struct Load {
     buffer: u64,
     offset: u64,
-    bits: u8,
-    components: u8,
+    pub(crate) bits: u8,
+    pub(crate) components: u8,
 }
 
 const _: () = {

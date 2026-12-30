@@ -35,6 +35,7 @@
 enum {
    PECTIN_NIR_COMPUTE, PECTIN_NIR_FRAGMENT, PECTIN_NIR_VERTEX,
    PECTIN_NIR_PARTIAL, PECTIN_NIR_PLACE, PECTIN_NIR_PACK,
+   PECTIN_NIR_CONFIG, PECTIN_NIR_VALUES, PECTIN_NIR_XR, PECTIN_NIR_POINT, PECTIN_NIR_BASE,
 };
 
 struct pectin_nir_cursor {
@@ -67,6 +68,12 @@ _Static_assert(sizeof(struct pectin_nir_pass) == 40 && _Alignof(struct pectin_ni
                offsetof(struct pectin_nir_pass, cursor) == 0 && offsetof(struct pectin_nir_pass, ops) == 8 &&
                offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, context) == 32,
                "pectin_nir_pass");
+
+static void
+pectin_nir_before(nir_builder *b, nir_instr *instr)
+{
+   b->cursor = nir_before_instr(instr);
+}
 
 static nir_instr *
 pectin_nir_next(struct pectin_nir_cursor *pass, bool changed)
