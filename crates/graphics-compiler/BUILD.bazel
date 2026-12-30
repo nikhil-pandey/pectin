@@ -121,7 +121,7 @@ rust_static_library(
     edition = "2024",
     rustc_flags = RENDERER_FLAGS,
     deps = [
-        "//crates/graphics-air:renderer",
+        "//crates/graphics-air:renderer_comparison",
         "//crates/graphics-compositor:renderer_comparison",
         "//crates/graphics-layout",
         "//crates/graphics-v3d:renderer_comparison",

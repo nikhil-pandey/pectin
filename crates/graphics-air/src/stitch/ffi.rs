@@ -1,11 +1,13 @@
-//! The five exports in graphics/compiler/air_stitch.h and ownership of the
-//! malloc-backed compiler reply copied and freed by graphics/metal/device.m.
+//! Metal owns and frees the reflection reply. Its two entry points live
+//! alongside the standalone function-constant inspection API in air_stitch.h.
 #![allow(
     unsafe_code,
     reason = "Metal supplies borrowed C arrays and frees the reply with free()"
 )]
 
-use super::constants::{self, Constant, Declaration, LIMIT, NAME_MAX, WIDTH};
+use super::constants::{self, Constant, LIMIT, WIDTH};
+#[cfg(not(feature = "hosted"))]
+use super::constants::{Declaration, NAME_MAX};
 use super::{Error, Module, OutOfMemory, reflection};
 use crate::storage::diagnostic;
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -80,6 +82,7 @@ impl Drop for Blob {
     }
 }
 
+#[cfg(not(feature = "hosted"))]
 #[repr(C)]
 struct RawDeclaration {
     name: [u8; NAME_MAX],
@@ -98,12 +101,16 @@ struct RawConstant {
     bytes: *const u8,
 }
 
+#[cfg(not(feature = "hosted"))]
 const _: () = {
     assert!(size_of::<RawDeclaration>() == 80 && align_of::<RawDeclaration>() == 4);
     assert!(offset_of!(RawDeclaration, index) == 64);
     assert!(offset_of!(RawDeclaration, data_type) == 68);
     assert!(offset_of!(RawDeclaration, size) == 72);
     assert!(offset_of!(RawDeclaration, required) == 76);
+};
+
+const _: () = {
     assert!(size_of::<RawConstant>() == 32 && align_of::<RawConstant>() == 8);
     assert!(offset_of!(RawConstant, index) == 8);
     assert!(offset_of!(RawConstant, data_type) == 12);
@@ -180,6 +187,7 @@ unsafe extern "C" fn mf_air_stitching_reflection(
 /// A non-null name is a borrowed NUL-terminated string. A non-null size
 /// is a separate aligned, writable unsigned integer.
 // SAFETY: air_stitch.h declares the same nullable inputs and unsigned result.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_fc_type(type_name: *const c_char, size: *mut u32) -> u32 {
     let (dt, bytes) = if type_name.is_null() {
@@ -196,6 +204,7 @@ unsafe extern "C" fn mf_air_fc_type(type_name: *const c_char, size: *mut u32) ->
 }
 
 // SAFETY: air_stitch.h uses unsigned for both the type and its byte count.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_air_fc_dt_size(data_type: u32) -> u32 {
     constants::type_size(data_type)
@@ -206,6 +215,7 @@ extern "C" fn mf_air_fc_dt_size(data_type: u32) -> u32 {
 /// err span max aligned records and err_size bytes respectively, writable
 /// exclusively for the call. Regions are disjoint, each in one allocation.
 // SAFETY: The native record layout matches mf_air_fc_decl in air_stitch.h.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_function_constant_decls(
     bitcode: *const c_void,

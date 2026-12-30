@@ -56,7 +56,9 @@ leaving new references for the next round.
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
 compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
-needs private lowering helpers. Keep the production archive on the full translation path.
+needs private lowering helpers. The standalone library exports the function-constant inspection API.
+The compiler's sampling and texel fixtures use `:renderer_comparison` to call the C block-decoder entry.
+Production code calls the Rust block decoder directly.
 
 The [native audit](../../docs/rust-native-audit.md#shader-translation-and-compilation) records which
 operations still depend on native code. The [migration record](../../docs/rust-migration.md#integration-and-test-record)

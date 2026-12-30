@@ -137,6 +137,7 @@ pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 /// As specified in air_bc.h, BC1/4 require two words and BC2/3/5 four.
 /// Both coordinate arguments must be scalar texel indices in 0..4.
 // SAFETY: Sole implementation of the mf_bc_texel declaration in air_bc.h.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_bc_texel(
     b: *mut c_void,

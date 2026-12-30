@@ -39,6 +39,7 @@ pub(super) fn constant_type(name: &[u8]) -> (u32, u32) {
     (0, 0)
 }
 
+#[cfg(not(feature = "hosted"))]
 pub(super) fn type_size(data_type: u32) -> u32 {
     for &(_, dt, bytes) in SCALARS {
         if (dt..dt + 4).contains(&data_type) {
