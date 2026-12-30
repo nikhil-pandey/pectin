@@ -437,6 +437,9 @@ build_fs(uint64_t key)
 }
 #endif
 
+#if 0 /* Retained native emitter adapters. Rust builds both stages directly. */
+typedef void (*pectin_vertex_emitter)(struct pectin_color_builder);
+typedef void (*pectin_fragment_emitter)(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
 static nir_shader *
 vertex_shader(pectin_vertex_emitter emit)
 {
@@ -452,6 +455,7 @@ fragment_shader(uint64_t key, pectin_fragment_emitter emit)
    emit(color_builder(&b), key, g_cprogs);
    return b.shader;
 }
+#endif
 
 /* The locked cache owns the same slot in both arrays for the life of the device. */
 static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
@@ -522,7 +526,7 @@ log_pipeline(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions)
 
 static const struct pectin_pipelines g_pipelines = {
    .programs = &g_cprogs, .slots = &g_pipe_slots, .device = &g_dev, .pipelines = g_pipes,
-   .vertex = vertex_shader, .fragment = fragment_shader, .now_us = now_us, .report = log_pipeline,
+   .begin = begin_color_shader, .now_us = now_us, .report = log_pipeline,
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON

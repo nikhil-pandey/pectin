@@ -382,8 +382,9 @@ export!(pectin_texture_box(b, u: Def<'a>, v: Def<'a>, radius: Def<'a>) => b.vblu
 /// Supply a fresh, exclusive vertex builder and the immutable color_ops table
 /// for this synchronous call. No pointer is retained.
 // SAFETY: Only the comparison calls this builder by its color_nir.h name.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn pectin_build_vertex(b: Builder<'_>) {
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_build_vertex(b: Builder<'_>) {
     b.build_vertex();
 }
 
@@ -392,12 +393,9 @@ pub(crate) unsafe extern "C" fn pectin_build_vertex(b: Builder<'_>) {
 /// and a shared, initialized program table under g_lock. The builder only
 /// receives the two program words selected by the key.
 // SAFETY: Only the comparison calls this builder by its color_nir.h name.
-#[cfg_attr(feature = "comparison", unsafe(no_mangle))]
-pub(crate) unsafe extern "C" fn pectin_build_fragment(
-    b: Builder<'_>,
-    key: u64,
-    programs: &[u32; 31],
-) {
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_build_fragment(b: Builder<'_>, key: u64, programs: &[u32; 31]) {
     b.build_fragment(key, crate::pipeline::programs(programs, key));
 }
 

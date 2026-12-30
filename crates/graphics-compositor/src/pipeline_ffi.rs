@@ -4,11 +4,12 @@
     reason = "C entry points, locked cache tables and native shader compilation"
 )]
 
-use crate::color_nir::{Builder, pectin_build_fragment, pectin_build_vertex};
+use crate::color_nir::Builder;
 #[cfg(feature = "comparison")]
 use crate::pipeline::Pipeline;
 use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan};
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
 #[cfg(feature = "comparison")]
@@ -99,8 +100,16 @@ unsafe extern "C" fn pectin_video_texels(
     )
 }
 
-type Vertex = unsafe extern "C" fn(Builder<'_>);
-type Fragment = unsafe extern "C" fn(Builder<'_>, u64, &[u32; 31]);
+// Only the native initializer and Mesa operations access this storage.
+// color_nir.h checks the layout for both supported architectures.
+#[repr(C, align(8))]
+struct MesaBuilder([u8; 40]);
+
+type BeginShader = for<'a> unsafe extern "C" fn(
+    &'a mut MaybeUninit<MesaBuilder>,
+    bool,
+    &mut *mut c_void,
+) -> Builder<'a>;
 
 #[repr(C)]
 pub(crate) struct Pipelines {
@@ -108,8 +117,7 @@ pub(crate) struct Pipelines {
     slots: *mut [CacheSlot; CACHE_SIZE],
     device: *mut c_void,
     pipelines: *mut c_void,
-    vertex: unsafe extern "C" fn(Vertex) -> *mut c_void,
-    fragment: unsafe extern "C" fn(u64, Fragment) -> *mut c_void,
+    begin: BeginShader,
     now_us: unsafe extern "C" fn() -> u64,
     #[cfg(feature = "comparison")]
     report: unsafe extern "C" fn(u64, bool, u64, u32),
@@ -117,15 +125,15 @@ pub(crate) struct Pipelines {
 
 const _: () = {
     use core::mem::offset_of;
+    assert!(size_of::<MesaBuilder>() == 40 && align_of::<MesaBuilder>() == 8);
     assert!(align_of::<Pipelines>() == 8);
     assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
     assert!(offset_of!(Pipelines, device) == 16 && offset_of!(Pipelines, pipelines) == 24);
-    assert!(offset_of!(Pipelines, vertex) == 32 && offset_of!(Pipelines, fragment) == 40);
-    assert!(offset_of!(Pipelines, now_us) == 48);
+    assert!(offset_of!(Pipelines, begin) == 32 && offset_of!(Pipelines, now_us) == 40);
     #[cfg(feature = "comparison")]
-    assert!(offset_of!(Pipelines, report) == 56 && size_of::<Pipelines>() == 64);
+    assert!(offset_of!(Pipelines, report) == 48 && size_of::<Pipelines>() == 56);
     #[cfg(not(feature = "comparison"))]
-    assert!(size_of::<Pipelines>() == 56);
+    assert!(size_of::<Pipelines>() == 48);
 };
 
 impl Pipelines {
@@ -144,19 +152,26 @@ impl Pipelines {
     }
 
     /// # Safety
-    /// Hold g_lock and supply a fresh cache slot. Each native builder must
-    /// synchronously lend one fresh NIR builder to its emitter and transfer
-    /// the resulting root. Neither emitter can retain the builder.
+    /// Hold g_lock and supply a fresh cache slot and an initialized program
+    /// table. The native initializer fills the borrowed stack storage and
+    /// transfers a fresh, independently allocated shader root on each call.
     unsafe fn compile(&self, index: u32, key: u64, plan: CompilePlan) -> bool {
         // SAFETY: This unused output is in the disjoint native pipeline array.
         let out = unsafe { crate::v3d::pipeline_at(self.pipelines, index) };
         // SAFETY: Clock and log callbacks are synchronous and do not reenter.
         let start = unsafe { (self.now_us)() };
-        // SAFETY: Mesa retains each builder on its native stack while Rust
-        // emits the shader. Fragment emission reads the completed ID table.
-        let vs = unsafe { (self.vertex)(pectin_build_vertex) };
-        // SAFETY: The two roots are independent, each transferred exactly once.
-        let fs = unsafe { (self.fragment)(key, pectin_build_fragment) };
+        let mut storage = MaybeUninit::uninit();
+        let mut vs = core::ptr::null_mut();
+        let mut fs = core::ptr::null_mut();
+        // SAFETY: The returned builder borrows the exclusive stack slot
+        // through emission. The shader itself stays owned by its Mesa root.
+        unsafe { (self.begin)(&mut storage, false, &mut vs) }.build_vertex();
+        // SAFETY: Vertex emission ended the first borrow. The program table
+        // under g_lock is disjoint from both the output and the cache slots.
+        let fragment = unsafe { (self.begin)(&mut storage, true, &mut fs) };
+        // SAFETY: ID assignment finished before this lookup began.
+        let programs = pipeline::programs(unsafe { &*self.programs }, key);
+        fragment.build_fragment(key, programs);
         // SAFETY: The device owns the output through retirement. V3D consumes
         // both shader roots even when a stage fails to compile.
         let count = unsafe {
@@ -200,7 +215,7 @@ impl Pipelines {
 
 #[cfg(feature = "comparison")]
 /// # Safety
-/// Supply the same locked cache and builder callbacks required by lookup.
+/// Supply the same locked cache and builder initializer required by lookup.
 // SAFETY: Sole comparison entry for the retained get_pipe adapter.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_pipeline_lookup(

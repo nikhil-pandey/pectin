@@ -34,21 +34,18 @@ const struct mf_render_pipeline *pectin_pipeline_lookup(const struct pectin_pipe
 #endif
 
 /* The cache owns one native output per metadata slot under g_lock.
- * A stage lends its stack builder to the emitter synchronously and
- * transfers its shader root to V3D, including on compilation failure.
- * Only the fragment can inspect the program table. No callback reenters
- * the cache or accesses its metadata. Outputs stay live through GPU use. */
+ * begin initializes a builder in Rust's stack slot. Each shader root
+ * transfers separately to V3D, including on compilation failure.
+ * The initializer never accesses the cache or program table.
+ * Outputs stay live through GPU use. */
 struct pectin_color_builder;
 struct nir_shader;
-typedef void (*pectin_vertex_emitter)(struct pectin_color_builder);
-typedef void (*pectin_fragment_emitter)(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
 struct pectin_pipelines {
    uint32_t (*programs)[31];
    struct pectin_pipeline_slot (*slots)[PECTIN_PIPELINE_SLOTS];
    struct mf_device *device;
    struct mf_render_pipeline *pipelines;
-   struct nir_shader *(*vertex)(pectin_vertex_emitter);
-   struct nir_shader *(*fragment)(uint64_t key, pectin_fragment_emitter);
+   struct pectin_color_builder (*begin)(void *storage, bool fragment, struct nir_shader **root);
    uint64_t (*now_us)(void);
 #ifdef PECTIN_COMPOSITOR_COMPARISON
    void (*report)(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions);
@@ -57,13 +54,13 @@ struct pectin_pipelines {
 _Static_assert(_Alignof(struct pectin_pipelines) == 8 &&
                offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
                offsetof(struct pectin_pipelines, device) == 16 && offsetof(struct pectin_pipelines, pipelines) == 24 &&
-               offsetof(struct pectin_pipelines, vertex) == 32 && offsetof(struct pectin_pipelines, fragment) == 40 &&
-               offsetof(struct pectin_pipelines, now_us) == 48, "pipeline operations");
+               offsetof(struct pectin_pipelines, begin) == 32 && offsetof(struct pectin_pipelines, now_us) == 40,
+               "pipeline operations");
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-_Static_assert(sizeof(struct pectin_pipelines) == 64 && offsetof(struct pectin_pipelines, report) == 56,
+_Static_assert(sizeof(struct pectin_pipelines) == 56 && offsetof(struct pectin_pipelines, report) == 48,
                "comparison log");
 #else
-_Static_assert(sizeof(struct pectin_pipelines) == 56, "production pipeline operations");
+_Static_assert(sizeof(struct pectin_pipelines) == 48, "production pipeline operations");
 #endif
 
 struct pectin_pipeline {

@@ -108,9 +108,10 @@ The existing [offline compositor workload](../../tests/graphics/test_mfws.c) mat
 the tinted desktop and Y′CbCr cases. Live video, display color and conversion checks remain open.
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
-slot of the stationary native pipeline array. Each Mesa builder stays on the C stack for one synchronous
-[emitter](src/color_nir.rs) call so Rust needs no copy of Mesa's private builder layout. The fragment emitter
-borrows the program table after ID assignment.
+slot of the stationary native pipeline array. The [Mesa adapter](../../graphics/compositor/color_nir.h)
+initializes opaque stack storage and checks its size and alignment. Rust calls the [vertex](src/vertex.rs)
+and [fragment](src/fragment/output.rs) builders directly. The vertex borrow ends before the fragment stage
+reuses the slot and reads the program words selected by the key.
 [V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure. Only the comparison
 archive exports the two emitters by name.
 

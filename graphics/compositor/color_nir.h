@@ -1,5 +1,5 @@
-/* Private Mesa adapter for the Rust compositor shaders. Included by mfws.c
- * after draw_params and ubo_load. Supply the inline functions here so the
+/* Private Mesa adapter for the Rust compositor shaders. Included after
+ * g_dev, draw_params and ubo_load. Supply the inline functions here so the
  * standalone compositor archive has no link-time dependency on Mesa. */
 #ifndef PECTIN_COLOR_NIR_H
 #define PECTIN_COLOR_NIR_H
@@ -365,6 +365,18 @@ static inline struct pectin_color_builder
 color_builder(nir_builder *b)
 {
    return (struct pectin_color_builder){ b, &color_ops };
+}
+
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8, "pipeline_ffi.rs MesaBuilder");
+
+static inline struct pectin_color_builder
+begin_color_shader(void *storage, bool fragment, nir_shader **root)
+{
+   nir_builder *b = storage;
+   *b = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
+                                       mf_nir_options(&g_dev), fragment ? "mfws_fs" : "mfws_vs");
+   *root = b->shader;
+   return color_builder(b);
 }
 
 nir_def *pectin_color_opcodes(struct pectin_color_builder, nir_def *rgb, uint32_t program, uint32_t block);
