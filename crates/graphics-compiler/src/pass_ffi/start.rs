@@ -6,7 +6,7 @@ use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::targets::{Aspect, Color, Surface as Image};
 use crate::pass::{Attachment, Diagnostic, Pass, Target, V3d};
 use crate::resources::Pools;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 use pectin_graphics_v3d::compiler as v3d;
@@ -112,7 +112,25 @@ struct Snapshot {
     device: *mut c_void,
     calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     window_server: bool,
-    disabled: bool,
+}
+
+// SAFETY: stdlib.h returns a borrowed process setting or null.
+unsafe extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
+}
+
+impl Snapshot {
+    fn compact_disabled(&self) -> bool {
+        if self.window_server {
+            return false;
+        }
+        // SAFETY: Compare the terminated setting immediately, before any
+        // further lookup. Only an exact "0" disables compact test jobs.
+        unsafe {
+            let value = getenv(c"MFRP_COMPACT_TEST".as_ptr());
+            !value.is_null() && CStr::from_ptr(value) == c"0"
+        }
+    }
 }
 
 #[repr(C)]
@@ -131,7 +149,7 @@ const _: () = {
     assert!(size_of::<Snapshot>() == 40 && align_of::<Snapshot>() == 8);
     assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, busy) == 8);
     assert!(offset_of!(Snapshot, device) == 16 && offset_of!(Snapshot, calloc) == 24);
-    assert!(offset_of!(Snapshot, window_server) == 32 && offset_of!(Snapshot, disabled) == 33);
+    assert!(offset_of!(Snapshot, window_server) == 32);
     assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, allocate) == 0 && offset_of!(Ops, pending) == 8);
     assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, targets) == 24);
@@ -248,7 +266,7 @@ unsafe extern "C" fn pectin_begin_pass(
             let current = unsafe { (ops.snapshot)(context) };
             let compact = descriptor
                 .job(count)
-                .compact(current.window_server, current.disabled);
+                .compact(current.window_server, current.compact_disabled());
             // SAFETY: The lock protects selection through assignment. Success
             // transfers this reservation to the partially initialized pass.
             unsafe {

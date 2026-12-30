@@ -1,7 +1,7 @@
 //! Attachments shared by successive V3D jobs in one Metal render pass.
 
 use super::{Formats, Native, Pass, Target, V3d};
-use crate::resources::split_aspects;
+use crate::resources::{invalidate_aspects, split_aspects};
 use core::mem::offset_of;
 pub(crate) use pectin_graphics_layout::transfer::Surface;
 
@@ -55,6 +55,20 @@ impl Color {
     }
     pub(crate) fn resolves(&self) -> bool {
         !self.resolve.bo.is_null()
+    }
+}
+
+impl Aspect {
+    pub(crate) fn invalidations(
+        pair: &[Self; 2],
+        scratch: &[*mut core::ffi::c_void; 2],
+    ) -> [Option<*mut pectin_graphics_layout::transfer::Buffer>; 2] {
+        let mask = |[depth, stencil]: [bool; 2]| u8::from(depth) | (u8::from(stencil) << 1);
+        let stores = mask(pair.map(|target| target.store));
+        let temporary = mask(scratch.map(|bo| !bo.is_null()));
+        let buffers = pair.map(|target| target.surface.bo);
+        let invalidate = invalidate_aspects(stores, temporary, buffers[0] == buffers[1]);
+        core::array::from_fn(|index| (invalidate & (1 << index) != 0).then_some(buffers[index]))
     }
 }
 

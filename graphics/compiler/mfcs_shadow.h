@@ -160,9 +160,6 @@ struct pectin_cache_mip {
    const struct mfcs_texture *root;
    uint32_t format, handle;
 };
-struct pectin_invalidation {
-   uint32_t handle, sid;
-};
 struct pectin_shadow_hold {
    struct shadow_cache_ent **entry;
    struct mf_bo **buffer;
@@ -177,8 +174,6 @@ _Static_assert(sizeof(struct pectin_cache_mip) == 176 && _Alignof(struct pectin_
                offsetof(struct pectin_cache_mip, store) == 0 && offsetof(struct pectin_cache_mip, root) == 160 &&
                offsetof(struct pectin_cache_mip, format) == 168 && offsetof(struct pectin_cache_mip, handle) == 172,
                "pectin_cache_mip");
-_Static_assert(sizeof(struct pectin_invalidation) == 8 && offsetof(struct pectin_invalidation, sid) == 4,
-               "pectin_invalidation");
 _Static_assert(sizeof(struct pectin_shadow_hold) == 16 && offsetof(struct pectin_shadow_hold, buffer) == 8,
                "pectin_shadow_hold");
 void pectin_cache_invalidate(const struct pectin_cache_ops *ops, uint32_t handle, uint32_t sid);

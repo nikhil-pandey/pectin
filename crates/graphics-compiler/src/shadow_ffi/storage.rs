@@ -35,12 +35,6 @@ pub(crate) struct Mip {
 }
 
 #[repr(C)]
-pub(crate) struct Invalidation {
-    pub(crate) handle: u32,
-    pub(crate) sid: u32,
-}
-
-#[repr(C)]
 pub(crate) struct Hold {
     entry: *mut *mut Entry,
     buffer: *mut Buffer,
@@ -55,7 +49,6 @@ const _: () = {
     assert!(size_of::<Mip>() == 176 && align_of::<Mip>() == 8);
     assert!(offset_of!(Mip, store) == 0 && offset_of!(Mip, root) == 160);
     assert!(offset_of!(Mip, format) == 168 && offset_of!(Mip, handle) == 172);
-    assert!(size_of::<Invalidation>() == 8 && offset_of!(Invalidation, sid) == 4);
     assert!(size_of::<Hold>() == 16 && offset_of!(Hold, buffer) == 8);
 };
 

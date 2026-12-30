@@ -9,10 +9,7 @@ use crate::pass::{
 };
 use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Job, Step};
-use crate::shadow_ffi::{
-    self, CopyOps,
-    storage::{Invalidation, Mip},
-};
+use crate::shadow_ffi::{self, CopyOps, storage::Mip};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -53,12 +50,14 @@ struct Recording {
     draws_done: *mut u32,
     receipt: *mut u64,
     shared: *mut bool,
-    draws: *const u32,
+    draws: *mut u32,
     reason: u32,
     post: *mut bool,
     width: u32,
     height: u32,
     target: *const *mut pectin_graphics_layout::transfer::Buffer,
+    buffers: *mut u32,
+    job_buffers: *const u32,
 }
 
 #[repr(C)]
@@ -76,13 +75,13 @@ struct Colors {
     root: bool,
     failed: bool,
     targets: *const [Color; 8],
+    sid: u32,
 }
 
 #[repr(C)]
 struct Depth {
-    store: u8,
-    scratch: u8,
-    same: bool,
+    aspects: *const [Aspect; 2],
+    scratch: *const [*mut c_void; 2],
 }
 
 #[repr(C)]
@@ -114,7 +113,6 @@ pub(super) struct Ops {
     mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
     setup_error: unsafe extern "C" fn(*mut c_void, bool),
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
-    target: unsafe extern "C" fn(*mut c_void, u32, bool) -> Invalidation,
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
     fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
     last_us: unsafe extern "C" fn() -> u64,
@@ -131,7 +129,7 @@ const _: () = {
     assert!(offset_of!(Queue, job) == 0 && offset_of!(Queue, ticket) == 20);
     assert!(offset_of!(Queue, queued_compute) == 21 && offset_of!(Queue, output) == 24);
     assert!(offset_of!(Queue, target) == 32);
-    assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 120 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
     assert!(offset_of!(Recording, output) == 32 && offset_of!(Recording, draws_done) == 40);
@@ -139,18 +137,22 @@ const _: () = {
     assert!(offset_of!(Recording, draws) == 64 && offset_of!(Recording, reason) == 72);
     assert!(offset_of!(Recording, post) == 80 && offset_of!(Recording, width) == 88);
     assert!(offset_of!(Recording, height) == 92 && offset_of!(Recording, target) == 96);
+    assert!(offset_of!(Recording, buffers) == 104 && offset_of!(Recording, job_buffers) == 112);
     assert!(size_of::<Preserve>() == 56 && align_of::<Preserve>() == 8);
     assert!(offset_of!(Preserve, scratch) == 48 && offset_of!(Preserve, count) == 24);
     assert!(offset_of!(Preserve, colors) == 32 && offset_of!(Preserve, next) == 40);
     assert!(
-        size_of::<Colors>() == 32
+        size_of::<Colors>() == 40
+            && align_of::<Colors>() == 8
             && offset_of!(Colors, root) == 20
             && offset_of!(Colors, targets) == 24
+            && offset_of!(Colors, sid) == 32
     );
-    assert!(size_of::<Depth>() == 3 && offset_of!(Depth, same) == 2);
+    assert!(size_of::<Depth>() == 16 && align_of::<Depth>() == 8);
+    assert!(offset_of!(Depth, aspects) == 0 && offset_of!(Depth, scratch) == 8);
     assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
-    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
     assert!(offset_of!(Ops, cursor) == 16 && offset_of!(Ops, copies) == 24);
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
@@ -159,8 +161,8 @@ const _: () = {
     assert!(offset_of!(Ops, targets) == 80);
     assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
     assert!(offset_of!(Ops, setup_error) == 104 && offset_of!(Ops, depth) == 112);
-    assert!(offset_of!(Ops, target) == 120 && offset_of!(Ops, visibility) == 128);
-    assert!(offset_of!(Ops, fail_ticket) == 136 && offset_of!(Ops, last_us) == 144);
+    assert!(offset_of!(Ops, visibility) == 120);
+    assert!(offset_of!(Ops, fail_ticket) == 128 && offset_of!(Ops, last_us) == 136);
 };
 
 pub(super) struct Native<'a> {
@@ -353,7 +355,19 @@ impl<'a> Native<'a> {
     fn step(&self, step: FinishStep) -> bool {
         use FinishStep::*;
         match step {
-            PreserveTargets => self.preserve() && self.perform(step),
+            PreserveTargets => {
+                if !self.preserve() {
+                    return false;
+                }
+                let r = &self.recording;
+                // SAFETY: Split diagnostics use the locked job counts before
+                // preparing mirrors, encoding or starting a new job.
+                unsafe {
+                    *r.draws = v3d::job_draw_count(r.job);
+                    *r.buffers = *r.job_buffers;
+                }
+                true
+            }
             Drain => {
                 self.pending.drain();
                 true
@@ -370,6 +384,11 @@ impl<'a> Native<'a> {
                 // SAFETY: This exclusive recording owns current command
                 // mappings. Split failures leave submission storage untouched.
                 let ok = unsafe { v3d::finish_compiler_job(r.job, r.commands, r.reason != 0) };
+                if !ok && r.reason == 0 {
+                    // SAFETY: A final encode failure reports the current count.
+                    // Split failures retain the earlier diagnostic snapshot.
+                    unsafe { *r.buffers = *r.job_buffers };
+                }
                 ok || self.perform(step)
             }
             RecordSplit | RecordFinal | RecordFailure => {
@@ -402,13 +421,13 @@ impl<'a> Native<'a> {
             InvalidateDepthStencil => {
                 // SAFETY: The completed job retains each stored target.
                 let d = unsafe { (self.ops.depth)(self.context) };
-                let mask = resources::invalidate_aspects(d.store, d.scratch, d.same);
-                for index in 0..2 {
-                    if mask & (1 << index) != 0 {
-                        // SAFETY: Only stored, non-scratch surfaces are selected.
-                        let target = unsafe { (self.ops.target)(self.context, index, true) };
-                        self.pending.cache().invalidate(target.handle, target.sid);
-                    }
+                // SAFETY: Both arrays are initialized and stable under the
+                // compiler lock. Copy the handles before mutating cache state.
+                let buffers = unsafe { Aspect::invalidations(&*d.aspects, &*d.scratch) };
+                for buffer in buffers.into_iter().flatten() {
+                    // SAFETY: Each stored non-temporary aspect owns a live BO.
+                    let handle = unsafe { (*buffer).handle };
+                    self.pending.cache().invalidate(handle, 0);
                 }
                 true
             }
@@ -428,8 +447,8 @@ impl<'a> Native<'a> {
                             unsafe { cache.store_mip((self.ops.mip)(self.context, index)) };
                         } else {
                             // SAFETY: This selected color target has a live BO.
-                            let target = unsafe { (self.ops.target)(self.context, index, false) };
-                            cache.invalidate(target.handle, target.sid);
+                            let handle = unsafe { (*target.buffer()).handle };
+                            cache.invalidate(handle, state.sid);
                         }
                     }
                 }

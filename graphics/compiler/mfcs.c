@@ -5885,8 +5885,10 @@ static struct pectin_pool_snapshot
 rp_pool_snapshot(void)
 {
    const bool server = rp_window_server();
+#if 0 /* Rust checks the compact test setting for non-server processes. */
    const char *test = server ? NULL : getenv("MFRP_COMPACT_TEST");
    const bool disabled = test && !strcmp(test, "0");
+#endif
 #if 0 /* Rust snapshots the tables and reserves an idle pool under g_lock. */
    struct pectin_pools pools = {0};
    for (unsigned i = 0; i < RP_MAX_POOLS; i++) {
@@ -5899,7 +5901,7 @@ rp_pool_snapshot(void)
    }
    return (struct pectin_pool_snapshot){pools, server, disabled};
 #else
-   return (struct pectin_pool_snapshot){&g_rp_pools, &g_rp_pool_busy, &g_dev, calloc, server, disabled};
+   return (struct pectin_pool_snapshot){&g_rp_pools, &g_rp_pool_busy, &g_dev, calloc, server};
 #endif
 }
 
@@ -7621,6 +7623,7 @@ rp_recording(void *data)
       .pass = ps, .job = &ps->job, .commands = &job->commands, .gpu_us = &ps->gpu_us, .output = job->gpu_us,
       .draws_done = &ps->draws_done, .receipt = &ps->receipt, .shared = &ps->shared,
       .draws = &job->draws, .reason = job->reason, .post = &ps->post_sync,
+      .buffers = &job->bos, .job_buffers = &ps->job.bo_count,
       .width = ps->width, .height = ps->height, .target = &ps->rts[0].surf.bo,
    };
 }
@@ -9804,7 +9807,7 @@ rp_color_state(void *data)
 {
    const struct rp_completion *job = data;
    const struct mfrp_pass *ps = job->pass;
-   return (struct pectin_colors){rp_job_shape(ps), job->root != NULL, ps->failed, ps->rts};
+   return (struct pectin_colors){rp_job_shape(ps), job->root != NULL, ps->failed, ps->rts, ps->output.sid};
 }
 
 static struct pectin_cache_mip
@@ -9845,6 +9848,7 @@ rp_depth_state(void *data)
 {
    const struct rp_completion *job = data;
    const struct mfrp_pass *ps = job->pass;
+#if 0 /* Rust selects stored, non-scratch targets and suppresses duplicate invalidations. */
    const struct mf_zs_target *zs = ps->job.zs;
    return (struct pectin_depth){
       .store = zs[0].store | (zs[1].store << 1),
@@ -9862,6 +9866,10 @@ rp_cache_target(void *data, uint32_t index, bool depth_stencil)
       return (struct pectin_invalidation){ps->job.zs[index].surf.bo->handle, 0};
    return (struct pectin_invalidation){ps->rts[index].surf.bo->handle, ps->output.sid};
 }
+#else
+   return (struct pectin_depth){ps->job.zs, ps->zs_scratch};
+}
+#endif
 
 static bool
 rp_finish_step(void *data, uint8_t step)
@@ -9869,11 +9877,13 @@ rp_finish_step(void *data, uint8_t step)
    struct rp_completion *job = data;
    struct mfrp_pass *ps = job->pass;
    switch (step) {
+#if 0 /* Rust snapshots split counts before preparing mirrors. */
    case RP_PRESERVE_TARGETS:
       /* Splits report the counts before preparation and encoding. */
       job->draws = ps->job.draw_count;
       job->bos = ps->job.bo_count;
       return true;
+#endif
    case RP_PREPARE_MIRRORS:
       ps->prepare_split(ps->prepare_ctx);
       return true;
@@ -9891,8 +9901,12 @@ rp_finish_step(void *data, uint8_t step)
    }
 #else
    case RP_ENCODE:
+#if 0 /* Rust selects the final or split buffer count for this failure. */
       snprintf(job->err, job->err_size, "render job encoding failed (%u BOs)",
                job->reason == MF_RP_FINAL ? ps->job.bo_count : job->bos);
+#else
+      snprintf(job->err, job->err_size, "render job encoding failed (%u BOs)", job->bos);
+#endif
       return false;
 #endif
    case RP_SUBMIT:
@@ -9968,7 +9982,7 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,
    .colors = rp_color_state, .mip = rp_cache_mip, .setup_error = rp_setup_error,
-   .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,
+   .depth = rp_depth_state, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .fail_ticket = rp_fail_ticket,
 #endif
