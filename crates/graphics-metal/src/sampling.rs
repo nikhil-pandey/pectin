@@ -51,9 +51,6 @@ impl Storage<'_> {
 
     // AIR bindings describe the BO directly, even without a CPU mapping.
     fn bind(&self, image: &mut Binding) {
-        if self.levels <= 1 {
-            return;
-        }
         image.levels = self.levels as u32;
         image.level_offset[0] = image.offset;
         image.level_pitch[0] = image.pitch;
@@ -195,6 +192,21 @@ impl Mirror {
     }
 }
 
+fn render_chain(levels: usize, parent: bool, imported: bool, handle: u32) -> bool {
+    levels > 1 && !parent && !imported && handle != 0
+}
+
+pub(crate) fn color_chain(
+    levels: usize,
+    kind: u8,
+    parent: bool,
+    imported: bool,
+    handle: u32,
+) -> bool {
+    // Only an owned 2D root has a complete store history across passes.
+    kind == 0 && render_chain(levels, parent, imported, handle)
+}
+
 #[repr(C)]
 pub(crate) struct View<'a> {
     pub storage: Storage<'a>,
@@ -253,7 +265,12 @@ impl View<'_> {
         }
         // The render path checks the texture's BO before masking a missing
         // GPU address. Compute includes imported and buffer-backed chains.
-        if !self.mirrored && (self.compute || (!self.parent && !self.imported && handle != 0)) {
+        let chain = if self.compute {
+            self.storage.levels > 1
+        } else {
+            render_chain(self.storage.levels, self.parent, self.imported, handle)
+        };
+        if !self.mirrored && chain {
             self.storage.bind(image);
         }
         if self.compute && self.pixel == 543 {

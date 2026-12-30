@@ -144,6 +144,8 @@ PectinMirrorPlan pectin_metal_mirror_plan(const PectinMirrorSource *, bool uploa
 // Lend the exclusive initialized slot and a separate generation for read-only
 // sampling. A NULL generation publishes the uploaded mapping alone.
 bool pectin_metal_bind_mirror(struct mfcs_texture *, PectinTextureMirror, const uint64_t *current);
+// Snapshot the root layout before reserving a generation for the color store.
+bool pectin_metal_color_chain(size_t levels, uint8_t kind, bool parent, bool imported, uint32_t handle);
 // False means that a compute view of format 543 lacks its x420 plane.
 bool pectin_metal_bind_texture(const PectinTextureView *, struct mfcs_texture *);
 // Failed lookup leaves the level unchanged.

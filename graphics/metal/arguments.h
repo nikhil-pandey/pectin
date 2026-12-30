@@ -60,13 +60,6 @@ enum { PECTIN_SAMPLER_TAG = 0x534d };
 static inline uint64_t pectin_sampler_id(const PectinSampler *s) {
     return pectin_metal_sampler_id(*s);
 }
-
-static inline int pectin_find_sampler(uint64_t id, PectinSampler *s) {
-    const PectinMetalDecodedSampler result = pectin_metal_decode_sampler(id);
-    if (!result.valid) return 0;
-    *s = result.sampler;
-    return 1;
-}
 #else
 static inline uint64_t pectin_sampler_lod(float lod) {
     return lod >= 4095 / 256.0f ? 4095 : lod > 0 ? (uint64_t)(lod * 256 + 0.5f) : 0;

@@ -6,7 +6,7 @@
 
 pub(crate) mod reflection;
 
-use crate::encoder::{self, DecodedSampler, Geometry, InlineCopy, Record, Sampler};
+use crate::encoder::{self, Geometry, InlineCopy, Record, Sampler, SamplerBinding};
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
@@ -19,8 +19,16 @@ const _: () = {
     assert!(offset_of!(Sampler, addr_r) == 6 && offset_of!(Sampler, border) == 7);
     assert!(offset_of!(Sampler, compare) == 8 && offset_of!(Sampler, aniso) == 9);
     assert!(offset_of!(Sampler, lod_min) == 12 && offset_of!(Sampler, lod_max) == 16);
-    assert!(size_of::<DecodedSampler>() == 24 && align_of::<DecodedSampler>() == 4);
-    assert!(offset_of!(DecodedSampler, sampler) == 0 && offset_of!(DecodedSampler, valid) == 20);
+    assert!(size_of::<SamplerBinding>() == 20 && align_of::<SamplerBinding>() == 4);
+    assert!(offset_of!(SamplerBinding, valid) == 0 && offset_of!(SamplerBinding, min_linear) == 1);
+    assert!(offset_of!(SamplerBinding, mag_linear) == 2 && offset_of!(SamplerBinding, addr_s) == 3);
+    assert!(offset_of!(SamplerBinding, addr_t) == 4 && offset_of!(SamplerBinding, normalized) == 5);
+    assert!(offset_of!(SamplerBinding, border) == 6 && offset_of!(SamplerBinding, mip) == 7);
+    assert!(offset_of!(SamplerBinding, addr_r) == 8 && offset_of!(SamplerBinding, compare) == 9);
+    assert!(
+        offset_of!(SamplerBinding, lod_clamp) == 10 && offset_of!(SamplerBinding, max_aniso) == 11
+    );
+    assert!(offset_of!(SamplerBinding, lod_min) == 12 && offset_of!(SamplerBinding, lod_max) == 16);
     assert!(size_of::<Geometry>() == 16 && align_of::<Geometry>() == 4);
     assert!(offset_of!(Geometry, kind) == 0 && offset_of!(Geometry, stride) == 4);
     assert!(offset_of!(Geometry, color_offset) == 8 && offset_of!(Geometry, packed) == 12);
@@ -56,10 +64,21 @@ extern "C" fn pectin_metal_sampler_id(sampler: Sampler) -> u64 {
     sampler.id()
 }
 
-// SAFETY: Unique native/sampler.h symbol. The validity flag and sampler are output values.
+// SAFETY: Unique native/sampler.h definition. Only copied values cross this boundary.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_decode_sampler(id: u64) -> DecodedSampler {
-    Sampler::decode(id)
+extern "C" fn pectin_metal_bind_sampler(
+    sampler: Sampler,
+    replace: bool,
+    lo: f32,
+    hi: f32,
+) -> SamplerBinding {
+    sampler.bind(replace.then_some((lo, hi)))
+}
+
+// SAFETY: Unique native/sampler.h definition. The resource ID and result are copied.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_arg_sampler(id: u64) -> SamplerBinding {
+    Sampler::argument(id)
 }
 
 // SAFETY: Unique native/encoder.h symbol. The locked table stays with the caller.

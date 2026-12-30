@@ -142,7 +142,6 @@ pub(crate) fn record(
 }
 
 #[repr(C)]
-#[derive(Default)]
 pub(crate) struct Sampler {
     pub normalized: u8,
     pub min_linear: u8,
@@ -158,10 +157,24 @@ pub(crate) struct Sampler {
     pub lod_max: f32,
 }
 
+// mfcs_sampler in graphics/compiler/mfcs.h.
 #[repr(C)]
-pub(crate) struct DecodedSampler {
-    pub sampler: Sampler,
-    pub valid: bool,
+#[derive(Default)]
+pub(crate) struct SamplerBinding {
+    pub valid: u8,
+    pub min_linear: u8,
+    pub mag_linear: u8,
+    pub addr_s: u8,
+    pub addr_t: u8,
+    pub normalized: u8,
+    pub border: u8,
+    pub mip: u8,
+    pub addr_r: u8,
+    pub compare: u8,
+    pub lod_clamp: u8,
+    pub max_aniso: u8,
+    pub lod_min: f32,
+    pub lod_max: f32,
 }
 
 const SAMPLER_TAG: u64 = 0x534d;
@@ -195,30 +208,47 @@ impl Sampler {
             | lod(self.lod_max) << 36
     }
 
-    pub(crate) fn decode(id: u64) -> DecodedSampler {
+    pub(crate) fn bind(self, clamps: Option<(f32, f32)>) -> SamplerBinding {
+        // The encoder replaces both LOD clamps together. Only argument-buffer
+        // samplers pass through the resource ID's fixed-point representation.
+        let (lod_min, lod_max) = clamps.unwrap_or((self.lod_min, self.lod_max));
+        SamplerBinding {
+            valid: 1,
+            min_linear: self.min_linear,
+            mag_linear: self.mag_linear,
+            addr_s: self.addr_s,
+            addr_t: self.addr_t,
+            normalized: self.normalized,
+            border: self.border,
+            mip: self.mip,
+            addr_r: self.addr_r,
+            compare: self.compare,
+            lod_clamp: 1,
+            max_aniso: self.aniso,
+            lod_min,
+            lod_max,
+        }
+    }
+
+    pub(crate) fn argument(id: u64) -> SamplerBinding {
         if id >> 48 != SAMPLER_TAG {
-            return DecodedSampler {
-                sampler: Self::default(),
-                valid: false,
-            };
+            return SamplerBinding::default();
         }
-        DecodedSampler {
-            valid: true,
-            sampler: Self {
-                normalized: (id & 1) as u8,
-                min_linear: (id >> 1 & 1) as u8,
-                mag_linear: (id >> 2 & 1) as u8,
-                mip: (id >> 3 & 3) as u8,
-                addr_s: (id >> 5 & 7) as u8,
-                addr_t: (id >> 8 & 7) as u8,
-                addr_r: (id >> 11 & 7) as u8,
-                border: (id >> 14 & 3) as u8,
-                compare: (id >> 16 & 7) as u8,
-                aniso: (id >> 19 & 31) as u8,
-                lod_min: (id >> 24 & 4095) as f32 / 256.0,
-                lod_max: (id >> 36 & 4095) as f32 / 256.0,
-            },
+        Self {
+            normalized: (id & 1) as u8,
+            min_linear: (id >> 1 & 1) as u8,
+            mag_linear: (id >> 2 & 1) as u8,
+            mip: (id >> 3 & 3) as u8,
+            addr_s: (id >> 5 & 7) as u8,
+            addr_t: (id >> 8 & 7) as u8,
+            addr_r: (id >> 11 & 7) as u8,
+            border: (id >> 14 & 3) as u8,
+            compare: (id >> 16 & 7) as u8,
+            aniso: (id >> 19 & 31) as u8,
+            lod_min: (id >> 24 & 4095) as f32 / 256.0,
+            lod_max: (id >> 36 & 4095) as f32 / 256.0,
         }
+        .bind(None)
     }
 }
 
@@ -278,4 +308,38 @@ pub(crate) fn inline_copy(length: usize, capacity: usize, local: usize) -> Inlin
     } else {
         InlineCopy::Grow
     }
+}
+
+// The samplers() cases in tests/graphics/test_arguments.c now exercise the
+// decoder through the same binding used for indirect shader resources.
+#[test]
+fn samplers() {
+    let s = Sampler {
+        normalized: 1,
+        min_linear: 1,
+        mag_linear: 0,
+        mip: 2,
+        addr_s: 5,
+        addr_t: 4,
+        addr_r: 3,
+        border: 2,
+        compare: 7,
+        aniso: 16,
+        lod_min: 1.5,
+        lod_max: 1e9,
+    };
+    let t = Sampler::argument(s.id());
+    assert_eq!(t.valid, 1);
+    assert!(
+        t.normalized == 1
+            && t.min_linear == 1
+            && t.mag_linear == 0
+            && t.mip == 2
+            && t.addr_s == 5
+            && t.addr_t == 4
+    );
+    assert!(t.addr_r == 3 && t.border == 2 && t.compare == 7 && t.max_aniso == 16);
+    assert!(t.lod_min == 1.5 && t.lod_max == 4095.0 / 256.0);
+    assert!(Sampler::argument(0).valid == 0 && Sampler::argument(1).valid == 0);
+    assert_eq!(Sampler::argument(0x5241_5659_0000_0000 | 4097).valid, 0);
 }

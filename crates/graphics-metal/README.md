@@ -90,7 +90,8 @@ ownership and synchronization. Objective-C maps the buffer or texture, performs 
 looks up the IOSurface identity. It reads the generation before the clean flag because each read can refresh
 the surface seed. Compute binds mip chains except on host mirrors and requires the x420 plane for format 543.
 Render binds chains only for textures with a backing handle and no parent buffer or IOSurface. It keeps
-the full attachment pitch until the shader selects a depth or stencil plane.
+the full attachment pitch until the shader selects a depth or stencil plane. Both render encoders use
+the same ownership check when taking a snapshot of a 2D color mip chain before a store.
 
 The [mirror plan](native/sampling.h) checks host memory eligibility before WindowServer flushes. A current
 mirror can be sampled immediately. An upload checks the device connection, single image and block-row byte count.
@@ -425,10 +426,17 @@ counts the IDs in nested structs and arrays, and uses an eight-byte stride for r
 ID counts and byte offsets preserve wrapping `NSUInteger` arithmetic. The same call checks the field against the
 buffer length. Objective-C forms the pointer and copies unaligned words with `memcpy`.
 
-Sampler IDs store two 12-bit LOD clamps in units of 1/256. Texture IDs retain the existing 20-bit generation and
-12-bit slot layout, with zero mapped to one in either field. Objective-C publishes, looks up and retires entries
-under the texture lock. The [texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range
-before touching the caller's array. The [inline copy](../../graphics/metal/encoder/inline_data.h) clears the
+Direct and argument-buffer samplers share one [AIR binding](src/encoder.rs). Objective-C checks the class
+and snapshots the direct sampler, whose floating-point LOD clamps can both be replaced by an encoder setter.
+Sampler IDs store two 12-bit LOD clamps in units of 1/256. An invalid tag clears the entire binding.
+The existing [sampler assertions](../../tests/graphics/test_arguments.c) run in the native reference and in
+`device_unit` via `encoder::samplers` in both the Bazel suite and the standalone graphics script. They check
+the descriptor fields, both LOD clamps and rejection of zero, one and a texture ID.
+
+Texture IDs retain the existing 20-bit generation and 12-bit slot layout, with zero mapped to one in either
+field. Objective-C publishes, looks up and retires entries under the texture lock. The
+[texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range before touching the caller's
+array. The [inline copy](../../graphics/metal/encoder/inline_data.h) clears the
 active length before allocation and publishes it after copying. The [vertex reader](../../graphics/metal/encoder/geometry.h)
 uses the same range check as argument slots and reads only complete records.
 

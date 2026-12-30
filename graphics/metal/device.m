@@ -1612,6 +1612,15 @@ static inline uint32_t pectin_tex_ensure_gpu_va(PectinV3DTexture *tex) {
 
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(RV_MAX_LEVELS == 15 && MFCS_MAX_LEVELS == RV_MAX_LEVELS, "Metal mip arrays");
+_Static_assert(sizeof(struct mfcs_sampler) == 20 && _Alignof(struct mfcs_sampler) == 4 &&
+               offsetof(struct mfcs_sampler, valid) == 0 && offsetof(struct mfcs_sampler, min_linear) == 1 &&
+               offsetof(struct mfcs_sampler, mag_linear) == 2 && offsetof(struct mfcs_sampler, addr_s) == 3 &&
+               offsetof(struct mfcs_sampler, addr_t) == 4 && offsetof(struct mfcs_sampler, normalized) == 5 &&
+               offsetof(struct mfcs_sampler, border) == 6 && offsetof(struct mfcs_sampler, mip) == 7 &&
+               offsetof(struct mfcs_sampler, addr_r) == 8 && offsetof(struct mfcs_sampler, compare) == 9 &&
+               offsetof(struct mfcs_sampler, lod_clamp) == 10 && offsetof(struct mfcs_sampler, max_aniso) == 11 &&
+               offsetof(struct mfcs_sampler, lod_min) == 12 && offsetof(struct mfcs_sampler, lod_max) == 16,
+               "Metal compiler sampler");
 _Static_assert(sizeof(struct mfcs_texture) == 184 && _Alignof(struct mfcs_texture) == 8 &&
                offsetof(struct mfcs_texture, handle) == 0 && offsetof(struct mfcs_texture, va) == 4 &&
                offsetof(struct mfcs_texture, offset) == 8 && offsetof(struct mfcs_texture, width) == 12 &&
@@ -4624,7 +4633,17 @@ static uint64_t rv_arg_word(const struct mfcs_arg_resource *r, PectinV3DBuffer *
 #endif
     return word;
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static PectinSampler rv_sampler_snapshot(PectinV3DSamplerState *ss, uint8_t normalized) {
+    return (PectinSampler){
+        .normalized = normalized, .min_linear = ss->_rvMinLinear, .mag_linear = ss->_rvMagLinear, .mip = ss->_rvMip,
+        .addr_s = ss->_rvAddrS, .addr_t = ss->_rvAddrT, .addr_r = ss->_rvAddrR, .border = ss->_rvBorder,
+        .compare = ss->_rvCompare, .aniso = ss->_rvAniso, .lod_min = ss->_rvLodMin, .lod_max = ss->_rvLodMax,
+    };
+}
+#endif
 static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     PectinSampler s;
     memset(ms, 0, sizeof(*ms));
     if (!pectin_find_sampler(id, &s)) return;
@@ -4633,6 +4652,9 @@ static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
         .addr_r = s.addr_r, .normalized = s.normalized, .border = s.border, .mip = s.mip, .compare = s.compare,
         .lod_clamp = 1, .lod_min = s.lod_min, .lod_max = s.lod_max, .max_aniso = s.aniso,
     };
+#else
+    *ms = pectin_metal_arg_sampler(id);
+#endif
 }
 
 #include "stream.h"
@@ -5501,11 +5523,15 @@ PECTIN_RESOLVE_FALLBACK
 PECTIN_RESOLVE_FALLBACK
 - (id)device { return _device; }
 - (uint64_t)gpuResourceID {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const PectinSampler s = {
         .normalized = _rvNormalized != 0, .min_linear = _rvMinLinear, .mag_linear = _rvMagLinear, .mip = _rvMip,
         .addr_s = _rvAddrS, .addr_t = _rvAddrT, .addr_r = _rvAddrR, .border = _rvBorder, .compare = _rvCompare,
         .aniso = _rvAniso, .lod_min = _rvLodMin, .lod_max = _rvLodMax,
     };
+#else
+    const PectinSampler s = rv_sampler_snapshot(self, _rvNormalized != 0);
+#endif
     return pectin_sampler_id(&s);
 }
 @end
@@ -10259,13 +10285,19 @@ static void rv_app_shader_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_
 static int rv_end_color_pass(struct mfrp_pass *pass, PectinV3DTexture *root,
                              uint64_t *stored, uint64_t *us, char *err, size_t errSize) {
     struct mfcs_texture chain;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const BOOL mip = root && root->_rvLevels > 1 && root->_rvKind == RV_TEX_2D &&
                      !root->_iosurface && !root->_parentBuf && root->_boHandle;
+#else
+    const BOOL mip = root && pectin_metal_color_chain(root->_rvLevels, root->_rvKind, root->_parentBuf != nil,
+                                                      root->_iosurface != NULL, root->_boHandle);
+#endif
     if (mip) rv_app_tex(&chain, root, NULL);
     *stored = root ? ++gPectinTexGen : 0;
     return mfrp_pass_end_mip(pass, mip ? &chain : NULL, *stored, us, err, errSize);
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_app_sampler(struct mfcs_sampler *ms, id so) {
     memset(ms, 0, sizeof(*ms));
     if (!so || !pectin_is_cls(so, "PectinV3DSamplerState")) return;
@@ -10293,6 +10325,21 @@ static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float h
     ms->lod_min = lo;
     ms->lod_max = hi;
 }
+#else
+static void rv_set_sampler(struct mfcs_sampler *ms, id so, bool replace, float lo, float hi) {
+    memset(ms, 0, sizeof(*ms));
+    if (!so || !pectin_is_cls(so, "PectinV3DSamplerState")) return;
+    PectinV3DSamplerState *ss = (PectinV3DSamplerState *)so;
+    const PectinSampler sampler = rv_sampler_snapshot(ss, (uint8_t)ss->_rvNormalized);
+    *ms = pectin_metal_bind_sampler(sampler, replace, lo, hi);
+}
+static void rv_app_sampler(struct mfcs_sampler *ms, id so) {
+    rv_set_sampler(ms, so, false, 0, 0);
+}
+static void rv_app_sampler_lod(struct mfcs_sampler *ms, id so, float lo, float hi) {
+    rv_set_sampler(ms, so, true, lo, hi);
+}
+#endif
 
 /* the memory of image 'aimg' (array slice / cube face / 3D depth plane) of level 'lvl' of 't' as
  * an attachment: mt (rv_app_tex) with that image's offset, size and pitch. NULL, else why not */

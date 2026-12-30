@@ -111,6 +111,18 @@ extern "C" fn pectin_metal_level(
     true
 }
 
+// SAFETY: Unique native/sampling.h definition. All root fields are copied.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_color_chain(
+    levels: usize,
+    kind: u8,
+    parent: bool,
+    imported: bool,
+    handle: u32,
+) -> bool {
+    crate::sampling::color_chain(levels, kind, parent, imported, handle)
+}
+
 // SAFETY: Unique native/sampling.h entry borrowing the immutable source
 // snapshot for this call only. No native operations run under this borrow.
 #[unsafe(no_mangle)]

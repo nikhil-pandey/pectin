@@ -25,7 +25,8 @@ done
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:comparison //crates/graphics-compiler:comparison \
         //crates/graphics-compositor //crates/graphics-compositor:comparison \
-        //crates/graphics-metal:comparison //crates/graphics-v3d:prepared_test
+        //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
+        //crates/graphics-v3d:prepared_test
 )
 air_comparison=(bazel-bin/crates/graphics-air/libpectin_graphics_air_comparison.a "$out"/obj/air_{math,nir}_abi.o)
 
@@ -72,8 +73,10 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     diff -rq "$capture/native" "$capture/rust"
 )
 
+# The Metal unit binary checks the argument sampler cases and each half.
 # Geometry reads a single record and its point diameter. The integral
-# fixture uses the device table builder. Metal's device_unit checks each half.
+# fixture uses the device table builder.
+bazel-bin/crates/graphics-metal/device_unit
 for name in arguments geometry integral; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"

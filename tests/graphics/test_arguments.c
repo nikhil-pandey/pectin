@@ -56,6 +56,8 @@ static void tokens(void) {
     assert(pectin_publish_texture(&table, objects) == 0x5241565900001001ULL);
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
+// The Rust build exercises these assertions directly in encoder.rs.
 static void samplers(void) {
     const PectinSampler s = {1, 1, 0, 2, 5, 4, 3, 2, 7, 16, 1.5f, 1e9f};
     PectinSampler t;
@@ -66,10 +68,17 @@ static void samplers(void) {
     assert(!pectin_find_sampler(0, &t) && !pectin_find_sampler(1, &t));
     assert(!pectin_find_sampler(pectin_texture_tag | 4097, &t));
 }
+#endif
 
 int main(void) {
     records();
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     samplers();
+#endif
     tokens();
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     puts("PASS unaligned argument records, sampler states, texture identifiers, slot reuse and retirement");
+#else
+    puts("PASS unaligned argument records, texture identifiers, slot reuse and retirement");
+#endif
 }
