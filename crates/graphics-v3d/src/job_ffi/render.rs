@@ -297,6 +297,7 @@ unsafe fn release_pool(dev: *mut Device, pool: *mut Pool) {
 /// # Safety
 /// Lend the initialized job and one readable rectangle for the call.
 // SAFETY: Unique mfv3d.h coverage query.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_touches(job: *const Job, rect: *const Rect) -> bool {
     // SAFETY: Both inputs stay live and immutable for this query.
@@ -314,6 +315,7 @@ pub(crate) unsafe fn touches(job: &Job, rect: *const Rect) -> bool {
 /// Lend an initialized, exclusive job and two disjoint-from-job rectangle
 /// arrays of the requested lengths. Empty arrays may be null.
 // SAFETY: Unique mfv3d.h coverage update.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_cover(
     job: *mut Job,

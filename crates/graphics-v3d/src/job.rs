@@ -8,10 +8,10 @@
 #![forbid(unsafe_code)]
 
 use format::*;
-pub(crate) use pectin_graphics_layout::image::{
-    Block, UIF_NO_XOR, blends, block, cpp, format, uif_pad, uif_size,
-};
 pub use pectin_graphics_layout::image::{RASTER, UIF_XOR};
+pub(crate) use pectin_graphics_layout::image::{
+    UIF_NO_XOR, blends, block, cpp, format, uif_pad, uif_size,
+};
 pub use pectin_graphics_layout::transfer::Surface;
 pub(crate) use pectin_graphics_layout::transfer::{raster_surface, uif_surface};
 use pectin_graphics_layout::{align, blocks};

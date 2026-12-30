@@ -183,6 +183,7 @@ unsafe extern "C" fn mf_job_begin(
 /// Same inputs as mf_job_begin and a nullable pool owned exclusively after
 /// all previous GPU uses have retired.
 // SAFETY: Unique mfv3d.h pooled single-target entry point.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_pooled(
     dev: *mut Device,
@@ -318,6 +319,7 @@ pub(crate) unsafe fn begin_depth(
 /// # Safety
 /// Supply the same inputs as mf_job_begin_targets_layers with one layer.
 // SAFETY: Unique mfv3d.h general-pass entry point.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_targets(
     dev: *mut Device,

@@ -273,6 +273,7 @@ pub(crate) unsafe fn allocate_buffer(
 /// # Safety
 /// Same lifetime and callback contract as allocate_buffer.
 // SAFETY: mfv3d.h hands the result to the caller until mf_bo_destroy.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_bo_create_ex(
     dev: *mut Device,
@@ -336,6 +337,7 @@ struct Timespec {
 }
 
 // SAFETY: mfv3d.h declares this process-wide monotonic timer.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_now_ns() -> u64 {
     now_ns()
@@ -578,6 +580,7 @@ pub fn tracing() -> bool {
 }
 
 // SAFETY: The argument is a C bool, with no other state published by this call.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_perf_set_tracing(on: bool) {
     set_tracing(on);
@@ -608,6 +611,7 @@ pub fn append_trace(event: &[u8]) {
 /// # Safety
 /// Supply exclusive writable storage for cap bytes or null for zero capacity.
 // SAFETY: Native mfv3d.h trace drain returns the copied byte count.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_trace_take(out: *mut u8, cap: usize) -> usize {
     with_frame(|frame| {
@@ -627,6 +631,7 @@ unsafe extern "C" fn mf_perf_trace_take(out: *mut u8, cap: usize) -> usize {
 /// # Safety
 /// Supply null to discard or one aligned writable mf_perf_counters record.
 // SAFETY: mfv3d.h permits uninitialized output and transfers no ownership.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
     // SAFETY: Forward the native caller's optional output unchanged.

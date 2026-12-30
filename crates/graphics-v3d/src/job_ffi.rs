@@ -6,24 +6,29 @@
 )]
 
 use crate::abi::{Buffer, Device, SubmitTfu};
-use crate::job::{self, Block, Surface};
+use crate::job::{self, Surface};
 #[cfg(any(test, feature = "compiler-test"))]
 use pectin_graphics_layout::image::Miptree;
 
+// The standalone archive exposes individual format and coverage queries.
+// The hosted compiler fixtures also inspect selected mip layouts directly.
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
 // function. Format and tiling enums use the native 32-bit integer ABI.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_format_cpp(format: u32) -> u32 {
     job::cpp(format)
 }
 
 // SAFETY: mfv3d.h returns the two-byte repr(C) mf_block by value.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
-extern "C" fn mf_format_block(format: u32) -> Block {
+extern "C" fn mf_format_block(format: u32) -> pectin_graphics_layout::image::Block {
     job::block(format)
 }
 
 // SAFETY: Unique mfv3d.h export taking a native format value.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_format_blends(format: u32) -> bool {
     job::blends(format)
@@ -31,12 +36,14 @@ extern "C" fn mf_format_blends(format: u32) -> bool {
 
 // SAFETY: Unique mfv3d.h export taking a native format value. The V3D
 // formats that support averaging four samples also support blending.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_format_tlb_resolvable(format: u32) -> bool {
     job::blends(format)
 }
 
 // SAFETY: Unique mfv3d.h export with scalar arguments.
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_surface_uif_size_fmt(width: u32, height: u32, format: u32) -> u32 {
     job::uif_size(width, height, format)
