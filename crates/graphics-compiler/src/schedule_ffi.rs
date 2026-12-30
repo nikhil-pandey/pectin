@@ -130,7 +130,7 @@ unsafe extern "C" fn pectin_compile_threads(
 pub(crate) struct Job {
     pub(crate) next: *mut Job,
     pub(crate) pipeline: *mut c_void,
-    variant: *mut c_void,
+    pub(crate) variant: *mut c_void,
 }
 
 #[repr(C)]
@@ -215,6 +215,21 @@ impl Queue {
         self.tail = job;
     }
 
+    /// # Safety
+    /// Hold the queue lock over all linked jobs. Ownership of the removed
+    /// head transfers to the caller until it releases the job reference.
+    pub(crate) unsafe fn pop(&mut self) -> *mut Job {
+        let job = self.head;
+        if !job.is_null() {
+            // SAFETY: The live head has an initialized next field under the lock.
+            self.head = unsafe { (*job).next };
+            if self.head.is_null() {
+                self.tail = null_mut();
+            }
+        }
+        job
+    }
+
     pub(crate) fn drain(&mut self) -> *mut Job {
         core::mem::take(self).head
     }
@@ -224,17 +239,11 @@ impl Queue {
 /// Hold the queue lock and exclusively own the initialized queue and all
 /// linked jobs. Only the removed job transfers to the caller.
 // SAFETY: Sole definition matching mfcs_render.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_compile_pop(queue: &mut Queue) -> *mut Job {
-    let job = queue.head;
-    if !job.is_null() {
-        // SAFETY: The live head has an initialized next field under the lock.
-        queue.head = unsafe { (*job).next };
-        if queue.head.is_null() {
-            queue.tail = null_mut();
-        }
-    }
-    job
+    // SAFETY: The fixture holds the queue lock over the complete list.
+    unsafe { queue.pop() }
 }
 
 /// # Safety

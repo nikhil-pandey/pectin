@@ -118,18 +118,6 @@ type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
 #[repr(C)]
-struct Cursor {
-    next: Entry,
-    current: Entry,
-}
-
-const _: () = {
-    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
-    assert!(offset_of!(Cursor, next) == 0);
-    assert!(offset_of!(Cursor, current) == 8);
-};
-
-#[repr(C)]
 struct VariantRequest {
     pipeline: Pipeline,
     key: *const VariantKey,
@@ -265,24 +253,18 @@ struct Lookup {
     half_to_float: extern "C" fn(u16) -> f32,
     config: unsafe extern "C" fn(State) -> Config,
     report: unsafe extern "C" fn(Pipeline, *mut c_char, usize, bool, *const Diagnostic, u8),
-    head: unsafe extern "C" fn(Pipeline) -> Entry,
-    next: unsafe extern "C" fn(*mut Cursor) -> *const VariantKey,
-    status: unsafe extern "C" fn(Entry, *mut bool) -> Variant,
     check: unsafe extern "C" fn(*const VariantRequest) -> bool,
 }
 
 const _: () = {
-    assert!(size_of::<Lookup>() == 80 && align_of::<Lookup>() == 8);
+    assert!(size_of::<Lookup>() == 56 && align_of::<Lookup>() == 8);
     assert!(offset_of!(Lookup, jobs) == 0);
     assert!(offset_of!(Lookup, shader) == 8);
     assert!(offset_of!(Lookup, stages) == 16);
     assert!(offset_of!(Lookup, half_to_float) == 24);
     assert!(offset_of!(Lookup, config) == 32);
     assert!(offset_of!(Lookup, report) == 40);
-    assert!(offset_of!(Lookup, head) == 48);
-    assert!(offset_of!(Lookup, next) == 56);
-    assert!(offset_of!(Lookup, status) == 64);
-    assert!(offset_of!(Lookup, check) == 72);
+    assert!(offset_of!(Lookup, check) == 48);
 };
 
 #[repr(C)]
@@ -295,7 +277,7 @@ pub(crate) struct Ops {
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
     compile: unsafe extern "C" fn(Scratch, compile::Step, u8) -> bool,
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
-    publish: unsafe extern "C" fn(Scratch, compile::Outcome),
+    report_compile: unsafe extern "C" fn(Scratch, compile::Outcome),
     advance: unsafe extern "C" fn(Pipeline, Action) -> Translation,
     source: unsafe extern "C" fn(*mut TranslationJob) -> translation::Source,
     translate: unsafe extern "C" fn(*mut TranslationJob, schedule::TranslationStep) -> bool,
@@ -315,7 +297,7 @@ const _: () = {
     assert!(offset_of!(Ops, begin) == 40);
     assert!(offset_of!(Ops, compile) == 48);
     assert!(offset_of!(Ops, vertex) == 56);
-    assert!(offset_of!(Ops, publish) == 64);
+    assert!(offset_of!(Ops, report_compile) == 64);
     assert!(offset_of!(Ops, advance) == 72);
     assert!(offset_of!(Ops, source) == 80);
     assert!(offset_of!(Ops, translate) == 88);
@@ -352,16 +334,8 @@ impl Context<'_> {
     /// Hold the pipeline lock until the iterator and all key borrows have
     /// expired. Only a claimed or completed entry may survive unlock.
     unsafe fn entries(&self) -> impl Iterator<Item = (Entry, &VariantKey)> {
-        let mut cursor = Cursor {
-            // SAFETY: The lock pins the entire list, newest first.
-            next: unsafe { (self.lookup.head)(self.pipeline) },
-            current: ptr::null_mut(),
-        };
-        core::iter::from_fn(move || {
-            // SAFETY: The cursor advances synchronously over immutable keys.
-            let key = unsafe { (self.lookup.next)(&mut cursor).as_ref() }?;
-            Some((cursor.current, key))
-        })
+        // SAFETY: The caller pins the list until all key borrows expire.
+        unsafe { self.lookup.jobs.entries(self.pipeline) }
     }
 
     // The caller holds the pipeline lock through the last use of the
@@ -373,10 +347,8 @@ impl Context<'_> {
     }
 
     fn status(&self, entry: Entry) -> (Variant, bool) {
-        let mut ok = false;
-        // SAFETY: Under lock, null denotes Missing. Only Done supplies ok.
-        let state = unsafe { (self.lookup.status)(entry, &mut ok) };
-        (state, ok)
+        // SAFETY: The locked pipeline pins the selected entry.
+        unsafe { self.lookup.jobs.status(entry) }
     }
 
     fn request_data(&self, key: *const VariantKey, entry: Entry) -> VariantRequest {
@@ -410,7 +382,16 @@ impl Context<'_> {
         let mut request = self.request_data(key, entry);
         let (state, _) = self.status(entry);
         let ready = schedule::schedule_variant(state, mode, destroyed, |step| {
-            if matches!(step, schedule::VariantStep::Compile) {
+            if matches!(step, schedule::VariantStep::Create) {
+                // SAFETY: Only a locked draw or predictor with a complete
+                // key can claim a missing variant for immediate compilation.
+                request.entry = unsafe {
+                    self.lookup
+                        .jobs
+                        .new_variant(self.pipeline, key.cast(), Variant::Compiling)
+                };
+                !request.entry.is_null()
+            } else if matches!(step, schedule::VariantStep::Compile) {
                 self.compile(ops, job, request.entry);
                 true
             } else {
@@ -761,11 +742,48 @@ unsafe extern "C" fn pectin_pipeline_ensure(
 }
 
 /// # Safety
-/// Transfer a dequeued job's retained pipeline reference and optional queued
-/// variant outside both locks. Lend private native job storage through joins.
-// SAFETY: Sole production worker entry declared in mfcs_render.h.
+/// Supply process-lifetime operation tables and the unique native scratch
+/// frame belonging to this thread. The queue lock covers the job list and
+/// idle count. Wait releases and reacquires that same lock without unwinding.
+// SAFETY: Sole detached worker loop declared in mfcs_render.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_work(
+unsafe extern "C" fn pectin_pipeline_worker(
+    ops: &Ops,
+    lifetime: &lifetime::Ops,
+    job: Scratch,
+    idle: *mut u32,
+    wait: unsafe extern "C" fn(),
+) -> ! {
+    let jobs = lifetime.jobs;
+    loop {
+        // SAFETY: Hold the queue lock for each pop. No reference into
+        // the queue or idle count survives the condition-variable wait.
+        let (pipeline, entry) = unsafe {
+            (jobs.lock)();
+            let node = loop {
+                let node = (*jobs.queue).pop();
+                if !node.is_null() {
+                    break node;
+                }
+                *idle = (*idle).wrapping_add(1);
+                wait();
+                *idle = (*idle).wrapping_sub(1);
+            };
+            (jobs.unlock)(false);
+            let inputs = ((*node).pipeline, (*node).variant);
+            (jobs.free)(node);
+            inputs
+        };
+        // SAFETY: Pop transferred the pipeline reference and any queued
+        // variant to this thread. Joins finish before scratch is reused.
+        unsafe { work(ops, lifetime, pipeline, entry, job) };
+    }
+}
+
+/// # Safety
+/// Transfer the dequeued reference outside both locks. Lend the native
+/// scratch frame exclusively through publication and all compiler joins.
+unsafe fn work(
     ops: &Ops,
     lifetime: &lifetime::Ops,
     pipeline: Pipeline,

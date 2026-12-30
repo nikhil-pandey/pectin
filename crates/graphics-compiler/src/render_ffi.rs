@@ -481,7 +481,7 @@ impl OwnedKey {
 unsafe fn share_deferred(
     mut head: *mut c_void,
     key: &OwnedKey,
-    next: unsafe extern "C" fn(*mut *mut c_void) -> *const OwnedKey,
+    fields: impl Fn(*mut c_void) -> (*mut c_void, *const OwnedKey),
     d: &Descriptor,
     out: *mut Descriptor,
     names: &templates::Names,
@@ -492,8 +492,10 @@ unsafe fn share_deferred(
             return None;
         }
         let pipeline = head;
-        // SAFETY: The registry lock pins this record and its immutable key.
-        let bytes = unsafe { (*next(&mut head)).as_bytes() };
+        let (next, candidate) = fields(pipeline);
+        head = next;
+        // SAFETY: This key lives until the registry lock is released.
+        let bytes = unsafe { (*candidate).as_bytes() };
         Some((pipeline, bytes))
     });
     // SAFETY: The caller retains the newly serialized key across the lookup.

@@ -3407,11 +3407,11 @@ mfrp_pipeline_destroy(struct mfrp_pipeline *p)
       pectin_pipeline_release(&rp_lifetime_ops, p, p->share_key.b != NULL);
 }
 
-static struct mfrp_pipeline *
+static struct mfrp_pipeline **
 rp_lock_registry(void)
 {
    pthread_mutex_lock(&g_rp_share_lock);
-   return g_rp_share;
+   return &g_rp_share;
 }
 
 static void
@@ -3420,6 +3420,7 @@ rp_unlock_registry(void)
    pthread_mutex_unlock(&g_rp_share_lock);
 }
 
+#if 0 /* The Rust registry owner unlinks the final creator under this lock. */
 static void
 rp_unlink_pipeline(struct mfrp_pipeline *p)
 {
@@ -3430,6 +3431,7 @@ rp_unlink_pipeline(struct mfrp_pipeline *p)
       }
    }
 }
+#endif
 
 struct rp_fragment {
    const struct mfrp_pipeline *p;
@@ -4301,28 +4303,6 @@ rp_compile_variant(struct mfrp_pipeline *p, struct rp_variant *v)
       .writes_color = p->fs.info.render_target_mask & 1, .stencil = p->fs.info.writes_stencil,
    };
    const uint8_t result = pectin_compile_variant(options, job, rp_compile_step, rp_vertex_step);
-#else
-static struct pectin_compile_options
-rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
-{
-   __atomic_fetch_add(&g_rp_ncompiles, 1, __ATOMIC_RELAXED);
-   const struct rp_key *key = &v->key;
-   struct rp_compile_job *job = storage;
-   *job = (struct rp_compile_job){ .p = p, .v = v, .t0 = rp_now_us() };
-   return (struct pectin_compile_options){
-      .layer = key->layer_prim, .points = key->points, .xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
-      .writes_color = p->fs.info.render_target_mask & 1, .stencil = p->fs.info.writes_stencil,
-   };
-}
-
-static bool
-rp_compile_result(const struct rp_compile_job *job, uint8_t result)
-{
-   struct mfrp_pipeline *p = job->p;
-   struct rp_variant *v = job->v;
-   const struct rp_key *key = &v->key;
-   const uint64_t t0 = job->t0;
-#endif
    switch (result) {
    case RP_INVALID_XR:
       snprintf(v->err, sizeof(v->err), "BGR10_XR requires a floating RGB or RGBA colour");
@@ -4353,6 +4333,58 @@ rp_compile_result(const struct rp_compile_job *job, uint8_t result)
          result == RP_PARALLEL ? " alongside" : "");
    return true;
 }
+#endif
+
+static struct pectin_compile_options
+rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
+{
+   __atomic_fetch_add(&g_rp_ncompiles, 1, __ATOMIC_RELAXED);
+   const struct rp_key *key = &v->key;
+   struct rp_compile_job *job = storage;
+   *job = (struct rp_compile_job){ .p = p, .v = v, .t0 = rp_now_us() };
+   return (struct pectin_compile_options){
+      .layer = key->layer_prim, .points = key->points, .xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
+      .writes_color = p->fs.info.render_target_mask & 1, .stencil = p->fs.info.writes_stencil,
+   };
+}
+
+static void
+rp_report_compile(void *storage, uint8_t result)
+{
+   const struct rp_compile_job *job = storage;
+   struct mfrp_pipeline *p = job->p;
+   struct rp_variant *v = job->v;
+   const struct rp_key *key = &v->key;
+   const uint64_t t0 = job->t0;
+   switch (result) {
+   case RP_INVALID_XR:
+      snprintf(v->err, sizeof(v->err), "BGR10_XR requires a floating RGB or RGBA colour");
+      return;
+   case RP_LOWER_FAILED:
+      logf_("mfrp: %s: %s", p->name, v->err);
+      return;
+   case RP_COMPILE_FAILED:
+   case RP_LAYER_FAILED:
+      snprintf(v->err, sizeof(v->err), "%s: %s", p->name, result == RP_LAYER_FAILED
+               ? "V3D compile of the layered vertex stage failed" : "V3D compile failed");
+      logf_("mfrp: %s", v->err);
+      return;
+   case RP_LAYERED:
+      logf_("mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)", p->name,
+            v->serial, key->points ? " (points)" : "", v->rp.vs.qpu_count, v->rp.gs.qpu_count,
+            key->layer_prim == 1 ? "points" : key->layer_prim == 2 ? "lines" : "triangles", v->rp.fs.qpu_count,
+            (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job->fs_us / 1000));
+      return;
+   }
+   logf_("mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units "
+         "(%llu ms: FS %llu, CS %llu alongside, VS %llu%s)", p->name, v->serial, key->points ? " (points)" : "",
+         v->rp.vs.qpu_count,
+         result == RP_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
+         (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job->fs_us / 1000),
+         (unsigned long long)(job->coordinate.work.elapsed / 1000),
+         (unsigned long long)((result == RP_PARALLEL ? job->vertex.work.elapsed : job->vs_us) / 1000),
+         result == RP_PARALLEL ? " alongside" : "");
+}
 
 static void
 rp_translating_locked(struct mfrp_pipeline *p)
@@ -4377,20 +4409,11 @@ rp_wait_locked(struct mfrp_pipeline *p, pthread_t runner)
 
 /* Compile v, which the caller has just moved to RP_V_COMPILING, and publish
  * the result. */
-#if 0 /* The caller has joined both workers before publishing. */
+#if 0 /* Rust publishes the result after both workers have joined. */
 static void
 rp_run_variant(struct mfrp_pipeline *p, struct rp_variant *v)
 {
    const bool ok = rp_compile_variant(p, v);
-#else
-static void
-rp_publish_compile(void *storage, uint8_t result)
-{
-   struct rp_compile_job *job = storage;
-   struct mfrp_pipeline *p = job->p;
-   struct rp_variant *v = job->v;
-   const bool ok = rp_compile_result(job, result);
-#endif
    pthread_mutex_lock(&p->lock);
    v->ok = ok;
    v->state = RP_V_DONE;
@@ -4428,7 +4451,6 @@ rp_variant_next(void *data)
    return &cursor->current->key;
 }
 
-#if 0 /* Rust walks the native list while holding the pipeline lock. */
 static struct rp_variant *
 rp_find_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key)
 {
@@ -4436,6 +4458,20 @@ rp_find_variant_locked(struct mfrp_pipeline *p, const struct rp_key *key)
    return pectin_render_find(key, &cursor, rp_variant_next) ? cursor.current : NULL;
 }
 #endif
+
+/* Allocation copies the native key and records the compiling thread.
+ * Rust inserts the record and assigns the next serial under the lock. */
+static struct rp_variant *
+rp_allocate_variant(const struct rp_key *key, uint8_t state)
+{
+   struct rp_variant *v = calloc(1, sizeof(*v));
+   if (v) {
+      v->key = *key;
+      v->state = state;
+      v->runner = pthread_self();
+   }
+   return v;
+}
 
 struct rp_variant_request {
    struct mfrp_pipeline *p;
@@ -4445,10 +4481,6 @@ struct rp_variant_request {
    size_t err_size;
    uint64_t wait_start;
 };
-
-_Static_assert(sizeof(struct rp_variant_cursor) == 16 && _Alignof(struct rp_variant_cursor) == 8 &&
-               offsetof(struct rp_variant_cursor, next) == 0 &&
-               offsetof(struct rp_variant_cursor, current) == 8, "rp_variant_cursor");
 
 _Static_assert(sizeof(struct rp_variant_request) == 48 && _Alignof(struct rp_variant_request) == 8 &&
                offsetof(struct rp_variant_request, p) == 0 &&
@@ -4474,9 +4506,11 @@ rp_variant_step(void *data, uint8_t step)
    struct mfrp_pipeline *p = job->p;
    struct rp_variant *v = job->v;
    switch (step) {
+#if 0 /* Rust installs the claimed variant before releasing the lock. */
    case RP_CREATE_VARIANT:
       job->v = rp_new_variant_locked(p, job->key, RP_V_COMPILING);
       return job->v != NULL;
+#endif
    case RP_TAKE_VARIANT:
       v->state = RP_V_COMPILING;
       v->runner = pthread_self();
@@ -4580,6 +4614,7 @@ rp_worker_settings(void)
    return (struct pectin_worker_settings){e && *e ? atoi(e) : 0, g_rp_thread_limit};
 }
 
+#if 0 /* Rust owns pop, wait, scratch reuse and release for the worker lifetime. */
 static void *
 rp_compile_worker(void *arg)
 {
@@ -4621,6 +4656,21 @@ rp_compile_worker(void *arg)
       pthread_mutex_lock(&g_rpq_lock);
    }
    return NULL;
+}
+#endif
+
+static void
+rp_wait_job(void)
+{
+   pthread_cond_wait(&g_rpq_cond, &g_rpq_lock);
+}
+
+static void *
+rp_compile_worker(void *arg)
+{
+   (void)arg;
+   struct rp_compile_job work;
+   pectin_pipeline_worker(&rp_variant_ops, &rp_lifetime_ops, &work, &g_rpq_idle, rp_wait_job);
 }
 
 static bool
@@ -4730,6 +4780,7 @@ rp_allocate_job(struct mfrp_pipeline *p)
    return job;
 }
 
+#if 0 /* Rust owns both kinds of queued claim. */
 static bool
 rp_job_variant(struct rp_job *job, const struct rp_key *key)
 {
@@ -4742,6 +4793,7 @@ rp_job_translation(struct mfrp_pipeline *p)
 {
    p->xlate = RP_X_QUEUED;
 }
+#endif
 
 static void
 rp_no_compile_thread(struct mfrp_pipeline *p, bool variant)
@@ -4898,6 +4950,7 @@ rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipel
    return (struct rp_air_cache){&g_dev, ctx->pipeline->digest};
 }
 
+#if 0 /* The registry owner now reads the key and successor fields directly. */
 static const struct pectin_pipeline_key *
 rp_next_share_key(struct mfrp_pipeline **cursor)
 {
@@ -4905,6 +4958,7 @@ rp_next_share_key(struct mfrp_pipeline **cursor)
    *cursor = p->share_next;
    return &p->share_key;
 }
+#endif
 
 #if 0 /* Rust retains matches under the registry lock and queues misses after unlock. */
 static struct mfrp_pipeline *
@@ -4962,6 +5016,7 @@ rp_reserve_descriptor(void *data, bool valid)
    return p->ddesc;
 }
 
+#if 0 /* Rust publishes complete pipelines in newest-first order. */
 static void
 rp_insert_pipeline(struct mfrp_pipeline *p, struct pectin_pipeline_key key)
 {
@@ -4970,6 +5025,7 @@ rp_insert_pipeline(struct mfrp_pipeline *p, struct pectin_pipeline_key key)
    p->share_next = g_rp_share;
    g_rp_share = p;
 }
+#endif
 
 /* The translation context, shaders and key stay live only for the duration
  * of the corresponding synchronous operations. No graph is published here. */
@@ -5015,7 +5071,7 @@ static const struct pectin_template_ops rp_template_ops = {
 
 static const struct pectin_creation_ops rp_creation_ops = {
    .lifetime = &rp_lifetime_ops, .apply = rp_create_step, .fresh = rp_fresh_pipeline,
-   .reserve = rp_reserve_descriptor, .next = rp_next_share_key, .insert = rp_insert_pipeline,
+   .reserve = rp_reserve_descriptor,
    .source = rp_create_source, .templates = &rp_template_ops,
 };
 
@@ -5025,6 +5081,7 @@ mfrp_set_compile_threads(unsigned n)
    g_rp_thread_limit = n;
 }
 
+#if 0 /* Rust detaches the queue and applies cancellation under the pipeline lock. */
 static uint8_t
 rp_lock_cancel(struct rp_job *j, uint8_t *translation)
 {
@@ -5049,19 +5106,38 @@ rp_finish_cancel(struct rp_job *j, uint8_t action)
    }
    pthread_mutex_unlock(&p->lock);
 }
+#endif
+
+static struct pectin_pipeline_fields
+rp_pipeline_fields(struct mfrp_pipeline *p)
+{
+   return (struct pectin_pipeline_fields){&p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants};
+}
+
+static struct pectin_variant_fields
+rp_variant_fields(struct rp_variant *v)
+{
+   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial};
+}
+
+static void
+rp_notify_compiled(struct mfrp_pipeline *p)
+{
+   pthread_cond_broadcast(&p->cond);
+}
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
    .settings = rp_worker_settings, .active = rp_active_cpus, .start = rp_start_compile_worker,
-   .allocate = rp_allocate_job, .variant = rp_job_variant, .mark = rp_job_translation,
+   .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant, .pipeline = rp_pipeline_fields,
    .log = rp_no_compile_thread, .free = rp_free_job,
-   .lock_cancel = rp_lock_cancel, .finish_cancel = rp_finish_cancel,
+   .variant = rp_variant_fields, .notify = rp_notify_compiled,
    .lock_refs = rp_lock_refs, .unlock_refs = rp_unlock_refs,
 };
 
 static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .jobs = &rp_pipeline_jobs, .pending = &rp_pending_ops,
-   .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry, .unlink = rp_unlink_pipeline,
+   .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry,
    .lock_device = rp_lock_device, .retire = rp_retire_variant, .free_variant = free,
    .drop_stages = rp_drop_stages, .finish = rp_finish_release,
 };
@@ -5236,6 +5312,7 @@ rp_variant_error(const struct mfrp_pipeline *p, char *err, size_t err_size, bool
       snprintf(err, err_size, "primitive type %u is not supported", primitive);
 }
 
+#if 0 /* Rust uses the shared variant projection for both lookup and cancellation. */
 static struct rp_variant *
 rp_variant_head(struct mfrp_pipeline *p)
 {
@@ -5248,6 +5325,7 @@ rp_variant_status(struct rp_variant *v, bool *ok)
    *ok = v && v->state == RP_V_DONE && v->ok;
    return v ? v->state : RP_V_MISSING;
 }
+#endif
 
 static struct pectin_template_source
 rp_worker_source(void *data)
@@ -5268,7 +5346,7 @@ rp_translation_error(const struct mfrp_pipeline *p, char *err, size_t err_size)
 static const struct pectin_variant_lookup rp_variant_lookup = {
    .jobs = &rp_pipeline_jobs, .shader = rp_variant_shader, .stages = rp_variant_stages,
    .half_to_float = _mesa_half_to_float, .config = rp_variant_config, .report = rp_variant_error,
-   .head = rp_variant_head, .next = rp_variant_next, .status = rp_variant_status, .check = rp_check_variant,
+   .check = rp_check_variant,
 };
 
 static const struct pectin_lender_ops rp_lenders = {
@@ -5279,7 +5357,7 @@ static const struct pectin_lender_ops rp_lenders = {
 static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
    .values = rp_variant_values, .request = rp_variant_step,
-   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .publish = rp_publish_compile,
+   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .report_compile = rp_report_compile,
    .advance = rp_advance_translation, .source = rp_worker_source,
    .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops,

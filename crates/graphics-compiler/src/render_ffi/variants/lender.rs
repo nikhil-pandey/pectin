@@ -179,8 +179,13 @@ impl Context<'_> {
                 true
             },
         );
-        // SAFETY: Publish the result and wake waiters under the lock.
-        unsafe { (ops.publish)(job, result) };
+        let ok = result.succeeded();
+        // SAFETY: Reporting reads the joined job and writes the private
+        // diagnostic before publication wakes any waiting draws.
+        unsafe {
+            (ops.report_compile)(job, result);
+            self.lookup.jobs.publish_compile(self.pipeline, entry, ok);
+        }
     }
 
     // V3D invokes the prediction once, synchronously, unless the fragment

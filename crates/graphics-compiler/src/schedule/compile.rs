@@ -100,6 +100,15 @@ pub(crate) enum Outcome {
     Serial = 7,
 }
 
+impl Outcome {
+    pub(crate) fn succeeded(&self) -> bool {
+        matches!(
+            self,
+            Self::Layered | Self::Borrowed | Self::Parallel | Self::Serial
+        )
+    }
+}
+
 pub(crate) fn run(
     options: Options,
     mut perform: impl FnMut(Step, u8) -> bool,
