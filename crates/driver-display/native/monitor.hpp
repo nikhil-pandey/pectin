@@ -61,6 +61,39 @@ static_assert(sizeof(TimingSearch) == 12 && alignof(TimingSearch) == 4);
 static_assert(offsetof(TimingSearch, changed) == 1 && offsetof(TimingSearch, next) == 2 &&
               offsetof(TimingSearch, boot) == 4);
 
+struct Scanout {
+    Mode boot, current;
+    uint32_t previous_port, port, active_clock;
+    bool first_edid, firmware, dram, kms_active;
+};
+struct Plan {
+    bool port_switched, replace, reject, check_hvs;
+};
+struct Record {
+    const uint8_t *base, *extension;
+
+    // DDC provides one or two complete blocks. Firmware and add-ons provide
+    // just the base. Never borrow the uninitialized tail of the stack buffer.
+    static Record from(const uint8_t *bytes, uint32_t len) noexcept {
+        return {len >= 128u ? bytes : nullptr, bytes && len >= 256u ? bytes + 128u : nullptr};
+    }
+};
+struct Publication {
+    bool changed, reset, secondary;
+    Mode before{}, after{};
+};
+static_assert(sizeof(Scanout) == 32 && alignof(Scanout) == 4);
+static_assert(offsetof(Scanout, current) == 8 && offsetof(Scanout, previous_port) == 16);
+static_assert(offsetof(Scanout, port) == 20 && offsetof(Scanout, active_clock) == 24);
+static_assert(offsetof(Scanout, first_edid) == 28 && offsetof(Scanout, firmware) == 29);
+static_assert(offsetof(Scanout, dram) == 30 && offsetof(Scanout, kms_active) == 31);
+static_assert(sizeof(Plan) == 4 && alignof(Plan) == 1);
+static_assert(offsetof(Plan, replace) == 1 && offsetof(Plan, reject) == 2 && offsetof(Plan, check_hvs) == 3);
+static_assert(sizeof(Record) == 16 && alignof(Record) == 8 && offsetof(Record, extension) == 8);
+static_assert(sizeof(Publication) == 20 && alignof(Publication) == 4);
+static_assert(offsetof(Publication, reset) == 1 && offsetof(Publication, secondary) == 2);
+static_assert(offsetof(Publication, before) == 4 && offsetof(Publication, after) == 12);
+
 enum class Notification : uint8_t { reject, ignore, disarm, not_ready, arm };
 enum class ClientRequest : uint8_t { find, find_or_add, register_port, remove };
 enum class ClientAction : uint8_t { missing, found, add, reject, disarm_hotplug, disarm_vsync };
@@ -86,7 +119,9 @@ Observation pectin_display_connector(Monitor *, const Connector *, const uint8_t
 bool pectin_display_hotplug_timing(TimingSearch *, const mbox::EdidMode *, const mbox::EdidTiming *active,
                                    mbox::EdidTiming *out) noexcept;
 uint32_t pectin_display_candidates(Mode, Mode, Mode *) noexcept;
-bool pectin_display_needs_scanout(bool, Mode, Mode) noexcept;
+Plan pectin_display_scanout_plan(const Scanout *, const mbox::EdidMode *) noexcept;
+bool pectin_display_changed(Record previous, Record incoming) noexcept;
+uint32_t pectin_display_rebuild(const Publication *, uint32_t base, uint32_t *generation) noexcept;
 uint64_t pectin_display_frame_ticks(uint64_t, uint32_t, uint32_t) noexcept;
 ClientPlan pectin_display_client(const void *clients, const void *user, ClientRequest request,
                                  uint32_t type = 0, const void *port = nullptr) noexcept;

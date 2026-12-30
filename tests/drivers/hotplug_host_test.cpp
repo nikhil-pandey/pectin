@@ -359,9 +359,11 @@ static void test_modes() {
     CHECK("no EDID mode: 1080p, 768", n == 2);
     n = scanout_candidates(1024, 768, 1024, 768, c);
     CHECK("duplicates dropped", n == 2 && c[0].w == 1024 && c[1].w == 1920);
+#ifndef PECTIN_RUST_DISPLAY
     CHECK("RAM fallback always needs scanout", needs_new_scanout(false, 1920, 1080, {1920, 1080}));
     CHECK("firmware fb of right size kept", !needs_new_scanout(true, 1920, 1080, {1920, 1080}));
     CHECK("firmware fb of other size replaced", needs_new_scanout(true, 1024, 768, {1920, 1080}));
+#endif
 }
 
 struct FakePort { int id; };

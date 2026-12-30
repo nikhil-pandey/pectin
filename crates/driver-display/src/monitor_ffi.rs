@@ -9,7 +9,7 @@ use crate::hotplug::{
     self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
 };
 use crate::modes::edid::{self, EdidMode, Preference, Timings};
-use crate::modes::reconnect::{Search, Stage};
+use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -57,6 +57,25 @@ const _: () = {
             && offset_of!(Search, next) == 2
             && offset_of!(Search, boot) == 4
     );
+    assert!(size_of::<Scanout>() == 32 && align_of::<Scanout>() == 4);
+    assert!(offset_of!(Scanout, current) == 8 && offset_of!(Scanout, previous_port) == 16);
+    assert!(offset_of!(Scanout, port) == 20 && offset_of!(Scanout, active_clock) == 24);
+    assert!(offset_of!(Scanout, first_edid) == 28 && offset_of!(Scanout, firmware) == 29);
+    assert!(offset_of!(Scanout, dram) == 30 && offset_of!(Scanout, kms_active) == 31);
+    assert!(size_of::<Plan>() == 4 && align_of::<Plan>() == 1);
+    assert!(
+        offset_of!(Plan, replace) == 1
+            && offset_of!(Plan, reject) == 2
+            && offset_of!(Plan, check_hvs) == 3
+    );
+    assert!(
+        size_of::<Record>() == 16
+            && align_of::<Record>() == 8
+            && offset_of!(Record, extension) == 8
+    );
+    assert!(size_of::<Publication>() == 20 && align_of::<Publication>() == 4);
+    assert!(offset_of!(Publication, reset) == 1 && offset_of!(Publication, secondary) == 2);
+    assert!(offset_of!(Publication, before) == 4 && offset_of!(Publication, after) == 12);
     assert!(size_of::<Monitor>() == 40 && align_of::<Monitor>() == 4);
     assert!(offset_of!(Monitor, ddc_seen) == 1 && offset_of!(Monitor, id) == 2);
     assert!(offset_of!(Monitor, pending) == 14 && offset_of!(Monitor, ok_streak) == 28);
@@ -213,14 +232,29 @@ pub extern "C" fn pectin_display_candidates(
     count
 }
 
-// SAFETY: Both mode records and the firmware flag are copied.
+// SAFETY: The thread lends an initialized stack snapshot and the parsed
+// EDID only until it can proceed to the native HVS check.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_needs_scanout(
-    firmware: bool,
-    current: Mode,
-    wanted: Mode,
-) -> bool {
-    !firmware || current != wanted
+pub extern "C" fn pectin_display_scanout_plan(scanout: &Scanout, sink: &EdidMode) -> Plan {
+    scanout.plan(sink)
+}
+
+// SAFETY: The display change admission protects both records. Each non-null
+// block contains 128 initialized bytes, and the borrow ends before publication.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_changed(previous: Record<'_>, incoming: Record<'_>) -> bool {
+    previous != incoming
+}
+
+// SAFETY: The sole hot-plug thread owns this generation and lends a separate
+// initialized snapshot. The native table's ID base is nonzero.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_rebuild(
+    input: &Publication,
+    base: u32,
+    generation: &mut u32,
+) -> u32 {
+    input.rebuild(base, generation)
 }
 
 // SAFETY: All three frequencies are passed by value.

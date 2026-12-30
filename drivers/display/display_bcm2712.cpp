@@ -4318,6 +4318,12 @@ bool hvs_output_running() noexcept {
 enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
 
 #ifdef PECTIN_RUST_DISPLAY
+static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t len) noexcept {
+    return hotplug::pectin_display_changed(
+        hotplug::Record::from(d.has_edid ? d.edid_raw : nullptr, d.edid_len),
+        hotplug::Record::from(raw, len));
+}
+
 // The Rust search releases the EDID and active timing before each attempt.
 // A successful KMS call can replace the active timing in the display state.
 [[gnu::cold, clang::minsize]] bool hp_try_modes(DisplayState &d, const mbox::EdidMode &mode,
@@ -4358,6 +4364,19 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
 
     uint32_t boot_w = 0u, boot_h = 0u;
     (void)parse_boot_res_arg(boot_w, boot_h);
+#ifdef PECTIN_RUST_DISPLAY
+    const uint32_t old_port = g_primary.port;
+    const hotplug::Scanout input{
+        {boot_w, boot_h}, {g_primary.fb.width, g_primary.fb.height},
+        old_port, port, g_primary.active_kms_timing.pclk_hz,
+        kind == ConnectKind::kFirstEdid, g_primary.fb_is_firmware, g_primary.fb_dram, g_primary.kms_active,
+    };
+    const auto plan = hotplug::pectin_display_scanout_plan(&input, &mode);
+    if (plan.reject) return false;
+    const bool port_switched = plan.port_switched;
+    bool realloc = plan.replace;
+    if (plan.check_hvs && !hvs_output_running()) {
+#else
     hotplug::Mode cand[4];
     const uint32_t n = hotplug::scanout_candidates(boot_w, boot_h, mode.width, mode.height, cand);
     const uint32_t old_port = g_primary.port;
@@ -4373,6 +4392,7 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
         realloc = true;
     }
     if (!realloc && kind != ConnectKind::kFirstEdid && g_primary.fb_is_firmware && !hvs_output_running()) {
+#endif
         /* same size, but the firmware stopped its HDMI output while the monitor was away */
         klog("[pectin:hotplug] framebuffer %ux%u is the right size but no HVS6 channel runs: new framebuffer\n",
              g_primary.fb.width, g_primary.fb.height);
@@ -4505,16 +4525,28 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
     }
 
     if (g_primary.fb_lock) kpi_IOLockLock(g_primary.fb_lock);
+#ifdef PECTIN_RUST_DISPLAY
+    const bool new_monitor = hp_edid_changed(g_primary, raw, len);
+#else
     bool new_monitor = !g_primary.has_edid || len != g_primary.edid_len;
     for (uint32_t i = 0; !new_monitor && i < len; ++i) new_monitor = raw[i] != g_primary.edid_raw[i];
+#endif
     mem_copy(g_primary.edid_raw, raw, len);
     g_primary.edid_len = len;
     mem_copy(&g_primary.edid_mode, &mode, sizeof(mode));
     g_primary.has_edid = true;
     /* same monitor on the same framebuffer: keep the mode table (and a scaled mode the user chose) */
+#ifdef PECTIN_RUST_DISPLAY
+    const hotplug::Publication update{new_monitor, realloc, false};
+    const uint32_t base = hotplug::pectin_display_rebuild(&update, kTimingIdBase, &g_hp_mode_list_gen);
+    const bool rebuild = base != 0u;
+    if (rebuild) {
+        g_primary.timing_id_base = base;
+#else
     const bool rebuild = new_monitor || realloc;
     if (rebuild) {
         g_primary.timing_id_base = kTimingIdBase + 32u * ((++g_hp_mode_list_gen) & 7u);
+#endif
         build_display_mode_table(g_primary);
     }
     if (g_primary.fb_lock) kpi_IOLockUnlock(g_primary.fb_lock);
@@ -4594,8 +4626,13 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
             monitor.ok_streak = 0u;
             return;
         }
+#ifdef PECTIN_RUST_DISPLAY
+        const bool same_base = !hotplug::pectin_display_changed(
+            {d.edid_raw, nullptr}, {len >= 128u ? raw : nullptr, nullptr});
+#else
         bool same_base = len >= 128u;
         for (uint32_t i = 0; same_base && i < 128u; ++i) same_base = d.edid_raw[i] == raw[i];
+#endif
         if (same_base) {
             g_edid_from_ddc = true;
             monitor.connected(id);
@@ -4646,8 +4683,12 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
         /* KMS-owned output (works identically on C0 and D0, including standby port first-connect):
          * always re-train PHY/PLL, AVI InfoFrame, and HDMI 2.0 SCDC (>340 MHz) on reconnect so
          * active HDMI->DP adapters and late-plugged 2nd monitors come up cleanly without reboot. */
+#ifdef PECTIN_RUST_DISPLAY
+        const bool new_edid = hp_edid_changed(d, raw, len);
+#else
         bool new_edid = !d.has_edid || len != d.edid_len;
         for (uint32_t i = 0u; !new_edid && i < len; ++i) new_edid = (raw[i] != d.edid_raw[i]);
+#endif
         const uint32_t old_w = d.fb.width;
         const uint32_t old_h = d.fb.height;
         const bool was_kms = d.kms_active;
@@ -4696,9 +4737,18 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
         if (!d.cursor_memory.valid() || !d.hvs_cursor_ready) {
             hvs_cursor_init(d);
         }
+#ifdef PECTIN_RUST_DISPLAY
+        const hotplug::Publication update{
+            new_edid, !was_kms, d.secondary, {old_w, old_h}, {d.fb.width, d.fb.height},
+        };
+        const uint32_t base = hotplug::pectin_display_rebuild(&update, kTimingIdBase, &g_hp_mode_list_gen);
+        if (base) {
+            d.timing_id_base = base;
+#else
         if (!was_kms || new_edid || d.fb.width != old_w || d.fb.height != old_h) {
             d.timing_id_base = (d.secondary ? (kTimingIdBase + 256u) : kTimingIdBase) +
                                32u * ((++g_hp_mode_list_gen) & 7u);
+#endif
             build_display_mode_table(d);
         }
     } else {

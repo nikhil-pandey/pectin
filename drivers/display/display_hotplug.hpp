@@ -355,17 +355,15 @@ inline uint32_t scanout_candidates(uint32_t boot_w, uint32_t boot_h, uint32_t ed
 #endif
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 /* Does connecting this monitor need a new firmware framebuffer? Not when the firmware already
  * drives one of the wanted size (warm replug of the same monitor, or the firmware brought the
  * display up at boot): the HDMI output kept running, and reallocating would only move the
  * framebuffer under WindowServer. */
 inline bool needs_new_scanout(bool fb_is_firmware, uint32_t fb_w, uint32_t fb_h, const Mode &want) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    return pectin_display_needs_scanout(fb_is_firmware, {fb_w, fb_h}, want);
-#else
     return !fb_is_firmware || fb_w != want.w || fb_h != want.h;
-#endif
 }
+#endif
 
 /* --------------------------------------------------------------------------------------------
  * Notification registrations of the IOMobileFramebuffer user clients.

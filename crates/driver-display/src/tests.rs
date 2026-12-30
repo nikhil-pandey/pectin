@@ -40,8 +40,14 @@ fn modes() {
 
 #[test]
 fn firmware_scanouts() {
+    use crate::modes::reconnect::needs_scanout;
+
     let page = 16_384;
     let mode = Mode::new(1920, 1080);
+    // Framebuffer reuse cases from hotplug_host_test.cpp::test_modes.
+    assert!(needs_scanout(false, mode, mode));
+    assert!(!needs_scanout(true, mode, mode));
+    assert!(needs_scanout(true, Mode::new(1024, 768), mode));
     let settings = Settings {
         mode,
         depth: 32,

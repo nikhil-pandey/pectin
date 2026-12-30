@@ -96,3 +96,102 @@ impl Search {
         fallback
     }
 }
+
+#[repr(C)]
+pub struct Scanout {
+    pub boot: Mode,
+    pub current: Mode,
+    pub previous_port: u32,
+    pub port: u32,
+    pub active_clock: u32,
+    pub first_edid: bool,
+    pub firmware: bool,
+    pub dram: bool,
+    pub kms_active: bool,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Plan {
+    pub port_switched: bool,
+    pub replace: bool,
+    pub reject: bool,
+    pub check_hvs: bool,
+}
+
+pub fn needs_scanout(firmware: bool, current: Mode, wanted: Mode) -> bool {
+    !firmware || current != wanted
+}
+
+impl Scanout {
+    pub fn plan(&self, sink: &EdidMode) -> Plan {
+        // Keep the timing chosen by firmware while acquiring its first EDID.
+        if self.first_edid {
+            return Plan::default();
+        }
+        let mut choices = [Mode::default(); 4];
+        let preferred = Mode::new(sink.width, sink.height);
+        let count = crate::hotplug::candidates(self.boot, preferred, &mut choices);
+        let port_switched = self.previous_port != self.port;
+        if port_switched || (count != 0 && needs_scanout(self.firmware, self.current, choices[0])) {
+            return Plan {
+                port_switched,
+                replace: true,
+                ..Plan::default()
+            };
+        }
+
+        // Even with matching geometry the old refresh rate may exceed the
+        // receiver's new limit. An empty list leaves no timing to try.
+        if self.dram
+            && self.kms_active
+            && !link::permits(
+                self.active_clock,
+                u32::from(sink.max_tmds_mhz),
+                sink.scdc_supported,
+            )
+        {
+            return Plan {
+                replace: sink.timings.count != 0,
+                reject: sink.timings.count == 0,
+                ..Plan::default()
+            };
+        }
+        Plan {
+            check_hvs: self.firmware,
+            ..Plan::default()
+        }
+    }
+}
+
+/// Parsed hot-plug records contain one or two initialized EDID blocks. An
+/// absent monitor has neither block. Base confirmation ignores extensions.
+#[repr(C)]
+#[derive(PartialEq, Eq)]
+pub struct Record<'a> {
+    pub base: Option<&'a [u8; 128]>,
+    pub extension: Option<&'a [u8; 128]>,
+}
+
+#[repr(C)]
+pub struct Publication {
+    pub changed: bool,
+    pub reset: bool,
+    pub secondary: bool,
+    pub before: Mode,
+    pub after: Mode,
+}
+
+impl Publication {
+    /// Preserve the existing mode IDs and selected logical size on an
+    /// unchanged scanout. Zero means no new table is needed.
+    pub fn rebuild(&self, base: u32, generation: &mut u32) -> u32 {
+        if !self.changed && !self.reset && self.before == self.after {
+            return 0;
+        }
+        *generation = generation.wrapping_add(1);
+        let offset = if self.secondary { 256 } else { 0 };
+        base.wrapping_add(offset)
+            .wrapping_add(32 * (*generation & 7))
+    }
+}
