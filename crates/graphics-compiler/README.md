@@ -65,6 +65,13 @@ threads. If the coordinate thread cannot start, the compiler runs its task after
 V3D then checks the actual fragment programs for compatibility. Only successful completed variants with
 matching vertex bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 
+[Texture lowering](src/sampling_nir/lower.rs) shares the same instruction visitor across compute, vertex
+and fragment programs. Rust selects formats and inline samplers, assigns each combined unit and records
+whether a compute fetch uses the base level alone. Adding an explicit LOD can relocate Mesa's sources.
+The [Mesa adapter](../../graphics/compiler/mfcs_tmu.h) looks them up again for each rewrite. A size query
+sees the combined unit and final sampler dimension. Only ordinary bound stores read the texel operands.
+An imageblock store stays in place for the later collective flush.
+
 [Texture binding](src/texture/tmu.rs) selects the sampler, format and mip count before looking up a copy.
 The render pass estimates space before a split by counting each missing unit without checking format.
 When binding a unit, it checks format against the copies still in the current job. Compute units share a

@@ -120,7 +120,7 @@ const R: [u8; 4] = [2, 0, 0, 1];
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Format {
-    metal: u32,
+    pub(crate) metal: u32,
     kind: Kind,
     bytes: u8,
     srgb: u8,

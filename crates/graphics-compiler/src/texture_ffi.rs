@@ -5,15 +5,18 @@
 )]
 
 use crate::pass::Texture;
+#[cfg(feature = "comparison")]
 use crate::texture::format::{self, Format};
 use crate::texture::{self, Key, Sampler};
 #[cfg(feature = "comparison")]
 use crate::texture::{SLOTS, State};
 use core::mem::MaybeUninit;
+#[cfg(feature = "comparison")]
 use core::ptr;
 
 // SAFETY: Unique implementation of pectin_texture_format. The returned
 // descriptor belongs to the immutable static catalog for the image lifetime.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_texture_format(metal: u32) -> *const Format {
     format::lookup(metal).map_or(ptr::null(), ptr::from_ref)
@@ -21,6 +24,7 @@ extern "C" fn pectin_texture_format(metal: u32) -> *const Format {
 
 // SAFETY: Unique implementation of pectin_texture_slot. As above, callers
 // may only read this descriptor, and never free it.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_texture_slot(key: u8) -> *const Format {
     format::from_key(key).map_or(ptr::null(), ptr::from_ref)

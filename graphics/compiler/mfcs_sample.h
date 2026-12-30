@@ -273,8 +273,6 @@ nir_def *pectin_texel_read(struct pectin_sample_builder, nir_def *coord, nir_def
 nir_def *pectin_texel_swizzle(struct pectin_sample_builder, nir_def *value, uint8_t count);
 void pectin_texel_write_at(struct pectin_sample_builder, nir_def *idx, nir_def *addr, nir_def *value);
 #endif
-void pectin_texel_write(struct pectin_sample_builder, nir_def *coord, nir_def *lod, nir_def *value,
-                        uint8_t dimension, bool array);
 
 static struct pectin_sample_builder
 sample_builder(nir_builder *b, const struct lower_ctx *lc, const struct fmt_desc *f, unsigned slot)

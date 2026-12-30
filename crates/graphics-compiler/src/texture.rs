@@ -10,7 +10,7 @@ mod texel;
 pub(crate) mod tmu;
 
 const ONE_D: u8 = 1;
-const THREE_D: u8 = 3;
+pub(crate) const THREE_D: u8 = 3;
 const CUBE: u8 = 4;
 
 pub const SLOTS: usize = 16;

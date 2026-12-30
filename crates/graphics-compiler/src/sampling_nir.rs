@@ -5,6 +5,7 @@
 )]
 
 pub(crate) mod imageblock;
+mod lower;
 
 use crate::pass::params;
 use crate::texture::{Key, format::Format};
@@ -443,25 +444,7 @@ unsafe extern "C" fn pectin_texel_swizzle<'a>(
 }
 
 /// # Safety
-/// Supply the builder, format, level and coordinate described by
-/// `pectin_texel_read` and a four-component 32-bit value in a compute shader.
-/// A failed native conversion can pass null and terminates the process.
-// SAFETY: Sole implementation of pectin_texel_write in mfcs_sample.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_write<'a>(
-    b: Builder<'a>,
-    coord: Def<'a>,
-    lod: Def<'a>,
-    value: Option<Def<'a>>,
-    dimension: u8,
-    array: bool,
-) {
-    let value = value.expect("Mesa returned null converting the texel value");
-    b.write(coord, lod, value, dimension, array);
-}
-
-/// # Safety
-/// Supply the compute builder, format and value described by `pectin_texel_write`
+/// Supply a compute texture builder, format and four-component 32-bit value
 /// with scalar SSBO index and byte address definitions in that shader.
 /// Native builder results may be null on allocation failure.
 // SAFETY: Sole implementation of pectin_texel_write_at in mfcs_sample.h.

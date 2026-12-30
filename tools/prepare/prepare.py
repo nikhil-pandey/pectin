@@ -91,6 +91,7 @@ NON_RUNTIME_SOURCES = {
     "drivers/wifi": {"wifi_native_scan_worker.cpp"},
     "graphics/compiler": {
         "air2nir.c", "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs_zstd_stubs.c",
+        "texel_fetch.h",
     },
     "graphics/compositor": {"hdr_backdrop_match.h", "mfws.c", "stage_damage.inc", "stream.c"},
     "graphics/metal": {"heap_cache.h", "integral.h"},

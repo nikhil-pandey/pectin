@@ -13,16 +13,6 @@ struct pectin_texture_op {
    bool array, shadow, offset, minimum;
 };
 
-enum {
-   USE_TMU, MEMORY_FETCH, MEMORY_FETCH_MS, SAMPLE_MEMORY, TEXTURE_SIZE_QUERY, TEXTURE_LEVELS_QUERY, TEXTURE_LOD_QUERY, RETURN_ZERO,
-   NO_TEXTURE, NO_SAMPLER, TMU_REQUIRED, BAD_READ, BAD_GATHER, BAD_OPERATION,
-};
-
-struct pectin_texture_plan {
-   uint8_t action, unit, sampler;
-   bool wide, rect, zero_lod, quantize, round;
-};
-
 struct pectin_tmu_binding {
    struct pectin_sampler_state state;
    uint32_t levels;
@@ -35,6 +25,7 @@ _Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin
                offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
                "pectin_tmu_binding");
 
+#ifdef PECTIN_COMPILER_COMPARISON
 /* Project the Rust catalog for the native format and TMU reference checks. */
 static inline int
 tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is32)
@@ -46,11 +37,7 @@ tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is
    memcpy(sw, f->swizzle, 4);
    return 1;
 }
-
-enum {
-   STORE_RENDER, STORE_DEFERRED, STORE_MISSING, STORE_MISMATCH, STORE_DIRECT, STORE_INTEGER, STORE_FLOAT,
-};
-uint8_t pectin_image_store(bool render, bool subpass, const struct fmt_desc *, bool integer, uint8_t bits);
+#endif
 
 struct pectin_texture_usage {
    uint32_t textures, samplers, tmu_textures, tmu_samplers, pairs[MFCS_MAX_TEXTURES];
@@ -67,12 +54,6 @@ _Static_assert(sizeof(struct pectin_texture_op) == 16 && _Alignof(struct pectin_
                offsetof(struct pectin_texture_op, result) == 10 && offsetof(struct pectin_texture_op, array) == 11 &&
                offsetof(struct pectin_texture_op, shadow) == 12 && offsetof(struct pectin_texture_op, offset) == 13 &&
                offsetof(struct pectin_texture_op, minimum) == 14, "pectin_texture_op");
-_Static_assert(sizeof(struct pectin_texture_plan) == 8 && _Alignof(struct pectin_texture_plan) == 1 &&
-               offsetof(struct pectin_texture_plan, action) == 0 && offsetof(struct pectin_texture_plan, unit) == 1 &&
-               offsetof(struct pectin_texture_plan, sampler) == 2 && offsetof(struct pectin_texture_plan, wide) == 3 &&
-               offsetof(struct pectin_texture_plan, rect) == 4 && offsetof(struct pectin_texture_plan, zero_lod) == 5 &&
-               offsetof(struct pectin_texture_plan, quantize) == 6 && offsetof(struct pectin_texture_plan, round) == 7,
-               "pectin_texture_plan");
 _Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pectin_texture_usage) == 4 &&
                offsetof(struct pectin_texture_usage, textures) == 0 && offsetof(struct pectin_texture_usage, samplers) == 4 &&
                offsetof(struct pectin_texture_usage, tmu_textures) == 8 &&
@@ -94,47 +75,6 @@ texture_shape(nir_def *value)
 {
    return (struct pectin_texture_shape){ value->num_components, value->bit_size };
 }
-
-struct pectin_texture_load {
-   struct pectin_texture_op op;
-   struct pectin_sample_builder builder;
-   struct sampler_key key;
-   nir_tex_instr *tex;
-   nir_def *coord, *lod, *ms_index;
-   const struct rp_unit *units;
-   struct pectin_sample (*sample)(struct pectin_sample_builder, nir_tex_instr *, struct sampler_key, nir_def *);
-   struct pectin_texture_shape (*shape)(nir_def *);
-   uint32_t count, capacity, forbidden;
-   uint8_t components;
-   bool unbound_zero, compute;
-};
-
-struct pectin_texture_read {
-   struct pectin_texture_plan plan;
-   nir_def *value;
-};
-
-_Static_assert(sizeof(struct pectin_texture_shape) == 2 && _Alignof(struct pectin_texture_shape) == 1 &&
-               offsetof(struct pectin_texture_shape, components) == 0 && offsetof(struct pectin_texture_shape, bits) == 1,
-               "pectin_texture_shape");
-_Static_assert(sizeof(struct pectin_texture_load) == 168 && _Alignof(struct pectin_texture_load) == 8 &&
-               offsetof(struct pectin_texture_load, op) == 0 && offsetof(struct pectin_texture_load, builder) == 16 &&
-               offsetof(struct pectin_texture_load, key) == 80 && offsetof(struct pectin_texture_load, tex) == 96 &&
-               offsetof(struct pectin_texture_load, coord) == 104 && offsetof(struct pectin_texture_load, lod) == 112 &&
-               offsetof(struct pectin_texture_load, ms_index) == 120 && offsetof(struct pectin_texture_load, units) == 128 &&
-               offsetof(struct pectin_texture_load, sample) == 136 && offsetof(struct pectin_texture_load, shape) == 144 &&
-               offsetof(struct pectin_texture_load, count) == 152 && offsetof(struct pectin_texture_load, capacity) == 156 &&
-               offsetof(struct pectin_texture_load, forbidden) == 160 && offsetof(struct pectin_texture_load, components) == 164 &&
-               offsetof(struct pectin_texture_load, unbound_zero) == 165 && offsetof(struct pectin_texture_load, compute) == 166,
-               "pectin_texture_load");
-_Static_assert(sizeof(struct pectin_texture_read) == 16 && _Alignof(struct pectin_texture_read) == 8 &&
-               offsetof(struct pectin_texture_read, plan) == 0 && offsetof(struct pectin_texture_read, value) == 8,
-               "pectin_texture_read");
-
-struct pectin_texture_read pectin_lower_texture(const struct pectin_texture_load *);
-nir_def *pectin_tmu_lod(struct pectin_sample_builder, struct sampler_key, nir_def *lod);
-nir_def *pectin_tmu_coord(struct pectin_sample_builder, struct sampler_key, nir_def *coord,
-                          uint8_t count, nir_def *size, nir_def *lod);
 
 static struct pectin_texture_op
 texture_op(const nir_tex_instr *t)
@@ -177,6 +117,7 @@ walk_textures(nir_shader *s, void *state, pectin_texture_visit visit)
    }
 }
 
+#if 0 /* Rust assigns units, tracks fetches and owns the rewrite order. */
 /* Keep Mesa source rewrites in order. Adding an LOD can relocate all sources
  * and the size query must see the combined unit and final sampler dimension. */
 static void
@@ -243,5 +184,175 @@ apply_tmu(struct pectin_sample_builder builder, struct lower_ctx *lc, nir_tex_in
    nir_def *lod = li < 0 ? NULL : t->src[li].src.ssa;
    nir_src_rewrite(&t->src[ci].src, pectin_tmu_coord(builder, key, coord, coord->num_components, size, lod));
 }
+
+#endif
+
+/* One synchronous Mesa instruction callback. The builder and the linked
+ * instruction stay live through replacement. Adding a source can move the
+ * array, so look up each source again before rewriting it. */
+struct pectin_texture_load {
+   struct pectin_texture_op op;
+   nir_tex_instr *tex;
+   nir_def *coord, *lod, *ms_index;
+   uint32_t opcode;
+   uint8_t components;
+   bool compute;
+};
+
+enum { LOWER_UBO, LOWER_WORKGROUP, LOWER_STORE, LOWER_SUBPASS };
+struct pectin_texture_intrinsic {
+   nir_intrinsic_instr *intrinsic;
+   uint64_t slot, offset;
+   struct pectin_texture_shape shape;
+   uint8_t kind;
+};
+
+struct pectin_texture_write {
+   nir_def *coord, *lod, *value;
+   uint8_t bits, dimension;
+   bool integer, array;
+};
+
+struct pectin_texture_ops {
+   struct pectin_sample (*sample)(struct pectin_sample_builder, nir_tex_instr *, struct sampler_key, nir_def *);
+   struct pectin_texture_shape (*shape)(nir_def *);
+   nir_def *(*bind)(nir_builder *, nir_tex_instr *, uint8_t, bool, nir_def *, nir_def *, bool);
+   void (*rewrite)(nir_tex_instr *, bool, nir_def *);
+   nir_def *(*size)(nir_builder *, nir_tex_instr *);
+   bool (*replace)(nir_builder *, nir_tex_instr *, nir_def *, bool);
+   struct pectin_texture_write (*write)(nir_builder *, nir_intrinsic_instr *);
+   nir_def *(*convert)(nir_builder *, nir_def *, bool);
+   void (*dimensions)(nir_builder *, nir_intrinsic_instr *, const uint32_t *, uint8_t);
+};
+
+static void
+texture_rewrite(nir_tex_instr *t, bool lod, nir_def *value)
+{
+   const int index = nir_tex_instr_src_index(t, lod ? nir_tex_src_lod : nir_tex_src_coord);
+   nir_src_rewrite(&t->src[index].src, value);
+}
+
+static nir_def *
+texture_bind(nir_builder *b, nir_tex_instr *t, uint8_t unit, bool rect, nir_def *xy, nir_def *zero, bool quantize)
+{
+   if (xy)
+      texture_rewrite(t, false, xy);
+   if (rect) {
+      t->sampler_dim = GLSL_SAMPLER_DIM_RECT;
+      t->coord_components = 2;
+   }
+   if (zero) {
+      nir_tex_instr_add_src(t, nir_tex_src_lod, zero);
+      t->op = nir_texop_txl;
+   }
+   t->texture_index = t->sampler_index = unit;
+   if (t->op == nir_texop_txf)
+      t->backend_flags = unit;
+   nir_def *lod = t->op == nir_texop_txl ? nir_get_tex_src(t, nir_tex_src_lod) : NULL;
+   if (quantize && lod)
+      b->cursor = nir_before_instr(&t->instr);
+   return lod;
+}
+
+static nir_def *
+texture_size(nir_builder *b, nir_tex_instr *t)
+{
+   nir_def *size = nir_get_texture_size(b, t);
+   b->cursor = nir_before_instr(&t->instr);
+   return size;
+}
+
+static bool
+texture_replace(nir_builder *b, nir_tex_instr *t, nir_def *value, bool resize)
+{
+   if (!value)
+      value = nir_imm_zero(b, t->def.num_components, t->def.bit_size);
+   if (!value)
+      return false;
+   if (resize && value->num_components != t->def.num_components)
+      value = nir_resize_vector(b, value, t->def.num_components);
+   if (value->bit_size != t->def.bit_size)
+      value = nir_u2uN(b, value, t->def.bit_size);
+   nir_def_rewrite_uses(&t->def, value);
+   nir_instr_remove(&t->instr);
+   return true;
+}
+
+static struct pectin_texture_write
+texture_write(nir_builder *b, nir_intrinsic_instr *in)
+{
+   b->cursor = nir_before_instr(&in->instr);
+   nir_def *value = in->src[3].ssa;
+   const nir_alu_type base = nir_alu_type_get_base_type(nir_intrinsic_src_type(in));
+   return (struct pectin_texture_write){
+      .coord = in->src[1].ssa, .lod = in->src[4].ssa, .value = value,
+      .bits = value->bit_size, .dimension = sample_dimension(nir_intrinsic_image_dim(in)),
+      .integer = base == nir_type_uint || base == nir_type_int, .array = nir_intrinsic_image_array(in),
+   };
+}
+
+static nir_def *
+texture_convert(nir_builder *b, nir_def *value, bool integer)
+{
+   return integer ? nir_u2u32(b, value) : nir_f2f32(b, value);
+}
+
+static void
+texture_dimensions(nir_builder *b, nir_intrinsic_instr *in, const uint32_t *size, uint8_t components)
+{
+   b->cursor = nir_before_instr(&in->instr);
+   nir_def_replace(&in->def, components == 2 ? nir_imm_ivec2(b, (int)size[0], (int)size[1]) :
+                   nir_imm_ivec3(b, (int)size[0], (int)size[1], (int)size[2]));
+}
+
+static const struct pectin_texture_ops texture_ops = {
+   .sample = sample_inputs, .shape = texture_shape, .bind = texture_bind, .rewrite = texture_rewrite,
+   .size = texture_size, .replace = texture_replace, .write = texture_write, .convert = texture_convert,
+   .dimensions = texture_dimensions,
+};
+
+_Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 8 &&
+               offsetof(struct lower_ctx, tex_fmt) == 0 && offsetof(struct lower_ctx, tex_swz) == 8 &&
+               offsetof(struct lower_ctx, smp) == 16 && offsetof(struct lower_ctx, ubo) == 24 &&
+               offsetof(struct lower_ctx, unbound_zero) == 25 && offsetof(struct lower_ctx, units) == 32 &&
+               offsetof(struct lower_ctx, fetches) == 40 && offsetof(struct lower_ctx, nunits) == 48 &&
+               offsetof(struct lower_ctx, tex32) == 56 && offsetof(struct lower_ctx, tmu_forbidden_mask) == 64 &&
+               offsetof(struct lower_ctx, max_units) == 68 && offsetof(struct lower_ctx, tex_mem_base) == 72 &&
+               offsetof(struct lower_ctx, tex_param_base) == 76 && offsetof(struct lower_ctx, mip_used) == 80 &&
+               offsetof(struct lower_ctx, mip_slot_base) == 88 && offsetof(struct lower_ctx, ib_w) == 92 &&
+               offsetof(struct lower_ctx, ib_h) == 96 && offsetof(struct lower_ctx, local) == 100 &&
+               offsetof(struct lower_ctx, has_ib_flush) == 112 && offsetof(struct lower_ctx, err) == 120 &&
+               offsetof(struct lower_ctx, err_size) == 128 && offsetof(struct lower_ctx, failed) == 136,
+               "lower_ctx");
+_Static_assert(sizeof(struct pectin_texture_shape) == 2 && _Alignof(struct pectin_texture_shape) == 1 &&
+               offsetof(struct pectin_texture_shape, components) == 0 && offsetof(struct pectin_texture_shape, bits) == 1,
+               "pectin_texture_shape");
+_Static_assert(sizeof(struct pectin_texture_load) == 56 && _Alignof(struct pectin_texture_load) == 8 &&
+               offsetof(struct pectin_texture_load, op) == 0 && offsetof(struct pectin_texture_load, tex) == 16 &&
+               offsetof(struct pectin_texture_load, coord) == 24 && offsetof(struct pectin_texture_load, lod) == 32 &&
+               offsetof(struct pectin_texture_load, ms_index) == 40 && offsetof(struct pectin_texture_load, opcode) == 48 &&
+               offsetof(struct pectin_texture_load, components) == 52 && offsetof(struct pectin_texture_load, compute) == 53,
+               "pectin_texture_load");
+_Static_assert(sizeof(struct pectin_texture_intrinsic) == 32 && _Alignof(struct pectin_texture_intrinsic) == 8 &&
+               offsetof(struct pectin_texture_intrinsic, intrinsic) == 0 && offsetof(struct pectin_texture_intrinsic, slot) == 8 &&
+               offsetof(struct pectin_texture_intrinsic, offset) == 16 && offsetof(struct pectin_texture_intrinsic, shape) == 24 &&
+               offsetof(struct pectin_texture_intrinsic, kind) == 26, "pectin_texture_intrinsic");
+_Static_assert(sizeof(struct pectin_texture_write) == 32 && _Alignof(struct pectin_texture_write) == 8 &&
+               offsetof(struct pectin_texture_write, coord) == 0 && offsetof(struct pectin_texture_write, lod) == 8 &&
+               offsetof(struct pectin_texture_write, value) == 16 && offsetof(struct pectin_texture_write, bits) == 24 &&
+               offsetof(struct pectin_texture_write, dimension) == 25 && offsetof(struct pectin_texture_write, integer) == 26 &&
+               offsetof(struct pectin_texture_write, array) == 27, "pectin_texture_write");
+_Static_assert(sizeof(struct pectin_texture_ops) == 72 && _Alignof(struct pectin_texture_ops) == 8 &&
+               offsetof(struct pectin_texture_ops, sample) == 0 && offsetof(struct pectin_texture_ops, shape) == 8 &&
+               offsetof(struct pectin_texture_ops, bind) == 16 && offsetof(struct pectin_texture_ops, rewrite) == 24 &&
+               offsetof(struct pectin_texture_ops, size) == 32 && offsetof(struct pectin_texture_ops, replace) == 40 &&
+               offsetof(struct pectin_texture_ops, write) == 48 && offsetof(struct pectin_texture_ops, convert) == 56 &&
+               offsetof(struct pectin_texture_ops, dimensions) == 64, "pectin_texture_ops");
+_Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
+
+bool pectin_lower_texture(struct lower_ctx *, struct pectin_nir_alu, const struct pectin_texture_load *,
+                          const struct pectin_texture_ops *);
+bool pectin_lower_texture_intrinsic(struct lower_ctx *, struct pectin_nir_alu, const struct pectin_texture_intrinsic *,
+                                    const struct pectin_texture_ops *);
 
 #endif

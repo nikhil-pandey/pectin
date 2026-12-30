@@ -228,8 +228,6 @@ void pectin_cs_retire_variants(void *context, pectin_cs_next_variant next, void 
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 #endif
 
-bool pectin_cs_imageblock_size(uint32_t components, uint32_t bits, uint64_t offset);
-bool pectin_cs_workgroup_size(bool render, uint32_t width, uint32_t components, uint32_t bits);
 enum { CS_OFFSET_UNRELATED = -1, CS_OFFSET_UNRESOLVED = -2 };
 int32_t pectin_cs_offset_slot(uint32_t base, uint64_t offset, uint32_t components);
 uint32_t pectin_cs_packed_words(uint32_t components, uint32_t bits, bool full_mask,

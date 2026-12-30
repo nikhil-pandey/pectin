@@ -7,11 +7,9 @@
 use crate::compiler::BUFFERS;
 use crate::pass::Texture;
 use crate::pass_ffi::Buffer;
-use crate::sampling_nir::{Builder, Def};
 use crate::texture::{
     INLINE, Key, SLOTS,
-    format::Format,
-    tmu::{self, Binding, Instruction, Plan, Stage, Unit, Usage},
+    tmu::{self, Binding, Instruction, Stage, Unit, Usage},
 };
 use crate::texture_ffi::selected_texture;
 use core::ffi::c_void;
@@ -61,113 +59,6 @@ pub(crate) unsafe fn scan(shader: *mut c_void, walk: Walk, capacity: Option<u32>
 #[unsafe(no_mangle)]
 extern "C" fn pectin_texture_unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
     tmu::unsampled(read_mask, tmu_textures)
-}
-
-#[repr(C)]
-struct Shape {
-    components: u8,
-    bits: u8,
-}
-
-#[repr(C)]
-struct Load<'a> {
-    op: Instruction,
-    builder: Builder<'a>,
-    key: Key,
-    tex: *mut c_void,
-    coord: Option<Def<'a>>,
-    lod: Option<Def<'a>>,
-    ms_index: Option<Def<'a>>,
-    units: *const Unit,
-    sample: unsafe extern "C" fn(
-        Builder<'a>,
-        *mut c_void,
-        Key,
-        Def<'a>,
-    ) -> crate::sampling_nir::Sample<'a>,
-    shape: unsafe extern "C" fn(Def<'a>) -> Shape,
-    count: u32,
-    capacity: u32,
-    forbidden: u32,
-    components: u8,
-    unbound_zero: bool,
-    compute: bool,
-}
-
-#[repr(C)]
-struct Read<'a> {
-    plan: Plan,
-    value: Option<Def<'a>>,
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Shape>() == 2 && align_of::<Shape>() == 1);
-    assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 1);
-    assert!(size_of::<Load<'_>>() == 168 && align_of::<Load<'_>>() == 8);
-    assert!(offset_of!(Load<'_>, op) == 0 && offset_of!(Load<'_>, builder) == 16);
-    assert!(offset_of!(Load<'_>, key) == 80 && offset_of!(Load<'_>, tex) == 96);
-    assert!(offset_of!(Load<'_>, coord) == 104 && offset_of!(Load<'_>, lod) == 112);
-    assert!(offset_of!(Load<'_>, ms_index) == 120 && offset_of!(Load<'_>, units) == 128);
-    assert!(offset_of!(Load<'_>, sample) == 136 && offset_of!(Load<'_>, shape) == 144);
-    assert!(offset_of!(Load<'_>, count) == 152 && offset_of!(Load<'_>, capacity) == 156);
-    assert!(offset_of!(Load<'_>, forbidden) == 160 && offset_of!(Load<'_>, components) == 164);
-    assert!(offset_of!(Load<'_>, unbound_zero) == 165 && offset_of!(Load<'_>, compute) == 166);
-    assert!(size_of::<Read<'_>>() == 16 && align_of::<Read<'_>>() == 8);
-    assert!(offset_of!(Read<'_>, plan) == 0 && offset_of!(Read<'_>, value) == 8);
-};
-
-/// # Safety
-/// Lend the original linked Mesa instruction, an exclusive builder at its
-/// cursor, live source definitions and an immutable catalog descriptor or
-/// null for a query or missing binding. The sample and shape callbacks must
-/// read the same shader synchronously. Keep any active unit prefix readable
-/// and unchanged until the instruction plan and optional result are returned.
-// SAFETY: Sole implementation of pectin_lower_texture in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_lower_texture<'a>(load: &Load<'a>) -> Read<'a> {
-    let units = if load.units.is_null() {
-        None
-    } else {
-        assert!(
-            load.count as usize <= tmu::DRAW_UNITS && load.capacity as usize <= tmu::DRAW_UNITS
-        );
-        // SAFETY: Only the initialized unit prefix is borrowed. Mesa updates
-        // the table after this call if the plan selects a new unit.
-        Some(unsafe { core::slice::from_raw_parts(load.units, load.count as usize) })
-    };
-    let bindings = tmu::Bindings {
-        format: load.builder.bound_format(),
-        key: load.key,
-        units,
-        capacity: load.capacity,
-        forbidden: load.forbidden,
-        unbound_zero: load.unbound_zero,
-        compute: load.compute,
-    };
-    let sources = tmu::Sources {
-        builder: load.builder,
-        coord: load.coord,
-        lod: load.lod,
-        ms_index: load.ms_index,
-        components: load.components,
-    };
-    let (plan, value) = load.op.lower(
-        bindings,
-        sources,
-        |coord| {
-            // SAFETY: Only a selected sampling operation projects its
-            // optional operands. The original instruction remains linked.
-            let sample = unsafe { (load.sample)(load.builder, load.tex, load.key, coord) };
-            sample.lower()
-        },
-        |value| {
-            // SAFETY: The result was just emitted into this shader.
-            let shape = unsafe { (load.shape)(value) };
-            (shape.components, shape.bits)
-        },
-    );
-    Read { plan, value }
 }
 
 // The first compiled variant supplies one unit table for the whole dispatch.
@@ -289,32 +180,6 @@ impl ComputeResources {
     }
 }
 
-/// # Safety
-/// Supply sample_builder's exclusive shader and matching callbacks as for
-/// pectin_sample_lower. The LOD must be a live scalar in that shader.
-// SAFETY: Sole implementation of pectin_tmu_lod in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_tmu_lod<'a>(b: Builder<'a>, key: Key, lod: Def<'a>) -> Def<'a> {
-    b.tmu_lod(key, lod)
-}
-
-/// # Safety
-/// Supply the builder and optional LOD described by pectin_tmu_lod, a live
-/// 32-bit coordinate of the given width, and the two-component base size
-/// for normalized textures. All definitions must belong to the same shader.
-// SAFETY: Sole implementation of pectin_tmu_coord in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_tmu_coord<'a>(
-    b: Builder<'a>,
-    key: Key,
-    coord: Def<'a>,
-    count: u8,
-    size: Option<Def<'a>>,
-    lod: Option<Def<'a>>,
-) -> Def<'a> {
-    b.tmu_coord(key, coord, count, size, lod)
-}
-
 // SAFETY: Unique value-only implementation of pectin_record_fetch.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_record_fetch(
@@ -352,18 +217,4 @@ unsafe extern "C" fn pectin_raster_reads(
     threads: Option<&[u32; 3]>,
 ) -> bool {
     view.raster(groups, local, threads)
-}
-
-/// # Safety
-/// Supply either null or an immutable entry from the format catalog.
-// SAFETY: Sole implementation of pectin_image_store in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_image_store(
-    render: bool,
-    subpass: bool,
-    format: Option<&Format>,
-    integer: bool,
-    bits: u8,
-) -> tmu::Store {
-    tmu::store(render, subpass, format, integer, bits)
 }

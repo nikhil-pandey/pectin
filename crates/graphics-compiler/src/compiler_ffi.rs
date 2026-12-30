@@ -153,23 +153,6 @@ use crate::compiler::variant;
 
 // SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_cs_imageblock_size(components: u32, bits: u32, offset: u64) -> bool {
-    variant::imageblock_size(components, bits, offset)
-}
-
-// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_cs_workgroup_size(
-    render: bool,
-    width: u32,
-    components: u32,
-    bits: u32,
-) -> bool {
-    variant::workgroup_size(render, width, components, bits)
-}
-
-// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
 extern "C" fn pectin_cs_offset_slot(base: u32, offset: u64, components: u32) -> i32 {
     variant::offset_slot(base, offset, components)
 }

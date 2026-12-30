@@ -1,0 +1,474 @@
+//! Lower one linked Mesa instruction. The parent pass keeps the shader,
+//! its builder and all stage tables alive until the traversal finishes.
+
+use super::{Alu, Builder, Def, Key, Ptr, Sample};
+use crate::compiler::variant;
+use crate::pass::params;
+use crate::texture::{
+    INLINE, SLOTS, THREE_D, format,
+    tmu::{self, Action, Fetches, Instruction, Plan, Store, Unit},
+};
+use core::cell::Cell;
+use core::mem::offset_of;
+
+#[repr(C)]
+struct Lower<'a> {
+    formats: Option<&'a [u8; SLOTS]>,
+    swizzles: Option<&'a [u32; SLOTS]>,
+    samplers: Option<&'a [Key; SLOTS + INLINE]>,
+    render: bool,
+    unbound_zero: bool,
+    units: *mut Unit,
+    fetches: Option<&'a Cell<Fetches>>,
+    count: Option<&'a Cell<u32>>,
+    wide: Option<&'a Cell<u32>>,
+    forbidden: u32,
+    capacity: u32,
+    memory_base: u32,
+    parameter_base: u32,
+    mip_used: Option<&'a Cell<u32>>,
+    mip_base: u32,
+    image: [u32; 2],
+    local: [u32; 3],
+    flush: Cell<bool>,
+    error: *mut u8,
+    size: usize,
+    failed: Cell<bool>,
+}
+
+#[repr(C)]
+struct Shape {
+    components: u8,
+    bits: u8,
+}
+
+#[repr(C)]
+struct Load<'a> {
+    op: Instruction,
+    tex: Ptr,
+    coord: Option<Def<'a>>,
+    lod: Option<Def<'a>>,
+    ms_index: Option<Def<'a>>,
+    opcode: u32,
+    components: u8,
+    compute: bool,
+}
+
+#[repr(u8)]
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Ubo,
+    Workgroup,
+    Store,
+    Subpass,
+}
+
+#[repr(C)]
+struct Intrinsic {
+    instr: Ptr,
+    slot: u64,
+    offset: u64,
+    shape: Shape,
+    kind: Kind,
+}
+
+#[repr(C)]
+struct Write<'a> {
+    coord: Def<'a>,
+    lod: Def<'a>,
+    value: Def<'a>,
+    bits: u8,
+    dimension: u8,
+    integer: bool,
+    array: bool,
+}
+
+#[repr(C)]
+struct Ops<'a> {
+    sample: unsafe extern "C" fn(Builder<'a>, Ptr, Key, Def<'a>) -> Sample<'a>,
+    shape: unsafe extern "C" fn(Def<'a>) -> Shape,
+    bind: unsafe extern "C" fn(
+        Ptr,
+        Ptr,
+        u8,
+        bool,
+        Option<Def<'a>>,
+        Option<Def<'a>>,
+        bool,
+    ) -> Option<Def<'a>>,
+    rewrite: unsafe extern "C" fn(Ptr, bool, Def<'a>),
+    size: unsafe extern "C" fn(Ptr, Ptr) -> Option<Def<'a>>,
+    replace: unsafe extern "C" fn(Ptr, Ptr, Option<Def<'a>>, bool) -> bool,
+    write: unsafe extern "C" fn(Ptr, Ptr) -> Write<'a>,
+    convert: unsafe extern "C" fn(Ptr, Def<'a>, bool) -> Option<Def<'a>>,
+    dimensions: unsafe extern "C" fn(Ptr, Ptr, *const u32, u8),
+}
+
+const _: () = {
+    assert!(size_of::<Lower>() == 144 && align_of::<Lower>() == 8);
+    assert!(offset_of!(Lower, formats) == 0 && offset_of!(Lower, swizzles) == 8);
+    assert!(offset_of!(Lower, samplers) == 16 && offset_of!(Lower, render) == 24);
+    assert!(offset_of!(Lower, unbound_zero) == 25 && offset_of!(Lower, units) == 32);
+    assert!(offset_of!(Lower, fetches) == 40 && offset_of!(Lower, count) == 48);
+    assert!(offset_of!(Lower, wide) == 56 && offset_of!(Lower, forbidden) == 64);
+    assert!(offset_of!(Lower, capacity) == 68 && offset_of!(Lower, memory_base) == 72);
+    assert!(offset_of!(Lower, parameter_base) == 76 && offset_of!(Lower, mip_used) == 80);
+    assert!(offset_of!(Lower, mip_base) == 88 && offset_of!(Lower, image) == 92);
+    assert!(offset_of!(Lower, local) == 100 && offset_of!(Lower, flush) == 112);
+    assert!(offset_of!(Lower, error) == 120 && offset_of!(Lower, size) == 128);
+    assert!(offset_of!(Lower, failed) == 136);
+    assert!(size_of::<Shape>() == 2 && align_of::<Shape>() == 1);
+    assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 1);
+    assert!(size_of::<Load>() == 56 && align_of::<Load>() == 8);
+    assert!(offset_of!(Load, op) == 0 && offset_of!(Load, tex) == 16);
+    assert!(offset_of!(Load, coord) == 24 && offset_of!(Load, lod) == 32);
+    assert!(offset_of!(Load, ms_index) == 40 && offset_of!(Load, opcode) == 48);
+    assert!(offset_of!(Load, components) == 52 && offset_of!(Load, compute) == 53);
+    assert!(
+        Kind::Ubo as u8 == 0
+            && Kind::Workgroup as u8 == 1
+            && Kind::Store as u8 == 2
+            && Kind::Subpass as u8 == 3
+    );
+    assert!(size_of::<Intrinsic>() == 32 && align_of::<Intrinsic>() == 8);
+    assert!(offset_of!(Intrinsic, instr) == 0 && offset_of!(Intrinsic, slot) == 8);
+    assert!(offset_of!(Intrinsic, offset) == 16 && offset_of!(Intrinsic, shape) == 24);
+    assert!(offset_of!(Intrinsic, kind) == 26);
+    assert!(size_of::<Write>() == 32 && align_of::<Write>() == 8);
+    assert!(offset_of!(Write, coord) == 0 && offset_of!(Write, lod) == 8);
+    assert!(offset_of!(Write, value) == 16 && offset_of!(Write, bits) == 24);
+    assert!(offset_of!(Write, dimension) == 25 && offset_of!(Write, integer) == 26);
+    assert!(offset_of!(Write, array) == 27);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, sample) == 0 && offset_of!(Ops, shape) == 8);
+    assert!(offset_of!(Ops, bind) == 16 && offset_of!(Ops, rewrite) == 24);
+    assert!(offset_of!(Ops, size) == 32 && offset_of!(Ops, replace) == 40);
+    assert!(offset_of!(Ops, write) == 48 && offset_of!(Ops, convert) == 56);
+    assert!(offset_of!(Ops, dimensions) == 64);
+};
+
+impl<'a> Lower<'a> {
+    fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
+        // SAFETY: Both entry points retain a disjoint writable diagnostic span.
+        unsafe { crate::pass_ffi::report(self.error, self.size, message) };
+        self.failed.set(true);
+        false
+    }
+
+    fn builder(&'a self, alu: Alu<'a>, slot: u32) -> Builder<'a> {
+        let index = slot as usize;
+        let format = self
+            .formats
+            .and_then(|keys| keys.get(index))
+            .and_then(|&key| format::from_key(key));
+        let swizzle = self
+            .swizzles
+            .and_then(|values| values.get(index))
+            .copied()
+            .unwrap_or(0);
+        Builder {
+            alu,
+            lower: core::ptr::from_ref(self).cast(),
+            format,
+            slot,
+            size_offset: params::PARAM_TEX
+                .wrapping_add(16u32.wrapping_mul(self.parameter_base.wrapping_add(slot))),
+            swizzle,
+            mip_slot_base: self.mip_base,
+            render: self.render,
+            mip_used: self.mip_used,
+        }
+    }
+
+    fn units(&self) -> Option<&[Unit]> {
+        if self.units.is_null() {
+            return None;
+        }
+        let count = self.count.expect("missing unit count").get() as usize;
+        assert!(count <= tmu::DRAW_UNITS && self.capacity as usize <= tmu::DRAW_UNITS);
+        // SAFETY: The stage supplies the initialized prefix. Planning borrows
+        // only those slots and finishes before a new slot is written.
+        Some(unsafe { core::slice::from_raw_parts(self.units, count) })
+    }
+
+    fn bind(&self, plan: &Plan, slot: u32, base_only: impl FnOnce() -> bool) {
+        let count = self.count.expect("missing unit count");
+        let index = u32::from(plan.unit);
+        if index == count.get() {
+            let unit = Unit {
+                texture: slot as u8,
+                sampler: plan.sampler,
+            };
+            // SAFETY: The planner accepted a fresh slot below the declared
+            // limit. This stage owns the table and publishes its count last.
+            unsafe { self.units.add(index as usize).write(unit) };
+            count.set(index + 1);
+        }
+        if let Some(uses) = self.fetches {
+            uses.set(uses.get().record(slot, base_only()));
+        }
+        if plan.wide {
+            let mask = self.wide.expect("missing texture precision mask");
+            mask.set(mask.get() | (1 << index));
+        }
+    }
+}
+
+impl<'a> Load<'a> {
+    fn apply(&self, ctx: &Lower<'a>, b: Builder<'a>, ops: &Ops<'a>, key: Key, plan: Plan) {
+        let shape = |value| {
+            // SAFETY: All definitions passed here are live in this instruction's shader.
+            unsafe { (ops.shape)(value) }
+        };
+        ctx.bind(&plan, self.op.texture, || {
+            self.op.fetch()
+                && self.lod.is_some_and(|lod| {
+                    let s = shape(lod);
+                    s.components == 1 && s.bits == 32 && b.is_zero(lod)
+                })
+        });
+        let xy = if plan.rect {
+            let coord = self.coord.expect("missing rectangle coordinate");
+            (shape(coord).components > 2).then(|| b.trim(coord, 2))
+        } else {
+            None
+        };
+        let zero = plan.zero_lod.then(|| b.imm_float(0.0));
+        // SAFETY: The original instruction stays linked. Only SSA definitions,
+        // never source addresses, survive the insertion of an explicit LOD.
+        let mut lod = unsafe {
+            (ops.bind)(
+                b.nir,
+                self.tex,
+                plan.unit,
+                plan.rect,
+                xy,
+                zero,
+                plan.quantize,
+            )
+        };
+        if plan.quantize
+            && let Some(level) = lod
+        {
+            let quantized = b.tmu_lod(key, level);
+            // SAFETY: bind returned the current explicit LOD of this instruction.
+            unsafe { (ops.rewrite)(self.tex, true, quantized) };
+            lod = Some(quantized);
+        }
+        let Some(coord) = xy.or(self.coord).filter(|_| plan.round) else {
+            return;
+        };
+        let s = shape(coord);
+        if s.components < 2 || s.bits != 32 {
+            return;
+        }
+        if s.components > 4 {
+            ctx.fail(format_args!("unsupported texture vector shape"));
+            return;
+        }
+        let size = (!plan.rect).then(|| {
+            // SAFETY: Mesa must see the combined unit and final dimension
+            // before inserting the size query and restoring the cursor.
+            unsafe { (ops.size)(b.nir, self.tex) }.expect("Mesa returned null for texture size")
+        });
+        let rounded = b.tmu_coord(key, coord, s.components, size, lod);
+        // SAFETY: The instruction still has the coordinate inspected above.
+        unsafe { (ops.rewrite)(self.tex, false, rounded) };
+    }
+}
+
+/// # Safety
+/// Lend the stage's initialized layout, selected format and sampler tables,
+/// disjoint diagnostic span and unit table (capacity, or 24 slots for zero).
+/// The count names an initialized prefix. The instruction, shader and all
+/// callbacks stay live through the last use of the builder. No reentry.
+// SAFETY: Sole implementation of pectin_lower_texture in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_lower_texture<'a>(
+    ctx: &'a Lower<'a>,
+    alu: Alu<'a>,
+    load: &Load<'a>,
+    ops: &Ops<'a>,
+) -> bool {
+    let slot = load.op.texture;
+    let sampler = load.op.sampler;
+    let builder = ctx.builder(alu, slot);
+    let key = ctx
+        .samplers
+        .and_then(|keys| keys.get(sampler as usize))
+        .copied()
+        .unwrap_or_default();
+    let bindings = tmu::Bindings {
+        format: builder.bound_format(),
+        key,
+        units: ctx.units(),
+        capacity: ctx.capacity,
+        forbidden: ctx.forbidden,
+        unbound_zero: ctx.unbound_zero,
+        compute: load.compute,
+    };
+    let sources = tmu::Sources {
+        builder,
+        coord: load.coord,
+        lod: load.lod,
+        ms_index: load.ms_index,
+        components: load.components,
+    };
+    let (plan, value) = load.op.lower(
+        bindings,
+        sources,
+        |coord| {
+            // SAFETY: Only a selected sampling operation reads the remaining
+            // original operands. The instruction is still linked and unmodified.
+            unsafe { (ops.sample)(builder, load.tex, key, coord) }.lower()
+        },
+        |value| {
+            // SAFETY: The definition was just emitted into this shader.
+            let shape = unsafe { (ops.shape)(value) };
+            (shape.components, shape.bits)
+        },
+    );
+    let resize = match plan.action {
+        Action::Tmu => {
+            load.apply(ctx, builder, ops, key, plan);
+            // The instruction was rewritten even if rounding failed later.
+            return true;
+        }
+        Action::Fetch | Action::FetchMs | Action::Sample => true,
+        Action::Zero | Action::Size | Action::Levels | Action::Lod => false,
+        Action::NoSampler => return ctx.fail(format_args!("sampler {sampler}: no sampler bound")),
+        Action::NoTexture => {
+            return ctx.fail(format_args!(
+                "texture {slot}: no texture bound or unsupported pixel format"
+            ));
+        }
+        Action::NeedsTmu => {
+            return ctx.fail(format_args!(
+                "texture {slot}: format {} requires a native 2D TMU read or sample",
+                builder.format().metal
+            ));
+        }
+        Action::BadRead => {
+            return ctx.fail(format_args!(
+                "texture {slot}: unsupported read type or operation for format {}",
+                builder.format().metal
+            ));
+        }
+        Action::BadGather => {
+            let dimension = if load.op.dimension == THREE_D {
+                "3D"
+            } else {
+                "1D"
+            };
+            return ctx.fail(format_args!(
+                "texture {slot}: gather from a {dimension} texture is not supported"
+            ));
+        }
+        Action::BadOperation => {
+            return ctx.fail(format_args!(
+                "texture {slot}: texture operation {} is not supported",
+                load.opcode
+            ));
+        }
+    };
+    // SAFETY: None selects Mesa's shape-matched zero. Otherwise the value
+    // belongs to the same shader. The callback consumes the instruction.
+    let changed = unsafe { (ops.replace)(alu.nir, load.tex, value, resize) };
+    if !changed {
+        ctx.failed.set(true);
+    }
+    changed
+}
+
+/// # Safety
+/// Supply the same stage, builder, callbacks and diagnostic storage as for
+/// pectin_lower_texture. A bound ordinary store supplies live SSA operands.
+/// On success remove the store, or leave the replaced size load consumed.
+// SAFETY: Sole implementation of pectin_lower_texture_intrinsic in mfcs_tmu.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_lower_texture_intrinsic<'a>(
+    ctx: &'a Lower<'a>,
+    alu: Alu<'a>,
+    input: &Intrinsic,
+    ops: &Ops<'a>,
+) -> bool {
+    let components = u32::from(input.shape.components);
+    let bits = u32::from(input.shape.bits);
+    let dimensions: &[u32] = match input.kind {
+        Kind::Ubo
+            if !ctx.render
+                && ctx.image[0] != 0
+                && input.slot == 31
+                && variant::imageblock_size(components, bits, input.offset) =>
+        {
+            &ctx.image
+        }
+        Kind::Workgroup if variant::workgroup_size(ctx.render, ctx.local[0], components, bits) => {
+            &ctx.local
+        }
+        Kind::Ubo | Kind::Workgroup => return false,
+        Kind::Store | Kind::Subpass => return ctx.store(alu, input, ops),
+    };
+    // SAFETY: The checked destination shape matches the selected array.
+    // Mesa replaces the intrinsic before the caller advances the cursor.
+    unsafe {
+        (ops.dimensions)(
+            alu.nir,
+            input.instr,
+            dimensions.as_ptr(),
+            dimensions.len() as u8,
+        )
+    };
+    true
+}
+
+impl<'a> Lower<'a> {
+    fn store(&'a self, alu: Alu<'a>, input: &Intrinsic, ops: &Ops<'a>) -> bool {
+        let slot = input.slot as u32;
+        let subpass = input.kind == Kind::Subpass;
+        let builder = (!self.render && !subpass).then(|| self.builder(alu, slot));
+        let format = builder.and_then(Builder::bound_format);
+        let operands = format.map(|_| {
+            // SAFETY: Only an ordinary bound store has SSA data to project.
+            unsafe { (ops.write)(alu.nir, input.instr) }
+        });
+        let integer = operands.as_ref().is_some_and(|v| v.integer);
+        let bits = operands.as_ref().map_or(0, |v| v.bits);
+        match tmu::store(self.render, subpass, format, integer, bits) {
+            Store::Render => self.fail(format_args!(
+                "texture writes from vertex/fragment functions are not supported"
+            )),
+            Store::Deferred => {
+                self.flush.set(true);
+                false
+            }
+            Store::Missing => self.fail(format_args!(
+                "texture {slot} (write): no texture bound or unsupported pixel format"
+            )),
+            Store::Mismatch => {
+                let (value, texture) = if integer {
+                    ("integer", "float")
+                } else {
+                    ("float", "integer")
+                };
+                self.fail(format_args!(
+                    "texture {slot} (write): {value} value for a {texture} texture"
+                ))
+            }
+            action @ (Store::Direct | Store::Integer | Store::Float) => {
+                let builder = builder.expect("missing texture store builder");
+                let src = operands.expect("missing texture store operands");
+                let value = if matches!(action, Store::Direct) {
+                    src.value
+                } else {
+                    // SAFETY: Only bound and type-compatible stores reach
+                    // the integer or float conversion in this shader.
+                    unsafe { (ops.convert)(alu.nir, src.value, matches!(action, Store::Integer)) }
+                        .expect("Mesa returned null converting the texel value")
+                };
+                builder.write(src.coord, src.lod, value, src.dimension, src.array);
+                true
+            }
+        }
+    }
+}

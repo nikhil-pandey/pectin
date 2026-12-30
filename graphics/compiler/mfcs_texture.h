@@ -55,7 +55,7 @@ struct pectin_sampler_state {
    uint8_t min_linear, mag_linear, wrap_s, wrap_t, border, mip_filter, max_aniso, swizzle[4];
 };
 
-/* Descriptors are immutable and valid for the lifetime of the loaded image. */
+/* The texture comparisons borrow immutable format catalog entries for the life of the image. */
 const struct fmt_desc *pectin_texture_format(uint32_t metal);
 const struct fmt_desc *pectin_texture_slot(uint8_t key);
 

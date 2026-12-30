@@ -40,10 +40,10 @@ enum ReturnType {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Instruction {
-    texture: u32,
-    sampler: u32,
+    pub(crate) texture: u32,
+    pub(crate) sampler: u32,
     op: Operation,
-    dimension: u8,
+    pub(crate) dimension: u8,
     result: ReturnType,
     array: bool,
     shadow: bool,
@@ -55,7 +55,7 @@ pub(crate) struct Instruction {
 #[derive(Clone, Copy)]
 pub(crate) struct Unit {
     pub(crate) texture: u8,
-    sampler: u8,
+    pub(crate) sampler: u8,
 }
 
 #[repr(C)]
@@ -155,9 +155,8 @@ impl Unit {
     }
 }
 
-#[repr(u8)]
 #[derive(Default)]
-enum Action {
+pub(crate) enum Action {
     Tmu,
     Fetch,
     FetchMs,
@@ -175,17 +174,16 @@ enum Action {
     BadOperation,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Plan {
-    action: Action,
-    unit: u8,
-    sampler: u8,
-    wide: bool,
-    rect: bool,
-    zero_lod: bool,
-    quantize: bool,
-    round: bool,
+    pub(crate) action: Action,
+    pub(crate) unit: u8,
+    pub(crate) sampler: u8,
+    pub(crate) wide: bool,
+    pub(crate) rect: bool,
+    pub(crate) zero_lod: bool,
+    pub(crate) quantize: bool,
+    pub(crate) round: bool,
 }
 
 pub(crate) struct Bindings<'a> {
@@ -199,6 +197,10 @@ pub(crate) struct Bindings<'a> {
 }
 
 impl Instruction {
+    pub(crate) fn fetch(self) -> bool {
+        self.op == Fetch
+    }
+
     fn sampled(self) -> bool {
         matches!(self.op, Tex | Txl | Filtered)
     }
@@ -492,11 +494,6 @@ const _: () = {
     assert!(offset_of!(Instruction, result) == 10 && offset_of!(Instruction, array) == 11);
     assert!(offset_of!(Instruction, shadow) == 12 && offset_of!(Instruction, offset) == 13);
     assert!(offset_of!(Instruction, minimum) == 14);
-    assert!(size_of::<Plan>() == 8 && align_of::<Plan>() == 1);
-    assert!(offset_of!(Plan, action) == 0 && offset_of!(Plan, unit) == 1);
-    assert!(offset_of!(Plan, sampler) == 2 && offset_of!(Plan, wide) == 3);
-    assert!(offset_of!(Plan, rect) == 4 && offset_of!(Plan, zero_lod) == 5);
-    assert!(offset_of!(Plan, quantize) == 6 && offset_of!(Plan, round) == 7);
     assert!(size_of::<Usage>() == 80 && align_of::<Usage>() == 4);
     assert!(offset_of!(Usage, textures) == 0 && offset_of!(Usage, samplers) == 4);
     assert!(offset_of!(Usage, tmu_textures) == 8 && offset_of!(Usage, tmu_samplers) == 12);
@@ -504,6 +501,7 @@ const _: () = {
 };
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub(crate) struct Fetches {
     base: u32,
     other: u32,
@@ -660,7 +658,6 @@ impl Instruction {
     }
 }
 
-#[repr(u8)]
 pub(crate) enum Store {
     Render,
     Deferred,

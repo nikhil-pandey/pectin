@@ -28,7 +28,9 @@
 
 #include "broadcom/common/v3d_tiling.h"
 #include "compiler/nir/nir.h"
+#ifdef PECTIN_COMPILER_COMPARISON
 #include "texel_fetch.h"
+#endif
 #include "compiler/nir/nir_serialize.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
@@ -243,6 +245,7 @@ mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
 
 /* ---- formats -------------------------------------------------------------- */
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static const struct fmt_desc *
 fmt_lookup(uint32_t mtl)
 {
@@ -260,6 +263,7 @@ fmt_is_tmu_only(const struct fmt_desc *f)
 {
    return f && f->tmu_only;
 }
+#endif
 
 /* ---- pipelines and variants ------------------------------------------------ */
 
@@ -919,11 +923,13 @@ mfcs_pipeline_set_exact_sampling(struct mfcs_pipeline *p, uint32_t tex_mask)
       p->exact_tex_mask = tex_mask;
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static bool
 tmu_inexact_format(const struct fmt_desc *f)
 {
    return f && f->inexact;
 }
+#endif
 
 /* ---- texture lowering (raw memory) -------------------------------------- */
 
@@ -978,6 +984,7 @@ param(nir_builder *b, unsigned byte_off, unsigned ncomp)
                        .align_mul = 16, .align_offset = byte_off % 16, .range_base = 0, .range = ~0u);
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static const struct fmt_desc *
 slot_fmt(const struct lower_ctx *lc, unsigned t)
 {
@@ -985,6 +992,7 @@ slot_fmt(const struct lower_ctx *lc, unsigned t)
       return NULL;
    return pectin_texture_slot(lc->tex_fmt[t]);
 }
+#endif
 
 static bool
 def_is_const_zero(const nir_def *d)
@@ -1030,6 +1038,7 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
 
 #include "mfcs_tmu.h"
 
+#if 0 /* Rust owns texture, store and size lowering. Keep the original traversal for comparison. */
 static bool
 lower_instr(nir_builder *b, nir_instr *instr, void *data)
 {
@@ -1203,6 +1212,57 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
    nir_instr_remove(instr);
    return true;
 }
+
+#else
+static bool
+lower_instr(nir_builder *b, nir_instr *instr, void *data)
+{
+   struct lower_ctx *lc = data;
+   if (instr->type == nir_instr_type_tex) {
+      nir_tex_instr *t = nir_instr_as_tex(instr);
+      b->cursor = nir_before_instr(instr);
+      const struct pectin_texture_load load = {
+         .op = texture_op(t), .tex = t, .coord = nir_get_tex_src(t, nir_tex_src_coord),
+         .lod = nir_get_tex_src(t, nir_tex_src_lod), .ms_index = nir_get_tex_src(t, nir_tex_src_ms_index),
+         .opcode = t->op, .components = t->def.num_components, .compute = b->shader->info.stage == MESA_SHADER_COMPUTE,
+      };
+      return pectin_lower_texture(lc, nir_alu_builder(b), &load, &texture_ops);
+   }
+   if (instr->type != nir_instr_type_intrinsic)
+      return false;
+   nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+   struct pectin_texture_intrinsic input = {.intrinsic = in};
+   switch (in->intrinsic) {
+   case nir_intrinsic_load_ubo:
+      if (!nir_src_is_const(in->src[0]) || !nir_src_is_const(in->src[1]))
+         return false;
+      input.kind = LOWER_UBO;
+      input.slot = nir_src_as_uint(in->src[0]);
+      input.offset = nir_src_as_uint(in->src[1]);
+      input.shape = texture_shape(&in->def);
+      break;
+   case nir_intrinsic_load_workgroup_size:
+      input.kind = LOWER_WORKGROUP;
+      input.shape = texture_shape(&in->def);
+      break;
+   case nir_intrinsic_image_store:
+      input.kind = LOWER_STORE;
+      /* Render and imageblock stores do not have a constant SSBO slot. */
+      if (!lc->ubo) {
+         if (nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS)
+            input.kind = LOWER_SUBPASS;
+         else
+            input.slot = nir_src_as_uint(in->src[0]);
+      }
+      break;
+   default: return false;
+   }
+   const bool changed = pectin_lower_texture_intrinsic(lc, nir_alu_builder(b), &input, &texture_ops);
+   if (changed && input.kind == LOWER_STORE)
+      nir_instr_remove(instr);
+   return changed;
+}
+#endif
 
 #if 0 /* Rust now builds the predicate between extraction and reinsertion. */
 /* dispatchThreads: threads past the requested count must not run. */
