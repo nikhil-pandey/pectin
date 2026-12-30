@@ -15,15 +15,3 @@ _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_oper
                offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
                ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
                "float operands in fast_path.S and float.rs");
-
-void el1_gic_shared(RegisterBank distributor, unsigned lines) {
-    gic_shared(distributor, lines);
-}
-
-void el1_gic_local(RegisterBank distributor, RegisterBank cpu) {
-    gic_local(distributor, cpu);
-}
-
-void el1_redeliver(RegisterBank distributor, uint32_t token) {
-    gic_redeliver(distributor, token);
-}

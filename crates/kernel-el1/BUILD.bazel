@@ -9,6 +9,7 @@ EL1_SRCS = [
     "src/entry.rs",
     "src/flag_sites.rs",
     "src/float.rs",
+    "src/gic.rs",
     "src/hardware.rs",
     "src/host.rs",
     "src/instructions.rs",
@@ -35,7 +36,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = EL1_SRCS + ["src/tests.rs"],
+    srcs = EL1_SRCS + [
+        "src/gic/tests.rs",
+        "src/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
     visibility = ["//crates/kernel-a76:__pkg__"],

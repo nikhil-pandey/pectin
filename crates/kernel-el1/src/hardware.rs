@@ -1,6 +1,7 @@
 //! Privileged EL1 access and 26B131 thread, interrupt and GICv2 bindings.
 #![allow(unsafe_code, reason = "AArch64 system registers, MMIO, and XNU ABI")]
 
+use crate::gic;
 use core::arch::asm;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
@@ -31,7 +32,6 @@ pub struct Distributor(*mut u32);
 pub struct Cpu(*mut u32);
 
 // SAFETY: el1.py supplies the fixed XNU entry points and globals for 26B131.
-// The remaining declarations match the register accessors in el1_bindings.c.
 unsafe extern "C" {
     static mut gic_distributor: *mut u32;
     static mut gic_interface: *mut u32;
@@ -39,9 +39,6 @@ unsafe extern "C" {
     fn rtclock_intr();
     fn thread_bind(processor: u64) -> u64;
     fn cpu_to_processor(cpu: i32) -> u64;
-    fn el1_gic_shared(distributor: *mut u32, lines: u32);
-    fn el1_gic_local(distributor: *mut u32, cpu: *mut u32);
-    fn el1_redeliver(distributor: *mut u32, token: u32);
 }
 
 impl Controller {
@@ -80,34 +77,57 @@ impl Controller {
 
 impl Distributor {
     pub fn configure(self, lines: u32) {
-        // SAFETY: This is a live GICD mapping. gic.h caps the line count.
-        unsafe { el1_gic_shared(self.0, lines) }
+        gic::shared(lines, |word, value| {
+            // SAFETY: The line count is capped at 1024. These are aligned
+            // control, group, priority and target words of the live GICD.
+            unsafe { ptr::write_volatile(self.0.wrapping_add(word), value) }
+        });
     }
 
     pub fn configure_local(distributor: Option<Self>, cpu: Option<Cpu>) {
-        let distributor = distributor.map_or(ptr::null_mut(), |bank| bank.0);
-        let cpu = cpu.map_or(ptr::null_mut(), |bank| bank.0);
-        // SAFETY: gic_local accepts either live bank independently or null.
-        unsafe { el1_gic_local(distributor, cpu) }
+        if let Some(bank) = distributor {
+            gic::local(|word, value| {
+                // SAFETY: Only the mapped bank's local group, priority and
+                // enable words are addressed.
+                unsafe { ptr::write_volatile(bank.0.wrapping_add(word), value) }
+            });
+        }
+        if let Some(cpu) = cpu {
+            gic::interface(
+                || cpu.control(),
+                |word, value| {
+                    // SAFETY: The live GICC bank covers words zero through two.
+                    unsafe { ptr::write_volatile(cpu.0.wrapping_add(word), value) }
+                },
+            );
+        }
     }
 
     pub fn enable(self) {
         // SAFETY: Word zero of the mapped distributor is GICD_CTLR.
-        unsafe { ptr::write_volatile(self.0, 3) }
+        unsafe { ptr::write_volatile(self.0, gic::ENABLE_GROUPS) }
     }
 
     pub fn distributor_status(self) -> u64 {
         // SAFETY: CTLR and ISENABLER0 are aligned GICD words (gic.h).
         let control = unsafe { ptr::read_volatile(self.0) };
         // SAFETY: The enable register starts at byte 0x100 in this mapping.
-        let enable = unsafe { ptr::read_volatile(self.0.wrapping_add(0x100 / 4)) };
+        let enable = unsafe { ptr::read_volatile(self.0.wrapping_add(gic::ENABLE)) };
         u64::from(control) << 32 | u64::from(enable)
     }
 
     pub fn redeliver(self, token: u32) {
-        // SAFETY: GICD covers the pending and SGI ranges. gic_redeliver
-        // masks the ID and originating CPU before selecting a register.
-        unsafe { el1_redeliver(self.0, token) }
+        gic::redeliver(
+            token,
+            |word, mask| {
+                // SAFETY: The 10-bit ID selects one of 32 GICD_ISPENDR words.
+                unsafe { ptr::write_volatile(self.0.wrapping_add(word), mask) }
+            },
+            |byte, mask| {
+                // SAFETY: GICD_SPENDSGIR covers one byte per SGI at 0xf20.
+                unsafe { ptr::write_volatile(self.0.cast::<u8>().wrapping_add(byte), mask) }
+            },
+        );
     }
 }
 
@@ -120,7 +140,7 @@ impl Cpu {
     pub fn interface_status(self) -> u64 {
         let control = self.control();
         // SAFETY: gic.h places the CPU priority mask at word one.
-        let mask = unsafe { ptr::read_volatile(self.0.wrapping_add(1)) };
+        let mask = unsafe { ptr::read_volatile(self.0.wrapping_add(gic::PRIORITY_MASK)) };
         u64::from(control) << 32 | u64::from(mask)
     }
 

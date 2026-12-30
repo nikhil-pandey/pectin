@@ -31,6 +31,8 @@ mod controller;
 mod entry;
 #[cfg(target_os = "none")]
 mod flag_sites;
+#[cfg(any(test, target_os = "none"))]
+mod gic;
 #[cfg(target_os = "none")]
 mod hardware;
 #[cfg(target_os = "none")]
