@@ -7,6 +7,7 @@ use super::sys::{Array, Bytes};
 use super::{FragmentKey, Inputs, Samples, Stage, Targets};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null, null_mut};
 
 #[repr(C)]
@@ -26,6 +27,13 @@ struct Input {
     elements: u32,
     compact: bool,
 }
+
+const _: () = {
+    assert!(size_of::<Input>() == 24 && align_of::<Input>() == 4);
+    assert!(offset_of!(Input, location) == 0 && offset_of!(Input, driver) == 4);
+    assert!(offset_of!(Input, fraction) == 8 && offset_of!(Input, length) == 12);
+    assert!(offset_of!(Input, elements) == 16 && offset_of!(Input, compact) == 20);
+};
 
 // SAFETY: These declarations correspond to Mesa's nir.h, v3d_compiler.h
 // and the generated-builder accessors in mfv3d_shader_abi.c. Unless noted,
@@ -67,11 +75,11 @@ unsafe extern "C" {
     fn pectin_nir_zero_shared(nir: *mut c_void, size: u32);
     fn pectin_nir_compute_values(nir: *mut c_void);
     fn pectin_nir_group_base(nir: *mut c_void);
-    fn pectin_nir_inputs(
+    fn pectin_nir_next_input(
         nir: *mut c_void,
-        ctx: *mut c_void,
-        add: unsafe extern "C" fn(*mut c_void, *const Input) -> bool,
-    ) -> bool;
+        previous: *mut c_void,
+        input: *mut Input,
+    ) -> *mut c_void;
     fn pectin_nir_outputs_used(nir: *mut c_void, layer: *mut *mut c_void) -> u64;
     fn pectin_nir_move_layer(layer: *mut c_void, slot: u32);
     fn pectin_nir_geometry(
@@ -237,14 +245,6 @@ unsafe extern "C" fn pectin_half_width(name: *const c_char) -> u32 {
         | b"pack_half_2x16_split" => 0,
         _ => 32,
     }
-}
-
-/// # Safety
-/// The NIR bridge supplies a stack copy of this variable and an exclusive
-/// Array<Input> for the duration of the enumeration.
-unsafe extern "C" fn add_input(ctx: *mut c_void, input: *const Input) -> bool {
-    // SAFETY: The objects are disjoint and copied before the callback returns.
-    unsafe { (*ctx.cast::<Array<Input>>()).push(*input) }
 }
 
 pub(super) struct Nir(NonNull<c_void>);
@@ -425,12 +425,19 @@ impl Nir {
             slots: [0; 64],
         };
         let mut vars = Array::<Input>::new();
-        // SAFETY: The bridge enumerates this live shader and calls add_input
-        // synchronously with the exact Array<Input> type.
-        if !unsafe {
-            pectin_nir_inputs(self.raw(), core::ptr::from_mut(&mut vars).cast(), add_input)
-        } {
-            return result;
+        let mut previous = null_mut();
+        loop {
+            let mut input = MaybeUninit::uninit();
+            // SAFETY: The immutable shader owns each cursor until this walk
+            // ends. A null initial cursor starts at the first variable.
+            previous = unsafe { pectin_nir_next_input(self.raw(), previous, input.as_mut_ptr()) };
+            if previous.is_null() {
+                break;
+            }
+            // SAFETY: A non-null cursor initializes all fields of the record.
+            if !vars.push(unsafe { input.assume_init() }) {
+                return result;
+            }
         }
         // Match nir_to_vir.c's ntq_setup_fs_inputs. Point coordinates,
         // gl_FragCoord and the implicit primitive id consume no ldvary slots.

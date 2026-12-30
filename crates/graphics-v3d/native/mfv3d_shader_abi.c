@@ -676,7 +676,13 @@ struct pectin_input {
    uint32_t driver, fraction, length, elements;
    bool compact;
 };
+_Static_assert(sizeof(struct pectin_input) == 24 && _Alignof(struct pectin_input) == 4 &&
+               offsetof(struct pectin_input, location) == 0 && offsetof(struct pectin_input, driver) == 4 &&
+               offsetof(struct pectin_input, fraction) == 8 && offsetof(struct pectin_input, length) == 12 &&
+               offsetof(struct pectin_input, elements) == 16 && offsetof(struct pectin_input, compact) == 20,
+               "pectin_input");
 
+#if 0 /* Rust owns the fallible input list and its iteration. */
 bool
 pectin_nir_inputs(nir_shader *s, void *ctx, bool (*add)(void *, const struct pectin_input *))
 {
@@ -691,6 +697,28 @@ pectin_nir_inputs(nir_shader *s, void *ctx, bool (*add)(void *, const struct pec
          return false;
    }
    return true;
+}
+#endif
+
+/* Same list order and mode filter as nir_foreach_shader_in_variable.
+ * The shader retains its variables throughout this read-only walk. */
+nir_variable *
+pectin_nir_next_input(nir_shader *s, nir_variable *previous, struct pectin_input *input)
+{
+   nir_variable *var = previous ? exec_node_data_next(nir_variable, previous, node)
+                                : exec_node_data_head(nir_variable, &s->variables, node);
+   for (; var; var = exec_node_data_next(nir_variable, var, node)) {
+      if (!_nir_shader_variable_has_mode(var, nir_var_shader_in))
+         continue;
+      *input = (struct pectin_input){
+         var->data.location, var->data.driver_location, var->data.location_frac,
+         glsl_count_vec4_slots(var->type, false, false),
+         glsl_type_is_struct(glsl_without_array(var->type)) ? 4 : glsl_get_vector_elements(var->type),
+         var->data.compact,
+      };
+      return var;
+   }
+   return NULL;
 }
 
 uint64_t
