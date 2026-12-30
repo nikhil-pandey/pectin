@@ -37,13 +37,10 @@ struct Share {
 #[repr(C)]
 struct Queue {
     job: Job,
-    sid: u32,
-    handle: u32,
-    target_sid: u32,
-    target_handle: u32,
-    tracked: bool,
     ticket: bool,
     queued_compute: bool,
+    output: *const pending::Output,
+    target: *const pectin_graphics_layout::transfer::Buffer,
 }
 
 #[repr(C)]
@@ -130,8 +127,10 @@ const _: () = {
     assert!(offset_of!(Share, failed) == 9);
     #[cfg(feature = "comparison")]
     assert!(offset_of!(Share, callback) == 10);
-    assert!(size_of::<Queue>() == 40 && offset_of!(Queue, sid) == 20);
-    assert!(offset_of!(Queue, target_sid) == 28 && offset_of!(Queue, tracked) == 36);
+    assert!(size_of::<Queue>() == 40 && align_of::<Queue>() == 8);
+    assert!(offset_of!(Queue, job) == 0 && offset_of!(Queue, ticket) == 20);
+    assert!(offset_of!(Queue, queued_compute) == 21 && offset_of!(Queue, output) == 24);
+    assert!(offset_of!(Queue, target) == 32);
     assert!(size_of::<Recording>() == 104 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, pass) == 0 && offset_of!(Recording, job) == 8);
     assert!(offset_of!(Recording, commands) == 16 && offset_of!(Recording, gpu_us) == 24);
@@ -511,14 +510,10 @@ impl<'a> Native<'a> {
                 Step::CanQueue => {
                     // SAFETY: Sample the live job and tracked output together.
                     let q = unsafe { (self.ops.queue)(self.context) };
-                    q.job.queues(
-                        resources::pass_queues(q.ticket, q.queued_compute),
-                        q.tracked,
-                        q.sid,
-                        q.handle,
-                        q.target_sid,
-                        q.target_handle,
-                    )
+                    let queued = resources::pass_queues(q.ticket, q.queued_compute);
+                    // SAFETY: The pass retains its output and the job's
+                    // optional first color buffer during this locked query.
+                    unsafe { (*q.output).queues(&q.job, queued, q.target) }
                 }
                 Step::MakeRoom => {
                     self.pending.make_room();

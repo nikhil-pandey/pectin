@@ -3,11 +3,13 @@
 //! atomic receipts and tickets, storage and device operations.
 
 use super::binding_plan;
-use crate::resources::{self, Access, Binding, Store, retirement};
+use crate::pass::targets::Color;
+use crate::resources::{self, Access, Binding, Job, Store, retirement};
 use crate::shadow_ffi::storage::{Cache, PassOps};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use pectin_graphics_layout::{image::RASTER, transfer::Buffer};
 use pectin_graphics_v3d::compiler::RenderQueue;
 
 #[repr(C)]
@@ -26,7 +28,7 @@ struct Transfer {
 
 #[repr(C)]
 struct Targets {
-    colors: *const [crate::pass::targets::Color; 8],
+    colors: *const [Color; 8],
     count: u32,
     sid: u32,
 }
@@ -46,14 +48,31 @@ struct DamageSink {
     release: unsafe extern "C" fn(*mut c_void),
 }
 
-#[cfg(not(feature = "comparison"))]
+#[cfg(feature = "comparison")]
+type Mark = unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32);
+
 #[repr(C)]
-struct Damage {
-    sink: Option<&'static DamageSink>,
-    bounds: *const [i32; 4],
+pub(super) struct Output {
     sid: u32,
+    handle: u32,
     width: u32,
     height: u32,
+    pitch: u32,
+    #[cfg(feature = "comparison")]
+    sink: Option<Mark>,
+    #[cfg(not(feature = "comparison"))]
+    sink: Option<&'static DamageSink>,
+}
+
+#[repr(C)]
+struct Damage {
+    job: Job,
+    failed: bool,
+    width: u32,
+    height: u32,
+    output: *const Output,
+    bounds: *const [i32; 4],
+    target: *const Color,
 }
 
 #[cfg(not(feature = "comparison"))]
@@ -61,11 +80,94 @@ const _: () = {
     assert!(size_of::<DamageSink>() == 32 && align_of::<DamageSink>() == 8);
     assert!(offset_of!(DamageSink, table) == 0 && offset_of!(DamageSink, lock) == 8);
     assert!(offset_of!(DamageSink, acquire) == 16 && offset_of!(DamageSink, release) == 24);
-    assert!(size_of::<Damage>() == 32 && align_of::<Damage>() == 8);
-    assert!(offset_of!(Damage, sink) == 0 && offset_of!(Damage, bounds) == 8);
-    assert!(offset_of!(Damage, sid) == 16 && offset_of!(Damage, width) == 20);
-    assert!(offset_of!(Damage, height) == 24);
 };
+
+const _: () = {
+    assert!(size_of::<Output>() == 32 && align_of::<Output>() == 8);
+    assert!(offset_of!(Output, sid) == 0 && offset_of!(Output, handle) == 4);
+    assert!(offset_of!(Output, width) == 8 && offset_of!(Output, height) == 12);
+    assert!(offset_of!(Output, pitch) == 16 && offset_of!(Output, sink) == 24);
+    assert!(size_of::<Damage>() == 56 && align_of::<Damage>() == 8);
+    assert!(offset_of!(Damage, job) == 0 && offset_of!(Damage, failed) == 20);
+    assert!(offset_of!(Damage, width) == 24 && offset_of!(Damage, height) == 28);
+    assert!(offset_of!(Damage, output) == 32 && offset_of!(Damage, bounds) == 40);
+    assert!(offset_of!(Damage, target) == 48);
+};
+
+/// # Safety
+/// The recording thread lends the output slot and a disjoint first BO slot.
+/// For a nonzero color count that slot holds a null or writable pass BO.
+/// A production sink is an immutable process-lifetime descriptor.
+// SAFETY: Unique output registration entry in mfcs_pass.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_track_output(
+    slot: &mut MaybeUninit<Output>,
+    output: Output,
+    colors: u32,
+    first: *const *mut Buffer,
+) {
+    let output = slot.write(output);
+    if colors != 0 {
+        // SAFETY: The first attachment retains its BO, if bound. Only
+        // the recording thread accesses its surface ID during this call.
+        unsafe {
+            let target = first.read();
+            if !target.is_null() && (*target).handle == output.handle {
+                (*target).surface_id = output.sid;
+            }
+        }
+    }
+}
+
+impl Output {
+    /// # Safety
+    /// The locked job retains its target BO when non-null.
+    pub(super) unsafe fn queues(&self, job: &Job, queued: bool, target: *const Buffer) -> bool {
+        let tracked = self.sink.is_some();
+        let (sid, handle) = if tracked && !target.is_null() && self.sid != 0 {
+            // SAFETY: Only a tracked output needs the target identifiers.
+            unsafe { ((*target).surface_id, (*target).handle) }
+        } else {
+            (0, 0)
+        };
+        job.queues(queued, tracked, self.sid, self.handle, sid, handle)
+    }
+}
+
+impl Damage {
+    /// # Safety
+    /// The locked job owns the first color slot and any bound BO.
+    unsafe fn partial(self, output: &Output) -> bool {
+        // SAFETY: Every job initializes its first color slot, including
+        // a zeroed attachment when there is no color target.
+        let target = unsafe { &*self.target };
+        let bo = target.buffer();
+        if bo.is_null() {
+            return false;
+        }
+        let surface = target.surface();
+        Store {
+            job: self.job,
+            // SAFETY: A bound attachment retains its BO through marking.
+            handle: unsafe { (*bo).handle },
+            offset: surface.offset,
+            stride: surface.stride,
+            width: surface.width,
+            height: surface.height,
+            pass_width: self.width,
+            pass_height: self.height,
+            output_handle: output.handle,
+            output_pitch: output.pitch,
+            output_width: output.width,
+            output_height: output.height,
+            store: target.stored(),
+            load: target.loaded(),
+            resolve: target.resolves(),
+            raster: surface.tiling == RASTER,
+        }
+        .partial()
+    }
+}
 
 #[repr(C)]
 pub(crate) struct Ops {
@@ -80,11 +182,7 @@ pub(crate) struct Ops {
     transfer: unsafe extern "C" fn(*mut c_void, u32) -> Transfer,
     queue: &'static RenderQueue,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
-    store: unsafe extern "C" fn(*mut c_void, &mut MaybeUninit<Store>) -> bool,
-    #[cfg(feature = "comparison")]
-    mark: unsafe extern "C" fn(*mut c_void, bool),
-    #[cfg(not(feature = "comparison"))]
-    mark: unsafe extern "C" fn(*mut c_void) -> Damage,
+    damage: unsafe extern "C" fn(*mut c_void) -> Damage,
     outstanding: unsafe extern "C" fn(*const c_void) -> bool,
     submission: unsafe extern "C" fn(*mut c_void) -> Submission,
 }
@@ -105,15 +203,14 @@ const _: () = {
     assert!(offset_of!(Targets, sid) == 12);
     assert!(size_of::<Submission>() == 16 && align_of::<Submission>() == 8);
     assert!(offset_of!(Submission, commands) == 0 && offset_of!(Submission, post) == 8);
-    assert!(size_of::<Ops>() == 120 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
     assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
     assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
     assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, copied) == 56);
     assert!(offset_of!(Ops, transfer) == 64 && offset_of!(Ops, queue) == 72);
-    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, store) == 88);
-    assert!(offset_of!(Ops, mark) == 96 && offset_of!(Ops, outstanding) == 104);
-    assert!(offset_of!(Ops, submission) == 112);
+    assert!(offset_of!(Ops, targets) == 80 && offset_of!(Ops, damage) == 88);
+    assert!(offset_of!(Ops, outstanding) == 96 && offset_of!(Ops, submission) == 104);
 };
 
 #[derive(Clone, Copy)]
@@ -319,38 +416,32 @@ impl Pass<'_> {
     }
 
     pub(super) fn mark(&self, ok: bool) {
-        let ops = self.pending.0;
-        let mut store = MaybeUninit::<Store>::uninit();
-        // SAFETY: The projection is initialized only for a tracked store
-        // with a live target. A failed write always invalidates the region.
-        let partial = ok
-            && unsafe {
-                (ops.store)(self.context, &mut store) && store.assume_init_ref().partial()
-            };
-        #[cfg(feature = "comparison")]
-        // SAFETY: The output and optional mark hook belong to this pass.
-        unsafe {
-            (ops.mark)(self.context, partial)
+        // SAFETY: The locked pass retains the output through retirement.
+        let damage = unsafe { (self.pending.0.damage)(self.context) };
+        // SAFETY: Copy the current output before invoking any mark hook.
+        let output = unsafe { damage.output.read() };
+        let Some(sink) = output.sink else { return };
+        let bounds = damage.bounds;
+        // SAFETY: Only a successful tracked write examines the job target.
+        let bounds = if ok && !damage.failed && unsafe { damage.partial(&output) } {
+            // SAFETY: Only a partial store supplies initialized bounds.
+            unsafe { bounds.read() }.map(|coordinate| coordinate as u32)
+        } else {
+            [0; 4]
         };
+        #[cfg(feature = "comparison")]
+        // SAFETY: The fixture retains its mark callback for the entire pass.
+        unsafe {
+            let [x0, y0, x1, y1] = bounds;
+            sink(output.sid, output.width, output.height, x0, y0, x1, y1);
+        }
         #[cfg(not(feature = "comparison"))]
-        {
-            // SAFETY: The locked pass owns these bounds. Its optional
-            // damage sink is an immutable process-lifetime descriptor.
-            let output = unsafe { (ops.mark)(self.context) };
-            let Some(sink) = output.sink else { return };
-            let bounds = if partial {
-                // SAFETY: Only a successful partial store supplies bounds.
-                unsafe { output.bounds.read() }.map(|coordinate| coordinate as u32)
-            } else {
-                [0; 4]
-            };
-            // SAFETY: The native lock grants exclusive access to the
-            // initialized table. The borrow ends before releasing that lock.
-            unsafe {
-                (sink.acquire)(sink.lock);
-                (*sink.table).region(output.sid, [output.width, output.height], bounds);
-                (sink.release)(sink.lock);
-            }
+        // SAFETY: The native lock grants exclusive access to the
+        // initialized table. The borrow ends before releasing that lock.
+        unsafe {
+            (sink.acquire)(sink.lock);
+            (*sink.table).region(output.sid, [output.width, output.height], bounds);
+            (sink.release)(sink.lock);
         }
     }
 

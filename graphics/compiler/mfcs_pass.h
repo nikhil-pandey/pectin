@@ -254,12 +254,29 @@ _Static_assert(sizeof(struct pectin_render_queue) == 24 && _Alignof(struct pecti
 _Static_assert(sizeof(struct pectin_submission) == 16 && _Alignof(struct pectin_submission) == 8 &&
                offsetof(struct pectin_submission, commands) == 0 && offsetof(struct pectin_submission, post) == 8,
                "pectin_submission");
-/* The locked pass owns the bounds. Read them only for a partial store.
- * A tracked output retains its damage lock and table through dequeue. */
+/* The recording thread owns the output slot and color attachments.
+ * A bound first target keeps its writable BO through this update. */
+void pectin_track_output(struct mfrp_output *slot, struct mfrp_output output, uint32_t colors,
+                         struct mf_bo *const *first);
+_Static_assert(sizeof(struct mfrp_output) == 32 && _Alignof(struct mfrp_output) == 8 &&
+               offsetof(struct mfrp_output, sid) == 0 && offsetof(struct mfrp_output, handle) == 4 &&
+               offsetof(struct mfrp_output, width) == 8 && offsetof(struct mfrp_output, height) == 12 &&
+               offsetof(struct mfrp_output, pitch) == 16, "mfrp_output");
+#ifdef PECTIN_COMPILER_COMPARISON
+_Static_assert(offsetof(struct mfrp_output, mark) == 24, "fixture mark");
+#else
+_Static_assert(offsetof(struct mfrp_output, damage) == 24, "damage sink");
+#endif
+/* The locked pass retains its output and first job target. Read the
+ * bounds only for a partial store. A tracked output retains its damage
+ * lock and table through dequeue. */
 struct pectin_damage {
-   const struct mfrp_damage *sink;
+   struct pectin_pass_job job;
+   bool failed;
+   uint32_t width, height;
+   const struct mfrp_output *output;
    const struct mf_rect *bounds;
-   uint32_t sid, width, height;
+   const struct mf_rt_target *target;
 };
 _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) == 8 &&
                offsetof(struct mfrp_damage, table) == 0 && offsetof(struct mfrp_damage, lock) == 8 &&
@@ -268,10 +285,11 @@ _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) 
 _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12, "mf_rect");
-_Static_assert(sizeof(struct pectin_damage) == 32 && _Alignof(struct pectin_damage) == 8 &&
-               offsetof(struct pectin_damage, sink) == 0 && offsetof(struct pectin_damage, bounds) == 8 &&
-               offsetof(struct pectin_damage, sid) == 16 && offsetof(struct pectin_damage, width) == 20 &&
-               offsetof(struct pectin_damage, height) == 24, "pectin_damage");
+_Static_assert(sizeof(struct pectin_damage) == 56 && _Alignof(struct pectin_damage) == 8 &&
+               offsetof(struct pectin_damage, job) == 0 && offsetof(struct pectin_damage, failed) == 20 &&
+               offsetof(struct pectin_damage, width) == 24 && offsetof(struct pectin_damage, height) == 28 &&
+               offsetof(struct pectin_damage, output) == 32 && offsetof(struct pectin_damage, bounds) == 40 &&
+               offsetof(struct pectin_damage, target) == 48, "pectin_damage");
 struct pectin_pass_storage;
 struct pectin_pending_ops {
    uint32_t (*count)(void);
@@ -285,12 +303,7 @@ struct pectin_pending_ops {
    struct pectin_pending_copy (*transfer)(void *, uint32_t index);
    const struct pectin_render_queue *queue;
    struct pectin_cache_targets (*targets)(void *);
-   bool (*store)(void *, struct pectin_pass_store *);
-#ifdef PECTIN_COMPILER_COMPARISON
-   void (*mark)(void *, bool partial);
-#else
-   struct pectin_damage (*mark)(void *);
-#endif
+   struct pectin_damage (*damage)(void *);
    bool (*outstanding)(const void *ticket);
    struct pectin_submission (*submission)(void *);
 };
@@ -298,15 +311,15 @@ _Static_assert(sizeof(struct pectin_chunk) == 24 && offsetof(struct pectin_chunk
                offsetof(struct pectin_chunk, count) == 16, "pectin_chunk");
 _Static_assert(sizeof(struct pectin_pending_copy) == 16 && offsetof(struct pectin_pending_copy, levels) == 8 &&
                offsetof(struct pectin_pending_copy, handle) == 12 && MFCS_MAX_LEVELS == 15, "pectin_pending_copy");
-_Static_assert(sizeof(struct pectin_pending_ops) == 120 && _Alignof(struct pectin_pending_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_pending_ops) == 112 && _Alignof(struct pectin_pending_ops) == 8 &&
                offsetof(struct pectin_pending_ops, count) == 0 && offsetof(struct pectin_pending_ops, server) == 8 &&
                offsetof(struct pectin_pending_ops, at) == 16 && offsetof(struct pectin_pending_ops, output) == 24 &&
                offsetof(struct pectin_pending_ops, chunk) == 32 && offsetof(struct pectin_pending_ops, perform) == 40 &&
                offsetof(struct pectin_pending_ops, storage) == 48 && offsetof(struct pectin_pending_ops, copied) == 56 &&
                offsetof(struct pectin_pending_ops, transfer) == 64 && offsetof(struct pectin_pending_ops, queue) == 72 &&
-               offsetof(struct pectin_pending_ops, targets) == 80 && offsetof(struct pectin_pending_ops, store) == 88 &&
-               offsetof(struct pectin_pending_ops, mark) == 96 && offsetof(struct pectin_pending_ops, outstanding) == 104 &&
-               offsetof(struct pectin_pending_ops, submission) == 112,
+               offsetof(struct pectin_pending_ops, targets) == 80 && offsetof(struct pectin_pending_ops, damage) == 88 &&
+               offsetof(struct pectin_pending_ops, outstanding) == 96 &&
+               offsetof(struct pectin_pending_ops, submission) == 104,
                "pectin_pending_ops");
 void pectin_pending_drain(const struct pectin_pending_ops *ops, const void *ticket);
 void pectin_pending_wait(const struct pectin_pending_ops *ops, struct pectin_access access);
@@ -521,8 +534,9 @@ struct pectin_share {
 };
 struct pectin_queue {
    struct pectin_pass_job job;
-   uint32_t sid, handle, target_sid, target_handle;
-   bool tracked, ticket, queued_compute;
+   bool ticket, queued_compute;
+   const struct mfrp_output *output;
+   const struct mf_bo *target;
 };
 struct pectin_preserve {
    struct pectin_pass plan;
@@ -606,8 +620,10 @@ _Static_assert(sizeof(struct pectin_share) == 16 && _Alignof(struct pectin_share
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(offsetof(struct pectin_share, callback) == 10, "pectin_share fixture callback");
 #endif
-_Static_assert(sizeof(struct pectin_queue) == 40 && offsetof(struct pectin_queue, sid) == 20 &&
-               offsetof(struct pectin_queue, target_sid) == 28 && offsetof(struct pectin_queue, tracked) == 36,
+_Static_assert(sizeof(struct pectin_queue) == 40 && _Alignof(struct pectin_queue) == 8 &&
+               offsetof(struct pectin_queue, job) == 0 && offsetof(struct pectin_queue, ticket) == 20 &&
+               offsetof(struct pectin_queue, queued_compute) == 21 && offsetof(struct pectin_queue, output) == 24 &&
+               offsetof(struct pectin_queue, target) == 32,
                "pectin_queue");
 _Static_assert(sizeof(struct pectin_preserve) == 56 && _Alignof(struct pectin_preserve) == 8 &&
                offsetof(struct pectin_preserve, scratch) == 48 && offsetof(struct pectin_preserve, count) == 24 &&
@@ -722,9 +738,14 @@ struct pectin_pass_target pectin_pass_scratch(const struct pectin_pass_formats *
                                                uint32_t height, uint32_t samples, uint32_t layers, uint8_t format);
 uint32_t pectin_test_texture_span(const struct mfcs_texture *texture, uint32_t block_height);
 
+_Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
+               offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, surface_id) == 68,
+               "render pass output buffer");
 _Static_assert(sizeof(struct mf_surface) == 40 && _Alignof(struct mf_surface) == 8 &&
-               offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8,
-               "render pass surface");
+               offsetof(struct mf_surface, bo) == 0 && offsetof(struct mf_surface, offset) == 8 &&
+               offsetof(struct mf_surface, width) == 12 && offsetof(struct mf_surface, height) == 16 &&
+               offsetof(struct mf_surface, stride) == 20 && offsetof(struct mf_surface, tiling) == 28 &&
+               MF_TILING_RASTER == 0, "render pass surface");
 _Static_assert(MF_MAX_RTS == 8 && sizeof(enum mf_load_action) == 4 &&
                sizeof(struct mf_rt_target) == 128 && _Alignof(struct mf_rt_target) == 8 &&
                offsetof(struct mf_rt_target, surf) == 0 && offsetof(struct mf_rt_target, load) == 40 &&

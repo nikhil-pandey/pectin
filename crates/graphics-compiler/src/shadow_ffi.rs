@@ -32,9 +32,16 @@ struct CopySlot {
 }
 
 #[repr(C)]
+struct Reader {
+    pass: *mut c_void,
+    receipt: u64,
+    views: *const u32,
+}
+
+#[repr(C)]
 pub(crate) struct CopyOps {
     slot: unsafe extern "C" fn(*mut c_void, u32) -> CopySlot,
-    reader: unsafe extern "C" fn(u32, *mut u32) -> *mut c_void,
+    reader: unsafe extern "C" fn(u32) -> Reader,
     destination: unsafe extern "C" fn(*mut c_void, u32) -> u32,
     access: unsafe extern "C" fn(*mut c_void, u32) -> crate::resources::Access,
     copy: unsafe extern "C" fn(*mut c_void, u32, bool, &mut Surface) -> transfer::Projection,
@@ -45,6 +52,9 @@ const _: () = {
     assert!(size_of::<CopySlot>() == 32 && align_of::<CopySlot>() == 8);
     assert!(offset_of!(CopySlot, state) == 0 && offset_of!(CopySlot, needs_copy) == 16);
     assert!(offset_of!(CopySlot, entry) == 24);
+    assert!(size_of::<Reader>() == 24 && align_of::<Reader>() == 8);
+    assert!(offset_of!(Reader, pass) == 0 && offset_of!(Reader, receipt) == 8);
+    assert!(offset_of!(Reader, views) == 16);
     assert!(size_of::<CopyOps>() == 48 && align_of::<CopyOps>() == 8);
     assert!(offset_of!(CopyOps, slot) == 0 && offset_of!(CopyOps, reader) == 8);
     assert!(offset_of!(CopyOps, destination) == 16 && offset_of!(CopyOps, access) == 24);
@@ -73,10 +83,16 @@ pub(crate) unsafe fn copy_shadows(
         if unsafe { *slot.needs_copy } {
             let remaining = slot.state.execute(
                 |prior| {
-                    let mut views = 0;
-                    // SAFETY: The locked queue retains each reader until wait.
-                    let pass = unsafe { (ops.reader)(prior, &mut views) };
-                    (pass, views)
+                    // SAFETY: The locked queue retains the reader through
+                    // this acquire load and any subsequent view queries.
+                    let reader = unsafe { (ops.reader)(prior) };
+                    let views = if reader.receipt == 0 {
+                        // SAFETY: An unpublished job still owns its views.
+                        unsafe { reader.views.read() }
+                    } else {
+                        0
+                    };
+                    (reader.pass, views)
                 },
                 // SAFETY: Only query the views returned for this live reader.
                 |pass, view| unsafe { (ops.destination)(pass, view) },

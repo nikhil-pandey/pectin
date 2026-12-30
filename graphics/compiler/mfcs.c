@@ -6819,6 +6819,7 @@ rp_mark_store(const struct mfrp_pass *ps, bool ok)
 }
 #endif
 
+#if 0 /* Rust checks the output and marks the store from one locked view. */
 static bool
 rp_tracks_output(const struct mfrp_output *output)
 {
@@ -6868,6 +6869,17 @@ rp_mark_output(void *data)
    return (struct pectin_damage){out->damage, &ps->job.store_bounds, out->sid, out->width, out->height};
 }
 #endif
+#endif
+
+static struct pectin_damage
+rp_damage(void *data)
+{
+   const struct mfrp_pass *ps = data;
+   return (struct pectin_damage){
+      .job = rp_job_shape(ps), .failed = ps->failed, .width = ps->width, .height = ps->height,
+      .output = &ps->output, .bounds = &ps->job.store_bounds, .target = &ps->job.rt[0],
+   };
+}
 
 #if 0 /* The Rust queue owns the corresponding wait. */
 static bool
@@ -7077,7 +7089,7 @@ static const struct pectin_pending_ops rp_pending_ops = {
    .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
    .copied = rp_copied, .transfer = rp_pending_copy, .queue = &rp_queue, .targets = rp_cache_targets,
    .submission = rp_submission,
-   .store = rp_store_state, .mark = rp_mark_output, .outstanding = rp_outstanding,
+   .damage = rp_damage, .outstanding = rp_outstanding,
 };
 
 static void
@@ -7363,12 +7375,21 @@ rp_copy_slot(void *data, uint32_t index)
    return slot;
 }
 
+#if 0 /* Rust skips the views of a reader with a published receipt. */
 static void *
 rp_copy_reader(uint32_t index, uint32_t *views)
 {
    struct mfrp_pass *prior = in_flight[index];
    *views = __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE) ? 0 : prior->nshadow;
    return prior;
+}
+#endif
+
+static struct pectin_copy_reader
+rp_copy_reader(uint32_t index)
+{
+   struct mfrp_pass *prior = in_flight[index];
+   return (struct pectin_copy_reader){prior, __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE), &prior->nshadow};
 }
 
 static uint32_t
@@ -7456,12 +7477,20 @@ rp_new_shadow_bos(const struct mfrp_pass *ps, const struct mfrp_draw_state *st, 
 }
 #endif
 
+#if 0 /* Rust associates the output with the first matching attachment. */
 void
 mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
 {
    ps->output = output;
    if (ps->nrt && ps->rts[0].surf.bo && ps->rts[0].surf.bo->handle == output.handle)
       ps->rts[0].surf.bo->surface_id = output.sid;
+}
+#endif
+
+void
+mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
+{
+   pectin_track_output(&ps->output, output, ps->nrt, &ps->rts[0].surf.bo);
 }
 
 #if 0 /* Original IOKit callbacks, retained for comparison. */
@@ -7534,6 +7563,7 @@ rp_share_state(void *data)
    };
 }
 
+#if 0 /* Rust matches a tracked output to the current job target. */
 static struct pectin_queue
 rp_queue_state(void *data)
 {
@@ -7546,6 +7576,18 @@ rp_queue_state(void *data)
       .job = rp_job_shape(ps), .sid = ps->output.sid, .handle = ps->output.handle,
       .target_sid = check ? target->surface_id : 0, .target_handle = check ? target->handle : 0,
       .tracked = tracked, .ticket = ps->ticket != NULL, .queued_compute = g_kio_used && g_kio_used->queued_compute,
+   };
+}
+#endif
+
+static struct pectin_queue
+rp_queue_state(void *data)
+{
+   const struct rp_completion *job = data;
+   const struct mfrp_pass *ps = job->pass;
+   return (struct pectin_queue){
+      .job = rp_job_shape(ps), .ticket = ps->ticket != NULL, .queued_compute = g_kio_used && g_kio_used->queued_compute,
+      .output = &ps->output, .target = ps->job.rt[0].surf.bo,
    };
 }
 

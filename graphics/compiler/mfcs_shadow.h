@@ -57,7 +57,7 @@ _Static_assert(sizeof(struct pectin_tfu_ops) == 16 && _Alignof(struct pectin_tfu
 /* Under g_lock, lend the copied cursor exclusively. Each slot retains its
  * flag and optional cache pin through fill. The copied state excludes dirty
  * levels, which must be read after waiting for storage. A reader query
- * acquires the receipt and reports zero views if it is already published.
+ * acquires the receipt. Read the view count only for a zero receipt.
  * Only a pending storage wait can retire readers. No reader pointer or index survives it. */
 struct pectin_access;
 struct shadow_cache_ent;
@@ -70,9 +70,17 @@ struct pectin_copy_slot {
    bool *needs_copy;
    struct shadow_cache_ent *entry;
 };
+struct pectin_copy_reader {
+   void *pass;
+   uint64_t receipt;
+   const uint32_t *views;
+};
+_Static_assert(sizeof(struct pectin_copy_reader) == 24 && _Alignof(struct pectin_copy_reader) == 8 &&
+               offsetof(struct pectin_copy_reader, pass) == 0 && offsetof(struct pectin_copy_reader, receipt) == 8 &&
+               offsetof(struct pectin_copy_reader, views) == 16, "pectin_copy_reader");
 struct pectin_copy_ops {
    struct pectin_copy_slot (*slot)(void *context, uint32_t index);
-   void *(*reader)(uint32_t index, uint32_t *views);
+   struct pectin_copy_reader (*reader)(uint32_t index);
    uint32_t (*destination)(void *reader, uint32_t slot);
    struct pectin_access (*access)(void *context, uint32_t index);
    struct pectin_shadow_copy (*copy)(void *context, uint32_t index, bool queued, struct mf_surface *source);

@@ -146,7 +146,12 @@ WindowServer passes join [compositor jobs](../graphics-compositor/src/entry_ffi.
 lock. A declined join still flushes earlier work before the pass waits for its inputs. An accepted part keeps
 its job and receipt until retirement. Retirement and shadow copies both acquire the receipt, force submission
 if needed and acquire it again. The compositor can publish a receipt while another thread holds the compiler lock.
-Submission and completion both mark scanout damage under the same Metal lock. Empty bounds invalidate the record.
+The compiler skips the shadow views of a reader whose receipt has already been published. The native adapter
+loads the receipt with acquire ordering while the compiler lock keeps the reader alive.
+
+Output registration assigns a surface ID only to a matching first attachment. Queueing checks the current
+job target against the tracked output. Submission and completion mark scanout damage under the same Metal
+lock, using the job's bounds only for a successful partial store. Empty bounds invalidate the record.
 Only the shared-job and mip-cache comparisons register native callbacks for these operations.
 
 The recording pass retains its wrapper chunks through these waits. A chunk preserves binding order, including

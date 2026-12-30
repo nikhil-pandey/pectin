@@ -38,6 +38,14 @@ const _: () = {
 };
 
 impl Color {
+    pub(crate) fn surface(&self) -> &Surface {
+        &self.surface
+    }
+
+    pub(crate) fn loaded(&self) -> bool {
+        self.load == 1 // MF_LOAD_LOAD
+    }
+
     pub(crate) fn buffer(&self) -> *mut pectin_graphics_layout::transfer::Buffer {
         self.surface.bo
     }

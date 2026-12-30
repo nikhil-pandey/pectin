@@ -262,22 +262,22 @@ impl Job {
 
 #[repr(C)]
 pub(crate) struct Store {
-    job: Job,
-    handle: u32,
-    offset: u32,
-    stride: u32,
-    width: u32,
-    height: u32,
-    pass_width: u32,
-    pass_height: u32,
-    output_handle: u32,
-    output_pitch: u32,
-    output_width: u32,
-    output_height: u32,
-    store: bool,
-    load: bool,
-    resolve: bool,
-    raster: bool,
+    pub(crate) job: Job,
+    pub(crate) handle: u32,
+    pub(crate) offset: u32,
+    pub(crate) stride: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) pass_width: u32,
+    pub(crate) pass_height: u32,
+    pub(crate) output_handle: u32,
+    pub(crate) output_pitch: u32,
+    pub(crate) output_width: u32,
+    pub(crate) output_height: u32,
+    pub(crate) store: bool,
+    pub(crate) load: bool,
+    pub(crate) resolve: bool,
+    pub(crate) raster: bool,
 }
 
 impl Store {
