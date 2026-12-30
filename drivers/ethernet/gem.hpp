@@ -17,6 +17,10 @@ struct Fragment {
     uint64_t address;
     uint32_t bytes;
 };
+#ifndef PECTIN_CPP_REFERENCE
+static_assert(sizeof(Fragment) == 16 && alignof(Fragment) == 8);
+static_assert(offsetof(Fragment, address) == 0 && offsetof(Fragment, bytes) == 8);
+#endif
 
 constexpr uint32_t rx_owned = 1, rx_wrap = 2;
 constexpr uint32_t tx_owned = 1u << 31, tx_wrap = 1u << 30, final_fragment = 1u << 15;
@@ -79,20 +83,16 @@ struct Ring {
     template<class Fence>
     static unsigned transmit(Descriptor *ring, unsigned head, const Fragment *fragments,
                              unsigned count, Fence store) noexcept {
+#ifdef PECTIN_CPP_REFERENCE
         // Queue the last fragment first. Publish the head only once all DMA
         // addresses and the remaining status words are visible to the device.
         for (unsigned remaining = count; remaining; --remaining) {
             const auto &part = fragments[remaining - 1];
-#ifdef PECTIN_CPP_REFERENCE
             const unsigned slot = (head + remaining - 1) & mask;
             const auto low = uint32_t(part.address);
             const auto high = uint32_t(part.address >> 32);
             const auto status = (part.bytes & 0x3fff) | (remaining == count ? final_fragment : 0) |
                                 (slot == mask ? tx_wrap : 0);
-#else
-            const auto [slot, low, high, status] =
-                pectin_ethernet_transmit(part.address, part.bytes, head, remaining, count, mask);
-#endif
             auto &d = ring[slot];
             d.low = low;
             d.high = high;
@@ -102,6 +102,9 @@ struct Ring {
         }
         store();
         return advance(head, count);
+#else
+        return publish(ring, head, fragments, count, mask, store);
+#endif
     }
 };
 

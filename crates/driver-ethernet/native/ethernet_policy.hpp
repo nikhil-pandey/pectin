@@ -5,8 +5,10 @@
 
 namespace pectin::eth::gem {
 
-// Keep the volatile DMA rings native. Only copies of individual register
-// words and per-packet decisions cross the C interface.
+// The native driver retains its lock and volatile DMA ring. Rust borrows
+// mapped fragment addresses only until the head descriptor is published.
+struct Fragment;
+
 struct Receive {
     uint32_t low, high;
 };
@@ -26,9 +28,18 @@ struct Gather {
     bool linear, ready;
 };
 
-struct Retirement {
+struct Completed {
+    void *packet;
     unsigned descriptors;
-    bool busy;
+    bool linear;
+};
+
+struct Consumer {
+    void *context;
+    uint32_t (*status)(void *, unsigned) noexcept;
+    Completed (*take)(void *, unsigned) noexcept;
+    void (*reset)(void *, unsigned, uint32_t) noexcept;
+    void (*release)(void *, void *) noexcept;
 };
 
 struct Secondary {
@@ -45,8 +56,13 @@ static_assert(sizeof(Frame) == 8 && alignof(Frame) == 4);
 static_assert(offsetof(Frame, bytes) == 0 && offsetof(Frame, complete) == 4 && offsetof(Frame, deliver) == 5);
 static_assert(sizeof(Gather) == 8 && alignof(Gather) == 4);
 static_assert(offsetof(Gather, count) == 0 && offsetof(Gather, linear) == 4 && offsetof(Gather, ready) == 5);
-static_assert(sizeof(Retirement) == 8 && alignof(Retirement) == 4);
-static_assert(offsetof(Retirement, descriptors) == 0 && offsetof(Retirement, busy) == 4);
+static_assert(sizeof(Completed) == 16 && alignof(Completed) == 8);
+static_assert(offsetof(Completed, packet) == 0 && offsetof(Completed, descriptors) == 8 &&
+              offsetof(Completed, linear) == 12);
+static_assert(sizeof(Consumer) == 40 && alignof(Consumer) == 8);
+static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 8 &&
+              offsetof(Consumer, take) == 16 && offsetof(Consumer, reset) == 24 &&
+              offsetof(Consumer, release) == 32);
 static_assert(sizeof(Secondary) == 16 && alignof(Secondary) == 4);
 static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
 static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
@@ -56,14 +72,61 @@ unsigned pectin_ethernet_available(unsigned head, unsigned tail, unsigned mask) 
 unsigned pectin_ethernet_advance(unsigned head, unsigned count, unsigned mask) noexcept;
 uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
 Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
-Transmit pectin_ethernet_transmit(uint64_t address, uint32_t bytes, unsigned head, unsigned remaining,
-                                  unsigned count, unsigned mask) noexcept;
+unsigned pectin_ethernet_publish(const Fragment *, unsigned count, unsigned head, unsigned mask,
+                                 void *, void (*write)(void *, Transmit, bool) noexcept) noexcept;
+unsigned pectin_ethernet_reclaim(const Consumer *, unsigned *tail, unsigned head, unsigned mask, bool *busy) noexcept;
 Frame pectin_ethernet_received(uint32_t status, unsigned capacity) noexcept;
 bool pectin_ethernet_valid_length(uint64_t bytes) noexcept;
 Gather pectin_ethernet_gather(unsigned count, bool unmappable, unsigned available, bool busy) noexcept;
-Retirement pectin_ethernet_retire(unsigned count, bool linear, bool busy) noexcept;
 bool pectin_ethernet_restart(uint32_t pointer, uint32_t base, unsigned head, unsigned mask) noexcept;
 Secondary pectin_ethernet_secondary(unsigned index, uint32_t enabled, uint64_t parked) noexcept;
+}
+
+template<class Entry, class Fence>
+unsigned publish(Entry *ring, unsigned head, const Fragment *parts, unsigned count, unsigned mask, Fence &store) noexcept {
+    struct Context {
+        Entry *ring;
+        Fence &store;
+    } context{ring, store};
+    const auto next = pectin_ethernet_publish(parts, count, head, mask, &context,
+        [](void *ctx, Transmit words, bool first) noexcept {
+            auto &port = *static_cast<Context *>(ctx);
+            auto &entry = port.ring[words.slot];
+            entry.low = words.low;
+            entry.high = words.high;
+            entry.reserved = 0;
+            if (first) port.store();
+            entry.status = words.status;
+        });
+    store();
+    return next;
+}
+
+template<class Entry, class Meta, class Release>
+unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsigned mask,
+                 bool &linear_busy, Release &release) noexcept {
+    struct Context {
+        Entry *ring;
+        Meta *records;
+        Release &release;
+    } context{ring, records, release};
+    const Consumer consumer{
+        &context,
+        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].status; },
+        [](void *ctx, unsigned slot) noexcept {
+            auto &record = static_cast<Context *>(ctx)->records[slot];
+            const Completed packet{record.mbuf, record.desc_count, record.uses_tx_lin};
+            record = {};
+            return packet;
+        },
+        [](void *ctx, unsigned slot, uint32_t status) noexcept {
+            static_cast<Context *>(ctx)->ring[slot].status = status;
+        },
+        [](void *ctx, void *mbuf) noexcept {
+            static_cast<Context *>(ctx)->release(static_cast<decltype(Meta::mbuf)>(mbuf));
+        },
+    };
+    return pectin_ethernet_reclaim(&consumer, &tail, head, mask, &linear_busy);
 }
 
 struct Received {

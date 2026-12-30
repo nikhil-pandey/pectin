@@ -9,6 +9,7 @@ exports_files(
 rust_static_library(
     name = "driver-ethernet",
     srcs = [
+        "src/ffi/transmit.rs",
         "src/ffi.rs",
         "src/gem.rs",
         "src/interface.rs",

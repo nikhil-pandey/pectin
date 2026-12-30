@@ -1,11 +1,16 @@
-//! C linkage for native/ethernet_policy.hpp. Calls pass only values.
-#![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
+//! C linkage for native/ethernet_policy.hpp. Native code owns the DMA rings.
+#![allow(
+    unsafe_code,
+    reason = "C linkage, locked descriptor access and the kernel panic trap"
+)]
+
+mod transmit;
 
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, LinkChange, Mode, PhySample};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
-use crate::ring::{self, Frame, Gather, Receive, Retirement, Secondary, Transmit};
+use crate::ring::{self, Frame, Gather, Receive, Secondary, Transmit};
 
 const _: () = {
     assert!(size_of::<Receive>() == 8 && align_of::<Receive>() == 4);
@@ -19,8 +24,6 @@ const _: () = {
     assert!(size_of::<Gather>() == 8 && align_of::<Gather>() == 4);
     assert!(offset_of!(Gather, count) == 0 && offset_of!(Gather, linear) == 4);
     assert!(offset_of!(Gather, ready) == 5);
-    assert!(size_of::<Retirement>() == 8 && align_of::<Retirement>() == 4);
-    assert!(offset_of!(Retirement, descriptors) == 0 && offset_of!(Retirement, busy) == 4);
     assert!(size_of::<Secondary>() == 16 && align_of::<Secondary>() == 4);
     assert!(offset_of!(Secondary, offset) == 0 && offset_of!(Secondary, rx) == 4);
     assert!(offset_of!(Secondary, tx) == 8 && offset_of!(Secondary, enabled) == 12);
@@ -71,19 +74,6 @@ pub extern "C" fn pectin_ethernet_receive(address: u64, slot: u32, mask: u32) ->
     ring::receive(address, slot, mask)
 }
 
-// SAFETY: The native driver copies one fragment and retains all DMA memory.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_transmit(
-    address: u64,
-    bytes: u32,
-    head: u32,
-    remaining: u32,
-    count: u32,
-    mask: u32,
-) -> Transmit {
-    ring::transmit(address, bytes, head, remaining, count, mask)
-}
-
 // SAFETY: The native caller passes the acquired status and buffer capacity by value.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_ethernet_received(status: u32, capacity: u32) -> Frame {
@@ -105,12 +95,6 @@ pub extern "C" fn pectin_ethernet_gather(
     busy: bool,
 ) -> Gather {
     ring::gather(count, unmappable, available, busy)
-}
-
-// SAFETY: The driver passes copied metadata under the TX lock.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_retire(count: u32, linear: bool, busy: bool) -> Retirement {
-    ring::retire(count, linear, busy)
 }
 
 // SAFETY: Native code reads TBQP and passes the low address words as integers.

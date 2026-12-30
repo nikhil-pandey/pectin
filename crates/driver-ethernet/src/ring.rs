@@ -46,30 +46,42 @@ pub struct Transmit {
     pub status: u32,
 }
 
-// Native code publishes fragments in reverse. The last fragment in the
-// packet is the first one prepared, and only the head transfers ownership.
-pub fn transmit(
-    address: u64,
-    bytes: u32,
+#[repr(C)]
+pub struct Fragment {
+    pub address: u64,
+    pub bytes: u32,
+}
+
+// Prepare the last fragment first. Publishing the head hands the entire
+// packet to GEM, so its status write needs a fence after all addresses.
+pub fn publish(
+    parts: &[Fragment],
     head: u32,
-    remaining: u32,
-    count: u32,
     mask: u32,
-) -> Transmit {
-    let slot = advance(head, remaining.wrapping_sub(1), mask);
-    let mut status = bytes & 0x3fff;
-    if remaining == count {
-        status |= FINAL_FRAGMENT;
+    mut write: impl FnMut(Transmit, bool),
+) -> u32 {
+    let count = parts.len() as u32;
+    for (index, part) in parts.iter().enumerate().rev() {
+        let offset = index as u32;
+        let slot = advance(head, offset, mask);
+        let mut status = part.bytes & 0x3fff;
+        if offset + 1 == count {
+            status |= FINAL_FRAGMENT;
+        }
+        if slot == mask {
+            status |= TX_WRAP;
+        }
+        write(
+            Transmit {
+                slot,
+                low: part.address as u32,
+                high: (part.address >> 32) as u32,
+                status,
+            },
+            offset == 0,
+        );
     }
-    if slot == mask {
-        status |= TX_WRAP;
-    }
-    Transmit {
-        slot,
-        low: address as u32,
-        high: (address >> 32) as u32,
-        status,
-    }
+    advance(head, count, mask)
 }
 
 #[repr(C)]
@@ -118,17 +130,39 @@ pub fn gather(count: u32, unmappable: bool, available: u32, busy: bool) -> Gathe
     }
 }
 
-#[repr(C)]
-pub struct Retirement {
-    pub descriptors: u32,
-    pub busy: bool,
+pub trait Reclaimer {
+    type Packet;
+    fn status(&self, slot: u32) -> u32;
+    fn take(&self, slot: u32) -> (Option<Self::Packet>, u32, bool);
+    fn reset(&self, slot: u32, status: u32);
+    fn release(&self, packet: Self::Packet);
 }
 
-pub fn retire(count: u32, linear: bool, busy: bool) -> Retirement {
-    Retirement {
-        descriptors: count.max(1),
-        busy: busy && !linear,
+// Only the head carries ownership. Retire all of its descriptors before
+// releasing the packet and checking the next head, even across a wrap.
+pub fn reclaim(
+    ring: &impl Reclaimer,
+    tail: &mut u32,
+    head: u32,
+    mask: u32,
+    busy: &mut bool,
+) -> u32 {
+    let mut done = 0;
+    while *tail != head && ring.status(*tail) & TX_OWNED != 0 {
+        let (packet, descriptors, linear) = ring.take(*tail);
+        if linear {
+            *busy = false;
+        }
+        for _ in 0..descriptors.max(1) {
+            ring.reset(*tail, idle(*tail, mask));
+            *tail = advance(*tail, 1, mask);
+        }
+        if let Some(packet) = packet {
+            ring.release(packet);
+        }
+        done += 1;
     }
+    done
 }
 
 // Once the transmitter has stopped, TBQP points to the next descriptor.

@@ -93,18 +93,13 @@ struct Outgoing {
 template<unsigned Size, class Meta, class Release>
 unsigned retire(Descriptor *ring, Meta *records, unsigned &tail, unsigned head,
                 bool &linear_busy, Release release) {
+#ifdef PECTIN_CPP_REFERENCE
     unsigned done = 0;
     while (tail != head && (ring[tail].status & tx_owned)) {
         const auto record = records[tail];
         records[tail] = {};
-#ifdef PECTIN_CPP_REFERENCE
         if (record.uses_tx_lin) linear_busy = false;
         unsigned remaining = record.desc_count ? record.desc_count : 1;
-#else
-        const auto reclaimed = pectin_ethernet_retire(record.desc_count, record.uses_tx_lin, linear_busy);
-        linear_busy = reclaimed.busy;
-        unsigned remaining = reclaimed.descriptors;
-#endif
         while (remaining--) {
             ring[tail].status = Ring<Size>::idle(tail);
             tail = Ring<Size>::advance(tail, 1);
@@ -113,6 +108,9 @@ unsigned retire(Descriptor *ring, Meta *records, unsigned &tail, unsigned head,
         ++done;
     }
     return done;
+#else
+    return reclaim(ring, records, tail, head, Ring<Size>::mask, linear_busy, release);
+#endif
 }
 
 } // namespace pectin::eth::gem
