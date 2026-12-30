@@ -135,6 +135,7 @@ struct UvcDescriptorSet {
     uint8_t config[kUvcConfigTotalLen];
 };
 
+#ifdef PECTIN_CPP_REFERENCE
 inline constexpr uint8_t lo8(uint32_t v) noexcept { return static_cast<uint8_t>(v & 0xFFu); }
 inline constexpr uint8_t b1(uint32_t v) noexcept  { return static_cast<uint8_t>((v >> 8) & 0xFFu); }
 inline constexpr uint8_t b2(uint32_t v) noexcept  { return static_cast<uint8_t>((v >> 16) & 0xFFu); }
@@ -304,7 +305,6 @@ inline constexpr UvcDescriptorSet build_uvc_descriptors(uint32_t cam_port) noexc
     return d;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
 /* Build UTF-16LE USB String Descriptor from ASCII string into out_buf (returns byte length). */
 inline uint32_t build_usb_string_desc(const char *ascii, uint8_t *out_buf, uint32_t cap) noexcept {
     if (!ascii || !out_buf || cap < 2u) return 0u;
@@ -360,6 +360,7 @@ struct UvcDeviceState {
     int16_t  brightness = 0;           /* [-64..+64] Y-offset */
     uint16_t gain_x100 = 100u;         /* [100..1067] -> 1.00x..10.67x */
 
+#ifdef PECTIN_CPP_REFERENCE
     void init(uint32_t port, const char *prod, const char *ser) noexcept {
         cam_port = port;
         static constexpr UvcDescriptorSet kBase = build_uvc_descriptors(0u);
@@ -368,14 +369,11 @@ struct UvcDeviceState {
         for (size_t i = 0; i < sizeof(UvcDescriptorSet); ++i) {
             dst[i] = src[i];
         }
-#ifdef PECTIN_CPP_REFERENCE
         const uint16_t pid = static_cast<uint16_t>(kUsbProductIdCamBase + (port & 0xFFu));
         desc.device[10] = lo8(pid);
         desc.device[11] = b1(pid);
-#endif
         product_str = prod ? prod : "Raspberry Pi Camera";
         serial_str = ser ? ser : "PI5-CAM0";
-#ifdef PECTIN_CPP_REFERENCE
         configuration = 0u;
         vs_alt_setting = 0u;
         last_error_code = 0u;
@@ -386,10 +384,10 @@ struct UvcDeviceState {
         committed = false;
         make_default_ctrl(probe, 1u);
         commit = probe;
-#else
-        init_controls();
-#endif
     }
+#else
+    void init(uint32_t port, const char *prod, const char *ser) noexcept;
+#endif
 
     static const UvcFrameSpec &frame_for_index(uint8_t idx) noexcept {
         return (idx == 2u) ? kUvcFrames[1] : kUvcFrames[0];
@@ -658,7 +656,6 @@ struct UvcDeviceState {
         return Ep0Result::Stall;
     }
 #else
-    void init_controls() noexcept;
     Ep0Result handle_ep0(const UsbSetupPacket &, uint8_t *, uint32_t,
                          uint32_t &, UvcControlSideEffects &) noexcept;
 #endif

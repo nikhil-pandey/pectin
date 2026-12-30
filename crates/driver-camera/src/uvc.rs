@@ -2,6 +2,8 @@
 //! Setup packets and streaming controls stay byte arrays on the wire.
 #![forbid(unsafe_code)]
 
+mod descriptors;
+
 use crate::sensor;
 
 const SET_CUR: u8 = 1;
@@ -24,6 +26,8 @@ pub struct Descriptors {
     pub qualifier: [u8; 10],
     pub config: [u8; 201],
 }
+
+pub static TEMPLATE: Descriptors = descriptors::build(0);
 
 pub struct Strings<'a> {
     pub product: &'a [u8],
@@ -86,16 +90,16 @@ pub struct State {
 }
 
 fn sanitize(control: &mut [u8; 26]) {
-    let (frame, size): (u8, u32) = if control[3] == 2 {
-        (2, 640 * 360 * 2)
+    let frame = if control[3] == descriptors::HALF.index {
+        descriptors::HALF
     } else {
-        (1, 1280 * 720 * 2)
+        descriptors::FULL
     };
     control[2] = 1;
-    control[3] = frame;
+    control[3] = frame.index;
     control[4..8].copy_from_slice(&INTERVAL.to_le_bytes());
     control[16..18].copy_from_slice(&33u16.to_le_bytes());
-    control[18..22].copy_from_slice(&size.to_le_bytes());
+    control[18..22].copy_from_slice(&frame.bytes().to_le_bytes());
     control[22..26].copy_from_slice(&PAYLOAD.to_le_bytes());
 }
 
@@ -152,8 +156,7 @@ impl Request<'_> {
 
 impl State {
     pub fn init(&mut self, port: u32, desc: &mut Descriptors) {
-        let pid = 0xc001u16 + (port & 0xff) as u16;
-        desc.device[10..12].copy_from_slice(&pid.to_le_bytes());
+        desc.device[10..12].copy_from_slice(&descriptors::product_id(port));
         self.configuration = 0;
         self.alternate = 0;
         self.error = 0;

@@ -8,6 +8,13 @@ The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, inter
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
+The [UVC descriptor builder](src/uvc/descriptors.rs) constructs the 229-byte template at compile time from the
+[C++ reference](../../drivers/camera/cam_uvc_proto.hpp) at `4d547ee`. The 720p and 360p YUY2 formats share frame
+sizes and the 30 fps interval with [EP0 probe and commit](src/uvc.rs). [Slot initialization](src/ffi.rs)
+installs the device, qualifier and configuration bytes in wire order, then sets the strings and product ID for
+the camera port. Volatile byte stores preserve the original copy and avoid a
+[freestanding copy using x18](../../docs/issues/fixed/087-camera-copy.md).
+
 Run `bazelisk test //crates/driver-camera:tests` for the [direct Rust cases](src/tests.rs), both versions of the
 [native fixture](../../tests/drivers/cam_rp1_host_test.cpp), Clippy and formatting.
 

@@ -22,6 +22,7 @@ CAMERA_SRCS = [
     "src/lib.rs",
     "src/sensor.rs",
     "src/uvc.rs",
+    "src/uvc/descriptors.rs",
 ]
 
 rust_static_library(

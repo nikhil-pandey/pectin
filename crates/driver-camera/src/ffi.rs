@@ -312,11 +312,40 @@ unsafe fn ascii(ptr: &*const u8, limit: usize) -> &[u8] {
     unsafe { slice::from_raw_parts(*ptr, length) }
 }
 
+// Preserve the bridge's volatile byte stores. A freestanding memcpy can use
+// XNU's reserved x18 register (P087).
+fn install<const N: usize>(destination: &mut [u8; N], template: &[u8; N]) {
+    for (slot, &byte) in destination.iter_mut().zip(template) {
+        // SAFETY: Each byte is uniquely borrowed and belongs to the live slot.
+        unsafe { core::ptr::write_volatile(slot, byte) };
+    }
+}
+
 /// # Safety
-/// Lend initialized, exclusive device state with its static descriptor template installed.
-// SAFETY: The native caller initializes the slot before registering the device.
+/// Lend exclusive, initialized device state. A non-null product or serial
+/// string must remain readable and NUL-terminated for the device lifetime.
+// SAFETY: The bridge uses zeroed storage and static names before registration.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_uvc_init(device: &mut Device) {
+pub unsafe extern "C" fn pectin_camera_uvc_init(
+    device: &mut Device,
+    port: u32,
+    product: *const u8,
+    serial: *const u8,
+) {
+    device.port = port;
+    install(&mut device.desc.device, &uvc::TEMPLATE.device);
+    install(&mut device.desc.qualifier, &uvc::TEMPLATE.qualifier);
+    install(&mut device.desc.config, &uvc::TEMPLATE.config);
+    device.product = if product.is_null() {
+        c"Raspberry Pi Camera".as_ptr().cast()
+    } else {
+        product
+    };
+    device.serial = if serial.is_null() {
+        c"PI5-CAM0".as_ptr().cast()
+    } else {
+        serial
+    };
     device.controls.init(device.port, &mut device.desc);
 }
 

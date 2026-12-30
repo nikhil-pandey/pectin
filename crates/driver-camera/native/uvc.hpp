@@ -1,6 +1,6 @@
 #pragma once
 
-// Included by cam_uvc_proto.hpp after its wire layouts and static descriptor tree.
+// Included by cam_uvc_proto.hpp after its wire layouts.
 namespace pectin::cam::uvc {
 
 static_assert(alignof(UsbSetupPacket) == 1 && alignof(UvcStreamingControl) == 1);
@@ -42,7 +42,7 @@ static_assert(offsetof(AeAwbController, r_gain_x256) == 8 && offsetof(AeAwbContr
 static_assert(offsetof(AeAwbController, frame_count) == 16 && offsetof(AeAwbController, ae_enabled) == 20);
 
 extern "C" {
-void pectin_camera_uvc_init(UvcDeviceState *) noexcept;
+void pectin_camera_uvc_init(UvcDeviceState *, uint32_t, const char *, const char *) noexcept;
 Ep0Result pectin_camera_ep0(UvcDeviceState *, const UsbSetupPacket *, uint8_t *, uint32_t,
                            uint32_t *, UvcControlSideEffects *) noexcept;
 uint32_t pectin_camera_bulk(UvcPayloadFramer *, const uint8_t *, uint32_t, uint8_t *, uint32_t,
@@ -56,7 +56,9 @@ bool pectin_camera_yuy2(const uint8_t *, uint32_t, uint32_t, uint32_t, uint8_t *
 void pectin_camera_colorbars(uint8_t *, uint32_t, uint32_t, uint32_t) noexcept;
 }
 
-inline void UvcDeviceState::init_controls() noexcept { pectin_camera_uvc_init(this); }
+inline void UvcDeviceState::init(uint32_t port, const char *prod, const char *ser) noexcept {
+    pectin_camera_uvc_init(this, port, prod, ser);
+}
 
 inline Ep0Result UvcDeviceState::handle_ep0(const UsbSetupPacket &setup, uint8_t *data, uint32_t cap,
                                             uint32_t &length, UvcControlSideEffects &effects) noexcept {
