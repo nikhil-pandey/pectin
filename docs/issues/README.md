@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 41 | 30 |
-| [Fixed and improved](fixed/README.md) | 87 | 32 |
+| [Open](open/README.md) | 40 | 29 |
+| [Fixed and improved](fixed/README.md) | 88 | 33 |
 
 ## Apple silicon findings
 
@@ -130,7 +130,7 @@ Record each result separately, including passes that leave a suspected failure u
 | UART interrupt delivery while the first port reset runs | [P124](open/124-serial-startup.md) |
 | Bluetooth HCI command timeout between consecutive clock samples | [P125](open/125-bluetooth-deadline.md) |
 | Bluetooth port logging during close and immediate reopen | [P127](open/127-bluetooth-session-log.md) |
-| Deferred and parallel Metal replay, event waits and teardown | [P128](open/128-metal-recording-reentry.md) |
+| Deferred and parallel Metal replay, event waits and teardown | [P128](fixed/128-metal-recording-reentry.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
 | HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |

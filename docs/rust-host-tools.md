@@ -291,6 +291,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `3854e084` both Intel settings covered 1,344 paths, including 872 crate files. Both include the
+HDMI sink and monitor code, the native sink adapter and the recording and stream interfaces. The
+original 38 C files, serial queue, DDC wire, record pairing and sink handshake headers and standalone
+`tests.rs` modules are absent.
+
 At `1d7d279c` both keys read 1,342 inputs including 869 crate files. They track the PL011 port and DDC
 discovery and exclude the original queue, record pair and DDC wire headers.
 

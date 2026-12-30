@@ -213,6 +213,11 @@ The table already counts these functions.
   [pointer words and redraw state](../crates/driver-display/src/scanout/tests.rs) replaced the other three
   test exports. Keep the [native HDR](../tests/drivers/hdr_test.cpp) and
   [scanout](../tests/drivers/scanout_host_test.cpp) comparisons for the original calculations.
+- **HDMI connection.** At `7c9ef907`, [Rust](../crates/driver-display/src/link/sink.rs) selects the next
+  write and delay. The [native adapter](../crates/driver-display/native/sink.hpp) holds the HDMI lock
+  and retries mapping for each attempt after Rust returns. At `eb1befc6`, [connector polling](../crates/driver-display/src/hotplug/watch.rs)
+  shares the existing monitor state machine and checks the first detailed timing in an add-on record.
+  Keep mode programming and display change ownership in the driver. Check both sides of a cable change.
 - **Notifications.** [Rust](../crates/driver-display/src/hotplug.rs) selects a notification client
   slot and decides which registrations to reject, rights to release and callbacks to disarm.
   [`NotifyTable`](../drivers/display/display_hotplug.hpp) still owns the 16 records, applies changes under the

@@ -540,7 +540,7 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 
 ## Metal headers
 
-[Recorded Metal commands](issues/open/128-metal-recording-reentry.md) require a separate selector audit.
+[Recorded Metal commands](issues/fixed/128-metal-recording-reentry.md) now run between Rust calls.
 Trace deferred invocation, WindowServer encoding and commit, and final releases that invoke a destructor.
 
 At `374082a` both Metal encoders use the [tile planner](../crates/graphics-compiler/src/compiler/tile.rs).

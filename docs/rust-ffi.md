@@ -5,10 +5,24 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `3854e084`.** [The two replay loops](#objective-c-message-dispatch)
+send encoder messages and release command objects between Rust calls. The renderer provides 129 names
+and the Metal device 101 per architecture. Twelve native objects directly import 199 of the 230 names
+in each mode. The expanded graph identifies 30 possible pairs at thread creation. The two new ones
+lead from the stream launcher through the detached thread entry to worker initialization and advancement.
+
+The 26 hosted and freestanding driver archives agree on 465 names. Both synthetic links select
+424 functions and one datum. Inspection covered 633 direct branches and 44 callback addresses, with
+no identified driver route back to Rust. The [sink handshake](../crates/driver-display/src/link/sink.rs)
+returns before each DDC transfer. Scheduling and connector observation replace the standalone settled
+query. Both feature scans covered 120 units from 56 packages. Neither found a direct Rust export pair or
+a named Rust callback passed to an indirect call. Six private name matches in each remain the separate
+VideoToolbox test callbacks. These checks cannot exclude every dynamic call.
+
 **December 30, 2026 · Linux ARM64 through `1d7d279c`.** Six serial helpers retired and eleven PL011
 operations gained native callers. The hosted and freestanding sets both supply 463 names. Both synthetic
 links select 422 functions and one datum. No driver return to Rust was found among 624 direct branches
-and 44 callback addresses. [Metal replay](issues/open/128-metal-recording-reentry.md) is a separate
+and 44 callback addresses. [Metal replay](issues/fixed/128-metal-recording-reentry.md) is a separate
 case. The application encoder and WindowServer consumer can message another Rust-backed object before
 returning. Follow the Objective-C selectors and final releases as well as the function pointers.
 
@@ -920,6 +934,27 @@ At `2dd6628`, the [camera master](../crates/driver-camera/src/i2c.rs) also start
 The GPU submission row also describes the baseline. The [current submission](../crates/driver-gpu/src/submission.rs)
 resolves the range through the [Rust memory index](../crates/driver-gpu/src/memory.rs). Native callbacks
 read the buffer bounds and check ownership under the lock. Range containment alone cannot grant access.
+
+### Objective-C message dispatch
+
+[Recorded invocations](issues/fixed/128-metal-recording-reentry.md) can enter another Rust-backed
+method without a visible call between Rust symbols. In both diagnostic modes, inspect unoptimized
+Objective-C LLVM IR. Follow callback arguments and tables through native functions to selector loads
+and Objective-C retain and release operations. Resolve each selector reference to its method name.
+Compare names with the device's implementation list, then check the actual receiver and dispatch site.
+Review invocation forwarding and destructors separately. Table membership alone overcounts callers.
+
+| Revision | Observed route through the native object | Where the messages run |
+| --- | --- | --- |
+| `59b3f021` | Recorder operations reach `invokeWithTarget:`. The queued runner can also create and end an encoder. The stream table reaches `endEncoding` and `rvCommit`. | While Rust is replaying a recording or processing a stream record. |
+| `f7a7db80` | The [command runner](../crates/graphics-metal/src/recording_ffi/commands.rs) asks for an atomic event value. A [cursor](../crates/graphics-metal/src/recording.rs) supplies batches and reset counts. | Application and parallel encoders execute between calls. WindowServer still supplies a commit callback. |
+| `c0288bd8` through `3854e084` | The [stream worker](../crates/graphics-compositor/src/stream_ffi/replay.rs) returns a record and receives its result on the next call. | The native pthread entry owns the autorelease pool and sends the messages after Rust returns. The launcher passes that entry to the OS. |
+
+At `3854e084` the name comparison found 23 matching selectors in each mode. After separating the
+WindowServer thread entry, the remaining names were `arrayLength` on a framework array type and `type`
+on a framework binding. Neither receiver is a Pectin command encoder. Capture still uses Foundation
+argument accessors and retains. The other release sites operate on a framework binding or run on the
+separate tint thread. Inspect the receiver type again if a selector or callback table changes.
 
 ### Tracing indirect calls in local builds
 
