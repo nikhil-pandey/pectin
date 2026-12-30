@@ -47,6 +47,7 @@ static NSString *reflect_string(const char *text) {
     return string ? string : @"";
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 enum { REFLECT_STRUCT = 1, REFLECT_ARRAY = 2, REFLECT_TEXTURE = 58, REFLECT_POINTER = 60 };  // MTLDataType
 
 // How many [[id(n)]] a field of an argument buffer takes
@@ -184,6 +185,125 @@ static BOOL reflect_function(id function, id descriptor, id list, uint32_t first
     return YES;
 }
 
+#else
+#include "../../crates/graphics-air/native/metal_reflection.h"
+
+static void reflect_number(id reflection, const char *ivar, uint64_t value, size_t size);
+
+static id reflect_vertex(id descriptor) { return [descriptor vertexDescriptor]; }
+
+static PectinAirAttribute reflect_attribute(id vertex, uint32_t index) {
+    id attribute = [[vertex attributes] objectAtIndexedSubscript:index];
+    const NSUInteger slot = [attribute bufferIndex];
+    return (PectinAirAttribute){slot, [attribute format] != 0};
+}
+
+static void reflect_vertex_buffer(id vertex, id list, uint32_t slot, uint32_t number, bool active) {
+    char name[32];
+    snprintf(name, sizeof name, "vertexBuffer.%u", number);
+    id binding = [[objc_getClass("MTLBufferBindingInternal") alloc] initWithName:reflect_string(name) type:0 access:0
+        isActive:active locationIndex:slot arraySize:1 dataType:1 pixelFormat:0 aluType:0 isConstantBuffer:NO
+        dataSize:[[[vertex layouts] objectAtIndexedSubscript:slot] stride] alignment:4];
+    [binding setVertexDescriptorBuffer:YES];
+    [list addObject:binding];
+    [binding release];
+}
+
+static id reflect_member(const struct mf_air_member *member, id details) {
+    return [[objc_getClass("MTLStructMemberInternal") alloc]
+        initWithName:reflect_string(member->name) offset:member->offset dataType:member->type.data_type pixelFormat:0
+        aluType:0 indirectArgumentIndex:member->id render_target:0 raster_order_group:0 details:details];
+}
+
+static id reflect_structure(const struct mf_air_type *type, id *members) {
+    return [[objc_getClass("MTLStructTypeInternal") alloc] initWithMembers:members count:type->member_count
+                                                                 typeName:reflect_string(type->name)];
+}
+
+static id reflect_texture(const struct mf_air_type *type) {
+    return [[objc_getClass("MTLTextureReferenceTypeInternal") alloc] initWithDataType:type->texel_type
+        textureType:type->texture_type access:type->access isDepthTexture:type->depth != 0];
+}
+
+static id reflect_pointer(const struct mf_air_type *type, id element) {
+    return [[objc_getClass("MTLPointerTypeInternal") alloc] initWithElementType:type->element_type
+        elementTypeDescription:element access:type->access alignment:type->align dataSize:type->size
+        elementIsIndirectArgumentBuffer:type->argument_buffer != 0 isConstantBuffer:type->constant != 0];
+}
+
+static id reflect_array(const struct mf_air_type *type, id element) {
+    return [[objc_getClass("MTLArrayTypeInternal") alloc] initWithArrayLength:type->length elementType:type->element_type
+        stride:type->stride pixelFormat:0 aluType:0 details:element];
+}
+
+static void reflect_stride(id array, uint32_t stride) { [array setArgumentIndexStride:stride]; }
+
+static id reflect_buffer(const struct mf_air_binding *b, uint32_t index, uint32_t kind) {
+    NSString *name = reflect_string(b->name);
+    return [[objc_getClass("MTLBufferBindingInternal") alloc] initWithName:name
+        type:kind access:b->access isActive:b->used != 0 locationIndex:index arraySize:b->count dataType:b->type.data_type
+        pixelFormat:0 aluType:0 isConstantBuffer:b->constant != 0 dataSize:b->size alignment:b->align];
+}
+
+static id reflect_memory(const struct mf_air_binding *b) {
+    NSString *name = reflect_string(b->name);
+    return [[objc_getClass("MTLThreadgroupMemoryBindingInternal") alloc] initWithName:name type:1 access:b->access
+        isActive:b->used != 0 locationIndex:b->index arraySize:b->count dataType:b->type.data_type
+        dataSize:b->size alignment:b->align];
+}
+
+static id reflect_texture_binding(const struct mf_air_binding *b) {
+    NSString *name = reflect_string(b->name);
+    return [[objc_getClass("MTLTextureBindingInternal") alloc] initWithName:name access:b->access isActive:b->used != 0
+        locationIndex:b->index arraySize:b->count dataType:b->type.texel_type textureType:b->type.texture_type
+        isDepthTexture:b->type.depth != 0];
+}
+
+static id reflect_sampler(const struct mf_air_binding *b) {
+    NSString *name = reflect_string(b->name);
+    return [[objc_getClass("MTLBindingInternal") alloc] initWithName:name type:3 access:b->access index:b->index
+        active:b->used != 0 arrayLength:b->count];
+}
+
+static void reflect_attach(id binding, id type) { [binding setStructType:type doRetain:YES]; }
+static void reflect_append(id list, id binding) {
+    [binding setIsArgument:YES];
+    [list addObject:binding];
+}
+static void reflect_release(id object) { [object release]; }
+static size_t reflect_count(id list) { return [list count]; }
+static id reflect_binding_at(id list, size_t index) { return [list objectAtIndexedSubscript:index]; }
+static size_t reflect_kind(id binding) { return [binding type]; }
+static void reflect_by_value(id binding) { reflect_number(binding, "_type", 0, sizeof(uint64_t)); }
+
+static void reflect_insert(id list, const char *name, uint32_t index, bool write, bool active,
+                           uint32_t data, uint32_t bytes) {
+    id binding = [[objc_getClass("MTLBufferBindingInternal") alloc] initWithName:reflect_string(name) type:0
+        access:write isActive:active locationIndex:index arraySize:1 dataType:data
+        pixelFormat:0 aluType:0 isConstantBuffer:NO dataSize:bytes alignment:bytes];
+    [binding setIsArgument:YES];
+    [list insertObject:binding atIndex:index];
+    [binding release];
+}
+
+static BOOL reflect_function(id function, id descriptor, id list, BOOL opencl) {
+    static const PectinAirMetal callbacks = {
+        .vertex = reflect_vertex, .attribute = reflect_attribute, .vertex_buffer = reflect_vertex_buffer,
+        .member = reflect_member, .structure = reflect_structure, .texture = reflect_texture,
+        .pointer = reflect_pointer, .array = reflect_array, .stride = reflect_stride,
+        .buffer = reflect_buffer, .memory = reflect_memory, .texture_binding = reflect_texture_binding,
+        .sampler = reflect_sampler, .attach = reflect_attach, .append = reflect_append, .release = reflect_release,
+        .count = reflect_count, .binding = reflect_binding_at, .kind = reflect_kind, .by_value = reflect_by_value,
+        .insert = reflect_insert,
+    };
+    id bitcode = rv_function_air(function);
+    if (!bitcode) return NO;
+    NSString *name = [function name];
+    return pectin_air_metal_reflect([bitcode bytes], [bitcode length], name ? [name UTF8String] : NULL,
+                                    descriptor, list, opencl != NO, &callbacks);
+}
+#endif
+
 // The object owns the list from here on.
 static void reflect_store(id reflection, const char *ivar, id list) {
     object_setIvar(reflection, class_getInstanceVariable(object_getClass(reflection), ivar), [list copy]);
@@ -213,6 +333,7 @@ static id reflect_render_pipeline(id descriptor, NSUInteger options) {
     return [reflection autorelease];
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 // The three buffers of Apple's OpenCL (MF_AIR_CL_* in air2nir.h), which looks at the second and the third to see whether
 // the kernel prints and uses images. The kernel's own buffers come behind them.
 // Unlike Apple: the first in the list, not the last. What a kernel prints is dropped, so it never needs a buffer.
@@ -230,6 +351,8 @@ static void reflect_opencl_buffers(id list) {
     }
 }
 
+#endif
+
 // -[MTLFunction reflectionWithOptions:], which Apple's OpenCL reads a kernel's arguments from. Autoreleased
 static id reflect_arguments(id function) {
     id list = [objc_getClass("NSMutableArray") array];
@@ -244,12 +367,16 @@ static id reflect_arguments(id function) {
 static id reflect_compute_pipeline(id function, NSUInteger options, BOOL opencl) {
     if (!function || !(options & REFLECT_OPTIONS)) return nil;
     id list = [objc_getClass("NSMutableArray") array];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!reflect_function(function, nil, list, opencl ? 3 : 0)) return nil;
     if (opencl) {
         for (id binding in list)
             if ([binding type] == REFLECT_BY_VALUE) reflect_number(binding, "_type", 0, sizeof(uint64_t));
         reflect_opencl_buffers(list);
     }
+#else
+    if (!reflect_function(function, nil, list, opencl)) return nil;
+#endif
     id reflection = [[objc_getClass("MTLComputePipelineReflectionInternal") alloc] init];
     if (!reflection) return nil;
     reflect_store(reflection, "_bindings", list);

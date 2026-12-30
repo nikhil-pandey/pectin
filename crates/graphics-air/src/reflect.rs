@@ -1,6 +1,10 @@
 //! Metal resource bindings and vertex attributes from AIR function metadata.
 //! See graphics/compiler/air_reflect.h for the tree Metal consumes.
 mod ffi;
+#[cfg(feature = "hosted")]
+mod metal;
+#[cfg(feature = "hosted")]
+mod objects;
 
 use crate::llvm::{MAX_OPS, Module, ParseError, Value};
 use crate::metadata::{

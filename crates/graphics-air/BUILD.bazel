@@ -26,6 +26,8 @@ REFLECT_SRCS = [
 ]
 
 AIR_SRCS = REFLECT_SRCS + [
+    "src/reflect/metal.rs",
+    "src/reflect/objects.rs",
     "src/air2nir.rs",
     "src/air2nir/analysis.rs",
     "src/air2nir/call.rs",

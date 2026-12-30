@@ -51,6 +51,25 @@ Rust checks the live destination list before replacing uses and reports the exis
 if the original declaration disappeared or acquired a body. It also refreshes the metadata after each link while
 leaving new references for the next round.
 
+## Pipeline reflection
+
+The [Metal builder](src/reflect/metal.rs) reads the [parser's](src/reflect.rs) temporary tree in the renderer.
+It constructs nested types in member order, computes argument strides with wrapping 32-bit IDs and numbers the
+vertex buffers in ascending slot order. Only buffer bindings move behind the three OpenCL entries. After releasing
+the tree, Rust converts by-value arguments, checks the constructed binding types for images and prepends the OpenCL
+buffers in order. The printf entry stays inactive.
+
+The [object boundary](src/reflect/objects.rs) borrows an unpublished mutable list and the optional render
+descriptor. The [native constructors](native/metal_reflection.h) in [reflection.h](../../graphics/metal/reflection.h)
+send synchronous, non-throwing Objective-C messages. They must copy the names and retain the objects they keep.
+Rust releases each local reference after its parent takes ownership. A failed member allocation produces a nil
+structure, as in the original. A failed AIR parse leaves the list untouched.
+
+Use the compiler comparison archive for a device built with `PECTIN_METAL_RENDER_REFERENCE` or the existing
+[argument buffer fixture](../../tests/graphics/test_argument_buffer.c). That archive and the standalone AIR
+builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
+uses `pectin_air_metal_reflect` and calls the Rust parser and destructor directly.
+
 ## Checking changes
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
