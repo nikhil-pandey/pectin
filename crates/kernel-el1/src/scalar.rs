@@ -42,3 +42,6 @@ pub fn access<Span: Copy, Error>(
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests;

@@ -38,6 +38,7 @@ rust_test(
     size = "small",
     srcs = EL1_SRCS + [
         "src/gic/tests.rs",
+        "src/scalar/tests.rs",
         "src/tests.rs",
     ],
     crate_root = "src/lib.rs",
