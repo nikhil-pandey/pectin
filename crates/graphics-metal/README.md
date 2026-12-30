@@ -23,7 +23,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | `rvFlushForDispatch`, `rvDispatchAir:`, `dispatchThreads:` and `dispatchThreadgroups:` | [Flush selection, grids, AIR texture actions and built-in launches](src/kernel/dispatch.rs) | Read retained objects, map GPU resources, issue commands and apply texture actions in order |
 | `dispatchThreadgroups:threadsPerThreadgroup:` and [`rv_gpu_kernel`](../../graphics/compositor/mfws_glue.inc) | [WindowServer capture, downsampling, HDR and blur commands](src/kernel.rs) | Hold the uniform bindings, check dirty textures, copy opaque tap bytes and submit draws |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
-| `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument offsets, record bounds, sampler and texture IDs](src/encoder.rs) | Traverse Metal reflection, map storage, copy unaligned fields and retain textures under the lock |
+| `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument reflection, record bounds, sampler and texture IDs](src/encoder.rs) | Read Metal properties, map storage, copy unaligned fields and retain textures under the lock |
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `rv_ws_air_draw`, `rv_ws_air_shares` and `rv_ws_air_submit_before` | [AIR raster masks, pass boundaries, aliases and ordered reads](../graphics-compiler/src/pass/window.rs) | Query shader readiness, take held clears, describe live GPU surfaces and preserve full-flush timing |
@@ -406,10 +406,12 @@ The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/
 values through the [encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces.
 Objective-C owns the client memory.
 
-Fixed 512-byte records return `SIZE_MAX` on overflow. Reflected arrays preserve the original wrapping
-`NSUInteger` offsets. Objective-C walks nested members in selector order and supplies the eight-byte stride
-for resources without one. Rust checks each field against the buffer length before the encoder forms a pointer.
-The device still copies unaligned words with `memcpy`.
+Fixed 512-byte records return `SIZE_MAX` on overflow and reserve a full eight-byte slot even for constant data.
+For reflected buffers, the encoder retains its immutable Metal structure. The [property readers](src/encoder_ffi/reflection.rs)
+borrow that tree only for one synchronous lookup. Rust selects the last member with the greatest eligible ID,
+counts the IDs in nested structs and arrays, and uses an eight-byte stride for resources without one.
+ID counts and byte offsets preserve wrapping `NSUInteger` arithmetic. The same call checks the field against the
+buffer length. Objective-C forms the pointer and copies unaligned words with `memcpy`.
 
 Sampler IDs store two 12-bit LOD clamps in units of 1/256. Texture IDs retain the existing 20-bit generation and
 12-bit slot layout, with zero mapped to one in either field. Objective-C publishes, looks up and retires entries

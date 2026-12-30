@@ -4,12 +4,12 @@
     reason = "native/encoder.h and native/sampler.h declare the plug-in exports"
 )]
 
-use crate::encoder::{self, ArrayElement, DecodedSampler, Geometry, InlineCopy, Record, Sampler};
+pub(crate) mod reflection;
+
+use crate::encoder::{self, DecodedSampler, Geometry, InlineCopy, Record, Sampler};
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
-    assert!(size_of::<ArrayElement>() == 16 && align_of::<ArrayElement>() == 8);
-    assert!(offset_of!(ArrayElement, element) == 0 && offset_of!(ArrayElement, index) == 8);
     assert!(size_of::<Record>() == 16 && align_of::<Record>() == 8);
     assert!(offset_of!(Record, offset) == 0 && offset_of!(Record, valid) == 8);
     assert!(size_of::<Sampler>() == 20 && align_of::<Sampler>() == 4);
@@ -36,12 +36,6 @@ extern "C" fn pectin_metal_argument_offset(
     reflected: bool,
 ) -> usize {
     encoder::argument_offset(base, element, stride, reflected)
-}
-
-// SAFETY: Unique native/encoder.h symbol. The reflected array remains in Objective-C.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_array_element(index: usize, ids: usize, length: usize) -> ArrayElement {
-    encoder::array_element(index, ids, length)
 }
 
 // SAFETY: Unique native/encoder.h symbol. Rust sees only byte counts and indices.

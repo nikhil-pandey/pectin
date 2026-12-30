@@ -1,6 +1,8 @@
 //! Metal argument, vertex and texture binding decisions from graphics/metal at fb64a6e.
 #![forbid(unsafe_code)]
 
+use crate::encoder_ffi::reflection::{Array, Member, Structure};
+
 // Fixed records use a size_t overflow sentinel. Reflected argument buffers
 // and their nested arrays have native NSUInteger arithmetic, including wrap.
 pub(crate) fn argument_offset(
@@ -16,24 +18,92 @@ pub(crate) fn argument_offset(
     }
 }
 
-#[repr(C)]
-pub(crate) struct ArrayElement {
-    pub element: usize,
-    pub index: usize,
+// Reflected ids can be sparse. The final id occupied by a nested member,
+// rather than the number of members, determines the next array element.
+impl Structure<'_> {
+    fn ids(self) -> usize {
+        let mut ids = 1;
+        for member in self.members() {
+            let width = if let Some(structure) = member.structure() {
+                structure.ids()
+            } else {
+                member.array().map_or(1, Array::ids)
+            };
+            ids = ids.max(member.index().wrapping_add(width));
+        }
+        ids
+    }
+
+    fn field_offset(self, mut index: usize) -> Option<usize> {
+        let mut structure = self;
+        let mut offset = 0usize;
+        loop {
+            // The last member wins when several have the same starting id.
+            let mut selected: Option<Member<'_>> = None;
+            for member in structure.members() {
+                if member.index() <= index
+                    && selected.is_none_or(|previous| member.index() >= previous.index())
+                {
+                    selected = Some(member);
+                }
+            }
+            let member = selected?;
+            index = index.wrapping_sub(member.index());
+            offset = offset.wrapping_add(member.offset());
+            let mut child = member.structure();
+            let mut array = member.array();
+            while let Some(current) = array {
+                let ids = current.element_ids();
+                let length = current.length();
+                let element = index.checked_div(ids)?;
+                if element >= length {
+                    return None;
+                }
+                index %= ids;
+                // Metal reports no stride for resource arrays.
+                let stride = match current.stride() {
+                    0 => size_of::<u64>(),
+                    stride => stride,
+                };
+                offset = argument_offset(offset, element, stride, true);
+                child = current.element_structure();
+                array = current.element_array();
+            }
+            let Some(next) = child else {
+                return (index == 0).then_some(offset);
+            };
+            structure = next;
+        }
+    }
 }
 
-pub(crate) fn array_element(index: usize, ids: usize, length: usize) -> ArrayElement {
-    if let Some(element) = index.checked_div(ids)
-        && element < length
-    {
-        return ArrayElement {
-            element,
-            index: index % ids,
-        };
+impl Array<'_> {
+    fn element_ids(self) -> usize {
+        if let Some(structure) = self.element_structure() {
+            structure.ids()
+        } else {
+            self.element_array().map_or(1, Self::ids)
+        }
     }
-    ArrayElement {
-        element: usize::MAX,
-        index: 0,
+
+    fn ids(self) -> usize {
+        self.length().wrapping_mul(self.element_ids())
+    }
+}
+
+pub(crate) fn argument_field(
+    structure: Option<Structure<'_>>,
+    length: usize,
+    base: usize,
+    index: usize,
+    size: usize,
+) -> Record {
+    if let Some(structure) = structure {
+        let field = structure.field_offset(index).unwrap_or(usize::MAX);
+        record(length, base, field, 1, size)
+    } else {
+        // Fixed encoders reserve a full word even for constantDataAtIndex:.
+        record(length, base, index, size_of::<u64>(), size_of::<u64>())
     }
 }
 

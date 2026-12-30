@@ -5,10 +5,6 @@
 #include <stdint.h>
 
 typedef struct {
-    size_t element, index;
-} PectinMetalArrayElement;
-
-typedef struct {
     size_t offset;
     bool valid;
 } PectinMetalRecord;
@@ -42,15 +38,11 @@ _Static_assert(sizeof(PectinMetalVertex) == 52 && _Alignof(PectinMetalVertex) ==
                offsetof(PectinMetalVertex, texture1) == 24 && offsetof(PectinMetalVertex, color) == 32 &&
                offsetof(PectinMetalVertex, valid) == 48, "Metal vertex fields");
 #endif
-_Static_assert(sizeof(PectinMetalArrayElement) == 16 && _Alignof(PectinMetalArrayElement) == 8 &&
-               offsetof(PectinMetalArrayElement, element) == 0 && offsetof(PectinMetalArrayElement, index) == 8,
-               "Metal reflected array element");
 _Static_assert(sizeof(PectinMetalRecord) == 16 && _Alignof(PectinMetalRecord) == 8 &&
                offsetof(PectinMetalRecord, offset) == 0 && offsetof(PectinMetalRecord, valid) == 8 &&
                sizeof(PectinMetalInlineCopy) == 1, "Metal encoder record");
 
 size_t pectin_metal_argument_offset(size_t base, size_t element, size_t stride, bool reflected);
-PectinMetalArrayElement pectin_metal_array_element(size_t index, size_t ids, size_t length);
 PectinMetalRecord pectin_metal_record(size_t length, size_t base, size_t index, size_t stride, size_t bytes);
 uint64_t pectin_metal_texture_id(uint32_t issued);
 size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
@@ -61,3 +53,32 @@ PectinMetalVertex pectin_metal_vertex(struct PectinGeometry layout, const uint8_
 float pectin_metal_point_size(struct PectinGeometry layout, const uint8_t *base, size_t bytes, size_t index);
 #endif
 PectinMetalInlineCopy pectin_metal_inline_copy(size_t length, size_t capacity, size_t local);
+
+#ifdef __OBJC__
+// The encoder retains the reflected tree. All property readers are synchronous
+// and return borrowed objects or copied values. A nil root selects fixed slots.
+typedef struct {
+    id (*members)(id);
+    size_t (*count)(id);
+    id (*member)(id, size_t);
+    size_t (*index)(id);
+    size_t (*offset)(id);
+    id (*structure)(id);
+    id (*array)(id);
+    id (*element_structure)(id);
+    id (*element_array)(id);
+    size_t (*length)(id);
+    size_t (*stride)(id);
+} PectinMetalReflection;
+
+_Static_assert(sizeof(PectinMetalReflection) == 88 && _Alignof(PectinMetalReflection) == 8 &&
+               offsetof(PectinMetalReflection, members) == 0 && offsetof(PectinMetalReflection, count) == 8 &&
+               offsetof(PectinMetalReflection, member) == 16 && offsetof(PectinMetalReflection, index) == 24 &&
+               offsetof(PectinMetalReflection, offset) == 32 && offsetof(PectinMetalReflection, structure) == 40 &&
+               offsetof(PectinMetalReflection, array) == 48 && offsetof(PectinMetalReflection, element_structure) == 56 &&
+               offsetof(PectinMetalReflection, element_array) == 64 && offsetof(PectinMetalReflection, length) == 72 &&
+               offsetof(PectinMetalReflection, stride) == 80, "Metal argument reflection");
+
+PectinMetalRecord pectin_metal_argument_field(const PectinMetalReflection *, id root, size_t length, size_t base,
+                                              size_t index, size_t size);
+#endif

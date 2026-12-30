@@ -30,6 +30,7 @@ DEVICE_SRCS = [
     "src/draw_ffi.rs",
     "src/encoder.rs",
     "src/encoder_ffi.rs",
+    "src/encoder_ffi/reflection.rs",
     "src/fragment.rs",
     "src/heap.rs",
     "src/heap_ffi.rs",

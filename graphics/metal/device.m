@@ -5256,6 +5256,7 @@ PECTIN_RESOLVE_FALLBACK
 - (NSUInteger)bufferAlignment;
 @end
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* How many argument ids a struct or an array takes. */
 static NSUInteger argument_array_ids(id array);
 static NSUInteger argument_struct_ids(id type) {
@@ -5288,19 +5289,10 @@ static NSUInteger argument_type_offset(id type, NSUInteger index) {
         offset += [member offset];
         type = [member structType];
         for (id array = [member arrayType]; array; array = [array elementArrayType]) {
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-            const NSUInteger ids = argument_element_ids(array);
-            const PectinMetalArrayElement next = pectin_metal_array_element(index, ids, [array arrayLength]);
-            if (next.element == SIZE_MAX) return SIZE_MAX;
-            index = next.index;
-            const NSUInteger stride = [array stride] ? [array stride] : sizeof(uint64_t);
-            offset = pectin_metal_argument_offset(offset, next.element, stride, true);
-#else
             const NSUInteger ids = argument_element_ids(array), element = ids ? index / ids : SIZE_MAX;
             if (element >= [array arrayLength]) return SIZE_MAX;
             index %= ids;
             offset += element * ([array stride] ? [array stride] : sizeof(uint64_t));   /* Metal gives resources no stride */
-#endif
             type = [array elementStructType];
         }
         if (!type) return index ? SIZE_MAX : offset;
@@ -5315,6 +5307,33 @@ static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger ind
                                   argument_type_offset(encoder->_type, index), size);
     return buffer ? pectin_argument_slot(buffer->_contents, buffer->_length, encoder->_argOff, index) : NULL;
 }
+#else
+static id argument_members(id type) { return [type members]; }
+static size_t argument_count(id members) { return [members count]; }
+static id argument_member(id members, size_t index) { return [members objectAtIndexedSubscript:index]; }
+static size_t argument_index(id member) { return [member argumentIndex]; }
+static size_t argument_offset(id member) { return [member offset]; }
+static id argument_structure(id member) { return [member structType]; }
+static id argument_array(id member) { return [member arrayType]; }
+static id argument_element_structure(id array) { return [array elementStructType]; }
+static id argument_element_array(id array) { return [array elementArrayType]; }
+static size_t argument_length(id array) { return [array arrayLength]; }
+static size_t argument_stride(id array) { return [array stride]; }
+
+static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger index, size_t size) {
+    static const PectinMetalReflection reflection = {
+        .members = argument_members, .count = argument_count, .member = argument_member,
+        .index = argument_index, .offset = argument_offset, .structure = argument_structure, .array = argument_array,
+        .element_structure = argument_element_structure, .element_array = argument_element_array,
+        .length = argument_length, .stride = argument_stride,
+    };
+    PectinV3DBuffer *buffer = encoder->_argBuf;
+    if (!buffer) return NULL;
+    const PectinMetalRecord field = pectin_metal_argument_field(&reflection, encoder->_type, buffer->_length,
+                                                                encoder->_argOff, index, size);
+    return buffer->_contents && field.valid ? (uint8_t *)buffer->_contents + field.offset : NULL;
+}
+#endif
 
 @implementation PectinV3DArgumentEncoder
 PECTIN_RESOLVE_FALLBACK
