@@ -426,8 +426,9 @@ struct pectin_scalar {
    uint32_t component;
 };
 
-extern bool pectin_half_convert(nir_alu_instr *alu, const char *name, uint32_t components, bool compared);
-extern uint32_t pectin_half_width(const char *name);
+_Static_assert(sizeof(struct pectin_scalar) == 16 && _Alignof(struct pectin_scalar) == 8 &&
+               offsetof(struct pectin_scalar, def) == 0 && offsetof(struct pectin_scalar, component) == 8,
+               "pectin_scalar");
 
 struct pectin_scalar
 pectin_half_component(nir_alu_instr *alu, uint32_t component)
@@ -480,6 +481,10 @@ pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
    return NULL;
 }
 
+#if 0 /* Mesa calls the Rust instruction and width callbacks directly. */
+extern bool pectin_half_convert(nir_alu_instr *alu, const char *name, uint32_t components, bool compared);
+extern uint32_t pectin_half_width(const char *name);
+
 static bool
 mark_exact(nir_builder *b, nir_instr *instruction, void *compared)
 {
@@ -507,6 +512,46 @@ half_alu_width(const nir_instr *instr, void *data)
       if (nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float && alu->src[i].src.ssa->bit_size == 16)
          return pectin_half_width(info->name);
    return 0;
+}
+
+#endif
+
+nir_alu_instr *
+pectin_half_conversion(nir_instr *instr, const char **name, uint32_t *components, uint32_t *bits, bool *exact)
+{
+   if (instr->type != nir_instr_type_alu)
+      return NULL;
+   nir_alu_instr *alu = nir_instr_as_alu(instr);
+   const nir_op_info *info = &nir_op_infos[alu->op];
+   *name = info->name;
+   *components = alu->def.num_components;
+   *bits = info->num_inputs ? alu->src[0].src.ssa->bit_size : 0;
+   *exact = nir_alu_instr_is_exact(alu);
+   return alu;
+}
+
+void
+pectin_half_set_exact(nir_alu_instr *alu)
+{
+   alu->fp_math_ctrl |= nir_op_valid_fp_math_ctrl(alu->op, nir_fp_exact);
+}
+
+/* The first byte describes the result and the remaining bytes describe
+ * source operands in order. The caller clears unused and non-float slots. */
+_Static_assert(NIR_ALU_MAX_INPUTS == 16, "Rust width callback operand count");
+const char *
+pectin_float_widths(const nir_instr *instr, uint8_t widths[1 + NIR_ALU_MAX_INPUTS])
+{
+   if (instr->type != nir_instr_type_alu)
+      return NULL;
+   const nir_alu_instr *alu = nir_instr_as_alu(instr);
+   const nir_op_info *info = &nir_op_infos[alu->op];
+   if (nir_alu_type_get_base_type(info->output_type) == nir_type_float)
+      widths[0] = alu->def.bit_size;
+   for (unsigned i = 0; i < info->num_inputs; i++)
+      if (nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float)
+         widths[i + 1] = alu->src[i].src.ssa->bit_size;
+   return info->name;
 }
 
 static unsigned
@@ -607,9 +652,23 @@ PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
 PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
+#if 0 /* Rust supplies the callbacks and preserves the two pass contexts. */
 PASS(half, nir_shader_instructions_pass, mark_exact, nir_metadata_all, NULL)
 PASS(widen, nir_lower_bit_size, half_alu_width, NULL)
 PASS(compared, nir_shader_instructions_pass, mark_exact, nir_metadata_all, s)
+#else
+void
+pectin_nir_half(nir_shader *s, nir_instr_pass_cb mark_exact, void *compared)
+{
+   NIR_PASS(_, s, nir_shader_instructions_pass, mark_exact, nir_metadata_all, compared);
+}
+
+void
+pectin_nir_widen(nir_shader *s, nir_lower_bit_size_callback half_alu_width)
+{
+   NIR_PASS(_, s, nir_lower_bit_size, half_alu_width, NULL);
+}
+#endif
 PASS(sample_mask, nir_shader_intrinsics_pass, lower_single_sample_mask, nir_metadata_control_flow, NULL)
 PASS(alpha, nir_shader_intrinsics_pass, lower_alpha_to_one, nir_metadata_control_flow, NULL)
 PASS(group_base, nir_shader_intrinsics_pass, add_group_base, nir_metadata_control_flow, NULL)

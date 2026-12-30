@@ -29,6 +29,8 @@ struct Input {
 }
 
 const _: () = {
+    assert!(size_of::<Scalar>() == 16 && align_of::<Scalar>() == 8);
+    assert!(offset_of!(Scalar, def) == 0 && offset_of!(Scalar, component) == 8);
     assert!(size_of::<Input>() == 24 && align_of::<Input>() == 4);
     assert!(offset_of!(Input, location) == 0 && offset_of!(Input, driver) == 4);
     assert!(offset_of!(Input, fraction) == 8 && offset_of!(Input, length) == 12);
@@ -60,9 +62,24 @@ unsafe extern "C" {
     fn pectin_nir_locations(nir: *mut c_void);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
-    fn pectin_nir_half(nir: *mut c_void);
-    fn pectin_nir_widen(nir: *mut c_void);
-    fn pectin_nir_compared(nir: *mut c_void);
+    fn pectin_nir_half(
+        nir: *mut c_void,
+        callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
+        compared: *mut c_void,
+    );
+    fn pectin_nir_widen(
+        nir: *mut c_void,
+        callback: unsafe extern "C" fn(*const c_void, *mut c_void) -> u32,
+    );
+    fn pectin_half_conversion(
+        instruction: *mut c_void,
+        name: *mut *const c_char,
+        components: *mut u32,
+        bits: *mut u32,
+        exact: *mut bool,
+    ) -> *mut c_void;
+    fn pectin_half_set_exact(alu: *mut c_void);
+    fn pectin_float_widths(instruction: *const c_void, widths: *mut u8) -> *const c_char;
     fn pectin_nir_gather(nir: *mut c_void);
     fn pectin_nir_samples(nir: *mut c_void, msaa: bool);
     fn pectin_nir_sample_mask(nir: *mut c_void);
@@ -171,37 +188,63 @@ impl Alu<'_> {
 }
 
 /// # Safety
-/// mark_exact supplies a live ALU instruction with the given component count
-/// and a terminated opcode name. Its shader stays unchanged until return.
-// SAFETY: Private callback of the matching NIR bridge.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_half_convert(
-    alu: *mut c_void,
-    name: *const c_char,
-    components: u32,
-    compared: bool,
+/// Mesa's nir_instr_pass_cb lends the current instruction exclusively
+/// while its operands and use lists are stable. A non-null context marks
+/// the second traversal, which runs after lowering half operations.
+unsafe extern "C" fn mark_exact(
+    _builder: *mut c_void,
+    instruction: *mut c_void,
+    compared: *mut c_void,
 ) -> bool {
+    let (mut name, mut components, mut bits, mut exact) = (null(), 0, 0, false);
+    // SAFETY: The accessor checks the NIR tag before reading any ALU fields.
+    let alu = unsafe {
+        pectin_half_conversion(
+            instruction,
+            &mut name,
+            &mut components,
+            &mut bits,
+            &mut exact,
+        )
+    };
+    if alu.is_null() || exact || bits != 32 {
+        return false;
+    }
     // SAFETY: Mesa's opcode table owns the immutable name.
     let op = unsafe { CStr::from_ptr(name) }.to_bytes();
+    let compared = !compared.is_null();
     if !matches!(op, b"f2f16" | b"f2f16_rtne") && (compared || op != b"f2f16_rtz") {
         return false;
     }
-    if compared {
-        return Alu(alu, PhantomData)
+    let convert = if compared {
+        Alu(alu, PhantomData)
             .uses()
-            .any(|(user, op)| op == b"f2f32" && user.compared(0));
+            .any(|(user, op)| op == b"f2f32" && user.compared(0))
+    } else {
+        (0..components).any(|i| {
+            // SAFETY: All three conversion ops have a scalar source per component.
+            !unsafe { already_half(pectin_half_component(alu, i), 0) }
+        })
+    };
+    if convert {
+        // SAFETY: The read-only walk is complete. Update just the valid
+        // floating-point control bits of this live instruction.
+        unsafe { pectin_half_set_exact(alu) };
     }
-    (0..components).any(|i| {
-        // SAFETY: All three conversion ops have a scalar source per component.
-        !unsafe { already_half(pectin_half_component(alu, i), 0) }
-    })
+    convert
 }
 
 /// # Safety
-/// The name must identify a live NIR opcode with a half input or result.
-// SAFETY: Private callback of half_alu_width.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_half_width(name: *const c_char) -> u32 {
+/// Mesa's nir_lower_bit_size_callback lends a live, read-only instruction
+/// and its operands until the width decision returns.
+unsafe extern "C" fn half_alu_width(instruction: *const c_void, _data: *mut c_void) -> u32 {
+    let mut widths = [0; 17];
+    // SAFETY: The adapter checks the instruction tag and fills at most
+    // one result and NIR_ALU_MAX_INPUTS (16) source widths.
+    let name = unsafe { pectin_float_widths(instruction, widths.as_mut_ptr()) };
+    if name.is_null() || !widths.contains(&16) {
+        return 0;
+    }
     // Keep V3D 7.1's seven native operations plus moves and conversions.
     // SAFETY: The NIR bridge supplies a static, terminated opcode name.
     match unsafe { CStr::from_ptr(name) }.to_bytes() {
@@ -355,9 +398,9 @@ impl Nir {
         // optimization and info passes operate on the same exclusive root.
         unsafe {
             pectin_nir_scalar(s);
-            pectin_nir_half(s);
-            pectin_nir_widen(s);
-            pectin_nir_compared(s);
+            pectin_nir_half(s, mark_exact, null_mut());
+            pectin_nir_widen(s, half_alu_width);
+            pectin_nir_half(s, mark_exact, s);
             v3d_optimize_nir(null_mut(), s);
             pectin_nir_gather(s);
         }
