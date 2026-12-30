@@ -14,3 +14,5 @@ pectin-graphics-v3d = { path = "../graphics-v3d" }
 [features]
 # Standalone C workloads compare individual operations with their retained implementations.
 comparison = ["pectin-graphics-v3d/compositor-test"]
+# The shared-job fixture uses the complete renderer with native registration.
+compiler-test = []

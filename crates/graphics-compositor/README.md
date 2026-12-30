@@ -164,7 +164,9 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
 native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
-consumes them. The damage and end-to-end compositor workloads continue to link the production archive.
+consumes them. The damage fixture uses it to call the region operation directly. The end-to-end compositor
+workload links the production archive. The shared-job fixture uses the compiler comparison archive, which
+enables `compiler-test` on the full renderer for the native `mfws_call` registration hook.
 
 ## Comparison sources
 
@@ -172,7 +174,7 @@ The production library and shared-job workload compile [`compositor_abi.c`](nati
 The [failure](../../tests/graphics/test_compositor_failures.c) and [shader](../../tests/graphics/test_color_nir.c)
 fixtures still include the original [`mfws.c`](../../graphics/compositor/mfws.c) with
 `PECTIN_COMPOSITOR_COMPARISON`. The Metal freshness check and installer source key follow the production
-adapter. Both builds retain the original public WindowServer ABI.
+adapter. The original WindowServer declarations and implementations remain at their upstream paths.
 
 The Metal freshness check tracks every Rust file under `src/`. Adapters used only by the C comparisons moved
 to [`comparison/`](comparison/mod.rs). In files shared with production, only the individual comparison entries

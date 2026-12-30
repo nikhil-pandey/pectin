@@ -16,4 +16,4 @@ crate-type = ["staticlib"]
 
 [features]
 # Individual operations and geometry callbacks for standalone C comparisons.
-comparison = ["pectin-graphics-v3d/compiler-test"]
+comparison = ["pectin-graphics-v3d/compiler-test", "pectin-graphics-compositor/compiler-test"]

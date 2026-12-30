@@ -281,7 +281,7 @@ cc_test(
     local_defines = ["PECTIN_RUST_COMPOSITOR_DAMAGE"],
     visibility = ["//crates/graphics-compositor:__pkg__"],
     deps = [
-        "//crates/graphics-compositor",
+        "//crates/graphics-compositor:comparison",
         "//tests/graphics/stream:stream_abi",
     ],
 )

@@ -39,7 +39,7 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 # Repeat the same scanout damage sequence through the plug-in's locked Rust adapter.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
-    libmfv3d_standalone.a -o damage_rust
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o damage_rust
 ./damage_rust
 # Repeat the same fixed-function pass and packet checks with the plug-in's grid.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \

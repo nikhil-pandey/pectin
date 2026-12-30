@@ -22,9 +22,10 @@ unsafe extern "C" fn pectin_damage_break(table: &mut Damage, id: u32) {
     table.invalidate(id);
 }
 
+#[cfg(feature = "comparison")]
 /// # Safety
 /// Exclusively lend the initialized table under gRvSdLock.
-// SAFETY: Unique export matching damage.h.
+// SAFETY: Unique export for the standalone damage fixture.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_damage_region(
     table: &mut Damage,

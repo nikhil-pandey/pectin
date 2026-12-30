@@ -111,6 +111,7 @@ rust_static_library(
         name = name,
         testonly = comparison,
         srcs = COMPOSITOR_SRCS,
+        crate_features = ["compiler-test"] if comparison else [],
         crate_name = "pectin_graphics_compositor",
         edition = "2024",
         deps = ["//crates/graphics-v3d:" + name],
