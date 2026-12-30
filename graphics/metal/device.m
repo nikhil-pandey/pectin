@@ -1612,14 +1612,20 @@ static inline uint32_t pectin_tex_ensure_gpu_va(PectinV3DTexture *tex) {
 
 #ifndef PECTIN_METAL_RENDER_REFERENCE
 _Static_assert(RV_MAX_LEVELS == 15 && MFCS_MAX_LEVELS == RV_MAX_LEVELS, "Metal mip arrays");
+_Static_assert(sizeof(struct mfcs_texture) == 184 && _Alignof(struct mfcs_texture) == 8 &&
+               offsetof(struct mfcs_texture, handle) == 0 && offsetof(struct mfcs_texture, va) == 4 &&
+               offsetof(struct mfcs_texture, offset) == 8 && offsetof(struct mfcs_texture, width) == 12 &&
+               offsetof(struct mfcs_texture, height) == 16 && offsetof(struct mfcs_texture, pitch) == 20 &&
+               offsetof(struct mfcs_texture, pixel_format) == 24 && offsetof(struct mfcs_texture, swizzle) == 28 &&
+               offsetof(struct mfcs_texture, kind) == 32 && offsetof(struct mfcs_texture, layers) == 36 &&
+               offsetof(struct mfcs_texture, levels) == 40 && offsetof(struct mfcs_texture, level_offset) == 44 &&
+               offsetof(struct mfcs_texture, level_pitch) == 104 && offsetof(struct mfcs_texture, gen) == 168 &&
+               offsetof(struct mfcs_texture, gpu_clean) == 176 && offsetof(struct mfcs_texture, no_post_sync) == 177 &&
+               offsetof(struct mfcs_texture, owned_bo) == 178 && offsetof(struct mfcs_texture, surface_id) == 180,
+               "Metal compiler texture");
 static PectinMipStorage rv_mip_storage(PectinV3DTexture *t) {
     return (PectinMipStorage){ t->_contents, t->_pitch, t->_width, t->_height, t->_rvLevels,
                                &t->_rvLvlOff, &t->_rvLvlPitch };
-}
-
-static void rv_bind_mips(struct mfcs_texture *mt, PectinV3DTexture *t) {
-    pectin_metal_bind_mips(rv_mip_storage(t), mt->offset, mt->pitch, &mt->levels,
-                           &mt->level_offset, &mt->level_pitch);
 }
 #endif
 
@@ -4399,11 +4405,13 @@ static BOOL rv_owned_buffer(PectinV3DBuffer *b) {
     return b && pectin_metal_owned_buffer(rv_buffer_backing(b));
 }
 #endif
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static BOOL rv_owned_texture(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
     return root && root->_ownedBoMap && root->_boHandle && root->_boHandle == t->_boHandle &&
            !root->_iosurface && !root->_parentBuf;
 }
+#endif
 static BOOL rv_buf_gpu(PectinV3DBuffer *b, uint32_t *handle, uint32_t *va) {
     *handle = 0; *va = 0;
     if (!b) return NO;
@@ -4511,6 +4519,49 @@ static NSUInteger rv_tex_gpu_offset(PectinV3DTexture *t) {
         return (NSUInteger)((uint8_t *)t->_contents - (uint8_t *)IOSurfaceGetBaseAddress(t->_iosurface));
     return t->_rvViewBaseOff;
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(RV_TEX_3D == 4 && MFCS_TEX_3D == 4, "Metal volume texture");
+
+// The encoder owns a zeroed slot. Mapping may enter the renderer, as can
+// the compute-only mirror upload between mapping and metadata binding.
+static void rv_map_texture(struct mfcs_texture *mt, PectinV3DTexture *t, struct rv_mirror_set *mir) {
+    if (t->_parentBuf) {
+        uint32_t bh = 0, bva = 0;
+        if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(mir, t->_parentBuf);
+        mt->handle = bh;
+        mt->va = bva;
+        mt->offset = (uint32_t)t->_rvViewBaseOff;
+    } else {
+        (void)pectin_tex_ensure_gpu_va(t);
+        mt->handle = t->_boHandle;
+        mt->va = t->_gpuVa;
+        mt->offset = (uint32_t)rv_tex_gpu_offset(t);
+    }
+}
+
+static bool rv_bind_texture(struct mfcs_texture *mt, PectinV3DTexture *t, bool compute, bool mirrored) {
+    PectinTextureView view = {
+        .storage = rv_mip_storage(t), .parent_offset = t->_parentBufOff, .pixel = t->_pixelFormat,
+        .depth = t->_rvDepth, .images = t->_rvImgs, .alpha_pitch = t->_alphaPitch, .alpha = t->_alphaContents,
+        .swizzle = t->_rvSwizzle, .kind = t->_rvKind, .parent = t->_parentBuf != nil,
+        .imported = t->_iosurface != NULL, .window_server = gIsWindowServer,
+        .compute = compute, .mirrored = mirrored,
+    };
+    view.surface_id = rv_ws_surface_id(t);
+    if (!mirrored && !view.parent) {
+        // Generation and clean-state queries can each refresh the IOSurface
+        // seed. Preserve both reads with the ownership snapshot in between.
+        view.generation = rv_tex_gen(t);
+        PectinV3DTexture *root = rv_tex_root(t);
+        view.root_owned = root->_ownedBoMap != 0;
+        view.root_handle = root->_boHandle;
+        view.root_buffer = root->_parentBuf != nil;
+        view.root_imported = root->_iosurface != NULL;
+        view.clean = rv_tex_is_gpu_clean(t) != 0;
+    }
+    return pectin_metal_bind_texture(&view, mt);
+}
+#endif
 /* An attachment made from a buffer lives in that buffer's mirror. */
 static void rv_attachment_writeback(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
@@ -6834,6 +6885,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
             if (!t) goto fail;
         }
         struct mfcs_texture *mt = &b->textures[i];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         if (t->_parentBuf) {
             uint32_t bh = 0, bva = 0;
             if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(&mir, t->_parentBuf);
@@ -6847,12 +6899,16 @@ PECTIN_APP_FALLBACK("compute command encoder")
             mt->offset = (uint32_t)rv_tex_gpu_offset(t);
         }
         if (!mt->va) mt->handle = 0;
+#else
+        rv_map_texture(mt, t, &mir);
+#endif
         if (!mt->va && rv_cs_tex_mirror(mt, t)) texMir |= 1u << i;
         if (!mt->va) {
             snprintf(emsg, sizeof(emsg), "texture %d (%lux%lu pf %lu) has no GPU memory", i, (unsigned long)t->_width,
                      (unsigned long)t->_height, (unsigned long)t->_pixelFormat);
             goto fail;
         }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         mt->width = (uint32_t)t->_width;
         mt->height = (uint32_t)t->_height;
         mt->pitch = (uint32_t)t->_pitch;
@@ -6867,9 +6923,6 @@ PECTIN_APP_FALLBACK("compute command encoder")
             mt->gpu_clean = (uint8_t)rv_tex_is_gpu_clean(t);
             mt->no_post_sync = gIsWindowServer ? 1 : 0;
         }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-        if (!(texMir & (1u << i))) rv_bind_mips(mt, t);
-#else
         if (t->_rvLevels > 1 && !(texMir & (1u << i))) {
             mt->levels = (uint32_t)t->_rvLevels;
             mt->level_offset[0] = mt->offset;
@@ -6879,7 +6932,6 @@ PECTIN_APP_FALLBACK("compute command encoder")
                 mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
             }
         }
-#endif
         if (t->_pixelFormat == 543u) {
             if (!t->_alphaContents) {
                 snprintf(emsg, sizeof(emsg), "texture %d (pf 543) is not over an x420 surface", i);
@@ -6889,6 +6941,12 @@ PECTIN_APP_FALLBACK("compute command encoder")
             mt->level_offset[1] = mt->offset + (uint32_t)((const uint8_t *)t->_alphaContents - (const uint8_t *)t->_contents);
             mt->level_pitch[1] = (uint32_t)t->_alphaPitch;
         }
+#else
+        if (!rv_bind_texture(mt, t, true, (texMir & (1u << i)) != 0)) {
+            snprintf(emsg, sizeof(emsg), "texture %d (pf 543) is not over an x420 surface", i);
+            goto fail;
+        }
+#endif
         rv_bind_zs_plane(mt, t);
     }
     if (mfcs_pipeline_reads_addresses((struct mfcs_pipeline *)_pso->_mfcs)) {
@@ -10098,6 +10156,7 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
     if (!obj || !pectin_is_cls(obj, "PectinV3DTexture")) return;
     PectinV3DTexture *t = (PectinV3DTexture *)obj;
     if (t->_rvDecoded) t = t->_rvDecoded;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (t->_parentBuf) {
         uint32_t bh = 0, bva = 0;
         if (rv_buf_gpu(t->_parentBuf, &bh, &bva)) rv_mirror_note(mir, t->_parentBuf);
@@ -10129,9 +10188,6 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
         mt->no_post_sync = gIsWindowServer ? 1 : 0;
     }
     /* a mipmapped texture's levels live in its own BO after level 0 */
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-    if (!t->_parentBuf && !t->_iosurface && t->_boHandle) rv_bind_mips(mt, t);
-#else
     if (t->_rvLevels > 1 && !t->_parentBuf && !t->_iosurface && t->_boHandle) {
         mt->levels = (uint32_t)t->_rvLevels;
         mt->level_offset[0] = mt->offset;
@@ -10141,6 +10197,9 @@ static void rv_app_tex(struct mfcs_texture *mt, id obj, struct rv_mirror_set *mi
             mt->level_pitch[l] = (uint32_t)t->_rvLvlPitch[l];
         }
     }
+#else
+    rv_map_texture(mt, t, mir);
+    (void)rv_bind_texture(mt, t, false, false);
 #endif
 }
 

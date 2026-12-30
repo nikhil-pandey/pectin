@@ -50,23 +50,16 @@ impl Storage<'_> {
     }
 
     // AIR bindings describe the BO directly, even without a CPU mapping.
-    pub(crate) fn bind(
-        &self,
-        base: u32,
-        pitch: u32,
-        levels: &mut MaybeUninit<u32>,
-        offsets: &mut [MaybeUninit<u32>; MAX_LEVELS],
-        pitches: &mut [MaybeUninit<u32>; MAX_LEVELS],
-    ) {
+    fn bind(&self, image: &mut Binding) {
         if self.levels <= 1 {
             return;
         }
-        levels.write(self.levels as u32);
-        offsets[0].write(base);
-        pitches[0].write(pitch);
+        image.levels = self.levels as u32;
+        image.level_offset[0] = image.offset;
+        image.level_pitch[0] = image.pitch;
         for index in 1..self.levels.min(MAX_LEVELS) {
-            offsets[index].write(base.wrapping_add(self.offsets[index] as u32));
-            pitches[index].write(self.pitches[index] as u32);
+            image.level_offset[index] = image.offset.wrapping_add(self.offsets[index] as u32);
+            image.level_pitch[index] = self.pitches[index] as u32;
         }
     }
 
@@ -92,6 +85,109 @@ impl Storage<'_> {
             result.mix = mix;
         }
         result
+    }
+}
+
+// The compiler's mfcs_texture. The native mapper supplies the selected
+// handle, GPU address and offset within the underlying image.
+#[repr(C)]
+pub(crate) struct Binding {
+    pub handle: u32,
+    pub va: u32,
+    pub offset: u32,
+    pub width: u32,
+    pub height: u32,
+    pub pitch: u32,
+    pub pixel_format: u32,
+    pub swizzle: u32,
+    pub kind: u8,
+    pub layers: u32,
+    pub levels: u32,
+    pub level_offset: [u32; MAX_LEVELS],
+    pub level_pitch: [u32; MAX_LEVELS],
+    pub generation: u64,
+    pub gpu_clean: u8,
+    pub no_post_sync: u8,
+    pub owned_bo: u8,
+    pub surface_id: u32,
+}
+
+#[repr(C)]
+pub(crate) struct View<'a> {
+    pub storage: Storage<'a>,
+    pub parent_offset: usize,
+    pub pixel: usize,
+    pub depth: usize,
+    pub images: usize,
+    pub alpha_pitch: usize,
+    pub alpha: *const u8,
+    pub generation: u64,
+    pub root_handle: u32,
+    pub swizzle: u32,
+    pub surface_id: u32,
+    pub kind: u8,
+    pub parent: bool,
+    pub imported: bool,
+    pub root_owned: bool,
+    pub root_buffer: bool,
+    pub root_imported: bool,
+    pub clean: bool,
+    pub window_server: bool,
+    pub compute: bool,
+    pub mirrored: bool,
+}
+
+impl View<'_> {
+    // Compute may bind a host mirror and requires the second plane of x420.
+    // Render keeps the original attachment layout for depth/stencil setup.
+    pub(crate) fn bind(&self, image: &mut Binding) -> bool {
+        let handle = image.handle;
+        if image.va == 0 {
+            image.handle = 0;
+        }
+        if self.parent {
+            image.offset = image.offset.wrapping_add(self.parent_offset as u32);
+        }
+        image.width = self.storage.width as u32;
+        image.height = self.storage.height as u32;
+        image.pitch = self.storage.pitch as u32;
+        image.pixel_format = self.pixel as u32;
+        image.surface_id = self.surface_id;
+        image.swizzle = self.swizzle;
+        image.kind = self.kind;
+        let images = if self.kind == 4 {
+            self.depth
+        } else {
+            self.images
+        };
+        image.layers = images.max(1) as u32;
+        if !self.mirrored && !self.parent {
+            image.generation = self.generation;
+            image.owned_bo = u8::from(
+                self.root_owned
+                    && self.root_handle != 0
+                    && self.root_handle == handle
+                    && !self.root_imported
+                    && !self.root_buffer,
+            );
+            image.gpu_clean = u8::from(self.clean);
+            image.no_post_sync = u8::from(self.window_server);
+        }
+        // The render path checks the texture's BO before masking a missing
+        // GPU address. Compute includes imported and buffer-backed chains.
+        if !self.mirrored && (self.compute || (!self.parent && !self.imported && handle != 0)) {
+            self.storage.bind(image);
+        }
+        if self.compute && self.pixel == 543 {
+            if self.alpha.is_null() {
+                return false;
+            }
+            let delta = self.alpha.addr().wrapping_sub(self.storage.base.addr());
+            image.levels = 2;
+            image.level_offset[1] = image.offset.wrapping_add(delta as u32);
+            image.level_pitch[1] = self.alpha_pitch as u32;
+        }
+        true
     }
 }
 

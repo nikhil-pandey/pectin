@@ -5,9 +5,9 @@
 )]
 
 use crate::sampling::{
-    Filter, Level, Samples, Sampling, Source, Storage, SurfaceLevels, Texture, Vertex,
+    Binding, Filter, Level, Samples, Sampling, Source, Storage, SurfaceLevels, Texture, Vertex,
+    View,
 };
-use crate::texture::MAX_LEVELS;
 use core::mem::{MaybeUninit, offset_of};
 
 const _: () = {
@@ -16,6 +16,28 @@ const _: () = {
     assert!(offset_of!(Storage, width) == 16 && offset_of!(Storage, height) == 24);
     assert!(offset_of!(Storage, levels) == 32 && offset_of!(Storage, offsets) == 40);
     assert!(offset_of!(Storage, pitches) == 48);
+    assert!(size_of::<Binding>() == 184 && align_of::<Binding>() == 8);
+    assert!(offset_of!(Binding, handle) == 0 && offset_of!(Binding, va) == 4);
+    assert!(offset_of!(Binding, offset) == 8 && offset_of!(Binding, width) == 12);
+    assert!(offset_of!(Binding, height) == 16 && offset_of!(Binding, pitch) == 20);
+    assert!(offset_of!(Binding, pixel_format) == 24 && offset_of!(Binding, swizzle) == 28);
+    assert!(offset_of!(Binding, kind) == 32 && offset_of!(Binding, layers) == 36);
+    assert!(offset_of!(Binding, levels) == 40 && offset_of!(Binding, level_offset) == 44);
+    assert!(offset_of!(Binding, level_pitch) == 104 && offset_of!(Binding, generation) == 168);
+    assert!(offset_of!(Binding, gpu_clean) == 176 && offset_of!(Binding, no_post_sync) == 177);
+    assert!(offset_of!(Binding, owned_bo) == 178 && offset_of!(Binding, surface_id) == 180);
+    assert!(size_of::<View>() == 136 && align_of::<View>() == 8);
+    assert!(offset_of!(View, storage) == 0 && offset_of!(View, parent_offset) == 56);
+    assert!(offset_of!(View, pixel) == 64 && offset_of!(View, depth) == 72);
+    assert!(offset_of!(View, images) == 80 && offset_of!(View, alpha_pitch) == 88);
+    assert!(offset_of!(View, alpha) == 96 && offset_of!(View, generation) == 104);
+    assert!(offset_of!(View, root_handle) == 112 && offset_of!(View, swizzle) == 116);
+    assert!(offset_of!(View, surface_id) == 120 && offset_of!(View, kind) == 124);
+    assert!(offset_of!(View, parent) == 125 && offset_of!(View, imported) == 126);
+    assert!(offset_of!(View, root_owned) == 127 && offset_of!(View, root_buffer) == 128);
+    assert!(offset_of!(View, root_imported) == 129 && offset_of!(View, clean) == 130);
+    assert!(offset_of!(View, window_server) == 131 && offset_of!(View, compute) == 132);
+    assert!(offset_of!(View, mirrored) == 133);
     assert!(size_of::<Level>() == 32 && align_of::<Level>() == 8);
     assert!(offset_of!(Level, offset) == 0 && offset_of!(Level, pitch) == 8);
     assert!(offset_of!(Level, width) == 16 && offset_of!(Level, height) == 24);
@@ -73,18 +95,14 @@ extern "C" fn pectin_metal_level(
     true
 }
 
-// SAFETY: Unique native/sampling.h entry with separate, exclusive AIR
-// descriptor fields. Only the selected prefix of each array is written.
+/// # Safety
+/// Lend the zero-initialized compiler record with the native mapping filled
+/// in. Keep the retained view and both immutable mip tables live and disjoint
+/// from the record. No pixel address is dereferenced or retained.
+// SAFETY: Sole native/sampling.h entry for both AIR binding paths.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_bind_mips(
-    storage: Storage<'_>,
-    base: u32,
-    pitch: u32,
-    levels: &mut MaybeUninit<u32>,
-    offsets: &mut [MaybeUninit<u32>; MAX_LEVELS],
-    pitches: &mut [MaybeUninit<u32>; MAX_LEVELS],
-) {
-    storage.bind(base, pitch, levels, offsets, pitches)
+unsafe extern "C" fn pectin_metal_bind_texture(view: &View<'_>, image: &mut Binding) -> bool {
+    view.bind(image)
 }
 
 // SAFETY: Unique native/sampling.h entry borrowing the immutable mip tables.

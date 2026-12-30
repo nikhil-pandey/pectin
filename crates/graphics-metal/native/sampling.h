@@ -83,10 +83,37 @@ _Static_assert(sizeof(PectinWindowSamples) == 3 && _Alignof(PectinWindowSamples)
                offsetof(PectinWindowSamples, has) == 0 && offsetof(PectinWindowSamples, missing) == 2,
                "WindowServer sampled textures");
 
-// Lend disjoint exclusive output storage. Failed lookup leaves the level
-// unchanged. AIR writes the mip count and active prefix only for mip chains.
+// The native mapper sets handle, va and the view offset in a zeroed
+// compiler record. Root coherence observations follow surface lookup.
+struct mfcs_texture;
+typedef struct {
+    PectinMipStorage storage;
+    size_t parent_offset, pixel, depth, images, alpha_pitch;
+    const uint8_t *alpha;
+    uint64_t generation;
+    uint32_t root_handle, swizzle, surface_id;
+    uint8_t kind;
+    bool parent, imported, root_owned, root_buffer, root_imported, clean, window_server, compute, mirrored;
+} PectinTextureView;
+
+_Static_assert(sizeof(PectinTextureView) == 136 && _Alignof(PectinTextureView) == 8 &&
+               offsetof(PectinTextureView, storage) == 0 && offsetof(PectinTextureView, parent_offset) == 56 &&
+               offsetof(PectinTextureView, pixel) == 64 && offsetof(PectinTextureView, depth) == 72 &&
+               offsetof(PectinTextureView, images) == 80 && offsetof(PectinTextureView, alpha_pitch) == 88 &&
+               offsetof(PectinTextureView, alpha) == 96 && offsetof(PectinTextureView, generation) == 104 &&
+               offsetof(PectinTextureView, root_handle) == 112 && offsetof(PectinTextureView, swizzle) == 116 &&
+               offsetof(PectinTextureView, surface_id) == 120 && offsetof(PectinTextureView, kind) == 124 &&
+               offsetof(PectinTextureView, parent) == 125 && offsetof(PectinTextureView, imported) == 126 &&
+               offsetof(PectinTextureView, root_owned) == 127 && offsetof(PectinTextureView, root_buffer) == 128 &&
+               offsetof(PectinTextureView, root_imported) == 129 && offsetof(PectinTextureView, clean) == 130 &&
+               offsetof(PectinTextureView, window_server) == 131 && offsetof(PectinTextureView, compute) == 132 &&
+               offsetof(PectinTextureView, mirrored) == 133,
+               "Metal texture view");
+
+// False means that a compute view of format 543 lacks its x420 plane.
+bool pectin_metal_bind_texture(const PectinTextureView *, struct mfcs_texture *);
+// Failed lookup leaves the level unchanged.
 bool pectin_metal_level(PectinMipStorage, size_t, PectinMipLevel *);
-void pectin_metal_bind_mips(PectinMipStorage, uint32_t, uint32_t, uint32_t *, uint32_t (*)[15], uint32_t (*)[15]);
 PectinSurfaceLevels pectin_metal_surface_levels(PectinMipStorage, uint32_t, size_t, float);
 
 // Pass the returned sampling plan unchanged. Lend each selected source or

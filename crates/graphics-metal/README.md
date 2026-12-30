@@ -8,7 +8,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
-| `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_mips` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, paired texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, lend immutable level tables and publish surface fields |
+| `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem` and blit encoders | [Copy regions, strides and level selection](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
 | `rv_app_att_image`, `rv_app_attachment` and application pass setup | [Image selection, initial stores and resolves, sample compatibility and render area](src/attachment.rs) | Read descriptors, retain and map textures, validate resolve formats and bind backing storage |
@@ -81,10 +81,16 @@ Keep the native comparison branches until uploads, sampling, rendering and heap 
 
 The [level selector](src/sampling.rs) uses the base pitch even when a buffer or IOSurface has no mip
 table. The device lends [two immutable arrays](native/sampling.h) from the retained texture and keeps
-the pixel storage mapped. Rust offsets the CPU pointer without reading pixels. The two AIR encoders
-share a separate projection that needs only the buffer offsets and pitches. Its first level comes from
-the binding. Each later level is relative to the binding's start. WindowServer instead describes a
-pair of levels with the second offset relative to the first.
+the pixel storage mapped. Rust offsets the CPU pointer without reading pixels. For AIR, level zero uses the
+binding's offset and pitch. Each later level is relative to the binding's start. WindowServer's paired
+level description uses a second offset relative to the first.
+
+Compute and render share the [AIR binding](src/sampling.rs) for image counts, view offsets, generation,
+ownership and synchronization. Objective-C maps the buffer or texture, performs any host mirror upload and
+looks up the IOSurface identity. It reads the generation before the clean flag because each read can refresh
+the surface seed. Compute binds mip chains except on host mirrors and requires the x420 plane for format 543.
+Render binds chains only for textures with a backing handle and no parent buffer or IOSurface. It keeps
+the full attachment pitch until the shader selects a depth or stencil plane.
 
 The [draw adapter](src/sampling_ffi.rs) checks all three validity bytes before borrowing any vertex in
 a triangle. The first triangle of greatest absolute area sets the scale. Its denser axis drives both
