@@ -1102,12 +1102,17 @@ void wake_worker(DriverState &d) noexcept {
 
 bool rings_have_work(const DriverState &d) noexcept {
     platform::dsb_ld();
-    const bool rx = !__atomic_load_n(&d.rx_polled, __ATOMIC_ACQUIRE);
 #ifdef PECTIN_CPP_REFERENCE
+    const bool rx = !__atomic_load_n(&d.rx_polled, __ATOMIC_ACQUIRE);
     return (rx && (d.rx_ring[d.rx_tail].low & gem::rx_owned)) ||
            (d.tx_tail != d.tx_head && (d.tx_ring[d.tx_tail].status & gem::tx_owned));
 #else
-    if (rx && (d.rx_ring[d.rx_tail].low & gem::rx_owned)) return true;
+    {
+        // The input poller can take over the ring at a mode change.
+        platform::ScopedIoLock guard(d.rx_lock);
+        if (!__atomic_load_n(&d.rx_polled, __ATOMIC_ACQUIRE) && (d.rx_ring[d.rx_tail].low & gem::rx_owned))
+            return true;
+    }
     // Reclaim borrows tx_tail exclusively. The worker released irq_lock
     // before arming the GEM and rechecks irq_pending before sleeping.
     platform::ScopedIoLock guard(d.tx_lock);
