@@ -157,7 +157,7 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
     reflection_modules+=("$name.bc")
     compiler=("$out/lib/libmfv3d.a")
-    if [[ $name == clip || $name == config || $name == argument_buffer ]]; then
+    if [[ $name == clip || $name == config || $name == argument_buffer || $name == partial_groups ]]; then
         compiler=("$compiler_comparison" "${renderer_native[@]}")
     fi
     # This host-only executable links the local LLVM archives.

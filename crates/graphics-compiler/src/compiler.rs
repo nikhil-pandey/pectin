@@ -41,10 +41,10 @@ pub struct Plan {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Slice {
-    base: Dimensions,
-    groups: Dimensions,
-    not_first: u32,
-    not_last: u32,
+    pub(crate) base: Dimensions,
+    pub(crate) groups: Dimensions,
+    pub(crate) not_first: u32,
+    pub(crate) not_last: u32,
 }
 
 #[repr(C)]

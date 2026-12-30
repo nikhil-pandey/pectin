@@ -392,6 +392,31 @@ unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch)
 }
 
 /// # Safety
+/// Exclusively lend an initialized mf_compute_dispatch, the device and
+/// its scratch slots. Retain the pipeline, bindings and BO mappings through
+/// the synchronous dispatch. No other thread may reuse the descriptor.
+#[cfg(not(test))]
+pub unsafe fn run_slice(
+    device: *mut c_void,
+    dispatch: *mut c_void,
+    base: [u32; 3],
+    groups: [u32; 3],
+    not_first: bool,
+    not_last: bool,
+) -> bool {
+    let raw = dispatch.cast::<Dispatch>();
+    // SAFETY: The compiler owns these writable slots and retains the
+    // complete dispatch descriptor until the backend returns.
+    unsafe {
+        (*raw).base = base;
+        (*raw).count = groups;
+        (*raw).not_first = not_first;
+        (*raw).not_last = not_last;
+        dispatch_job(device.cast(), raw)
+    }
+}
+
+/// # Safety
 /// Lend a live device and matching pipeline and bindings through the
 /// synchronous dispatch. Serialize access to the device scratch slots.
 unsafe fn dispatch_job(dev: *mut Device, dispatch: *const Dispatch) -> bool {

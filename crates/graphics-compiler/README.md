@@ -12,7 +12,9 @@ workloads retain their separate archives. Compiler comparisons include the mip l
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
 Failed records remain in the list so a repeat request reports the previous failure. The native cursor and
 shader clone stay under the lock. Rust selects the texture mask, runs the cleanup passes before hoisting
-and reads the resulting shared size before placing threadgroup buffers.
+and reads the resulting shared size before placing threadgroup buffers. V3D takes the clone directly from
+Rust on both success and failure. Only successfully compiled records own a pipeline to retire. The variant
+and partial-group fixtures use the comparison archive to intercept compilation and inspect the shader.
 
 Binding starts after all boxes compile. The first variant supplies the common sampler and texture fields.
 Rust computes byte spans only for storage bindings. A query-only texture contributes dimensions to the

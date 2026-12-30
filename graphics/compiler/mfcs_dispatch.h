@@ -5,7 +5,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 
+struct mf_device;
+struct mf_compute_pipeline;
+struct nir_shader;
 struct pectin_pending_ops;
 struct pectin_access;
 
@@ -162,6 +166,21 @@ struct pectin_cs_program {
    void *shader;
    const uint32_t *shared;
 };
+/* The backend takes the NIR root and borrows the other fields. Only the
+ * two shader capture fixtures substitute a compiler. */
+struct pectin_cs_target {
+   struct mf_device *device;
+   struct nir_shader *shader;
+   struct mf_compute_pipeline *output;
+   FILE *log;
+   uint32_t mask;
+   bool (*capture)(struct mf_device *, struct nir_shader *, uint32_t, struct mf_compute_pipeline *, FILE *);
+};
+_Static_assert(sizeof(struct pectin_cs_target) == 48 && _Alignof(struct pectin_cs_target) == 8 &&
+               offsetof(struct pectin_cs_target, device) == 0 && offsetof(struct pectin_cs_target, shader) == 8 &&
+               offsetof(struct pectin_cs_target, output) == 16 && offsetof(struct pectin_cs_target, log) == 24 &&
+               offsetof(struct pectin_cs_target, mask) == 32 && offsetof(struct pectin_cs_target, capture) == 40,
+               "pectin_cs_target");
 struct pectin_cs_passes;
 struct pectin_cs_cache_ops {
    pectin_cs_next_variant next;
@@ -171,6 +190,7 @@ struct pectin_cs_cache_ops {
    bool (*cleanup)(void *, uint8_t pass);
    const struct pectin_cs_analysis *analysis;
    const struct pectin_cs_passes *passes;
+   struct pectin_cs_target (*target)(void *, bool);
 };
 _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_cs_request) == 8 &&
                offsetof(struct pectin_cs_request, context) == 0 && offsetof(struct pectin_cs_request, current) == 8 &&
@@ -180,12 +200,17 @@ _Static_assert(sizeof(struct pectin_cs_request) == 40 && _Alignof(struct pectin_
 _Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
                offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
                offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 56 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 64 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
                offsetof(struct pectin_cs_cache_ops, next) == 0 && offsetof(struct pectin_cs_cache_ops, perform) == 8 &&
                offsetof(struct pectin_cs_cache_ops, describe) == 16 && offsetof(struct pectin_cs_cache_ops, apply) == 24 &&
                offsetof(struct pectin_cs_cache_ops, cleanup) == 32 && offsetof(struct pectin_cs_cache_ops, analysis) == 40 &&
-               offsetof(struct pectin_cs_cache_ops, passes) == 48, "pectin_cs_cache_ops");
+               offsetof(struct pectin_cs_cache_ops, passes) == 48 && offsetof(struct pectin_cs_cache_ops, target) == 56,
+               "pectin_cs_cache_ops");
+void pectin_cs_retire_variants(void *context, pectin_cs_next_variant next, void *device,
+                               void *(*pipeline)(void *), void (*release)(void *));
+#ifdef PECTIN_COMPILER_COMPARISON
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
+#endif
 
 bool pectin_cs_imageblock_size(uint32_t components, uint32_t bits, uint64_t offset);
 bool pectin_cs_workgroup_size(bool render, uint32_t width, uint32_t components, uint32_t bits);
@@ -271,12 +296,15 @@ struct pectin_cs_launch {
    bool uneven;
    void *context;
    pectin_cs_submit submit;
+   struct mf_device *device;
+   uint64_t (*last_us)(void);
 };
-_Static_assert(sizeof(struct pectin_cs_launch) == 88 && _Alignof(struct pectin_cs_launch) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_launch) == 104 && _Alignof(struct pectin_cs_launch) == 8 &&
                offsetof(struct pectin_cs_launch, region) == 0 && offsetof(struct pectin_cs_launch, physical) == 44 &&
                offsetof(struct pectin_cs_launch, us_per_wg) == 56 && offsetof(struct pectin_cs_launch, peak_us) == 60 &&
                offsetof(struct pectin_cs_launch, uneven) == 64 && offsetof(struct pectin_cs_launch, context) == 72 &&
-               offsetof(struct pectin_cs_launch, submit) == 80,
+               offsetof(struct pectin_cs_launch, submit) == 80 && offsetof(struct pectin_cs_launch, device) == 88 &&
+               offsetof(struct pectin_cs_launch, last_us) == 96,
                "pectin_cs_launch");
 
 /* Run compiled boxes synchronously under the compiler lock. The shadow

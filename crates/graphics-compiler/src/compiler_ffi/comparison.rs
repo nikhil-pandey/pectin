@@ -63,7 +63,19 @@ unsafe extern "C" fn pectin_test_cs_create(
 }
 
 /// # Safety
-/// Supply the synchronous submission context and callbacks required by run_box.
+/// Keep the simulated dispatch and elapsed-time callback live until
+/// submission returns. The callback cannot retain the output or unwind.
+pub(super) unsafe fn submit_slice(launch: &Launch, slice: compiler::Slice) -> Option<u64> {
+    let submit = launch.submit?;
+    let mut us = 0;
+    // SAFETY: The fixture owns its context and writes to the exclusive
+    // time slot only during this synchronous call.
+    let ok = unsafe { submit(launch.context, slice, &mut us) };
+    ok.then_some(us)
+}
+
+/// # Safety
+/// Supply the synchronous submission context and callbacks required by submit_slice.
 // SAFETY: Sole implementation of the comparison ABI in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_run(
@@ -83,10 +95,16 @@ unsafe extern "C" fn pectin_cs_run(
         peak_us,
         uneven,
         context,
-        submit,
+        submit: Some(submit),
+        device: core::ptr::null_mut(),
+        last_us: None,
     };
-    // SAFETY: The comparison keeps its simulated dispatch live until return.
-    unsafe { super::run_box(launch, |old, top| decay(old, top)) }
+    super::run_box(
+        launch,
+        // SAFETY: The comparison keeps its simulated dispatch live until return.
+        |launch, slice| unsafe { submit_slice(launch, slice) },
+        |old, top| decay(old, top),
+    )
 }
 
 /// # Safety
@@ -125,6 +143,7 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
             (
                 |step, index, read| prepare(context, step, index, read),
                 |step, index, result| (ops.finish)(context, step, index, result),
+                |launch: &Launch, slice| submit_slice(launch, slice),
             ),
             |used| (params(context, used), ()),
             |(), index| storage(context, index),

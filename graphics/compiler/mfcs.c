@@ -1754,12 +1754,26 @@ static const struct pectin_cs_analysis cs_analysis = {
    .function = cs_next_function, .access = cs_next_access, .release = ralloc_free,
 };
 
+static struct pectin_cs_target
+cs_compile_target(void *context, bool uneven)
+{
+   struct variant_context *ctx = context;
+   ctx->v->uneven = uneven;
+   return (struct pectin_cs_target){
+      .device = &g_dev, .shader = ctx->s, .output = &ctx->v->cp, .log = g_log, .mask = ctx->tex32,
+#ifdef mf_compute_compile /* The NIR and partial-group fixtures capture the clone. */
+      .capture = mf_compute_compile,
+#endif
+   };
+}
+
 static bool
-cs_compile_variant(struct variant_context *ctx, bool uneven)
+cs_report_variant(struct variant_context *ctx, bool ok)
 {
    struct variant *v = ctx->v;
    struct mfcs_pipeline *p = ctx->p;
    const struct variant_key *key = ctx->key;
+#if 0 /* The Rust cache transfers the clone to V3D before reporting. */
    nir_shader *s = ctx->s;
 #if 0 /* Validation and divergence analysis have completed in the cache driver. */
    s->info.num_textures = v->nunits;
@@ -1773,6 +1787,8 @@ cs_compile_variant(struct variant_context *ctx, bool uneven)
    mf_perf_record_setup(0, mf_perf_now_ns() - ctx->lower_start);
 #endif
    v->ok = mf_compute_compile(&g_dev, s, ctx->tex32, &v->cp, g_log);
+#endif
+   v->ok = ok;
    if (!v->ok) {
       snprintf(ctx->err, ctx->err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name,
                key->local[0], key->local[1], key->local[2]);
@@ -1822,12 +1838,13 @@ cs_cache_step(void *context, uint8_t step, uint32_t argument)
       NIR_PASS(_, ctx->s, nir_shader_instructions_pass, pack_16bit_shared_io, nir_metadata_control_flow, NULL);
       break;
    case CS_CACHE_COMPILE:
-      return cs_compile_variant(ctx, argument != 0);
+      return cs_report_variant(ctx, argument != 0);
    default: abort();
    }
    return true;
 }
 
+#if 0 /* Rust destroys successful pipelines before freeing their nodes. */
 static bool
 cs_release_step(void *context, uint8_t step, uint32_t unused)
 {
@@ -1844,9 +1861,26 @@ cs_release_step(void *context, uint8_t step, uint32_t unused)
    return true;
 }
 
+#endif
+
+static void *
+cs_variant_pipeline(void *context)
+{
+   const struct variant_context *ctx = context;
+   return &ctx->v->cp;
+}
+
+static void
+cs_free_variant(void *context)
+{
+   const struct variant_context *ctx = context;
+   free(ctx->v);
+}
+
 static const struct pectin_cs_cache_ops cs_cache_ops = {
    .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
+   .target = cs_compile_target,
 };
 
 static struct pectin_cs_request
@@ -1873,7 +1907,7 @@ static void
 cs_release_variants_locked(struct mfcs_pipeline *p)
 {
    struct variant_context ctx = {.p = p, .next = p->variants};
-   pectin_cs_release_variants(&ctx, cs_next_variant, cs_release_step);
+   pectin_cs_retire_variants(&ctx, cs_next_variant, &g_dev, cs_variant_pipeline, cs_free_variant);
 }
 
 #if 0 /* Rust now unpacks both LOD clamps and calls Mesa directly. */
@@ -1953,6 +1987,7 @@ wrap_bo(struct mf_bo *bo, uint32_t handle, uint32_t va)
    return wrap_bo_ex(bo, handle, va, ~0u, false, false);
 }
 
+#ifdef mf_compute_run /* The partial-group fixture interprets each submitted slice. */
 /* Rust owns the slice schedule. The native dispatch and its bindings stay
  * live under g_lock until this synchronous sequence of submissions ends. */
 static bool
@@ -1972,6 +2007,7 @@ cs_submit(void *context, struct pectin_cs_slice slice, uint64_t *us)
    *us = rp_last_job_us();
    return true;
 }
+#endif
 
 struct cs_submission {
    struct mfcs_pipeline *pipeline;
@@ -1998,7 +2034,10 @@ cs_select_box(void *context, uint32_t index)
    return (struct pectin_cs_launch){
       .region = job->plan->boxes[index], .physical = cs_size(v->cp.local_size),
       .us_per_wg = v->us_per_wg, .peak_us = v->peak_us, .uneven = v->uneven,
-      .context = job->dispatch, .submit = cs_submit,
+      .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
+#ifdef mf_compute_run
+      .submit = cs_submit,
+#endif
    };
 }
 

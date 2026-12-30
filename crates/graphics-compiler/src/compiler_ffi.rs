@@ -34,38 +34,63 @@ struct Launch {
     peak_us: f32,
     uneven: bool,
     context: *mut c_void,
-    submit: Submit,
+    submit: Option<Submit>,
+    device: *mut c_void,
+    last_us: Option<extern "C" fn() -> u64>,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Launch>() == 88 && align_of::<Launch>() == 8);
+    assert!(size_of::<Launch>() == 104 && align_of::<Launch>() == 8);
     assert!(offset_of!(Launch, region) == 0 && offset_of!(Launch, physical) == 44);
     assert!(offset_of!(Launch, us_per_wg) == 56 && offset_of!(Launch, peak_us) == 60);
     assert!(offset_of!(Launch, uneven) == 64 && offset_of!(Launch, context) == 72);
-    assert!(offset_of!(Launch, submit) == 80);
+    assert!(offset_of!(Launch, submit) == 80 && offset_of!(Launch, device) == 88);
+    assert!(offset_of!(Launch, last_us) == 96);
 };
 
-/// # Safety
-/// The caller must supply live, non-unwinding callbacks and a valid submission
-/// context for this call. Submit writes the elapsed microseconds on success and
-/// must not retain the time pointer. Decay must accept any two float values.
-unsafe fn run_box(launch: Launch, decay: impl FnOnce(f32, f32) -> f32) -> RunResult {
+fn run_box(
+    launch: Launch,
+    submit: impl Fn(&Launch, Slice) -> Option<u64>,
+    decay: impl FnOnce(f32, f32) -> f32,
+) -> RunResult {
     compiler::run(
         launch.region,
         launch.physical.axis,
         launch.uneven,
         launch.us_per_wg,
         launch.peak_us,
-        |slice| {
-            let mut us = 0;
-            // SAFETY: The caller guarantees a live callback and context. The time
-            // slot is aligned, exclusive and valid until this callback returns.
-            let ok = unsafe { (launch.submit)(launch.context, slice, &mut us) };
-            ok.then_some(us)
-        },
+        |slice| submit(&launch, slice),
         decay,
     )
+}
+
+/// # Safety
+/// Retain the device, compiled pipeline, bindings and exclusive dispatch
+/// descriptor through synchronous submission. The comparison submit hook
+/// may replace these with its own context. Callbacks cannot unwind, retain
+/// temporaries or reenter the compiler.
+unsafe fn submit_slice(launch: &Launch, slice: Slice) -> Option<u64> {
+    #[cfg(feature = "comparison")]
+    if launch.submit.is_some() {
+        // SAFETY: The partial-group fixture keeps its interpreter and
+        // descriptor live through the synchronous submission.
+        return unsafe { comparison::submit_slice(launch, slice) };
+    }
+    let elapsed = launch.last_us?;
+    // SAFETY: The compiler lock protects the complete descriptor
+    // and per-device scratch slots through the final slice.
+    let ok = unsafe {
+        pectin_graphics_v3d::compiler::run_slice(
+            launch.device,
+            launch.context,
+            slice.base,
+            slice.groups,
+            slice.not_first != 0,
+            slice.not_last != 0,
+        )
+    };
+    ok.then(|| elapsed())
 }
 
 /// # Safety
@@ -391,7 +416,9 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     locked,
                     plan.count,
                     (context, ops),
-                    (prepare, finish),
+                    (prepare, finish, |launch: &Launch, slice| {
+                        submit_slice(launch, slice)
+                    }),
                     upload,
                     |inputs, index| bind_storage(context, index, inputs.storage_span(index)),
                     textures,
@@ -453,9 +480,10 @@ unsafe fn dispatch_locked<R>(
     locked: Locked,
     boxes: u32,
     (context, ops): (*mut c_void, &Operations),
-    (mut prepare, finish): (
+    (mut prepare, finish, submit): (
         impl FnMut(compiler::Preparation, u32, bool) -> bool,
         impl Fn(compiler::SubmitStep, u32, RunResult),
+        impl Fn(&Launch, Slice) -> Option<u64>,
     ),
     params: impl Fn(u32) -> (u32, R),
     storage: impl Fn(&R, u32),
@@ -478,7 +506,8 @@ unsafe fn dispatch_locked<R>(
         run_box: &|index| {
             // SAFETY: The selected variant and dispatch remain live until
             // record_box, including when a slice fails to submit.
-            let result = unsafe { run_box((ops.select_box)(context, index), compiler::decay) };
+            let launch = unsafe { (ops.select_box)(context, index) };
+            let result = run_box(launch, &submit, compiler::decay);
             // SAFETY: Update this variant before another box may select it.
             unsafe { (ops.record_box)(context, index, result) };
             result
@@ -547,15 +576,58 @@ type NextVariant = unsafe extern "C" fn(*mut c_void, *mut bool) -> *const u8;
 type CacheStep = unsafe extern "C" fn(*mut c_void, Cache, u32) -> bool;
 
 /// # Safety
+/// Hold the device lock over an exclusive, acyclic list of retired variants.
+/// Each successful node lends its exclusive program through destruction.
+/// Advance before releasing the current record. Callbacks cannot reenter.
+// SAFETY: Sole implementation of pectin_cs_retire_variants in mfcs_dispatch.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_cs_retire_variants(
+    context: *mut c_void,
+    next: NextVariant,
+    device: *mut c_void,
+    pipeline: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    release: unsafe extern "C" fn(*mut c_void),
+) {
+    // SAFETY: The cursor advances before either operation. Only a successful
+    // variant owns a program and no submitted job still refers to it.
+    unsafe {
+        release_variants(context, next, |step, _| {
+            match step {
+                Cache::Destroy => pectin_graphics_v3d::compiler::release_compute_pipeline(
+                    device,
+                    pipeline(context),
+                ),
+                Cache::Free => release(context),
+                _ => unreachable!(),
+            }
+            true
+        })
+    }
+}
+
+/// # Safety
 /// Supply an exclusive cursor over the live, acyclic list. Advance before
 /// releasing the selected record. Neither callback may retain the temporary
 /// status pointer, unwind or reenter the compiler.
 // SAFETY: Sole implementation of pectin_cs_release_variants in mfcs_dispatch.h.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_release_variants(
     context: *mut c_void,
     next: NextVariant,
     perform: CacheStep,
+) {
+    // SAFETY: The fixture owns the cursor and scripted cache callbacks.
+    unsafe { release_variants(context, next, |step, serial| perform(context, step, serial)) }
+}
+
+/// # Safety
+/// Advance the exclusive cursor before dropping the current node. The
+/// caller releases each compiled program before freeing the node.
+unsafe fn release_variants(
+    context: *mut c_void,
+    next: NextVariant,
+    perform: impl FnMut(Cache, u32) -> bool,
 ) {
     pipeline::release(
         || {
@@ -565,9 +637,7 @@ unsafe extern "C" fn pectin_cs_release_variants(
             let key = unsafe { next(context, &mut compiled) };
             (!key.is_null()).then_some(compiled)
         },
-        // SAFETY: Only successfully compiled records own a hardware pipeline.
-        // Every record is freed once, after its last use.
-        |step, serial| unsafe { perform(context, step, serial) },
+        perform,
     );
 }
 

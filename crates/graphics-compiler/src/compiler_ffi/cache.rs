@@ -7,7 +7,7 @@ use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
-use pectin_graphics_v3d::compiler::{now_ns, record_setup};
+use pectin_graphics_v3d::compiler::{ComputeStage, now_ns, record_setup};
 
 type Entry = *mut c_void;
 
@@ -37,6 +37,7 @@ pub(super) struct Ops {
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
     analysis: &'static crate::coarsen_ffi::analysis::Ops,
     passes: &'static crate::coarsen_ffi::passes::Ops,
+    target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
 }
 
 const _: () = {
@@ -47,11 +48,11 @@ const _: () = {
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
     assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
-    assert!(offset_of!(Ops, passes) == 48);
+    assert!(offset_of!(Ops, passes) == 48 && offset_of!(Ops, target) == 56);
 };
 
 impl Request {
@@ -94,7 +95,10 @@ impl Request {
                         // its template before the backend consumes the shader.
                         let uneven = unsafe { ops.analysis.uneven(context, ops.cleanup) };
                         record_setup(0, now_ns().wrapping_sub(start));
-                        u32::from(uneven)
+                        // SAFETY: Only the inserted, unpublished entry can
+                        // receive this shader. Compilation takes it on every
+                        // path before the native diagnostic reads the result.
+                        u32::from(unsafe { (ops.target)(context, uneven).compile() })
                     }
                     _ => serial,
                 };
