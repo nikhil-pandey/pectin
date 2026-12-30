@@ -1103,8 +1103,16 @@ void wake_worker(DriverState &d) noexcept {
 bool rings_have_work(const DriverState &d) noexcept {
     platform::dsb_ld();
     const bool rx = !__atomic_load_n(&d.rx_polled, __ATOMIC_ACQUIRE);
+#ifdef PECTIN_CPP_REFERENCE
     return (rx && (d.rx_ring[d.rx_tail].low & gem::rx_owned)) ||
            (d.tx_tail != d.tx_head && (d.tx_ring[d.tx_tail].status & gem::tx_owned));
+#else
+    if (rx && (d.rx_ring[d.rx_tail].low & gem::rx_owned)) return true;
+    // Reclaim borrows tx_tail exclusively. The worker released irq_lock
+    // before arming the GEM and rechecks irq_pending before sleeping.
+    platform::ScopedIoLock guard(d.tx_lock);
+    return d.tx_tail != d.tx_head && (d.tx_ring[d.tx_tail].status & gem::tx_owned);
+#endif
 }
 
 // Unmask the GEM and sleep until it interrupts or until_us passes. Returns masked again.
@@ -1142,11 +1150,18 @@ void interrupt_worker_thread(void *) {
         if (status) d.mmio.wr32(kRegIsr, status);
         const uint32_t rx_n = poll_rx_batch();
         uint32_t tx_n = 0u;
+#ifdef PECTIN_CPP_REFERENCE
         if (d.tx_tail != d.tx_head) {
             kpi_IOLockLock(d.tx_lock);
             tx_n = reclaim_tx_locked();
             kpi_IOLockUnlock(d.tx_lock);
         }
+#else
+        {
+            platform::ScopedIoLock guard(d.tx_lock);
+            if (d.tx_tail != d.tx_head) tx_n = reclaim_tx_locked();
+        }
+#endif
         const uint64_t now = now_usec();
         const uint64_t phy_period = d.link_up ? 2000000ULL : 500000ULL;
         if (now - last_phy_us >= phy_period) {
