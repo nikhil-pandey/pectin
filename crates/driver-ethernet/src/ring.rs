@@ -107,7 +107,6 @@ pub fn valid_length(bytes: u64) -> bool {
     (u64::from(HEADER_BYTES)..=u64::from(MAX_FRAME)).contains(&bytes)
 }
 
-#[repr(C)]
 pub struct Gather {
     pub count: u32,
     pub linear: bool,
@@ -145,10 +144,10 @@ pub fn gather<M: Mapping>(
     mapping: &M,
     mut part: Option<M::Part>,
     parts: &mut [MaybeUninit<Fragment>],
-    mut count: u32,
     available: u32,
     busy: bool,
 ) -> Gather {
+    let mut count = 0;
     while let Some(current) = part {
         let bytes = mapping.length(current);
         if bytes != 0 {
@@ -264,3 +263,6 @@ pub fn secondary(index: u32, enabled: u32, parked: u64) -> Secondary {
         enabled: index < 7 && enabled & (2 << index) != 0,
     }
 }
+
+#[cfg(test)]
+mod tests;

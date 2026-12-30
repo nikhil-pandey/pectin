@@ -51,13 +51,13 @@ unsigned drain(Descriptor *ring, unsigned &cursor, unsigned budget, unsigned cap
     return taken;
 }
 
+#ifdef PECTIN_CPP_REFERENCE
 template<unsigned Capacity>
 struct Outgoing {
     Fragment parts[Capacity];
     unsigned count = 0;
     bool linear = false;
 
-#ifdef PECTIN_CPP_REFERENCE
     bool finish(bool unmappable, unsigned available, bool busy) {
         if (unmappable) {
             linear = true;
@@ -80,18 +80,8 @@ struct Outgoing {
         }
         return finish(false, available, busy);
     }
-#else
-    template<class Packet, class Port>
-    bool gather(Packet head, Port &port, unsigned available, bool busy) {
-        static_assert(Capacity > 0);
-        const auto source = packet_map<Packet>(port);
-        const auto result = pectin_ethernet_gather(&source, head, parts, Capacity, count, available, busy);
-        count = result.count;
-        if (result.linear) linear = true;
-        return result.ready;
-    }
-#endif
 };
+#endif
 
 // Only the head carries packet ownership. Retire the entire chain when
 // the controller sets its used bit, including across the ring boundary.

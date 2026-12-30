@@ -51,10 +51,6 @@ struct Ring {
         return (head + count) & mask;
     }
 #else
-    static unsigned available(unsigned head, unsigned tail) noexcept {
-        return pectin_ethernet_available(head, tail, mask);
-    }
-
     static uint32_t idle(unsigned slot) noexcept { return pectin_ethernet_idle(slot, mask); }
 
     static unsigned advance(unsigned head, unsigned count) noexcept {
@@ -80,10 +76,10 @@ struct Ring {
         store();
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     template<class Fence>
     static unsigned transmit(Descriptor *ring, unsigned head, const Fragment *fragments,
                              unsigned count, Fence store) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
         // Queue the last fragment first. Publish the head only once all DMA
         // addresses and the remaining status words are visible to the device.
         for (unsigned remaining = count; remaining; --remaining) {
@@ -102,10 +98,8 @@ struct Ring {
         }
         store();
         return advance(head, count);
-#else
-        return publish(ring, head, fragments, count, mask, store);
-#endif
     }
+#endif
 };
 
 #ifdef PECTIN_CPP_REFERENCE

@@ -5,13 +5,49 @@
 
 using namespace pectin::eth::gem;
 
+#ifndef PECTIN_CPP_REFERENCE
+// Submit the fixture's mapped fragments as one packet on an empty ring.
+struct FixtureRing : Ring<512> {
+    template<unsigned Capacity, class Fence>
+    static unsigned transmit(Descriptor *ring, unsigned head, const Fragment (&parts)[Capacity],
+                             unsigned count, Fence store) {
+        struct Port {
+            Descriptor *ring;
+            Fence &store;
+            Fragment *end;
+            Fragment *next(Fragment *part) { return part + 1 == end ? nullptr : part + 1; }
+            size_t length(Fragment *part) { return part->bytes; }
+            uint64_t map(Fragment *part, size_t) { return part->address; }
+            uint64_t copy(Fragment *, unsigned) { return 0; } // shared buffer marked busy
+            void write(Transmit words, bool first) { write_tx(ring, words, first, store); }
+        };
+        Fragment chain[Capacity], mapped[Capacity];
+        unsigned length = 0;
+        for (unsigned i = 0; i < count; ++i) {
+            chain[i] = parts[i];
+            length += parts[i].bytes;
+        }
+        Port port{ring, store, chain + count};
+        const auto result = submit(port, chain, length, mapped, head, head, mask, true);
+        if (result.result == Queued::sent) store();
+        return result.next;
+    }
+};
+#endif
+
 static void rings() {
+#ifdef PECTIN_CPP_REFERENCE
     using R = Ring<512>;
+#else
+    using R = FixtureRing;
+#endif
     Descriptor ring[512]{};
     for (unsigned head = 0; head < 512; head++) {
+#ifdef PECTIN_CPP_REFERENCE
         for (unsigned tail = 0; tail < 512; tail++) {
             assert(R::available(head, tail) == 511 - ((512 + head - tail) % 512));
         }
+#endif
         ring[head].low = 1;
         ring[head].status = 123;
         int fences = 0;
@@ -141,7 +177,30 @@ struct Mapping {
         ++maps;
         return p->address;
     }
+#ifndef PECTIN_CPP_REFERENCE
+    // These assertions inspect the mapped fragments and admission result.
+    uint64_t copy(Part *head, unsigned) { return head->address; }
+    void write(Transmit, bool) {}
+#endif
 };
+
+#ifndef PECTIN_CPP_REFERENCE
+template<unsigned Capacity>
+struct Outgoing {
+    Fragment parts[Capacity];
+    unsigned count;
+    bool linear;
+    bool gather(Part *packet, Mapping &port, unsigned available, bool busy) {
+        unsigned length = 0;
+        for (auto *part = packet; part; part = part->next) length += part->length;
+        // A four-slot ring with these cursors leaves exactly 'available' free.
+        const auto frame = submit(port, packet, length, parts, 0, available + 1, 3, busy);
+        count = frame.count;
+        linear = frame.linear;
+        return frame.result == Queued::sent;
+    }
+};
+#endif
 
 static void send() {
     Part tail{300, 0x1000, nullptr}, middle{0, 0, &tail}, head{20, 0x3000, &middle};

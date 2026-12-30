@@ -10,7 +10,7 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, LinkChange, Mode, PhySample};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
-use crate::ring::{self, Frame, Gather, Receive, Secondary, Transmit};
+use crate::ring::{self, Frame, Receive, Secondary, Transmit};
 
 const _: () = {
     assert!(size_of::<Receive>() == 8 && align_of::<Receive>() == 4);
@@ -21,9 +21,6 @@ const _: () = {
     assert!(size_of::<Frame>() == 8 && align_of::<Frame>() == 4);
     assert!(offset_of!(Frame, bytes) == 0 && offset_of!(Frame, complete) == 4);
     assert!(offset_of!(Frame, deliver) == 5);
-    assert!(size_of::<Gather>() == 8 && align_of::<Gather>() == 4);
-    assert!(offset_of!(Gather, count) == 0 && offset_of!(Gather, linear) == 4);
-    assert!(offset_of!(Gather, ready) == 5);
     assert!(size_of::<Secondary>() == 16 && align_of::<Secondary>() == 4);
     assert!(offset_of!(Secondary, offset) == 0 && offset_of!(Secondary, rx) == 4);
     assert!(offset_of!(Secondary, tx) == 8 && offset_of!(Secondary, enabled) == 12);
@@ -49,14 +46,6 @@ const _: () = {
     assert!(size_of::<MediaReport>() == 28 && align_of::<MediaReport>() == 4);
     assert!(offset_of!(MediaReport, copy_count) == 20 && offset_of!(MediaReport, result) == 24);
 };
-
-// The host fixture checks available slots separately from submission.
-#[cfg(not(target_os = "none"))]
-// SAFETY: Ring positions and the native power-of-two mask are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_available(head: u32, tail: u32, mask: u32) -> u32 {
-    ring::available(head, tail, mask)
-}
 
 // SAFETY: Only copied cursor values cross the ABI.
 #[unsafe(no_mangle)]

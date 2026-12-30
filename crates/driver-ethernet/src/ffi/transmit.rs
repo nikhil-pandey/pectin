@@ -85,7 +85,7 @@ impl ring::Mapping for Mapping {
 }
 
 /// # Safety
-/// Hold the transmit lock with a live packet, stationary mapping and
+/// Hold the transmit lock with an optional live packet, stationary mapping and
 /// exclusive fragment scratch array of capacity entries, with capacity > 0.
 /// All callbacks run synchronously without accessing that array. The driver
 /// supplies valid cursors for its power-of-two ring and holds the copy
@@ -95,7 +95,7 @@ impl ring::Mapping for Mapping {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_submit(
     port: &Producer,
-    packet: Packet,
+    packet: Option<Packet>,
     length: u32,
     parts: *mut MaybeUninit<Fragment>,
     capacity: NonZeroU32,
@@ -108,12 +108,12 @@ unsafe extern "C" fn pectin_ethernet_submit(
     // fragments fits in isize on both targets. Only the prefix is written.
     let parts = unsafe { core::slice::from_raw_parts_mut(parts, capacity.get() as usize) };
     let available = ring::available(head, tail, mask);
-    let frame = ring::gather(&port.mapping, Some(packet), parts, 0, available, busy);
+    let frame = ring::gather(&port.mapping, packet, parts, available, busy);
     if !frame.ready {
         return frame.submission(head);
     }
     let context = port.mapping.context;
-    if frame.linear {
+    if let (true, Some(packet)) = (frame.linear, packet) {
         // SAFETY: Admission reserved the idle shared buffer and one slot.
         // The caller checked the packet length before taking the lock.
         let address = unsafe { (port.copy)(context, packet, length) };
@@ -122,7 +122,7 @@ unsafe extern "C" fn pectin_ethernet_submit(
             bytes: length,
         });
     }
-    // SAFETY: A ready gather starting at zero wrote each fragment, or
+    // SAFETY: A ready gather required a packet and wrote each fragment, or
     // the copy above supplied its single replacement. No callback borrows
     // this scratch storage. All addresses stay live through reclamation.
     let mapped =
@@ -132,55 +132,6 @@ unsafe extern "C" fn pectin_ethernet_submit(
         unsafe { (port.write)(context, entry, first) }
     });
     frame.submission(next)
-}
-
-#[cfg(not(target_os = "none"))]
-/// # Safety
-/// Lend an optional live chain and the host fixture's exclusive array of
-/// capacity slots. Native calls may not inspect the borrowed scratch area.
-// SAFETY: The host fixture checks the production gather independently.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ethernet_gather(
-    mapping: &Mapping,
-    packet: Option<Packet>,
-    parts: *mut MaybeUninit<Fragment>,
-    capacity: u32,
-    count: u32,
-    available: u32,
-    busy: bool,
-) -> ring::Gather {
-    // SAFETY: The checked native template supplies exactly capacity slots.
-    let output = unsafe { core::slice::from_raw_parts_mut(parts, capacity as usize) };
-    ring::gather(mapping, packet, output, count, available, busy)
-}
-
-#[cfg(not(target_os = "none"))]
-/// # Safety
-/// Lend count initialized fragments in one immutable allocation, disjoint
-/// from the live ring. Supply its power-of-two size minus one and reserve
-/// the indicated slots. The synchronous writer stores the words in order
-/// and fences before writing the head status. Fence again before use.
-// SAFETY: The template in ethernet_policy.hpp keeps the writer and array live.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ethernet_publish(
-    parts: *const Fragment,
-    count: u32,
-    head: u32,
-    mask: u32,
-    context: Context,
-    write: Write,
-) -> u32 {
-    let parts = if count == 0 {
-        &[]
-    } else {
-        // SAFETY: The caller lends precisely this prefix. Even the largest
-        // u32 count of 16-byte entries fits in isize on both targets.
-        unsafe { core::slice::from_raw_parts(parts, count as usize) }
-    };
-    ring::publish(parts, head, mask, |entry, first| {
-        // SAFETY: Each slot is masked and the native owner holds the lock.
-        unsafe { write(context, entry, first) }
-    })
 }
 
 impl ring::Reclaimer for Consumer {

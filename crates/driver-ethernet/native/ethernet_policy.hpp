@@ -23,11 +23,6 @@ struct Frame {
     bool complete, deliver;
 };
 
-struct Gather {
-    unsigned count;
-    bool linear, ready;
-};
-
 struct PacketMap {
     void *context;
     void *(*next)(void *, void *) noexcept;
@@ -75,8 +70,6 @@ static_assert(offsetof(Transmit, slot) == 0 && offsetof(Transmit, low) == 4);
 static_assert(offsetof(Transmit, high) == 8 && offsetof(Transmit, status) == 12);
 static_assert(sizeof(Frame) == 8 && alignof(Frame) == 4);
 static_assert(offsetof(Frame, bytes) == 0 && offsetof(Frame, complete) == 4 && offsetof(Frame, deliver) == 5);
-static_assert(sizeof(Gather) == 8 && alignof(Gather) == 4);
-static_assert(offsetof(Gather, count) == 0 && offsetof(Gather, linear) == 4 && offsetof(Gather, ready) == 5);
 static_assert(sizeof(PacketMap) == 32 && alignof(PacketMap) == 8);
 static_assert(offsetof(PacketMap, context) == 0 && offsetof(PacketMap, next) == 8);
 static_assert(offsetof(PacketMap, length) == 16 && offsetof(PacketMap, address) == 24);
@@ -99,13 +92,6 @@ static_assert(offsetof(Secondary, offset) == 0 && offsetof(Secondary, rx) == 4);
 static_assert(offsetof(Secondary, tx) == 8 && offsetof(Secondary, enabled) == 12);
 
 extern "C" {
-// Host fixtures also exercise the individual production steps.
-unsigned pectin_ethernet_available(unsigned head, unsigned tail, unsigned mask) noexcept;
-Gather pectin_ethernet_gather(const PacketMap *, void *, Fragment *, unsigned capacity, unsigned count,
-                             unsigned available, bool busy) noexcept;
-unsigned pectin_ethernet_publish(const Fragment *, unsigned count, unsigned head, unsigned mask,
-                                 void *, void (*write)(void *, Transmit, bool) noexcept) noexcept;
-
 unsigned pectin_ethernet_advance(unsigned head, unsigned count, unsigned mask) noexcept;
 uint32_t pectin_ethernet_idle(unsigned slot, unsigned mask) noexcept;
 Receive pectin_ethernet_receive(uint64_t address, unsigned slot, unsigned mask) noexcept;
@@ -158,21 +144,6 @@ void write_tx(Entry *ring, Transmit words, bool first, Fence &store) noexcept {
     entry.reserved = 0;
     if (first) store();
     entry.status = words.status;
-}
-
-template<class Entry, class Fence>
-unsigned publish(Entry *ring, unsigned head, const Fragment *parts, unsigned count, unsigned mask, Fence &store) noexcept {
-    struct Context {
-        Entry *ring;
-        Fence &store;
-    } context{ring, store};
-    const auto next = pectin_ethernet_publish(parts, count, head, mask, &context,
-        [](void *ctx, Transmit words, bool first) noexcept {
-            auto &port = *static_cast<Context *>(ctx);
-            write_tx(port.ring, words, first, port.store);
-        });
-    store();
-    return next;
 }
 
 template<class Entry, class Meta, class Release>

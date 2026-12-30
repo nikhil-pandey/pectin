@@ -1,34 +1,44 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
     ["native/ethernet_policy.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+ETHERNET_SRCS = [
+    "src/ffi/transmit.rs",
+    "src/ffi.rs",
+    "src/gem.rs",
+    "src/interface.rs",
+    "src/lib.rs",
+    "src/ring.rs",
+]
+
 rust_static_library(
     name = "driver-ethernet",
-    srcs = [
-        "src/ffi/transmit.rs",
-        "src/ffi.rs",
-        "src/gem.rs",
-        "src/interface.rs",
-        "src/lib.rs",
-        "src/ring.rs",
-    ],
+    srcs = ETHERNET_SRCS,
     crate_name = "pectin_driver_ethernet",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = ETHERNET_SRCS + ["src/ring/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-ethernet"],
+    targets = [":driver-ethernet", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-ethernet"],
+    targets = [":driver-ethernet", ":unit"],
 )
 
 test_suite(
@@ -36,6 +46,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
         "//tests/drivers:ethernet_host_cpp",
         "//tests/drivers:ethernet_host_rust",
         "//tests/drivers:ethernet_interface_cpp",

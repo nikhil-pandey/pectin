@@ -17,6 +17,6 @@ The [controller](../../drivers/ethernet/eth_rp1_macb.cpp) retains the load and s
 reclamation and the existing interface wake and transmitter restart order.
 
 The [host workload](../../tests/drivers/ethernet_host_test.cpp) builds against the original C++ templates
-and the Rust-backed adapters. Hosted builds expose slot counting, gathering and publication separately
-for these checks. The kernel uses a single submission entry point. The interface workload also needs
-the Darwin SDK.
+and the Rust-backed adapters. Its mapping and descriptor checks use the same submission entry point
+as the kernel. The [standalone assertions](src/ring/tests.rs) check every head and tail combination
+directly in Rust. The interface workload also needs the Darwin SDK.
