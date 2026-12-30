@@ -172,8 +172,10 @@ def source_key(build, intel):
     h = hashlib.sha256(build.encode() + b" with Intel apps" * intel)
     for recipe in [build + ".json", "prepare.py", "sources.py", "restore.py"]:
         h.update(Path(__file__).with_name(recipe).read_bytes())
-    # tools-installer renders cmdline.txt and applies optional settings separately
-    # for each drive, even on a cache hit. Only the base config ships in the runtime.
+    # Source builds extract IM4P members before compiling the runtime. Keep
+    # per-drive GPT, BOOT and write planning inputs out of the runtime key.
+    for name in ["BUILD.bazel", "Cargo.toml", "src/main.rs", "src/restore.rs"]:
+        h.update((ROOT / "crates/tools-installer" / name).read_bytes())
     h.update((ROOT / "config/config.txt").read_bytes())
     # The native Wi-Fi verifier generates wifi_native_wcl_addrs.ld for the driver link.
     h.update((ROOT / "tests/wifi/verify_wifi_native_wcl.py").read_bytes())
@@ -273,7 +275,8 @@ def main():
     directory.mkdir(exist_ok=True, parents=True)
     with (directory / "building.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        restore.unpack(args.ipsw, args.build, directory, intel=bool(args.size and args.intel_apps))
+        restore.unpack(args.ipsw, args.build, directory, intel=bool(args.size and args.intel_apps),
+                       prebuilt=args.runtime is not None)
         if args.runtime:
             runtime = args.runtime.resolve()
             verify(runtime, args.build)

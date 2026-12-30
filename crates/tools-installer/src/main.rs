@@ -1,10 +1,11 @@
-//! Prepare the GPT, BOOT files and ordered write plan for the unprivileged installer.
+//! Extract verified media payloads and plan the unprivileged installer's drive layout.
 #![forbid(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod boot;
 mod gpt;
 mod plan;
+mod restore;
 #[cfg(test)]
 mod tests;
 
@@ -15,6 +16,11 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let template = || io::read_to_string(io::stdin().lock());
     let output = match args.as_slice() {
+        [command, kind] if command == "im4p" => {
+            let mut member = Vec::new();
+            io::stdin().lock().read_to_end(&mut member)?;
+            return write_output(restore::payload(&member, kind.as_bytes())?);
+        }
         [command, size] if command == "gpt" => {
             let mut ids = Vec::new();
             io::stdin().lock().read_to_end(&mut ids)?;
@@ -32,12 +38,16 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected gpt SIZE, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected im4p KIND, gpt SIZE, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };
+    write_output(&output)
+}
+
+fn write_output(output: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
     let mut stdout = io::stdout().lock();
-    stdout.write_all(&output)?;
+    stdout.write_all(output)?;
     stdout.flush()?;
     Ok(())
 }

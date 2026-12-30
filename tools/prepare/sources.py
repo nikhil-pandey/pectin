@@ -1,5 +1,7 @@
 """Materialize checksummed Pi and compiler inputs under build/, outside the checkout sources."""
+from functools import cache
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -11,6 +13,24 @@ import progress
 RAW = "https://raw.githubusercontent.com/"
 TREES = RAW + "raspberrypi/firmware/65b6a5a78b5b8e9e9f1832ade0bb8749bca72c98/boot/"
 RADIO = RAW + "RPi-Distro/firmware-nonfree/ebc0604ca8fdb9be70de35de546a665c4b150788/debian/added-firmware/"
+
+
+@cache
+def installer_tool():
+    if os.geteuid() == 0:
+        raise ValueError("Build installer tools as an unprivileged user")
+    tools = str(Path(__file__).resolve().parents[1])
+    if tools not in sys.path:
+        sys.path.append(tools)
+    from freestanding import build_host_tool
+    return build_host_tool("tools-installer")
+
+
+def installer_output(data, *args, failure):
+    result = subprocess.run([installer_tool(), *args], input=data, capture_output=True)
+    if result.returncode:
+        raise ValueError(result.stderr.decode().rstrip("\n") or failure)
+    return result.stdout
 
 
 def digest(path, label=None):

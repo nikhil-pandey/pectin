@@ -1,22 +1,35 @@
-# Partition map, per-drive boot settings and write plan
+# Restore payloads, partition map, per-drive boot settings and write plan
 
-[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to generate the GPT partition map,
-render two BOOT files and plan the drive writes on the preparation Mac. [layout.py](../../tools/prepare/layout.py)
+[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to read IM4P payloads, generate the GPT
+partition map, render two BOOT files and plan the drive writes on the preparation Mac. [layout.py](../../tools/prepare/layout.py)
 creates the UUIDs and passes the same system partition UUID to the map and BOOT renderers. The tool runs without
 elevated privileges and has no drive or volume interface.
 
 ## Installer interface
 
-The [command](src/main.rs) reads binary GUIDs, UTF-8 templates or extent records from standard input. It writes the result
-to standard output or reports an error on standard error and exits unsuccessfully.
+The [command](src/main.rs) reads a verified archive member, binary GUIDs, UTF-8 templates or extent records from
+standard input. It writes the result to standard output or reports an error on standard error and exits unsuccessfully.
 
 | Arguments | Input and effect |
 | --- | --- |
+| `im4p KIND` | Read a single [IM4P container](src/restore.rs) and return its compressed content bytes. The installer requests `krnl` and `dtre`. |
 | `gpt SIZE` | Read four type and partition GUID pairs followed by the disk GUID. Generate the [partition map](src/gpt.rs) for a drive of `SIZE` bytes. |
 | `cmdline ROOT HDMI UART` | Bind the [command template](../../config/cmdline.txt) to the macOS partition UUID. Preserve default spacing and update the console, quiet and verbose options for other selections. |
 | `config UART CONSOLE FAN` | Apply firmware logging, board-specific header UART edits and the optional quiet fan curve to the runtime's [firmware configuration](../../config/config.txt). |
 | `extents` | Read one sparse image description and emit its JSON entries for the existing installer fixture. |
 | `writes BOOT_OFFSET BACKUP_OFFSET` | Read two sparse image descriptions and three whole-file records. Emit the complete [ordered write plan](src/plan.rs) as JSON. |
+
+### Restore media
+
+[restore.py](../../tools/prepare/restore.py) checks the pinned 26B131 manifest and verifies the SHA-384 digest
+of each archive member before handing the kernel cache and device tree to the tool. The parser translates
+`payload` at `fadd73b`. It checks the sequence, IM4P marker, requested type, description tag and octet string in
+order. It accepts short lengths and one to four length bytes, checks each field against the member and then
+checks the payload end against the sequence. It leaves the description and trailing fields uninterpreted.
+The Mac's compression library still decodes LZFSE. Python checks the decoded length and SHA-256 digest
+before writing either file. The trust caches and raw App cryptex retain their existing paths.
+
+### Disk layout
 
 The GPT input uses 16-byte GUIDs in on-disk order, starting with the store, BOOT, system and iBoot partitions.
 The output starts with 34 sectors for the protective MBR, primary header and partition array. The final 33
@@ -43,12 +56,13 @@ observed size. Python writes `writes.json` only after the command succeeds.
 
 ### Installation paths
 
-Source-based drive preparation builds the tool through [Bazel](BUILD.bazel) once per invocation. A build or
-generation error stops preparation. Even on a verified runtime cache hit, the installer creates a fresh map,
-BOOT files and write plan. The [runtime source key](../../tools/prepare/prepare.py) excludes the tool and command template
-because both are per-drive inputs. The `build` command stops before drive assembly.
+Source preparation [builds the tool](../../tools/prepare/sources.py) through [Bazel](BUILD.bazel) once per
+invocation, at the first IM4P member. Build or generation errors stop preparation. The
+[runtime source key](../../tools/prepare/prepare.py) includes the manifests, command entry and restore parser.
+It excludes the per-drive modules and command template. Drive preparation creates a fresh map, BOOT files
+and write plan even on a runtime cache hit. The `build` command stops before drive assembly.
 
-An explicit `--runtime` keeps the existing toolchain-independent path. It uses `prebuilt_partition_map`,
+An explicit `--runtime` uses `prebuilt_payload` in [restore.py](../../tools/prepare/restore.py) and `prebuilt_partition_map`,
 `prebuilt_boot_command`, `prebuilt_boot_config` and `prebuilt_write_plan` in [layout.py](../../tools/prepare/layout.py).
 These functions also serve as the Python reference. The installer never runs a host tool from the supplied runtime.
 The format 5 receipt and signature checks are unchanged.

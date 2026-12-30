@@ -7,7 +7,7 @@ import subprocess
 import progress
 import zipfile
 
-from sources import digest
+from sources import digest, installer_output
 
 # Verified unpacked APFS payloads, distinct from the compressed archive members.
 SYSTEM = "6a7a7d1e4ddf03760b976527e9ede8585dc4c1357ce5127e9079445d274efbc1"
@@ -26,6 +26,16 @@ def identity(manifest, build):
 
 
 def payload(im4p, kind):
+    try:
+        return installer_output(im4p, "im4p", kind, failure="Failed to extract IM4P payload")
+    except ValueError as error:
+        # A missing tag or initial length byte raises IndexError in the byte reader.
+        if str(error) == "index out of range":
+            raise IndexError(str(error)) from None
+        raise
+
+
+def prebuilt_payload(im4p, kind):
     """The first four DER fields identify the IM4P container, type, description and content."""
     def take(offset, tag):
         if im4p[offset] != tag:
@@ -65,7 +75,7 @@ def decompress(blob, size, sha):
     return result
 
 
-def read_components(archive, manifest, directory):
+def read_components(archive, manifest, directory, *, prebuilt=False):
     apple = directory / "inputs/apple"
     apple.mkdir(parents=True, exist_ok=True)
 
@@ -78,9 +88,10 @@ def read_components(archive, manifest, directory):
 
     for key in CACHES:
         (apple / Path(manifest[key]["Info"]["Path"]).name).write_bytes(read(key))
-    (apple / "vma2_raw.img").write_bytes(decompress(payload(read("KernelCache"), b"krnl"), 81674240,
+    extract_payload = prebuilt_payload if prebuilt else payload
+    (apple / "vma2_raw.img").write_bytes(decompress(extract_payload(read("KernelCache"), b"krnl"), 81674240,
         "b9dd1cdf46a499b43fbd2a304ee0da2a2311bfbde5f7bc7bd1cf1e3b9c4b8142"))
-    (apple / "DeviceTree.vma2macosap.bin").write_bytes(decompress(payload(read("DeviceTree"), b"dtre"), 61212,
+    (apple / "DeviceTree.vma2macosap.bin").write_bytes(decompress(extract_payload(read("DeviceTree"), b"dtre"), 61212,
         "c37e061292b2f9c21f5f30c735f0fa5702dd3dd8cd1606b3189e4dce50946903"))
     # AppOS is already a raw APFS image.
     (directory / "app.raw").write_bytes(read("Cryptex1,AppOS"))
@@ -105,11 +116,11 @@ def extract(archive, manifest, directory, key, name, sha, label):
     member.unlink(missing_ok=True)
 
 
-def unpack(ipsw, build, directory, *, intel):
+def unpack(ipsw, build, directory, *, intel, prebuilt=False):
     with zipfile.ZipFile(ipsw) as archive:
         with progress.activity("Reading Apple boot components and App cryptex"):
             manifest = identity(archive.read("BuildManifest.plist"), build)
-            read_components(archive, manifest, directory)
+            read_components(archive, manifest, directory, prebuilt=prebuilt)
         unpack_system(archive, manifest, directory)
         extract(archive, manifest, directory, "Cryptex1,SystemOS", "cryptex.raw", CRYPTEX, "system libraries")
         if intel:

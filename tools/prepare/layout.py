@@ -1,7 +1,6 @@
 """Produce partition-sized files. The privileged writer only copies and verifies byte ranges."""
 import base64
 import binascii
-from functools import cache
 import getpass
 import hashlib
 import json
@@ -21,8 +20,8 @@ import apfs
 import progress
 
 sys.path.append(str(Path(__file__).resolve().parents[1]))
-from freestanding import build_host_tool
 from rosetta import adapt
+from sources import installer_output
 
 MIB = 1024 * 1024
 SECTOR = 512
@@ -184,20 +183,6 @@ QUIET_FAN_CURVE = (
     "dtparam=fan_temp3_hyst=5000",
     "dtparam=fan_temp3_speed=255",
 )
-
-
-@cache
-def installer_tool():
-    if os.geteuid() == 0:
-        raise ValueError("Build installer tools as an unprivileged user")
-    return build_host_tool("tools-installer")
-
-
-def installer_output(data, *args, failure):
-    result = subprocess.run([installer_tool(), *args], input=data, capture_output=True)
-    if result.returncode:
-        raise ValueError(result.stderr.decode().rstrip("\n") or failure)
-    return result.stdout
 
 
 def render_boot_file(template, *args):
