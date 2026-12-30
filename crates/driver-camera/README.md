@@ -8,11 +8,26 @@ The [CSI driver](../../drivers/camera/cam_rp1_csi.cpp) owns MMIO mappings, inter
 The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and completion. Its YUY2 converters
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
+The [sensor operations](src/sensor.rs) follow Pectin's
+[MIT-licensed CSI implementation](../../drivers/camera/cam_rp1_csi.cpp) at `1d9bf3dc`. Rust probes the five
+[native sensor records](../../drivers/camera/cam_rp1_regs.hpp) in order, checks for the optional lens controller
+and requests standby. A failed standby write leaves the identification intact. The native probe fixture uses
+the same search without the port's standby write. Only IMX219 has a complete mode table. Rust selects the first
+mode for an out-of-range index and returns the selected index, register status and frame layout together.
+The native fixture still requests layout separately for its simulated capture and pixel conversions.
+The twelve IMX219 tuning values retain their [Zephyr attribution](../../ACKNOWLEDGMENTS.md#camera) and
+[Apache 2.0 license](../../third_party/licenses/zephyr.txt).
+
+For exposure and analog gain, the [adapter](src/ffi.rs) borrows the port's I²C readiness flag under the driver
+lock. A successful initialization sets it even if the following control write fails. Exposure uses 1,763 lines
+for the frame length until a mode supplies one. The driver keeps power, pin multiplexing, clocks and barriers.
+
 The [CSI capture path](src/capture.rs) computes the 64-byte-aligned stride and enforces the 16 MiB frame limit.
 After native clock setup, Rust programs MIPICFG, releases the D-PHY into LP-11 and arms channel 0. A rejected
 lane count or rate leaves the MIPICFG writes in place. If sensor startup fails, Rust idles the channel and
-stops the PHY. Normal shutdown also masks interrupts and clears CSI status between those steps. Sensor calls,
-barriers and stream publication stay under the native driver lock.
+stops the PHY. Normal shutdown first attempts to stop the sensor. Even if that fails, Rust retires the channel,
+masks interrupts, clears CSI status and stops the PHY. Sensor calls, barriers and stream publication stay under
+the native driver lock.
 
 On frame end or its acknowledgement Rust clears channel 0 status and asks the driver for the completed slot
 after `dsb ld`. Rust selects the other slot, converts its physical address with the

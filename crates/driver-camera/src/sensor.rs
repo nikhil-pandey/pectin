@@ -1,8 +1,9 @@
 //! Sensor identification, IMX219 mode programming and the existing staged
 //! sensor controls from cam_rp1_regs.hpp and cam_rp1_csi.cpp at fa7c578.
+//! Port sequencing follows Pectin's cam_rp1_csi.cpp at 1d9bf3dc (MIT).
 #![forbid(unsafe_code)]
 
-use crate::capture::Bus;
+use crate::capture::{self, Bus, Layout};
 use crate::i2c::{Master, Status};
 
 const IMX219: u32 = 1;
@@ -29,10 +30,15 @@ pub struct Probe {
     pub raw: u16,
     pub mono: bool,
     pub vcm: bool,
+    pub index: u32,
 }
 
-pub fn probe(bus: &mut Master<'_, impl Bus>, sensors: impl Iterator<Item = Sensor>) -> Probe {
-    for sensor in sensors {
+pub fn probe(
+    bus: &mut Master<'_, impl Bus>,
+    sensors: impl Iterator<Item = Sensor>,
+    enter_standby: bool,
+) -> Probe {
+    for (index, sensor) in sensors.enumerate() {
         let mut bytes = [0; 2];
         if bus.transfer(sensor.address, &sensor.register.to_be_bytes(), &mut bytes) != Status::Ok {
             continue;
@@ -47,11 +53,17 @@ pub fn probe(bus: &mut Master<'_, impl Bus>, sensors: impl Iterator<Item = Senso
         }
         let vcm = sensor.vcm_address != 0
             && bus.transfer(sensor.vcm_address, &[2], &mut [0]) == Status::Ok;
+        // The port puts a detected sensor into standby after checking for
+        // a lens controller. A failed write does not undo identification.
+        if enter_standby {
+            stream(bus, sensor.id, false);
+        }
         return Probe {
             id: sensor.id,
             raw,
             mono: sensor.id == IMX296 && raw & 0x8000 != 0,
             vcm,
+            index: index as u32,
         };
     }
     Probe::default()
@@ -59,17 +71,60 @@ pub fn probe(bus: &mut Master<'_, impl Bus>, sensors: impl Iterator<Item = Senso
 
 #[repr(C)]
 pub struct Mode {
+    pub name: *const u8,
     pub width: u16,
     pub height: u16,
+    pub fps: u16,
     pub left: u16,
     pub top: u16,
     pub crop_width: u16,
     pub crop_height: u16,
-    pub line_length: u16,
-    pub vts: u16,
     pub bin_h: u8,
     pub bin_v: u8,
+    pub line_length: u16,
+    pub vts: u16,
+    pub mipi_dt: u8,
     pub bpp: u8,
+}
+
+#[repr(C)]
+pub struct Configured {
+    pub index: u32,
+    pub status: Status,
+    pub layout: Layout,
+}
+
+/// Only IMX219 has a verified mode table. An unknown mode on that sensor
+/// selects the first preset, including its frame geometry.
+pub fn configure(
+    bus: &mut Master<'_, impl Bus>,
+    id: u32,
+    modes: &[Mode],
+    index: u32,
+    bars: bool,
+) -> Configured {
+    let index = if (index as usize) < modes.len() {
+        index
+    } else {
+        0
+    };
+    let mut result = Configured {
+        index,
+        status: Status::InvalidArg,
+        layout: Layout {
+            stride: 0,
+            bytes: 0,
+        },
+    };
+    if id == IMX219
+        && let Some(mode) = modes.get(index as usize)
+    {
+        result.status = program_imx219(bus, mode, bars);
+        if result.status == Status::Ok {
+            result.layout = capture::layout(mode.width.into(), mode.height.into(), mode.bpp);
+        }
+    }
+    result
 }
 
 // Modified from Zephyr's imx219_vendor_regs (drivers/video/imx219.c,
@@ -154,7 +209,7 @@ pub fn register_gain(reg: u8) -> u32 {
     (65536 + denominator / 2) / denominator
 }
 
-pub fn configure(bus: &mut Master<'_, impl Bus>, mode: &Mode, bars: bool) -> Status {
+fn program_imx219(bus: &mut Master<'_, impl Bus>, mode: &Mode, bars: bool) -> Status {
     let status = standby(|address, reg, value| bus.byte(address, reg, value));
     if status != Status::Ok {
         return status;
@@ -214,7 +269,45 @@ pub fn stream(bus: &mut Master<'_, impl Bus>, id: u32, on: bool) -> Status {
     }
 }
 
-pub fn exposure(bus: &mut Master<'_, impl Bus>, id: u32, lines: u32, vts: u16) -> Status {
+pub fn stop(bus: &mut Master<'_, impl Bus>, id: u32) {
+    // The receiver must retire even when sensor shutdown fails.
+    if (IMX219..=IMX296).contains(&id) && bus.init(false) {
+        stream(bus, id, false);
+    }
+}
+
+pub enum Control {
+    Exposure,
+    Gain,
+}
+
+pub fn control(
+    bus: &mut Master<'_, impl Bus>,
+    id: u32,
+    ready: &mut bool,
+    control: Control,
+    value: u32,
+    vts: u16,
+) -> bool {
+    if !(IMX219..=IMX296).contains(&id) {
+        return false;
+    }
+    // Readiness belongs to the port. Once initialized, even a failed
+    // write or a staged IMX296 control leaves the controller ready.
+    if !*ready {
+        if !bus.init(false) {
+            return false;
+        }
+        *ready = true;
+    }
+    let status = match control {
+        Control::Exposure => exposure(bus, id, value, if vts == 0 { 1763 } else { vts }),
+        Control::Gain => gain(bus, id, value),
+    };
+    status == Status::Ok
+}
+
+fn exposure(bus: &mut Master<'_, impl Bus>, id: u32, lines: u32, vts: u16) -> Status {
     match id {
         IMX219 => bus.word(0x10, 0x015a, clamp_exposure(lines, vts)),
         OV5647 => {
@@ -232,7 +325,7 @@ pub fn exposure(bus: &mut Master<'_, impl Bus>, id: u32, lines: u32, vts: u16) -
     }
 }
 
-pub fn gain(bus: &mut Master<'_, impl Bus>, id: u32, gain: u32) -> Status {
+fn gain(bus: &mut Master<'_, impl Bus>, id: u32, gain: u32) -> Status {
     match id {
         IMX219 => bus.byte(0x10, 0x0157, gain_register(gain, 256, 232) as u8),
         OV5647 => bus.word(0x36, 0x350a, ((gain >> 4) & 0x3ff).max(16) as u16),

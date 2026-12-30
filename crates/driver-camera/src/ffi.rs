@@ -15,7 +15,7 @@ use core::slice;
 use crate::capture::{self, Advance, Armed, Bus, Layout, Receiver, Setup, Target};
 use crate::i2c::{Master, State as I2cState, Status};
 use crate::image::{Controller, Plane, Raw10, Stats};
-use crate::sensor::{self, Mode, Probe, Sensor};
+use crate::sensor::{self, Configured, Control, Mode, Probe, Sensor};
 use crate::uvc::{self, Descriptors, Effects, Framer, Request, State, Strings};
 
 #[repr(C)]
@@ -97,16 +97,21 @@ const _: () = {
     assert!(offset_of!(CameraMaster, io) == 0 && offset_of!(CameraMaster, state) == 32);
     assert!(offset_of!(I2cState, clock) == 0 && offset_of!(I2cState, last_abort) == 4);
     assert!(offset_of!(I2cState, address) == 8 && offset_of!(I2cState, fast_mode) == 9);
-    assert!(size_of::<Probe>() == 8 && align_of::<Probe>() == 4);
+    assert!(size_of::<Probe>() == 12 && align_of::<Probe>() == 4);
     assert!(offset_of!(Probe, id) == 0 && offset_of!(Probe, raw) == 4);
     assert!(offset_of!(Probe, mono) == 6 && offset_of!(Probe, vcm) == 7);
-    assert!(size_of::<Mode>() == 20 && align_of::<Mode>() == 2);
-    assert!(offset_of!(Mode, width) == 0 && offset_of!(Mode, height) == 2);
-    assert!(offset_of!(Mode, left) == 4 && offset_of!(Mode, top) == 6);
-    assert!(offset_of!(Mode, crop_width) == 8 && offset_of!(Mode, crop_height) == 10);
-    assert!(offset_of!(Mode, line_length) == 12 && offset_of!(Mode, vts) == 14);
-    assert!(offset_of!(Mode, bin_h) == 16 && offset_of!(Mode, bin_v) == 17);
-    assert!(offset_of!(Mode, bpp) == 18);
+    assert!(offset_of!(Probe, index) == 8);
+    assert!(size_of::<Mode>() == 32 && align_of::<Mode>() == 8);
+    assert!(offset_of!(Mode, name) == 0 && offset_of!(Mode, width) == 8);
+    assert!(offset_of!(Mode, height) == 10 && offset_of!(Mode, fps) == 12);
+    assert!(offset_of!(Mode, left) == 14 && offset_of!(Mode, top) == 16);
+    assert!(offset_of!(Mode, crop_width) == 18 && offset_of!(Mode, crop_height) == 20);
+    assert!(offset_of!(Mode, bin_h) == 22 && offset_of!(Mode, bin_v) == 23);
+    assert!(offset_of!(Mode, line_length) == 24 && offset_of!(Mode, vts) == 26);
+    assert!(offset_of!(Mode, mipi_dt) == 28 && offset_of!(Mode, bpp) == 29);
+    assert!(size_of::<Configured>() == 16 && align_of::<Configured>() == 4);
+    assert!(offset_of!(Configured, index) == 0 && offset_of!(Configured, status) == 4);
+    assert!(offset_of!(Configured, layout) == 8);
     assert!(size_of::<Entry>() == 48 && align_of::<Entry>() == 8);
     assert!(offset_of!(Entry, id) == 0 && offset_of!(Entry, name) == 8);
     assert!(offset_of!(Entry, label) == 16 && offset_of!(Entry, address) == 24);
@@ -189,6 +194,7 @@ pub unsafe extern "C" fn pectin_camera_i2c_init(master: &mut CameraMaster, fast:
 pub unsafe extern "C" fn pectin_camera_probe(
     master: &mut CameraMaster,
     table: &[Entry; 5],
+    enter_standby: bool,
 ) -> Probe {
     sensor::probe(
         &mut master.borrow(),
@@ -202,58 +208,58 @@ pub unsafe extern "C" fn pectin_camera_probe(
             expected: e.expected,
             vcm_address: e.vcm,
         }),
+        enter_standby,
     )
 }
 
 /// # Safety
-/// Supply a master as for i2c_init and a separate initialized immutable mode.
-// SAFETY: rp1.hpp lends the mode from the native caller's stack.
+/// Supply a master as for i2c_init and a separate, aligned array of count
+/// initialized immutable modes in one allocation. The extent must fit isize.
+// SAFETY: The native caller lends the complete table or a single fixture mode.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_camera_configure(
     master: &mut CameraMaster,
-    mode: &Mode,
+    id: u32,
+    modes: *const Mode,
+    count: usize,
+    index: u32,
     bars: bool,
-) -> Status {
-    sensor::configure(&mut master.borrow(), mode, bars)
+) -> Configured {
+    // SAFETY: The caller provides a non-null immutable array for this call.
+    let modes = unsafe { slice::from_raw_parts(modes, count) };
+    sensor::configure(&mut master.borrow(), id, modes, index, bars)
 }
 
 /// # Safety
 /// Supply an exclusive master and live callbacks as for i2c_init.
 // SAFETY: The caller keeps the port locked while changing stream state.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_stream(
-    master: &mut CameraMaster,
-    id: u32,
-    on: bool,
-) -> Status {
-    sensor::stream(&mut master.borrow(), id, on)
+pub unsafe extern "C" fn pectin_camera_stream_on(master: &mut CameraMaster, id: u32) -> Status {
+    sensor::stream(&mut master.borrow(), id, true)
 }
 
 /// # Safety
-/// Supply an exclusive master and live callbacks as for i2c_init.
-// SAFETY: The caller keeps the port locked during the exposure writes.
+/// Supply a master as for i2c_init and exclusive access to the independent
+/// port readiness flag.
+// SAFETY: The caller keeps the port locked during initialization and writes.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_exposure(
+pub unsafe extern "C" fn pectin_camera_control(
     master: &mut CameraMaster,
     id: u32,
-    lines: u32,
+    ready: &mut bool,
+    control: u32,
+    value: u32,
     vts: u16,
-) -> Status {
-    sensor::exposure(&mut master.borrow(), id, lines, vts)
+) -> bool {
+    let control = match control {
+        0 => Control::Exposure,
+        1 => Control::Gain,
+        _ => return false,
+    };
+    sensor::control(&mut master.borrow(), id, ready, control, value, vts)
 }
 
-/// # Safety
-/// Supply an exclusive master and live callbacks as for i2c_init.
-// SAFETY: The caller keeps the port locked during gain writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_gain(
-    master: &mut CameraMaster,
-    id: u32,
-    gain: u32,
-) -> Status {
-    sensor::gain(&mut master.borrow(), id, gain)
-}
-
+// Native comparison callers still request geometry without programming a sensor.
 // SAFETY: The packed row geometry is passed by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_camera_layout(width: u32, height: u32, bpp: u8) -> Layout {
@@ -277,13 +283,19 @@ unsafe extern "C" fn pectin_camera_receiver_start(
 /// # Safety
 /// Lend live synchronous non-throwing callbacks covering the selected
 /// CSI channel, MIPICFG and D-PHY while holding the native driver lock.
+/// For a live sensor lend a separate exclusive master as for i2c_init.
 // SAFETY: The hardware mappings and callback records outlive the sequence.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_camera_receiver_stop(
     receiver: &ReceiverIo,
     channel: u32,
     streaming: bool,
+    master: Option<&mut CameraMaster>,
+    id: u32,
 ) {
+    if streaming && let Some(master) = master {
+        sensor::stop(&mut master.borrow(), id);
+    }
     receiver.stop(channel, streaming);
 }
 
