@@ -9,15 +9,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-from notices import RESOURCE, runtime_notices
+from notices import NAME, PRINCIPAL, stage_bundle
 
 PROJECT = Path(__file__).resolve().parents[2]
 SRC_M = Path(__file__).with_name("device.m")
 GRAPHICS = PROJECT / "graphics"
 OUT = PROJECT / "build/graphics/out"
-NAME = "PectinMetal"
-PRINCIPAL = "PectinV3DDevice"
-IDENTIFIER = "io.github.cosmo.pectin.driver.Metal"
 SCRATCH = Path(os.environ["PECTIN_OUTPUT"]) / "Library/GPUBundles"
 WORK = PROJECT / "build/graphics" / NAME
 CLANG = os.environ.get("PECTIN_CLANG", "/opt/homebrew/opt/llvm/bin/clang")
@@ -26,31 +23,6 @@ BUNDLE = SCRATCH / (NAME + ".bundle")
 INTEL = "--intel" in sys.argv[1:]
 LLVM_CONFIG = os.environ.get("LLVM_CONFIG", "/opt/homebrew/opt/llvm/bin/llvm-config")
 
-INFO_PLIST = f"""<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>en</string>
-    <key>CFBundleExecutable</key>
-    <string>{NAME}</string>
-    <key>CFBundleIdentifier</key>
-    <string>{IDENTIFIER}</string>
-    <key>CFBundleInfoDictionaryVersion</key>
-    <string>6.0</string>
-    <key>CFBundleName</key>
-    <string>{NAME}</string>
-    <key>CFBundlePackageType</key>
-    <string>BNDL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>2.0</string>
-    <key>CFBundleVersion</key>
-    <string>27</string>
-    <key>NSPrincipalClass</key>
-    <string>{PRINCIPAL}</string>
-</dict>
-</plist>
-"""
 INC = WORK / "inc"
 TBD = WORK / "tbd"
 
@@ -338,13 +310,8 @@ size_t strlen(const char *s);
 
     # Seal the final universal bundle, including Info.plist. A thin linker
     # signature does not cover bundle metadata. Export only the signed bytes.
-    macos_dir = BUNDLE / "Contents" / "MacOS"
-    macos_dir.mkdir(parents=True, exist_ok=True)
-    (BUNDLE / "Contents" / "Info.plist").write_text(INFO_PLIST)
-    notices = BUNDLE / RESOURCE
-    notices.parent.mkdir(exist_ok=True)
-    notices.write_bytes(runtime_notices())
-    exe = macos_dir / NAME
+    stage_bundle(adapter, BUNDLE)
+    exe = BUNDLE / "Contents/MacOS" / NAME
     build_slices(binaries, exe, adapter)
     exe.chmod(0o755)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",

@@ -1,16 +1,13 @@
-//! Prepare a thin intermediate. The Metal build signs the final universal bundle.
+//! Prepare unsigned resources and the thin intermediate before the final bundle signature.
 #![forbid(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+mod bundle;
 mod slice;
 
-use std::{env, fs, process::ExitCode};
+use std::{env, ffi::OsStr, fs, process::ExitCode};
 
-fn prepare() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = env::args_os().skip(1);
-    let (Some(input), Some(output), None) = (args.next(), args.next(), args.next()) else {
-        return Err("expected arm64 input and arm64e output".into());
-    };
+fn prepare(input: &OsStr, output: &OsStr) -> Result<(), Box<dyn std::error::Error>> {
     let mut bytes = fs::read(input)?;
     slice::prepare_slice(&mut bytes)?;
     fs::write(output, bytes)?;
@@ -18,10 +15,19 @@ fn prepare() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> ExitCode {
-    match prepare() {
+    let args: Vec<_> = env::args_os().skip(1).collect();
+    let (operation, result) = match args.as_slice() {
+        [input, output] => ("slice", prepare(input, output)),
+        [mode, args @ ..] if mode == "--bundle" => ("bundle", bundle::stage(args)),
+        _ => (
+            "slice",
+            Err("expected arm64 input and arm64e output".into()),
+        ),
+    };
+    match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            eprintln!("Metal slice preparation failed: {error}");
+            eprintln!("Metal {operation} preparation failed: {error}");
             ExitCode::FAILURE
         }
     }

@@ -1,13 +1,27 @@
+import subprocess
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from graphics.metal.notices import PROJECT, RESOURCE, runtime_notices, verify_notices
+from graphics.metal.notices import PROJECT, RESOURCE, stage_bundle, verify_notices
 
 
 class NoticeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run([
+                "bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error",
+                "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", f"--symlink_prefix={root}/bazel-",
+                "//crates/graphics-metal:prepare-slice",
+            ], cwd=PROJECT, check=True)
+            bundle = root / "PectinMetal.bundle"
+            stage_bundle(root / "bazel-bin/crates/graphics-metal/prepare-slice", bundle)
+            cls.notices = (bundle / RESOURCE).read_bytes()
+
     def test_includes_every_notice(self):
-        data = runtime_notices()
+        data = self.notices
         for path in [PROJECT / "LICENSE", *(PROJECT / "third_party/licenses").glob("*.txt")]:
             with self.subTest(path=path):
                 self.assertIn(path.read_bytes(), data)
@@ -25,5 +39,5 @@ class NoticeTests(unittest.TestCase):
             path.write_bytes((PROJECT / "LICENSE").read_bytes())
             with self.assertRaises(ValueError):
                 verify_notices(bundle)
-            path.write_bytes(runtime_notices())
+            path.write_bytes(self.notices)
             verify_notices(bundle)

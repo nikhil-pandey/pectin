@@ -1,13 +1,16 @@
-"""Notices travel with the signed Metal plug-in in manual and installer builds."""
+"""Bundle inputs shared by source builds and the independent prebuilt verifier."""
 from pathlib import Path
+import subprocess
 
 PROJECT = Path(__file__).resolve().parents[2]
+NAME = "PectinMetal"
+PRINCIPAL = "PectinV3DDevice"
 RESOURCE = Path("Contents/Resources/THIRD_PARTY_NOTICES.txt")
 
 
-def runtime_notices(project=PROJECT):
+def notice_sections(project):
     licenses = project / "third_party/licenses"
-    sections = [
+    return [
         ("pectin", project / "LICENSE"),
         ("Cypress Wi-Fi firmware", licenses / "cypress.txt"),
         ("Bluetooth firmware package notice (BCM-LEGAL.txt)", licenses / "broadcom.txt"),
@@ -24,8 +27,20 @@ def runtime_notices(project=PROJECT):
          "Copyright (c) 2024-2025 tinyVision.ai Inc.", licenses / "zephyr.txt"),
         ("Raspberry Pi 5 model in the picture for About This Mac", licenses / "raspberry-pi.txt"),
     ]
+
+
+def stage_bundle(tool, bundle):
+    """Stage metadata and notices before merging and signing the slices."""
+    args = [tool, "--bundle", bundle, NAME, PRINCIPAL, bundle / RESOURCE]
+    for title, path in notice_sections(PROJECT):
+        args.extend((title, path))
+    subprocess.run(args, check=True)
+
+
+def runtime_notices(project=PROJECT):
+    """Prebuilt verification must work without a host toolchain."""
     blocks = []
-    for title, path in sections:
+    for title, path in notice_sections(project):
         notice = path.read_bytes()
         if not notice.strip():
             raise ValueError(f"Empty license notice at {path}")

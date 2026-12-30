@@ -569,7 +569,9 @@ Neither tool ships in the Metal bundle.
   With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
   [linker](src/link.rs) checks all 29 program hashes before replacing the header used by every architecture.
   With no arguments the command writes the JSON stream for the [Python reference](../../graphics/metal/shaders/link.py).
-- `prepare-slice` reads the [arm64 link](../../graphics/metal/build.py) and produces an arm64e intermediate.
+- `prepare-slice --bundle` stages the unsigned [bundle resources](src/bundle.rs) for the
+  [Metal build](../../graphics/metal/build.py). With two paths, `prepare-slice` converts the arm64 link to
+  an arm64e intermediate.
   The [converter](src/slice.rs) reads little-endian fields from the macOS SDK's Mach-O layouts. It matches chain
   records by virtual address, then confines each fixup to the file-backed bytes of its page. Packaging combines
   the slices and signs and verifies the finished bundle.
@@ -595,3 +597,17 @@ On macOS the [C++ reference](../../tests/metal/test_slice.cpp) verifies those va
 and runs the same cases. Run `make test-slice` on the build Mac to exercise just
 these two checks. With the [runtime inputs](../../docs/runtime.md) available, run `make graphics`, `make test-graphics`
 and `make test-metal` for the generated programs and signed bundle.
+
+### Bundle resources
+
+The host tool translates the unsigned staging steps in [build.py](../../graphics/metal/build.py) and
+[notices.py](../../graphics/metal/notices.py) at `126a1bf`. The build passes the bundle path, executable name,
+principal class, output notice path and the registry's ordered title and license path pairs. Rust creates
+`Contents/MacOS`, writes `Contents/Info.plist` and assembles
+`Contents/Resources/THIRD_PARTY_NOTICES.txt`. Two line feeds follow each UTF-8 title and separate adjacent
+sections. The license bytes are copied unchanged. Missing, unreadable and ASCII-whitespace-only files
+stop packaging before the notice output is opened and before slice conversion, `lipo` or signing.
+
+Both architecture selections use this path. The [installer](../../tools/prepare/prepare.py) checks the resource
+byte for byte against the Python implementation using the same registry. That verifier needs no Rust tools for a
+prebuilt runtime. Run `make test-notices` to exercise the host producer against the license files and verifier.
