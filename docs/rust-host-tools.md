@@ -327,6 +327,11 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `750e2e9` both Intel settings read 1,292 sources for 26B131. Each includes the
+[compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) and excludes all 38 original C paths.
+The [bundle builder](../graphics/metal/build.py) checks the adapter and its headers for freshness.
+Rebuild and verify the signed bundle before qualifying the release.
+
 At `358342c` both 26B131 keys read 1,285 files. The [SMC directory](../crates/driver-sensors/src/smc.rs),
 [texture walk](../crates/graphics-compiler/src/nir_ffi.rs) and its [Mesa cursor](../crates/graphics-compiler/native/nir_pass.h)
 participate. Neither key reads `smc_keys.hpp`, `texel_fetch.h` or `texture_access.h`.

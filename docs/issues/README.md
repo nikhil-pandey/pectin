@@ -14,7 +14,7 @@ in that review was verified on a Raspberry Pi with the migrated build.
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
 | [Open](open/README.md) | 33 | 22 |
-| [Fixed and improved](fixed/README.md) | 82 | 30 |
+| [Fixed and improved](fixed/README.md) | 83 | 31 |
 
 ## Apple silicon findings
 
@@ -123,6 +123,7 @@ Record each result separately, including passes that leave a suspected failure u
 | WindowServer diagnostic capture with simultaneous commits | [P110](open/110-frame-report-order.md) |
 | Concurrent first lookup of QuartzCore and SkyLight shaders | [P114](fixed/114-library-publication.md) |
 | Metal event delivery and parked queue wakeup after allocation failure | [P115](open/115-metal-event-delivery.md) |
+| Concurrent Metal listener registration and signaling | [P116](fixed/116-metal-event-lock.md) |
 | HEVC probing, playback, fallback and teardown | [P003](open/003-hevc-queue-lock.md), [P004](open/004-hevc-probe-allocation.md), [P005](fixed/005-hevc-engine-startup.md), [P006](fixed/006-hevc-engine-lifetime.md), [P049](fixed/049-hevc-provider-ownership.md), [P050](open/050-hevc-format-reentry.md), [P051](fixed/051-software-decoder-startup.md) |
 | Rosetta and Intel applications | [P014](fixed/014-rosetta-history.md) |
 | HDMI mode changes during playback | [P054](open/054-hdmi-format-refresh.md) |

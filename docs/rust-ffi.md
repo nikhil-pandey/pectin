@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `750e2e9`.** The [shared renderer and device](rust-migration.md#all-original-c-paths-outside-production)
+define 127 and 93 project symbols per architecture. The native compiler imports 35 and the Metal device
+imports 102 `pectin_*` functions. The 12-object links directly import 182 of 220 names. Check comparison
+archives, operation tables and callbacks before retiring any other exports.
+
 **December 30, 2026 · Linux ARM64 through `90a13a6`.** The [renderer and device](rust-migration.md#metal-scheduling-and-compute-passes)
 archives define 148 and 87 project names per Darwin architecture. The native compiler imports 42 and
 the Metal device imports 96 `pectin_*` functions. Each of the 12-object builds directly imports 183 of
@@ -988,6 +993,7 @@ settings and count each Rust entry and destination once. Both settings gave the 
 | `358342c` | 32 | 24 | 3 | 59 |
 | `6a21f52` | 32 | 24 | 0 | 56 |
 | `90a13a6` | 28 | 24 | 0 | 52 |
+| `b754899` through `750e2e9` | 0 | 24 | 0 | 24 |
 
 At `a430ec7`, `pectin_pipeline_unsampled` gained the variant operation table. The new query may trigger
 translation and prediction, exposing nine candidate NIR pairs and two worker pairs. At `479a9c7` the
@@ -995,13 +1001,21 @@ translation and prediction, exposing nine candidate NIR pairs and two worker pai
 The visibility backend at `358342c` required a separate check of the device operation table.
 At `6a21f52` the [command runner](../crates/graphics-metal/src/recording_ffi/commands.rs) began
 returning a wait request to the caller. This removed the three paths back through `rv_q_wake`.
-The four compute operations in `663e99d` use the Rust cursor. The remaining NIR pairs cover four
+After `663e99d` the NIR pairs covered four
 possible callers of seven helpers for fragment values and configuration, XR, point coordinates and
 base vertex.
 
 The [texture port](../crates/graphics-compiler/src/sampling_nir/lower.rs) combines decisions once
-split across scalar exports. The calls still reach Rust through a Mesa visitor. Check partial groups,
-buffer placement, shared packing, fragment parameters, XR, point coordinates and base vertex as well.
+split across scalar exports. At `51fc9fe` the [fragment instruction cursor](../crates/graphics-compiler/src/render_ffi/variants/instructions.rs)
+removed the last 28 candidates in this particular graph. The 24 worker starts comprise 12 tint, eight
+pipeline and four vertex pairs.
+
+Also inspect the arguments of indirect calls in Rust IR. Count a pair when an indirect call or invoke
+receives a named Rust function pointer. In each of the default and all-feature builds, 116 units across
+54 packages contained six such pairs at `b754899`. At `9dd5442` the workgroup walk, uses, operands and
+TMU scan moved to explicit records. At `750e2e9` two pairs remained in compositor shader construction.
+Separately check named native calls, including V3D half-width and widening passes. Direct calls across
+exported Rust symbols had zero matches in both profiles. None of these scans resolves arbitrary tables.
 
 - At `cdeafd3` the tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
   These paths start a separate thread. A table reference alone does not prove the caller launches it.

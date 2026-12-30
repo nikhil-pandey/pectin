@@ -126,6 +126,7 @@ reference when evaluating the effect of the rewrite.
 | P112 | [Read the Metal heap count under the cache lock](112-heap-trace-count.md) | Metal | `fb6ade3` | Inspected | Host only |
 | P113 | [Restore the compositor fixture’s job capacity query](113-compositor-capacity.md) | Build | `929545a` | Confirmed | Host only |
 | P114 | [Publish the Metal library mapping and length together](114-library-publication.md) | Metal | `9d969cd` | Inspected | Pending |
+| P116 | [Check the Metal event listener list under its lock](116-metal-event-lock.md) | Metal | `41eaa75` | Inspected | Pending |
 
 ## macOS host verification
 

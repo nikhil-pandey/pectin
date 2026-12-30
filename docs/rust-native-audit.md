@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `750e2e9` the [native compiler](../crates/graphics-compiler/native/compiler_abi.c) supplies the built entry
+points. The [original](../graphics/compiler/mfcs.c) supplies comparisons. Audit the remaining Mesa layout
+access, compilation workers, cache locks, backend calls, diagnostics and shared headers by operation.
+[Object comparison](rust-migration.md#all-original-c-paths-outside-production) establishes source equivalence
+for the switch. It gives no coverage of shader execution or concurrency.
+
 At `dc9c740` the [shared renderer](rust-migration.md#air-cache-and-metal-libraries) calls AIR and V3D
 directly for translation, block samples, predicted fragment inputs, timing and cache access. The native
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
@@ -84,7 +90,7 @@ through object ownership and backend dispatch before moving the production entry
 
 The [expanded callback check](rust-ffi.md#native-function-arguments) follows arguments to Mesa
 passes as well as calls from Pectin adapters. At `cdeafd3` the [texture visitor](../crates/graphics-compiler/src/sampling_nir/lower.rs)
-owns texture reads, stores and size queries. The native wrapper still drives shader traversal.
+At `9dd5442` Rust drives traversal with a single-use cursor and bounded native source collection.
 
 At `02acd31`, the [shared job and damage checks](rust-migration.md#shared-jobs-and-render-pass-state)
 covered publication, submission, retirement and the earlier reader path. The native device still owns
