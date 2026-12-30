@@ -587,6 +587,14 @@ mfcs_pipeline_properties(const struct mfcs_pipeline *p, size_t requested, size_t
 }
 
 bool
+mfcs_pipeline_layout(const struct mfcs_pipeline *p, const struct pectin_tile_descriptor *descriptor,
+                     struct pectin_pipeline_layout *layout, struct pectin_tile_reason *reason)
+{
+   return pectin_cs_pipeline_layout(&p->usage, p->info.tile_rt_mask, p->info.imageblock_pixel_bytes,
+                                    descriptor, layout, reason);
+}
+
+bool
 mfcs_pipeline_tile_plan(const struct mfcs_pipeline *p, struct pectin_tile_dispatch request, const void *context,
                         pectin_tile_reader read, struct pectin_tile_plan *plan, struct pectin_tile_reason *reason)
 {

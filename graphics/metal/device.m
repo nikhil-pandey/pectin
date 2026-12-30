@@ -15581,7 +15581,13 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
         }
         return nil;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (mfcs_pipeline_tile_rt_mask(mp)) {
+#else
+    struct pectin_pipeline_layout layout;
+    struct pectin_tile_reason reason;
+    if (!mfcs_pipeline_layout(mp, NULL, &layout, &reason)) {
+#endif
         /* as on Apple's GPUs: a tile function runs in a tile render pipeline only */
         mfcs_pipeline_destroy(mp);
         rv_ws_air_log("compute pipeline from tile function %s refused: it runs in a tile render pipeline", name);
@@ -15593,7 +15599,11 @@ static id rv_ws_air_cs_make(PectinV3DDevice *dev, PectinV3DFunction *fn) {
     pso->_mfcs = mp;
     rv_ws_air_log("compute %s%s%s%s from QuartzCore AIR (max_t=%u ib_pb=%u sh=%u)", [fn->_name UTF8String],
                   fn->_airName ? " = " : "", fn->_airName ? name : "", listed ? "" : " (unlisted)",
+#ifdef PECTIN_METAL_RENDER_REFERENCE
                   mfcs_pipeline_max_threads(mp), mfcs_pipeline_imageblock_pixel_bytes(mp),
+#else
+                  layout.advertised, layout.pixel_bytes,
+#endif
                   mfcs_pipeline_static_shared(mp));
     return pso;
 }
@@ -16171,12 +16181,22 @@ static id rv_new_air_compute_pipeline(PectinV3DDevice *dev, id fn, id desc, NSEr
         struct mfcs_pipeline *mp = rv_opencl(desc)
             ? mfcs_pipeline_create_opencl(bytes, len, name, emsg, sizeof(emsg))
             : mfcs_pipeline_create_linked(bytes, len, name, NULL, linked, nlinked, emsg, sizeof(emsg));
+#ifdef PECTIN_METAL_RENDER_REFERENCE
         if (mp && mfcs_pipeline_tile_rt_mask(mp)) {
             mfcs_pipeline_destroy(mp);
             mp = NULL;
             snprintf(emsg, sizeof(emsg), "a tile function (tile memory) runs in a tile render pipeline only "
                      "(newRenderPipelineStateWithTileDescriptor:)");
         }
+#else
+        struct pectin_pipeline_layout layout;
+        struct pectin_tile_reason reason;
+        if (mp && !mfcs_pipeline_layout(mp, NULL, &layout, &reason)) {
+            mfcs_pipeline_destroy(mp);
+            mp = NULL;
+            snprintf(emsg, sizeof(emsg), "%s", reason.text);
+        }
+#endif
         if (mp) {
             PectinV3DComputePipelineState *pso = [[PectinV3DComputePipelineState alloc] init];
             pso->_device = dev;
@@ -16711,6 +16731,15 @@ static void pectin_warn_stub_library(void) {
     if (handler) pectin_invoke_block3((id)handler, pso, refl, err);
     if (pso) [pso release];
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static const void *rv_tile_attachments(const void *descriptor) {
+    return rv_msg_o((id)descriptor, @selector(colorAttachments));
+}
+static size_t rv_tile_format(const void *attachments, uint32_t index) {
+    id attachment = attachments ? [(id)attachments objectAtIndexedSubscript:index] : nil;
+    return rv_msg_u(attachment, @selector(pixelFormat), 0);
+}
+#endif
 /* a tile render pipeline (MTLTileRenderPipelineDescriptor). Its tile function is a kernel on
  * the render pass's tile memory, which V3D has no programmable form of: mfcs runs it as a compute
  * kernel with the tile memory in memory - render target n is the colour attachment's texture, bound
@@ -16752,6 +16781,7 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
         else if (!(mp = mfcs_pipeline_create(bytes, len, name, NULL, emsg, sizeof(emsg))))
             snprintf(msg, sizeof(msg), "tile render pipeline %s: %s", name, emsg);
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     NSUInteger pf[8] = { 0 };
     const uint32_t rts = mp ? mfcs_pipeline_tile_rt_mask(mp) : 0;
     if (mp && mfcs_pipeline_imageblock_pixel_bytes(mp))
@@ -16767,6 +16797,14 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
             snprintf(msg, sizeof(msg), "tile render pipeline %s: render target %u of its tile memory has no pixel format",
                      name, i);
     }
+#else
+    const struct pectin_tile_descriptor descriptor = {desc, rv_tile_attachments, rv_tile_format};
+    struct pectin_pipeline_layout layout = {0};
+    struct pectin_tile_reason reason;
+    if (mp && !mfcs_pipeline_layout(mp, &descriptor, &layout, &reason))
+        snprintf(msg, sizeof(msg), "tile render pipeline %s: %s", name, reason.text);
+    const uint32_t rts = layout.mask;
+#endif
     if (msg[0]) {
         if (mp) mfcs_pipeline_destroy(mp);
         if (gDev.isWindowServer) rv_ws_air_log("%s", msg);
@@ -16785,11 +16823,20 @@ static id rv_new_tile_pipeline(PectinV3DDevice *dev, id desc, NSError **err) {
     pso->_fragName = [nm retain];
     pso->_rvTileCs = cs;
     pso->_rvTileRts = rts;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (unsigned i = 0; i < 8; ++i) pso->_rvTilePf[i] = pf[i];
+#else
+    _Static_assert(sizeof(pso->_rvTilePf) == sizeof(layout.formats), "tile pipeline pixel formats");
+    memcpy(pso->_rvTilePf, layout.formats, sizeof(layout.formats));
+#endif
     pso->_rvTileTgMatch = rv_msg_u(desc, @selector(threadgroupSizeMatchesTileSize), 0) ? YES : NO;
     if (gDev.isWindowServer)
         rv_ws_air_log("tile pipeline %s from %s AIR (render targets 0x%x, max_t=%u)", name,
+#ifdef PECTIN_METAL_RENDER_REFERENCE
                       pectin_is_cls(fn, "PectinV3DFunction") ? "QuartzCore" : "its", rts, mfcs_pipeline_max_threads(mp));
+#else
+                      pectin_is_cls(fn, "PectinV3DFunction") ? "QuartzCore" : "its", rts, layout.advertised);
+#endif
     return pso;
 }
 - (id)newRenderPipelineStateWithTileDescriptor:(id)desc error:(NSError **)err {

@@ -9,6 +9,60 @@ use core::ffi::CStr;
 const TARGETS: usize = 8;
 
 #[repr(C)]
+#[derive(Default)]
+pub(crate) struct Layout {
+    formats: [usize; TARGETS],
+    mask: u32,
+    pixel_bytes: u32,
+    advertised: u32,
+}
+
+impl Layout {
+    // Only tile descriptors supply a reader. The compute path accepts an
+    // explicit imageblock but cannot dispatch a kernel using tile targets.
+    pub(crate) fn configure<F: Fn(u32) -> usize>(
+        &mut self,
+        usage: &Usage,
+        mask: u32,
+        pixel_bytes: u32,
+        attachments: Option<impl FnOnce() -> F>,
+    ) -> Option<Diagnostic> {
+        if let Some(attachments) = attachments {
+            if pixel_bytes != 0 {
+                return Some(error(format_args!(
+                    "an explicit imageblock (tile memory kept across the render pass) has no equivalent between V3D's tile passes"
+                )));
+            }
+            if mask >> TARGETS != 0 {
+                return Some(error(format_args!(
+                    "tile memory render target above {}",
+                    TARGETS - 1
+                )));
+            }
+            // Do not query the descriptor for an unsupported pipeline. For
+            // a supported one, copy all formats up to the first missing slot.
+            let format = attachments();
+            for (index, slot) in self.formats.iter_mut().enumerate() {
+                *slot = format(index as u32);
+                if mask & (1 << index) != 0 && *slot == 0 {
+                    return Some(error(format_args!(
+                        "render target {index} of its tile memory has no pixel format"
+                    )));
+                }
+            }
+        } else if mask != 0 {
+            return Some(error(format_args!(
+                "a tile function (tile memory) runs in a tile render pipeline only (newRenderPipelineStateWithTileDescriptor:)"
+            )));
+        }
+        self.mask = mask;
+        self.pixel_bytes = pixel_bytes;
+        self.advertised = usage.thread_limit(true);
+        None
+    }
+}
+
+#[repr(C)]
 pub(crate) struct Pass {
     samples: u32,
     layers: u32,
@@ -172,6 +226,9 @@ impl Dispatch {
 
 const _: () = {
     use core::mem::offset_of;
+    assert!(size_of::<Layout>() == 80 && align_of::<Layout>() == 8);
+    assert!(offset_of!(Layout, formats) == 0 && offset_of!(Layout, mask) == 64);
+    assert!(offset_of!(Layout, pixel_bytes) == 68 && offset_of!(Layout, advertised) == 72);
     assert!(size_of::<Pass>() == 44 && align_of::<Pass>() == 4);
     assert!(offset_of!(Pass, samples) == 0 && offset_of!(Pass, layers) == 4);
     assert!(offset_of!(Pass, formats) == 8 && offset_of!(Pass, pipeline) == 40);

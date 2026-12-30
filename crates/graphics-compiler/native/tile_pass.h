@@ -2,6 +2,17 @@
 #include "mfcs.h"
 #include <stdbool.h>
 
+struct pectin_tile_descriptor {
+   const void *object;
+   const void *(*attachments)(const void *);
+   size_t (*format)(const void *, uint32_t);
+};
+
+struct pectin_pipeline_layout {
+   size_t formats[MFRP_MAX_RTS];
+   uint32_t mask, pixel_bytes, advertised;
+};
+
 struct pectin_tile_pass {
    uint32_t samples, layers, formats[MFRP_MAX_RTS];
    bool pipeline, color, depth, stencil;
@@ -39,6 +50,13 @@ struct pectin_tile_reason {
 
 _Static_assert(MFRP_MAX_RTS == 8 && MFCS_TILE_RT_SLOT(0) == 15 && MFCS_TILE_RT_SLOT(7) == 8,
                "tile render target bindings");
+_Static_assert(sizeof(struct pectin_tile_descriptor) == 24 && _Alignof(struct pectin_tile_descriptor) == 8 &&
+               offsetof(struct pectin_tile_descriptor, object) == 0 && offsetof(struct pectin_tile_descriptor, attachments) == 8 &&
+               offsetof(struct pectin_tile_descriptor, format) == 16, "tile descriptor");
+_Static_assert(sizeof(struct pectin_pipeline_layout) == 80 && _Alignof(struct pectin_pipeline_layout) == 8 &&
+               offsetof(struct pectin_pipeline_layout, formats) == 0 && offsetof(struct pectin_pipeline_layout, mask) == 64 &&
+               offsetof(struct pectin_pipeline_layout, pixel_bytes) == 68 &&
+               offsetof(struct pectin_pipeline_layout, advertised) == 72, "compute and tile pipeline layout");
 _Static_assert(sizeof(struct pectin_tile_pass) == 44 && _Alignof(struct pectin_tile_pass) == 4 &&
                offsetof(struct pectin_tile_pass, samples) == 0 && offsetof(struct pectin_tile_pass, layers) == 4 &&
                offsetof(struct pectin_tile_pass, formats) == 8 && offsetof(struct pectin_tile_pass, pipeline) == 40 &&
@@ -71,6 +89,14 @@ struct pectin_tile_start pectin_cs_tile_start(uint32_t width, uint32_t height, c
 
 typedef struct pectin_tile_attachment (*pectin_tile_reader)(const void *, uint32_t);
 struct pectin_cs_usage;
+
+/* Query a compiled Metal pipeline before publication. A NULL descriptor
+ * selects compute. Only the successful layout or the failure reason is written. */
+bool mfcs_pipeline_layout(const struct mfcs_pipeline *, const struct pectin_tile_descriptor *,
+                          struct pectin_pipeline_layout *, struct pectin_tile_reason *);
+bool pectin_cs_pipeline_layout(const struct pectin_cs_usage *, uint32_t mask, uint32_t pixel_bytes,
+                               const struct pectin_tile_descriptor *, struct pectin_pipeline_layout *,
+                               struct pectin_tile_reason *);
 
 /* Use only with a live pipeline. The attachment reader borrows the encoder's
  * arrays for this call. Success initializes the plan, failure the reason. */

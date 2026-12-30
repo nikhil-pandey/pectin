@@ -36,6 +36,12 @@ and eight bytes per imageblock pixel. AIR pipelines use width 16. A descriptor l
 runnable group, which can exceed the advertised size for subgroup kernels. Compiled imageblocks use dispatch's
 wrapping 32-bit alignment, matching the original `~15u` mask even for wider Metal dimensions.
 
+[Pipeline creation](src/compiler/tile.rs) checks the compiled kernel before Metal publishes either kind of
+pipeline. A compute pipeline rejects tile targets. A tile pipeline rejects an explicit imageblock and an
+out-of-range target mask before querying the descriptor. Its native readers lend the color attachment list
+and copy each pixel format in slot order until a required slot is missing. Objective-C releases a rejected
+pipeline after Rust returns.
+
 [Tile dispatch](src/compiler/tile.rs) checks pass compatibility before either encoder flushes its draws. Only
 the single-attachment encoder requires color attachment zero at this point. The application encoder keeps its
 attachment formats for the entire pass, so Rust can identify all colors to reload when the pass resumes.
