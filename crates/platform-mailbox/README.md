@@ -10,6 +10,13 @@ have separate length and identity rules. Ordinary single tags and framebuffer at
 replies to diagnostics. Display blanking holds the selection lock through the attempt to restore display zero,
 including after a failed select or blank.
 
+The [startup probe and telemetry snapshot](src/telemetry.rs) take the lock separately for each property.
+A failed boot read leaves an existing revision or frequency limit intact. Missing live readings stay zero.
+The fan, sensors and thermal watchdog use a valid AVS monitor sample first, while startup and telemetry
+always request the firmware temperature. Only the native watchdog thread publishes thermal changes under
+the mailbox lock. The [clock request](src/clock.rs) also handles locked governor calls. It checks display
+clock identities and replies before returning an acknowledged rate to the caller.
+
 The [decoder clock request](src/decoder.rs) runs after the native owner claims both clocks and maps
 the registers. It checks health, requests the maximum HEVC rate and keeps the ISP at its initial rate.
 Each clock must report an enabled state and a nonzero measured frequency before the final state and

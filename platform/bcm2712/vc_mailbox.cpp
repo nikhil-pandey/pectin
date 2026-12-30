@@ -426,12 +426,14 @@ HoldResult hold_once(HoldReport &r,uint32_t id) noexcept {
 }
 #endif
 
+#ifndef PECTIN_RUST_BOARD
 bool query_u32(uint32_t tag, uint32_t id, uint32_t *out) noexcept {
     property::Tag<2> request(tag, id);
     if (!property::single(call_property, request)) return false;
     if (out) *out = request.data[1];
     return true;
 }
+#endif
 
 bool query_no_id(uint32_t tag, uint32_t *out) noexcept {
     property::Tag<1> request(tag);
@@ -447,6 +449,15 @@ using clock_policy::Rates;
 template<uint32_t Id>
 uint32_t clock_locked(uint32_t hz, uint32_t turbo = 0) noexcept {
     static_assert(Id == kClkArm || Id == kClkV3d);
+#ifdef PECTIN_RUST_BOARD
+    uint32_t actual = 0;
+    const auto tag = hz ? kTagSetClockRate : kTagGetClockRate;
+    if (!property::pectin_mailbox_clock(call_property_locked, tag, Id, hz, turbo, &actual)) return 0;
+    if constexpr (Id == kClkArm) {
+        if (hz) cpu_report::acknowledged(actual);
+    }
+    return actual;
+#else
     if (!hz) {
         property::Tag<2> read(kTagGetClockRate, Id);
         return property::single(call_property_locked, read) ? read.data[1] : 0;
@@ -455,6 +466,7 @@ uint32_t clock_locked(uint32_t hz, uint32_t turbo = 0) noexcept {
     if (!property::single(call_property_locked, write)) return 0;
     if constexpr (Id == kClkArm) cpu_report::acknowledged(write.data[1]);
     return write.data[1];
+#endif
 }
 
 bool clock_limited() noexcept {
@@ -471,6 +483,12 @@ Rates apply_locked(bool arm, bool v3d, bool read_back) noexcept {
     if (rates.v3d || read_back) actual.v3d = clock_locked<kClkV3d>(rates.v3d);
     return actual;
 }
+
+#ifdef PECTIN_RUST_BOARD
+uint32_t avs_sample() noexcept {
+    return g.avs_tmon.valid() ? g.avs_tmon.rd32(0x200u) : 0u;
+}
+#endif
 
 void thermal_watchdog_thread(void *) {
     constexpr uint64_t kPmPhys = 0x107d200000ULL;
@@ -493,9 +511,15 @@ void thermal_watchdog_thread(void *) {
         kpi_IOSleep(5000u);
         if (pm_wdt.valid()) pm_wdt.wr32(kPmWdog, kPmPassword | (wdt_sec << 16));
         uint32_t temp = 0;
+#ifdef PECTIN_RUST_BOARD
+        bool hot;
+        if (!property::pectin_mailbox_thermal_transition(call_property, avs_sample(), &g.thermal_throttled,
+                                                        &temp, &hot)) continue;
+#else
         if (!get_temperature(&temp)) continue;
         const bool hot = clock_policy::Policy::throttled(clock_limited(), temp);
         if (hot == clock_limited()) continue; // sole writer
+#endif
         kpi_IOLockLock(g.lock);
         __atomic_store_n(&g.thermal_throttled, hot, __ATOMIC_RELEASE);
         const Rates cap = g.clocks.limits(hot);
@@ -526,6 +550,13 @@ bool init() noexcept {
     if (g.initialized) return true;
     if (!prepare()) return false;
 
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kClkArm == 3 && kClkCore == 4 && kClkV3d == 5 && kClkEmmc2 == 12);
+    static_assert(kTagGetBoardRev == 0x10002 && kTagGetMinClockRate == 0x30007);
+    static_assert(kTagGetMaxTemp == 0x3000a && kTagGetClockMeasured == 0x30047);
+    const auto [arm_cur, arm_meas, v3d_cur, core_cur, emmc_cur, temp, max_temp, throttled] =
+        property::pectin_mailbox_probe(call_property, &g.board_rev, &g.clocks.arm, &g.clocks.v3d, &g.core_max_hz);
+#else
     uint32_t arm_cur = 0, arm_meas = 0, v3d_cur = 0, core_cur = 0, emmc_cur = 0;
     uint32_t temp = 0, max_temp = 0, throttled = 0;
     query_no_id(kTagGetBoardRev, &g.board_rev);
@@ -542,6 +573,7 @@ bool init() noexcept {
     query_u32(kTagGetTemperature, 0u, &temp);
     query_u32(kTagGetMaxTemp, 0u, &max_temp);
     query_u32(kTagGetThrottled, 0u, &throttled);
+#endif
 
     klog("[pectin:mailbox] BCM2712 rev=0x%x temp=%u.%u C (max=%u.%u C) throttled=0x%x\n",
               g.board_rev, temp / 1000u, (temp % 1000u) / 100u,
@@ -614,39 +646,62 @@ bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept {
 }
 
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_clock(call_property, kTagSetClockState, clk_id, state, 0, nullptr);
+#else
     if (display_properties::clock(clk_id))
         return display_properties::set_state(call_property, clk_id, state);
     property::Tag<2> request(kTagSetClockState, clk_id, state);
     return property::single(call_property, request);
+#endif
 }
 
 bool set_clock_rate(uint32_t clk_id, uint32_t rate_hz, uint32_t skip_turbo,
                     uint32_t *actual_hz) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_clock(call_property, kTagSetClockRate, clk_id, rate_hz, skip_turbo, actual_hz);
+#else
     if (display_properties::clock(clk_id))
         return display_properties::set_rate(call_property, clk_id, rate_hz, skip_turbo, actual_hz);
     property::Tag<3> request(kTagSetClockRate, clk_id, rate_hz, skip_turbo);
     if (!property::single(call_property, request)) return false;
     if (actual_hz) *actual_hz = request.data[1];
     return true;
+#endif
 }
 
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_clock(call_property, kTagGetClockRate, clk_id, 0, 0, out_hz);
+#else
     if (display_properties::clock(clk_id))
         return display_properties::configured(call_property, clk_id, out_hz);
     return query_u32(kTagGetClockRate, clk_id, out_hz);
+#endif
 }
 
 bool get_max_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_clock(call_property, kTagGetMaxClockRate, clk_id, 0, 0, out_hz);
+#else
     if (display_properties::clock(clk_id))
         return display_properties::maximum(call_property, clk_id, out_hz);
     return query_u32(kTagGetMaxClockRate, clk_id, out_hz);
+#endif
 }
 
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_clock(call_property, kTagGetClockMeasured, clk_id, 0, 0, out_hz);
+#else
     return query_u32(kTagGetClockMeasured, clk_id, out_hz);
+#endif
 }
 
 bool get_temperature(uint32_t *out_millic) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_temperature(call_property, avs_sample(), out_millic);
+#else
     if (g.avs_tmon.valid()) {
         const uint32_t v = g.avs_tmon.rd32(0x200u);
         if ((v & 0x400u) != 0u) {
@@ -658,6 +713,7 @@ bool get_temperature(uint32_t *out_millic) noexcept {
         }
     }
     return query_u32(kTagGetTemperature, 0u, out_millic);
+#endif
 }
 
 bool get_physical_wh(uint32_t *out_w, uint32_t *out_h) noexcept {
@@ -1658,6 +1714,10 @@ uint32_t restore_v3d_clock() noexcept {
 }
 
 void query_telemetry(Telemetry &out) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    property::pectin_mailbox_telemetry(call_property, g.ready, g.board_rev, g.clocks.arm.high,
+                                       g.clocks.v3d.high, &out);
+#else
     mem_zero(&out, sizeof(out));
     out.board_rev = g.board_rev;
     out.arm_max_hz = g.clocks.arm.high;
@@ -1669,6 +1729,7 @@ void query_telemetry(Telemetry &out) noexcept {
     query_u32(kTagGetClockMeasured, kClkV3d, &out.v3d_meas_hz);
     query_u32(kTagGetTemperature, 0u, &out.temp_millic);
     query_u32(kTagGetThrottled, 0u, &out.throttled);
+#endif
 }
 
 void set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,

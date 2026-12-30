@@ -1,4 +1,7 @@
-//! ARM and V3D rates in Hz. Configuration and update requests use MHz.
+//! Firmware clock operations use Hz. The ARM and V3D policy accepts configuration in MHz.
+
+use crate::{display, property};
+use pectin_platform_mailbox_channel::Sender;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -52,5 +55,37 @@ impl Rates {
             rates.v3d = 0;
         }
         rates
+    }
+}
+
+pub(crate) const RATE: u32 = 0x30002;
+pub(crate) const MAX_RATE: u32 = 0x30004;
+pub(crate) const MEASURED: u32 = 0x30047;
+const SET_STATE: u32 = 0x38001;
+const SET_RATE: u32 = 0x38002;
+
+/// Only display clock configuration requests select the stricter reply
+/// checks. Measured rates follow the same rules for every clock.
+pub(crate) fn request(
+    sender: &Sender<'_>,
+    tag: u32,
+    id: u32,
+    value: u32,
+    skip_turbo: u32,
+) -> Option<u32> {
+    let checked = display::clock(id);
+    let send = |w: &mut [u32]| sender.send(w);
+    match tag {
+        RATE | MAX_RATE => property::query(sender, tag, id, checked),
+        MEASURED => property::query(sender, tag, id, false),
+        SET_STATE => {
+            let mut words = [0, 0, 0, 0, 0, id, value, 0];
+            property::single(&mut words, tag, 8, checked, send).then_some(words[6])
+        }
+        SET_RATE => {
+            let mut words = [0, 0, 0, 0, 0, id, value, skip_turbo, 0];
+            property::single(&mut words, tag, 12, checked, send).then_some(words[6])
+        }
+        _ => None,
     }
 }

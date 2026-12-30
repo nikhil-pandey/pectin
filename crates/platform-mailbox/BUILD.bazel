@@ -18,6 +18,7 @@ rust_static_library(
         "src/ffi.rs",
         "src/lib.rs",
         "src/property.rs",
+        "src/telemetry.rs",
     ],
     crate_name = "pectin_platform_mailbox",
     edition = "2024",

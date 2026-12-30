@@ -3,6 +3,7 @@
 //! Keep partial replies in the original frame even when transport fails.
 
 use crate::display;
+use pectin_platform_mailbox_channel::Sender;
 
 const RESPONSE: u32 = 0x8000_0000;
 
@@ -58,4 +59,11 @@ pub fn single(
         return false;
     };
     request_bytes & RESPONSE == 0 && display::checked(words, tag, capacity, request)
+}
+
+/// A one-word ID request with room for the ID and one result. Ordinary
+/// telemetry accepts a successful exchange even if no tag status was set.
+pub(crate) fn query(sender: &Sender<'_>, tag: u32, id: u32, checked: bool) -> Option<u32> {
+    let mut words = [0, 0, 0, 0, 0, id, 0, 0];
+    single(&mut words, tag, 4, checked, |w| sender.send(w)).then_some(words[6])
 }

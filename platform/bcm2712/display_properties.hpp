@@ -7,9 +7,11 @@
 namespace pectin::mbox::display_properties {
 
 #ifdef PECTIN_RUST_BOARD
+#if __STDC_HOSTED__
 inline bool clock(uint32_t id) noexcept {
     return property::pectin_mailbox_display_clock(id);
 }
+#endif
 
 template<class Send, unsigned N>
 bool checked(Send send, property::Tag<N> &tag) noexcept {

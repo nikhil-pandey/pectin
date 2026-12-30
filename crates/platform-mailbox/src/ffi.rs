@@ -1,17 +1,29 @@
 //! Native mailbox interface in native/mailbox.hpp and native/clock_policy.hpp.
 #![allow(unsafe_code, reason = "C linkage and caller-owned property buffers")]
 
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicBool;
 
-use crate::clock::{Range, Rates};
+use crate::clock::{self, Range, Rates};
 use crate::decoder::{self, Report};
 use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
+use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender};
 
 const _: () = {
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);
+    assert!(size_of::<Startup>() == 32 && align_of::<Startup>() == 4);
+    assert!(offset_of!(Startup, arm) == 0 && offset_of!(Startup, measured) == 4);
+    assert!(offset_of!(Startup, v3d) == 8 && offset_of!(Startup, core) == 12);
+    assert!(offset_of!(Startup, emmc) == 16 && offset_of!(Startup, temperature) == 20);
+    assert!(offset_of!(Startup, maximum) == 24 && offset_of!(Startup, throttled) == 28);
+    assert!(size_of::<Telemetry>() == 36 && align_of::<Telemetry>() == 4);
+    assert!(offset_of!(Telemetry, revision) == 0 && offset_of!(Telemetry, arm) == 4);
+    assert!(offset_of!(Telemetry, arm_measured) == 8 && offset_of!(Telemetry, arm_max) == 12);
+    assert!(offset_of!(Telemetry, v3d) == 16 && offset_of!(Telemetry, v3d_measured) == 20);
+    assert!(offset_of!(Telemetry, v3d_max) == 24 && offset_of!(Telemetry, temperature) == 28);
+    assert!(offset_of!(Telemetry, throttled) == 32);
     assert!(size_of::<Report>() == 32 && align_of::<Report>() == 4);
     assert!(offset_of!(Report, clock) == 0 && offset_of!(Report, result) == 4);
     assert!(offset_of!(Report, initial) == 8 && offset_of!(Report, enabled) == 12);
@@ -39,6 +51,97 @@ const _: () = {
     assert!(offset_of!(Diagnostic, allocation_status) == 32 && offset_of!(Diagnostic, base) == 36);
     assert!(offset_of!(Diagnostic, size) == 40 && offset_of!(Diagnostic, pitch) == 44);
 };
+
+/// # Safety
+/// The boot thread lends its initialized, disjoint firmware limits and
+/// revision exclusively. Supply a ready, unlocked sender for all reads.
+// SAFETY: The board completes this probe before publishing its drivers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_probe(
+    sender: Sender<'_>,
+    revision: &mut u32,
+    arm: &mut Range,
+    v3d: &mut Range,
+    core_max: &mut u32,
+) -> Startup {
+    telemetry::probe(&sender, revision, arm, v3d, core_max)
+}
+
+/// # Safety
+/// Supply a live, unlocked sender. The exclusive output may be uninitialized
+/// and must stay disjoint from the channel throughout all six exchanges.
+// SAFETY: The native caller lends a separate Telemetry record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_telemetry(
+    sender: Sender<'_>,
+    ready: bool,
+    revision: u32,
+    arm_max: u32,
+    v3d_max: u32,
+    out: &mut MaybeUninit<Telemetry>,
+) {
+    out.write(telemetry::snapshot(
+        &sender, ready, revision, arm_max, v3d_max,
+    ));
+}
+
+fn publish(result: Option<u32>, out: Option<&mut MaybeUninit<u32>>) -> bool {
+    let Some(value) = result else { return false };
+    if let Some(out) = out {
+        out.write(value);
+    }
+    true
+}
+
+/// # Safety
+/// Lend a synchronous sender under the same conditions as exchange. A
+/// non-null output must be exclusively writable and disjoint from it.
+// SAFETY: Caller supplies a clock request and an optional output word.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_clock(
+    sender: Sender<'_>,
+    tag: u32,
+    id: u32,
+    value: u32,
+    skip_turbo: u32,
+    out: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    publish(clock::request(&sender, tag, id, value, skip_turbo), out)
+}
+
+/// # Safety
+/// Lend an unlocked sender and a null or separate exclusive output word.
+// SAFETY: The native adapter samples the AVS register before entry.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_temperature(
+    sender: Sender<'_>,
+    avs: u32,
+    out: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    publish(telemetry::temperature(&sender, avs), out)
+}
+
+/// # Safety
+/// Supply an unlocked sender, a live aligned thermal byte accessed only
+/// atomically, and two disjoint exclusively writable outputs.
+// SAFETY: Only the watchdog owns both outputs and changes the thermal flag.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_thermal_transition(
+    sender: Sender<'_>,
+    avs: u32,
+    thermal: *mut bool,
+    temperature: &mut MaybeUninit<u32>,
+    hot: &mut MaybeUninit<bool>,
+) -> bool {
+    // SAFETY: The watchdog publishes this same byte with release stores.
+    let current = unsafe { AtomicBool::from_ptr(thermal) };
+    let Some((temp, next)) = telemetry::transition(&sender, avs, current) else {
+        return false;
+    };
+    temperature.write(temp);
+    hot.write(next);
+    true
+}
 
 /// # Safety
 /// Supply a ready channel after the decoder's exclusive claim. Hold no
@@ -160,6 +263,7 @@ pub unsafe extern "C" fn pectin_mailbox_blank(sender: Sender<'_>, index: u32, bl
     display::blank_selected(index, blank, |w| sender.send(w))
 }
 
+#[cfg(not(target_os = "none"))]
 // SAFETY: mailbox.hpp supplies a scalar clock identifier.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_mailbox_display_clock(id: u32) -> bool {
@@ -193,6 +297,7 @@ pub extern "C" fn pectin_mailbox_rates(
     rates.writes(hot, governed, arm, v3d)
 }
 
+#[cfg(not(target_os = "none"))]
 // SAFETY: clock_policy.hpp supplies a bool and an unsigned temperature.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_mailbox_throttled(hot: bool, milli_c: u32) -> bool {

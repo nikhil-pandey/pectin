@@ -20,7 +20,9 @@ static_assert(offsetof(Rates, arm) == 0 && offsetof(Rates, v3d) == 4);
 extern "C" {
 Rates pectin_mailbox_requested(Range arm, Range v3d, Rates current, Rates mhz, bool boot) noexcept;
 Rates pectin_mailbox_rates(Rates requested, bool hot, bool governed, bool arm, bool v3d) noexcept;
+#if __STDC_HOSTED__
 bool pectin_mailbox_throttled(bool hot, uint32_t milli_c) noexcept;
+#endif
 }
 
 struct Policy {
@@ -39,9 +41,11 @@ struct Policy {
         return writes(hot, false, true, true);
     }
 
+#if __STDC_HOSTED__
     static bool throttled(bool hot, uint32_t milli_c) noexcept {
         return pectin_mailbox_throttled(hot, milli_c);
     }
+#endif
 
     Rates writes(bool hot, bool governed, bool change_arm, bool change_v3d) const noexcept {
         return pectin_mailbox_rates(requested, hot, governed, change_arm, change_v3d);

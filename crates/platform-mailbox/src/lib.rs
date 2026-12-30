@@ -12,3 +12,4 @@ mod decoder;
 mod display;
 mod ffi;
 mod property;
+mod telemetry;
