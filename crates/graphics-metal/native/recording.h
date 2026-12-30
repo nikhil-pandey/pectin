@@ -1,9 +1,73 @@
 #pragma once
-/* Private to PectinV3DRecEncoder. Start with zeroed storage. Only Rust
+/* Private to the Metal encoders. Start with zeroed storage. Only Rust
  * changes a recording's lists and every recorder disposes its own lists. */
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+// The direct BO identity may differ from the GPU mapping of a mirror.
+typedef struct {
+    uint32_t handle, va;
+    bool no_copy, imported, heap;
+} PectinMetalBacking;
+
+struct rv_used_set;
+struct rv_mirror_set;
+_Static_assert(sizeof(PectinMetalBacking) == 12 && _Alignof(PectinMetalBacking) == 4 &&
+               offsetof(PectinMetalBacking, handle) == 0 && offsetof(PectinMetalBacking, va) == 4 &&
+               offsetof(PectinMetalBacking, no_copy) == 8 && offsetof(PectinMetalBacking, imported) == 9 &&
+               offsetof(PectinMetalBacking, heap) == 10, "Metal buffer backing");
+_Static_assert(sizeof(struct mfcs_buffer) == 48 && _Alignof(struct mfcs_buffer) == 8 &&
+               offsetof(struct mfcs_buffer, handle) == 0 && offsetof(struct mfcs_buffer, va) == 4 &&
+               offsetof(struct mfcs_buffer, offset) == 8 && offsetof(struct mfcs_buffer, size) == 12 &&
+               offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
+               offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, surface_id) == 32 &&
+               offsetof(struct mfcs_buffer, owned_bo) == 36 && offsetof(struct mfcs_buffer, contents) == 40,
+               "Metal indirect buffer");
+
+bool pectin_metal_owned_buffer(PectinMetalBacking);
+void pectin_metal_note_mirror(struct rv_mirror_set *, id, PectinMetalBacking, bool window_server, bool mirrored,
+                              id (*retain)(id));
+// Refresh the draw state's GPU pointer after every call, including a failed second allocation.
+bool pectin_metal_use_resource(struct rv_used_set *, id, PectinMetalBacking, uint32_t handle, uint32_t va,
+                               id (*retain)(id));
+
+typedef enum : uint32_t {
+    PectinIndirectDispatch, PectinIndirectDraw, PectinIndirectIndexed,
+} PectinMetalIndirect;
+
+typedef struct {
+    uint32_t words[5];
+} PectinMetalArguments;
+
+typedef struct {
+    uint32_t width, height, depth;
+    bool active;
+} PectinMetalGrid;
+
+typedef struct {
+    size_t start;
+    uint32_t count, instances;
+    int32_t base_vertex;
+    uint32_t base_instance;
+} PectinMetalDraw;
+
+_Static_assert(sizeof(PectinMetalIndirect) == 4 && PectinIndirectDispatch == 0 && PectinIndirectDraw == 1 &&
+               PectinIndirectIndexed == 2, "Metal indirect command");
+_Static_assert(sizeof(PectinMetalArguments) == 20 && _Alignof(PectinMetalArguments) == 4 &&
+               offsetof(PectinMetalArguments, words) == 0, "Metal indirect arguments");
+_Static_assert(sizeof(PectinMetalGrid) == 16 && _Alignof(PectinMetalGrid) == 4 &&
+               offsetof(PectinMetalGrid, width) == 0 && offsetof(PectinMetalGrid, height) == 4 &&
+               offsetof(PectinMetalGrid, depth) == 8 && offsetof(PectinMetalGrid, active) == 12,
+               "Metal indirect dispatch");
+_Static_assert(sizeof(PectinMetalDraw) == 24 && _Alignof(PectinMetalDraw) == 8 &&
+               offsetof(PectinMetalDraw, start) == 0 && offsetof(PectinMetalDraw, count) == 8 &&
+               offsetof(PectinMetalDraw, instances) == 12 && offsetof(PectinMetalDraw, base_vertex) == 16 &&
+               offsetof(PectinMetalDraw, base_instance) == 20, "Metal indirect draw");
+
+size_t pectin_metal_indirect_bytes(PectinMetalIndirect, size_t length, size_t offset);
+PectinMetalGrid pectin_metal_indirect_dispatch(PectinMetalArguments);
+PectinMetalDraw pectin_metal_indirect_draw(PectinMetalArguments, bool indexed, size_t index_type, size_t offset);
 
 typedef struct {
     void *items;

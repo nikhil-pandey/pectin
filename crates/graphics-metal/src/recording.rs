@@ -1,5 +1,121 @@
-//! Deferred encoder arguments and replay from graphics/metal/device.m.
+//! Encoder arguments, resource tracking and replay from graphics/metal/device.m.
 #![forbid(unsafe_code)]
+
+use crate::encoder::record;
+
+// A heap's buffers share a handle. Mirrored and imported buffers can
+// change outside that handle, so they need the full resource wait.
+#[repr(C)]
+pub(crate) struct Backing {
+    pub(crate) handle: u32,
+    pub(crate) va: u32,
+    pub(crate) no_copy: bool,
+    pub(crate) imported: bool,
+    pub(crate) heap: bool,
+}
+
+impl Backing {
+    fn direct(&self) -> bool {
+        self.handle != 0 && self.va != 0
+    }
+
+    pub(crate) fn owned(&self) -> bool {
+        self.direct() && !self.no_copy && !self.imported && !self.heap
+    }
+
+    pub(crate) fn track(&self, window_server: bool, mirrored: bool) -> bool {
+        if self.direct() {
+            // WindowServer also reads directly mapped vertices at submission.
+            window_server && self.owned()
+        } else {
+            mirrored
+        }
+    }
+}
+
+#[repr(u32)]
+pub(crate) enum Indirect {
+    Dispatch,
+    Draw,
+    Indexed,
+}
+
+impl Indirect {
+    // Check before the native wait. Nothing beyond the selected argument
+    // record needs to be initialized or readable by the CPU.
+    pub(crate) fn bytes(self, length: usize, offset: usize) -> usize {
+        let words = match self {
+            Self::Dispatch => 3,
+            Self::Draw => 4,
+            Self::Indexed => 5,
+        };
+        let bytes = words * size_of::<u32>();
+        if offset.is_multiple_of(4) && record(length, offset, 0, 1, bytes).valid {
+            bytes
+        } else {
+            0
+        }
+    }
+}
+
+#[repr(C)]
+pub(crate) struct Arguments {
+    pub(crate) words: [u32; 5],
+}
+
+#[repr(C)]
+pub(crate) struct Grid {
+    pub(crate) width: u32,
+    pub(crate) height: u32,
+    pub(crate) depth: u32,
+    pub(crate) active: bool,
+}
+
+#[repr(C)]
+pub(crate) struct Draw {
+    pub(crate) start: usize,
+    pub(crate) count: u32,
+    pub(crate) instances: u32,
+    pub(crate) base_vertex: i32,
+    pub(crate) base_instance: u32,
+}
+
+impl Arguments {
+    pub(crate) fn dispatch(self) -> Grid {
+        let [width, height, depth, ..] = self.words;
+        Grid {
+            width,
+            height,
+            depth,
+            active: width != 0 && height != 0 && depth != 0,
+        }
+    }
+
+    pub(crate) fn draw(self, indexed: bool, index_type: usize, offset: usize) -> Draw {
+        let [count, instances, start, fourth, fifth] = self.words;
+        let start = start as usize;
+        if indexed {
+            // Metal supplies an index number and a signed base vertex.
+            // The direct selector takes a byte offset with NSUInteger wrap.
+            let stride = if index_type == 1 { 4 } else { 2 };
+            Draw {
+                start: offset.wrapping_add(start * stride),
+                count,
+                instances,
+                base_vertex: fourth as i32,
+                base_instance: fifth,
+            }
+        } else {
+            Draw {
+                start,
+                count,
+                instances,
+                base_vertex: 0,
+                base_instance: fourth,
+            }
+        }
+    }
+}
 
 // NSInvocation numbers self and _cmd before the selector's arguments.
 const FIRST: usize = 2;

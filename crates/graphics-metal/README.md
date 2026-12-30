@@ -26,6 +26,7 @@ The linked operations run in Rust. The remaining rows identify candidates for la
 | WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
 | `PectinV3DRenderCommandEncoder` and `PectinV3DAppRenderEncoder` | Remaining AIR resource bindings and synchronization decisions | Retain resources and encode work against the compositor and AIR interfaces |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
+| `useResource:`, `useHeap:`, indirect draws and dispatches | [Buffer ownership and argument decoding](src/recording.rs), [resource and mirror sets](src/recording_ffi/resources.rs) | Identify Metal objects, wait for GPU writes, map and copy buffer bytes, upload mirrors and send direct commands |
 | Deferred command buffers and queues | [Scheduling, operation order and barriers](src/recording.rs), [queue links](src/recording_ffi/queue.rs), [event and IOSurface ownership](src/recording_ffi/commands.rs) | Register event listeners, hold locks, finish render tickets, dispatch work and present drawables |
 | `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and pipeline creation | Capabilities, function selection and pipeline restrictions | Handle Metal selectors, libraries, compiler calls and asynchronous completion |
@@ -464,6 +465,25 @@ A request posts at most one asynchronous worker. A request during execution reco
 the lock again after an empty scan or parked wait. The runner drains its autorelease pool after each attempt,
 then detaches a finished buffer before sending completion messages and releasing both references. Deferred
 and immediate parallel passes use the same replay implementation.
+
+The [resource sets](src/recording_ffi/resources.rs) follow the render and compute encoders in
+[device.m](../../graphics/metal/device.m) at `6a21f52`. A heap shares a GPU handle across its buffers. Only
+the first buffer named for each handle gains a reference. The GPU array grows first. If the object array
+cannot grow, the encoder keeps the new GPU pointer and the previous capacity and count. Render state refreshes
+that pointer even on failure. A capacity that cannot double safely also leaves the count unchanged.
+
+Mirrors retain each distinct buffer object. WindowServer includes directly owned buffers for vertex reads.
+Imported, no-copy and heap storage cannot use the direct allocation's write-only wait. Objective-C keeps the
+native mapping, cache synchronization and release calls. The render split hook can run under the compiler lock
+and uploads only newly tracked mirrors to avoid overwriting earlier GPU stores.
+
+[Indirect commands](src/recording.rs) check four-byte alignment and the complete record before requesting
+CPU access. Dispatch, draw and indexed draw read 12, 16 and 20 bytes respectively. The [checked record
+helper](src/encoder.rs) also rejects offsets whose sum with the record size would wrap. The original check
+could accept such an invalid span and read outside the allocation. The adapter reports the same error as
+for any other out-of-range span. It waits for prior GPU writes outside Rust and copies only the selected
+words. Dispatch skips an empty grid. Draws keep the direct selectors' zero-count handling, signed base
+vertices and wrapping index buffer offset arithmetic.
 
 WindowServer uses a separate list of distinct IOSurfaces per command buffer. Each surface gains one reference and
 one use count, in that order. Completion and abandonment release the use count first. The existing

@@ -45,6 +45,7 @@ DEVICE_SRCS = [
     "src/recording_ffi.rs",
     "src/recording_ffi/commands.rs",
     "src/recording_ffi/queue.rs",
+    "src/recording_ffi/resources.rs",
     "src/sampling.rs",
     "src/sampling_ffi.rs",
     "src/surface.rs",

@@ -1190,6 +1190,12 @@ struct rv_used_set {
     PectinV3DBuffer **b;   /* retained */
     uint32_t n, cap;
 };
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+_Static_assert(sizeof(struct rv_used_set) == 24 && _Alignof(struct rv_used_set) == 8 &&
+               offsetof(struct rv_used_set, gpu) == 0 && offsetof(struct rv_used_set, b) == 8 &&
+               offsetof(struct rv_used_set, n) == 16 && offsetof(struct rv_used_set, cap) == 20,
+               "Metal resource set");
+#endif
 
 @interface PectinV3DComputeCommandEncoder : NSObject {
 @public
@@ -4380,9 +4386,19 @@ static inline void rv_mir_lock(void) { os_unfair_lock_lock(&gMirLock); }
 static inline void rv_mir_unlock(void) { os_unfair_lock_unlock(&gMirLock); }
 // Shared GPU reads need one stable allocation identity. Imported
 // surfaces can have multiple handles and a mirror upload is a CPU write.
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static BOOL rv_owned_buffer(PectinV3DBuffer *b) {
     return b && b->_boHandle && b->_gpuVa && !b->_isNoCopy && !b->_iosurface && !b->_rvHeap;
 }
+#else
+static id rv_rec_retain(id object);
+static PectinMetalBacking rv_buffer_backing(PectinV3DBuffer *b) {
+    return (PectinMetalBacking){ b->_boHandle, b->_gpuVa, b->_isNoCopy != NO, b->_iosurface != NULL, b->_rvHeap != nil };
+}
+static BOOL rv_owned_buffer(PectinV3DBuffer *b) {
+    return b && pectin_metal_owned_buffer(rv_buffer_backing(b));
+}
+#endif
 static BOOL rv_owned_texture(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
     return root && root->_ownedBoMap && root->_boHandle && root->_boHandle == t->_boHandle &&
@@ -4443,6 +4459,7 @@ static void rv_buf_writeback(PectinV3DBuffer *b) {
 }
 /* a set of mirrored buffers a GPU job uses */
 struct rv_mirror_set { PectinV3DBuffer **b; NSUInteger n, cap, uploaded; };
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
     /* WindowServer also keeps buffers that need no mirror: rv_ws_air_uploaded reads their vertices. */
     if (!b || !(b->_boHandle && b->_gpuVa ? gIsWindowServer && rv_owned_buffer(b) : b->_mirHandle != 0)) return;
@@ -4455,6 +4472,15 @@ static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
     }
     ms->b[ms->n++] = [b retain];
 }
+#else
+_Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_set) == 8 &&
+               offsetof(struct rv_mirror_set, b) == 0 && offsetof(struct rv_mirror_set, n) == 8 &&
+               offsetof(struct rv_mirror_set, cap) == 16 && offsetof(struct rv_mirror_set, uploaded) == 24,
+               "Metal mirror set");
+static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
+    if (b) pectin_metal_note_mirror(ms, b, rv_buffer_backing(b), gIsWindowServer, b->_mirHandle != 0, rv_rec_retain);
+}
+#endif
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
     for (NSUInteger i = 0; i < ms->n; ++i) rv_buf_upload(ms->b[i]);
 }
@@ -4492,6 +4518,7 @@ static PectinV3DBuffer *rv_used_note(struct rv_used_set *us, id res) {
     else if (pectin_is_cls(res, "PectinV3DHeap")) b = ((PectinV3DHeap *)res)->_back;
     uint32_t bh = 0, bva = 0;
     if (!rv_buf_gpu(b, &bh, &bva)) return nil;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (uint32_t i = 0; i < us->n; ++i) if (us->gpu[i].handle == bh) return nil;   /* a heap's buffers share one */
     if (us->n == us->cap) {
         const uint32_t cap = us->cap ? us->cap * 2 : 16;
@@ -4505,6 +4532,9 @@ static PectinV3DBuffer *rv_used_note(struct rv_used_set *us, id res) {
     us->gpu[us->n] = (struct mfcs_buffer){ .handle = bh, .va = bva, .owned_bo = rv_owned_buffer(b) };
     us->b[us->n++] = [b retain];
     return b;
+#else
+    return pectin_metal_use_resource(us, b, rv_buffer_backing(b), bh, bva, rv_rec_retain) ? b : nil;
+#endif
 }
 static void rv_used_free(struct rv_used_set *us) {
     for (uint32_t i = 0; i < us->n; ++i) [us->b[i] release];
@@ -6987,6 +7017,18 @@ fail:
     if (_cb && _pso && _pso->_mfcs) { [self rvDispatchAir:grid threadsPerThreadgroup:tg threads:&threads]; return; }
     [self dispatchThreadgroups:grid threadsPerThreadgroup:tg];
 }
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+// Validate before waiting. rv_buf_cpu can enter the render compiler to wait for writes.
+// Keep that call outside the Rust decoder and copy only the checked words of the mapping.
+static bool rv_read_indirect(PectinV3DBuffer *buf, NSUInteger offset, PectinMetalIndirect kind,
+                             PectinMetalArguments *arguments) {
+    const size_t bytes = pectin_metal_indirect_bytes(kind, buf->_length, offset);
+    if (!bytes || !rv_buf_cpu(buf)) return false;
+    *arguments = (PectinMetalArguments){0};
+    memcpy(arguments->words, (const uint8_t *)buf->_contents + offset, bytes);
+    return true;
+}
+#endif
 /* MTLDispatchThreadgroupsIndirectArguments (3 x uint32): V3D's CSD takes the threadgroup counts
  * from its registers, so they are read when the dispatch runs (after the work before it), as
  * Mesa's v3dv does for vkCmdDispatchIndirect */
@@ -6994,16 +7036,27 @@ fail:
                          threadsPerThreadgroup:(MTLSize)tg {
     if (!_cb) return;
     PectinV3DBuffer *buf = (b && pectin_is_cls(b, "PectinV3DBuffer")) ? (PectinV3DBuffer *)b : nil;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!buf || (o & 3u) || o + 12u > buf->_length || !rv_buf_cpu(buf)) {
+#else
+    PectinMetalArguments arguments;
+    if (!buf || !rv_read_indirect(buf, o, PectinIndirectDispatch, &arguments)) {
+#endif
         char m[160];
         snprintf(m, sizeof(m), "indirect dispatch: no 12-byte arguments at offset %lu of the buffer", (unsigned long)o);
         if (!_cb->_rvErr[0]) snprintf(_cb->_rvErr, sizeof(_cb->_rvErr), "%s", m);
         pectin_public_log(m);
         return;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     const uint32_t *a = (const uint32_t *)((const uint8_t *)buf->_contents + o);
     MTLSize grid = { a[0], a[1], a[2] };
     if (!grid.width || !grid.height || !grid.depth) return; /* an empty grid does nothing */
+#else
+    const PectinMetalGrid dispatch = pectin_metal_indirect_dispatch(arguments);
+    if (!dispatch.active) return;
+    MTLSize grid = { dispatch.width, dispatch.height, dispatch.depth };
+#endif
     [self dispatchThreadgroups:grid threadsPerThreadgroup:tg];
 }
 - (void)endEncoding { mfws_submit_async(); }
@@ -10662,6 +10715,7 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
  * direct one. V3D's indirect packets cannot carry Metal's baseVertex / baseInstance (base vertex
  * reaches the shaders as a uniform here), so the arguments are read the way Mesa's v3dv reads
  * indirect compute dispatch arguments: by the CPU at execution time. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, NSUInteger len) {
     if (!b || !pectin_is_cls(b, "PectinV3DBuffer")) { [e rvFail:"indirect draw: the indirect buffer is not a V3D buffer"]; return NULL; }
     PectinV3DBuffer *buf = (PectinV3DBuffer *)b;
@@ -10690,6 +10744,39 @@ static const void *rv_indirect_args(PectinV3DAppRenderEncoder *e, id b, NSUInteg
     [self drawIndexedPrimitives:pt indexCount:a[0] indexType:it indexBuffer:ib indexBufferOffset:ibo + (NSUInteger)a[2] * isz
                   instanceCount:a[1] baseVertex:(NSInteger)(int32_t)a[3] baseInstance:a[4]];
 }
+#else
+static bool rv_indirect_draw(PectinV3DAppRenderEncoder *e, id b, NSUInteger o, PectinMetalIndirect kind,
+                             NSUInteger indexType, NSUInteger indexOffset, PectinMetalDraw *draw) {
+    if (!b || !pectin_is_cls(b, "PectinV3DBuffer")) {
+        [e rvFail:"indirect draw: the indirect buffer is not a V3D buffer"];
+        return false;
+    }
+    PectinV3DBuffer *buf = (PectinV3DBuffer *)b;
+    PectinMetalArguments arguments;
+    if (!rv_read_indirect(buf, o, kind, &arguments)) {
+        char m[160];
+        snprintf(m, sizeof(m), "indirect draw: arguments at offset %lu of a %lu-byte buffer", (unsigned long)o,
+                 (unsigned long)buf->_length);
+        [e rvFail:m];
+        return false;
+    }
+    *draw = pectin_metal_indirect_draw(arguments, kind == PectinIndirectIndexed, indexType, indexOffset);
+    return true;
+}
+- (void)drawPrimitives:(NSUInteger)pt indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)o {
+    PectinMetalDraw draw;
+    if (!rv_indirect_draw(self, b, o, PectinIndirectDraw, 0, 0, &draw)) return;
+    [self drawPrimitives:pt vertexStart:draw.start vertexCount:draw.count instanceCount:draw.instances
+            baseInstance:draw.base_instance];
+}
+- (void)drawIndexedPrimitives:(NSUInteger)pt indexType:(NSUInteger)it indexBuffer:(id)ib indexBufferOffset:(NSUInteger)ibo
+               indirectBuffer:(id)b indirectBufferOffset:(NSUInteger)o {
+    PectinMetalDraw draw;
+    if (!rv_indirect_draw(self, b, o, PectinIndirectIndexed, it, ibo, &draw)) return;
+    [self drawIndexedPrimitives:pt indexCount:draw.count indexType:it indexBuffer:ib indexBufferOffset:draw.start
+                  instanceCount:draw.instances baseVertex:draw.base_vertex baseInstance:draw.base_instance];
+}
+#endif
 /* Store actions set after the pass began (MTLStoreActionUnknown in the descriptor, or any): colour
  * - the samples of a 4x attachment are stored for Store / StoreAndMultisampleResolve, the resolve
  * texture written for MultisampleResolve / StoreAndMultisampleResolve; single-sampled attachments
