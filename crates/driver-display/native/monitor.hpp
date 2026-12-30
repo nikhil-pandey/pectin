@@ -50,6 +50,14 @@ static_assert(sizeof(Observation) == 16 && alignof(Observation) == 1);
 static_assert(offsetof(Observation, event) == 12 && offsetof(Observation, id_port) == 13);
 static_assert(offsetof(Observation, stand_in) == 14 && offsetof(Observation, confirm_base) == 15);
 
+struct Boot {
+    Mode current, requested{};
+    bool specified{}, dual{}, secondary{}, captured{};
+};
+static_assert(sizeof(Boot) == 20 && alignof(Boot) == 4);
+static_assert(offsetof(Boot, requested) == 8 && offsetof(Boot, specified) == 16);
+static_assert(offsetof(Boot, dual) == 17 && offsetof(Boot, secondary) == 18 && offsetof(Boot, captured) == 19);
+
 enum class TimingStage : uint8_t { primary = 0, dual = 1, fallback = 2, dual_timings = 3, done = 4 };
 struct TimingSearch {
     TimingStage stage;
@@ -116,6 +124,7 @@ Schedule pectin_display_schedule(const Monitor *, const Monitor *peer = nullptr,
                                  uint32_t last = 0, bool known = false) noexcept;
 Observation pectin_display_connector(Monitor *, const Connector *, const uint8_t *head,
                                      const uint8_t *addon) noexcept;
+bool pectin_display_boot_timing(const Boot *, const mbox::EdidMode *, mbox::EdidTiming *out) noexcept;
 bool pectin_display_hotplug_timing(TimingSearch *, const mbox::EdidMode *, const mbox::EdidTiming *active,
                                    mbox::EdidTiming *out) noexcept;
 uint32_t pectin_display_candidates(Mode, Mode, Mode *) noexcept;

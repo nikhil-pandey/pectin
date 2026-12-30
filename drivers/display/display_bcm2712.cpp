@@ -3011,6 +3011,12 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
      * upgrades each connected display from the bootloader's 1080p cap to its real preferred EDID
      * mode (e.g. 2560x1080, dual 2560x2160 PBP = 5120x2160 5K2K, 3840x2160 4K60, or >60 Hz). */
     if (hdmi_kms::is_supported() && g_primary.has_edid && g_primary.edid_mode.timing_count > 0u) {
+#ifdef PECTIN_RUST_DISPLAY
+        const hotplug::Boot request{{g_primary.fb.width, g_primary.fb.height},
+                                    {boot_w, boot_h}, has_boot_res, g_secondary_prepared};
+        mbox::EdidTiming target{};
+        const bool need_boot_kms = hotplug::pectin_display_boot_timing(&request, &g_primary.edid_mode, &target);
+#else
         mbox::EdidTiming target;
         mem_zero(&target, sizeof(target));
         bool have_target = false;
@@ -3039,6 +3045,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         const bool force_dual_kms = g_secondary_prepared;
         const bool need_boot_kms = have_target &&
             (force_dual_kms || target.width != g_primary.fb.width || target.height != g_primary.fb.height || hz_diff >= 500u);
+#endif
         // Rate admission belongs in boot_pair or kms_apply_mode. Both
         // firmware outputs must stay reserved if either target is denied.
         if (need_boot_kms) {
@@ -3076,6 +3083,14 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     }
     if (!paired && g_secondary_prepared && hdmi_kms::is_supported() && g_secondary.has_edid &&
         g_secondary.edid_mode.timing_count > 0u) {
+#ifdef PECTIN_RUST_DISPLAY
+        const hotplug::Boot request{
+            .current = {g_secondary.fb.width, g_secondary.fb.height},
+            .secondary = true, .captured = g_boot_scanouts_valid,
+        };
+        mbox::EdidTiming pref{};
+        const bool need_sec_kms = hotplug::pectin_display_boot_timing(&request, &g_secondary.edid_mode, &pref);
+#else
         const auto &pref = g_secondary.edid_mode.timings[0];
         const uint32_t hz_diff = (pref.refresh_mhz > 60000u) ? (pref.refresh_mhz - 60000u)
                                                              : (60000u - pref.refresh_mhz);
@@ -3083,6 +3098,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
             pref.pclk_hz >= 25000000u && pref.pclk_hz <= 600000000u &&
             display_guard::permits(pref.pclk_hz, g_secondary.edid_mode.max_tmds_mhz, g_secondary.edid_mode.scdc_supported) &&
             (!g_boot_scanouts_valid || pref.width != g_secondary.fb.width || pref.height != g_secondary.fb.height || hz_diff >= 500u);
+#endif
         if (need_sec_kms) {
             if (!g_secondary.fb_lock) g_secondary.fb_lock = kpi_IOLockAlloc();
             if (kms_apply_mode(g_secondary, pref, ModeChange::Boot)) {

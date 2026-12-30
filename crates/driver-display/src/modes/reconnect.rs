@@ -4,7 +4,6 @@
 
 use super::edid::{EdidMode, cvt_rb};
 use super::{HAS_DTD, Mode, Timing};
-use crate::link;
 
 #[repr(u8)]
 #[derive(PartialEq, Eq)]
@@ -24,10 +23,6 @@ pub struct Search {
     pub boot: Mode,
 }
 
-fn in_range(timing: &Timing) -> bool {
-    (25_000_000..=600_000_000).contains(&timing.detail.pclk_hz)
-}
-
 impl Search {
     /// Yield one timing at a time. The caller asks again only after a failed
     /// native attempt, so a successful modeset never advances this search.
@@ -37,29 +32,11 @@ impl Search {
             .entries
             .iter()
             .take(sink.timings.count as usize);
-        let permits = |t: &Timing| {
-            link::permits(
-                t.detail.pclk_hz,
-                u32::from(sink.max_tmds_mhz),
-                sink.scdc_supported,
-            )
-        };
-
         match self.stage {
             Stage::Done => return false,
             Stage::Primary if self.boot.width >= 640 && self.boot.height >= 480 => {
-                // Only the first matching descriptor is tried. Synthesize the
-                // requested size solely when no such descriptor was supplied.
                 self.stage = Stage::Done;
-                if let Some(t) = timings
-                    .clone()
-                    .find(|t| t.mode() == self.boot && t.flags & HAS_DTD != 0)
-                {
-                    out.update(t);
-                    return permits(out);
-                }
-                *out = cvt_rb(self.boot.width, self.boot.height, 60);
-                return in_range(out) && permits(out);
+                return sink.requested(self.boot, out) && sink.permits_clock(out.detail.pclk_hz);
             }
             Stage::Dual => {
                 self.stage = Stage::DualTimings;
@@ -67,7 +44,7 @@ impl Search {
                 // the existing refresh only when its pixel clock is allowed.
                 if let Some(current) = active
                     && (!self.changed || timings.clone().any(|t| t.mode() == current.mode()))
-                    && permits(current)
+                    && sink.permits_clock(current.detail.pclk_hz)
                 {
                     out.update(current);
                     return true;
@@ -79,7 +56,7 @@ impl Search {
         if self.stage != Stage::Fallback {
             // All 32 slots fit in the byte cursor, including the end position.
             for (index, t) in timings.enumerate().skip(usize::from(self.next)) {
-                if t.flags & HAS_DTD != 0 && in_range(t) && permits(t) {
+                if t.flags & HAS_DTD != 0 && t.in_range() && sink.permits_clock(t.detail.pclk_hz) {
                     self.next = (index + 1) as u8;
                     out.update(t);
                     return true;
@@ -143,14 +120,7 @@ impl Scanout {
 
         // Even with matching geometry the old refresh rate may exceed the
         // receiver's new limit. An empty list leaves no timing to try.
-        if self.dram
-            && self.kms_active
-            && !link::permits(
-                self.active_clock,
-                u32::from(sink.max_tmds_mhz),
-                sink.scdc_supported,
-            )
-        {
+        if self.dram && self.kms_active && !sink.permits_clock(self.active_clock) {
             return Plan {
                 replace: sink.timings.count != 0,
                 reject: sink.timings.count == 0,

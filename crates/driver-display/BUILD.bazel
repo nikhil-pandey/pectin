@@ -29,6 +29,7 @@ DISPLAY_SRCS = [
     "src/modes/edid.rs",
     "src/modes/edid/blocks.rs",
     "src/modes/reconnect.rs",
+    "src/modes/selection.rs",
     "src/monitor_ffi.rs",
     "src/scanout.rs",
     "src/scanout_ffi.rs",

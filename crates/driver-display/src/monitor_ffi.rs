@@ -10,6 +10,7 @@ use crate::hotplug::{
 };
 use crate::modes::edid::{self, EdidMode, Preference, Timings};
 use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
+use crate::modes::selection::Boot;
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -56,6 +57,13 @@ const _: () = {
         offset_of!(Search, changed) == 1
             && offset_of!(Search, next) == 2
             && offset_of!(Search, boot) == 4
+    );
+    assert!(size_of::<Boot>() == 20 && align_of::<Boot>() == 4);
+    assert!(offset_of!(Boot, requested) == 8 && offset_of!(Boot, specified) == 16);
+    assert!(
+        offset_of!(Boot, dual) == 17
+            && offset_of!(Boot, secondary) == 18
+            && offset_of!(Boot, captured) == 19
     );
     assert!(size_of::<Scanout>() == 32 && align_of::<Scanout>() == 4);
     assert!(offset_of!(Scanout, current) == 8 && offset_of!(Scanout, previous_port) == 16);
@@ -202,6 +210,17 @@ pub extern "C" fn pectin_display_connector(
     addon: Option<&[u8; 128]>,
 ) -> Observation {
     monitor.connector(input, head, addon)
+}
+
+// SAFETY: Serialized display startup lends the parsed EDID and immutable
+// request with a separate initialized stack timing until this call returns.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_boot_timing(
+    input: &Boot,
+    mode: &EdidMode,
+    out: &mut Timing,
+) -> bool {
+    input.select(mode, out)
 }
 
 // SAFETY: During DisplayChange the hot-plug thread lends its parsed EDID
