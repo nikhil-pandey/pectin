@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `4d547ee`.** [Reporting and queue startup](rust-migration.md#governor-reports-radio-records-and-ethernet-startup)
+leave 458 matching names across 26 hosted and freestanding archives. Each synthetic link selects
+417 functions and one datum. The 621 direct branches and 43 callback addresses showed no linked driver
+return into Rust. Four apparent keystore routes still share metadata in the native source scan.
+The native worker supplies the time and logger to the governor. `pectin_ethernet_recover` replaces
+`pectin_ethernet_restart` after the reclamation borrow ends.
+
 **December 30, 2026 · Linux ARM64 through `c9a3b77`.** The [firmware and Ethernet changes](rust-migration.md#firmware-ethernet-and-windowserver)
 leave 455 matching exports across 26 driver archives. Both links selected 414 functions and one datum.
 The 617 direct branches and 42 callback addresses showed no linked driver route back into Rust. The

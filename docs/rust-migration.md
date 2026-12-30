@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#firmware-ethernet-and-windowserver)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#governor-reports-radio-records-and-ethernet-startup)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`c9a3b77`](#firmware-ethernet-and-windowserver) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`4d547ee`](#governor-reports-radio-records-and-ethernet-startup) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +57,10 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 54 packages and 678 Rust files, including tests |
-| Local builds | [Linux ARM64](#firmware-ethernet-and-windowserver) built 380 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 54 packages and 682 Rust files, including tests |
+| Local builds | [Linux ARM64](#governor-reports-radio-records-and-ethernet-startup) built 380 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [455 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 415. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [458 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 418. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -276,6 +276,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Keep prompt wakeups outside the borrow of the command list and preserve failure order in shader passes.
 - [x] Switch the [compiler build](../graphics/build.sh) to the crate adapter and verify the 38 original source paths.
 - [x] Integrate [firmware and Ethernet](#firmware-ethernet-and-windowserver), lock the worker probes and compare hosted and freestanding exports.
+- [x] Move [CPU reporting, radio records and Ethernet startup](#governor-reports-radio-records-and-ethernet-startup)
+      into Rust. Check the linked ARM64 symbols in both diagnostic modes.
 - [x] Close the [shader callback routes](#shader-callbacks-and-metal-event-handling) in the compositor,
       V3D half passes and GPU diagnostic. Include the command decoder in the diagnostic link.
 - [ ] Reduce remaining native compiler and Metal operations. Verify the complete signed bundle on macOS.
@@ -418,7 +420,7 @@ flowchart TD
     ClockWrites --> Channel["11–12 · Decoder clocks, RTC and display share the Rust mailbox channel"]
     Channel --> Code
     RTC --> Power["11 · CPU frequency, power rails<br/>and button policy linked"]
-    Power --> Samples["11 · Load, residency and rail samples"]
+    Power --> Samples["11 · Load, residency, rail samples and periodic reports"]
     Samples --> Code
     Power --> Identity["12 · Board identity<br/>Model, processor and chip revision"]
     Identity --> Replies["12 · Memory and version replies, shared firmware reader"]
@@ -436,7 +438,7 @@ flowchart TD
     KernelPolicy --> JournalEdits["14 · Journal reads, swaps and erasures"]
     JournalEdits --> Code
     KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
-    Connectivity --> PhyEvents["15 · Ethernet MDIO, ring operations and link transitions"]
+    Connectivity --> PhyEvents["15 · Ethernet MDIO, startup, recovery and link transitions"]
     PhyEvents --> Code
     Connectivity --> HciBoot["15 · Bluetooth upload records and replies"]
     HciBoot --> Code
@@ -483,7 +485,7 @@ flowchart TD
     PairClear --> CompositorJobs["5 and 7 · One V3D backend per slice<br/>Direct Rust job sharing and surface damage"]
     CompositorJobs --> Code
     Resources --> BootArgs["21 · Boot argument record and serial slot"]
-    BootArgs --> ImageLayout["21 · IM4P extraction, boot reservations and Stage 1 source"]
+    BootArgs --> ImageLayout["21 · IM4P extraction, radio records, boot reservations and Stage 1 source"]
     ImageLayout --> DeviceTree["21 · Apple tree, Stage 1 patch locations and identity fields"]
     DeviceTree --> Bank["21 · Initial CHRP v2 bank"]
     Bank --> Code
@@ -883,7 +885,7 @@ flowchart TD
     EL1 --> A76
     A76Test[Platform comparison against a76.h] --> A76
     Translate --> Boot[Boot image]
-    Installer --> BootRecord[Boot argument record and serial slot]
+    Installer --> BootRecord[Boot arguments, serial slot and radio handoffs]
     Installer --> AppleTree[IM4P parsing, Apple tree, reservation offsets, clock and identity patches]
     Installer --> DriveSettings[Per-drive root, logging, UART and fan settings]
     Installer --> DriveGpt[Protective MBR, GPT headers and partition arrays]
@@ -938,7 +940,7 @@ flowchart TD
     PowerDriver --> Governor[Frequency selection and load accounting]
     Governor --> LoadSample[Busiest CPU and time at the acknowledged rate]
     Governor --> Rates[Rate tables, caps and firmware replies]
-    Governor --> TimeAtRate[Time at each frequency and operating points]
+    Governor --> TimeAtRate[Time at each frequency, reporting windows and operating points]
     PowerDriver --> Rails[PMIC rail parsing and power readings]
     Rates --> Mailbox
     Rails --> RailSnapshot[Fourteen rail readings]
@@ -1019,7 +1021,7 @@ flowchart TD
     NvStore --> BoardKeys[Board identity derivation]
     Drivers --> NativeTask[Native process name matching]
     PciRoute --> ConfigBytes[Whole PCI reads, masked writes and controller lookup]
-    Ethernet --> RingsGem[Transmit chains, receive batches and queue restart]
+    Ethernet --> RingsGem[Ring startup, transmit chains, receive batches and missed starts]
     Bluetooth --> BlueTool[Probe replies and chip publication]
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
     CameraPolicy -->|Direct Rust call| BusTiming
@@ -3093,6 +3095,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 11 | [SMC](../drivers/sensors/smc_pi5.cpp), the retained `smc_keys.hpp` comparison and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `smc_ffi.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
 | 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · discovery, GPIO levels, startup, timer and heartbeat | ✓ | ✓ | ✓ | — | — |
+| 11 | [CPU governor worker](../platform/bcm2712/vc_mailbox.cpp) | [Reporting](../crates/driver-power/src/dvfs/reporting.rs) · deadlines, delays, sample summaries and reset | ✓ | ✓ | ✓ | — | — |
 | 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [Shared FDT reader](../crates/platform-firmware/src/fdt.rs) · RP1, power, sensors, HEVC and Wi-Fi | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-pcie](../crates/platform-pcie/src/lib.rs) and [platform-rp1](../crates/platform-rp1/src/) · `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
 | 12 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp), `properties.hpp`, `property_frame.hpp`, fixed `property_pair.hpp` requests, `display_properties.hpp` and `clock_policy.hpp` | [platform-mailbox](../crates/platform-mailbox/src/) · properties, display, [decoder clocks](../crates/platform-mailbox/src/decoder.rs) and [telemetry](../crates/platform-mailbox/src/telemetry.rs). [Shared channel](../crates/platform-mailbox-channel/src/) · transport and clock arbitration | ✓ | ✓ | ✓ | — | — |
@@ -3100,7 +3103,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 14 | [Native process matching](../kernel/runtime/vmm_identity.hpp) | [kernel-runtime](../crates/kernel-runtime/src/vmm_identity.rs) | ✓ | ✓ | ✓ | — | — |
 | 14 | [Board identity](../kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
 | 15 | [PCI function and configuration access](../drivers/usb/apple_usb_bridge.hpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) · byte assembly and masks | ✓ | ✓ | ✓ | — | — |
-| 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Transmit](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
+| 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Startup](../crates/driver-ethernet/src/ring/queues.rs), [transmit and recovery](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
 | 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image and UVC | ✓ | ✓ | ✓ | — | — |
 | 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
@@ -3227,6 +3230,7 @@ separately from the hardware behavior they exercise.
 | 19 · `85255df` | Native Wi-Fi byte views | [protocol](../crates/driver-wifi/src/ffi.rs) and [station](../crates/driver-wifi/src/station_ffi.rs) call lifetimes | ✓ | ✓ | ✓ | — | — |
 | 20 · `2ffd76c` | [Metal device](../graphics/metal/device.m) · `rvNewTexture:heap:` | [graphics-metal](../crates/graphics-metal/src/texture.rs) | ✓ | ✓ | ✓ | — | — |
 | 21 · `47e1dc1` | [BootArguments](../kernel/image.py) and [packer](../kernel/pack.py) | [tools-image-builder](../crates/tools-image-builder/src/boot_args.rs) | ✓ | ✓ | ✓ | — | — |
+| 21 · `6413624`, `c1ec1d8` | [Radio handoffs and IRQ settings](../kernel/pack.py) | [tools-image-builder](../crates/tools-image-builder/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
 
 #### Which tests use FFI?
 
@@ -5410,6 +5414,24 @@ synthetic drivers linked with 415 of 455 exports, 617 direct branches and 42 cal
 The [indirect audit](rust-ffi.md#native-function-arguments) separates OS worker starts from same-thread
 calls. Freestanding builds and fixture links do not verify actual DMA, clock transitions or display timing.
 No executable tests, signed kernel images or reference Pi checks were performed.
+
+### Governor reports, radio records and Ethernet startup
+
+**December 30, 2026 · Linux ARM64 through `4d547ee`.** The [governor](../crates/driver-power/src/dvfs/reporting.rs)
+now schedules sampling, publishing and logging together. At `037aeae` the worker reports average and peak
+load, residence times, rail readings, frequency and temperature before resetting the reporting window.
+[Radio handoffs](rust-host-tools.md#radio-records) at `6413624` and `c1ec1d8` retain strict encoding at
+the original boot argument step. The [Ethernet driver](../crates/driver-ethernet/README.md) initializes
+DMA queues in Rust at `5f9a69f` and checks for missed starts after waking a stalled interface at `4d547ee`.
+The fixture leaves pipeline settings, DMA configuration and failed receive allocations to source review.
+
+Bazel built 380 targets per profile, 38 freestanding targets and 26 hosted driver archives. Both synthetic
+links selected [418 of 458 names](rust-ffi.md#current-interfaces). Both Rust scans covered 116 units
+across 54 packages without a direct exported call between Rust implementations. The four partial Darwin
+renderer links, seven additional ARM64 fixtures and both GPU diagnostics resolved the project symbols.
+Both runtime source keys covered 1,317 inputs and excluded the 38 original C paths and Rust test modules.
+The links use substitute platform symbols where required. No test binaries ran. Full 26B131 images,
+signatures, radio record comparison on real inputs and final Pi checks remain open.
 
 ### Remaining native work and hardware gates
 

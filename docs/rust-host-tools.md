@@ -1,8 +1,8 @@
 # Phase 21 · Host tools and installer
 
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, boot reservations, transfers,
-the Apple tree, its initial NVRAM bank, the property index and Stage 1 source. Python coordinates assembly and
-publishes the completed image. Source-based installations use Rust for GPT generation, per-drive BOOT settings
+radio handoffs, the Apple tree, its initial NVRAM bank, the property index and Stage 1 source.
+Python coordinates assembly and publishes the image. Source builds use Rust for GPT, per-drive BOOT settings
 and [ordered write plans](#write-plan). See
 [partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
@@ -177,7 +177,7 @@ The build then copies the firmware files and runs [tests/runtime.py](../tests/ru
 | --- | --- | --- |
 | `kernel/image.py` | `tools-image-builder` owns boot arguments and image layout. Atomic output and shared BOOT validation remain in Python. The installer also calls `verify_boot_files`. | [Fileset and image tests](../tests/test_fileset.py), missing or empty firmware and disk-specific runtime rejection in the installer tests |
 | `platform/device-tree/appledt.py`, `usb_bridge.py`, `nvram.py` | `tools-device-tree` owns the Apple tree, PCIe bridge and initial CHRP v2 bank. Keep firmware DTBs and overlay separate. | [Tree](../tests/test_tree.py) and [bridge](../tests/test_apple_usb.py) fixtures. Compare the whole 16 KiB v2 bank at both chosen-node properties against `empty_bank`. No direct Python bank fixture exists. |
-| `kernel/pack.py` | `tools-device-tree` plans the patch fields. `tools-image-builder` plans memory reservations and renders Stage 1. Separate radio payloads, trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
+| `kernel/pack.py` | `tools-device-tree` plans the patch fields. `tools-image-builder` plans memory reservations and renders Stage 1. Rust writes both radio records. Separate trust records and native tool invocation. Keep native instructions and linker inputs. | Compare indexed USB, UART and firmware FDT reservations, transfer ranges, image header, startup stub and signed binary records. Run `make verify`. |
 | `kernel/fileset.py`, `kernel/translation/compatibility_26b131.py`, `el1.py` | `tools-kernel-pack` validates the original executable span and imports, calls [tools-cpu-translate](../crates/tools-cpu-translate/README.md), then applies release rules and binds EL1. | `ImportSlots`, `TranslationBoundary`, `ControllerBindings` and `RecoverableFaults` in [test_fileset.py](../tests/test_fileset.py). Require the pinned translated digest before binding. |
 | `kernel/interfaces/bindings.py`, `gen_pwrbtn_kpi.py`, `gen_wifi_native_boot.py` | `tools-kernel-pack` resolves methods and slots against [26B131.json](../kernel/interfaces/26B131.json). The Wi-Fi generator imports [verify_wifi_native_wcl.py](../tests/wifi/verify_wifi_native_wcl.py) to emit `wifi_native_wcl_addrs.ld`. | [Binding tests](../tests/test_bindings.py), then byte comparisons of generated headers and linker scripts on the verified cache. Keep synthetic KPI output compile-only. |
 | `kernel/interfaces/build.py`, `apple_usb.py`, `host_kext.py`, `kernel/patch.py` | `tools-kernel-pack` builds freestanding objects and applies verified changes to the working copy. Keep the translated reference separate from the EL1-bound input. | [USB import tests](../tests/test_apple_usb.py), [host kext tests](../tests/test_host_kext.py), driver suites and intermediate image comparisons |
@@ -268,6 +268,16 @@ the installer but publishes no authenticated runtime or standalone installer gen
 for explicit `--runtime`. Use [the installer build](../tools/prepare/README.md#other-commands) to create real
 receipts. [Manual builds](../Makefile) clear them. Review the [distribution terms](runtime.md#runtime-distribution)
 and [host checks](rust-migration.md#graphics-layout-and-display-inputs) before packaging a replacement.
+
+### Radio records
+
+At `6413624` the [image builder](../crates/tools-image-builder/src/radio.rs) reads the Bluetooth header
+and encodes the 24-byte Bluetooth and 32-byte Wi-Fi records, including the payload CRC32. It checks the
+Wi-Fi argument dependencies in their original order and selects Wi-Fi and HEVC interrupt settings.
+The [packer](../kernel/pack.py) owns file access, input limits and firmware hash verification. At
+`c1ec1d8` the option scan accepts malformed argument bytes as non-whitespace. Strict encoding of the
+original arguments still occurs at the boot record step. Confirm byte parity with the actual firmware
+in the full 26B131 build.
 
 ### Runtime source key
 

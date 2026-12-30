@@ -39,6 +39,13 @@ At `1f9f7cc`, the [mailbox](../crates/platform-mailbox/README.md) drives decoder
 temperature check on a decoder vote. Its predicates must remain non-reentrant and cannot panic.
 CPU reports follow the locked request. Native code retains lock ownership, mappings and logging.
 
+The [governor](../crates/driver-power/src/dvfs/reporting.rs) now computes deadlines and the next sleep
+interval from the same wakeup. The native worker provides the readings and logs the summary before Rust
+resets the window. The [Ethernet queue initializer](../crates/driver-ethernet/src/ring/queues.rs) preserves
+all four allocation calls, conditional mapping of the complete set and parked queues. Native code owns DMA mappings
+and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
+[Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
+
 ## What the builds select
 
 | Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |
