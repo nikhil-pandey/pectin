@@ -1039,6 +1039,7 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
                "Metal texture kinds");
 
 #include "mfcs_tmu.h"
+#include "../../crates/graphics-compiler/native/nir_pass.h"
 
 #if 0 /* Rust owns texture, store and size lowering. Keep the original traversal for comparison. */
 static bool
@@ -1215,54 +1216,11 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
    return true;
 }
 
-#else
+#elif defined(PECTIN_COMPILER_COMPARISON)
 static bool
 lower_instr(nir_builder *b, nir_instr *instr, void *data)
 {
-   struct lower_ctx *lc = data;
-   if (instr->type == nir_instr_type_tex) {
-      nir_tex_instr *t = nir_instr_as_tex(instr);
-      b->cursor = nir_before_instr(instr);
-      const struct pectin_texture_load load = {
-         .op = texture_op(t), .tex = t, .coord = nir_get_tex_src(t, nir_tex_src_coord),
-         .lod = nir_get_tex_src(t, nir_tex_src_lod), .ms_index = nir_get_tex_src(t, nir_tex_src_ms_index),
-         .opcode = t->op, .components = t->def.num_components, .compute = b->shader->info.stage == MESA_SHADER_COMPUTE,
-      };
-      return pectin_lower_texture(lc, nir_alu_builder(b), &load, &texture_ops);
-   }
-   if (instr->type != nir_instr_type_intrinsic)
-      return false;
-   nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-   struct pectin_texture_intrinsic input = {.intrinsic = in};
-   switch (in->intrinsic) {
-   case nir_intrinsic_load_ubo:
-      if (!nir_src_is_const(in->src[0]) || !nir_src_is_const(in->src[1]))
-         return false;
-      input.kind = LOWER_UBO;
-      input.slot = nir_src_as_uint(in->src[0]);
-      input.offset = nir_src_as_uint(in->src[1]);
-      input.shape = texture_shape(&in->def);
-      break;
-   case nir_intrinsic_load_workgroup_size:
-      input.kind = LOWER_WORKGROUP;
-      input.shape = texture_shape(&in->def);
-      break;
-   case nir_intrinsic_image_store:
-      input.kind = LOWER_STORE;
-      /* Render and imageblock stores do not have a constant SSBO slot. */
-      if (!lc->ubo) {
-         if (nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS)
-            input.kind = LOWER_SUBPASS;
-         else
-            input.slot = nir_src_as_uint(in->src[0]);
-      }
-      break;
-   default: return false;
-   }
-   const bool changed = pectin_lower_texture_intrinsic(lc, nir_alu_builder(b), &input, &texture_ops);
-   if (changed && input.kind == LOWER_STORE)
-      nir_instr_remove(instr);
-   return changed;
+   return pectin_test_lower_instr(data, nir_alu_builder(b), instr, &texture_ops);
 }
 #endif
 
@@ -1582,6 +1540,7 @@ lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
 }
 
 struct variant_context {
+   struct pectin_nir_cursor cursor;
    struct mfcs_pipeline *p;
    const struct variant_key *key;
    struct variant *v, *next;
@@ -1875,8 +1834,21 @@ cs_lower_variant(struct variant_context *ctx, uint32_t forbidden)
       .err = ctx->err,
       .err_size = ctx->err_size,
    };
+#if 0 /* Rust walks the clone immediately after this setup. */
    NIR_PASS(_, s, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &ctx->lc);
    return !ctx->lc.failed;
+#else
+   return true;
+#endif
+}
+
+static void
+cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
+{
+   struct variant_context *ctx = context;
+   if (kind != PECTIN_NIR_COMPUTE)
+      abort();
+   PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_none, &ctx->lc);
 }
 
 static struct pectin_cs_program
@@ -2039,7 +2011,7 @@ cs_free_variant(void *context)
 static const struct pectin_cs_cache_ops cs_cache_ops = {
    .next = cs_next_variant, .perform = cs_cache_step, .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .analysis = &cs_analysis, .passes = &cs_passes,
-   .target = cs_compile_target,
+   .target = cs_compile_target, .open = cs_open_pass,
 };
 
 static struct pectin_cs_request
@@ -4079,6 +4051,8 @@ rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
 }
 
 struct rp_compile_job {
+   struct pectin_nir_cursor cursor;
+   struct lower_ctx lower;
    struct mfrp_pipeline *p;
    struct rp_variant *v;
    nir_shader *fs, *vs;
@@ -4370,13 +4344,43 @@ rp_vertex_target(void *storage)
    };
 }
 
+static void
+rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
+{
+   struct rp_compile_job *job = context;
+   struct rp_variant *v = job->v;
+   const struct rp_key *key = &v->key;
+   switch (kind) {
+   case PECTIN_NIR_FRAGMENT:
+      job->lower = (struct lower_ctx){
+         .tex_fmt = key->fs_tex, .tex_swz = key->fs_swz, .smp = key->fs_smp, .ubo = true, .unbound_zero = true,
+         .units = v->units, .nunits = &v->nunits, .tex32 = &v->tex32, .mip_used = &v->mip_used, .mip_slot_base = 0,
+         .tmu_forbidden_mask = key->raster_fragment_mask, .tex_mem_base = RP_UBO_FS_TEX,
+         .tex_param_base = MFCS_MAX_TEXTURES, .err = v->err, .err_size = sizeof(v->err),
+      };
+      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, false, nir_metadata_none, &job->lower);
+      break;
+   case PECTIN_NIR_VERTEX:
+      job->lower = (struct lower_ctx){
+         .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler,
+         .ubo = true, .unbound_zero = true, .mip_used = &v->mip_used, .mip_slot_base = MFCS_MAX_TEXTURES,
+         .tex_mem_base = RP_UBO_VS_TEX, .tex_param_base = 0, .err = v->err, .err_size = sizeof(v->err),
+      };
+      PECTIN_NIR_PASS(pass, &job->cursor, job->vs, false, nir_metadata_none, &job->lower);
+      break;
+   default: abort();
+   }
+}
+
 static bool
 rp_compile_step(void *context, uint8_t step, uint8_t primitive)
 {
    struct rp_compile_job *job = context;
    struct mfrp_pipeline *p = job->p;
+#if 0 /* The active texture pass borrows the key in rp_open_pass. */
    struct rp_variant *v = job->v;
    const struct rp_key *key = &v->key;
+#endif
    switch (step) {
 #if 0 /* Rust drives specialization and remapping before XR lowering. */
    case RP_CLONE_FS:
@@ -4395,6 +4399,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       NIR_PASS(_, job->fs, nir_opt_dce);
       NIR_PASS(_, job->fs, nir_remove_dead_variables, nir_var_shader_out, NULL);
       break;
+#if 0 /* Rust walks this stage's texture pass before validation. */
    case RP_LOWER_FS: {
       struct lower_ctx lf = {
          .tex_fmt = key->fs_tex, .tex_swz = key->fs_swz, .smp = key->fs_smp, .ubo = true, .unbound_zero = true,
@@ -4405,6 +4410,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       NIR_PASS(_, job->fs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lf);
       return !lf.failed;
    }
+#endif
    case RP_VALIDATE_FS:
       job->fs->info.num_textures = 0;
       job->fs->info.num_images = 0;
@@ -4424,6 +4430,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
 #if 0 /* Rust drives the attribute passes directly. */
    case RP_LOWER_POINT_SIZE: rp_lower_point_size(job->vs); break;
 #endif
+#if 0 /* Rust walks this stage's texture pass before validation. */
    case RP_LOWER_VS: {
       struct lower_ctx lv = {
          .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler,
@@ -4433,6 +4440,7 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       NIR_PASS(_, job->vs, nir_shader_instructions_pass, lower_instr, nir_metadata_none, &lv);
       return !lv.failed;
    }
+#endif
    case RP_PREPARE_VS:
       job->vs->info.num_textures = 0;
       job->vs->info.num_images = 0;
@@ -5581,7 +5589,7 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .report_compile = rp_report_compile,
    .advance = rp_advance_translation, .source = rp_worker_source,
    .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
-   .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops,
+   .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 
 #ifdef PECTIN_COMPILER_COMPARISON

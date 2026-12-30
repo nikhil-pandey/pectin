@@ -62,6 +62,11 @@ Thank you to the ravynOS community and the developers of the open-source project
   and format handling and `src/broadcom/common/v3d_tiling.c`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
   cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the
   [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
+- The [shader pass adapter](crates/graphics-compiler/native/nir_pass.h) and
+  [Rust traversal](crates/graphics-compiler/src/nir_ffi.rs) adapt the pass wrappers in Mesa 26.3.2
+  `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
+  The adapter preserves Mesa validation and metadata handling while Rust selects and processes instructions.
+  See the [archive pin](third_party/mesa/build.sh) and [Mesa MIT notices](third_party/licenses/mesa.txt).
 - The [Rust binning commands](crates/graphics-v3d/src/job/pack.rs) and [job setup](crates/graphics-v3d/src/job/setup.rs)
   follow Mesa 26.3.2 `src/broadcom/cle/v3d_packet.xml`, `src/broadcom/vulkan/v3dvx_cmd_buffer.c` and
   `src/gallium/drivers/v3d/v3d_job.c` through Pectin's native job encoder. The Mesa MIT notices above apply.

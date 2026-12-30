@@ -5,7 +5,7 @@
 )]
 
 pub(crate) mod imageblock;
-mod lower;
+pub(crate) mod lower;
 
 use crate::pass::params;
 use crate::texture::{Key, format::Format};

@@ -785,6 +785,7 @@ _Static_assert(sizeof(struct pectin_lender_ops) == 48 && _Alignof(struct pectin_
 
 struct pectin_attribute_ops;
 struct pectin_fragment_ops;
+struct pectin_nir_pass;
 struct pectin_variant_ops {
    const struct pectin_lender_ops *lenders;
    struct mfcs_texture *(*prediction)(void **);
@@ -802,8 +803,9 @@ struct pectin_variant_ops {
    const struct pectin_template_ops *templates;
    const struct pectin_fragment_ops *fragments;
    const struct pectin_attribute_ops *attributes;
+   void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 128 && _Alignof(struct pectin_variant_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_variant_ops) == 136 && _Alignof(struct pectin_variant_ops) == 8 &&
                offsetof(struct pectin_variant_ops, lenders) == 0 &&
                offsetof(struct pectin_variant_ops, prediction) == 8 &&
                offsetof(struct pectin_variant_ops, free_prediction) == 16 &&
@@ -819,7 +821,8 @@ _Static_assert(sizeof(struct pectin_variant_ops) == 128 && _Alignof(struct pecti
                offsetof(struct pectin_variant_ops, failure) == 96 &&
                offsetof(struct pectin_variant_ops, templates) == 104 &&
                offsetof(struct pectin_variant_ops, fragments) == 112 &&
-               offsetof(struct pectin_variant_ops, attributes) == 120, "pectin_variant_ops");
+               offsetof(struct pectin_variant_ops, attributes) == 120 &&
+               offsetof(struct pectin_variant_ops, open) == 128, "pectin_variant_ops");
 
 uint32_t pectin_pipeline_unsampled(const struct pectin_variant_ops *, struct mfrp_pipeline *, bool fragment, void *job);
 bool pectin_pipeline_ensure(const struct pectin_variant_ops *, struct mfrp_pipeline *, char *, size_t, void *job);

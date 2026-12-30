@@ -1,0 +1,84 @@
+//! Drive mutable Mesa passes on a stationary per-job shader cursor.
+//! Native validation, debug hooks and metadata handling stay in native/nir_pass.h.
+//!
+//! Adapted from Mesa 26.3.2 src/compiler/nir/nir.h and nir_builder.h.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+#![allow(
+    unsafe_code,
+    reason = "Synchronous Mesa cursor with private job storage"
+)]
+
+use crate::sampling_nir::{Alu, lower};
+use core::ffi::c_void;
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::NonNull;
+
+type Ptr = *mut c_void;
+
+#[repr(u8)]
+pub(crate) enum Kind {
+    Compute,
+    Fragment,
+    Vertex,
+}
+
+pub(crate) type Open = for<'a> unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass<'a>>);
+
+#[repr(C)]
+struct Ops {
+    next: unsafe extern "C" fn(Ptr, bool) -> Option<NonNull<c_void>>,
+    finish: unsafe extern "C" fn(Ptr) -> bool,
+    textures: *const c_void,
+}
+
+#[repr(C)]
+pub(crate) struct Pass<'a> {
+    cursor: Ptr,
+    ops: &'a Ops,
+    pub(crate) alu: Alu<'a>,
+    lower: *const c_void,
+}
+
+const _: () = {
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, finish) == 8);
+    assert!(offset_of!(Ops, textures) == 16);
+    assert!(size_of::<Pass>() == 40 && align_of::<Pass>() == 8);
+    assert!(offset_of!(Pass, cursor) == 0 && offset_of!(Pass, ops) == 8);
+    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, lower) == 32);
+};
+
+impl Pass<'_> {
+    /// # Safety
+    /// Visit only the current instruction with this job's builder. Each
+    /// visit must finish before requesting the next item, including when
+    /// it fails. No callbacks or definitions may escape the traversal.
+    /// The visitor must not reenter this cursor or unwind through Mesa.
+    pub(crate) unsafe fn run(self, mut visit: impl FnMut(Ptr) -> bool) -> bool {
+        let mut changed = false;
+        // SAFETY: The native job and cursor stay live through finish.
+        // next accounts for the previous edit before entering another
+        // function. Neither errors nor a successful edit end the pass early.
+        while let Some(instr) = unsafe { (self.ops.next)(self.cursor, changed) } {
+            changed = visit(instr.as_ptr());
+        }
+        // SAFETY: Every function has now reported its progress. Complete
+        // the original Mesa debug envelope even for an empty or skipped pass.
+        unsafe { (self.ops.finish)(self.cursor) }
+    }
+}
+
+/// # Safety
+/// The requested stage must own a private clone and an initialized
+/// lowering context, retained exclusively through the entire traversal.
+pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
+    let mut pass = MaybeUninit::uninit();
+    // SAFETY: The matching native entry initializes a stationary cursor,
+    // stage tables and all synchronous operations before returning.
+    unsafe {
+        open(job, kind, &mut pass);
+        let pass = pass.assume_init();
+        lower::run(pass.lower, pass.ops.textures, pass)
+    }
+}

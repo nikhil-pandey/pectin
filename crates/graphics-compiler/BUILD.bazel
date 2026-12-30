@@ -32,6 +32,7 @@ COMPILER_SRCS = [
     "src/compiler_ffi/bindings.rs",
     "src/compiler_ffi/cache.rs",
     "src/lib.rs",
+    "src/nir_ffi.rs",
     "src/pass.rs",
     "src/pass/bindings.rs",
     "src/pass/creation.rs",

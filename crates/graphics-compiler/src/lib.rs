@@ -12,6 +12,7 @@ mod coarsen;
 mod coarsen_ffi;
 mod compiler;
 mod compiler_ffi;
+mod nir_ffi;
 mod pass;
 mod pass_ffi;
 mod render;

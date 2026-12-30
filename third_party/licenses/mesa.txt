@@ -42,6 +42,12 @@ Copyright © 2021 Raspberry Pi Ltd
   src/broadcom/vulkan/v3dvx_meta_common.c
   src/broadcom/vulkan/v3dvx_pipeline.c
 
+Copyright © 2014 Connor Abbott
+  src/compiler/nir/nir.h
+
+Copyright © 2014-2015 Broadcom
+  src/compiler/nir/nir_builder.h
+
 Copyright © 2014-2017 Broadcom
   src/gallium/drivers/v3d/v3d_job.c
   src/gallium/drivers/v3d/v3dx_draw.c

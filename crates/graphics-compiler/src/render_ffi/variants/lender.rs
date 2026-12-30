@@ -126,6 +126,7 @@ impl Context<'_> {
         let result = compile::run(
             options,
             |step, layer| {
+                use crate::nir_ffi::{self, Kind};
                 use compile::Step::*;
                 // SAFETY: The claimed variant's key is immutable. All
                 // specializations run on private graphs before either
@@ -137,6 +138,8 @@ impl Context<'_> {
                             let key = &*(ops.lenders.key)(entry);
                             ops.fragments.compile(job, self.pipeline, entry, key);
                         }
+                        LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
+                        LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),
                         LowerStencil => {
                             let key = &*(ops.lenders.key)(entry);
                             ops.attributes.stencil(job, u32::from(key.stencil_step));

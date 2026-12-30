@@ -285,10 +285,11 @@ pub(crate) struct Ops {
     templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
+    open: crate::nir_ffi::Open,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 136 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
@@ -305,6 +306,7 @@ const _: () = {
     assert!(offset_of!(Ops, templates) == 104);
     assert!(offset_of!(Ops, fragments) == 112);
     assert!(offset_of!(Ops, attributes) == 120);
+    assert!(offset_of!(Ops, open) == 128);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error

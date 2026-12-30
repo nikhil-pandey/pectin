@@ -9,7 +9,7 @@ use crate::texture::{
     tmu::{self, Action, Fetches, Instruction, Plan, Store, Unit},
 };
 use core::cell::Cell;
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 
 #[repr(C)]
 struct Lower<'a> {
@@ -102,6 +102,14 @@ struct Ops<'a> {
     write: unsafe extern "C" fn(Ptr, Ptr) -> Write<'a>,
     convert: unsafe extern "C" fn(Ptr, Def<'a>, bool) -> Option<Def<'a>>,
     dimensions: unsafe extern "C" fn(Ptr, Ptr, *const u32, u8),
+    project: unsafe extern "C" fn(
+        Ptr,
+        Ptr,
+        bool,
+        &mut MaybeUninit<Load<'a>>,
+        &mut MaybeUninit<Intrinsic>,
+    ) -> u8,
+    remove: unsafe extern "C" fn(Ptr),
 }
 
 const _: () = {
@@ -139,12 +147,13 @@ const _: () = {
     assert!(offset_of!(Write, value) == 16 && offset_of!(Write, bits) == 24);
     assert!(offset_of!(Write, dimension) == 25 && offset_of!(Write, integer) == 26);
     assert!(offset_of!(Write, array) == 27);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, sample) == 0 && offset_of!(Ops, shape) == 8);
     assert!(offset_of!(Ops, bind) == 16 && offset_of!(Ops, rewrite) == 24);
     assert!(offset_of!(Ops, size) == 32 && offset_of!(Ops, replace) == 40);
     assert!(offset_of!(Ops, write) == 48 && offset_of!(Ops, convert) == 56);
     assert!(offset_of!(Ops, dimensions) == 64);
+    assert!(offset_of!(Ops, project) == 72 && offset_of!(Ops, remove) == 80);
 };
 
 impl<'a> Lower<'a> {
@@ -277,19 +286,7 @@ impl<'a> Load<'a> {
     }
 }
 
-/// # Safety
-/// Lend the stage's initialized layout, selected format and sampler tables,
-/// disjoint diagnostic span and unit table (capacity, or 24 slots for zero).
-/// The count names an initialized prefix. The instruction, shader and all
-/// callbacks stay live through the last use of the builder. No reentry.
-// SAFETY: Sole implementation of pectin_lower_texture in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_lower_texture<'a>(
-    ctx: &'a Lower<'a>,
-    alu: Alu<'a>,
-    load: &Load<'a>,
-    ops: &Ops<'a>,
-) -> bool {
+fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Ops<'a>) -> bool {
     let slot = load.op.texture;
     let sampler = load.op.sampler;
     let builder = ctx.builder(alu, slot);
@@ -380,13 +377,7 @@ unsafe extern "C" fn pectin_lower_texture<'a>(
     changed
 }
 
-/// # Safety
-/// Supply the same stage, builder, callbacks and diagnostic storage as for
-/// pectin_lower_texture. A bound ordinary store supplies live SSA operands.
-/// On success remove the store, or leave the replaced size load consumed.
-// SAFETY: Sole implementation of pectin_lower_texture_intrinsic in mfcs_tmu.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_lower_texture_intrinsic<'a>(
+fn lower_texture_intrinsic<'a>(
     ctx: &'a Lower<'a>,
     alu: Alu<'a>,
     input: &Intrinsic,
@@ -471,4 +462,62 @@ impl<'a> Lower<'a> {
             }
         }
     }
+}
+
+fn visit<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, instr: Ptr, ops: &Ops<'a>) -> bool {
+    let mut load = MaybeUninit::uninit();
+    let mut intrinsic = MaybeUninit::uninit();
+    // SAFETY: The cursor supplies the active builder and the still-linked
+    // instruction. Mesa initializes only the selected projection.
+    unsafe {
+        match (ops.project)(alu.nir, instr, ctx.render, &mut load, &mut intrinsic) {
+            0 => false,
+            1 => lower_texture(ctx, alu, load.assume_init_ref(), ops),
+            2 => {
+                let input = intrinsic.assume_init_ref();
+                let changed = lower_texture_intrinsic(ctx, alu, input, ops);
+                if changed && input.kind == Kind::Store {
+                    (ops.remove)(instr);
+                }
+                changed
+            }
+            _ => unreachable!("invalid Mesa texture projection"),
+        }
+    }
+}
+
+/// # Safety
+/// Lend the stage's initialized format and sampler tables, disjoint
+/// diagnostic span and unit table (capacity, or 24 slots for zero).
+/// The count names the initialized prefix. All inputs remain private
+/// through completion of the pass, including the final Mesa validation.
+pub(crate) unsafe fn run<'a>(
+    context: *const core::ffi::c_void,
+    operations: *const core::ffi::c_void,
+    pass: crate::nir_ffi::Pass<'a>,
+) -> bool {
+    // SAFETY: The selected pass supplies the matching lowering context,
+    // native operations and stage. No borrowed definitions escape a visit.
+    unsafe {
+        let ctx = &*context.cast::<Lower<'a>>();
+        let ops = &*operations.cast::<Ops<'a>>();
+        let alu = pass.alu;
+        pass.run(|instr| visit(ctx, alu, instr, ops));
+        !ctx.failed.get()
+    }
+}
+
+/// # Safety
+/// Supply the stage inputs described by run and one live instruction
+/// from the comparison fixture's own synchronous Mesa traversal.
+// SAFETY: Sole comparison entry declared in mfcs_tmu.h.
+#[cfg(feature = "comparison")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_test_lower_instr<'a>(
+    ctx: &'a Lower<'a>,
+    alu: Alu<'a>,
+    instr: Ptr,
+    ops: &Ops<'a>,
+) -> bool {
+    visit(ctx, alu, instr, ops)
 }

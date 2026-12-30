@@ -44,6 +44,7 @@ pub(super) struct Ops {
     analysis: &'static crate::coarsen_ffi::analysis::Ops,
     passes: &'static crate::coarsen_ffi::passes::Ops,
     target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
+    open: crate::nir_ffi::Open,
 }
 
 const _: () = {
@@ -54,11 +55,12 @@ const _: () = {
     assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
     assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
     assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, describe) == 16 && offset_of!(Ops, apply) == 24);
     assert!(offset_of!(Ops, cleanup) == 32 && offset_of!(Ops, analysis) == 40);
     assert!(offset_of!(Ops, passes) == 48 && offset_of!(Ops, target) == 56);
+    assert!(offset_of!(Ops, open) == 64);
 };
 
 impl Request {
@@ -110,7 +112,16 @@ impl Request {
                 };
                 // SAFETY: Insert publishes the node before lowering. Only
                 // Compile and Discard consume the clone, exactly once.
-                unsafe { (ops.perform)(context, step, argument) }
+                let lower = matches!(step, Cache::Lower);
+                // SAFETY: Only Lower returns a cloned shader with an initialized context.
+                let ok = unsafe { (ops.perform)(context, step, argument) };
+                if ok && lower {
+                    // SAFETY: Successful setup lends a private compute clone to this worker.
+                    return unsafe {
+                        crate::nir_ffi::textures(ops.open, context, crate::nir_ffi::Kind::Compute)
+                    };
+                }
+                ok
             },
             || {
                 // SAFETY: Lower succeeded, so the active clone is live.
