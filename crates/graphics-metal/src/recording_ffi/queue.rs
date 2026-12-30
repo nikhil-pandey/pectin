@@ -2,7 +2,7 @@
 //! enqueue. A pop hands both references back to the caller for completion.
 
 use super::Object;
-use crate::recording::{Action, Event, Scheduler};
+use crate::recording::{Action, Admission, Choice, Event, Scheduler};
 use core::mem::offset_of;
 use core::ptr;
 
@@ -71,19 +71,24 @@ unsafe extern "C" fn pectin_metal_queue_pop(queue: &mut Queue, entry: &mut Entry
 }
 
 /// # Safety
-/// Lend this queue and a buffer belonging to it under the queue lock.
-// SAFETY: The producer reads the link and count together before choosing to defer.
+/// First pass no queue or entry. On Inspect, lend the locked queue, the
+/// buffer's entry and the current count of deferred buffers together.
+// SAFETY: The producer inspects links only when this operation needs them.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_queue_first(
-    queue: &Queue,
-    entry: &Entry,
+unsafe extern "C" fn pectin_metal_admit(
+    admission: Admission,
+    queue: Option<&Queue>,
+    entry: Option<&Entry>,
     deferring: i32,
-) -> bool {
-    if entry.buffer.is_null() {
-        queue.head.is_null() && deferring <= 0
-    } else {
-        ptr::eq(queue.head, entry)
-    }
+) -> Choice {
+    let first = queue.zip(entry).map(|(queue, entry)| {
+        if entry.buffer.is_null() {
+            queue.head.is_null() && deferring <= 0
+        } else {
+            ptr::eq(queue.head, entry)
+        }
+    });
+    admission.decide(first)
 }
 
 /// # Safety

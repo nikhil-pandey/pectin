@@ -292,6 +292,107 @@ pub(crate) fn run(runner: &mut impl Runner, resume: Resume) -> Progress {
     Progress::Complete
 }
 
+// An encoder can run immediately until its buffer has to wait for
+// another command buffer or for an event. Queues with limited slots
+// always start their buffers in deferred mode.
+#[repr(u32)]
+pub(crate) enum Request {
+    Encode,
+    Force,
+    Wait,
+    Signal,
+}
+
+#[repr(C)]
+pub(crate) struct Admission {
+    current: u64,
+    target: u64,
+    status: usize,
+    signals: i32,
+    request: Request,
+    window_server: bool,
+    recording: bool,
+    has_queue: bool,
+}
+
+#[repr(u32)]
+pub(crate) enum Disposition {
+    Inspect,
+    Immediate,
+    Record,
+    Hold,
+    Ignore,
+}
+
+#[repr(C)]
+pub(crate) struct Choice {
+    disposition: Disposition,
+    begin: bool,
+    unreached: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Request>() == 4 && Request::Encode as u32 == 0);
+    assert!(Request::Force as u32 == 1 && Request::Wait as u32 == 2 && Request::Signal as u32 == 3);
+    assert!(size_of::<Admission>() == 40 && align_of::<Admission>() == 8);
+    assert!(offset_of!(Admission, current) == 0 && offset_of!(Admission, target) == 8);
+    assert!(offset_of!(Admission, status) == 16 && offset_of!(Admission, signals) == 24);
+    assert!(offset_of!(Admission, request) == 28 && offset_of!(Admission, window_server) == 32);
+    assert!(offset_of!(Admission, recording) == 33 && offset_of!(Admission, has_queue) == 34);
+    assert!(size_of::<Disposition>() == 4 && Disposition::Inspect as u32 == 0);
+    assert!(Disposition::Immediate as u32 == 1 && Disposition::Record as u32 == 2);
+    assert!(Disposition::Hold as u32 == 3 && Disposition::Ignore as u32 == 4);
+    assert!(size_of::<Choice>() == 8 && align_of::<Choice>() == 4);
+    assert!(offset_of!(Choice, disposition) == 0 && offset_of!(Choice, begin) == 4);
+    assert!(offset_of!(Choice, unreached) == 5);
+};
+
+impl Admission {
+    pub(crate) fn decide(self, first: Option<bool>) -> Choice {
+        const COMMITTED: usize = 2;
+        const SIGNAL_SLOTS: i32 = 16;
+        let unreached = matches!(self.request, Request::Wait) && self.current < self.target;
+        let forced = matches!(self.request, Request::Force);
+        let can_record = forced
+            || (!self.window_server
+                && (matches!(self.request, Request::Encode) || self.status < COMMITTED));
+
+        let mut begin = false;
+        if can_record && !self.recording && self.has_queue {
+            // Only ordinary encoding and reached waits or signals need a
+            // queue snapshot. An unreached wait forces recording on its own.
+            begin = if forced || unreached {
+                true
+            } else if let Some(first) = first {
+                !first
+            } else {
+                return Choice {
+                    disposition: Disposition::Inspect,
+                    begin: false,
+                    unreached,
+                };
+            };
+        }
+        let disposition = if can_record && (self.recording || begin) {
+            Disposition::Record
+        } else {
+            match self.request {
+                Request::Wait if !unreached => Disposition::Ignore,
+                Request::Signal if self.status < COMMITTED && self.signals < SIGNAL_SLOTS => {
+                    Disposition::Hold
+                }
+                _ => Disposition::Immediate,
+            }
+        };
+        Choice {
+            disposition,
+            begin,
+            unreached,
+        }
+    }
+}
+
 // Each transition runs under the native queue lock. A notification can
 // arrive after an empty scan or during listener registration. A separate
 // Stalled transition consumes that kick before giving up the runner.

@@ -11412,6 +11412,7 @@ static void rv_rec_replay(PectinV3DRecEncoder *r, PectinV3DCommandBuffer *cb) {
 static inline void rv_q_lock(PectinV3DCommandQueue *q) { os_unfair_lock_lock(&q->_rvLock); }
 static inline void rv_q_unlock(PectinV3DCommandQueue *q) { os_unfair_lock_unlock(&q->_rvLock); }
 static int gRvDeferLogs = 0;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* From now on cb records its work (it runs after -commit, in queue order) */
 static void rv_cb_set_defer(PectinV3DCommandBuffer *cb) {
     if (cb->_rvDefer) return;
@@ -11424,6 +11425,41 @@ static void rv_cb_set_defer(PectinV3DCommandBuffer *cb) {
     ++q->_rvDeferring;
     rv_q_unlock(q);
 }
+#else
+_Static_assert(sizeof(((PectinV3DCommandBuffer *)0)->_sigEv) == 16 * sizeof(id) &&
+               sizeof(((PectinV3DCommandBuffer *)0)->_sigVal) == 16 * sizeof(uint64_t), "Metal signal slots");
+static PectinMetalChoice rv_cb_admit(PectinV3DCommandBuffer *cb, PectinMetalCommandRequest request,
+                                     uint64_t current, uint64_t target) {
+    PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)cb->_queue;
+    const NSUInteger status = request == PectinRequestWait || request == PectinRequestSignal ? cb->_status : 0;
+    const PectinMetalAdmission input = {
+        .current = current, .target = target, .request = request, .status = status,
+        // Commit owns the pending signals once status reaches Committed.
+        .signals = request == PectinRequestSignal && status < 2 ? cb->_sigCount : 0,
+        .window_server = gIsWindowServer, .recording = cb->_rvDefer, .has_queue = q != nil,
+    };
+    PectinMetalChoice choice = pectin_metal_admit(input, NULL, NULL, 0);
+    if (choice.disposition == PectinInspectQueue) {
+        rv_q_lock(q);
+        choice = pectin_metal_admit(input, &q->_rvPending, &cb->_rvEntry, q->_rvDeferring);
+        rv_q_unlock(q);
+    }
+    if (choice.begin) {
+        // Inspection and accounting are separate lock intervals. The
+        // retained queue is released at completion or abandonment.
+        cb->_rvDefer = YES;
+        cb->_rvDeferCounted = YES;
+        [q retain];
+        rv_q_lock(q);
+        ++q->_rvDeferring;
+        rv_q_unlock(q);
+    }
+    return choice;
+}
+static void rv_cb_set_defer(PectinV3DCommandBuffer *cb) {
+    (void)rv_cb_admit(cb, PectinRequestForce, 0, 0);
+}
+#endif
 static void rv_cb_undefer_count(PectinV3DCommandBuffer *cb) {
     if (!cb->_rvDeferCounted) return;
     cb->_rvDeferCounted = NO;
@@ -11439,20 +11475,20 @@ static void rv_cb_undefer_count(PectinV3DCommandBuffer *cb) {
  * Unlike Apple: the work of a command buffer without a place runs before that of one committed earlier
  * if it was encoded earlier. Metal records everything and runs it in the order of enqueue or commit. */
 static BOOL rv_cb_defers(PectinV3DCommandBuffer *cb) {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (gIsWindowServer || !cb) return NO;
     if (cb->_rvDefer) return YES;
     PectinV3DCommandQueue *q = (PectinV3DCommandQueue *)cb->_queue;
     if (!q) return NO;
     rv_q_lock(q);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
     const BOOL first = cb->_rvQueued ? q->_rvHead == cb : !q->_rvHead && q->_rvDeferring <= 0;
-#else
-    const BOOL first = pectin_metal_queue_first(&q->_rvPending, &cb->_rvEntry, q->_rvDeferring);
-#endif
     rv_q_unlock(q);
     if (first) return NO;
     rv_cb_set_defer(cb);
     return cb->_rvDefer;
+#else
+    return cb && rv_cb_admit(cb, PectinRequestEncode, 0, 0).disposition == PectinRecord;
+#endif
 }
 static BOOL rv_cb_add_op(PectinV3DCommandBuffer *cb, int kind, id obj, uint64_t value) {
 #ifdef PECTIN_METAL_RENDER_REFERENCE
@@ -12578,6 +12614,7 @@ static int gPectinCommitLog = 0;
     }
     rv_render_barrier(self);
     PECTIN_TRACE("cb sigEv ev=%p val=%llu", ev, (unsigned long long)val);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (ev && strcmp(object_getClassName(ev), "PectinV3DEvent") == 0 && _status < 2 && rv_cb_defers(self)) {
         /* in order with the recorded work (it may be waited for later in this command buffer) */
         rv_cb_add_op(self, RV_OP_SIGNAL, ev, val);
@@ -12594,6 +12631,19 @@ static int gPectinCommitLog = 0;
             ++_sigCount;
         }
     }
+#else
+    if (!ev || strcmp(object_getClassName(ev), "PectinV3DEvent") != 0) return;
+    const PectinMetalChoice choice = rv_cb_admit(self, PectinRequestSignal, 0, val);
+    if (choice.disposition == PectinRecord) {
+        rv_cb_add_op(self, RV_OP_SIGNAL, ev, val);
+    } else if (choice.disposition == PectinHoldSignal) {
+        _sigEv[_sigCount] = [ev retain];
+        _sigVal[_sigCount] = val;
+        ++_sigCount;
+    } else {
+        rv_event_signal((PectinV3DEvent *)ev, val, NO);
+    }
+#endif
 }
 /* The work of a command buffer runs while it is encoded (each encoder at -endEncoding), so a wait
  * whose value has been reached costs nothing. An application's wait for a value not reached yet
@@ -12606,6 +12656,7 @@ static int gPectinCommitLog = 0;
     PECTIN_TRACE("cb waitEv ev=%p val=%llu", ev, (unsigned long long)val);
     if (!ev || strcmp(object_getClassName(ev), "PectinV3DEvent") != 0) return;
     const uint64_t cur = rv_event_value((PectinV3DEvent *)ev);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!gIsWindowServer && _status < 2 && (cur < val || rv_cb_defers(self))) {
         if (cur < val) rv_cb_set_defer(self);
         if (_rvDefer) {
@@ -12621,6 +12672,21 @@ static int gPectinCommitLog = 0;
         }
     }
     if (cur >= val) return;
+#else
+    const PectinMetalChoice choice = rv_cb_admit(self, PectinRequestWait, cur, val);
+    if (choice.disposition == PectinIgnoreWait) return;
+    if (choice.disposition == PectinRecord) {
+        if (choice.unreached && gRvDeferLogs < 16) {
+            ++gRvDeferLogs;
+            char b[200];
+            snprintf(b, sizeof(b), "encodeWaitForEvent: value %llu not reached (event at %llu): the work after it "
+                     "runs after -commit, once the event gets there", (unsigned long long)val, (unsigned long long)cur);
+            pectin_public_log(b);
+        }
+        rv_cb_add_op(self, RV_OP_WAIT, ev, val);
+        return;
+    }
+#endif
     static int sLogs = 0;
     if (sLogs < 16) {
         ++sLogs;

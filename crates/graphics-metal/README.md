@@ -460,6 +460,18 @@ Rust returns to the native runner for a render barrier before a blit, wait or si
 both its event and cursor position. Listener registration can wake the queue immediately if allocation fails,
 so the runner registers only after Rust returns the event and value. Each retry requests a fresh barrier.
 
+The [admission decision](src/recording.rs) follows `rv_cb_defers` and the event encoders in
+[device.m](../../graphics/metal/device.m) at `a1a976a`. An unreached wait starts recording on an application
+queue before commit. A reached wait still records if that buffer already defers or earlier work must run
+first. WindowServer reports an unreached wait and continues. A signal joins the recording in order or
+occupies one of 16 retained slots until commit. A full slot array or an already committed buffer signals
+immediately. Explicit queue limits still force recording at command buffer creation.
+
+When order matters, the [queue adapter](src/recording_ffi/queue.rs) checks the head and deferred count
+under the native lock. The first enqueued buffer can run. A buffer without a place can run only when
+neither queued nor deferred work precedes it. When recording begins, Objective-C takes one queue reference
+and increments its count in a separate lock interval. Completion or abandonment drops that count once.
+
 The [queue](src/recording_ffi/queue.rs) links entries embedded in the command buffers. The Objective-C owner
 retains the queue and buffer before linking them. The scheduler checks only the first entry under the queue lock.
 A request posts at most one asynchronous worker. A request during execution records a wakeup, checked under

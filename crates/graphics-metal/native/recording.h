@@ -242,7 +242,44 @@ _Static_assert(sizeof(PectinMetalQueueAction) == 4 && PectinQueueIdle == 0 && Pe
                PectinQueueStart == 2 && PectinQueueInspect == 3 && PectinQueueRetry == 4 && PectinQueueStop == 5,
                "Metal queue actions");
 
+typedef enum : uint32_t {
+    PectinRequestEncode, PectinRequestForce, PectinRequestWait, PectinRequestSignal,
+} PectinMetalCommandRequest;
+
+typedef struct {
+    uint64_t current, target;
+    size_t status;
+    int signals;
+    PectinMetalCommandRequest request;
+    bool window_server, recording, has_queue;
+} PectinMetalAdmission;
+
+typedef enum : uint32_t {
+    PectinInspectQueue, PectinImmediate, PectinRecord, PectinHoldSignal, PectinIgnoreWait,
+} PectinMetalDisposition;
+
+typedef struct {
+    PectinMetalDisposition disposition;
+    bool begin, unreached;
+} PectinMetalChoice;
+
+_Static_assert(sizeof(PectinMetalCommandRequest) == 4 && PectinRequestEncode == 0 && PectinRequestForce == 1 &&
+               PectinRequestWait == 2 && PectinRequestSignal == 3, "Metal recording request");
+_Static_assert(sizeof(PectinMetalAdmission) == 40 && _Alignof(PectinMetalAdmission) == 8 &&
+               offsetof(PectinMetalAdmission, current) == 0 && offsetof(PectinMetalAdmission, target) == 8 &&
+               offsetof(PectinMetalAdmission, status) == 16 && offsetof(PectinMetalAdmission, signals) == 24 &&
+               offsetof(PectinMetalAdmission, request) == 28 && offsetof(PectinMetalAdmission, window_server) == 32 &&
+               offsetof(PectinMetalAdmission, recording) == 33 && offsetof(PectinMetalAdmission, has_queue) == 34,
+               "Metal command admission");
+_Static_assert(sizeof(PectinMetalDisposition) == 4 && PectinInspectQueue == 0 && PectinImmediate == 1 &&
+               PectinRecord == 2 && PectinHoldSignal == 3 && PectinIgnoreWait == 4, "Metal command disposition");
+_Static_assert(sizeof(PectinMetalChoice) == 8 && _Alignof(PectinMetalChoice) == 4 &&
+               offsetof(PectinMetalChoice, disposition) == 0 && offsetof(PectinMetalChoice, begin) == 4 &&
+               offsetof(PectinMetalChoice, unreached) == 5, "Metal command choice");
+
 void pectin_metal_queue_push(PectinMetalQueue *, PectinMetalQueueEntry *, id buffer);
 void pectin_metal_queue_pop(PectinMetalQueue *, PectinMetalQueueEntry *);
-bool pectin_metal_queue_first(const PectinMetalQueue *, const PectinMetalQueueEntry *, int deferring);
+// Start with null pointers. InspectQueue requests a second call with both pointers under the queue lock.
+PectinMetalChoice pectin_metal_admit(PectinMetalAdmission, const PectinMetalQueue *,
+                                     const PectinMetalQueueEntry *, int deferring);
 PectinMetalDecision pectin_metal_schedule(PectinMetalQueue *, PectinMetalQueueEvent, bool asynchronous);
