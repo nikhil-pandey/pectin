@@ -138,6 +138,20 @@ impl Descriptor {
 }
 
 impl Descriptor {
+    pub(crate) fn clears(&self) -> (f32, u8) {
+        let depth = if self.depth.pixel_format != 0 {
+            self.depth.clear[0] as f32
+        } else {
+            1.0
+        };
+        let stencil = if self.stencil.pixel_format != 0 {
+            self.stencil.clear[1] as u8
+        } else {
+            0
+        };
+        (depth, stencil)
+    }
+
     pub(crate) fn job(&self, targets: u32) -> crate::resources::Job {
         crate::resources::Job {
             targets,

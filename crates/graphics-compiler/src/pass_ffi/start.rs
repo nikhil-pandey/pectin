@@ -17,6 +17,92 @@ struct View {
     colors: *mut [Color; 8],
     resolves: *mut Image,
     aspects: *mut Aspect,
+    pass: *mut c_void,
+}
+
+#[repr(C)]
+pub(super) struct Targets {
+    device: *mut c_void,
+    job: *mut c_void,
+    pool: *mut *mut c_void,
+    colors: *mut [Color; 8],
+    aspects: *const [Aspect; 2],
+    count: *mut u32,
+    jobs: *mut u32,
+    depth: *mut f32,
+    stencil: *mut u8,
+    width: u32,
+    height: u32,
+    samples: u32,
+    layers: u32,
+    format: u32,
+    zs: bool,
+}
+
+const _: () = {
+    assert!(size_of::<Targets>() == 96 && align_of::<Targets>() == 8);
+    assert!(offset_of!(Targets, device) == 0 && offset_of!(Targets, job) == 8);
+    assert!(offset_of!(Targets, pool) == 16 && offset_of!(Targets, colors) == 24);
+    assert!(offset_of!(Targets, aspects) == 32 && offset_of!(Targets, count) == 40);
+    assert!(offset_of!(Targets, jobs) == 48 && offset_of!(Targets, depth) == 56);
+    assert!(offset_of!(Targets, stencil) == 64 && offset_of!(Targets, width) == 72);
+    assert!(offset_of!(Targets, height) == 76 && offset_of!(Targets, samples) == 80);
+    assert!(offset_of!(Targets, layers) == 84 && offset_of!(Targets, format) == 88);
+    assert!(offset_of!(Targets, zs) == 92);
+};
+
+impl Targets {
+    /// # Safety
+    /// Supply the locked, initialized recording and retain all referenced
+    /// BOs until completion. The job copies the pair before returning.
+    pub(super) unsafe fn install(&self, aspects: &[Aspect; 2]) -> bool {
+        // SAFETY: The clear values are disjoint from the job and the targets
+        // have the checked layout of two mf_zs_target records.
+        unsafe {
+            v3d::attach_compiler_aspects(
+                self.job,
+                aspects.as_ptr().cast(),
+                self.format,
+                *self.depth,
+                *self.stencil,
+            )
+        }
+    }
+
+    /// # Safety
+    /// The locked pass owns one reserved pool and its stationary job. The
+    /// previous job, if any, has retired and been destroyed. Retain every
+    /// attached BO across splits, including any temporary scratch aspects.
+    pub(super) unsafe fn begin(&self, colors: &[Color; 8], bounds_only: bool) -> bool {
+        // SAFETY: The pool and target count are initialized before setup.
+        // The encoder copies its inputs into the distinct job allocation.
+        let ready = unsafe {
+            v3d::begin_compiler_job(
+                self.device,
+                self.job,
+                *self.pool,
+                colors.as_ptr().cast(),
+                v3d::RenderConfig {
+                    targets: *self.count,
+                    width: self.width,
+                    height: self.height,
+                    samples: self.samples,
+                    layers: self.layers,
+                    bounds_only,
+                },
+            )
+        };
+        if !ready {
+            return false;
+        }
+        // SAFETY: The initialized job and both retained targets belong to
+        // the current pass. Count a started job even if adding a BO fails.
+        unsafe {
+            let ok = !self.zs || self.install(&*self.aspects);
+            *self.jobs = (*self.jobs).wrapping_add(1);
+            ok
+        }
+    }
 }
 
 #[repr(C)]
@@ -34,22 +120,21 @@ struct Ops {
     allocate: unsafe extern "C" fn(*mut c_void, &Pass, *mut View) -> bool,
     pending: &'static pending::Ops,
     snapshot: unsafe extern "C" fn(*mut c_void) -> Snapshot,
-    assign: unsafe extern "C" fn(*mut c_void, u32, *mut c_void),
-    start: unsafe extern "C" fn(*mut c_void, bool, &[Color; 8]) -> bool,
+    targets: unsafe extern "C" fn(*mut c_void) -> Targets,
 }
 
 const _: () = {
-    assert!(size_of::<View>() == 40 && align_of::<View>() == 8);
+    assert!(size_of::<View>() == 48 && align_of::<View>() == 8);
+    assert!(offset_of!(View, pass) == 40);
     assert!(offset_of!(View, wrappers) == 0 && offset_of!(View, colors) == 16);
     assert!(offset_of!(View, resolves) == 24 && offset_of!(View, aspects) == 32);
     assert!(size_of::<Snapshot>() == 40 && align_of::<Snapshot>() == 8);
     assert!(offset_of!(Snapshot, pools) == 0 && offset_of!(Snapshot, busy) == 8);
     assert!(offset_of!(Snapshot, device) == 16 && offset_of!(Snapshot, calloc) == 24);
     assert!(offset_of!(Snapshot, window_server) == 32 && offset_of!(Snapshot, disabled) == 33);
-    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, allocate) == 0 && offset_of!(Ops, pending) == 8);
-    assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, assign) == 24);
-    assert!(offset_of!(Ops, start) == 32);
+    assert!(offset_of!(Ops, snapshot) == 16 && offset_of!(Ops, targets) == 24);
 };
 
 impl Snapshot {
@@ -158,7 +243,7 @@ unsafe extern "C" fn pectin_begin_pass(
         },
         // SAFETY: The planner supplies a validated index and a matching target.
         |view, kind, slot, attachment, target| unsafe { view.bind(kind, slot, attachment, target) },
-        |_, count| {
+        |view, count| {
             // SAFETY: Snapshot the locked pools again after each retirement.
             let current = unsafe { (ops.snapshot)(context) };
             let compact = descriptor
@@ -170,7 +255,13 @@ unsafe extern "C" fn pectin_begin_pass(
                 let Some(pool) = current.reserve(compact) else {
                     return false;
                 };
-                (ops.assign)(context, count, pool.as_ptr());
+                let targets = (ops.targets)(view.pass);
+                *targets.pool = pool.as_ptr();
+                *targets.colors = *view.colors;
+                *targets.count = count;
+                if targets.zs {
+                    (*targets.depth, *targets.stencil) = descriptor.clears();
+                }
             }
             true
         },
@@ -179,7 +270,7 @@ unsafe extern "C" fn pectin_begin_pass(
         |view, bounds| {
             // SAFETY: The eight temporary slots were zeroed before binding.
             // A new pass has no prior jobs, so its load actions are unchanged.
-            unsafe { (ops.start)(context, bounds, &*view.colors) }
+            unsafe { (ops.targets)(view.pass).begin(&*view.colors, bounds) }
         },
     )
 }

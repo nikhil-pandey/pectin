@@ -338,6 +338,7 @@ unsafe extern "C" fn mf_job_begin_targets(
 /// accepted dimensions provide count initialized, immutable render targets
 /// outside the output, with all non-null BOs retained through completion.
 // SAFETY: Unique mfv3d.h layered-pass entry point.
+#[cfg(any(test, feature = "prepared-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_targets_layers(
     dev: *mut Device,
@@ -362,6 +363,50 @@ unsafe extern "C" fn mf_job_begin_targets_layers(
             layers,
         )
     }
+}
+
+#[cfg(not(test))]
+pub struct RenderConfig {
+    pub targets: u32,
+    pub width: u32,
+    pub height: u32,
+    pub samples: u32,
+    pub layers: u32,
+    pub bounds_only: bool,
+}
+
+/// # Safety
+/// Lend an initialized device, a stationary, exclusive mf_job allocation
+/// and its idle, exclusively reserved mf_job_pool. Supply an initialized
+/// array of eight mf_rt_target records and retain every attached BO until
+/// this job and all of its GPU work have finished.
+#[cfg(not(test))]
+pub unsafe fn begin_compiler_job(
+    device: *mut c_void,
+    job: *mut c_void,
+    pool: *mut c_void,
+    colors: *const c_void,
+    config: RenderConfig,
+) -> bool {
+    let job = job.cast::<Job>();
+    // SAFETY: All arguments are disjoint. The encoder validates target
+    // count and geometry before reading the supplied prefix.
+    let ready = unsafe {
+        begin_targets(
+            device.cast(),
+            job,
+            pool.cast(),
+            (colors.cast(), config.targets),
+            [config.width, config.height],
+            config.samples,
+            config.layers,
+        )
+    };
+    if ready {
+        // SAFETY: Begin has initialized the exclusive job in place.
+        unsafe { (*job).render_bbox_only = config.bounds_only };
+    }
+    ready
 }
 
 /// # Safety

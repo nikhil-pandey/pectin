@@ -85,6 +85,7 @@ unsafe extern "C" fn mf_job_has_room(job: *const Job, bcl: u32, indirect: u32) -
 /// Lend an exclusive initialized job and two readable targets. All non-null
 /// BOs must remain live until the job and its GPU work are finished.
 // SAFETY: The fixed-size array decays to a pointer in mfv3d.h.
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_set_zs_targets(
     job: *mut Job,
@@ -97,6 +98,26 @@ unsafe extern "C" fn mf_job_set_zs_targets(
     let targets = unsafe { targets.read() };
     // SAFETY: Only the caller can mutate this job before submission.
     unsafe { set_zs_targets(&mut *job, targets, format, clear_depth, clear_stencil) }
+}
+
+/// # Safety
+/// Lend an exclusive, initialized mf_job and two initialized mf_zs_target
+/// records. Keep any non-null BOs alive through the last GPU use.
+#[cfg(not(test))]
+pub unsafe fn attach_compiler_aspects(
+    job: *mut core::ffi::c_void,
+    targets: *const core::ffi::c_void,
+    format: u32,
+    clear_depth: f32,
+    clear_stencil: u8,
+) -> bool {
+    // SAFETY: Copy both targets before borrowing the job exclusively.
+    let targets = unsafe { targets.cast::<[DepthTarget; 2]>().read() };
+    // SAFETY: The job is initialized, stationary and exclusively lent.
+    let job = unsafe { &mut *job.cast::<Job>() };
+    // SAFETY: The pass retains both target BOs until completion.
+    unsafe { set_zs_targets(job, targets, format, clear_depth, clear_stencil) };
+    !job.failed
 }
 
 /// # Safety

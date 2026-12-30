@@ -109,10 +109,10 @@ pub(super) struct Ops {
     recording: unsafe extern "C" fn(*mut c_void) -> Recording,
     publish: unsafe extern "C" fn(*mut c_void),
     preserve: unsafe extern "C" fn(*mut c_void) -> Preserve,
-    install: unsafe extern "C" fn(*mut c_void, Option<&[Aspect; 2]>),
+    targets: unsafe extern "C" fn(*mut c_void) -> super::start::Targets,
     colors: unsafe extern "C" fn(*mut c_void) -> Colors,
     mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
-    restart: unsafe extern "C" fn(*mut c_void, &[Color; 8]) -> bool,
+    setup_error: unsafe extern "C" fn(*mut c_void, bool),
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
     target: unsafe extern "C" fn(*mut c_void, u32, bool) -> Invalidation,
     visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
@@ -152,9 +152,9 @@ const _: () = {
     assert!(offset_of!(Ops, share) == 32 && offset_of!(Ops, queue) == 40);
     assert!(offset_of!(Ops, pending) == 48 && offset_of!(Ops, recording) == 56);
     assert!(offset_of!(Ops, publish) == 64 && offset_of!(Ops, preserve) == 72);
-    assert!(offset_of!(Ops, install) == 80);
+    assert!(offset_of!(Ops, targets) == 80);
     assert!(offset_of!(Ops, colors) == 88 && offset_of!(Ops, mip) == 96);
-    assert!(offset_of!(Ops, restart) == 104 && offset_of!(Ops, depth) == 112);
+    assert!(offset_of!(Ops, setup_error) == 104 && offset_of!(Ops, depth) == 112);
     assert!(offset_of!(Ops, target) == 120 && offset_of!(Ops, visibility) == 128);
     assert!(offset_of!(Ops, trace) == 136 && offset_of!(Ops, last_us) == 144);
 };
@@ -287,12 +287,14 @@ impl<'a> Native<'a> {
                         *surface = layout.surface(bo.as_ptr(), true);
                         true
                     });
-            // SAFETY: The encoder copies the pair before returning. A null
-            // pair only reports the failure, retaining any allocated BOs.
-            unsafe { (self.ops.install)(self.context, ok.then_some(&intermediate)) };
             if !ok {
+                // SAFETY: Report the failure, retaining any allocated BOs.
+                unsafe { (self.ops.setup_error)(self.context, false) };
                 return false;
             }
+            // SAFETY: The job copies the pair. As before, attachment errors
+            // mark the job failed and are reported at submission.
+            unsafe { (self.ops.targets)(self.recording.pass).install(&intermediate) };
         }
         // SAFETY: The job's eight targets remain live through aspect setup.
         targets::preserve_colors(unsafe { &mut *state.colors }, state.count);
@@ -418,7 +420,12 @@ impl<'a> Native<'a> {
                 let mut colors = unsafe { *state.targets };
                 targets::load_colors(&mut colors, state.job.targets, state.job.jobs);
                 // SAFETY: The new job copies all selected targets in this call.
-                unsafe { (self.ops.restart)(self.context, &colors) }
+                let ok = unsafe { (self.ops.targets)(self.recording.pass).begin(&colors, true) };
+                if !ok {
+                    // SAFETY: This split retains the native diagnostic destination.
+                    unsafe { (self.ops.setup_error)(self.context, true) };
+                }
+                ok
             }
             _ => self.perform(step),
         }

@@ -6923,6 +6923,19 @@ rp_zs_invalidate(const struct mfrp_pass *ps)
 }
 #endif
 
+static struct pectin_job_targets
+rp_job_targets(void *data)
+{
+   struct mfrp_pass *ps = data;
+   return (struct pectin_job_targets){
+      .device = &g_dev, .job = &ps->job, .pool = &ps->pool, .colors = &ps->rts, .aspects = &ps->zs,
+      .count = &ps->nrt, .jobs = &ps->njobs, .depth = &ps->zs_clear_depth, .stencil = &ps->zs_clear_stencil,
+      .width = ps->width, .height = ps->height, .samples = ps->samples, .layers = ps->layers,
+      .format = ps->zs_fmt, .zs = ps->zs_on,
+   };
+}
+
+#if 0 /* Rust starts both the first and subsequent jobs. */
 /* Start the pass's next V3D job. The first job applies the pass's load
  * actions; later ones continue from what the previous job stored. */
 static bool
@@ -6938,7 +6951,7 @@ rp_job_begin_targets(struct mfrp_pass *ps, bool all_load, const struct mf_rt_tar
    return !ps->job.failed;
 }
 
-#if 0 /* Retain the original job starter from 08b9dd6 for upstream comparison. */
+/* Retain the original job starter from 08b9dd6 for upstream comparison. */
 static bool
 rp_job_begin(struct mfrp_pass *ps, bool all_load)
 {
@@ -7490,6 +7503,7 @@ rp_preserve(void *data)
    return state;
 }
 
+#if 0 /* Rust attaches the intermediate aspects before ending the job. */
 static void
 rp_install_aspects(void *data, const struct mf_zs_target *intermediate)
 {
@@ -7501,6 +7515,7 @@ rp_install_aspects(void *data, const struct mf_zs_target *intermediate)
    }
    mf_job_set_zs_targets(&ps->job, intermediate, ps->zs_fmt, ps->zs_clear_depth, ps->zs_clear_stencil);
 }
+#endif
 
 #ifdef PECTIN_COMPILER_COMPARISON
 /* Called with g_lock held, before the next draw makes its texture copies. */
@@ -7536,7 +7551,7 @@ rp_begin_allocate(void *data, const struct pectin_pass *plan, struct pectin_begi
    if (ps->zs_on)
       ps->zs_fmt = plan->zs_format;
    pthread_mutex_lock(&g_lock);
-   *view = (struct pectin_begin_view){rp_wrappers(ps), begin->targets, ps->resolve_surf, ps->zs};
+   *view = (struct pectin_begin_view){rp_wrappers(ps), begin->targets, ps->resolve_surf, ps->zs, ps};
    return true;
 }
 
@@ -7594,6 +7609,7 @@ rp_begin_snapshot(void *data)
    return rp_pool_snapshot();
 }
 
+#if 0 /* The Rust pass starter reserves a pool and owns the full job sequence. */
 static void
 rp_begin_pool(void *data, uint32_t nrt, struct mf_job_pool *pool)
 {
@@ -7609,7 +7625,6 @@ rp_begin_pool(void *data, uint32_t nrt, struct mf_job_pool *pool)
    }
 }
 
-#if 0 /* The Rust pass starter can retire directly on pool exhaustion. */
 static bool
 rp_begin_retire(void *data)
 {
@@ -7618,14 +7633,13 @@ rp_begin_retire(void *data)
    rp_retire_locked();
    return true;
 }
-#endif
-
 static bool
 rp_begin_job(void *data, bool all_load, const struct mf_rt_target *targets)
 {
    const struct rp_begin *begin = data;
    return rp_job_begin_targets(begin->pass, all_load, targets);
 }
+#endif
 
 struct mfrp_pass *
 mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
@@ -7638,7 +7652,7 @@ mfrp_pass_begin(const struct mfrp_pass_desc *d, char *err, size_t err_size)
    struct rp_begin begin = {.desc = d};
    static const struct pectin_begin_ops ops = {
       .allocate = rp_begin_allocate, .pending = &rp_pending_ops, .snapshot = rp_begin_snapshot,
-      .assign = rp_begin_pool, .start = rp_begin_job,
+      .targets = rp_job_targets,
    };
    const struct pectin_pass_diagnostic error = pectin_begin_pass(d, &begin, &ops);
    if (error.text[0])
@@ -9348,6 +9362,7 @@ rp_cache_mip(void *data, uint32_t index)
    return shadow_cache_mip(&job->pass->rts[index].surf, job->root, job->next_gen);
 }
 
+#if 0 /* Rust reuses the retained targets after each split. */
 static bool
 rp_restart(void *data, const struct mf_rt_target *colors)
 {
@@ -9359,6 +9374,19 @@ rp_restart(void *data, const struct mf_rt_target *colors)
    }
    return true;
 }
+
+#else
+static void
+rp_setup_error(void *data, bool restart)
+{
+   const struct rp_completion *job = data;
+   const struct mfrp_pass *ps = job->pass;
+   if (restart)
+      snprintf(job->err, job->err_size, "render job set-up failed (%ux%u, %u targets)", ps->width, ps->height, ps->nrt);
+   else
+      snprintf(job->err, job->err_size, "out of GPU memory for depth/stencil between jobs (%ux%u)", ps->width, ps->height);
+}
+#endif
 
 static struct pectin_depth
 rp_depth_state(void *data)
@@ -9483,8 +9511,8 @@ static const struct pectin_completion_ops rp_completion_ops = {
    .perform = rp_finish_step, .submit = rp_submit_step, .cursor = rp_copy_cursor, .copies = &rp_copy_ops,
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
-   .preserve = rp_preserve, .install = rp_install_aspects,
-   .colors = rp_color_state, .mip = rp_cache_mip, .restart = rp_restart,
+   .preserve = rp_preserve, .targets = rp_job_targets,
+   .colors = rp_color_state, .mip = rp_cache_mip, .setup_error = rp_setup_error,
    .depth = rp_depth_state, .target = rp_cache_target, .visibility = rp_visibility,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .trace = &rp_submit_trace,
