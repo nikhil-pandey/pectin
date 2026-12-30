@@ -5,6 +5,8 @@
     reason = "C ring storage and callbacks shared with WindowServer"
 )]
 
+mod replay;
+
 use crate::stream::*;
 use core::ffi::{c_char, c_void};
 use core::ptr::{null, null_mut};
@@ -104,6 +106,15 @@ fn idle(tail: u64) {
 unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
     // SAFETY: start_once forwards the original function pointer unchanged.
     let run = unsafe { core::mem::transmute::<*mut c_void, Run>(ctx) };
+    // SAFETY: The registered consumer borrows each published record only
+    // under the state lock. The worker exclusively owns TAIL.
+    unsafe { consume_loop(|op| run(op)) }
+}
+
+/// # Safety
+/// Run only on the unique consumer with a live ring and semaphore. Run
+/// borrows the record during the call and must not record recursively.
+unsafe fn consume_loop(mut run: impl FnMut(*const Op) -> bool) -> ! {
     let mut tail = 0u64;
     loop {
         if HEAD.0.load(Acquire) == tail {
@@ -122,9 +133,7 @@ unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
                 pause();
             }
             pectin_stream_state_lock();
-            // SAFETY: The registered callback borrows this published record
-            // under the state lock and must return before reclamation.
-            let done = unsafe { run(op) };
+            let done = run(op);
             // SAFETY: This thread owns the state lock until this release.
             unsafe {
                 pectin_stream_state_unlock();
@@ -152,6 +161,14 @@ unsafe extern "C" fn consume(ctx: *mut c_void) -> *mut c_void {
 /// # Safety
 /// Only dispatch_once_f may call this with the Run pointer from mf_stream_start.
 unsafe extern "C" fn start_once(ctx: *mut c_void) {
+    // SAFETY: dispatch_once_f forwards the generic process-lifetime Run.
+    unsafe { start_worker(ctx, consume) }
+}
+
+/// # Safety
+/// Run inside the stream's dispatch_once_f. The worker and its matching
+/// context must remain valid throughout the life of the process.
+unsafe fn start_worker(ctx: *mut c_void, worker: Thread) {
     // SAFETY: 4 MiB is a multiple of 16 KiB. The stream has process lifetime.
     let base = unsafe { aligned_alloc(16384, RING as usize) };
     RING_BASE.store(base, Relaxed);
@@ -160,7 +177,7 @@ unsafe extern "C" fn start_once(ctx: *mut c_void) {
         return;
     }
     // SAFETY: The name is static and the callback outlives the detached worker.
-    if unsafe { pectin_stream_thread(true, c"pectin.graphics.stream".as_ptr(), consume, ctx) } {
+    if unsafe { pectin_stream_thread(true, c"pectin.graphics.stream".as_ptr(), worker, ctx) } {
         RUNNING.store(true, Release);
     }
 }
@@ -172,6 +189,25 @@ fn on_worker() -> bool {
 
 fn position() -> u64 {
     HEAD.0.load(SeqCst)
+}
+
+/// # Safety
+/// Called by the consumer only for a published record under the state
+/// lock. The returned record is borrowed until the consumer advances.
+unsafe fn next(op: *const Op) -> *const Op {
+    let offset = op.addr().wrapping_sub(RING_BASE.load(Relaxed).addr());
+    // SAFETY: The callback borrows this header until the worker advances.
+    let mut at = following(offset as u64, unsafe { (*op).bytes });
+    while at < HEAD.0.load(Acquire) {
+        let next = slot(at);
+        // SAFETY: HEAD publishes subsequent records, including padding.
+        let (kind, size) = unsafe { ((*next).kind, (*next).bytes) };
+        if kind != 0 {
+            return next;
+        }
+        at = at.wrapping_add(size.into());
+    }
+    null()
 }
 
 fn wait_until(position: u64) {
@@ -230,7 +266,7 @@ exports! {
         on_worker()
     }
     extern "C" fn mf_stream_awaited() -> bool {
-        AWAITED.load(SeqCst) > TAIL.0.load(Relaxed)
+        awaited()
     }
     extern "C" fn mf_stream_position() -> u64 {
         position()
@@ -244,19 +280,8 @@ exports! {
     /// # Safety
     /// Called by the consumer only, for a live record in its current window.
     unsafe extern "C" fn mf_stream_next(op: *const Op) -> *const Op {
-        let offset = op.addr().wrapping_sub(RING_BASE.load(Relaxed).addr());
-        // SAFETY: The callback borrows this header until the worker advances.
-        let mut at = following(offset as u64, unsafe { (*op).bytes });
-        while at < HEAD.0.load(Acquire) {
-            let next = slot(at);
-            // SAFETY: HEAD publishes subsequent records, including padding.
-            let (kind, size) = unsafe { ((*next).kind, (*next).bytes) };
-            if kind != 0 {
-                return next;
-            }
-            at = at.wrapping_add(size.into());
-        }
-        null()
+        // SAFETY: Only the current consumer may inspect later records.
+        unsafe { next(op) }
     }
     /// # Safety
     /// Start must have succeeded. Only producers may reserve records. Use

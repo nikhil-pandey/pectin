@@ -75,6 +75,7 @@ COMPOSITOR_SRCS = [
     "src/storage_ffi.rs",
     "src/stream.rs",
     "src/stream_ffi.rs",
+    "src/stream_ffi/replay.rs",
     "src/texture.rs",
     "src/texture/ycc.rs",
     "src/submission.rs",

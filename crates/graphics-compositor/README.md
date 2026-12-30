@@ -17,6 +17,13 @@ Production uses a shared atomic byte with relaxed accesses. The mutex continues 
 The [stream adapter](src/storage_ffi.rs) uses the explicit startup index while Rust owns the queue indices.
 Drawing, blur transfers and submission read the current index again after any wait or clear replay.
 
+The [WindowServer command worker](src/stream_ffi/replay.rs) uses the same [ring](src/stream_ffi.rs) as the
+standalone stream workload. At a held commit it scans published commands for the next encoder or commit on
+the recording thread before querying the swap. An unanswered query leaves the current record in place for
+up to 4 ms unless another thread needs it. The worker calls the Objective-C encoder and commit selectors,
+then completes a held swap after the command buffer reference is released. The native render reference
+and stream fixture retain the generic callback and lookahead interface.
+
 The [session](src/runtime_ffi.rs) checks GPU availability before reading client data. An expired pause needs
 a second clock check under the native mutex. Only the thread that clears the pause logs the recovery.
 Standalone draws zero their sequence before the probe and publish the result before unlocking.

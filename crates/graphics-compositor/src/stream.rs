@@ -37,6 +37,53 @@ pub fn following(offset: u64, size: u32) -> u64 {
     tail.wrapping_add(distance).wrapping_add(size.into())
 }
 
+pub(crate) fn awaited() -> bool {
+    AWAITED.load(SeqCst) > TAIL.0.load(Relaxed)
+}
+
+// The stream has exactly one consumer. A deferred commit remains at the
+// same address until it completes, including when the producer wraps.
+#[derive(Default)]
+pub(crate) struct Replay {
+    asked: Option<usize>,
+    since: f64,
+    slow_calls: u32,
+}
+
+impl Replay {
+    // WindowServer can build one update across several commits. Inspect
+    // the next records before asking the kernel, since the swap precedes
+    // the next update. A failed query always shows the current picture.
+    pub(crate) fn shown(
+        &mut self,
+        record: usize,
+        following: bool,
+        swapped_or_failed: bool,
+        seconds: impl FnOnce() -> f64,
+    ) -> Option<bool> {
+        if !swapped_or_failed && !following {
+            let now = seconds();
+            if self.asked != Some(record) {
+                self.asked = Some(record);
+                self.since = now;
+            }
+            if !awaited() && now - self.since < 0.004 {
+                return None;
+            }
+        }
+        self.asked = None;
+        Some(swapped_or_failed || !following)
+    }
+
+    pub(crate) fn report_slow(&mut self, elapsed: f64) -> bool {
+        if elapsed > 0.1 && self.slow_calls < 60 {
+            self.slow_calls += 1;
+            return true;
+        }
+        false
+    }
+}
+
 pub fn wake_needed() -> bool {
     ASLEEP.0.load(SeqCst) && ASLEEP.0.swap(false, SeqCst)
 }

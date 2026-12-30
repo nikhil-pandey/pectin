@@ -11663,6 +11663,7 @@ static void rv_ahead_put(uint32_t kind, struct rv_ahead *h, struct rv_ahead_arg 
 static kern_return_t rv_direct_call(uint64_t op, uint32_t sid, uint64_t a, uint64_t b, uint64_t c, uint64_t *out);
 static int gAheadRefuse;   /* a held swap failed: this many commits let WindowServer see the result itself */
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 /* Will the picture of this commit be shown? 1 yes, 0 no, -1 not known yet. */
 static int rv_ahead_shown(const struct mf_stream_op *op, const struct rv_ahead_picture *pic) {
     static const struct mf_stream_op *asked;
@@ -11683,6 +11684,7 @@ static int rv_ahead_shown(const struct mf_stream_op *op, const struct rv_ahead_p
     asked = NULL;
     return 1;
 }
+#endif
 
 static bool rv_ahead_do(const struct mf_stream_op *op) {
     struct rv_ahead *h = op->object;
@@ -11695,6 +11697,7 @@ static bool rv_ahead_do(const struct mf_stream_op *op) {
         free(h);
         return true;
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (op->kind == RV_AHEAD_COMMIT) {
         PectinV3DCommandBuffer *cb = op->object;
         const struct rv_ahead_picture pic = *(const struct rv_ahead_picture *)op->data;
@@ -11713,6 +11716,7 @@ static bool rv_ahead_do(const struct mf_stream_op *op) {
         }
         return true;
     }
+#endif
     PectinV3DRenderCommandEncoder *e = h->real;
     const struct rv_ahead_arg *p = (const void *)op->data;
     const struct rv_ahead_bytes *v = (const void *)op->data;
@@ -11752,6 +11756,7 @@ static bool rv_ahead_do(const struct mf_stream_op *op) {
     return true;
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static bool rv_ahead_run(const struct mf_stream_op *op) {
     const double start = PECTIN_GRAPHICS_DIAGNOSTICS ? rv_host_seconds() : 0;
     const uint32_t kind = op->kind;
@@ -11762,6 +11767,37 @@ static bool rv_ahead_run(const struct mf_stream_op *op) {
     }
     return done;
 }
+static bool rv_ahead_start(void) { return mf_stream_start(rv_ahead_run); }
+#else
+_Static_assert(RV_AHEAD_BEGIN == 1 && RV_AHEAD_COMMIT == 3 && KERN_SUCCESS == 0, "stream replay tags");
+_Static_assert(sizeof(struct rv_ahead) == 24 && _Alignof(struct rv_ahead) == 8 &&
+               offsetof(struct rv_ahead, cb) == 0 && offsetof(struct rv_ahead, real) == 8 &&
+               offsetof(struct rv_ahead, thread) == 16, "stream encoder");
+_Static_assert(sizeof(struct rv_ahead_picture) == 16 && _Alignof(struct rv_ahead_picture) == 8 &&
+               offsetof(struct rv_ahead_picture, surface) == 0 && offsetof(struct rv_ahead_picture, ticket) == 4 &&
+               offsetof(struct rv_ahead_picture, thread) == 8, "stream picture");
+_Static_assert(sizeof(int) == 4 && _Alignof(int) == 4, "stream refusal counter");
+
+static void rv_ahead_replay_commit(void *object, bool set, bool continues) {
+    PectinV3DCommandBuffer *cb = (PectinV3DCommandBuffer *)object;
+    if (set) cb->_aheadGoesOn = continues;
+    @autoreleasepool { [cb rvCommit]; [cb release]; }
+}
+static void rv_ahead_failed(uint32_t surface, int kr) {
+    PECTIN_PRESENT_LOG("held swap of surface %u failed: 0x%x", surface, kr);
+}
+static void rv_ahead_slow(uint32_t kind, double start) {
+    PECTIN_PRESENT_LOG("recorded call %u took %.0f ms", kind, (rv_host_seconds() - start) * 1e3);
+}
+static bool rv_ahead_start(void) {
+    static const struct pectin_stream_replay replay = {
+        .encode = rv_ahead_do, .off = rv_off_word, .seconds = rv_host_seconds, .direct = rv_direct_call,
+        .commit = rv_ahead_replay_commit, .refuse = &gAheadRefuse, .failed = rv_ahead_failed,
+        .slow = PECTIN_GRAPHICS_DIAGNOSTICS ? rv_ahead_slow : NULL,
+    };
+    return pectin_stream_start_replay(&replay);
+}
+#endif
 
 /* The IOSurfaces that a command buffer's GPU work reads or writes count as in use until the command buffer
  * completes, as IOGPU's fences keep them (IOGPU::createIOFence, IOSurface::createFenceWithTransaction). WindowServer's
@@ -11815,7 +11851,7 @@ static void rv_cb_release_held(PectinV3DCommandBuffer *cb) {
 /* Takes over the target's reference. nil: calls cannot be recorded. */
 - (instancetype)initWithCommandBuffer:(PectinV3DCommandBuffer *)cb start:(const struct rv_pass_start *)start {
     self = [super init];
-    if (!self || !mf_stream_start(rv_ahead_run) || !(_h = calloc(1, sizeof(*_h)))) {
+    if (!self || !rv_ahead_start() || !(_h = calloc(1, sizeof(*_h)))) {
         [self release];
         return nil;
     }

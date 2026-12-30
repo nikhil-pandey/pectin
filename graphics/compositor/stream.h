@@ -24,6 +24,26 @@ struct mf_stream_op {
  * run() returns whether the operation is done. If not, it is called again soon, and what follows waits. */
 bool mf_stream_start(bool (*run)(const struct mf_stream_op *op));
 
+/* WindowServer's worker owns lookahead and commit order. All callbacks and
+ * the refusal counter live for the process. A null slow hook disables timing. */
+struct pectin_stream_replay {
+   bool (*encode)(const struct mf_stream_op *);
+   int (*off)(const char *);
+   double (*seconds)(void);
+   int (*direct)(uint64_t, uint32_t, uint64_t, uint64_t, uint64_t, uint64_t *);
+   void (*commit)(void *, bool set, bool continues);
+   int *refuse;
+   void (*failed)(uint32_t, int);
+   void (*slow)(uint32_t, double);
+};
+_Static_assert(sizeof(struct pectin_stream_replay) == 64 && _Alignof(struct pectin_stream_replay) == 8 &&
+               offsetof(struct pectin_stream_replay, encode) == 0 && offsetof(struct pectin_stream_replay, off) == 8 &&
+               offsetof(struct pectin_stream_replay, seconds) == 16 && offsetof(struct pectin_stream_replay, direct) == 24 &&
+               offsetof(struct pectin_stream_replay, commit) == 32 && offsetof(struct pectin_stream_replay, refuse) == 40 &&
+               offsetof(struct pectin_stream_replay, failed) == 48 && offsetof(struct pectin_stream_replay, slow) == 56,
+               "pectin_stream_replay");
+bool pectin_stream_start_replay(const struct pectin_stream_replay *);
+
 /* For run(): the next recorded operation after this one, NULL if there is none yet. */
 const struct mf_stream_op *mf_stream_next(const struct mf_stream_op *op);
 /* For run(): some thread waits for this operation or a later one. */
