@@ -53,6 +53,11 @@ submission functions directly. It enters with the compiler lock held and the com
 thread. The compositor must never re-enter the compiler while holding its mutex. Pass damage updates share
 the [Metal table and lock](native/damage.h) with draw recording and scanout conversion.
 
+The [WindowServer AIR encoder](../graphics-compiler/src/pass_ffi/window.rs) enters the compositor before drawing,
+with both locks free. A shared target keeps its recording open. A draw that writes memory submits earlier work,
+and a read-only draw lends its ordered list of surfaces through the locked dependency check. The native
+`mfws_submit_others` and `mfws_submit_before` entries stay available in the compiler comparison archive.
+
 Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. It snapshots a failed wait
 or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
 failures and waits read the active backend. [Statistics](src/runtime/report.rs) sample the counters before

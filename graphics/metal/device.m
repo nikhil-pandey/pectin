@@ -15713,6 +15713,9 @@ static void rv_ws_air_pass_end(PectinV3DRenderCommandEncoder *e) {
                       (unsigned long long)nTr, (unsigned long long)nCo, nQ, nTh);
     }
 }
+#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+#include "../../crates/graphics-compiler/native/window_pass.h"
+#else
 /* Whether a draw to 'dst' can become part of the compositor's open job on it. That job writes only 'dst', so the
  * draw must not read 'dst'. Word "sharedjob" in pectin_off: a job of its own again. */
 static BOOL rv_ws_air_shares(struct mfws_surface *s, PectinV3DTexture *dst, const struct mfcs_texture *mt,
@@ -15747,6 +15750,7 @@ static void rv_ws_air_submit_before(const struct mfcs_texture *mt, const struct 
     }
     mfws_submit_before((struct mfws_ref){mt->handle, mt->surface_id}, (uint64_t)mt->width * mt->height, reads, n);
 }
+#endif
 /* One WindowServer draw with the pipeline's AIR, into the encoder's AIR pass: returns NO (with
  * nothing drawn) when it cannot be bound or its variant is not compiled yet. */
 static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipelineState *pso, NSUInteger pt,
@@ -15851,6 +15855,15 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (surface) dr.index.surface_id = IOSurfaceGetID(surface);
         dr.base_vertex = (int32_t)bv;
     }
+#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+    const struct pectin_window_draw input = {
+        texMirrors, e->_airDraws, gIsWindowServer, e->_fragSamp[0] && e->_fragSamp[0]->_rvValid,
+        w->needsShader, dynamicShader, e->_airDst != dst
+    };
+    const struct pectin_window_plan plan = pectin_window_draw(input, &mt, &st.vs, &st.fs, w->vn, w->fn, rv_off_word);
+    st.raster_fragment_mask = plan.mask;
+    const int ready = plan.wait_for_shader ? 1 : mfrp_draw_ready(&st, err, sizeof(err));
+#else
     /* Avoid a full-screen UIF copy per small backdrop. Keep a live A/B
      * switch. Both variants execute QuartzCore AIR on V3D. Its argument
      * named texture0 is at air.location_index 3 (RV_VS_QC_SPC). */
@@ -15887,8 +15900,13 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     /* mfrp_draw takes over a pending translation or waits for the compiler.
      * A draw without a built-in renderer must not disappear on a cold cache. */
     const int ready = (w->needsShader || dynamicShader) ? 1 : mfrp_draw_ready(&st, err, sizeof(err));
+#endif
     if (ready < 0) { rv_mirror_free(&mir); rv_ws_air_decline(pso, err); return NO; }
     if (ready == 0) { rv_mirror_free(&mir); rv_ws_air_compiling(pso); return NO; }
+#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+    const BOOL settle = plan.settle;
+    if (e->_airPass && plan.end_pass) rv_ws_air_pass_end(e);
+#else
     /* The compositor's draws run before this pass (this target, the textures it samples). Wait for them
      * only if the CPU has to read or sync the memory. The wait by buffer handle does not cover an
      * IOSurface that was drawn under another handle. */
@@ -15898,17 +15916,32 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         settle = (v->handle && v->surface_id && !v->gpu_clean) || (f->handle && f->surface_id && !f->gpu_clean);
     }
     if (e->_airPass && (e->_airDst != dst || e->_airDraws >= RV_AIR_PASS_DRAWS)) rv_ws_air_pass_end(e);
+#endif
     const BOOL cleared = !e->_airPass && rv_gpu_take_clear(dst);
     struct mfws_surface share;
+#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+    const struct pectin_window_sharing sharing = {
+        gIsWindowServer, dst->_viewOf != nil, dst->_parentBuf != nil, settle, cleared,
+        e->_airPass != NULL, e->_airShare != NULL
+    };
+    const BOOL shared = pectin_window_share(sharing, &mt, &st.vs, &st.fs, rv_off_word) &&
+                        rv_gpu_surface(&share, dst, 1, NULL) && share.handle == mt.handle && share.gpu_clean;
+#else
     BOOL shared = !settle && !cleared && (!e->_airPass || e->_airShare) && rv_ws_air_shares(&share, dst, &mt, &st);
+#endif
     if (e->_airShare && !shared) rv_ws_air_pass_end(e);   /* its draws come before this one's inputs are settled */
     if (PECTIN_GRAPHICS_DIAGNOSTICS && settle)
         mf_perf_trace("W%x/%ux%u/%s", texMirrors, mt.width, mt.height, w->fn);
     if (PECTIN_GRAPHICS_DIAGNOSTICS)
         mf_perf_trace("S%s", w->spec);
     if (settle) mfws_flush();
+#if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
+    else pectin_window_submit(&mt, &st.vs, &st.fs, shared ? &share : NULL,
+                               !shared && mfrp_pipeline_writes_memory(st.pipeline));
+#else
     else if (shared) mfws_submit_others(&share);
     else rv_ws_air_submit_before(&mt, &st);
+#endif
     /* The AIR render pass samples these textures without writing to them. Upload after
      * flushing so the mirror sees the results of any earlier compositor work. */
     if (texMirrors) {

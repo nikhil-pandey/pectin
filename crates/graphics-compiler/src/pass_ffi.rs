@@ -12,6 +12,8 @@ mod draw;
 mod finish;
 pub(crate) mod pending;
 mod start;
+#[cfg(not(feature = "comparison"))]
+mod window;
 pub(crate) mod wrappers;
 
 use crate::pass::{Diagnostic, Formats, Pass, Texture, V3d};
@@ -391,7 +393,7 @@ pub(crate) struct Buffer {
     pub(crate) bytes: *const c_void,
     pub(crate) bytes_len: u32,
     attr_stride: u32,
-    surface_id: u32,
+    pub(crate) surface_id: u32,
     pub(crate) owned_bo: u8,
     contents: *const c_void,
 }

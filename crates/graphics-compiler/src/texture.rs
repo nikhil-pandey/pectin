@@ -37,6 +37,20 @@ pub struct Sampler {
     lod_max: f32,
 }
 
+#[cfg(not(feature = "comparison"))]
+impl Sampler {
+    pub(crate) fn pixel_copy(&self) -> bool {
+        self.valid != 0
+            && self.normalized == 0
+            && self.min_linear == 0
+            && self.mag_linear == 0
+            && self.mip == 0
+            && self.max_aniso <= 1
+            && self.addr_s == self.addr_t
+            && matches!(self.addr_s, 0 | 4) // Clamp to edge or zero.
+    }
+}
+
 #[repr(C)]
 #[derive(Default, Clone, Copy, PartialEq)]
 pub struct Key {

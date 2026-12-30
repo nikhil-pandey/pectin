@@ -148,6 +148,19 @@ and draws use the same [counter layout](src/pass.rs). Fixed-position bounds read
 vertex stride after encoding. Other read-only draws can record a partial scissor. The offline mip cache fixture
 uses the comparison archive to supply that clip to its existing coverage cases.
 
+The [WindowServer AIR planner](src/pass/window.rs) reads the Metal encoder's fully initialized stage tables.
+It selects the QuartzCore backdrop and SkyLight pixel-copy masks before the readiness check. A dirty IOSurface
+or pending texture mirror requires a flush. The encoder ends a pass at a target change or after 256 draws and
+takes a held clear before asking whether the next draw can share an open compositor job. Sharing checks the
+first 16 buffers in each stage for aliases by handle or IOSurface ID. An independent submission collects all
+31 buffer slots, preserving duplicate references and visiting textures before buffers in each stage.
+
+The [submission adapter](src/pass_ffi/window.rs) calls the compositor directly with both locks free.
+Objective-C retains the textures, asks for live diagnostic settings, projects the current GPU surface and
+performs full flushes at the original call site for timing. The [native declarations](native/window_pass.h)
+check the layouts used by the encoder. The original bodies remain in [device.m](../../graphics/metal/device.m)
+for Metal reference and compiler comparison builds.
+
 [WindowServer draw bounds](src/pass_ffi/bounds.rs) resolve uploaded positions, matrices and indices at submission.
 Rust reads only the four position floats in each referenced vertex. A partial scissor needs no vertex lookup.
 Each completed draw updates V3D tile coverage in order. A missing mapping or an invalid position disables

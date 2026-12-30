@@ -312,20 +312,46 @@ unsafe extern "C" fn mfws_submit() {
     unsafe { submit() }
 }
 
+/// Keep the target's recording open while submitting other work.
+///
 /// # Safety
-/// Enter unlocked with a live renderable target.
-// SAFETY: Sole production target-preserving submission entry in mfws.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_submit_others(dst: *const c_void) {
+/// Enter unlocked with a live renderable mfws_surface for this call.
+pub unsafe fn submit_others(dst: *const c_void) {
     let ctx = context();
     // SAFETY: No target fields are projected until the locked query.
     unsafe { ctx.submit(|_| pool_ffi::submit_others(ctx.pool, dst)) }
 }
 
+#[cfg(feature = "compiler-test")]
+/// # Safety
+/// Same as submit_others.
+// SAFETY: Unique mfws.h entry for the shared-job fixture.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfws_submit_others(dst: *const c_void) {
+    // SAFETY: The fixture lends a live target through submission.
+    unsafe { submit_others(dst) }
+}
+
+/// Submit work that must precede the incoming draw.
+///
+/// # Safety
+/// Enter without the compositor lock. Retain the submitted BOs through
+/// completion and keep the read list valid for the duration of the call.
+pub unsafe fn submit_before(dst: SurfaceRef, pixels: u64, reads: &[SurfaceRef]) {
+    let ctx = context();
+    // SAFETY: The slice outlives the query and submission under g_lock.
+    unsafe {
+        ctx.submit(|native| {
+            order_ffi::submit_before(native, dst, pixels, reads.as_ptr(), reads.len() as u32)
+        })
+    }
+}
+
+#[cfg(feature = "compiler-test")]
 /// # Safety
 /// Enter unlocked and lend count references through any read query.
 /// A null pointer is allowed for an empty list.
-// SAFETY: Sole production independent-work entry in mfws.h.
+// SAFETY: Unique mfws.h entry for the shared-job fixture.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_submit_before(
     dst: SurfaceRef,
@@ -333,9 +359,14 @@ unsafe extern "C" fn mfws_submit_before(
     reads: *const SurfaceRef,
     count: u32,
 ) {
-    let ctx = context();
-    // SAFETY: Both the job query and any submission run under g_lock.
-    unsafe { ctx.submit(|native| order_ffi::submit_before(native, dst, pixels, reads, count)) }
+    let reads = if count == 0 {
+        &[]
+    } else {
+        // SAFETY: The fixture guarantees count live, initialized references.
+        unsafe { core::slice::from_raw_parts(reads, count as usize) }
+    };
+    // SAFETY: The fixture owns the submitted storage through completion.
+    unsafe { submit_before(dst, pixels, reads) }
 }
 
 /// # Safety

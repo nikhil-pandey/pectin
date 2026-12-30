@@ -62,9 +62,10 @@ mod upload_ffi;
 mod validation;
 mod vertex;
 
-/// Direct access for locked render passes in the shared renderer archive.
+/// Direct access for render passes in the shared renderer archive.
 #[cfg(not(feature = "comparison"))]
 pub mod compiler {
+    pub use crate::batch::SurfaceRef;
     pub use crate::damage::Damage;
-    pub use crate::entry_ffi::{join, submit};
+    pub use crate::entry_ffi::{join, submit, submit_before, submit_others};
 }
