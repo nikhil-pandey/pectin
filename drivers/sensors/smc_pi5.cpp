@@ -13,7 +13,11 @@
  */
 
 #include "smc_pi5.hpp"
+#ifdef PECTIN_RUST_BOARD
+#include "../../crates/driver-sensors/native/smc_policy.hpp"
+#else
 #include "smc_keys.hpp"
+#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -111,8 +115,9 @@ static_assert(offsetof(SmcKeyData, bytes) == 48u);
 
 #ifdef PECTIN_RUST_BOARD
 extern "C" {
-Decision pectin_smc_command(const KeyDef *, bool, const fan::Telemetry *, const SmcKeyData *, SmcKeyData *) noexcept;
-void pectin_smc_reading(SmcKeyData *, Action, uint64_t value, bool available) noexcept;
+Decision pectin_smc_command(bool, const fan::Telemetry *, const SmcKeyData *, SmcKeyData *,
+                            uint32_t (*cached)() noexcept, bool (*pmic)(uint64_t *, uint64_t *) noexcept) noexcept;
+int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available) noexcept;
 }
 #else
 /* Pure-integer IEEE-754 binary32 conversion (zero FP/NEON instructions for -mgeneral-regs-only). */
@@ -175,22 +180,31 @@ void put_sp78_from_millic(uint8_t *dst, uint32_t mc) noexcept {
 }
 #endif
 
+#ifdef PECTIN_RUST_BOARD
+uint32_t cached_soc_temp() noexcept {
+    fan::Telemetry ft{};
+    fan::query_telemetry(ft);
+    return ft.temp_millic;
+}
+
+// Both drivers can enter Rust. Start the requested read after the SMC
+// command or HID query returns. Only HID passes a null output record.
+int32_t live_temperature(Action action, SmcKeyData *out) noexcept {
+    uint32_t mc = 0;
+    const bool available = action == Action::ReadSoc ? mbox::get_temperature(&mc)
+                                                     : nvme::read_temperature_millic(&mc);
+    return pectin_smc_reading(out, action, mc, available);
+}
+#else
 uint32_t read_soc_temp_millic() noexcept {
     fan::Telemetry ft{};
     fan::query_telemetry(ft);
-#ifdef PECTIN_RUST_BOARD
-    if (pectin_smc_temperature_valid(ft.temp_millic)) return ft.temp_millic;
-    uint32_t mc = 0u;
-    if (mbox::get_temperature(&mc) && pectin_smc_temperature_valid(mc)) return mc;
-#else
     if (ft.temp_millic > 0u && ft.temp_millic < 125000u) return ft.temp_millic;
     uint32_t mc = 0u;
     if (mbox::get_temperature(&mc) && mc > 0u && mc < 125000u) return mc;
-#endif
     return 0u;
 }
 
-#ifndef PECTIN_RUST_BOARD
 void fill_key_value(const KeyDef &def, uint32_t key_count, const fan::Telemetry &ft,
                     SmcKeyData &out) noexcept {
     out.key_info.data_size = def.data_size;
@@ -312,27 +326,14 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
     fan::query_telemetry(ft);
     const bool has_nvme = nvme::is_online();
 #ifdef PECTIN_RUST_BOARD
-    const auto decision = pectin_smc_command(kAllKeys, has_nvme, &ft, &in, &out);
+    const auto decision = pectin_smc_command(has_nvme, &ft, &in, &out, cached_soc_temp, mbox::latest_pmic);
     switch (decision.action) {
         case Action::Done: break;
         case Action::BadArgument: return kIOReturnBadArgument;
-        case Action::SocTempFlt:
-        case Action::SocTempSp78:
-            pectin_smc_reading(&out, decision.action, read_soc_temp_millic(), true);
+        case Action::ReadSoc:
+        case Action::ReadNvme:
+            (void)live_temperature(decision.action, &out);
             break;
-        case Action::NvmeTempFlt: {
-            uint32_t mc = 0;
-            (void)nvme::read_temperature_millic(&mc);
-            pectin_smc_reading(&out, decision.action, mc, true);
-            break;
-        }
-        case Action::Voltage:
-        case Action::Current: {
-            uint64_t uv = 0, ua = 0;
-            const bool available = mbox::latest_pmic(&uv, &ua);
-            pectin_smc_reading(&out, decision.action, decision.action == Action::Voltage ? uv : ua, available);
-            break;
-        }
         case Action::SetMode:
         case Action::SetTarget:
             switch (fan::request(self, decision.action == Action::SetMode, decision.value)) {
@@ -548,6 +549,13 @@ IOHIDEvent *hid_copyEvent(void *self, uint32_t type, IOHIDEvent *, uint32_t) noe
     if (!g || !self || type != kHidEventTypeTemp) return nullptr;
     const uint32_t sensor_id =
         *reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(self) + g->hid_extra_off);
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kSensorSocDie == 0 && kSensorNvme == 1);
+    const auto query = pectin_smc_hid_temperature(sensor_id, cached_soc_temp);
+    const int32_t level_q16 = query.action == Action::Done ? static_cast<int32_t>(query.value)
+                                                         : live_temperature(query.action, nullptr);
+    if (level_q16 == 0) return nullptr;
+#else
     uint32_t mc = 0u;
     if (sensor_id == kSensorSocDie) {
         mc = read_soc_temp_millic();
@@ -556,10 +564,6 @@ IOHIDEvent *hid_copyEvent(void *self, uint32_t type, IOHIDEvent *, uint32_t) noe
     } else {
         return nullptr;
     }
-#ifdef PECTIN_RUST_BOARD
-    const int32_t level_q16 = pectin_smc_hid_temperature(mc);
-    if (level_q16 == 0) return nullptr;
-#else
     if (mc == 0u || mc >= 125000u) return nullptr;
     const int32_t level_q16 = static_cast<int32_t>((static_cast<uint64_t>(mc) << 16) / 1000ULL);
 #endif

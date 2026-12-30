@@ -1,9 +1,10 @@
 #ifdef PECTIN_RUST_BOARD
 #include "../../crates/driver-sensors/native/fan_policy.hpp"
+#include "../../crates/driver-sensors/native/smc_policy.hpp"
 #else
 #include "fan_control.hpp"
-#endif
 #include "smc_keys.hpp"
+#endif
 #include <cassert>
 #include <cstring>
 #include <fstream>

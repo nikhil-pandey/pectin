@@ -1,10 +1,9 @@
-//! AppleSMC selector 2 command and value policy. The native service owns the
-//! key catalogue, handles user buffers, and reads hardware only when requested.
+//! AppleSMC selector 2 and HID thermal events. The native service owns
+//! user buffers, the fan lock and calls to the mailbox and NVMe drivers.
 #![forbid(unsafe_code)]
 
 use crate::fan::Telemetry;
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
     KeyCount,
@@ -19,27 +18,58 @@ pub(crate) enum Kind {
     FanMode,
 }
 
-#[repr(C)]
 pub(crate) struct Key {
     pub(crate) code: u32,
     pub(crate) data_type: u32,
     pub(crate) size: u32,
     pub(crate) kind: Kind,
-    pub(crate) require_nvme: bool,
-    pub(crate) require_fan: bool,
+    require_nvme: bool,
+    require_fan: bool,
 }
 
-pub(crate) type Keys = [Key; 13];
+// Preserve the codes, types and enumeration order from smc_keys.hpp.
+const fn key(
+    code: &[u8; 4],
+    data_type: &[u8; 4],
+    size: u32,
+    kind: Kind,
+    require_nvme: bool,
+    require_fan: bool,
+) -> Key {
+    Key {
+        code: u32::from_be_bytes(*code),
+        data_type: u32::from_be_bytes(*data_type),
+        size,
+        kind,
+        require_nvme,
+        require_fan,
+    }
+}
+
+static KEYS: [Key; 13] = [
+    key(b"#KEY", b"ui32", 4, Kind::KeyCount, false, false),
+    key(b"Tp01", b"flt ", 4, Kind::SocTempFlt, false, false),
+    key(b"Tp05", b"flt ", 4, Kind::SocTempFlt, false, false),
+    key(b"TC0P", b"sp78", 2, Kind::SocTempSp78, false, false),
+    key(b"TC0D", b"sp78", 2, Kind::SocTempSp78, false, false),
+    key(b"Tg0f", b"flt ", 4, Kind::SocTempFlt, false, false),
+    key(b"TH0A", b"flt ", 4, Kind::NvmeTempFlt, true, false),
+    key(b"VD0R", b"flt ", 4, Kind::VddCoreVolt, false, false),
+    key(b"ID0R", b"flt ", 4, Kind::VddCoreCurr, false, false),
+    key(b"FNum", b"ui8 ", 1, Kind::FanNum, false, false),
+    key(b"F0Ac", b"flt ", 4, Kind::FanActualRpm, false, true),
+    key(b"F0Tg", b"flt ", 4, Kind::FanTargetRpm, false, true),
+    key(b"F0md", b"ui8 ", 1, Kind::FanMode, false, true),
+];
 
 pub(crate) struct Directory<'a> {
-    pub(crate) keys: &'a Keys,
     pub(crate) has_nvme: bool,
     pub(crate) fan: &'a Telemetry,
 }
 
-impl<'a> Directory<'a> {
-    pub(crate) fn active(&self) -> impl Iterator<Item = &'a Key> {
-        self.keys.iter().filter(|key| {
+impl Directory<'_> {
+    pub(crate) fn active(&self) -> impl Iterator<Item = &'static Key> {
+        KEYS.iter().filter(|key| {
             if (key.require_nvme && !self.has_nvme) || (key.require_fan && !self.fan.active) {
                 return false;
             }
@@ -56,11 +86,11 @@ impl<'a> Directory<'a> {
         self.active().count() as u32
     }
 
-    pub(crate) fn by_code(&self, code: u32) -> Option<&'a Key> {
+    pub(crate) fn by_code(&self, code: u32) -> Option<&'static Key> {
         self.active().find(|key| key.code == code)
     }
 
-    pub(crate) fn by_index(&self, index: u32) -> Option<&'a Key> {
+    pub(crate) fn by_index(&self, index: u32) -> Option<&'static Key> {
         self.active().nth(index as usize)
     }
 }
@@ -130,11 +160,11 @@ fn ratio_bits(mut num: u64, mut den: u64) -> u32 {
     }
 }
 
-pub(crate) fn temperature_valid(millic: u32) -> bool {
+fn temperature_valid(millic: u32) -> bool {
     (1..125_000).contains(&millic)
 }
 
-pub(crate) fn hid_temperature(millic: u32) -> i32 {
+fn hid_temperature(millic: u32) -> i32 {
     if temperature_valid(millic) {
         ((u64::from(millic) << 16) / 1000) as i32
     } else {
@@ -173,11 +203,8 @@ const PAST_END: u8 = 0xb8;
 pub(crate) enum Action {
     Done,
     BadArgument,
-    SocTempFlt,
-    SocTempSp78,
-    NvmeTempFlt,
-    Voltage,
-    Current,
+    ReadSoc,
+    ReadNvme,
     SetMode,
     SetTarget,
 }
@@ -225,23 +252,71 @@ impl Data {
         self.bytes[..4].copy_from_slice(&ratio_bits(reading, scale).to_le_bytes());
     }
 
-    pub(crate) fn reading(&mut self, action: Action, value: u64, available: bool) {
-        match action {
-            Action::SocTempFlt | Action::NvmeTempFlt => self.put_ratio(value, 1000),
-            Action::SocTempSp78 => {
-                let q8 = (value as u32).wrapping_mul(256).wrapping_add(500) / 1000;
-                let fixed = q8.min(0x7fff) as u16;
-                self.bytes[..2].copy_from_slice(&fixed.to_be_bytes());
-            }
-            Action::Voltage | Action::Current if available => self.put_ratio(value, 1_000_000),
-            Action::Voltage | Action::Current => self.result = KEY_NOT_FOUND,
-            _ => {}
+    fn temperature(&mut self, millic: u32) {
+        if self.data_type == u32::from_be_bytes(*b"sp78") {
+            let q8 = millic.wrapping_mul(256).wrapping_add(500) / 1000;
+            let fixed = q8.min(0x7fff) as u16;
+            self.bytes[..2].copy_from_slice(&fixed.to_be_bytes());
+        } else {
+            self.put_ratio(u64::from(millic), 1000);
         }
     }
 }
 
+// Live reads can enter the Rust mailbox and NVMe drivers. Return to the
+// native owner before it starts either transaction. A HID request has
+// no AppleSMC record and receives a Q16.16 level instead.
+pub(crate) fn finish_temperature(
+    out: Option<&mut Data>,
+    source: Action,
+    millic: u32,
+    available: bool,
+) -> i32 {
+    if let Some(data) = out {
+        // AppleSMC uses the zero-initialized NVMe read result even on
+        // failure. The SoC source separately rejects invalid temperatures.
+        let value = match source {
+            Action::ReadSoc if !available || !temperature_valid(millic) => 0,
+            _ => millic,
+        };
+        data.temperature(value);
+        0
+    } else if available {
+        hid_temperature(millic)
+    } else {
+        0
+    }
+}
+
+fn soc_temperature(out: Option<&mut Data>, cached: impl FnOnce() -> u32) -> Decision {
+    // Read the fan again after key lookup, matching the native snapshot order.
+    let millic = cached();
+    if !temperature_valid(millic) {
+        return Decision::new(Action::ReadSoc);
+    }
+    let level = finish_temperature(out, Action::ReadSoc, millic, true);
+    Decision {
+        action: Action::Done,
+        value: level as u32,
+    }
+}
+
+pub(crate) fn hid_sensor(id: u32, cached: impl FnOnce() -> u32) -> Decision {
+    match id {
+        0 => soc_temperature(None, cached),
+        1 => Decision::new(Action::ReadNvme),
+        _ => Decision::new(Action::Done),
+    }
+}
+
 impl Directory<'_> {
-    pub(crate) fn command(&self, input: &Data, out: &mut Data) -> Decision {
+    pub(crate) fn command(
+        &self,
+        input: &Data,
+        out: &mut Data,
+        cached: impl FnOnce() -> u32,
+        pmic: impl FnOnce() -> Option<(u64, u64)>,
+    ) -> Decision {
         match input.command {
             FROM_INDEX => {
                 if let Some(key) = self.by_index(input.index) {
@@ -274,11 +349,20 @@ impl Directory<'_> {
         }
         match key.kind {
             Kind::KeyCount => out.bytes[..4].copy_from_slice(&self.count().to_be_bytes()),
-            Kind::SocTempFlt => return Decision::new(Action::SocTempFlt),
-            Kind::SocTempSp78 => return Decision::new(Action::SocTempSp78),
-            Kind::NvmeTempFlt => return Decision::new(Action::NvmeTempFlt),
-            Kind::VddCoreVolt => return Decision::new(Action::Voltage),
-            Kind::VddCoreCurr => return Decision::new(Action::Current),
+            Kind::SocTempFlt | Kind::SocTempSp78 => return soc_temperature(Some(out), cached),
+            Kind::NvmeTempFlt => return Decision::new(Action::ReadNvme),
+            Kind::VddCoreVolt | Kind::VddCoreCurr => {
+                if let Some((uv, ua)) = pmic() {
+                    let reading = if matches!(key.kind, Kind::VddCoreVolt) {
+                        uv
+                    } else {
+                        ua
+                    };
+                    out.put_ratio(reading, 1_000_000);
+                } else {
+                    out.result = KEY_NOT_FOUND;
+                }
+            }
             Kind::FanNum => out.bytes[0] = self.fan.active.into(),
             Kind::FanMode => out.bytes[0] = self.fan.manual.into(),
             Kind::FanActualRpm => out.put_ratio(self.fan.tach_rpm.into(), 1),

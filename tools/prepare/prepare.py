@@ -82,7 +82,7 @@ NON_RUNTIME_SOURCES = {
     "drivers/i2c": {"transaction.hpp"},
     "drivers/power": {"cpu_dvfs_governor.hpp", "cpu_report.hpp", "pmic.hpp", "pwrbtn_bcm2712.hpp"},
     "drivers/rtc": {"pmic_clock.hpp", "rtc_bcm2712.hpp"},
-    "drivers/sensors": {"fan_control.hpp"},
+    "drivers/sensors": {"fan_control.hpp", "smc_keys.hpp"},
     "drivers/serial": {"line.hpp"},
     "drivers/spi": {"ssi.hpp"},
     "drivers/storage": {"block_io.hpp"},

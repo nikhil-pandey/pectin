@@ -1,7 +1,7 @@
 //! Stock Pi 5 workload from tests/drivers/fan_test.cpp. Firmware discovery still uses the local DTBs.
 
 use super::*;
-use crate::smc::{Directory, Key, Keys, Kind, attributes, target_rpm};
+use crate::smc::{Directory, Kind, attributes, target_rpm};
 
 const fn step(enter: u32, level: u32) -> Step {
     Step {
@@ -26,44 +26,8 @@ const STOCK: Config = Config {
     critical: 110_000,
 };
 
-// The native service supplies this catalogue from drivers/sensors/smc_keys.hpp.
-const fn key(
-    code: &[u8; 4],
-    data_type: &[u8; 4],
-    size: u32,
-    kind: Kind,
-    require_nvme: bool,
-    require_fan: bool,
-) -> Key {
-    Key {
-        code: u32::from_be_bytes(*code),
-        data_type: u32::from_be_bytes(*data_type),
-        size,
-        kind,
-        require_nvme,
-        require_fan,
-    }
-}
-
-const KEYS: Keys = [
-    key(b"#KEY", b"ui32", 4, Kind::KeyCount, false, false),
-    key(b"Tp01", b"flt ", 4, Kind::SocTempFlt, false, false),
-    key(b"Tp05", b"flt ", 4, Kind::SocTempFlt, false, false),
-    key(b"TC0P", b"sp78", 2, Kind::SocTempSp78, false, false),
-    key(b"TC0D", b"sp78", 2, Kind::SocTempSp78, false, false),
-    key(b"Tg0f", b"flt ", 4, Kind::SocTempFlt, false, false),
-    key(b"TH0A", b"flt ", 4, Kind::NvmeTempFlt, true, false),
-    key(b"VD0R", b"flt ", 4, Kind::VddCoreVolt, false, false),
-    key(b"ID0R", b"flt ", 4, Kind::VddCoreCurr, false, false),
-    key(b"FNum", b"ui8 ", 1, Kind::FanNum, false, false),
-    key(b"F0Ac", b"flt ", 4, Kind::FanActualRpm, false, true),
-    key(b"F0Tg", b"flt ", 4, Kind::FanTargetRpm, false, true),
-    key(b"F0md", b"ui8 ", 1, Kind::FanMode, false, true),
-];
-
 fn directory(fan: &Telemetry) -> Directory<'_> {
     Directory {
-        keys: &KEYS,
         has_nvme: false,
         fan,
     }

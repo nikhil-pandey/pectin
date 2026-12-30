@@ -54,13 +54,6 @@ inline constexpr KeyDef kAllKeys[] = {
     {fourcc('F', '0', 'm', 'd'), kTypeUi8,  1u,  KeyKind::FanMode,      false, true},
 };
 
-} // namespace pectin::smc
-
-#ifdef PECTIN_RUST_BOARD
-#include "../../crates/driver-sensors/native/smc_policy.hpp"
-#else
-namespace pectin::smc {
-
 inline bool key_active(const KeyDef &k, bool has_nvme, const fan::Telemetry &ft) noexcept {
     if (k.require_nvme && !has_nvme) return false;
     if (k.require_fan && !ft.active) return false;
@@ -116,4 +109,3 @@ inline uint32_t target_rpm(const uint8_t *bytes) noexcept {
 }
 
 } // namespace pectin::smc
-#endif

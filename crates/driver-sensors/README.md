@@ -13,9 +13,15 @@ then the worker updates V3D statistics on every second regular poll. The first p
 Startup saves the active flag before handing off the controller. Only a failed launch can change the program
 or controller afterward without the lock.
 
-The [SMC service](../../drivers/sensors/smc_pi5.cpp) supplies the key catalogue and a fan snapshot to the
-[key directory](src/smc.rs). The native service owns the IOKit buffers, telemetry reads and client lifetime.
-The fan client identity is opaque to Rust. Closing or destroying a client releases its manual control.
+The [key directory](src/smc.rs) preserves the 13 AppleSMC keys and their order from the
+[C++ comparison](../../drivers/sensors/smc_keys.hpp). The [SMC service](../../drivers/sensors/smc_pi5.cpp)
+supplies a locked fan snapshot for key lookup. A SoC temperature request takes a second snapshot, just as
+the native implementation does. The PMIC callback only reads published rail samples.
+
+Live mailbox and NVMe reads enter their own Rust drivers. The [sensor interface](src/smc_ffi.rs) returns a
+request before either read starts, then finishes the reply from its result. AppleSMC reports zero for an
+unavailable temperature. HID suppresses the event. Native code owns IOKit buffers, fan locking and client
+lifetime. The fan client identity is opaque to Rust. Closing or destroying a client releases its manual control.
 
 The [native fixture](../../tests/drivers/fan_test.cpp) compares the original C++ controller with the Rust driver.
 The [Rust unit](src/fan/tests.rs) also checks the four PWM rounding cases directly.
