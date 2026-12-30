@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -36,6 +37,14 @@ rust_library(
     ],
 )
 
+# Standalone host tool. The decoder continues to compile the checked-in table.
+rust_binary(
+    name = "generate-contexts",
+    srcs = ["src/generate_contexts.rs"],
+    crate_root = "src/generate_contexts.rs",
+    edition = "2024",
+)
+
 rust_test(
     name = "unit",
     size = "small",
@@ -48,12 +57,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":hevc-bitstream", ":unit"],
+    targets = [":generate-contexts", ":hevc-bitstream", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":unit"],
+    targets = [":generate-contexts", ":unit"],
 )
 
 test_suite(

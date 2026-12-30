@@ -6,6 +6,15 @@ This safe `no_std` library parses [parameter sets](src/params.rs) and [slices](s
 [native comparison archive](../hevc-decoder/src/lib.rs) link this library directly. Each archive controls its
 own panic handling.
 
+The offline [CABAC generator](src/generate_contexts.rs) verifies the SHA-256 of the unmodified
+[HM-16.22 header](../../ACKNOWLEDGMENTS.md#hevc) before asking Clang to expand its macros. It writes 154
+initializers in BCM2712 context RAM order. Keep the [HM license](../../third_party/licenses/hm.txt) with the
+[generated table](../../media/hevc/lib/cabac.h).
+
+Run `python3 tools/hevc/contexts.py PATH/TO/ContextTables.h` from the repository root to print the header.
+The [launcher](../../tools/hevc/contexts.py) builds `//crates/hevc-bitstream:generate-contexts` and sends
+the source bytes on standard input. The generator runs separately from the runtime build.
+
 Run `bazel test //crates/hevc-bitstream:tests //crates/hevc-decoder:tests`. The existing
 [CABAC workload](../hevc-decoder/src/contexts.rs) uses the same Rust emitter and
 [HM reference table](../../media/hevc/lib/cabac.h). The [comparison](../../tests/hevc/contexts_parity.sh)

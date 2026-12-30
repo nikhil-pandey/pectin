@@ -5,6 +5,14 @@ The [image packer](../../kernel/pack.py) builds this host tool with Bazel and ru
 [kernel/image.py](../../kernel/image.py) at `78de17a` for macOS 27.2.1 (26B131).
 The [runtime verifier](../../tests/runtime.py) independently checks AMFI options with the Python reference.
 
+## Boot logo
+
+The offline [boot-logo](src/logo.rs) target reads a 336 × 224 BGRA frame on standard input and writes
+the palette and run stream to standard output. It checks opacity, rounds grayscale values and assigns
+indices in encounter order. Runs can cross rows and split at 255 pixels. The
+[Swift command](../../tools/graphics/boot_logo.swift) renders the SVG with AppKit and atomically replaces
+the checked-in RLE file after a successful encode. Normal builds embed that file directly.
+
 ## Stage 1 memory
 
 The [memory planner](src/memory.rs) ports the reservations from [kernel/pack.py](../../kernel/pack.py) at

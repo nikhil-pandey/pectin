@@ -6,6 +6,7 @@ mod boot;
 mod gpt;
 mod plan;
 mod restore;
+mod source_key;
 #[cfg(test)]
 mod tests;
 mod xart;
@@ -17,6 +18,9 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let template = || io::read_to_string(io::stdin().lock());
     let output = match args.as_slice() {
+        [command, root, build, mode] if command == "source-key" => {
+            source_key::fingerprint(root, build, mode)?.into_bytes()
+        }
         [command, kind] if command == "im4p" => {
             let mut member = Vec::new();
             io::stdin().lock().read_to_end(&mut member)?;
@@ -44,7 +48,7 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected source-key ROOT BUILD MODE, im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };

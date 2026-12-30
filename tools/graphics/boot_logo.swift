@@ -31,38 +31,27 @@ pixels.withUnsafeMutableBytes { bytes in
     image.draw(in: NSRect(x: 0, y: 0, width: width, height: height))
 }
 
-// Keep the fruit colors intact. Rounding grayscale edges to the nearest
-// multiple of three costs at most one shade and leaves room in the 8-bit palette.
-for i in pixels.indices {
-    let pixel = pixels[i]
-    guard pixel >> 24 == 255 else { fail("The boot artwork must be opaque") }
-    let gray = pixel & 0xff
-    if pixel & 0xffffff == gray * 0x010101 {
-        pixels[i] = 0xff000000 | ((gray + 1) / 3 * 3) * 0x010101
-    }
-}
+// Build the independent encoder only when regenerating the artwork.
+try FileManager.default.createDirectory(atPath: "build/graphics", withIntermediateDirectories: true)
+let build = Process()
+build.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+build.arguments = ["bazelisk", "--ignore_all_rc_files", "build", "--lockfile_mode=error", "-c", "opt",
+                   "--repo_env=ASPECT_TOOLS_TELEMETRY=-all", "--symlink_prefix=build/graphics/logo-bazel-",
+                   "//crates/tools-image-builder:boot-logo"]
+try build.run()
+build.waitUntilExit()
+guard build.terminationStatus == 0 else { exit(1) }
 
-// The decoder in kernel/pack.py reads (count, palette index) pairs across
-// row boundaries. A zero count terminates the stream.
-var palette = [UInt32]()
-var runs = Data()
-var start = 0
-while start < pixels.count {
-    let color = pixels[start]
-    let index = palette.firstIndex(of: color) ?? palette.count
-    guard index < 256 else { fail("Boot artwork exceeds 256 colors") }
-    if index == palette.count { palette.append(color) }
-    var end = start + 1
-    while end < pixels.count && end - start < 255 && pixels[end] == color { end += 1 }
-    runs.append(UInt8(end - start))
-    runs.append(UInt8(index))
-    start = end
-}
-guard palette.count > 1 else { fail("The boot artwork is blank") }
-runs.append(0)
-
-let header = [width, height, palette.count, 0].map { UInt16($0).littleEndian }
-var output = header.withUnsafeBytes { Data($0) }
-palette.withUnsafeBytes { output.append(contentsOf: $0) }
-output.append(runs)
-try output.write(to: destination, options: .atomic)
+// The encoder drains the entire frame before returning any output. Keep the
+// previous artwork in place until both encoding and the final write succeed.
+let encoder = Process(), input = Pipe(), output = Pipe()
+encoder.executableURL = URL(fileURLWithPath: "build/graphics/logo-bazel-bin/crates/tools-image-builder/boot-logo")
+encoder.standardInput = input
+encoder.standardOutput = output
+try encoder.run()
+try input.fileHandleForWriting.write(contentsOf: pixels.withUnsafeBytes { Data($0) })
+try input.fileHandleForWriting.close()
+let artwork = try output.fileHandleForReading.readToEnd()
+encoder.waitUntilExit()
+guard encoder.terminationStatus == 0, let artwork, !artwork.isEmpty else { exit(1) }
+try artwork.write(to: destination, options: .atomic)

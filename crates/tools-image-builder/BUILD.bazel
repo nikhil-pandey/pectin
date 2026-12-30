@@ -22,6 +22,13 @@ STAGE1_TEMPLATES = [
 ]
 
 rust_binary(
+    name = "boot-logo",
+    srcs = ["src/logo.rs"],
+    crate_root = "src/logo.rs",
+    edition = "2024",
+)
+
+rust_binary(
     name = "tools-image-builder",
     srcs = IMAGE_SRCS,
     compile_data = STAGE1_TEMPLATES,
@@ -40,12 +47,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":tools-image-builder", ":unit"],
+    targets = [":boot-logo", ":tools-image-builder", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":tools-image-builder", ":unit"],
+    targets = [":boot-logo", ":tools-image-builder", ":unit"],
 )
 
 test_suite(

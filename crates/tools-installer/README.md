@@ -13,6 +13,7 @@ unsuccessfully.
 
 | Arguments | Input and effect |
 | --- | --- |
+| `source-key ROOT BUILD MODE` | Read the [runtime inputs](src/source_key.rs) from the checkout at `ROOT`. Return the SHA-256 fingerprint for the macOS build and `arm` or `intel` mode. |
 | `im4p KIND` | Read a single [IM4P container](src/restore.rs) and return its compressed content bytes. The installer requests `krnl` and `dtre`. |
 | `gpt SIZE` | Read four type and partition GUID pairs followed by the disk GUID. Generate the [partition map](src/gpt.rs) for a drive of `SIZE` bytes. |
 | `xart` | Read the volume UUID and its [iBoot checkpoints](src/xart.rs). Return the new checksum and role for each in input order. |
@@ -20,6 +21,14 @@ unsuccessfully.
 | `config UART CONSOLE FAN` | Apply firmware logging, board-specific header UART edits and the optional quiet fan curve to the runtime's [firmware configuration](../../config/config.txt). |
 | `extents` | Read one sparse image description and emit its JSON entries for the existing installer fixture. |
 | `writes BOOT_OFFSET BACKUP_OFFSET` | Read two sparse image descriptions and three whole-file records. Emit the complete [ordered write plan](src/plan.rs) as JSON. |
+
+### Runtime fingerprint
+
+The source build hashes the build identifier and optional Intel marker, the fixed recipe inputs, then each
+runtime tree in order. Each regular file under those trees contributes its relative path, a NUL and its bytes.
+The Makefile and license finish the stream. The host `shasum` process reads the data from a pipe. A failed
+read or digest command stops the lookup. Update the exact exclusions in [source_key.rs](src/source_key.rs)
+when native comparisons enter or leave production. The prebuilt path still checks its receipt independently.
 
 ### Restore media
 
