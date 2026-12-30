@@ -5,6 +5,40 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `45229764`.** The [driver inventory](#earlier-checks-through-f5e6d7f3)
+remains at 494 names in both archive sets and 447 selected by both synthetic links.
+
+The two Darwin graphics archives now supply 251 project names. Native renderer objects import 231 in
+all four configurations. Seven workloads still import 19 others and Mesa consumes the DRM operation.
+No project import in one Rust archive depended on a second Rust archive. Only the Metal device class was
+public in each restricted renderer inspection link.
+
+| Owner | Interface change |
+| --- | --- |
+| [V3D](../crates/graphics-v3d/src/abi.rs) | The native objects dropped `pectin_v3d_{info_size,has_draw_index,cle_readahead,qpus,compute_info,draw_program,spill,local_size,xr_scale}`. The Rust clear operation uses a Rust function pointer. Mesa still supplies the inline RGB9E5 packer. |
+| [Compiler](../crates/graphics-compiler/src/compiler_ffi/metadata.rs) | Six production `mfcs_pipeline_*` operations now read AIR metadata directly. The old `pectin_cs_{properties,pipeline_layout,tile_plan}` entries are absent. The mutable sampling override and Mesa static shared size remain native. |
+| [Compiler comparisons](../tests/graphics/test_mfcs.c) | `mfcs_pipeline_{max_threads,most_threads,tg_buffer_mask,tg_buffer_size,imageblock_pixel_bytes,tile_rt_mask}` are confined to comparisons. Compiled reference device and compute objects together import all six. |
+| [Metal](../crates/graphics-metal/src/recording_ffi/resources/mirrors.rs) | The device imports 134 `pectin_metal_*` names. Batch registration replaces the single mirror operation. Rust handles upload, writeback and fragment configuration. Native code owns mapping locks, waits and releases. |
+
+Six default and all-feature scans covered 127 units and 56 packages each on Linux ARM64, Darwin ARM64
+and Darwin Intel. None found a direct Rust call through a C export or a named Rust function supplied to an
+indirect call in the checked patterns. Each Darwin architecture and feature selection also linked 74
+Mach-O executables with `NOUNDEFS`. The separate renderer inspection links permit external dynamic lookup.
+
+The [native scan](#tracing-indirect-calls-in-local-builds) counted 664 compiler definitions, 33 references
+and zero direct callback return pairs in that adapter. Both modes still have 28 possible paths across
+ten units. At `fb070438` a closer review of the 296 native call sites per mode found that four table
+references cannot enqueue a job. Cancellation, pipeline release, the unsampled query and the pipeline
+worker itself do not reach the enqueue operation. The other paths reach three pipeline, three vertex,
+two replay and sixteen tint worker entries through pthread creation. The same path counts remain at `45229764`.
+
+The [built-in V3D tables](../crates/graphics-v3d/src/abi.rs) identify their implementations by table
+address and use ordinary Rust function pointers. The copied table in the compute workload is a native
+override. System initialization and Mesa callbacks still cross the native interface. Runtime registration,
+Objective-C message dispatch and third-party calls can reach paths that static review cannot resolve.
+
+### Earlier checks through `f5e6d7f3`
+
 **December 30, 2026 · Linux ARM64 through `f5e6d7f3`.** The 26 driver archives agree on 494 exported
 names for hosted and freestanding builds. Both synthetic links select 446 functions and one datum at 636
 direct branch sites. The [camera driver](../crates/driver-camera/README.md) uses `pectin_camera_stream_on`

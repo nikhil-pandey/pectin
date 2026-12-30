@@ -30,14 +30,32 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Graphics records and transfers after fb070438
+
+The [device and program records](../crates/graphics-v3d/src/abi.rs) expose the fields used by dispatch,
+draw, prefetch and spill allocation. Both languages check the layouts against Mesa 26.3.2. Private
+stage shapes, inline texture packing, instruction unpacking and platform initializers remain native.
+The [XR conversion](../crates/graphics-v3d/src/job_ffi/finish.rs) preserves rounding on ARM64 and Intel.
+
+[Compiler metadata](../crates/graphics-compiler/src/compiler_ffi/metadata.rs) borrows an immutable
+872-byte prefix. The sampling override and variant list are outside that borrow. Rust now checks pipeline
+creation, draw readiness, barriers and color stores and forwards errors using the caller's capacity.
+Native code owns the locks and exposes pass fields, render stage AIR addresses and Mesa shared memory size.
+
+The [Metal device](../graphics/metal/device.m) lends retained objects and their current mappings to Rust.
+[Mirror writeback](../crates/graphics-metal/src/recording_ffi/resources/mirrors.rs) compares complete and
+partial 4 KiB ranges before copying changes. Application and WindowServer draws share the fragment prefix
+check. Out-of-bounds mapped prefixes return zero bytes. The split hook and compiler bounds lookup still
+need the current native mapping. The [interface audit](rust-ffi.md#current-interfaces) covers both targets.
+
 ## Renderer changes after 1d9bf3dc
 
 The [compiler](../crates/graphics-compiler/README.md) moved constant packing into creation, walks the
 variant cache in Rust and records dispatch timing after readback. Render preflight and pass cleanup use
 the same Rust operations as the retained compiler fixtures. [Shadow storage](../crates/graphics-compiler/src/shadow_ffi/storage.rs)
 borrows the table through one native view. Earlier readers still require a native receipt before inspection.
-Mesa private layouts, locks, thread creation and atomic receipts remain native. Further portable work includes
-render entry guards, error forwarding and metadata getters.
+Mesa private layouts, locks, thread creation and atomic receipts remain native. The [subsequent pass](#graphics-records-and-transfers-after-fb070438) moved the render guards, error
+forwarding and metadata queries.
 
 The [Metal device](../crates/graphics-metal/README.md#device-source-map) uses Rust to store inline bytes,
 decode reflected resource records, establish draw defaults and build direct commands. Objective-C supplies

@@ -81,6 +81,22 @@ uses IOKit. Verify hardware submission, completion and readback separately.
 The hardware workloads below belong to the [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix)
 after the entire code migration and host integration.
 
+### Graphics dependencies after fb070438
+
+- The [V3D record checks](../crates/graphics-v3d/README.md#device-and-program-records) replace eight
+  native data projections and the XR conversion wrapper. Keep the Mesa header checks, private stage
+  accessors, inline RGB9E5 packer and platform macros. Confirm clear colors, batch counts, spills and
+  draw index support in the final workloads.
+- The [compiler](../crates/graphics-compiler/README.md) uses AIR metadata directly. The reference device
+  and compute workload retain six individual queries. Rebuild both sides of the private render adapter
+  together. Verify error truncation and tile decisions with the application and WindowServer paths.
+- The [mirror implementation](../crates/graphics-metal/src/recording/mirrors.rs) retains native mapping
+  and split callbacks. Touching client memory requires a completed GPU operation and a live mapping.
+  Check no-copy and read-only buffers, partial uploads, attachment aliases and invalid fragment ranges.
+- All [inspection links](rust-migration.md#device-records-compiler-queries-and-mirror-transfers) resolved
+  project imports. The existing [Mesa notices](../third_party/licenses/mesa.txt) cover the selected
+  fields. No package, license, source root or hardware retirement changed.
+
 ### Camera and renderer changes after 1d9bf3dc
 
 - The [camera driver](../drivers/camera/cam_rp1_csi.cpp) no longer selects the migration-only sensor
