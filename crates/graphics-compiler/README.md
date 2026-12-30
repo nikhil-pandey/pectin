@@ -57,6 +57,9 @@ the same input checks and texture scans before release or packing. Only the work
 Compute and render stages call [AIR](../graphics-air/src/llvm/translate.rs) directly. Both render stages share
 the varying table under the frontend lock. Compute retains the device lock through setup timing. The
 [texture builder](src/sampling_nir.rs) uses the AIR block decoder after checking the component counts.
+For raw [texture reads](src/texture/texel.rs), Rust selects each stage's uniform buffer or the compute
+storage buffer. It calculates both the binding index and the parameter byte offset from copied base values.
+The two Mesa load operations receive only the selected index, address, width and alignment.
 
 [Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
 A poll can inspect an existing key and enqueue a copy of a missing one. It has no wait or compile callbacks.

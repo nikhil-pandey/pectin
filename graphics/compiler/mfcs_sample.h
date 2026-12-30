@@ -47,6 +47,19 @@ sample_mip_load(nir_builder *b, nir_def *offset)
                        .range_base = 0, .range = ~0u);
 }
 
+static nir_def *
+sample_load_ubo(nir_builder *b, unsigned words, nir_def *index, nir_def *addr, unsigned align)
+{
+   return nir_load_ubo(b, words, 32, index, addr, .align_mul = align, .align_offset = 0,
+                       .range_base = 0, .range = ~0u);
+}
+
+static nir_def *
+sample_load_ssbo(nir_builder *b, unsigned words, nir_def *index, nir_def *addr, unsigned align)
+{
+   return nir_load_ssbo(b, words, 32, index, addr, .align_mul = align, .align_offset = 0);
+}
+
 /* The packed words are 32-bit NIR operands. Narrow only at the store. */
 static void
 sample_store(nir_builder *b, nir_def *idx, nir_def *addr, nir_def *value, unsigned bytes)
@@ -163,7 +176,8 @@ struct pectin_sample_ops {
 #undef FIELD
    nir_def *(*param)(nir_builder *, unsigned, unsigned);
    bool (*constant_zero)(const nir_def *);
-   nir_def *(*load)(nir_builder *, const struct lower_ctx *, unsigned, unsigned, nir_def *, unsigned);
+   nir_def *(*load_ubo)(nir_builder *, unsigned, nir_def *, nir_def *, unsigned);
+   nir_def *(*load_ssbo)(nir_builder *, unsigned, nir_def *, nir_def *, unsigned);
    void (*store)(nir_builder *, nir_def *, nir_def *, nir_def *, unsigned);
    nir_if *(*push_if)(nir_builder *, nir_def *);
    void (*pop_if)(nir_builder *, nir_if *);
@@ -175,7 +189,8 @@ static const struct pectin_sample_ops sample_ops = {
 #undef ENTRY
    .param = param,
    .constant_zero = def_is_const_zero,
-   .load = tex_mem_load,
+   .load_ubo = sample_load_ubo,
+   .load_ssbo = sample_load_ssbo,
    .store = sample_store,
    .push_if = nir_push_if,
    .pop_if = nir_pop_if,
@@ -199,9 +214,9 @@ nir_alu_builder(nir_builder *b)
 
 struct pectin_sample_builder {
    struct pectin_nir_alu alu;
-   const struct lower_ctx *lower;
+   uint32_t memory_base;
    const struct fmt_desc *format;
-   uint32_t slot, size_offset, swizzle, mip_slot_base;
+   uint32_t slot, parameter_base, swizzle, mip_slot_base;
    bool render;
    uint32_t *mip_used;
 };
@@ -224,22 +239,23 @@ _Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && 
                "sampler address modes");
 _Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
 _Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
-_Static_assert(sizeof(struct pectin_sample_ops) == 776 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
+_Static_assert(sizeof(struct pectin_sample_ops) == 784 && _Alignof(struct pectin_sample_ops) == 8, "pectin_sample_ops");
 _Static_assert(offsetof(struct pectin_sample_ops, param) == 728, "param");
 _Static_assert(offsetof(struct pectin_sample_ops, constant_zero) == 736, "constant_zero");
-_Static_assert(offsetof(struct pectin_sample_ops, load) == 744, "load");
-_Static_assert(offsetof(struct pectin_sample_ops, store) == 752, "store");
-_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 760, "push_if");
-_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 768, "pop_if");
+_Static_assert(offsetof(struct pectin_sample_ops, load_ubo) == 744, "load_ubo");
+_Static_assert(offsetof(struct pectin_sample_ops, load_ssbo) == 752, "load_ssbo");
+_Static_assert(offsetof(struct pectin_sample_ops, store) == 760, "store");
+_Static_assert(offsetof(struct pectin_sample_ops, push_if) == 768, "push_if");
+_Static_assert(offsetof(struct pectin_sample_ops, pop_if) == 776, "pop_if");
 _Static_assert(sizeof(struct pectin_sample_builder) == 64 && _Alignof(struct pectin_sample_builder) == 8, "pectin_sample_builder");
 _Static_assert(sizeof(struct pectin_nir_alu) == 16 && _Alignof(struct pectin_nir_alu) == 8, "pectin_nir_alu");
 _Static_assert(offsetof(struct pectin_nir_alu, nir) == 0, "nir");
 _Static_assert(offsetof(struct pectin_nir_alu, ops) == 8, "ops");
 _Static_assert(offsetof(struct pectin_sample_builder, alu) == 0, "alu");
-_Static_assert(offsetof(struct pectin_sample_builder, lower) == 16, "lower");
+_Static_assert(offsetof(struct pectin_sample_builder, memory_base) == 16, "memory_base");
 _Static_assert(offsetof(struct pectin_sample_builder, format) == 24, "format");
 _Static_assert(offsetof(struct pectin_sample_builder, slot) == 32, "slot");
-_Static_assert(offsetof(struct pectin_sample_builder, size_offset) == 36, "size_offset");
+_Static_assert(offsetof(struct pectin_sample_builder, parameter_base) == 36, "parameter_base");
 _Static_assert(offsetof(struct pectin_sample_builder, swizzle) == 40, "swizzle");
 _Static_assert(offsetof(struct pectin_sample_builder, mip_slot_base) == 44, "mip_slot_base");
 _Static_assert(offsetof(struct pectin_sample_builder, render) == 48, "render");
@@ -278,8 +294,8 @@ static struct pectin_sample_builder
 sample_builder(nir_builder *b, const struct lower_ctx *lc, const struct fmt_desc *f, unsigned slot)
 {
    return (struct pectin_sample_builder) {
-      .alu = nir_alu_builder(b), .lower = lc, .format = f, .slot = slot,
-      .size_offset = PARAM_TEX + 16 * (lc->tex_param_base + slot),
+      .alu = nir_alu_builder(b), .memory_base = lc->tex_mem_base, .format = f, .slot = slot,
+      .parameter_base = lc->tex_param_base,
       .swizzle = lc->tex_swz && slot < MFCS_MAX_TEXTURES ? lc->tex_swz[slot] : 0,
       .render = lc->ubo,
       .mip_slot_base = lc->mip_slot_base,

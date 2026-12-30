@@ -3,7 +3,6 @@
 
 use super::{Alu, Builder, Def, Key, Ptr, Sample};
 use crate::compiler::variant;
-use crate::pass::params;
 use crate::texture::{
     INLINE, SLOTS, THREE_D, format,
     tmu::{self, Action, Fetches, Instruction, Plan, Store, Unit},
@@ -177,11 +176,10 @@ impl<'a> Lower<'a> {
             .unwrap_or(0);
         Builder {
             alu,
-            lower: core::ptr::from_ref(self).cast(),
+            memory_base: self.memory_base,
             format,
             slot,
-            size_offset: params::PARAM_TEX
-                .wrapping_add(16u32.wrapping_mul(self.parameter_base.wrapping_add(slot))),
+            parameter_base: self.parameter_base,
             swizzle,
             mip_slot_base: self.mip_base,
             render: self.render,

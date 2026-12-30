@@ -8,6 +8,22 @@ use crate::sampling_nir::{Builder, Def};
 pub(super) const SSBO_BASE: i32 = 32;
 
 impl<'a> Builder<'a> {
+    // Render stages number their own UBOs and parameter slots. Compute
+    // textures use the fixed SSBO range shared by reads and writes.
+    pub(crate) fn texture_binding(self) -> Def<'a> {
+        let base = if self.render {
+            self.memory_base
+        } else {
+            SSBO_BASE as u32
+        };
+        self.imm_int(base.wrapping_add(self.slot()) as i32)
+    }
+
+    fn size_offset(self) -> u32 {
+        let slot = self.parameter_base.wrapping_add(self.slot());
+        PARAM_TEX.wrapping_add(16u32.wrapping_mul(slot))
+    }
+
     pub(crate) fn size(self) -> Def<'a> {
         self.parameter(self.size_offset(), 2)
     }

@@ -16,7 +16,6 @@ use core::mem::offset_of;
 use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
-type Context = *const c_void;
 type Shader<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 
 // A definition belongs to one shader. Distinguish one-bit predicates from
@@ -39,15 +38,15 @@ pub(crate) struct Alu<'a> {
 }
 
 // Render attributes need only arithmetic and the parameter block. Texture
-// operations additionally borrow their slot and lowering context.
+// operations also need the stage's binding bases, format and mip table.
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Builder<'a> {
     alu: Alu<'a>,
-    lower: Context,
+    pub(crate) memory_base: u32,
     format: Option<&'a Format>,
     slot: u32,
-    size_offset: u32,
+    pub(crate) parameter_base: u32,
     pub(crate) swizzle: u32,
     mip_slot_base: u32,
     pub(crate) render: bool,
@@ -62,8 +61,9 @@ impl<'a> core::ops::Deref for Builder<'a> {
     }
 }
 
-// SAFETY: Each signature and slot agrees with SAMPLE_BUILDERS. The
-// additional slots use the texture helpers in mfcs.c, in the same order.
+type Load<'a> = unsafe extern "C" fn(Ptr, u32, Def<'a>, Def<'a>, u32) -> Option<Def<'a>>;
+
+// SAFETY: Each signature and slot agrees with the sample operations in mfcs_sample.h.
 macro_rules! builders {
     ($($index:literal $name:ident($($arg:ident: $ty:ty),*) -> $out:ident;)*) => {
         #[repr(C)]
@@ -71,7 +71,8 @@ macro_rules! builders {
             $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Option<$out<'a>>,)*
             param: unsafe extern "C" fn(Ptr, u32, u32) -> Option<Def<'a>>,
             constant_zero: unsafe extern "C" fn(Def<'a>) -> bool,
-            load: unsafe extern "C" fn(Ptr, Context, u32, u32, Def<'a>, u32) -> Option<Def<'a>>,
+            load_ubo: Load<'a>,
+            load_ssbo: Load<'a>,
             store: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>, Def<'a>, u32),
             push_if: unsafe extern "C" fn(Ptr, Pred<'a>) -> Ptr,
             pop_if: unsafe extern "C" fn(Ptr, Ptr),
@@ -220,22 +221,23 @@ impl<'a> Alu<'a> {
 const _: () = {
     assert!(size_of::<Option<Def>>() == 8 && size_of::<Option<Pred>>() == 8);
     assert!(size_of::<Option<&Format>>() == 8);
-    assert!(size_of::<Ops>() == 776 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 784 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, param) == 728);
     assert!(offset_of!(Ops, constant_zero) == 736);
-    assert!(offset_of!(Ops, load) == 744);
-    assert!(offset_of!(Ops, store) == 752);
-    assert!(offset_of!(Ops, push_if) == 760);
-    assert!(offset_of!(Ops, pop_if) == 768);
+    assert!(offset_of!(Ops, load_ubo) == 744);
+    assert!(offset_of!(Ops, load_ssbo) == 752);
+    assert!(offset_of!(Ops, store) == 760);
+    assert!(offset_of!(Ops, push_if) == 768);
+    assert!(offset_of!(Ops, pop_if) == 776);
     assert!(size_of::<Builder>() == 64 && align_of::<Builder>() == 8);
     assert!(size_of::<Alu>() == 16 && align_of::<Alu>() == 8);
     assert!(offset_of!(Alu, nir) == 0);
     assert!(offset_of!(Alu, ops) == 8);
     assert!(offset_of!(Builder, alu) == 0);
-    assert!(offset_of!(Builder, lower) == 16);
+    assert!(offset_of!(Builder, memory_base) == 16);
     assert!(offset_of!(Builder, format) == 24);
     assert!(offset_of!(Builder, slot) == 32);
-    assert!(offset_of!(Builder, size_offset) == 36);
+    assert!(offset_of!(Builder, parameter_base) == 36);
     assert!(offset_of!(Builder, swizzle) == 40);
     assert!(offset_of!(Builder, mip_slot_base) == 44);
     assert!(offset_of!(Builder, render) == 48);
@@ -303,10 +305,6 @@ impl<'a> Builder<'a> {
         self.slot
     }
 
-    pub(crate) fn size_offset(self) -> u32 {
-        self.size_offset
-    }
-
     pub(crate) fn is_zero(self, value: Def<'a>) -> bool {
         // SAFETY: The definition and its parent instruction remain live.
         unsafe { (self.ops.constant_zero)(value) }
@@ -321,9 +319,15 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn load(self, address: Def<'a>, words: u32) -> Def<'a> {
         assert!(matches!(words, 1 | 2 | 4));
-        // SAFETY: The lower context and slot belong to this builder. Mesa
-        // receives a supported width and its matching power-of-two alignment.
-        unsafe { (self.ops.load)(self.nir, self.lower, words, self.slot, address, words * 4) }
+        let load = if self.render {
+            self.ops.load_ubo
+        } else {
+            self.ops.load_ssbo
+        };
+        let index = self.texture_binding();
+        // SAFETY: Both operands belong to this shader. Mesa receives a
+        // supported width and its matching power-of-two alignment.
+        unsafe { load(self.nir, words, index, address, words * 4) }
             .expect("Mesa returned null for load")
     }
 

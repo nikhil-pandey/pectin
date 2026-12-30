@@ -687,17 +687,6 @@ struct lower_ctx {
 };
 
 static nir_def *
-tex_mem_load(nir_builder *b, const struct lower_ctx *lc, unsigned ncomp, unsigned t, nir_def *addr,
-             unsigned align)
-{
-   if (lc->ubo)
-      return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, (int)(lc->tex_mem_base + t)), addr, .align_mul = align,
-                          .align_offset = 0, .range_base = 0, .range = ~0u);
-   return nir_load_ssbo(b, ncomp, 32, nir_imm_int(b, MFCS_TEX_SSBO_BASE + (int)t), addr, .align_mul = align,
-                        .align_offset = 0);
-}
-
-static nir_def *
 param(nir_builder *b, unsigned byte_off, unsigned ncomp)
 {
    return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, MFCS_PARAM_UBO), nir_imm_int(b, (int)byte_off),
