@@ -269,10 +269,22 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
             + ", ".join(p.name for p in stale)
             + " — run make graphics first to avoid struct mfws_draw ABI mismatch"
         )
+    # The compiler adapter lives in a separate archive from its Rust callers.
+    compiler = out / "lib/libair2nir.a"
+    native = PROJECT / "crates/graphics-compiler/native"
+    compiler_inputs = [GRAPHICS / "build.sh", native / "compiler_abi.c", *native.glob("*_pass.h")]
+    compiler_inputs.extend(GRAPHICS / "compiler" / name for name in (
+        "mfcs.h", "mfcs_coarsen.h", "mfcs_dispatch.h", "mfcs_hoist.h", "mfcs_imageblock.h", "mfcs_pass.h",
+        "mfcs_render.h", "mfcs_sample.h", "mfcs_shadow.h", "mfcs_texture.h", "mfcs_tmu.h",
+    ))
+    compiler_mtime = compiler.stat().st_mtime
+    stale = [p.name for p in compiler_inputs if p.stat().st_mtime > compiler_mtime]
+    if stale:
+        raise RuntimeError("libair2nir.a is older than " + ", ".join(stale) + " — run make graphics first")
     sdk = subprocess.check_output(["xcrun", "--sdk", "macosx", "--show-sdk-path"], text=True).strip()
     rt = Path(subprocess.check_output(["xcrun", "clang", "-print-resource-dir"], text=True).strip())
     llvm_libdir = subprocess.check_output([LLVM_CONFIG, "--libdir"], text=True).strip()
-    mfcs_libs = [str(out / "lib/libair2nir.a"), str(renderer), "-L" + llvm_libdir] + (
+    mfcs_libs = [str(compiler), str(renderer), "-L" + llvm_libdir] + (
         out / "llvm-static.libs").read_text().split()
     print(f"[METAL] linking the AIR compute back end (mfcs, static LLVM) for {arch}")
     link_libs = mfcs_libs + [str(out / "lib/libpectin_mesa.a")] + link_libs + [

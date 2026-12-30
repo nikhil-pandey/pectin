@@ -90,8 +90,8 @@ NON_RUNTIME_SOURCES = {
     "drivers/video": {"check.h", "hevc_check.c", "hevc_layout.c", "hevc_regs.c"},
     "drivers/wifi": {"wifi_native_scan_worker.cpp"},
     "graphics/compiler": {
-        "air2nir.c", "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs_zstd_stubs.c",
-        "texel_fetch.h", "texture_access.h",
+        "air2nir.c", "air_bc.c", "air_math.c", "air_metadata.h", "air_reflect.c", "air_stitch.c", "mfcs.c",
+        "mfcs_zstd_stubs.c", "texel_fetch.h", "texture_access.h",
     },
     "graphics/compositor": {"hdr_backdrop_match.h", "mfws.c", "stage_damage.inc", "stream.c"},
     "graphics/metal": {"heap_cache.h", "integral.h"},

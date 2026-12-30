@@ -73,10 +73,10 @@ LLVM_CONFIG="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
   "$CXX" $MACHINE -mmacosx-version-min=15.0 -isysroot "$SDK" -O2 -g -std=c++17 -fno-rtti -fno-exceptions \
     -DNDEBUG -I$LLVM_INC -c "$ROOT/compiler/air2nir_passes.cpp" -o "$OUT/obj/air2nir_passes.o"
   # libair2nir.a provides the native LLVM, Mesa and Metal pipeline adapters.
-  "$CC" $CFLAGS -c "$ROOT/compiler/mfcs.c" -o "$OUT/obj/mfcs.o"
+  "$CC" $CFLAGS -c "$PROJECT/crates/graphics-compiler/native/compiler_abi.c" -o "$OUT/obj/compiler_abi.o"
   rm -f "$OUT/lib/libair2nir.a"
   xcrun libtool -static -o "$OUT/lib/libair2nir.a" "$OUT/obj/air_entry_abi.o" "$OUT/obj/air_math_abi.o" \
-    "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/mfcs.o"
+    "$OUT/obj/air_nir_abi.o" "$OUT/obj/air2nir_passes.o" "$OUT/obj/compiler_abi.o"
   if [[ "$ARCH" != arm64 ]]; then echo "$PROJECT/build/llvm/lib/libllvm.a" > "$OUT/llvm-static.libs"; exit; fi
   LLVM_STATIC="$("$LLVM_CONFIG" --link-static --libs core bitreader ipo instcombine scalaropts transformutils analysis target)"
   echo "$LLVM_STATIC" > "$OUT/llvm-static.libs"
