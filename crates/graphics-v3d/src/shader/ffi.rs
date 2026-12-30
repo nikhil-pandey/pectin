@@ -1123,15 +1123,6 @@ pub(crate) unsafe fn set_cache_directory(dev: *mut Device, dir: *const c_char) -
 
 /// # Safety
 /// Lend a live device for configuring the Darwin user cache.
-// SAFETY: Unique mfv3d.h user-cache configuration.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_device_use_user_cache(dev: *mut Device) -> bool {
-    // SAFETY: The native caller keeps the device live through cache setup.
-    unsafe { use_user_cache(dev) }
-}
-
-/// # Safety
-/// Lend a live device for configuring the Darwin user cache.
 pub(crate) unsafe fn use_user_cache(dev: *mut Device) -> bool {
     let mut path = [0; 1024];
     let Some(dir) = cache::user_path(&mut path) else {

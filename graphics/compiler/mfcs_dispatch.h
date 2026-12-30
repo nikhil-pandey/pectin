@@ -13,13 +13,27 @@ struct nir_shader;
 struct pectin_pending_ops;
 struct pectin_access;
 
-/* Run under the compiler lock. Only attach, device and scratch can fail. */
-enum {
-   CS_SETUP_DRAIN, CS_SETUP_CLEAR_SHADOWS, CS_SETUP_BEGIN, CS_SETUP_ATTACH, CS_SETUP_DEVICE,
-   CS_SETUP_SCRATCH, CS_SETUP_READY, CS_SETUP_FAILED, CS_SETUP_CACHE,
+/* The compiler lock protects the device and scratch slot throughout setup.
+ * An explicit backend replaces the borrowed connection and retains its ops. */
+struct mf_backend_ops;
+struct mf_bo;
+struct pectin_cs_backend {
+   const struct mf_backend_ops *ops;
+   void *backend;
+   struct mf_device *device;
+   struct mf_bo **scratch;
+   uint32_t conn;
+   bool supplied;
 };
-bool pectin_cs_initialize(bool supplied, bool initialized, bool ready, void *context,
-                           bool (*perform)(void *, uint8_t), const struct pectin_pending_ops *pending);
+_Static_assert(sizeof(struct pectin_cs_backend) == 40 && _Alignof(struct pectin_cs_backend) == 8 &&
+               offsetof(struct pectin_cs_backend, ops) == 0 && offsetof(struct pectin_cs_backend, backend) == 8 &&
+               offsetof(struct pectin_cs_backend, device) == 16 && offsetof(struct pectin_cs_backend, scratch) == 24 &&
+               offsetof(struct pectin_cs_backend, conn) == 32 && offsetof(struct pectin_cs_backend, supplied) == 36,
+               "pectin_cs_backend");
+bool pectin_cs_initialize(const struct pectin_cs_backend *, bool initialized, bool ready,
+                          FILE *(*begin)(const struct pectin_cs_backend *),
+                          void (*publish)(const struct pectin_cs_backend *, bool),
+                          void (*scratch_failed)(void), void (*cache)(bool), const struct pectin_pending_ops *);
 
 enum {
    PECTIN_CS_QUERY, PECTIN_CS_FETCH, PECTIN_CS_SAMPLE, PECTIN_CS_BUFFER_READ, PECTIN_CS_BUFFER_WRITE,

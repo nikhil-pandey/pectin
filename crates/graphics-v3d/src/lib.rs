@@ -27,7 +27,10 @@ mod abi;
 #[cfg(not(test))]
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
-    pub use crate::compositor::{cover_job, create_buffer, destroy_buffer, destroy_job, has_room};
+    pub use crate::compositor::{
+        cover_job, create_buffer, destroy_buffer, destroy_job, has_room, initialize,
+        initialize_iokit, use_user_cache,
+    };
     pub use crate::compute_ffi::run_slice;
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{

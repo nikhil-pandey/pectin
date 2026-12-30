@@ -1,7 +1,10 @@
 # Metal compiler
 
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. The native caller in
-[`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock, backend allocations, submissions and diagnostics.
+[`mfcs.c`](../../graphics/compiler/mfcs.c) owns the compiler lock and diagnostics.
+[Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
+backend. A borrowed IOKit connection caches the first setup result. Rust publishes the scratch buffer before
+reporting readiness and configures the user cache only after a successful connection setup.
 
 The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, compositor and one shared V3D backend.
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second

@@ -117,6 +117,7 @@ logf_(const char *fmt, ...)
    fflush(g_log);
 }
 
+#if 0 /* The Rust compiler allocates and publishes its scratch BO directly. */
 static bool
 finish_init_locked(void)
 {
@@ -127,6 +128,7 @@ finish_init_locked(void)
    }
    return true;
 }
+#endif
 
 int
 mfcs_set_shader_cache_dir(const char *dir)
@@ -143,6 +145,7 @@ mfcs_write_cache_behind(void)
    mf_shader_cache_write_behind();
 }
 
+#if 0 /* Retain the original setup order for upstream changes. */
 struct cs_backend {
    const struct mf_backend_ops *ops;
    void *backend;
@@ -180,12 +183,46 @@ cs_setup_step(void *data, uint8_t step)
    }
    return true;
 }
+#endif
+
+static FILE *
+cs_setup_begin(const struct pectin_cs_backend *setup)
+{
+   g_inited = true;
+   if (!g_log && getenv("MFCS_LOG"))
+      g_log = fopen(getenv("MFCS_LOG"), "a");
+   g_kio_used = setup->ops == &mf_iokit_ops ? setup->backend : NULL;
+   return g_log;
+}
+
+static void
+cs_setup_publish(const struct pectin_cs_backend *setup, bool ok)
+{
+   g_ok = ok;
+   if (!setup->supplied)
+      logf_("mfcs: init conn 0x%x -> %s", setup->conn, g_ok ? "ready" : "failed");
+}
+
+static void
+cs_scratch_failed(void)
+{
+   logf_("mfcs: scratch BO allocation failed");
+}
+
+static void
+cs_cache_status(bool enabled)
+{
+   logf_("mfcs: disk cache %s", enabled ? "enabled" : "unavailable");
+}
 
 static int
-cs_initialize(struct cs_backend setup)
+cs_initialize(struct pectin_cs_backend setup)
 {
    pthread_mutex_lock(&g_lock);
-   const bool ok = pectin_cs_initialize(setup.supplied, g_inited, g_ok, &setup, cs_setup_step, &rp_pending_ops);
+   setup.device = &g_dev;
+   setup.scratch = &g_scratch;
+   const bool ok = pectin_cs_initialize(&setup, g_inited, g_ok, cs_setup_begin, cs_setup_publish,
+                                        cs_scratch_failed, cs_cache_status, &rp_pending_ops);
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
@@ -193,13 +230,13 @@ cs_initialize(struct cs_backend setup)
 int
 mfcs_init(uint32_t conn)
 {
-   return cs_initialize((struct cs_backend){.ops = &mf_iokit_ops, .backend = &g_kio, .conn = conn});
+   return cs_initialize((struct pectin_cs_backend){.ops = &mf_iokit_ops, .backend = &g_kio, .conn = conn});
 }
 
 int
 mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
 {
-   return cs_initialize((struct cs_backend){.ops = ops, .backend = backend, .supplied = true});
+   return cs_initialize((struct pectin_cs_backend){.ops = ops, .backend = backend, .supplied = true});
 }
 
 /* ---- formats -------------------------------------------------------------- */

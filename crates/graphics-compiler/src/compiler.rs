@@ -659,7 +659,7 @@ const _: () = {
 
 // The parameter UBO occupies the start of the scratch BO. Each setBytes
 // upload and the first readable zero binding start at a 256-byte boundary.
-const SCRATCH_BYTES: u32 = 64 << 10;
+pub(crate) const SCRATCH_BYTES: u32 = 64 << 10;
 const ZERO_BYTES: u32 = 4 << 10;
 
 #[repr(C)]
@@ -749,39 +749,26 @@ const _: () = {
     assert!(BufferAction::TooLarge as u32 == 4 && BufferAction::Unbound as u32 == 5);
 };
 
-#[repr(u8)]
-pub(crate) enum Setup {
-    Drain,
-    ClearShadows,
-    Begin,
-    Attach,
-    Device,
-    Scratch,
-    Ready,
-    Failed,
-    Cache,
-}
-
 // The connection entry point caches either result. Supplying an explicit
 // backend instead always drains outstanding jobs and starts a fresh device.
 pub(crate) fn initialize(
     supplied: bool,
     initialized: bool,
     ready: bool,
-    mut step: impl FnMut(Setup) -> bool,
+    reset: impl FnOnce(),
+    start: impl FnOnce() -> bool,
+    publish: impl FnOnce(bool),
+    cache: impl FnOnce(),
 ) -> bool {
-    use Setup::*;
     if supplied {
-        step(Drain);
-        step(ClearShadows);
+        reset();
     } else if initialized {
         return ready;
     }
-    step(Begin);
-    let ok = (supplied || step(Attach)) && step(Device) && step(Scratch);
-    step(if ok { Ready } else { Failed });
+    let ok = start();
+    publish(ok);
     if ok && !supplied {
-        step(Cache);
+        cache();
     }
     ok
 }

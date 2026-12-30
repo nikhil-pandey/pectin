@@ -98,16 +98,6 @@ unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool 
 }
 
 /// # Safety
-/// As for mf_iokit_open. Lend a V3D user client that stays open until
-/// mf_iokit_close, including during all outstanding operations.
-// SAFETY: Unique constructor for a borrowed connection in mfv3d_iokit.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_attach(slot: *mut Client, conn: u32, log: *mut c_void) -> bool {
-    // SAFETY: The caller lends exclusive client storage and a borrowed port.
-    unsafe { attach(slot, conn, log) }
-}
-
-/// # Safety
 /// Supply exclusive client storage, a connection borrowed until close and
 /// null or a writable FILE. Keep the environment stable during the probe.
 pub(crate) unsafe fn attach(slot: *mut Client, conn: u32, log: *mut c_void) -> bool {

@@ -641,30 +641,90 @@ unsafe fn release_variants(
     );
 }
 
+#[repr(C)]
+struct Backend {
+    ops: *const c_void,
+    backend: *mut c_void,
+    device: *mut c_void,
+    scratch: *mut *mut pectin_graphics_layout::transfer::Buffer,
+    connection: u32,
+    supplied: bool,
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Backend>() == 40 && align_of::<Backend>() == 8);
+    assert!(offset_of!(Backend, ops) == 0 && offset_of!(Backend, backend) == 8);
+    assert!(offset_of!(Backend, device) == 16 && offset_of!(Backend, scratch) == 24);
+    assert!(offset_of!(Backend, connection) == 32 && offset_of!(Backend, supplied) == 36);
+};
+
 /// # Safety
-/// Hold the compiler lock through all synchronous calls. The callback must
-/// not retain the stack context or unwind. The supplied backend and operations
-/// table must remain valid while the native device retains them.
+/// Hold the compiler lock over the device, scratch slot and old pending queue.
+/// Supply either a matching backend and immutable operations table or exclusive
+/// IOKit client storage with a borrowed connection. Keep the backend, connection
+/// and any log live while the device uses them. Callbacks must return normally
+/// without retaining the setup record or reentering the compiler.
 // SAFETY: Sole implementation of pectin_cs_initialize in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_initialize(
-    supplied: bool,
+    setup: &Backend,
     initialized: bool,
     ready: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, compiler::Setup) -> bool,
+    begin: unsafe extern "C" fn(&Backend) -> *mut c_void,
+    publish: unsafe extern "C" fn(&Backend, bool),
+    scratch_failed: unsafe extern "C" fn(),
+    cache: unsafe extern "C" fn(bool),
     queue: &pending::Ops,
 ) -> bool {
-    compiler::initialize(supplied, initialized, ready, |step| {
-        // SAFETY: The wrapper holds the compiler lock throughout setup and
-        // retains the old device until the queue and cache have been cleared.
-        let pending = unsafe { Pending::locked(queue) };
-        match step {
-            compiler::Setup::Drain => pending.drain(),
-            compiler::Setup::ClearShadows => pending.cache().clear(),
-            // SAFETY: Setup owns the context until the final status update.
-            _ => return unsafe { perform(context, step) },
-        }
-        true
-    })
+    use pectin_graphics_v3d::compiler as v3d;
+    compiler::initialize(
+        setup.supplied,
+        initialized,
+        ready,
+        || {
+            // SAFETY: The old device remains live through the drain and all
+            // shadow releases. No new work can enter under the compiler lock.
+            let pending = unsafe { Pending::locked(queue) };
+            pending.drain();
+            pending.cache().clear();
+        },
+        || {
+            // SAFETY: Begin publishes the selected client and optional log
+            // before probing. Explicit backends already own their connections.
+            let ok = unsafe {
+                let log = begin(setup);
+                if setup.supplied {
+                    v3d::initialize(setup.device, setup.ops, setup.backend)
+                } else {
+                    v3d::initialize_iokit(setup.device, setup.backend, setup.connection, log)
+                }
+            };
+            if !ok {
+                return false;
+            }
+            // SAFETY: The new device owns this mapped BO. Preserve its slot
+            // even if mapping failed, as in finish_init_locked.
+            unsafe {
+                let bo = v3d::create_buffer(
+                    setup.device,
+                    compiler::SCRATCH_BYTES,
+                    c"mfcs_scratch",
+                    true,
+                )
+                .cast::<pectin_graphics_layout::transfer::Buffer>();
+                *setup.scratch = bo;
+                if bo.is_null() || (*bo).map.is_null() {
+                    scratch_failed();
+                    return false;
+                }
+            }
+            true
+        },
+        // SAFETY: The native caller owns the status flags and diagnostic log.
+        |ok| unsafe { publish(setup, ok) },
+        // SAFETY: Only a successfully initialized borrowed device reaches
+        // this point. Its cache retains a copy of the resolved directory.
+        || unsafe { cache(v3d::use_user_cache(setup.device)) },
+    )
 }
