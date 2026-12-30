@@ -1,6 +1,8 @@
 //! DDC presence and framebuffer selection from display_hotplug.hpp.
 use crate::modes::Mode;
 
+pub mod watch;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Identity {
@@ -51,6 +53,7 @@ pub enum State {
 }
 
 #[repr(u8)]
+#[derive(PartialEq, Eq)]
 pub enum Event {
     None,
     Connect,
@@ -75,7 +78,7 @@ const REMOVE: u32 = 3;
 const RETRY_MS: u32 = 5000;
 
 impl Monitor {
-    pub fn boot(&mut self, scanout: bool, read: bool, id: Identity) {
+    pub fn boot(&mut self, scanout: bool, read: bool, id: Identity, require_probe: bool) {
         self.state = if scanout {
             State::Connected
         } else if read {
@@ -86,7 +89,12 @@ impl Monitor {
         self.ddc_seen = read;
         self.id = id;
         self.pending = id;
-        self.ok_streak = if read { CONFIRM } else { 0 };
+        // A primary already running from a mailbox EDID needs fresh confirmations.
+        self.ok_streak = if read && !(scanout && require_probe) {
+            CONFIRM
+        } else {
+            0
+        };
         self.fail_streak = 0;
         self.since_retry_ms = 0;
     }

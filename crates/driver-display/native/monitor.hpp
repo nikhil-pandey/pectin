@@ -23,6 +23,32 @@ struct Mode {
 };
 enum class State : uint8_t;
 enum class Event : uint8_t;
+struct Schedule {
+    uint32_t interval_ms;
+    uint8_t ports[2], count;
+    bool stand_in;
+};
+struct Connector {
+    Mode desktop;
+    uint32_t port, elapsed_ms, edid_len;
+    bool secondary, from_ddc, has_edid;
+};
+struct Observation {
+    EdidId id;
+    Event event;
+    uint8_t id_port;
+    bool stand_in, confirm_base;
+};
+static_assert(sizeof(Schedule) == 8 && alignof(Schedule) == 4);
+static_assert(offsetof(Schedule, ports) == 4 && offsetof(Schedule, count) == 6 && offsetof(Schedule, stand_in) == 7);
+static_assert(sizeof(Connector) == 24 && alignof(Connector) == 4);
+static_assert(offsetof(Connector, port) == 8 && offsetof(Connector, elapsed_ms) == 12);
+static_assert(offsetof(Connector, edid_len) == 16 && offsetof(Connector, secondary) == 20);
+static_assert(offsetof(Connector, from_ddc) == 21 && offsetof(Connector, has_edid) == 22);
+static_assert(sizeof(Observation) == 16 && alignof(Observation) == 1);
+static_assert(offsetof(Observation, event) == 12 && offsetof(Observation, id_port) == 13);
+static_assert(offsetof(Observation, stand_in) == 14 && offsetof(Observation, confirm_base) == 15);
+
 enum class Notification : uint8_t { reject, ignore, disarm, not_ready, arm };
 enum class ClientRequest : uint8_t { find, find_or_add, register_port, remove };
 enum class ClientAction : uint8_t { missing, found, add, reject, disarm_hotplug, disarm_vsync };
@@ -37,11 +63,14 @@ extern "C" {
 int32_t pectin_display_port(uint32_t) noexcept;
 bool pectin_display_connected_at_boot(bool, uint32_t) noexcept;
 EdidId pectin_display_identity(const uint8_t *, uint32_t) noexcept;
-void pectin_display_boot(Monitor *, bool, bool, EdidId) noexcept;
+void pectin_display_boot(Monitor *, bool, bool, EdidId, bool require_probe = false) noexcept;
 void pectin_display_report(Monitor *, State, EdidId) noexcept;
 void pectin_display_first_edid_failed(Monitor *) noexcept;
 Event pectin_display_probe(Monitor *, bool, EdidId, uint32_t) noexcept;
-bool pectin_display_settled(const Monitor *) noexcept;
+Schedule pectin_display_schedule(const Monitor *, const Monitor *peer = nullptr, bool irq = false,
+                                 uint32_t last = 0, bool known = false) noexcept;
+Observation pectin_display_connector(Monitor *, const Connector *, const uint8_t *head,
+                                     const uint8_t *addon) noexcept;
 uint32_t pectin_display_candidates(Mode, Mode, Mode *) noexcept;
 bool pectin_display_needs_scanout(bool, Mode, Mode) noexcept;
 uint64_t pectin_display_frame_ticks(uint64_t, uint32_t, uint32_t) noexcept;

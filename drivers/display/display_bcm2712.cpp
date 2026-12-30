@@ -4156,10 +4156,16 @@ void hp_log_id(const char *what, uint32_t port, const hotplug::EdidId &id) noexc
 /* Before the first successful full DDC read, a firmware-driven monitor can acquire EDID
  * only from its known connector. Otherwise probe the last port first. */
 bool hp_probe(hotplug::EdidId &id, uint32_t &port, uint32_t st_out[2]) noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+    const auto plan = hotplug::pectin_display_schedule(&g_mon, nullptr, false, g_hp_port, g_hp_boot_port_known);
+    for (uint32_t k = 0; k < plan.count; ++k) {
+        const uint32_t p = plan.ports[k];
+#else
     const bool first_edid_on_known_port = g_hp_boot_port_known && g_mon.awaiting_first_edid();
     const uint32_t port_count = first_edid_on_known_port ? 1u : 2u;
     for (uint32_t k = 0; k < port_count; ++k) {
         const uint32_t p = (g_hp_port + k) & 1u;
+#endif
         uint8_t head[32];
         uint32_t st = 0u;
         const mbox::DdcProbe r = mbox::probe_ddc(p, head, &st);
@@ -4503,6 +4509,7 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
     return true;
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 // With no monitor here, the one on the add-on's card stands in for it: this port runs at its size with nothing
 // plugged in. Not when the desktop has that size already, so that pulling a cable changes nothing.
 [[gnu::cold, clang::minsize]] bool addon_stands_in(const DisplayState &d, const hotplug::Monitor &monitor) noexcept {
@@ -4510,12 +4517,28 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
     if (d.secondary || !e || !d.fb_dram || !addon_watching() || !hdmi_kms::is_supported()) return false;
     return monitor.stand_in() || hotplug::edid_width(e) != d.fb.width || hotplug::edid_height(e) != d.fb.height;
 }
+#endif
 
 [[gnu::cold, clang::minsize]] void poll_dual_connector(DisplayState &d, hotplug::Monitor &monitor, uint32_t interval) noexcept {
     DisplayChange admission(d);
     if (!admission.owned || d.blocked()) return;
     uint8_t head[32];
     const bool present = mbox::probe_ddc(d.port, head) == mbox::DdcProbe::kEdid;
+#ifdef PECTIN_RUST_DISPLAY
+    const uint8_t *addon = nullptr;
+    hotplug::Mode desktop{};
+    if (!present && !d.secondary && g_addon_edid && d.fb_dram && addon_watching() && hdmi_kms::is_supported()) {
+        addon = g_addon_edid;
+        desktop = {d.fb.width, d.fb.height};
+    }
+    const hotplug::Connector input{desktop, d.port, interval, d.edid_len, d.secondary, g_edid_from_ddc, d.has_edid};
+    const auto observation = hotplug::pectin_display_connector(&monitor, &input, present ? head : nullptr, addon);
+    const auto id = observation.id;
+    auto event = observation.event;
+    const uint32_t id_port = observation.id_port;
+    const bool stand_in = observation.stand_in;
+    const bool confirm_base = observation.confirm_base;
+#else
     const bool stand_in = !present && addon_stands_in(d, monitor);
     const uint32_t id_port = d.port + (stand_in ? hotplug::kStandInPorts : 0u);
     const auto id = present || stand_in ? hotplug::edid_id_from(stand_in ? g_addon_edid : head, id_port) : hotplug::EdidId{};
@@ -4524,6 +4547,7 @@ enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
                               !g_edid_from_ddc && d.has_edid && d.edid_len == 128u &&
                               monitor.state == hotplug::State::kConnected &&
                               monitor.ok_streak >= hotplug::Monitor::kConnectConfirm;
+#endif
     if (event == hotplug::Event::kNone && !confirm_base) return;
     auto *service = static_cast<IOService *>(d.mfb_instance);
     uint8_t raw[256];
@@ -4703,16 +4727,14 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
     return dt_ms ? static_cast<uint32_t>(dt_ms) : 1u;
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    return hotplug::pectin_display_settled(&m);
-#else
     if (m.state == hotplug::State::kNoScanout) return false;
     if (m.fail_streak != 0u) return false;
     if (m.state == hotplug::State::kAbsent && m.ok_streak != 0u) return false;
     return m.ok_streak != 1u; // another monitor, seen once
-#endif
 }
+#endif
 
 [[gnu::cold, clang::minsize]] void hp_thread(void *) noexcept {
     setup_hdmi_hpd_irq();
@@ -4724,12 +4746,19 @@ bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
     hotplug::Monitor per_port[2];
     bool dual_started = false;
     for (;;) {
+#ifdef PECTIN_RUST_DISPLAY
+        const auto plan = hotplug::pectin_display_schedule(dual_started ? &per_port[0] : &g_mon,
+                                                           dual_started ? &per_port[1] : nullptr,
+                                                           g_hpd_irq_enabled);
+        const uint32_t interval = plan.interval_ms;
+#else
         const bool settled = dual_started
             ? (hp_monitor_settled(per_port[0]) && hp_monitor_settled(per_port[1]))
             : hp_monitor_settled(g_mon);
         const uint32_t interval = (g_hpd_irq_enabled && settled)
             ? 15000u
             : (dual_started ? hotplug::Monitor::kPollAbsentMs : g_mon.poll_interval_ms());
+#endif
         const uint32_t elapsed = hp_sleep_or_hpd(interval);
         DisplayWatchGuard guard;
         if (g_notify_lock) {
@@ -4741,6 +4770,12 @@ bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
             if (!dual_started) {
                 const bool pri_conn = __atomic_load_n(&g_primary.digital_out_state, __ATOMIC_ACQUIRE) != 0u;
                 const bool sec_conn = __atomic_load_n(&g_secondary.digital_out_state, __ATOMIC_ACQUIRE) != 0u;
+#ifdef PECTIN_RUST_DISPLAY
+                hotplug::pectin_display_boot(
+                    &per_port[g_primary.port], pri_conn, g_primary.has_edid,
+                    g_primary.has_edid ? hotplug::edid_id_from(g_primary.edid_raw, g_primary.port) : hotplug::EdidId{},
+                    !g_edid_from_ddc);
+#else
                 per_port[g_primary.port].boot(
                     pri_conn, g_primary.has_edid,
                     g_primary.has_edid ? hotplug::edid_id_from(g_primary.edid_raw, g_primary.port) : hotplug::EdidId{});
@@ -4748,6 +4783,7 @@ bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
                     // Require fresh confirmations before acquiring the first direct record.
                     per_port[g_primary.port].ok_streak = 0u;
                 }
+#endif
                 per_port[g_secondary.port].boot(
                     sec_conn, g_secondary.has_edid,
                     g_secondary.has_edid ? hotplug::edid_id_from(g_secondary.edid_raw, g_secondary.port) : hotplug::EdidId{});

@@ -205,6 +205,14 @@ fn edid_id() {
     assert!(Identity::default() == Identity::default());
     assert!(id_of(2) != Identity::default());
 
+    // The add-on timing from test_stand_in in hotplug_host_test.cpp.
+    let mut addon = [0; 128];
+    addon[..18].copy_from_slice(&head(0x5b11, 7));
+    addon[54..62].copy_from_slice(&[0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50]);
+    let size = crate::hotplug::watch::desktop_size(&addon);
+    assert_eq!(size.width, 2560);
+    assert_eq!(size.height, 1440);
+
     display_id();
 }
 

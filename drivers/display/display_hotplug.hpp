@@ -73,9 +73,11 @@ inline EdidId edid_id_from(const uint8_t *edid32, uint32_t port) noexcept {
  * moved here, is then another one. */
 inline constexpr uint32_t kStandInPorts = 2u;
 
+#ifndef PECTIN_RUST_DISPLAY
 /* Size of the first detailed timing. */
 inline uint32_t edid_width(const uint8_t *edid) noexcept { return edid[56] | (edid[58] & 0xf0u) << 4; }
 inline uint32_t edid_height(const uint8_t *edid) noexcept { return edid[59] | (edid[61] & 0xf0u) << 4; }
+#endif
 
 inline bool same_id(const EdidId &a, const EdidId &b) noexcept {
     if (a.valid != b.valid) return false;
@@ -165,7 +167,11 @@ struct Monitor {
     }
 
     uint32_t poll_interval_ms() const noexcept {
+#ifdef PECTIN_RUST_DISPLAY
+        return pectin_display_schedule(this).interval_ms;
+#else
         return (state == State::kConnected) ? kPollConnectedMs : kPollAbsentMs;
+#endif
     }
 
     /* One DDC probe result. `answered` = EDID header read; `seen` = its identity. */
@@ -255,11 +261,19 @@ struct Monitor {
 #endif
     }
 
+#ifdef PECTIN_RUST_DISPLAY
+    bool stand_in() const noexcept { return pectin_display_schedule(this).stand_in; }
+
+    bool awaiting_first_edid() const noexcept {
+        return pectin_display_schedule(this, nullptr, false, 0, true).count == 1u;
+    }
+#else
     bool stand_in() const noexcept { return id.valid && id.port >= kStandInPorts; }
 
     bool awaiting_first_edid() const noexcept {
         return state == State::kConnected && !id.valid;
     }
+#endif
 
     /* Scanout is up for the monitor `now_id` and macOS was told so. */
     void connected(const EdidId &now_id) noexcept {

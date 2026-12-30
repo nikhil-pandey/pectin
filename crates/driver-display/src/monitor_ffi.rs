@@ -4,6 +4,7 @@
     reason = "C linkage, fixed native arrays and the kernel panic trap"
 )]
 
+use crate::hotplug::watch::{Connector, Observation, Schedule};
 use crate::hotplug::{
     self, ClientAction, ClientPlan, ClientRequest, Event, Identity, Monitor, Notification, State,
 };
@@ -34,6 +35,19 @@ const _: () = {
     assert!(ClientAction::DisarmHotplug as u8 == 4 && ClientAction::DisarmVsync as u8 == 5);
     assert!(size_of::<Identity>() == 12 && align_of::<Identity>() == 1);
     assert!(offset_of!(Identity, valid) == 10 && offset_of!(Identity, port) == 11);
+    assert!(size_of::<Schedule>() == 8 && align_of::<Schedule>() == 4);
+    assert!(
+        offset_of!(Schedule, ports) == 4
+            && offset_of!(Schedule, count) == 6
+            && offset_of!(Schedule, stand_in) == 7
+    );
+    assert!(size_of::<Connector>() == 24 && align_of::<Connector>() == 4);
+    assert!(offset_of!(Connector, port) == 8 && offset_of!(Connector, elapsed_ms) == 12);
+    assert!(offset_of!(Connector, edid_len) == 16 && offset_of!(Connector, secondary) == 20);
+    assert!(offset_of!(Connector, from_ddc) == 21 && offset_of!(Connector, has_edid) == 22);
+    assert!(size_of::<Observation>() == 16 && align_of::<Observation>() == 1);
+    assert!(offset_of!(Observation, event) == 12 && offset_of!(Observation, id_port) == 13);
+    assert!(offset_of!(Observation, stand_in) == 14 && offset_of!(Observation, confirm_base) == 15);
     assert!(size_of::<Monitor>() == 40 && align_of::<Monitor>() == 4);
     assert!(offset_of!(Monitor, ddc_seen) == 1 && offset_of!(Monitor, id) == 2);
     assert!(offset_of!(Monitor, pending) == 14 && offset_of!(Monitor, ok_streak) == 28);
@@ -108,8 +122,9 @@ pub extern "C" fn pectin_display_boot(
     scanout: bool,
     read: bool,
     id: Identity,
+    require_probe: bool,
 ) {
-    monitor.boot(scanout, read, id)
+    monitor.boot(scanout, read, id, require_probe)
 }
 
 // SAFETY: The thread supplies one of the three State values and a copied identity.
@@ -135,10 +150,30 @@ pub extern "C" fn pectin_display_probe(
     monitor.probe(answered, id, elapsed)
 }
 
-// SAFETY: No other thread updates this monitor during the read.
+// SAFETY: The monitor thread alone updates its initialized monitor records.
+// Only the returned values survive the subsequent sleep or bus operations.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_settled(monitor: &Monitor) -> bool {
-    monitor.settled()
+pub extern "C" fn pectin_display_schedule(
+    monitor: &Monitor,
+    peer: Option<&Monitor>,
+    irq: bool,
+    last: u32,
+    known: bool,
+) -> Schedule {
+    monitor.schedule(peer, irq, last, known)
+}
+
+// SAFETY: poll_dual_connector lends its exclusive monitor, a separate stack
+// record and optional initialized EDID bytes. DisplayWatchGuard protects the
+// add-on block. The display change admission remains held throughout the call.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_connector(
+    monitor: &mut Monitor,
+    input: &Connector,
+    head: Option<&[u8; 18]>,
+    addon: Option<&[u8; 128]>,
+) -> Observation {
+    monitor.connector(input, head, addon)
 }
 
 // SAFETY: The caller supplies four writable mode slots. Initialize only the used prefix.
