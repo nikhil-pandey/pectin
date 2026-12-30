@@ -2,12 +2,15 @@
 //! lock. Native storage remains valid until the corresponding release.
 //! No table or entry borrow spans a device operation.
 
-use crate::pass::Texture;
+use crate::pass::{COUNTERS, MAX_COUNTERS, Texture};
+use crate::pass_ffi::wrappers::Wrappers;
 use crate::shadow::cache::{self, Entry, Release};
 use crate::shadow::{self, BufferPool, CAPACITY, Key, MipStore, POOL_CAPACITY, Removals, Slot};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
+use pectin_graphics_layout::transfer::Buffer as Bo;
+use pectin_graphics_v3d::compiler as v3d;
 
 type Buffer = *mut c_void;
 
@@ -19,12 +22,9 @@ pub(crate) struct Ops {
     pool: *mut [Buffer; POOL_CAPACITY],
     pooled: *mut u32,
     ready: *const bool,
-    snapshot: unsafe extern "C" fn() -> BufferPool,
-    remove_buffer: unsafe extern "C" fn(u32) -> Buffer,
-    size: unsafe extern "C" fn(Buffer) -> u32,
-    destroy: unsafe extern "C" fn(Buffer),
+    device: *mut c_void,
     buffer: unsafe extern "C" fn(*mut Entry) -> Buffer,
-    free_entry: unsafe extern "C" fn(*mut Entry),
+    free: unsafe extern "C" fn(*mut c_void),
     slots: unsafe extern "C" fn(*mut Slot),
 }
 
@@ -49,14 +49,12 @@ pub(crate) struct Hold {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, entries) == 0 && offset_of!(Ops, count) == 8);
     assert!(offset_of!(Ops, bytes) == 16 && offset_of!(Ops, pool) == 24);
     assert!(offset_of!(Ops, pooled) == 32 && offset_of!(Ops, ready) == 40);
-    assert!(offset_of!(Ops, snapshot) == 48 && offset_of!(Ops, remove_buffer) == 56);
-    assert!(offset_of!(Ops, size) == 64 && offset_of!(Ops, destroy) == 72);
-    assert!(offset_of!(Ops, buffer) == 80 && offset_of!(Ops, free_entry) == 88);
-    assert!(offset_of!(Ops, slots) == 96);
+    assert!(offset_of!(Ops, device) == 48 && offset_of!(Ops, buffer) == 56);
+    assert!(offset_of!(Ops, free) == 64 && offset_of!(Ops, slots) == 72);
     assert!(size_of::<Mip>() == 176 && align_of::<Mip>() == 8);
     assert!(offset_of!(Mip, store) == 0 && offset_of!(Mip, root) == 160);
     assert!(offset_of!(Mip, format) == 168 && offset_of!(Mip, handle) == 172);
@@ -112,11 +110,41 @@ impl<'a> Cache<'a> {
         }
     }
 
+    pub(crate) fn snapshot(self) -> BufferPool {
+        // SAFETY: The compiler lock protects the initialized prefix and
+        // all of its retained device allocations.
+        unsafe {
+            let mut pool = BufferPool {
+                count: *self.0.pooled,
+                ..BufferPool::default()
+            };
+            for (i, size) in pool.size[..pool.count as usize].iter_mut().enumerate() {
+                let bo = (*self.0.pool)[i].cast::<Bo>();
+                *size = (*bo).size;
+                if !(*bo).map.is_null() {
+                    pool.mapped |= 1 << i;
+                }
+            }
+            pool
+        }
+    }
+
+    fn remove_buffer(self, index: usize) -> Buffer {
+        // SAFETY: Only the locked owner may compact the active prefix.
+        // Relinquish its last slot before any backend release can run.
+        unsafe {
+            let pool = &mut *self.0.pool;
+            let count = *self.0.pooled as usize;
+            let buffer = pool[index];
+            pool.copy_within(index + 1..count, index);
+            pool[count - 1] = ptr::null_mut();
+            *self.0.pooled -= 1;
+            buffer
+        }
+    }
+
     pub(crate) fn best(self, bytes: u32) -> u32 {
-        // SAFETY: The native table is stable until acquisition.
-        unsafe { (self.0.snapshot)() }
-            .take(bytes, false)
-            .unwrap_or(u32::MAX)
+        self.snapshot().take(bytes, false).unwrap_or(u32::MAX)
     }
 
     /// # Safety
@@ -126,16 +154,15 @@ impl<'a> Cache<'a> {
             return;
         }
         // SAFETY: Inspect the initialized pool and the transferred buffer.
-        let (pool, bytes) = unsafe { ((self.0.snapshot)(), (self.0.size)(buffer)) };
+        let (pool, bytes) = unsafe { (self.snapshot(), (*buffer.cast::<Bo>()).size) };
         let Some(evict) = pool.give(bytes) else {
             // SAFETY: The buffer exceeds the reuse limit and is unowned.
-            unsafe { (self.0.destroy)(buffer) };
+            unsafe { v3d::destroy_buffer(self.0.device, buffer) };
             return;
         };
         for _ in 0..evict {
-            // SAFETY: The plan removes a live prefix in FIFO order. Native
-            // removal compacts the pool before each destruction.
-            unsafe { (self.0.destroy)((self.0.remove_buffer)(0)) };
+            // SAFETY: The plan removes a live prefix in FIFO order.
+            unsafe { v3d::destroy_buffer(self.0.device, self.remove_buffer(0)) };
         }
         // SAFETY: The plan reserves one slot at the end of the live prefix.
         unsafe {
@@ -156,7 +183,7 @@ impl<'a> Cache<'a> {
         // freeing the allocation holding the native surface.
         unsafe {
             self.give((self.0.buffer)(entry));
-            (self.0.free_entry)(entry);
+            (self.0.free)(entry.cast());
         }
     }
 
@@ -170,7 +197,7 @@ impl<'a> Cache<'a> {
         let buffer = unsafe { (self.0.buffer)(entry) };
         if !buffer.is_null() {
             // SAFETY: The current entry remains counted until compaction.
-            let bytes = unsafe { (self.0.size)(buffer) };
+            let bytes = unsafe { (*buffer.cast::<Bo>()).size };
             // SAFETY: The byte total is exclusive under the lock.
             unsafe { *self.0.bytes = (*self.0.bytes).wrapping_sub(u64::from(bytes)) };
         }
@@ -264,7 +291,7 @@ impl<'a> Cache<'a> {
         // through the clear. Skip device calls if initialization failed.
         if !buffer.is_null() && unsafe { *self.0.ready } {
             // SAFETY: The buffer has no readers and is being discarded.
-            unsafe { (self.0.destroy)(buffer) };
+            unsafe { v3d::destroy_buffer(self.0.device, buffer) };
         }
     }
 
@@ -279,7 +306,7 @@ impl<'a> Cache<'a> {
                 // SAFETY: This is the final owner of both allocations.
                 unsafe {
                     self.discard((self.0.buffer)(entry));
-                    (self.0.free_entry)(entry);
+                    (self.0.free)(entry.cast());
                 }
             }
             // SAFETY: No compaction occurs during clear.
@@ -312,6 +339,11 @@ struct Buffers {
     scratch: [Buffer; 2],
     arena: *const Buffer,
     count: u32,
+    job: *mut c_void,
+    visibility: *const [Buffer; MAX_COUNTERS / COUNTERS],
+    modes: *mut c_void,
+    pool: *mut c_void,
+    wrappers: *mut c_void,
 }
 
 #[repr(C)]
@@ -321,18 +353,22 @@ pub(crate) struct PassOps {
     count: unsafe extern "C" fn(*mut c_void) -> u32,
     shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
     reset: unsafe extern "C" fn(*mut c_void),
-    put_pool: unsafe extern "C" fn(*mut c_void),
-    finish: unsafe extern "C" fn(*mut c_void),
+    pools: *const [*mut c_void; 16],
+    busy: *mut [bool; 16],
 }
 
 const _: () = {
-    assert!(size_of::<Buffers>() == 32 && align_of::<Buffers>() == 8);
+    assert!(size_of::<Buffers>() == 72 && align_of::<Buffers>() == 8);
+    assert!(offset_of!(Buffers, scratch) == 0 && MAX_COUNTERS / COUNTERS == 32);
     assert!(offset_of!(Buffers, arena) == 16 && offset_of!(Buffers, count) == 24);
+    assert!(offset_of!(Buffers, job) == 32 && offset_of!(Buffers, visibility) == 40);
+    assert!(offset_of!(Buffers, modes) == 48 && offset_of!(Buffers, pool) == 56);
+    assert!(offset_of!(Buffers, wrappers) == 64);
     assert!(size_of::<PassOps>() == 56 && align_of::<PassOps>() == 8);
     assert!(offset_of!(PassOps, cache) == 0 && offset_of!(PassOps, start) == 8);
     assert!(offset_of!(PassOps, count) == 16 && offset_of!(PassOps, shadow) == 24);
-    assert!(offset_of!(PassOps, reset) == 32 && offset_of!(PassOps, put_pool) == 40);
-    assert!(offset_of!(PassOps, finish) == 48);
+    assert!(offset_of!(PassOps, reset) == 32 && offset_of!(PassOps, pools) == 40);
+    assert!(offset_of!(PassOps, busy) == 48);
 };
 
 impl PassOps {
@@ -359,26 +395,49 @@ impl PassOps {
 
     /// # Safety
     /// Transfer the locked pass after cancellation, completion or dequeue.
-    /// No callback may retain pass storage after finish.
+    /// No callbacks may retain pass storage or pending work. A failed
+    /// setup leaves unused slots zeroed and every owned allocation live.
     pub(crate) unsafe fn release(&self, pass: *mut c_void) {
-        // SAFETY: Job and visibility destruction leave scratch, shadows,
-        // the job pool and upload arenas alive until their separate release.
+        // SAFETY: The release projection only lends fields of the locked pass.
         let (cache, buffers) = unsafe { (self.cache(), (self.start)(pass)) };
+        // SAFETY: The pass exclusively owns its retired job and all non-null
+        // visibility buffers. Each release sees the original device.
+        unsafe {
+            v3d::destroy_job(buffers.job);
+            for index in 0..MAX_COUNTERS / COUNTERS {
+                let buffer = (*buffers.visibility)[index];
+                if !buffer.is_null() {
+                    v3d::destroy_buffer(self.cache.device, buffer);
+                }
+            }
+            (self.cache.free)(buffers.modes);
+        }
         for buffer in buffers.scratch {
             // SAFETY: Each non-null scratch BO belongs to this pass.
             unsafe { cache.give(buffer) };
         }
-        // SAFETY: The job pool remains checked out through shadow release.
-        unsafe {
-            self.release_shadows(pass);
-            (self.put_pool)(pass);
+        // SAFETY: The pass still owns its shadow prefix and its pool slot.
+        unsafe { self.release_shadows(pass) };
+        if !buffers.pool.is_null() {
+            // SAFETY: The two disjoint tables are locked. A released pool
+            // retains its backing allocations until another reservation.
+            unsafe {
+                for (i, &pool) in (&*self.pools).iter().enumerate() {
+                    if pool == buffers.pool {
+                        (*self.busy)[i] = false;
+                    }
+                }
+            }
         }
         for index in 0..buffers.count as usize {
             // SAFETY: The pass retains its initialized upload arena prefix.
             unsafe { cache.give(*buffers.arena.add(index)) };
         }
         // SAFETY: Only wrappers and the pass itself still need freeing.
-        unsafe { (self.finish)(pass) };
+        unsafe {
+            Wrappers::release(buffers.wrappers, self.cache.free);
+            (self.cache.free)(pass);
+        }
     }
 }
 

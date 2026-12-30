@@ -144,7 +144,7 @@ struct pectin_shadow_selection {
 /* Hold g_lock throughout each operation. The disjoint tables and counters
  * stay live and exclusive. Each active entry owns a native surface and
  * initialized metadata. Each pooled BO has a single owner. The callbacks
- * project native state, compact the BO pool or free transferred allocations.
+ * project native surfaces and free transferred C allocations.
  * No callback retains a borrow or changes either table independently. */
 struct pectin_cache_ops {
    struct shadow_cache_ent *(*entries)[RP_SHADOW_CACHE_MAX];
@@ -153,12 +153,9 @@ struct pectin_cache_ops {
    struct mf_bo *(*pool)[RP_BO_POOL_MAX];
    uint32_t *pooled;
    const bool *ready;
-   struct pectin_bo_pool (*snapshot)(void);
-   struct mf_bo *(*remove_buffer)(uint32_t index);
-   uint32_t (*size)(struct mf_bo *);
-   void (*destroy)(struct mf_bo *);
+   struct mf_device *device;
    struct mf_bo *(*buffer)(struct shadow_cache_ent *);
-   void (*free_entry)(struct shadow_cache_ent *);
+   void (*free)(void *);
    void (*slots)(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX]);
 };
 struct pectin_cache_mip {
@@ -173,14 +170,13 @@ struct pectin_shadow_hold {
    struct shadow_cache_ent **entry;
    struct mf_bo **buffer;
 };
-_Static_assert(sizeof(struct pectin_cache_ops) == 104 && _Alignof(struct pectin_cache_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_cache_ops) == 80 && _Alignof(struct pectin_cache_ops) == 8 &&
                offsetof(struct pectin_cache_ops, entries) == 0 && offsetof(struct pectin_cache_ops, count) == 8 &&
                offsetof(struct pectin_cache_ops, bytes) == 16 && offsetof(struct pectin_cache_ops, pool) == 24 &&
                offsetof(struct pectin_cache_ops, pooled) == 32 && offsetof(struct pectin_cache_ops, ready) == 40 &&
-               offsetof(struct pectin_cache_ops, snapshot) == 48 && offsetof(struct pectin_cache_ops, remove_buffer) == 56 &&
-               offsetof(struct pectin_cache_ops, size) == 64 && offsetof(struct pectin_cache_ops, destroy) == 72 &&
-               offsetof(struct pectin_cache_ops, buffer) == 80 && offsetof(struct pectin_cache_ops, free_entry) == 88 &&
-               offsetof(struct pectin_cache_ops, slots) == 96, "pectin_cache_ops");
+               offsetof(struct pectin_cache_ops, device) == 48 && offsetof(struct pectin_cache_ops, buffer) == 56 &&
+               offsetof(struct pectin_cache_ops, free) == 64 && offsetof(struct pectin_cache_ops, slots) == 72,
+               "pectin_cache_ops");
 _Static_assert(sizeof(struct pectin_cache_mip) == 176 && _Alignof(struct pectin_cache_mip) == 8 &&
                offsetof(struct pectin_cache_mip, store) == 0 && offsetof(struct pectin_cache_mip, root) == 160 &&
                offsetof(struct pectin_cache_mip, format) == 168 && offsetof(struct pectin_cache_mip, handle) == 172,
@@ -191,13 +187,18 @@ _Static_assert(sizeof(struct pectin_shadow_hold) == 16 && offsetof(struct pectin
                "pectin_shadow_hold");
 void pectin_cache_invalidate(const struct pectin_cache_ops *ops, uint32_t handle, uint32_t sid);
 
-/* Pass release consumes an unqueued job under the same lock. Start destroys
- * command and visibility storage. Keep all remaining pass fields alive until
- * finish. Each shadow owns one pin or uncached BO through reset. */
+/* Pass release consumes an unqueued job under the same lock. Start lends
+ * stationary fields until Rust releases the pass. Each shadow owns one pin
+ * or uncached BO through reset. Unused pointer slots are null. */
 struct pectin_pass_buffers {
    struct mf_bo *scratch[2];
    struct mf_bo *const *arena;
    uint32_t count;
+   struct mf_job *job;
+   struct mf_bo *const *visibility;
+   void *modes;
+   struct mf_job_pool *pool;
+   void *wrappers;
 };
 struct pectin_pass_storage {
    const struct pectin_cache_ops *cache;
@@ -205,17 +206,20 @@ struct pectin_pass_storage {
    uint32_t (*count)(void *);
    struct pectin_shadow_hold (*shadow)(void *, uint32_t);
    void (*reset)(void *);
-   void (*put_pool)(void *);
-   void (*finish)(void *);
+   struct mf_job_pool *const *pools;
+   bool *busy;
 };
-_Static_assert(sizeof(struct pectin_pass_buffers) == 32 && _Alignof(struct pectin_pass_buffers) == 8 &&
-               offsetof(struct pectin_pass_buffers, arena) == 16 && offsetof(struct pectin_pass_buffers, count) == 24,
+_Static_assert(sizeof(struct pectin_pass_buffers) == 72 && _Alignof(struct pectin_pass_buffers) == 8 &&
+               offsetof(struct pectin_pass_buffers, scratch) == 0 && offsetof(struct pectin_pass_buffers, arena) == 16 &&
+               offsetof(struct pectin_pass_buffers, count) == 24 && offsetof(struct pectin_pass_buffers, job) == 32 &&
+               offsetof(struct pectin_pass_buffers, visibility) == 40 && offsetof(struct pectin_pass_buffers, modes) == 48 &&
+               offsetof(struct pectin_pass_buffers, pool) == 56 && offsetof(struct pectin_pass_buffers, wrappers) == 64,
                "pectin_pass_buffers");
 _Static_assert(sizeof(struct pectin_pass_storage) == 56 && _Alignof(struct pectin_pass_storage) == 8 &&
                offsetof(struct pectin_pass_storage, cache) == 0 && offsetof(struct pectin_pass_storage, start) == 8 &&
                offsetof(struct pectin_pass_storage, count) == 16 && offsetof(struct pectin_pass_storage, shadow) == 24 &&
-               offsetof(struct pectin_pass_storage, reset) == 32 && offsetof(struct pectin_pass_storage, put_pool) == 40 &&
-               offsetof(struct pectin_pass_storage, finish) == 48, "pectin_pass_storage");
+               offsetof(struct pectin_pass_storage, reset) == 32 && offsetof(struct pectin_pass_storage, pools) == 40 &&
+               offsetof(struct pectin_pass_storage, busy) == 48, "pectin_pass_storage");
 void pectin_release_pass(const struct pectin_pass_storage *ops, void *pass);
 
 /* Hold g_lock throughout acquisition. The active table prefix contains

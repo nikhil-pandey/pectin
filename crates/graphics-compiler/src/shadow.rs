@@ -77,10 +77,11 @@ const _: () = {
 };
 
 #[repr(C)]
+#[derive(Default)]
 pub struct BufferPool {
-    size: [u32; POOL_CAPACITY],
-    count: u32,
-    mapped: u32,
+    pub(crate) size: [u32; POOL_CAPACITY],
+    pub(crate) count: u32,
+    pub(crate) mapped: u32,
 }
 
 impl BufferPool {

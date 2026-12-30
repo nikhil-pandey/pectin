@@ -5556,6 +5556,7 @@ rp_pool_reserve(struct pectin_pool_plan plan)
    return g_rp_pools[pick];
 }
 
+#if 0 /* Rust returns the pool after releasing all shadow pins. */
 static void
 rp_pool_put(struct mf_job_pool *pool)
 {
@@ -5563,6 +5564,7 @@ rp_pool_put(struct mf_job_pool *pool)
       if (g_rp_pools[i] == pool)
          g_rp_pool_busy[i] = false;
 }
+#endif
 
 /* Reusable BO pool for mfrp transient buffers (mfrp_tex shadows, mfrp_upload arenas, mfrp_zs)
  * to eliminate per-pass kernel BO alloc / zero-fill / dc civac / V3D MMU map+unmap churn.
@@ -5748,6 +5750,7 @@ shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_tex
 }
 #endif
 
+#if 0 /* The locked cache accesses V3D buffers directly. */
 static uint32_t
 rp_buffer_size(struct mf_bo *bo)
 {
@@ -5759,6 +5762,7 @@ rp_buffer_destroy(struct mf_bo *bo)
 {
    mf_bo_destroy(&g_dev, bo);
 }
+#endif
 
 static struct mf_bo *
 shadow_buffer(struct shadow_cache_ent *entry)
@@ -5766,18 +5770,10 @@ shadow_buffer(struct shadow_cache_ent *entry)
    return entry->dst.bo;
 }
 
-static void
-shadow_free_entry(struct shadow_cache_ent *entry)
-{
-   free(entry);
-}
-
 static const struct pectin_cache_ops rp_cache_ops = {
    .entries = &g_shadow_cache, .count = &g_shadow_cache_n, .bytes = &g_shadow_cache_bytes,
    .pool = &g_rp_bo_pool, .pooled = &g_rp_bo_pool_n, .ready = &g_ok,
-   .snapshot = rp_bo_pool_locked, .remove_buffer = rp_bo_remove_locked,
-   .size = rp_buffer_size, .destroy = rp_buffer_destroy, .buffer = shadow_buffer,
-   .free_entry = shadow_free_entry, .slots = shadow_cache_slots_locked,
+   .device = &g_dev, .buffer = shadow_buffer, .free = free, .slots = shadow_cache_slots_locked,
 };
 
 static void
@@ -6378,12 +6374,20 @@ static struct pectin_pass_buffers
 rp_release_start(void *data)
 {
    struct mfrp_pass *ps = data;
+#if 0 /* Rust releases the job and visibility allocations before scratch. */
    mf_job_destroy(&ps->job);
    for (unsigned i = 0; i < ARRAY_SIZE(ps->vis_bo); ++i)
       if (ps->vis_bo[i])
          mf_bo_destroy(&g_dev, ps->vis_bo[i]);
    free(ps->vis_mode);
    return (struct pectin_pass_buffers){{ps->zs_scratch[0], ps->zs_scratch[1]}, ps->arena, ps->narena};
+#else
+   _Static_assert(ARRAY_SIZE(ps->vis_bo) == 32 && RP_MAX_POOLS == 16, "Rust pass release tables");
+   return (struct pectin_pass_buffers){
+      .scratch = {ps->zs_scratch[0], ps->zs_scratch[1]}, .arena = ps->arena, .count = ps->narena,
+      .job = &ps->job, .visibility = ps->vis_bo, .modes = ps->vis_mode, .pool = ps->pool, .wrappers = ps->wraps,
+   };
+#endif
 }
 
 static uint32_t
@@ -6408,6 +6412,7 @@ rp_reset_shadows(void *data)
    ps->nshadow = ps->nshadow_copied = 0;
 }
 
+#if 0 /* Rust returns the pool, then frees wrapper chunks and the pass. */
 static void
 rp_release_pool(void *data)
 {
@@ -6427,9 +6432,11 @@ rp_release_finish(void *data)
    free(ps);
 }
 
+#endif
+
 static const struct pectin_pass_storage rp_storage_ops = {
    .cache = &rp_cache_ops, .start = rp_release_start, .count = rp_shadow_count, .shadow = rp_shadow_hold,
-   .reset = rp_reset_shadows, .put_pool = rp_release_pool, .finish = rp_release_finish,
+   .reset = rp_reset_shadows, .pools = g_rp_pools, .busy = g_rp_pool_busy,
 };
 
 static void
