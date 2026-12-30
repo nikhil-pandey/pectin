@@ -62,7 +62,8 @@ Thank you to the ravynOS community and the developers of the open-source project
   and format handling and `src/broadcom/common/v3d_tiling.c`. The [Mesa 26.3.2 notices](third_party/licenses/mesa.txt)
   cover these adaptations from V3D, V3DV, Gallium and Mesa’s texture formats and the
   [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
-- The [shader pass adapter](crates/graphics-compiler/native/nir_pass.h) and
+- The [shader pass adapter](crates/graphics-compiler/native/nir_pass.h),
+  [shared V3D cursor](crates/graphics-v3d/native/nir_cursor.h) and
   [Rust traversal](crates/graphics-compiler/src/nir_ffi.rs) adapt the pass wrappers in Mesa 26.3.2
   `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
   The adapter preserves Mesa validation and metadata handling while Rust selects and processes instructions.
