@@ -77,6 +77,24 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `e36ad396`, [compute and render](../crates/graphics-metal/src/sampling.rs) bind the same texture
+record. The native encoder maps the object and reads the surface and generation before calling Rust.
+Compute can bind a host mirror. Render preserves the attachment layout for depth and stencil. Check
+buffer-backed views, array layers, mip offsets and the second plane of an x420 surface independently.
+
+At `3691cb2a`, [Metal buffer bindings](../crates/graphics-metal/src/recording.rs) cover compute,
+application render and WindowServer AIR commands. The [device](../graphics/metal/device.m) keeps the
+mapping and owns inline storage. A failed application index mapping still submits the range without
+tracking a mirror. WindowServer rejects that failure and uses a zero size for a successful index binding.
+The two setters have different effects. A plain offset clears the dynamic stride and retains the
+previous 32-bit end. The stride setter interprets the platform sentinel before clamping a large value.
+
+At `2c44b19a`, [fragment installation](../crates/graphics-compiler/src/render_ffi/variants/fragment.rs)
+started calling [the binding function](../crates/graphics-compiler/src/pass/bindings.rs) for each
+constant buffer index. The [Mesa cursor](../crates/graphics-compiler/native/fragment_pass.h) also
+serves field discovery. Only discovery requires a constant byte offset. Installation advances Mesa
+metadata for every function even if no index changed. Keep the parameter block at slot 31.
+
 At `bf42bab`, [compute properties](../crates/graphics-compiler/src/compiler/pipeline.rs) distinguish
 the C query for a missing pipeline (256 threads) from Metal's built-in kernels (up to 1,024 threads).
 AIR imageblock alignment uses the original 32-bit mask. The [native pipeline](../crates/graphics-compiler/native/compiler_abi.c)

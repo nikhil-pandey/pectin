@@ -175,6 +175,17 @@ The table already counts these functions.
 
 ### Display and HDMI audio
 
+- **Scanout reuse.** At `c7d4d94b` the [reconnect logic](../crates/driver-display/src/modes/reconnect.rs)
+  began comparing initialized EDID blocks, checking whether the existing framebuffer can be reused
+  and choosing the next timing ID base. The native driver checks the running HVS output on request
+  and holds its original lock while publishing. The three firmware scanout assertions remain in the
+  [C++ comparison](../tests/drivers/hotplug_host_test.cpp) and now compile [directly in Rust](../crates/driver-display/src/tests.rs).
+- **Reconnecting a display.** At `daa0e309` the [timing search](../crates/driver-display/src/modes/reconnect.rs)
+  began returning one candidate at a time to both hot-plug callers. A single output tries the first descriptor
+  at the requested boot size, synthesizing a timing only if none matched. A dual output can retry its active
+  timing first. The driver retains the display lock, applies the mode and checks whether it may attempt 1080p.
+  Check failed attempts on both connectors. Recheck the [identity copy](issues/fixed/129-display-identity-copy.md)
+  in freestanding builds whenever the compiler changes.
 - **EDID mode lists.** At `85db49b`, [Rust](../crates/driver-display/src/modes/edid.rs) took over assembly of
   the 32-entry timing list, VIC precedence, preferred mode and physical size selection, CVT reduced blanking
   and high refresh rates. Timings with the same resolution merge when their refresh rates differ by less than
@@ -403,6 +414,11 @@ The table already counts these functions.
   The original C++ comparison still covers link changes and packet chains.
   Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
+- **Bluetooth firmware handoff.** At `c19d85db` [Rust](../crates/driver-bluetooth/src/hcd.rs) computes
+  the page range and checks the mapped bytes with the shared firmware reader. Only the expected address,
+  length, checksum and descriptor verdict survive release of the property. The mapper receives a page
+  plan so it can call `map_pages` without another trip into Rust. Verify a cold start and a failed map
+  on the reference board.
 - **Bluetooth.** At `9929916` the [cold boot exchange](../crates/driver-bluetooth/src/boot.rs) uses
   [aligned reads](../crates/platform-firmware/src/radio.rs), [HCD headers](../crates/driver-bluetooth/src/hcd.rs)
   and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](../drivers/bluetooth/bluetooth_cyw43455.cpp)

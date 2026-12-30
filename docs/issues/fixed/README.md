@@ -132,6 +132,7 @@ reference when evaluating the effect of the rewrite.
 | P121 | [Serialize Ethernet worker ring probes](121-ethernet-ring-locks.md) | Ethernet | `944d09b`, `c414c65` | Inspected | Pending |
 | P126 | [Keep Bluetooth replies out of a copy that uses x18](126-bluetooth-copy.md) | Build | `9929916` | Confirmed | Host only |
 | P128 | [Run recorded commands between Rust calls](128-metal-recording-reentry.md) | Metal | `f7a7db80`, `c0288bd8` | Inspected | Pending |
+| P129 | [Keep connector identity copies out of x18](129-display-identity-copy.md) | Display | `daa0e309` | Confirmed | Host only |
 
 ## macOS host verification
 

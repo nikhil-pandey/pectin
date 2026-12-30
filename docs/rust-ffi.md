@@ -5,6 +5,34 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `c19d85db`.** The 26 hosted and freestanding driver archives
+agree on 469 names. Both synthetic links selected 428 functions and one datum. The review of 636 branches
+and 45 callback addresses found no confirmed driver path back to Rust. The 47 C++ units still produce
+four shared metadata matches in the optimized scan. The unoptimized scan found no pairs. The complete
+Wi-Fi link requires the 26B131 inputs.
+
+- [Display](../crates/driver-display/src/modes/reconnect.rs) replaces `pectin_display_needs_scanout` with
+  timing search, EDID comparison, scanout planning and mode table publication. KMS calls happen between
+  Rust calls. The three scanout assertions now also compile in Rust.
+- [Bluetooth](../crates/driver-bluetooth/src/ffi/boot.rs) supplies the page range to the native mapper.
+  Both the page calculation and firmware checksum use direct Rust dependencies.
+- [Metal](../crates/graphics-metal/src/recording_ffi/resources.rs) adds three buffer operations.
+  `pectin_metal_bind_texture` replaces `pectin_metal_bind_mips`. The 12 native objects directly import
+  202 of the 233 renderer and device names on both Darwin architectures in both diagnostic modes.
+  The new buffer callback retains the object synchronously. The same 23 selector names match methods
+  on Pectin classes. The 30 possible thread creation paths are unchanged. The [fragment pass](../crates/graphics-compiler/native/fragment_pass.h)
+  shares its Mesa traversal without adding callbacks to the 72-byte table.
+
+Each feature scan covered 120 units across 56 packages. Neither found a direct call to a Rust export
+or a named Rust callback passed into an indirect call. The six private matches in each set still name
+the separate VideoToolbox fixture callbacks. These scans cannot rule out dynamic dispatch at runtime.
+
+At `3854e084` two fixture links named the Wi-Fi archive without an apparent direct import. Unoptimized
+builds with Clang and GCC exposed a real dependency from Bluetooth. The [header fixture](../tests/wifi/BUILD.bazel)
+had none. After both changes, every one of the 96 Rust archive dependencies across 89 Bazel test links
+had an import from another input object in each standard profile. The nightly scan found the same for
+93 archive dependencies across 86 links. This compares object symbols before dead stripping.
+
 **December 30, 2026 · Linux ARM64 through `3854e084`.** [The two replay loops](#objective-c-message-dispatch)
 send encoder messages and release command objects between Rust calls. The renderer provides 129 names
 and the Metal device 101 per architecture. Twelve native objects directly import 199 of the 230 names
