@@ -462,8 +462,8 @@ pub fn memory(
 
 #[repr(C)]
 pub struct Placement {
-    offsets: [u32; BUFFERS],
-    total: u32,
+    pub(crate) offsets: [u32; BUFFERS],
+    pub(crate) total: u32,
 }
 
 pub fn place(shared: u32, lengths: &[u16; BUFFERS]) -> Placement {

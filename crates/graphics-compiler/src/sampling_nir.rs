@@ -34,7 +34,7 @@ pub(crate) struct Pred<'a>(NonNull<c_void>, Shader<'a>);
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Alu<'a> {
-    nir: Ptr,
+    pub(crate) nir: Ptr,
     ops: &'a Ops<'a>,
 }
 

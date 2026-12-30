@@ -149,28 +149,9 @@ use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::mem::MaybeUninit;
 
-use crate::compiler::variant;
-
-// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_cs_offset_slot(base: u32, offset: u64, components: u32) -> i32 {
-    variant::offset_slot(base, offset, components)
-}
-
-// SAFETY: Unique value-only implementation matching mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_cs_packed_words(
-    components: u32,
-    bits: u32,
-    full_mask: bool,
-    base: u32,
-    alignment: u32,
-    offset: u32,
-) -> u32 {
-    variant::packed_words(components, bits, full_mask, base, alignment, offset)
-}
-
 use crate::compiler::dispatch::{Dispatch, Driver, Outcome, bind_units};
+#[cfg(feature = "comparison")]
+use crate::compiler::variant;
 use crate::shadow::JobView;
 use crate::texture::tmu::Binding;
 use crate::tmu_ffi::ComputeResources;

@@ -19,11 +19,12 @@ pub(crate) const PARAM_TEX: u32 = (HEADER * size_of::<u32>()) as u32;
 pub(crate) const CS_IB: u32 = (IMAGEBLOCK * size_of::<u32>()) as u32;
 pub(crate) const CS_MIP: u32 = (MIPS * size_of::<u32>()) as u32;
 pub(crate) const CS_LAYERS: u32 = (LAYERS * size_of::<u32>()) as u32;
+pub(crate) const CS_TG: u32 = CS_LAYERS + 16 * SLOTS as u32;
 pub(crate) const LEVELS: u32 = MAX_LEVELS as u32;
 
 const _: () = {
     assert!(SLOTS == 16 && MAX_LEVELS == 15);
-    assert!(COMPUTE_WORDS == 1128);
+    assert!(COMPUTE_WORDS == 1128 && CS_TG == 4384);
     assert!(HEADER == 4 && IMAGEBLOCK == 68 && MIPS == 72 && LAYERS == 1032);
     assert!(RENDER_MIPS == 192 && SLOT_WORDS == 64);
 };

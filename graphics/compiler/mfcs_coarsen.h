@@ -488,9 +488,6 @@ static const struct wg_operations wg_ops = {
 };
 #undef WG_OPERATIONS
 
-nir_def *pectin_cs_partial_id(const struct wg_operations *, nir_builder *, nir_def *local, const uint32_t whole[3],
-                              bool index, uint32_t bits);
-nir_def *pectin_cs_repack(const struct wg_operations *, nir_builder *, nir_def *input, uint32_t words, bool store);
 #ifdef PECTIN_COMPILER_COMPARISON
 bool pectin_coarsen(const struct wg_operations *, struct wg_context *, const uint32_t logical[3]);
 bool pectin_uniform_ssa(const struct wg_operations *, nir_def *);

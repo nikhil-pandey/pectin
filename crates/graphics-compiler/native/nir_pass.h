@@ -32,7 +32,10 @@
 /* Each private compiler job has its own stationary builder and snapshots.
  * The next block is saved on entry, before a visitor can split the block.
  * Each SSA edit can also remove the current instruction. */
-enum { PECTIN_NIR_COMPUTE, PECTIN_NIR_FRAGMENT, PECTIN_NIR_VERTEX };
+enum {
+   PECTIN_NIR_COMPUTE, PECTIN_NIR_FRAGMENT, PECTIN_NIR_VERTEX,
+   PECTIN_NIR_PARTIAL, PECTIN_NIR_PLACE, PECTIN_NIR_PACK,
+};
 
 struct pectin_nir_cursor {
    struct shader_scan walk;
@@ -54,7 +57,7 @@ struct pectin_nir_pass {
    struct pectin_nir_cursor *cursor;
    const struct pectin_nir_ops *ops;
    struct pectin_nir_alu alu;
-   struct lower_ctx *lower;
+   const void *context;
 };
 
 _Static_assert(sizeof(struct pectin_nir_ops) == 24 && _Alignof(struct pectin_nir_ops) == 8 &&
@@ -62,7 +65,7 @@ _Static_assert(sizeof(struct pectin_nir_ops) == 24 && _Alignof(struct pectin_nir
                offsetof(struct pectin_nir_ops, textures) == 16, "pectin_nir_ops");
 _Static_assert(sizeof(struct pectin_nir_pass) == 40 && _Alignof(struct pectin_nir_pass) == 8 &&
                offsetof(struct pectin_nir_pass, cursor) == 0 && offsetof(struct pectin_nir_pass, ops) == 8 &&
-               offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, lower) == 32,
+               offsetof(struct pectin_nir_pass, alu) == 16 && offsetof(struct pectin_nir_pass, context) == 32,
                "pectin_nir_pass");
 
 static nir_instr *
@@ -130,7 +133,7 @@ pectin_nir_finish(struct pectin_nir_cursor *pass)
 
 static void
 pectin_nir_begin(struct pectin_nir_pass *out, struct pectin_nir_cursor *pass, nir_shader *s,
-                 bool intrinsics, nir_metadata preserved, struct lower_ctx *lower, const char *when)
+                 bool intrinsics, nir_metadata preserved, const void *context, const char *when)
 {
    static const struct pectin_nir_ops ops = {
       .next = pectin_nir_next, .finish = pectin_nir_finish, .textures = &texture_ops,
@@ -139,7 +142,7 @@ pectin_nir_begin(struct pectin_nir_pass *out, struct pectin_nir_cursor *pass, ni
       .walk.shader = s, .preserved = preserved, .intrinsics = intrinsics, .when = when,
       .name = intrinsics ? "nir_shader_intrinsics_pass" : "nir_shader_instructions_pass",
    };
-   *out = (struct pectin_nir_pass){pass, &ops, nir_alu_builder(&pass->builder), lower};
+   *out = (struct pectin_nir_pass){pass, &ops, nir_alu_builder(&pass->builder), context};
    if (should_skip_nir(pass->name)) {
       printf("skipping %s\n", pass->name);
       pass->skipped = true;
@@ -160,8 +163,8 @@ pectin_nir_begin(struct pectin_nir_pass *out, struct pectin_nir_cursor *pass, ni
    pass->before = nir_validate_progress_setup(s);
 }
 
-#define PECTIN_NIR_PASS(out, cursor, shader, intrinsics, preserved, lower) \
-   pectin_nir_begin(out, cursor, shader, intrinsics, preserved, lower, \
+#define PECTIN_NIR_PASS(out, cursor, shader, intrinsics, preserved, context) \
+   pectin_nir_begin(out, cursor, shader, intrinsics, preserved, context, \
       (intrinsics ? "after nir_shader_intrinsics_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__) : \
                     "after nir_shader_instructions_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__)))
 

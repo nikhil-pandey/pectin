@@ -211,7 +211,7 @@ struct pectin_cs_cache_ops {
    pectin_cs_next_variant next;
    pectin_cs_cache_step perform;
    struct pectin_cs_program (*describe)(void *);
-   bool (*apply)(void *, struct pectin_cs_step, const struct pectin_cs_placement *);
+   void (*apply)(void *, struct pectin_cs_step, uint32_t shared_bytes);
    bool (*cleanup)(void *, uint8_t pass);
    const struct pectin_cs_analysis *analysis;
    const struct pectin_cs_passes *passes;
@@ -238,11 +238,6 @@ void pectin_cs_retire_variants(void *context, pectin_cs_next_variant next, void 
 #ifdef PECTIN_COMPILER_COMPARISON
 void pectin_cs_release_variants(void *context, pectin_cs_next_variant next, pectin_cs_cache_step perform);
 #endif
-
-enum { CS_OFFSET_UNRELATED = -1, CS_OFFSET_UNRESOLVED = -2 };
-int32_t pectin_cs_offset_slot(uint32_t base, uint64_t offset, uint32_t components);
-uint32_t pectin_cs_packed_words(uint32_t components, uint32_t bits, bool full_mask,
-                                uint32_t base, uint32_t alignment, uint32_t offset);
 
 /* Start each dispatch at {CS_PARAM_BYTES, 0}. Lend the cursor exclusively
  * and process declared buffers in order. Only COPY and CLEAR write scratch. */

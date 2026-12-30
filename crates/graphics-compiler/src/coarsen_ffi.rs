@@ -8,6 +8,7 @@
 
 pub(crate) mod analysis;
 pub(crate) mod hoist;
+pub(crate) mod instructions;
 pub(crate) mod passes;
 
 use crate::coarsen::{self, Edit, Item, List, Pass, Piece};
@@ -599,42 +600,4 @@ unsafe extern "C" fn pectin_coarsen<'a>(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_uniform_ssa<'a>(ops: &'a Ops<'a>, value: Option<Def<'a>>) -> bool {
     value.is_some_and(|def| coarsen::uniform(&Read(ops), def, 0))
-}
-
-/// # Safety
-/// Supply wg_ops and an exclusive Mesa cursor before the intrinsic, a linked
-/// 32-bit local ID from that shader, and three initialized group dimensions.
-/// The requested width must be the unsigned result width of the intrinsic.
-// SAFETY: Sole implementation of pectin_cs_partial_id in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_partial_id<'a>(
-    ops: &'a Ops<'a>,
-    builder: Builder<'a>,
-    local: Def<'a>,
-    whole: &[u32; 3],
-    index: bool,
-    bits: u32,
-) -> Def<'a> {
-    crate::compiler::variant::partial_id(&Emit { ops, builder }, local, *whole, index, bits)
-}
-
-/// # Safety
-/// Supply wg_ops and an exclusive cursor before the shared access. The linked
-/// input must be the store's 16-bit vector or the replacement load's 32-bit
-/// words, with the nonzero word count returned by pectin_cs_packed_words.
-// SAFETY: Unique implementation of pectin_cs_repack in mfcs_coarsen.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_repack<'a>(
-    ops: &'a Ops<'a>,
-    builder: Builder<'a>,
-    input: Def<'a>,
-    words: u32,
-    store: bool,
-) -> Def<'a> {
-    let b = Emit { ops, builder };
-    if store {
-        coarsen::pack_half(&b, input, words)
-    } else {
-        coarsen::unpack_half(&b, input, words)
-    }
 }

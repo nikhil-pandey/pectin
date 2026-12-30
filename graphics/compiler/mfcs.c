@@ -1393,6 +1393,7 @@ lower_imageblock_flushes(nir_shader *s, struct lower_ctx *lc, uint32_t phys_wg_s
 
 #endif
 
+#if 0 /* Rust drives shared memory packing and argument placement. */
 /* Mesa carries the original shared address and alignment onto the packed access. */
 static bool
 pack_16bit_shared_io(nir_builder *b, nir_instr *instr, void *data)
@@ -1428,6 +1429,9 @@ pack_16bit_shared_io(nir_builder *b, nir_instr *instr, void *data)
    return true;
 }
 
+#endif
+
+#ifdef PECTIN_COMPILER_COMPARISON
 /* The shared-memory offsets of the [[threadgroup(n)]] buffer arguments (air2nir reads them from
  * the parameter block at MF_AIR_TG_PARAM_OFF): constants of the variant. */
 struct tg_place {
@@ -1435,6 +1439,9 @@ struct tg_place {
    unsigned left;
 };
 
+#endif
+
+#if 0 /* Rust visits each constant-buffer load in the original order. */
 static bool
 place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
 {
@@ -1460,6 +1467,8 @@ place_tg_buffers(nir_builder *b, nir_instr *instr, void *data)
    nir_def_replace(&in->def, nir_vec(b, c, in->def.num_components));
    return true;
 }
+
+#endif
 
 static bool
 cs_cleanup_pass(void *shader, uint8_t pass)
@@ -1526,6 +1535,7 @@ cs_has_uneven_loop(const nir_shader *tmpl)
 }
 #endif
 
+#if 0 /* Rust emits IDs with the dimensions of the whole workgroup. */
 static bool
 lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
 {
@@ -1538,6 +1548,8 @@ lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *data)
    nir_def_replace(&in->def, pectin_cs_partial_id(&wg_ops, b, id, whole, index, in->def.bit_size));
    return true;
 }
+
+#endif
 
 struct variant_context {
    struct pectin_nir_cursor cursor;
@@ -1729,19 +1741,25 @@ static const struct pectin_cs_passes cs_passes = {
    .remove = cs_remove_flush, .finish_flushes = cs_finish_flushes,
 };
 
-static bool
-apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_cs_placement *placement)
+#include "../../crates/graphics-compiler/native/compute_pass.h"
+
+static void
+apply_variant_step(void *data, struct pectin_cs_step step, uint32_t shared_bytes)
 {
    struct variant_context *ctx = data;
    nir_shader *s = ctx->s;
+#if 0 /* Rust drives all instruction passes and handles failures. */
    const struct variant_key *key = ctx->key;
    const struct mfcs_pipeline *p = ctx->p;
    struct lower_ctx *lc = &ctx->lc;
+#endif
    switch (step.stage) {
+#if 0
    case CS_PARTIAL:
       NIR_PASS(_, s, nir_shader_intrinsics_pass, lower_partial_group, nir_metadata_control_flow,
                (void *)key->whole);
       break;
+#endif
    case CS_IMAGE:
       s->info.shared_size = step.image_end;
       break;
@@ -1772,6 +1790,9 @@ apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_c
    }
 #endif
    case CS_PLACE: {
+      s->info.shared_size = shared_bytes;
+      s->info.shared_memory_explicit_layout = true;
+#if 0 /* The Rust pass finishes every load before reporting an unresolved offset. */
       struct tg_place tp = { .layout = *placement };
       s->info.shared_size = tp.layout.total;
       s->info.shared_memory_explicit_layout = true;
@@ -1780,12 +1801,12 @@ apply_variant_step(void *data, struct pectin_cs_step step, const struct pectin_c
          snprintf(lc->err, lc->err_size, "%s: a threadgroup buffer offset was not resolved", p->name);
          return false;
       }
+#endif
       break;
    }
    default:
       abort();
    }
-   return true;
 }
 
 /* Every byte participates in lookup, including sampler_key.pad_. */
@@ -1846,9 +1867,19 @@ static void
 cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 {
    struct variant_context *ctx = context;
-   if (kind != PECTIN_NIR_COMPUTE)
-      abort();
-   PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_none, &ctx->lc);
+   switch (kind) {
+   case PECTIN_NIR_COMPUTE:
+      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_none, &ctx->lc);
+      break;
+   case PECTIN_NIR_PARTIAL:
+      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, true, nir_metadata_control_flow, &cs_instructions);
+      break;
+   case PECTIN_NIR_PLACE:
+   case PECTIN_NIR_PACK:
+      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_control_flow, &cs_instructions);
+      break;
+   default: abort();
+   }
 }
 
 static struct pectin_cs_program
@@ -1965,9 +1996,11 @@ cs_cache_step(void *context, uint8_t step, uint32_t argument)
       break;
    case CS_CACHE_HAS_SHARED:
       return ctx->s->info.shared_size > 0;
+#if 0 /* Rust runs packing after the shared-memory size check. */
    case CS_CACHE_PACK:
       NIR_PASS(_, ctx->s, nir_shader_instructions_pass, pack_16bit_shared_io, nir_metadata_control_flow, NULL);
       break;
+#endif
    case CS_CACHE_COMPILE:
       return cs_report_variant(ctx, argument != 0);
    default: abort();

@@ -2,6 +2,7 @@
 //! variant. Mesa owns the clone and its current shared-memory requirement.
 
 use super::{CacheStep, NextVariant, VariantKey};
+use crate::coarsen_ffi::instructions::Edit;
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
 use core::ffi::c_void;
@@ -39,7 +40,7 @@ pub(super) struct Ops {
     next: NextVariant,
     perform: CacheStep,
     describe: unsafe extern "C" fn(*mut c_void) -> Program,
-    apply: unsafe extern "C" fn(*mut c_void, Step, Option<&crate::compiler::Placement>) -> bool,
+    apply: unsafe extern "C" fn(*mut c_void, Step, u32),
     cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
     analysis: &'static crate::coarsen_ffi::analysis::Ops,
     passes: &'static crate::coarsen_ffi::passes::Ops,
@@ -97,6 +98,10 @@ impl Request {
                         serial
                     }
                     Cache::Lower => key.forbidden(self.exact, self.writes),
+                    Cache::Pack => {
+                        // SAFETY: The shared clone is exclusively owned until Compile.
+                        return unsafe { Edit::Pack.run(ops.open, context) };
+                    }
                     Cache::Compile => {
                         // SAFETY: All lowering and packing has completed.
                         // Validate this variant and analyze a private clone of
@@ -127,9 +132,13 @@ impl Request {
                 // SAFETY: Lower succeeded, so the active clone is live.
                 let program = unsafe { (ops.describe)(context) };
                 let local = program.variant.local;
+                let whole = program.variant.whole;
                 program.variant.prepare(|step| {
-                    let mut placement = None;
                     match step.stage {
+                        Stage::Partial => {
+                            // SAFETY: The untouched clone retains its original ID loads.
+                            return unsafe { Edit::Partial(whole).run(ops.open, context) };
+                        }
                         Stage::Hoist => {
                             Cleanup::Hoist.run(|pass| {
                                 // SAFETY: Each synchronous pass operates only on this clone.
@@ -160,12 +169,20 @@ impl Request {
                         Stage::Place => {
                             // SAFETY: Read the current field after any mailbox
                             // created during hoisting and before placement.
-                            placement = Some(key.placement(unsafe { *program.shared }));
+                            let placement = key.placement(unsafe { *program.shared });
+                            // SAFETY: Set the explicit layout before opening the
+                            // pass. Its offset table lives through all rewrites.
+                            unsafe {
+                                (ops.apply)(context, step, placement.total);
+                                return Edit::Place(&placement).run(ops.open, context);
+                            }
                         }
-                        _ => {}
+                        Stage::Image | Stage::Workgroup => {
+                            // SAFETY: Only native shader metadata changes here.
+                            unsafe { (ops.apply)(context, step, 0) };
+                        }
                     }
-                    // SAFETY: Only Place borrows this temporary layout.
-                    unsafe { (ops.apply)(context, step, placement.as_ref()) }
+                    true
                 })
             },
         );

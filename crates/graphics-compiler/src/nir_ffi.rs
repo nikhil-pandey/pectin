@@ -21,6 +21,9 @@ pub(crate) enum Kind {
     Compute,
     Fragment,
     Vertex,
+    Partial,
+    Place,
+    Pack,
 }
 
 pub(crate) type Open = for<'a> unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass<'a>>);
@@ -37,7 +40,7 @@ pub(crate) struct Pass<'a> {
     cursor: Ptr,
     ops: &'a Ops,
     pub(crate) alu: Alu<'a>,
-    lower: *const c_void,
+    pub(crate) context: *const c_void,
 }
 
 const _: () = {
@@ -46,7 +49,7 @@ const _: () = {
     assert!(offset_of!(Ops, textures) == 16);
     assert!(size_of::<Pass>() == 40 && align_of::<Pass>() == 8);
     assert!(offset_of!(Pass, cursor) == 0 && offset_of!(Pass, ops) == 8);
-    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, lower) == 32);
+    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, context) == 32);
 };
 
 impl Pass<'_> {
@@ -70,15 +73,27 @@ impl Pass<'_> {
 }
 
 /// # Safety
-/// The requested stage must own a private clone and an initialized
-/// lowering context, retained exclusively through the entire traversal.
-pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
+/// Choose a kind supported by this job. Hold its private shader and
+/// cursor exclusively for 'a. Run the returned pass once before any other
+/// use of the job. Interpret context only as the selected kind's table.
+pub(crate) unsafe fn begin<'a>(open: Open, job: Ptr, kind: Kind) -> Pass<'a> {
     let mut pass = MaybeUninit::uninit();
     // SAFETY: The matching native entry initializes a stationary cursor,
     // stage tables and all synchronous operations before returning.
     unsafe {
         open(job, kind, &mut pass);
-        let pass = pass.assume_init();
-        lower::run(pass.lower, pass.ops.textures, pass)
+        pass.assume_init()
+    }
+}
+
+/// # Safety
+/// The requested texture stage must own a private clone and an initialized
+/// lowering context, retained exclusively through the entire traversal.
+pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
+    // SAFETY: Texture stages supply the lowering context and texture table
+    // for the same acquisition, consumed by this single traversal.
+    unsafe {
+        let pass = begin(open, job, kind);
+        lower::run(pass.context, pass.ops.textures, pass)
     }
 }

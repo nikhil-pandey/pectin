@@ -126,7 +126,7 @@ pub(crate) fn forbidden(formats: &[u8; SLOTS], exact: u32, writes: u32, raster: 
 #[repr(C)]
 pub(crate) struct Variant {
     pub(crate) local: Dimensions,
-    whole: Dimensions,
+    pub(crate) whole: Dimensions,
     base: u32,
     pixel_bytes: u32,
     width: u16,
@@ -308,18 +308,20 @@ pub(crate) fn workgroup_size(render: bool, width: u32, components: u32, bits: u3
 // The parameter table contains one 32-bit byte offset per dynamic buffer.
 // Unrelated UBO reads stay as they are. An overlapping read must be entirely
 // representable as consecutive slots or compilation fails.
-pub(crate) fn offset_slot(base: u32, offset: u64, components: u32) -> i32 {
-    const UNRELATED: i32 = -1;
-    const UNRESOLVED: i32 = -2;
-    let base = u64::from(base);
+pub(crate) fn offset_slots(
+    offset: u64,
+    components: u32,
+) -> Result<Option<core::ops::Range<usize>>, ()> {
+    let base = u64::from(crate::pass::params::CS_TG);
     let limit = base + 4 * super::BUFFERS as u64;
     let end = offset.wrapping_add(4 * u64::from(components));
     if end <= base || offset >= limit {
-        UNRELATED
+        Ok(None)
     } else if offset < base || !(offset - base).is_multiple_of(4) || end > limit {
-        UNRESOLVED
+        Err(())
     } else {
-        ((offset - base) / 4) as i32
+        let first = ((offset - base) / 4) as usize;
+        Ok(Some(first..first + components as usize))
     }
 }
 
