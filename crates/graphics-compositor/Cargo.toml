@@ -12,7 +12,9 @@ crate-type = ["rlib", "staticlib"]
 pectin-graphics-v3d = { path = "../graphics-v3d" }
 
 [features]
+# The standalone compositor workload installs its own V3D backend.
+standalone = []
 # Standalone C workloads compare individual operations with their retained implementations.
 comparison = ["pectin-graphics-v3d/compositor-test"]
-# The shared-job fixture uses the complete renderer with native registration.
+# The shared-job fixture and reference Metal device use the complete renderer.
 compiler-test = []

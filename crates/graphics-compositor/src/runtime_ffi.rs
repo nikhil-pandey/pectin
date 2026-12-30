@@ -335,6 +335,11 @@ unsafe extern "C" fn pectin_ws_install_backend(
     unsafe { install_backend(setup, ops, backend, log, directory) }
 }
 
+#[cfg(any(
+    feature = "standalone",
+    feature = "comparison",
+    feature = "compiler-test"
+))]
 /// # Safety
 /// Supply the locked runtime.h setup and a live backend with no outstanding
 /// jobs. The optional log and cache paths must be NUL-terminated. Keep the

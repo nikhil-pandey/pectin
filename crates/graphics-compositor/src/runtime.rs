@@ -29,6 +29,11 @@ pub fn dead() -> bool {
 }
 
 // A test backend bypasses PECTIN_WS_GPU from the start of device setup.
+#[cfg(any(
+    feature = "standalone",
+    feature = "comparison",
+    feature = "compiler-test"
+))]
 pub fn force_backend() {
     ENVIRONMENT.store(1, Relaxed);
 }

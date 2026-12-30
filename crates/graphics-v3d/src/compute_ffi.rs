@@ -109,7 +109,6 @@ unsafe extern "C" {
         groups: u32,
         size: u32,
     ) -> u32;
-    fn pectin_v3d_stderr() -> *mut c_void;
     fn fprintf(file: *mut c_void, format: *const c_char, ...) -> c_int;
 }
 
@@ -118,7 +117,7 @@ impl Error {
         // SAFETY: stdio owns stderr. All formats are static C strings and
         // their only conversion specifiers take C unsigned int arguments.
         unsafe {
-            let file = pectin_v3d_stderr();
+            let file = crate::device_ffi::STDERR;
             match self {
                 Self::Invalid => return,
                 Self::UniformAllocation(size) => fprintf(file, c"mfv3d csd: no uniform buffer (%u bytes)\n".as_ptr(), size),
@@ -431,6 +430,7 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
 /// mappings alive through GPU completion. Serialize compute dispatch, scratch
 /// reuse and device destruction as graphics/compiler/mfcs.c does.
 // SAFETY: Unique mfv3d.h entry point for V3D 7.1 CSD jobs.
+#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch) -> bool {
     // SAFETY: Forward exactly the caller's lifetime and ownership contract.

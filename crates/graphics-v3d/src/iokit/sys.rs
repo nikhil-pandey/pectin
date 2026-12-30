@@ -5,7 +5,7 @@
 )]
 
 use super::{Client, GpuInfo, QUEUE_WORDS, Request, Writes};
-use core::ffi::{c_char, c_int, c_long, c_void};
+use core::ffi::{c_int, c_long, c_void};
 use core::ptr::{null, null_mut};
 
 // drivers/gpu/jobs.h, enum PectinV3DMethod and the optional WAIT_SEQNO argument.
@@ -28,10 +28,6 @@ const WAIT_RELEASE: u64 = 1;
 // mach_task_self() as libSystem's current task port. All calls are synchronous.
 unsafe extern "C" {
     static mut mach_task_self_: u32;
-    fn IOServiceMatching(name: *const c_char) -> *mut c_void;
-    fn IOServiceNameMatching(name: *const c_char) -> *mut c_void;
-    fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
-    fn IOServiceOpen(service: u32, task: u32, kind: u32, conn: *mut u32) -> i32;
     fn IOObjectRelease(service: u32) -> i32;
     fn IOServiceClose(conn: u32) -> i32;
     fn IOConnectCallScalarMethod(
@@ -74,7 +70,22 @@ unsafe extern "C" {
 }
 
 impl Client {
+    #[cfg(any(
+        not(feature = "hosted"),
+        feature = "compiler-test",
+        feature = "diagnostic"
+    ))]
     pub(super) fn open(&mut self, report: impl FnOnce(Option<u32>)) -> bool {
+        use core::ffi::c_char;
+
+        // SAFETY: IOKit consumes the matching dictionaries and returns 32-bit Mach ports.
+        unsafe extern "C" {
+            fn IOServiceMatching(name: *const c_char) -> *mut c_void;
+            fn IOServiceNameMatching(name: *const c_char) -> *mut c_void;
+            fn IOServiceGetMatchingService(port: u32, matching: *mut c_void) -> u32;
+            fn IOServiceOpen(service: u32, task: u32, kind: u32, conn: *mut u32) -> i32;
+        }
+
         let name = c"PectinV3DAccelerator".as_ptr();
         // SAFETY: Each lookup consumes its own matching dictionary. The name
         // is a static C string. Zero is kIOMainPortDefault.

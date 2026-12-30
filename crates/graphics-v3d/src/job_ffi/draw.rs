@@ -31,7 +31,6 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_v3d_draw_program(prog: *const c_void) -> DrawProgram;
     fn pectin_v3d_draw_info(info: *const c_void, pipeline: *const RenderPipeline) -> DrawInfo;
-    fn pectin_v3d_stderr() -> *mut c_void;
     fn fprintf(stream: *mut c_void, format: *const c_char, ...) -> c_int;
 }
 
@@ -40,7 +39,7 @@ impl Error {
         // SAFETY: stdio owns stderr and the only conversions in these
         // static format strings take unsigned int arguments.
         unsafe {
-            let file = pectin_v3d_stderr();
+            let file = crate::device_ffi::STDERR;
             match self {
                 Self::Invalid => return,
                 Self::MissingSsbo(slot) => fprintf(

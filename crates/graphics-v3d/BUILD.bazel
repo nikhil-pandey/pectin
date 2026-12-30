@@ -85,6 +85,7 @@ V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
     "src/shader/ffi.rs",
     "src/shader/files.rs",
     "src/shader/mesa.rs",
+    "src/shader/mesa/report.rs",
     "src/shader/nir.rs",
     "src/shader/sys.rs",
 ]

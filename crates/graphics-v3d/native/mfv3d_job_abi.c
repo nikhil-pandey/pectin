@@ -87,11 +87,13 @@ pectin_v3d_compute_info(const struct v3d_device_info *info, const struct v3d_com
    };
 }
 
+#if 0 /* Rust binds the standard stream directly. */
 FILE *
 pectin_v3d_stderr(void)
 {
    return stderr;
 }
+#endif
 
 /* Draws read separate compiler records for each stage. Keep their layouts
  * and the device's clipper granularity on this side of the interface. */

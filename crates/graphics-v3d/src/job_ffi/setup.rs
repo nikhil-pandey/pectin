@@ -1,7 +1,7 @@
 //! Jobs are stationary because each CL points back to its job.
 
 use super::pack::encode;
-use super::render::{add_buffer, set_zs};
+use super::render::add_buffer;
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{allocate_buffer, release_buffer};
 use crate::job::render::{ControlList, Job, Pool, Target};
@@ -258,6 +258,7 @@ pub(crate) unsafe fn begin_color(
 /// Supply a live device, exclusive job output and nullable idle pool. Keep
 /// the supplied depth/stencil BO alive until the job retires.
 // SAFETY: Unique mfv3d.h depth-only entry point.
+#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_depth_only(
     dev: *mut Device,
@@ -276,6 +277,12 @@ unsafe extern "C" fn mf_job_begin_depth_only(
 /// # Safety
 /// Lend a live device, exclusive stationary job, optional idle pool and
 /// retained depth/stencil surface through completion.
+#[cfg(any(
+    test,
+    not(feature = "hosted"),
+    feature = "compiler-test",
+    feature = "diagnostic"
+))]
 pub(crate) unsafe fn begin_depth(
     dev: *mut Device,
     raw: *mut Job,
@@ -303,7 +310,7 @@ pub(crate) unsafe fn begin_depth(
     }
     // SAFETY: The caller retains the surface BO for this job.
     unsafe {
-        set_zs(
+        super::render::set_zs(
             raw,
             Some(surface),
             surface.format,

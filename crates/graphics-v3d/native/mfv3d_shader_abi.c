@@ -162,12 +162,15 @@ pectin_nir_stage(nir_shader *s)
    return s->info.stage;
 }
 
+#if 0 /* Mesa now receives the Rust logging callback. */
 void
 pectin_v3d_debug_output(const char *msg, void *data)
 {
    if (data && msg && *msg)
       fprintf(data, "  [v3d] %s\n", msg);
 }
+
+#endif
 
 /* Mesa keeps a variable-size ralloc object per stage. The uniforms are
  * children of that object. Their enum type is a 32-bit word in this ABI. */
@@ -358,7 +361,63 @@ pectin_shader_sync_free(struct pectin_shader_sync *s)
    free(s);
 }
 
-/* The diagnostic build controls which packed QPU fields are unpacked. */
+/* Only Mesa knows the stage-specific fields and the packed QPU unions.
+ * See shader/mesa/report.rs for the matching records. */
+struct pectin_shader_fields {
+   uint32_t threads, spill_size, uniforms, wait_first;
+   uint32_t statistics, strategy, spills, fills;
+};
+_Static_assert(sizeof(struct pectin_shader_fields) == 32 &&
+               offsetof(struct pectin_shader_fields, statistics) == 16, "shader fields");
+
+void
+pectin_shader_fields(const struct v3d_prog_data *pd, bool fragment, struct pectin_shader_fields *out)
+{
+   *out = (struct pectin_shader_fields){
+      .threads = pd->threads, .spill_size = pd->spill_size, .uniforms = pd->uniforms.count,
+      .wait_first = fragment && ((const struct v3d_fs_prog_data *)pd)->lock_scoreboard_on_first_thrsw,
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+      .statistics = 1, .strategy = pd->compile_strategy_idx,
+      .spills = pd->tmu_spills, .fills = pd->tmu_fills,
+#endif
+   };
+}
+
+struct pectin_qpu_signals {
+   uint8_t thread_switch, tile_read, dot, mul24, ballot, mode;
+};
+_Static_assert(sizeof(struct pectin_qpu_signals) == 6, "instruction signals");
+
+void
+pectin_qpu_signals(const struct v3d_device_info *info, const uint8_t *bytes, uint32_t count,
+                   struct pectin_qpu_signals *out)
+{
+   for (uint32_t i = 0; i < count; i++) {
+      struct v3d_qpu_instr op;
+      uint64_t word;
+      memcpy(&word, bytes + i * sizeof(word), sizeof(word));
+      out[i] = (struct pectin_qpu_signals){0};
+      /* Mesa's branch decoder never initializes the ALU signals. */
+      if (!v3d_qpu_instr_unpack(info, word, &op) || op.type != V3D_QPU_INSTR_TYPE_ALU)
+         continue;
+      out[i].thread_switch = op.sig.thrsw;
+      out[i].tile_read = op.sig.ldtlb || op.sig.ldtlbu;
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+      out[i].dot = op.alu.mul.op == V3D_QPU_M_V8DOT;
+      out[i].mul24 = op.alu.mul.op == V3D_QPU_M_UMUL24_RTOP0;
+      out[i].ballot = op.alu.add.op == V3D_QPU_A_BALLOT;
+      switch (op.alu.add.op) {
+      case V3D_QPU_A_SETNNMODE_UU: out[i].mode = 1; break;
+      case V3D_QPU_A_SETNNMODE_SS: out[i].mode = 2; break;
+      case V3D_QPU_A_SETNNMODE_SU: out[i].mode = 4; break;
+      case V3D_QPU_A_SETNNMODE_US: out[i].mode = 8; break;
+      default: break;
+      }
+#endif
+   }
+}
+
+#if 0 /* Retained diagnostic and logging implementations. */
 void
 pectin_shader_hash(struct mf_device *dev, const char *name, const uint64_t *code,
                    uint32_t size, const struct v3d_prog_data *pd, uint64_t hsh,
@@ -412,6 +471,8 @@ pectin_shader_log(struct mf_device *dev, const char *name, const uint64_t *code,
               name, fpd->lock_scoreboard_on_first_thrsw, thrsw, (int)first_thrsw, (int)first_tlbr);
    }
 }
+
+#endif
 
 /* Accessors for NIR's tagged instruction structure, swizzles and use lists.
  * Use Mesa's generated opcode names rather than freezing enum indices. */
@@ -887,6 +948,7 @@ pectin_nir_geometry(nir_shader *vs, unsigned layer_slot, unsigned nv,
    return gs;
 }
 
+#if 0 /* Rust now formats the slots, instruction words and uniforms. */
 void
 pectin_v3d_dump_input(uint32_t index, uint32_t slot)
 {
@@ -908,3 +970,4 @@ pectin_v3d_disasm(struct mf_device *dev, const struct mf_shader *sh, FILE *out)
       fprintf(out, " [%u]=%u:0x%x", i, (unsigned)u->contents[i], u->data[i]);
    fprintf(out, "\n");
 }
+#endif

@@ -3,7 +3,7 @@
 use crate::abi::{Buffer, Device, SubmitCl};
 use crate::device_ffi::{record_sync, release_buffer};
 use crate::job::Surface;
-use crate::job::render::{DepthTarget, Grid, Job, LOAD, Pool, Rect, Sync};
+use crate::job::render::{DepthTarget, Grid, Job, Pool, Rect, Sync};
 use core::ptr::null_mut;
 
 // SAFETY: Sole external definition for graphics/v3d/grid.h. Metal passes a
@@ -146,6 +146,7 @@ unsafe fn set_zs_targets(
 /// Supply an exclusive, initialized job. If present, zs describes a live
 /// surface whose BO the caller retains through GPU completion.
 // SAFETY: Unique mfv3d.h attachment entry point.
+#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_set_zs(
     job: *mut Job,
@@ -172,6 +173,12 @@ unsafe extern "C" fn mf_job_set_zs(
 
 /// # Safety
 /// Lend an initialized job exclusively. Retain the surface BO through completion.
+#[cfg(any(
+    test,
+    not(feature = "hosted"),
+    feature = "compiler-test",
+    feature = "diagnostic"
+))]
 pub(crate) unsafe fn set_zs(
     job: *mut Job,
     zs: Option<&Surface>,
@@ -186,7 +193,7 @@ pub(crate) unsafe fn set_zs(
         format = surf.format;
         targets[0] = DepthTarget {
             surf,
-            load: load == LOAD,
+            load: load == crate::job::render::LOAD,
             store,
             ..DepthTarget::default()
         };

@@ -111,8 +111,9 @@ The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. B
 the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
 lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
 step returns `UINT32_MAX` so the adapter can still distinguish a valid empty program for logging.
-The native `PECTIN_METAL_RENDER_REFERENCE` device still calls `mfws_cprog_ok` from the production archive.
-Both entries use the same validator.
+The native `PECTIN_METAL_RENDER_REFERENCE` device calls `mfws_cprog_ok` from the compiler comparison archive.
+The standalone C shader fixture gets that entry from the compositor comparison archive. Both use the same
+validator as the production packing operation.
 
 The [display color planner](src/color/display.rs) decodes the direct scanout reply and builds the
 contrast, inversion, matrix and transfer steps for SDR or HDR10. It also builds the three Y′CbCr
@@ -187,9 +188,15 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
 native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
-consumes them. The damage fixture uses it to call the region operation directly. The end-to-end compositor
-workload links the production archive. The shared-job fixture uses the compiler comparison archive, which
-enables `compiler-test` on the full renderer for the native `mfws_call` registration hook.
+consumes them. The damage fixture uses it to call the region operation directly.
+
+The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
+`standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
+uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend
+replacement, the native `mfws_call` registration hook and the reference Metal device's color check. The
+[failure fixture](../../tests/graphics/test_compositor_failures.c) keeps its own C entry in `mfws.c` and
+calls `pectin_ws_install_backend` in the compositor comparison archive. The production renderer embeds the
+compositor without these features.
 
 ## Comparison sources
 

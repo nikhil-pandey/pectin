@@ -28,6 +28,14 @@ const _: () = {
     assert!(size_of::<GetParam>() == 16 && offset_of!(GetParam, value) == 8);
 };
 
+// SAFETY: Darwin stdio.h defines stderr as __stderrp. Linux exposes stderr directly.
+// Borrow the FILE only for synchronous output.
+unsafe extern "C" {
+    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
+    pub(crate) static mut STDERR: *mut c_void;
+}
+
 // SAFETY: libSystem/libc stdlib.h and pthread.h, and the constants and
 // wrappers in mfv3d_device_abi.c. Only the addresses of the opaque,
 // statically initialized pthread mutexes are used in Rust.
@@ -330,6 +338,7 @@ pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
 /// # Safety
 /// Return a retired BO to its originating device as required by release_buffer.
 // SAFETY: This is the unique mfv3d.h release operation for caller-owned BOs.
+#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_bo_destroy(dev: *mut Device, bo: *mut Buffer) {
     // SAFETY: Transfer exclusive ownership under the caller's contract.

@@ -42,8 +42,6 @@ unsafe extern "C" {
     fn pectin_v3d_spill(data: Ptr) -> u32;
     fn pectin_v3d_qpus(info: Ptr) -> u32;
     fn pectin_v3d_local_size(data: Ptr, local: *mut u32) -> u32;
-    fn pectin_v3d_dump_input(index: u32, value: u32);
-    fn pectin_v3d_disasm(dev: *mut Device, shader: *const Shader, out: Ptr);
 }
 
 /// # Safety
@@ -230,7 +228,13 @@ impl<'a> Pipeline<'a> {
                 && let Some(inputs) = slots(data, Stage::Fragment)
             {
                 for (i, &slot) in inputs.slots.iter().take(inputs.n as usize).enumerate() {
-                    pectin_v3d_dump_input(i as u32, u32::from(slot));
+                    // The process lends stderr for the two unsigned arguments.
+                    fprintf(
+                        crate::device_ffi::STDERR,
+                        c"fs input %u: slot 0x%x\n".as_ptr(),
+                        i as u32,
+                        u32::from(slot),
+                    );
                 }
             }
         }
@@ -496,6 +500,7 @@ macro_rules! render_export {
 
 render_export!(mf_pipeline_compile, swap: bool, blend: bool =>
     Targets { swap, blend, ..Targets::default() });
+#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
 render_export!(mf_pipeline_compile_3d, swap: bool, blend: bool, depth_only: bool, mask: u32 =>
     Targets { swap, blend, depth_only, mask, ..Targets::default() });
 
@@ -1099,7 +1104,7 @@ pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) 
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, out: Ptr) {
     // SAFETY: The disassembler borrows those records for this call only.
-    unsafe { pectin_v3d_disasm(dev, shader, out) };
+    unsafe { super::mesa::disassemble((*dev).devinfo, &*shader, out) };
 }
 
 /// # Safety

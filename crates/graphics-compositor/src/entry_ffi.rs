@@ -11,8 +11,12 @@ use crate::drawing_ffi::{self, DrawOps, Source};
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::recording::Receipt;
-use crate::{display_ffi, order, order_ffi, pool_ffi, runtime_ffi, scanout_ffi};
-use core::ffi::{c_char, c_void};
+#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+use crate::runtime_ffi;
+use crate::{display_ffi, order, order_ffi, pool_ffi, scanout_ffi};
+#[cfg(any(feature = "standalone", feature = "compiler-test"))]
+use core::ffi::c_char;
+use core::ffi::c_void;
 
 #[repr(C)]
 struct Context<'a> {
@@ -98,6 +102,7 @@ unsafe extern "C" fn mfws_clear(connection: u32, dst: *const Source, rgba: *cons
     unsafe { drawing_ffi::submit_clear(context().draw, connection, dst, rgba) }.into()
 }
 
+#[cfg(any(feature = "standalone", feature = "compiler-test"))]
 /// # Safety
 /// Enter unlocked with the replacement backend and path lifetimes required
 /// by install_backend. It must be safe to replace the device under g_lock.

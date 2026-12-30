@@ -5,6 +5,8 @@
     reason = "Mesa compiler, ralloc ownership and FILE diagnostics"
 )]
 
+mod report;
+
 use super::cache::{Cache, Digest, Layout};
 use super::nir::Nir;
 use super::sys::{self, Bytes, Published};
@@ -15,6 +17,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, size_of_val};
 use core::ptr::{NonNull, null_mut};
 use core::slice;
+pub(super) use report::disassemble;
 
 #[repr(C)]
 struct Uniforms {
@@ -43,26 +46,6 @@ unsafe extern "C" {
         variant: i32,
         bytes: *mut u32,
     ) -> *mut u8;
-    fn pectin_v3d_debug_output(message: *const c_char, log: *mut c_void);
-    fn pectin_shader_hash(
-        dev: *mut Device,
-        name: *const c_char,
-        code: *const u8,
-        size: u32,
-        data: *mut c_void,
-        hash: u64,
-        cached: bool,
-        elapsed: u64,
-    );
-    fn pectin_shader_log(
-        dev: *mut Device,
-        name: *const c_char,
-        code: *const u8,
-        size: u32,
-        data: *mut c_void,
-        stage: i32,
-        file: *mut c_void,
-    );
     pub(super) fn fprintf(file: *mut c_void, format: *const c_char, ...) -> i32;
 }
 
@@ -283,7 +266,7 @@ impl<'a> Compiler<'a> {
                 key,
                 &mut pd,
                 nir.raw(),
-                pectin_v3d_debug_output,
+                report::debug_output,
                 self.log(),
                 stage as i32,
                 0,
@@ -389,44 +372,18 @@ impl<'a> Compiler<'a> {
             return false;
         };
         let code = &program.code;
-        let size = code.len() as u32;
-        let data = program.data.0.as_ptr();
-        if sys::enabled(c"MF_QHASH") {
-            let hash = code.iter().fold(0xcbf29ce484222325u64, |h, &byte| {
-                (h ^ byte as u64).wrapping_mul(0x100000001b3)
-            });
-            // SAFETY: The packed QPU diagnostics borrow the initialized words
-            // and stage data of this program through the call only.
-            unsafe {
-                pectin_shader_hash(
-                    self.device,
-                    name,
-                    code.as_ptr(),
-                    size,
-                    data,
-                    hash,
-                    cached,
-                    elapsed,
-                )
-            };
+        let hash = sys::enabled(c"MF_QHASH");
+        let report = (hash || self.log.is_some()).then(|| report::Report::new(self, &program));
+        if hash && let Some(report) = &report {
+            report.hash(code, cached, elapsed);
         }
         out.stage = stage.mesa_stage();
         out.prog_data = ManuallyDrop::new(program.data).0.as_ptr();
         let ok = self.upload(stage, code, out);
-        if self.log.is_some() {
-            // SAFETY: The shader still owns the program data. The code buffer
-            // and FILE stay live through this read-only diagnostic.
-            unsafe {
-                pectin_shader_log(
-                    self.device,
-                    name,
-                    code.as_ptr(),
-                    size,
-                    data,
-                    out.stage,
-                    self.log(),
-                )
-            };
+        if let Some(report) = report
+            && let Some(log) = self.log
+        {
+            report.log(code, log);
         }
         ok
     }

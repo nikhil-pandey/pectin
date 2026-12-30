@@ -100,6 +100,7 @@ COMPOSITOR_FLAGS = select({
 rust_static_library(
     name = "graphics-compositor",
     srcs = COMPOSITOR_SRCS,
+    crate_features = ["standalone"],
     crate_name = "pectin_graphics_compositor",
     edition = "2024",
     deps = ["//crates/graphics-v3d:backend"],
