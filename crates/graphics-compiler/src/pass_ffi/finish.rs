@@ -13,6 +13,7 @@ use crate::shadow_ffi::{self, CopyOps, storage::Mip};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
+use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
 
@@ -86,11 +87,10 @@ struct Depth {
 
 #[repr(C)]
 struct Visibility {
-    modes: *const [u8; pass::COUNTERS],
-    gpu: *const [u8; pass::COUNTER_BYTES],
+    modes: *const u8,
+    buffers: *const [*mut Buffer; pass::MAX_COUNTERS / pass::COUNTERS],
     results: *mut u8,
     add: bool,
-    ok: bool,
 }
 
 #[repr(C)]
@@ -113,7 +113,7 @@ pub(super) struct Ops {
     mip: unsafe extern "C" fn(*mut c_void, u32) -> Mip,
     setup_error: unsafe extern "C" fn(*mut c_void, bool),
     depth: unsafe extern "C" fn(*mut c_void) -> Depth,
-    visibility: unsafe extern "C" fn(*mut c_void, u32) -> Visibility,
+    visibility: unsafe extern "C" fn(*mut c_void) -> Visibility,
     fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
     last_us: unsafe extern "C" fn() -> u64,
 }
@@ -150,7 +150,8 @@ const _: () = {
     );
     assert!(size_of::<Depth>() == 16 && align_of::<Depth>() == 8);
     assert!(offset_of!(Depth, aspects) == 0 && offset_of!(Depth, scratch) == 8);
-    assert!(size_of::<Visibility>() == 32 && offset_of!(Visibility, gpu) == 8);
+    assert!(size_of::<Visibility>() == 32 && align_of::<Visibility>() == 8);
+    assert!(offset_of!(Visibility, modes) == 0 && offset_of!(Visibility, buffers) == 8);
     assert!(offset_of!(Visibility, results) == 16 && offset_of!(Visibility, add) == 24);
     assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, perform) == 0 && offset_of!(Ops, submit) == 8);
@@ -336,17 +337,35 @@ impl<'a> Native<'a> {
     }
 
     fn visibility(&self) -> bool {
+        // SAFETY: The locked pass owns the visibility table and each allocated
+        // counter BO until all synchronization and result publication finish.
+        let blocks = unsafe { (self.ops.visibility)(self.context) };
         for index in 0..pass::MAX_COUNTERS / pass::COUNTERS {
-            // SAFETY: Each query synchronizes an allocated counter BO before
-            // publishing its mapping. Absent and unmapped BOs return null.
-            let block = unsafe { (self.ops.visibility)(self.context, index as u32) };
-            if !block.ok {
+            // SAFETY: Both bounds follow the native visibility table capacity.
+            let buffer = unsafe { (*blocks.buffers)[index] };
+            if buffer.is_null() {
+                continue;
+            }
+            // SAFETY: Submission has completed. Native backends may override
+            // bo_sync and must see allocated buffers even without a mapping.
+            if !unsafe { self.pending.queue().sync(buffer) } {
                 return false;
             }
-            if !block.gpu.is_null() {
-                // SAFETY: Each mapped block supplies a full mode array and
-                // initialized BO. Only active result slots require storage.
-                unsafe { read_visibility(&*block.modes, &*block.gpu, block.results, block.add) }
+            // SAFETY: Inspect the retained mapping only after synchronization.
+            let mapping = unsafe { (*buffer).map };
+            if !mapping.is_null() {
+                let first = index * pass::COUNTERS;
+                // SAFETY: Each mapped BO supplies a full counter block and the
+                // pass has a mode for every slot. Only active results require
+                // storage, as checked when the counter was assigned.
+                unsafe {
+                    read_visibility(
+                        &*blocks.modes.add(first).cast(),
+                        &*mapping.cast(),
+                        blocks.results.wrapping_add(first * 8),
+                        blocks.add,
+                    );
+                }
             }
         }
         true

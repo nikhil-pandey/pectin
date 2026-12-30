@@ -556,10 +556,14 @@ struct pectin_depth {
    const struct mf_zs_target *aspects;
    struct mf_bo *const *scratch;
 };
+/* The locked pass retains all 32 slots through readback. Each active
+ * counter has an initialized mode, a full mapped block when present,
+ * and an eight-byte result separate from the mode and GPU tables. */
 struct pectin_visibility {
-   const uint8_t *modes, *gpu;
+   const uint8_t *modes;
+   struct mf_bo *const *buffers;
    uint8_t *results;
-   bool add, ok;
+   bool add;
 };
 /* The recording and output slots stay stationary through submission.
  * No job borrow may survive a split. Only the saved draw count crosses it. */
@@ -610,7 +614,7 @@ struct pectin_completion_ops {
    struct pectin_cache_mip (*mip)(void *, uint32_t);
    void (*setup_error)(void *, bool restart);
    struct pectin_depth (*depth)(void *);
-   struct pectin_visibility (*visibility)(void *, uint32_t index);
+   struct pectin_visibility (*visibility)(void *);
    void (*fail_ticket)(void *);
    uint64_t (*last_us)(void);
 };
@@ -637,7 +641,8 @@ _Static_assert(sizeof(struct pectin_colors) == 40 && _Alignof(struct pectin_colo
                offsetof(struct pectin_colors, targets) == 24 && offsetof(struct pectin_colors, sid) == 32, "pectin_colors");
 _Static_assert(sizeof(struct pectin_depth) == 16 && _Alignof(struct pectin_depth) == 8 &&
                offsetof(struct pectin_depth, aspects) == 0 && offsetof(struct pectin_depth, scratch) == 8, "pectin_depth");
-_Static_assert(sizeof(struct pectin_visibility) == 32 && offsetof(struct pectin_visibility, gpu) == 8 &&
+_Static_assert(sizeof(struct pectin_visibility) == 32 && _Alignof(struct pectin_visibility) == 8 &&
+               offsetof(struct pectin_visibility, modes) == 0 && offsetof(struct pectin_visibility, buffers) == 8 &&
                offsetof(struct pectin_visibility, results) == 16 && offsetof(struct pectin_visibility, add) == 24,
                "pectin_visibility");
 _Static_assert(sizeof(struct pectin_completion_ops) == 144 && _Alignof(struct pectin_completion_ops) == 8 &&

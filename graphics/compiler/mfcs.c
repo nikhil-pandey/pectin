@@ -8683,6 +8683,7 @@ rp_write_visibility_locked(struct mfrp_pass *ps)
 }
 #endif
 
+#if 0 /* Rust synchronizes mapped visibility BOs through the active V3D backend. */
 static struct pectin_visibility
 rp_visibility(void *data, uint32_t b)
 {
@@ -8702,6 +8703,17 @@ rp_visibility(void *data, uint32_t b)
       .add = ps->vis_add, .ok = true,
    };
 }
+#else
+static struct pectin_visibility
+rp_visibility(void *data)
+{
+   const struct rp_completion *job = data;
+   const struct mfrp_pass *ps = job->pass;
+   _Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_BYTES == 65536,
+                  "Rust visibility block layout");
+   return (struct pectin_visibility){ps->vis_mode, ps->vis_bo, ps->vis_results, ps->vis_add};
+}
+#endif
 
 /* One invocation of mfrp_draw. Each stencil subdraw gets a fresh key,
  * upload table and V3D record. No native pointer escapes through Rust. */
