@@ -9,4 +9,5 @@ extern crate std;
 
 mod ffi;
 mod line;
+mod pump;
 mod queue;

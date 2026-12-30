@@ -1,26 +1,39 @@
 //! C linkage for native/line.hpp. The driver retains both queues.
-#![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
+#![allow(
+    unsafe_code,
+    reason = "C linkage, locked PL011 register access and the kernel panic trap"
+)]
 
+use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::line::{self, Line};
-use crate::queue::{self, Cursor, Flow};
+use crate::pump;
+use crate::queue::{Cursor, Flow, Queue};
 
 #[repr(u32)]
 pub enum QueueOp {
     Push,
     Pop,
-    Receive,
 }
 
 #[repr(C)]
-pub struct QueueUpdate {
-    first: u32,
-    count: u32,
-    slot: u32,
-    byte: u8,
-    store: bool,
-    paused: bool,
+struct Registers {
+    context: *const c_void,
+    read: unsafe extern "C" fn(*const c_void, u32) -> u32,
+    write: unsafe extern "C" fn(*const c_void, u32, u32),
+}
+
+impl pump::Registers for Registers {
+    fn read(&self, offset: u32) -> u32 {
+        // SAFETY: The caller retains the mapped PL011 data and flag registers.
+        unsafe { (self.read)(self.context, offset) }
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        // SAFETY: Only the mapped data, error clear and mask registers are used.
+        unsafe { (self.write)(self.context, offset, value) }
+    }
 }
 
 const _: () = {
@@ -29,14 +42,19 @@ const _: () = {
     assert!(offset_of!(Line, parity) == 8 && offset_of!(Line, stops) == 12);
     assert!(offset_of!(Line, send_break) == 16);
     assert!(size_of::<QueueOp>() == 4 && align_of::<QueueOp>() == 4);
-    assert!(QueueOp::Push as u32 == 0 && QueueOp::Pop as u32 == 1 && QueueOp::Receive as u32 == 2);
-    assert!(size_of::<Flow>() == 8 && align_of::<Flow>() == 4);
+    assert!(QueueOp::Push as u32 == 0 && QueueOp::Pop as u32 == 1);
+    assert!(size_of::<Cursor>() == 8 && align_of::<Cursor>() == 4);
+    assert!(offset_of!(Cursor, first) == 0 && offset_of!(Cursor, count) == 4);
+    assert!(size_of::<Queue>() == 8200 && align_of::<Queue>() == 4);
+    assert!(offset_of!(Queue, cursor) == 0 && offset_of!(Queue, bytes) == 8);
+    assert!(size_of::<Flow>() == 12 && align_of::<Flow>() == 4);
     assert!(offset_of!(Flow, flags) == 0 && offset_of!(Flow, xon) == 4);
     assert!(offset_of!(Flow, xoff) == 5 && offset_of!(Flow, paused) == 6);
-    assert!(size_of::<QueueUpdate>() == 16 && align_of::<QueueUpdate>() == 4);
-    assert!(offset_of!(QueueUpdate, first) == 0 && offset_of!(QueueUpdate, count) == 4);
-    assert!(offset_of!(QueueUpdate, slot) == 8 && offset_of!(QueueUpdate, byte) == 12);
-    assert!(offset_of!(QueueUpdate, store) == 13 && offset_of!(QueueUpdate, paused) == 14);
+    assert!(offset_of!(Flow, throttled) == 7 && offset_of!(Flow, urgent) == 8);
+    assert!(offset_of!(Flow, control_pending) == 9 && offset_of!(Flow, awaiting_tx) == 10);
+    assert!(size_of::<Registers>() == 24 && align_of::<Registers>() == 8);
+    assert!(offset_of!(Registers, context) == 0 && offset_of!(Registers, read) == 8);
+    assert!(offset_of!(Registers, write) == 16);
 };
 
 // SAFETY: The driver passes an initialized copy of the checked Line layout.
@@ -69,38 +87,38 @@ pub extern "C" fn pectin_serial_queue_flags(count: u32, capacity: u32) -> u32 {
     line::queue_flags(count, capacity)
 }
 
-// SAFETY: native/line.hpp passes a checked QueueOp and initialized values.
-// The live queue storage never crosses the interface.
+/// # Safety
+/// Lend an initialized queue exclusively. Push only when there is space
+/// and pop only when a sample is available.
+// SAFETY: The port holds the simple lock. Host queue fixtures are single-threaded.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_serial_queue_update(
-    op: QueueOp,
-    first: u32,
-    count: u32,
-    sample: u16,
-    mut flow: Flow,
-) -> QueueUpdate {
-    let mut cursor = Cursor { first, count };
-    let mut slot = None;
-    let mut byte = 0;
+unsafe extern "C" fn pectin_serial_queue_update(queue: &mut Queue, op: QueueOp, sample: u16) -> u8 {
     match op {
-        QueueOp::Push => slot = Some(cursor.push()),
-        QueueOp::Pop => byte = cursor.pop(sample),
-        QueueOp::Receive => slot = flow.receive(&mut cursor, sample as u8),
-    }
-    QueueUpdate {
-        first: cursor.first,
-        count: cursor.count,
-        slot: slot.unwrap_or_default(),
-        byte,
-        store: slot.is_some(),
-        paused: flow.paused,
+        QueueOp::Push => {
+            queue.push(sample);
+            0
+        }
+        QueueOp::Pop => queue.pop(),
     }
 }
 
-// SAFETY: The port passes copied IOSerialFamily flags, pause state and TX count.
+/// # Safety
+/// Hold the active port's simple lock and lend two disjoint, initialized
+/// queues and the exclusive flow snapshot. Register callbacks may only
+/// access the mapped UART and must not re-enter or retain the borrows.
+// SAFETY: Port::pump lends the queues only after activation. The register
+// context points at the separate MmioRegion member of the same stable port.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_serial_transmitting(flags: u32, paused: bool, count: u32) -> bool {
-    queue::transmitting(flags, paused, count)
+unsafe extern "C" fn pectin_serial_pump(
+    registers: &Registers,
+    tx: &mut Queue,
+    rx: &mut Queue,
+    flow: &mut Flow,
+    flags: u32,
+    wired: bool,
+    tx_interrupt: bool,
+) {
+    pump::service(registers, tx, rx, flow, flags, wired, tx_interrupt);
 }
 
 #[cfg(target_os = "none")]

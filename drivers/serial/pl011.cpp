@@ -52,13 +52,6 @@ struct Port {
         rx.push(c);
     }
     bool transmitting() const { return (flags&kPdSTxEnable) && !paused && tx.count; }
-#else
-    void receive(uint8_t c) {
-        static_assert(txStop==8 && anyRestart==0x400);
-        paused=updateQueue(rx,QueueOp::Receive,c,{flow,xon,xoff,paused}).paused;
-    }
-    bool transmitting() const { return pectin_serial_transmitting(flags,paused,tx.count); }
-#endif
     void pump(bool txInterrupt=false) {
         if (!active()) return;
         // Bound the hard interrupt even with a continuously active peer.
@@ -91,6 +84,22 @@ struct Port {
         if (awaitingTx) mask|=32;
         io.wr32(0x38,mask);
     }
+#else
+    void pump(bool txInterrupt=false) {
+        // During publication, IRQ routing precedes the first unlocked reset.
+        // Never lend either queue until the port has been activated.
+        if (!active()) return;
+        static_assert(txStop==8 && rxStop==16 && anyRestart==0x400);
+        const auto uart=serial::registers(io);
+        Flow state{flow,xon,xoff,paused,throttled,urgent,controlPending,awaitingTx};
+        pectin_serial_pump(&uart,&tx,&rx,&state,flags,wired,txInterrupt);
+        paused=state.paused;
+        throttled=state.throttled;
+        urgent=state.urgent;
+        controlPending=state.controlPending;
+        awaitingTx=state.awaitingTx;
+    }
+#endif
     uint32_t state() const {
         auto result=flags|tx.flags()|(rx.flags()>>7);
         if (active()) {

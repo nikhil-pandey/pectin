@@ -7,6 +7,7 @@ const TX_STOP: u32 = 8;
 const ANY_RESTART: u32 = 0x400;
 const TX_ENABLE: u32 = 0x2000_0000;
 
+#[repr(C)]
 pub struct Cursor {
     pub first: u32,
     pub count: u32,
@@ -27,31 +28,52 @@ impl Cursor {
 }
 
 #[repr(C)]
+pub struct Queue {
+    pub cursor: Cursor,
+    pub bytes: [u16; CAPACITY as usize],
+}
+
+impl Queue {
+    pub fn push(&mut self, sample: u16) {
+        self.bytes[self.cursor.push() as usize] = sample;
+    }
+
+    pub fn pop(&mut self) -> u8 {
+        let slot = self.cursor.first % CAPACITY;
+        self.cursor.pop(self.bytes[slot as usize])
+    }
+}
+
+#[repr(C)]
 pub struct Flow {
     pub flags: u32,
     pub xon: u8,
     pub xoff: u8,
     pub paused: bool,
+    pub throttled: bool,
+    pub urgent: u8,
+    pub control_pending: bool,
+    pub awaiting_tx: bool,
 }
 
 impl Flow {
     /// Only clean RX bytes participate in software flow control. XOFF
     /// takes precedence when the configured control characters coincide.
-    pub fn receive(&mut self, queue: &mut Cursor, byte: u8) -> Option<u32> {
+    pub fn receive(&mut self, queue: &mut Queue, byte: u8) {
         if self.flags & TX_STOP != 0 {
             if byte == self.xoff {
                 self.paused = true;
-                return None;
+                return;
             }
             if byte == self.xon {
                 self.paused = false;
-                return None;
+                return;
             }
             if self.flags & ANY_RESTART != 0 {
                 self.paused = false;
             }
         }
-        Some(queue.push())
+        queue.push(u16::from(byte));
     }
 }
 
