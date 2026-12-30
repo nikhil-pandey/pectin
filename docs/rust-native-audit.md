@@ -82,6 +82,10 @@ directly for translation, block samples, predicted fragment inputs, timing and c
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
 through object ownership and backend dispatch before moving the production entry points.
 
+The [expanded callback check](rust-ffi.md#native-function-arguments) follows arguments to Mesa
+passes as well as calls from Pectin adapters. At `cdeafd3` the [texture visitor](../crates/graphics-compiler/src/sampling_nir/lower.rs)
+owns texture reads, stores and size queries. The native wrapper still drives shader traversal.
+
 At `02acd31`, the [shared job and damage checks](rust-migration.md#shared-jobs-and-render-pass-state)
 covered publication, submission, retirement and the earlier reader path. The native device still owns
 the unfair lock and retained surface. Color validation runs before the compiler mutex is acquired.

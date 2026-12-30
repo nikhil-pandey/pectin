@@ -5,6 +5,12 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `cdeafd3`.** Each renderer archive defines 158 project
+names and the Metal device archive defines 83. The native compiler imports 48 `pectin_*` names.
+The device imports 92. The [expanded check](#native-function-arguments) found 33 possible NIR pairs,
+down from 61. The direct scans still report zero. The difference comes from pointers to native
+visitors passed into Mesa.
+
 **December 30, 2026 · Linux ARM64 through `52f6c4d`.** Both driver sets expose 456 names. Both synthetic
 links select 415 functions and one data symbol with 630 direct branches. The [fan driver](../crates/driver-sensors/)
 replaced `pectin_fan_{emergency,pwm_ticks,range_ready}` with `pectin_fan_{start,worker_failed,publish}`.
@@ -954,6 +960,30 @@ At `0a40c38`, 13 candidates led to `mfws_submit`, three to `mfws_call` and 13 to
 [pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) and
 [retirement](../crates/graphics-compiler/src/pass_ffi/pending.rs) together.
 The scan does not resolve arbitrary indirect dispatch or Objective-C selectors.
+
+#### Native function arguments
+
+Extend the [ten-unit graph](#cross-file-callbacks) to follow global symbols passed as arguments to
+native functions. For example, `cs_cache_step` invokes a Mesa pass that calls `lower_instr`. The
+previous check followed the call to Mesa but missed the supplied visitor. Repeat with both diagnostic
+settings and count each Rust entry and destination once. Both settings gave the same results.
+
+| Revision | NIR pass candidates | Worker starts | Event wakeups | Total |
+| --- | ---: | ---: | ---: | ---: |
+| `52f6c4d`, `c9d20ca` | 61 | 22 | 3 | 86 |
+| `cdeafd3` | 33 | 22 | 3 | 58 |
+
+The [texture port](../crates/graphics-compiler/src/sampling_nir/lower.rs) combines decisions once
+split across scalar exports. The calls still reach Rust through a Mesa visitor. Check partial groups,
+buffer placement, shared packing, fragment parameters, XR, point coordinates and base vertex as well.
+
+- The tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
+  These paths start a separate thread. A table reference alone does not prove the caller launches it.
+- The [Metal event callback](../graphics/metal/device.m) can request another queue scan. On a running
+  queue, `rv_q_run` sets the kick flag and returns before executing another command.
+- A native import count excludes callbacks provided by address. At `cdeafd3`, 184 of the 241 graphics
+  names had direct imports from the 12 native objects in both architectures and diagnostic modes.
+  Check comparison, standalone, external library and address-only consumers before dropping any export.
 
 #### Driver callback tables
 
