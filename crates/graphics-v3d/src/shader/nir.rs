@@ -1,6 +1,6 @@
-//! NIR pass ordering and callbacks. The native file instantiates Mesa's
+//! NIR pass ordering and conversion traversal. The native file instantiates Mesa's
 //! NIR_PASS macros and generated builders against the installed headers.
-#![allow(unsafe_code, reason = "Mesa NIR ownership, iterators and callbacks")]
+#![allow(unsafe_code, reason = "Mesa NIR ownership and iterators")]
 
 use super::mesa::{Compiler, digest, ralloc_free};
 use super::sys::{Array, Bytes};
@@ -36,6 +36,13 @@ const _: () = {
     assert!(offset_of!(Input, fraction) == 8 && offset_of!(Input, length) == 12);
     assert!(offset_of!(Input, elements) == 16 && offset_of!(Input, compact) == 20);
 };
+
+// Stationary storage for Mesa's private builder, traversal and debug state.
+// Only the native adapter initializes or accesses the contents.
+#[repr(C)]
+struct HalfCursor([u64; 18]);
+
+const _: () = assert!(size_of::<HalfCursor>() == 144 && align_of::<HalfCursor>() == 8);
 
 // Checked against the generated Mesa 26.3.2 nir_num_opcodes. A fresh
 // table belongs to one synchronous nir_lower_bit_size invocation.
@@ -78,11 +85,8 @@ unsafe extern "C" {
     fn pectin_nir_locations(nir: *mut c_void);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
-    fn pectin_nir_half(
-        nir: *mut c_void,
-        callback: unsafe extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> bool,
-        compared: *mut c_void,
-    );
+    fn pectin_nir_half_begin(nir: *mut c_void, cursor: *mut HalfCursor);
+    fn pectin_nir_half_next(cursor: *mut HalfCursor, changed: bool) -> Option<NonNull<c_void>>;
     fn pectin_nir_op_names(out: &mut MaybeUninit<Names>);
     fn pectin_nir_widen(nir: *mut c_void, widths: &Widths);
     fn pectin_half_conversion(
@@ -201,14 +205,9 @@ impl Alu<'_> {
 }
 
 /// # Safety
-/// Mesa's nir_instr_pass_cb lends the current instruction exclusively
-/// while its operands and use lists are stable. A non-null context marks
-/// the second traversal, which runs after lowering half operations.
-unsafe extern "C" fn mark_exact(
-    _builder: *mut c_void,
-    instruction: *mut c_void,
-    compared: *mut c_void,
-) -> bool {
+/// The current instruction is exclusive and its operands and use lists
+/// remain stable until this visit returns.
+unsafe fn mark_exact(instruction: *mut c_void, compared: bool) -> bool {
     let (mut name, mut components, mut bits, mut exact) = (null(), 0, 0, false);
     // SAFETY: The accessor checks the NIR tag before reading any ALU fields.
     let alu = unsafe {
@@ -225,7 +224,6 @@ unsafe extern "C" fn mark_exact(
     }
     // SAFETY: Mesa's opcode table owns the immutable name.
     let op = unsafe { CStr::from_ptr(name) }.to_bytes();
-    let compared = !compared.is_null();
     if !matches!(op, b"f2f16" | b"f2f16_rtne") && (compared || op != b"f2f16_rtz") {
         return false;
     }
@@ -245,6 +243,23 @@ unsafe extern "C" fn mark_exact(
         unsafe { pectin_half_set_exact(alu) };
     }
     convert
+}
+
+/// # Safety
+/// The shader must be valid and exclusive throughout this traversal.
+unsafe fn mark_conversions(shader: *mut c_void, compared: bool) {
+    let mut storage = MaybeUninit::<HalfCursor>::uninit();
+    let cursor = storage.as_mut_ptr();
+    let mut changed = false;
+    // SAFETY: Begin initializes this stationary cursor. Each visit finishes
+    // before advancing and retains no instruction. The terminal advance
+    // performs Mesa's pass cleanup exactly once, including a skipped pass.
+    unsafe {
+        pectin_nir_half_begin(shader, cursor);
+        while let Some(instruction) = pectin_nir_half_next(cursor, changed) {
+            changed = mark_exact(instruction.as_ptr(), compared);
+        }
+    }
 }
 
 // Mesa lowers instructions while traversing the graph. Decide widths by
@@ -416,13 +431,13 @@ impl Nir {
 
     fn optimize(&mut self) {
         let s = self.raw();
-        // SAFETY: Mesa's instruction callbacks are synchronous, and the
-        // optimization and info passes operate on the same exclusive root.
+        // SAFETY: Each synchronous pass consumes its own traversal before
+        // the next one starts. All operate on the same exclusive root.
         unsafe {
             pectin_nir_scalar(s);
-            pectin_nir_half(s, mark_exact, null_mut());
+            mark_conversions(s, false);
             pectin_nir_widen(s, &half_widths());
-            pectin_nir_half(s, mark_exact, s);
+            mark_conversions(s, true);
             v3d_optimize_nir(null_mut(), s);
             pectin_nir_gather(s);
         }

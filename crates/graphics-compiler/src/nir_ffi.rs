@@ -1,5 +1,5 @@
 //! Drive mutable Mesa passes on a stationary per-job shader cursor.
-//! Native validation, debug hooks and metadata handling stay in native/nir_pass.h.
+//! Mesa validation, debug hooks and metadata handling use V3D’s native/nir_cursor.h.
 //!
 //! Adapted from Mesa 26.3.2 src/compiler/nir/nir.h and nir_builder.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.

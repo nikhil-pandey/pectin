@@ -72,8 +72,10 @@ threads. If the coordinate thread cannot start, the compiler runs its task after
 V3D then checks the actual fragment programs for compatibility. Only successful completed variants with
 matching vertex bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 
-The [Rust shader pass](src/nir_ffi.rs) visits mutable Mesa instructions using a private
-[native cursor](native/nir_pass.h). Each function starts with its own builder. The cursor saves
+The [Rust shader pass](src/nir_ffi.rs) visits mutable Mesa instructions through the
+[compiler adapter](native/nir_pass.h). It shares a [native cursor](../graphics-v3d/native/nir_cursor.h)
+with V3D’s [half conversion passes](../graphics-v3d/src/shader/nir.rs).
+Each function starts with its own builder. The cursor saves
 the next block before entering it and the next instruction before an edit. After every function it
 reports the accumulated progress to Mesa. The original validation, debug printing, clone and
 serialization hooks bracket the whole traversal, including a pass that makes no changes.

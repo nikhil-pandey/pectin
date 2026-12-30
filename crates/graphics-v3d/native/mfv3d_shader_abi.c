@@ -27,6 +27,7 @@
 #include "util/mesa-blake3.h"
 #include "util/ralloc.h"
 #include "nir_options.h"
+#include "nir_cursor.h"
 
 #define SIZE(type, bytes) _Static_assert(sizeof(struct type) == (bytes), #type)
 #define FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == (offset), #type "." #field)
@@ -668,15 +669,30 @@ PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
 PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
-#if 0 /* Rust supplies the callbacks and preserves the two pass contexts. */
+#if 0 /* Rust drives both conversion passes and selects widths. */
 PASS(half, nir_shader_instructions_pass, mark_exact, nir_metadata_all, NULL)
 PASS(widen, nir_lower_bit_size, half_alu_width, NULL)
 PASS(compared, nir_shader_instructions_pass, mark_exact, nir_metadata_all, s)
 #else
+/* The Rust caller provides stationary opaque storage for one complete
+ * iteration. The final advance closes the pass, even on an empty shader. */
+_Static_assert(sizeof(struct pectin_nir_cursor) == 144 && _Alignof(struct pectin_nir_cursor) == 8,
+               "Rust half conversion cursor storage");
+
 void
-pectin_nir_half(nir_shader *s, nir_instr_pass_cb mark_exact, void *compared)
+pectin_nir_half_begin(nir_shader *s, struct pectin_nir_cursor *pass)
 {
-   NIR_PASS(_, s, nir_shader_instructions_pass, mark_exact, nir_metadata_all, compared);
+   pectin_nir_start(pass, s, false, nir_metadata_all,
+                    "after nir_shader_instructions_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__));
+}
+
+nir_instr *
+pectin_nir_half_next(struct pectin_nir_cursor *pass, bool changed)
+{
+   nir_instr *instr = pectin_nir_next(pass, changed);
+   if (!instr)
+      pectin_nir_finish(pass);
+   return instr;
 }
 
 void

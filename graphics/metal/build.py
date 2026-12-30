@@ -262,17 +262,21 @@ def link(arch: str, webkit: Path, hevc_archive: Path) -> Path:
     mfws_srcs.extend((compositor / "src").rglob("*.rs"))
     # Reject pre-merge archives that lack the compiler half of the renderer.
     mfws_srcs.append(GRAPHICS / "build.sh")
+    # Both native adapters compile the same Mesa traversal.
+    cursor = PROJECT / "crates/graphics-v3d/native/nir_cursor.h"
     stale = [p for p in mfws_srcs if p.exists() and p.stat().st_mtime > lib_mtime]
+    if cursor.stat().st_mtime > lib_mtime:
+        stale.append(cursor)
     if stale:
         raise RuntimeError(
             "libmfv3d.a is older than "
             + ", ".join(p.name for p in stale)
-            + " — run make graphics first to avoid struct mfws_draw ABI mismatch"
+            + " — run make graphics first to avoid renderer ABI mismatch"
         )
     # The compiler adapter lives in a separate archive from its Rust callers.
     compiler = out / "lib/libair2nir.a"
     native = PROJECT / "crates/graphics-compiler/native"
-    compiler_inputs = [GRAPHICS / "build.sh", native / "compiler_abi.c", *native.glob("*_pass.h")]
+    compiler_inputs = [GRAPHICS / "build.sh", native / "compiler_abi.c", cursor, *native.glob("*_pass.h")]
     compiler_inputs.extend(GRAPHICS / "compiler" / name for name in (
         "mfcs.h", "mfcs_coarsen.h", "mfcs_dispatch.h", "mfcs_hoist.h", "mfcs_imageblock.h", "mfcs_pass.h",
         "mfcs_render.h", "mfcs_sample.h", "mfcs_shadow.h", "mfcs_texture.h", "mfcs_tmu.h",
