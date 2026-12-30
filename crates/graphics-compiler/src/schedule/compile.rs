@@ -3,6 +3,7 @@
 use super::{Variant, VertexResult, VertexStep, finish_vertex};
 use crate::render::stage::VariantKey;
 use core::mem::offset_of;
+use pectin_graphics_layout::image::format::BGR10_XR;
 
 // The list is newest first. Until a variant publishes Done, its shader
 // records may still be changing on another thread.
@@ -33,7 +34,6 @@ pub(crate) enum Prediction {
     FindLender = 0,
     Start = 1,
     FreeClone = 2,
-    Enabled = 3,
 }
 
 pub(crate) fn start_vertex(
@@ -56,9 +56,10 @@ pub(crate) fn start_vertex(
 pub(crate) struct Options {
     layer: u8,
     points: u8,
-    xr: bool,
-    writes_color: bool,
     stencil: bool,
+    targets: u32,
+    first: u32,
+    outputs: u32,
 }
 
 #[repr(u8)]
@@ -117,8 +118,8 @@ pub(crate) fn run(
     use Step::*;
     let mut step = |action| perform(action, 0);
     step(CloneFragment);
-    if options.xr {
-        if !step(PackXr) || (options.writes_color && !step(XrPacked)) {
+    if options.targets != 0 && options.first == BGR10_XR {
+        if !step(PackXr) || (options.outputs & 1 != 0 && !step(XrPacked)) {
             step(FreeFragment);
             return Outcome::InvalidXr;
         }
@@ -185,8 +186,8 @@ pub(crate) fn run(
 }
 
 const _: () = {
-    assert!(size_of::<Options>() == 5 && align_of::<Options>() == 1);
+    assert!(size_of::<Options>() == 16 && align_of::<Options>() == 4);
     assert!(offset_of!(Options, layer) == 0 && offset_of!(Options, points) == 1);
-    assert!(offset_of!(Options, xr) == 2 && offset_of!(Options, writes_color) == 3);
-    assert!(offset_of!(Options, stencil) == 4);
+    assert!(offset_of!(Options, stencil) == 2 && offset_of!(Options, targets) == 4);
+    assert!(offset_of!(Options, first) == 8 && offset_of!(Options, outputs) == 12);
 };

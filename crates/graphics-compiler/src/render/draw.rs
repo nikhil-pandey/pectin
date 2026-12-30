@@ -4,6 +4,7 @@ use super::{StencilStep, stencil_draws};
 use crate::resources::Capacity;
 use crate::texture::{SLOTS, tmu};
 use core::mem::offset_of;
+use pectin_graphics_layout::image::format::BGR10_XR;
 
 pub(crate) fn writes_memory(vertex_read_only: bool, fragment_read_only: bool) -> bool {
     !vertex_read_only || !fragment_read_only
@@ -89,10 +90,10 @@ pub(crate) struct Batch {
     pass_samples: u32,
     targets: u32,
     layers: u32,
+    pass_format: u32,
+    pipeline_format: u32,
     first_attached: bool,
-    pass_xr: bool,
-    pipeline_xr: bool,
-    reads_addresses: bool,
+    reads_addresses: [bool; 2],
     vertex_read_only: bool,
     fragment_read_only: bool,
     fixed_position: bool,
@@ -206,7 +207,10 @@ impl Batch {
 
     fn draw(&self, perform: &mut Perform<'_>, budget: &mut impl FnMut() -> Budget) -> bool {
         use Step::*;
-        if self.first_attached && self.targets != 0 && self.pipeline_xr != self.pass_xr {
+        if self.first_attached
+            && self.targets != 0
+            && (self.pipeline_format == BGR10_XR) != (self.pass_format == BGR10_XR)
+        {
             return reject(perform, Error::Format);
         }
         if self.samples != self.pass_samples {
@@ -234,7 +238,8 @@ impl Batch {
         if perform(Params, 0) == 0
             || perform(BindVertex, 0) == 0
             || perform(BindFragment, 0) == 0
-            || (self.reads_addresses && perform(BindUsed, u32::from(read_only)) == 0)
+            || (self.reads_addresses.contains(&true)
+                && perform(BindUsed, u32::from(read_only)) == 0)
         {
             return false;
         }
@@ -312,20 +317,20 @@ impl Budget {
 }
 
 const _: () = {
-    assert!(size_of::<Batch>() == 36 && align_of::<Batch>() == 4);
+    assert!(size_of::<Batch>() == 40 && align_of::<Batch>() == 4);
     assert!(offset_of!(Batch, samples) == 0 && offset_of!(Batch, pass_samples) == 4);
     assert!(offset_of!(Batch, targets) == 8 && offset_of!(Batch, layers) == 12);
-    assert!(offset_of!(Batch, first_attached) == 16 && offset_of!(Batch, pass_xr) == 17);
-    assert!(offset_of!(Batch, pipeline_xr) == 18 && offset_of!(Batch, reads_addresses) == 19);
+    assert!(offset_of!(Batch, pass_format) == 16 && offset_of!(Batch, pipeline_format) == 20);
+    assert!(offset_of!(Batch, first_attached) == 24 && offset_of!(Batch, reads_addresses) == 25);
     assert!(
-        offset_of!(Batch, vertex_read_only) == 20 && offset_of!(Batch, fragment_read_only) == 21
+        offset_of!(Batch, vertex_read_only) == 27 && offset_of!(Batch, fragment_read_only) == 28
     );
-    assert!(offset_of!(Batch, fixed_position) == 22 && offset_of!(Batch, stencil) == 23);
-    assert!(offset_of!(Batch, front_compare) == 24 && offset_of!(Batch, back_compare) == 25);
-    assert!(offset_of!(Batch, front_pass) == 26 && offset_of!(Batch, back_pass) == 27);
-    assert!(offset_of!(Batch, depth_compare) == 28 && offset_of!(Batch, depth_bounds) == 29);
-    assert!(offset_of!(Batch, front_mask) == 30 && offset_of!(Batch, back_mask) == 31);
-    assert!(offset_of!(Batch, depth_write) == 32);
+    assert!(offset_of!(Batch, fixed_position) == 29 && offset_of!(Batch, stencil) == 30);
+    assert!(offset_of!(Batch, front_compare) == 31 && offset_of!(Batch, back_compare) == 32);
+    assert!(offset_of!(Batch, front_pass) == 33 && offset_of!(Batch, back_pass) == 34);
+    assert!(offset_of!(Batch, depth_compare) == 35 && offset_of!(Batch, depth_bounds) == 36);
+    assert!(offset_of!(Batch, front_mask) == 37 && offset_of!(Batch, back_mask) == 38);
+    assert!(offset_of!(Batch, depth_write) == 39);
     assert!(size_of::<Budget>() == 28 && align_of::<Budget>() == 4);
     assert!(offset_of!(Budget, draws) == 0 && offset_of!(Budget, units) == 4);
     assert!(offset_of!(Budget, buffers) == 8 && offset_of!(Budget, new_buffers) == 12);

@@ -788,7 +788,7 @@ static void
 check_draw_batch(void)
 {
    struct pectin_draw_batch batch = {
-      .samples = 1, .pass_samples = 1, .targets = 2, .layers = 2, .reads_addresses = true,
+      .samples = 1, .pass_samples = 1, .targets = 2, .layers = 2, .reads_addresses = {true, false},
       .vertex_read_only = true, .fragment_read_only = true, .fixed_position = true, .stencil = true,
       .front_compare = 7, .back_compare = 7, .front_pass = 2, .back_pass = 2, .depth_compare = 7,
       .front_mask = 5, .back_mask = 4, .depth_write = true,

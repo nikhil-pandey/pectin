@@ -3959,10 +3959,12 @@ rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
 {
    struct rp_vs_job *j = storage;
    switch (step) {
+#if 0 /* Rust reads the parallel vertex compilation setting. */
    case RP_PREDICT_ENABLED: {
       const char *alongside = getenv("MFRP_VS_ALONGSIDE");
       return !alongside || atoi(alongside) != 0;
    }
+#endif
    case RP_PREDICT_START:
       j->in = *in;
       j->work = (struct pectin_vertex_work){
@@ -4527,8 +4529,13 @@ rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
    struct rp_compile_job *job = storage;
    *job = (struct rp_compile_job){ .p = p, .v = v, .t0 = rp_now_us() };
    return (struct pectin_compile_options){
+#if 0 /* Rust selects XR packing and validates the first color output. */
       .layer = key->layer_prim, .points = key->points, .xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
       .writes_color = p->fs.info.render_target_mask & 1, .stencil = p->fs.info.writes_stencil,
+#else
+      .layer = key->layer_prim, .points = key->points, .stencil = p->fs.info.writes_stencil,
+      .targets = p->nrt, .first = p->rt_fmt[0], .outputs = p->fs.info.render_target_mask,
+#endif
    };
 }
 
@@ -9507,12 +9514,19 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
    }
    if (!rp_ensure_translated(p, err, err_size))
       return 0;
+   const bool attached = ps->nrt && ps->rts[0].surf.bo;
    struct pectin_draw_batch batch = {
       .samples = p->samples, .pass_samples = ps->samples, .targets = p->nrt, .layers = ps->layers,
+#if 0 /* Rust checks target compatibility and indirect resource usage. */
       .first_attached = ps->nrt && ps->rts[0].surf.bo,
       .pass_xr = ps->nrt && ps->rts[0].surf.bo && ps->rts[0].surf.format == MF_FORMAT_BGR10_XR,
       .pipeline_xr = p->nrt && p->rt_fmt[0] == MF_FORMAT_BGR10_XR,
       .reads_addresses = p->vs.info.reads_addresses || p->fs.info.reads_addresses,
+#else
+      .first_attached = attached, .pass_format = attached ? ps->rts[0].surf.format : 0,
+      .pipeline_format = p->rt_fmt[0],
+      .reads_addresses = {p->vs.info.reads_addresses, p->fs.info.reads_addresses},
+#endif
       .vertex_read_only = p->vs.read_only, .fragment_read_only = p->fs.read_only,
       .fixed_position = p->qc_fixed_position, .stencil = p->fs.info.writes_stencil && st->stencil_enabled,
    };

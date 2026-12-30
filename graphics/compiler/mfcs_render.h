@@ -46,16 +46,17 @@ struct pectin_compile_queue {
    struct rp_job *head, *tail;
 };
 
-enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2, RP_PREDICT_ENABLED = 3 };
+enum { RP_PREDICT_START = 1, RP_PREDICT_FREE = 2 };
 
 struct pectin_compile_options {
    uint8_t layer, points;
-   bool xr, writes_color, stencil;
+   bool stencil;
+   uint32_t targets, first, outputs;
 };
-_Static_assert(sizeof(struct pectin_compile_options) == 5 && _Alignof(struct pectin_compile_options) == 1 &&
+_Static_assert(sizeof(struct pectin_compile_options) == 16 && _Alignof(struct pectin_compile_options) == 4 &&
                offsetof(struct pectin_compile_options, layer) == 0 && offsetof(struct pectin_compile_options, points) == 1 &&
-               offsetof(struct pectin_compile_options, xr) == 2 && offsetof(struct pectin_compile_options, writes_color) == 3 &&
-               offsetof(struct pectin_compile_options, stencil) == 4, "variant options");
+               offsetof(struct pectin_compile_options, stencil) == 2 && offsetof(struct pectin_compile_options, targets) == 4 &&
+               offsetof(struct pectin_compile_options, first) == 8 && offsetof(struct pectin_compile_options, outputs) == 12, "variant options");
 enum {
    RP_CLONE_FS = 0, RP_PACK_XR = 1, RP_XR_PACKED = 2, RP_CLEAN_XR = 3,
    RP_LOWER_FS = 4, RP_VALIDATE_FS = 5, RP_LOWER_STENCIL = 6, RP_FLIP_POINTS = 7,
@@ -869,7 +870,8 @@ struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t b
  * The budget callback samples the bound job before making texture copies. */
 struct pectin_draw_batch {
    uint32_t samples, pass_samples, targets, layers;
-   bool first_attached, pass_xr, pipeline_xr, reads_addresses;
+   uint32_t pass_format, pipeline_format;
+   bool first_attached, reads_addresses[2];
    bool vertex_read_only, fragment_read_only, fixed_position, stencil;
    uint8_t front_compare, back_compare, front_pass, back_pass, depth_compare;
    bool depth_bounds;
@@ -880,18 +882,19 @@ struct pectin_draw_budget {
    uint32_t draws, units, buffers, new_buffers, new_copies, shadows;
    bool transient_depth, transient_stencil;
 };
-_Static_assert(sizeof(struct pectin_draw_batch) == 36 && _Alignof(struct pectin_draw_batch) == 4 &&
+_Static_assert(sizeof(struct pectin_draw_batch) == 40 && _Alignof(struct pectin_draw_batch) == 4 &&
                offsetof(struct pectin_draw_batch, samples) == 0 && offsetof(struct pectin_draw_batch, pass_samples) == 4 &&
                offsetof(struct pectin_draw_batch, targets) == 8 && offsetof(struct pectin_draw_batch, layers) == 12 &&
-               offsetof(struct pectin_draw_batch, first_attached) == 16 && offsetof(struct pectin_draw_batch, pass_xr) == 17 &&
-               offsetof(struct pectin_draw_batch, pipeline_xr) == 18 && offsetof(struct pectin_draw_batch, reads_addresses) == 19 &&
-               offsetof(struct pectin_draw_batch, vertex_read_only) == 20 && offsetof(struct pectin_draw_batch, fragment_read_only) == 21 &&
-               offsetof(struct pectin_draw_batch, fixed_position) == 22 && offsetof(struct pectin_draw_batch, stencil) == 23 &&
-               offsetof(struct pectin_draw_batch, front_compare) == 24 && offsetof(struct pectin_draw_batch, back_compare) == 25 &&
-               offsetof(struct pectin_draw_batch, front_pass) == 26 && offsetof(struct pectin_draw_batch, back_pass) == 27 &&
-               offsetof(struct pectin_draw_batch, depth_compare) == 28 && offsetof(struct pectin_draw_batch, depth_bounds) == 29 &&
-               offsetof(struct pectin_draw_batch, front_mask) == 30 && offsetof(struct pectin_draw_batch, back_mask) == 31 &&
-               offsetof(struct pectin_draw_batch, depth_write) == 32, "pectin_draw_batch");
+               offsetof(struct pectin_draw_batch, pass_format) == 16 && offsetof(struct pectin_draw_batch, pipeline_format) == 20 &&
+               offsetof(struct pectin_draw_batch, first_attached) == 24 &&
+               offsetof(struct pectin_draw_batch, reads_addresses) == 25 &&
+               offsetof(struct pectin_draw_batch, vertex_read_only) == 27 && offsetof(struct pectin_draw_batch, fragment_read_only) == 28 &&
+               offsetof(struct pectin_draw_batch, fixed_position) == 29 && offsetof(struct pectin_draw_batch, stencil) == 30 &&
+               offsetof(struct pectin_draw_batch, front_compare) == 31 && offsetof(struct pectin_draw_batch, back_compare) == 32 &&
+               offsetof(struct pectin_draw_batch, front_pass) == 33 && offsetof(struct pectin_draw_batch, back_pass) == 34 &&
+               offsetof(struct pectin_draw_batch, depth_compare) == 35 && offsetof(struct pectin_draw_batch, depth_bounds) == 36 &&
+               offsetof(struct pectin_draw_batch, front_mask) == 37 && offsetof(struct pectin_draw_batch, back_mask) == 38 &&
+               offsetof(struct pectin_draw_batch, depth_write) == 39, "pectin_draw_batch");
 _Static_assert(sizeof(struct pectin_draw_budget) == 28 && _Alignof(struct pectin_draw_budget) == 4 &&
                offsetof(struct pectin_draw_budget, draws) == 0 && offsetof(struct pectin_draw_budget, units) == 4 &&
                offsetof(struct pectin_draw_budget, buffers) == 8 && offsetof(struct pectin_draw_budget, new_buffers) == 12 &&

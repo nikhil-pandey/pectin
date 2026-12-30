@@ -5,12 +5,27 @@
 use super::{Context, Entry, Lookup, Scratch, VariantKey};
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
-use core::ffi::c_void;
+use core::ffi::{c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::{
     self as v3d, Fragment, LenderInputs, Prediction, VertexStages, VertexWork,
 };
+
+// SAFETY: Both functions are declared in stdlib.h. Keep the platform's
+// integer parsing, including whitespace, signs and non-numeric strings.
+unsafe extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn atoi(value: *const c_char) -> c_int;
+}
+
+fn prediction_enabled() -> bool {
+    // SAFETY: Read the terminated environment value before any other lookup.
+    unsafe {
+        let value = getenv(c"MFRP_VS_ALONGSIDE".as_ptr());
+        value.is_null() || atoi(value) != 0
+    }
+}
 
 #[repr(C)]
 pub(super) struct VertexTarget {
@@ -208,7 +223,7 @@ impl Context<'_> {
                 // a separate clone. FreeClone releases an unpublished clone.
                 unsafe { (ops.predict)(target.vertex, inputs, step) }
             };
-            let enabled = step(compile::Prediction::Enabled);
+            let enabled = prediction_enabled();
             let started = compile::start_vertex(enabled, inputs.valid, |action| match action {
                 compile::Prediction::FindLender => !self.lender(ops, entry, Some(inputs)).is_null(),
                 _ => step(action),
