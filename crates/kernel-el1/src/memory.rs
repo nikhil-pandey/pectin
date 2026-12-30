@@ -4,6 +4,7 @@
     reason = "EL1 translation registers and live page aliases"
 )]
 
+use crate::flag_sites;
 use crate::hardware::El1;
 use crate::kept_sites::kept_slot;
 use crate::scalar;
@@ -28,13 +29,12 @@ pub enum Fault {
 }
 
 // SAFETY: el1.py binds the XNU direct-map routine, its RAM bounds and the
-// driver's first data word. The FlagM scan matches el1_bindings.c.
+// driver's first data word.
 unsafe extern "C" {
     fn xnu_phystokv(physical: u64) -> u64;
     static gphys_base: u64;
     static real_phys_size: u64;
     static mut pectin_kept_sites: *mut u64;
-    fn el1_unused_flagm(page: *const u32, site: u32) -> i32;
 }
 
 // PAR_EL1 is per-CPU scratch state. Keep IRQ and FIQ masked from AT until
@@ -290,11 +290,19 @@ impl Instruction {
         if previous == self.physical {
             return;
         }
-        let page = (self.kva & !PAGE_MASK) as *const u32;
+        let page = self.kva & !PAGE_MASK;
         let index = ((self.kva & PAGE_MASK) >> 2) as u32;
+        let read = |at| {
+            let offset = u64::from(at) * 4;
+            if offset > PAGE_MASK {
+                return None;
+            }
+            // SAFETY: The aligned word lies within this instruction's
+            // readable direct-map page. Keep each alias access separate.
+            Some(unsafe { read_instruction(page + offset) })
+        };
         if translate!("s1e0w", self.pc) & 1 == 0
-            // SAFETY: index is in bounds and the current page is readable.
-            || unsafe { el1_unused_flagm(page, index) } == 0
+            || flag_sites::prove_unused(index, read).is_none()
             || translate!("s1e1w", self.kva) & 1 != 0
         {
             // SAFETY: The driver keeps the table writable through shutdown.

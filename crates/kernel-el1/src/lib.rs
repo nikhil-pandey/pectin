@@ -28,6 +28,8 @@ mod controller;
 #[cfg(target_os = "none")]
 mod entry;
 #[cfg(target_os = "none")]
+mod flag_sites;
+#[cfg(target_os = "none")]
 mod hardware;
 #[cfg(target_os = "none")]
 mod instructions;

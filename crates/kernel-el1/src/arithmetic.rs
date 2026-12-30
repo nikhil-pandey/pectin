@@ -17,10 +17,10 @@ pub fn extend_load(value: u64, width: u32, operation: u32) -> u64 {
     }
 }
 
-const N: u32 = 8;
-const Z: u32 = 4;
-const C: u32 = 2;
-const V: u32 = 1;
+pub(crate) const N: u32 = 8;
+pub(crate) const Z: u32 = 4;
+pub(crate) const C: u32 = 2;
+pub(crate) const V: u32 = 1;
 
 pub fn flags(word: u32, nzcv: u32, reg: u64, translated: bool) -> Option<u32> {
     let zero = nzcv & Z != 0;

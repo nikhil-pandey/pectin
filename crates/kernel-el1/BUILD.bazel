@@ -9,6 +9,7 @@ rust_static_library(
         "src/context.rs",
         "src/controller.rs",
         "src/entry.rs",
+        "src/flag_sites.rs",
         "src/float.rs",
         "src/hardware.rs",
         "src/host.rs",

@@ -24,6 +24,10 @@ The [Rust Cortex-A76 instruction rules](crates/kernel-a76/src/lib.rs) translate
 [`a76.h`](kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
 Cam396's [Project Malum credit and license](third_party/licenses/cam396.txt).
 
+The [Rust FlagM liveness search](crates/kernel-el1/src/flag_sites.rs) translates
+[`flag_sites.h`](kernel/translation/flag_sites.h) at `15eaedfa` and retains Cam396’s Project Malum credit.
+The [EL1 memory adapter](crates/kernel-el1/src/memory.rs) supplies the original sequence of instruction reads.
+
 The [FlagM table index](crates/kernel-el1/src/kept_sites.rs) and
 [scalar memory accesses](crates/kernel-el1/src/scalar.rs) translate
 [`kept_sites.h`](kernel/translation/kept_sites.h) and [`scalar.h`](kernel/translation/scalar.h) at `3d268fa`.

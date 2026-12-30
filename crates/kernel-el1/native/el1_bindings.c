@@ -1,5 +1,4 @@
 // C linkage for the header-only operations shared with the host CPU suites.
-#include "flag_sites.h"
 #include "gic.h"
 #include "kept_sites.h"
 #include "lanes.h"
@@ -16,10 +15,6 @@ _Static_assert(sizeof(struct float_operands) == 48 && _Alignof(struct float_oper
                offsetof(struct float_operands, vn) == 16 && offsetof(struct float_operands, vm) == 32 &&
                ROUNDED_NONE == 0 && ROUNDED_TO_VREG == 1 && ROUNDED_TO_WREG == 2,
                "float operands in fast_path.S and float.rs");
-
-int el1_unused_flagm(const volatile uint32_t *page, uint32_t site) {
-    return is_unused_flagm(page, 4096, site);
-}
 
 enum lane_op el1_vector_op(uint32_t word) {
     return vector_op(word);
