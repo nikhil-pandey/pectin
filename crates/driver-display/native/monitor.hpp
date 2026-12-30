@@ -146,6 +146,39 @@ struct DisplayModeEntry {
     bool preferred;
 };
 
+struct HdrSupport {
+    bool ready;
+    uint8_t peak;
+};
+struct ModeAdmission {
+    uint32_t stride, frame_bytes;
+    bool is_hdmi, scdc;
+};
+struct ModeRequest {
+    hotplug::Mode current;
+    uint32_t refresh, arg0, arg1, count;
+    bool fixed;
+};
+enum class ModeStatus : uint8_t {
+    missing = 0, unsupported = 1, fixed = 2, publish = 3, check_hdr = 4, program = 5
+};
+struct ModeSelection {
+    uint32_t color;
+    uint8_t slot, peak;
+    ModeStatus status;
+};
+static_assert(sizeof(HdrSupport) == 2 && alignof(HdrSupport) == 1 && offsetof(HdrSupport, peak) == 1);
+static_assert(sizeof(ModeAdmission) == 12 && alignof(ModeAdmission) == 4);
+static_assert(offsetof(ModeAdmission, frame_bytes) == 4 && offsetof(ModeAdmission, is_hdmi) == 8);
+static_assert(offsetof(ModeAdmission, scdc) == 9);
+static_assert(sizeof(ModeRequest) == 28 && alignof(ModeRequest) == 4);
+static_assert(offsetof(ModeRequest, refresh) == 8 && offsetof(ModeRequest, arg0) == 12);
+static_assert(offsetof(ModeRequest, arg1) == 16 && offsetof(ModeRequest, count) == 20);
+static_assert(offsetof(ModeRequest, fixed) == 24);
+static_assert(sizeof(ModeSelection) == 8 && alignof(ModeSelection) == 4);
+static_assert(offsetof(ModeSelection, slot) == 4 && offsetof(ModeSelection, peak) == 5);
+static_assert(offsetof(ModeSelection, status) == 6);
+
 struct ModeLimits {
     uint32_t base;
     uint16_t max_tmds;
@@ -162,6 +195,11 @@ bool pectin_display_disjoint(uint64_t, uint32_t, uint64_t, uint32_t, uint32_t) n
 uint32_t pectin_display_dpi(uint32_t, uint32_t) noexcept;
 uint32_t pectin_display_float_bits(uint32_t) noexcept;
 hotplug::Mode pectin_display_boot_mode(const char *) noexcept;
+HdrSupport pectin_display_hdr(const mbox::EdidMode *, uint32_t pixels) noexcept;
+ModeAdmission pectin_display_admit(mbox::EdidTiming *, const mbox::EdidMode *) noexcept;
+ModeSelection pectin_display_select(const ModeRequest *, const DisplayModeEntry *, const mbox::EdidMode *) noexcept;
+ModeStatus pectin_display_runtime_timing(const ModeSelection *, const DisplayModeEntry *, const mbox::EdidMode *,
+                                         bool hdr, mbox::EdidTiming *out) noexcept;
 uint32_t pectin_display_add_mode(DisplayModeEntry *, uint32_t, ModeLimits, hotplug::Mode, uint32_t, bool,
                                  const mbox::EdidTiming *) noexcept;
 uint32_t pectin_display_modes(DisplayModeEntry *, ModeLimits, hotplug::Mode, bool, const mbox::EdidTiming *,

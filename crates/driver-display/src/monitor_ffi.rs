@@ -10,7 +10,7 @@ use crate::hotplug::{
 };
 use crate::modes::edid::{self, EdidMode, Preference, Timings};
 use crate::modes::reconnect::{Plan, Publication, Record, Scanout, Search, Stage};
-use crate::modes::selection::Boot;
+use crate::modes::selection::{Admission, Boot, Hdr, Request, Selection, Status};
 use crate::modes::{self, Entry, Limits, Mode, Plane, Settings, Table, Timing};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -92,6 +92,23 @@ const _: () = {
     assert!(size_of::<Settings>() == 24 && offset_of!(Settings, virtual_size) == 16);
     assert!(
         size_of::<Plane>() == 24 && offset_of!(Plane, mode) == 8 && offset_of!(Plane, pitch) == 16
+    );
+    assert!(size_of::<Hdr>() == 2 && align_of::<Hdr>() == 1 && offset_of!(Hdr, peak) == 1);
+    assert!(size_of::<Admission>() == 12 && align_of::<Admission>() == 4);
+    assert!(offset_of!(Admission, frame_bytes) == 4 && offset_of!(Admission, is_hdmi) == 8);
+    assert!(offset_of!(Admission, scdc) == 9);
+    assert!(size_of::<Request>() == 28 && align_of::<Request>() == 4);
+    assert!(offset_of!(Request, refresh) == 8 && offset_of!(Request, arg0) == 12);
+    assert!(offset_of!(Request, arg1) == 16 && offset_of!(Request, count) == 20);
+    assert!(offset_of!(Request, fixed) == 24);
+    assert!(size_of::<Selection>() == 8 && align_of::<Selection>() == 4);
+    assert!(offset_of!(Selection, slot) == 4 && offset_of!(Selection, peak) == 5);
+    assert!(offset_of!(Selection, status) == 6);
+    assert!(
+        Status::Missing as u8 == 0 && Status::Unsupported as u8 == 1 && Status::Fixed as u8 == 2
+    );
+    assert!(
+        Status::Publish as u8 == 3 && Status::CheckHdr as u8 == 4 && Status::Program as u8 == 5
     );
     assert!(size_of::<Entry>() == 36 && align_of::<Entry>() == 4);
     assert!(offset_of!(Entry, mode) == 4 && offset_of!(Entry, refresh) == 12);
@@ -396,15 +413,42 @@ pub extern "C" fn pectin_display_modes(
     table.count as u32
 }
 
-// SAFETY: The display or mailbox caller supplies one separate writable timing.
+// SAFETY: Display publication lends its initialized EDID for this call.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_cvt_rb(
-    width: u32,
-    height: u32,
-    hz: u32,
-    out: &mut MaybeUninit<Timing>,
-) {
-    out.write(edid::cvt_rb(width, height, hz));
+pub extern "C" fn pectin_display_hdr(sink: &EdidMode, pixels: u32) -> Hdr {
+    sink.hdr(pixels)
+}
+
+// SAFETY: kms_apply_mode supplies a private timing copy, separate from the
+// incoming or published EDID, before acquiring scanout storage.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_admit(timing: &mut Timing, sink: Option<&EdidMode>) -> Admission {
+    timing.admit(sink)
+}
+
+// SAFETY: DisplayChange protects the initialized mode array and EDID. The
+// caller owns the request and receives a slot index, so no borrow survives
+// the native display manager query.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_select(
+    request: &Request,
+    entries: &[Entry; 32],
+    sink: Option<&EdidMode>,
+) -> Selection {
+    request.select(entries, sink)
+}
+
+// SAFETY: The same DisplayChange spans both calls. The selected entry and
+// EDID remain live and disjoint from the caller's initialized local timing.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_display_runtime_timing(
+    selection: &Selection,
+    entry: &Entry,
+    sink: Option<&EdidMode>,
+    hdr: bool,
+    out: &mut Timing,
+) -> Status {
+    selection.timing(entry, sink, hdr, out)
 }
 
 // SAFETY: parse_edid_full lends separate, cleared mode and preference records

@@ -68,7 +68,6 @@ extern "C" {
 bool pectin_display_discover(const DdcDiscovery *, uint8_t *, uint32_t *, uint32_t *, uint32_t *) noexcept;
 void pectin_display_edid_more(const monitor_controller::Callbacks *, uint32_t port, uint32_t count,
                               uint8_t *cache, EdidMode *, void (*report)(uint32_t, uint32_t, uint8_t, uint32_t) noexcept) noexcept;
-void pectin_display_cvt_rb(uint32_t, uint32_t, uint32_t, EdidTiming *) noexcept;
 bool pectin_display_edid_base(const uint8_t *block, EdidMode *, EdidPreference *) noexcept;
 void pectin_display_edid_extension(const uint8_t *block, EdidMode *, bool first) noexcept;
 bool pectin_display_edid_finish(const uint8_t *base, EdidMode *, EdidPreference *) noexcept;

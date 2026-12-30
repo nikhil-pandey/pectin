@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use super::edid::{EdidMode, cvt_rb};
-use super::{HAS_DTD, Mode, Timing};
+use super::{Entry, HAS_DTD, Mode, Timing};
 use crate::link;
 
 impl Timing {
@@ -72,5 +72,192 @@ impl Boot {
             self.dual
         };
         force || out.mode() != self.current || out.refresh.abs_diff(60_000) >= 500
+    }
+}
+
+#[repr(C)]
+pub struct Hdr {
+    pub ready: bool,
+    pub peak: u8,
+}
+
+// Ten bits per component use a quarter more characters on the wire.
+fn hdr_clock(pixels: u32) -> u32 {
+    pixels.wrapping_add(pixels / 4)
+}
+
+impl EdidMode {
+    /// DisplayAttributes reports receiver support independent of the mode.
+    /// ColorElements also needs the cable to carry the requested clock.
+    pub fn hdr(&self, pixels: u32) -> Hdr {
+        let ready = self.is_hdmi && self.hdr.ready();
+        let peak = if ready && pixels != 0 && self.permits_clock(hdr_clock(pixels)) {
+            self.hdr.peak_code()
+        } else {
+            0
+        };
+        Hdr { ready, peak }
+    }
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Admission {
+    pub stride: u32,
+    pub frame_bytes: u32,
+    pub is_hdmi: bool,
+    pub scdc: bool,
+}
+
+impl Timing {
+    fn permitted(&self, sink: Option<&EdidMode>) -> bool {
+        let pixels = self.detail.pclk_hz;
+        let hz = if self.hdr_peak != 0 {
+            hdr_clock(pixels)
+        } else {
+            pixels
+        };
+        match sink {
+            Some(sink) => sink.permits_clock(hz),
+            None => link::permits(hz, 0, false),
+        }
+    }
+
+    /// Recheck HDR against the incoming receiver before allocating a buffer.
+    /// A changed receiver may still accept the timing in SDR.
+    pub fn admit(&mut self, sink: Option<&EdidMode>) -> Admission {
+        if self.hdr_peak != 0 {
+            self.hdr_peak = sink.map_or(0, |s| s.hdr(self.detail.pclk_hz).peak);
+        }
+        let mode = self.mode();
+        if !mode.fits_output() || self.detail.pclk_hz < 25_000_000 || !self.permitted(sink) {
+            return Admission::default();
+        }
+        let stride = (mode.width * 4 + 63) & !63;
+        let frame_bytes = stride * mode.height;
+        if frame_bytes == 0 || frame_bytes > 36 * 1024 * 1024 {
+            return Admission::default();
+        }
+        Admission {
+            stride,
+            frame_bytes,
+            is_hdmi: sink.is_none_or(|s| s.is_hdmi),
+            scdc: sink.is_some_and(|s| s.scdc_supported),
+        }
+    }
+}
+
+#[repr(C)]
+pub struct Request {
+    pub current: Mode,
+    pub refresh: u32,
+    pub arg0: u32,
+    pub arg1: u32,
+    pub count: u32,
+    pub fixed: bool,
+}
+
+#[repr(u8)]
+pub enum Status {
+    Missing = 0,
+    Unsupported = 1,
+    Fixed = 2,
+    Publish = 3,
+    CheckHdr = 4,
+    Program = 5,
+}
+
+#[repr(C)]
+pub struct Selection {
+    pub color: u32,
+    pub slot: u8,
+    pub peak: u8,
+    pub status: Status,
+}
+
+impl Request {
+    pub fn select(&self, entries: &[Entry; 32], sink: Option<&EdidMode>) -> Selection {
+        const HDR_COLOR: u32 = 101;
+        // Selector 23 normally passes (color, timing). Only try the reverse
+        // order if no published timing matches the second argument.
+        let modes = entries.iter().take(self.count as usize).enumerate();
+        for (id, color) in [(self.arg1, self.arg0), (self.arg0, self.arg1)] {
+            if let Some((slot, entry)) = modes.clone().find(|(_, entry)| entry.id == id) {
+                let resize = entry.mode != self.current;
+                let mut choice = Selection {
+                    color,
+                    slot: slot as u8,
+                    peak: 0,
+                    status: Status::Unsupported,
+                };
+                if self.fixed && resize {
+                    return choice;
+                }
+                if color == HDR_COLOR {
+                    choice.peak = sink.map_or(0, |s| s.hdr(entry.detail.pclk_hz).peak);
+                    if choice.peak == 0 {
+                        return choice;
+                    }
+                }
+                choice.status = if self.fixed {
+                    Status::Fixed
+                } else if resize || entry.refresh.abs_diff(self.refresh) >= 500 {
+                    Status::Program
+                } else if color != 0 {
+                    Status::CheckHdr
+                } else {
+                    Status::Publish
+                };
+                return choice;
+            }
+        }
+        Selection {
+            color: 0,
+            slot: 0,
+            peak: 0,
+            status: Status::Missing,
+        }
+    }
+}
+
+impl Selection {
+    /// Called after the native KMS support check, including for an unchanged
+    /// timing. A zero color ID keeps the existing color selection.
+    pub fn timing(
+        &self,
+        entry: &Entry,
+        sink: Option<&EdidMode>,
+        hdr: bool,
+        out: &mut Timing,
+    ) -> Status {
+        match self.status {
+            Status::Program => {}
+            Status::CheckHdr if hdr != (self.peak != 0) => {}
+            Status::Publish | Status::CheckHdr => return Status::Publish,
+            _ => return Status::Unsupported,
+        }
+        let d = entry.detail;
+        if entry.flags & HAS_DTD != 0
+            && (25_000_000..=600_000_000).contains(&d.pclk_hz)
+            && u32::from(d.h_blank) > u32::from(d.h_fp) + u32::from(d.h_sw)
+            && u32::from(d.v_blank) > u32::from(d.v_fp) + u32::from(d.v_sw)
+        {
+            out.width = entry.mode.width as u16;
+            out.height = entry.mode.height as u16;
+            out.refresh = entry.refresh;
+            out.detail = d;
+            out.flags = entry.flags;
+            out.vic = entry.vic;
+            out.preferred = false;
+        } else {
+            let hz = entry.refresh.wrapping_add(500) / 1000;
+            *out = cvt_rb(entry.mode.width, entry.mode.height, hz);
+        }
+        out.hdr_peak = self.peak;
+        if out.in_range() && out.permitted(sink) {
+            Status::Program
+        } else {
+            Status::Unsupported
+        }
     }
 }

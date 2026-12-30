@@ -13,6 +13,15 @@ pub struct Sink {
 }
 
 impl Sink {
+    pub fn ready(&self) -> bool {
+        self.pq && self.metadata && self.ten_bits && self.wide
+    }
+
+    pub fn peak_code(&self) -> u8 {
+        // hdr.hpp uses the code for 1000 nits when no peak was reported.
+        if self.peak == 0 { 138 } else { self.peak }
+    }
+
     pub fn read(&mut self, cta: &[u8; 128]) {
         if cta[1] < 3 || cta[2] > 127 {
             return;

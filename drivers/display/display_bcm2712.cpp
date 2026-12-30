@@ -984,6 +984,7 @@ void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_
 #endif
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 /* How bright a display that shows HDR gets, as an EDID code. 0: it does not, or not at this pixel clock. */
 uint8_t hdr_peak(const mbox::EdidMode &mode, uint32_t pclk_hz) noexcept {
     mbox::EdidTiming t{};
@@ -992,6 +993,7 @@ uint8_t hdr_peak(const mbox::EdidMode &mode, uint32_t pclk_hz) noexcept {
     return mode.is_hdmi && mode.hdr.ready() && pclk_hz &&
            display_guard::permits(t.link_hz(), mode.max_tmds_mhz, mode.scdc_supported) ? t.hdr_peak : 0u;
 }
+#endif
 
 /* macOS sets how bright SDR content is on an HDR display, in 1 / 65536 of 100 nits. In SDR modes the
  * same parameter is a factor of at most one. */
@@ -1158,6 +1160,15 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     // Validate the arriving display before allocating or disturbing either
     // output. Paired starts also check both receivers before their first stop.
     const auto *sink = incoming ? incoming : (d.has_edid ? &d.edid_mode : nullptr);
+#ifdef PECTIN_RUST_DISPLAY
+    auto timing = requested;
+    const auto layout = pectin_display_admit(&timing, sink);
+    if (!layout.frame_bytes) return false;
+    const bool is_hdmi = layout.is_hdmi;
+    const bool scdc_ok = layout.scdc;
+    const uint32_t stride = layout.stride;
+    const uint32_t frame_bytes = layout.frame_bytes;
+#else
     const bool is_hdmi = !sink || sink->is_hdmi;
     const bool scdc_ok = sink && sink->scdc_supported;
     auto timing = requested;
@@ -1171,6 +1182,7 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     const uint32_t stride = (timing.width * 4u + 63u) & ~63u;
     const uint32_t frame_bytes = stride * timing.height;
     if (frame_bytes == 0u || frame_bytes > (36u * 1024u * 1024u)) return false;
+#endif
 
     ScanoutStorage &kms_fb = d.secondary ? g_kms_fb1 : g_kms_fb0;
     ScanoutStorage &kms_fb_retired = d.secondary ? g_kms_fb1_retired : g_kms_fb0_retired;
@@ -1386,6 +1398,29 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
     DisplayChange admission(d);
     if (!admission.owned) return kIOReturnBusy;
     if (d.blocked()) return kIOReturnIOError;
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(kColorIdHdr == 101u && kMaxModes == 32u);
+    const auto *sink = d.has_edid ? &d.edid_mode : nullptr;
+    const ModeRequest request{{d.fb.width, d.fb.height}, d.active_refresh_mhz, arg0, arg1, d.mode_count, d.fixed_timing};
+    const auto choice = pectin_display_select(&request, d.modes, sink);
+    if (choice.status == ModeStatus::missing) {
+        klog("[pectin:disp] set_digital_out_mode(0x%x, 0x%x) -> not found (modes=%u)\n",
+             arg0, arg1, d.mode_count);
+        return kIOReturnBadArgument;
+    }
+    if (choice.status == ModeStatus::unsupported) return kIOReturnUnsupported;
+    const auto *chosen = &d.modes[choice.slot];
+    const uint32_t color_id = choice.color;
+    // Query the display manager for every accepted non-fixed request. Sample
+    // the live white level only when color alone could force a modeset.
+    if (choice.status != ModeStatus::fixed && hdmi_kms::is_supported()) {
+        const bool hdr = choice.status == ModeStatus::check_hdr && d.fb.hdr_white != 0u;
+        mbox::EdidTiming t{};
+        const auto action = pectin_display_runtime_timing(&choice, chosen, sink, hdr, &t);
+        if (action == ModeStatus::unsupported) return kIOReturnUnsupported;
+        if (action == ModeStatus::program && !kms_apply_mode(d, t)) return kIOReturnIOError;
+    }
+#else
     uint32_t color_id = arg0;
     uint32_t timing_id = arg1;
     const DisplayModeEntry *chosen = nullptr;
@@ -1456,6 +1491,7 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
             if (!kms_apply_mode(d, t)) return kIOReturnIOError;
         } else return kIOReturnUnsupported;
     }
+#endif
 
     if (d.fb_lock) kpi_IOLockLock(d.fb_lock);
     const bool size_changed = (d.logical_w != chosen->width || d.logical_h != chosen->height);
@@ -1536,7 +1572,12 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
         dict_set_subdict(disp_attr, "DefaultWhitePoint", make_color_point_dict(c[6], c[7], 0x10000u));
         dict_set_bool(disp_attr, "DefaultColorSpaceIsSRGB", !own_colors || (m.features & 0x04u) != 0u);
         dict_set_bool(disp_attr, "SupportsStandby", true);
+#ifdef PECTIN_RUST_DISPLAY
+        const bool hdr = d.has_edid && pectin_display_hdr(&m, 0u).ready &&
+                         hdmi_kms::is_supported() && !d.fixed_timing;
+#else
         const bool hdr = d.has_edid && m.is_hdmi && m.hdr.ready() && hdmi_kms::is_supported() && !d.fixed_timing;
+#endif
         dict_set_bool(disp_attr, "SupportsPQEOTF", hdr);
         dict_set_bool(disp_attr, "SupportsBT2020YCC", hdr);
         dict_set_bool(disp_attr, "SupportsHDRStaticMetadataType1", hdr);
@@ -1615,7 +1656,12 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
      * A resolution lists the HDR colors only when they fit through the cable: macOS does not check that. */
     bool any_hdr = false;
     const auto shows_hdr = [&](const DisplayModeEntry &m) {
+#ifdef PECTIN_RUST_DISPLAY
+        return d.has_edid && !d.fixed_timing && hdmi_kms::is_supported() &&
+               pectin_display_hdr(&d.edid_mode, m.pclk_hz).peak != 0u;
+#else
         return d.has_edid && !d.fixed_timing && hdmi_kms::is_supported() && hdr_peak(d.edid_mode, m.pclk_hz) != 0u;
+#endif
     };
     for (uint32_t i = 0; i < d.mode_count; ++i) any_hdr = any_hdr || shows_hdr(d.modes[i]);
     OSArray *color_arr = kpi_OSArray_withCapacity(1u);

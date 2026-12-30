@@ -909,12 +909,8 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
     if (out.timing_count >= kEdidMaxTimings) return;
     out.timings[out.timing_count++] = t;
 }
-#endif
 
 [[gnu::cold, clang::minsize]] void fill_cvt_rb(uint32_t w, uint32_t h, uint32_t hz, EdidTiming &t) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    pectin_display_cvt_rb(w, h, hz, &t);
-#else
     mem_zero(&t, sizeof(t));
     if (hz < 24u) hz = 60u;
     const uint32_t h_fp = 48u;
@@ -948,10 +944,8 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
     t.pclk_hz = pclk_hz;
     t.refresh_mhz = (total_px > 0ULL) ? static_cast<uint32_t>((static_cast<uint64_t>(pclk_hz) * 1000ULL) / total_px) : (hz * 1000u);
     t.flags = kEdidFlagHasDtd | kEdidFlagHPos; /* CVT-RB: +HSync, -VSync */
-#endif
 }
 
-#ifndef PECTIN_RUST_DISPLAY
 void edid_add_timing(EdidMode &out, uint32_t w, uint32_t h, uint32_t refresh_mhz, bool preferred) noexcept {
     EdidTiming t;
     const uint32_t hz = (refresh_mhz + 500u) / 1000u;
@@ -1389,9 +1383,11 @@ bool scdc_write(uint32_t port, uint8_t reg, uint8_t val) noexcept {
 #endif
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 void compute_cvt_rb_timing(uint32_t w, uint32_t h, uint32_t hz, EdidTiming &out) noexcept {
     fill_cvt_rb(w, h, hz, out);
 }
+#endif
 
 DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexcept {
     if (out_st) *out_st = 0u;
