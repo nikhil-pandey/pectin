@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `357648e`.** [Camera and Bluetooth](rust-migration.md#camera-capture-bluetooth-queues-and-compute-limits)
+leave 453 matching names across all 26 hosted and freestanding driver archives. Both synthetic links
+selected 412 functions and one datum. The 615 direct branches and 43 callback addresses showed no confirmed
+route from Rust through native code back to Rust. The source scan still flags four shared metadata matches.
+
+Six H4 helpers gave way to pump, enqueue, dequeue and discard. The [port borrow](../crates/driver-bluetooth/src/ffi/port.rs)
+ends before any unlock or sleep. The camera's layout and advance calls replace stride and buffer setup.
+[Compute properties](../crates/graphics-compiler/src/compiler_ffi.rs) replace `pectin_cs_thread_limit`.
+The renderer and device still export 124 and 101 names. Twelve native objects directly import 194 of them.
+Both Rust feature scans covered 118 units in 55 packages. No direct export pair or named Rust callback
+argument to an indirect call was found. The 28 possible worker routes and six private name matches in
+each configuration still require the distinctions documented below.
+
 **December 30, 2026 · Linux ARM64 through `af67017`.** [Camera and Bluetooth](rust-migration.md#metal-reflection-bluetooth-startup-and-camera-streaming)
 leave 455 matching hosted and freestanding names. The two synthetic drivers selected 414 functions and one
 datum. The linked scan found 617 direct branches and 43 callback addresses with no confirmed return to Rust.

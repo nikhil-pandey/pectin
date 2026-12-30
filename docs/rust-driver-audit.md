@@ -254,7 +254,9 @@ The table already counts these functions.
   gained stream reset, frame selection, publication, deadlines and packet timestamps. EP0 returns both
   USB settings and sensor units. The [bridge](../drivers/camera/cam_uvc_bridge.cpp) retains sensor I/O,
   locks and USB completion. At `af67017`, [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
-  uses Rust for the DMA register sequence. The interrupt status and slot choice remain native.
+  used Rust for the DMA register sequence. At `357648e` the [capture operation](../crates/driver-camera/src/capture.rs)
+  also checks the 16 MiB slot limit and selects the next buffer on frame end or acknowledgement. It
+  calls the shared PCIe conversion directly. The driver retains the barriers and publishes the sequence.
   Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
 - **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
@@ -394,7 +396,9 @@ The table already counts these functions.
   and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](../drivers/bluetooth/bluetooth_cyw43455.cpp)
   supplies register access, clock and sleep operations, board address lookup, power and logging. Review
   [command deadlines](issues/open/125-bluetooth-deadline.md) and [port logs](issues/open/127-bluetooth-session-log.md). The
-  [port mock](../tests/drivers/bluetooth_port_test.cpp) exercises a later worker. Check cold initialization
+  [port mock](../tests/drivers/bluetooth_port_test.cpp) now reaches the [Rust worker](../crates/driver-bluetooth/src/port.rs)
+  through the locked port. At `1fdde29` only occupied ring slots are read. The worker reserves 260 bytes
+  for a reply and keeps partially sent commands across flushes. Check cold initialization
   and pairing with Wi-Fi active.
 - **SDIO discovery.** At `93af4d5`, [Rust](../crates/driver-wifi/src/sdio.rs) began reading the CIS
   pointer, selecting backplane windows and planning aligned word reads. A failed window write invalidates

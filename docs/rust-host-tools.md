@@ -291,6 +291,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `357648e`, each Intel setting covered 1,335 paths including 859 crate files. Both included the new
+Bluetooth queue, ring and adapter modules, camera capture and compiler pipeline policy. Neither included
+the original 38 C paths or standalone `tests.rs` modules.
+
 At `21108cf` both Intel settings read 1,313 source paths. Neither includes an original C implementation
 or a `tests.rs` file. The source installer extracts the verified kernel and Device Tree members through
 [tools-installer](../crates/tools-installer/src/restore.rs). The entry point, parser and build manifests

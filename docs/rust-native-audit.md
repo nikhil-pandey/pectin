@@ -77,6 +77,12 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 
 ## Shader translation and compilation
 
+At `bf42bab`, [compute properties](../crates/graphics-compiler/src/compiler/pipeline.rs) distinguish
+the C query for a missing pipeline (256 threads) from Metal's built-in kernels (up to 1,024 threads).
+AIR imageblock alignment uses the original 32-bit mask. The [native pipeline](../crates/graphics-compiler/native/compiler_abi.c)
+supplies a borrowed usage record. The [dispatch fixture](../tests/graphics/dispatch/parity.c) checks both
+limits through the same Rust entry point.
+
 Through `3ef41bd`, the [compute planner](../crates/graphics-metal/src/kernel/dispatch.rs) collects up to
 47 handles in order, stops on a possible alias and checks texture completion one slot at a time.
 [WindowServer](../crates/graphics-compiler/src/pass/window.rs) treats the first 16 buffers per stage as
