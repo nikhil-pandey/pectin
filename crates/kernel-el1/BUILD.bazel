@@ -29,6 +29,12 @@ rust_static_library(
     srcs = EL1_SRCS,
     crate_name = "pectin_kernel_el1",
     edition = "2024",
+    # Keep the EL1 image and the following cache routines within 16 KiB.
+    # A second code generation unit left only four bytes in the 26B131 build.
+    rustc_flags = select({
+        "@platforms//os:none": ["-Ccodegen-units=1"],
+        "//conditions:default": [],
+    }),
     visibility = ["//tests/cpu:__pkg__"],
     deps = ["//crates/kernel-a76"],
 )
