@@ -2829,7 +2829,7 @@ struct mfrp_pipeline {
 static inline void
 rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
 {
-   const struct pectin_texture_usage usage = pectin_texture_scan(s, walk_textures, false, 0);
+   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, false, 0);
    *tex_mask |= usage.textures;
    *smp_mask |= usage.samplers;
 }
@@ -2837,7 +2837,7 @@ rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
 static inline void
 rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, uint32_t tex_smp[MFCS_MAX_TEXTURES])
 {
-   const struct pectin_texture_usage usage = pectin_texture_scan(s, walk_textures, true, units);
+   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, true, units);
    *tex_ok = usage.tmu_textures;
    *smp_ok = usage.tmu_samplers;
    memcpy(tex_smp, usage.pairs, sizeof(usage.pairs));
@@ -2851,7 +2851,7 @@ mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)
    const struct pectin_texture_usage usage = pectin_texture_scan(p->tmpl, walk_textures, true, MF_CS_MAX_TEXTURES);
    return pectin_texture_unsampled(p->usage.tex_read_mask, usage.tmu_textures);
 #else
-   return pectin_compute_unsampled(p->tmpl, walk_textures, p->usage.tex_read_mask);
+   return pectin_compute_unsampled(p->tmpl, next_texture, p->usage.tex_read_mask);
 #endif
 }
 
@@ -5345,7 +5345,7 @@ struct pectin_template_ops {
    bool (*report)(const struct rp_translate_context *, struct pectin_input_status);
    struct rp_inspection (*inspect)(struct mfrp_pipeline *);
    void (*hash)(const struct mfrp_pipeline_desc *, uint8_t [32]);
-   pectin_texture_walk walk;
+   pectin_next_texture next_texture;
    void (*publish)(const struct rp_translate_context *, const struct pectin_texture_usage *,
                    const struct pectin_texture_usage *, const struct pectin_texture_usage *);
    struct pectin_air_stage (*stage)(const struct rp_translate_context *, bool);
@@ -5358,7 +5358,7 @@ _Static_assert(sizeof(struct pectin_template_ops) == 128 && _Alignof(struct pect
                offsetof(struct pectin_template_ops, float_input) == 64 &&
                offsetof(struct pectin_template_ops, append) == 72 && offsetof(struct pectin_template_ops, report) == 80 &&
                offsetof(struct pectin_template_ops, inspect) == 88 && offsetof(struct pectin_template_ops, hash) == 96 &&
-               offsetof(struct pectin_template_ops, walk) == 104 && offsetof(struct pectin_template_ops, publish) == 112 &&
+               offsetof(struct pectin_template_ops, next_texture) == 104 && offsetof(struct pectin_template_ops, publish) == 112 &&
                offsetof(struct pectin_template_ops, stage) == 120, "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
@@ -5367,7 +5367,7 @@ static const struct pectin_template_ops rp_template_ops = {
    .sizes = rp_packed_sizes, .serialize = rp_serialize_pair, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
    .report = rp_report_inputs, .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
-   .walk = walk_textures, .publish = rp_publish_masks, .stage = rp_air_stage,
+   .next_texture = next_texture, .publish = rp_publish_masks, .stage = rp_air_stage,
 };
 
 static const struct pectin_creation_ops rp_creation_ops = {

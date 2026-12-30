@@ -60,12 +60,15 @@ _Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pect
                offsetof(struct pectin_texture_usage, tmu_samplers) == 12 &&
                offsetof(struct pectin_texture_usage, pairs) == 16, "pectin_texture_usage");
 
-typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
-typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
+_Static_assert(sizeof(struct shader_scan) == 32 && _Alignof(struct shader_scan) == 8 &&
+               offsetof(struct shader_scan, shader) == 0 && offsetof(struct shader_scan, function) == 8 &&
+               offsetof(struct shader_scan, block) == 16 && offsetof(struct shader_scan, instruction) == 24,
+               "texture scan cursor");
+typedef bool (*pectin_next_texture)(struct shader_scan *, struct pectin_texture_op *);
 #ifdef PECTIN_COMPILER_COMPARISON
-struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_texture_walk, bool tmu, uint32_t capacity);
+struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_next_texture, bool tmu, uint32_t capacity);
 #endif
-uint32_t pectin_compute_unsampled(nir_shader *, pectin_texture_walk, uint32_t read_mask);
+uint32_t pectin_compute_unsampled(nir_shader *, pectin_next_texture, uint32_t read_mask);
 /* The original instruction and all its sources stay linked through this call.
  * Only selected memory reads need the result shape or a sampling descriptor. */
 struct pectin_texture_shape {
@@ -106,6 +109,9 @@ texture_op(const nir_tex_instr *t)
    };
 }
 
+#if 0 /* Rust pulls individual projections from each read-only scan. */
+typedef void (*pectin_texture_visit)(void *, struct pectin_texture_op);
+typedef void (*pectin_texture_walk)(nir_shader *, void *, pectin_texture_visit);
 static void
 walk_textures(nir_shader *s, void *state, pectin_texture_visit visit)
 {
@@ -117,6 +123,25 @@ walk_textures(nir_shader *s, void *state, pectin_texture_visit visit)
          }
       }
    }
+}
+
+#endif
+
+/* Each scan starts at the same immutable shader. The caller discards
+ * the cursor on the first false result, including for an empty shader. */
+static bool
+next_texture(struct shader_scan *scan, struct pectin_texture_op *out)
+{
+   do {
+      nir_instr *instr;
+      while ((instr = scan_next_instruction(scan))) {
+         if (instr->type == nir_instr_type_tex) {
+            *out = texture_op(nir_instr_as_tex(instr));
+            return true;
+         }
+      }
+   } while (scan_next_function(scan));
+   return false;
 }
 
 #if 0 /* Rust assigns units, tracks fetches and owns the rewrite order. */

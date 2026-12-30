@@ -104,6 +104,7 @@ wg_finish(struct wg_context *ctx)
 
 /* Borrow only instruction and control-flow identities. Mesa may split and
  * merge basic blocks during extraction, invalidating their identities. */
+#if 0 /* The original visitors pushed directly into Rust vectors. */
 typedef void (*wg_visit)(void *, struct wg_site, uint8_t);
 typedef void (*wg_edge)(void *, nir_src *, nir_def *, struct wg_site);
 
@@ -170,6 +171,123 @@ wg_uses(nir_def *def, void *data, wg_edge visit)
          owner.instr = nir_src_use_instr(src);
       visit(data, src, def, owner);
    }
+}
+
+#endif
+
+struct wg_walk_cursor {
+   nir_cf_node *node;
+   nir_instr *instruction;
+};
+
+struct wg_edge_record {
+   nir_src *src;
+   nir_def *def;
+   struct wg_site site;
+};
+
+_Static_assert(sizeof(struct wg_walk_cursor) == 16 && _Alignof(struct wg_walk_cursor) == 8 &&
+               offsetof(struct wg_walk_cursor, node) == 0 && offsetof(struct wg_walk_cursor, instruction) == 8,
+               "wg_walk_cursor");
+_Static_assert(sizeof(struct wg_edge_record) == 32 && _Alignof(struct wg_edge_record) == 8 &&
+               offsetof(struct wg_edge_record, src) == 0 && offsetof(struct wg_edge_record, def) == 8 &&
+               offsetof(struct wg_edge_record, site) == 16, "wg_edge_record");
+
+/* The Rust caller collects a complete list before any graph edits.
+ * A block identity is valid only while this read-only cursor is live. */
+static bool
+wg_next_site(struct wg_context *ctx, nir_cf_node *parent, bool alternate, struct wg_walk_cursor *cursor,
+             struct wg_site *site, uint8_t *kind)
+{
+   nir_cf_node *node = cursor->node;
+   if (!node) {
+      struct exec_list *list = &ctx->impl->body;
+      if (parent && parent->type == nir_cf_node_loop) {
+         list = &nir_cf_node_as_loop(parent)->body;
+      } else if (parent) {
+         nir_if *branch = nir_cf_node_as_if(parent);
+         list = alternate ? &branch->else_list : &branch->then_list;
+      }
+      node = exec_node_data(nir_cf_node, exec_list_get_head(list), node);
+   } else if (!cursor->instruction) {
+      node = nir_cf_node_next(node);
+   }
+   for (; node; node = nir_cf_node_next(node)) {
+      if (node->type == nir_cf_node_block) {
+         if (ctx->scan == WG_DIVERGENCE)
+            continue;
+         nir_instr *i = cursor->instruction ? nir_instr_next(cursor->instruction)
+                                            : nir_block_first_instr(nir_cf_node_as_block(node));
+         cursor->instruction = NULL;
+         for (; i; i = nir_instr_next(i)) {
+            const uint8_t tag = wg_kind(i);
+            if (ctx->scan == WG_FULL || tag == WG_BARRIER || tag == WG_FLUSH || tag == WG_JUMP) {
+               *cursor = (struct wg_walk_cursor){node, i};
+               *site = (struct wg_site){.instr = i};
+               *kind = tag;
+               return true;
+            }
+         }
+      } else if (node->type == nir_cf_node_if || node->type == nir_cf_node_loop) {
+         *cursor = (struct wg_walk_cursor){.node = node};
+         *site = (struct wg_site){.node = node};
+         *kind = node->type == nir_cf_node_if ? WG_IF : WG_LOOP;
+         if (ctx->scan == WG_DIVERGENCE && *kind == WG_LOOP && nir_cf_node_as_loop(node)->divergent_break)
+            *kind = WG_UNEVEN_LOOP;
+         return true;
+      }
+   }
+   return false;
+}
+
+/* nir_foreach_src takes a native callback. Count its inputs first, then
+ * write exactly that many edges into the caller's uninitialized storage.
+ * No intervening graph mutations or assumptions about maximum arity. */
+struct wg_sources {
+   struct wg_edge_record *out;
+   size_t count, capacity;
+};
+
+static bool
+wg_collect_src(nir_src *src, void *data)
+{
+   struct wg_sources *sources = data;
+   if (sources->count < sources->capacity)
+      sources->out[sources->count] = (struct wg_edge_record){src, src->ssa, {.instr = nir_def_instr(src->ssa)}};
+   ++sources->count;
+   return true;
+}
+
+static size_t
+wg_sources(struct wg_site site, struct wg_edge_record *out, size_t capacity)
+{
+   struct wg_sources sources = {.out = out, .capacity = capacity};
+   if (site.instr)
+      nir_foreach_src(wg_attached(site.instr), wg_collect_src, &sources);
+   else if (site.node->type == nir_cf_node_if)
+      wg_collect_src(&nir_cf_node_as_if(site.node)->condition, &sources);
+   return sources.count;
+}
+
+/* Follow the original use list, including uses in if conditions. */
+static bool
+wg_next_use(nir_def *def, nir_src *previous, struct wg_edge_record *edge)
+{
+   if (previous)
+      list_validate_iter(&previous->use_link, "use _safe iterator");
+   else
+      wg_producer(def);
+   struct list_head *link = previous ? previous->use_link.next : def->uses.next;
+   if (link == &def->uses)
+      return false;
+   nir_src *src = list_entry(link, nir_src, use_link);
+   struct wg_site owner = {0};
+   if (nir_src_is_if(src))
+      owner.node = &nir_src_use_if(src)->cf_node;
+   else
+      owner.instr = nir_src_use_instr(src);
+   *edge = (struct wg_edge_record){src, def, owner};
+   return true;
 }
 
 static struct wg_shape
@@ -416,9 +534,9 @@ wg_convert(nir_builder *b, nir_def *value, uint32_t bits)
    X(0, wg_prepare, bool, struct wg_context *) \
    X(1, wg_finish, void, struct wg_context *) \
    X(2, wg_kind, uint8_t, nir_instr *) \
-   X(3, wg_walk, void, struct wg_context *, nir_cf_node *, bool, void *, wg_visit) \
-   X(4, wg_operands, void, struct wg_site, void *, wg_edge) \
-   X(5, wg_uses, void, nir_def *, void *, wg_edge) \
+   X(3, wg_next_site, bool, struct wg_context *, nir_cf_node *, bool, struct wg_walk_cursor *, struct wg_site *, uint8_t *) \
+   X(4, wg_sources, size_t, struct wg_site, struct wg_edge_record *, size_t) \
+   X(5, wg_next_use, bool, nir_def *, nir_src *, struct wg_edge_record *) \
    X(6, wg_def, nir_def *, nir_instr *) \
    X(7, wg_producer, nir_instr *, nir_def *) \
    X(8, wg_shape, struct wg_shape, nir_def *) \

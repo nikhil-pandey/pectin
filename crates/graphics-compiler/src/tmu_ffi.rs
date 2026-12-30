@@ -15,59 +15,73 @@ use crate::texture_ffi::selected_texture;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 
-type Visit = unsafe extern "C" fn(*mut c_void, Instruction);
-pub(crate) type Walk = unsafe extern "C" fn(*mut c_void, *mut c_void, Visit);
-
-/// # Safety
-/// The context must be the exclusive callback slot passed to walk_textures,
-/// and instruction must be a valid description from texture_op.
-unsafe extern "C" fn visit(context: *mut c_void, instruction: Instruction) {
-    // SAFETY: The walker calls this function synchronously with the same
-    // aligned pointer to the live callback slot and no overlapping visits.
-    let callback = unsafe { &mut *context.cast::<&mut dyn FnMut(Instruction)>() };
-    callback(instruction);
+// A fresh copy restarts a read-only pass at the beginning of the shader.
+// The pointers are opaque Mesa handles. Only next_texture reads their targets.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(crate) struct Cursor {
+    shader: *mut c_void,
+    function: *mut c_void,
+    block: *mut c_void,
+    instruction: *mut c_void,
 }
 
+pub(crate) type NextTexture =
+    unsafe extern "C" fn(&mut Cursor, &mut MaybeUninit<Instruction>) -> bool;
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Cursor>() == 32 && align_of::<Cursor>() == 8);
+    assert!(offset_of!(Cursor, shader) == 0 && offset_of!(Cursor, function) == 8);
+    assert!(offset_of!(Cursor, block) == 16 && offset_of!(Cursor, instruction) == 24);
+};
+
 /// # Safety
-/// Supply a live shader and the synchronous walker from mfcs_tmu.h. It
-/// must pass the context unchanged to sequential visits on this thread,
-/// retain neither argument, and never unwind.
+/// Supply an immutable shader and next_texture from mfcs_tmu.h.
 // SAFETY: Sole implementation of pectin_texture_scan in mfcs_tmu.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texture_scan(
     shader: *mut c_void,
-    walk: Walk,
+    next: NextTexture,
     tmu: bool,
     capacity: u32,
 ) -> Usage {
-    // SAFETY: The supplied shader and walker remain live through every visit.
-    unsafe { scan(shader, walk, tmu.then_some(capacity)) }
+    // SAFETY: The supplied shader stays immutable through the last pass.
+    unsafe { scan(shader, next, tmu.then_some(capacity)) }
 }
 
 /// # Safety
-/// Supply a live NIR shader and a synchronous non-unwinding walker that
-/// passes the context unchanged to each visit and retains no pointers.
-pub(crate) unsafe fn scan(shader: *mut c_void, walk: Walk, capacity: Option<u32>) -> Usage {
-    tmu::scan(capacity, |mut callback| {
-        let context = core::ptr::from_mut(&mut callback).cast();
-        // SAFETY: This stack slot outlives every visit during the call.
-        unsafe { walk(shader, context, visit) };
-    })
+/// Supply a live shader and the matching next_texture operation. Retain
+/// all graph storage unchanged until the last synchronous scan returns.
+pub(crate) unsafe fn scan(shader: *mut c_void, next: NextTexture, capacity: Option<u32>) -> Usage {
+    let mut cursor = Cursor {
+        shader,
+        function: core::ptr::null_mut(),
+        block: core::ptr::null_mut(),
+        instruction: core::ptr::null_mut(),
+    };
+    let instructions = core::iter::from_fn(move || {
+        let mut out = MaybeUninit::uninit();
+        // SAFETY: Each iterator owns its cursor. A successful advance
+        // initializes one complete projection without retaining the slots.
+        unsafe { next(&mut cursor, &mut out).then(|| out.assume_init()) }
+    });
+    tmu::scan(capacity, instructions)
 }
 
 /// # Safety
-/// Supply the live template and synchronous walker accepted by scan.
+/// Supply the live template and next_texture operation accepted by scan.
 /// mfcs_tmu.h verifies that compute variants have sixteen texture units.
 // SAFETY: Sole compute texture query declared in mfcs_tmu.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_compute_unsampled(
     shader: *mut c_void,
-    walk: Walk,
+    next: NextTexture,
     read_mask: u32,
 ) -> u32 {
-    // SAFETY: The template stays unchanged for both scans.
-    let usage = unsafe { scan(shader, walk, Some(SLOTS as u32)) };
+    // SAFETY: The template stays unchanged for every scan.
+    let usage = unsafe { scan(shader, next, Some(SLOTS as u32)) };
     tmu::unsampled(read_mask, usage.tmu_textures)
 }
 

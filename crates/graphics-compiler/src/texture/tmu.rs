@@ -351,12 +351,12 @@ pub(crate) fn unsampled(read_mask: u32, tmu_textures: u32) -> u32 {
 // Only compute the general binding masks for stages without a unit table.
 pub(crate) fn scan(
     capacity: Option<u32>,
-    mut walk: impl FnMut(&mut dyn FnMut(Instruction)),
+    instructions: impl Iterator<Item = Instruction> + Clone,
 ) -> Usage {
     let mut usage = Usage::default();
     let mut bad = 0;
     let mut bad_samplers = 0;
-    walk(&mut |t| {
+    for t in instructions.clone() {
         let slot = (t.texture & 31) as usize;
         let texture = 1 << slot;
         let sampler = 1 << (t.sampler & 31);
@@ -365,7 +365,7 @@ pub(crate) fn scan(
             usage.samplers |= sampler;
         }
         if capacity.is_none() {
-            return;
+            continue;
         }
         if t.sampled() || t.op == Lod {
             usage.tmu_samplers |= sampler;
@@ -376,25 +376,25 @@ pub(crate) fn scan(
         if t.op != Size && !t.supports_tmu() {
             bad |= texture;
         }
-    });
+    }
     let Some(capacity) = capacity else {
         return usage;
     };
     usage.tmu_textures = usage.textures & !bad;
     // A sampler shared with any memory-path texture needs its full key.
-    walk(&mut |t| {
+    for t in instructions.clone() {
         if bad & (1 << (t.texture & 31)) != 0 {
             bad_samplers |= 1 << (t.sampler & 31);
         }
-    });
+    }
     usage.tmu_samplers &= !bad_samplers;
     // A unit shortage can force a later instruction to use the memory
     // path. In that case preserve all formats and sampler keys.
     let mut pairs = [0; DRAW_UNITS + 1];
     let mut count = 0;
-    walk(&mut |t| {
+    for t in instructions {
         if count > DRAW_UNITS || usage.tmu_textures & (1 << (t.texture & 31)) == 0 || t.op == Size {
-            return;
+            continue;
         }
         let pair = (t.texture << 8)
             | if t.op == Fetch {
@@ -406,7 +406,7 @@ pub(crate) fn scan(
             pairs[count] = pair;
             count += 1;
         }
-    });
+    }
     if count > capacity as usize {
         usage.tmu_textures = 0;
         usage.tmu_samplers = 0;

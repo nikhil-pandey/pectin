@@ -10,7 +10,7 @@ use crate::render::{
     templates::{Header, Step},
 };
 use crate::texture::tmu::{DRAW_UNITS, Usage};
-use crate::tmu_ffi::{Walk, scan};
+use crate::tmu_ffi::{NextTexture, scan};
 use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
@@ -80,7 +80,7 @@ pub(super) struct Ops {
     report: unsafe extern "C" fn(&Context, InputStatus) -> bool,
     inspect: unsafe extern "C" fn(Pipeline) -> Inspection,
     hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
-    walk: Walk,
+    next_texture: NextTexture,
     publish: unsafe extern "C" fn(&Context, &Usage, &Usage, &Usage),
     stage: unsafe extern "C" fn(&Context, bool) -> Stage,
 }
@@ -114,7 +114,7 @@ const _: () = {
     assert!(offset_of!(Ops, float_input) == 64);
     assert!(offset_of!(Ops, append) == 72 && offset_of!(Ops, report) == 80);
     assert!(offset_of!(Ops, inspect) == 88 && offset_of!(Ops, hash) == 96);
-    assert!(offset_of!(Ops, walk) == 104 && offset_of!(Ops, publish) == 112);
+    assert!(offset_of!(Ops, next_texture) == 104 && offset_of!(Ops, publish) == 112);
     assert!(offset_of!(Ops, stage) == 120);
 };
 
@@ -241,11 +241,11 @@ impl Context {
                         ops.hash,
                     );
                     (ops.apply)(self, step);
-                    let vs = scan(stages.vertex, ops.walk, None)
+                    let vs = scan(stages.vertex, ops.next_texture, None)
                         .include(stages.textures[0], stages.samplers[0]);
-                    let fs = scan(stages.fragment, ops.walk, None)
+                    let fs = scan(stages.fragment, ops.next_texture, None)
                         .include(stages.textures[1], stages.samplers[1]);
-                    let tmu = scan(stages.fragment, ops.walk, Some(DRAW_UNITS as u32));
+                    let tmu = scan(stages.fragment, ops.next_texture, Some(DRAW_UNITS as u32));
                     (ops.publish)(self, &vs, &fs, &tmu);
                 }
                 true

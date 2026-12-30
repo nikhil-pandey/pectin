@@ -21,7 +21,10 @@ and partial-group fixtures use the comparison archive to intercept compilation a
 
 The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. It reads the sampler
 index only for sampling instructions. A query-only texture contributes dimensions to the parameter block.
-Only storage textures need byte spans.
+Only storage textures need byte spans. Each [texture scan](src/tmu_ffi.rs) starts with a fresh copy of
+the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects sites and use links before
+editing the graph. Mesa's source iterator counts the operands, then copies them in order into a Rust vector
+while the graph stays unchanged. Only native code participates in its callback.
 
 [Binding](src/compiler_ffi/bindings.rs) starts after all boxes compile. The first variant supplies the
 common sampler and texture fields. Rust clears the parameter area and initializes the

@@ -14,7 +14,7 @@ pub(crate) mod passes;
 use crate::coarsen::{self, Edit, Item, List, Pass, Piece};
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
 // Identities are invariant over one synchronous pass and never dereferenced
@@ -68,7 +68,7 @@ pub(crate) struct Shape {
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[expect(
     dead_code,
-    reason = "Instruction tags are constructed in wg_kind and wg_walk"
+    reason = "Instruction tags are constructed in wg_kind and wg_next_site"
 )]
 pub(crate) enum Kind {
     Other,
@@ -103,6 +103,7 @@ pub(crate) enum Name {
     Slot,
 }
 
+#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Edge<'a> {
     src: Source<'a>,
@@ -110,25 +111,23 @@ pub(crate) struct Edge<'a> {
     pub(crate) site: Site<'a>,
 }
 
-type Data = *mut c_void;
-type Visit<'a> = unsafe extern "C" fn(Data, Site<'a>, Kind);
-type EdgeVisit<'a> = unsafe extern "C" fn(Data, Source<'a>, Def<'a>, Site<'a>);
-
-/// # Safety
-/// data must point to the exclusive, live output vector passed to wg_walk.
-/// site and kind must come from that same pass and describe one list element.
-unsafe extern "C" fn visit<'a>(data: Data, site: Site<'a>, kind: Kind) {
-    // SAFETY: wg_walk invokes us sequentially and returns before the vector moves.
-    unsafe { &mut *data.cast::<Vec<(Site<'a>, Kind)>>() }.push((site, kind));
+// A block can be split during edits. Its handle stays in this cursor and
+// never gets stored in a Site returned to the workgroup planner.
+#[repr(C)]
+#[derive(Default)]
+struct Cursor<'a> {
+    node: Option<Flow<'a>>,
+    instruction: Option<Instr<'a>>,
 }
 
-/// # Safety
-/// data must point to the exclusive output vector passed to wg_operands or
-/// wg_uses. All handles describe one live NIR source and its linked value.
-unsafe extern "C" fn edge<'a>(data: Data, src: Source<'a>, def: Def<'a>, site: Site<'a>) {
-    // SAFETY: Neither native iterator retains data or overlaps visits.
-    unsafe { &mut *data.cast::<Vec<Edge<'a>>>() }.push(Edge { src, def, site });
-}
+const _: () = {
+    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
+    assert!(offset_of!(Cursor, node) == 0 && offset_of!(Cursor, instruction) == 8);
+    assert!(size_of::<Edge>() == 32 && align_of::<Edge>() == 8);
+    assert!(
+        offset_of!(Edge, src) == 0 && offset_of!(Edge, def) == 8 && offset_of!(Edge, site) == 16
+    );
+};
 
 // These capabilities have no public constructor. In particular, immutable
 // uniform analysis receives only Read and never a context or a builder.
@@ -176,9 +175,9 @@ operations! {
     0 prepare(Ctx<'a>) -> bool;
     1 finish(Ctx<'a>) -> ();
     2 kind(Instr<'a>) -> Kind;
-    3 walk_raw(Ctx<'a>, Option<Flow<'a>>, bool, Data, Visit<'a>) -> ();
-    4 operands_raw(Site<'a>, Data, EdgeVisit<'a>) -> ();
-    5 uses_raw(Def<'a>, Data, EdgeVisit<'a>) -> ();
+    3 next_site(Ctx<'a>, Option<Flow<'a>>, bool, &mut Cursor<'a>, &mut MaybeUninit<Site<'a>>, &mut Kind) -> bool;
+    4 sources(Site<'a>, *mut Edge<'a>, usize) -> usize;
+    5 next_use(Def<'a>, Option<Source<'a>>, &mut MaybeUninit<Edge<'a>>) -> bool;
     6 def(Instr<'a>) -> Option<Def<'a>>;
     7 producer(Def<'a>) -> Instr<'a>;
     8 shape(Def<'a>) -> Shape;
@@ -300,10 +299,20 @@ impl<'a> Read<'a> {
     }
 
     pub(crate) fn operands(&self, site: Site<'a>) -> Vec<Edge<'a>> {
-        let mut edges = Vec::new();
-        // SAFETY: wg_operands checks instruction membership. Its synchronous
-        // visits borrow this stack slot exclusively and never retain it.
-        unsafe { (self.0.operands_raw)(site, core::ptr::from_mut(&mut edges).cast(), edge) };
+        // SAFETY: With zero capacity wg_sources counts the operands of
+        // this linked site without accessing the output pointer.
+        let count = unsafe { (self.0.sources)(site, core::ptr::null_mut(), 0) };
+        let mut edges = Vec::with_capacity(count);
+        if count != 0 {
+            // SAFETY: No graph edits intervene. Mesa writes at most count
+            // complete records, in source order, and retains no pointer.
+            // Publish the initialized prefix only after verifying its size.
+            unsafe {
+                let written = (self.0.sources)(site, edges.as_mut_ptr(), count);
+                assert_eq!(written, count);
+                edges.set_len(written);
+            }
+        }
         edges
     }
 }
@@ -315,17 +324,25 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn walk(&self, parent: Option<Flow<'a>>, alternate: bool) -> Vec<(Site<'a>, Kind)> {
         let mut items = Vec::new();
-        // SAFETY: The entry point is live. Neither pass removes a flow
-        // node while traversing, and wg_walk borrows items only until return.
-        unsafe {
-            (self.read.0.walk_raw)(
+        let mut cursor = Cursor::default();
+        let mut site = MaybeUninit::uninit();
+        let mut kind = Kind::Other;
+        // SAFETY: The entry point and optional parent belong to this graph.
+        // The list stays immutable until this private cursor is discarded.
+        while unsafe {
+            (self.read.0.next_site)(
                 self.ctx,
                 parent,
                 alternate,
-                core::ptr::from_mut(&mut items).cast(),
-                visit,
+                &mut cursor,
+                &mut site,
+                &mut kind,
             )
-        };
+        } {
+            // SAFETY: Each successful step initializes one instruction or
+            // control-flow site and its corresponding tag.
+            items.push((unsafe { site.assume_init_read() }, kind));
+        }
         items
     }
 
@@ -335,9 +352,17 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn uses(&self, def: Def<'a>) -> Vec<Edge<'a>> {
         let mut edges = Vec::new();
-        // SAFETY: wg_uses checks the producer before walking use links.
-        // The visitor receives the exclusive vector only during this call.
-        unsafe { (self.read.0.uses_raw)(def, core::ptr::from_mut(&mut edges).cast(), edge) };
+        let mut previous = None;
+        let mut edge = MaybeUninit::uninit();
+        // SAFETY: The producer stays linked. Only pass back the most
+        // recent use of the same definition, with no edits between steps.
+        while unsafe { (self.read.0.next_use)(def, previous, &mut edge) } {
+            // SAFETY: A successful advance initialized the whole edge,
+            // including the identity of an owning if or instruction.
+            let next = unsafe { edge.assume_init_read() };
+            previous = Some(next.src);
+            edges.push(next);
+        }
         edges
     }
 
