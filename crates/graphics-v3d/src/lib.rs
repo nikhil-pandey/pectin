@@ -39,6 +39,7 @@ pub mod compiler {
         tracing,
     };
     pub use crate::iokit::compiler::RenderQueue;
+    pub use crate::job::draw::VertexBuffer;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;
     pub use crate::job_ffi::render::{attach_compiler_aspects, compact_pool, prepare_pool};

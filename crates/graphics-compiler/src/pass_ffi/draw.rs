@@ -47,6 +47,9 @@ struct Tables {
     upload_offset: *const u32,
     zero: *mut *mut Bo,
     zero_offset: *mut u32,
+    vertex: *mut v3d::VertexBuffer,
+    extra: *mut [v3d::VertexBuffer; 4],
+    last_stride: *mut u32,
 }
 
 const _: () = {
@@ -55,10 +58,12 @@ const _: () = {
     assert!(offset_of!(Limits, depth) == 16 && offset_of!(Limits, stencil) == 24);
     assert!(offset_of!(Limits, draws) == 32 && offset_of!(Limits, count) == 36);
     assert!(offset_of!(Limits, has_depth) == 40 && offset_of!(Limits, has_stencil) == 41);
-    assert!(size_of::<Tables>() == 48 && align_of::<Tables>() == 8);
+    assert!(size_of::<Tables>() == 72 && align_of::<Tables>() == 8);
     assert!(offset_of!(Tables, buffers) == 0 && offset_of!(Tables, offsets) == 8);
     assert!(offset_of!(Tables, upload) == 16 && offset_of!(Tables, upload_offset) == 24);
     assert!(offset_of!(Tables, zero) == 32 && offset_of!(Tables, zero_offset) == 40);
+    assert!(offset_of!(Tables, vertex) == 48 && offset_of!(Tables, extra) == 56);
+    assert!(offset_of!(Tables, last_stride) == 64);
 };
 
 #[repr(C)]
@@ -114,7 +119,6 @@ struct Ops {
     ),
     counter: unsafe extern "C" fn(*mut c_void) -> super::counters::Storage,
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
-    vertex: unsafe extern "C" fn(*mut c_void, u8, u8, u32, *mut c_void, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots) -> bool,
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
     split: unsafe extern "C" fn(*mut c_void, bool, &mut bool) -> *mut c_void,
@@ -127,18 +131,18 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 176 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 168 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, stencil) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
     assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
     assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
     assert!(offset_of!(Ops, counter) == 80 && offset_of!(Ops, raster) == 88);
-    assert!(offset_of!(Ops, vertex) == 96 && offset_of!(Ops, slots) == 104);
-    assert!(offset_of!(Ops, fixed) == 112 && offset_of!(Ops, split) == 120);
-    assert!(offset_of!(Ops, completion) == 128 && offset_of!(Ops, variants) == 136);
-    assert!(offset_of!(Ops, selection) == 144 && offset_of!(Ops, trace_texture) == 152);
-    assert!(offset_of!(Ops, bind_texture) == 160 && offset_of!(Ops, used) == 168);
+    assert!(offset_of!(Ops, slots) == 96);
+    assert!(offset_of!(Ops, fixed) == 104 && offset_of!(Ops, split) == 112);
+    assert!(offset_of!(Ops, completion) == 120 && offset_of!(Ops, variants) == 128);
+    assert!(offset_of!(Ops, selection) == 136 && offset_of!(Ops, trace_texture) == 144);
+    assert!(offset_of!(Ops, bind_texture) == 152 && offset_of!(Ops, used) == 160);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -547,30 +551,49 @@ impl Native<'_> {
     }
 
     fn vertices(&self, p: &Inputs, wrappers: &Wrappers) -> bool {
-        // SAFETY: Native setup rejected missing index handles. An index
-        // allocation failure leaves a null BO for encoding as before.
-        let index = unsafe {
-            if (*p.draw).indexed != 0 {
-                wrappers.buffer((*p.draw).index.as_ptr(), true)
-            } else {
-                ptr::null_mut()
+        // SAFETY: Indexed draws supply the index descriptor and its handle.
+        // A wrapper allocation failure leaves a null BO for encoding.
+        let index = if unsafe { (*p.draw).indexed != 0 } {
+            // SAFETY: Check the handle before borrowing any other fields.
+            let buffer = unsafe { (*p.draw).index.as_ptr() };
+            // SAFETY: The selected descriptor supplies an initialized handle.
+            if unsafe { (*buffer).handle == 0 } {
+                return self.report(Error::Index);
             }
+            // SAFETY: This is a bound, read-only client index buffer.
+            unsafe { wrappers.buffer(buffer, true) }
+        } else {
+            ptr::null_mut()
         };
         // SAFETY: Publish the index and raster state in order before the
         // first attribute binding, including on a later upload failure.
         unsafe { (self.ops.raster)(self.context, p.raster(), index) };
+        // SAFETY: The active draw owns one primary and four extra slots.
+        let tables = unsafe { (self.ops.bindings)(self.context) };
         let bind = |buffer, slot, stride, bytes: u32| {
             self.bind((bytes != 0).then_some(bytes), |dst| {
-                // SAFETY: Only validated slots reach this callback. A non-null
-                // mapping has room for the selected buffer's entire upload.
-                // Otherwise publish the client wrapper, including null on failure.
+                // SAFETY: Selected buffers supply either their upload bytes
+                // or their wrapper fields. Mappings are separate from the
+                // input bytes. No wrapper or upload can move these slots.
                 unsafe {
-                    let bo = if dst.is_null() {
-                        wrappers.buffer((*p.state).vs.buffers[buffer as usize].as_ptr(), true)
+                    let source = (*p.state).vs.buffers[buffer as usize].as_ptr();
+                    let (bo, offset) = if dst.is_null() {
+                        (wrappers.buffer(source, true), (*source).offset)
                     } else {
-                        ptr::null_mut()
+                        ptr::copy_nonoverlapping(
+                            (*source).bytes.cast::<MaybeUninit<u8>>(),
+                            dst.cast(),
+                            bytes as usize,
+                        );
+                        (*tables.upload, *tables.upload_offset)
                     };
-                    (self.ops.vertex)(self.context, buffer, slot, stride, dst, bo);
+                    let binding = v3d::VertexBuffer { bo, offset, stride };
+                    if slot == 0 {
+                        tables.vertex.write(binding);
+                        tables.last_stride.write(stride);
+                    } else {
+                        (*tables.extra)[slot as usize - 1] = binding;
+                    }
                 }
                 true
             })

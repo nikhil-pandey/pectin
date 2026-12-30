@@ -913,7 +913,7 @@ enum {
 enum {
    RP_DRAW_BAD_STENCIL, RP_DRAW_BAD_FORMAT, RP_DRAW_BAD_SAMPLES, RP_DRAW_BAD_TARGETS,
    RP_DRAW_TOO_LARGE, RP_DRAW_TOO_MANY_BUFFERS, RP_DRAW_ENCODING_FAILED,
-   RP_DRAW_PARAMETERS_FAILED, RP_DRAW_UPLOAD_FAILED, RP_DRAW_WRAP_FAILED,
+   RP_DRAW_PARAMETERS_FAILED, RP_DRAW_UPLOAD_FAILED, RP_DRAW_WRAP_FAILED, RP_DRAW_MISSING_INDEX,
 };
 /* These views last from successful variant binding to FINISH. Only the
  * selected descriptors are read. Every texture header needs dimensions,
@@ -1031,18 +1031,25 @@ struct pectin_draw_tables {
    const uint32_t *upload_offset;
    struct mf_bo **zero;
    uint32_t *zero_offset;
+   struct mf_vertex_buffer *vertex, *extra;
+   uint32_t *last_stride;
 };
+_Static_assert(sizeof(struct mf_vertex_buffer) == 16 && _Alignof(struct mf_vertex_buffer) == 8 &&
+               offsetof(struct mf_vertex_buffer, bo) == 0 && offsetof(struct mf_vertex_buffer, offset) == 8 &&
+               offsetof(struct mf_vertex_buffer, stride) == 12, "mf_vertex_buffer");
 _Static_assert(sizeof(struct pectin_draw_limits) == 48 && _Alignof(struct pectin_draw_limits) == 8 &&
                offsetof(struct pectin_draw_limits, state) == 0 && offsetof(struct pectin_draw_limits, units) == 8 &&
                offsetof(struct pectin_draw_limits, depth) == 16 && offsetof(struct pectin_draw_limits, stencil) == 24 &&
                offsetof(struct pectin_draw_limits, draws) == 32 && offsetof(struct pectin_draw_limits, count) == 36 &&
                offsetof(struct pectin_draw_limits, has_depth) == 40 &&
                offsetof(struct pectin_draw_limits, has_stencil) == 41, "pectin_draw_limits");
-_Static_assert(sizeof(struct pectin_draw_tables) == 48 && _Alignof(struct pectin_draw_tables) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_tables) == 72 && _Alignof(struct pectin_draw_tables) == 8 &&
                offsetof(struct pectin_draw_tables, buffers) == 0 && offsetof(struct pectin_draw_tables, offsets) == 8 &&
                offsetof(struct pectin_draw_tables, upload) == 16 &&
                offsetof(struct pectin_draw_tables, upload_offset) == 24 &&
-               offsetof(struct pectin_draw_tables, zero) == 32 && offsetof(struct pectin_draw_tables, zero_offset) == 40,
+               offsetof(struct pectin_draw_tables, zero) == 32 && offsetof(struct pectin_draw_tables, zero_offset) == 40 &&
+               offsetof(struct pectin_draw_tables, vertex) == 48 && offsetof(struct pectin_draw_tables, extra) == 56 &&
+               offsetof(struct pectin_draw_tables, last_stride) == 64,
                "pectin_draw_tables");
 
 /* Each arena projection lends disjoint fields of the locked draw and pass.
@@ -1061,8 +1068,8 @@ struct mf_surface;
 /* The selected variant lends at most 32 units. Both writable binding
  * tables have 96 slots separate from the upload and zero locations.
  * Upload sources are disjoint from the writable arena destination.
- * Bind only active units, using complete
- * nonzero texture bindings and initialized argument and inline keys.
+ * The primary vertex slot, four extra slots and stride are disjoint.
+ * Bind only active units, using complete nonzero texture bindings and initialized argument and inline keys.
  * Trace accepts null for a format error. Bind borrows its sampler and
  * retains a surface owned by this pass, or records null on failure.
  * Selected client buffers supply their handle, VA, ownership flag and
@@ -1082,7 +1089,6 @@ struct pectin_draw_ops {
                     const struct pectin_stencil_faces *);
    struct pectin_counter_storage (*counter)(void *);
    void (*raster)(void *, struct pectin_metal_raster, struct mf_bo *index);
-   void (*vertex)(void *, uint8_t, uint8_t, uint32_t, void *, struct mf_bo *);
    bool (*slots)(void *, const struct pectin_vertex_slots *);
    void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
    /* Each draw split lends a fresh locked job until the split returns. */
@@ -1096,19 +1102,19 @@ struct pectin_draw_ops {
     * prefix still belongs to the caller through Finish. */
    struct mf_bo **(*used)(void *, uint32_t count);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 176 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 168 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, stencil) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, limits) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, tables) == 32 &&
                offsetof(struct pectin_draw_ops, arena) == 40 && offsetof(struct pectin_draw_ops, attach) == 48 &&
                offsetof(struct pectin_draw_ops, bindings) == 56 && offsetof(struct pectin_draw_ops, targets) == 64 &&
                offsetof(struct pectin_draw_ops, viewport) == 72 && offsetof(struct pectin_draw_ops, counter) == 80 &&
-               offsetof(struct pectin_draw_ops, raster) == 88 && offsetof(struct pectin_draw_ops, vertex) == 96 &&
-               offsetof(struct pectin_draw_ops, slots) == 104 && offsetof(struct pectin_draw_ops, fixed) == 112 &&
-               offsetof(struct pectin_draw_ops, split) == 120 && offsetof(struct pectin_draw_ops, completion) == 128 &&
-               offsetof(struct pectin_draw_ops, variants) == 136 && offsetof(struct pectin_draw_ops, selection) == 144 &&
-               offsetof(struct pectin_draw_ops, trace_texture) == 152 &&
-               offsetof(struct pectin_draw_ops, bind_texture) == 160 && offsetof(struct pectin_draw_ops, used) == 168,
+               offsetof(struct pectin_draw_ops, raster) == 88 &&
+               offsetof(struct pectin_draw_ops, slots) == 96 && offsetof(struct pectin_draw_ops, fixed) == 104 &&
+               offsetof(struct pectin_draw_ops, split) == 112 && offsetof(struct pectin_draw_ops, completion) == 120 &&
+               offsetof(struct pectin_draw_ops, variants) == 128 && offsetof(struct pectin_draw_ops, selection) == 136 &&
+               offsetof(struct pectin_draw_ops, trace_texture) == 144 &&
+               offsetof(struct pectin_draw_ops, bind_texture) == 152 && offsetof(struct pectin_draw_ops, used) == 160,
                "pectin_draw_ops");
 /* The pass's job can be replaced in place during a split. The compiler
  * accesses job, draw, jobs and the diagnostic count only while locked. */

@@ -164,6 +164,7 @@ pub(crate) enum Error {
     Parameters,
     Upload,
     Wrap,
+    Index,
 }
 
 type Perform<'a> = dyn FnMut(Step, u32) -> u32 + 'a;

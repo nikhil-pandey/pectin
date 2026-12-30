@@ -19,10 +19,10 @@ pub(crate) const MAX_TEXTURES: usize = 24;
 
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct VertexBuffer {
+pub struct VertexBuffer {
     pub bo: *mut Buffer,
     pub offset: u32,
-    stride: u32,
+    pub stride: u32,
 }
 
 #[repr(C)]
@@ -239,7 +239,10 @@ pub(crate) struct DrawInfo {
 }
 
 const _: () = {
-    assert!(size_of::<VertexBuffer>() == 16 && size_of::<Target>() == 8);
+    assert!(size_of::<VertexBuffer>() == 16 && align_of::<VertexBuffer>() == 8);
+    assert!(offset_of!(VertexBuffer, bo) == 0 && offset_of!(VertexBuffer, offset) == 8);
+    assert!(offset_of!(VertexBuffer, stride) == 12);
+    assert!(size_of::<Target>() == 8);
     assert!(size_of::<StencilFace>() == 7 && size_of::<Blend>() == 6);
     assert!(size_of::<Draw>() == 1360 && align_of::<Draw>() == 8);
     assert!(offset_of!(Draw, vb) == 8 && offset_of!(Draw, first_vertex) == 88);

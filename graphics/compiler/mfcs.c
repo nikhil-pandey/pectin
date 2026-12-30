@@ -8921,6 +8921,7 @@ rp_draw_bindings(void *data)
       .buffers = ctx->ubos, .offsets = ctx->offs,
       .upload = &ctx->upload, .upload_offset = &ctx->upload_offset,
       .zero = &ps->zero_bo, .zero_offset = &ps->zero_off,
+      .vertex = &ctx->draw.vb, .extra = ctx->draw.extra_vbs, .last_stride = &g_last_vb_stride,
    };
 }
 
@@ -8944,6 +8945,7 @@ rp_draw_raster(void *data, struct pectin_metal_raster r, struct mf_bo *index)
    d->index_type = r.index_type;
 }
 
+#if 0 /* Rust writes all five vertex slots directly. */
 static void
 rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *dst, struct mf_bo *wrapped)
 {
@@ -8963,6 +8965,7 @@ rp_draw_vertex(void *data, uint8_t buffer, uint8_t slot, uint32_t stride, void *
    if (slot == 0)
       g_last_vb_stride = stride;
 }
+#endif
 
 static bool
 rp_draw_slots(void *data, const struct pectin_vertex_slots *result)
@@ -9131,6 +9134,7 @@ rp_draw_vertices(struct rp_draw_context *ctx)
    d->has_sample_mask = p->has_sample_mask;
    d->sample_mask = p->sample_mask;
    d->sample_coverage = p->sample_coverage;
+#if 0 /* Rust checks the selected index before wrapping it. */
    if (dr->indexed) {
       if (!dr->index.handle) {
          snprintf(ctx->err, ctx->err_size, "%s: index buffer has no GPU memory", p->name);
@@ -9147,6 +9151,7 @@ rp_draw_vertices(struct rp_draw_context *ctx)
    }
    rp_set_raster(d, st, dr);
    return rp_bind_vertices(ps, p, st->vs.buffers, d, ctx->err, ctx->err_size);
+#endif
 #endif
    return true;
 }
@@ -9307,6 +9312,9 @@ rp_draw_report(struct rp_draw_context *ctx, uint32_t error)
       break;
    case RP_DRAW_WRAP_FAILED:
       snprintf(err, err_size, "out of memory");
+      break;
+   case RP_DRAW_MISSING_INDEX:
+      snprintf(err, err_size, "%s: index buffer has no GPU memory", p->name);
       break;
    case RP_DRAW_ENCODING_FAILED:
       snprintf(err, err_size, "%s: draw encoding failed", p->name);
@@ -9479,7 +9487,7 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .tables = rp_draw_tables, .arena = rp_draw_arena,
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .counter = rp_draw_counter, .raster = rp_draw_raster,
-      .vertex = rp_draw_vertex, .slots = rp_draw_slots, .fixed = rp_draw_fixed,
+      .slots = rp_draw_slots, .fixed = rp_draw_fixed,
       .split = rp_draw_split, .completion = &rp_completion_ops,
       .variants = &rp_variant_ops, .selection = rp_draw_selection,
       .trace_texture = rp_draw_trace_texture, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
