@@ -5,6 +5,13 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `358342c`.** The [driver and shader builds](rust-migration.md#sensor-reads-and-shader-traversal)
+selected 455 matching driver names and 415 names in each synthetic link with 628 direct branches.
+`pectin_smc_temperature_valid` is gone. No additional native return into Rust appeared in the 47-unit
+driver scan or the review of 41 linked callback addresses. Each renderer slice defines 153 project names.
+The compiler imports 46 `pectin_*` functions, the Metal device 92. Both direct Rust scans covered 116 units
+with zero pairs. The [expanded graph](#native-function-arguments) still includes Mesa visitors.
+
 **December 30, 2026 · Linux ARM64 through `cdeafd3`.** Each renderer archive defines 158 project
 names and the Metal device archive defines 83. The native compiler imports 48 `pectin_*` names.
 The device imports 92. The [expanded check](#native-function-arguments) found 33 possible NIR pairs,
@@ -972,12 +979,19 @@ settings and count each Rust entry and destination once. Both settings gave the 
 | --- | ---: | ---: | ---: | ---: |
 | `52f6c4d`, `c9d20ca` | 61 | 22 | 3 | 86 |
 | `cdeafd3` | 33 | 22 | 3 | 58 |
+| `a430ec7` through `869e997` | 42 | 24 | 3 | 69 |
+| `358342c` | 32 | 24 | 3 | 59 |
+
+At `a430ec7`, `pectin_pipeline_unsampled` gained the variant operation table. The new query may trigger
+translation and prediction, exposing nine candidate NIR pairs and two worker pairs. At `479a9c7` the
+[texture traversal](../crates/graphics-compiler/src/nir_ffi.rs) removed ten candidate NIR pairs.
+The visibility backend at `358342c` required a separate check of the device operation table.
 
 The [texture port](../crates/graphics-compiler/src/sampling_nir/lower.rs) combines decisions once
 split across scalar exports. The calls still reach Rust through a Mesa visitor. Check partial groups,
 buffer placement, shared packing, fragment parameters, XR, point coordinates and base vertex as well.
 
-- The tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
+- At `cdeafd3` the tint worker accounts for 12 pairs. The pipeline and vertex workers account for seven and three.
   These paths start a separate thread. A table reference alone does not prove the caller launches it.
 - The [Metal event callback](../graphics/metal/device.m) can request another queue scan. On a running
   queue, `rv_q_run` sets the kick flag and returns before executing another command.

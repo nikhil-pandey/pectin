@@ -327,6 +327,10 @@ Both Intel settings hashed 1,153 inputs at that revision, including 665 crate fi
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
 
+At `358342c` both 26B131 keys read 1,285 files. The [SMC directory](../crates/driver-sensors/src/smc.rs),
+[texture walk](../crates/graphics-compiler/src/nir_ffi.rs) and its [Mesa cursor](../crates/graphics-compiler/native/nir_pass.h)
+participate. Neither key reads `smc_keys.hpp`, `texel_fetch.h` or `texture_access.h`.
+
 At `67a3778` the [texture binding module](../crates/graphics-compiler/src/shadow_ffi/binding.rs)
 brought both 26B131 keys to 1,284 inputs.
 

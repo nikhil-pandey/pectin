@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-renderer-and-fixed-programs)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#sensor-reads-and-shader-traversal)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`196d6b0`](#texture-lowering-and-vertex-bindings) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`358342c`](#sensor-reads-and-shader-traversal) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +57,10 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 54 packages and 656 Rust files, including tests |
-| Local builds | [Linux ARM64](#texture-lowering-and-vertex-bindings) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 54 packages and 657 Rust files, including tests |
+| Local builds | [Linux ARM64](#sensor-reads-and-shader-traversal) built 378 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [456 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 416. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [455 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 415. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, removal from production is **97.4%** and final retirement
@@ -268,6 +268,10 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       limit the retained shared-job and damage hooks to their comparison archives.
 - [x] Combine texture reads, stores and size queries in Rust. Trace [Mesa visitor arguments](rust-ffi.md#native-function-arguments)
       and compare the symbols used by the two graphics archives with native object imports.
+- [x] Port [SMC and HID sensor reads](#sensor-reads-and-shader-traversal). Check the key directory,
+      cached data and separate mailbox and NVMe calls in the synthetic driver.
+- [x] Drive compute, vertex and fragment texture traversal in Rust. Preserve Mesa validation and
+      check [the remaining visitor calls](rust-ffi.md#native-function-arguments).
 - [ ] Finish [`mfcs.c`](../graphics/compiler/mfcs.c) through its last portable operation. Verify native object
       imports, compiler callbacks, the Metal archive and source fingerprints before closing the 38-path map.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
@@ -379,7 +383,7 @@ flowchart TD
     C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
     PhiStore --> StageBindings["6 · AIR translation, graph lifetime, bindings and control flow"]
-    StageBindings --> PipelinePlans["6 · Direct AIR translation, texture lowering, pipeline workers and late stores"]
+    StageBindings --> PipelinePlans["6 · Direct AIR translation, Rust texture traversal, pipeline workers and late stores"]
     PipelinePlans --> Code
     C --> ShadowCopy["6 · Shadow acquisition, deferred copies and receipts<br/>Original callbacks dormant"]
     ShadowCopy --> Code
@@ -488,7 +492,7 @@ flowchart TD
     Pectin --> Audit["Native source and test inventory"]
     Audit --> Checks["Direct Rust workloads and smaller driver interfaces"]
     Checks --> Fixtures["22 · Direct CABAC and Metal slice fixtures<br/>V3D preparation helpers isolated"]
-    Fixtures --> DriverExports["22 · 456 hosted and freestanding driver names"]
+    Fixtures --> DriverExports["22 · 455 hosted and freestanding driver names"]
     DriverExports --> DirectCases["22 · Camera, storage, radio and mailbox workloads<br/>14 hosted exports removed"]
     DirectCases --> HostCases["22 · Direct identity, display, camera and GPU tests<br/>No extra hosted driver exports"]
     HostCases --> Comparisons["22 · Isolate 110 compositor comparison exports"]
@@ -993,7 +997,7 @@ flowchart TD
     H4 --> Reports[Chip version and LE cancellation replies]
     Bluetooth -.-> H4Abi[H4 interface]
     FanDriver --> CoolingTree[Cooling map and fan discovery]
-    Drivers --> SmcKeys[SMC requests and HID temperature]
+    Drivers --> SmcKeys[SMC keys, thermal reads, power and HID reports]
     Drivers --> Activity[ACT discovery, startup levels and blink timing]
     Activity --> SdActivity[SD request uses published GPIO levels]
     Drivers --> Rp1Pci[RP1 discovery, DMA windows and interrupt routing]
@@ -1217,6 +1221,7 @@ flowchart TD
     Texels --> StorePlan[Memory sample results and image store conversion]
     Texels --> Texture
     Compiler --> CsSetup[Metal compiler initialization and backend changes]
+    Compiler --> TextureWalk[Single-use Mesa texture traversal]
     Compiler --> Shadow[Texture cache and buffer reuse]
     Shadow --> CacheState[Retained surfaces, target invalidation and eviction]
     Shadow --> AcquireTexture[Direct cache selection, layout and reservation]
@@ -1407,7 +1412,7 @@ flowchart TD
     class Offline,Engine,Provider,Device,Zstd,Stream,Layout,Shader integrated
     class Queue,BC,Reflect,GpuCli,GPU,Math,Stitch,Compute integrated
     class Texture,Lower,Stages,Upload,Render,Dispatch,Intrinsics,Validation integrated
-    class Geometry,V3D,Analysis,Vertices,Shadow,Color,Pipeline,Pointers integrated
+    class Geometry,V3D,Analysis,Vertices,Shadow,TextureWalk,Color,Pipeline,Pointers integrated
     class Sampling,Catalog,Flow,Batch,Fragment,RenderState,Rings,Picture integrated
     class Output,Numeric,Attachments,Present,Addresses,MemoryOps,VertexShader,Slots,Submit integrated
     class Coverage,Params,Visibility,AirTextures,SampleNir,Resources,Schedule,SharedMemory integrated
@@ -1465,7 +1470,7 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_stitch.c` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air2nir.c` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `compiler_ffi/bindings.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `sampling_nir/lower.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `pass/targets.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/binding.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/mfcs.c` | `graphics-compiler/src/compiler.rs`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/cache.rs`, `compiler_ffi/bindings.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `texture/tmu.rs`, `sampling_nir/lower.rs`, `nir_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `pass/targets.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/binding.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` | `graphics-compositor/src/stream.rs` and [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/mfws.c` | `graphics-compositor/src/compositor.rs`, `runtime/report.rs`, `graphics-compositor/native/compositor_abi.c`, `color/display.rs`, `geometry_ffi.rs`, `entry_ffi.rs`, `display.rs`, `draw_plan.rs`, `drawing/render.rs`, `drawing_ffi/client.rs`, `drawing_ffi/frame.rs`, `drawing_ffi/inputs.rs`, `drawing_ffi/render.rs`, `drawing_ffi/surface.rs`, `pipeline.rs`, `pipeline_ffi.rs`, `pool_ffi.rs`, `runtime_ffi.rs`, `storage.rs`, `storage_ffi.rs`, `flight.rs`, `flight_ffi.rs`, `recording_ffi.rs`, `order.rs`, `order_ffi.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 8 | `tools/graphics/gpu_test/gpu_test.c` | `tools-gpu-test/src/workload.rs`, `graphics-v3d/src/diagnostic/pipeline.rs` and `diagnostic/render.rs` | ✓ | ✓ | ✓ | — | — |
@@ -3079,7 +3084,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 
 | Phase | C++ source and scope | Rust owner under `crates/` | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 11 | [SMC](../drivers/sensors/smc_pi5.cpp), `smc_keys.hpp` and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
+| 11 | [SMC](../drivers/sensors/smc_pi5.cpp), the retained `smc_keys.hpp` comparison and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `smc_ffi.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
 | 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · discovery, GPIO levels, startup, timer and heartbeat | ✓ | ✓ | ✓ | — | — |
 | 12 | [Firmware properties](../platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [Shared FDT reader](../crates/platform-firmware/src/fdt.rs) · RP1, power, sensors, HEVC and Wi-Fi | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-pcie](../crates/platform-pcie/src/lib.rs) and [platform-rp1](../crates/platform-rp1/src/) · `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
@@ -5281,6 +5286,33 @@ functions revealed [additional Mesa paths](rust-ffi.md#native-function-arguments
 settings had 33 NIR candidates, down from 61. The two installer configurations read 1,285 sources each.
 They include the Rust lowerer, exclude `texel_fetch.h` and still read `mfcs.c` as the only original C
 input in the 38-path ledger. No test binaries ran.
+
+### Sensor reads and shader traversal
+
+**December 30, 2026 · Linux ARM64 through `358342c`.** The [13-key SMC directory](../crates/driver-sensors/src/smc.rs)
+at `d5f88ac` selects cached and live thermal readings, formats PMIC replies and plans HID reads. Only
+cached data is read through callbacks. The [service](../drivers/sensors/smc_pi5.cpp) requests a live
+mailbox or NVMe reading after Rust returns. The C++ directory now serves the comparison only.
+
+The 26 hosted and freestanding archives agree on 455 names. Both synthetic links select 414 functions
+and one data symbol. Code occupies 514,820 and 514,980 bytes with diagnostics off and on. All 38
+freestanding targets built. Both fan fixtures, render parity and texture access built in all three
+profiles. Keep SMC and HID checks for the final Pi pass.
+
+| Revision | Operation and owner | Dependency change |
+| --- | --- | --- |
+| `159c60f` | [Output and damage tracking](../crates/graphics-compiler/src/pass_ffi/pending.rs) | One locked view replaces two callbacks. Published receipts suppress reader inspection. |
+| `a430ec7` | [Texture queries](../crates/graphics-compiler/src/render_ffi/variants.rs) | The texture access fixture links the comparison archive. Deferred translation can request prediction. |
+| `0df709a`, `19396f8` | [XR selection](../crates/graphics-compiler/src/schedule/compile.rs), [pass completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) and pool policy | Rust selects parallel vertex compilation, target invalidations and the buffer count reported on a split. |
+| `869e997` | [Translated stages](../crates/graphics-compiler/src/render_ffi/translation.rs) | Rust checks indirect resources and combines texture and sampler masks. |
+| `479a9c7` | [Rust traversal](../crates/graphics-compiler/src/nir_ffi.rs) and [Mesa cursor](../crates/graphics-compiler/native/nir_pass.h) | The cursor saves each successor before edits and consumes its validation state once. Three texture passes no longer invoke Rust through a Mesa visitor. |
+| `358342c` | [Visibility readback](../crates/graphics-v3d/src/iokit/compiler.rs) | Rust synchronizes counter buffers through the selected backend, preserving native overrides. |
+
+All 378 targets built per profile. The 31 host fixture links include texture access. Four partial renderer
+links resolved all project symbols. The [callback review](rust-ffi.md#native-function-arguments) found
+32 NIR candidates. The staged [notice resource](../graphics/metal/notices.py) built and verified at
+120,360 bytes, including both Mesa headers. Signed bundles and kernel images still need the macOS build
+and 26B131 inputs. No test executables, installers or Pi workloads ran.
 
 ### Remaining native work and hardware gates
 

@@ -105,6 +105,8 @@ The table already counts these functions.
   changes and rate limiting. It shares [clock hysteresis](../crates/platform-firmware/src/lib.rs) directly with
   the mailbox. [Startup and reporting](../crates/driver-sensors/README.md) now plan the five RP1 mappings,
   select full cooling on probe failure and compute the registry values from a locked snapshot.
+  The [SMC directory](../crates/driver-sensors/src/smc.rs) holds 13 keys. HID rejects missing live
+  readings. AppleSMC keeps the zero-initialized NVMe value on a failed read. Check both interfaces.
   [The driver](../drivers/sensors/fan_rp1.cpp) serializes updates, reads the tachometer and
   writes PWM. On hardware compare clock changes, temperature, RPM and manual control together, including a
   missing tachometer. [Direct governor cases](../crates/driver-power/src/tests.rs) complement the native fixtures.
