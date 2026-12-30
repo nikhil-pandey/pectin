@@ -299,6 +299,14 @@ _Static_assert(sizeof(struct pectin_pipeline_jobs) == 128 && _Alignof(struct pec
  * drop_stages transfers the original key. Finish frees the pipeline and
  * unlocks the device after all deferred GPU work has drained. */
 struct pectin_pending_ops;
+struct pectin_retired_variant {
+   struct rp_variant *next;
+   struct mf_device *device;
+   struct mf_render_pipeline *pipeline;
+};
+_Static_assert(sizeof(struct pectin_retired_variant) == 24 && _Alignof(struct pectin_retired_variant) == 8 &&
+               offsetof(struct pectin_retired_variant, next) == 0 && offsetof(struct pectin_retired_variant, device) == 8 &&
+               offsetof(struct pectin_retired_variant, pipeline) == 16, "retired variant");
 struct pectin_lifetime_ops {
    const struct pectin_pipeline_jobs *jobs;
    const struct pectin_pending_ops *pending;
@@ -306,18 +314,20 @@ struct pectin_lifetime_ops {
    void (*unlock_registry)(void);
    void (*unlink)(struct mfrp_pipeline *);
    struct rp_variant *(*lock_device)(struct mfrp_pipeline *);
-   struct rp_variant *(*drop_variant)(struct rp_variant *);
+   struct pectin_retired_variant (*retire)(struct rp_variant *);
    struct pectin_pipeline_key (*drop_stages)(struct mfrp_pipeline *);
    void (*finish)(struct mfrp_pipeline *);
+   void (*free_variant)(void *);
 };
-_Static_assert(sizeof(struct pectin_lifetime_ops) == 72 && _Alignof(struct pectin_lifetime_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_lifetime_ops) == 80 && _Alignof(struct pectin_lifetime_ops) == 8 &&
                offsetof(struct pectin_lifetime_ops, jobs) == 0 && offsetof(struct pectin_lifetime_ops, pending) == 8 &&
                offsetof(struct pectin_lifetime_ops, lock_registry) == 16 &&
                offsetof(struct pectin_lifetime_ops, unlock_registry) == 24 &&
                offsetof(struct pectin_lifetime_ops, unlink) == 32 && offsetof(struct pectin_lifetime_ops, lock_device) == 40 &&
-               offsetof(struct pectin_lifetime_ops, drop_variant) == 48 &&
+               offsetof(struct pectin_lifetime_ops, retire) == 48 &&
                offsetof(struct pectin_lifetime_ops, drop_stages) == 56 &&
-               offsetof(struct pectin_lifetime_ops, finish) == 64, "pectin_lifetime_ops");
+               offsetof(struct pectin_lifetime_ops, finish) == 64 &&
+               offsetof(struct pectin_lifetime_ops, free_variant) == 72, "pectin_lifetime_ops");
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&
@@ -698,6 +708,50 @@ _Static_assert(sizeof(struct pectin_fragment_target) == 96 && _Alignof(struct pe
                offsetof(struct pectin_fragment_target, started) == 80 && offsetof(struct pectin_fragment_target, elapsed) == 88,
                "pectin_fragment_target");
 
+/* A worker consumes exactly one independent clone. The compiler starts
+ * either task with pthread_create and runs an unstarted coordinate task
+ * itself. Only inspect a started task's output after pthread_join. */
+struct pectin_vertex_work {
+   struct mf_device *dev;
+   struct nir_shader *source;
+   const struct mf_fs_inputs *prediction;
+   struct mf_shader *output;
+   FILE *log;
+   uint64_t (*now)(void);
+   bool ok;
+   uint64_t elapsed;
+};
+_Static_assert(sizeof(struct pectin_vertex_work) == 64 && _Alignof(struct pectin_vertex_work) == 8 &&
+               offsetof(struct pectin_vertex_work, dev) == 0 && offsetof(struct pectin_vertex_work, source) == 8 &&
+               offsetof(struct pectin_vertex_work, prediction) == 16 && offsetof(struct pectin_vertex_work, output) == 24 &&
+               offsetof(struct pectin_vertex_work, log) == 32 && offsetof(struct pectin_vertex_work, now) == 40 &&
+               offsetof(struct pectin_vertex_work, ok) == 48 && offsetof(struct pectin_vertex_work, elapsed) == 56,
+               "vertex worker");
+void *pectin_compile_vertex_worker(void *);
+struct pectin_vertex_stages {
+   struct mf_device *dev;
+   struct nir_shader **source;
+   struct mf_shader *coordinate, *vertex;
+   struct mf_render_pipeline *out;
+   FILE *log;
+};
+_Static_assert(sizeof(struct pectin_vertex_stages) == 48 && _Alignof(struct pectin_vertex_stages) == 8 &&
+               offsetof(struct pectin_vertex_stages, dev) == 0 && offsetof(struct pectin_vertex_stages, source) == 8 &&
+               offsetof(struct pectin_vertex_stages, coordinate) == 16 && offsetof(struct pectin_vertex_stages, vertex) == 24 &&
+               offsetof(struct pectin_vertex_stages, out) == 32 && offsetof(struct pectin_vertex_stages, log) == 40,
+               "vertex stages");
+struct pectin_vertex_target {
+   struct pectin_vertex_stages stages;
+   struct pectin_vertex_work *coordinate;
+   uint64_t *start;
+   void (*prepared)(void *);
+   void (*mismatch)(void *);
+};
+_Static_assert(sizeof(struct pectin_vertex_target) == 80 && _Alignof(struct pectin_vertex_target) == 8 &&
+               offsetof(struct pectin_vertex_target, stages) == 0 && offsetof(struct pectin_vertex_target, coordinate) == 48 &&
+               offsetof(struct pectin_vertex_target, start) == 56 && offsetof(struct pectin_vertex_target, prepared) == 64 &&
+               offsetof(struct pectin_vertex_target, mismatch) == 72, "vertex target");
+
 struct pectin_lender_ops {
    const struct pectin_variant_lookup *lookup;
    const struct rp_key *(*key)(const struct rp_variant *);
@@ -722,7 +776,7 @@ struct pectin_variant_ops {
    bool (*request)(void *, uint8_t);
    struct pectin_compile_options (*begin)(void *, struct mfrp_pipeline *, struct rp_variant *);
    bool (*compile)(void *, uint8_t, uint8_t);
-   bool (*vertex)(void *, uint8_t, const struct rp_variant *);
+   struct pectin_vertex_target (*vertex)(void *);
    void (*publish)(void *, uint8_t);
    uint8_t (*advance)(void *, uint8_t);
    struct pectin_template_source (*source)(void *);

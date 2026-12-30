@@ -2650,6 +2650,7 @@ rp_lock_device(struct mfrp_pipeline *p)
    return p->variants;
 }
 
+#if 0 /* Rust releases each retired variant through the shared V3D backend. */
 static struct rp_variant *
 rp_drop_variant(struct rp_variant *v)
 {
@@ -2658,6 +2659,13 @@ rp_drop_variant(struct rp_variant *v)
       mf_pipeline_destroy(&g_dev, &v->rp);
    free(v);
    return next;
+}
+#endif
+
+static struct pectin_retired_variant
+rp_retire_variant(struct rp_variant *v)
+{
+   return (struct pectin_retired_variant){v->next, &g_dev, v->ok ? &v->rp : NULL};
 }
 
 static struct pectin_pipeline_key
@@ -3566,6 +3574,7 @@ rp_remap_fs_buffers(nir_shader *s, const uint32_t remap[MFCS_MAX_BUFFERS])
    }
 }
 
+#if 0 /* Rust owns the coordinate and predicted vertex worker entries. */
 /* coordinate shader compiled on a thread of its own, alongside the FS */
 struct rp_cs_job {
    nir_shader *vs_bin;
@@ -3609,6 +3618,21 @@ rp_vs_thread(void *data)
    j->us = rp_now_us() - t0;
    return NULL;
 }
+#endif
+
+struct rp_cs_job {
+   struct pectin_vertex_work work;
+   struct mf_shader cs;
+};
+
+struct rp_vs_job {
+   struct pectin_vertex_work work;
+   const nir_shader *vs;
+   struct mf_fs_inputs in;
+   pthread_t t;
+   bool started;
+   struct mf_shader out;
+};
 
 static bool rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached);
 
@@ -3679,11 +3703,14 @@ rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
    }
    case RP_PREDICT_START:
       j->in = *in;
-      j->clone = nir_shader_clone(NULL, j->vs);
-      return rp_thread_start(&j->t, rp_vs_thread, j, false);
+      j->work = (struct pectin_vertex_work){
+         .dev = &g_dev, .source = nir_shader_clone(NULL, j->vs), .prediction = &j->in,
+         .output = &j->out, .log = g_log, .now = rp_now_us,
+      };
+      return rp_thread_start(&j->t, pectin_compile_vertex_worker, &j->work, false);
    case RP_PREDICT_FREE:
-      ralloc_free(j->clone);
-      j->clone = NULL;
+      ralloc_free(j->work.source);
+      j->work.source = NULL;
       return true;
    default: return false;
    }
@@ -3784,7 +3811,7 @@ rp_fragment_target(void *storage, bool layered)
    struct mfrp_pipeline *p = job->p;
    struct rp_variant *v = job->v;
    if (!layered)
-      job->vertex = (struct rp_vs_job){ .p = p, .v = v, .vs = job->vs };
+      job->vertex.vs = job->vs;
    return (struct pectin_fragment_target){
       .fragment = { &g_dev, job->fs, p->attr_comps, p->rt_fmt, &job->ms, &v->rp, g_log,
                     p->nattrs, p->nrt, v->tex32 },
@@ -3996,6 +4023,7 @@ rp_fragment_shader(const struct mfrp_pipeline *p, const struct rp_key *key)
 }
 #endif
 
+#if 0 /* Rust finishes or discards the joined stages directly. */
 static bool
 rp_vertex_step(void *context, uint8_t step, const struct rp_variant *lender)
 {
@@ -4021,6 +4049,35 @@ rp_vertex_step(void *context, uint8_t step, const struct rp_variant *lender)
    default: return false;
    }
    return true;
+}
+#endif
+
+static void
+rp_vertex_prepared(void *storage)
+{
+   struct rp_compile_job *job = storage;
+   job->ms = job->p->ms;
+   job->ms.points = job->v->key.points;
+   job->ms.clip_distances = job->vs->info.clip_distance_array_size;
+}
+
+static void
+rp_vertex_mismatch(void *storage)
+{
+   const struct rp_compile_job *job = storage;
+   logf_("mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again",
+         job->p->name, job->v->serial);
+}
+
+static struct pectin_vertex_target
+rp_vertex_target(void *storage)
+{
+   struct rp_compile_job *job = storage;
+   return (struct pectin_vertex_target){
+      .stages = {&g_dev, &job->vs, &job->coordinate.cs, &job->vertex.out, &job->v->rp, g_log},
+      .coordinate = &job->coordinate.work, .start = &job->start,
+      .prepared = rp_vertex_prepared, .mismatch = rp_vertex_mismatch,
+   };
 }
 
 static bool
@@ -4090,10 +4147,12 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       job->vs->info.num_textures = 0;
       job->vs->info.num_images = 0;
       nir_validate_shader(job->vs, "mfrp vs");
+#if 0 /* Rust prepares the source before copying the multisample state. */
       mf_vs_prepare(&g_dev, job->vs);
       job->ms = p->ms;
       job->ms.points = key->points;
       job->ms.clip_distances = job->vs->info.clip_distance_array_size;
+#endif
       break;
    case RP_FREE_FS: ralloc_free(job->fs); break;
    case RP_FREE_VS: ralloc_free(job->vs); break;
@@ -4106,12 +4165,18 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
       job->fs_us = rp_now_us() - tf;
       break;
    }
-#endif
    case RP_COMPILE_LAYER_VS:
       return mf_pipeline_compile_layered_vertex(&g_dev, job->vs, primitive, &v->rp, g_log);
    case RP_START_CS:
       job->coordinate.vs_bin = nir_shader_clone(NULL, job->vs);
       return rp_thread_start(&job->coordinate_thread, rp_cs_thread, &job->coordinate, false);
+#endif
+   case RP_START_CS:
+      job->coordinate.work = (struct pectin_vertex_work){
+         .dev = &g_dev, .source = nir_shader_clone(NULL, job->vs), .output = &job->coordinate.cs,
+         .log = g_log, .now = rp_now_us,
+      };
+      return rp_thread_start(&job->coordinate_thread, pectin_compile_vertex_worker, &job->coordinate.work, false);
 #if 0 /* The Rust prediction borrows the slots on the fragment thread. */
    case RP_COMPILE_FS: {
       uint8_t comps[MFRP_MAX_ATTRS];
@@ -4127,14 +4192,17 @@ rp_compile_step(void *context, uint8_t step, uint8_t primitive)
 #endif
    case RP_JOIN_CS:
       pthread_join(job->coordinate_thread, NULL);
+      return job->coordinate.work.ok;
+#if 0 /* An unstarted coordinate job runs directly on the Rust compiler thread. */
       return job->coordinate.ok;
    case RP_RUN_CS:
       rp_cs_thread(&job->coordinate);
       return job->coordinate.ok;
+#endif
    case RP_VS_STARTED: return job->vertex.started;
    case RP_JOIN_VS:
       pthread_join(job->vertex.t, NULL);
-      return job->vertex.ok;
+      return job->vertex.work.ok;
    case RP_STOP_VS_TIMER: job->vs_us = rp_now_us() - job->start; break;
    default: return false;
    }
@@ -4204,8 +4272,8 @@ rp_compile_result(const struct rp_compile_job *job, uint8_t result)
          v->rp.vs.qpu_count,
          result == RP_BORROWED ? " (shared)" : "", v->rp.fs.qpu_count, v->rp.spill_size_per_thread, v->nunits,
          (unsigned long long)((rp_now_us() - t0) / 1000), (unsigned long long)(job->fs_us / 1000),
-         (unsigned long long)(job->coordinate.us / 1000),
-         (unsigned long long)((result == RP_PARALLEL ? job->vertex.us : job->vs_us) / 1000),
+         (unsigned long long)(job->coordinate.work.elapsed / 1000),
+         (unsigned long long)((result == RP_PARALLEL ? job->vertex.work.elapsed : job->vs_us) / 1000),
          result == RP_PARALLEL ? " alongside" : "");
    return true;
 }
@@ -4918,7 +4986,7 @@ static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
 static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .jobs = &rp_pipeline_jobs, .pending = &rp_pending_ops,
    .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry, .unlink = rp_unlink_pipeline,
-   .lock_device = rp_lock_device, .drop_variant = rp_drop_variant,
+   .lock_device = rp_lock_device, .retire = rp_retire_variant, .free_variant = free,
    .drop_stages = rp_drop_stages, .finish = rp_finish_release,
 };
 
@@ -5135,7 +5203,7 @@ static const struct pectin_lender_ops rp_lenders = {
 static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
    .values = rp_variant_values, .request = rp_variant_step,
-   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_step, .publish = rp_publish_compile,
+   .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .publish = rp_publish_compile,
    .advance = rp_advance_translation, .source = rp_worker_source,
    .translate = rp_translation_step, .failure = rp_translation_error, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops,

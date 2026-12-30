@@ -1,5 +1,5 @@
-//! Render variant compilation. Only the native callbacks touch Mesa shaders,
-//! worker storage, clocks or the pipeline's lock.
+//! Render variant compilation. The adapter owns the shader and worker slots
+//! and performs all locking and native thread operations.
 use super::{Variant, VertexResult, VertexStep, finish_vertex};
 use crate::render::stage::VariantKey;
 use core::mem::offset_of;

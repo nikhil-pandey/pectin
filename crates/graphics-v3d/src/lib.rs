@@ -27,7 +27,7 @@ mod abi;
 #[cfg(not(test))]
 pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
-    pub use crate::compositor::{destroy_job, has_room};
+    pub use crate::compositor::{cover_job, create_buffer, destroy_buffer, destroy_job, has_room};
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
         append_trace, now_ns, record_render_pass, record_setup, record_shadow_hit,
@@ -37,7 +37,10 @@ pub mod compiler {
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw};
     pub use crate::job_ffi::finish::finish_compiler_job;
     pub use crate::shader::Inputs as Prediction;
-    pub use crate::shader::ffi::{AirCache, Fragment, LenderInputs, compatible, inputs_equal};
+    pub use crate::shader::ffi::{
+        AirCache, Fragment, LenderInputs, VertexStages, VertexWork, compatible, inputs_equal,
+        release_render_pipeline,
+    };
 }
 #[cfg(not(test))]
 pub mod compositor;

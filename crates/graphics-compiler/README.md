@@ -48,9 +48,10 @@ fragment compilation fails. Publication wakes waiters only after the result and 
 
 [Vertex shader reuse](src/render_ffi/variants/lender.rs) searches that same list twice. When V3D predicts
 fragment inputs, it lends the slots to a synchronous Rust closure before compiling. A matching vertex program
-can avoid starting a worker. Once compilation finishes, V3D checks
-the actual fragment programs for compatibility. Only successful completed variants with matching vertex
-bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
+can avoid starting a worker. Each worker takes its own shader clone. The native adapter creates and joins
+threads. If the coordinate thread cannot start, the compiler runs its task after the fragment compile.
+V3D then checks the actual fragment programs for compatibility. Only successful completed variants with
+matching vertex bindings and point mode can lend a shader. Layered variants and borrowers cannot lend.
 
 [Texture binding](src/texture/tmu.rs) selects the sampler, format and mip count before looking up a copy.
 The render pass estimates space before a split by counting each missing unit without checking format.

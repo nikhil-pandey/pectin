@@ -294,7 +294,7 @@ pub(crate) struct Ops {
     request: unsafe extern "C" fn(*mut VariantRequest, schedule::VariantStep) -> bool,
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
     compile: unsafe extern "C" fn(Scratch, compile::Step, u8) -> bool,
-    vertex: unsafe extern "C" fn(Scratch, schedule::VertexStep, Entry) -> bool,
+    vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
     publish: unsafe extern "C" fn(Scratch, compile::Outcome),
     advance: unsafe extern "C" fn(Pipeline, Action) -> Translation,
     source: unsafe extern "C" fn(*mut TranslationJob) -> translation::Source,

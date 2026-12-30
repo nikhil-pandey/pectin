@@ -8,7 +8,36 @@ use core::cell::Cell;
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
-use pectin_graphics_v3d::compiler::{self as v3d, Fragment, LenderInputs, Prediction};
+use pectin_graphics_v3d::compiler::{
+    self as v3d, Fragment, LenderInputs, Prediction, VertexStages, VertexWork,
+};
+
+#[repr(C)]
+pub(super) struct VertexTarget {
+    stages: VertexStages,
+    coordinate: *mut VertexWork,
+    start: *mut u64,
+    prepared: unsafe extern "C" fn(Scratch),
+    mismatch: unsafe extern "C" fn(Scratch),
+}
+
+const _: () = {
+    assert!(size_of::<VertexTarget>() == 80 && align_of::<VertexTarget>() == 8);
+    assert!(offset_of!(VertexTarget, stages) == 0 && offset_of!(VertexTarget, coordinate) == 48);
+    assert!(offset_of!(VertexTarget, start) == 56 && offset_of!(VertexTarget, prepared) == 64);
+    assert!(offset_of!(VertexTarget, mismatch) == 72);
+};
+
+/// # Safety
+/// Transfer a private clone, task and program slot to this pthread. Retain
+/// the device, log, optional prediction and job until the caller joins.
+// SAFETY: Sole pthread entry for the native coordinate and vertex tasks.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_compile_vertex_worker(task: Scratch) -> Scratch {
+    // SAFETY: pthread_create publishes the initialized task to one worker.
+    unsafe { (*task.cast::<VertexWork>()).run() };
+    ptr::null_mut()
+}
 
 #[repr(C)]
 struct Target {
@@ -74,6 +103,9 @@ impl Context<'_> {
         // SAFETY: The lock was released after claiming the variant. The
         // private job is reused only after every started worker has joined.
         let options = unsafe { (ops.begin)(job, self.pipeline, entry) };
+        // SAFETY: The job lends stable slots. Each shader is accessed only
+        // before its worker starts or after the corresponding join.
+        let vertex = unsafe { (ops.vertex)(job) };
         let prediction = Cell::new(None);
         let mut lender = ptr::null_mut();
         let result = compile::run(
@@ -95,6 +127,13 @@ impl Context<'_> {
                             ops.attributes.stencil(job, u32::from(key.stencil_step));
                         }
                         LowerPointSize => ops.attributes.point(job),
+                        PrepareVertex => {
+                            (ops.compile)(job, step, layer);
+                            vertex.stages.prepare();
+                            (vertex.prepared)(job);
+                        }
+                        CompileLayerVertex => return vertex.stages.layered(layer),
+                        RunCoordinate => return (*vertex.coordinate).run(),
                         CompileLayerFragment | CompileFragment => {
                             return self.fragment(
                                 ops.lenders,
@@ -110,20 +149,34 @@ impl Context<'_> {
                 true
             },
             |step| {
-                if matches!(step, VertexStep::InputsMatch) {
-                    return prediction.take().is_some_and(|inputs| {
-                        // SAFETY: Both workers joined successfully. Only
-                        // the compiled fragment of this private variant is read.
-                        unsafe { v3d::inputs_equal((ops.lenders.pipeline)(entry), &inputs) }
-                    });
+                // SAFETY: Both workers are finished. The scheduler consumes
+                // each source and program exactly once. A successful search
+                // pins the compatible lender until pipeline release.
+                unsafe {
+                    match step {
+                        VertexStep::InputsMatch => {
+                            return prediction.take().is_some_and(|inputs| {
+                                v3d::inputs_equal((ops.lenders.pipeline)(entry), &inputs)
+                            });
+                        }
+                        VertexStep::FindLender => {
+                            lender = self.lender(ops.lenders, entry, None);
+                            return !lender.is_null();
+                        }
+                        VertexStep::DropVertex => vertex.stages.discard_vertex(),
+                        VertexStep::ReportMismatch => (vertex.mismatch)(job),
+                        VertexStep::DropCoordinate => vertex.stages.discard_coordinate(),
+                        VertexStep::FreeSource => vertex.stages.discard_source(),
+                        VertexStep::DropPipeline => vertex.stages.discard_pipeline(),
+                        VertexStep::StartTimer => vertex.start.write((ops.lenders.now)()),
+                        VertexStep::Borrow => {
+                            return vertex.stages.borrow((ops.lenders.pipeline)(lender));
+                        }
+                        VertexStep::Finish => return vertex.stages.finish(),
+                        VertexStep::Compile => return vertex.stages.compile(),
+                    }
                 }
-                if matches!(step, VertexStep::FindLender) {
-                    lender = self.lender(ops.lenders, entry, None);
-                    return !lender.is_null();
-                }
-                // SAFETY: Both workers are finished before vertex cleanup.
-                // A positive search pins the lender until pipeline release.
-                unsafe { (ops.vertex)(job, step, lender) }
+                true
             },
         );
         // SAFETY: Publish the result and wake waiters under the lock.

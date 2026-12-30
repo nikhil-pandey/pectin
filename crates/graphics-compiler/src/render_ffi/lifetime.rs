@@ -20,6 +20,13 @@ use core::ptr::{self, NonNull};
 type Pipeline = *mut c_void;
 
 #[repr(C)]
+struct Retired {
+    next: *mut c_void,
+    device: *mut c_void,
+    pipeline: *mut c_void,
+}
+
+#[repr(C)]
 struct Settings {
     setting: i32,
     configured: u32,
@@ -53,9 +60,10 @@ pub(super) struct Ops {
     unlock_registry: unsafe extern "C" fn(),
     unlink: unsafe extern "C" fn(Pipeline),
     lock_device: unsafe extern "C" fn(Pipeline) -> *mut c_void,
-    drop_variant: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    retire: unsafe extern "C" fn(*mut c_void) -> Retired,
     drop_stages: unsafe extern "C" fn(Pipeline) -> OwnedKey,
     finish: unsafe extern "C" fn(Pipeline),
+    free_variant: unsafe extern "C" fn(*mut c_void),
 }
 
 #[repr(C)]
@@ -89,12 +97,15 @@ const _: () = {
     assert!(offset_of!(Jobs, log) == 80 && offset_of!(Jobs, free) == 88);
     assert!(offset_of!(Jobs, lock_cancel) == 96 && offset_of!(Jobs, finish_cancel) == 104);
     assert!(offset_of!(Jobs, lock_refs) == 112 && offset_of!(Jobs, unlock_refs) == 120);
-    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
+    assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
+    assert!(offset_of!(Retired, pipeline) == 16);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, pending) == 8);
     assert!(offset_of!(Ops, lock_registry) == 16 && offset_of!(Ops, unlock_registry) == 24);
     assert!(offset_of!(Ops, unlink) == 32 && offset_of!(Ops, lock_device) == 40);
-    assert!(offset_of!(Ops, drop_variant) == 48 && offset_of!(Ops, drop_stages) == 56);
-    assert!(offset_of!(Ops, finish) == 64);
+    assert!(offset_of!(Ops, retire) == 48 && offset_of!(Ops, drop_stages) == 56);
+    assert!(offset_of!(Ops, finish) == 64 && offset_of!(Ops, free_variant) == 72);
     assert!(size_of::<Fresh>() == 32 && align_of::<Fresh>() == 8);
     assert!(offset_of!(Fresh, pipeline) == 0 && offset_of!(Fresh, refs) == 8);
     assert!(offset_of!(Fresh, names) == 16 && offset_of!(Fresh, tables) == 24);
@@ -132,8 +143,19 @@ impl Ops {
             unsafe { Pending::locked(self.pending) }.drain();
         }
         while !variant.is_null() {
-            // SAFETY: The native destructor saves the next link before freeing.
-            variant = unsafe { (self.drop_variant)(variant) };
+            // SAFETY: No readers or jobs remain. Only successful variants
+            // own pipelines. V3D detaches borrowed programs before release.
+            unsafe {
+                let item = (self.retire)(variant);
+                if !item.pipeline.is_null() {
+                    pectin_graphics_v3d::compiler::release_render_pipeline(
+                        item.device,
+                        item.pipeline,
+                    );
+                }
+                (self.free_variant)(variant);
+                variant = item.next;
+            }
         }
         // SAFETY: No readers remain. Release native templates and descriptor,
         // then the registry key, mutexes and pipeline before unlocking.

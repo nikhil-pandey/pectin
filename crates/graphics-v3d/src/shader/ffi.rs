@@ -60,12 +60,11 @@ unsafe fn destroy(dev: *mut Device, shader: &mut Shader) {
 }
 
 /// # Safety
-/// Supply an exclusively owned shader of this device after the final use.
-// SAFETY: This is the sole mfv3d.h destructor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_shader_destroy(dev: *mut Device, shader: *mut Shader) {
-    // SAFETY: The caller transfers ownership of this initialized shader.
-    unsafe { destroy(dev, &mut *shader) };
+/// Supply the live device and its exclusive initialized render pipeline
+/// after its final GPU use. Keep any lender alive until release.
+pub unsafe fn release_render_pipeline(device: Ptr, pipeline: Ptr) {
+    // SAFETY: The caller transfers ownership of this retired pipeline.
+    unsafe { destroy_pipeline(device.cast(), &mut *pipeline.cast()) };
 }
 
 /// # Safety
@@ -631,8 +630,24 @@ unsafe extern "C" fn mf_pipeline_compile_fs_targets(
 /// Lend the exclusive FS-only pipeline, its device and an optional FILE.
 /// Transfer the prepared VS root including its layer varying.
 // SAFETY: Unique layered compiler declared by mfv3d.h.
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_pipeline_compile_layered_vertex(
+    dev: *mut Device,
+    vs: Ptr,
+    prim: u8,
+    out: *mut RenderPipeline,
+    log: Ptr,
+) -> bool {
+    // SAFETY: The standalone command-list fixture lends the device and
+    // supplies the same exclusive shader inputs as the renderer.
+    unsafe { compile_layered(dev, vs, prim, out, log) }
+}
+
+/// # Safety
+/// Lend the exclusive FS-only pipeline, its device and an optional FILE.
+/// Transfer the prepared VS root including its layer varying.
+unsafe fn compile_layered(
     dev: *mut Device,
     vs: Ptr,
     prim: u8,
@@ -661,8 +676,17 @@ unsafe extern "C" fn mf_pipeline_compile_vs_stage(
 /// # Safety
 /// Lend a live device and exclusive VS root. Ownership stays with the caller.
 // SAFETY: Unique mfv3d.h preparation entry point.
+#[cfg(feature = "prepared-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_vs_prepare(dev: *mut Device, vs: Ptr) {
+    // SAFETY: The standalone command-list fixture lends the device and
+    // supplies the same exclusive shader inputs as the renderer.
+    unsafe { prepare_vertex(dev, vs) }
+}
+
+/// # Safety
+/// Lend a live device and exclusive VS root. Ownership stays with the caller.
+unsafe fn prepare_vertex(dev: *mut Device, vs: Ptr) {
     // SAFETY: ManuallyDrop preserves the caller's ralloc ownership.
     unsafe {
         if let Some(vs) = Nir::take(vs) {
@@ -674,14 +698,7 @@ unsafe extern "C" fn mf_vs_prepare(dev: *mut Device, vs: Ptr) {
 /// # Safety
 /// Transfer an exclusive prepared VS clone and lend its device, optional
 /// FILE and disjoint writable shader output.
-// SAFETY: Unique mfv3d.h coordinate compiler.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_cs(
-    dev: *mut Device,
-    vs: Ptr,
-    out: *mut Shader,
-    log: Ptr,
-) -> bool {
+unsafe fn compile_coordinate(dev: *mut Device, vs: Ptr, out: *mut Shader, log: Ptr) -> bool {
     // SAFETY: Initialize before borrowing. Destroy any partially compiled resources.
     unsafe {
         out.write_bytes(0, 1);
@@ -699,9 +716,7 @@ unsafe extern "C" fn mf_pipeline_compile_cs(
 /// # Safety
 /// Transfer the prepared VS, lend its device, optional FILE, disjoint
 /// writable shader output, and initialized predicted slots.
-// SAFETY: Unique mfv3d.h speculative vertex compiler.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_vs_compile_for_inputs(
+unsafe fn compile_predicted_vertex(
     dev: *mut Device,
     vs: Ptr,
     inputs: *const Inputs,
@@ -726,24 +741,156 @@ unsafe extern "C" fn mf_vs_compile_for_inputs(
     }
 }
 
-/// # Safety
-/// Lend disjoint initialized records and a live device and log if present.
-/// Transfer the coordinate program and the prepared vertex root.
-// SAFETY: Unique mfv3d.h precompiled coordinate entry point.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_compile_vs_with_cs(
+/// A private clone and disjoint output owned by a single worker. A null
+/// prediction selects the coordinate shader.
+#[repr(C)]
+pub struct VertexWork {
     dev: *mut Device,
-    vs: Ptr,
-    cs: *mut Shader,
+    source: Ptr,
+    prediction: *const Inputs,
+    output: *mut Shader,
+    log: Ptr,
+    now: extern "C" fn() -> u64,
+    ok: bool,
+    elapsed: u64,
+}
+
+/// The compile job owns the slots, including when compilation is serial.
+#[repr(C)]
+pub struct VertexStages {
+    dev: *mut Device,
+    source: *mut Ptr,
+    coordinate: *mut Shader,
+    vertex: *mut Shader,
     out: *mut RenderPipeline,
     log: Ptr,
-) -> bool {
-    // SAFETY: Move the shader from the exclusive source before finalizing.
-    unsafe {
-        let mut p = Pipeline::open(dev, log, out);
-        p.out.cs = take(&mut *cs);
-        let ok = Nir::take(vs).is_some_and(|vs| p.vertex(vs, 0));
-        p.complete(ok)
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<VertexWork>() == 64 && align_of::<VertexWork>() == 8);
+    assert!(offset_of!(VertexWork, dev) == 0 && offset_of!(VertexWork, source) == 8);
+    assert!(offset_of!(VertexWork, prediction) == 16 && offset_of!(VertexWork, output) == 24);
+    assert!(offset_of!(VertexWork, log) == 32 && offset_of!(VertexWork, now) == 40);
+    assert!(offset_of!(VertexWork, ok) == 48 && offset_of!(VertexWork, elapsed) == 56);
+    assert!(size_of::<VertexStages>() == 48 && align_of::<VertexStages>() == 8);
+    assert!(offset_of!(VertexStages, dev) == 0 && offset_of!(VertexStages, source) == 8);
+    assert!(offset_of!(VertexStages, coordinate) == 16 && offset_of!(VertexStages, vertex) == 24);
+    assert!(offset_of!(VertexStages, out) == 32 && offset_of!(VertexStages, log) == 40);
+};
+
+impl VertexWork {
+    /// # Safety
+    /// Take the private clone once. Lend a live device, optional log,
+    /// initialized prediction when present and an exclusive shader output
+    /// through the synchronous compile. Publish results only after joining.
+    pub unsafe fn run(&mut self) -> bool {
+        let start = (self.now)();
+        // SAFETY: Both paths take the root and initialize the output even
+        // on failure. The prediction belongs only to the vertex worker.
+        self.ok = unsafe {
+            if self.prediction.is_null() {
+                compile_coordinate(self.dev, self.source, self.output, self.log)
+            } else {
+                compile_predicted_vertex(
+                    self.dev,
+                    self.source,
+                    self.prediction,
+                    self.output,
+                    self.log,
+                )
+            }
+        };
+        self.source = null_mut();
+        self.elapsed = (self.now)().wrapping_sub(start);
+        self.ok
+    }
+}
+
+impl VertexStages {
+    /// # Safety
+    /// Borrow the exclusive root and live device before starting workers.
+    pub unsafe fn prepare(&self) {
+        // SAFETY: The job retains the root until a later transfer or release.
+        unsafe { prepare_vertex(self.dev, *self.source) }
+    }
+
+    /// # Safety
+    /// Transfer the prepared vertex root with its layer varying and lend
+    /// the live device, log and exclusive FS-only pipeline.
+    pub unsafe fn layered(&self, primitive: u8) -> bool {
+        // SAFETY: Layered compiles never start helper threads.
+        unsafe { compile_layered(self.dev, *self.source, primitive, self.out, self.log) }
+    }
+
+    /// # Safety
+    /// After joining the worker, return its unused exclusive output.
+    pub unsafe fn discard_vertex(&self) {
+        // SAFETY: The device owns this private, unsubmitted program.
+        unsafe { destroy(self.dev, &mut *self.vertex) }
+    }
+
+    /// # Safety
+    /// Return the unused exclusive coordinate output after completion.
+    pub unsafe fn discard_coordinate(&self) {
+        // SAFETY: The device owns this private, unsubmitted program.
+        unsafe { destroy(self.dev, &mut *self.coordinate) }
+    }
+
+    /// # Safety
+    /// Return exclusive ownership of the unconsumed vertex source.
+    pub unsafe fn discard_source(&self) {
+        // SAFETY: Both workers are done and the clones are independent.
+        unsafe { ralloc_free(*self.source) }
+    }
+
+    /// # Safety
+    /// Return the exclusive FS-only pipeline after joining both helpers.
+    pub unsafe fn discard_pipeline(&self) {
+        // SAFETY: The compiler retains its device and owns the output.
+        unsafe { destroy_pipeline(self.dev, &mut *self.out) }
+    }
+
+    /// # Safety
+    /// Lend disjoint initialized records, device and optional log, and
+    /// transfer the coordinate program and prepared vertex root.
+    pub unsafe fn compile(&self) -> bool {
+        // SAFETY: Move the coordinate shader before finalizing the pipeline.
+        unsafe {
+            let mut p = Pipeline::open(self.dev, self.log, self.out);
+            p.out.cs = take(&mut *self.coordinate);
+            let ok = Nir::take(*self.source).is_some_and(|vs| p.vertex(vs, 0));
+            p.complete(ok)
+        }
+    }
+
+    /// # Safety
+    /// Transfer the disjoint shader records to the exclusive FS-only
+    /// pipeline and retain its device and log through finalization.
+    pub unsafe fn finish(&self) -> bool {
+        // SAFETY: Both workers have joined and their programs are compatible.
+        unsafe {
+            let mut p = Pipeline::open(self.dev, self.log, self.out);
+            p.out.cs = take(&mut *self.coordinate);
+            p.out.vs = take(&mut *self.vertex);
+            p.complete(true)
+        }
+    }
+
+    /// # Safety
+    /// Lend a device, optional log and exclusive FS-only pipeline. The
+    /// compatible lender must outlive all uses of the borrowed programs.
+    pub unsafe fn borrow(&self, lender: *const c_void) -> bool {
+        // SAFETY: The lender retains ownership. Set the flag before any
+        // path that can invoke pipeline destruction.
+        unsafe {
+            let from = &*lender.cast::<RenderPipeline>();
+            let mut p = Pipeline::open(self.dev, self.log, self.out);
+            p.out.cs = from.cs;
+            p.out.vs = from.vs;
+            p.out.vs_borrowed = true;
+            p.complete(true)
+        }
     }
 }
 
@@ -772,27 +919,6 @@ pub unsafe fn inputs_equal(out: *const c_void, inputs: &Inputs) -> bool {
                 Stage::Fragment,
             )
             .is_some_and(|actual| actual.as_slice() == inputs.as_slice())
-    }
-}
-
-/// # Safety
-/// Transfer two disjoint shader records and lend a separate FS-only
-/// pipeline, live device and optional log.
-// SAFETY: Unique mfv3d.h vertex transfer.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_finish_vertex(
-    dev: *mut Device,
-    cs: *mut Shader,
-    vs: *mut Shader,
-    out: *mut RenderPipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: Exclusive ownership moves out of the two source records.
-    unsafe {
-        let mut p = Pipeline::open(dev, log, out);
-        p.out.cs = take(&mut *cs);
-        p.out.vs = take(&mut *vs);
-        p.complete(true)
     }
 }
 
@@ -827,28 +953,6 @@ pub unsafe fn compatible(candidate: *const c_void, inputs: LenderInputs<'_>) -> 
                     .is_some_and(|right| left.as_slice() == right.as_slice())
             }
         }
-    }
-}
-
-/// # Safety
-/// Lend a device, optional log and an exclusive FS-only pipeline. The
-/// separate compatible lender must outlive all uses of the borrowed pair.
-// SAFETY: Unique mfv3d.h borrow operation.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_borrow_vs(
-    dev: *mut Device,
-    out: *mut RenderPipeline,
-    from: *const RenderPipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: The lender retains ownership. Set the flag before any path
-    // that can invoke pipeline destruction.
-    unsafe {
-        let mut p = Pipeline::open(dev, log, out);
-        p.out.cs = (*from).cs;
-        p.out.vs = (*from).vs;
-        p.out.vs_borrowed = true;
-        p.complete(true)
     }
 }
 
