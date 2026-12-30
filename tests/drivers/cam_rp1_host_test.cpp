@@ -450,9 +450,23 @@ void test_dphy_and_csi2() {
 
     /* Verify D-PHY start sequence & test-bus write of (0x29 << 1) = 0x52 to reg 0x44 */
     MockDphyBus dphy{};
+#ifndef PECTIN_CPP_REFERENCE
+    MockCsi2Bus mipi{}, startup{};
+    const auto layout = pectin_camera_layout(1640u, 1232u, 10u);
+    const CameraReceiver receiver{
+        camera_bus(mipi), camera_bus(dphy, noop_delay_us), camera_bus(startup),
+    };
+    CameraSetup setup{{0x12345670ULL, layout.stride, layout.bytes}, 2u, 0x800001c8u, 1640u, 1232u, kMipiDtRaw10};
+    assert(!pectin_camera_receiver_start(&receiver, &setup, &code).ready);
+    assert(dphy.log.empty());
+    setup.mhz = 456u;
+    const auto armed = pectin_camera_receiver_start(&receiver, &setup, &code);
+    assert(armed.ready);
+#else
     assert(!dphy_start_rx(dphy, noop_delay_us, 2u, 0x800001c8u, code));
     assert(dphy.log.empty());
     assert(dphy_start_rx(dphy, noop_delay_us, 2u, 456u, code));
+#endif
     assert(code == 0x29u);
     assert(dphy.test_regs[kDphyTestRegHsRxLane0] == static_cast<uint8_t>(0x29u << 1));
     /* Final writes must release PHY_SHUTDOWNZ=1, DPHY_RSTZ=1, RESETN=0xffffffff */
@@ -463,17 +477,16 @@ void test_dphy_and_csi2() {
 
     /* Verify CSI-2 16-byte shifted 64-bit RP1 DMA programming & ADDR1-before-ADDR0 latch order */
     MockCsi2Bus csi2{};
-    const uint64_t rp1_dma = 0x1012345670ULL; /* phys 0x12345670 | 0x10_0000_0000 */
 #ifndef PECTIN_CPP_REFERENCE
-    const auto layout = pectin_camera_layout(1640u, 1232u, 10u);
     const uint32_t stride = layout.stride;
 #else
+    const uint64_t rp1_dma = 0x1012345670ULL; /* phys 0x12345670 | 0x10_0000_0000 */
     const uint32_t stride = compute_csi_packed_stride(1640u, 10u);
 #endif
     const uint32_t frame_sz = stride * 1232u;
     assert(stride == 2048u + 64u); /* 1640*5/4 = 2050 -> aligned up to 64B = 2112 */
 #ifndef PECTIN_CPP_REFERENCE
-    const CameraTarget slots[2] = {{}, {0x12345670ULL, stride, layout.bytes}};
+    const CameraTarget slots[2] = {{}, setup.first};
     const auto io = camera_bus(csi2);
     const CameraRing ring{
         slots,
@@ -496,9 +509,18 @@ void test_dphy_and_csi2() {
 
     /* Verify csi2_start_channel_and_arm writes CH_CTRL BEFORE ADDR0 latch! */
     csi2.writes.clear();
+#ifndef PECTIN_CPP_REFERENCE
+    const uint32_t armed_ctrl = armed.control;
+    /* Skip the three idle writes and IRQ mask, control and QoS setup.
+     * The mock consumes the W1C status write separately. */
+    constexpr size_t prefix = 6u;
+    if (startup.writes.size() >= prefix)
+        csi2.writes.assign(startup.writes.begin() + prefix, startup.writes.end());
+#else
     const uint32_t armed_ctrl = csi2_start_channel_and_arm(
         csi2, 0u, kMipiDtRaw10,
         1640u, 1232u, rp1_dma, stride, frame_sz);
+#endif
     assert(armed_ctrl == ctrl);
     assert(csi2.writes.size() == 7u);
     assert(csi2.writes[0] == std::make_pair(csi2_ch_comp_ctrl(0u), 0u));
@@ -512,7 +534,12 @@ void test_dphy_and_csi2() {
     /* Both low-address commits must target the selected channel. */
     for (unsigned channel : {0u, 1u}) {
         csi2.writes.clear();
+#ifndef PECTIN_CPP_REFERENCE
+        const CameraReceiver stop{receiver.mipi, receiver.phy, camera_bus(csi2)};
+        pectin_camera_receiver_stop(&stop, channel, /*streaming=*/false);
+#else
         csi2_stop_channel(csi2, channel);
+#endif
         assert(csi2.writes.size() == 3);
         assert(csi2.writes.front() == std::make_pair(csi2_ch_ctrl(channel), 8u));
         for (size_t i = 1; i < csi2.writes.size(); ++i)

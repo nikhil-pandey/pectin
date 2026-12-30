@@ -29,6 +29,19 @@ struct CameraTarget {
     uint64_t physical;
     uint32_t stride, bytes;
 };
+struct CameraReceiver {
+    CameraBus mipi, phy, csi;
+};
+struct CameraSetup {
+    CameraTarget first;
+    uint32_t lanes, mhz, width, height;
+    uint8_t packet_type;
+};
+struct CameraArmed {
+    uint64_t dma;
+    uint32_t control;
+    bool ready;
+};
 struct CameraRing {
     const void *context;
     uint32_t (*completed_after_barrier)(const void *) noexcept;
@@ -44,6 +57,16 @@ static_assert(offsetof(CameraLayout, stride) == 0 && offsetof(CameraLayout, byte
 static_assert(sizeof(CameraTarget) == 16 && alignof(CameraTarget) == 8);
 static_assert(offsetof(CameraTarget, physical) == 0 && offsetof(CameraTarget, stride) == 8);
 static_assert(offsetof(CameraTarget, bytes) == 12);
+static_assert(sizeof(CameraReceiver) == 96 && alignof(CameraReceiver) == 8);
+static_assert(offsetof(CameraReceiver, mipi) == 0 && offsetof(CameraReceiver, phy) == 32);
+static_assert(offsetof(CameraReceiver, csi) == 64);
+static_assert(sizeof(CameraSetup) == 40 && alignof(CameraSetup) == 8);
+static_assert(offsetof(CameraSetup, first) == 0 && offsetof(CameraSetup, lanes) == 16);
+static_assert(offsetof(CameraSetup, mhz) == 20 && offsetof(CameraSetup, width) == 24);
+static_assert(offsetof(CameraSetup, height) == 28 && offsetof(CameraSetup, packet_type) == 32);
+static_assert(sizeof(CameraArmed) == 16 && alignof(CameraArmed) == 8);
+static_assert(offsetof(CameraArmed, dma) == 0 && offsetof(CameraArmed, control) == 8);
+static_assert(offsetof(CameraArmed, ready) == 12);
 static_assert(sizeof(CameraRing) == 24 && alignof(CameraRing) == 8);
 static_assert(offsetof(CameraRing, context) == 0 && offsetof(CameraRing, completed_after_barrier) == 8);
 static_assert(offsetof(CameraRing, target) == 16);
@@ -105,12 +128,9 @@ I2cStatus pectin_camera_stream(CameraMaster *, SensorId, bool) noexcept;
 I2cStatus pectin_camera_exposure(CameraMaster *, SensorId, uint32_t, uint16_t) noexcept;
 I2cStatus pectin_camera_gain(CameraMaster *, SensorId, uint32_t) noexcept;
 CameraLayout pectin_camera_layout(uint32_t, uint32_t, uint8_t) noexcept;
-bool pectin_camera_dphy_start(const CameraBus *, uint32_t, uint32_t, uint8_t *) noexcept;
-void pectin_camera_dphy_stop(const CameraBus *) noexcept;
+CameraArmed pectin_camera_receiver_start(const CameraReceiver *, const CameraSetup *, uint8_t *) noexcept;
+void pectin_camera_receiver_stop(const CameraReceiver *, uint32_t channel, bool streaming) noexcept;
 CameraAdvance pectin_camera_advance(const CameraBus *, const CameraRing *) noexcept;
-void pectin_camera_csi_stop(const CameraBus *, uint32_t) noexcept;
-uint32_t pectin_camera_csi_arm(const CameraBus *, uint32_t, uint8_t, uint32_t, uint32_t,
-                             uint64_t, uint32_t, uint32_t) noexcept;
 }
 
 // The state is call-local to the native lock holder. Each operation borrows
@@ -146,28 +166,4 @@ I2cStatus imx219_configure_mode(Master &i2c, const CamModeSpec &m, bool bars = f
     return pectin_camera_configure(&i2c.master, &mode, bars);
 }
 
-template <class Bus, class Delay>
-bool dphy_start_rx(Bus &bus, Delay delay, uint32_t lanes, uint32_t mhz, uint8_t &code) noexcept {
-    const auto io = camera_bus(bus, delay);
-    return pectin_camera_dphy_start(&io, lanes, mhz, &code);
-}
-
-template <class Bus>
-void dphy_stop_rx(Bus &bus) noexcept {
-    const auto io = camera_bus(bus);
-    pectin_camera_dphy_stop(&io);
-}
-
-template <class Bus>
-void csi2_stop_channel(Bus &bus, uint32_t channel) noexcept {
-    const auto io = camera_bus(bus);
-    pectin_camera_csi_stop(&io, channel);
-}
-
-template <class Bus>
-uint32_t csi2_start_channel_and_arm(Bus &bus, uint32_t channel, uint8_t type, uint32_t width,
-                                    uint32_t height, uint64_t address, uint32_t stride, uint32_t size) noexcept {
-    const auto io = camera_bus(bus);
-    return pectin_camera_csi_arm(&io, channel, type, width, height, address, stride, size);
-}
 } // namespace pectin::cam

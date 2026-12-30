@@ -411,6 +411,12 @@ void probe_single_port_locked(CamDriverState &s, uint32_t port) noexcept {
     }
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+CameraReceiver camera_receiver(CamPortState &ps) noexcept {
+    return {camera_bus(ps.mipicfg_mmio), camera_bus(ps.dphy_mmio, kext_delay_us), camera_bus(ps.csi2_mmio)};
+}
+#endif
+
 bool stop_capture_locked(CamDriverState &s, uint32_t port) noexcept {
     if (port >= kNumCamPorts) return false;
     CamPortState &ps = s.ports[port];
@@ -426,6 +432,10 @@ bool stop_capture_locked(CamDriverState &s, uint32_t port) noexcept {
             }
         }
         /* Retire channel 0 before masking interrupts */
+#ifndef PECTIN_CPP_REFERENCE
+        const auto receiver = camera_receiver(ps);
+        pectin_camera_receiver_stop(&receiver, 0u, /*streaming=*/true);
+#else
         MmioBusAdapter csi2_bus{&ps.csi2_mmio};
         csi2_stop_channel(csi2_bus, 0u);
         ps.csi2_mmio.wr32(kCsi2IrqMask, 0u);
@@ -433,6 +443,7 @@ bool stop_capture_locked(CamDriverState &s, uint32_t port) noexcept {
         ps.mipicfg_mmio.wr32(kMipiCfgInte, 0u);
         MmioBusAdapter dphy_bus{&ps.dphy_mmio};
         dphy_stop_rx(dphy_bus);
+#endif
         platform::dsb_sy();
         ps.streaming = false;
     }
@@ -508,17 +519,29 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
 
     /* 3. Start RP1 D-PHY into LP-11 BEFORE enabling sensor streaming */
     enable_mipi_cfg_clock(s, cfg);
+#ifndef PECTIN_CPP_REFERENCE
+    const auto receiver = camera_receiver(ps);
+    const CameraSetup setup{
+        {ps.ring[0].phys, stride, frame_bytes},
+        ps.probe.entry->mipi_lanes, ps.probe.entry->link_freq_mhz,
+        mode.width, mode.height, mode.mipi_dt,
+    };
+    const auto [dma0, ch_ctrl, ready] = pectin_camera_receiver_start(&receiver, &setup, &ps.dphy_hsfreq_code);
+    if (!ready) {
+#else
     ps.mipicfg_mmio.wr32(kMipiCfgCfg, kMipiCfgSelCsi);
     ps.mipicfg_mmio.wr32(kMipiCfgInte, kMipiCfgIntCsiDma | kMipiCfgIntCsiHost);
 
     MmioBusAdapter dphy_bus{&ps.dphy_mmio};
     if (!dphy_start_rx(dphy_bus, kext_delay_us, ps.probe.entry->mipi_lanes,
                        ps.probe.entry->link_freq_mhz, ps.dphy_hsfreq_code)) {
+#endif
         vlog("[pectin:camera] %s: D-PHY start failed (lanes=%u freq=%uMHz)\n",
              cfg.name, ps.probe.entry->mipi_lanes, ps.probe.entry->link_freq_mhz);
         return false;
     }
 
+#ifdef PECTIN_CPP_REFERENCE
     /* 4. Arm the first buffer. Completion processing owns subsequent buffers. */
     MmioBusAdapter csi2_bus{&ps.csi2_mmio};
     csi2_stop_channel(csi2_bus, 0u);
@@ -530,6 +553,7 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
     const uint64_t dma0 = platform::phys_to_rp1_dma(ps.ring[0].phys);
     const uint32_t ch_ctrl = csi2_start_channel_and_arm(
         csi2_bus, 0u, mode.mipi_dt, mode.width, mode.height, dma0, stride, frame_bytes);
+#endif
     platform::dsb_sy();
 
     /* 5. Enable sensor streaming (LP-11 -> HS transition) */
@@ -537,8 +561,12 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
     if (s_st != I2cStatus::Ok) {
         vlog("[pectin:camera] %s: sensor stream_on failed (st=%u abrt=0x%x)\n",
              cfg.name, static_cast<uint32_t>(s_st), i2c.last_abort_source());
+#ifndef PECTIN_CPP_REFERENCE
+        pectin_camera_receiver_stop(&receiver, 0u, /*streaming=*/false);
+#else
         csi2_stop_channel(csi2_bus, 0u);
         dphy_stop_rx(dphy_bus);
+#endif
         return false;
     }
 

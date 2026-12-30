@@ -9,7 +9,12 @@ The [UVC bridge](../../drivers/camera/cam_uvc_bridge.cpp) owns USB requests and 
 read packed RAW10 groups by value because the capture ring remains under hardware control.
 
 The [CSI capture path](src/capture.rs) computes the 64-byte-aligned stride and enforces the 16 MiB frame limit.
-On frame end or its acknowledgement it clears channel 0 status and asks the driver for the completed slot
+After native clock setup, Rust programs MIPICFG, releases the D-PHY into LP-11 and arms channel 0. A rejected
+lane count or rate leaves the MIPICFG writes in place. If sensor startup fails, Rust idles the channel and
+stops the PHY. Normal shutdown also masks interrupts and clears CSI status between those steps. Sensor calls,
+barriers and stream publication stay under the native driver lock.
+
+On frame end or its acknowledgement Rust clears channel 0 status and asks the driver for the completed slot
 after `dsb ld`. Rust selects the other slot, converts its physical address with the
 [RP1 DMA mapping](../platform-pcie/src/lib.rs) and latches the address last. The driver issues `dsb sy` before
 publishing the new indices and release-storing the sequence number. Neither path takes ownership of the DMA

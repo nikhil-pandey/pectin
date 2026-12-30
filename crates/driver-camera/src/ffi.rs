@@ -12,7 +12,7 @@ use core::mem::{align_of, offset_of, size_of};
 use core::num::NonZeroUsize;
 use core::slice;
 
-use crate::capture::{self, Advance, Bus, Channel, Layout, Target};
+use crate::capture::{self, Advance, Armed, Bus, Layout, Receiver, Setup, Target};
 use crate::i2c::{Master, State as I2cState, Status};
 use crate::image::{Controller, Plane, Raw10, Stats};
 use crate::sensor::{self, Mode, Probe, Sensor};
@@ -25,6 +25,8 @@ pub struct Callbacks {
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
     delay: unsafe extern "C" fn(u32),
 }
+
+type ReceiverIo = Receiver<Callbacks>;
 
 #[repr(C)]
 struct Ring {
@@ -78,6 +80,16 @@ const _: () = {
     assert!(size_of::<Target>() == 16 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, physical) == 0 && offset_of!(Target, stride) == 8);
     assert!(offset_of!(Target, bytes) == 12);
+    assert!(size_of::<ReceiverIo>() == 96 && align_of::<ReceiverIo>() == 8);
+    assert!(offset_of!(ReceiverIo, mipi) == 0 && offset_of!(ReceiverIo, phy) == 32);
+    assert!(offset_of!(ReceiverIo, csi) == 64);
+    assert!(size_of::<Setup>() == 40 && align_of::<Setup>() == 8);
+    assert!(offset_of!(Setup, first) == 0 && offset_of!(Setup, lanes) == 16);
+    assert!(offset_of!(Setup, mhz) == 20 && offset_of!(Setup, width) == 24);
+    assert!(offset_of!(Setup, height) == 28 && offset_of!(Setup, packet_type) == 32);
+    assert!(size_of::<Armed>() == 16 && align_of::<Armed>() == 8);
+    assert!(offset_of!(Armed, dma) == 0 && offset_of!(Armed, control) == 8);
+    assert!(offset_of!(Armed, ready) == 12);
     assert!(size_of::<Advance>() == 12 && align_of::<Advance>() == 4);
     assert!(offset_of!(Advance, completed) == 0 && offset_of!(Advance, next) == 4);
     assert!(offset_of!(Advance, advanced) == 8);
@@ -249,36 +261,38 @@ extern "C" fn pectin_camera_layout(width: u32, height: u32, bpp: u8) -> Layout {
 }
 
 /// # Safety
-/// Lend non-throwing callbacks for a live D-PHY register mapping and delay,
-/// with a separate initialized exclusive result byte.
-// SAFETY: rp1.hpp owns the callback record throughout the synchronous sequence.
+/// Lend live synchronous non-throwing receiver callbacks and an initialized
+/// result byte exclusive to this call. Keep the first aligned DMA allocation
+/// mapped through completion and order the writes before enabling the sensor.
+// SAFETY: The driver lock protects setup. Callbacks access only MMIO and delay.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_dphy_start(
-    io: &Callbacks,
-    lanes: u32,
-    mhz: u32,
+unsafe extern "C" fn pectin_camera_receiver_start(
+    receiver: &ReceiverIo,
+    setup: &Setup,
     code: &mut u8,
-) -> bool {
-    let Some(value) = capture::start(io, lanes, mhz) else {
-        return false;
-    };
-    *code = value;
-    true
+) -> Armed {
+    receiver.start(setup, code)
 }
 
 /// # Safety
-/// Supply live callbacks for the D-PHY mapping as for dphy_start.
-// SAFETY: The native port remains locked until the stop completes.
+/// Lend live synchronous non-throwing callbacks covering the selected
+/// CSI channel, MIPICFG and D-PHY while holding the native driver lock.
+// SAFETY: The hardware mappings and callback records outlive the sequence.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_dphy_stop(io: &Callbacks) {
-    capture::stop(io)
+unsafe extern "C" fn pectin_camera_receiver_stop(
+    receiver: &ReceiverIo,
+    channel: u32,
+    streaming: bool,
+) {
+    receiver.stop(channel, streaming);
 }
 
 /// # Safety
 /// Lend synchronous non-throwing callbacks for channel 0 and both live DMA
 /// slots. Retain the port and each destination under the native capture
 /// protocol. The completed-index callback must issue the load barrier first.
-// SAFETY: Each caller keeps its native lock until after frame publication.
+// SAFETY: IRQ and polling share irq_lock when present. Without it only the
+// poller can advance the ring, under the camera driver's IOLock.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_camera_advance(bus: &Callbacks, ring: &Ring) -> Advance {
     capture::advance(
@@ -291,32 +305,6 @@ unsafe extern "C" fn pectin_camera_advance(bus: &Callbacks, ring: &Ring) -> Adva
             unsafe { (ring.target)(ring.context, next) }
         },
     )
-}
-
-/// # Safety
-/// Lend synchronous non-throwing callbacks covering the selected CSI channel.
-// SAFETY: The stop sequence completes synchronously under native ownership.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_csi_stop(bus: &Callbacks, channel: u32) {
-    Channel { bus, channel }.stop()
-}
-
-/// # Safety
-/// Supply live callbacks for the selected channel and retain its aligned,
-/// mapped DMA destination through completion.
-// SAFETY: The driver allocates the ring and orders the writes before starting the sensor.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_camera_csi_arm(
-    bus: &Callbacks,
-    channel: u32,
-    packet_type: u8,
-    width: u32,
-    height: u32,
-    address: u64,
-    stride: u32,
-    size: u32,
-) -> u32 {
-    Channel { bus, channel }.arm(packet_type, width, height, address, stride, size)
 }
 
 /// # Safety

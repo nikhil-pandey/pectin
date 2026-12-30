@@ -40,7 +40,7 @@ const PHY_RESET: u32 = 0x44;
 const TEST_CLOCK: u32 = 0x50;
 const TEST_DATA: u32 = 0x54;
 
-pub fn start(bus: &impl Bus, lanes: u32, mhz: u32) -> Option<u8> {
+fn start_phy(bus: &impl Bus, lanes: u32, mhz: u32) -> Option<u8> {
     if !(1..=4).contains(&lanes) || mhz > 750 {
         return None;
     }
@@ -72,7 +72,7 @@ pub fn start(bus: &impl Bus, lanes: u32, mhz: u32) -> Option<u8> {
     Some(code)
 }
 
-pub fn stop(bus: &impl Bus) {
+fn stop_phy(bus: &impl Bus) {
     bus.write(RESET, 0);
     bus.write(PHY_RESET, 0);
     bus.write(SHUTDOWN, 0);
@@ -119,9 +119,9 @@ const _: () = {
     assert!(capture_word(0x2c) == 0x2000_f601);
 };
 
-pub struct Channel<'a, B> {
-    pub bus: &'a B,
-    pub channel: u32,
+struct Channel<'a, B> {
+    bus: &'a B,
+    channel: u32,
 }
 
 impl<B: Bus> Channel<'_, B> {
@@ -130,21 +130,21 @@ impl<B: Bus> Channel<'_, B> {
             .write(self.channel.wrapping_mul(0x40).wrapping_add(reg), value);
     }
 
-    pub fn stop(&self) {
+    fn stop(&self) {
         self.write(0x28, 1 << 3);
         // Force idle, then commit two zero low addresses separately.
         self.write(0x2c, 0);
         self.write(0x2c, 0);
     }
 
-    pub fn buffer(&self, address: u64, stride: u32, size: u32) {
+    fn buffer(&self, address: u64, stride: u32, size: u32) {
         self.write(0x30, stride >> 4);
         self.write(0x34, size >> 4);
         self.write(0x3c, (address >> 36) as u32);
         self.write(0x2c, (address >> 4) as u32); // ADDR0 latches the preceding writes.
     }
 
-    pub fn arm(
+    fn arm(
         &self,
         packet_type: u8,
         width: u32,
@@ -174,6 +174,90 @@ pub struct Target {
     pub physical: u64,
     pub stride: u32,
     pub bytes: u32,
+}
+
+// Receiver setup in cam_rp1_csi.cpp at 357648e. MIPICFG and CSI-2
+// are distinct mappings even where their register offsets coincide.
+const MIPI_CONFIG: u32 = 0x04;
+const MIPI_INTERRUPTS: u32 = 0x2c;
+const CSI_QOS: u32 = 0x04;
+const CSI_IRQ_MASK: u32 = 0x20;
+const CSI_CONTROL: u32 = 0x24;
+
+#[repr(C)]
+pub struct Receiver<B> {
+    pub mipi: B,
+    pub phy: B,
+    pub csi: B,
+}
+
+#[repr(C)]
+pub struct Setup {
+    pub first: Target,
+    pub lanes: u32,
+    pub mhz: u32,
+    pub width: u32,
+    pub height: u32,
+    pub packet_type: u8,
+}
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Armed {
+    pub dma: u64,
+    pub control: u32,
+    pub ready: bool,
+}
+
+impl<B: Bus> Receiver<B> {
+    pub fn start(&self, setup: &Setup, code: &mut u8) -> Armed {
+        self.mipi.write(MIPI_CONFIG, 1); // Select CSI.
+        self.mipi.write(MIPI_INTERRUPTS, 1 | (1 << 2)); // DMA and host.
+        let Some(range) = start_phy(&self.phy, setup.lanes, setup.mhz) else {
+            // Preserve the MIPICFG writes and leave the CSI channel alone.
+            return Armed::default();
+        };
+        *code = range;
+
+        let channel = Channel {
+            bus: &self.csi,
+            channel: 0,
+        };
+        channel.stop();
+        self.csi.write(CSI_IRQ_MASK, 0x1f);
+        self.csi.write(CSI_CONTROL, 1); // EOP is EOL.
+        self.csi.write(CSI_QOS, 0);
+        self.csi.write(STATUS, u32::MAX);
+        let dma = pectin_platform_pcie::dma(setup.first.physical);
+        let control = channel.arm(
+            setup.packet_type,
+            setup.width,
+            setup.height,
+            dma,
+            setup.first.stride,
+            setup.first.bytes,
+        );
+        Armed {
+            dma,
+            control,
+            ready: true,
+        }
+    }
+
+    pub fn stop(&self, channel: u32, streaming: bool) {
+        Channel {
+            bus: &self.csi,
+            channel,
+        }
+        .stop();
+        // A failed stream-on retires the channel and PHY only.
+        if streaming {
+            self.csi.write(CSI_IRQ_MASK, 0);
+            self.csi.write(STATUS, u32::MAX);
+            self.mipi.write(MIPI_INTERRUPTS, 0);
+        }
+        stop_phy(&self.phy);
+    }
 }
 
 #[repr(C)]
