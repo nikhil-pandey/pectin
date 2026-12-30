@@ -205,6 +205,11 @@ for check in thread address,undefined; do
         -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" -o tint_wait
     TSAN_OPTIONS=halt_on_error=1 ./tint_wait
 done
+xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wl,-dead_strip -DPECTIN_TINT_COMPARISON \
+    -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o tint_wait_rust
+./tint_wait_rust
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" \

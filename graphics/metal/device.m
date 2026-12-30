@@ -13124,6 +13124,9 @@ static enum rv_again rv_tint_draw(void *device, unsigned which, uint32_t sid) {
     return result;
 }
 static void *rv_tint_main(void *device) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    device = pectin_tint_device(device);
+#endif
     const kern_return_t kr = pectin_follow_tints(gDev.waitConn, rv_tint_draw, device);
     PECTIN_PRESENT_LOG("a still desktop keeps its colors from now on: 0x%x", (unsigned)kr);
     (void)kr;
@@ -13135,7 +13138,11 @@ static void rv_tint_start(PectinV3DDevice *device) {
     static BOOL started;
     if (started || !gDev.waitConn) return;
     started = YES;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!mf_thread_start("pectin.graphics.tint", rv_tint_main, [device retain])) [device release];
+#else
+    if (!pectin_tint_start(rv_tint_main, [device retain])) [device release];
+#endif
 }
 
 /* shown: no, the surface gets another picture before its swap. What changed stays on record for the next copy. */

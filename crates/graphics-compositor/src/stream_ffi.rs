@@ -7,10 +7,11 @@
 
 mod replay;
 mod startup;
+mod tint;
 
-use self::startup::{Job, on_worker};
+use self::startup::on_worker;
 use crate::stream::*;
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering::*};
 
@@ -209,19 +210,12 @@ macro_rules! exports {
 }
 exports! {
     /// # Safety
-    /// Supply a non-null entry point, stable NUL-terminated name and an
-    /// argument valid for the detached thread's use.
-    unsafe extern "C" fn mf_thread_start(name: *const c_char, run: Thread, arg: *mut c_void) -> bool {
-        // SAFETY: The caller supplies a detached-thread entry point and context.
-        unsafe { startup::spawn(name, Job::Auxiliary(run, arg)) }
-    }
-    /// # Safety
     /// Supply a non-null callback valid for the process lifetime. It may
     /// inspect records only during the call and must not record recursively.
     #[cfg(any(feature = "comparison", feature = "compiler-test"))]
     unsafe extern "C" fn mf_stream_start(run: Run) -> bool {
         // SAFETY: The process-lifetime callback borrows each published record.
-        unsafe { startup::start(Job::Callback(run)) }
+        unsafe { startup::start(startup::Job::Callback(run)) }
     }
     extern "C" fn mf_stream_here() -> bool {
         on_worker()

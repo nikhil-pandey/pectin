@@ -63,7 +63,16 @@ static bool maps(mach_port_t port) {
     return false;
 }
 
+#ifdef PECTIN_TINT_COMPARISON
+/* Link the same simulated connection to the Rust wait and handoff operations. */
+kern_return_t IOConnectCallScalarMethod(mach_port_t port, uint32_t method, const uint64_t *in, uint32_t inputs,
+                                       uint64_t *out, uint32_t *outputs) {
+    return call(port, method, in, inputs, out, outputs);
+}
+#else
+#define PECTIN_TINT_REFERENCE
 #define IOConnectCallScalarMethod call
+#endif
 #include "renderer/tint.h"
 
 static atomic_uint drawn;

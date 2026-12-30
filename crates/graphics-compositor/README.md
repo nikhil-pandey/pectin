@@ -23,6 +23,13 @@ If startup fails, later calls observe that result. An auxiliary Metal thread use
 inherits the caller’s fixed priority. Only the [Mach adapter](native/stream_abi.c) reads and updates the
 scheduler’s policy records.
 
+The [display tint wait](src/stream_ffi/tint.rs) keeps a separate connection so a sleeping thread cannot
+block memory mapping on the drawing connection. The [native pthread entry](../../graphics/metal/device.m)
+takes its retained device, draws each requested update inside an autorelease pool and closes the waiting
+connection when the kernel ends the loop. Rust retries interrupted waits, tracks failed changes separately
+for each display and returns the buffer under the scanout lock. An open compositor job leaves its
+conversion history intact. The retained native comparison uses [the same fixture](../../tests/graphics/test_tint_wait.c).
+
 The [WindowServer command worker](src/stream_ffi/replay.rs) uses the same [ring](src/stream_ffi.rs) as the
 standalone stream workload. At a held commit it scans published commands for the next encoder or commit on
 the recording thread before querying the swap. An unanswered query leaves the current record in place for

@@ -63,13 +63,12 @@ pub(super) enum Job {
     Replay(&'static replay::Ops),
     #[cfg(any(feature = "comparison", feature = "compiler-test"))]
     Callback(super::Run),
-    Auxiliary(Thread, *mut c_void),
 }
 
-struct Start {
+struct Start<T> {
     name: *const c_char,
     priority: i32,
-    job: Job,
+    job: T,
 }
 
 fn inherit_priority(wanted: i32) {
@@ -85,13 +84,13 @@ fn inherit_priority(wanted: i32) {
 }
 
 /// # Safety
-/// Only pthread_create may transfer one fully initialized Start here.
+/// Only the pthread entry may take its initialized Start<T>, exactly once.
 /// The native entry, name and payload must outlive their uses.
-unsafe extern "C" fn thread_main(arg: *mut c_void) -> *mut c_void {
+unsafe fn take<T>(arg: *mut c_void) -> T {
     // SAFETY: Successful creation transfers the allocation exclusively.
     // Its contents refer only to storage owned outside the start record.
     let start = unsafe {
-        let start = arg.cast::<Start>().read();
+        let start = arg.cast::<Start<T>>().read();
         free(arg);
         start
     };
@@ -103,30 +102,33 @@ unsafe extern "C" fn thread_main(arg: *mut c_void) -> *mut c_void {
     #[cfg(not(target_vendor = "apple"))]
     let _ = start.name;
     inherit_priority(start.priority);
+    start.job
+}
+
+/// # Safety
+/// Only the stream's once callback may launch this pthread with a Start<Job>.
+unsafe extern "C" fn thread_main(arg: *mut c_void) -> *mut c_void {
     // SAFETY: The once callback creates the only consumer after installing
-    // the ring and wake semaphore. The auxiliary entry owns its own argument.
+    // the ring and wake semaphore. This thread owns its entire start record.
     unsafe {
-        match start.job {
+        match take::<Job>(arg) {
             Job::Replay(ops) => replay::consume(ops),
             #[cfg(any(feature = "comparison", feature = "compiler-test"))]
             Job::Callback(run) => super::consume_loop(|op| run(op)),
-            Job::Auxiliary(run, arg) => run(arg),
         }
     }
 }
 
 /// # Safety
 /// The caller lends a stable NUL-terminated name and transfers the job on
-/// success. Only the stream's once callback can launch a consumer.
-pub(super) unsafe fn spawn(name: *const c_char, job: Job) -> bool {
+/// success. The entry must take exactly one Start<T> on the new thread.
+/// The id destination stays writable until pthread_create returns.
+unsafe fn spawn<T: Copy>(name: *const c_char, job: T, entry: Thread, id: *mut ThreadId) -> bool {
+    const { assert!(align_of::<Start<T>>() <= align_of::<u64>()) }
     // SAFETY: malloc returns suitably aligned storage or null.
-    let Some(record) = NonNull::new(unsafe { malloc(size_of::<Start>()) }.cast::<Start>()) else {
+    let Some(record) = NonNull::new(unsafe { malloc(size_of::<Start<T>>()) }.cast::<Start<T>>())
+    else {
         return false;
-    };
-    let mut auxiliary = MaybeUninit::<ThreadId>::uninit();
-    let id = match job {
-        Job::Auxiliary(..) => auxiliary.as_mut_ptr(),
-        _ => WORKER.as_ptr(),
     };
     let mut storage = MaybeUninit::<Attributes>::uninit();
     let attrs = storage.as_mut_ptr();
@@ -142,7 +144,7 @@ pub(super) unsafe fn spawn(name: *const c_char, job: Job) -> bool {
         pthread_attr_init(attrs);
         pthread_attr_setdetachstate(attrs, DETACHED);
         pthread_attr_setstacksize(attrs, STACK_SIZE);
-        let ok = pthread_create(id, attrs, thread_main, record.as_ptr().cast()) == 0;
+        let ok = pthread_create(id, attrs, entry, record.as_ptr().cast()) == 0;
         pthread_attr_destroy(attrs);
         if !ok {
             free(record.as_ptr().cast());
@@ -157,13 +159,21 @@ unsafe extern "C" fn start_once(ctx: *mut c_void) {
     // SAFETY: The caller supplies a Copy job for this synchronous callback.
     let job = unsafe { ctx.cast::<Job>().read() };
     // SAFETY: This is the only creator of the process-lifetime ring.
-    if unsafe { super::create_ring() && spawn(c"pectin.graphics.stream".as_ptr(), job) } {
+    if unsafe {
+        super::create_ring()
+            && spawn(
+                c"pectin.graphics.stream".as_ptr(),
+                job,
+                thread_main,
+                WORKER.as_ptr(),
+            )
+    } {
         RUNNING.store(true, Release);
     }
 }
 
 /// # Safety
-/// Supply a process-lifetime consumer, never an auxiliary thread.
+/// Supply a process-lifetime consumer.
 pub(super) unsafe fn start(mut job: Job) -> bool {
     // SAFETY: libdispatch exclusively manages the static predicate. The
     // synchronous callback copies the job before a detached worker can run.
@@ -175,4 +185,48 @@ pub(super) fn on_worker() -> bool {
     // SAFETY: Release/acquire publishes the process-lifetime worker handle
     // before the first read, including on the newly created thread.
     RUNNING.load(Acquire) && unsafe { pthread_equal(pthread_self(), WORKER.load(Relaxed)) != 0 }
+}
+
+/// # Safety
+/// Supply the Objective-C tint entry and a retained device. The caller
+/// releases the reference only if thread creation fails.
+// SAFETY: Unique tint.h launcher. The native entry owns each autorelease pool.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_tint_start(entry: Thread, device: *mut c_void) -> bool {
+    let mut id = MaybeUninit::uninit();
+    // SAFETY: rv_tint_main takes the device before starting the wait loop.
+    unsafe {
+        spawn(
+            c"pectin.graphics.tint".as_ptr(),
+            device,
+            entry,
+            id.as_mut_ptr(),
+        )
+    }
+}
+
+/// # Safety
+/// Call once on the thread launched by pectin_tint_start with its argument.
+// SAFETY: Unique tint.h entry for the initialized device transfer.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_tint_device(start: *mut c_void) -> *mut c_void {
+    // SAFETY: The launcher supplies a Start<*mut c_void> to this thread.
+    unsafe { take(start) }
+}
+
+#[cfg(any(feature = "comparison", feature = "compiler-test"))]
+/// # Safety
+/// Supply a stable name, a detached thread entry and its live argument.
+// SAFETY: Generic launch for the retained native Metal device in stream.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mf_thread_start(name: *const c_char, run: Thread, arg: *mut c_void) -> bool {
+    unsafe extern "C" fn auxiliary(start: *mut c_void) -> *mut c_void {
+        // SAFETY: The sole caller transferred this callback and its argument.
+        let (run, arg) = unsafe { take::<(Thread, *mut c_void)>(start) };
+        // SAFETY: The native caller guarantees both values remain live.
+        unsafe { run(arg) }
+    }
+    let mut id = MaybeUninit::uninit();
+    // SAFETY: The thread consumes exactly the pair supplied here.
+    unsafe { spawn(name, (run, arg), auxiliary, id.as_mut_ptr()) }
 }
