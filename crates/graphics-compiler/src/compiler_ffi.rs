@@ -4,13 +4,14 @@
     reason = "C exports and the caller-owned compute submission callback"
 )]
 
+mod bindings;
 mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
 
 use crate::compiler::{self, Plan, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};
-use crate::shadow_ffi::storage::{Hold, Invalidation};
+use crate::shadow_ffi::storage::Hold;
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_void};
 
@@ -180,7 +181,7 @@ extern "C" fn pectin_cs_packed_words(
     variant::packed_words(components, bits, full_mask, base, alignment, offset)
 }
 
-use crate::compiler::dispatch::{Buffer, Dispatch, Driver, Outcome, bind_units};
+use crate::compiler::dispatch::{Dispatch, Driver, Outcome, bind_units};
 use crate::shadow::JobView;
 use crate::texture::tmu::Binding;
 use crate::tmu_ffi::ComputeResources;
@@ -188,30 +189,27 @@ use crate::tmu_ffi::ComputeResources;
 use crate::compiler::prepare::{self, VariantKey};
 use crate::pass::Diagnostic;
 
-// The C projection runs after group planning. Inactive imageblock fields
-// are zero. Only kernels with dynamic buffers supply the two length arrays.
+// Mesa projects only the AIR declarations and template shared size.
+// Binding fields remain untouched until the workgroup plan is valid.
 #[repr(C)]
+#[derive(Clone, Copy)]
 struct Inputs {
     block: compiler::ImageBlock,
     shared: u32,
     mask: u32,
-    bound: *const u32,
     required: *const u32,
     inline_count: *const u32,
     dimensions: *const [MaybeUninit<u8>; SLOTS],
     bits: *const [MaybeUninit<u64>; INLINE],
-    textures: *const [MaybeUninit<Texture>; SLOTS],
-    samplers: *const [MaybeUninit<Sampler>; SLOTS],
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Inputs>() == 96 && align_of::<Inputs>() == 8);
+    assert!(size_of::<Inputs>() == 72 && align_of::<Inputs>() == 8);
     assert!(offset_of!(Inputs, block) == 0 && offset_of!(Inputs, shared) == 28);
-    assert!(offset_of!(Inputs, mask) == 32 && offset_of!(Inputs, bound) == 40);
-    assert!(offset_of!(Inputs, required) == 48 && offset_of!(Inputs, inline_count) == 56);
-    assert!(offset_of!(Inputs, dimensions) == 64 && offset_of!(Inputs, bits) == 72);
-    assert!(offset_of!(Inputs, textures) == 80 && offset_of!(Inputs, samplers) == 88);
+    assert!(offset_of!(Inputs, mask) == 32 && offset_of!(Inputs, required) == 40);
+    assert!(offset_of!(Inputs, inline_count) == 48 && offset_of!(Inputs, dimensions) == 56);
+    assert!(offset_of!(Inputs, bits) == 64);
 };
 
 /// # Safety
@@ -219,18 +217,23 @@ const _: () = {
 /// through the first zero. For nonempty work supply an initialized usage,
 /// three local dimensions and either null or three grid dimensions. Keep
 /// them and all projected inputs aligned, live and immutable through binding.
+/// A valid plan requires a live binding table. Pending work also supplies
+/// the handle, VA and ownership flag of each slot inspected during waits.
 /// For each active slot, lend initialized memory sizes, binding flags and
 /// bound descriptors with their AIR dimensions. Initialize the declared
 /// inline sampler prefix. Keep the native context live, the zeroed diagnostic
 /// exclusive and all callbacks synchronous and non-unwinding. Lock grants
-/// the resources required by dispatch_locked. Until unlock the context may
+/// the exclusive resources required by the dispatch. Until unlock the context may
 /// read the plan. Each lookup borrows the current box key only until
 /// resolution and supplies the private cursor and output required by
 /// cache::Request::resolve. Unlock must drop the plan, release the compiler
 /// lock and report any native diagnostic.
 /// After preparation, resources lends the first variant's complete unit
-/// prefix, descriptor tables, initialized keys and zeroed exclusive scratch.
-/// Only written buffers need handles. The shadow job lends one exclusive
+/// prefix, descriptor tables, initialized keys, 64 KiB mapped scratch, 47
+/// exclusive wrappers, a writable dispatch and a disjoint error buffer.
+/// Each declared buffer initializes the fields required by Bindings::buffer.
+/// Nonempty uploads remain readable and disjoint from scratch. Address-reading
+/// pipelines supply the list required by bind_used. The shadow job lends one exclusive
 /// slot per acquired texture until release. Bind_unit consumes the borrowed
 /// sampler binding immediately or reports a format error on null.
 /// A ready pipeline retains a NUL-terminated name through submission.
@@ -238,6 +241,7 @@ const _: () = {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch(
     usage: *const Usage,
+    source: *const bindings::Bindings,
     name: *const c_char,
     groups: *const u32,
     local: *const [u32; 3],
@@ -247,19 +251,11 @@ unsafe extern "C" fn pectin_cs_dispatch(
     half_to_float: extern "C" fn(u16) -> f32,
     lock: unsafe extern "C" fn(*mut c_void, *const Plan) -> Locked,
     unlock: unsafe extern "C" fn(*mut c_void) -> bool,
-    ops: &Operations,
+    ops: &LaunchOps,
     begin: unsafe extern "C" fn(*mut c_void, u32, &VariantKey) -> cache::Request,
     variants: &cache::Ops,
-    bind_storage: unsafe extern "C" fn(*mut c_void, u32, u32),
     queue: &pending::Ops,
-    access: unsafe extern "C" fn(
-        *mut c_void,
-        compiler::Preparation,
-        u32,
-        bool,
-    ) -> crate::resources::Access,
     shadow: unsafe extern "C" fn(*mut c_void, u32) -> Hold,
-    written: unsafe extern "C" fn(*mut c_void, u32) -> Invalidation,
     resources: unsafe extern "C" fn(*mut c_void) -> ComputeResources,
     request: *mut c_void,
     shadow_ops: &crate::shadow_ffi::acquisition::Ops,
@@ -279,14 +275,11 @@ unsafe extern "C" fn pectin_cs_dispatch(
         |dispatch, key| {
             // SAFETY: A valid workgroup plan allows the native projection.
             let input = unsafe { inputs(context) };
-            let memory = compiler::memory(
-                input.block,
-                *dispatch.local,
-                input.shared,
-                input.mask,
-                // SAFETY: Only selected slots of the two live arrays are read.
-                |slot| unsafe { (*input.bound.add(slot), *input.required.add(slot)) },
-            );
+            // SAFETY: The validated request supplies its tables. Inactive
+            // fields remain MaybeUninit throughout the dispatch.
+            let bindings = unsafe { &*source };
+            // SAFETY: Only declared imageblock and dynamic lengths are read.
+            let memory = unsafe { bindings.memory(input, *dispatch.local) };
             key.bind(
                 memory,
                 |stage| {
@@ -300,25 +293,28 @@ unsafe extern "C" fn pectin_cs_dispatch(
                         // SAFETY: Only selected slots are read. Bound slots
                         // include their AIR dimension and initialized texture.
                         |slot| unsafe {
-                            bound_texture(&(*input.textures)[slot], &(*input.dimensions)[slot])
+                            bound_texture(&bindings.textures[slot], &(*input.dimensions)[slot])
                         },
                         // SAFETY: Selected samplers have an initialized flag
                         // and valid ones provide the complete descriptor.
-                        |slot| unsafe { bound_sampler(&(*input.samplers)[slot]) },
+                        |slot| unsafe { bound_sampler(&bindings.samplers[slot]) },
                         inline,
                     )
                 },
                 // SAFETY: Only the validated bound slot whose format or
                 // layout failed is inspected. Missing bindings need no fields.
-                |slot| unsafe { (*input.textures)[slot].assume_init_ref() },
+                |slot| unsafe { bindings.textures[slot].assume_init_ref() },
             )
         },
         |plan, key| {
             // SAFETY: The native job borrows the immutable plan until unlock.
             let locked = unsafe { lock(context, plan) };
+            // SAFETY: The binding tables remain live until the lock is released.
+            let bindings = unsafe { &*source };
+            let allocations = Cell::new(bindings::Used::default());
             let upload = |used| {
                 // SAFETY: Every box has compiled, so the first variant and
-                // the zeroed parameter block are available under the lock.
+                // exclusive scratch are available under the lock.
                 let mut inputs = unsafe { resources(context) };
                 // SAFETY: Only the validated texture slots contribute parameters.
                 unsafe { inputs.upload(used) };
@@ -360,14 +356,14 @@ unsafe extern "C" fn pectin_cs_dispatch(
             };
             // SAFETY: The compiler lock covers the pending queue until unlock.
             let pending = unsafe { Pending::locked(queue) };
-            let prepare = |step, index, read| {
+            let mut prepare = |step, index, read| {
                 use compiler::Preparation::*;
                 match step {
                     Drain => pending.drain(),
                     Buffer | Texture => {
-                        // SAFETY: Only declared slots are projected. The native
-                        // context retains the bindings during earlier waits.
-                        pending.wait(unsafe { access(context, step, index, read) });
+                        // SAFETY: The pending walk supplies the three access
+                        // fields for every inspected buffer and texture.
+                        pending.wait(unsafe { bindings.access(step, index, read) });
                     }
                     Compile => {
                         key.select(plan, index);
@@ -398,11 +394,13 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     ReleaseShadow => unsafe {
                         pending.cache().release(shadow(context, index), true)
                     },
+                    // SAFETY: Each array transfers once after final submission,
+                    // including when either allocation failed.
+                    FreeBuffers => unsafe { allocations.take().release() },
                     Invalidate => {
                         // SAFETY: Successful dispatch retains the writable textures.
-                        let target = unsafe { written(context, index) };
-                        if target.handle != 0 {
-                            pending.cache().invalidate(target.handle, target.sid);
+                        if let Some((handle, sid)) = unsafe { bindings.written(index) } {
+                            pending.cache().invalidate(handle, sid);
                         }
                     }
                     // SAFETY: Device timing, scratch arrays and diagnostics
@@ -410,20 +408,44 @@ unsafe extern "C" fn pectin_cs_dispatch(
                     _ => unsafe { (ops.finish)(context, step, index, result) },
                 }
             };
-            // SAFETY: The lock protects all compiled variants and bindings.
-            let result = unsafe {
-                dispatch_locked(
-                    locked,
-                    plan.count,
-                    (context, ops),
-                    (prepare, finish, |launch: &Launch, slice| {
-                        submit_slice(launch, slice)
-                    }),
-                    upload,
-                    |inputs, index| bind_storage(context, index, inputs.storage_span(index)),
-                    textures,
-                )
+            let driver = Driver {
+                prepare: &mut prepare,
+                params: &upload,
+                // SAFETY: Only declared slots supply buffer input fields.
+                buffer: &|_, i| unsafe { bindings.buffer(i) },
+                // SAFETY: Scratch reserves every copy and clear, and the
+                // compiler lock keeps the dispatch and wrappers exclusive.
+                bind_buffer: &|job, i, binding| unsafe {
+                    bindings.bind_buffer(job, name, i, binding)
+                },
+                // SAFETY: Each active, validated storage slot has a dedicated wrapper.
+                bind_storage: &|job, i| unsafe { bindings.bind_storage(job, i) },
+                // SAFETY: Only address-reading pipelines reach this call.
+                bind_used: &|job| unsafe { bindings.bind_used(job, &allocations) },
+                bind_units: &textures,
+                publish: &|job, mask, units| {
+                    // SAFETY: The native descriptor stays exclusive through
+                    // publication, including partial masks on binding failure.
+                    unsafe { (*job.dispatch).publish(mask, units, plan.groups) };
+                    job.logging
+                },
+                run_box: &|index| {
+                    // SAFETY: The selected variant retains its launch and all
+                    // bindings until timing is recorded, including on failure.
+                    unsafe {
+                        let launch = (ops.select_box)(context, index);
+                        let result = run_box(
+                            launch,
+                            |job, slice| submit_slice(job, slice),
+                            compiler::decay,
+                        );
+                        (ops.record_box)(context, index, result);
+                        result
+                    }
+                },
+                finish: &finish,
             };
+            let result = locked.run(plan.count, driver);
             // SAFETY: Every outcome releases the same lock exactly once.
             let diagnosed = unsafe { unlock(context) };
             if matches!(result, Outcome::NoVariant) && diagnosed {
@@ -446,11 +468,7 @@ struct Locked {
 }
 
 #[repr(C)]
-struct Operations {
-    buffer: unsafe extern "C" fn(*mut c_void, u32) -> Buffer,
-    bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
-    bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
-    publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
+struct LaunchOps {
     select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
     record_box: unsafe extern "C" fn(*mut c_void, u32, RunResult),
     finish: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
@@ -462,65 +480,21 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<Operations>() == 56 && align_of::<Operations>() == 8);
-    assert!(offset_of!(Operations, buffer) == 0 && offset_of!(Operations, bind_buffer) == 8);
-    assert!(offset_of!(Operations, bind_used) == 16);
-    assert!(offset_of!(Operations, publish) == 24 && offset_of!(Operations, select_box) == 32);
-    assert!(offset_of!(Operations, record_box) == 40 && offset_of!(Operations, finish) == 48);
+    assert!(size_of::<LaunchOps>() == 24 && align_of::<LaunchOps>() == 8);
+    assert!(offset_of!(LaunchOps, select_box) == 0 && offset_of!(LaunchOps, record_box) == 8);
+    assert!(offset_of!(LaunchOps, finish) == 16);
 };
 
-/// # Safety
-/// Hold the compiler lock and keep the immutable callback table, context,
-/// selected descriptors, uploads and compiled variants live until return.
-/// The callbacks run synchronously without unwinding. The parameter callback
-/// reports the compiled unit count (at most 16). Each successful acquisition
-/// retains its slot until the finish callback releases it exactly once.
-/// Each selected box supplies a valid launch through record_box.
-unsafe fn dispatch_locked<R>(
-    locked: Locked,
-    boxes: u32,
-    (context, ops): (*mut c_void, &Operations),
-    (mut prepare, finish, submit): (
-        impl FnMut(compiler::Preparation, u32, bool) -> bool,
-        impl Fn(compiler::SubmitStep, u32, RunResult),
-        impl Fn(&Launch, Slice) -> Option<u64>,
-    ),
-    params: impl Fn(u32) -> (u32, R),
-    storage: impl Fn(&R, u32),
-    textures: impl Fn(&R, u32, u32, &mut u32) -> bool,
-) -> Outcome {
-    let driver = Driver {
-        prepare: &mut prepare,
-        params: &params,
-        // SAFETY: Only declared buffer slots are projected by the native reader.
-        buffer: &|i| unsafe { (ops.buffer)(context, i) },
-        // SAFETY: The same slot is still live. Scratch reserves each copy or clear.
-        bind_buffer: &|i, binding| unsafe { (ops.bind_buffer)(context, i, binding) },
-        // SAFETY: Only active, validated storage textures are requested.
-        bind_storage: &storage,
-        // SAFETY: Called only for an address-reading pipeline with a live used list.
-        bind_used: &|| unsafe { (ops.bind_used)(context) },
-        bind_units: &textures,
-        // SAFETY: Failed bindings publish zero units and a partial mask. The dispatch is live.
-        publish: &|mask, units| unsafe { (ops.publish)(context, mask, units) },
-        run_box: &|index| {
-            // SAFETY: The selected variant and dispatch remain live until
-            // record_box, including when a slice fails to submit.
-            let launch = unsafe { (ops.select_box)(context, index) };
-            let result = run_box(launch, &submit, compiler::decay);
-            // SAFETY: Update this variant before another box may select it.
-            unsafe { (ops.record_box)(context, index, result) };
-            result
-        },
-        finish: &finish,
-    };
-    Dispatch {
-        usage: locked.usage,
-        buffers: locked.buffers,
-        reads_addresses: locked.reads_addresses,
-        boxes,
+impl Locked {
+    fn run<R>(self, boxes: u32, driver: Driver<'_, R>) -> Outcome {
+        Dispatch {
+            usage: self.usage,
+            buffers: self.buffers,
+            reads_addresses: self.reads_addresses,
+            boxes,
+        }
+        .run(self.pending, self.queued, driver)
     }
-    .run(locked.pending, locked.queued, driver)
 }
 
 use crate::compiler::pipeline::{self, Cache, Create};

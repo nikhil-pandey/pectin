@@ -31,7 +31,7 @@ pub mod compiler {
         cover_job, create_buffer, destroy_buffer, destroy_job, has_room, initialize,
         initialize_iokit, use_user_cache,
     };
-    pub use crate::compute_ffi::run_slice;
+    pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
         append_trace, now_ns, record_render_pass, record_setup, record_shadow_hit,

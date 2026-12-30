@@ -461,8 +461,8 @@ struct cs_scan_source {
 
 struct cs_access {
    const char *name;
-   uint32_t index, sampler;
-   uint8_t op;
+   const unsigned *sampler;
+   uint32_t index, texture_op;
    bool fixed;
 };
 
@@ -479,10 +479,10 @@ _Static_assert(sizeof(struct cs_scan_source) == 32 && _Alignof(struct cs_scan_so
                offsetof(struct cs_scan_source, cursor) == 0 && offsetof(struct cs_scan_source, shader) == 8 &&
                offsetof(struct cs_scan_source, usage) == 16 && offsetof(struct cs_scan_source, shared) == 24 &&
                offsetof(struct cs_scan_source, buffers) == 28, "cs_scan_source");
-_Static_assert(sizeof(struct cs_access) == 24 && _Alignof(struct cs_access) == 8 &&
-               offsetof(struct cs_access, name) == 0 && offsetof(struct cs_access, index) == 8 &&
-               offsetof(struct cs_access, sampler) == 12 && offsetof(struct cs_access, op) == 16 &&
-               offsetof(struct cs_access, fixed) == 17, "cs_access");
+_Static_assert(sizeof(struct cs_access) == 32 && _Alignof(struct cs_access) == 8 &&
+               offsetof(struct cs_access, name) == 0 && offsetof(struct cs_access, sampler) == 8 &&
+               offsetof(struct cs_access, index) == 16 && offsetof(struct cs_access, texture_op) == 20 &&
+               offsetof(struct cs_access, fixed) == 24, "cs_access");
 _Static_assert(sizeof(struct pectin_cs_analysis) == 48 && _Alignof(struct pectin_cs_analysis) == 8 &&
                offsetof(struct pectin_cs_analysis, workgroup) == 0 && offsetof(struct pectin_cs_analysis, template_source) == 8 &&
                offsetof(struct pectin_cs_analysis, divergence_source) == 16 && offsetof(struct pectin_cs_analysis, function) == 24 &&
@@ -501,6 +501,7 @@ cs_next_function(struct cs_scan *scan, bool divergence)
    return &scan->workgroup;
 }
 
+#if 0 /* Rust classifies the raw Mesa operands below. */
 static bool
 cs_next_access(struct cs_scan *scan, struct cs_access *out)
 {
@@ -561,6 +562,49 @@ cs_next_access(struct cs_scan *scan, struct cs_access *out)
       }
       const bool fixed = index && nir_src_is_const(*index);
       *out = (struct cs_access){ .name = name, .op = op, .fixed = fixed,
+                                .index = fixed ? (uint32_t)nir_src_as_uint(*index) : 0 };
+      return true;
+   }
+   return false;
+}
+#endif
+
+/* Keep Mesa cursor and source access here. Rust reads the sampler only
+ * for a sampling operation, before asking the cursor for the next operand. */
+static bool
+cs_next_access(struct cs_scan *scan, struct cs_access *out)
+{
+   _Static_assert(nir_texop_txf == 4 && nir_texop_txf_ms == 5 &&
+                  nir_texop_txs == 8 && nir_texop_query_levels == 11, "Mesa texture operations");
+   nir_instr *instr;
+   while ((instr = scan_next_instruction(&scan->walk))) {
+      if (instr->type == nir_instr_type_tex) {
+         const nir_tex_instr *t = nir_instr_as_tex(instr);
+         *out = (struct cs_access){ .texture_op = t->op, .fixed = true, .index = t->texture_index,
+                                   .sampler = &t->sampler_index };
+         return true;
+      }
+      if (instr->type != nir_instr_type_intrinsic)
+         continue;
+      const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+      const nir_src *index = NULL;
+      switch (in->intrinsic) {
+      case nir_intrinsic_store_ssbo:
+         index = &in->src[1];
+         break;
+      case nir_intrinsic_load_ubo:
+      case nir_intrinsic_load_ssbo:
+      case nir_intrinsic_get_ssbo_size:
+      case nir_intrinsic_ssbo_atomic:
+      case nir_intrinsic_ssbo_atomic_swap:
+      case nir_intrinsic_image_store:
+         index = &in->src[0];
+         break;
+      default:
+         break;
+      }
+      const bool fixed = index && nir_src_is_const(*index);
+      *out = (struct cs_access){ .name = nir_intrinsic_infos[in->intrinsic].name, .fixed = fixed,
                                 .index = fixed ? (uint32_t)nir_src_as_uint(*index) : 0 };
       return true;
    }
@@ -2005,6 +2049,7 @@ tex_byte_span(const struct mfcs_texture *bt)
 
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
+#if 0 /* Compute and render share the Rust client wrapper. */
 static struct mf_bo *
 wrap_bo_ex(struct mf_bo *bo, uint32_t handle, uint32_t va, uint32_t size, bool no_sync, bool no_post_sync)
 {
@@ -2023,6 +2068,7 @@ wrap_bo(struct mf_bo *bo, uint32_t handle, uint32_t va)
 {
    return wrap_bo_ex(bo, handle, va, ~0u, false, false);
 }
+#endif
 
 #ifdef mf_compute_run /* The partial-group fixture interprets each submitted slice. */
 /* Rust owns the slice schedule. The native dispatch and its bindings stay
@@ -2053,7 +2099,7 @@ struct cs_submission {
    struct variant_context cache;
    struct variant *variants[8];
    struct mf_compute_dispatch *dispatch;
-   struct mf_bo *bos, *used_wraps, **used;
+   struct mf_bo *bos;
    struct cs_shadow_ref *shadows;
    char *err;
    size_t err_size;
@@ -2095,6 +2141,7 @@ cs_shadow_hold(void *context, uint32_t index)
    return (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo};
 }
 
+#if 0 /* Rust reads the invalidation identity from the selected texture. */
 static struct pectin_invalidation
 cs_written(void *context, uint32_t index)
 {
@@ -2102,6 +2149,7 @@ cs_written(void *context, uint32_t index)
    const struct mfcs_texture *t = &job->bindings->textures[index];
    return (struct pectin_invalidation){t->handle, t->handle ? t->surface_id : 0};
 }
+#endif
 
 static void
 cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_result total)
@@ -2130,10 +2178,13 @@ cs_finish_step(void *context, uint8_t step, uint32_t index, struct pectin_cs_res
       shadow_ref_release_locked(&job->shadows[index]);
       break;
 #endif
+#if 0 /* Rust owns both temporary useResource arrays. */
    case CS_FREE_BUFFERS:
       free(job->used_wraps);
       free(job->used);
       break;
+#endif
+
 #if 0 /* Rust invalidates each selected writable texture. */
    case CS_INVALIDATE: {
       const struct mfcs_texture *t = &job->bindings->textures[index];
@@ -2165,6 +2216,7 @@ mfcs_log_failure(const char *what)
    logf_("mfcs: FAILED: %s", what);
 }
 
+#if 0 /* Rust projects pending accesses from the live descriptors. */
 static struct pectin_access
 cs_pending_access(void *context, uint8_t step, uint32_t index, bool read_only)
 {
@@ -2176,6 +2228,7 @@ cs_pending_access(void *context, uint8_t step, uint32_t index, bool read_only)
    const struct mfcs_texture *t = &job->bindings->textures[index];
    return (struct pectin_access){t->handle, t->va, 0, t->owned_bo && read_only};
 }
+#endif
 
 static struct pectin_cs_request
 cs_begin_variant(void *context, uint32_t index, const struct variant_key *key)
@@ -2194,10 +2247,24 @@ cs_resources(void *context)
    _Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_TEX_SSBO_BASE == 32 &&
                   SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
    _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
+   _Static_assert(MFCS_PARAM_UBO == 31 && MF_CS_MAX_UBOS == 32 && MF_CS_MAX_SSBOS == 64,
+                  "compute dispatch table lengths");
+   _Static_assert(sizeof(struct mf_compute_dispatch) == 2128 && _Alignof(struct mf_compute_dispatch) == 8 &&
+                  offsetof(struct mf_compute_dispatch, ubo_bo) == 32 && offsetof(struct mf_compute_dispatch, ubo_offset) == 288 &&
+                  offsetof(struct mf_compute_dispatch, ubo_size) == 416 && offsetof(struct mf_compute_dispatch, ssbo_bo) == 544 &&
+                  offsetof(struct mf_compute_dispatch, ssbo_offset) == 1056 && offsetof(struct mf_compute_dispatch, ssbo_size) == 1312 &&
+                  offsetof(struct mf_compute_dispatch, ssbo_readonly_mask) == 1568 &&
+                  offsetof(struct mf_compute_dispatch, textures) == 1576 && offsetof(struct mf_compute_dispatch, num_textures) == 2088 &&
+                  offsetof(struct mf_compute_dispatch, all_x) == 2092 && offsetof(struct mf_compute_dispatch, all_y) == 2096 &&
+                  offsetof(struct mf_compute_dispatch, all_z) == 2100 && offsetof(struct mf_compute_dispatch, used) == 2112 &&
+                  offsetof(struct mf_compute_dispatch, used_count) == 2120 && offsetof(struct mf_compute_dispatch, used_written) == 2124,
+                  "mf_compute_dispatch");
+#if 0 /* Rust initializes the parameter block and V3D descriptor together. */
    memset(g_scratch->map, 0, CS_PARAM_BYTES);
    memset(d, 0, sizeof(*d));
    d->ubo_bo[MFCS_PARAM_UBO] = g_scratch;
    d->ubo_size[MFCS_PARAM_UBO] = CS_PARAM_BYTES;
+#endif
    /* The local dimensions and edge flags can differ across boxes. The
     * validated sampler, swizzle and imageblock fields are common to all. */
    const struct variant *v = job->variants[0];
@@ -2207,9 +2274,12 @@ cs_resources(void *context)
       .samplers = v->key.smp, .swizzles = v->key.tex_swz,
       .units = v->units, .fetches = &v->fetches, .count = v->nunits,
       .written = job->pipeline->usage.buf_write_mask, .width = v->key.ib_w, .height = v->key.ib_h,
+      .writes_addresses = job->pipeline->info.writes_addresses, .logging = g_log != NULL,
+      .dispatch = d, .scratch = g_scratch, .wrappers = job->bos, .error = job->err, .capacity = job->err_size,
    };
 }
 
+#if 0 /* Rust now binds the client buffers, storage textures and useResource list. */
 /* A setBytes slot may have no initialized client handle, and an unbound
  * slot does not supply an offset or size. */
 static struct pectin_cs_buffer_input
@@ -2289,6 +2359,7 @@ cs_bind_used(void *context)
    job->dispatch->used_count = bind->used_count;
    return true;
 }
+#endif
 
 static void
 cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *binding)
@@ -2304,6 +2375,7 @@ cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tm
    rp_sampler_state(tb, binding->state);
 }
 
+#if 0 /* Rust publishes dispatch fields and reads only requested binding dimensions. */
 static bool
 cs_publish(void *context, uint64_t read_only, uint32_t units)
 {
@@ -2344,6 +2416,31 @@ cs_inputs(void *context)
    }
    return in;
 }
+#endif
+
+/* Translation initializes the entire AIR record. Only a dynamic memory
+ * declaration needs access to Mesa's template shared size. */
+static struct pectin_cs_inputs
+cs_inputs(void *context)
+{
+   const struct cs_submission *request = context;
+   const struct mf_air_info *info = &request->pipeline->info;
+   _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
+   _Static_assert(sizeof(struct mfcs_bindings) == 4904 && _Alignof(struct mfcs_bindings) == 8 &&
+                  offsetof(struct mfcs_bindings, buffers) == 0 && offsetof(struct mfcs_bindings, textures) == 1488 &&
+                  offsetof(struct mfcs_bindings, samplers) == 4432 && offsetof(struct mfcs_bindings, imageblock_width) == 4752 &&
+                  offsetof(struct mfcs_bindings, imageblock_height) == 4756 &&
+                  offsetof(struct mfcs_bindings, threadgroup_length) == 4760 &&
+                  offsetof(struct mfcs_bindings, used) == 4888 && offsetof(struct mfcs_bindings, used_count) == 4896,
+                  "mfcs_bindings");
+   return (struct pectin_cs_inputs){
+      .block = {0, 0, info->imageblock_min_w, info->imageblock_min_h,
+                info->imageblock_pixel_bytes, info->imageblock_shared_base, info->tile_rt_mask},
+      .shared = info->tg_buffer_mask ? request->pipeline->tmpl->info.shared_size : 0,
+      .mask = info->tg_buffer_mask, .required = info->tg_buffer_size, .inline_count = &info->inline_sampler_count,
+      .dimensions = info->texture_dim, .bits = info->inline_sampler_bits,
+   };
+}
 
 static struct pectin_cs_locked
 cs_lock(void *context, const struct pectin_cs_plan *plan)
@@ -2383,17 +2480,14 @@ mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const u
       .err = err, .err_size = err_size,
    };
    struct shadow_request request = {.compute = shadows, .err = err, .err_size = err_size};
-   static const struct pectin_cs_operations ops = {
-      .buffer = cs_buffer, .bind_buffer = cs_bind_buffer,
-      .bind_used = cs_bind_used,
-      .publish = cs_publish, .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
+   static const struct pectin_cs_launch_ops ops = {
+      .select_box = cs_select_box, .record_box = cs_record_box, .finish = cs_finish_step,
    };
    struct pectin_pass_diagnostic reason = {0};
-   const bool complete = pectin_cs_dispatch(usage, usage ? p->name : NULL, tgs, tpg, grid, &job,
+   const bool complete = pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
                                             cs_inputs, _mesa_half_to_float,
-                                            cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops, cs_bind_storage,
-                                            &rp_pending_ops, cs_pending_access,
-                                            cs_shadow_hold, cs_written, cs_resources, &request, &shadow_ops,
+                                            cs_lock, cs_unlock, &ops, cs_begin_variant, &cs_cache_ops,
+                                            &rp_pending_ops, cs_shadow_hold, cs_resources, &request, &shadow_ops,
                                             cs_bind_unit, &reason);
    if (reason.text[0])
       snprintf(err, err_size, "%s: %s", usage ? p->name : "mfcs", reason.text);

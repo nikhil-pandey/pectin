@@ -171,10 +171,10 @@ unsafe extern "C" fn pectin_lower_texture<'a>(load: &Load<'a>) -> Read<'a> {
 }
 
 // The first compiled variant supplies one unit table for the whole dispatch.
-// Hold raw pointers while native callbacks bind scratch and the client buffers.
+// Keep all native pointers unborrowed between individual bindings and submissions.
 #[repr(C)]
 pub(crate) struct ComputeResources {
-    words: *mut [u32; crate::pass::params::COMPUTE_WORDS],
+    pub(crate) words: *mut [u32; crate::pass::params::COMPUTE_WORDS],
     grid: *const [u32; 3],
     textures: *const [MaybeUninit<Texture>; SLOTS],
     buffers: *const [MaybeUninit<Buffer>; BUFFERS],
@@ -186,32 +186,47 @@ pub(crate) struct ComputeResources {
     written: u32,
     width: u16,
     height: u16,
+    pub(crate) writes_addresses: bool,
+    pub(crate) logging: bool,
+    pub(crate) dispatch: *mut pectin_graphics_v3d::compiler::ComputeDispatch,
+    pub(crate) scratch: *mut pectin_graphics_layout::transfer::Buffer,
+    pub(crate) wrappers: *mut pectin_graphics_layout::transfer::Buffer,
+    pub(crate) error: *mut core::ffi::c_char,
+    pub(crate) capacity: usize,
 }
 
 const _: () = {
     use core::mem::offset_of;
     type R = ComputeResources;
-    assert!(size_of::<R>() == 80 && align_of::<R>() == 8);
+    assert!(size_of::<R>() == 120 && align_of::<R>() == 8);
     assert!(offset_of!(R, words) == 0 && offset_of!(R, grid) == 8);
     assert!(offset_of!(R, textures) == 16 && offset_of!(R, buffers) == 24);
     assert!(offset_of!(R, samplers) == 32 && offset_of!(R, swizzles) == 40);
     assert!(offset_of!(R, units) == 48 && offset_of!(R, fetches) == 56);
     assert!(offset_of!(R, count) == 64 && offset_of!(R, written) == 68);
     assert!(offset_of!(R, width) == 72 && offset_of!(R, height) == 74);
+    assert!(offset_of!(R, writes_addresses) == 76 && offset_of!(R, logging) == 77);
+    assert!(offset_of!(R, dispatch) == 80 && offset_of!(R, scratch) == 88);
+    assert!(offset_of!(R, wrappers) == 96 && offset_of!(R, error) == 104);
+    assert!(offset_of!(R, capacity) == 112);
 };
 
 impl ComputeResources {
     /// # Safety
-    /// Use a validated, bound storage slot in the live, immutable texture table.
-    pub(crate) unsafe fn storage_span(&self, index: u32) -> u32 {
-        // SAFETY: Storage bindings select only fully initialized descriptors.
-        unsafe { (*self.textures)[index as usize].assume_init_ref() }.source_span()
-    }
-
-    /// # Safety
-    /// Supply the zeroed, exclusive mapped parameter block and immutable
-    /// grid and texture table. Every selected descriptor is initialized.
+    /// Supply the exclusive mapped parameter block and dispatch descriptor,
+    /// immutable grid and texture table. Every selected descriptor is initialized.
     pub(crate) unsafe fn upload(&mut self, used: u32) {
+        const BYTES: u32 = (crate::pass::params::COMPUTE_WORDS * size_of::<u32>()) as u32;
+        // SAFETY: Clear the reserved prefix of the 64 KiB mapping and all
+        // dispatch slots only after every required variant is ready.
+        unsafe {
+            self.words.write_bytes(0, 1);
+            pectin_graphics_v3d::compiler::ComputeDispatch::initialize(
+                self.dispatch,
+                self.scratch,
+                BYTES,
+            );
+        }
         // SAFETY: The caller lends only the reserved parameter words. The
         // mutable borrow ends before the driver writes any adjacent scratch.
         unsafe {

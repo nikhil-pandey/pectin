@@ -436,7 +436,7 @@ pub struct Texture {
     pub(crate) level_pitch: [u32; MAX_LEVELS],
     pub(crate) generation: u64,
     pub(crate) gpu_clean: u8,
-    no_post_sync: u8,
+    pub(crate) no_post_sync: u8,
     pub(crate) owned_bo: u8,
     pub(crate) surface_id: u32,
 }

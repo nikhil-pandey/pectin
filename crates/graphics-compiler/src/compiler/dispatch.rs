@@ -13,13 +13,13 @@ const TEXTURE_BASE: u32 = 32;
 const MAX_UNITS: usize = 16; // MF_CS_MAX_TEXTURES
 
 // A declared slot can contain only setBytes data, a client allocation or
-// neither. The native reader projects just the initialized fields.
+// neither. The descriptor reader projects only initialized fields.
 #[repr(C)]
 pub(crate) struct Buffer {
-    bytes: u32,
-    offset: u32,
-    size: u32,
-    client: bool,
+    pub(crate) bytes: u32,
+    pub(crate) offset: u32,
+    pub(crate) size: u32,
+    pub(crate) client: bool,
 }
 
 const _: () = {
@@ -39,12 +39,12 @@ pub(crate) enum Outcome {
 pub(crate) struct Driver<'a, Resources> {
     pub prepare: &'a mut dyn FnMut(Preparation, u32, bool) -> bool,
     pub params: &'a dyn Fn(u32) -> (u32, Resources),
-    pub buffer: &'a dyn Fn(u32) -> Buffer,
-    pub bind_buffer: &'a dyn Fn(u32, BufferBinding),
+    pub buffer: &'a dyn Fn(&Resources, u32) -> Buffer,
+    pub bind_buffer: &'a dyn Fn(&Resources, u32, BufferBinding),
     pub bind_storage: &'a dyn Fn(&Resources, u32),
-    pub bind_used: &'a dyn Fn() -> bool,
+    pub bind_used: &'a dyn Fn(&Resources) -> bool,
     pub bind_units: &'a dyn Fn(&Resources, u32, u32, &mut u32) -> bool,
-    pub publish: &'a dyn Fn(u64, u32) -> bool,
+    pub publish: &'a dyn Fn(&Resources, u64, u32) -> bool,
     pub run_box: &'a dyn Fn(u32) -> RunResult,
     pub finish: &'a dyn Fn(SubmitStep, u32, RunResult),
 }
@@ -75,9 +75,9 @@ impl Dispatch {
         let mut read_only = 0;
         let mut shadows = 0;
         let ready = self.bind_storage(&driver, &resources, storage, &mut read_only)
-            && (!self.reads_addresses || (driver.bind_used)())
+            && (!self.reads_addresses || (driver.bind_used)(&resources))
             && (driver.bind_units)(&resources, units, used, &mut shadows);
-        let logging = (driver.publish)(read_only, if ready { units } else { 0 });
+        let logging = (driver.publish)(&resources, read_only, if ready { units } else { 0 });
 
         // A failed binding can own a prefix of the texture copies or just
         // one of the two allocations for indirectly accessed buffers.
@@ -111,7 +111,7 @@ impl Dispatch {
             if self.buffers & bit == 0 {
                 continue;
             }
-            let input = (driver.buffer)(index);
+            let input = (driver.buffer)(resources, index);
             let binding = scratch.bind(
                 input.bytes,
                 input.client,
@@ -127,7 +127,7 @@ impl Dispatch {
             if !failed && !matches!(binding.action, BufferAction::Client) {
                 *read_only |= u64::from(bit);
             }
-            (driver.bind_buffer)(index, binding);
+            (driver.bind_buffer)(resources, index, binding);
             if failed {
                 return false;
             }

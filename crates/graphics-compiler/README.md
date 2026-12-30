@@ -19,10 +19,17 @@ and reads the resulting shared size before placing threadgroup buffers. V3D take
 Rust on both success and failure. Only successfully compiled records own a pipeline to retire. The variant
 and partial-group fixtures use the comparison archive to intercept compilation and inspect the shader.
 
-Binding starts after all boxes compile. The first variant supplies the common sampler and texture fields.
-Rust computes byte spans only for storage bindings. A query-only texture contributes dimensions to the
-parameter block. The timing estimate uses a fused multiply-add on ARM64 and separate operations on Intel
-to match the native slice schedule.
+The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. It reads the sampler
+index only for sampling instructions. A query-only texture contributes dimensions to the parameter block.
+Only storage textures need byte spans.
+
+[Binding](src/compiler_ffi/bindings.rs) starts after all boxes compile. The first variant supplies the
+common sampler and texture fields. Rust clears the parameter area and initializes the
+[V3D dispatch](../graphics-v3d/src/compute_ffi.rs) under the compiler lock. A nonempty `setBytes` upload
+uses scratch without reading a client handle. Missing read slots share the first cleared range. Both
+temporary `useResource` arrays stay live through the last slice and shadow release. Even a partial
+allocation follows the same cleanup order. The timing estimate uses a fused multiply-add on ARM64 and
+separate operations on Intel to match the native slice schedule.
 
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
 and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its

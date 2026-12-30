@@ -18,7 +18,7 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
 #[repr(C)]
-struct Dispatch {
+pub struct Dispatch {
     pipeline: *const ComputePipeline,
     count: [u32; 3],
     base: [u32; 3],
@@ -43,6 +43,8 @@ const _: () = {
     assert!(size_of::<Dispatch>() == 2128 && align_of::<Dispatch>() == 8);
     assert!(offset_of!(Dispatch, count) == 8 && offset_of!(Dispatch, base) == 20);
     assert!(offset_of!(Dispatch, ubo_bo) == 32 && offset_of!(Dispatch, ssbo_bo) == 544);
+    assert!(offset_of!(Dispatch, ubo_offset) == 288 && offset_of!(Dispatch, ubo_size) == 416);
+    assert!(offset_of!(Dispatch, ssbo_offset) == 1056 && offset_of!(Dispatch, ssbo_size) == 1312);
     assert!(offset_of!(Dispatch, ssbo_readonly_mask) == 1568);
     assert!(offset_of!(Dispatch, textures) == 1576);
     assert!(offset_of!(Dispatch, num_textures) == 2088 && offset_of!(Dispatch, all) == 2092);
@@ -50,6 +52,50 @@ const _: () = {
     assert!(offset_of!(Dispatch, used_count) == 2120 && offset_of!(Dispatch, used_written) == 2124);
     assert!(size_of::<Program>() == 40 && offset_of!(Program, exact_batches) == 34);
 };
+
+// The compiler owns this record until submission. Keep the checked native
+// layout here with the reader instead of duplicating it in the compiler.
+#[cfg(not(test))]
+impl Dispatch {
+    /// # Safety
+    /// Supply an exclusive, aligned writable dispatch and the retained
+    /// parameter BO. No active slice may still use the prior bindings.
+    pub unsafe fn initialize(output: *mut Self, params: *mut Buffer, size: u32) {
+        // SAFETY: Dispatch consists solely of integers, flags and pointers,
+        // including all texture slots. Zero is valid for each field.
+        unsafe {
+            output.write_bytes(0, 1);
+            (*output).ubo_bo[31] = params;
+            (*output).ubo_size[31] = size;
+        }
+    }
+
+    /// Metal constant and device buffers share a slot in the two tables.
+    pub fn bind_buffer(&mut self, index: usize, bo: *mut Buffer, offset: u32, size: u32) {
+        self.ubo_bo[index] = bo;
+        self.ubo_offset[index] = offset;
+        self.ubo_size[index] = size;
+        self.bind_storage(index, bo, offset, size);
+    }
+
+    pub fn bind_storage(&mut self, index: usize, bo: *mut Buffer, offset: u32, size: u32) {
+        self.ssbo_bo[index] = bo;
+        self.ssbo_offset[index] = offset;
+        self.ssbo_size[index] = size;
+    }
+
+    pub fn bind_used(&mut self, buffers: *const *mut Buffer, written: bool, count: u32) {
+        self.used = buffers;
+        self.used_written = written;
+        self.used_count = count;
+    }
+
+    pub fn publish(&mut self, read_only: u64, textures: u32, groups: [u32; 3]) {
+        self.ssbo_readonly_mask = read_only;
+        self.num_textures = textures;
+        self.all = groups;
+    }
+}
 
 // SAFETY: Signatures from mfv3d_job_abi.c, Mesa 26.3.2 v3d_util.h and stdio.h.
 // Program borrows immutable compiler-owned uniform arrays for one dispatch.

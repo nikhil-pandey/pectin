@@ -32,7 +32,7 @@ pub struct WorkgroupBox {
 #[derive(Default)]
 pub struct Plan {
     whole: Dimensions,
-    groups: Dimensions,
+    pub(crate) groups: Dimensions,
     grid: Dimensions,
     pub(crate) count: u32,
     boxes: [WorkgroupBox; 8],
@@ -371,14 +371,15 @@ fn aligned(bytes: u32) -> u32 {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct ImageBlock {
-    width: u32,
-    height: u32,
+    pub(crate) width: u32,
+    pub(crate) height: u32,
     min_width: u32,
     min_height: u32,
-    pixel_bytes: u32,
+    pub(crate) pixel_bytes: u32,
     base: u32,
-    tile: u32,
+    pub(crate) tile: u32,
 }
 
 #[repr(u32)]
@@ -510,8 +511,7 @@ pub(crate) struct Usage {
     bar_if_phi: bool,
 }
 
-// Native adapter identifies Mesa operations with resource operands. Other
-// intrinsics use Mesa's spelling, including target-specific shared operations.
+// Mesa supplies the texture opcode or the intrinsic name and any fixed index.
 #[repr(u8)]
 pub(crate) enum Access {
     Query,
@@ -523,6 +523,38 @@ pub(crate) enum Access {
     Local,
     Subgroup,
     Other,
+}
+
+impl Access {
+    // Mesa 26.3.2 nir_texop, checked in cs_next_access.
+    pub(crate) fn texture(op: u32) -> Self {
+        match op {
+            8 | 11 => Self::Query,
+            4 | 5 => Self::Fetch,
+            _ => Self::Sample,
+        }
+    }
+
+    pub(crate) fn intrinsic(name: &[u8]) -> Self {
+        match name {
+            b"load_ubo" | b"load_ssbo" | b"get_ssbo_size" => Self::BufferRead,
+            b"store_ssbo" | b"ssbo_atomic" | b"ssbo_atomic_swap" => Self::BufferWrite,
+            b"image_store" => Self::ImageStore,
+            b"load_local_invocation_id"
+            | b"load_local_invocation_index"
+            | b"load_workgroup_id"
+            | b"load_num_workgroups"
+            | b"load_workgroup_size"
+            | b"barrier"
+            | b"load_shared"
+            | b"store_shared" => Self::Local,
+            b"load_subgroup_id"
+            | b"load_num_subgroups"
+            | b"load_subgroup_invocation"
+            | b"load_subgroup_size" => Self::Subgroup,
+            _ => Self::Other,
+        }
+    }
 }
 
 #[repr(u8)]
@@ -669,7 +701,7 @@ pub(crate) struct Scratch {
 }
 
 #[repr(u32)]
-enum BufferAction {
+pub(crate) enum BufferAction {
     Client,
     Copy,
     Clear,
@@ -680,9 +712,9 @@ enum BufferAction {
 
 #[repr(C)]
 pub(crate) struct BufferBinding {
-    action: BufferAction,
-    offset: u32,
-    size: u32,
+    pub(crate) action: BufferAction,
+    pub(crate) offset: u32,
+    pub(crate) size: u32,
 }
 
 impl Scratch {

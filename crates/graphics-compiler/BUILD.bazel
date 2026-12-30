@@ -29,6 +29,7 @@ COMPILER_SRCS = [
     "src/compiler/prepare.rs",
     "src/compiler/variant.rs",
     "src/compiler_ffi.rs",
+    "src/compiler_ffi/bindings.rs",
     "src/compiler_ffi/cache.rs",
     "src/lib.rs",
     "src/pass.rs",

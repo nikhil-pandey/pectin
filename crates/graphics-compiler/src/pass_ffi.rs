@@ -360,14 +360,14 @@ use core::mem::offset_of;
 #[repr(C)]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
-    va: u32,
-    offset: u32,
-    size: u32,
-    bytes: *const c_void,
-    bytes_len: u32,
+    pub(crate) va: u32,
+    pub(crate) offset: u32,
+    pub(crate) size: u32,
+    pub(crate) bytes: *const c_void,
+    pub(crate) bytes_len: u32,
     attr_stride: u32,
     surface_id: u32,
-    owned_bo: u8,
+    pub(crate) owned_bo: u8,
     contents: *const c_void,
 }
 

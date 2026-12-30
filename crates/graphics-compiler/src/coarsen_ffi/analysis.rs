@@ -25,9 +25,9 @@ struct Source {
 #[repr(C)]
 struct Operand {
     name: *const c_char,
+    sampler: *const u32,
     index: u32,
-    sampler: u32,
-    access: Access,
+    texture_op: u32,
     fixed: bool,
 }
 
@@ -46,10 +46,10 @@ const _: () = {
     assert!(offset_of!(Source, cursor) == 0 && offset_of!(Source, shader) == 8);
     assert!(offset_of!(Source, usage) == 16 && offset_of!(Source, shared) == 24);
     assert!(offset_of!(Source, buffers) == 28);
-    assert!(size_of::<Operand>() == 24 && align_of::<Operand>() == 8);
-    assert!(offset_of!(Operand, name) == 0 && offset_of!(Operand, index) == 8);
-    assert!(offset_of!(Operand, sampler) == 12 && offset_of!(Operand, access) == 16);
-    assert!(offset_of!(Operand, fixed) == 17);
+    assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
+    assert!(offset_of!(Operand, name) == 0 && offset_of!(Operand, sampler) == 8);
+    assert!(offset_of!(Operand, index) == 16 && offset_of!(Operand, texture_op) == 20);
+    assert!(offset_of!(Operand, fixed) == 24);
     assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, template_source) == 8);
     assert!(offset_of!(Ops, divergence_source) == 16 && offset_of!(Ops, function) == 24);
@@ -90,7 +90,7 @@ impl Ops {
             // SAFETY: The native cursor reads one function in instruction
             // order and initializes a complete operand on success.
             while unsafe { (self.access)(source.cursor, &mut operand) } {
-                // SAFETY: The tag comes from the native access enum.
+                // SAFETY: The cursor filled all fields of the projected operand.
                 let op = unsafe { operand.assume_init_read() };
                 let name = if op.name.is_null() {
                     &[][..]
@@ -98,7 +98,19 @@ impl Ops {
                     // SAFETY: Mesa exposes static NUL-terminated names.
                     unsafe { CStr::from_ptr(op.name) }.to_bytes()
                 };
-                usage.track(op.access, op.fixed.then_some(op.index), op.sampler, name);
+                let access = if op.sampler.is_null() {
+                    Access::intrinsic(name)
+                } else {
+                    Access::texture(op.texture_op)
+                };
+                let sampler = if matches!(access, Access::Sample) {
+                    // SAFETY: Only a sampling instruction requires this initialized
+                    // field. The immutable shader stays live through the scan.
+                    unsafe { *op.sampler }
+                } else {
+                    0
+                };
+                usage.track(access, op.fixed.then_some(op.index), sampler, name);
             }
         }
         let in_loop = usage.bar_in_loop;

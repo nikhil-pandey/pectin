@@ -1,7 +1,7 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
 use super::{CacheStep, NextVariant, Plan, VariantKey, cache};
-use super::{JobView, Launch, Locked, Operations, Outcome, Size, Submit, Usage, compiler, variant};
+use super::{JobView, Launch, Locked, Outcome, Size, Submit, Usage, compiler, variant};
 use crate::compiler::Access;
 use crate::compiler::pipeline;
 use crate::compiler::variant::{Step, Variant};
@@ -107,8 +107,29 @@ unsafe extern "C" fn pectin_cs_run(
     )
 }
 
+#[repr(C)]
+struct Operations {
+    buffer: unsafe extern "C" fn(*mut c_void, u32) -> compiler::dispatch::Buffer,
+    bind_buffer: unsafe extern "C" fn(*mut c_void, u32, compiler::BufferBinding),
+    bind_used: unsafe extern "C" fn(*mut c_void) -> bool,
+    publish: unsafe extern "C" fn(*mut c_void, u64, u32) -> bool,
+    select_box: unsafe extern "C" fn(*mut c_void, u32) -> Launch,
+    record_box: unsafe extern "C" fn(*mut c_void, u32, compiler::RunResult),
+    finish: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, compiler::RunResult),
+}
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Operations>() == 56 && align_of::<Operations>() == 8);
+    assert!(offset_of!(Operations, buffer) == 0 && offset_of!(Operations, bind_buffer) == 8);
+    assert!(offset_of!(Operations, bind_used) == 16);
+    assert!(offset_of!(Operations, publish) == 24 && offset_of!(Operations, select_box) == 32);
+    assert!(offset_of!(Operations, record_box) == 40 && offset_of!(Operations, finish) == 48);
+};
+
 /// # Safety
-/// Supply an exclusive context and live operations as for dispatch_locked.
+/// Supply an exclusive context and live synchronous fixture operations.
+/// All selected slots and box launches remain live through their matching callbacks.
 // SAFETY: Sole implementation of the comparison ABI in mfcs_dispatch.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_cs_dispatch_locked(
@@ -136,28 +157,41 @@ unsafe extern "C" fn pectin_cs_dispatch_locked(
     // SAFETY: Callbacks use the live comparison context. The view slot
     // is initialized, exclusive and borrowed only during the callback.
     unsafe {
-        super::dispatch_locked(
-            locked,
+        locked.run(
             boxes,
-            (context, ops),
-            (
-                |step, index, read| prepare(context, step, index, read),
-                |step, index, result| (ops.finish)(context, step, index, result),
-                |launch: &Launch, slice| submit_slice(launch, slice),
-            ),
-            |used| (params(context, used), ()),
-            |(), index| storage(context, index),
-            |(), count, used, shadows| {
-                super::bind_units(
-                    count,
-                    shadows,
-                    |unit| {
-                        let mut output = JobView::default();
-                        let mips = view(context, unit, used, &mut output);
-                        Some((output, mips, ()))
-                    },
-                    |unit, slot, acquire, levels, ()| bind(context, unit, slot, acquire, levels),
-                )
+            super::Driver {
+                prepare: &mut |step, index, read| prepare(context, step, index, read),
+                params: &|used| (params(context, used), ()),
+                buffer: &|(), index| (ops.buffer)(context, index),
+                bind_buffer: &|(), index, binding| (ops.bind_buffer)(context, index, binding),
+                bind_storage: &|(), index| storage(context, index),
+                bind_used: &|()| (ops.bind_used)(context),
+                bind_units: &|(), count, used, shadows| {
+                    super::bind_units(
+                        count,
+                        shadows,
+                        |unit| {
+                            let mut output = JobView::default();
+                            let mips = view(context, unit, used, &mut output);
+                            Some((output, mips, ()))
+                        },
+                        |unit, slot, acquire, levels, ()| {
+                            bind(context, unit, slot, acquire, levels)
+                        },
+                    )
+                },
+                publish: &|(), mask, units| (ops.publish)(context, mask, units),
+                run_box: &|index| {
+                    let launch = (ops.select_box)(context, index);
+                    let result = super::run_box(
+                        launch,
+                        |job, slice| submit_slice(job, slice),
+                        compiler::decay,
+                    );
+                    (ops.record_box)(context, index, result);
+                    result
+                },
+                finish: &|step, index, result| (ops.finish)(context, step, index, result),
             },
         )
     }
