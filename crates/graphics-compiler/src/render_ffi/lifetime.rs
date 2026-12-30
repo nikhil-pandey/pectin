@@ -17,6 +17,7 @@ use crate::schedule_ffi::{Job, Queue};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
+use core::sync::atomic::{AtomicU32, Ordering};
 
 type Pipeline = *mut c_void;
 type Entry = *mut c_void;
@@ -85,10 +86,13 @@ struct Retired {
     pipeline: *mut c_void,
 }
 
-#[repr(C)]
-struct Settings {
-    setting: i32,
-    configured: u32,
+// The public setter publishes a scalar limit independently of the queue.
+static THREAD_LIMIT: AtomicU32 = AtomicU32::new(0);
+
+// SAFETY: Sole process-wide compiler limit setter from mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_set_compile_threads(limit: u32) {
+    THREAD_LIMIT.store(limit, Ordering::Relaxed);
 }
 
 #[repr(C)]
@@ -97,7 +101,6 @@ pub(super) struct Jobs {
     threads: *mut u32,
     pub(super) lock: unsafe extern "C" fn() -> u32,
     pub(super) unlock: unsafe extern "C" fn(bool),
-    settings: unsafe extern "C" fn() -> Settings,
     active: unsafe extern "C" fn() -> i32,
     start: unsafe extern "C" fn() -> bool,
     allocate: unsafe extern "C" fn(Pipeline) -> *mut Job,
@@ -143,16 +146,15 @@ struct Creation {
 }
 
 const _: () = {
-    assert!(size_of::<Settings>() == 8 && offset_of!(Settings, configured) == 4);
-    assert!(size_of::<Jobs>() == 128 && align_of::<Jobs>() == 8);
+    assert!(size_of::<Jobs>() == 120 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, queue) == 0 && offset_of!(Jobs, threads) == 8);
     assert!(offset_of!(Jobs, lock) == 16 && offset_of!(Jobs, unlock) == 24);
-    assert!(offset_of!(Jobs, settings) == 32 && offset_of!(Jobs, active) == 40);
-    assert!(offset_of!(Jobs, start) == 48 && offset_of!(Jobs, allocate) == 56);
-    assert!(offset_of!(Jobs, allocate_variant) == 64 && offset_of!(Jobs, pipeline) == 72);
-    assert!(offset_of!(Jobs, log) == 80 && offset_of!(Jobs, free) == 88);
-    assert!(offset_of!(Jobs, variant) == 96 && offset_of!(Jobs, notify) == 104);
-    assert!(offset_of!(Jobs, lock_refs) == 112 && offset_of!(Jobs, unlock_refs) == 120);
+    assert!(offset_of!(Jobs, active) == 32);
+    assert!(offset_of!(Jobs, start) == 40 && offset_of!(Jobs, allocate) == 48);
+    assert!(offset_of!(Jobs, allocate_variant) == 56 && offset_of!(Jobs, pipeline) == 64);
+    assert!(offset_of!(Jobs, log) == 72 && offset_of!(Jobs, free) == 80);
+    assert!(offset_of!(Jobs, variant) == 88 && offset_of!(Jobs, notify) == 96);
+    assert!(offset_of!(Jobs, lock_refs) == 104 && offset_of!(Jobs, unlock_refs) == 112);
     assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
     assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
     assert!(offset_of!(Retired, pipeline) == 16);
@@ -383,9 +385,10 @@ impl Jobs {
             unsafe { &mut *self.threads },
             idle,
             || {
-                // SAFETY: Read the setting only if there is no idle worker.
-                let config = unsafe { (self.settings)() };
-                schedule::thread_limit(config.setting, config.configured, || {
+                // Only a queue with no idle worker needs a fresh limit.
+                let setting = super::integer_setting(c"MFRP_COMPILE_THREADS").unwrap_or(0);
+                let configured = THREAD_LIMIT.load(Ordering::Relaxed);
+                schedule::thread_limit(setting, configured, || {
                     // SAFETY: The native CPU query borrows no queue state.
                     unsafe { (self.active)() }
                 })

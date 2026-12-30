@@ -258,10 +258,6 @@ void pectin_release_key(struct pectin_pipeline_key key);
  * null. Cancellation detaches the whole queue before locking any pipeline.
  * The registry lock protects next and key. Read other published fields
  * under the corresponding pipeline lock. */
-struct pectin_worker_settings {
-   int32_t setting;
-   uint32_t configured;
-};
 struct pectin_pipeline_fields {
    struct mfrp_pipeline **next;
    struct pectin_pipeline_key *key;
@@ -293,7 +289,6 @@ struct pectin_pipeline_jobs {
    uint32_t *threads;
    uint32_t (*lock)(void);
    void (*unlock)(bool signal);
-   struct pectin_worker_settings (*settings)(void);
    int32_t (*active)(void);
    bool (*start)(void);
    struct rp_job *(*allocate)(struct mfrp_pipeline *);
@@ -306,20 +301,18 @@ struct pectin_pipeline_jobs {
    struct pectin_pipeline_refs *(*lock_refs)(struct mfrp_pipeline *, uint8_t *translation);
    void (*unlock_refs)(struct mfrp_pipeline *);
 };
-_Static_assert(sizeof(struct pectin_worker_settings) == 8 && offsetof(struct pectin_worker_settings, configured) == 4,
-               "pectin_worker_settings");
-_Static_assert(sizeof(struct pectin_pipeline_jobs) == 128 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
+_Static_assert(sizeof(struct pectin_pipeline_jobs) == 120 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
                offsetof(struct pectin_pipeline_jobs, queue) == 0 && offsetof(struct pectin_pipeline_jobs, threads) == 8 &&
                offsetof(struct pectin_pipeline_jobs, lock) == 16 && offsetof(struct pectin_pipeline_jobs, unlock) == 24 &&
-               offsetof(struct pectin_pipeline_jobs, settings) == 32 && offsetof(struct pectin_pipeline_jobs, active) == 40 &&
-               offsetof(struct pectin_pipeline_jobs, start) == 48 && offsetof(struct pectin_pipeline_jobs, allocate) == 56 &&
-               offsetof(struct pectin_pipeline_jobs, allocate_variant) == 64 &&
-               offsetof(struct pectin_pipeline_jobs, pipeline) == 72 &&
-               offsetof(struct pectin_pipeline_jobs, log) == 80 && offsetof(struct pectin_pipeline_jobs, free) == 88 &&
-               offsetof(struct pectin_pipeline_jobs, variant) == 96 &&
-               offsetof(struct pectin_pipeline_jobs, notify) == 104 &&
-               offsetof(struct pectin_pipeline_jobs, lock_refs) == 112 &&
-               offsetof(struct pectin_pipeline_jobs, unlock_refs) == 120, "pectin_pipeline_jobs");
+               offsetof(struct pectin_pipeline_jobs, active) == 32 &&
+               offsetof(struct pectin_pipeline_jobs, start) == 40 && offsetof(struct pectin_pipeline_jobs, allocate) == 48 &&
+               offsetof(struct pectin_pipeline_jobs, allocate_variant) == 56 &&
+               offsetof(struct pectin_pipeline_jobs, pipeline) == 64 &&
+               offsetof(struct pectin_pipeline_jobs, log) == 72 && offsetof(struct pectin_pipeline_jobs, free) == 80 &&
+               offsetof(struct pectin_pipeline_jobs, variant) == 88 &&
+               offsetof(struct pectin_pipeline_jobs, notify) == 96 &&
+               offsetof(struct pectin_pipeline_jobs, lock_refs) == 104 &&
+               offsetof(struct pectin_pipeline_jobs, unlock_refs) == 112, "pectin_pipeline_jobs");
 
 /* The pipeline lock lends the reference counts exclusively through unlock.
  * The registry pins its list and immutable keys. Lock the device only after

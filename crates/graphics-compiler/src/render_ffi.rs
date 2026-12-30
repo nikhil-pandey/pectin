@@ -283,9 +283,24 @@ unsafe extern "C" fn pectin_render_want(
     specialization::want(wanted, versions, key)
 }
 
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use render::{Constants, KeyStage, PipelineState};
+
+// SAFETY: Both functions are declared in stdlib.h. Keep the platform's
+// integer parsing, including whitespace, signs and non-numeric strings.
+unsafe extern "C" {
+    fn getenv(name: *const c_char) -> *const c_char;
+    fn atoi(value: *const c_char) -> c_int;
+}
+
+fn integer_setting(name: &CStr) -> Option<i32> {
+    // SAFETY: Read the terminated value immediately, before any other lookup.
+    unsafe {
+        let value = getenv(name.as_ptr());
+        (!value.is_null()).then(|| atoi(value))
+    }
+}
 
 /// # Safety
 /// Lend an initialized mask and disjoint output table. For each selected

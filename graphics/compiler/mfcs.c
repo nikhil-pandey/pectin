@@ -2978,9 +2978,11 @@ rp_constants(const struct mfcs_constants *in, struct mf_air_constants *out)
 /* deferred pipelines with the same description (mfrp_pipeline_desc.defer_translation) */
 static pthread_mutex_t g_rp_share_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct mfrp_pipeline *g_rp_share;
-/* counters (mfrp_debug_counts) and the compile thread limit (mfrp_set_compile_threads) */
+/* Counters exposed by mfrp_debug_counts. */
 static uint64_t g_rp_ntranslations, g_rp_ncompiles;
+#if 0 /* The Rust scheduler owns the per-process compile thread limit. */
 static unsigned g_rp_thread_limit;
+#endif
 
 /* Store the translated stage pair without pointers or descriptor addresses. */
 struct rp_disk_pair {
@@ -4832,12 +4834,14 @@ rp_compile_threads(void)
 }
 #endif
 
+#if 0 /* Retain the previous compile limit interface for upstream comparison. */
 static struct pectin_worker_settings
 rp_worker_settings(void)
 {
    const char *e = getenv("MFRP_COMPILE_THREADS");
    return (struct pectin_worker_settings){e && *e ? atoi(e) : 0, g_rp_thread_limit};
 }
+#endif
 
 #if 0 /* Rust owns pop, wait, scratch reuse and release for the worker lifetime. */
 static void *
@@ -5304,11 +5308,13 @@ static const struct pectin_creation_ops rp_creation_ops = {
    .source = rp_create_source, .templates = &rp_template_ops,
 };
 
+#if 0 /* Retain the previous compile limit interface for upstream comparison. */
 void
 mfrp_set_compile_threads(unsigned n)
 {
    g_rp_thread_limit = n;
 }
+#endif
 
 #if 0 /* Rust detaches the queue and applies cancellation under the pipeline lock. */
 static uint8_t
@@ -5357,7 +5363,7 @@ rp_notify_compiled(struct mfrp_pipeline *p)
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
-   .settings = rp_worker_settings, .active = rp_active_cpus, .start = rp_start_compile_worker,
+   .active = rp_active_cpus, .start = rp_start_compile_worker,
    .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant, .pipeline = rp_pipeline_fields,
    .log = rp_no_compile_thread, .free = rp_free_job,
    .variant = rp_variant_fields, .notify = rp_notify_compiled,
