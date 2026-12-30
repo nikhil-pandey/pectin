@@ -5798,7 +5798,12 @@ static void rv_event_signal(PectinV3DEvent *e, uint64_t v, BOOL onlyRaise) {
         __atomic_store_n(p, v, __ATOMIC_RELEASE);
     }
     os_sync_wake_by_address_all((void *)p, sizeof(uint64_t), e->_shared ? PECTIN_SYNC_WAKE_SHARED : PECTIN_SYNC_WAKE_NONE);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (gEvListen) rv_ev_fire(e);
+#else
+    // The list can change on another queue. Even the empty check needs gEvLock.
+    rv_ev_fire(e);
+#endif
 }
 /* A shared event over a page: a new one (port 0) or the page of another process's event */
 static BOOL rv_event_make_shared(PectinV3DEvent *e, mach_port_t port) {

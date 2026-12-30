@@ -466,6 +466,10 @@ the lock again after an empty scan or parked wait. The runner drains its autorel
 then detaches a finished buffer before sending completion messages and releasing both references. Deferred
 and immediate parallel passes use the same replay implementation.
 
+Signaling an event now enters the same locked scan even when the listener list is empty. The former
+unlocked read of the list head could race with registration or removal on another queue. The signal still
+updates the atomic event value and wakes address waiters before scanning. Delivery runs outside the lock.
+
 The [resource sets](src/recording_ffi/resources.rs) follow the render and compute encoders in
 [device.m](../../graphics/metal/device.m) at `6a21f52`. A heap shares a GPU handle across its buffers. Only
 the first buffer named for each handle gains a reference. The GPU array grows first. If the object array
