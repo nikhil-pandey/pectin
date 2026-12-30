@@ -1,6 +1,18 @@
-//! Single-record entries used only by tests/graphics/test_geometry.c.
+//! Single-record entries used by the argument and geometry fixtures.
 use super::{Buffer, Geometry, Pulled};
 use core::mem::offset_of;
+
+// SAFETY: The two fixtures pass only byte counts and indices.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_record(
+    length: usize,
+    base: usize,
+    index: usize,
+    stride: usize,
+    bytes: usize,
+) -> crate::encoder::Record {
+    crate::encoder::record(length, base, index, stride, bytes)
+}
 
 // SAFETY: The geometry fixture passes only a configuration byte and flag.
 #[unsafe(no_mangle)]

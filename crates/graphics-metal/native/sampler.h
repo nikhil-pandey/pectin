@@ -13,4 +13,7 @@ _Static_assert(sizeof(PectinSampler) == 20 && _Alignof(PectinSampler) == 4 &&
 struct mfcs_sampler;
 uint64_t pectin_metal_sampler_id(PectinSampler sampler);
 struct mfcs_sampler pectin_metal_bind_sampler(PectinSampler sampler, bool replace, float lo, float hi);
-struct mfcs_sampler pectin_metal_arg_sampler(uint64_t id);
+// Wait for mapped writes before lending the ID. A sampler output, if
+// supplied, must be separate from the source and is cleared on a miss.
+uint64_t pectin_metal_argument_resource(const uint8_t *bytes, size_t length, size_t binding, uint32_t field,
+                                        struct mfcs_sampler *sampler);

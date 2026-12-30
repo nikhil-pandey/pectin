@@ -1,6 +1,8 @@
 //! Assemble the Metal renderer on the build Mac. Preserve the two archive
 //! checks and library ordering from graphics/metal/build.py at 3b4a9627.
 
+pub(crate) mod archives;
+
 use std::env;
 use std::error::Error;
 use std::ffi::{OsStr, OsString};
@@ -120,7 +122,9 @@ fn check_inputs(project: &Path, renderer: &Path, compiler: &Path) -> Result<()> 
     rust_sources(&compositor.join("src"), &mut inputs)?;
     // Include the change that merged both Rust backends into the renderer.
     let recipe = graphics.join("build.sh");
+    let archives = project.join("crates/graphics-metal/src/renderer/archives.rs");
     inputs.push(recipe.clone());
+    inputs.push(archives.clone());
     inputs.retain(|p| p.exists());
     // The two adapters depend on the same Mesa traversal.
     let cursor = project.join("crates/graphics-v3d/native/nir_cursor.h");
@@ -128,7 +132,7 @@ fn check_inputs(project: &Path, renderer: &Path, compiler: &Path) -> Result<()> 
     check_archive(renderer, &inputs, " to avoid renderer ABI mismatch")?;
 
     let native = project.join("crates/graphics-compiler/native");
-    let mut inputs = vec![recipe, native.join("compiler_abi.c"), cursor];
+    let mut inputs = vec![recipe, archives, native.join("compiler_abi.c"), cursor];
     for entry in fs::read_dir(&native)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().ends_with("_pass.h") {
@@ -158,6 +162,12 @@ fn query(tool: &OsStr, args: &[&str]) -> Result<String> {
         return Err(format!("{tool:?} exited with {}", output.status).into());
     }
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
+fn llvm_config() -> OsString {
+    env::var_os("LLVM_CONFIG")
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| "/opt/homebrew/opt/llvm/bin/llvm-config".into())
 }
 
 struct Renderer<'a> {
@@ -295,8 +305,7 @@ impl Renderer<'_> {
         check_inputs(self.project, &renderer, &compiler)?;
         let sdk = query(OsStr::new("xcrun"), &["--sdk", "macosx", "--show-sdk-path"])?;
         let runtime = query(OsStr::new("xcrun"), &["clang", "-print-resource-dir"])?;
-        let llvm = env::var_os("LLVM_CONFIG")
-            .unwrap_or_else(|| "/opt/homebrew/opt/llvm/bin/llvm-config".into());
+        let llvm = llvm_config();
         let libdir = query(&llvm, &["--libdir"])?;
         let libraries = fs::read_to_string(output.join("llvm-static.libs"))?;
         println!("[METAL] linking the AIR compute back end (mfcs, static LLVM) for {arch}");
@@ -335,12 +344,34 @@ fn architectures(mode: &OsStr) -> Result<&'static [&'static str]> {
     }
 }
 
-pub(crate) fn link(args: &[OsString]) -> Result<()> {
-    let [project, work, mode, webkit, provider, principal] = args else {
+/// Link the requested slices before writing bundle metadata. Python signs
+/// the complete bundle only after the universal executable passes inspection.
+pub(crate) fn assemble(args: &[OsString]) -> Result<()> {
+    let [project, work, mode, webkit, provider, resources @ ..] = args else {
         return Err(
-            "expected project, working directory, mode, WebKit, provider and principal".into(),
+            "expected project, working directory, mode, WebKit, provider and bundle".into(),
         );
     };
+    let [bundle, name, principal, _, ..] = resources else {
+        return Err("expected bundle, executable name, principal class and notice path".into());
+    };
+    if Path::new(name).file_name() != Some(name.as_os_str()) {
+        return Err("invalid executable name".into());
+    }
+    link(project, work, mode, webkit, provider, principal)?;
+    super::bundle::stage(resources)?;
+    let output = Path::new(bundle).join("Contents/MacOS").join(name);
+    merge(work, mode, output.as_os_str())
+}
+
+pub(crate) fn link(
+    project: &OsStr,
+    work: &OsStr,
+    mode: &OsStr,
+    webkit: &OsStr,
+    provider: &OsStr,
+    principal: &OsStr,
+) -> Result<()> {
     let renderer = Renderer {
         project: Path::new(project),
         work: Path::new(work),

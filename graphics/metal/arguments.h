@@ -19,6 +19,7 @@ static inline size_t pectin_argument_offset(size_t offset, size_t element) {
 #endif
 }
 
+#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_METAL_ARGUMENT_COMPARISON)
 static inline uint8_t *pectin_argument_slot(void *bytes, size_t length, size_t offset, size_t index) {
 #ifndef PECTIN_METAL_RENDER_REFERENCE
     if (!bytes) return NULL;
@@ -41,6 +42,7 @@ static inline uint8_t *pectin_argument_at(void *bytes, size_t length, size_t off
     return (uint8_t *)bytes + offset + field;
 #endif
 }
+#endif
 
 static inline void pectin_encode(uint8_t *field, uint64_t value) {
     memcpy(field, &value, sizeof value);

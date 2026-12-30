@@ -1,6 +1,8 @@
 //! Encoder arguments, resource tracking and replay from graphics/metal/device.m.
 #![forbid(unsafe_code)]
 
+pub(crate) mod render;
+
 use crate::encoder::record;
 use core::ffi::c_void;
 

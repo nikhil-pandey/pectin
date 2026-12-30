@@ -20,20 +20,16 @@ static inline const uint8_t *pectin_inline_bytes(const PectinInlineData *slot) {
 }
 
 static inline void pectin_inline_copy(PectinInlineData *slot, const void *bytes, size_t length) {
-    slot->length = 0;
 #ifndef PECTIN_METAL_RENDER_REFERENCE
-    if (!bytes) return;
-    const PectinMetalInlineCopy copy = pectin_metal_inline_copy(length, slot->capacity, sizeof(slot->local));
-    if (copy == PectinInlineEmpty) return;
-    uint8_t *dst = slot->local;
-    if (copy != PectinInlineLocal) {
-        if (copy == PectinInlineGrow) {
+    _Static_assert(sizeof(slot->local) == 512, "Metal inline storage");
+    const PectinMetalStorage storage = {&slot->large, &slot->capacity};
+    pectin_metal_inline_copy(storage, &slot->length, slot->local, bytes, length);
 #else
+    slot->length = 0;
     if (!bytes || !length || length > UINT32_MAX) return;
     uint8_t *dst = slot->local;
     if (length > sizeof(slot->local)) {
         if (length > slot->capacity) {
-#endif
             uint8_t *p = realloc(slot->large, length);
             if (!p) return;
             slot->large = p;
@@ -43,4 +39,5 @@ static inline void pectin_inline_copy(PectinInlineData *slot, const void *bytes,
     }
     memcpy(dst, bytes, length);
     slot->length = length;
+#endif
 }

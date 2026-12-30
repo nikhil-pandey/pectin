@@ -2,12 +2,13 @@
 //! named buffer. A mirror pins each buffer object until writeback.
 
 use super::{List, Object, realloc};
+use crate::recording::render::{self, Area, Command, Direct};
 use crate::recording::{Arguments, Backing, Buffer, Change, Draw, Grid, Indirect, Mapping, Role};
-use core::ffi::c_void;
 use core::mem::offset_of;
 use core::slice;
 
 type Retain = unsafe extern "C" fn(Object) -> Object;
+type SurfaceId = unsafe extern "C" fn(Object) -> u32;
 
 #[repr(C)]
 struct Used {
@@ -60,6 +61,22 @@ const _: () = {
     assert!(offset_of!(Draw, start) == 0 && offset_of!(Draw, count) == 8);
     assert!(offset_of!(Draw, instances) == 12 && offset_of!(Draw, base_vertex) == 16);
     assert!(offset_of!(Draw, base_instance) == 20);
+    assert!(size_of::<Area>() == 80 && align_of::<Area>() == 8);
+    assert!(offset_of!(Area, width) == 0 && offset_of!(Area, height) == 4);
+    assert!(offset_of!(Area, viewport) == 8 && offset_of!(Area, scissor) == 56);
+    assert!(offset_of!(Area, has_scissor) == 72 && offset_of!(Area, cull_mode) == 73);
+    assert!(size_of::<Direct>() == 64 && align_of::<Direct>() == 8);
+    assert!(offset_of!(Direct, primitive) == 0 && offset_of!(Direct, start) == 8);
+    assert!(offset_of!(Direct, count) == 16 && offset_of!(Direct, instances) == 24);
+    assert!(offset_of!(Direct, base_instance) == 32 && offset_of!(Direct, index_type) == 40);
+    assert!(offset_of!(Direct, base_vertex) == 48 && offset_of!(Direct, indexed) == 56);
+    assert!(offset_of!(Direct, window) == 57);
+    assert!(size_of::<Command>() == 80 && align_of::<Command>() == 8);
+    assert!(offset_of!(Command, primitive) == 0 && offset_of!(Command, vertex_start) == 4);
+    assert!(offset_of!(Command, vertex_count) == 8 && offset_of!(Command, instance_count) == 12);
+    assert!(offset_of!(Command, base_instance) == 16 && offset_of!(Command, indexed) == 20);
+    assert!(offset_of!(Command, index_type) == 21 && offset_of!(Command, index) == 24);
+    assert!(offset_of!(Command, base_vertex) == 72);
 };
 
 // SAFETY: The adapter passes only initialized object fields by value.
@@ -103,14 +120,12 @@ impl Mirrors {
 /// application index mappings omit the set. The native owner keeps any
 /// CPU address and IOSurface alive through use. Retain and IOSurfaceGetID
 /// must return synchronously without unwinding or reentering the encoder.
-// SAFETY: The adapter retains the buffer and supplies its mapping by value.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_bind_buffer(
+unsafe fn bind_buffer(
     mirrors: Option<&mut Mirrors>,
     object: Object,
-    mapping: Mapping,
+    mapping: &Mapping,
     retain: Retain,
-    surface_id: unsafe extern "C" fn(Object) -> u32,
+    surface_id: SurfaceId,
 ) -> Buffer {
     if let Some(mirrors) = mirrors
         && mapping
@@ -126,10 +141,68 @@ unsafe extern "C" fn pectin_metal_bind_buffer(
     })
 }
 
-// SAFETY: Only copies the borrowed pointer. The caller owns the byte storage.
+/// # Safety
+/// Supply a live shader buffer, its mapping and exclusive mirror set as
+/// required by bind_buffer. Hold the binding through the consuming draw.
+// SAFETY: The adapter retains the buffer and supplies its mapping by value.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_inline_buffer(bytes: *const c_void, length: usize) -> Buffer {
-    Buffer::inline(bytes, length)
+unsafe extern "C" fn pectin_metal_bind_buffer(
+    mirrors: &mut Mirrors,
+    object: Object,
+    mapping: Mapping,
+    retain: Retain,
+    surface_id: SurfaceId,
+) -> Buffer {
+    // SAFETY: Shader bindings always have a successful mapping.
+    unsafe { bind_buffer(Some(mirrors), object, &mapping, retain, surface_id) }
+}
+
+/// # Safety
+/// Any supplied viewport and scissor must be live, initialized and
+/// immutable for this call. The native header checks both array layouts.
+// SAFETY: Only WindowServer lends the optional native fields.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_render_area(
+    width: u32,
+    height: u32,
+    requested_width: usize,
+    requested_height: usize,
+    viewport: Option<&[f64; 6]>,
+    scissor: Option<&[usize; 4]>,
+    cull_back: bool,
+) -> Area {
+    render::area(
+        width,
+        height,
+        requested_width,
+        requested_height,
+        viewport,
+        scissor,
+        cull_back,
+    )
+}
+
+/// # Safety
+/// Supply an index mapping only for a live index buffer. Its owner,
+/// exclusive mirrors and synchronous callbacks must satisfy bind_buffer.
+/// On application mapping failure lend the buffer with no mirror set.
+// SAFETY: The adapter completes the native mapping before this call and
+// keeps the index resource alive through submission.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_direct_draw(
+    draw: Direct,
+    mirrors: Option<&mut Mirrors>,
+    object: Object,
+    mapping: Option<&Mapping>,
+    retain: Retain,
+    surface_id: SurfaceId,
+) -> Command {
+    let index = mapping.map_or_else(Buffer::default, |mapping| {
+        // SAFETY: Any supplied index follows the same ownership rules as
+        // shader buffers. Only a successful mapping can add a mirror.
+        unsafe { bind_buffer(mirrors, object, mapping, retain, surface_id) }
+    });
+    draw.command(index)
 }
 
 /// # Safety

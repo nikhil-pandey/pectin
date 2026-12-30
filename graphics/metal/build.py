@@ -9,7 +9,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from notices import NAME, PRINCIPAL, stage_bundle
+from notices import NAME, bundle_inputs
 
 PROJECT = Path(__file__).resolve().parents[2]
 SCRATCH = Path(os.environ["PECTIN_OUTPUT"]) / "Library/GPUBundles"
@@ -56,13 +56,12 @@ def main() -> None:
     SCRATCH.mkdir(parents=True, exist_ok=True)
     hevc_archive, adapter = build_rust()
     mode = "intel" if INTEL else "arm"
-    subprocess.run([adapter, "--link", PROJECT, WORK, mode, webkit, hevc_archive, PRINCIPAL], check=True)
+    subprocess.run([adapter, "--assemble", PROJECT, WORK, mode, webkit, hevc_archive,
+                    *bundle_inputs(BUNDLE)], check=True)
 
     # Seal the final universal bundle, including Info.plist. A thin linker
     # signature does not cover bundle metadata. Export only the signed bytes.
-    stage_bundle(adapter, BUNDLE)
     exe = BUNDLE / "Contents/MacOS" / NAME
-    subprocess.run([adapter, "--merge", WORK, mode, exe], check=True)
     exe.chmod(0o755)
     subprocess.run(["/usr/bin/codesign", "--force", "--sign", "-", "--timestamp=none",
                     str(BUNDLE)], check=True)

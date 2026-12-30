@@ -16,6 +16,12 @@ opens the offline or IOKit backend, allocates the probe buffer and releases scra
 query. The [native probe](native/gpu_test_abi.c) keeps signal recovery in a single C frame. On a signal fault,
 the launcher leaves the faulting mapping alone and exits before submission.
 
+The [launcher](native/build.sh) builds the ARM64 workload library and the
+[`assemble-gpu-test` host command](src/assemble.rs) with Bazel. The command compiles Mesa's decoder
+and both the 4.2 and 7.1 CLIF dumpers. It archives them with the command validator for reuse by the
+[offline suite](../../tests/graphics.sh). The diagnostic already owns its Rust backend. The final link
+uses the four native V3D adapter objects from the renderer build and the Mesa and IOKit libraries.
+
 The [shader programs](src/ffi/nir/stages.rs) choose all stages, attributes, varyings and compute operations.
 Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of its shader handles.
 The [Mesa adapter](native/gpu_nir_abi.c) checks the builder layout and supplies individual NIR operations.

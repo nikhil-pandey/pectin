@@ -29,12 +29,17 @@ def notice_sections(project):
     ]
 
 
-def stage_bundle(tool, bundle):
-    """Stage metadata and notices before merging and signing the slices."""
-    args = [tool, "--bundle", bundle, NAME, PRINCIPAL, bundle / RESOURCE]
+def bundle_inputs(bundle):
+    """Use the same metadata and notice order for production and standalone staging."""
+    args = [bundle, NAME, PRINCIPAL, bundle / RESOURCE]
     for title, path in notice_sections(PROJECT):
         args.extend((title, path))
-    subprocess.run(args, check=True)
+    return args
+
+
+def stage_bundle(tool, bundle):
+    """Stage the unsigned resources independently for the notice checks."""
+    subprocess.run([tool, "--bundle", *bundle_inputs(bundle)], check=True)
 
 
 def runtime_notices(project=PROJECT):

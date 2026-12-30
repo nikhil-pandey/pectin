@@ -69,8 +69,54 @@ _Static_assert(sizeof(PectinMetalBufferMapping) == 64 && _Alignof(PectinMetalBuf
 
 struct mfcs_buffer pectin_metal_bind_buffer(struct rv_mirror_set *, id, PectinMetalBufferMapping,
                                            id (*retain)(id), uint32_t (*surface_id)(void *));
-struct mfcs_buffer pectin_metal_inline_buffer(const void *bytes, size_t length);
 void pectin_metal_change_buffer(struct mfcs_buffer *, PectinMetalBufferChange, size_t);
+
+typedef struct {
+    uint32_t width, height;
+    double viewport[6];
+    uint32_t scissor[4];
+    uint8_t has_scissor, cull_mode;
+} PectinMetalRenderArea;
+
+typedef struct {
+    size_t primitive, start, count, instances, base_instance, index_type;
+    intptr_t base_vertex;
+    bool indexed, window;
+} PectinMetalDirect;
+
+_Static_assert(sizeof(MTLViewport) == 48 && _Alignof(MTLViewport) == 8 &&
+               offsetof(MTLViewport, originX) == 0 && offsetof(MTLViewport, originY) == 8 &&
+               offsetof(MTLViewport, width) == 16 && offsetof(MTLViewport, height) == 24 &&
+               offsetof(MTLViewport, znear) == 32 && offsetof(MTLViewport, zfar) == 40, "Metal viewport");
+_Static_assert(sizeof(MTLScissorRect) == 32 && _Alignof(MTLScissorRect) == 8 &&
+               offsetof(MTLScissorRect, x) == 0 && offsetof(MTLScissorRect, y) == 8 &&
+               offsetof(MTLScissorRect, width) == 16 && offsetof(MTLScissorRect, height) == 24, "Metal scissor");
+_Static_assert(sizeof(PectinMetalRenderArea) == 80 && _Alignof(PectinMetalRenderArea) == 8 &&
+               offsetof(PectinMetalRenderArea, width) == 0 && offsetof(PectinMetalRenderArea, height) == 4 &&
+               offsetof(PectinMetalRenderArea, viewport) == 8 && offsetof(PectinMetalRenderArea, scissor) == 56 &&
+               offsetof(PectinMetalRenderArea, has_scissor) == 72 && offsetof(PectinMetalRenderArea, cull_mode) == 73,
+               "Metal draw area");
+_Static_assert(sizeof(PectinMetalDirect) == 64 && _Alignof(PectinMetalDirect) == 8 &&
+               offsetof(PectinMetalDirect, primitive) == 0 && offsetof(PectinMetalDirect, start) == 8 &&
+               offsetof(PectinMetalDirect, count) == 16 && offsetof(PectinMetalDirect, instances) == 24 &&
+               offsetof(PectinMetalDirect, base_instance) == 32 && offsetof(PectinMetalDirect, index_type) == 40 &&
+               offsetof(PectinMetalDirect, base_vertex) == 48 && offsetof(PectinMetalDirect, indexed) == 56 &&
+               offsetof(PectinMetalDirect, window) == 57, "Metal direct arguments");
+_Static_assert(sizeof(struct mfrp_draw) == 80 && _Alignof(struct mfrp_draw) == 8 &&
+               offsetof(struct mfrp_draw, primitive) == 0 && offsetof(struct mfrp_draw, vertex_start) == 4 &&
+               offsetof(struct mfrp_draw, vertex_count) == 8 && offsetof(struct mfrp_draw, instance_count) == 12 &&
+               offsetof(struct mfrp_draw, base_instance) == 16 && offsetof(struct mfrp_draw, indexed) == 20 &&
+               offsetof(struct mfrp_draw, index_type) == 21 && offsetof(struct mfrp_draw, index) == 24 &&
+               offsetof(struct mfrp_draw, base_vertex) == 72, "Metal direct draw");
+
+PectinMetalRenderArea pectin_metal_render_area(uint32_t width, uint32_t height, size_t requested_width,
+                                              size_t requested_height, const MTLViewport *, const MTLScissorRect *,
+                                              bool cull_back);
+// Only an index buffer supplies a mapping. A failed application mapping
+// still describes the index range, with no mirror set to retain the buffer.
+struct mfrp_draw pectin_metal_direct_draw(PectinMetalDirect, struct rv_mirror_set *, id,
+                                          const PectinMetalBufferMapping *, id (*retain)(id),
+                                          uint32_t (*surface_id)(void *));
 
 typedef enum : uint32_t {
     PectinIndirectDispatch, PectinIndirectDraw, PectinIndirectIndexed,

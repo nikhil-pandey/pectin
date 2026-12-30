@@ -8,5 +8,9 @@ publish.workspace = true
 [lib]
 crate-type = ["staticlib"]
 
+[[bin]]
+name = "assemble-gpu-test"
+path = "src/assemble.rs"
+
 [dependencies]
 pectin-graphics-v3d = { path = "../graphics-v3d", features = ["diagnostic"] }

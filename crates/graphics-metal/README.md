@@ -23,9 +23,10 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `rvFlushForDispatch`, `rvDispatchAir:`, `dispatchThreads:` and `dispatchThreadgroups:` | [Flush selection, grids, AIR texture actions and built-in launches](src/kernel/dispatch.rs) | Read retained objects, map GPU resources, issue commands and apply texture actions in order |
 | `dispatchThreadgroups:threadsPerThreadgroup:` and [`rv_gpu_kernel`](../../graphics/compositor/mfws_glue.inc) | [WindowServer capture, downsampling, HDR and blur commands](src/kernel.rs) | Hold the uniform bindings, check dirty textures, copy opaque tap bytes and submit draws |
 | `setColorStoreAction:atIndex:` and `rvZsStoreAction:stencil:` | [Late store and resolve decisions](src/attachment.rs) | Update the encoder and pass, preserve the first error and submit shader resolves |
-| `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument reflection, record bounds, sampler and texture IDs](src/encoder.rs) | Read Metal properties, map storage, copy unaligned fields and retain textures under the lock |
-| WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds, texture ranges and inline storage](src/encoder.rs) | Locate bindings, allocate storage, copy bytes and retain and release each bound object |
-| Compute, application render and WindowServer AIR encoders | [Shader, index and inline buffer bindings](src/recording.rs), [mirror and allocation tracking](src/recording_ffi/resources.rs) | Retain resources, map storage, copy inline bytes and submit work against the compositor and AIR interfaces |
+| `PectinV3DArgumentEncoder`, `rv_arg_word` and `rv_arg_sampler` | [Argument reflection, record bounds, sampler and texture IDs](src/encoder.rs), [unaligned resource reads](src/encoder_ffi.rs) | Read Metal properties, map storage, write fields and retain textures under the lock |
+| WindowServer encoder headers and `_rvDraw:` | [Index clipping, vertex input selection and decoding](src/vertex.rs), [projection and point and line expansion](src/vertex/project.rs), [record bounds and texture ranges](src/encoder.rs) | Locate bindings, allocate vertex arrays and retain and release each bound object |
+| Compute, application render and WindowServer AIR encoders | [Shader and index buffer bindings](src/recording.rs), [inline copies](src/recording_ffi/bytes.rs), [mirror and allocation tracking](src/recording_ffi/resources.rs) | Retain resources, map storage, free the final copies and submit work against the compositor and AIR interfaces |
+| Application and WindowServer AIR draws | [Depth and stencil defaults](src/pipeline.rs), [render area and direct draw commands](src/recording/render.rs) | Read descriptor properties, reset native slots, map index buffers, preserve selector order and call the render compiler |
 | `rv_ws_air_draw`, `rv_ws_air_shares` and `rv_ws_air_submit_before` | [AIR raster masks, pass boundaries, aliases and ordered reads](../graphics-compiler/src/pass/window.rs) | Query shader readiness, take held clears, describe live GPU surfaces and preserve full-flush timing |
 | `PectinV3DRecEncoder` and parallel render passes | [Argument sizes and replay order](src/recording.rs), [copy ownership, object retention, merging and cleanup](src/recording_ffi.rs) | Project NSInvocation arguments, send object messages and construct the real encoder |
 | `useResource:`, `useHeap:`, indirect draws and dispatches | [Buffer ownership and argument decoding](src/recording.rs), [resource and mirror sets](src/recording_ffi/resources.rs) | Identify Metal objects, wait for GPU writes, map and copy buffer bytes, upload mirrors and send direct commands |
@@ -464,15 +465,23 @@ The [original cache workload](../../tests/graphics/test_heap_cache.c) still uses
 
 The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/metal/arguments.h) and the
 [device](../../graphics/metal/device.m) at `fb64a6e`. The [adapter](src/encoder_ffi.rs) receives copied
-values through the [encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces.
-Objective-C owns the client memory.
+values and short-lived borrows through the [encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces.
+Objective-C retains the buffers and owns their mappings.
 
 Fixed 512-byte records return `SIZE_MAX` on overflow and reserve a full eight-byte slot even for constant data.
 For reflected buffers, the encoder retains its immutable Metal structure. The [property readers](src/encoder_ffi/reflection.rs)
-borrow that tree only for one synchronous lookup. Rust selects the last member with the greatest eligible ID,
-counts the IDs in nested structs and arrays, and uses an eight-byte stride for resources without one.
-ID counts and byte offsets preserve wrapping `NSUInteger` arithmetic. The same call checks the field against the
-buffer length. Objective-C forms the pointer and copies unaligned words with `memcpy`.
+borrow that tree only for one synchronous lookup. The native adapter returns the list and count together,
+then each member with its immutable ID. Rust selects the last member with the greatest eligible ID and
+requests its offset and children together. Counting IDs in nested types requires no byte offsets.
+Only an in-range array element needs the stride, which defaults to eight bytes for resources without one.
+ID counts and byte offsets preserve wrapping `NSUInteger` arithmetic. Rust checks the field against the
+buffer length before Objective-C writes the unaligned word with `memcpy`.
+
+When a shader reads a resource, Objective-C finishes any wait for mapped writes before lending the buffer.
+Inline bytes require no wait and start at offset zero. Rust adds the field offset, checks the resulting
+eight-byte range and reads only that initialized word. The same call decodes an argument sampler into a
+separate slot or returns the ID for native texture lookup and retain. The standalone range entry now belongs
+to the [comparison archive](src/vertex_ffi/comparison.rs).
 
 Direct and argument-buffer samplers share one [AIR binding](src/encoder.rs). Objective-C checks the class
 and snapshots the direct sampler, whose floating-point LOD clamps can both be replaced by an encoder setter.
@@ -484,9 +493,20 @@ the descriptor fields, both LOD clamps and rejection of zero, one and a texture 
 Texture IDs retain the existing 20-bit generation and 12-bit slot layout, with zero mapped to one in either
 field. Objective-C publishes, looks up and retires entries under the texture lock. The
 [texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range before touching the caller's
-array. The [inline copy](../../graphics/metal/encoder/inline_data.h) clears the
-active length before allocation and publishes it after copying. The [vertex reader](../../graphics/metal/encoder/geometry.h)
-uses the same range check as argument slots and reads only complete records.
+array. The [vertex reader](../../graphics/metal/encoder/geometry.h) uses the same range check as argument
+slots and reads only complete records.
+
+The [byte setters](src/recording_ffi/bytes.rs) follow the three encoder paths at `12d33d03`.
+Each encoder lends exclusive, initially zeroed pointer and capacity fields. The client's source must be
+disjoint from the encoder's storage and readable through the copy. A slot keeps its allocation until growth
+or native teardown. Render and compute keep the full byte count until constructing the compiler binding.
+
+- [WindowServer](../../graphics/metal/encoder/inline_data.h) clears the active length before copying, keeps
+  up to 512 bytes in the slot and rejects lengths beyond `UINT32_MAX`. A failed growth leaves the slot inactive.
+- Application render clears the old binding before resizing. It keeps the new bytes through draw upload.
+- Compute first updates the built-in slots for lengths through 256, including zero. A missing source leaves
+  both copies alone. A zero length or failed allocation keeps the previous AIR copy and bound buffer.
+  Only after a successful AIR copy can Objective-C release the bound buffer, and WindowServer keeps it.
 
 The [Bazel targets](../../tests/graphics/BUILD.bazel) and [offline suite](../../tests/graphics.sh) run the existing
 [argument](../../tests/graphics/test_arguments.c) and [geometry](../../tests/graphics/test_geometry.c) workloads
@@ -495,11 +515,17 @@ including counter wrap, and 364 line vertices plus point and surface layouts. Te
 77,824 sampler IDs and decoded states, including all half-precision bit patterns and the values on either side
 of each LOD rounding threshold.
 
-The original and Rust-linked bundles passed all 34 [Metal host checks](../../tests/metal.sh). The
+Before the byte and resource changes, the original and Rust-linked bundles passed all 34
+[Metal host checks](../../tests/metal.sh). The
 [argument encoder](../../tests/metal/argument_encoder_host_test.m) matched 38 reflected offsets. The
 [texture lifetime](../../tests/metal/texture_bindings.m) and [inline copy](../../tests/metal/inline_data.m)
 checks also matched. A relocatable Intel link resolved all 32 Metal imports. Verify Intel execution and check
-shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5.
+shader reads, texture reuse and WindowServer geometry on the 8 GB Pi 5 after migration.
+
+The updated device, comparison archive and existing fixture binaries built locally under the default,
+sanitizer and release profiles. ARM64 and Intel object checks covered both diagnostic modes and both
+reference switches. Including direct draws, all 131 production Metal imports matched the Rust archive, and the full native
+reference objects stayed byte-identical. Execution of the updated encoders remains open.
 
 ### Vertex pulls and deferred commands
 
@@ -617,6 +643,20 @@ supplies its offset and range when mapping fails. Other mapped bindings preserve
 Inline data stays with the native encoder. Offset changes clear any dynamic stride, even on an unbound slot,
 and preserve the prior 32-bit end calculation. A static attribute stride becomes zero.
 
+The [render area](src/recording/render.rs) uses the descriptor only for dimensions left unspecified by
+the attachments. Application pass setup installs the default viewport extent and far plane after the pass
+attempt, even on failure. A parallel reset keeps the used buffers and point-coordinate flip, restores the
+viewport and [stencil masks](src/pipeline.rs), then releases the tile encoder. An unbound depth state
+disables writes. A depth-stencil object created without a readable descriptor enables them. WindowServer
+lends an optional viewport and scissor rectangle only for the duration of the area calculation.
+
+The [direct draw adapter](src/recording_ffi/resources.rs) builds the compiler command and binds any index
+mapping in one call. An application keeps its buffer before mapping it and preserves the caller's index
+type byte. A missing or invalid object still produces an indexed command with an empty binding. WindowServer
+declines a missing mapping before submission. It draws one instance, keeps the supplied start and selects
+32-bit indices only for type 1. The adapter returns before Objective-C submits the command. Shader readiness,
+fragment configuration and the lifetime of the native pass remain with the caller.
+
 [Indirect commands](src/recording.rs) check four-byte alignment and the complete record before requesting
 CPU access. Dispatch, draw and indexed draw read 12, 16 and 20 bytes respectively. The [checked record
 helper](src/encoder.rs) also rejects offsets whose sum with the record size would wrap. The original check
@@ -668,9 +708,15 @@ Neither tool ships in the Metal bundle.
   With the [manifest](../../graphics/metal/shaders/programs.sha256) and output path as arguments, the
   [linker](src/link.rs) checks all 29 program hashes before replacing the header used by every architecture.
   With no arguments the command writes the JSON stream for the [Python reference](../../graphics/metal/shaders/link.py).
-- The [Metal build](../../graphics/metal/build.py) checks the WebKit headers and builds `prepare-slice`.
-  Its [renderer commands](src/renderer.rs) use the [freestanding headers and linker stubs](native/renderer/)
-  directly. `--link` checks the renderer and compiler archives and links ARM64 and optionally Intel.
+- The graphics launcher builds `prepare-slice` for the host in a separate Bazel output directory.
+  Its [archive builder](src/renderer/archives.rs) takes the requested architecture, SDK and
+  [shared flags](../../graphics/flags.sh) with `--archives`. It builds the Rust libraries, runs
+  `compile-fixed` on ARM64, compiles the native adapters and LLVM passes, and assembles
+  `libmfv3d.a` and `libair2nir.a`. The Intel build uses the ARM-generated shader header.
+  The [Metal build](../../graphics/metal/build.py) checks the WebKit headers and invokes
+  [`--assemble`](src/renderer.rs) to link, stage and merge the selected slices in order.
+  The same operations are available separately. `--link` checks the renderer and compiler archives
+  and links ARM64 and optionally Intel with the [freestanding headers and linker stubs](native/renderer/).
   The HEVC provider belongs only to the ARM64 link. `--bundle` stages the unsigned
   [bundle resources](src/bundle.rs). `--merge` prepares arm64e, merges the thin links and checks the
   architecture set. With two paths, `prepare-slice` converts the arm64 link to an arm64e intermediate.

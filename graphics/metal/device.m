@@ -4510,15 +4510,27 @@ _Static_assert(sizeof(struct rv_mirror_set) == 32 && _Alignof(struct rv_mirror_s
 static void rv_mirror_note(struct rv_mirror_set *ms, PectinV3DBuffer *b) {
     if (b) pectin_metal_note_mirror(ms, b, rv_buffer_backing(b), gIsWindowServer, b->_mirHandle != 0, rv_rec_retain);
 }
-static struct mfcs_buffer rv_bind_buffer(struct rv_mirror_set *mirrors, PectinV3DBuffer *b, uint32_t handle,
-                                         uint32_t va, NSUInteger offset, PectinMetalBufferRole role) {
-    const PectinMetalBufferMapping mapping = {
+static PectinMetalBufferMapping rv_buffer_mapping(struct rv_mirror_set *mirrors, PectinV3DBuffer *b,
+                                                  uint32_t handle, uint32_t va, NSUInteger offset,
+                                                  PectinMetalBufferRole role) {
+    return (PectinMetalBufferMapping){
         .backing = rv_buffer_backing(b), .handle = handle, .va = va, .role = role,
         .offset = offset, .length = b->_length,
         .contents = role == PectinBufferWindowFragment ? b->_contents : NULL, .surface = b->_iosurface,
         .window_server = gIsWindowServer, .mirrored = mirrors && b->_mirHandle != 0,
     };
+}
+static struct mfcs_buffer rv_bind_buffer(struct rv_mirror_set *mirrors, PectinV3DBuffer *b, uint32_t handle,
+                                         uint32_t va, NSUInteger offset, PectinMetalBufferRole role) {
+    const PectinMetalBufferMapping mapping = rv_buffer_mapping(mirrors, b, handle, va, offset, role);
     return pectin_metal_bind_buffer(mirrors, b, mapping, rv_rec_retain, IOSurfaceGetID);
+}
+static struct mfrp_draw rv_direct_draw(PectinMetalDirect draw, struct rv_mirror_set *mirrors, PectinV3DBuffer *b,
+                                       uint32_t handle, uint32_t va, NSUInteger offset) {
+    PectinMetalBufferMapping mapping;
+    if (b) mapping = rv_buffer_mapping(mirrors, b, handle, va, offset,
+                                       draw.window ? PectinBufferWindowIndex : PectinBufferStandard);
+    return pectin_metal_direct_draw(draw, mirrors, b, b ? &mapping : NULL, rv_rec_retain, IOSurfaceGetID);
 }
 #endif
 static void rv_mirror_upload(struct rv_mirror_set *ms) {
@@ -4644,6 +4656,7 @@ static void rv_used_free(struct rv_used_set *us) {
     memset(us, 0, sizeof(*us));
 }
 /* The word at a place in an argument buffer: the ID the application, or its argument encoder, put there. */
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static uint64_t rv_arg_word(const struct mfcs_arg_resource *r, PectinV3DBuffer *buf, NSUInteger off, const uint8_t *bytes,
                             NSUInteger len) {
     if (!bytes) {
@@ -4654,17 +4667,19 @@ static uint64_t rv_arg_word(const struct mfcs_arg_resource *r, PectinV3DBuffer *
         off = r->offset;
     }
     uint64_t word = 0;
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-    if (bytes) {
-        const PectinMetalRecord record = pectin_metal_record(len, off, 0, 1, sizeof(word));
-        if (record.valid) memcpy(&word, bytes + record.offset, sizeof(word));
-    }
-#else
     if (bytes && len >= sizeof(word) && off <= len - sizeof(word)) memcpy(&word, bytes + off, sizeof(word));
-#endif
     return word;
 }
-#ifndef PECTIN_METAL_RENDER_REFERENCE
+#else
+static uint64_t rv_arg_resource(const struct mfcs_arg_resource *r, PectinV3DBuffer *buf, NSUInteger off,
+                                const struct mfcs_buffer *binding, struct mfcs_sampler *sampler) {
+    // Mapped reads may enter the renderer to wait for GPU writes. Inline
+    // arguments are already available and ignore the buffer offset.
+    if (binding->bytes)
+        return pectin_metal_argument_resource(binding->bytes, binding->bytes_len, 0, r->offset, sampler);
+    const uint8_t *bytes = buf ? rv_buf_cpu(buf) : NULL;
+    return pectin_metal_argument_resource(bytes, bytes ? buf->_length : 0, off, r->offset, sampler);
+}
 static PectinSampler rv_sampler_snapshot(PectinV3DSamplerState *ss, uint8_t normalized) {
     return (PectinSampler){
         .normalized = normalized, .min_linear = ss->_rvMinLinear, .mag_linear = ss->_rvMagLinear, .mip = ss->_rvMip,
@@ -4673,8 +4688,8 @@ static PectinSampler rv_sampler_snapshot(PectinV3DSamplerState *ss, uint8_t norm
     };
 }
 #endif
-static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
 #ifdef PECTIN_METAL_RENDER_REFERENCE
+static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
     PectinSampler s;
     memset(ms, 0, sizeof(*ms));
     if (!pectin_find_sampler(id, &s)) return;
@@ -4683,10 +4698,8 @@ static void rv_arg_sampler(struct mfcs_sampler *ms, uint64_t id) {
         .addr_r = s.addr_r, .normalized = s.normalized, .border = s.border, .mip = s.mip, .compare = s.compare,
         .lod_clamp = 1, .lod_min = s.lod_min, .lod_max = s.lod_max, .max_aniso = s.aniso,
     };
-#else
-    *ms = pectin_metal_arg_sampler(id);
-#endif
 }
+#endif
 
 #include "stream.h"
 #include "reflection.h"
@@ -5485,24 +5498,40 @@ static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger ind
     return buffer ? pectin_argument_slot(buffer->_contents, buffer->_length, encoder->_argOff, index) : NULL;
 }
 #else
-static id argument_members(id type) { return [type members]; }
-static size_t argument_count(id members) { return [members count]; }
-static id argument_member(id members, size_t index) { return [members objectAtIndexedSubscript:index]; }
-static size_t argument_index(id member) { return [member argumentIndex]; }
-static size_t argument_offset(id member) { return [member offset]; }
+static PectinMetalMembers argument_members(id type) {
+    id list = [type members];
+    return (PectinMetalMembers){list, [list count]};
+}
+static PectinMetalMember argument_member(id members, size_t index) {
+    id member = [members objectAtIndexedSubscript:index];
+    return (PectinMetalMember){member, [member argumentIndex]};
+}
+static PectinMetalField argument_member_field(id member) {
+    PectinMetalField field;
+    field.bytes = [member offset];
+    field.structure = [member structType];
+    field.array = [member arrayType];
+    return field;
+}
+static PectinMetalField argument_element_field(id array) {
+    PectinMetalField field;
+    field.bytes = [array stride];
+    field.structure = [array elementStructType];
+    field.array = [array elementArrayType];
+    return field;
+}
 static id argument_structure(id member) { return [member structType]; }
 static id argument_array(id member) { return [member arrayType]; }
 static id argument_element_structure(id array) { return [array elementStructType]; }
 static id argument_element_array(id array) { return [array elementArrayType]; }
 static size_t argument_length(id array) { return [array arrayLength]; }
-static size_t argument_stride(id array) { return [array stride]; }
 
 static uint8_t *argument_field(PectinV3DArgumentEncoder *encoder, NSUInteger index, size_t size) {
     static const PectinMetalReflection reflection = {
-        .members = argument_members, .count = argument_count, .member = argument_member,
-        .index = argument_index, .offset = argument_offset, .structure = argument_structure, .array = argument_array,
+        .members = argument_members, .member = argument_member, .field = argument_member_field,
+        .structure = argument_structure, .array = argument_array,
         .element_structure = argument_element_structure, .element_array = argument_element_array,
-        .length = argument_length, .stride = argument_stride,
+        .length = argument_length, .element = argument_element_field,
     };
     PectinV3DBuffer *buffer = encoder->_argBuf;
     if (!buffer) return NULL;
@@ -6930,6 +6959,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
     (void)st; [self setBytes:p length:n atIndex:idx];
 }
 - (void)setBytes:(const void *)bytes length:(NSUInteger)len atIndex:(NSUInteger)idx {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (idx < 12 && bytes && len <= 256) { memcpy(_inlineBytes[idx], bytes, len); _inlineLens[idx] = len; }
     if (idx < 31 && bytes && len) {
         /* any size, any slot: what an AIR kernel's constant buffer reads (in WindowServer too:
@@ -6947,6 +6977,15 @@ PECTIN_APP_FALLBACK("compute command encoder")
          * kernels keep the buffer they had */
         if (_boundBufs[idx] && !gIsWindowServer) { [_boundBufs[idx] release]; _boundBufs[idx] = nil; }
     }
+#else
+    if (idx >= 31) return;
+    _Static_assert(sizeof(_inlineBytes[0]) == 256, "Metal built-in compute storage");
+    const PectinMetalStorage storage = {&_csBytes[idx], &_csBytesCap[idx]};
+    const bool unbind = pectin_metal_compute_bytes(storage, &_csBytesLen[idx],
+                                                  idx < 12 ? _inlineBytes[idx] : NULL,
+                                                  idx < 12 ? &_inlineLens[idx] : NULL, bytes, len, gIsWindowServer);
+    if (unbind && _boundBufs[idx]) { [_boundBufs[idx] release]; _boundBufs[idx] = nil; }
+#endif
 }
 - (void)setTexture:(PectinV3DTexture *)tex atIndex:(NSUInteger)idx {
     if (idx < 16) pectin_assign_retained((id *)&_boundTexs[idx], tex, "PectinV3DTexture");
@@ -7051,7 +7090,7 @@ PECTIN_APP_FALLBACK("compute command encoder")
             b->buffers[i].bytes = _csBytes[i];
             b->buffers[i].bytes_len = (uint32_t)_csBytesLen[i];
 #else
-            b->buffers[i] = pectin_metal_inline_buffer(_csBytes[i], _csBytesLen[i]);
+            b->buffers[i] = pectin_metal_inline_buffer(_csBytes[i], _csBytesLen[i], NULL);
 #endif
         } else if (_boundBufs[i]) {
             PectinV3DBuffer *bb = _boundBufs[i];
@@ -7075,8 +7114,13 @@ PECTIN_APP_FALLBACK("compute command encoder")
     struct mfcs_arg_resource r;
     for (uint32_t i = 0; mfcs_pipeline_arg_resource((struct mfcs_pipeline *)_pso->_mfcs, i, &r); ++i)
         if (!r.sampler)
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             texs[r.slot] = argTexs[r.slot] = retain_texture(rv_arg_word(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
                                                                       b->buffers[r.buffer].bytes, b->buffers[r.buffer].bytes_len));
+#else
+            texs[r.slot] = argTexs[r.slot] = retain_texture(rv_arg_resource(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
+                                                                           &b->buffers[r.buffer], NULL));
+#endif
     for (int i = 0; i < 16; ++i) {
         PectinV3DTexture *t = texs[i];
         if (!t) continue;
@@ -7172,8 +7216,12 @@ PECTIN_APP_FALLBACK("compute command encoder")
     }
     for (uint32_t i = 0; mfcs_pipeline_arg_resource((struct mfcs_pipeline *)_pso->_mfcs, i, &r); ++i)
         if (r.sampler)
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             rv_arg_sampler(&b->samplers[r.slot], rv_arg_word(&r, _boundBufs[r.buffer], _boundOffs[r.buffer],
                                                              b->buffers[r.buffer].bytes, b->buffers[r.buffer].bytes_len));
+#else
+            (void)rv_arg_resource(&r, _boundBufs[r.buffer], _boundOffs[r.buffer], &b->buffers[r.buffer], &b->samplers[r.slot]);
+#endif
     {
 #ifndef PECTIN_METAL_RENDER_REFERENCE
         const uint32_t *tgs = launch.groups, *tpg = launch.group_size, *gthreads = launch.threads;
@@ -10727,6 +10775,25 @@ static void rv_pass_attachment(struct mfrp_pass_desc *pd, uint32_t samples, cons
 #endif
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+static void rv_draw_faces(struct mfrp_draw_state *state, const uint8_t faces[2][6]) {
+    _Static_assert(sizeof(struct mfrp_stencil_face) == 6 &&
+                   offsetof(struct mfrp_stencil_face, compare) == 0 && offsetof(struct mfrp_stencil_face, fail) == 1 &&
+                   offsetof(struct mfrp_stencil_face, depth_fail) == 2 && offsetof(struct mfrp_stencil_face, pass) == 3 &&
+                   offsetof(struct mfrp_stencil_face, read_mask) == 4 && offsetof(struct mfrp_stencil_face, write_mask) == 5,
+                   "Metal stencil binding");
+    memcpy(&state->stencil_front, faces[0], sizeof(state->stencil_front));
+    memcpy(&state->stencil_back, faces[1], sizeof(state->stencil_back));
+}
+static void rv_default_viewport(struct mfrp_draw_state *state, const PectinMetalRenderArea *area) {
+    // Application pass setup sets the extent and far plane after opening
+    // the pass. No other state is replaced at that point.
+    state->viewport[2] = area->viewport[2];
+    state->viewport[3] = area->viewport[3];
+    state->viewport[5] = area->viewport[5];
+}
+#endif
+
 @implementation PectinV3DAppRenderEncoder
 PECTIN_APP_FALLBACK("render command encoder")
 - (void)rvUnsupported:(const char *)m { [self rvFail:m]; }
@@ -10751,12 +10818,18 @@ PECTIN_APP_FALLBACK("render command encoder")
     if (!(self = [super init])) return nil;
     _cb = cb;
     _device = dev;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     _st.depth_compare = 7;
     _st.flip_point_coord = rv_msg_u(desc, @selector(pointCoordYFlipEnabled), 0) ? 1 : 0;   /* OpenGL */
     for (int f = 0; f < 2; ++f) {
         struct mfrp_stencil_face *sf = f ? &_st.stencil_back : &_st.stencil_front;
         sf->compare = 7; sf->read_mask = 0xff; sf->write_mask = 0xff;
     }
+#else
+    _st.depth_compare = pectin_metal_draw_defaults.compare;
+    _st.flip_point_coord = rv_msg_u(desc, @selector(pointCoordYFlipEnabled), 0) != 0;
+    rv_draw_faces(&_st, pectin_metal_draw_defaults.faces);
+#endif
     struct mfrp_pass_desc pd;
     memset(&pd, 0, sizeof(pd));
     const char *bad = NULL;
@@ -10869,9 +10942,14 @@ PECTIN_APP_FALLBACK("render command encoder")
     }
     const NSUInteger rw = rv_msg_u(desc, @selector(renderTargetWidth), 0);
     const NSUInteger rh = rv_msg_u(desc, @selector(renderTargetHeight), 0);
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     uint32_t w = pd.width, h = pd.height;
     if (!w && rw) w = (uint32_t)rw;
     if (!h && rh) h = (uint32_t)rh;
+#else
+    const PectinMetalRenderArea area = pectin_metal_render_area(pd.width, pd.height, rw, rh, NULL, NULL, false);
+    const uint32_t w = area.width, h = area.height;
+#endif
     pd.width = w;
     pd.height = h;
     _rtW = w; _rtH = h;
@@ -10897,7 +10975,11 @@ PECTIN_APP_FALLBACK("render command encoder")
             [self rvFail:m];
         }
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     _st.viewport[2] = w; _st.viewport[3] = h; _st.viewport[5] = 1.0;
+#else
+    rv_default_viewport(&_st, &area);
+#endif
     return self;
 }
 /* Each parallel sub-encoder starts with fresh draw state but shares the attachments. */
@@ -10906,6 +10988,7 @@ PECTIN_APP_FALLBACK("render command encoder")
     memset(&_st, 0, sizeof(_st));
     _st.used = _used.gpu;
     _st.used_count = _used.n;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     _st.depth_compare = 7;
     _st.flip_point_coord = flip;
     for (int f = 0; f < 2; ++f) {
@@ -10913,6 +10996,13 @@ PECTIN_APP_FALLBACK("render command encoder")
         sf->compare = 7; sf->read_mask = 0xff; sf->write_mask = 0xff;
     }
     _st.viewport[2] = _rtW; _st.viewport[3] = _rtH; _st.viewport[5] = 1.0;
+#else
+    _st.depth_compare = pectin_metal_draw_defaults.compare;
+    _st.flip_point_coord = flip;
+    rv_draw_faces(&_st, pectin_metal_draw_defaults.faces);
+    const PectinMetalRenderArea area = pectin_metal_render_area(_rtW, _rtH, 0, 0, NULL, NULL, false);
+    rv_default_viewport(&_st, &area);
+#endif
     _tilePso = nil;   /* (kept by rvKeep:) */
     if (_tileCE) { [_tileCE release]; _tileCE = nil; }
 }
@@ -10954,17 +11044,27 @@ PECTIN_APP_FALLBACK("render command encoder")
     _fragmentConfig = ((PectinV3DRenderPipelineState *)pso)->_fragmentConfig;
 }
 - (void)setDepthStencilState:(id)dss {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     _st.depth_compare = 7; _st.depth_write = 0; _st.stencil_enabled = 0;
+#else
+    _st.depth_compare = pectin_metal_draw_defaults.compare;
+    _st.depth_write = pectin_metal_draw_defaults.write;
+    _st.stencil_enabled = pectin_metal_draw_defaults.stencil;
+#endif
     if (!dss || !pectin_is_cls(dss, "PectinV3DDepthStencilState")) return;
     PectinV3DDepthStencilState *d = (PectinV3DDepthStencilState *)dss;
     _st.depth_compare = d->_depthCompare;
     _st.depth_write = d->_depthWrite ? 1 : 0;
     _st.stencil_enabled = d->_stencilEnabled;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     for (int f = 0; f < 2; ++f) {
         struct mfrp_stencil_face *sf = f ? &_st.stencil_back : &_st.stencil_front;
         sf->compare = d->_st[f][0]; sf->fail = d->_st[f][1]; sf->depth_fail = d->_st[f][2];
         sf->pass = d->_st[f][3]; sf->read_mask = d->_st[f][4]; sf->write_mask = d->_st[f][5];
     }
+#else
+    rv_draw_faces(&_st, d->_st);
+#endif
 }
 - (void)setViewport:(MTLViewport)vp {
     _st.viewport[0] = vp.originX; _st.viewport[1] = vp.originY; _st.viewport[2] = vp.width;
@@ -11069,6 +11169,7 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
     struct mfcs_buffer *mb = &rv_stage(self, s)->buffers[idx];
     memset(mb, 0, sizeof(*mb));
     _bufs[s][idx] = nil;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (!bytes || !len) return;
     if (_bytesCap[s][idx] < len) {
         uint8_t *p = realloc(_bytes[s][idx], len);
@@ -11077,11 +11178,11 @@ static struct mfrp_stage_bindings *rv_stage(PectinV3DAppRenderEncoder *e, int s)
     }
     /* the encoder owns the copy until the draw has uploaded it */
     memcpy(_bytes[s][idx], bytes, len);
-#ifdef PECTIN_METAL_RENDER_REFERENCE
     mb->bytes = _bytes[s][idx];
     mb->bytes_len = (uint32_t)len;
 #else
-    *mb = pectin_metal_inline_buffer(_bytes[s][idx], len);
+    PectinMetalStorage storage = {&_bytes[s][idx], &_bytesCap[s][idx]};
+    *mb = pectin_metal_inline_buffer(bytes, len, &storage);
 #endif
 }
 - (void)rvSetTexture:(id)t index:(NSUInteger)idx stage:(int)s {
@@ -11314,8 +11415,14 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
             if (st != copy) { *copy = _st; st = copy; }
             struct mfrp_stage_bindings *b = s ? &copy->fs : &copy->vs;
             const struct mfcs_buffer *mb = &b->buffers[r.buffer];
+#ifdef PECTIN_METAL_RENDER_REFERENCE
             const uint64_t word = rv_arg_word(&r, _bufs[s][r.buffer], mb->offset, mb->bytes, mb->bytes_len);
             if (r.sampler) { rv_arg_sampler(&b->samplers[r.slot], word); continue; }
+#else
+            const uint64_t word = rv_arg_resource(&r, _bufs[s][r.buffer], mb->offset, mb,
+                                                  r.sampler ? &b->samplers[r.slot] : NULL);
+            if (r.sampler) continue;
+#endif
             PectinV3DTexture *t = retain_texture(word);
             if (t) [self rvKeep:t];
             PectinV3DTexture *read = t;
@@ -11354,10 +11461,17 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
 }
 - (void)drawPrimitives:(NSUInteger)pt vertexStart:(NSUInteger)vs vertexCount:(NSUInteger)vc
          instanceCount:(NSUInteger)ic baseInstance:(NSUInteger)bi {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     struct mfrp_draw dr;
     memset(&dr, 0, sizeof(dr));
     dr.primitive = (uint8_t)pt; dr.vertex_start = (uint32_t)vs; dr.vertex_count = (uint32_t)vc;
     dr.instance_count = (uint32_t)ic; dr.base_instance = (uint32_t)bi;
+#else
+    const PectinMetalDirect draw = {
+        .primitive = pt, .start = vs, .count = vc, .instances = ic, .base_instance = bi,
+    };
+    struct mfrp_draw dr = rv_direct_draw(draw, NULL, nil, 0, 0, 0);
+#endif
     [self rvDraw:&dr];
 }
 - (void)drawPrimitives:(NSUInteger)pt vertexStart:(NSUInteger)vs vertexCount:(NSUInteger)vc instanceCount:(NSUInteger)ic {
@@ -11369,6 +11483,7 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
 - (void)drawIndexedPrimitives:(NSUInteger)pt indexCount:(NSUInteger)ic indexType:(NSUInteger)it indexBuffer:(id)ib
             indexBufferOffset:(NSUInteger)ibo instanceCount:(NSUInteger)inst baseVertex:(NSInteger)bv
                  baseInstance:(NSUInteger)bi {
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     struct mfrp_draw dr;
     memset(&dr, 0, sizeof(dr));
     dr.primitive = (uint8_t)pt; dr.vertex_count = (uint32_t)ic; dr.instance_count = (uint32_t)inst;
@@ -11377,19 +11492,29 @@ enum { RV_STAGE_FRAGMENT = 2, RV_STAGE_TILE = 4 };
         PectinV3DBuffer *b = (PectinV3DBuffer *)ib;
         [self rvKeep:ib];
         uint32_t bh = 0, bva = 0;
-#ifdef PECTIN_METAL_RENDER_REFERENCE
         if (rv_buf_gpu(b, &bh, &bva)) rv_mirror_note(&_mir, b);
         dr.index.handle = bh;
         dr.index.owned_bo = rv_owned_buffer(b);
         dr.index.va = bva;
         dr.index.offset = (uint32_t)ibo;
         dr.index.size = ibo < b->_length ? (uint32_t)(b->_length - ibo) : 0;
-#else
-        // The application still submits the index range on mapping failure.
-        const BOOL mapped = rv_buf_gpu(b, &bh, &bva);
-        dr.index = rv_bind_buffer(mapped ? &_mir : NULL, b, bh, bva, ibo, PectinBufferStandard);
-#endif
     }
+#else
+    const PectinMetalDirect draw = {
+        .primitive = pt, .count = ic, .instances = inst, .base_instance = bi,
+        .indexed = true, .index_type = it, .base_vertex = bv,
+    };
+    PectinV3DBuffer *b = nil;
+    uint32_t bh = 0, bva = 0;
+    struct rv_mirror_set *mirrors = NULL;
+    if (ib && pectin_is_cls(ib, "PectinV3DBuffer")) {
+        b = (PectinV3DBuffer *)ib;
+        [self rvKeep:ib];
+        if (rv_buf_gpu(b, &bh, &bva)) mirrors = &_mir;
+    }
+    // The application still submits the index range on mapping failure.
+    struct mfrp_draw dr = rv_direct_draw(draw, mirrors, b, bh, bva, ibo);
+#endif
     [self rvDraw:&dr];
 }
 - (void)drawIndexedPrimitives:(NSUInteger)pt indexCount:(NSUInteger)ic indexType:(NSUInteger)it indexBuffer:(id)ib
@@ -16547,7 +16672,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                 sb->buffers[i].bytes = pectin_inline_bytes(slot);
                 sb->buffers[i].bytes_len = (uint32_t)slot->length;
 #else
-                sb->buffers[i] = pectin_metal_inline_buffer(pectin_inline_bytes(slot), slot->length);
+                sb->buffers[i] = pectin_metal_inline_buffer(pectin_inline_bytes(slot), slot->length, NULL);
 #endif
             } else if (b) {
                 uint32_t bh = 0, bva = 0;
@@ -16591,6 +16716,7 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         }
     }
     if (bad) { rv_mirror_free(&mir); rv_ws_air_decline(pso, bad); return NO; }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     if (e->_hasVp) {
         st.viewport[0] = e->_vp.originX; st.viewport[1] = e->_vp.originY;
         st.viewport[2] = e->_vp.width; st.viewport[3] = e->_vp.height;
@@ -16605,11 +16731,24 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
     }
     st.cull_mode = e->_cullBack ? 2 : 0;   /* MTLCullModeBack, Metal's default (clockwise) winding */
     st.depth_compare = 7;                  /* no depth attachment */
+#else
+    const PectinMetalRenderArea area = pectin_metal_render_area(mt.width, mt.height, 0, 0,
+                                                               e->_hasVp ? &e->_vp : NULL,
+                                                               e->_hasScissor ? &e->_scissor : NULL, e->_cullBack);
+    _Static_assert(sizeof(st.viewport) == sizeof(area.viewport) &&
+                   sizeof(st.scissor) == sizeof(area.scissor), "Metal viewport and scissor storage");
+    memcpy(st.viewport, area.viewport, sizeof(area.viewport));
+    st.has_scissor = area.has_scissor;
+    memcpy(st.scissor, area.scissor, sizeof(area.scissor));
+    st.cull_mode = area.cull_mode;
+    st.depth_compare = pectin_metal_draw_defaults.compare;
+#endif
     st.fs_values = !rv_off_word("values");
     if (w->d.fs_config && config) {
         st.fs_config_size = (uint8_t)(configLength < FRAGMENT_CONFIG_SIZE ? configLength : FRAGMENT_CONFIG_SIZE);
         memcpy(st.fs_config, config, st.fs_config_size);
     }
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     struct mfrp_draw dr;
     memset(&dr, 0, sizeof(dr));
     dr.primitive = (uint8_t)pt;
@@ -16621,7 +16760,6 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         if (!pectin_is_cls(ibObj, "PectinV3DBuffer") || !rv_buf_gpu((PectinV3DBuffer *)ibObj, &bh, &bva)) {
             rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
         }
-#ifdef PECTIN_METAL_RENDER_REFERENCE
         rv_mirror_note(&mir, (PectinV3DBuffer *)ibObj);
         dr.indexed = 1;
         dr.index_type = (uint8_t)(it == 1u ? 1 : 0);
@@ -16629,13 +16767,19 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
         dr.index.owned_bo = rv_owned_buffer((PectinV3DBuffer *)ibObj);
         void *surface = ((PectinV3DBuffer *)ibObj)->_iosurface;
         if (surface) dr.index.surface_id = IOSurfaceGetID(surface);
-#else
-        dr.index = rv_bind_buffer(&mir, (PectinV3DBuffer *)ibObj, bh, bva, ibo, PectinBufferWindowIndex);
-        dr.indexed = 1;
-        dr.index_type = (uint8_t)(it == 1u ? 1 : 0);
-#endif
         dr.base_vertex = (int32_t)bv;
     }
+#else
+    const PectinMetalDirect draw = {
+        .primitive = pt, .start = vstart, .count = cnt, .indexed = indexed != NO, .window = true,
+        .index_type = it, .base_vertex = bv,
+    };
+    uint32_t bh = 0, bva = 0;
+    if (indexed && (!pectin_is_cls(ibObj, "PectinV3DBuffer") || !rv_buf_gpu((PectinV3DBuffer *)ibObj, &bh, &bva))) {
+        rv_mirror_free(&mir); rv_ws_air_decline(pso, "index buffer without GPU memory"); return NO;
+    }
+    struct mfrp_draw dr = rv_direct_draw(draw, &mir, indexed ? (PectinV3DBuffer *)ibObj : nil, bh, bva, ibo);
+#endif
 #if !defined(PECTIN_METAL_RENDER_REFERENCE) && !defined(PECTIN_COMPILER_COMPARISON)
     const struct pectin_window_draw input = {
         texMirrors, e->_airDraws, gIsWindowServer, e->_fragSamp[0] && e->_fragSamp[0]->_rvValid,

@@ -120,6 +120,10 @@ extern "C" fn pectin_metal_vertex_format(format: usize, builtin: bool, buffer: u
     pipeline::vertex_format(format, builtin.then_some(buffer))
 }
 
+// SAFETY: Unique read-only pipeline.h data symbol. Its layout is checked above.
+#[unsafe(no_mangle)]
+static pectin_metal_draw_defaults: DepthStencil = DepthStencil::DRAW;
+
 // SAFETY: Unique pipeline.h entry. Both stencil faces are copied by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_depth_stencil(

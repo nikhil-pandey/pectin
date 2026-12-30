@@ -197,20 +197,30 @@ pub(crate) struct DepthStencil {
 }
 
 impl DepthStencil {
+    // A new render encoder has no depth writes. Creating a depth-stencil
+    // object without a readable descriptor enables them instead.
+    pub(crate) const DRAW: Self = Self {
+        compare: 7,
+        write: false,
+        stencil: false,
+        faces: [[7, 0, 0, 0, 0xff, 0xff]; 2],
+    };
+
     pub(crate) fn configure(mut self, descriptor: bool, faces: u8) -> Self {
-        const ALWAYS: u8 = 7;
         if !descriptor {
-            self.compare = ALWAYS;
-            self.write = true;
+            return Self {
+                write: true,
+                ..Self::DRAW
+            };
         }
         self.stencil = false;
         for (side, face) in self.faces.iter_mut().enumerate() {
-            if !descriptor || faces & (1 << side) == 0 {
-                *face = [ALWAYS, 0, 0, 0, 0xff, 0xff];
+            if faces & (1 << side) == 0 {
+                *face = Self::DRAW.faces[side];
             }
             // Only the comparison and the three operations enable stencil.
             // A descriptor that changes only its read or write mask does not.
-            self.stencil |= face[..4] != [ALWAYS, 0, 0, 0];
+            self.stencil |= face[..4] != Self::DRAW.faces[side][..4];
         }
         self
     }

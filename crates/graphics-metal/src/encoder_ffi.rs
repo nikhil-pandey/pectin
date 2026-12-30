@@ -6,7 +6,7 @@
 
 pub(crate) mod reflection;
 
-use crate::encoder::{self, Geometry, InlineCopy, Record, Sampler, SamplerBinding};
+use crate::encoder::{self, Geometry, Record, Sampler, SamplerBinding};
 use core::mem::{align_of, offset_of, size_of};
 
 const _: () = {
@@ -32,7 +32,6 @@ const _: () = {
     assert!(size_of::<Geometry>() == 16 && align_of::<Geometry>() == 4);
     assert!(offset_of!(Geometry, kind) == 0 && offset_of!(Geometry, stride) == 4);
     assert!(offset_of!(Geometry, color_offset) == 8 && offset_of!(Geometry, packed) == 12);
-    assert!(size_of::<InlineCopy>() == 1);
 };
 
 // SAFETY: Unique native/encoder.h symbol. All inputs and results are copied values.
@@ -44,18 +43,6 @@ extern "C" fn pectin_metal_argument_offset(
     reflected: bool,
 ) -> usize {
     encoder::argument_offset(base, element, stride, reflected)
-}
-
-// SAFETY: Unique native/encoder.h symbol. Rust sees only byte counts and indices.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_record(
-    length: usize,
-    base: usize,
-    index: usize,
-    stride: usize,
-    bytes: usize,
-) -> Record {
-    encoder::record(length, base, index, stride, bytes)
 }
 
 // SAFETY: Unique native/sampler.h symbol. The native sampler is passed by value.
@@ -75,10 +62,32 @@ extern "C" fn pectin_metal_bind_sampler(
     sampler.bind(replace.then_some((lo, hi)))
 }
 
-// SAFETY: Unique native/sampler.h definition. The resource ID and result are copied.
+/// # Safety
+/// Supply a null pointer or a stable buffer with an initialized resource ID
+/// at the selected field if it fits. Finish any GPU wait before borrowing it.
+/// Lend a disjoint output slot only for a sampler. Neither pointer escapes.
+// SAFETY: Unique native/sampler.h entry for both render and compute arguments.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_metal_arg_sampler(id: u64) -> SamplerBinding {
-    Sampler::argument(id)
+unsafe extern "C" fn pectin_metal_argument_resource(
+    bytes: *const u8,
+    length: usize,
+    binding: usize,
+    field: u32,
+    sampler: Option<&mut core::mem::MaybeUninit<SamplerBinding>>,
+) -> u64 {
+    let word = if !bytes.is_null()
+        && let Some(offset) = encoder::resource_word(length, binding, field)
+    {
+        // SAFETY: Only the checked eight-byte field is borrowed. Client
+        // offsets can be unaligned and adjacent bytes can be uninitialized.
+        unsafe { bytes.add(offset).cast::<u64>().read_unaligned() }
+    } else {
+        0
+    };
+    if let Some(sampler) = sampler {
+        sampler.write(Sampler::argument(word));
+    }
+    word
 }
 
 // SAFETY: Unique native/encoder.h symbol. The locked table stays with the caller.
@@ -91,10 +100,4 @@ extern "C" fn pectin_metal_texture_id(issued: u32) -> u64 {
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_texture_count(first: usize, count: usize, limit: usize) -> usize {
     encoder::texture_count(first, count, limit)
-}
-
-// SAFETY: Unique native/encoder.h symbol. The storage choice enum is output only.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_inline_copy(length: usize, capacity: usize, local: usize) -> InlineCopy {
-    encoder::inline_copy(length, capacity, local)
 }

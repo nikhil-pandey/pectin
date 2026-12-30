@@ -49,9 +49,8 @@ impl Structure<'_> {
             }
             let member = selected?;
             index = index.wrapping_sub(member.index());
-            offset = offset.wrapping_add(member.offset());
-            let mut child = member.structure();
-            let mut array = member.array();
+            let (bytes, mut child, mut array) = member.field();
+            offset = offset.wrapping_add(bytes);
             while let Some(current) = array {
                 let ids = current.element_ids();
                 let length = current.length();
@@ -61,13 +60,14 @@ impl Structure<'_> {
                 }
                 index %= ids;
                 // Metal reports no stride for resource arrays.
-                let stride = match current.stride() {
+                let (stride, structure, nested) = current.element();
+                let stride = match stride {
                     0 => size_of::<u64>(),
                     stride => stride,
                 };
                 offset = argument_offset(offset, element, stride, true);
-                child = current.element_structure();
-                array = current.element_array();
+                child = structure;
+                array = nested;
             }
             let Some(next) = child else {
                 return (index == 0).then_some(offset);
@@ -105,6 +105,14 @@ pub(crate) fn argument_field(
         // Fixed encoders reserve a full word even for constantDataAtIndex:.
         record(length, base, index, size_of::<u64>(), size_of::<u64>())
     }
+}
+
+// Resource offsets add to a mapped buffer's NSUInteger binding offset
+// before the bounds check. Inline arguments always start at zero.
+pub(crate) fn resource_word(length: usize, binding: usize, field: u32) -> Option<usize> {
+    let offset = binding.wrapping_add(field as usize);
+    let word = record(length, offset, 0, 1, size_of::<u64>());
+    word.valid.then_some(word.offset)
 }
 
 // Keep the validity flag separate. A zero-byte field can begin at the end
@@ -290,23 +298,21 @@ pub(crate) fn geometry(kind: u8, packed: bool) -> Geometry {
     }
 }
 
-#[repr(u8)]
 pub(crate) enum InlineCopy {
     Empty,
     Local,
-    Reuse,
-    Grow,
+    Large,
 }
 
-pub(crate) fn inline_copy(length: usize, capacity: usize, local: usize) -> InlineCopy {
+// Only WindowServer rejects copies that would narrow the binding length.
+// Application render and compute store the entire NSUInteger byte count.
+pub(crate) fn inline_copy(length: usize, local: usize) -> InlineCopy {
     if length == 0 || length > u32::MAX as usize {
         InlineCopy::Empty
     } else if length <= local {
         InlineCopy::Local
-    } else if length <= capacity {
-        InlineCopy::Reuse
     } else {
-        InlineCopy::Grow
+        InlineCopy::Large
     }
 }
 

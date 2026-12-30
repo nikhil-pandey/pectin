@@ -82,5 +82,6 @@ PectinMetalLink pectin_metal_link_function(bool named, size_t length, uint32_t u
 PectinMetalOpenGL pectin_metal_opengl(bool enabled, size_t logic, size_t mask, float coverage, bool invert);
 uint32_t pectin_metal_vertex_stride(size_t stride);
 uint8_t pectin_metal_vertex_format(size_t format, bool builtin, size_t buffer);
+extern const PectinMetalDepthStencil pectin_metal_draw_defaults;
 PectinMetalDepthStencil pectin_metal_depth_stencil(PectinMetalDepthStencil input, bool descriptor, uint8_t faces);
 PectinMetalConstant pectin_metal_constant(size_t data_type, int32_t index);

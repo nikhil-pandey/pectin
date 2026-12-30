@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -19,6 +20,13 @@ GPU_SRCS = [
     "src/workload/quads.rs",
     "src/workload.rs",
 ]
+
+rust_binary(
+    name = "assemble-gpu-test",
+    srcs = ["src/assemble.rs"],
+    crate_root = "src/assemble.rs",
+    edition = "2024",
+)
 
 rust_static_library(
     name = "tools-gpu-test",
@@ -45,12 +53,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":tools-gpu-test"],
+    targets = [":assemble-gpu-test", ":tools-gpu-test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":tools-gpu-test"],
+    targets = [":assemble-gpu-test", ":tools-gpu-test"],
 )
 
 test_suite(

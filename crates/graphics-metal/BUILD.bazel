@@ -49,7 +49,9 @@ DEVICE_SRCS = [
     "src/pipeline.rs",
     "src/pipeline_ffi.rs",
     "src/recording.rs",
+    "src/recording/render.rs",
     "src/recording_ffi.rs",
+    "src/recording_ffi/bytes.rs",
     "src/recording_ffi/commands.rs",
     "src/recording_ffi/events.rs",
     "src/recording_ffi/queue.rs",
@@ -93,7 +95,7 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The fragment, vertex and transfer fixtures inspect individual operations directly.
+# The argument, fragment, vertex and transfer fixtures inspect individual operations directly.
 rust_static_library(
     name = "comparison",
     testonly = True,
@@ -139,6 +141,7 @@ SLICE_SRCS = [
     "src/bundle.rs",
     "src/main.rs",
     "src/renderer.rs",
+    "src/renderer/archives.rs",
     "src/slice.rs",
 ]
 

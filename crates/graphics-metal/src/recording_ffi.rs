@@ -5,6 +5,7 @@
     reason = "NSInvocation messages and fallible libSystem storage"
 )]
 
+mod bytes;
 mod commands;
 mod events;
 mod queue;

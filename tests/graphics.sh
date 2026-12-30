@@ -82,7 +82,9 @@ for name in arguments geometry integral; do
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
-    if [[ $name == geometry ]]; then
+    if [[ $name == arguments ]]; then
+        encoder=(-DPECTIN_METAL_ARGUMENT_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
+    elif [[ $name == geometry ]]; then
         encoder=(-DPECTIN_METAL_VERTEX_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     fi
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \

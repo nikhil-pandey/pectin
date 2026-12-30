@@ -6,37 +6,60 @@ use core::mem::offset_of;
 
 type Object = *mut c_void;
 type Child = unsafe extern "C" fn(Object) -> Object;
-type Number = unsafe extern "C" fn(Object) -> usize;
+
+#[repr(C)]
+struct Members {
+    list: Object,
+    count: usize,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MemberInfo {
+    object: Object,
+    index: usize,
+}
+
+#[repr(C)]
+struct Field {
+    bytes: usize,
+    structure: Object,
+    array: Object,
+}
 
 #[repr(C)]
 struct Access {
-    members: Child,
-    count: Number,
-    member: unsafe extern "C" fn(Object, usize) -> Object,
-    index: Number,
-    offset: Number,
+    members: unsafe extern "C" fn(Object) -> Members,
+    member: unsafe extern "C" fn(Object, usize) -> MemberInfo,
+    field: unsafe extern "C" fn(Object) -> Field,
     structure: Child,
     array: Child,
     element_structure: Child,
     element_array: Child,
-    length: Number,
-    stride: Number,
+    length: unsafe extern "C" fn(Object) -> usize,
+    element: unsafe extern "C" fn(Object) -> Field,
 }
 
 const _: () = {
-    assert!(size_of::<Access>() == 88 && align_of::<Access>() == 8);
-    assert!(offset_of!(Access, members) == 0 && offset_of!(Access, count) == 8);
-    assert!(offset_of!(Access, member) == 16 && offset_of!(Access, index) == 24);
-    assert!(offset_of!(Access, offset) == 32 && offset_of!(Access, structure) == 40);
-    assert!(offset_of!(Access, array) == 48 && offset_of!(Access, element_structure) == 56);
-    assert!(offset_of!(Access, element_array) == 64 && offset_of!(Access, length) == 72);
-    assert!(offset_of!(Access, stride) == 80);
+    assert!(size_of::<Members>() == 16 && align_of::<Members>() == 8);
+    assert!(offset_of!(Members, list) == 0 && offset_of!(Members, count) == 8);
+    assert!(size_of::<MemberInfo>() == 16 && align_of::<MemberInfo>() == 8);
+    assert!(offset_of!(MemberInfo, object) == 0 && offset_of!(MemberInfo, index) == 8);
+    assert!(size_of::<Field>() == 24 && align_of::<Field>() == 8);
+    assert!(offset_of!(Field, bytes) == 0 && offset_of!(Field, structure) == 8);
+    assert!(offset_of!(Field, array) == 16);
+    assert!(size_of::<Access>() == 72 && align_of::<Access>() == 8);
+    assert!(offset_of!(Access, members) == 0 && offset_of!(Access, member) == 8);
+    assert!(offset_of!(Access, field) == 16 && offset_of!(Access, structure) == 24);
+    assert!(offset_of!(Access, array) == 32 && offset_of!(Access, element_structure) == 40);
+    assert!(offset_of!(Access, element_array) == 48 && offset_of!(Access, length) == 56);
+    assert!(offset_of!(Access, element) == 64);
 };
 
 #[derive(Clone, Copy)]
 pub(crate) struct Structure<'a>(&'a Access, Object);
 #[derive(Clone, Copy)]
-pub(crate) struct Member<'a>(&'a Access, Object);
+pub(crate) struct Member<'a>(&'a Access, MemberInfo);
 #[derive(Clone, Copy)]
 pub(crate) struct Array<'a>(&'a Access, Object);
 
@@ -45,35 +68,37 @@ impl<'a> Structure<'a> {
         let Self(access, structure) = self;
         // SAFETY: The retained structure owns its immutable list of members.
         let members = unsafe { (access.members)(structure) };
-        // SAFETY: A nil list, like an empty list, reports zero members.
-        let count = unsafe { (access.count)(members) };
-        (0..count).map(move |index| {
+        (0..members.count).map(move |index| {
             // SAFETY: This index came from the count of the same immutable list.
-            Member(access, unsafe { (access.member)(members, index) })
+            Member(access, unsafe { (access.member)(members.list, index) })
         })
     }
 }
 
 impl<'a> Member<'a> {
     pub(crate) fn index(self) -> usize {
-        // SAFETY: Only the structure's member list supplies this receiver.
-        unsafe { (self.0.index)(self.1) }
+        self.1.index
     }
 
-    pub(crate) fn offset(self) -> usize {
-        // SAFETY: The member remains live with its structure.
-        unsafe { (self.0.offset)(self.1) }
+    pub(crate) fn field(self) -> (usize, Option<Structure<'a>>, Option<Array<'a>>) {
+        // SAFETY: The selected member and both children live with the same tree.
+        let field = unsafe { (self.0.field)(self.1.object) };
+        (
+            field.bytes,
+            (!field.structure.is_null()).then_some(Structure(self.0, field.structure)),
+            (!field.array.is_null()).then_some(Array(self.0, field.array)),
+        )
     }
 
     pub(crate) fn structure(self) -> Option<Structure<'a>> {
         // SAFETY: A non-nil structType belongs to this member's reflection tree.
-        let child = unsafe { (self.0.structure)(self.1) };
+        let child = unsafe { (self.0.structure)(self.1.object) };
         (!child.is_null()).then_some(Structure(self.0, child))
     }
 
     pub(crate) fn array(self) -> Option<Array<'a>> {
         // SAFETY: A non-nil arrayType belongs to this member's reflection tree.
-        let child = unsafe { (self.0.array)(self.1) };
+        let child = unsafe { (self.0.array)(self.1.object) };
         (!child.is_null()).then_some(Array(self.0, child))
     }
 }
@@ -96,9 +121,14 @@ impl<'a> Array<'a> {
         unsafe { (self.0.length)(self.1) }
     }
 
-    pub(crate) fn stride(self) -> usize {
-        // SAFETY: The array remains live with the encoder's root structure.
-        unsafe { (self.0.stride)(self.1) }
+    pub(crate) fn element(self) -> (usize, Option<Structure<'a>>, Option<Array<'a>>) {
+        // SAFETY: The selected array and both children live with the same tree.
+        let field = unsafe { (self.0.element)(self.1) };
+        (
+            field.bytes,
+            (!field.structure.is_null()).then_some(Structure(self.0, field.structure)),
+            (!field.array.is_null()).then_some(Array(self.0, field.array)),
+        )
     }
 }
 
