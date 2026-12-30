@@ -17,6 +17,14 @@ pub(crate) mod wrappers;
 use crate::pass::{Diagnostic, Formats, Pass, Texture, V3d};
 use core::ffi::c_int;
 
+// SAFETY: Unique scalar render-target query from mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfrp_format_resolves(metal: u32) -> c_int {
+    crate::texture::format::target(metal)
+        .is_some_and(|target| V3d.resolvable(u32::from(target)))
+        .into()
+}
+
 /// # Safety
 /// Lend a disjoint diagnostic buffer of size writable bytes when nonempty.
 /// Preserve the native snprintf prefix, terminator and untouched suffix.

@@ -46,7 +46,7 @@ pub mod compiler {
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, Fragment, LenderInputs, VertexStages, VertexWork, compatible,
-        inputs_equal, release_compute_pipeline, release_render_pipeline,
+        inputs_equal, release_compute_pipeline, release_render_pipeline, write_cache_behind,
     };
 }
 #[cfg(not(test))]

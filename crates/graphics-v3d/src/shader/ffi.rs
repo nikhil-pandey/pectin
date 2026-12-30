@@ -1137,6 +1137,11 @@ pub(crate) unsafe fn use_user_cache(dev: *mut Device) -> bool {
 // SAFETY: Unique process-wide switch declared in mfv3d.h.
 #[unsafe(no_mangle)]
 extern "C" fn mf_shader_cache_write_behind() {
+    write_cache_behind();
+}
+
+/// Enable deferred cache writes for all devices in the current process.
+pub fn write_cache_behind() {
     cache::write_behind();
 }
 

@@ -58,9 +58,9 @@ struct pectin_sampler_state {
 /* Descriptors are immutable and valid for the lifetime of the loaded image. */
 const struct fmt_desc *pectin_texture_format(uint32_t metal);
 const struct fmt_desc *pectin_texture_slot(uint8_t key);
-uint8_t pectin_texture_target(uint32_t metal); /* mf_format or UINT8_MAX */
 
-/* Individual swizzle and sampler queries for the texture comparison. */
+/* Individual render-target, swizzle and sampler queries for the texture comparison. */
+uint8_t pectin_texture_target(uint32_t metal); /* mf_format or UINT8_MAX */
 uint32_t pectin_texture_swizzle(uint32_t swizzle); /* zero for identity, UINT32_MAX for invalid */
 
 struct sampler_key pectin_sampler_key(struct mfcs_sampler sampler);

@@ -139,11 +139,13 @@ mfcs_set_shader_cache_dir(const char *dir)
    return ok;
 }
 
+#if 0 /* Rust directly enables the V3D cache writer. */
 void
 mfcs_write_cache_behind(void)
 {
    mf_shader_cache_write_behind();
 }
+#endif
 
 #if 0 /* Retain the original setup order for upstream changes. */
 struct cs_backend {
@@ -2627,6 +2629,7 @@ _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
 #define RP_MAX_SHADOWS 32
 
+#ifdef PECTIN_COMPILER_COMPARISON
 static enum mf_format
 rp_rt_format(uint32_t mtl, bool *ok)
 {
@@ -2634,6 +2637,7 @@ rp_rt_format(uint32_t mtl, bool *ok)
    *ok = target != UINT8_MAX;
    return *ok ? target : MF_FORMAT_RGBA8_UNORM;
 }
+#endif
 
 struct rp_stage {
    bool read_only;
@@ -7043,6 +7047,7 @@ mfrp_wait_resource(uint32_t handle)
    pthread_mutex_unlock(&g_lock);
 }
 
+#if 0 /* Rust combines Metal target mapping and V3D sample resolution. */
 int
 mfrp_format_resolves(uint32_t pixel_format)
 {
@@ -7050,6 +7055,7 @@ mfrp_format_resolves(uint32_t pixel_format)
    const enum mf_format f = rp_rt_format(pixel_format, &ok);
    return ok && mf_format_tlb_resolvable(f);
 }
+#endif
 
 int
 mfrp_resource_idle(uint32_t handle)

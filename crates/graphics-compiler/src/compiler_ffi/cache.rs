@@ -9,6 +9,12 @@ use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::{ComputeStage, now_ns, record_setup};
 
+// SAFETY: Sole process-wide cache writer switch from mfcs.h.
+#[unsafe(no_mangle)]
+extern "C" fn mfcs_write_cache_behind() {
+    pectin_graphics_v3d::compiler::write_cache_behind();
+}
+
 type Entry = *mut c_void;
 
 #[repr(C)]

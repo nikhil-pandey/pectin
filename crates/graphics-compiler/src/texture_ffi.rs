@@ -27,6 +27,7 @@ extern "C" fn pectin_texture_slot(key: u8) -> *const Format {
 }
 
 // SAFETY: Unique value-only implementation of pectin_texture_target.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_texture_target(metal: u32) -> u8 {
     format::target(metal).unwrap_or(format::UNSUPPORTED)
