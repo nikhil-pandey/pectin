@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#camera-descriptors-serial-service-and-kernel-build-tools)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#metal-reflection-bluetooth-startup-and-camera-streaming)
 
 ## Non-negotiable rules
 
@@ -48,7 +48,7 @@ boot image builder. Source builds use Rust for GPT, BOOT generation and write pl
 track specific operations in mixed files. Phases 1–21 describe the porting order. **Phase 22 runs continuously**
 as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 30, 2026 · [`d43c94f`](#camera-descriptors-serial-service-and-kernel-build-tools) · macOS 27.2.1 (26B131) target**
+**December 30, 2026 · [`af67017`](#metal-reflection-bluetooth-startup-and-camera-streaming) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +57,10 @@ as consumers move. Neither the file count nor the phase count measures engineeri
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. These files still supply native interfaces. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 686 Rust files, including tests |
-| Local builds | [Linux ARM64](#camera-descriptors-serial-service-and-kernel-build-tools) built 383 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
+| Rust workspace | 55 packages and 693 Rust files, including tests |
+| Local builds | [Linux ARM64](#metal-reflection-bluetooth-startup-and-camera-streaming) built 465 targets in each of three profiles plus 38 freestanding targets. Both synthetic drivers, EL1, EL2 and TF-A linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [458 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 418. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [455 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 415. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -276,6 +276,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Keep prompt wakeups outside the borrow of the command list and preserve failure order in shader passes.
 - [x] Switch the [compiler build](../graphics/build.sh) to the crate adapter and verify the 38 original source paths.
 - [x] Integrate [firmware and Ethernet](#firmware-ethernet-and-windowserver), lock the worker probes and compare hosted and freestanding exports.
+- [x] Integrate [Metal reflection, Bluetooth startup and camera streaming](#metal-reflection-bluetooth-startup-and-camera-streaming).
+      Compare all driver exports, freestanding instructions and production renderer imports.
 - [x] Build [UVC descriptors, serial service and driver bindings](#camera-descriptors-serial-service-and-kernel-build-tools)
       in Rust. Compare both synthetic power button links and preserve native device ownership.
 - [x] Move [CPU reporting, radio records and Ethernet startup](#governor-reports-radio-records-and-ethernet-startup)
@@ -389,7 +391,7 @@ flowchart TD
     Cache --> HalfUses["5 · Rust half-precision traversal and width table"]
     HalfUses --> V3dTiming["5 · Direct V3D job setup, queue submission and retirement"]
     V3dTiming --> Code
-    C --> AirPointers["6 · AIR pointer queries, temporary selection and paired stores"]
+    C --> AirPointers["6 · Metal binding reflection, AIR pointer queries, temporary selection and paired stores"]
     AirPointers --> PhiStore["6 · AIR branches, phi variables and incoming stores"]
     PhiStore --> StageBindings["6 · AIR translation, graph lifetime, bindings and control flow"]
     StageBindings --> PipelinePlans["6 · Direct AIR translation, Rust texture traversal, pipeline workers and late stores"]
@@ -442,12 +444,12 @@ flowchart TD
     KernelPolicy --> Connectivity["15 · USB handoff and routing,<br/>Ethernet policy and Bluetooth H4"]
     Connectivity --> PhyEvents["15 · Ethernet MDIO, startup, transmission, recovery and link transitions"]
     PhyEvents --> Code
-    Connectivity --> HciBoot["15 · Bluetooth upload records and replies"]
+    Connectivity --> HciBoot["15 · Bluetooth ROM startup, firmware upload and link verification"]
     HciBoot --> Code
     Connectivity --> Board["11–15 · Sensors, ACT startup and blinking, RP1, mailbox,<br/>header, storage and network policies"]
     Board --> Media["16 · Camera, HDMI audio and HEVC"]
     Media --> I2cTiming
-    Media --> UvcPayload["16 · UVC descriptors, controls and bulk payload copies"]
+    Media --> UvcPayload["16 · UVC descriptors, stream preparation, frame conversion and controls"]
     UvcPayload --> Code
     Media --> AudioWords["16 · HDMI rates, buffer bounds and clock recovery"]
     AudioWords --> Code
@@ -477,7 +479,7 @@ flowchart TD
     Views --> Blits["20 · Transfer plans and mip selection"]
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
     AttachmentPlan --> Draws["20 · Draw classification and late stores"]
-    Draws --> EncoderPlan["20 · Compute launches, WindowServer draws, replay and tint waits"]
+    Draws --> EncoderPlan["20 · Compute launches, reflected fields, WindowServer draws, replay and tint waits"]
     EncoderPlan --> Metal["20 · Remaining command encoder work"]
     C --> Damage["7 · Compositor surface damage"]
     Damage --> UploadWait["7 · Direct upload allocation and slot waits"]
@@ -1007,7 +1009,7 @@ flowchart TD
     Ethernet -.-> EthernetAbi[GEM and network interfaces]
     Drivers --> Bluetooth[CYW43455 UART transport]
     Bluetooth --> H4[H4 packet framing and command tracking]
-    H4 --> BootReply[Command Complete matching and baud payloads]
+    H4 --> BootReply[Cold command exchange, resets and baud changes]
     H4 --> Reports[Chip version and LE cancellation replies]
     Bluetooth -.-> H4Abi[H4 interface]
     FanDriver --> CoolingTree[Cooling map and fan discovery]
@@ -1031,7 +1033,7 @@ flowchart TD
     Bluetooth --> BlueTool[Probe replies and chip publication]
     Drivers --> CameraPolicy[IMX219, CSI, UVC and image processing]
     CameraPolicy -->|Direct Rust call| BusTiming
-    CameraPolicy --> UvcPayload[UVC templates, port identity and bounded payload copies]
+    CameraPolicy --> UvcPayload[UVC descriptors, stream timing, sensor units and payload copies]
     Drivers --> HdmiAudio[Stream formats, speaker masks, buffer bounds and transport]
     HdmiAudio --> AudioWords[Channel map, MAI and clock recovery words]
     Drivers --> CodecPolicy[Identity, two-pass mapping and submission checks]
@@ -1069,7 +1071,7 @@ flowchart TD
     Sdio --> TreeView
     Sdio --> RadioFirmware[Boot data extraction and CRC32]
     Bluetooth --> HcdDescriptor[HCD descriptor validation]
-    HcdDescriptor --> HcdRecord[Check upload record length and opcode]
+    HcdDescriptor --> HcdRecord[Read aligned HCD words and upload records]
     Bluetooth --> RadioFirmware
     Sdio --> StationPolicy[Scan, join and station records]
     StationPolicy --> CheckIes[Information element validation]
@@ -1115,7 +1117,7 @@ flowchart TD
     Views --> RenderAttachments[Image, store, resolve, samples and pass extent]
     RenderAttachments --> LateStores[Late color, depth and stencil stores]
     Metal --> DrawClass[Shader name parsing and draw classification]
-    Metal --> EncoderPlan[Compute launches, resource tracking, deferred replay and event decisions]
+    Metal --> EncoderPlan[Reflected field lookup, compute launches, resource tracking, deferred replay and event decisions]
     EncoderPlan --> SamplerId[Sampler and texture identifiers]
     EncoderPlan --> EncoderGeometry[Vertex attributes, geometry and inline copy plan]
     EncoderGeometry --> BufferOwner[Native allocation, copies and retention]
@@ -1165,7 +1167,7 @@ flowchart TD
     Compiler --> PackConstants[Pack scalar and raw function constants]
     PackConstants --> Constants
     Stitch --> Constants[Direct specialization, constructors and diagnostics]
-    AIR --> Reflect[Pipeline reflection]
+    AIR --> Reflect[AIR tree, Metal bindings, vertex masks and OpenCL layout]
     AIR --> BC[BC1–5 texture reads]
     AIR --> Compiler[Shader compiler]
     Compiler --> RenderState[Metal raster, viewport, stencil, visibility and draw bounds]
@@ -3110,8 +3112,8 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 14 | [Board identity](../kernel/runtime/keystore_identity.hpp) and [journal recovery and write planning](../kernel/runtime/nvstore_ean.cpp) | [kernel-keystore](../crates/kernel-keystore/src/) · `identity.rs`, `sha256.rs`, `erase.rs` and `journal.rs` | ✓ | ✓ | ✓ | — | — |
 | 15 | [PCI function and configuration access](../drivers/usb/apple_usb_bridge.hpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) · byte assembly and masks | ✓ | ✓ | ✓ | — | — |
 | 15 | [GEM rings](../drivers/ethernet/gem.hpp), `packets.hpp`, `queue_memory.hpp`, [PHY polling and transmit decisions](../drivers/ethernet/eth_rp1_macb.cpp) | [Startup](../crates/driver-ethernet/src/ring/queues.rs), [transmit publication and recovery](../crates/driver-ethernet/src/ffi/transmit.rs), [receive](../crates/driver-ethernet/src/ffi/receive.rs), [PHY](../crates/driver-ethernet/src/ffi/phy.rs), [ring operations](../crates/driver-ethernet/src/ring.rs) and [link policy](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
-| 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
-| 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image, UVC controls and [descriptors](../crates/driver-camera/src/uvc/descriptors.rs) | ✓ | ✓ | ✓ | — | — |
+| 15 | [BlueTool command assembly, firmware records, replies, baud payloads and chip publication](../drivers/bluetooth/bluetooth_cyw43455.cpp) | [Cold startup](../crates/driver-bluetooth/src/boot.rs), [H4](../crates/driver-bluetooth/src/h4.rs) and [HCD](../crates/driver-bluetooth/src/hcd.rs) | ✓ | ✓ | ✓ | — | — |
+| 16 | [CSI, IMX219 and D-PHY](../drivers/camera/cam_rp1_regs.hpp), `cam_rp1_csi.cpp`, [UVC](../drivers/camera/cam_uvc_proto.hpp) and gain conversion in `cam_uvc_bridge.cpp` | [driver-camera](../crates/driver-camera/src/) · I²C, sensor, capture, image, UVC controls, [frame timing and conversion](../crates/driver-camera/src/uvc/pump.rs) and [descriptors](../crates/driver-camera/src/uvc/descriptors.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 | [HDMI sink](../drivers/audio/hdmi_sink.hpp), [packets](../drivers/display/hdmi_packets.hpp), `hdmi_audio_format.hpp`, `audio_transport.hpp`, `iec_tags.hpp`, `volume.hpp`, `record_loan.hpp`, [IOAudioFamily stream changes](../drivers/audio/hdmi_audio_iokit.cpp), DMA cursor and routing in [HDMI audio](../drivers/audio/hdmi_audio_bcm2712.cpp) | [driver-audio](../crates/driver-audio/src/) · sink, format changes, buffer bounds, speaker counts, transport, clock recovery, volume and loan | ✓ | ✓ | ✓ | — | — |
 | 16 | [HEVC probe](../drivers/video/hevc_probe.hpp), `identity_guard.hpp`, engine health and flush in `hevc_engine.cpp`, address and job checks in [the service](../drivers/video/hevc_service.cpp) | [driver-hevc](../crates/driver-hevc/src/) · probe, identity, engine, two-pass mapping, admission and [register lists](../crates/hevc-registers/src/regs.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 | [Boot selection](../drivers/storage/boot_device.cpp), `partition_map.hpp`, `block_io.hpp`, `media.hpp`, `request.hpp` and `apple_block_raw.cpp` range checks | [driver-storage](../crates/driver-storage/src/) · boot arguments and tree walk, [driver-block](../crates/driver-block/) · GPT and [block I/O](../crates/driver-block/src/block.rs), [SD inspection and recovery](../crates/driver-block/src/gpt/card.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3132,7 +3134,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 20 | [WindowServer surface queries and copies](../graphics/compositor/mfws_glue.inc) | [Backing selection](../crates/graphics-metal/src/surface.rs) and [blits, damage and display copies](../crates/graphics-metal/src/copy.rs) and [compute kernels](../crates/graphics-metal/src/kernel.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Generic inputs](../graphics/compositor/fragment_inputs.h) and [blend grammar](../graphics/compositor/fragment_blend.h) | [Fragment configuration](../crates/graphics-metal/src/fragment.rs) and [draw routing](../crates/graphics-metal/src/window.rs) and [texture binding](../crates/graphics-metal/src/sampling.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and [device](../graphics/metal/device.m) | [Raster bounds and Metal stages](../crates/graphics-metal/src/window.rs), [blur and glass](../crates/graphics-metal/src/blur.rs), [summed-area tables](../crates/graphics-metal/src/integral.rs), [fragment uniforms](../crates/graphics-metal/src/uniform.rs) and [color program packing](../crates/graphics-compositor/src/color.rs) | ✓ | ✓ | ✓ | — | — |
-| 20 | [Arguments](../graphics/metal/arguments.h), [geometry](../graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Compute](../crates/graphics-metal/src/kernel/dispatch.rs), [encoder calculations](../crates/graphics-metal/src/encoder.rs), [deferred commands](../crates/graphics-metal/src/recording.rs), [resource tracking](../crates/graphics-metal/src/recording_ffi/resources.rs), [listeners](../crates/graphics-metal/src/recording_ffi/events.rs), [queue links](../crates/graphics-metal/src/recording_ffi/queue.rs) and [input selection and vertex reads](../crates/graphics-metal/src/vertex.rs) with [projection and expansion](../crates/graphics-metal/src/vertex/project.rs) | ✓ | ✓ | ✓ | — | — |
+| 20 | [Arguments](../graphics/metal/arguments.h), [geometry](../graphics/metal/encoder/geometry.h), [inline data](../graphics/metal/encoder/inline_data.h), [textures](../graphics/metal/encoder/textures.h) and [device](../graphics/metal/device.m) | [Compute](../crates/graphics-metal/src/kernel/dispatch.rs), [AIR binding layout](../crates/graphics-air/src/reflect/metal.rs), [reflected field lookup](../crates/graphics-metal/src/encoder_ffi/reflection.rs), [encoder calculations](../crates/graphics-metal/src/encoder.rs), [deferred commands](../crates/graphics-metal/src/recording.rs), [resource tracking](../crates/graphics-metal/src/recording_ffi/resources.rs), [listeners](../crates/graphics-metal/src/recording_ffi/events.rs), [queue links](../crates/graphics-metal/src/recording_ffi/queue.rs) and [input selection and vertex reads](../crates/graphics-metal/src/vertex.rs) with [projection and expansion](../crates/graphics-metal/src/vertex/project.rs) | ✓ | ✓ | ✓ | — | — |
 | 5, 6, 20 | [Device texture creation](../graphics/metal/device.m), [render pass pitch](../graphics/compiler/mfcs.c) and [V3D geometry](../graphics/v3d/mfv3d_job.c) | [Shared layout](../crates/graphics-layout/src/lib.rs), [texture](../crates/graphics-metal/src/texture.rs), [mip selection](../crates/graphics-metal/src/sampling.rs) and [pass](../crates/graphics-compiler/src/pass.rs) | ✓ | ✓ | ✓ | — | — |
 
 ### Driver and Metal verification
@@ -5460,6 +5462,32 @@ of 458 matching [driver symbols](rust-ffi.md#current-interfaces). Both installer
 paths, including the shared reader, with no original C source, retired Python generator or Rust
 `tests.rs` modules. Each Rust feature scan covered 118 units across 55 packages. No test executable ran.
 The 26B131 kernel, signed bundle and Pi checks remain open.
+
+### Metal reflection, Bluetooth startup and camera streaming
+
+**December 30, 2026 · Linux ARM64 through `af67017`.** The production renderer builds Metal reflection
+directly from the Rust AIR tree. The synthetic driver links now include the cold Bluetooth exchange,
+camera pacing and sensor controls. Firmware and DMA behavior still need separate checks.
+
+| Revisions | Rust operation | Native work and next check |
+| --- | --- | --- |
+| `8fc0bfb` | [Argument fields](../crates/graphics-metal/src/encoder.rs) resolve sparse and nested indices, resource strides and record bounds. | Eleven property readers borrow the immutable tree. Exercise argument encoders with the signed bundle. |
+| `66683d3` | [AIR reflection](../crates/graphics-air/src/reflect/metal.rs) builds nested types, vertex masks and OpenCL binding order. The renderer calls the parser and destructor through their Rust interfaces. | Objective-C constructs and retains framework objects. The argument-buffer fixture linked with both C tree entry points in the comparison build. |
+| `985f7c8`, `af67017` | [Camera](../crates/driver-camera/src/uvc/pump.rs) prepares stream state, schedules frames, selects RAW10 or bars and publishes exposure and gain. EP0 returns both USB and sensor units. | The driver owns CSI waits, locks, DMA, sensor I/O and USB completions. Check [frame ownership](issues/open/076-camera-frame-ownership.md) and stop and restart both streams. |
+| `9929916` | [Bluetooth](../crates/driver-bluetooth/src/boot.rs) sequences UART polling, resets, the HCD download, address programming and final baud verification. The reply loop avoids a [reserved-register copy](issues/fixed/126-bluetooth-copy.md). | Keep board address lookup between the two calls. Check [deadline sampling](issues/open/125-bluetooth-deadline.md) and [session logs](issues/open/127-bluetooth-session-log.md) during final Pi work. |
+
+Bazel built 465 repository targets in each of the default, sanitizer and release profiles, including
+383 under `//crates/...`. All 38 freestanding targets built. The two synthetic driver links selected 415 of
+455 matching [driver symbols](rust-ffi.md#current-interfaces). At `66683d3` the four partial Darwin
+links, seven additional ARM64 renderer fixtures, two GPU diagnostic configurations and 31 native
+sanitizer fixtures linked. No signed bundle or kernel was produced. Both runtime source keys covered
+1,332 inputs with no original C paths or standalone Rust test modules. No executable tests or Pi checks ran.
+
+The separate Rust AddressSanitizer build at `af67017` compiled 383 targets with the pinned September 28
+nightly in a disposable source copy. Object inspection found load or store checks in 50 of 51 static
+archives. NVRAM contained the initializer only. All 25 unit binaries contained checks, with 23 showing
+calls in named project functions. The Bluetooth and Ethernet unit builds showed only helper calls.
+This leaves execution and the macOS sanitizer and concurrency workloads open.
 
 ### Remaining native work and hardware gates
 

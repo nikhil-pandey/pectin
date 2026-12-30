@@ -534,6 +534,13 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 
 ## Metal headers
 
+At `8fc0bfb` the [encoder](../crates/graphics-metal/src/encoder.rs) searches a borrowed tree for
+reflected fields. At `66683d3` the [AIR renderer](../crates/graphics-air/src/reflect/metal.rs) builds the
+Metal bindings and indexes the private OpenCL list in insertion order. This requires immutable reflection
+properties and synchronous, nonthrowing [native constructors](../graphics/metal/reflection.h). The
+comparison still uses the original traversal and native fast enumeration. Verify retention and release
+with the framework on the target build.
+
 At `63f7599`, [buffer placement and texture reuse](../crates/graphics-metal/src/heap.rs) moved to Rust.
 The [heap header](../graphics/metal/heap_cache.h) remains for comparison. At `8cd2e6c` the
 [library reader](../crates/graphics-metal/src/metallib.rs) owned archive parsing, shader name and origin

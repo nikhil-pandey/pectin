@@ -130,6 +130,7 @@ reference when evaluating the effect of the rewrite.
 | P119 | [Restore the ASTC query to the standalone GPU diagnostic](119-gpu-block-link.md) | Build | `58f8b5a` | Confirmed | Host only |
 | P120 | [Match the manual split-pass fixture to the renderer comparison ABI](120-split-pass.md) | Build | `4418589` | Inspected | Host only |
 | P121 | [Serialize Ethernet worker ring probes](121-ethernet-ring-locks.md) | Ethernet | `944d09b`, `c414c65` | Inspected | Pending |
+| P126 | [Keep Bluetooth replies out of a copy that uses x18](126-bluetooth-copy.md) | Build | `9929916` | Confirmed | Host only |
 
 ## macOS host verification
 

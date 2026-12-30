@@ -250,10 +250,12 @@ The table already counts these functions.
   At `4f4f306`, [Rust](../crates/driver-camera/src/uvc/descriptors.rs) builds the 229-byte UVC template.
   [Initialization](../crates/driver-camera/src/ffi.rs) copies all three sections with volatile stores
   before applying the port identity and streaming controls. The [C++ template](../drivers/camera/cam_uvc_proto.hpp)
-  remains available for comparison. Split the frame selection and timing
-  decisions in [`produce_next_yuy2_frame` and `uvc_stream_pump_thread`](../drivers/camera/cam_uvc_bridge.cpp)
-  from DMA reads, USB requests and completion. [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
-  already uses Rust for frame decisions. Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
+  remains available for comparison. At `985f7c8` and `af67017` the [Rust pump](../crates/driver-camera/src/uvc/pump.rs)
+  gained stream reset, frame selection, publication, deadlines and packet timestamps. EP0 returns both
+  USB settings and sensor units. The [bridge](../drivers/camera/cam_uvc_bridge.cpp) retains sensor I/O,
+  locks and USB completion. At `af67017`, [`advance_frame_isr`](../drivers/camera/cam_rp1_csi.cpp)
+  uses Rust for the DMA register sequence. The interrupt status and slot choice remain native.
+  Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
 - **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
   [driver](../crates/driver-hevc/README.md) for sizing, FIFO validation and both register lists. Only host
@@ -387,10 +389,11 @@ The table already counts these functions.
   The original C++ comparison still covers link changes and packet chains.
   Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
-- **Bluetooth.** Rust decodes [HCD record headers](../crates/driver-bluetooth/src/hcd.rs), checks for truncation,
-  matches Command Complete replies and builds [baud payloads](../crates/driver-bluetooth/src/h4.rs).
-  [The driver](../drivers/bluetooth/bluetooth_cyw43455.cpp) retains aligned firmware reads, boot UART polling,
-  response copies, delays and baud changes. The
+- **Bluetooth.** At `9929916` the [cold boot exchange](../crates/driver-bluetooth/src/boot.rs) uses
+  [aligned reads](../crates/platform-firmware/src/radio.rs), [HCD headers](../crates/driver-bluetooth/src/hcd.rs)
+  and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](../drivers/bluetooth/bluetooth_cyw43455.cpp)
+  supplies register access, clock and sleep operations, board address lookup, power and logging. Review
+  [command deadlines](issues/open/125-bluetooth-deadline.md) and [port logs](issues/open/127-bluetooth-session-log.md). The
   [port mock](../tests/drivers/bluetooth_port_test.cpp) exercises a later worker. Check cold initialization
   and pairing with Wi-Fi active.
 - **SDIO discovery.** At `93af4d5`, [Rust](../crates/driver-wifi/src/sdio.rs) began reading the CIS

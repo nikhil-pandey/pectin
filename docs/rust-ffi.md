@@ -5,6 +5,17 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `af67017`.** [Camera and Bluetooth](rust-migration.md#metal-reflection-bluetooth-startup-and-camera-streaming)
+leave 455 matching hosted and freestanding names. The two synthetic drivers selected 414 functions and one
+datum. The linked scan found 617 direct branches and 43 callback addresses with no confirmed return to Rust.
+The private UVC effects record now occupies 24 bytes. Rebuild the native fixture and adapter together.
+
+At `66683d3`, each renderer defines 124 names and each Metal device defines 101. Across both architectures
+and both diagnostic modes the twelve native objects directly import 194 of those 225 names.
+`pectin_air_metal_reflect` replaces the tree constructor and destructor in production. The [Metal reader](../crates/graphics-air/src/reflect/objects.rs)
+uses ordinary Rust functions for both operations. The separate C wrappers remain on the standalone and
+comparison paths. Neither feature scan found a direct Rust call to either wrapper.
+
 **December 30, 2026 · Linux ARM64 through `d43c94f`.** [The serial pump](rust-migration.md#camera-descriptors-serial-service-and-kernel-build-tools)
 replaces `pectin_serial_transmitting` with `pectin_serial_pump`. Both sets of 26 driver archives exported
 the same 458 names. Both synthetic links selected 417 functions and one datum with 622 direct branches.
