@@ -14,6 +14,7 @@ exports_files(
 
 DISPLAY_SRCS = [
     "src/ddc.rs",
+    "src/ddc/discovery.rs",
     "src/edid.rs",
     "src/edid_ffi.rs",
     "src/hdr.rs",

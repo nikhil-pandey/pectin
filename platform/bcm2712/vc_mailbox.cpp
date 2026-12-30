@@ -4,13 +4,13 @@
 #ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/edid_modes.hpp"
 #else
+#include "record_pair.hpp"
 #include "sink_caps.hpp"
 #include "detailed_timing.hpp"
 #endif
 #include "edid_extension.hpp"
 #include "bus_contract.hpp"
 #include "monitor_controller.hpp"
-#include "record_pair.hpp"
 #include "display_properties.hpp"
 #include "property_frame.hpp"
 #include "clock_policy.hpp"
@@ -834,27 +834,21 @@ constexpr uint32_t ddc_clock_bits(uint32_t control) noexcept {
     return MonitorBus::transfer_clock(control);
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 bool edid_block_checksum_ok(const uint8_t block[128]) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    return pectin_display_edid_valid(block, false);
-#else
     uint8_t sum = 0u;
     for (uint32_t i = 0; i < 128u; ++i) sum = static_cast<uint8_t>(sum + block[i]);
     return sum == 0u;
-#endif
 }
 
 bool edid_block0_header_ok(const uint8_t block[128]) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    return pectin_display_edid_valid(block, true);
-#else
     static constexpr uint8_t kHeader[8] = {0x00u, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0xFFu, 0x00u};
     for (uint32_t i = 0; i < 8u; ++i) {
         if (block[i] != kHeader[i]) return false;
     }
     return edid_block_checksum_ok(block);
-#endif
 }
+#endif
 
 /* One ml_io_map per DDC controller for the life of the kernel (read_ddc_edid used to map on
  * every call; the hot-plug monitor reads EDID and probes repeatedly). Only the display driver
@@ -869,6 +863,7 @@ bool ddc_region(uint32_t port, MmioRegion &out) noexcept {
     return true;
 }
 
+#ifndef PECTIN_RUST_DISPLAY
 bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[128],
                         uint32_t clk_bits, uint32_t *out_st) noexcept {
     for (uint32_t off = 0; off < 128u; off += 32u) {
@@ -880,7 +875,6 @@ bool bsc_ddc_read_block(const MmioRegion &bsc, uint32_t base_off, uint8_t block[
     return true;
 }
 
-#ifndef PECTIN_RUST_DISPLAY
 [[gnu::cold, clang::minsize]] void edid_add_timing_full(EdidMode &out, const EdidTiming &t) noexcept {
     if (t.width < 640u || t.width > 4096u || t.height < 480u || t.height > 2160u ||
         t.refresh_mhz < 23000u || t.refresh_mhz > 240000u) {
@@ -1145,6 +1139,16 @@ uint8_t *g_full_edid[2];
     if (!full) full = static_cast<uint8_t *>(kpi_IOMallocData(::edid::max_blocks * ::edid::block_size));
     if (!full) return;
     mem_copy(full, edid, 2u * ::edid::block_size);
+#ifdef PECTIN_RUST_DISPLAY
+    static_assert(::edid::max_blocks == 4 && ::edid::block_size == 128);
+    monitor_controller::Controller controller{bsc, now_usec, udelay};
+    const auto bus = controller.callbacks();
+    pectin_display_edid_more(&bus, port, count, full + 2u * ::edid::block_size, &out,
+        [](uint32_t port, uint32_t n, uint8_t type, uint32_t st) noexcept {
+            klog("[pectin:disp] DDC%u EDID block %u: %s type 0x%x st=0x%x\n",
+                 port, n, type ? "ok" : "unreadable", type, st);
+        });
+#else
     const uint32_t clk_bits = ddc_clock_bits(bsc.rd32(kBscRegCtl));
     for (unsigned n = 2u; n < count; ++n) {
         uint8_t *const block = full + n * ::edid::block_size;
@@ -1158,9 +1162,6 @@ uint8_t *g_full_edid[2];
         klog("[pectin:disp] DDC%u EDID block %u: %s type 0x%x st=0x%x\n", port, n, ok ? "ok" : "unreadable", ok ? block[0] : 0u, st);
         if (!ok) return;
         out.blocks = static_cast<uint8_t>(n + 1u);
-#ifdef PECTIN_RUST_DISPLAY
-        pectin_display_edid_extension(block, &out, false);
-#else
         const auto scan = out.scan;
         edid_parse_cea_block(block, out);
         out.scan = scan;
@@ -1186,8 +1187,8 @@ uint8_t *g_full_edid[2];
         });
         out.native_w = native.width;
         out.native_h = native.height;
-#endif
     }
+#endif
 }
 
 #ifndef PECTIN_RUST_DISPLAY
@@ -1207,6 +1208,37 @@ bool aspect_consistent(uint32_t aw, uint32_t ah, uint32_t bw, uint32_t bh) noexc
     if (out_attempts) *out_attempts = 0u;
     mem_zero(out_edid, 256u);
 
+#ifdef PECTIN_RUST_DISPLAY
+    // Keep mapping outside the Rust call. MmioRegion::map itself uses the I/O page adapter.
+    MmioRegion bsc[2]{};
+    monitor_controller::Controller first{bsc[0], now_usec, udelay};
+    monitor_controller::Controller second{bsc[1], now_usec, udelay};
+    const auto a = first.callbacks(), b = second.callbacks();
+    const DdcDiscovery io{
+        {
+            (port_mask & 1u) && ddc_region(0, bsc[0]) ? &a : nullptr,
+            (port_mask & 2u) && ddc_region(1, bsc[1]) ? &b : nullptr,
+        },
+        [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
+        [](uint32_t port, uint32_t attempt, bool changed) noexcept {
+            klog(changed ? "[pectin:disp] DDC%u EDID changed during attempt %u\n"
+                         : "[pectin:disp] DDC%u EDID confirmation failed on attempt %u\n",
+                 port, attempt);
+        },
+        [](uint32_t port, uint32_t attempt, uint32_t limit, uint32_t len, uint64_t ms) noexcept {
+            klog("[pectin:disp] DDC%u EDID probe succeeded on attempt %u/%u (%uB, %llu ms)\n",
+                 port, attempt, limit, len, static_cast<unsigned long long>(ms));
+        },
+        [](uint32_t port, uint32_t attempts, uint32_t limit, uint64_t ms, const DdcFailure *f) noexcept {
+            const auto *h = f->header;
+            klog("[pectin:disp] DDC%u probe failed after %u/%u attempts (%llu ms): init_ctl=0x%x ctlhi=0x%x en=0x%x "
+                 "rd_ok=%u st=0x%x hdr=%02x%02x%02x%02x %02x%02x%02x%02x\n",
+                 port, attempts, limit, static_cast<unsigned long long>(ms), f->control, f->format,
+                 f->enable, f->read ? 1u : 0u, f->status, h[0], h[1], h[2], h[3], h[4], h[5], h[6], h[7]);
+        },
+    };
+    return pectin_display_discover(&io, out_edid, out_len, out_port, out_attempts);
+#else
     constexpr uint32_t kDdcMaxAttempts   = 3u;
     constexpr uint32_t kDdcRetryDelayMs  = 150u;
     constexpr uint64_t kDdcTotalBudgetUs = 500000ULL;
@@ -1325,6 +1357,7 @@ bool aspect_consistent(uint32_t aw, uint32_t ah, uint32_t bw, uint32_t bh) noexc
              fail[port].hdr[4], fail[port].hdr[5], fail[port].hdr[6], fail[port].hdr[7]);
     }
     return false;
+#endif
 }
 
 } // namespace
@@ -1375,17 +1408,16 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 
 [[gnu::cold, clang::minsize]] bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out, uint32_t ddc_port) noexcept {
     mem_zero(&out, sizeof(out));
-    if (!edid || edid_len < 128u || !edid_block0_header_ok(edid)) return false;
-
 #ifdef PECTIN_RUST_DISPLAY
     EdidPreference preference{};
-    pectin_display_edid_base(edid, &out, &preference);
+    if (!edid || edid_len < 128u || !pectin_display_edid_base(edid, &out, &preference)) return false;
     if (edid_len >= 256u) {
         pectin_display_edid_extension(edid + 128u, &out, true);
         edid_read_more(edid, ddc_port, ::edid::block_count(edid, edid + 128u), out);
     }
     return pectin_display_edid_finish(edid, &out, &preference);
 #else
+    if (!edid || edid_len < 128u || !edid_block0_header_ok(edid)) return false;
     const uint16_t mfg = static_cast<uint16_t>((static_cast<uint16_t>(edid[8]) << 8) | edid[9]);
     out.manufacturer[0] = static_cast<char>(((mfg >> 10) & 0x1Fu) + '@');
     out.manufacturer[1] = static_cast<char>(((mfg >> 5) & 0x1Fu) + '@');

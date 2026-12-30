@@ -1,4 +1,7 @@
 //! BCM2712 EDID reads and SCDC writes. The native adapter supplies MMIO and the timer.
+
+pub mod discovery;
+
 pub trait Bus {
     fn write(&self, register: u32, value: u32);
     fn read(&self, register: u32) -> u32;

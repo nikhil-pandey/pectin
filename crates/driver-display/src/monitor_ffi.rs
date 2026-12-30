@@ -297,21 +297,19 @@ pub extern "C" fn pectin_display_cvt_rb(
     out.write(edid::cvt_rb(width, height, hz));
 }
 
-// SAFETY: The mailbox checks the available length or completes the full DDC read first.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_edid_valid(block: &[u8; 128], base: bool) -> bool {
-    edid::valid(block, base)
-}
-
 // SAFETY: parse_edid_full lends separate, cleared mode and preference records
-// and keeps the validated base block live throughout the call.
+// and keeps all 128 base bytes live throughout the call.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_edid_base(
     block: &[u8; 128],
     mode: &mut EdidMode,
     preference: &mut Preference,
-) {
-    mode.base(block, preference)
+) -> bool {
+    if !edid::valid(block, true) {
+        return false;
+    }
+    mode.base(block, preference);
+    true
 }
 
 // SAFETY: Each complete extension is borrowed separately from the initialized
