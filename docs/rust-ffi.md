@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `90a13a6`.** The [renderer and device](rust-migration.md#metal-scheduling-and-compute-passes)
+archives define 148 and 87 project names per Darwin architecture. The native compiler imports 42 and
+the Metal device imports 96 `pectin_*` functions. Each of the 12-object builds directly imports 183 of
+235 graphics names. [Indirect calls](#native-function-arguments) need a separate review.
+
 **December 30, 2026 · Linux ARM64 through `358342c`.** The [driver and shader builds](rust-migration.md#sensor-reads-and-shader-traversal)
 selected 455 matching driver names and 415 names in each synthetic link with 628 direct branches.
 `pectin_smc_temperature_valid` is gone. No additional native return into Rust appeared in the 47-unit
@@ -981,11 +986,18 @@ settings and count each Rust entry and destination once. Both settings gave the 
 | `cdeafd3` | 33 | 22 | 3 | 58 |
 | `a430ec7` through `869e997` | 42 | 24 | 3 | 69 |
 | `358342c` | 32 | 24 | 3 | 59 |
+| `6a21f52` | 32 | 24 | 0 | 56 |
+| `90a13a6` | 28 | 24 | 0 | 52 |
 
 At `a430ec7`, `pectin_pipeline_unsampled` gained the variant operation table. The new query may trigger
 translation and prediction, exposing nine candidate NIR pairs and two worker pairs. At `479a9c7` the
 [texture traversal](../crates/graphics-compiler/src/nir_ffi.rs) removed ten candidate NIR pairs.
 The visibility backend at `358342c` required a separate check of the device operation table.
+At `6a21f52` the [command runner](../crates/graphics-metal/src/recording_ffi/commands.rs) began
+returning a wait request to the caller. This removed the three paths back through `rv_q_wake`.
+The four compute operations in `663e99d` use the Rust cursor. The remaining NIR pairs cover four
+possible callers of seven helpers for fragment values and configuration, XR, point coordinates and
+base vertex.
 
 The [texture port](../crates/graphics-compiler/src/sampling_nir/lower.rs) combines decisions once
 split across scalar exports. The calls still reach Rust through a Mesa visitor. Check partial groups,

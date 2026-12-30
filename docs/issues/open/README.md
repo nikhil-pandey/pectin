@@ -50,6 +50,7 @@ Rust follows the one-second threshold at both limits.
 | P104 | [NVMe timeout and DMA mapping lifetime](104-nvme-timeout-mapping.md) | Storage | `077932b` | Inspected | Pending |
 | P109 | [Shared GPU fault can change before retirement](109-gpu-fault-ownership.md) | GPU | `3e0a65b` | Inspected | Pending |
 | P110 | [Concurrent frame snapshots could reach the trace out of order](110-frame-report-order.md) | Graphics | `dfb7704` | Inspected | Pending |
+| P115 | [A failed notification allocation can leave a Metal waiter parked](115-metal-event-delivery.md) | Metal | `6a21f52` | Inspected | Pending |
 
 ## Raspberry Pi investigations
 
