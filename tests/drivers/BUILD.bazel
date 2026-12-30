@@ -562,10 +562,7 @@ _BLUETOOTH_PORT_COPTS = [
             "//crates/driver-bluetooth:__pkg__",
             "//crates/driver-serial-stream:__pkg__",
         ],
-        # Only the full port uses the shared radio firmware reader.
-        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []) + (
-            ["//crates/driver-wifi"] if suite == "port" and implementation == "rust" else []
-        ),
+        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []),
     )
     for suite, headers, copts, deps in [
         ("host", [], [], []),

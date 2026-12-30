@@ -2,7 +2,18 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin { struct IoPages; }
 namespace pectin::bt {
+
+struct HcdReservation {
+    uint32_t address, size, crc32;
+    bool valid;
+    uint64_t page_mask;
+};
+static_assert(sizeof(HcdReservation) == 24 && alignof(HcdReservation) == 8);
+static_assert(offsetof(HcdReservation, address) == 0 && offsetof(HcdReservation, size) == 4);
+static_assert(offsetof(HcdReservation, crc32) == 8 && offsetof(HcdReservation, valid) == 12);
+static_assert(offsetof(HcdReservation, page_mask) == 16);
 
 // The asynchronous bring-up thread lends the UART and verified firmware
 // mappings only until the synchronous operation returns.
@@ -24,6 +35,9 @@ struct BootController {
 };
 
 extern "C" {
+bool pectin_bluetooth_map_hcd(HcdReservation, void *region,
+                              bool (*map)(void *, const IoPages *, size_t) noexcept,
+                              uint32_t (*read)(const void *, uint32_t) noexcept, uint32_t *crc) noexcept;
 bool pectin_bluetooth_upload(const BootController *, const void *hcd, uint32_t size) noexcept;
 bool pectin_bluetooth_finish(const BootController *, const uint8_t (*mac)[6], bool found) noexcept;
 }

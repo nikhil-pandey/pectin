@@ -7,6 +7,7 @@ rust_library(
     crate_name = "pectin_kernel_io_pages",
     edition = "2024",
     visibility = [
+        "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-sensors:__pkg__",
         "//crates/kernel-iokit:__pkg__",
         "//crates/platform-rp1:__pkg__",

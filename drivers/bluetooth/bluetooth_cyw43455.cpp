@@ -326,6 +326,12 @@ bool hci_set_baud(const MmioRegion &uarta, uint32_t baud) noexcept {
 }
 #endif
 
+#ifndef PECTIN_CPP_REFERENCE
+uint32_t boot_word(const void *ctx, uint32_t offset) noexcept {
+    return static_cast<const MmioRegion *>(ctx)->rd32(offset);
+}
+#endif
+
 bool map_hcd(MmioRegion &hcd) noexcept {
     IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
     if (!chosen) return false;
@@ -339,9 +345,19 @@ bool map_hcd(MmioRegion &hcd) noexcept {
             static_cast<const uint8_t *>(kpi_OSData_getBytesNoCopy(data)), kpi_OSData_getLength(data));
     }
     kpi_OSObject_release(property);
+#ifdef PECTIN_CPP_REFERENCE
     if (!valid || !hcd.map(boot::kBluetoothHcdPa, boot::kBluetoothHcdBytes)) return false;
     const auto crc = boot::firmware_crc32([&hcd](uint32_t off) { return hcd.rd32(off); }, boot::kBluetoothHcdBytes);
     if (crc != boot::kBluetoothHcdCrc32) return false;
+#else
+    const HcdReservation image{boot::kBluetoothHcdPa, boot::kBluetoothHcdBytes, boot::kBluetoothHcdCrc32,
+                               valid, kHostPageSize - 1};
+    uint32_t crc;
+    const auto map = [](void *ctx, const IoPages *pages, size_t bytes) noexcept {
+        return static_cast<MmioRegion *>(ctx)->map_pages(*pages, bytes);
+    };
+    if (!pectin_bluetooth_map_hcd(image, &hcd, map, boot_word, &crc)) return false;
+#endif
     klog("[pectin:bluetooth] HCD handoff verified (bytes=%u crc32=%08x)\n", boot::kBluetoothHcdBytes, crc);
     return true;
 }
@@ -440,9 +456,7 @@ bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) no
 bool upload_cyw43455_firmware(const MmioRegion &uarta, const MmioRegion &hcd) noexcept {
     const BootController controller{
         &uarta,
-        [](const void *ctx, uint32_t offset) noexcept {
-            return static_cast<const MmioRegion *>(ctx)->rd32(offset);
-        },
+        boot_word,
         [](const void *ctx, uint32_t offset, uint32_t value) noexcept {
             static_cast<const MmioRegion *>(ctx)->wr32(offset, value);
         },

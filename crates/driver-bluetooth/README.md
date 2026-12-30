@@ -1,7 +1,11 @@
 # CYW43455 Bluetooth
 
-The [native bring-up thread](../../drivers/bluetooth/bluetooth_cyw43455.cpp) verifies the HCD handoff and CRC,
-configures the pins and power cycles the controller. It can make two attempts before registering the serial port.
+The [native bring-up thread](../../drivers/bluetooth/bluetooth_cyw43455.cpp) lends the HCD property to Rust
+and releases it before mapping. The [handoff check](src/hcd.rs) accepts only the fixed boot reservation.
+Rust calculates its [page coverage](../kernel-io-pages/src/lib.rs) and verifies the exact image length with
+the shared radio CRC reader. Native code maps the pages and performs aligned device reads.
+The thread then configures the pins and power cycles the controller. It can make two attempts before registering
+the serial port.
 During each attempt, [Rust](src/boot.rs) runs the synchronous H4 exchange before the UART interrupt is enabled.
 The original C++ exchange at revision `d43c94f` remains available under `PECTIN_CPP_REFERENCE`.
 

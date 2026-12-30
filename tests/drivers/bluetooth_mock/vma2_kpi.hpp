@@ -26,8 +26,11 @@ inline const char *process = "bluetoothd";
 inline uint64_t clock_ns = 1000000000;
 void time_passes();
 
+inline constexpr size_t kHostPageSize = 16384;
+struct IoPages;
 struct MmioRegion {
     bool map(uint64_t, size_t) noexcept { return true; }
+    bool map_pages(const IoPages &, size_t) noexcept { return true; }
     uint32_t rd32(uint32_t offset) const noexcept;
     void wr32(uint32_t offset, uint32_t value) const noexcept;
 };
