@@ -82,6 +82,12 @@ directly for translation, block samples, predicted fragment inputs, timing and c
 compiler still has production consumers. Track [remaining callbacks](rust-ffi.md#current-interfaces)
 through object ownership and backend dispatch before moving the production entry points.
 
+At `02acd31`, the [shared job and damage checks](rust-migration.md#shared-jobs-and-render-pass-state)
+covered publication, submission, retirement and the earlier reader path. The native device still owns
+the unfair lock and retained surface. Color validation runs before the compiler mutex is acquired.
+The depth and stencil setters retain exclusive encoder ownership. Keep the shader, upload and native
+object boundaries in the compiler inventory until every production consumer is accounted for.
+
 Through `0a40c38`, the [pipeline worker, compute bindings and graphics traces](rust-migration.md#pipeline-workers-and-graphics-tracing)
 use Rust. The [half-width and conversion callbacks](../crates/graphics-v3d/src/shader/nir.rs) enter Rust
 from Mesa. Review [cross-file callbacks](rust-ffi.md#cross-file-callbacks) separately from native

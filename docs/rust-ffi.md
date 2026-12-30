@@ -5,6 +5,11 @@
 
 ## Current interfaces
 
+**December 30, 2026 · Linux ARM64 through `02acd31`.** The [two renderer slices](rust-migration.md#shared-jobs-and-render-pass-state)
+each define 165 project names. The compiler imports 56 `pectin_*` functions and the Metal device imports
+92. Both 116-unit direct Rust scans and both [cross-file checks](#cross-file-callbacks) found zero pairs.
+Keep auditing platform calls, registered callbacks and new changes to the native interfaces.
+
 **December 30, 2026 · Linux ARM64 through `0a40c38`.** Each Darwin renderer defines 167 project
 names. The native compiler imports 56 `pectin_*` functions and the Metal device imports 93 in
 either diagnostic mode. Both 116-unit direct Rust scans found zero pairs. The [cross-file review](#cross-file-callbacks)
@@ -929,6 +934,13 @@ callback to an entry that never invokes it. Inspect the selected field before tr
 | `7522e7b`, `e59c18d` | 15 | 39 | The half-width and conversion hooks now enter Rust directly from Mesa. Worker registration still uses pthreads. |
 | `5dbb52e`, `0f26913` | 13 | 35 | Compositor events no longer call the C variadic formatter. |
 | `0a40c38` | 13 | 29 | Compiler tracing also calls the Rust recorder directly. |
+| `b794df3` through `02acd31` | 0 | 0 | Shared submission, receipt retirement and damage tracking use Rust calls. |
+
+At `06ca2a7`, production stopped registering `mfws_call_shared`, `mfws_submit` and `rv_sd_region`.
+The [compiler](../crates/graphics-compiler/src/pass_ffi/pending.rs) shares the same damage table and
+OS lock as the [device](../graphics/metal/device.m). At `7a12b7d`, `mfws_call` became a compiler
+comparison entry, and `pectin_damage_region` a compositor comparison entry. Keep the four remaining
+device damage imports for native break, draw, take and eligibility requests.
 
 At `0a40c38`, 13 candidates led to `mfws_submit`, three to `mfws_call` and 13 to
 `pectin_damage_region`. Follow the [registration](../graphics/metal/device.m),
