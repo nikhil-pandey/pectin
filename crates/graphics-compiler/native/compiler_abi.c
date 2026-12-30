@@ -2218,8 +2218,6 @@ rp_fragment_load(const nir_intrinsic_instr *in, struct pectin_fragment_load *loa
    return true;
 }
 
-#include "fragment_pass.h"
-
 static struct rp_air_cache
 rp_configuration_digest(void *data)
 {
@@ -2283,33 +2281,6 @@ rp_fragment_step(void *data, uint8_t step)
 #ifndef RP_LARGE_FUNCTION
 #define RP_LARGE_FUNCTION 250   /* LLVM instructions */
 #endif
-
-/* Rewrite constant indices even when the byte offset is dynamic. */
-static void
-rp_remap_fs_buffers(nir_shader *s, const uint32_t remap[MFCS_MAX_BUFFERS])
-{
-   nir_foreach_function_impl(impl, s) {
-      nir_builder b = nir_builder_create(impl);
-      nir_foreach_block(block, impl) {
-         nir_foreach_instr(instr, block) {
-            if (instr->type != nir_instr_type_intrinsic)
-               continue;
-            nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-            if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]))
-               continue;
-            const uint32_t idx = nir_src_as_uint(in->src[0]);
-            if (idx >= MFCS_MAX_BUFFERS)
-               continue;
-            const uint32_t ubo = remap[idx];
-            if (ubo == idx)
-               continue;
-            b.cursor = nir_before_instr(instr);
-            nir_src_rewrite(&in->src[0], nir_imm_int(&b, (int)ubo));
-         }
-      }
-      nir_progress(true, impl, nir_metadata_control_flow);
-   }
-}
 
 struct rp_cs_job {
    struct pectin_vertex_work work;
@@ -2561,21 +2532,7 @@ rp_begin_fragment(void *storage, struct mfrp_pipeline *p, const struct rp_varian
    };
 }
 
-static bool
-rp_next_fragment_load(void *context, struct pectin_fragment_load *load)
-{
-   struct rp_fragment *ctx = context;
-   struct shader_scan *scan = &ctx->scan;
-   scan->shader = ctx->stage.tmpl;
-   do {
-      nir_instr *instr;
-      while ((instr = scan_next_instruction(scan))) {
-         if (instr->type == nir_instr_type_intrinsic && rp_fragment_load(nir_instr_as_intrinsic(instr), load))
-            return true;
-      }
-   } while (scan_next_function(scan));
-   return false;
-}
+#include "fragment_pass.h"
 
 static void
 rp_release_fields(void *context)
@@ -2584,20 +2541,12 @@ rp_release_fields(void *context)
    ralloc_free(ctx->stage.tmpl);
 }
 
-static void
-rp_install_fragment(void *storage, const uint32_t remap[MFCS_MAX_BUFFERS])
-{
-   struct rp_compile_job *job = storage;
-   job->fs = job->fragment.stage.tmpl;
-   rp_remap_fs_buffers(job->fs, remap);
-}
-
 struct pectin_fragment_ops {
    struct rp_fragment_source (*begin)(void *, struct mfrp_pipeline *, const struct rp_variant *);
    bool (*apply)(void *, uint8_t);
-   bool (*next)(void *, struct pectin_fragment_load *);
+   nir_intrinsic_instr *(*next)(void *, struct pectin_fragment_load *, uint32_t *);
    void (*release)(void *);
-   void (*install)(void *, const uint32_t [MFCS_MAX_BUFFERS]);
+   void (*rewrite)(void *, nir_intrinsic_instr *, uint32_t);
    struct rp_air_cache (*digest)(void *);
    void (*deserialize)(void *, const uint8_t *, size_t);
    struct rp_serialized (*packed)(void *);
@@ -2607,14 +2556,14 @@ struct pectin_fragment_ops {
 _Static_assert(sizeof(struct pectin_fragment_ops) == 72 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
                offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
-               offsetof(struct pectin_fragment_ops, install) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
+               offsetof(struct pectin_fragment_ops, rewrite) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
                offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, packed) == 56 &&
                offsetof(struct pectin_fragment_ops, open) == 64,
                "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
-   .release = rp_release_fields, .install = rp_install_fragment,
+   .release = rp_release_fields, .rewrite = rp_rewrite_buffer,
    .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment, .packed = rp_packed_fragment,
 };
 

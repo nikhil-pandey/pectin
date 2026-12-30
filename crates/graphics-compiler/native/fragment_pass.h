@@ -3,6 +3,55 @@
 #ifndef PECTIN_FRAGMENT_PASS_H
 #define PECTIN_FRAGMENT_PASS_H
 
+/* Each clone gets one direct walk. Field discovery asks for both constant
+ * sources. Installing the shader asks only for the constant buffer index,
+ * since its byte offset may be dynamic. Neither walk uses NIR_PASS. */
+static nir_intrinsic_instr *
+rp_next_fragment_load(void *storage, struct pectin_fragment_load *load, uint32_t *index)
+{
+   struct rp_compile_job *job = storage;
+   struct rp_fragment *ctx = &job->fragment;
+   struct shader_scan *scan = &ctx->scan;
+   if (!scan->shader) {
+      scan->shader = ctx->stage.tmpl;
+      if (index)
+         job->fs = scan->shader;
+   }
+   for (;;) {
+      nir_instr *instr;
+      while ((instr = scan_next_instruction(scan))) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
+         if (index) {
+            if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]))
+               continue;
+            *index = (uint32_t)nir_src_as_uint(in->src[0]);
+            return in;
+         }
+         if (rp_fragment_load(in, load))
+            return in;
+      }
+      /* The original remap reports progress even in an unmodified function. */
+      if (index && scan->function)
+         nir_progress(true, scan->function->impl, nir_metadata_control_flow);
+      nir_function_impl *impl = scan_next_function(scan);
+      if (!impl)
+         return NULL;
+      if (index)
+         ctx->cursor.builder = nir_builder_create(impl);
+   }
+}
+
+static void
+rp_rewrite_buffer(void *context, nir_intrinsic_instr *in, uint32_t slot)
+{
+   struct rp_fragment *ctx = context;
+   nir_builder *b = &ctx->cursor.builder;
+   b->cursor = nir_before_instr(&in->instr);
+   nir_src_rewrite(&in->src[0], nir_imm_int(b, (int)slot));
+}
+
 static bool
 rp_read_load(nir_instr *instr, struct pectin_fragment_load *load)
 {

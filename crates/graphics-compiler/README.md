@@ -104,6 +104,10 @@ serialization hooks bracket the whole traversal, including a pass that makes no 
 
 [Fragment specialization](src/render_ffi/variants/fragment.rs) revisits constant buffer loads after each
 folding round. Partial replacements preserve the access flags, range and scalar alignment of unknown lanes.
+After installing the private clone, Rust maps constant fragment buffer indices to their slots in the shared
+draw table even when the byte offset is dynamic. Dynamic indices and the parameter block keep their slots.
+The [Mesa adapter](native/fragment_pass.h) inserts each immediate before its load and reports progress for
+every function, including those without a replacement.
 [Render instructions](src/render_ffi/variants/instructions.rs) replace base vertex reads, flip point coordinates
 and reuse one output for all valid XR stores. An invalid XR store fails the variant after the traversal.
 

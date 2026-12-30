@@ -2,13 +2,13 @@
 //! compilations read the same fields while specializing private clones.
 
 use super::{Entry, Pipeline, Scratch, VariantKey, translation::Serialized};
-use crate::compiler::BUFFERS;
 use crate::nir_ffi::{self, Kind};
 use crate::pass::bindings;
 use crate::sampling_nir::Def;
 use crate::specialization::{self, Fields, Load};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
-use core::ptr;
+use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler::AirCache;
 
 #[repr(C)]
@@ -25,9 +25,13 @@ struct Source {
 pub(super) struct Ops {
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> Source,
     apply: unsafe extern "C" fn(Scratch, specialization::Step) -> bool,
-    next: unsafe extern "C" fn(Scratch, &mut MaybeUninit<Load>) -> bool,
+    next: unsafe extern "C" fn(
+        Scratch,
+        Option<&mut MaybeUninit<Load>>,
+        Option<&mut u32>,
+    ) -> Option<NonNull<c_void>>,
     release: unsafe extern "C" fn(Scratch),
-    install: unsafe extern "C" fn(Scratch, &[u32; BUFFERS]),
+    rewrite: unsafe extern "C" fn(Scratch, NonNull<c_void>, u32),
     digest: unsafe extern "C" fn(Scratch) -> AirCache,
     deserialize: unsafe extern "C" fn(Scratch, *const u8, usize),
     packed: unsafe extern "C" fn(Scratch) -> Serialized,
@@ -42,7 +46,7 @@ const _: () = {
     assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
     assert!(offset_of!(Ops, next) == 16 && offset_of!(Ops, release) == 24);
-    assert!(offset_of!(Ops, install) == 32 && offset_of!(Ops, digest) == 40);
+    assert!(offset_of!(Ops, rewrite) == 32 && offset_of!(Ops, digest) == 40);
     assert!(offset_of!(Ops, deserialize) == 48 && offset_of!(Ops, packed) == 56);
     assert!(offset_of!(Ops, open) == 64);
 };
@@ -137,7 +141,7 @@ impl Ops {
         let mut load = MaybeUninit::uninit();
         // SAFETY: The private clone stays immutable during enumeration,
         // and the callback writes one complete load on success.
-        while unsafe { (self.next)(source.context, &mut load) } {
+        while unsafe { (self.next)(job, Some(&mut load), None) }.is_some() {
             // SAFETY: The separate initialized fields and count are borrowed
             // only while recording this load, between native callbacks.
             unsafe {
@@ -172,10 +176,18 @@ impl Ops {
                 *source.count,
             )
         };
-        let remap = core::array::from_fn(|index| bindings::fragment_ubo(index as u32));
-        // SAFETY: Installation consumes the clone and copies indices into
-        // the graph synchronously, retaining no pointer into the table.
-        unsafe { (self.install)(job, &remap) };
+        let mut index = 0;
+        // SAFETY: The first index request installs this private clone.
+        // The cursor saves the next instruction before lending each load.
+        // Only rewrite that load, then finish the walk so Mesa receives
+        // the original metadata update even for an unchanged function.
+        while let Some(load) = unsafe { (self.next)(job, None, Some(&mut index)) } {
+            let slot = bindings::fragment_ubo(index);
+            if slot != index {
+                // SAFETY: The current load belongs to this job's builder.
+                unsafe { (self.rewrite)(source.context, load, slot) };
+            }
+        }
     }
 
     /// # Safety
