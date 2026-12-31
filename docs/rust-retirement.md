@@ -69,6 +69,13 @@ The original display and texture branches still build for comparison. Source ins
 Retain independent receipt verification and the toolchain-free prebuilt path. None of these changes
 retires an additional original C path.
 
+**Desktop layers at `070139b0`.** The [device](../crates/graphics-metal/README.md#desktop-layers)
+uses Rust for layer geometry, texture selection, desktop actions and quad uniforms. Keep the four
+native headers in the installer key. They still declare the records and adapt native callers. The
+[existing workloads](../tests/graphics.sh) select the originals with `PECTIN_METAL_RENDER_REFERENCE`
+and link the device archive separately. The standalone V3D grid check needs no Metal archive.
+No hardware retirement changed.
+
 **Host instruction conversion.** The [converter](../crates/tools-cpu-translate/README.md) runs only on the build Mac.
 Its original [`host.c`](../kernel/translation/host.c) is dormant and excluded from the installer key.
 The C and Rust streams matched across 10,698,752 kernel words, short blocks and I/O failures.

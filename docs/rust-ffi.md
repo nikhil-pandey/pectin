@@ -5,7 +5,7 @@
 
 ## Current interfaces
 
-**December 31, 2026 · Linux ARM64 through `4f36c752`.** Each of the six default and all-feature
+**December 31, 2026 · Linux ARM64 through `070139b0`.** Each of the six default and all-feature
 [LLVM scans](#checking-direct-calls-in-llvm-ir) covered 127 units from 56 packages. Linux ARM64, Darwin
 ARM64 and Darwin Intel yielded no direct Rust calls through C exports and no named Rust function passed
 to an indirect call in the checked patterns. Runtime registration and dispatch still need verification.
@@ -31,9 +31,16 @@ the unoptimized scan found no candidate pair. The optimized scan retained the fo
 
 ### Renderer interfaces
 
-The two production graphics archives supply 262 project names on both architectures. Native renderer
-objects use 242, including 145 `pectin_metal_*` names. The device added four [display](../crates/graphics-metal/native/display.h)
-operations and seven [IOSurface](../crates/graphics-metal/native/texture.h) operations. No project import
+At `4f36c752` the two production graphics archives supplied 262 project names. Native objects used
+242, including 145 `pectin_metal_*` names after four [display](../crates/graphics-metal/native/display.h)
+and seven [IOSurface](../crates/graphics-metal/native/texture.h) operations moved to Rust.
+
+At `070139b0` the archives supply 273 names, with 253 used by the renderer and 156 under `pectin_metal_*`.
+The eleven new calls cover [sampling and ranking](../crates/graphics-metal/native/texture_choice.h),
+[colors, quads and placement](../crates/graphics-metal/native/layer.h) and
+[desktop selection and uniforms](../crates/graphics-metal/native/desktop.h). The screen, fill and
+noise predicates have direct Rust callers within the device. Only native callers use the C exports.
+The set of 30 callback paths is unchanged across the desktop port. No project import
 from one Rust archive resolved to another. The four restricted inspection links each exported only
 `_OBJC_CLASS_$_PectinV3DDevice`.
 
