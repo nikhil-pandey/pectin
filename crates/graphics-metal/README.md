@@ -18,6 +18,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `_rvDraw:` fragment buffer 1 | [Image arguments, glass shape, color matrices and SDF scale](src/uniform.rs) | Locate the active binding and trace raw glass values before color setup |
 | `_rvDraw:` blur and glass | [Blur kernels and glass face](src/blur.rs), [summed-area tables](src/integral.rs) | Locate active fields, synchronize the source, own the table allocation and issue the draw |
 | [`rv_gpu_try` and `rv_gpu_describe`](../../graphics/compositor/mfws_glue.inc) | [Source and target formats, aliases, plane geometry, backing selection and offsets](src/surface.rs) | Inspect objects, import IOSurfaces, refresh generations and wait for prior work |
+| [`pectin_refresh_display`, `pectin_display_back`](../../graphics/metal/renderer/display.h) and `pectin_present_fit_rect` | [Display snapshots, mapping sizes, buffer selection and aspect fit](src/display.rs) | Query IOKit, map scanout memory and publish accepted changes |
 | `rv_tint_read` and [display and video colors](../../graphics/compositor/mfws.h) | [Fixed-point display reply, SDR and HDR10 programs and Y′CbCr matrices](../graphics-compositor/src/color/display.rs) | Supply the scanout reply, hold the tint and bind the parameter array |
 | [`rv_gpu_blit_tex`, `rv_gpu_copy_quad_ex` and `rv_gpu_copy_same_place`](../../graphics/compositor/mfws_glue.inc) | [Blit clipping, raw copies and display damage geometry](src/copy.rs) | Bind the destination first, submit the copy or independent job, update the destination generation |
 | `rvFlushForDispatch`, `rvDispatchAir:`, `dispatchThreads:` and `dispatchThreadgroups:` | [Flush selection, grids, AIR texture actions and built-in launches](src/kernel/dispatch.rs) | Read retained objects, map GPU resources, issue commands and apply texture actions in order |
@@ -36,6 +37,20 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and render encoders | [Feature profile, caller exceptions, memory and texture limits, sample positions and views](src/capabilities.rs) | Read system RAM, resolve the caller, inspect view mappings and fill client storage |
 | Pipeline creation and `rv_ws_air_mode` | [Function routes, archive option, descriptor restrictions, AIR levels, vertex formats, OpenGL, depth and stencil state and constant storage](src/pipeline.rs) | Read selectors, check archive objects, retain functions and constants, call the compiler, report errors and deliver completions |
+
+### Display mappings
+
+The [display planner](src/display.rs) checks one BGRA8 or BGR10A2 word per pixel and permits row padding.
+It validates both mappings against pitch times height. A missing or invalid GPU reply clears the handle and
+address on replacement. A failed CPU map or changed second snapshot leaves all existing fields intact. A change
+to desktop white alone keeps both buffers. Presentation centers the image and rounds the scaled dimension
+to the nearest pixel before clipping it to the display.
+
+The [native adapter](native/display.h) supplies synchronous IOKit callbacks by value. The [Rust boundary](src/display_ffi.rs)
+passes back the CPU pointer without accessing its contents. The kernel can reuse an existing mapping for the same
+memory type. Unmapping a rejected result could revoke a buffer another presenter still uses.
+The [display fixture](../../tests/graphics/test_display.c) uses the same IOKit substitutes for the device archive and
+the retained `PECTIN_METAL_RENDER_REFERENCE` path. Live changes on both displays remain open for Pi verification.
 
 ### Device capabilities and pipeline creation
 

@@ -28,6 +28,8 @@ DEVICE_SRCS = [
     "src/copy_ffi.rs",
     "src/descriptor.rs",
     "src/device.rs",
+    "src/display.rs",
+    "src/display_ffi.rs",
     "src/draw.rs",
     "src/draw_ffi.rs",
     "src/encoder.rs",

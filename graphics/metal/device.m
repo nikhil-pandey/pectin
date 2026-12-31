@@ -14149,6 +14149,13 @@ static int64_t pectin_scanout_flip(int idx) {
 
 static inline void pectin_present_fit_rect(NSUInteger srcW, NSUInteger srcH, uint32_t fbW, uint32_t fbH,
                                           uint32_t *outX, uint32_t *outY, uint32_t *outW, uint32_t *outH) {
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinDisplayRect rect = pectin_metal_display_fit(srcW, srcH, fbW, fbH);
+    *outX = rect.x;
+    *outY = rect.y;
+    *outW = rect.width;
+    *outH = rect.height;
+#else
     uint32_t dx = 0u, dy = 0u, dw = fbW, dh = fbH;
     if (srcW && srcH && fbW && fbH) {
         uint64_t lhs = (uint64_t)srcW * (uint64_t)fbH;
@@ -14168,6 +14175,7 @@ static inline void pectin_present_fit_rect(NSUInteger srcW, NSUInteger srcH, uin
         }
     }
     *outX = dx; *outY = dy; *outW = dw; *outH = dh;
+#endif
 }
 /* Sample the opt-in flag between presents, with an independent budget for each capture. */
 static int pectin_present_timing_fd(void) {

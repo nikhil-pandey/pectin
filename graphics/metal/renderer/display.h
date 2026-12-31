@@ -16,6 +16,11 @@ typedef struct {
     double nextCheck;
 } PectinDisplay;
 
+typedef enum { PectinDisplayRetry, PectinDisplayCurrent, PectinDisplayReplaced } PectinDisplayChange;
+
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../../crates/graphics-metal/native/display.h"
+#else
 static inline bool pectin_display_mode(mach_port_t connection, unsigned index, PectinDisplayMode *mode) {
     const uint64_t which = index;
     uint64_t info[6] = {0};
@@ -61,8 +66,6 @@ static inline void pectin_display_back(PectinDisplay *display, mach_port_t conne
         display->cpu[1] = back;
 }
 
-typedef enum { PectinDisplayRetry, PectinDisplayCurrent, PectinDisplayReplaced } PectinDisplayChange;
-
 static inline PectinDisplayChange pectin_refresh_display(PectinDisplay *display, mach_port_t connection) {
     PectinDisplayMode next, observed;
     if (!pectin_display_mode(connection, display->index, &next)) return PectinDisplayRetry;
@@ -91,3 +94,4 @@ static inline PectinDisplayChange pectin_refresh_display(PectinDisplay *display,
     display->gpuVa = mapped ? (uint32_t)gpu[1] : 0;
     return PectinDisplayReplaced;
 }
+#endif

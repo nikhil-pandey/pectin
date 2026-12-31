@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets display damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -75,9 +75,10 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 
 # The Metal unit binary checks the argument sampler cases and each half.
 # Geometry reads a single record and its point diameter. The integral
-# fixture uses the device table builder.
+# fixture uses the device table builder. The display fixture replaces IOKit
+# with the same changing framebuffer snapshots in both implementations.
 bazel-bin/crates/graphics-metal/device_unit
-for name in arguments geometry integral; do
+for name in arguments geometry integral display; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"

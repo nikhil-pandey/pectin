@@ -33,6 +33,8 @@ mod capabilities_ffi;
 mod copy;
 mod copy_ffi;
 mod descriptor;
+mod display;
+mod display_ffi;
 mod draw;
 mod draw_ffi;
 mod encoder;
