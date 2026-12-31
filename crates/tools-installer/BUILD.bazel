@@ -3,9 +3,11 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 INSTALLER_SRCS = [
     "src/boot.rs",
+    "src/downloads.rs",
     "src/gpt.rs",
     "src/main.rs",
     "src/plan.rs",
+    "src/products.rs",
     "src/restore.rs",
     "src/source_key.rs",
     "src/xart.rs",

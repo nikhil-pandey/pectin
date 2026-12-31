@@ -246,6 +246,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "media/hevc/src/software.c",
     "media/hevc/src/software.h",
     "platform/bcm2712/board_identity.hpp",
+    "platform/bcm2712/property_frame.hpp",
     "tools/rosetta/hook.c",
 ];
 
@@ -304,6 +305,8 @@ fn sources(out: &mut impl Write, root: &Path, build: &str, intel: bool) -> io::R
         "crates/tools-installer/BUILD.bazel",
         "crates/tools-installer/Cargo.toml",
         "crates/tools-installer/src/main.rs",
+        "crates/tools-installer/src/downloads.rs",
+        "crates/tools-installer/src/products.rs",
         "crates/tools-installer/src/restore.rs",
         "crates/tools-installer/src/source_key.rs",
         "config/config.txt",
@@ -332,11 +335,7 @@ pub(crate) fn fingerprint(root: &str, build: &str, mode: &str) -> io::Result<Str
     if build.is_empty() || !build.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
         return Err(Error::other("invalid macOS build"));
     }
-    let intel = match mode {
-        "arm" => false,
-        "intel" => true,
-        _ => return Err(Error::other("expected arm or intel")),
-    };
+    let intel = crate::intel_apps(mode)?;
     // Stream the same ordered bytes into the host SHA-256 tool used by the
     // graphics build. Always close stdin and reap the child on a read error.
     let mut child = Command::new("/usr/bin/shasum")

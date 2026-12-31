@@ -2,7 +2,8 @@
 
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, boot reservations, transfers,
 radio handoffs, the Apple tree, its initial NVRAM bank, the property index and Stage 1 source.
-Python coordinates assembly and publishes the image. Source builds use Rust for GPT, per-drive BOOT settings,
+Python coordinates assembly and publishes the image. Source builds use Rust for
+[runtime downloads and receipt inputs](#runtime-downloads-and-receipt-inputs), GPT, per-drive BOOT settings,
 [detached iBoot checkpoints](#detached-iboot-checkpoints) and [ordered write plans](#write-plan). See
 [partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
@@ -212,7 +213,7 @@ manual profile's extra signature records.
 
 | Source at `78de17a` | Owner and dependencies | Evidence before retirement |
 | --- | --- | --- |
-| `third_party/{mesa,llvm,tf-a}/build.sh` | Keep recipes, patches and pins in [third_party](../third_party/). Match [installer downloads](../tools/prepare/sources.py), including optional Intel LLVM inputs. | Rebuild with identical inputs. Check Mesa libraries and flags, Intel LLVM archive and TF-A `bl31.bin`. |
+| `third_party/{mesa,llvm,tf-a}/build.sh` | Keep recipes, patches and pins in [third_party](../third_party/). Match [installer downloads](../crates/tools-installer/src/downloads.rs), including optional Intel LLVM inputs. | Rebuild with identical inputs. Check Mesa libraries and flags, Intel LLVM archive and TF-A `bl31.bin`. |
 | `graphics/build.sh`, `graphics/flags.sh`, `crates/tools-gpu-test/native/build.sh` | Bazel builds the host commands. [Renderer archives](../crates/graphics-metal/src/renderer/archives.rs) and [GPU diagnostic assembly](../crates/tools-gpu-test/src/assemble.rs) share the native flags with offline comparisons. | `make test-graphics` and [GPU diagnostic](../crates/tools-gpu-test/README.md) offline, then the physical GPU |
 | `graphics/metal/shaders/link.py`, `graphics/metal/build.py`, `graphics/metal/notices.py` | [Rust](../crates/graphics-metal/README.md#build-tools) compiles fixed programs and links, stages and merges the slices. Python checks WebKit headers, invokes Bazel, signs and verifies. | [Seven shader tests](../tests/graphics/test_shaders.py), all 29 program pins, [notice tests](../tests/test_notices.py), `make test-slice test-metal test-metal-intel` and the signed bundle |
 | `tools/rosetta/adapt.py`, `libraries.py` | Keep host orchestration outside the freestanding `rosetta-hook`. The [standalone command](rosetta.md#existing-installations) also uses the installer's restore and progress helpers. | Compare translator files, links, signatures, Intel libraries and cached translations. Exercise both Intel selections and run Intel apps on the Pi. |
@@ -280,10 +281,33 @@ logic as it moves. The following paths are relative to [tools/prepare](../tools/
 | --- | --- | --- |
 | Consent and process control | [Sources/Prepare/main.swift](../tools/prepare/Sources/Prepare/main.swift), `Sources/PectinSetup/{Process,Progress}.swift`, `progress.py` | Keep prompts, cancellations, argument boundaries, terminal process group, exit status and per-pass byte progress. Preserve the separate confirmation for legacy setup removal. |
 | Media | `Sources/PectinSetup/{Release,Media}.swift`, `restore.py`, `sources.py` | Check exact release, archive size, digest, protected partial downloads and the Erase identity. Verify compressed members and unpacked payloads. Keep LZFSE, Apple image handling, tool checks and dependency downloads at their existing interfaces. |
-| Runtime | `Sources/PectinSetup/Preparation.swift`, [prepare.py](../tools/prepare/prepare.py), `26B131.json` | Keep private scratch cleanup, the build lock, source-key reuse and format 5 receipt. `build` stops before disk planning. An explicit `--runtime` still requires verification. |
+| Runtime | `Sources/PectinSetup/Preparation.swift`, [prepare.py](../tools/prepare/prepare.py), [tools-installer](../crates/tools-installer/README.md), `26B131.json` | Rust selects source downloads and walks new receipt trees. Keep private scratch cleanup, the build lock, source-key reuse and independent format 5 verification. `build` stops before disk planning. |
 | Layout | [layout.py](../tools/prepare/layout.py), [apfs.py](../tools/prepare/apfs.py) and [tools-installer](../crates/tools-installer/README.md) | Rust generates the source installer's GPT, per-drive BOOT files, xART role and checksum fields and ordered `writes.json`. Python keeps filesystem seeks, detached image updates, System/Data group and iBoot verification. |
 | Volume installation | [install.sh](../tools/prepare/install.sh) called by `apfs.populate` | Preserve device and UUID checks, read-only System and cryptex mounts, writable Data and Preboot mounts, cleanup, optional account, SSH and Rosetta choices. Keep the external APFS helper pinned. |
 | Disk writer | [Sources/PectinSetup/Drive.swift](../tools/prepare/Sources/PectinSetup/Drive.swift), `Preparation.swift` | Preserve physical-store exclusions, SD eligibility, IOKit identity rechecks, exclusive open, privilege drop, write validation, sync, read-back and eject. Keep five-partition reclaim separate from new installs. |
+
+### Runtime downloads and receipt inputs
+
+Relative to `0eccb923`, the [download planner](../crates/tools-installer/src/downloads.rs) reads the two
+[WebKit header pins](../media/hevc/spi/HEADERS.sha) and orders five device trees, the D0 overlay, four radio
+files, Mesa and TF-A. Intel builds add LLVM and Rosetta between Mesa and TF-A. ARM builds remove the cached
+Rosetta package at the same point because [Make](../Makefile) uses its presence to enable Intel support.
+[Python](../tools/prepare/sources.py) retains the shared downloader, digest and temporary file handling,
+the separate APFS helper and pip installation. A planning failure stops the build.
+
+After Make succeeds, [Rust](../crates/tools-installer/src/products.rs) enumerates BOOT and the Metal bundle
+one tree at a time. Paths cross the process boundary as raw bytes. Sorting follows Python's component order,
+including its treatment of undecodable bytes. The walk returns links at their sorted position and never
+descends through them. [Python](../tools/prepare/prepare.py) rejects them, hashes regular files, checks for
+both translators and writes `installer.json`. Its independent directory walk verifies the new receipt before
+`sources.sha256` is published. Cache hits and [prebuilt installations](#prebuilt-runtime-verification) use
+only the independent walk.
+
+Static comparison preserved the six firmware tree entries, eight radio and archive records and three URL
+prefixes. The Mesa and LLVM digests and the TF-A Git revision agree with the manual recipes. Both Intel
+settings include the two new Rust modules and the WebKit manifest in the [source key](#runtime-source-key).
+The Linux ARM64 installer command compiled locally. Compare the ordered downloads, rejection paths, full
+receipt bytes and cache reuse on macOS with both Intel settings. No installer or hardware workload ran.
 
 ### Detached iBoot checkpoints
 
@@ -348,6 +372,11 @@ original arguments still occurs at the boot record step. Confirm byte parity wit
 in the full 26B131 build.
 
 ### Runtime source key
+
+The [selector](../crates/tools-installer/src/source_key.rs) still walks 59 source roots in order.
+The [native frame check](../platform/bcm2712/property_frame.hpp) is now comparison-only, bringing the
+exact exclusions to 175. Production [display settings](../crates/platform-mailbox/src/display.rs) call
+the [Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
 
 After `3b4a9627`, the [installer command](../crates/tools-installer/src/source_key.rs) took over the source
 key for builds with and without Intel apps. The [launcher](../tools/prepare/prepare.py) retains the build

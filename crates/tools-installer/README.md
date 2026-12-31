@@ -1,19 +1,21 @@
-# Restore payloads and per-drive installation data
+# Runtime inputs, restore payloads and per-drive installation data
 
-[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to read IM4P payloads, generate the GPT
-partition map, render two BOOT files, encode the xART role and plan the drive writes on the preparation Mac.
+[`./pectin-prepare`](../../tools/prepare/README.md) uses this local host tool to read IM4P payloads, select
+runtime downloads, enumerate build products, generate the GPT partition map, render two BOOT files, encode
+the xART role and plan the drive writes on the preparation Mac.
 [layout.py](../../tools/prepare/layout.py) creates the UUIDs and passes the same system partition UUID to the map
 and BOOT renderers. The tool runs without elevated privileges and has no drive or volume interface.
 
 ## Installer interface
 
-The [command](src/main.rs) reads a verified archive member, binary GUIDs, APFS checkpoints, UTF-8 templates or extent
-records from standard input. It writes the result to standard output or reports an error on standard error and exits
-unsuccessfully.
+The [command](src/main.rs) takes its inputs from arguments and standard input. It writes the result to standard
+output or reports an error on standard error and exits unsuccessfully.
 
 | Arguments | Input and effect |
 | --- | --- |
 | `source-key ROOT BUILD MODE` | Read the [runtime inputs](src/source_key.rs) from the checkout at `ROOT`. Return the SHA-256 fingerprint for the macOS build and `arm` or `intel` mode. |
+| `downloads MODE` | Read [WebKit header pins](../../media/hevc/spi/HEADERS.sha) and return the [ordered downloads](src/downloads.rs) for `arm` or `intel`. |
+| `products` | Read a directory path as raw bytes. Return the [ordered file and link names](src/products.rs) for that product tree, each followed by a NUL. |
 | `im4p KIND` | Read a single [IM4P container](src/restore.rs) and return its compressed content bytes. The installer requests `krnl` and `dtre`. |
 | `gpt SIZE` | Read four type and partition GUID pairs followed by the disk GUID. Generate the [partition map](src/gpt.rs) for a drive of `SIZE` bytes. |
 | `xart` | Read the volume UUID and its [iBoot checkpoints](src/xart.rs). Return the new checksum and role for each in input order. |
@@ -29,6 +31,20 @@ runtime tree in order. Each regular file under those trees contributes its relat
 The Makefile and license finish the stream. The host `shasum` process reads the data from a pipe. A failed
 read or digest command stops the lookup. Update the exact exclusions in [source_key.rs](src/source_key.rs)
 when native comparisons enter or leave production. The prebuilt path still checks its receipt independently.
+
+### Runtime downloads and receipts
+
+On a cache miss, [sources.py](../../tools/prepare/sources.py) reads the download plan before starting any
+transfer. Each line gives the relative path, HTTPS URL and SHA-256 digest separated by tabs. After Mesa,
+Intel mode requests LLVM and Rosetta. ARM mode emits the single instruction `remove-rosetta` because
+[Make](../../Makefile) enables Intel builds when that package exists. TF-A follows in both modes.
+Python keeps the existing temporary downloads, checksum checks, file replacement and pip installation.
+
+After a successful build, [prepare.py](../../tools/prepare/prepare.py) requests BOOT and then the Metal
+bundle. The tool sorts by path component, includes hidden files and returns links without following them.
+Python rejects links in order, hashes regular files, appends both Rosetta translators when present and writes
+the format 5 receipt. Verification enumerates both trees independently with Python before the installer
+publishes the source key. Cache hits and explicit `--runtime` installs skip both of these Rust commands.
 
 ### Restore media
 
@@ -79,9 +95,10 @@ observed size. Python writes `writes.json` only after the command succeeds.
 
 Source preparation [builds the tool](../../tools/prepare/sources.py) through [Bazel](BUILD.bazel) once per
 invocation, at the first IM4P member. Build or generation errors stop preparation. The
-[runtime source key](../../tools/prepare/prepare.py) includes the manifests, command entry and restore parser.
-It excludes the per-drive modules and command template. Drive preparation creates a fresh map, BOOT files
-and write plan even on a runtime cache hit. The `build` command stops before drive assembly.
+[runtime source key](../../tools/prepare/prepare.py) includes the manifests, command entry, restore parser,
+download plan and product enumeration. It excludes the per-drive modules and command template. Drive preparation
+creates a fresh map, BOOT files and write plan even on a runtime cache hit. The `build` command stops before
+drive assembly.
 
 An explicit `--runtime` keeps the Python role assignment in [apfs.py](../../tools/prepare/apfs.py). It uses
 `prebuilt_payload` in [restore.py](../../tools/prepare/restore.py) and `prebuilt_partition_map`,

@@ -3,8 +3,10 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod boot;
+mod downloads;
 mod gpt;
 mod plan;
+mod products;
 mod restore;
 mod source_key;
 #[cfg(test)]
@@ -14,12 +16,28 @@ mod xart;
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
 
+fn intel_apps(mode: &str) -> io::Result<bool> {
+    match mode {
+        "arm" => Ok(false),
+        "intel" => Ok(true),
+        _ => Err(io::Error::other("expected arm or intel")),
+    }
+}
+
 fn render() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<_> = std::env::args().skip(1).collect();
     let template = || io::read_to_string(io::stdin().lock());
     let output = match args.as_slice() {
         [command, root, build, mode] if command == "source-key" => {
             source_key::fingerprint(root, build, mode)?.into_bytes()
+        }
+        [command, mode] if command == "downloads" => {
+            downloads::plan(&template()?, intel_apps(mode)?)?.into_bytes()
+        }
+        [command] if command == "products" => {
+            let mut directory = Vec::new();
+            io::stdin().lock().read_to_end(&mut directory)?;
+            products::list(&directory)?
         }
         [command, kind] if command == "im4p" => {
             let mut member = Vec::new();
@@ -48,7 +66,7 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected source-key ROOT BUILD MODE, im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected source-key ROOT BUILD MODE, downloads MODE, products, im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };
