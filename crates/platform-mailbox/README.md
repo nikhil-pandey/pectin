@@ -10,6 +10,12 @@ have separate length and identity rules. Ordinary single tags and framebuffer at
 replies to diagnostics. Display blanking holds the selection lock through the attempt to restore display zero,
 including after a failed select or blank.
 
+The indexed [display settings read](src/display.rs) uses a 64-byte value buffer and a zero request length.
+Rust checks the frame, payload length and echoed display index before publishing any of the six fields.
+The [board queries](src/property.rs) keep the MAC tag response even on failure. A serial requires both
+words. General VideoCore commands retain a separate status word and truncate the reply to leave room for
+the terminator. They have different length rules from the decoder's clock measurement.
+
 The [startup probe and telemetry snapshot](src/telemetry.rs) take the lock separately for each property.
 A failed boot read leaves an existing revision or frequency limit intact. Missing live readings stay zero.
 The fan, sensors and thermal watchdog use a valid AVS monitor sample first, while startup and telemetry

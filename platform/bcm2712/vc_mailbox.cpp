@@ -12,7 +12,9 @@
 #include "bus_contract.hpp"
 #include "monitor_controller.hpp"
 #include "display_properties.hpp"
+#ifndef PECTIN_RUST_BOARD
 #include "property_frame.hpp"
+#endif
 #include "clock_policy.hpp"
 #include "platform.hpp"
 #include "identity_guard.hpp"
@@ -788,6 +790,9 @@ bool get_display_id(uint32_t index, uint32_t &id) noexcept {
 }
 
 bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept {
+#ifdef PECTIN_RUST_BOARD
+    return property::pectin_mailbox_display_settings(call_property, index, &settings);
+#else
     // The first payload word selects the display without changing SET_DISPLAY_NUM.
     // Raspberry Pi Linux uses GET_DISPLAY_SETTINGS with a 64-byte value buffer.
     constexpr uint32_t kPayloadBytes = 64u;
@@ -800,6 +805,7 @@ bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept {
         (req[4] & 0x7fffffffu) > kPayloadBytes || req[5] != index) return false;
     settings = {req[6], req[7], req[8], req[9], req[10], req[11]};
     return true;
+#endif
 }
 
 bool set_display_num(uint32_t display_id) noexcept {
@@ -1650,6 +1656,10 @@ bool get_board_mac(uint8_t out_mac[6]) noexcept {
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     if (tag_response) *tag_response = 0u;
     if (!g.ready || !out_mac) return false;
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kTagGetBoardMac == 0x10003);
+    return property::pectin_mailbox_board_mac(call_property, out_mac, tag_response);
+#else
     uint32_t req[8] = {32u, 0u, kTagGetBoardMac, 8u, 0u, 0u, 0u, 0u};
     const bool success = call_property(req, 8u);
     if (tag_response) *tag_response = req[4];
@@ -1657,6 +1667,7 @@ bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     const auto *b = reinterpret_cast<const uint8_t *>(&req[5]);
     for (uint32_t i = 0; i < 6u; ++i) out_mac[i] = b[i];
     return (out_mac[0] | out_mac[1] | out_mac[2] | out_mac[3] | out_mac[4] | out_mac[5]) != 0u;
+#endif
 }
 
 bool get_board_rev(uint32_t *out_rev) noexcept {
@@ -1678,6 +1689,11 @@ bool get_board_serial(uint64_t *out_serial) noexcept {
     if (!out_serial) return false;
     *out_serial = 0u;
     if (!g.ready) return false;
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kTagGetBoardSerial == 0x10004);
+    *out_serial = property::pectin_mailbox_board_serial(call_property);
+    return *out_serial != 0u;
+#else
     uint32_t req[8] = {32u, 0u, kTagGetBoardSerial, 8u, 0u, 0u, 0u, 0u};
     if (!call_property(req, 8u)) return false;
     if ((req[4] & 0x80000000u) == 0u || (req[4] & 0x7fffffffu) < 8u) return false;
@@ -1685,6 +1701,7 @@ bool get_board_serial(uint64_t *out_serial) noexcept {
     if (serial == 0u) return false;
     *out_serial = serial;
     return true;
+#endif
 }
 
 bool get_otp_private_key(uint8_t out_key[32]) noexcept {
@@ -1731,6 +1748,10 @@ bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status) 
     if (!g.ready || !cmd || !out || out_len < 2u) return false;
     uint32_t len = 0;
     while (cmd[len]) ++len;
+#ifdef PECTIN_RUST_BOARD
+    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024 && kMboxDmaBytes == 4096);
+    return property::pectin_mailbox_command(call_property, cmd, len, out, out_len, out_status);
+#else
     if (len + 1u >= kGencmdMaxString) return false;
 
     /* Layout used by vcgencmd: {size, code, tag, buf_len, req_len, status, string[1024], end}. */
@@ -1750,6 +1771,7 @@ bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status) 
     for (; i + 1u < out_len && i < kGencmdMaxString && str[i]; ++i) out[i] = str[i];
     out[i] = '\0';
     return true;
+#endif
 }
 
 uint32_t restore_v3d_clock() noexcept {

@@ -16,6 +16,10 @@ struct Sender {
 
 static_assert(sizeof(Sender) == 16 && alignof(Sender) == 8);
 static_assert(offsetof(Sender, channel) == 0 && offsetof(Sender, locked) == 8);
+static_assert(sizeof(DisplaySettings) == 24 && alignof(DisplaySettings) == 4);
+static_assert(offsetof(DisplaySettings, width) == 0 && offsetof(DisplaySettings, height) == 4);
+static_assert(offsetof(DisplaySettings, depth) == 8 && offsetof(DisplaySettings, pitch) == 12);
+static_assert(offsetof(DisplaySettings, virtual_width) == 16 && offsetof(DisplaySettings, virtual_height) == 20);
 static_assert(sizeof(FramebufferInfo) == 32 && alignof(FramebufferInfo) == 8);
 static_assert(offsetof(FramebufferInfo, phys_addr) == 0 && offsetof(FramebufferInfo, size) == 8);
 static_assert(offsetof(FramebufferInfo, width) == 12 && offsetof(FramebufferInfo, height) == 16);
@@ -70,6 +74,11 @@ bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
 bool pectin_mailbox_exchange(Sender, uint32_t *words, uint32_t count) noexcept;
 bool pectin_mailbox_single(Sender, uint32_t *words, uint32_t count, uint32_t tag,
                            uint32_t request_bytes, bool checked) noexcept;
+bool pectin_mailbox_display_settings(Sender, uint32_t index, DisplaySettings *) noexcept;
+bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
+uint64_t pectin_mailbox_board_serial(Sender) noexcept;
+bool pectin_mailbox_command(Sender, const char *input, uint32_t input_len, char *output,
+                            uint32_t output_len, uint32_t *status) noexcept;
 bool pectin_mailbox_framebuffer(Sender, uint32_t width, uint32_t height, uint32_t depth,
                                 bool double_buffer, FramebufferInfo *, FbAllocDiag *) noexcept;
 bool pectin_mailbox_blank(Sender, uint32_t index, bool blank) noexcept;
@@ -103,15 +112,3 @@ inline bool blank_selected(Sender send_locked, uint32_t index, bool blank) noexc
 }
 
 } // namespace pectin::mbox::property
-
-namespace pectin::display_guard {
-
-extern "C" bool pectin_mailbox_frame(const uint32_t *words, uint32_t count, uint32_t tag,
-                                     uint32_t capacity, uint32_t required) noexcept;
-
-inline bool frame(const uint32_t *words, uint32_t count, uint32_t tag,
-                  uint32_t capacity, uint32_t required) noexcept {
-    return pectin_mailbox_frame(words, count, tag, capacity, required);
-}
-
-} // namespace pectin::display_guard

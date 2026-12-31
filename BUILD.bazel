@@ -90,7 +90,6 @@ exports_files(
         "platform/bcm2712/pcie.hpp",
         "platform/bcm2712/platform.hpp",
         "platform/bcm2712/properties.hpp",
-        "platform/bcm2712/property_frame.hpp",
         "platform/bcm2712/property_pair.hpp",
         "platform/bcm2712/rp1_endpoint.hpp",
         "platform/bcm2712/rp1_interrupts.hpp",

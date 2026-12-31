@@ -6,7 +6,7 @@ use core::sync::atomic::AtomicBool;
 
 use crate::clock::{self, Range, Rates};
 use crate::decoder::{self, Report};
-use crate::display::{self, Diagnostic, Framebuffer};
+use crate::display::{self, Diagnostic, Framebuffer, Settings};
 use crate::property;
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender};
@@ -33,6 +33,12 @@ const _: () = {
     assert!(offset_of!(Range, low) == 0 && offset_of!(Range, high) == 4);
     assert!(size_of::<Rates>() == 8 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, arm) == 0 && offset_of!(Rates, v3d) == 4);
+    assert!(size_of::<Settings>() == 24 && align_of::<Settings>() == 4);
+    assert!(offset_of!(Settings, width) == 0 && offset_of!(Settings, height) == 4);
+    assert!(offset_of!(Settings, depth) == 8 && offset_of!(Settings, pitch) == 12);
+    assert!(
+        offset_of!(Settings, virtual_width) == 16 && offset_of!(Settings, virtual_height) == 20
+    );
     assert!(size_of::<Framebuffer>() == 32 && align_of::<Framebuffer>() == 8);
     assert!(offset_of!(Framebuffer, address) == 0 && offset_of!(Framebuffer, size) == 8);
     assert!(offset_of!(Framebuffer, width) == 12 && offset_of!(Framebuffer, height) == 16);
@@ -201,23 +207,81 @@ pub unsafe extern "C" fn pectin_mailbox_single(
 }
 
 /// # Safety
-/// A non-null pointer must span count aligned, initialized words of a
-/// single immutable frame until return.
-// SAFETY: The caller supplies the actual frame length independently of the reply.
+/// Lend an unlocked sender for one exchange and a disjoint, exclusively
+/// writable settings record. The record may be uninitialized.
+// SAFETY: vc_mailbox.cpp supplies the caller's output until return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_frame(
-    words: *const u32,
-    count: u32,
-    tag: u32,
-    capacity: u32,
-    required: u32,
+pub unsafe extern "C" fn pectin_mailbox_display_settings(
+    sender: Sender<'_>,
+    index: u32,
+    output: &mut MaybeUninit<Settings>,
 ) -> bool {
-    if words.is_null() || count > u32::MAX / 4 {
+    let Some(settings) = display::settings(&sender, index) else {
         return false;
+    };
+    output.write(settings);
+    true
+}
+
+/// # Safety
+/// Lend an unlocked sender, six writable address bytes, and optionally
+/// a writable status word, all disjoint for the duration of this call.
+// SAFETY: The board caller supplies the full address and separate diagnostics.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_board_mac(
+    sender: Sender<'_>,
+    output: &mut MaybeUninit<[u8; 6]>,
+    response: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    let (status, address) = property::board_mac(&sender);
+    if let Some(response) = response {
+        response.write(status);
     }
-    // SAFETY: The bounded frame fits isize on the 64-bit ABI.
-    let words = unsafe { core::slice::from_raw_parts(words, count as usize) };
-    property::frame(words, tag, capacity, required)
+    let Some(address) = address else {
+        return false;
+    };
+    output.write(address);
+    address != [0; 6]
+}
+
+/// # Safety
+/// Lend a live, unlocked sender for the synchronous exchange.
+// SAFETY: Only the board caller supplies a sender. Zero denotes an absent serial.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_board_serial(sender: Sender<'_>) -> u64 {
+    property::board_serial(&sender)
+}
+
+/// # Safety
+/// Lend a live unlocked sender, a readable input of input_len bytes and
+/// an exclusively writable output of output_len bytes, each in one allocation.
+/// Supply a null or writable status word. All borrows must be disjoint and
+/// remain valid through the synchronous call.
+// SAFETY: The native adapter checks both pointers and measures its command.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_command(
+    sender: Sender<'_>,
+    input: *const u8,
+    input_len: u32,
+    output: *mut MaybeUninit<u8>,
+    output_len: u32,
+    status: Option<&mut MaybeUninit<u32>>,
+) -> bool {
+    // SAFETY: The caller supplies non-null buffers. The u32 lengths fit
+    // isize on the target and neither slice escapes this exchange.
+    let (input, output) = unsafe {
+        (
+            core::slice::from_raw_parts(input, input_len as usize),
+            core::slice::from_raw_parts_mut(output, output_len as usize),
+        )
+    };
+    let Some(code) = property::command(&sender, input, output) else {
+        return false;
+    };
+    if let Some(status) = status {
+        status.write(code);
+    }
+    true
 }
 
 /// # Safety

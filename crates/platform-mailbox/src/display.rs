@@ -3,9 +3,44 @@
 //! Framebuffer negotiation and display selection follow properties.hpp.
 
 use crate::property;
+use pectin_platform_mailbox_channel::Sender;
 
 pub fn clock(id: u32) -> bool {
     matches!(id, 13 | 14 | 16)
+}
+
+#[repr(C)]
+pub(crate) struct Settings {
+    pub width: u32,
+    pub height: u32,
+    pub depth: u32,
+    pub pitch: u32,
+    pub virtual_width: u32,
+    pub virtual_height: u32,
+}
+
+pub(crate) fn settings(sender: &Sender<'_>, index: u32) -> Option<Settings> {
+    // GET_DISPLAY_SETTINGS uses a 64-byte payload with a zero request length.
+    // The index selects the display for this read without changing SET_DISPLAY_NUM.
+    const TAG: u32 = 0x40014;
+    const CAPACITY: u32 = 64;
+    let mut words = [0; 6 + CAPACITY as usize / 4];
+    words[5] = index;
+    if !property::single(&mut words, TAG, 0, false, |w| sender.send(w))
+        || !property::frame(&words, TAG, CAPACITY, 7 * 4)
+        || words[4] & 0x7fff_ffff > CAPACITY
+        || words[5] != index
+    {
+        return None;
+    }
+    Some(Settings {
+        width: words[6],
+        height: words[7],
+        depth: words[8],
+        pitch: words[9],
+        virtual_width: words[10],
+        virtual_height: words[11],
+    })
 }
 
 // The encoder emits exactly one tag with no padding. Requiring its original
