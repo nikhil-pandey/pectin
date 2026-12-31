@@ -512,7 +512,7 @@ pub(crate) struct Usage {
     bar_if_phi: bool,
 }
 
-// Mesa supplies the texture opcode or the intrinsic name and any fixed index.
+// Mesa supplies the texture opcode or the intrinsic name before any source is read.
 #[repr(u8)]
 pub(crate) enum Access {
     Query,
@@ -536,11 +536,14 @@ impl Access {
         }
     }
 
-    pub(crate) fn intrinsic(name: &[u8]) -> Self {
+    // Only store_ssbo places its value before the binding index. A
+    // dynamic index must still count as an access to every buffer.
+    pub(crate) fn intrinsic(name: &[u8]) -> (Self, Option<u32>) {
         match name {
-            b"load_ubo" | b"load_ssbo" | b"get_ssbo_size" => Self::BufferRead,
-            b"store_ssbo" | b"ssbo_atomic" | b"ssbo_atomic_swap" => Self::BufferWrite,
-            b"image_store" => Self::ImageStore,
+            b"load_ubo" | b"load_ssbo" | b"get_ssbo_size" => (Self::BufferRead, Some(0)),
+            b"store_ssbo" => (Self::BufferWrite, Some(1)),
+            b"ssbo_atomic" | b"ssbo_atomic_swap" => (Self::BufferWrite, Some(0)),
+            b"image_store" => (Self::ImageStore, Some(0)),
             b"load_local_invocation_id"
             | b"load_local_invocation_index"
             | b"load_workgroup_id"
@@ -548,12 +551,12 @@ impl Access {
             | b"load_workgroup_size"
             | b"barrier"
             | b"load_shared"
-            | b"store_shared" => Self::Local,
+            | b"store_shared" => (Self::Local, None),
             b"load_subgroup_id"
             | b"load_num_subgroups"
             | b"load_subgroup_invocation"
-            | b"load_subgroup_size" => Self::Subgroup,
-            _ => Self::Other,
+            | b"load_subgroup_size" => (Self::Subgroup, None),
+            _ => (Self::Other, None),
         }
     }
 }

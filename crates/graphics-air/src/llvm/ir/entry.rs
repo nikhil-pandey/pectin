@@ -4,15 +4,15 @@
 use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{COMPUTE, FRAGMENT, Interface, VERTEX, Varyings};
 use crate::nir::{Builder, calls::Calls, interface::Info, passes, values::Values};
-use crate::storage::Diagnostic;
+use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
 // The graph holds the stack builder and Mesa's private arena handles. The
 // adapter checks size, alignment and builder offset. Rust never reads it.
-type Graph = MaybeUninit<[u64; 13]>;
-const _: () = assert!(size_of::<Graph>() == 104 && align_of::<Graph>() == 8);
+type Graph = MaybeUninit<[u64; 7]>;
+const _: () = assert!(size_of::<Graph>() == 56 && align_of::<Graph>() == 8);
 
 // SAFETY: LLVM-C creates a separate layout from the function's module.
 // air_entry_abi.c owns access to Mesa fields, including the builder at
@@ -81,7 +81,8 @@ impl Entry<'_> {
         // Complete the shader first, then release the cache and target
         // layout exactly once on both success and failure.
         unsafe {
-            let mut values = Values::new(graph, layout, info, error);
+            let phis = Storage::default();
+            let mut values = Values::new(graph, layout, info, error, &phis);
             self.translate(graph, shader, vary, &mut values);
             let result = if values.failed() {
                 ralloc_free(shader);
@@ -133,7 +134,7 @@ impl<'a> Entry<'a> {
         // The map is initialized before any tile operation can inspect it.
         let mut calls = unsafe { Calls::new(graph, io, values) };
         // SAFETY: The bound metadata and cache belong to this entry.
-        if !unsafe { flow::emit(graph, self.function, &bindings, values, &mut calls) } {
+        if !unsafe { flow::emit(graph, shader, self.function, &bindings, values, &mut calls) } {
             return;
         }
         if let Some(block) = calls.allocation(values.b, values.info()) {

@@ -494,6 +494,7 @@ struct cs_scan_source {
    uint32_t shared, buffers;
 };
 
+#if 0 /* Retain both resource scans for upstream comparison. */
 struct cs_access {
    const char *name;
    const unsigned *sampler;
@@ -645,6 +646,9 @@ cs_next_access(struct cs_scan *scan, struct cs_access *out)
    }
    return false;
 }
+#else
+#include "../../crates/graphics-compiler/native/resource_pass.h"
+#endif
 
 struct mfcs_pipeline *
 mfcs_pipeline_create(const void *bitcode, size_t size, const char *name,
@@ -2094,7 +2098,7 @@ cs_divergence_source(void *storage)
 
 static const struct pectin_cs_analysis cs_analysis = {
    .workgroup = &wg_ops, .template_source = cs_template_source, .divergence_source = cs_divergence_source,
-   .function = cs_next_function, .access = cs_next_access, .release = ralloc_free,
+   .function = cs_next_function, .access = cs_next_access, .release = ralloc_free, .index = cs_access_index,
 };
 
 static struct pectin_cs_target

@@ -7,6 +7,7 @@ use super::{
 use crate::air2nir::{flow, interface::Outputs};
 use crate::llvm::{Module, pointer::Table};
 use crate::nir::{Builder, calls::Calls, values::Values};
+use crate::storage::{Allocation, Storage};
 use core::marker::PhantomData;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
@@ -185,12 +186,14 @@ unsafe fn order<'m>(
     flow::reverse_postorder(Block(first, PhantomData), output, visit)
 }
 
-// SAFETY: llvm-c/Core.h and air_entry_abi.c use opaque pointers. Each adapter
+// SAFETY: llvm-c/Core.h, nir.h and the AIR adapters use opaque pointers. Each adapter
 // operates on a single live function and its exclusive Mesa builder.
 unsafe extern "C" {
-    fn pectin_air_block_storage<'a>(ctx: Handle, capacity: u32) -> *mut MaybeUninit<Block<'a>>;
-    fn pectin_air_create_blocks<'a>(ctx: Handle, order: *const Block<'a>, count: u32, multi: bool);
-    fn pectin_air_lower_blocks(builder: Builder<'_>);
+    fn pectin_air_init_blocks(ctx: Handle, multi: bool) -> Handle;
+    fn pectin_air_map_block(ctx: Handle, source: Block<'_>, target: Handle);
+    fn pectin_nir_append_block(builder: Builder<'_>) -> Handle;
+    fn nir_lower_goto_ifs(shader: Handle) -> bool;
+    fn nir_lower_vars_to_ssa(shader: Handle) -> bool;
     fn LLVMCountIncoming(phi: Handle) -> u32;
     fn LLVMGetIncomingBlock(phi: Handle, index: u32) -> Handle;
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
@@ -209,7 +212,7 @@ struct Emitter<'a, 's> {
     values: &'s mut Values<'a>,
 }
 
-impl Emitter<'_, '_> {
+impl<'a> Emitter<'a, '_> {
     fn blocks(&mut self) -> bool {
         for &block in self.blocks {
             let term = block.terminator();
@@ -276,10 +279,9 @@ impl Emitter<'_, '_> {
         true
     }
 
-    fn stores(&mut self, aggregate: bool) -> bool {
-        // SAFETY: Block emission is over. The incoming pass can resolve
-        // operands but can never register more phi instructions.
-        for (phi, dest) in unsafe { self.values.phis(aggregate) } {
+    fn stores(&mut self, phis: &flow::PhiList<'a>) -> bool {
+        for (phi, dest) in phis.entries() {
+            let aggregate = matches!(dest, flow::Destination::Struct(_));
             // SAFETY: Only recorded LLVM phis reach this pass. Each pair
             // belongs to this immutable function and the loop checks bounds.
             unsafe {
@@ -309,21 +311,27 @@ impl Emitter<'_, '_> {
 /// its block map and never reenters translation.
 pub(super) unsafe fn emit<'a>(
     ctx: Handle,
+    shader: Handle,
     function: Value<'a>,
     outputs: &Outputs<'a>,
     values: &mut Values<'a>,
     calls: &mut Calls<'a>,
 ) -> bool {
-    // SAFETY: The entry is live and the arena owns the full pointer array
-    // and a fresh visited set. Release the set before mapping any blocks.
-    let (storage, count, multi) = unsafe {
-        let capacity = LLVMCountBasicBlocks(function.0);
-        let storage = pectin_air_block_storage(ctx, capacity);
+    // SAFETY: The entry's block list remains immutable through emission.
+    let capacity = unsafe { LLVMCountBasicBlocks(function.0) };
+    let multi = capacity > 1;
+    let storage = Storage::default();
+    let Ok(Allocation(slots)) = storage.array::<Handle>(capacity as usize) else {
+        values.error().push(b"cannot order function blocks");
+        return false;
+    };
+    // SAFETY: The array holds exactly capacity aligned pointer slots.
+    // Release the fresh visited set before mapping any blocks.
+    let count = unsafe {
         let mut seen = Table::new(ctx);
-        let count = order(function, storage, capacity, |block| {
+        order(function, slots.as_mut_ptr().cast(), capacity, |block| {
             !seen.seen(block.0, true)
-        });
-        (storage, count, capacity > 1)
+        })
     };
     if count == 0 {
         values.error().push(b"cannot order function blocks");
@@ -332,9 +340,17 @@ pub(super) unsafe fn emit<'a>(
     // SAFETY: The initialized prefix contains exactly the reachable blocks
     // in reverse postorder. Mapping borrows this immutable slice and creates
     // shader-owned NIR blocks for the call state to inspect.
-    let blocks = unsafe { slice::from_raw_parts(storage.cast::<Block<'a>>(), count as usize) };
-    // SAFETY: Both the map and the call state live through emission.
-    unsafe { pectin_air_create_blocks(ctx, blocks.as_ptr(), count, multi) };
+    let blocks =
+        unsafe { slice::from_raw_parts(slots.as_ptr().cast::<Block<'a>>(), count as usize) };
+    // SAFETY: All targets and the map belong to this entry. The shader's
+    // first block already exists. Append one block per subsequent source.
+    unsafe {
+        let first = pectin_air_init_blocks(ctx, multi);
+        pectin_air_map_block(ctx, blocks[0], first);
+        for &source in &blocks[1..] {
+            pectin_air_map_block(ctx, source, pectin_nir_append_block(values.b));
+        }
+    }
     if multi {
         values.info().blocks = count;
     }
@@ -348,15 +364,22 @@ pub(super) unsafe fn emit<'a>(
     };
     // Emit stores in program order, with scalar and pointer phis before
     // aggregates. Each goes just after the predecessor's end marker.
-    if emitter.blocks() && emitter.stores(false) {
-        emitter.stores(true);
+    if emitter.blocks() {
+        let phis = core::mem::take(&mut emitter.values.phis);
+        let aggregates = core::mem::take(&mut emitter.values.aggregate_phis);
+        if emitter.stores(&phis) {
+            emitter.stores(&aggregates);
+        }
     }
     if values.failed() {
         return false;
     }
     if multi {
         // SAFETY: All blocks and incoming stores now belong to the shader.
-        unsafe { pectin_air_lower_blocks(values.b) };
+        unsafe {
+            nir_lower_goto_ifs(shader);
+            nir_lower_vars_to_ssa(shader);
+        }
     }
     true
 }

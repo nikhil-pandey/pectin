@@ -4,6 +4,7 @@
 use super::{
     analysis,
     constants::Binding,
+    flow::Destination,
     instruction,
     pointer::{self, NULL, PRIVATE, SHARED, TEXTURE, offset},
 };
@@ -12,11 +13,11 @@ use crate::llvm::{
     ir::{Type, opcode},
 };
 use crate::nir::{
-    Def, Local,
-    values::{Destination, Entry, MEMBERS, Values},
+    Def, Local, LocalType,
+    values::{Entry, MEMBERS, Values},
     vector_width,
 };
-use crate::storage::{Diagnostic, Storage};
+use crate::storage::{Allocation, Diagnostic, Storage};
 use core::fmt::Write;
 
 // enum aval_kind is checked in air_analysis.h.
@@ -200,8 +201,20 @@ impl<'a> Values<'a> {
     }
 
     fn phi_variable(&mut self, v: Value<'a>, ty: Type, aggregate: bool) -> Option<Local<'a>> {
-        let local = analysis::shape(ty.scalar, self.int64)
-            .and_then(|shape| self.phi_local(ty.components, shape, aggregate));
+        let name = if aggregate { c"sphi" } else { c"phi" };
+        let local = analysis::shape(ty.scalar, self.int64).and_then(|shape| {
+            let kind = match (shape.bits, shape.is_float) {
+                (1, _) => LocalType::Bool,
+                (8, _) => LocalType::Uint8,
+                (16, true) => LocalType::Float16,
+                (16, false) => LocalType::Uint16,
+                (32, true) => LocalType::Float,
+                (32, false) => LocalType::Uint,
+                (64, _) => LocalType::Uint64,
+                _ => return None,
+            };
+            self.phi_local(ty.components, kind, name)
+        });
         if local.is_none() {
             let mut message = self.error();
             message.push(b"phi of type ");
@@ -230,7 +243,7 @@ impl<'a> Values<'a> {
             // Publish an aggregate before its members, just like a constant struct.
             let entry = self.create(v, AGGREGATE);
             self.set_count(entry, count as u32);
-            let mut locals = [None; MEMBERS];
+            let Allocation(locals) = self.phi_storage.phi_slots(count);
             for (index, ty) in fields.enumerate() {
                 if self.failed() {
                     break;
@@ -241,7 +254,8 @@ impl<'a> Values<'a> {
                 locals[index] = Some(var);
                 self.set_member(entry, index as u32, Some(self.b.load(var)));
             }
-            self.record_struct_phi(v, locals, count as u32);
+            self.aggregate_phis
+                .push(self.phi_storage, v, Destination::Struct(locals));
             self.count_phi();
         } else {
             let Some(var) = v
@@ -250,7 +264,8 @@ impl<'a> Values<'a> {
             else {
                 return false;
             };
-            self.record_phi(v, var, None, None);
+            self.phis
+                .push(self.phi_storage, v, Destination::Scalar(var));
             self.count_phi();
             let def = self.b.load(var);
             let entry = self.create(v, VALUE);
@@ -277,7 +292,7 @@ impl<'a> Values<'a> {
                         .push(b"struct phi with a non-struct incoming value");
                     return false;
                 };
-                for (index, &var) in vars.iter().enumerate() {
+                for (index, &var) in vars.iter().flatten().enumerate() {
                     if let Some(def) = self.member(entry, index) {
                         self.b.store(var, def);
                     }

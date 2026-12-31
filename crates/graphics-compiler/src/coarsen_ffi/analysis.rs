@@ -28,7 +28,7 @@ struct Operand {
     sampler: *const u32,
     index: u32,
     texture_op: u32,
-    fixed: bool,
+    intrinsic: *const c_void,
 }
 
 #[repr(C)]
@@ -39,6 +39,7 @@ pub(crate) struct Ops {
     function: unsafe extern "C" fn(Context, bool) -> Context,
     access: unsafe extern "C" fn(Context, &mut MaybeUninit<Operand>) -> bool,
     pub(crate) release: unsafe extern "C" fn(Context),
+    index: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
 }
 
 const _: () = {
@@ -49,11 +50,12 @@ const _: () = {
     assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
     assert!(offset_of!(Operand, name) == 0 && offset_of!(Operand, sampler) == 8);
     assert!(offset_of!(Operand, index) == 16 && offset_of!(Operand, texture_op) == 20);
-    assert!(offset_of!(Operand, fixed) == 24);
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Operand, intrinsic) == 24);
+    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, template_source) == 8);
     assert!(offset_of!(Ops, divergence_source) == 16 && offset_of!(Ops, function) == 24);
     assert!(offset_of!(Ops, access) == 32 && offset_of!(Ops, release) == 40);
+    assert!(offset_of!(Ops, index) == 48);
 };
 
 impl Ops {
@@ -98,10 +100,18 @@ impl Ops {
                     // SAFETY: Mesa exposes static NUL-terminated names.
                     unsafe { CStr::from_ptr(op.name) }.to_bytes()
                 };
-                let access = if op.sampler.is_null() {
-                    Access::intrinsic(name)
+                let (access, index) = if op.intrinsic.is_null() {
+                    (Access::texture(op.texture_op), Some(op.index))
                 } else {
-                    Access::texture(op.texture_op)
+                    let (access, source) = Access::intrinsic(name);
+                    let index = source.and_then(|source| {
+                        let mut value = 0;
+                        // SAFETY: The read-only cursor keeps this intrinsic
+                        // live. The adapter checks its source count before
+                        // projecting a constant into the exclusive output.
+                        unsafe { (self.index)(op.intrinsic, source, &mut value) }.then_some(value)
+                    });
+                    (access, index)
                 };
                 let sampler = if matches!(access, Access::Sample) {
                     // SAFETY: Only a sampling instruction requires this initialized
@@ -110,7 +120,7 @@ impl Ops {
                 } else {
                     0
                 };
-                usage.track(access, op.fixed.then_some(op.index), sampler, name);
+                usage.track(access, index, sampler, name);
             }
         }
         let in_loop = usage.bar_in_loop;

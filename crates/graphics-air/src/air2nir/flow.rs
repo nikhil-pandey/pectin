@@ -4,10 +4,51 @@ use crate::llvm::{
     Value,
     ir::{Scalar, flow::Block, opcode},
 };
-use crate::nir::values::Values;
+use crate::nir::{Local, values::Values};
 use crate::storage::{Allocation, Storage};
 use core::fmt::Write;
 use core::mem::MaybeUninit;
+
+#[derive(Clone, Copy)]
+pub(crate) enum Destination<'a> {
+    Scalar(Local<'a>),
+    Pointer(Local<'a>, Option<Local<'a>>, Option<Local<'a>>),
+    Struct(&'a [Option<Local<'a>>]),
+}
+
+type Phi<'a> = (Value<'a>, Destination<'a>);
+
+// Keep the two registration orders separate. Incoming edge resolution
+// borrows the completed lists while continuing to update the value cache.
+#[derive(Default)]
+pub(crate) struct PhiList<'a> {
+    items: &'a mut [Option<Phi<'a>>],
+    len: usize,
+}
+
+impl<'a> PhiList<'a> {
+    pub(super) fn push(&mut self, storage: &'a Storage, value: Value<'a>, dest: Destination<'a>) {
+        if self.len == self.items.len() {
+            let Allocation(items) = storage.phi_slots((self.len * 2).max(4));
+            items[..self.len].copy_from_slice(self.items);
+            self.items = items;
+        }
+        self.items[self.len] = Some((value, dest));
+        self.len += 1;
+    }
+
+    pub(crate) fn entries(&self) -> impl Iterator<Item = Phi<'a>> {
+        self.items[..self.len]
+            .iter()
+            .flatten()
+            .copied()
+            .take_while(|(_, dest)| {
+                // A previous diagnostic can leave an incomplete aggregate.
+                // Stop before resolving even its first incoming operand.
+                !matches!(dest, Destination::Struct(vars) if vars.iter().any(Option::is_none))
+            })
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Frame<'m> {

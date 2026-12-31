@@ -2,20 +2,12 @@
 //! binding at the current Mesa cursor before inspecting the next record.
 
 use super::{Handle, LLVMGetElementType, LLVMGetTypeKind, Value, read_type};
-use crate::air2nir::interface::{
-    self, Error, Interface, Outputs, Plan, Problem, ReturnType, Varyings,
-};
+use crate::air2nir::interface::{self, Error, Interface, Outputs, Problem, ReturnType, Varyings};
 use crate::llvm::MAX_OPS;
 use crate::nir::values::{MEMBERS, Values};
 use core::marker::PhantomData;
-use core::mem::offset_of;
 
-const _: () = {
-    assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
-    assert!(size_of::<Plan>() == 32 && align_of::<Plan>() == 8);
-    assert!(offset_of!(Plan, location) == 8 && offset_of!(Plan, components) == 16);
-    assert!(offset_of!(Plan, floating) == 24 && offset_of!(Plan, sample) == 27);
-};
+const _: () = assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
 
 // SAFETY: llvm-c/Core.h borrows opaque handles from the same live module.
 unsafe extern "C" {

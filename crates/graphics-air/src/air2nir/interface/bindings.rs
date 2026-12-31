@@ -9,13 +9,42 @@ use crate::air2nir::{
 };
 use crate::llvm::Value;
 use crate::nir::{
-    Def, Local,
+    Def, Local, LocalType,
+    interface::{Interpolation, Variable},
     values::{MEMBERS, Values},
 };
 
 // MF_AIR_TG_PARAM_OFF and MF_AIR_IB_PARAM_OFF in air2nir.h.
 const THREADGROUP_OFFSET: u32 = 4384;
 const IMAGEBLOCK_OFFSET: i32 = 272;
+
+// shader_enums.h, checked in air_entry_abi.c for each target.
+const VERTEX_GENERIC: u32 = 15;
+const POSITION: u32 = 0;
+const POINT_SIZE: u32 = 12;
+const CLIP_DISTANCE: u32 = 17;
+const LAYER: u32 = 22;
+const POINT_COORD: u32 = 25;
+const VARYING: u32 = 32;
+const FRAG_DEPTH: u32 = 0;
+const FRAG_STENCIL: u32 = 1;
+const FRAG_SAMPLE_MASK: u32 = 3;
+const FRAG_DATA: u32 = 4;
+
+impl Plan<'_> {
+    fn variable(&self, location: u32) -> Variable<'_> {
+        Variable {
+            name: self.name.variable_name(),
+            kind: if self.floating {
+                LocalType::Float
+            } else {
+                LocalType::Int
+            },
+            width: self.components,
+            location,
+        }
+    }
+}
 
 impl<'a> Input<'a> {
     pub(crate) fn bind(self, values: &mut Values<'a>, arg: Value<'a>) {
@@ -114,15 +143,40 @@ impl<'a> Values<'a> {
                     info.vertex_input_mask |= 1 << loc;
                     info.vertex_input_components[slot] = plan.components as u8;
                 }
-                let value = b.input(op, plan);
+                let (variable, interpolation) = match op {
+                    Vertex => {
+                        let mut variable = plan.variable(VERTEX_GENERIC + loc);
+                        variable.name = Some(c"attr");
+                        (variable, Interpolation::Default)
+                    }
+                    Flat => (plan.variable(VARYING + loc), Interpolation::Flat),
+                    Linear => (plan.variable(VARYING + loc), Interpolation::Linear),
+                    Smooth => (plan.variable(VARYING + loc), Interpolation::Smooth),
+                    _ => unreachable!(),
+                };
+                let var = b.input_variable(variable, interpolation, plan.centroid, plan.sample);
+                let value = if plan.center {
+                    b.center_input(var, plan.components)
+                } else {
+                    b.load(var)
+                };
                 match (plan.bits, plan.floating) {
                     (16, true) => b.f2f16(value),
                     (16, false) => b.i2i(value, 16),
                     _ => value,
                 }
             }
-            Position if plan.center => {
-                let value = b.input(op, plan);
+            Position => {
+                let variable = Variable {
+                    name: Some(c"air.position"),
+                    kind: LocalType::Float,
+                    width: 4,
+                    location: POSITION,
+                };
+                let value = b.load(b.input_variable(variable, Interpolation::Linear, false, false));
+                if !plan.center {
+                    return Some(value);
+                }
                 let xy = b.fadd_imm(b.ffloor(b.trim_vector(value, 2)), 0.5);
                 b.vec4(
                     b.channel(xy, 0),
@@ -132,7 +186,9 @@ impl<'a> Values<'a> {
                 )
             }
             Fetch => {
-                let value = b.input(op, plan);
+                // Emit all four TLB loads before trimming to the signature.
+                let channels = [0, 1, 2, 3].map(|component| b.fetch_channel(loc, component));
+                let value = b.vector(&channels[..plan.components as usize]);
                 self.info().fb_fetch_mask |= 1 << loc;
                 if plan.bits == 16 {
                     b.f2f16(value)
@@ -141,7 +197,13 @@ impl<'a> Values<'a> {
                 }
             }
             Layer => {
-                let value = b.input(op, plan);
+                let variable = Variable {
+                    name: Some(c"air.render_target_array_index"),
+                    kind: LocalType::Uint,
+                    width: 1,
+                    location: LAYER,
+                };
+                let value = b.load(b.input_variable(variable, Interpolation::Flat, false, false));
                 self.info().reads_layer = true;
                 if plan.bits == 16 {
                     b.u2u(value, 16)
@@ -150,13 +212,24 @@ impl<'a> Values<'a> {
                 }
             }
             PointCoord => {
-                let pc = b.input(op, plan);
+                let variable = Variable {
+                    name: Some(c"air.point_coord"),
+                    kind: LocalType::Float,
+                    width: 2,
+                    location: POINT_COORD,
+                };
+                let pc = b.load(b.input_variable(variable, Interpolation::Default, false, false));
                 self.info().reads_point_coord = true;
                 b.vector(&[b.channel(pc, 0), b.fsub_imm(1.0, b.channel(pc, 1))])
             }
-            InstanceId => b.iadd(b.input(InstanceId, plan), b.input(BaseInstance, plan)),
-            Undef | SampleId | SampleMask | Position | FrontFace | VertexId | BaseInstance
-            | BaseVertex => b.input(op, plan),
+            InstanceId => b.iadd(b.instance_id(), b.base_instance()),
+            Undef => b.input_undef(plan.components, plan.bits),
+            SampleId => b.sample_id(),
+            SampleMask => b.sample_mask(),
+            FrontFace => b.front_face(),
+            VertexId => b.vertex_id(),
+            BaseInstance => b.base_instance(),
+            BaseVertex => b.base_vertex(),
         };
         Some(value)
     }
@@ -184,10 +257,24 @@ impl<'a> Outputs<'a> {
         use OutputOp::*;
         let index = self.count;
         self.count += 1;
-        if matches!(op, Absent) {
-            return;
-        }
-        let variable = values.b.output(op, plan);
+        let location = match op {
+            Absent => return,
+            Clip => CLIP_DISTANCE,
+            Position => POSITION,
+            PointSize => POINT_SIZE,
+            Varying => VARYING + plan.location,
+            Color | SecondSource => FRAG_DATA + plan.location,
+            Depth => FRAG_DEPTH,
+            Stencil => FRAG_STENCIL,
+            SampleMask => FRAG_SAMPLE_MASK,
+            Layer => LAYER,
+        };
+        let variable = values.b.output_variable(
+            plan.variable(location),
+            matches!(op, SecondSource),
+            matches!(op, Clip),
+            matches!(op, Depth),
+        );
         let info = values.info();
         let mut clip_length = 0;
         match op {

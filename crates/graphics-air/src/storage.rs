@@ -1,4 +1,4 @@
-//! Temporary LLVM operand arrays and C-owned, address-stable reflection trees.
+//! Temporary AIR operands, phi destinations and C-owned, address-stable reflection trees.
 #![allow(
     unsafe_code,
     reason = "AIR reflection storage is released by the plug-in's C allocator"
@@ -16,6 +16,8 @@ pub(super) struct OutOfMemory;
 unsafe extern "C" {
     fn malloc(size: usize) -> *mut c_void;
     fn free(ptr: *mut c_void);
+    #[cfg(not(test))]
+    safe fn abort() -> !;
 }
 
 struct Block {
@@ -61,6 +63,13 @@ impl Storage {
             }
             Ok(Allocation(slice::from_raw_parts_mut(items, count)))
         }
+    }
+
+    // The translator cannot continue with a partial phi list. Preserve
+    // the native arena's fatal allocation failure for these records only.
+    #[cfg(not(test))]
+    pub(super) fn phi_slots<T: Copy>(&self, count: usize) -> Allocation<'_, Option<T>> {
+        self.array(count).unwrap_or_else(|_| abort())
     }
 
     pub(super) fn string(&self, value: &[u8]) -> Result<*const c_char, OutOfMemory> {

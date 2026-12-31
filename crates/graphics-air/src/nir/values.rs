@@ -2,11 +2,11 @@
 //! owns each zero-initialized record separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-use super::{Builder, Def, Local, Pred, memory, pointer::RawAddress};
+use super::{Builder, Def, Local, LocalType, Pred, memory, pointer::RawAddress};
 use super::{interface::Info, texture::Operand};
 use crate::air2nir::{
-    analysis::Shape,
     constants::{self, Binding},
+    flow::PhiList,
     pointer::{
         lower::Address,
         offset::{self, ResourceError},
@@ -18,7 +18,7 @@ use crate::llvm::{
     ir::{Instruction, constants::Global, gep, opcode},
 };
 use crate::storage::{Diagnostic, Storage};
-use core::ffi::c_void;
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null_mut};
 
@@ -48,6 +48,9 @@ pub(crate) struct Values<'a> {
     graph: Ptr,
     pub(crate) b: Builder<'a>,
     layout: Ptr,
+    pub(crate) phi_storage: &'a Storage,
+    pub(crate) phis: PhiList<'a>,
+    pub(crate) aggregate_phis: PhiList<'a>,
     info: &'a mut Info,
     error: Option<Diagnostic<'a>>,
     private: bool,
@@ -56,29 +59,7 @@ pub(crate) struct Values<'a> {
     pub(super) size: Option<Def<'a>>,
 }
 
-// The graph stores scalar and pointer destinations in one list and
-// aggregate destinations in another. Only the latter contain an array.
-#[derive(Clone, Copy)]
-#[repr(C)]
-struct Phi<'a> {
-    value: Value<'a>,
-    var: Ptr,
-    which: Ptr,
-    nonnull: Ptr,
-}
-
-#[derive(Clone, Copy)]
-pub(crate) enum Destination<'a> {
-    Scalar(Local<'a>),
-    Pointer(Local<'a>, Option<Local<'a>>, Option<Local<'a>>),
-    Struct(&'a [Local<'a>]),
-}
-
 const _: () = {
-    type Dest = Phi<'static>;
-    assert!(size_of::<Dest>() == 32 && align_of::<Dest>() == 8);
-    assert!(offset_of!(Dest, value) == 0 && offset_of!(Dest, var) == 8);
-    assert!(offset_of!(Dest, which) == 16 && offset_of!(Dest, nonnull) == 24);
     type Raw = Record<'static>;
     assert!(size_of::<Option<Entry<'static>>>() == 8);
     assert!(size_of::<Raw>() == 256 && align_of::<Raw>() == 8);
@@ -98,18 +79,16 @@ unsafe extern "C" {
     fn pectin_air_phi_local<'a>(
         b: Builder<'a>,
         width: u32,
-        bits: u32,
-        float: bool,
-        aggregate: bool,
+        kind: LocalType,
+        name: *const c_char,
     ) -> Local<'a>;
-    fn pectin_air_append_phi(graph: Ptr, phi: Phi<'_>, aggregate: bool, count: u32);
-    fn pectin_air_phis<'a>(graph: Ptr, aggregate: bool, count: &mut u32) -> *const Phi<'a>;
     fn pectin_air_cached<'a>(graph: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
     fn pectin_air_insert<'a>(graph: Ptr, v: Value<'a>, size: usize) -> Entry<'a>;
     fn pectin_air_base_constant<'a>(b: Builder<'a>) -> Def<'a>;
     fn pectin_air_set_base(value: Def<'_>, base: u32);
-    fn pectin_air_private_array(b: Builder<'_>, words: u32) -> PrivateVariable;
-    fn pectin_air_constant_table(b: Builder<'_>, bytes: *const u8, words: u32) -> PrivateVariable;
+    fn pectin_air_private_array(b: Builder<'_>, words: u32, name: *const c_char)
+    -> PrivateVariable;
+    fn pectin_air_store_constant(b: Builder<'_>, var: PrivateVariable, index: u32, word: u32);
     fn pectin_air_constant_cursor(b: Builder<'_>, after: Ptr, saved: *mut Cursor);
     fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
 }
@@ -137,11 +116,15 @@ impl<'a> Values<'a> {
         layout: Ptr,
         info: &'a mut Info,
         error: Diagnostic<'a>,
+        phi_storage: &'a Storage,
     ) -> Self {
         Self {
             graph,
             b: Builder(graph, core::marker::PhantomData),
             layout,
+            phi_storage,
+            phis: PhiList::default(),
+            aggregate_phis: PhiList::default(),
             info,
             error: Some(error),
             private: false,
@@ -159,103 +142,18 @@ impl<'a> Values<'a> {
         self.error.take().unwrap_or_default()
     }
 
-    pub(crate) fn phi_local(&self, width: u32, shape: Shape, aggregate: bool) -> Option<Local<'a>> {
-        if !shape.supported() || !(1..=16).contains(&width) {
+    pub(crate) fn phi_local(
+        &self,
+        width: u32,
+        kind: LocalType,
+        name: &'static CStr,
+    ) -> Option<Local<'a>> {
+        if !(1..=16).contains(&width) {
             return None;
         }
-        // SAFETY: Keep the original GLSL width mapping. A null type
-        // cannot produce a local in this implementation.
-        unsafe { pectin_air_phi_local(self.b, width, shape.bits, shape.is_float, aggregate) }
-            .optional()
-    }
-
-    pub(crate) fn record_phi(
-        &mut self,
-        v: Value<'a>,
-        var: Local<'a>,
-        which: Option<Local<'a>>,
-        nonnull: Option<Local<'a>>,
-    ) {
-        let phi = Phi {
-            value: v,
-            var: var.as_ptr(),
-            which: which.map_or(null_mut(), Local::as_ptr),
-            nonnull: nonnull.map_or(null_mut(), Local::as_ptr),
-        };
-        // SAFETY: Every present local belongs to this shader and stays
-        // live through the incoming edge pass. Missing locals are null.
-        unsafe { pectin_air_append_phi(self.graph, phi, false, 0) };
-    }
-
-    pub(crate) fn record_struct_phi(
-        &mut self,
-        v: Value<'a>,
-        locals: [Option<Local<'a>>; MEMBERS],
-        count: u32,
-    ) {
-        assert!(count <= MEMBERS as u32);
-        assert_eq!(
-            v.struct_types().map(|fields| fields.len()),
-            Some(count as usize)
-        );
-        let vars = locals.map(|var| var.map_or(null_mut(), Local::as_ptr));
-        let phi = Phi {
-            value: v,
-            var: vars.as_ptr().cast_mut().cast(),
-            which: null_mut(),
-            nonnull: null_mut(),
-        };
-        // SAFETY: The adapter copies exactly this prefix into the shader's
-        // arena synchronously. Missing locals can only follow a prior error.
-        unsafe { pectin_air_append_phi(self.graph, phi, true, count) };
-    }
-
-    /// # Safety
-    /// All destinations are registered. Never append to either native
-    /// array during the incoming-store pass, including recursive lookups.
-    pub(crate) unsafe fn phis(
-        &self,
-        aggregate: bool,
-    ) -> impl Iterator<Item = (Value<'a>, Destination<'a>)> + use<'a> {
-        let mut count = 0;
-        // SAFETY: The graph owns this initialized array. The adapter may
-        // return null for an empty list. No registration follows this read.
-        let records = unsafe {
-            let data = pectin_air_phis(self.graph, aggregate, &mut count);
-            if count == 0 {
-                &[]
-            } else {
-                core::slice::from_raw_parts(data, count as usize)
-            }
-        };
-        records.iter().copied().map_while(move |record| {
-            let value = record.value;
-            // SAFETY: Every recorded local is shader-owned. An aggregate
-            // has one slot per LLVM member. Missing locals follow an error.
-            let dest = unsafe {
-                if aggregate {
-                    let count = value.struct_types()?.len();
-                    let members = if count == 0 {
-                        &[]
-                    } else {
-                        core::slice::from_raw_parts(record.var.cast::<Local<'a>>(), count)
-                    };
-                    if members.iter().any(|var| var.optional().is_none()) {
-                        return None;
-                    }
-                    Destination::Struct(members)
-                } else {
-                    let var = Local::from_ptr(record.var);
-                    if value.is_pointer() {
-                        let local = |ptr: Ptr| (!ptr.is_null()).then(|| Local::from_ptr(ptr));
-                        Destination::Pointer(var, local(record.which), local(record.nonnull))
-                    } else {
-                        Destination::Scalar(var)
-                    }
-                }
-            };
-            Some((value, dest))
-        })
+        // SAFETY: The type is a checked GLSL discriminant. Mesa rejects
+        // unsupported vector widths before creating a shader-owned local.
+        unsafe { pectin_air_phi_local(self.b, width, kind, name.as_ptr()) }.optional()
     }
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
@@ -414,7 +312,7 @@ impl<'a> Values<'a> {
         assert!((1..=4096).contains(&words));
         // SAFETY: The implementation owns this nonempty, bounded uint array
         // until translation and all its private accesses are complete.
-        let private = unsafe { pectin_air_private_array(self.b, words) };
+        let private = unsafe { pectin_air_private_array(self.b, words, c"priv".as_ptr()) };
         let kind = crate::air2nir::pointer::PRIVATE;
         let entry = self.create(v, kind);
         self.edit(entry).private = private;
@@ -483,9 +381,18 @@ impl<'a> Values<'a> {
     ) -> Entry<'a> {
         let private = table.map_or(PrivateVariable::default(), |bytes| {
             assert!((4..=16384).contains(&bytes.len()) && bytes.len().is_multiple_of(4));
-            // SAFETY: The complete word slice outlives the synchronous Mesa
-            // stores. The returned local belongs to the current shader.
-            unsafe { pectin_air_constant_table(self.b, bytes.as_ptr(), (bytes.len() / 4) as u32) }
+            let (words, _) = bytes.as_chunks::<4>();
+            // SAFETY: A nonempty, bounded uint array in this implementation.
+            let var =
+                unsafe { pectin_air_private_array(self.b, words.len() as u32, c"ctab".as_ptr()) };
+            for (index, &word) in words.iter().enumerate() {
+                // SAFETY: The shader owns the local and the index is below
+                // its length. The scalar has the same bytes as a C memcpy.
+                unsafe {
+                    pectin_air_store_constant(self.b, var, index as u32, u32::from_ne_bytes(word))
+                };
+            }
+            var
         });
         let offset = offset.map(|n| self.b.imm_int(n as i32));
         let entry = self.create(v, kind);

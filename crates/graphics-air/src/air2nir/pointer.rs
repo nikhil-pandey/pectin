@@ -2,6 +2,7 @@
 //! These queries run separately because resolving a global can populate the
 //! translator's cache and emit NIR, even when no single root exists.
 
+use super::flow::Destination;
 use crate::llvm::{
     Value,
     ir::{Instruction, PointerSource, opcode},
@@ -54,7 +55,11 @@ pub(super) fn define_phi<'a>(cache: &mut Values<'a>, value: Value<'a>) -> bool {
     let nonnull = (root.kind != GLOBAL && cache.query(value, may_be_null))
         .then(|| b.local(LocalType::Bool, 1, c"pphi_nn"));
     let which = (root.candidates != 0).then(|| b.local(LocalType::Uint, 1, c"pphi_which"));
-    cache.record_phi(value, offset, which, nonnull);
+    cache.phis.push(
+        cache.phi_storage,
+        value,
+        Destination::Pointer(offset, which, nonnull),
+    );
     let entry = cache.create_address(value, root);
     cache.set_offset(entry, b.load(offset));
     if let Some(which) = which {

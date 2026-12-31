@@ -38,8 +38,11 @@ until the box finishes, including on failure. Rust reads the last device status 
 and group estimate before stopping the timer. It releases the acquired texture pins and temporary arrays
 before sending dispatch, texture or failure details to the native log sink.
 
-The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. It reads the sampler
-index only for sampling instructions. A query-only texture contributes dimensions to the parameter block.
+The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsic names. The
+[classifier](src/compiler.rs) selects source one for an SSBO store and source zero for buffer reads,
+atomics and image stores. The [shared cursor](native/resource_pass.h) projects a constant only when requested.
+A dynamic buffer index marks every buffer. Only sampling instructions read the sampler index.
+A query-only texture contributes dimensions to the parameter block.
 Only storage textures need byte spans. Each [texture scan](src/tmu_ffi.rs) starts with a fresh copy of
 the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects sites and use links before
 editing the graph. Mesa's source iterator counts the operands, then copies them in order into a Rust vector

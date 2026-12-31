@@ -183,10 +183,8 @@ impl Varyings {
     }
 }
 
-// air_analysis.h. Mesa receives a resolved operation and only the fields
-// needed to materialize it. The names still borrow the LLVM module.
+// Only Rust interprets these operations. Names borrow the LLVM module.
 #[derive(Clone, Copy)]
-#[repr(u32)]
 pub(crate) enum InputOp {
     Null,
     Undef,
@@ -215,7 +213,6 @@ pub(crate) enum InputOp {
 }
 
 #[derive(Clone, Copy)]
-#[repr(u32)]
 pub(crate) enum OutputOp {
     Absent,
     Clip,
@@ -231,7 +228,6 @@ pub(crate) enum OutputOp {
 }
 
 #[derive(Default)]
-#[repr(C)]
 pub(crate) struct Plan<'m> {
     pub name: Value<'m>,
     pub location: u32,

@@ -19,13 +19,18 @@ the LLVM layout. On success, return the validated shader to the caller. The orig
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate
    old handles. [Specialization](src/llvm/ir/specialize.rs) and [interface binding](src/air2nir/interface.rs)
    use the types and metadata of the current module. [Binding records](src/air2nir/interface/bindings.rs)
-   create variables, publish resource slots and track return destinations. Keep completed bindings and their
-   [shader metadata](src/nir/interface.rs) visible even when a later argument fails.
+   select GLSL types, shader slots, interpolation, system values and the second color source. The
+   [Mesa adapter](native/air_entry_abi.c) checks those numbers and creates the variables. Keep Mesa's default
+   interpolation for vertex attributes and point coordinates. Fetch all four tile-buffer channels before taking
+   the requested prefix. Publish completed bindings and [shader metadata](src/nir/interface.rs) even when a
+   later argument fails.
 2. [Control flow](src/llvm/ir/flow.rs) walks reachable blocks and places incoming phi stores at their
-   predecessors. Finish registering all phi destinations before borrowing either array from the Mesa arena.
-   Resolve scalar and pointer destinations first, then aggregates. The [value resolver](src/air2nir/values.rs)
-   shares constant and address lookups within one shader. Preserve the insertion point when creating a definition
-   that must dominate later uses.
+   predecessors. Rust maps the first reachable block to Mesa's entry and appends the rest in order. The
+   [phi lists](src/air2nir/flow.rs) and aggregate members borrow [temporary storage](src/storage.rs) for one
+   translation. Finish registration before resolving scalar and pointer destinations, then aggregates. Only
+   multi-block functions lower conditional jumps and variables to SSA. The [value resolver](src/air2nir/values.rs)
+   shares constant and address lookups within one shader. Preserve the insertion point when emitting constant
+   table words or any definition that must dominate later uses.
 3. [Instruction dispatch](src/air2nir/emit.rs) handles arithmetic, vectors and comparisons. It delegates
    [memory and address operations](src/air2nir/emit/memory.rs), [aggregate values and returns](src/air2nir/emit/aggregate.rs)
    and [AIR and OpenCL calls](src/air2nir/emit/calls.rs) to Rust modules. Preserve the first diagnostic and the

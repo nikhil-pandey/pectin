@@ -7,11 +7,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir.h"
-#include "util/u_dynarray.h"
 #include "compiler/nir/nir_builder.h"
 #include "util/half_float.h"
 #include "util/hash_table.h"
@@ -69,18 +67,6 @@ _Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf
                offsetof(struct mf_air_linked_function, bitcode) == 8 &&
                offsetof(struct mf_air_linked_function, size) == 16, "linked functions in llvm/translate.rs");
 
-struct phi_var {
-   LLVMValueRef phi;
-   void *var;
-   nir_variable *which;  /* pointer phi over several buffers: the buffer's number */
-   nir_variable *nn;  /* pointer phi that may be null: its 1-bit "not null" temporary */
-};
-
-_Static_assert(sizeof(struct phi_var) == 32 && _Alignof(struct phi_var) == 8 &&
-               offsetof(struct phi_var, phi) == 0 && offsetof(struct phi_var, var) == 8 &&
-               offsetof(struct phi_var, which) == 16 && offsetof(struct phi_var, nn) == 24,
-               "AIR phi destinations");
-
 struct ablock {
    nir_block *block;
    nir_instr *end_nop;
@@ -91,9 +77,8 @@ struct ablock {
 struct graph {
    nir_builder b;
    struct hash_table *vals, *blocks;
-   struct util_dynarray phis, aggphis;
 };
-_Static_assert(sizeof(struct graph) == 104 && _Alignof(struct graph) == 8 &&
+_Static_assert(sizeof(struct graph) == 56 && _Alignof(struct graph) == 8 &&
                offsetof(struct graph, b) == 0, "opaque AIR graph storage");
 
 nir_shader *
@@ -192,92 +177,55 @@ pectin_air_pointer_seen(void *data, void *v, bool record)
 }
 
 nir_variable *
-pectin_air_phi_local(nir_builder *b, unsigned n, unsigned bits, bool f, bool aggregate)
+pectin_air_phi_local(nir_builder *b, unsigned n, uint32_t kind, const char *name)
 {
-   enum glsl_base_type bt;
-   switch (bits) {
-   case 1:  bt = GLSL_TYPE_BOOL; break;
-   case 8:  bt = GLSL_TYPE_UINT8; break;
-   case 16: bt = f ? GLSL_TYPE_FLOAT16 : GLSL_TYPE_UINT16; break;
-   case 64: bt = GLSL_TYPE_UINT64; break;
-   default: bt = f ? GLSL_TYPE_FLOAT : GLSL_TYPE_UINT; break;
-   }
-   const struct glsl_type *type = glsl_vector_type(bt, n);
-   return type ? nir_local_variable_create(b->impl, type, aggregate ? "sphi" : "phi") : NULL;
+   const struct glsl_type *type = glsl_vector_type((enum glsl_base_type)kind, n);
+   return type ? nir_local_variable_create(b->impl, type, name) : NULL;
 }
 
-/* Only Mesa's variable layout and generated input builders require its headers. */
-nir_def *
-pectin_air_input_variable(nir_builder *b, enum mf_air_input_op op, const struct mf_air_io_plan *plan,
-                          const char *name)
+/* Slot numbers and interpolation modes in air2nir/interface/bindings.rs. */
+_Static_assert(VERT_ATTRIB_GENERIC0 == 15 && VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 &&
+               VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_LAYER == 22 && VARYING_SLOT_PNTC == 25 &&
+               VARYING_SLOT_VAR0 == 32, "AIR vertex and varying slots");
+_Static_assert(FRAG_RESULT_DEPTH == 0 && FRAG_RESULT_STENCIL == 1 && FRAG_RESULT_SAMPLE_MASK == 3 &&
+               FRAG_RESULT_DATA0 == 4, "AIR fragment outputs");
+_Static_assert(INTERP_MODE_NONE == 0 && INTERP_MODE_SMOOTH == 1 && INTERP_MODE_FLAT == 2 &&
+               INTERP_MODE_NOPERSPECTIVE == 3, "AIR interpolation modes");
+
+nir_variable *
+pectin_air_input_variable(nir_builder *b, const char *name, uint32_t kind, uint32_t width, uint32_t location,
+                          uint32_t interpolation, bool centroid, bool sample)
 {
-   const unsigned loc = plan->location;
-   switch (op) {
-   case AIR_IN_UNDEF:
-      return nir_undef(b, plan->components, plan->bits);
-   case AIR_IN_VERTEX:
-   case AIR_IN_FLAT:
-   case AIR_IN_LINEAR:
-   case AIR_IN_SMOOTH: {
-      const struct glsl_type *gt = glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
-      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, gt, name);
-      if (op == AIR_IN_VERTEX) {
-         var->data.location = VERT_ATTRIB_GENERIC0 + loc;
-      } else {
-         var->data.location = VARYING_SLOT_VAR0 + loc;
-         var->data.interpolation = op == AIR_IN_FLAT ? INTERP_MODE_FLAT :
-                                   op == AIR_IN_LINEAR ? INTERP_MODE_NOPERSPECTIVE : INTERP_MODE_SMOOTH;
-         var->data.centroid = plan->centroid;
-         var->data.sample = plan->sample;
-      }
-      if (plan->center) {
-         nir_deref_instr *dv = nir_build_deref_var(b, var);
-         return nir_interp_deref_at_offset(b, plan->components, 32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
-      }
-      return nir_load_var(b, var);
-   }
-   case AIR_IN_SAMPLE_ID:
-      return nir_load_sample_id(b);
-   case AIR_IN_SAMPLE_MASK:
-      return nir_load_sample_mask_in(b);
-   case AIR_IN_POSITION: {
-      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec4_type(), "air.position");
-      var->data.location = VARYING_SLOT_POS;
-      var->data.interpolation = INTERP_MODE_NOPERSPECTIVE;
-      return nir_load_var(b, var);
-   }
-   case AIR_IN_FETCH: {
-      nir_def *comp[4];
-      for (unsigned i = 0; i < 4; i++)
-         comp[i] = nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)loc), .base = 0, .component = i);
-      return nir_vec(b, comp, plan->components);
-   }
-   case AIR_IN_LAYER: {
-      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_uint_type(),
-                                              "air.render_target_array_index");
-      var->data.location = VARYING_SLOT_LAYER;
-      var->data.interpolation = INTERP_MODE_FLAT;
-      return nir_load_var(b, var);
-   }
-   case AIR_IN_FRONT_FACE:
-      return nir_load_front_face(b, 1);
-   case AIR_IN_POINT_COORD: {
-      nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, glsl_vec_type(2), "air.point_coord");
-      var->data.location = VARYING_SLOT_PNTC;
-      return nir_load_var(b, var);
-   }
-   case AIR_IN_VERTEX_ID:
-      return nir_load_vertex_id(b);
-   case AIR_IN_INSTANCE_ID:
-      return nir_load_instance_id(b);
-   case AIR_IN_BASE_INSTANCE:
-      return nir_load_base_instance(b);
-   case AIR_IN_BASE_VERTEX:
-      return nir_load_base_vertex(b);
-   default:
-      UNREACHABLE("resource inputs are bound directly in Rust");
-   }
+   const struct glsl_type *type = glsl_vector_type((enum glsl_base_type)kind, width);
+   nir_variable *var = nir_variable_create(b->shader, nir_var_shader_in, type, name);
+   var->data.location = location;
+   if (interpolation != INTERP_MODE_NONE)
+      var->data.interpolation = interpolation;
+   var->data.centroid = centroid;
+   var->data.sample = sample;
+   return var;
 }
+
+nir_def *
+pectin_air_center_input(nir_builder *b, nir_variable *var, uint32_t width)
+{
+   nir_deref_instr *dv = nir_build_deref_var(b, var);
+   return nir_interp_deref_at_offset(b, width, 32, &dv->def, nir_imm_vec2(b, 0.0f, 0.0f));
+}
+
+nir_def *
+pectin_air_fetch_channel(nir_builder *b, uint32_t location, uint32_t component)
+{
+   return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, (int)location), .base = 0, .component = component);
+}
+
+nir_def *pectin_air_sample_id(nir_builder *b) { return nir_load_sample_id(b); }
+nir_def *pectin_air_sample_mask(nir_builder *b) { return nir_load_sample_mask_in(b); }
+nir_def *pectin_air_front_face(nir_builder *b) { return nir_load_front_face(b, 1); }
+nir_def *pectin_air_vertex_id(nir_builder *b) { return nir_load_vertex_id(b); }
+nir_def *pectin_air_instance_id(nir_builder *b) { return nir_load_instance_id(b); }
+nir_def *pectin_air_base_instance(nir_builder *b) { return nir_load_base_instance(b); }
+nir_def *pectin_air_base_vertex(nir_builder *b) { return nir_load_base_vertex(b); }
 
 nir_def *
 pectin_air_base_constant(nir_builder *b)
@@ -295,72 +243,51 @@ pectin_air_set_base(nir_def *value, uint32_t base)
 }
 
 nir_variable *
-pectin_air_create_output(nir_builder *b, enum mf_air_output_op op, const struct mf_air_io_plan *plan,
-                         const char *name)
+pectin_air_create_output(nir_builder *b, const char *name, uint32_t kind, uint32_t width, uint32_t location,
+                         bool second_source, bool clip, bool depth)
 {
-   nir_shader *shader = b->shader;
-   const struct glsl_type *type = op == AIR_OUT_CLIP ? glsl_array_type(glsl_float_type(), plan->components, 0) :
-      glsl_vector_type(plan->floating ? GLSL_TYPE_FLOAT : GLSL_TYPE_INT, plan->components);
-   nir_variable *var = nir_variable_create(shader, nir_var_shader_out, type, name);
-   switch (op) {
-   case AIR_OUT_ABSENT:
-      UNREACHABLE("absent output has no variable");
-   case AIR_OUT_CLIP:
-      var->data.location = VARYING_SLOT_CLIP_DIST0;
+   const struct glsl_type *type = clip ? glsl_array_type(glsl_float_type(), width, 0) :
+                                        glsl_vector_type((enum glsl_base_type)kind, width);
+   nir_variable *var = nir_variable_create(b->shader, nir_var_shader_out, type, name);
+   var->data.location = location;
+   var->data.index = second_source;
+   if (clip) {
       var->data.compact = true;
-      shader->info.clip_distance_array_size = plan->components;
-      break;
-   case AIR_OUT_POSITION:    var->data.location = VARYING_SLOT_POS; break;
-   case AIR_OUT_POINT_SIZE:  var->data.location = VARYING_SLOT_PSIZ; break;
-   case AIR_OUT_VARYING:     var->data.location = VARYING_SLOT_VAR0 + plan->location; break;
-   case AIR_OUT_COLOR:
-   case AIR_OUT_SECOND_SOURCE:
-      var->data.location = FRAG_RESULT_DATA0 + plan->location;
-      if (op == AIR_OUT_SECOND_SOURCE)
-         var->data.index = 1;
-      break;
-   case AIR_OUT_DEPTH:
-      var->data.location = FRAG_RESULT_DEPTH;
-      shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
-      break;
-   case AIR_OUT_STENCIL:     var->data.location = FRAG_RESULT_STENCIL; break;
-   case AIR_OUT_SAMPLE_MASK: var->data.location = FRAG_RESULT_SAMPLE_MASK; break;
-   case AIR_OUT_LAYER:       var->data.location = VARYING_SLOT_LAYER; break;
+      b->shader->info.clip_distance_array_size = width;
    }
+   if (depth)
+      b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
    return var;
 }
 
-void
-pectin_air_store_clip(nir_builder *b, nir_variable *var, nir_def *value, unsigned count)
+nir_deref_instr *
+pectin_air_clip_array(nir_builder *b, nir_variable *var)
 {
-   nir_deref_instr *array = nir_build_deref_var(b, var);
-   for (unsigned i = 0; i < count; ++i)
-      nir_store_deref(b, nir_build_deref_array_imm(b, array, i), nir_channel(b, value, i), 1);
+   return nir_build_deref_var(b, var);
+}
+
+void
+pectin_air_store_clip(nir_builder *b, nir_deref_instr *array, nir_def *value, uint32_t i)
+{
+   nir_store_deref(b, nir_build_deref_array_imm(b, array, i), nir_channel(b, value, i), 1);
 }
 
 nir_variable *
-pectin_air_private_array(nir_builder *b, uint32_t words)
+pectin_air_private_array(nir_builder *b, uint32_t words, const char *name)
 {
-   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), "priv");
+   return nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), name);
+}
+
+void
+pectin_air_store_constant(nir_builder *b, nir_variable *var, uint32_t i, uint32_t word)
+{
+   nir_store_deref(b, nir_build_deref_array_imm(b, nir_build_deref_var(b, var), i), nir_imm_int(b, (int)word), 1);
 }
 
 uint16_t
 pectin_air_half_bits(float value)
 {
    return _mesa_float_to_half(value);
-}
-
-/* Rust lends the initialized words only while Mesa emits the entry stores. */
-nir_variable *
-pectin_air_constant_table(nir_builder *b, const uint8_t *bytes, uint32_t words)
-{
-   nir_variable *var = nir_local_variable_create(b->impl, glsl_array_type(glsl_uint_type(), words, 4), "ctab");
-   for (unsigned i = 0; i < words; i++) {
-      uint32_t w;
-      memcpy(&w, bytes + 4 * i, 4);
-      nir_store_deref(b, nir_build_deref_array_imm(b, nir_build_deref_var(b, var), i), nir_imm_int(b, (int)w), 1);
-   }
-   return var;
 }
 
 void
@@ -384,76 +311,27 @@ pectin_air_same_block(void *data, LLVMBasicBlockRef bb, nir_def *value)
    return translated && nir_def_instr(value)->block == translated->block;
 }
 
-LLVMBasicBlockRef *
-pectin_air_block_storage(struct graph *c, unsigned count)
+nir_block *
+pectin_air_init_blocks(struct graph *c, bool multi)
 {
-   return ralloc_array(c->vals, LLVMBasicBlockRef, count);
-}
-
-void
-pectin_air_create_blocks(struct graph *c, LLVMBasicBlockRef const *order, unsigned norder, bool multi)
-{
-   nir_builder *b = &c->b;
-   nir_function_impl *impl = b->impl;
    c->blocks = _mesa_pointer_hash_table_create(c->vals);
-   util_dynarray_init(&c->phis, c->vals);
-   util_dynarray_init(&c->aggphis, c->vals);
-
    if (multi)
-      impl->structured = false;
-   for (unsigned i = 0; i < norder; i++) {
-      struct ablock *ab = rzalloc(c->vals, struct ablock);
-      if (i == 0) {
-         ab->block = nir_start_block(impl);
-      } else {
-         ab->block = nir_block_create(b->impl);
-         exec_list_push_tail(&impl->body, &ab->block->cf_node.node);
-         ab->block->cf_node.parent = &impl->cf_node;
-      }
-      _mesa_hash_table_insert(c->blocks, order[i], ab);
-   }
+      c->b.impl->structured = false;
+   return nir_start_block(c->b.impl);
 }
 
 void
-pectin_air_lower_blocks(nir_builder *b)
+pectin_air_map_block(struct graph *c, LLVMBasicBlockRef bb, nir_block *block)
 {
-   nir_lower_goto_ifs(b->shader);
-   nir_lower_vars_to_ssa(b->shader);
+   struct ablock *ab = rzalloc(c->vals, struct ablock);
+   ab->block = block;
+   _mesa_hash_table_insert(c->blocks, bb, ab);
 }
 
 void
 pectin_air_begin_block(struct graph *c, LLVMBasicBlockRef bb)
 {
    c->b.cursor = nir_after_block(ablock(c, bb)->block);
-}
-
-/* Rust borrows both the completed phi lists and the aggregate member arrays
- * as slices. Check allocations before copying into any nonempty range. */
-void
-pectin_air_append_phi(struct graph *c, struct phi_var phi, bool aggregate, unsigned count)
-{
-   if (aggregate) {
-      nir_variable **vars = ralloc_array(c->vals, nir_variable *, count);
-      if (count) {
-         if (!vars)
-            abort();
-         memcpy(vars, phi.var, sizeof(*vars) * count);
-      }
-      phi.var = vars;
-   }
-   struct util_dynarray *list = aggregate ? &c->aggphis : &c->phis;
-   void *slot = util_dynarray_grow(list, struct phi_var, 1);
-   if (!slot)
-      abort();
-   memcpy(slot, &phi, sizeof(phi));
-}
-
-const struct phi_var *
-pectin_air_phis(struct graph *c, bool aggregate, unsigned *count)
-{
-   struct util_dynarray *vars = aggregate ? &c->aggphis : &c->phis;
-   *count = util_dynarray_num_elements(vars, struct phi_var);
-   return vars->data;
 }
 
 void

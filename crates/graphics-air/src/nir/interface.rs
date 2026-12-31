@@ -2,13 +2,13 @@
 //! All native objects belong to the current shader and remain live through
 //! the last return store.
 
-use super::{Builder, Def, Local};
-use crate::air2nir::{
-    interface::{InputOp, OutputOp, Plan},
-    pointer::offset::Resource,
-    texture::InlineSamplers,
+use super::{Builder, Def, Local, LocalType};
+use crate::air2nir::{pointer::offset::Resource, texture::InlineSamplers};
+use core::{
+    ffi::{CStr, c_char, c_void},
+    mem::offset_of,
+    ptr::null,
 };
-use core::{ffi::c_char, mem::offset_of, ptr::null};
 
 // mf_air_to_nir_linked zeroes the entire record before translating the
 // module. Only the current translator may access it until publication.
@@ -101,55 +101,136 @@ const _: () = {
     assert!(offset_of!(Info, arg_resources) == 440 && offset_of!(Info, arg_resource_count) == 696);
 };
 
-// SAFETY: air_entry_abi.c consumes a checked binding plan synchronously and
-// creates variables in the builder's shader. The original metadata string
-// stays in the borrowed LLVM module until the variable name is copied.
+pub(crate) struct Variable<'a> {
+    pub name: Option<&'a CStr>,
+    pub kind: LocalType,
+    pub width: u32,
+    pub location: u32,
+}
+
+#[repr(u32)]
+pub(crate) enum Interpolation {
+    Default = 0,
+    Smooth = 1,
+    Flat = 2,
+    Linear = 3,
+}
+
+builders! {
+    "pectin_air_";
+    center_input(var: Local<'a>, width: u32) -> Def if (1..=4).contains(&width);
+    fetch_channel(location: u32, component: u32) -> Def if location < 8 && component < 4;
+    sample_id() -> Def;
+    sample_mask() -> Def;
+    front_face() -> Def;
+    vertex_id() -> Def;
+    instance_id() -> Def;
+    base_instance() -> Def;
+    base_vertex() -> Def;
+}
+
+// SAFETY: air_entry_abi.c consumes these fields synchronously. Mesa copies
+// the optional name from the immutable LLVM module into the current shader.
 unsafe extern "C" {
     fn pectin_air_input_variable<'a>(
         b: Builder<'a>,
-        op: InputOp,
-        plan: &Plan<'a>,
         name: *const c_char,
-    ) -> Def<'a>;
+        kind: LocalType,
+        width: u32,
+        location: u32,
+        interpolation: Interpolation,
+        centroid: bool,
+        sample: bool,
+    ) -> Local<'a>;
     fn pectin_air_create_output<'a>(
         b: Builder<'a>,
-        op: OutputOp,
-        plan: &Plan<'a>,
         name: *const c_char,
+        kind: LocalType,
+        width: u32,
+        location: u32,
+        second_source: bool,
+        clip: bool,
+        depth: bool,
     ) -> Local<'a>;
-    fn pectin_air_store_clip<'a>(b: Builder<'a>, var: Local<'a>, value: Def<'a>, count: u32);
+    fn pectin_air_clip_array<'a>(b: Builder<'a>, var: Local<'a>) -> *mut c_void;
+    fn pectin_air_store_clip<'a>(b: Builder<'a>, array: *mut c_void, value: Def<'a>, index: u32);
     fn pectin_air_shared_layout(b: Builder<'_>);
 }
 
 impl<'a> Builder<'a> {
-    pub(crate) fn input(self, op: InputOp, plan: &Plan<'a>) -> Def<'a> {
-        let name = match op {
-            InputOp::Vertex => c"attr".as_ptr(),
-            InputOp::Flat | InputOp::Linear | InputOp::Smooth => {
-                plan.name.variable_name().map_or(null(), |s| s.as_ptr())
-            }
-            _ => null(),
+    pub(crate) fn input_variable(
+        self,
+        variable: Variable<'_>,
+        interpolation: Interpolation,
+        centroid: bool,
+        sample: bool,
+    ) -> Local<'a> {
+        let Variable {
+            name,
+            kind,
+            width,
+            location,
+        } = variable;
+        assert!((1..=4).contains(&width));
+        // SAFETY: Checked GLSL types and vector width, and a borrowed name
+        // that remains readable until Mesa copies it.
+        let var = unsafe {
+            pectin_air_input_variable(
+                self,
+                name.map_or(null(), CStr::as_ptr),
+                kind,
+                width,
+                location,
+                interpolation,
+                centroid,
+                sample,
+            )
         };
-        // SAFETY: The current signature supplied the checked scalar,
-        // variable or framebuffer load and the shader owns its result.
-        let value = unsafe { pectin_air_input_variable(self, op, plan, name) };
-        assert!(!value.0.is_null());
-        value
+        assert!(!var.as_ptr().is_null());
+        var
     }
 
-    pub(crate) fn output(self, op: OutputOp, plan: &Plan<'a>) -> Local<'a> {
-        let name = plan.name.variable_name().map_or(null(), |s| s.as_ptr());
-        // SAFETY: Binding validated the type, location and optional clip
-        // length. An absent output never creates a variable.
-        let var = unsafe { pectin_air_create_output(self, op, plan, name) };
+    pub(crate) fn output_variable(
+        self,
+        variable: Variable<'_>,
+        second_source: bool,
+        clip: bool,
+        depth: bool,
+    ) -> Local<'a> {
+        let Variable {
+            name,
+            kind,
+            width,
+            location,
+        } = variable;
+        assert!((1..=if clip { 8 } else { 4 }).contains(&width));
+        // SAFETY: Only the clip array can have more than four elements.
+        // The shader owns the result until the last return store.
+        let var = unsafe {
+            pectin_air_create_output(
+                self,
+                name.map_or(null(), CStr::as_ptr),
+                kind,
+                width,
+                location,
+                second_source,
+                clip,
+                depth,
+            )
+        };
         assert!(!var.as_ptr().is_null());
         var
     }
 
     pub(crate) fn store_clip(self, var: Local<'a>, value: Def<'a>, count: u32) {
-        // SAFETY: The variable describes a compact clip array. Its declared
-        // length excludes any padding lanes in the SSA value.
-        unsafe { pectin_air_store_clip(self, var, value, count) };
+        assert!((1..=8).contains(&count));
+        // SAFETY: Mesa owns the array dereference throughout the stores.
+        let array = unsafe { pectin_air_clip_array(self, var) };
+        // The declared length excludes any padding lanes in the SSA value.
+        for index in 0..count {
+            // SAFETY: Each index is in the compact output's declared array.
+            unsafe { pectin_air_store_clip(self, array, value, index) };
+        }
     }
 
     pub(crate) fn shared_layout(self) {
