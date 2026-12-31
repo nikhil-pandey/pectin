@@ -65,6 +65,13 @@ struct Reply {
     bool present;
 };
 
+struct Clock {
+    uint64_t (*uptime)() noexcept;
+    uint64_t (*ticks)(uint64_t ns) noexcept;
+};
+static_assert(sizeof(Clock) == 16 && alignof(Clock) == 8);
+static_assert(offsetof(Clock, uptime) == 0 && offsetof(Clock, ticks) == 8);
+
 struct Admin {
     void *context;
     Cursor *cursor;
@@ -72,15 +79,18 @@ struct Admin {
     uint16_t id;
     void (*store)(void *, uint16_t, const Command *) noexcept;
     void (*ring)(void *, uint32_t, uint16_t) noexcept;
-    Reply (*wait)(void *, uint16_t, bool) noexcept;
+    Reply (*wait)(void *, uint16_t, bool, uint64_t) noexcept;
     void (*failed)(void *, bool) noexcept;
+    Clock clock;
+    uint64_t timeout_us;
 };
-static_assert(sizeof(Admin) == 64 && alignof(Admin) == 8);
+static_assert(sizeof(Admin) == 88 && alignof(Admin) == 8);
 static_assert(offsetof(Admin, context) == 0 && offsetof(Admin, cursor) == 8);
 static_assert(offsetof(Admin, depth) == 16 && offsetof(Admin, stride) == 20);
 static_assert(offsetof(Admin, id) == 24 && offsetof(Admin, store) == 32);
 static_assert(offsetof(Admin, ring) == 40 && offsetof(Admin, wait) == 48);
-static_assert(offsetof(Admin, failed) == 56);
+static_assert(offsetof(Admin, failed) == 56 && offsetof(Admin, clock) == 64);
+static_assert(offsetof(Admin, timeout_us) == 80);
 static_assert(sizeof(Reply) == 12 && alignof(Reply) == 4);
 static_assert(offsetof(Reply, value) == 0 && offsetof(Reply, id) == 4);
 static_assert(offsetof(Reply, status) == 6 && offsetof(Reply, present) == 8);
@@ -116,7 +126,7 @@ static_assert(uint32_t(Outcome::out_of_sync) == 3 && uint32_t(Outcome::timeout) 
 static_assert(sizeof(Timing) == 12 && alignof(Timing) == 4);
 static_assert(offsetof(Timing, timeout_ms) == 4 && offsetof(Timing, supports_pages) == 8);
 static_assert(sizeof(QueueAddresses) == 16 && alignof(QueueAddresses) == 8 && offsetof(QueueAddresses, completion) == 8);
-static_assert(sizeof(Startup) == 128 && alignof(Startup) == 8);
+static_assert(sizeof(Startup) == 152 && alignof(Startup) == 8);
 static_assert(offsetof(Startup, context) == 0 && offsetof(Startup, write) == 8);
 static_assert(offsetof(Startup, timeout_ms) == 16 && offsetof(Startup, now_us) == 24);
 static_assert(offsetof(Startup, status) == 32 && offsetof(Startup, delay_us) == 40);
@@ -190,12 +200,15 @@ struct Recovery {
     Claim (*finish)(void *, bool returned, bool success) noexcept;
 };
 
+enum class WaitPhase : uint8_t { Initial, Retry, Resume };
+
 // A non-null drain lends the waiting thread the IRQ lock until wait resumes.
+// Pending without a drain means the waiter has dropped the lock and woken.
 struct Wait {
     Outcome outcome;
     uint32_t depth, stride;
     uint16_t id;
-    bool interrupts;
+    bool interrupts, pending;
     const Drain *drain;
 };
 
@@ -210,15 +223,16 @@ static_assert(offsetof(Recovery, finish) == 16);
 static_assert(sizeof(Wait) == 24 && alignof(Wait) == 8);
 static_assert(offsetof(Wait, outcome) == 0 && offsetof(Wait, depth) == 4);
 static_assert(offsetof(Wait, stride) == 8 && offsetof(Wait, id) == 12);
-static_assert(offsetof(Wait, interrupts) == 14 && offsetof(Wait, drain) == 16);
+static_assert(offsetof(Wait, interrupts) == 14 && offsetof(Wait, pending) == 15);
+static_assert(offsetof(Wait, drain) == 16);
 
 struct Operations {
     Claim (*claim)(void *, bool wait) noexcept;
     Submission (*begin)(void *) noexcept;
     void (*store)(void *, uint32_t, uint16_t, uint16_t, const Command *) noexcept;
     void (*ring)(void *, uint32_t, bool) noexcept;
-    uint64_t (*deadline)() noexcept;
-    Wait (*wait)(void *, uint32_t, uint64_t, bool resume, bool interrupts) noexcept;
+    Clock clock;
+    Wait (*wait)(void *, uint32_t, uint64_t, WaitPhase phase, bool interrupts) noexcept;
     uint32_t (*lock_error)(void *, bool) noexcept;
     void (*release)(void *, uint32_t, bool, bool) noexcept;
     void (*record)(void *, bool) noexcept;
@@ -234,12 +248,12 @@ static_assert(offsetof(Submission, depth) == 0 && offsetof(Submission, stride) =
 static_assert(offsetof(Submission, id) == 8 && offsetof(Submission, generation) == 10);
 static_assert(offsetof(Submission, tail) == 12 && offsetof(Submission, interrupts) == 14);
 static_assert(offsetof(Submission, online) == 15);
-static_assert(sizeof(Operations) == 72 && alignof(Operations) == 8);
+static_assert(sizeof(Operations) == 80 && alignof(Operations) == 8);
 static_assert(offsetof(Operations, claim) == 0 && offsetof(Operations, begin) == 8);
 static_assert(offsetof(Operations, store) == 16 && offsetof(Operations, ring) == 24);
-static_assert(offsetof(Operations, deadline) == 32 && offsetof(Operations, wait) == 40);
-static_assert(offsetof(Operations, lock_error) == 48 && offsetof(Operations, release) == 56);
-static_assert(offsetof(Operations, record) == 64);
+static_assert(offsetof(Operations, clock) == 32 && offsetof(Operations, wait) == 48);
+static_assert(offsetof(Operations, lock_error) == 56 && offsetof(Operations, release) == 64);
+static_assert(offsetof(Operations, record) == 72);
 static_assert(sizeof(IoQueue) == 16 && alignof(IoQueue) == 8);
 static_assert(offsetof(IoQueue, context) == 0 && offsetof(IoQueue, operations) == 8);
 
@@ -392,7 +406,7 @@ extern "C" Outcome pectin_nvme_admin(const Admin *, AdminRequest, uint64_t, uint
 
 // The owner serializes this cursor and keeps both rings live until return.
 template<auto port>
-Admin admin_port(void *context, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride) {
+Admin admin_port(void *context, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride, Clock clock) {
     return {
         context, &cursor, depth, stride, id,
         [](void *p, uint16_t slot, const Command *cmd) noexcept {
@@ -401,19 +415,21 @@ Admin admin_port(void *context, Cursor &cursor, uint32_t depth, uint16_t id, uin
         [](void *p, uint32_t offset, uint16_t index) noexcept {
             port(p).ring_at(offset, index);
         },
-        [](void *p, uint16_t slot, bool phase) noexcept {
-            const volatile Completion *entry = port(p).wait(slot, phase);
+        [](void *p, uint16_t slot, bool phase, uint64_t deadline) noexcept {
+            const volatile Completion *entry = port(p).wait(slot, phase, deadline);
             // Read once in controller order. The next doorbell can reclaim the entry.
             if (!entry) return Reply{};
             return Reply{entry->result, entry->id, entry->status, true};
         },
         [](void *p, bool lost) noexcept { port(p).record_error(lost); },
+        clock, port(context).timeout,
     };
 }
 
 template<class Port>
-Admin admin_port(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride) {
-    return admin_port<[](void *p) -> Port & { return *static_cast<Port *>(p); }>(&port, cursor, depth, id, stride);
+Admin admin_port(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride, Clock clock) {
+    return admin_port<[](void *p) -> Port & { return *static_cast<Port *>(p); }>(
+        &port, cursor, depth, id, stride, clock);
 }
 
 template<class IO, class Wait, class Prepare, class Publish>

@@ -14,6 +14,12 @@
 using namespace pectin::nvme::protocol;
 
 #ifndef PECTIN_CPP_REFERENCE
+// Both fixture queues complete synchronously with the original zero deadline.
+constexpr Clock fixture_clock{
+    []() noexcept -> uint64_t { return 0; },
+    [](uint64_t) noexcept -> uint64_t { return 0; },
+};
+
 // Exercise the production DSM builder through a one-range Unmap. Capture the
 // private command as the queue stores it and remove only the assigned tag.
 static Command deallocate(uint64_t page) {
@@ -32,8 +38,8 @@ static Command deallocate(uint64_t page) {
             command.word[0] &= 0xffff;
         },
         [](void *, uint32_t, bool) noexcept {},
-        []() noexcept -> uint64_t { return 0; },
-        [](void *, uint32_t, uint64_t, bool, bool) noexcept { return Wait{}; },
+        fixture_clock,
+        [](void *, uint32_t, uint64_t, WaitPhase, bool) noexcept { return Wait{}; },
         [](void *, bool) noexcept { return 0u; },
         [](void *, uint32_t, bool, bool) noexcept {},
         [](void *, bool) noexcept {},
@@ -441,6 +447,7 @@ static void startup() {
         struct AdminPort {
             decltype(submit) &check;
             Completion entry{};
+            uint64_t timeout{};
             void store(uint16_t, const Command &tagged) {
                 // The same command checks now run after the queue assigned its tag.
                 entry.id = uint16_t(tagged.word[0] >> 16);
@@ -451,10 +458,10 @@ static void startup() {
             void ring_at(uint32_t offset, uint16_t) {
                 if (offset == 0x1004) entry = {};
             }
-            const Completion *wait(uint16_t, bool) { return &entry; }
+            const Completion *wait(uint16_t, bool, uint64_t) { return &entry; }
             void record_error(bool) {}
         } port{submit};
-        const auto admin = admin_port(port, admin_cursor, admin_depth, 0, 4);
+        const auto admin = admin_port(port, admin_cursor, admin_depth, 0, 4, fixture_clock);
         assert(start(regs, Wait{regs, wait}, reset, barrier, admin) == !fail);
 #endif
         assert(steps == (fail ? fail : 5));

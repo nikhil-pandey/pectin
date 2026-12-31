@@ -1,4 +1,5 @@
-//! Command and completion words from drivers/storage/nvme/queue.hpp.
+//! Command and completion words from drivers/storage/nvme/queue.hpp and
+//! completion deadlines from drivers/storage/nvme/nvme_bcm2712.cpp.
 #![forbid(unsafe_code)]
 
 #[repr(C, align(64))]
@@ -214,9 +215,38 @@ pub fn doorbell(id: u16, completion: bool, stride: u32) -> u32 {
     0x1000u32.wrapping_add(index.wrapping_mul(stride))
 }
 
+/// Admin commands and ordinary I/O use absolute kernel time. A completed
+/// command wins even when the wakeup coincides with its deadline.
+pub trait Clock {
+    fn uptime(&self) -> u64;
+    fn ticks(&self, ns: u64) -> u64;
+
+    fn deadline(&self, timeout_us: u64) -> u64 {
+        let now = self.uptime();
+        now.wrapping_add(self.ticks(timeout_us.wrapping_mul(1000)))
+    }
+
+    fn wait_until<T>(
+        &self,
+        deadline: u64,
+        mut attempt: impl FnMut(bool) -> Option<T>,
+    ) -> Option<T> {
+        let mut first = true;
+        loop {
+            if let Some(completion) = attempt(first) {
+                return Some(completion);
+            }
+            if self.uptime() >= deadline {
+                return None;
+            }
+            first = false;
+        }
+    }
+}
+
 // An admin command has one synchronous owner from issue through completion.
 // The interrupt handler wakes that owner and never advances its queue.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub struct Reply {
     pub value: u32,

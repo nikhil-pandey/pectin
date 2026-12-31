@@ -283,6 +283,21 @@ void pcie1_cfg_wr32(MmioRegion &rc, uint8_t bus, uint8_t dev, uint8_t fn, uint16
     platform::dsb_sy();
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+constexpr protocol::Clock kQueueClock{
+    []() noexcept {
+        uint64_t now = 0;
+        kpi_clock_get_uptime(&now);
+        return now;
+    },
+    [](uint64_t ns) noexcept {
+        uint64_t ticks = 0;
+        kpi_nanoseconds_to_absolutetime(ns, &ticks);
+        return ticks;
+    },
+};
+#endif
+
 struct QueuePort {
     NvmeDriver &driver;
     QueuePair &pair;
@@ -304,7 +319,7 @@ struct QueuePort {
     }
 #else
     protocol::Admin admin() noexcept {
-        return protocol::admin_port(*this, pair.cursor, pair.depth, pair.qid, driver.db_stride_bytes);
+        return protocol::admin_port(*this, pair.cursor, pair.depth, pair.qid, driver.db_stride_bytes, kQueueClock);
     }
 
     void record_error(bool lost) noexcept {
@@ -323,6 +338,24 @@ struct QueuePort {
     }
 
     // The caller sleeps until the completion interrupt, as IONVMeController does.
+#ifndef PECTIN_CPP_REFERENCE
+    const volatile protocol::Completion *wait(uint16_t slot, bool phase, uint64_t deadline) noexcept {
+        if (const auto *entry = peek(slot, phase)) return entry;
+        int wait = kThreadAwakened;
+        const bool prev = kpi_ml_set_interrupts_enabled(false);
+        kpi_IOSimpleLockLock(driver.irq_lock);
+        if (!driver.irq_pending && !peek(slot, phase)) {
+            driver.admin_waiting = true;
+            wait = kpi_assert_wait_deadline(&driver.irq_pending, kThreadUnint, deadline);
+        }
+        driver.irq_pending = false;
+        kpi_IOSimpleLockUnlock(driver.irq_lock);
+        kpi_ml_set_interrupts_enabled(prev);
+        if (wait == kThreadWaiting) (void)kpi_thread_block(nullptr);
+        driver.admin_waiting = false;
+        return peek(slot, phase);
+    }
+#else
     const volatile protocol::Completion *wait(uint16_t slot, bool phase) noexcept {
         auto *entry = pair.cq_dma.as<volatile protocol::Completion>() + slot;
         // The queue is normal non-cacheable memory: read the entry only after its phase bit.
@@ -355,6 +388,7 @@ struct QueuePort {
             if (now >= deadline) return nullptr;
         }
     }
+#endif
 };
 
 void cleanup_driver(NvmeDriver *drv) noexcept {
@@ -666,7 +700,7 @@ protocol::Startup controller_port(void *ctx) noexcept {
     const auto admin = protocol::admin_port<[](void *ctx) {
         auto &d = *static_cast<NvmeDriver *>(ctx);
         return QueuePort{d, d.admin_q, 1000000};
-    }>(ctx, q.cursor, q.depth, q.qid, d.db_stride_bytes);
+    }>(ctx, q.cursor, q.depth, q.qid, d.db_stride_bytes, kQueueClock);
     return {
         ctx,
         [](void *ctx, uint32_t offset, uint32_t value) noexcept {
@@ -937,35 +971,31 @@ const protocol::Recovery recovery_operations{
 // Rust drains completions under this same IRQ lock. Resume before checking
 // the slot or arming the sleep so an interrupt cannot race the waiter.
 [[clang::noinline]] protocol::Wait wait_io_slot(void *ctx, uint32_t index, uint64_t deadline,
-                                               bool resume, bool prev) noexcept {
+                                               protocol::WaitPhase phase, bool prev) noexcept {
     auto &d = *static_cast<NvmeDriver *>(ctx);
     auto &slot = d.io_slots[index];
     const auto result = [](protocol::Outcome outcome) noexcept {
-        return protocol::Wait{outcome, 0, 0, 0, false, nullptr};
+        return protocol::Wait{outcome, 0, 0, 0, false, false, nullptr};
     };
-    if (!resume && __atomic_load_n(&slot.done, __ATOMIC_ACQUIRE)) return result(slot.result);
-    for (;;) {
-        if (!resume) {
-            prev = kpi_ml_set_interrupts_enabled(false);
-            kpi_IOSimpleLockLock(d.irq_lock);
-            if (!slot.done && d.io_online) {
-                auto &q = d.io_q;
-                return {protocol::Outcome::timeout, q.depth, d.db_stride_bytes, q.qid, prev, &completion_operations};
-            }
+    if (phase == protocol::WaitPhase::Initial && __atomic_load_n(&slot.done, __ATOMIC_ACQUIRE))
+        return result(slot.result);
+    if (phase != protocol::WaitPhase::Resume) {
+        prev = kpi_ml_set_interrupts_enabled(false);
+        kpi_IOSimpleLockLock(d.irq_lock);
+        if (!slot.done && d.io_online) {
+            auto &q = d.io_q;
+            return {protocol::Outcome::timeout, q.depth, d.db_stride_bytes, q.qid, prev, true, &completion_operations};
         }
-        const bool finished = slot.done;
-        int wres = kThreadAwakened;
-        if (!finished) wres = kpi_assert_wait_deadline(&slot.done, kThreadUnint, deadline);
-        kpi_IOSimpleLockUnlock(d.irq_lock);
-        kpi_ml_set_interrupts_enabled(prev);
-        if (finished) return result(slot.result);
-        if (wres == kThreadWaiting) (void)kpi_thread_block(nullptr);
-        if (__atomic_load_n(&slot.done, __ATOMIC_ACQUIRE)) return result(slot.result);
-        uint64_t now = 0;
-        kpi_clock_get_uptime(&now);
-        if (now >= deadline) return result(protocol::Outcome::timeout);
-        resume = false;
     }
+    const bool finished = slot.done;
+    int wres = kThreadAwakened;
+    if (!finished) wres = kpi_assert_wait_deadline(&slot.done, kThreadUnint, deadline);
+    kpi_IOSimpleLockUnlock(d.irq_lock);
+    kpi_ml_set_interrupts_enabled(prev);
+    if (finished) return result(slot.result);
+    if (wres == kThreadWaiting) (void)kpi_thread_block(nullptr);
+    if (__atomic_load_n(&slot.done, __ATOMIC_ACQUIRE)) return result(slot.result);
+    return {protocol::Outcome::timeout, 0, 0, 0, false, true, nullptr};
 }
 
 const protocol::Operations io_operations{
@@ -1005,12 +1035,7 @@ const protocol::Operations io_operations{
         kpi_IOSimpleLockUnlock(d.irq_lock);
         kpi_ml_set_interrupts_enabled(prev);
     },
-    []() noexcept {
-        uint64_t now = 0, span = 0;
-        kpi_clock_get_uptime(&now);
-        kpi_nanoseconds_to_absolutetime(5000000ULL * 1000ULL, &span);
-        return now + span;
-    },
+    kQueueClock,
     wait_io_slot,
     [](void *ctx, bool lost) noexcept {
         auto &d = *static_cast<NvmeDriver *>(ctx);

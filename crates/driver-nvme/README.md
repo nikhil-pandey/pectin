@@ -43,6 +43,16 @@ raw copies and barriers and returns the page after the last chunk or first failu
 
 ## Completion ownership
 
+The admin and ordinary I/O queues share a [deadline and wait loop](src/queue.rs). The kernel clock
+supplies uptime and converts nanoseconds to absolute ticks. Admin commands keep their individual
+timeouts. Ordinary submissions have one five-second deadline per batch. A completed command wins
+at the deadline. A wake without a completion checks the original deadline before waiting again.
+
+The [admin waiter](src/ffi/admin.rs) checks the phase before sleeping, again under the IRQ lock if no
+interrupt is pending, and once more after waking. The native owner copies the result before acknowledging
+the entry. An ordinary [I/O waiter](src/ffi/io.rs) checks the atomic slot result before the first lock
+and after each wake. A retry can therefore proceed straight to the IRQ lock.
+
 The interrupt handler and a waiting thread call the same [completion drain](src/io.rs) under the IRQ lock.
 The [native callbacks](native/nvme.hpp) read each volatile entry behind the phase and data barriers, publish
 the cursor, verify the complete tag and wake the matching slot. Rust advances the cursor from copied fields

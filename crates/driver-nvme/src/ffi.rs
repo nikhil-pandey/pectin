@@ -22,6 +22,24 @@ use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
 
 #[repr(C)]
+struct Clock {
+    uptime: unsafe extern "C" fn() -> u64,
+    ticks: unsafe extern "C" fn(u64) -> u64,
+}
+
+impl crate::queue::Clock for Clock {
+    fn uptime(&self) -> u64 {
+        // SAFETY: The controller supplies a synchronous kernel clock with no arguments.
+        unsafe { (self.uptime)() }
+    }
+
+    fn ticks(&self, ns: u64) -> u64 {
+        // SAFETY: The paired conversion uses the same timebase and scalar values only.
+        unsafe { (self.ticks)(ns) }
+    }
+}
+
+#[repr(C)]
 pub struct Startup {
     context: *mut c_void,
     write: unsafe extern "C" fn(*mut c_void, u32, u32),
@@ -50,7 +68,9 @@ const _: () = {
     );
     assert!(size_of::<QueueAddresses>() == 16 && align_of::<QueueAddresses>() == 8);
     assert!(offset_of!(QueueAddresses, completion) == 8);
-    assert!(size_of::<Startup>() == 128 && align_of::<Startup>() == 8);
+    assert!(size_of::<Clock>() == 16 && align_of::<Clock>() == 8);
+    assert!(offset_of!(Clock, uptime) == 0 && offset_of!(Clock, ticks) == 8);
+    assert!(size_of::<Startup>() == 152 && align_of::<Startup>() == 8);
     assert!(offset_of!(Startup, context) == 0 && offset_of!(Startup, write) == 8);
     assert!(offset_of!(Startup, timeout_ms) == 16 && offset_of!(Startup, now_us) == 24);
     assert!(offset_of!(Startup, status) == 32 && offset_of!(Startup, delay_us) == 40);

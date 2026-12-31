@@ -1,7 +1,7 @@
 //! Synchronous admin queue access. The cursor is ordinary host memory.
 //! Native code owns the DMA slots, interrupt wait and both doorbells.
 
-use crate::queue::{AdminPort, AdminQueue, AdminRequest, Command, Cursor, Outcome, Reply};
+use crate::queue::{AdminPort, AdminQueue, AdminRequest, Clock, Command, Cursor, Outcome, Reply};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -14,8 +14,10 @@ pub(super) struct Admin {
     id: u16,
     store: unsafe extern "C" fn(*mut c_void, u16, &Command),
     ring: unsafe extern "C" fn(*mut c_void, u32, u16),
-    wait: unsafe extern "C" fn(*mut c_void, u16, bool) -> Reply,
+    wait: unsafe extern "C" fn(*mut c_void, u16, bool, u64) -> Reply,
     failed: unsafe extern "C" fn(*mut c_void, bool),
+    clock: super::Clock,
+    timeout_us: u64,
 }
 
 const _: () = {
@@ -23,12 +25,13 @@ const _: () = {
     assert!(AdminRequest::Controller as u32 == 0 && AdminRequest::FirstNamespace as u32 == 1);
     assert!(AdminRequest::Health as u32 == 2 && AdminRequest::EnableCache as u32 == 3);
     assert!(AdminRequest::DisableCache as u32 == 4 && AdminRequest::ReadCache as u32 == 5);
-    assert!(size_of::<Admin>() == 64 && align_of::<Admin>() == 8);
+    assert!(size_of::<Admin>() == 88 && align_of::<Admin>() == 8);
     assert!(offset_of!(Admin, context) == 0 && offset_of!(Admin, cursor) == 8);
     assert!(offset_of!(Admin, depth) == 16 && offset_of!(Admin, stride) == 20);
     assert!(offset_of!(Admin, id) == 24 && offset_of!(Admin, store) == 32);
     assert!(offset_of!(Admin, ring) == 40 && offset_of!(Admin, wait) == 48);
-    assert!(offset_of!(Admin, failed) == 56);
+    assert!(offset_of!(Admin, failed) == 56 && offset_of!(Admin, clock) == 64);
+    assert!(offset_of!(Admin, timeout_us) == 80);
     assert!(size_of::<Reply>() == 12 && align_of::<Reply>() == 4);
     assert!(offset_of!(Reply, value) == 0 && offset_of!(Reply, id) == 4);
     assert!(offset_of!(Reply, status) == 6 && offset_of!(Reply, present) == 8);
@@ -68,9 +71,15 @@ impl AdminPort for Admin {
     }
 
     fn wait(&self, slot: u16, phase: bool) -> Reply {
-        // SAFETY: Native code checks the phase and reads the completion
-        // behind its load barriers. Only copied fields cross this boundary.
-        unsafe { (self.wait)(self.context, slot, phase) }
+        let deadline = self.clock.deadline(self.timeout_us);
+        self.clock
+            .wait_until(deadline, |_| {
+                // SAFETY: Native code checks the phase around a single interrupt wait.
+                // Only fields copied behind the load barriers cross this boundary.
+                let reply = unsafe { (self.wait)(self.context, slot, phase, deadline) };
+                reply.present.then_some(reply)
+            })
+            .unwrap_or_default()
     }
 
     fn acknowledge(&self, offset: u32, head: u16, phase: Option<bool>) {

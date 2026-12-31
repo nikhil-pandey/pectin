@@ -2,7 +2,7 @@
 use super::Startup;
 use crate::controller::{self, HostMemory};
 use crate::io::{self, Completions, Entry, Port, Submission};
-use crate::queue::{self, Command, Consumed, Outcome};
+use crate::queue::{self, Clock, Command, Consumed, Outcome};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -83,7 +83,15 @@ struct Wait {
     stride: u32,
     id: u16,
     interrupts: bool,
+    pending: bool,
     drain: *const Drain,
+}
+
+#[repr(u8)]
+enum WaitPhase {
+    Initial,
+    Retry,
+    Resume,
 }
 
 const _: () = {
@@ -98,7 +106,8 @@ const _: () = {
     assert!(size_of::<Wait>() == 24 && align_of::<Wait>() == 8);
     assert!(offset_of!(Wait, outcome) == 0 && offset_of!(Wait, depth) == 4);
     assert!(offset_of!(Wait, stride) == 8 && offset_of!(Wait, id) == 12);
-    assert!(offset_of!(Wait, interrupts) == 14 && offset_of!(Wait, drain) == 16);
+    assert!(offset_of!(Wait, interrupts) == 14 && offset_of!(Wait, pending) == 15);
+    assert!(offset_of!(Wait, drain) == 16);
 };
 
 impl Recovery {
@@ -131,8 +140,8 @@ pub(super) struct Operations {
     begin: unsafe extern "C" fn(*mut c_void) -> Submission,
     store: unsafe extern "C" fn(*mut c_void, u32, u16, u16, &Command),
     ring: unsafe extern "C" fn(*mut c_void, u32, bool),
-    deadline: unsafe extern "C" fn() -> u64,
-    wait: unsafe extern "C" fn(*mut c_void, u32, u64, bool, bool) -> Wait,
+    clock: super::Clock,
+    wait: unsafe extern "C" fn(*mut c_void, u32, u64, WaitPhase, bool) -> Wait,
     lock_error: unsafe extern "C" fn(*mut c_void, bool) -> u32,
     release: unsafe extern "C" fn(*mut c_void, u32, bool, bool),
     record: unsafe extern "C" fn(*mut c_void, bool),
@@ -150,12 +159,12 @@ const _: () = {
     assert!(offset_of!(Submission, id) == 8 && offset_of!(Submission, generation) == 10);
     assert!(offset_of!(Submission, tail) == 12 && offset_of!(Submission, interrupts) == 14);
     assert!(offset_of!(Submission, online) == 15);
-    assert!(size_of::<Operations>() == 72 && align_of::<Operations>() == 8);
+    assert!(size_of::<Operations>() == 80 && align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, claim) == 0 && offset_of!(Operations, begin) == 8);
     assert!(offset_of!(Operations, store) == 16 && offset_of!(Operations, ring) == 24);
-    assert!(offset_of!(Operations, deadline) == 32 && offset_of!(Operations, wait) == 40);
-    assert!(offset_of!(Operations, lock_error) == 48 && offset_of!(Operations, release) == 56);
-    assert!(offset_of!(Operations, record) == 64);
+    assert!(offset_of!(Operations, clock) == 32 && offset_of!(Operations, wait) == 48);
+    assert!(offset_of!(Operations, lock_error) == 56 && offset_of!(Operations, release) == 64);
+    assert!(offset_of!(Operations, record) == 72);
     assert!(size_of::<Queue>() == 16 && align_of::<Queue>() == 8);
     assert!(offset_of!(Queue, context) == 0 && offset_of!(Queue, operations) == 8);
 };
@@ -192,28 +201,45 @@ impl Port for Queue<'_> {
     }
 
     fn deadline(&self) -> u64 {
-        // SAFETY: Native uptime and interval conversion use the same timebase.
-        unsafe { (self.operations.deadline)() }
+        self.operations.clock.deadline(io::TIMEOUT_US)
     }
 
     fn wait(&self, slot: u32, deadline: u64) -> Outcome {
         let wait = self.operations.wait;
-        // SAFETY: The slot remains reserved throughout this wait. First
-        // check its atomic result before acquiring the IRQ lock.
-        let mut state = unsafe { wait(self.context, slot, deadline, false, false) };
-        // SAFETY: A non-null table is immutable and belongs to this locked,
-        // online queue. No ring borrow crosses the subsequent sleep.
-        while let Some(drain) = unsafe { state.drain.as_ref() } {
-            let ring = Ring {
-                context: self.context,
-                drain,
-            };
-            io::reap(&ring, state.depth, state.id, state.stride);
-            // SAFETY: Resume under the same IRQ lock. Native code checks
-            // the slot and arms any sleep before restoring interrupts.
-            state = unsafe { wait(self.context, slot, deadline, true, state.interrupts) };
-        }
-        state.outcome
+        self.operations
+            .clock
+            .wait_until(deadline, |first| {
+                let phase = if first {
+                    WaitPhase::Initial
+                } else {
+                    WaitPhase::Retry
+                };
+                // SAFETY: The slot remains reserved. Only the first attempt
+                // needs an acquire load before locking the IRQ queue.
+                let mut state = unsafe { wait(self.context, slot, deadline, phase, false) };
+                // SAFETY: The non-null table belongs to this locked, online
+                // queue. No ring borrow crosses the subsequent sleep.
+                if let Some(drain) = unsafe { state.drain.as_ref() } {
+                    let ring = Ring {
+                        context: self.context,
+                        drain,
+                    };
+                    io::reap(&ring, state.depth, state.id, state.stride);
+                    // SAFETY: Resume under the same IRQ lock. Native code checks
+                    // the slot and arms any sleep before restoring interrupts.
+                    state = unsafe {
+                        wait(
+                            self.context,
+                            slot,
+                            deadline,
+                            WaitPhase::Resume,
+                            state.interrupts,
+                        )
+                    };
+                }
+                (!state.pending).then_some(state.outcome)
+            })
+            .unwrap_or(Outcome::Timeout)
     }
 
     fn release(&self, slot: u32, outcome: Outcome) {

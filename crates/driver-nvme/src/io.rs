@@ -5,6 +5,7 @@
 use crate::queue::{self, Command, Consumed, Outcome};
 
 const SLOT_BITS: u32 = 5;
+pub const TIMEOUT_US: u64 = 5_000_000;
 
 #[repr(C)]
 pub struct Entry {
