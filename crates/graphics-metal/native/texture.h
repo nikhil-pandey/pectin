@@ -38,6 +38,46 @@ PectinMetalMipChain pectin_metal_texture_mips(PectinMetalBlock block, PectinMeta
 bool pectin_metal_prefers_gpu(size_t width, size_t height, size_t format, size_t bytes, size_t images,
                               size_t levels, bool window_server, bool target);
 
+// Locked IOSurface plane geometry. Rust compares the integer addresses of x420
+// buffers only. The Metal texture keeps the lock and the original pointers.
+typedef struct {
+    size_t width, height, pitch;
+} PectinMetalPlane;
+
+typedef struct {
+    size_t width, height;
+} PectinMetalExtent;
+
+typedef enum : uint8_t {
+    PectinMetalNoSecond, PectinMetalAlpha, PectinMetalChroma8, PectinMetalChroma16,
+} PectinMetalSecondPlane;
+
+typedef struct {
+    size_t bytes;
+    PectinMetalExtent chroma;
+    bool valid;
+} PectinMetalSecondImage;
+
+_Static_assert(sizeof(PectinMetalPlane) == 24 && _Alignof(PectinMetalPlane) == 8 &&
+               offsetof(PectinMetalPlane, width) == 0 && offsetof(PectinMetalPlane, height) == 8 &&
+               offsetof(PectinMetalPlane, pitch) == 16, "Metal IOSurface plane");
+_Static_assert(sizeof(PectinMetalExtent) == 16 && _Alignof(PectinMetalExtent) == 8 &&
+               offsetof(PectinMetalExtent, width) == 0 && offsetof(PectinMetalExtent, height) == 8,
+               "Metal IOSurface crop");
+_Static_assert(sizeof(PectinMetalSecondPlane) == 1 && sizeof(PectinMetalSecondImage) == 32 &&
+               _Alignof(PectinMetalSecondImage) == 8 && offsetof(PectinMetalSecondImage, bytes) == 0 &&
+               offsetof(PectinMetalSecondImage, chroma) == 8 && offsetof(PectinMetalSecondImage, valid) == 24,
+               "Metal IOSurface second plane");
+
+bool pectin_metal_x420_layout(PectinMetalPlane, uintptr_t root, uintptr_t base, size_t allocation,
+                               size_t element, size_t bpp, PectinMetalExtent crop);
+PectinMetalImage pectin_metal_plane_image(PectinMetalPlane, size_t allocation, size_t bpp, size_t planes);
+PectinMetalExtent pectin_metal_plane_crop(PectinMetalPlane, PectinMetalExtent requested);
+PectinMetalSecondPlane pectin_metal_second_plane(size_t planes, size_t index, size_t format, uint8_t order);
+// Pass the unmodified result of pectin_metal_second_plane.
+PectinMetalSecondImage pectin_metal_second_image(PectinMetalSecondPlane, PectinMetalPlane first,
+                                                 PectinMetalExtent crop, PectinMetalPlane second);
+
 // Texture type fields are MTLTextureType values. The compositor sample
 // restriction and the WindowServer-only format use different device flags.
 typedef struct {

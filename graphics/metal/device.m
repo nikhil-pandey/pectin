@@ -15635,10 +15635,15 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
  * including padding, independently of any smaller descriptor crop. */
 static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t w, size_t h,
                            size_t stride, size_t element, size_t bpp, size_t dw, size_t dh) {
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
+    return pectin_metal_x420_layout((PectinMetalPlane){w, h, stride}, root, base, alloc, element, bpp,
+                                    (PectinMetalExtent){dw, dh});
+#else
     if (!root || base < root || !dw || !dh || dw > w || dh > h || element != bpp ||
         !stride || (stride & 3u) || w > stride / bpp || alloc > 0xffffffffu) return NO;
     const size_t off = base - root;
     return !(off & 3u) && off < alloc && h <= (alloc - off) / stride;
+#endif
 }
 - (id)newTextureWithDescriptor:(id)desc iosurface:(void *)iosurface plane:(NSUInteger)plane {
     if (!iosurface) return nil;
@@ -15714,6 +15719,37 @@ static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t 
     tex->_pixelFormat = desc ? [desc pixelFormat] : 80;
     NSUInteger bpp = pectin_bpp(tex->_pixelFormat);
     rv_ycc_describe(tex);
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
+    const PectinMetalPlane first = {sw, sh, sp};
+    const PectinMetalImage image = pectin_metal_plane_image(first, slen, bpp, pCnt);
+    tex->_width = sw;
+    tex->_height = sh;
+    tex->_pitch = image.pitch;
+    tex->_bytesLen = image.bytes;
+    const NSUInteger dw = desc ? [desc width] : 0, dh = desc ? [desc height] : 0;
+    const PectinMetalExtent crop = pectin_metal_plane_crop(first, (PectinMetalExtent){dw, dh});
+    tex->_width = crop.width;
+    tex->_height = crop.height;
+
+    const PectinMetalSecondPlane role = pectin_metal_second_plane(pCnt, plane, tex->_pixelFormat, tex->_rvYccOrder);
+    if (role != PectinMetalNoSecond) {
+        void *secondBase = IOSurfaceGetBaseAddressOfPlane(iosurface, 1);
+        PectinMetalPlane second;
+        second.width = IOSurfaceGetWidthOfPlane(iosurface, 1);
+        second.height = IOSurfaceGetHeightOfPlane(iosurface, 1);
+        second.pitch = IOSurfaceGetBytesPerRowOfPlane(iosurface, 1);
+        const PectinMetalSecondImage extra = pectin_metal_second_image(role, first, crop, second);
+        if (secondBase && extra.valid) {
+            tex->_alphaContents = secondBase;
+            tex->_alphaPitch = second.pitch;
+            tex->_alphaLen = extra.bytes;
+            if (role != PectinMetalAlpha) {
+                tex->_rvCw = extra.chroma.width;
+                tex->_rvCh = extra.chroma.height;
+            }
+        }
+    }
+#else
     tex->_width = sw; tex->_height = sh; tex->_pitch = sp ? sp : sw * bpp;
     tex->_bytesLen = (pCnt > 1) ? (tex->_pitch * sh) : (slen ? slen : tex->_pitch * sh);
     {
@@ -15754,6 +15790,7 @@ static BOOL rv_x420_layout(uintptr_t root, uintptr_t base, size_t alloc, size_t 
             tex->_alphaLen = aP * aH;
         }
     }
+#endif
     texture_resource_id(tex);
     if (gIsWindowServer && compositor_log.remaining) {
         PECTIN_TRACE("newTexIO sid=%u %lux%lu pf=%lu p=%lu ro=%u",

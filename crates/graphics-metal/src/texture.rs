@@ -6,6 +6,8 @@
 use core::num::NonZeroUsize;
 use pectin_graphics_layout::{stencil_pitch, stencil_size};
 
+pub(crate) mod iosurface;
+
 pub(crate) const MAX_LEVELS: usize = 15;
 
 pub(crate) fn level_images(images: usize, volume: bool, level: usize) -> usize {

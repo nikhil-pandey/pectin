@@ -8,6 +8,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
+| `newTextureWithDescriptor:iosurface:plane:` and `rv_x420_layout` | [x420 bounds, row pitch, plane length, crop, chroma and alpha geometry](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem`, blit encoders and scanout | [Copy regions, strides, TFU requests and GPU copy and fill batches](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
@@ -118,6 +119,13 @@ The [ABI adapter](src/texture_ffi.rs) has no access to object memory or pixel st
 The device still requests a GPU buffer when forced or when the format is compressed. Rust decides the remaining
 cases from the image count, WindowServer role, render-target usage, dimensions, format and size. Heap reuse,
 mapping and allocation failure handling stay in Objective-C.
+
+The [IOSurface planner](src/texture/iosurface.rs) checks the padded raster for R16Unorm and RG16Unorm views of
+x420. AIR fetches aligned words using a 32-bit byte offset into the entire surface. The native owner supplies
+integer addresses for the range check and keeps both pointers. A descriptor can crop a pooled surface while
+retaining the full pitch and storage length. The chroma extent rounds the same fraction of plane one up to
+whole samples. For RGB10A8, plane one must match the uncropped raster. Compare the
+[two-plane fixture](../../tests/metal/ycc2p_ivars.m) with the signed device bundle.
 
 The [Metal suite](../../tests/metal.sh) checks the signed bundle, including [array and block layout](../../tests/metal/tt_host_test.m),
 [multisample storage](../../tests/metal/ms_host_test.m) and [mip selection](../../tests/metal/caps_host_test.m).
@@ -750,6 +758,9 @@ Neither tool ships in the Metal bundle.
   [`--assemble`](src/renderer.rs) to link, stage and merge the selected slices in order.
   The same operations are available separately. `--link` checks the renderer and compiler archives
   and links ARM64 and optionally Intel with the [freestanding headers and linker stubs](native/renderer/).
+  [`make graphics`](../../Makefile) builds and installs the Bazel device archive for each architecture before
+  `--assemble` compiles `device.m` with the current [display](native/display.h) and [texture](native/texture.h)
+  interfaces. Both interfaces use new symbols for the imported operations. An older archive missing them fails to link.
   The HEVC provider belongs only to the ARM64 link. `--bundle` stages the unsigned
   [bundle resources](src/bundle.rs). `--merge` prepares arm64e, merges the thin links and checks the
   architecture set. With two paths, `prepare-slice` converts the arm64 link to an arm64e intermediate.

@@ -6,10 +6,19 @@
 
 use crate::capabilities::TEXTURE_LIMITS;
 use crate::descriptor::{self, Check, Descriptor, Limits, SizeCheck};
+use crate::texture::iosurface::{Extent, Plane, Second};
 use crate::texture::{Allocation, Block, Image, MAX_LEVELS, MipChain};
 use crate::view::{Parent, Request, Root, View};
 use core::ffi::c_char;
 use core::mem::{align_of, offset_of, size_of};
+
+#[repr(C)]
+#[derive(Default)]
+struct SecondImage {
+    bytes: usize,
+    chroma: Extent,
+    valid: bool,
+}
 
 const _: () = {
     let word = size_of::<usize>();
@@ -22,7 +31,78 @@ const _: () = {
     assert!(offset_of!(MipChain, levels) == 0 && offset_of!(MipChain, bytes) == word);
     assert!(offset_of!(MipChain, offsets) == 2 * word);
     assert!(offset_of!(MipChain, pitches) == (2 + MAX_LEVELS) * word);
+    assert!(size_of::<Plane>() == 24 && align_of::<Plane>() == 8);
+    assert!(offset_of!(Plane, width) == 0 && offset_of!(Plane, height) == 8);
+    assert!(offset_of!(Plane, pitch) == 16);
+    assert!(size_of::<Extent>() == 16 && align_of::<Extent>() == 8);
+    assert!(offset_of!(Extent, width) == 0 && offset_of!(Extent, height) == 8);
+    assert!(size_of::<Second>() == 1);
+    assert!(size_of::<SecondImage>() == 32 && align_of::<SecondImage>() == 8);
+    assert!(offset_of!(SecondImage, bytes) == 0 && offset_of!(SecondImage, chroma) == 8);
+    assert!(offset_of!(SecondImage, valid) == 24);
 };
+
+// SAFETY: Unique native/texture.h entry. Addresses are integer offsets only.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_x420_layout(
+    plane: Plane,
+    root: usize,
+    base: usize,
+    allocation: usize,
+    element: usize,
+    bpp: usize,
+    crop: Extent,
+) -> bool {
+    plane.x420(root, base, allocation, element, bpp, crop)
+}
+
+// SAFETY: Unique native/texture.h entry with copied plane geometry.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_plane_image(
+    plane: Plane,
+    allocation: usize,
+    bpp: usize,
+    planes: usize,
+) -> Image {
+    plane.image(allocation, bpp, planes)
+}
+
+// SAFETY: Unique native/texture.h entry with copied descriptor and plane sizes.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_plane_crop(plane: Plane, requested: Extent) -> Extent {
+    plane.crop(requested)
+}
+
+// SAFETY: Unique native/texture.h entry with scalar inputs.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_second_plane(
+    planes: usize,
+    index: usize,
+    format: usize,
+    order: u8,
+) -> Second {
+    Second::select(planes, index, format, order)
+}
+
+/// # Safety
+/// Pass the unmodified role returned by pectin_metal_second_plane.
+// SAFETY: Unique native/texture.h entry. Both planes are supplied by value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_second_image(
+    role: Second,
+    first: Plane,
+    crop: Extent,
+    second: Plane,
+) -> SecondImage {
+    match role.image(first, crop, second) {
+        None => SecondImage::default(),
+        Some((bytes, chroma)) => SecondImage {
+            bytes,
+            chroma,
+            valid: true,
+        },
+    }
+}
 
 // SAFETY: Sole definition in the plug-in. pixels.h supplies nonzero block dimensions.
 #[unsafe(no_mangle)]
