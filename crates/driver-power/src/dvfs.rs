@@ -40,6 +40,67 @@ pub struct State {
     pub rate_mult: u32,
 }
 
+/// Boot arguments and the initial firmware and kernel readings.
+#[repr(C)]
+pub struct Options {
+    pub on: u32,
+    pub sample_ms: u32,
+    pub up_percent: u32,
+    pub down_factor: u32,
+    pub pmic_s: u32,
+    pub min_hz: u32,
+    pub max_hz: u32,
+    pub current_hz: u32,
+    pub tick_hz: i32,
+    pub cpus: u32,
+}
+
+#[repr(u32)]
+pub enum Status {
+    Enabled,
+    Disabled,
+    NoRange,
+    NoTicks,
+}
+
+#[repr(C)]
+pub struct Startup {
+    pub tick_ns: u64,
+    pub params: Params,
+    pub state: State,
+    pub cpus: u32,
+    pub sample_ms: u32,
+    pub pmic_s: u32,
+    pub status: Status,
+}
+
+#[repr(C)]
+pub struct ArmReply {
+    pub failures: u64,
+    pub consecutive: u32,
+    pub index: u32,
+    pub changed: bool,
+    pub accepted: bool,
+    pub log_failure: bool,
+}
+
+#[repr(C)]
+pub struct V3dCheck {
+    pub exact: bool,
+    pub restore: bool,
+    pub satisfied: bool,
+}
+
+pub fn check_v3d(target: u32, current: u32) -> V3dCheck {
+    let exact = ack_exact(target, current);
+    V3dCheck {
+        exact,
+        // Do not attempt a write on a failed read or without a target.
+        restore: target != 0 && current != 0 && !exact,
+        satisfied: target == 0 || exact,
+    }
+}
+
 #[repr(C)]
 pub struct Load {
     pub prev_idle: [u32; MAX_CPUS],
@@ -104,6 +165,72 @@ pub struct OperatingPoint {
 }
 
 impl Table {
+    pub fn start(&mut self, options: Options) -> Startup {
+        self.build(options.min_hz, options.max_hz);
+        let tick_ns = match options.tick_hz {
+            1..=10_000 => 1_000_000_000 / options.tick_hz as u64,
+            _ => 0,
+        };
+        // Preserve the first disabled reason printed by the mailbox driver.
+        let status = if options.on == 0 {
+            Status::Disabled
+        } else if self.count < 2 {
+            Status::NoRange
+        } else if tick_ns == 0 {
+            Status::NoTicks
+        } else {
+            Status::Enabled
+        };
+        Startup {
+            tick_ns,
+            params: Params::new(
+                options.up_percent.clamp(10, 95) * 10,
+                options.down_factor.clamp(1, 100),
+            ),
+            state: State {
+                idx: self.nearest_index(options.current_hz.into()),
+                rate_mult: 1,
+            },
+            cpus: options.cpus.clamp(1, MAX_CPUS as u32),
+            sample_ms: options.sample_ms.clamp(20, 1000),
+            pmic_s: match options.pmic_s {
+                0 => 0,
+                seconds => seconds.max(5),
+            },
+            status,
+        }
+    }
+
+    // Record a nonzero firmware rate even when it exceeds the requested
+    // rate. A missing reply leaves both the clock and level untouched.
+    pub fn arm_reply(
+        &self,
+        request: u32,
+        actual: u32,
+        previous: u32,
+        failures: u64,
+        consecutive: u32,
+    ) -> ArmReply {
+        let accepted = ack_accepted(request, actual);
+        let failures = failures.wrapping_add(u64::from(!accepted));
+        ArmReply {
+            failures,
+            consecutive: if accepted {
+                0
+            } else {
+                consecutive.wrapping_add(1)
+            },
+            index: if actual == 0 {
+                0
+            } else {
+                self.nearest_index(actual.into())
+            },
+            changed: actual != 0 && actual != previous,
+            accepted,
+            log_failure: !accepted && failures <= 4,
+        }
+    }
+
     pub fn build(&mut self, min: u32, max: u32) {
         // Reserve the last slot for the exact firmware maximum, even off-grid.
         let mut rate = if min == 0 { max } else { min };

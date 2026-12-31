@@ -5,6 +5,17 @@ and [power button](src/button.rs) policies. Native drivers own the hardware regi
 
 ## CPU reporting
 
+The [governor](src/dvfs.rs) builds the frequency table, bounds the boot settings, and selects the initial
+level from the firmware reading. The boot switch takes precedence over an unusable clock range or tick rate.
+An unavailable CPU count means one CPU. A zero rail sampling period keeps rail queries disabled.
+
+After each ARM request, the governor counts failed acknowledgements separately from transitions. A nonzero
+reply updates the level even when the rate was too high. A missing reply leaves the level unchanged.
+The native thread publishes the acknowledged rate with a release store. Under the mailbox lock it checks
+V3D against the latest target and attempts restoration only after a successful read of a different rate.
+The [native comparison](../../tests/drivers/cpu_dvfs_host_test.cpp) uses the same startup and reply
+operations as the driver. Verify boot overrides, repeated clock failures and V3D restoration on the Pi.
+
 The [governor thread](../../platform/bcm2712/vc_mailbox.cpp) owns the [report schedule](src/dvfs/reporting.rs)
 and uses the timestamp sampled immediately after waking for all deadlines. A rail sample requests publication
 on the same wakeup. The thread samples the rails first, publishes to IORegistry next and logs the summary

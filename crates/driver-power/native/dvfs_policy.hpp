@@ -24,6 +24,52 @@ struct State {
     uint32_t idx, rate_mult;
 };
 
+struct Options {
+    uint32_t on, sample_ms, up_percent, down_factor, pmic_s;
+    uint32_t min_hz, max_hz, current_hz;
+    int32_t tick_hz;
+    uint32_t cpus;
+};
+
+enum class Status : uint32_t { Enabled, Disabled, NoRange, NoTicks };
+
+struct Startup {
+    uint64_t tick_ns;
+    Params params;
+    State state;
+    uint32_t cpus, sample_ms, pmic_s;
+    Status status;
+};
+
+struct ArmReply {
+    uint64_t failures;
+    uint32_t consecutive, index;
+    bool changed, accepted, log_failure;
+};
+
+struct V3dCheck {
+    bool exact, restore, satisfied;
+};
+
+static_assert(sizeof(Options) == 40 && alignof(Options) == 4);
+static_assert(offsetof(Options, on) == 0 && offsetof(Options, sample_ms) == 4);
+static_assert(offsetof(Options, up_percent) == 8 && offsetof(Options, down_factor) == 12);
+static_assert(offsetof(Options, pmic_s) == 16 && offsetof(Options, min_hz) == 20);
+static_assert(offsetof(Options, max_hz) == 24 && offsetof(Options, current_hz) == 28);
+static_assert(offsetof(Options, tick_hz) == 32 && offsetof(Options, cpus) == 36);
+static_assert(sizeof(Status) == 4 && sizeof(Startup) == 48 && alignof(Startup) == 8);
+static_assert(offsetof(Startup, tick_ns) == 0 && offsetof(Startup, params) == 8);
+static_assert(offsetof(Startup, state) == 20 && offsetof(Startup, cpus) == 28);
+static_assert(offsetof(Startup, sample_ms) == 32 && offsetof(Startup, pmic_s) == 36);
+static_assert(offsetof(Startup, status) == 40);
+static_assert(sizeof(ArmReply) == 24 && alignof(ArmReply) == 8);
+static_assert(offsetof(ArmReply, failures) == 0 && offsetof(ArmReply, consecutive) == 8);
+static_assert(offsetof(ArmReply, index) == 12 && offsetof(ArmReply, changed) == 16);
+static_assert(offsetof(ArmReply, accepted) == 17 && offsetof(ArmReply, log_failure) == 18);
+static_assert(sizeof(V3dCheck) == 3 && alignof(V3dCheck) == 1);
+static_assert(offsetof(V3dCheck, exact) == 0 && offsetof(V3dCheck, restore) == 1);
+static_assert(offsetof(V3dCheck, satisfied) == 2);
+
 struct Load {
     uint32_t prev_idle[kMaxCpus];
     uint64_t prev_sample_ns;
@@ -82,11 +128,11 @@ void pectin_dvfs_tick(Schedule *, uint64_t now_ns, bool enabled, uint32_t sample
 // state label and lifetime counters. It must neither reenter nor retain data.
 void pectin_dvfs_summary(const Table *, Load *, const uint64_t times[kMaxLevels], const Readings *,
                          char text[kMaxLevels * 14], void (*log)(const Summary *, const char *) noexcept) noexcept;
-Params pectin_dvfs_params(uint32_t up_permille, uint32_t down_factor) noexcept;
-void pectin_dvfs_build(uint32_t min_hz, uint32_t max_hz, Table *) noexcept;
+Startup pectin_dvfs_start(Table *, Options) noexcept;
 uint32_t pectin_dvfs_nearest(const Table *, uint64_t hz) noexcept;
-bool pectin_dvfs_accepted(uint32_t request, uint32_t actual) noexcept;
-bool pectin_dvfs_exact(uint32_t request, uint32_t actual) noexcept;
+ArmReply pectin_dvfs_arm_reply(const Table *, uint32_t request, uint32_t actual, uint32_t previous,
+                               uint64_t failures, uint32_t consecutive) noexcept;
+V3dCheck pectin_dvfs_check_v3d(uint32_t target, uint32_t current) noexcept;
 uint32_t pectin_dvfs_sample(Load *, uint64_t now_ns, uint64_t tick_ns, const uint32_t idle[kMaxCpus],
                             uint32_t valid, uint32_t cpu_count) noexcept;
 void pectin_dvfs_account(uint64_t times[kMaxLevels], uint64_t *previous_ns, uint32_t level,
@@ -95,16 +141,31 @@ uint32_t pectin_dvfs_evaluate(const Table *, Params, State *, uint32_t busiest, 
 uint32_t pectin_dvfs_format(const Table *, const uint64_t *times, char *buf, uint32_t cap) noexcept;
 }
 
-inline Params make_params(uint32_t up, uint32_t down) noexcept { return pectin_dvfs_params(up, down); }
-inline void build_table(uint32_t min, uint32_t max, Table &table) noexcept {
-    pectin_dvfs_build(min, max, &table);
+#if defined(PECTIN_RUST_POWER) || defined(PECTIN_CPP_REFERENCE)
+// The fixture and retained mailbox supply whole percentages within the boot limits.
+inline Params make_params(uint32_t up, uint32_t down) noexcept {
+    Table table{};
+    Options options{};
+    options.up_percent = up / 10u;
+    options.down_factor = down;
+    return pectin_dvfs_start(&table, options).params;
 }
+inline void build_table(uint32_t min, uint32_t max, Table &table) noexcept {
+    Options options{};
+    options.min_hz = min;
+    options.max_hz = max;
+    (void)pectin_dvfs_start(&table, options);
+}
+inline bool ack_accepted(uint32_t req, uint32_t ack) noexcept {
+    const Table table{};
+    return pectin_dvfs_arm_reply(&table, req, ack, 0, 0, 0).accepted;
+}
+inline bool ack_exact(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_check_v3d(req, ack).exact; }
+#endif
 inline uint32_t nearest_index(const Table &table, uint64_t hz) noexcept {
     return pectin_dvfs_nearest(&table, hz);
 }
 inline uint32_t index_of_rate(const Table &table, uint32_t hz) noexcept { return nearest_index(table, hz); }
-inline bool ack_accepted(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_accepted(req, ack); }
-inline bool ack_exact(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_exact(req, ack); }
 // The mailbox comparison and the host fixture submit one valid CPU per window.
 inline uint32_t load_permille(uint32_t prev, uint32_t now, uint64_t tick_ns, uint64_t elapsed_ns) noexcept {
     Load load{};

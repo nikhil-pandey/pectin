@@ -1948,6 +1948,7 @@ bool dvfs_set_hz(uint32_t hz, uint32_t skip_turbo, uint32_t *ack_out, bool relea
     kpi_IOLockUnlock(g.lock);
     const bool called = ack != 0;
     if (ack_out) *ack_out = called ? ack : 0u;
+#ifdef PECTIN_CPP_REFERENCE
     if (called && ack != 0u) {
         if (ack != gd.cur_hz) ++gd.transitions;
         __atomic_store_n(&gd.cur_hz, ack, __ATOMIC_RELEASE);
@@ -1963,6 +1964,21 @@ bool dvfs_set_hz(uint32_t hz, uint32_t skip_turbo, uint32_t *ack_out, bool relea
     }
     gd.consecutive_failures = 0u;
     return true;
+#else
+    const auto reply = dv::pectin_dvfs_arm_reply(&gd.table, hz, ack, gd.cur_hz,
+                                                 gd.set_failures, gd.consecutive_failures);
+    if (called) {
+        if (reply.changed) ++gd.transitions;
+        __atomic_store_n(&gd.cur_hz, ack, __ATOMIC_RELEASE);
+        gd.st.idx = reply.index;
+    }
+    gd.set_failures = reply.failures;
+    gd.consecutive_failures = reply.consecutive;
+    if (reply.log_failure)
+        klog("[pectin:clock] SET_CLOCK_RATE(ARM, %u MHz) not honoured: call=%u ack=%u MHz\n",
+             hz / 1000000u, called ? 1u : 0u, ack / 1000000u);
+    return reply.accepted;
+#endif
 }
 
 // A change of ARM turbo state can move V3D as well. Reconcile with the
@@ -1971,16 +1987,29 @@ bool dvfs_keep_v3d(uint32_t *fw_hz_out) noexcept {
     kpi_IOLockLock(g.lock);
     const uint32_t want = g.clocks.limits(clock_limited()).v3d;
     const uint32_t cur = clock_locked<kClkV3d>(0);
+#ifdef PECTIN_CPP_REFERENCE
     const bool restore = want && cur && !dv::ack_exact(want, cur);
+#else
+    const auto check = dv::pectin_dvfs_check_v3d(want, cur);
+    const bool restore = check.restore;
+#endif
     const uint32_t ack = restore ? clock_locked<kClkV3d>(want) : cur;
     kpi_IOLockUnlock(g.lock);
     if (fw_hz_out) *fw_hz_out = cur;
+#ifdef PECTIN_CPP_REFERENCE
     if (!restore) return !want || (cur && dv::ack_exact(want, cur));
+#else
+    if (!restore) return check.satisfied;
+#endif
     ++gd.v3d_restores;
     if (gd.v3d_restores <= 4u)
         klog("[pectin:clock] V3D was %u MHz after the ARM change; requested %u MHz -> %u MHz\n",
              cur / 1000000u, want / 1000000u, ack / 1000000u);
+#ifdef PECTIN_CPP_REFERENCE
     return dv::ack_exact(want, ack);
+#else
+    return dv::pectin_dvfs_check_v3d(want, ack).exact;
+#endif
 }
 
 /* All rail voltages and currents from the PMIC ADC ("vcgencmd pmic_read_adc"). This holds
@@ -2215,6 +2244,7 @@ void cpu_dvfs_start() noexcept {
     kpi_PE_parse_boot_argn("pi5_dvfs_up", &up, sizeof(up));
     kpi_PE_parse_boot_argn("pi5_dvfs_down", &down, sizeof(down));
     kpi_PE_parse_boot_argn("pi5_dvfs_pmic_s", &g_pmic_period_s, sizeof(g_pmic_period_s));
+#ifdef PECTIN_CPP_REFERENCE
     if (g_pmic_period_s != 0u && g_pmic_period_s < 5u) g_pmic_period_s = 5u;
     if (ms < 20u) ms = 20u;
     if (ms > 1000u) ms = 1000u;
@@ -2241,6 +2271,28 @@ void cpu_dvfs_start() noexcept {
     else if (gd.table.count < 2u) why = "firmware reported no ARM clock range";
     else if (gd.tick_ns == 0u) why = "kernel hz unavailable";
     gd.enabled = (why == nullptr);
+#else
+    uint32_t cur = 0u;
+    get_clock_rate(kClkArm, &cur);
+    const int hz = kpi_hz;
+    const auto config = dv::pectin_dvfs_start(&gd.table, {on, ms, up, down, g_pmic_period_s,
+        g.clocks.arm.low, g.clocks.arm.high, cur, hz, kpi_ml_get_cpu_count()});
+    gd.sample_ms = config.sample_ms;
+    gd.params = config.params;
+    gd.st = config.state;
+    gd.cur_hz = cur;
+    gd.tick_ns = config.tick_ns;
+    gd.ncpu = config.cpus;
+    g_pmic_period_s = config.pmic_s;
+    gd.enabled = config.status == dv::Status::Enabled;
+    const char *why = nullptr;
+    switch (config.status) {
+        case dv::Status::Enabled: break;
+        case dv::Status::Disabled: why = "pi5_dvfs=0"; break;
+        case dv::Status::NoRange: why = "firmware reported no ARM clock range"; break;
+        case dv::Status::NoTicks: why = "kernel hz unavailable"; break;
+    }
+#endif
     if (gd.enabled && !cpu_report::start(gd.table, cur))
         klog("[pectin:clock] CPU residency reporting unavailable\n");
     set_state_text(gd.enabled ? "starting (boot clock for 60 s)" : "off");

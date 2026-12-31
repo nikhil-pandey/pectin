@@ -8,9 +8,31 @@ use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::dvfs::reporting::{Readings, Schedule, Summary, TEXT_BYTES};
-use crate::dvfs::{self, Load, MAX_CPUS, MAX_LEVELS, OperatingPoint, Params, State, Table};
+use crate::dvfs::{
+    self, ArmReply, Load, MAX_CPUS, MAX_LEVELS, OperatingPoint, Options, Params, Startup, State,
+    Status, Table, V3dCheck,
+};
 
 const _: () = {
+    assert!(size_of::<Options>() == 40 && align_of::<Options>() == 4);
+    assert!(offset_of!(Options, on) == 0 && offset_of!(Options, sample_ms) == 4);
+    assert!(offset_of!(Options, up_percent) == 8 && offset_of!(Options, down_factor) == 12);
+    assert!(offset_of!(Options, pmic_s) == 16 && offset_of!(Options, min_hz) == 20);
+    assert!(offset_of!(Options, max_hz) == 24 && offset_of!(Options, current_hz) == 28);
+    assert!(offset_of!(Options, tick_hz) == 32 && offset_of!(Options, cpus) == 36);
+    assert!(size_of::<Status>() == 4);
+    assert!(size_of::<Startup>() == 48 && align_of::<Startup>() == 8);
+    assert!(offset_of!(Startup, tick_ns) == 0 && offset_of!(Startup, params) == 8);
+    assert!(offset_of!(Startup, state) == 20 && offset_of!(Startup, cpus) == 28);
+    assert!(offset_of!(Startup, sample_ms) == 32 && offset_of!(Startup, pmic_s) == 36);
+    assert!(offset_of!(Startup, status) == 40);
+    assert!(size_of::<ArmReply>() == 24 && align_of::<ArmReply>() == 8);
+    assert!(offset_of!(ArmReply, failures) == 0 && offset_of!(ArmReply, consecutive) == 8);
+    assert!(offset_of!(ArmReply, index) == 12 && offset_of!(ArmReply, changed) == 16);
+    assert!(offset_of!(ArmReply, accepted) == 17 && offset_of!(ArmReply, log_failure) == 18);
+    assert!(size_of::<V3dCheck>() == 3 && align_of::<V3dCheck>() == 1);
+    assert!(offset_of!(V3dCheck, exact) == 0 && offset_of!(V3dCheck, restore) == 1);
+    assert!(offset_of!(V3dCheck, satisfied) == 2);
     assert!(size_of::<Schedule>() == 40 && align_of::<Schedule>() == 8);
     assert!(offset_of!(Schedule, period_ns) == 0 && offset_of!(Schedule, next_pmic) == 8);
     assert!(offset_of!(Schedule, next_publish) == 16 && offset_of!(Schedule, next_summary) == 24);
@@ -88,18 +110,12 @@ pub unsafe extern "C" fn pectin_dvfs_summary(
     });
 }
 
-// SAFETY: Two u32 parameters and the layout-checked result are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_dvfs_params(up: u32, down: u32) -> Params {
-    Params::new(up, down)
-}
-
 /// # Safety
-/// Exclusively lend an initialized table for the duration of the call.
+/// Exclusively lend the initialized table until the configuration is returned.
 // SAFETY: The driver builds its zero-initialized table before publication.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_build(min: u32, max: u32, table: &mut Table) {
-    table.build(min, max);
+pub unsafe extern "C" fn pectin_dvfs_start(table: &mut Table, options: Options) -> Startup {
+    table.start(options)
 }
 
 /// # Safety
@@ -110,16 +126,25 @@ pub unsafe extern "C" fn pectin_dvfs_nearest(table: &Table, hz: u64) -> u32 {
     table.nearest_index(hz)
 }
 
-// SAFETY: The requested and acknowledged frequencies are passed by value.
+/// # Safety
+/// Lend the complete, immutable rate table for this call.
+// SAFETY: Only the fixed table is borrowed. The native thread owns publication.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_dvfs_accepted(request: u32, actual: u32) -> bool {
-    dvfs::ack_accepted(request, actual)
+pub unsafe extern "C" fn pectin_dvfs_arm_reply(
+    table: &Table,
+    request: u32,
+    actual: u32,
+    previous: u32,
+    failures: u64,
+    consecutive: u32,
+) -> ArmReply {
+    table.arm_reply(request, actual, previous, failures, consecutive)
 }
 
-// SAFETY: The requested and acknowledged frequencies are passed by value.
+// SAFETY: The rates and the layout-checked decision are passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_dvfs_exact(request: u32, actual: u32) -> bool {
-    dvfs::ack_exact(request, actual)
+pub extern "C" fn pectin_dvfs_check_v3d(target: u32, current: u32) -> V3dCheck {
+    dvfs::check_v3d(target, current)
 }
 
 /// # Safety
