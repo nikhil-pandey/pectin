@@ -3,8 +3,15 @@
 The [format logic](src/format.rs) enumerates signed LPCM records in channel, depth and rate order, validates
 requested rates and ring ranges, and chooses speaker counts from [sink capabilities](src/sink.rs).
 The [IOAudioFamily callbacks](../../drivers/audio/hdmi_audio_iokit.cpp) check PCM and stream identity
-before lending a format record. Rust ignores the driver tag on input and
-sets it to zero on output. The native engine checks whether a supported change can take effect.
+before lending a format record. Rust ignores the driver tag on input and sets it to zero on output.
+A supported request for the current format succeeds while playing. A different supported format requires
+the engine to pause first.
+
+The [watchdog](src/transport.rs) arms for 100 ms with DMA interrupts or 4 ms when polling. On a polled
+ring wrap it computes the elapsed time from the new frame, including a wrap to frame zero. The native
+timer converts nanoseconds to absolute time, publishes progress and samples the last progress timestamp
+again. An interrupt can have published a newer time. A link change stops the stream immediately, and an
+unchanged position times out after 64 ms.
 
 The [HDMI driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) samples the link registers under a generation
 check. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the

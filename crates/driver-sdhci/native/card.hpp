@@ -4,6 +4,25 @@
 
 namespace pectin::sdhci {
 
+namespace bus { struct Card; }
+
+enum class Hotplug : uint8_t { Wait, Publish, Failed, Remove, ClearFailure };
+struct SlotOps {
+    bool (*present)() noexcept;
+    bool (*absent)() noexcept;
+    void (*sleep_ms)(uint32_t) noexcept;
+    void (*announce)(bool retry) noexcept;
+    void (*lock)() noexcept;
+    void (*unlock)(bool online) noexcept;
+};
+
+static_assert(sizeof(SlotOps) == 48 && alignof(SlotOps) == 8);
+static_assert(offsetof(SlotOps, present) == 0 && offsetof(SlotOps, absent) == 8);
+static_assert(offsetof(SlotOps, sleep_ms) == 16 && offsetof(SlotOps, announce) == 24);
+static_assert(offsetof(SlotOps, lock) == 32 && offsetof(SlotOps, unlock) == 40);
+
+extern "C" Hotplug pectin_sdhci_hotplug(const SlotOps *, const bus::Card *, bool card_in, bool failed_insert) noexcept;
+
 struct CardKey {
     uint32_t cid[4];
     uint64_t blocks;

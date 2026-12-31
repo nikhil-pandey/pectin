@@ -746,9 +746,9 @@ bool transfer_pio_once(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf)
 
 #endif
 
+#ifdef PECTIN_CPP_REFERENCE
 bool init_card_locked(bool skip_cd_detect) noexcept;
 
-#ifdef PECTIN_CPP_REFERENCE
 bool transfer_attempts(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
     const bool can_adma = g_ctl.use_adma2 && (buf == g_ctl.bounce);
     for (int attempt = 0; attempt < 3; ++attempt) {
@@ -1444,18 +1444,19 @@ void publish_card(void *, Identification card, bus::Selection selected) noexcept
 #endif
 }
 
-bool init_card_locked(bool skip_cd_detect) noexcept {
+void reset_card_health_locked() noexcept {
     /* New media starts at full speed with a clean record, as AppleSDXC's ResetState does. */
     if (!g_ctl.recovering) {
         g_ctl.speed_limit = 0;
         g_ctl.health = {};
     }
+}
+
+#ifdef PECTIN_CPP_REFERENCE
+bool init_card_locked(bool skip_cd_detect) noexcept {
+    reset_card_health_locked();
     /* Card detect before the rail power cycle: an empty slot is never powered or probed. */
     if (!skip_cd_detect && detect_card() == CardDetect::Absent) return false;
-#ifndef PECTIN_CPP_REFERENCE
-    return pectin_sdhci_initialize(&kCard);
-#else
-
     const uint64_t t0 = now_usec();
     bool ok = false;
     int no_uhs = 0;
@@ -1480,8 +1481,8 @@ bool init_card_locked(bool skip_cd_detect) noexcept {
     klog("[pectin:sd] card init %s in %llu ms\n", ok ? "OK" : "FAILED",
          static_cast<unsigned long long>((now_usec() - t0) / 1000ULL));
     return ok;
-#endif
 }
+#endif
 
 /* =========================================================================
  * IOBlockStorageDevice virtual method implementations
@@ -2091,6 +2092,28 @@ void update_slot_card_properties(bool present) noexcept {
 static bool publish_block_device() noexcept;
 static void unpublish_block_device(const char *reason) noexcept;
 
+#ifndef PECTIN_CPP_REFERENCE
+static constexpr SlotOps kSlotOps{
+    card_physically_present_fast,
+    card_physically_absent_fast,
+    [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
+    [](bool retry) noexcept {
+        if (retry) klog("[pectin:sd] Hot-plug: retrying card init after 300 ms settle...\n");
+        else klog("[pectin:sd] Hot-plug: SD card inserted -> initializing...\n");
+    },
+    []() noexcept {
+        kpi_IOLockLock(g_ctl.lock);
+        g_ctl.is_root_card = false;
+        __atomic_store_n(&g_ctl.ejected, false, __ATOMIC_RELEASE);
+        reset_card_health_locked();
+    },
+    [](bool online) noexcept {
+        __atomic_store_n(&g_ctl.online, online, __ATOMIC_RELEASE);
+        kpi_IOLockUnlock(g_ctl.lock);
+    },
+};
+#endif
+
 /* Background SD_CDET_N hot-plug monitor started after IOFindBSDRoot finishes.
  * Watches gio_aon pin 5 (active-low with pull-up) every 250 ms; debounces insertion and removal,
  * brings cards up at full UHS-I/ADMA2 speed, publishes a fresh IOBlockStorageDevice on insert,
@@ -2121,6 +2144,11 @@ static void hotplug_monitor_thread(void *) {
             kpi_IOSleep(250u);
         }
 
+#ifndef PECTIN_CPP_REFERENCE
+        const auto action = pectin_sdhci_hotplug(&kSlotOps, &kCard, card_in, failed_insert);
+        if (action == Hotplug::Publish || action == Hotplug::Failed) {
+            const bool init_ok = action == Hotplug::Publish;
+#else
         const bool raw_present = card_physically_present_fast();
 
         if (!card_in && !failed_insert && raw_present) {
@@ -2157,6 +2185,7 @@ static void hotplug_monitor_thread(void *) {
                     kpi_IOSleep(300u);
                 }
             }
+#endif
 
             if (init_ok) {
                 if (publish_block_device()) {
@@ -2173,6 +2202,10 @@ static void hotplug_monitor_thread(void *) {
             continue;
         }
 
+#ifndef PECTIN_CPP_REFERENCE
+        if (action == Hotplug::Remove || action == Hotplug::ClearFailure) {
+            const bool had_card = action == Hotplug::Remove;
+#else
         if ((card_in || failed_insert) && !raw_present) {
             /* Confirm removal across 3 samples spaced 10 ms apart to ignore mechanical bumps. */
             bool stable_out = true;
@@ -2186,6 +2219,7 @@ static void hotplug_monitor_thread(void *) {
             if (!stable_out) continue;
 
             const bool had_card = card_in;
+#endif
             card_in = false;
             failed_insert = false;
             if (had_card) {
@@ -2227,7 +2261,12 @@ bool register_service() noexcept {
     ensure_reader_nodes();
 
     kpi_IOLockLock(g_ctl.lock);
+#ifdef PECTIN_CPP_REFERENCE
     const bool ok = init_card_locked(false);
+#else
+    reset_card_health_locked();
+    const bool ok = detect_card() != CardDetect::Absent && pectin_sdhci_initialize(&kCard);
+#endif
     if (!ok) {
         power_off_slot_locked();
         kpi_IOLockUnlock(g_ctl.lock);

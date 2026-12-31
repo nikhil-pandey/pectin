@@ -14,7 +14,7 @@ use crate::format::{
 use crate::loan::Loan;
 use crate::sink::{self, LpcmRates};
 use crate::stream::{self, Mode, Plan, Route, Status};
-use crate::transport::{self, Subframe};
+use crate::transport::{self, Progress, Subframe, WatchdogSample};
 use crate::volume;
 
 const _: () = {
@@ -53,6 +53,15 @@ const _: () = {
     assert!(offset_of!(PcmRate, n) == 12 && size_of::<Rates>() == 112);
     assert!(size_of::<Subframe>() == 8 && align_of::<Subframe>() == 4);
     assert!(offset_of!(Subframe, word) == 4);
+    assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
+    assert!(offset_of!(Progress, advanced) == 0 && offset_of!(Progress, wrapped) == 1);
+    assert!(offset_of!(Progress, elapsed_ns) == 8);
+    assert!(size_of::<WatchdogSample>() == 32 && align_of::<WatchdogSample>() == 8);
+    assert!(offset_of!(WatchdogSample, now) == 0 && offset_of!(WatchdogSample, last_progress) == 8);
+    assert!(
+        offset_of!(WatchdogSample, stall_interval) == 16
+            && offset_of!(WatchdogSample, present) == 24
+    );
     assert!(size_of::<Loan>() == 8 && align_of::<Loan>() == 4);
     assert!(offset_of!(Loan, original_enabled) == 1 && offset_of!(Loan, expected_enabled) == 2);
     assert!(offset_of!(Loan, token) == 4);
@@ -133,12 +142,31 @@ pub unsafe extern "C" fn pectin_audio_change(
     stream: &mut StreamFormat,
     format: Option<&AudioFormat>,
     rate: Option<&SampleRate>,
-) -> bool {
-    let Some(next) = format::change(table, sink, *stream, format, rate) else {
-        return false;
-    };
-    *stream = next;
-    true
+    timer_armed: bool,
+) -> format::Change {
+    format::change(table, sink, stream, format, rate, timer_armed)
+}
+
+// SAFETY: timer_tick supplies a snapshot of the DMA cursor and format by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_audio_progress(
+    valid: bool,
+    previous: u32,
+    frame: u32,
+    hz: u32,
+) -> Progress {
+    transport::progress(valid, previous, frame, hz)
+}
+
+/// # Safety
+/// A non-null sample must be aligned, initialized and immutable for the call.
+// SAFETY: start_engine passes null and timer_tick lends its own stack record.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_watchdog_ms(
+    irq: bool,
+    sample: Option<&WatchdogSample>,
+) -> u32 {
+    transport::watchdog_ms(irq, sample)
 }
 
 /// # Safety

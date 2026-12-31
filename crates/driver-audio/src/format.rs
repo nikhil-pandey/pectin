@@ -22,7 +22,7 @@ pub struct PcmRate {
 pub type Rates = [PcmRate; 7];
 
 #[repr(C)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct StreamFormat {
     pub hz: u32,
     pub channels: u8,
@@ -118,7 +118,7 @@ impl AudioFormat {
     }
 }
 
-pub fn change(
+fn requested_format(
     table: &Rates,
     sink: LpcmRates,
     mut next: StreamFormat,
@@ -141,6 +141,36 @@ pub fn change(
     }
     supported_format(table, sink, next)?;
     Some(next)
+}
+
+#[repr(u8)]
+pub enum Change {
+    Unsupported,
+    Unchanged,
+    Busy,
+    Apply,
+}
+
+pub fn change(
+    table: &Rates,
+    sink: LpcmRates,
+    current: &mut StreamFormat,
+    format: Option<&AudioFormat>,
+    rate: Option<&SampleRate>,
+    timer_armed: bool,
+) -> Change {
+    let Some(next) = requested_format(table, sink, *current, format, rate) else {
+        return Change::Unsupported;
+    };
+    // IOAudioFamily must pause playback only for an actual format change.
+    if next == *current {
+        Change::Unchanged
+    } else if timer_armed {
+        Change::Busy
+    } else {
+        *current = next;
+        Change::Apply
+    }
 }
 
 pub fn speaker_channels(sink: LpcmRates) -> u32 {

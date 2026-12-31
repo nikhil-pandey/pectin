@@ -46,6 +46,78 @@ pub fn detect(
     }
 }
 
+/// The card-detect pin can be unavailable. A failed presence check alone
+/// cannot confirm physical removal.
+pub trait Slot {
+    fn present(&self) -> bool;
+    fn absent(&self) -> bool;
+    fn sleep_ms(&self, ms: u32);
+    fn announce(&self, retry: bool);
+    fn initialize(&self) -> bool;
+}
+
+#[repr(u8)]
+pub enum Hotplug {
+    Wait,
+    Publish,
+    Failed,
+    Remove,
+    ClearFailure,
+}
+
+/// One wake of hotplug_monitor_thread in drivers/storage/sdhci/sdhci_bcm2712.cpp.
+pub fn hotplug(slot: &impl Slot, card_in: bool, failed_insert: bool) -> Hotplug {
+    let present = slot.present();
+    if card_in || failed_insert {
+        if present {
+            return Hotplug::Wait;
+        }
+        // Confirm removal with three independent samples, 10 ms apart.
+        for sample in 0..3 {
+            if sample != 0 {
+                slot.sleep_ms(10);
+            }
+            if !slot.absent() {
+                return Hotplug::Wait;
+            }
+        }
+        return if card_in {
+            Hotplug::Remove
+        } else {
+            Hotplug::ClearFailure
+        };
+    }
+    if !present {
+        return Hotplug::Wait;
+    }
+    // Allow the spring to seat before starting the five-sample debounce.
+    slot.sleep_ms(150);
+    for sample in 0..5 {
+        if sample != 0 {
+            slot.sleep_ms(5);
+        }
+        if !slot.present() {
+            return Hotplug::Wait;
+        }
+    }
+    slot.announce(false);
+    for attempt in 0..2 {
+        if !slot.present() {
+            break;
+        }
+        if slot.initialize() {
+            return Hotplug::Publish;
+        }
+        // Sample again at the start of the second attempt even if this
+        // check skips the extra settling delay.
+        if attempt == 0 && slot.present() {
+            slot.announce(true);
+            slot.sleep_ms(300);
+        }
+    }
+    Hotplug::Failed
+}
+
 const HIGH_CAPACITY: u32 = 1 << 30;
 const LOW_VOLTAGE: u32 = 1 << 24;
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! IEC subframes and DMA4 from drivers/audio/{hdmi_audio_format,audio_transport,iec_tags}.hpp
-//! and the cursor in hdmi_audio_bcm2712.cpp.
+//! and the cursor and watchdog in hdmi_audio_bcm2712.cpp and hdmi_audio_iokit.cpp.
 //! See Project Malum (https://github.com/Cam396/ProjectMalum/commit/bf11e5c)
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
@@ -116,4 +116,48 @@ pub fn dma_frame(source: u32, info: u32, base: u64, channels: u8) -> Option<u32>
     }
     // An end-of-descriptor read before reload still belongs to the old loop.
     Some(((offset / stride) as u32).min(RING_FRAMES - 1))
+}
+
+#[repr(C)]
+pub struct Progress {
+    pub advanced: bool,
+    pub wrapped: bool,
+    pub elapsed_ns: u64,
+}
+
+pub fn progress(valid: bool, previous: u32, frame: u32, hz: u32) -> Progress {
+    let wrapped = valid && frame < previous;
+    // Frame zero is a wrap too, with no time to subtract from the sample.
+    let elapsed_ns = if wrapped && hz != 0 {
+        u64::from(frame) * 1_000_000_000 / u64::from(hz)
+    } else {
+        0
+    };
+    Progress {
+        advanced: valid && frame != previous,
+        wrapped,
+        elapsed_ns,
+    }
+}
+
+#[repr(C)]
+pub struct WatchdogSample {
+    pub now: u64,
+    pub last_progress: u64,
+    pub stall_interval: u64,
+    pub present: bool,
+}
+
+/// Arm without a sample on startup. A later zero delay stops the stream.
+pub fn watchdog_ms(irq: bool, sample: Option<&WatchdogSample>) -> u32 {
+    if let Some(sample) = sample {
+        // A wrap interrupt can publish a newer time after the timer sampled now.
+        if !sample.present
+            || (sample.now > sample.last_progress
+                && sample.now - sample.last_progress >= sample.stall_interval)
+        {
+            return 0;
+        }
+    }
+    if irq { 100 } else { 4 }
 }
