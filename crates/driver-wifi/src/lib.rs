@@ -18,6 +18,7 @@ mod sdio;
 mod skywalk;
 mod station;
 mod station_ffi;
+mod worker;
 
 #[cfg(test)]
 mod tests;

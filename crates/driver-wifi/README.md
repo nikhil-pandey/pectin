@@ -1,0 +1,20 @@
+# Pectin Wi-Fi
+
+The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
+[Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
+link down before submission. Only a failed association can retry, at most twice. Once associated, a failure
+before connect completion must reach macOS immediately. Later failures report link loss.
+
+The [WCL reader](src/apple.rs) uses the same channel decoder for [join candidates](../../drivers/wifi/wifi_native_join_worker.cpp)
+and received scan records. A join scans each valid primary channel once in request order. Scan delivery
+honors the original BSSID and SSID list. A single directed name changes probing only. The worker retains
+the request bytes and channel array until the final synchronous callback returns.
+
+The [schedule](src/worker.rs) selects the telemetry interval and the next wait. With DAT1 enabled, queued
+receive work, more transmit work or a pending join retry takes another pass before interrupt rearming.
+Blocked transmit waits 1 ms. The existing polling intervals apply if interrupts are unavailable or rearming
+fails. Native code owns the clock, interrupt operations, packet and key storage, and WCL event delivery.
+
+The [host fixtures](../../tests/wifi/) cover the transport, WCL records, Skywalk queues and supplicant.
+The synthetic driver omits the native Wi-Fi worker. Build the complete 26B131 image before checking scans,
+first association, retry, reconnect and roaming in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

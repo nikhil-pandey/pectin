@@ -14,6 +14,7 @@ use crate::apple::{
 use crate::skywalk::{self, Cursor};
 use crate::station::{MAX_SSIDS, copy_field};
 use crate::station_ffi::{ByteView, EscanTarget, ScanBss};
+use crate::worker::{self, FailedJoin, Failure, JoinSource, WorkerSchedule};
 
 #[repr(C)]
 pub struct ScanRequest {
@@ -37,6 +38,22 @@ pub struct JoinRequest {
 }
 
 const _: () = {
+    assert!(size_of::<FailedJoin>() == 8 && align_of::<FailedJoin>() == 1);
+    assert!(
+        offset_of!(FailedJoin, connect_complete) == 0 && offset_of!(FailedJoin, associated) == 1
+    );
+    assert!(offset_of!(FailedJoin, saved) == 2 && offset_of!(FailedJoin, retries) == 3);
+    assert!(offset_of!(FailedJoin, radio_up) == 4 && offset_of!(FailedJoin, leave) == 5);
+    assert!(offset_of!(FailedJoin, abort) == 6 && offset_of!(FailedJoin, requested) == 7);
+    assert!(size_of::<WorkerSchedule>() == 8 && align_of::<WorkerSchedule>() == 4);
+    assert!(
+        offset_of!(WorkerSchedule, interrupt_ms) == 0
+            && offset_of!(WorkerSchedule, poll_up_ms) == 2
+    );
+    assert!(
+        offset_of!(WorkerSchedule, poll_down_ms) == 3
+            && offset_of!(WorkerSchedule, telemetry_us) == 4
+    );
     assert!(size_of::<FirmwareChannel>() == 6 && align_of::<FirmwareChannel>() == 2);
     assert!(offset_of!(FirmwareChannel, chanspec) == 0 && offset_of!(FirmwareChannel, flags) == 2);
     assert!(offset_of!(FirmwareChannel, widths) == 4);
@@ -273,6 +290,37 @@ pub unsafe extern "C" fn pectin_wifi_build_scan_target(
 }
 
 /// # Safety
+/// Keep the requested BSSID, SSID records, populated channel list and
+/// firmware record with its byte views immutable until return.
+// SAFETY: ScanDelivery holds the request and target during each scan callback.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_matches_scan(
+    wanted: &[u8; 6],
+    ssids: ByteView,
+    target: &EscanTarget,
+    bss: &ScanBss,
+) -> bool {
+    let count = target.channel_count as usize;
+    if !(1..=FIRMWARE_CHANNELS).contains(&count)
+        || target.channels.is_null()
+        || !target.channels.is_aligned()
+    {
+        return false;
+    }
+    // SAFETY: build_scan_target populated this aligned prefix of the worker's array.
+    let channels = unsafe { slice::from_raw_parts(target.channels, count) };
+    // SAFETY: The SSID list borrows the worker's WCL request.
+    let Some(ssids) = (unsafe { ssids.as_slice() }) else {
+        return false;
+    };
+    // SAFETY: The firmware record remains live through the synchronous callback.
+    let Some(ref record) = (unsafe { bss.as_bss() }) else {
+        return false;
+    };
+    apple::matches_scan(wanted, ssids, channels, record)
+}
+
+/// # Safety
 /// Lend the scan record and its two initialized byte ranges immutably.
 /// A non-null destination must exclusively lend capacity writable bytes in
 /// one allocation disjoint from the scan record and its views.
@@ -340,6 +388,19 @@ pub unsafe extern "C" fn pectin_wifi_wcl_candidate(
 }
 
 /// # Safety
+/// Lend the candidate records immutably and a separate zeroed channel array exclusively.
+// SAFETY: begin_wcl_native_join retains the message and owns all ten slots.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_candidate_channels(
+    records: ByteView,
+    channels: &mut [u16; 10],
+) -> u32 {
+    // SAFETY: The records occupy the validated prefix of the WCL candidate list.
+    let records = unsafe { records.as_slice() }.unwrap_or_default();
+    apple::candidate_channels(records, channels)
+}
+
+/// # Safety
 /// Supply a stable candidate list and the six-byte BSSID from the scan result.
 // SAFETY: The radio worker compares the live join message and scan record synchronously.
 #[unsafe(no_mangle)]
@@ -379,6 +440,43 @@ pub unsafe extern "C" fn pectin_wifi_read_wcl_join_request(
         association_ies: request.association_ies.into(),
     });
     JoinResult::Valid
+}
+
+// SAFETY: The locked worker passes all request flags by value.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_wifi_join_source(
+    requested: bool,
+    associated: bool,
+    connected: bool,
+    pending_retry: bool,
+    saved: bool,
+    radio_up: bool,
+) -> JoinSource {
+    worker::join_source(
+        requested,
+        associated,
+        connected,
+        pending_retry,
+        saved,
+        radio_up,
+    )
+}
+
+// SAFETY: The worker copies the checked eight-byte record while holding the endpoint lock.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_wifi_join_failure(join: FailedJoin) -> Failure {
+    join.action()
+}
+
+// SAFETY: The worker supplies byte-valued states and receives a pointer-free schedule.
+#[unsafe(no_mangle)]
+pub extern "C" fn pectin_wifi_worker_schedule(
+    station: u8,
+    tx: u8,
+    rx_more: bool,
+    retry_pending: bool,
+) -> WorkerSchedule {
+    worker::schedule(station, tx, rx_more, retry_pending)
 }
 
 // SAFETY: Skywalk passes a frame length by value.

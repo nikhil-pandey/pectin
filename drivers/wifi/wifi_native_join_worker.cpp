@@ -2,6 +2,9 @@
 #include "wifi_native_wcl_scan.hpp"
 #include "wifi_native_channels.hpp"
 #include "cyw43455_link.hpp"
+#if defined(PECTIN_RUST_WIFI)
+#include "apple_wcl.hpp"
+#endif
 
 namespace pectin::wifi::native {
 
@@ -36,6 +39,9 @@ bool begin_wcl_native_join(ControlLink &radio, ByteView wire, const uint8_t *pmk
     if (beacon_len) *beacon_len = 0;
     BeaconCapture cap{beacon_out, beacon_len};
     uint16_t candidate_channels[10]{};
+#if defined(PECTIN_RUST_WIFI)
+    const auto candidate_channel_count = pectin_wifi_candidate_channels(request.candidates, &candidate_channels);
+#else
     unsigned candidate_channel_count = 0;
     for (unsigned index = 0; index < request.candidate_count && candidate_channel_count < 10u; ++index) {
         WclJoinCandidate cand{};
@@ -50,6 +56,7 @@ bool begin_wcl_native_join(ControlLink &radio, ByteView wire, const uint8_t *pmk
             if (candidate_channels[j] == spec) { duplicate = true; break; }
         if (!duplicate) candidate_channels[candidate_channel_count++] = spec;
     }
+#endif
     StationBss station{};
     if (!radio.join_native(request.ssid, rsn, kAnyBssid, station, sae, open, pmk, pmk_len,
                            pmk_passphrase, rank, &request,

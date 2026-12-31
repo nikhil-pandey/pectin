@@ -3,7 +3,9 @@
 
 use core::mem::MaybeUninit;
 
-use crate::station::{MAX_CHANNELS, MAX_SSIDS, ScanBss, copy_field, unicast_bssid, valid_ies};
+use crate::station::{
+    MAX_CHANNELS, MAX_SSIDS, ScanBss, copy_field, matches_bssid, unicast_bssid, valid_ies,
+};
 
 const MHZ20: u16 = 0x02;
 const MHZ40: u16 = 0x04;
@@ -81,6 +83,15 @@ pub fn primary_scan_chanspec(number: u32, flags: u32) -> u16 {
         (GHZ5, 34..=196) => 0xd000 | number as u16,
         _ => 0,
     }
+}
+
+fn scan_channel(chanspec: u16) -> u16 {
+    let band = if chanspec & 0xc000 == 0xc000 {
+        GHZ5
+    } else {
+        GHZ2
+    };
+    primary_scan_chanspec(primary_channel(chanspec), band.into())
 }
 
 pub fn wide_channel_flag(spec: u32) -> u16 {
@@ -321,6 +332,23 @@ pub fn scan_target(
     })
 }
 
+// wifi_native_boot.cpp filters the result against the original SSID list.
+// A single directed name influences probing only, even when the list is empty.
+pub fn matches_scan(wanted: &[u8; 6], ssids: &[u8], channels: &[u16], bss: &ScanBss<'_>) -> bool {
+    let wanted = if *wanted == [0xff; 6] {
+        &[0; 6]
+    } else {
+        wanted
+    };
+    if !matches_bssid(wanted, bss.bssid) || !channels.contains(&scan_channel(bss.chanspec)) {
+        return false;
+    }
+    ssids.is_empty()
+        || ssids.as_chunks::<SSID_STRIDE>().0.iter().any(|record| {
+            ssid_at(record, 0).is_some_and(|name| name.is_empty() || name == bss.ssid)
+        })
+}
+
 pub fn write_beacon(bss: &ScanBss<'_>, out: &mut [MaybeUninit<u8>]) -> usize {
     let channel = primary_channel(bss.chanspec);
     if channel == 0
@@ -398,6 +426,25 @@ pub fn candidate_at(records: &[u8], index: u32) -> Option<Candidate> {
         bssid,
         chanspec: u16::from_le_bytes(*record[16..].first_chunk()?),
     })
+}
+
+// wifi_native_join_worker.cpp scans unique primary channels in candidate order.
+pub fn candidate_channels(records: &[u8], channels: &mut [u16; 10]) -> u32 {
+    let mut count = 0;
+    for record in records.as_chunks::<CANDIDATE_STRIDE>().0.iter().take(10) {
+        let Some(candidate) = candidate_at(record, 0) else {
+            continue;
+        };
+        let channel = scan_channel(candidate.chanspec);
+        let Some((seen, [next, ..])) = channels.split_at_mut_checked(count) else {
+            break;
+        };
+        if channel != 0 && !seen.contains(&channel) {
+            *next = channel;
+            count += 1;
+        }
+    }
+    count as u32
 }
 
 pub fn candidate_rank(records: &[u8], count: u32, bssid: &[u8; 6], chanspec: u16) -> u32 {

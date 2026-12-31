@@ -40,10 +40,12 @@ bool pectin_wifi_wcl_ssid(ByteView, unsigned, ByteView *) noexcept;
 bool pectin_wifi_read_wcl_scan_request(ByteView, WclScanRequest *) noexcept;
 bool pectin_wifi_build_scan_target(const WclScanRequest *, const FirmwareScanChannels *, EscanTarget *,
                                    uint16_t *, ByteView *) noexcept;
+bool pectin_wifi_matches_scan(const uint8_t *, ByteView, const EscanTarget *, const ScanBss *) noexcept;
 size_t pectin_wifi_write_wcl_beacon(const ScanBss *, uint8_t *, size_t) noexcept;
 uint32_t pectin_wifi_wcl_scan_status(uint32_t) noexcept;
 bool pectin_wifi_scan_complete(bool *, uint32_t, uint8_t *) noexcept;
 bool pectin_wifi_wcl_candidate(ByteView, unsigned, WclJoinCandidate *) noexcept;
+unsigned pectin_wifi_candidate_channels(ByteView, uint16_t (*)[10]) noexcept;
 uint32_t pectin_wifi_wcl_candidate_rank(ByteView, unsigned, const uint8_t *, uint16_t) noexcept;
 JoinRequestResult pectin_wifi_read_wcl_join_request(ByteView, WclJoinRequest *) noexcept;
 }
