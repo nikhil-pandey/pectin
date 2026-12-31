@@ -1,6 +1,7 @@
 #pragma once
 #include "layer.h"
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 // The non-black sample count drives desktop placement and diagnostics.
 // Retain the extra right-edge sample used for icons on large displays.
 static inline size_t pectin_sample_content(PectinBitmap image, PectinCoverage alpha) {
@@ -18,6 +19,7 @@ static inline size_t pectin_sample_content(PectinBitmap image, PectinCoverage al
     }
     return lit;
 }
+#endif
 
 // QuartzCore binds its main color attachment to fragment slot 3. Other
 // fragment slots compete by area with a bias for IOSurface-backed data.
@@ -33,6 +35,23 @@ typedef struct {
     const char *label;
 } PectinChoice;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/texture_choice.h"
+
+static inline size_t pectin_sample_content(PectinBitmap image, PectinCoverage alpha) {
+    return pectin_metal_sample_content(image, alpha, pectin_bpp(image.format));
+}
+
+static inline bool pectin_layer_candidate(PectinBindingKind kind, size_t width, size_t height,
+                                          size_t format, bool surface) {
+    return pectin_metal_layer_candidate(kind, width, height, format, surface);
+}
+
+static inline bool pectin_consider(PectinChoice *best, PectinBindingKind kind, void *token,
+                                   size_t samples, uint64_t area, bool surface) {
+    return pectin_metal_consider(best, kind, token, samples, area, surface);
+}
+#else
 static inline bool pectin_layer_candidate(PectinBindingKind kind, size_t width, size_t height,
                                           size_t format, bool surface) {
     if (width < 2 || height < 2) return false;
@@ -57,3 +76,4 @@ static inline bool pectin_consider(PectinChoice *best, PectinBindingKind kind, v
     best->score = score;
     return kind != PECTIN_FRAGMENT;
 }
+#endif

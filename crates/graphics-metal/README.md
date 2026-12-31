@@ -9,6 +9,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
 | `newTextureWithDescriptor:iosurface:plane:`, `rv_x420_layout` and `rv_ycc_describe` | [x420 bounds, plane layout, crop, chroma and alpha geometry, Y′CbCr order, range and matrix](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers, log unknown matrices |
+| `choose_texture`, `_pectinComposite2D:count:` and `pectin_desktop_input` | [Sample counts and binding ranking](src/texture/choice.rs), [layer geometry and color](src/layer.rs), [desktop action and quad uniforms](src/desktop.rs) | Walk retained bindings, resolve texture handles, collect argument pointers and submit the selected draw |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem`, blit encoders and scanout | [Copy regions, strides, TFU requests and GPU copy and fill batches](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
@@ -38,6 +39,23 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `rv_qc_air`, `rv_ws_fn_air` and pipeline creation | [Metal library selection, AIR lookup and shader names](src/metallib.rs) | Map system libraries, retain function names and resolve function constants |
 | `PectinV3DDevice` and render encoders | [Feature profile, caller exceptions, memory and texture limits, sample positions and views](src/capabilities.rs) | Read system RAM, resolve the caller, inspect view mappings and fill client storage |
 | Pipeline creation and `rv_ws_air_mode` | [Function routes, archive option, descriptor restrictions, AIR levels, vertex formats, OpenGL, depth and stencil state and constant storage](src/pipeline.rs) | Read selectors, check archive objects, retain functions and constants, call the compiler, report errors and deliver completions |
+
+### Desktop layers
+
+The [texture collector](../../graphics/metal/texture_choice.h) passes a bounded image and optional coverage
+plane to Rust. Sampling includes the extra right-edge icon probe. A black binding stays available if no
+later group supplies visible content. Equal fragment scores keep the first texture. IOSurface backing
+adds the same weight as in the original collector.
+
+[Layer placement](../../graphics/metal/layer.h) tries vertex strides in the original order. Only complete
+records are read, including unaligned arguments. Positive-only unit coordinates may be texture coordinates,
+so the normalized quad path requires a negative edge. Menu glyphs keep top-down placement. Rust also
+chooses whether to skip, fill or draw an image and prepares the [quad uniforms](../../graphics/metal/desktop_gpu.h).
+The native caller still holds the resources and owns pass changes, synchronization and command emission.
+
+The [graphics suite](../../tests/graphics.sh) builds the existing layers, desktop, draw and resources cases
+with the original branches and the device archive. A separate draw link uses the Rust V3D grid with the
+original desktop inputs. Compare desktop fills, icon placement, widgets and planar XR on the reference Pi.
 
 ### Display mappings
 

@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets damage draw pixels blend fragment_inputs image_inputs blit layers resources raster desktop heap_cache diagnostics bc67 pvrtc; do
+for name in packets damage pixels blend fragment_inputs image_inputs blit raster heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -42,11 +42,12 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o damage_rust
 ./damage_rust
-# Repeat the same fixed-function pass and packet checks with the plug-in's grid.
+# Isolate the plug-in's grid with the original desktop input planner. The
+# device archive exercises the Rust planner separately below.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
-    libmfv3d_standalone.a -o draw_rust
-./draw_rust
+    -DPECTIN_RUST_V3D_GRID -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" \
+    "$root/tests/graphics/test_draw.c" libmfv3d_standalone.a -o draw_grid_rust
+./draw_grid_rust
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
     -Wl,-dead_strip "$compiler_comparison" -o texture_access
 ./texture_access
@@ -77,8 +78,10 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 # Geometry reads a single record and its point diameter. The integral
 # fixture uses the device table builder. The display fixture replaces IOKit
 # with the same changing framebuffer snapshots in both implementations.
+# Layer selection, placement, desktop actions and GPU quad inputs share the
+# existing C callers for the original and Rust implementations.
 bazel-bin/crates/graphics-metal/device_unit
-for name in arguments geometry integral display; do
+for name in arguments geometry integral display layers desktop draw resources; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"

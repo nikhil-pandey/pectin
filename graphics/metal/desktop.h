@@ -15,6 +15,21 @@ typedef struct {
     const char *shader;
 } PectinDesktopLayer;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/desktop.h"
+
+static inline bool pectin_desktop_size(PectinBitmap target) {
+    return pectin_metal_desktop_size(target.width, target.height);
+}
+
+static inline bool pectin_fill_shader(const char *name) {
+    return pectin_metal_fill_shader(name);
+}
+
+static inline PectinLayerAction pectin_desktop_action(PectinDesktopLayer layer) {
+    return pectin_metal_desktop_action(layer);
+}
+#else
 static inline bool pectin_desktop_size(PectinBitmap target) {
     return target.width >= 1024 && target.height >= 700;
 }
@@ -61,3 +76,4 @@ static inline PectinLayerAction pectin_desktop_action(PectinDesktopLayer layer) 
         (!layer.origin || (layer.x <= 12 && layer.y <= 12))) return PECTIN_SKIP_LAYER;
     return PECTIN_IMAGE_LAYER;
 }
+#endif

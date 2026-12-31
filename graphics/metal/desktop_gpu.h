@@ -11,6 +11,24 @@ typedef struct {
     PectinQuadUniforms constants;
 } PectinDesktopInput;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "desktop.h"
+
+_Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR == 3 && PECTIN_QUAD_MASK == 4,
+               "Desktop fixed shader slots");
+
+static inline bool pectin_desktop_input(PectinDesktopInput *input, PectinBitmap src,
+                                        PectinCoverage alpha, PectinBitmap dst, PectinLayer area) {
+    const PectinMetalDesktopQuad plan = pectin_metal_desktop_quad(src, alpha, dst, area);
+    if (plan.pipeline < 0) return false;
+    *input = (PectinDesktopInput){
+        .pipeline = plan.pipeline, .alpha_offset = plan.alpha_offset,
+        .constants = {.w = plan.width, .h = plan.height, .pitchU32 = plan.pitch,
+                      .flags = plan.flags, .pitch1Bytes = plan.alpha_pitch}
+    };
+    return true;
+}
+#else
 static inline bool pectin_desktop_input(PectinDesktopInput *input, PectinBitmap src,
                                         PectinCoverage alpha, PectinBitmap dst, PectinLayer area) {
     if (dst.format != 80 || dst.pitch % 4 || area.width < 4 || area.height < 4) return false;
@@ -51,6 +69,7 @@ static inline bool pectin_desktop_input(PectinDesktopInput *input, PectinBitmap 
     };
     return true;
 }
+#endif
 
 typedef struct {
     PectinRenderer *engine;

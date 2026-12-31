@@ -12,6 +12,16 @@ typedef struct {
     uint32_t mask;
 } PectinArguments;
 
+typedef struct { float x, y; } PectinPoint;
+
+// The destination viewport limits placement only when there is no
+// geometry. A scissor clips a layer after its position is known.
+typedef struct {
+    size_t width, height, format;
+    size_t x, y;
+    bool positioned, offscreen, constrained;
+} PectinSource;
+
 // Inline arguments shadow buffer bindings only for the first eight slots.
 // Bits 16..23 distinguish those inline slots in the frame diagnostic.
 static inline void pectin_argument(PectinArguments *args, unsigned index,
@@ -22,6 +32,9 @@ static inline void pectin_argument(PectinArguments *args, unsigned index,
     args->mask |= 1u << (index + (immediate ? 16 : 0));
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/layer.h"
+#else
 static inline bool pectin_layer_color(PectinBytes bytes, uint32_t *bgra) {
     if (!bytes.base) return false;
     for (unsigned i = 0; i < 4 && bytes.bytes >= (i + 1) * 16; ++i) {
@@ -107,8 +120,6 @@ static inline bool pectin_layer_quad(PectinBytes vertices, size_t width, size_t 
     return false;
 }
 
-typedef struct { float x, y; } PectinPoint;
-
 static inline bool pectin_layer_origin(PectinBytes args, PectinPoint *point) {
     float v[4];
     if (!args.base || args.bytes < sizeof v) return false;
@@ -118,14 +129,6 @@ static inline bool pectin_layer_origin(PectinBytes args, PectinPoint *point) {
     *point = (PectinPoint){v[0], v[1]};
     return true;
 }
-
-// The destination viewport limits placement only when there is no
-// geometry. A scissor clips a layer after its position is known.
-typedef struct {
-    size_t width, height, format;
-    size_t x, y;
-    bool positioned, offscreen, constrained;
-} PectinSource;
 
 static inline PectinLayer pectin_place_layer(PectinSource src, size_t width, size_t height, PectinLayer view) {
     if (!src.width || !src.height || (src.width >= width && src.height >= height)) return view;
@@ -148,3 +151,4 @@ static inline PectinLayer pectin_place_layer(PectinSource src, size_t width, siz
     }
     return out;
 }
+#endif
