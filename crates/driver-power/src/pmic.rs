@@ -3,6 +3,24 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
+use pectin_platform_mailbox_channel::Channel;
+
+/// The native diagnostic times the exchange only. Leave all rails absent
+/// on firmware errors, even if an earlier reply filled the same buffer.
+pub(crate) fn query<'a>(
+    channel: &Channel,
+    buffer: &'a mut [u8; 1024],
+    report: impl FnOnce(u32),
+) -> &'a [u8] {
+    buffer[0] = 0;
+    let (status, length) = channel.command(b"pmic_read_adc", buffer).unwrap_or((1, 0));
+    report(status);
+    if status == 0 {
+        buffer.get(..length).unwrap_or_default()
+    } else {
+        &[]
+    }
+}
 
 const MICRO: u64 = 1_000_000;
 

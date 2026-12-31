@@ -4,6 +4,7 @@
 use core::ffi::{CStr, c_char};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr;
+use pectin_platform_mailbox_channel::Channel;
 
 use crate::pmic;
 
@@ -27,29 +28,20 @@ const _: () = {
 };
 
 /// # Safety
-/// Each nonempty buffer must be initialized, readable within one allocation
-/// and immutable for the duration of the borrow.
-unsafe fn bytes<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
-    if ptr.is_null() || len == 0 || len > isize::MAX as usize {
-        return &[];
-    }
-    // SAFETY: The caller supplies contiguous initialized bytes for 'a. Byte
-    // alignment is one, and the checks above enforce the slice size limit.
-    unsafe { core::slice::from_raw_parts(ptr, len) }
-}
-
-/// # Safety
-/// The reply must satisfy bytes() for this call. Supply separate exclusive
-/// storage for all 14 rails. Returned names are immutable static strings or null.
-// SAFETY: The mailbox owner lends a measured response and a local rail array.
+/// Lend a live unlocked channel, an initialized 1024-byte buffer and separate
+/// storage for all 14 rails. The buffers are exclusive through return.
+/// The synchronous logger may neither reenter nor unwind. Returned rail
+/// names are immutable static strings or null.
+// SAFETY: The governor owns both buffers and supplies its timing callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_pmic_sample(
-    text: *const u8,
-    len: usize,
+    channel: &Channel,
+    buffer: &mut [u8; 1024],
     out: &mut [MaybeUninit<Rail>; pmic::RAILS.len()],
+    start: u64,
+    report: extern "C" fn(u64, u32),
 ) {
-    // SAFETY: gencmd initialized the measured bytes or the caller supplied null.
-    let text = unsafe { bytes(text, len) };
+    let text = pmic::query(channel, buffer, |status| report(start, status));
     for (slot, (name, reading)) in out.iter_mut().zip(pmic::sample(text)) {
         slot.write(Rail {
             name: name.map_or(ptr::null(), CStr::as_ptr),

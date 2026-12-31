@@ -16,6 +16,7 @@ rust_static_library(
     ],
     crate_name = "pectin_platform_bcm2712",
     edition = "2024",
+    deps = ["//crates/platform-mailbox-channel"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 

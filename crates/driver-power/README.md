@@ -26,6 +26,14 @@ for one synchronous summary. Rust calls the same time-in-state formatter used fo
 logger borrows the text and readings until it returns. Only then does Rust clear the load totals and peak.
 Firmware reads, sleep timing and the resulting reports still need verification on the Pi.
 
+## Power rails
+
+The [rail query](src/pmic.rs) sends `pmic_read_adc` through the [shared channel](../platform-mailbox-channel/)
+and parses the reply directly. The governor supplies the initialized 1024-byte scratch buffer and
+14 rail records. It times the first request before parsing and publishes the resulting measurements
+after the Rust borrows end. A failed command reports no rails even if an older reply occupied the buffer.
+The existing parser workload uses the [simulated FIFO](../../tests/drivers/mailbox_fixture.hpp).
+
 ## Power button
 
 The [HID service](../../drivers/power/pwrbtn_bcm2712.cpp) reads the boot mode before touching hardware.

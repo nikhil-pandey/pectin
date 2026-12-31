@@ -77,8 +77,6 @@ bool pectin_mailbox_single(Sender, uint32_t *words, uint32_t count, uint32_t tag
 bool pectin_mailbox_display_settings(Sender, uint32_t index, DisplaySettings *) noexcept;
 bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
 uint64_t pectin_mailbox_board_serial(Sender) noexcept;
-bool pectin_mailbox_command(Sender, const char *input, uint32_t input_len, char *output,
-                            uint32_t output_len, uint32_t *status) noexcept;
 bool pectin_mailbox_framebuffer(Sender, uint32_t width, uint32_t height, uint32_t depth,
                                 bool double_buffer, FramebufferInfo *, FbAllocDiag *) noexcept;
 bool pectin_mailbox_blank(Sender, uint32_t index, bool blank) noexcept;

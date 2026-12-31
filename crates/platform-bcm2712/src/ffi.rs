@@ -5,77 +5,101 @@
 )]
 
 use core::ffi::{CStr, c_char};
-use core::mem::MaybeUninit;
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr;
+use pectin_platform_mailbox_channel::Channel;
 
 use crate::firmware;
 use crate::identity::{self, BoardRevision};
 
-/// # Safety
-/// A non-null reply must remain readable, initialized and immutable for the
-/// measured byte count in a single allocation for the borrow.
-unsafe fn reply_bytes<'a>(reply: *const u8, len: u32) -> &'a [u8] {
-    if reply.is_null() || len as usize > isize::MAX as usize {
-        return &[];
-    }
-    // SAFETY: The native caller measures through the initialized prefix only.
-    unsafe { core::slice::from_raw_parts(reply, len as usize) }
+#[repr(C)]
+pub struct Register {
+    vendor: *const c_char,
+    value: u32,
+    density_gb: u32,
+    width: u32,
+    valid: bool,
+    malformed: bool,
 }
 
+const _: () = {
+    assert!(size_of::<Register>() == 24 && align_of::<Register>() == 8);
+    assert!(offset_of!(Register, vendor) == 0 && offset_of!(Register, value) == 8);
+    assert!(offset_of!(Register, density_gb) == 12 && offset_of!(Register, width) == 16);
+    assert!(offset_of!(Register, valid) == 20 && offset_of!(Register, malformed) == 21);
+};
+
 /// # Safety
-/// Supply a reply satisfying reply_bytes() and separate exclusive storage
-/// for one aligned word for the duration of this call.
-// SAFETY: sysinfo_pi5.cpp passes the local response and register destination.
+/// Lend a live, unlocked channel and a disjoint, initialized reply buffer
+/// exclusively until return. Any returned vendor label has static lifetime.
+// SAFETY: The board caller owns the scratch buffer used for diagnostics.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_board_read_mr(
-    reply: *const u8,
-    len: u32,
-    out: &mut MaybeUninit<u32>,
-) -> bool {
-    // SAFETY: gencmd initialized the measured prefix and the borrow ends here.
-    let reply = unsafe { reply_bytes(reply, len) };
-    let Some(value) = firmware::read_mr(reply) else {
-        return false;
+pub unsafe extern "C" fn pectin_board_register(
+    channel: &Channel,
+    number: u8,
+    reply: &mut [u8; 160],
+) -> Register {
+    let result = firmware::register(channel, number, reply);
+    let valid = result.is_ok();
+    let malformed = matches!(result, Err(firmware::ReadError::Malformed));
+    let value = result.unwrap_or(0);
+    let vendor = if number == 5 && valid {
+        firmware::vendor(value).map_or(ptr::null(), CStr::as_ptr)
+    } else {
+        ptr::null()
     };
-    out.write(u32::from(value));
-    true
+    let (density_gb, width) = if number == 8 && valid {
+        firmware::geometry(value)
+    } else {
+        (0, 16)
+    };
+    Register {
+        vendor,
+        value: value.into(),
+        density_gb,
+        width,
+        valid,
+        malformed,
+    }
 }
 
 /// # Safety
-/// Supply a reply satisfying reply_bytes() and, for a non-null output, an
-/// exclusive, disjoint allocation writable for cap bytes for this call.
-// SAFETY: sysinfo_pi5.cpp uses a separate buffer for the formatted version.
+/// Lend an unlocked channel and disjoint, exclusively writable output.
+// SAFETY: The board caller supplies its full 128-byte version buffer.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_board_version_line(
-    reply: *const u8,
-    len: u32,
-    lines: u32,
-    out: *mut MaybeUninit<u8>,
-    cap: u32,
+pub unsafe extern "C" fn pectin_board_version(
+    channel: &Channel,
+    bootloader: bool,
+    output: &mut [MaybeUninit<u8>; 128],
 ) -> bool {
-    if out.is_null() || cap == 0 || cap as usize > isize::MAX as usize {
-        return false;
-    }
-    // SAFETY: The native response stays immutable while the output is filled.
-    let reply = unsafe { reply_bytes(reply, len) };
-    // SAFETY: The byte-aligned storage may be uninitialized and is exclusively borrowed.
-    let output = unsafe { core::slice::from_raw_parts_mut(out, cap as usize) };
-    firmware::version_line(reply, lines, output)
+    firmware::version(channel, bootloader, output)
+}
+
+/// # Safety
+/// Lend a live, unlocked channel and a separate initialized, exclusive buffer.
+// SAFETY: The board caller supplies its full 1024-byte EEPROM buffer.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_board_config(channel: &Channel, output: &mut [u8; 1024]) -> u32 {
+    firmware::config(channel, output)
 }
 
 /// # Safety
 /// For a supported revision and capacity, a non-null output must be exclusively
-/// writable for `cap` bytes in one allocation for this call.
+/// writable for `cap` bytes in one allocation. Supply a disjoint writable pointer
+/// for the static, immutable SoC label or null result.
 // SAFETY: The native wrapper forwards the caller's name buffer and byte capacity.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_board_format_product_name(
+pub unsafe extern "C" fn pectin_board_product(
     revision: u32,
     out: *mut MaybeUninit<u8>,
     cap: u32,
+    soc: &mut MaybeUninit<*const c_char>,
 ) -> bool {
     let Some(board) = BoardRevision::decode(revision) else {
+        soc.write(ptr::null());
         return false;
     };
+    soc.write(board.decode_soc_name().map_or(ptr::null(), CStr::as_ptr));
     if out.is_null()
         || cap < identity::MIN_PRODUCT_NAME_CAPACITY
         || cap as usize > isize::MAX as usize
@@ -87,14 +111,6 @@ pub unsafe extern "C" fn pectin_board_format_product_name(
     let output = unsafe { core::slice::from_raw_parts_mut(out, cap as usize) };
     board.format_product_name(output);
     true
-}
-
-// SAFETY: The native caller receives a static, immutable C string or null.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_board_decode_soc_name(revision: u32) -> *const c_char {
-    BoardRevision::decode(revision)
-        .and_then(|board| board.decode_soc_name())
-        .map_or(ptr::null(), CStr::as_ptr)
 }
 
 /// # Safety

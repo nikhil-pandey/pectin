@@ -88,7 +88,9 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
             "//:drivers/power/pmic.hpp",
         ]),
         ("cpu_dvfs", "rust", [
+            "mailbox_fixture.hpp",
             "//:drivers/power/pmic.hpp",
+            "//crates/platform-mailbox-channel:native/channel.hpp",
             "//crates/driver-power:native/dvfs_policy.hpp",
             "//crates/driver-power:native/pmic_policy.hpp",
         ]),

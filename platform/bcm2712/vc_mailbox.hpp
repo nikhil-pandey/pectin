@@ -180,9 +180,14 @@ bool get_board_serial(uint64_t *out_serial) noexcept;
 /* Read-only probe of the 256-bit device private OTP key (tag 0x00030081). Never writes OTP.
  * Returns true only when the firmware answers and the 8 words are not all zero. */
 bool get_otp_private_key(uint8_t out_key[32]) noexcept;
+#ifdef PECTIN_CPP_REFERENCE
 /* Run a firmware "vcgencmd" command (e.g. "readmr 5", "version"). out receives the
  * NUL-terminated response; out_status the firmware's gencmd return code (0 = ok). */
 bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status = nullptr) noexcept;
+#else
+namespace property { struct Channel; }
+const property::Channel *board_channel() noexcept;
+#endif
 
 uint32_t restore_v3d_clock() noexcept;
 

@@ -245,6 +245,7 @@ name = "pectin-driver-power"
 version = "0.1.0"
 dependencies = [
  "pectin-platform-firmware",
+ "pectin-platform-mailbox-channel",
 ]
 
 [[package]]
@@ -413,6 +414,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-platform-bcm2712"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-mailbox-channel",
+]
 
 [[package]]
 name = "pectin-platform-firmware"

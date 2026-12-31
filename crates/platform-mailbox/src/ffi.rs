@@ -253,38 +253,6 @@ pub unsafe extern "C" fn pectin_mailbox_board_serial(sender: Sender<'_>) -> u64 
 }
 
 /// # Safety
-/// Lend a live unlocked sender, a readable input of input_len bytes and
-/// an exclusively writable output of output_len bytes, each in one allocation.
-/// Supply a null or writable status word. All borrows must be disjoint and
-/// remain valid through the synchronous call.
-// SAFETY: The native adapter checks both pointers and measures its command.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_command(
-    sender: Sender<'_>,
-    input: *const u8,
-    input_len: u32,
-    output: *mut MaybeUninit<u8>,
-    output_len: u32,
-    status: Option<&mut MaybeUninit<u32>>,
-) -> bool {
-    // SAFETY: The caller supplies non-null buffers. The u32 lengths fit
-    // isize on the target and neither slice escapes this exchange.
-    let (input, output) = unsafe {
-        (
-            core::slice::from_raw_parts(input, input_len as usize),
-            core::slice::from_raw_parts_mut(output, output_len as usize),
-        )
-    };
-    let Some(code) = property::command(&sender, input, output) else {
-        return false;
-    };
-    if let Some(status) = status {
-        status.write(code);
-    }
-    true
-}
-
-/// # Safety
 /// Supply a sender under the same conditions as single. The aligned
 /// output records must be exclusively writable and disjoint from each other
 /// and the sender. Neither record needs to contain initialized data.

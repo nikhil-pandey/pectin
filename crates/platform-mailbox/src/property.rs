@@ -3,7 +3,6 @@
 //! Keep partial replies in the original frame even when transport fails.
 
 use crate::display;
-use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::Sender;
 
 const RESPONSE: u32 = 0x8000_0000;
@@ -92,43 +91,4 @@ pub(crate) fn board_serial(sender: &Sender<'_>) -> u64 {
         return 0;
     }
     u64::from(words[5]) | (u64::from(words[6]) << 32)
-}
-
-// Unlike decoder clock measurement, the general VideoCore command advertises
-// only the text capacity and accepts an answered tag regardless of its length.
-#[inline(never)]
-pub(crate) fn command(
-    sender: &Sender<'_>,
-    input: &[u8],
-    output: &mut [MaybeUninit<u8>],
-) -> Option<u32> {
-    const CAPACITY: usize = 1024;
-    const WORDS: usize = 7 + CAPACITY / 4;
-    const _: () = assert!(WORDS * 4 <= 4096);
-    if input.len() >= CAPACITY - 1 || output.len() < 2 {
-        return None;
-    }
-    let mut words = [0_u32; WORDS];
-    words[0] = (WORDS * 4) as u32;
-    words[2] = 0x30080;
-    words[3] = CAPACITY as u32;
-    for (word, group) in words[6..WORDS - 1].iter_mut().zip(input.chunks(4)) {
-        *word = group
-            .iter()
-            .rev()
-            .fold(0, |value, &byte| (value << 8) | u32::from(byte));
-    }
-    if !sender.send(&mut words) || words[4] & RESPONSE == 0 {
-        return None;
-    }
-    let limit = output.len() - 1;
-    let text = words[6..WORDS - 1]
-        .iter()
-        .flat_map(|word| word.to_le_bytes())
-        .take(limit)
-        .take_while(|&byte| byte != 0);
-    for (slot, byte) in output.iter_mut().zip(text.chain(core::iter::once(0))) {
-        slot.write(byte);
-    }
-    Some(words[5])
 }

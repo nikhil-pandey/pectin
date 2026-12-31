@@ -16,6 +16,7 @@
 #ifdef PECTIN_RUST_POWER
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "../../crates/driver-power/native/pmic_policy.hpp"
+#include "mailbox_fixture.hpp"
 #else
 #include "cpu_dvfs_governor.hpp"
 #include "cpu_report.hpp"
@@ -293,6 +294,18 @@ void test_ack_rules() {
     printf("  ack rules / endpoints ok\n");
 }
 
+#ifdef PECTIN_RUST_POWER
+const char *pmic_text;
+
+void pmic_reply(uint32_t *words, uint32_t count) noexcept {
+    if (!pmic_text || count != 263) return;
+    words[1] = 0x80000000u;
+    words[4] = 0x80000400u;
+    words[5] = 0;
+    snprintf(reinterpret_cast<char *>(&words[6]), 1024, "%s", pmic_text);
+}
+#endif
+
 void test_parsers() {
     using pectin::pmic::Reading;
     static_assert(sizeof(Reading) == 12 && alignof(Reading) == 4);
@@ -309,7 +322,11 @@ void test_parsers() {
         using namespace pectin::pmic;
         static_assert(sizeof(rails) / sizeof(rails[0]) == kRailCount);
         Rail samples[kRailCount];
-        sample(text, samples);
+        using Mailbox = pectin::mbox::property::SimulatedChannel<pmic_reply>;
+        char buffer[1024]{};
+        pmic_text = text;
+        pectin_pmic_sample(&Mailbox::channel, buffer, samples, 0, [](uint64_t, uint32_t) noexcept {});
+        pmic_text = nullptr;
         for (size_t i = 0; i < kRailCount; ++i) {
             if (!strcmp(rails[i], label)) return SampledRail{samples[i]};
         }

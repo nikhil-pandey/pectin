@@ -1,9 +1,15 @@
 # BCM2712 VideoCore property channel
 
-The [mailbox](../platform-mailbox/README.md) and [RTC](../driver-rtc/README.md) drivers link this Rust library
-into their separate kernel archives. A shared library target lets each archive keep its own native exports and
-panic handler. The channel library has neither. Both drivers borrow the same [native table](native/channel.hpp),
+The [mailbox](../platform-mailbox/README.md), [RTC](../driver-rtc/README.md),
+[System Information](../platform-bcm2712/README.md) and [power](../driver-power/README.md) drivers link
+this Rust library into their separate kernel archives. Each archive keeps its own native exports and panic
+handler. The channel library has neither. All four drivers borrow the same [native table](native/channel.hpp),
 lock, DMA arena and late-reply counter from [vc_mailbox.cpp](../../platform/bcm2712/vc_mailbox.cpp).
+
+The board and power drivers call `Channel::command` directly. General VideoCore text commands advertise
+1024 bytes of text and reserve a separate word for status. They require an answered tag, stop at the
+first NUL and leave space for a terminator even on truncation. The decoder's clock measurement uses a
+different capacity and checks its returned length separately.
 
 A [channel request](src/channel.rs) acquires the mailbox lock on the calling thread, checks the decoder's
 claim on the ISP and HEVC clocks and releases the lock after the exchange. A locked sender borrows an

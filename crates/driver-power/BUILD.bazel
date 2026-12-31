@@ -30,7 +30,10 @@ rust_static_library(
     crate_name = "pectin_driver_power",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_test(
@@ -39,7 +42,10 @@ rust_test(
     srcs = POWER_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-firmware"],
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_clippy_test(

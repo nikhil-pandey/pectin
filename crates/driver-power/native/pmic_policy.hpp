@@ -3,14 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::pmic {
+namespace pectin::mbox::property { struct Channel; }
 
-// gencmd terminates the mailbox string. A missing sample is a null pointer.
-inline size_t byte_count(const char *text) noexcept {
-    size_t length = 0;
-    while (text && text[length]) ++length;
-    return length;
-}
+namespace pectin::pmic {
 
 inline constexpr size_t kRailCount = 14;
 struct Rail {
@@ -24,10 +19,9 @@ static_assert(offsetof(Rail, name) == 0 && offsetof(Rail, power) == 8);
 static_assert(offsetof(Rail, uv) == 16 && offsetof(Rail, ua) == 20);
 static_assert(offsetof(Rail, voltage) == 24 && offsetof(Rail, current) == 25 && offsetof(Rail, paired) == 26);
 
-extern "C" void pectin_pmic_sample(const char *text, size_t len, Rail out[kRailCount]) noexcept;
-
-inline void sample(const char *text, Rail (&out)[kRailCount]) noexcept {
-    pectin_pmic_sample(text, byte_count(text), out);
-}
+// The logger receives the firmware status before any rail parsing.
+extern "C" void pectin_pmic_sample(const mbox::property::Channel *, char text[1024],
+                                  Rail out[kRailCount], uint64_t start,
+                                  void (*report)(uint64_t, uint32_t) noexcept) noexcept;
 
 }  // namespace pectin::pmic

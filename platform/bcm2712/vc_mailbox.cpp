@@ -1743,15 +1743,14 @@ bool get_otp_private_key(uint8_t out_key[32]) noexcept {
     return valid;
 }
 
+#ifndef PECTIN_CPP_REFERENCE
+const property::Channel *board_channel() noexcept { return &kChannel; }
+#else
 bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status) noexcept {
     if (out && out_len) out[0] = '\0';
     if (!g.ready || !cmd || !out || out_len < 2u) return false;
     uint32_t len = 0;
     while (cmd[len]) ++len;
-#ifdef PECTIN_RUST_BOARD
-    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024 && kMboxDmaBytes == 4096);
-    return property::pectin_mailbox_command(call_property, cmd, len, out, out_len, out_status);
-#else
     if (len + 1u >= kGencmdMaxString) return false;
 
     /* Layout used by vcgencmd: {size, code, tag, buf_len, req_len, status, string[1024], end}. */
@@ -1771,8 +1770,8 @@ bool gencmd(const char *cmd, char *out, uint32_t out_len, uint32_t *out_status) 
     for (; i + 1u < out_len && i < kGencmdMaxString && str[i]; ++i) out[i] = str[i];
     out[i] = '\0';
     return true;
-#endif
 }
+#endif
 
 uint32_t restore_v3d_clock() noexcept {
     if (!g.ready) return 0;
@@ -2038,6 +2037,7 @@ bool dvfs_keep_v3d(uint32_t *fw_hz_out) noexcept {
  * the mailbox for the firmware's PMIC reads, so it runs rarely (pi5_dvfs_pmic_s, default 30 s,
  * 0 = never) and the first call logs how long it took. */
 uint32_t g_pmic_period_s = 30u;
+#ifdef PECTIN_CPP_REFERENCE
 bool read_pmic() noexcept {
     static bool s_logged = false;
     if (g_pmic_period_s == 0u) return false;
@@ -2053,6 +2053,16 @@ bool read_pmic() noexcept {
     return ok;
 }
 
+#else
+void report_pmic(uint64_t start, uint32_t status) noexcept {
+    static bool logged = false;
+    if (logged) return;
+    logged = true;
+    klog("[pectin:clock] pmic_read_adc: %s in %llu us (status %u)\n", status == 0 ? "ok" : "unavailable",
+         (now_nsec() - start) / 1000u, status);
+}
+#endif
+
 void rail_value(OSDictionary *rail, const char *name, uint64_t value) noexcept {
     if (auto *number = kpi_OSNumber_withNumber(value, 64u)) {
         kpi_OSDictionary_setObject(rail, name, number);
@@ -2064,14 +2074,15 @@ void rail_value(OSDictionary *rail, const char *name, uint64_t value) noexcept {
 // samples or retain a previous rail when a channel disappears.
 void sample_rails() noexcept {
     if (!g_pmic_period_s) return;
-    const char *text = read_pmic() ? g_pmic_text : nullptr;
 #ifdef PECTIN_CPP_REFERENCE
+    const char *text = read_pmic() ? g_pmic_text : nullptr;
     const auto core = pmic::read(text, "VDD_CORE");
     const bool paired = core.paired();
     constexpr auto count = sizeof(pmic::rails) / sizeof(pmic::rails[0]);
 #else
     pmic::Rail rails[pmic::kRailCount];
-    pmic::sample(text, rails);
+    static_assert(kTagGetGencmdResult == 0x30080 && kGencmdMaxString == 1024 && kMboxDmaBytes == 4096);
+    pmic::pectin_pmic_sample(&kChannel, g_pmic_text, rails, now_nsec(), report_pmic);
     const auto &core = rails[0]; // VDD_CORE
     const bool paired = core.paired;
     constexpr auto count = pmic::kRailCount;

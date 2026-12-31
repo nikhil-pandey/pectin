@@ -63,6 +63,45 @@ impl Sender<'_> {
 }
 
 impl Channel {
+    /// Send an unlocked VideoCore text command. Return the firmware status
+    /// and the number of bytes written before the trailing NUL.
+    // Unlike decoder clock measurement, the general VideoCore command advertises
+    // only the text capacity and accepts an answered tag regardless of its length.
+    #[inline(never)]
+    pub fn command(&self, input: &[u8], output: &mut [u8]) -> Option<(u32, usize)> {
+        const CAPACITY: usize = 1024;
+        const WORDS: usize = 7 + CAPACITY / 4;
+        const _: () = assert!(WORDS * 4 <= 4096);
+        if input.len() >= CAPACITY - 1 || output.len() < 2 {
+            return None;
+        }
+        let mut words = [0_u32; WORDS];
+        words[0] = (WORDS * 4) as u32;
+        words[2] = 0x30080;
+        words[3] = CAPACITY as u32;
+        for (word, group) in words[6..WORDS - 1].iter_mut().zip(input.chunks(4)) {
+            *word = group
+                .iter()
+                .rev()
+                .fold(0, |value, &byte| (value << 8) | u32::from(byte));
+        }
+        if !matches!(self.exchange(&mut words), Reply::Received) || words[4] & 0x8000_0000 == 0 {
+            return None;
+        }
+        let limit = output.len() - 1;
+        let text = words[6..WORDS - 1]
+            .iter()
+            .flat_map(|word| word.to_le_bytes())
+            .take(limit)
+            .take_while(|&byte| byte != 0);
+        let mut length = 0;
+        for (slot, byte) in output.iter_mut().zip(text.chain(core::iter::once(0))) {
+            *slot = byte;
+            length += usize::from(byte != 0);
+        }
+        Some((words[5], length))
+    }
+
     /// Acquire the mailbox for one request. The decoder owns both clocks
     /// after its claim, so reject external writes while under the same lock.
     pub fn exchange(&self, words: &mut [u32]) -> Reply {
