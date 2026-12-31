@@ -8,7 +8,7 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
 | `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
-| `newTextureWithDescriptor:iosurface:plane:` and `rv_x420_layout` | [x420 bounds, row pitch, plane length, crop, chroma and alpha geometry](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers |
+| `newTextureWithDescriptor:iosurface:plane:`, `rv_x420_layout` and `rv_ycc_describe` | [x420 bounds, plane layout, crop, chroma and alpha geometry, Y′CbCr order, range and matrix](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers, log unknown matrices |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
 | `transfer_texture`, `rv_tex_mem`, blit encoders and scanout | [Copy regions, strides, TFU requests and GPU copy and fill batches](src/transfer.rs) | Copy bytes, manage mirrors, issue GPU jobs and record errors |
@@ -126,6 +126,11 @@ integer addresses for the range check and keeps both pointers. A descriptor can 
 retaining the full pitch and storage length. The chroma extent rounds the same fraction of plane one up to
 whole samples. For RGB10A8, plane one must match the uncropped raster. Compare the
 [two-plane fixture](../../tests/metal/ycc2p_ivars.m) with the signed device bundle.
+
+For Y′CbCr, the Metal format and x420 surface code select component order and raw sampling. Only non-raw
+Y′CbCr surfaces supply a range and matrix. The native owner holds the copied value while Rust reads the
+matrix name. Absent or unrecognized names keep the BT.601 coefficients. Only unrecognized names trigger
+the existing rate-limited diagnostic.
 
 The [Metal suite](../../tests/metal.sh) checks the signed bundle, including [array and block layout](../../tests/metal/tt_host_test.m),
 [multisample storage](../../tests/metal/ms_host_test.m) and [mip selection](../../tests/metal/caps_host_test.m).

@@ -3,6 +3,55 @@
 
 use super::Image;
 
+/// Sampling description for packed and two-plane Y'CbCr textures. The Metal
+/// format selects component order. The IOSurface carries the range and matrix.
+#[repr(C)]
+pub(crate) struct Ycc {
+    pub kr: f32,
+    pub kb: f32,
+    pub order: u8,
+    pub raw: bool,
+    pub full: bool,
+    pub unknown_matrix: bool,
+}
+
+impl Ycc {
+    pub fn describe(format: usize, surface_format: u32) -> Self {
+        let order = match format {
+            240 | 501 => 2,
+            241 | 562 => 1,
+            505 | 543 if surface_format == u32::from_be_bytes(*b"x420") => 3,
+            500 | 502 | 503 => 3,
+            _ => 0,
+        };
+        Self {
+            kr: 0.299,
+            kb: 0.114,
+            order,
+            raw: order != 0 && matches!(format, 240 | 241 | 543),
+            full: false,
+            unknown_matrix: false,
+        }
+    }
+
+    /// Core Animation uses the same Metal format for video and full range.
+    /// Missing and unknown matrix names retain the BT.601 coefficients.
+    pub fn with_matrix(mut self, surface_format: u32, name: Option<&[u8]>) -> Self {
+        self.full = matches!(
+            &surface_format.to_be_bytes(),
+            b"yuvf" | b"420f" | b"422f" | b"444f"
+        );
+        match name {
+            Some(b"ITU_R_709_2") => (self.kr, self.kb) = (0.2126, 0.0722),
+            Some(b"SMPTE_240M_1995") => (self.kr, self.kb) = (0.212, 0.087),
+            Some(b"ITU_R_2020") => (self.kr, self.kb) = (0.2627, 0.0593),
+            None | Some(b"ITU_R_601_4") => {}
+            Some(_) => self.unknown_matrix = true,
+        }
+        self
+    }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Plane {

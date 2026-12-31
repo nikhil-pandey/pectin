@@ -703,6 +703,17 @@ static void rv_ycc_describe(id texObj) {
     PectinV3DTexture *t = (PectinV3DTexture *)texObj;
     if (!t) return;
     const NSUInteger pf = t->_pixelFormat;
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
+    /* Only the two candidate x420 views need a surface query to identify their storage. */
+    const uint32_t storage = (pf == 505u || pf == 543u) && t->_iosurface ? IOSurfaceGetPixelFormat(t->_iosurface) : 0;
+    const PectinMetalYcc format = pectin_metal_ycc_format(pf, storage);
+    t->_rvYccOrder = format.order;
+    t->_rvYccRaw = format.raw;
+    t->_rvYccFull = format.full;
+    t->_rvYccKr = format.kr;
+    t->_rvYccKb = format.kb;
+    if (!format.order || format.raw || !t->_iosurface) return;
+#else
     t->_rvYccOrder = 0; t->_rvYccRaw = 0; t->_rvYccFull = 0;
     t->_rvYccKr = 0.299f; t->_rvYccKb = 0.114f;
     if (pf == 240u || pf == 501u) t->_rvYccOrder = 2;
@@ -713,17 +724,28 @@ static void rv_ycc_describe(id texObj) {
     else return;
     if (pf == 240u || pf == 241u || pf == 543u) { t->_rvYccRaw = 1; return; }
     if (!t->_iosurface) return;  /* no surface: BT.601 video range */
+#endif
     const uint32_t fcc = IOSurfaceGetPixelFormat(t->_iosurface);
+#ifdef PECTIN_METAL_TEXTURE_REFERENCE
     /* full range: 'yuvf' and the 2-plane '420f' / '422f' / '444f' (QuartzCore makes 500 from both
      * '420v' and '420f': the range is the surface's) */
     t->_rvYccFull = (fcc == 0x79757666u /* 'yuvf' */ || fcc == 0x34323066u /* '420f' */ ||
                      fcc == 0x34323266u /* '422f' */ || fcc == 0x34343466u /* '444f' */) ? 1 : 0;
+#endif
     id v = (id)IOSurfaceCopyValue(t->_iosurface, (void *)@"IOSurfaceYCbCrMatrix");
     const char *m = (v && [v isKindOfClass:[NSString class]]) ? [(NSString *)v UTF8String] : NULL;
+#ifndef PECTIN_METAL_TEXTURE_REFERENCE
+    const PectinMetalYcc matrix = pectin_metal_ycc_matrix(format, fcc, m);
+    t->_rvYccFull = matrix.full;
+    t->_rvYccKr = matrix.kr;
+    t->_rvYccKb = matrix.kb;
+    if (matrix.unknown_matrix) {
+#else
     if (m && !strcmp(m, "ITU_R_709_2")) { t->_rvYccKr = 0.2126f; t->_rvYccKb = 0.0722f; }
     else if (m && !strcmp(m, "SMPTE_240M_1995")) { t->_rvYccKr = 0.212f; t->_rvYccKb = 0.087f; }
     else if (m && !strcmp(m, "ITU_R_2020")) { t->_rvYccKr = 0.2627f; t->_rvYccKb = 0.0593f; }
     else if (m && strcmp(m, "ITU_R_601_4") != 0) {
+#endif
         /* a matrix this driver does not know: draw with BT.601 (Apple's default) and say so */
         static int sLogs = 0;
         if (sLogs < 8) {

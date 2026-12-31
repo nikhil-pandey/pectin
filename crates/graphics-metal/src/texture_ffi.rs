@@ -6,10 +6,10 @@
 
 use crate::capabilities::TEXTURE_LIMITS;
 use crate::descriptor::{self, Check, Descriptor, Limits, SizeCheck};
-use crate::texture::iosurface::{Extent, Plane, Second};
+use crate::texture::iosurface::{Extent, Plane, Second, Ycc};
 use crate::texture::{Allocation, Block, Image, MAX_LEVELS, MipChain};
 use crate::view::{Parent, Request, Root, View};
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
 #[repr(C)]
@@ -40,7 +40,31 @@ const _: () = {
     assert!(size_of::<SecondImage>() == 32 && align_of::<SecondImage>() == 8);
     assert!(offset_of!(SecondImage, bytes) == 0 && offset_of!(SecondImage, chroma) == 8);
     assert!(offset_of!(SecondImage, valid) == 24);
+    assert!(size_of::<Ycc>() == 12 && align_of::<Ycc>() == 4);
+    assert!(offset_of!(Ycc, kr) == 0 && offset_of!(Ycc, kb) == 4);
+    assert!(offset_of!(Ycc, order) == 8 && offset_of!(Ycc, raw) == 9);
+    assert!(offset_of!(Ycc, full) == 10 && offset_of!(Ycc, unknown_matrix) == 11);
 };
+
+// SAFETY: Unique native/texture.h entry with copied pixel format codes.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_ycc_format(format: usize, surface_format: u32) -> Ycc {
+    Ycc::describe(format, surface_format)
+}
+
+/// # Safety
+/// A non-null name must be a readable, immutable C string for this call.
+// SAFETY: Unique native/texture.h entry. The device retains the string owner.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_ycc_matrix(
+    ycc: Ycc,
+    surface_format: u32,
+    name: *const c_char,
+) -> Ycc {
+    // SAFETY: The caller holds the NSString until this operation returns.
+    let name = (!name.is_null()).then(|| unsafe { CStr::from_ptr(name) }.to_bytes());
+    ycc.with_matrix(surface_format, name)
+}
 
 // SAFETY: Unique native/texture.h entry. Addresses are integer offsets only.
 #[unsafe(no_mangle)]

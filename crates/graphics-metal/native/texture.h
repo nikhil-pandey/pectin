@@ -38,6 +38,22 @@ PectinMetalMipChain pectin_metal_texture_mips(PectinMetalBlock block, PectinMeta
 bool pectin_metal_prefers_gpu(size_t width, size_t height, size_t format, size_t bytes, size_t images,
                               size_t levels, bool window_server, bool target);
 
+typedef struct {
+    float kr, kb;
+    uint8_t order;
+    bool raw, full, unknown_matrix;
+} PectinMetalYcc;
+
+_Static_assert(sizeof(PectinMetalYcc) == 12 && _Alignof(PectinMetalYcc) == 4 &&
+               offsetof(PectinMetalYcc, kr) == 0 && offsetof(PectinMetalYcc, kb) == 4 &&
+               offsetof(PectinMetalYcc, order) == 8 && offsetof(PectinMetalYcc, raw) == 9 &&
+               offsetof(PectinMetalYcc, full) == 10 && offsetof(PectinMetalYcc, unknown_matrix) == 11,
+               "Metal Y'CbCr sampling description");
+
+PectinMetalYcc pectin_metal_ycc_format(size_t format, uint32_t surface_format);
+// Pass the format result and a borrowed NUL-terminated matrix name, or NULL if absent.
+PectinMetalYcc pectin_metal_ycc_matrix(PectinMetalYcc, uint32_t surface_format, const char *name);
+
 // Locked IOSurface plane geometry. Rust compares the integer addresses of x420
 // buffers only. The Metal texture keeps the lock and the original pointers.
 typedef struct {
