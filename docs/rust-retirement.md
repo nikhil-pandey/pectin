@@ -54,6 +54,21 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
+**December 31, 2026 · [through `4f36c752`](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures).**
+The [driver inventory](rust-ffi.md#current-interfaces) dropped nine exports. Governor comparisons use the
+production operations. [Board](../crates/platform-bcm2712/src/firmware.rs) and
+[PMIC](../crates/driver-power/src/pmic.rs) depend directly on the existing Rust mailbox channel.
+The generic command adapter has no remaining caller. The retained
+[property frame header](../platform/bcm2712/property_frame.hpp) left the production Bazel inputs and
+the installer key.
+
+The [AIR adapter](../crates/graphics-air/native/air_entry_abi.c) no longer owns phi lists or stage bindings.
+The [Metal device](../graphics/metal/device.m) selects Rust for display checks, plane geometry and color.
+The original display and texture branches still build for comparison. Source installers use
+[Rust download plans and receipt paths](rust-host-tools.md#runtime-downloads-and-receipt-inputs).
+Retain independent receipt verification and the toolchain-free prebuilt path. None of these changes
+retires an additional original C path.
+
 **Host instruction conversion.** The [converter](../crates/tools-cpu-translate/README.md) runs only on the build Mac.
 Its original [`host.c`](../kernel/translation/host.c) is dormant and excluded from the installer key.
 The C and Rust streams matched across 10,698,752 kernel words, short blocks and I/O failures.

@@ -46,6 +46,24 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Driver operations after 0eccb923
+
+The [build record](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures) covers
+both synthetic links. The two native Wi-Fi workers require separate compilation on Linux.
+
+| Native caller | Rust operation | Native work left |
+| --- | --- | --- |
+| [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox/src/display.rs), [serial and MAC](../crates/platform-mailbox/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
+| [System information](../platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
+| [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
+| [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
+| [NVMe](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Admin and I/O waits](../crates/driver-nvme/src/queue.rs) check completion before the deadline | Preserve interrupt locking, dequeue, clock reads and waits |
+| [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join](../drivers/wifi/wifi_native_join_worker.cpp) | [Join source, retries, disconnect and wake intervals](../crates/driver-wifi/src/worker.rs), [scan matching and channel selection](../crates/driver-wifi/src/apple.rs) | Firmware requests, packet movement, timers and link notifications |
+
+The SD hotplug adapter calls Rust initialization directly while the slot is locked. NVMe uses one wait
+algorithm for admin and data commands. The native comparison objects for both Wi-Fi workers, SD, audio
+and NVMe matched their previous builds byte for byte. Full 26B131 integration and Pi verification remain open.
+
 ## Driver decisions after 3b4a9627
 
 | Native owner | Rust operation | Native responsibilities retained |

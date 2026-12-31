@@ -5,6 +5,47 @@
 
 ## Current interfaces
 
+**December 31, 2026 · Linux ARM64 through `4f36c752`.** Each of the six default and all-feature
+[LLVM scans](#checking-direct-calls-in-llvm-ir) covered 127 units from 56 packages. Linux ARM64, Darwin
+ARM64 and Darwin Intel yielded no direct Rust calls through C exports and no named Rust function passed
+to an indirect call in the checked patterns. Runtime registration and dispatch still need verification.
+
+### Driver and firmware interfaces
+
+The 26 hosted archives and 26 freestanding archives each supply **503 names**. Each synthetic link
+selects **451** of them, with 639 direct branches to 450 functions and one data symbol. Both diagnostic
+settings agree. The synthetic driver excludes native Wi-Fi. The two Wi-Fi worker objects compiled
+separately with the Rust and comparison interfaces.
+
+| Owner | Change since `0eccb923` |
+| --- | --- |
+| [Power](../crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
+| [Mailbox](../crates/platform-mailbox/src/ffi.rs) | Display settings, MAC and serial operations replace `pectin_mailbox_frame`. The generic command export introduced at `57773330` was removed at `c13c7478`. |
+| [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Channel::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |
+| [Storage](../crates/driver-sdhci/src/ffi/card.rs) and [audio](../crates/driver-audio/src/ffi.rs) | Added `pectin_sdhci_hotplug` and `pectin_audio_{progress,watchdog_ms}`. The [NVMe wait](../crates/driver-nvme/src/queue.rs) is shared inside Rust. |
+| [Wi-Fi](../crates/driver-wifi/native/worker.hpp) | Five native worker operations cover join selection, failed attempts, wake intervals, scan matching and channels. These account for the difference between the archive and synthetic link deltas. |
+
+Neither link's 47 callback addresses yielded a path back to a Rust export. Across 47 native units,
+the unoptimized scan found no candidate pair. The optimized scan retained the four
+[keystore metadata associations](#driver-callback-tables). Full Wi-Fi linkage is still pending.
+
+### Renderer interfaces
+
+The two production graphics archives supply 262 project names on both architectures. Native renderer
+objects use 242, including 145 `pectin_metal_*` names. The device added four [display](../crates/graphics-metal/native/display.h)
+operations and seven [IOSurface](../crates/graphics-metal/native/texture.h) operations. No project import
+from one Rust archive resolved to another. The four restricted inspection links each exported only
+`_OBJC_CLASS_$_PectinV3DDevice`.
+
+Both diagnostic modes now have 30 possible callback paths across ten native units. The two additions
+start at [`pectin_tint_start`](../crates/graphics-compositor/src/stream_ffi/startup.rs), which passes the
+native [`rv_tint_main`](../graphics/metal/device.m) entry to `pthread_create`. Its draw path reaches
+`rv_direct_target`. Back-buffer selection calls `pectin_metal_display_back` and display refresh calls
+`pectin_metal_display_refresh`. Both are native callers of Rust operations. The earlier 28 paths remain
+in the graph. The compiler adapter has 665 definitions, 33 references and no direct callback return pairs.
+
+### Earlier checks through `45229764`
+
 **December 30, 2026 · Linux ARM64 through `45229764`.** The [driver inventory](#earlier-checks-through-f5e6d7f3)
 remains at 494 names in both archive sets and 447 selected by both synthetic links.
 

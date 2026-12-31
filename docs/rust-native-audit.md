@@ -30,6 +30,23 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## AIR storage and Metal surfaces after 0eccb923
+
+The [build record](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures) covers ARM64
+and Intel Darwin inspection links with both graphics diagnostic settings.
+
+| Original operation | Rust implementation | Native responsibility |
+| --- | --- | --- |
+| [AIR translation](../graphics/compiler/air2nir.c) | [Typed arena allocations](../crates/graphics-air/src/storage.rs), [phi destinations](../crates/graphics-air/src/air2nir/flow.rs) and [stage bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs) | LLVM and Mesa objects, NIR constructors and arena allocation |
+| [Resource scan](../graphics/compiler/mfcs.c) | [Intrinsic index source](../crates/graphics-compiler/src/compiler.rs) | [Mesa cursor](../crates/graphics-compiler/native/resource_pass.h) supplies the current instruction and reads the chosen operand before advancing |
+| [Framebuffer](../graphics/metal/renderer/display.h) and [presentation](../graphics/metal/device.m) | [Mode validation, CPU and GPU mapping readiness, change detection and aspect fit](../crates/graphics-metal/src/display.rs) | IOKit calls, map and unmap, retain objects and submit display jobs |
+| [IOSurface textures](../graphics/metal/device.m) | [Padded x420 bounds, crop, alpha, chroma, component order, range and matrix](../crates/graphics-metal/src/texture/iosurface.rs) | Retain and lock surfaces, read plane descriptors and matrix values, publish pointers, rate-limit diagnostics and release objects |
+
+The Metal texture retains the original surface while Rust compares numeric addresses. Descriptor crops change
+the sampling extent. The full row pitch and backing size still apply. Both x420 views check the complete
+padded plane against the allocation. An absent matrix keeps BT.601 without logging. An unknown name keeps
+the same coefficients and triggers the existing diagnostic.
+
 ## Graphics records and transfers after fb070438
 
 The [device and program records](../crates/graphics-v3d/src/abi.rs) expose the fields used by dispatch,
