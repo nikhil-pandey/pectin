@@ -14,6 +14,9 @@ typedef struct {
 typedef struct { size_t x, y, width, height; } PectinLayer;
 typedef struct { size_t left, top, right, bottom; } PectinClip;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/bitmap.h"
+#else
 static inline bool pectin_bitmap_bounds(PectinBitmap *b) {
     const size_t bytes = pectin_bpp(b->format);
     if (!b->base || !b->pitch || bytes > 8) return false;
@@ -171,3 +174,4 @@ static inline void pectin_blit(PectinBitmap dst, PectinBitmap src, PectinCoverag
         }
     }
 }
+#endif

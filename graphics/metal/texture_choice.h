@@ -39,7 +39,7 @@ typedef struct {
 #include "../../crates/graphics-metal/native/texture_choice.h"
 
 static inline size_t pectin_sample_content(PectinBitmap image, PectinCoverage alpha) {
-    return pectin_metal_sample_content(image, alpha, pectin_bpp(image.format));
+    return pectin_metal_sample_texture(image, alpha);
 }
 
 static inline bool pectin_layer_candidate(PectinBindingKind kind, size_t width, size_t height,

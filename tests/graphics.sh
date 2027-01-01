@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets damage pixels blend fragment_inputs image_inputs blit raster heap_cache diagnostics bc67 pvrtc; do
+for name in packets damage blend fragment_inputs image_inputs heap_cache diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -81,13 +81,15 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 # Layer selection, placement, desktop actions and GPU quad inputs share the
 # existing C callers for the original and Rust implementations.
 bazel-bin/crates/graphics-metal/device_unit
-for name in arguments geometry integral display layers desktop draw resources; do
+for name in arguments geometry integral display layers desktop draw resources pixels blit raster; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
     if [[ $name == arguments ]]; then
         encoder=(-DPECTIN_METAL_ARGUMENT_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
+    elif [[ $name == pixels || $name == blit || $name == raster ]]; then
+        encoder=(-DPECTIN_METAL_PIXEL_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     elif [[ $name == geometry ]]; then
         encoder=(-DPECTIN_METAL_VERTEX_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     fi

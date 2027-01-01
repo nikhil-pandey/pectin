@@ -10,6 +10,9 @@ typedef struct {
     uint8_t width, height;
 } PectinBlock;
 
+#if !defined(PECTIN_METAL_TEXTURE_REFERENCE) && !defined(PECTIN_METAL_RENDER_REFERENCE)
+#include "../../crates/graphics-metal/native/pixels.h"
+#else
 // MTLPixelFormatPVRTC_RGB_2BPP (160) to PVRTC_RGBA_4BPP_sRGB (167)
 static inline bool pectin_pvrtc(size_t format) {
     return format >= 160 && format <= 167;
@@ -222,3 +225,4 @@ static inline uint32_t pectin_bilerp(uint32_t a, uint32_t b, uint32_t c, uint32_
     }
     return ((br >> 8) & mask) | (ga & ~mask);
 }
+#endif

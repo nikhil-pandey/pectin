@@ -4,7 +4,7 @@
     reason = "Metal texture mappings and the native binding collector"
 )]
 
-use crate::desktop_ffi::{Bitmap, Coverage};
+use crate::bitmap::{Bitmap, Coverage};
 use crate::texture::choice::{self, Choice};
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -45,45 +45,17 @@ unsafe extern "C" fn pectin_metal_consider(
 }
 
 /// # Safety
-/// The owner supplies the format's byte width and stable mappings containing
-/// the initialized samples. No borrow of row padding or skipped pixels is needed.
+/// The owner supplies stable mappings containing initialized samples.
 // SAFETY: Sole native/texture_choice.h definition. No storage escapes the call.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_sample_content(
-    image: Bitmap,
-    alpha: Coverage,
-    bytes: usize,
-) -> usize {
-    if image.base.is_null() || image.pitch == 0 || !matches!(bytes, 1 | 2 | 4 | 8) {
+unsafe extern "C" fn pectin_metal_sample_texture(mut image: Bitmap, alpha: Coverage) -> usize {
+    if !image.bounds() {
         return 0;
     }
-    let width = image.width.min(image.pitch / bytes);
-    let height = image.height.min(image.length / image.pitch);
-    if width == 0 || height == 0 {
-        return 0;
-    }
-    choice::samples(width, height, image.format, bytes, |x, y| {
-        let offset = y * image.pitch + x * bytes;
-        // SAFETY: The clamped height includes only whole rows, and each
-        // sampled pixel ends within the pitch. No alignment is assumed.
-        let pixel = unsafe {
-            let p = image.base.add(offset);
-            match bytes {
-                1 => u64::from(p.read()),
-                2 => u64::from(p.cast::<u16>().read_unaligned()),
-                4 => u64::from(p.cast::<u32>().read_unaligned()),
-                _ => p.cast::<u64>().read_unaligned(),
-            }
-        };
-        let mut mask = None;
-        if matches!(image.format, 550 | 551)
-            && !alpha.base.is_null()
-            && width <= alpha.length
-            && (y == 0 || alpha.pitch <= (alpha.length - width) / y)
-        {
-            // SAFETY: A complete coverage row fits, including column x.
-            mask = Some(unsafe { alpha.base.add(y * alpha.pitch + x).read() });
-        }
-        (pixel, mask)
+    let pixel = crate::pixels::Pixel::new(image.format);
+    choice::samples(image.width, image.height, |x, y| {
+        // SAFETY: Complete source rows and columns are bounded above.
+        // The coverage reader checks for the full row before using it.
+        unsafe { crate::bitmap_ffi::read(image, pixel, alpha, image.width, x, y) }
     })
 }

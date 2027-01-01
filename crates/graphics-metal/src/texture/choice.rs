@@ -62,71 +62,12 @@ impl Choice {
     }
 }
 
-// Match pectin_half_byte in pixels.h, including signed and non-finite encodings.
-fn half_byte(h: u16) -> u32 {
-    if h & 0x8000 != 0 {
-        return 0;
-    }
-    if h >= 0x3c00 {
-        return 255;
-    }
-    let shift = 25 - (h >> 10);
-    let significand = 1024 + u32::from(h & 1023);
-    (significand * 255 + (1 << (shift - 1))) >> shift
-}
-
-fn xr_byte(bits: u32) -> u32 {
-    ((bits & 1023).saturating_sub(384) >> 1).min(255)
-}
-
-/// The desktop only tests the low 24 bits of pectin_read_alpha. Channel
-/// permutations preserve this test. XR10 with separate coverage is the only
-/// format where a mask can turn a non-black sample into a black one.
-fn lit(format: usize, bytes: usize, pixel: u64, mask: Option<u8>) -> bool {
-    let word = pixel as u32;
-    match bytes {
-        1 | 2 => pixel as u8 != 0,
-        8 => [0, 16, 32].into_iter().any(|shift| {
-            let lane = (pixel >> shift) as u16;
-            match format {
-                552 | 553 => xr_byte(u32::from(lane >> 6)) != 0,
-                115 => half_byte(lane) != 0,
-                _ => lane >> 8 != 0,
-            }
-        }),
-        _ => match format {
-            90 | 94 => word & ((255 << 2) | (255 << 12) | (255 << 22)) != 0,
-            550 | 551 | 554 | 555 => {
-                let rgb = xr_byte(word) | xr_byte(word >> 10) | xr_byte(word >> 20);
-                if format < 552 {
-                    match mask {
-                        Some(alpha) => alpha != 0 && rgb != 0,
-                        None => rgb >= 4,
-                    }
-                } else {
-                    rgb != 0
-                }
-            }
-            _ => word & 0x00ff_ffff != 0,
-        },
-    }
-}
-
-pub(crate) fn samples(
-    width: usize,
-    height: usize,
-    format: usize,
-    bytes: usize,
-    read: impl Fn(usize, usize) -> (u64, Option<u8>),
-) -> usize {
+pub(crate) fn samples(width: usize, height: usize, read: impl Fn(usize, usize) -> u32) -> usize {
     let step_x = (width / 24).max(1);
     let step_y = (height / 24).max(1);
     let mut count = 0;
     for y in (0..height).step_by(step_y) {
-        let sample = |x| {
-            let (pixel, mask) = read(x, y);
-            usize::from(lit(format, bytes, pixel, mask))
-        };
+        let sample = |x| usize::from(read(x, y) & 0x00ff_ffff != 0);
         for x in (0..width).step_by(step_x) {
             count += sample(x);
         }

@@ -15,6 +15,9 @@ typedef struct {
     float bgr[3], alpha;
 } PectinProjected;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/raster.h"
+#else
 static inline float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
 
 static inline bool pectin_project(PectinProjected *out, const PectinVertex *v,
@@ -106,3 +109,4 @@ static inline void pectin_triangle(PectinCanvas canvas, const PectinVertex *v,
         }
     }
 }
+#endif

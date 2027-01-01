@@ -13,7 +13,7 @@ _Static_assert(sizeof(PectinChoice) == 40 && _Alignof(PectinChoice) == 8 &&
                offsetof(PectinChoice, label) == 32, "Metal desktop texture choice");
 
 // Keep the selected texels and optional coverage bytes readable until return.
-size_t pectin_metal_sample_content(PectinBitmap image, PectinCoverage alpha, size_t bytes);
+size_t pectin_metal_sample_texture(PectinBitmap image, PectinCoverage alpha);
 bool pectin_metal_layer_candidate(uint32_t kind, size_t width, size_t height, size_t format, bool surface);
 // The caller exclusively lends the choice and retains every texture token.
 bool pectin_metal_consider(PectinChoice *best, uint32_t kind, void *token, size_t samples, uint64_t area, bool surface);

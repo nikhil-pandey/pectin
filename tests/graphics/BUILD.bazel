@@ -23,7 +23,7 @@ METAL_RUST_HEADERS = {
         "//crates/graphics-metal:native/sampler.h",
     ],
     "geometry": ["//crates/graphics-metal:native/encoder.h"],
-    "transfer": [],
+    "transfer": ["//crates/graphics-metal:native/pixels.h"],
 }
 
 METAL_TEST_DEFINES = {

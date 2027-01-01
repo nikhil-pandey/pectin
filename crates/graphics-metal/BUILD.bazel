@@ -5,6 +5,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 exports_files(
     [
         "native/encoder.h",
+        "native/pixels.h",
         "native/sampler.h",
         "native/transfer.h",
     ],
@@ -20,6 +21,8 @@ config_setting(
 DEVICE_SRCS = [
     "src/attachment.rs",
     "src/attachment_ffi.rs",
+    "src/bitmap.rs",
+    "src/bitmap_ffi.rs",
     "src/blur.rs",
     "src/blur_ffi.rs",
     "src/capabilities.rs",
@@ -37,6 +40,8 @@ DEVICE_SRCS = [
     "src/encoder.rs",
     "src/encoder_ffi.rs",
     "src/encoder_ffi/reflection.rs",
+    "src/fixed_draw.rs",
+    "src/fixed_draw_ffi.rs",
     "src/fragment.rs",
     "src/heap.rs",
     "src/heap_ffi.rs",
@@ -54,6 +59,10 @@ DEVICE_SRCS = [
     "src/metallib_ffi.rs",
     "src/pipeline.rs",
     "src/pipeline_ffi.rs",
+    "src/pixels.rs",
+    "src/pixels_ffi.rs",
+    "src/raster.rs",
+    "src/raster_ffi.rs",
     "src/recording.rs",
     "src/recording/mirrors.rs",
     "src/recording/render.rs",
@@ -112,6 +121,7 @@ rust_static_library(
     testonly = True,
     srcs = DEVICE_SRCS + [
         "src/draw_ffi/comparison.rs",
+        "src/pixels_ffi/comparison.rs",
         "src/transfer_ffi/comparison.rs",
         "src/vertex_ffi/comparison.rs",
     ],

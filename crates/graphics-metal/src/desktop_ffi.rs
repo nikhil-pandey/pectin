@@ -4,21 +4,11 @@
     reason = "native/desktop.h exports and synchronous C string borrows"
 )]
 
+use crate::bitmap::{Bitmap, Coverage};
 use crate::desktop::{self, Action, Image, Layer, Pipeline, Quad};
 use crate::layer::Layer as Area;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Bitmap {
-    pub base: *mut u8,
-    pub pitch: usize,
-    pub length: usize,
-    pub width: usize,
-    pub height: usize,
-    pub format: usize,
-}
 
 impl Bitmap {
     fn image(self) -> Image {
@@ -30,14 +20,6 @@ impl Bitmap {
             format: self.format,
         }
     }
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub(crate) struct Coverage {
-    pub base: *const u8,
-    pub pitch: usize,
-    pub length: usize,
 }
 
 #[repr(C)]

@@ -624,6 +624,9 @@ _Static_assert(RV_MAX_LEVELS == MFCS_MAX_LEVELS &&
      * (rv_tex_texels). _rvStale: the root's images, level by level, whose blocks are newer. */
     PectinV3DTexture *_rvTexels;
     uint8_t *_rvStale;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    size_t _depthBufBytes;  // capacity of the separate CPU depth allocation
+#endif
 }
 - (NSUInteger)width;
 - (NSUInteger)height;
@@ -10272,9 +10275,11 @@ static int gPectinPresentSeq = 0;
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount {
     if (!_colorTex || !_colorTex->_contents) return;
     if (gIsWindowServer && [self _rvDraw:primType start:vstart count:vcount indexed:NO indexBuf:nil indexOffset:0 indexType:0 baseVertex:0]) return;
+#ifdef PECTIN_METAL_RENDER_REFERENCE
     int W = (int)_colorTex->_width, H = (int)_colorTex->_height;
     int stridePx = (int)(_colorTex->_pitch >> 2);
     uint32_t *fb = (uint32_t *)_colorTex->_contents;
+#endif
 
     /* =========================================================================
      * REAL HARDWARE VIDEOCORE VII (V3D 7.1.7) 16-QPU RENDERING PATH
@@ -10318,6 +10323,29 @@ static int gPectinPresentSeq = 0;
     }
 
     if (!_vbufs[0] || !_vbufs[0]->_contents) return;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const bool fresh = !_colorTex->_depthBuf;
+    if (fresh) {
+        const size_t bytes = pectin_metal_raster_depth_bytes(_colorTex->_width, _colorTex->_height);
+        if (!bytes) return;
+        _colorTex->_depthBuf = (float *)malloc(bytes);
+        if (!_colorTex->_depthBuf) return;
+        _colorTex->_depthBufBytes = bytes;
+    }
+    const PectinBytes vertices = pectin_bound_bytes(_vbufs[0], _voffs[0]);
+    const PectinBytes lighting = _vertexData[1].length
+        ? (PectinBytes){pectin_inline_bytes(&_vertexData[1]), _vertexData[1].length}
+        : pectin_bound_bytes(_vbufs[1], _voffs[1]);
+    const PectinRasterTarget target = {
+        _colorTex->_contents, _colorTex->_bytesLen, _colorTex->_depthBuf, _colorTex->_depthBufBytes,
+        _colorTex->_width, _colorTex->_height, _colorTex->_pitch >> 2
+    };
+    const PectinRasterDraw draw = {
+        vertices.base, vertices.bytes, lighting.base, lighting.bytes,
+        vstart, vcount, !!_cullBack, _vertexData[1].length || _vbufs[1], fresh
+    };
+    pectin_metal_raster_draw(target, draw);
+#else
     if (!_colorTex->_depthBuf) {
         _colorTex->_depthBuf = (float *)malloc((size_t)W * (size_t)H * sizeof(float));
         if (!_colorTex->_depthBuf) return;
@@ -10338,6 +10366,7 @@ static int gPectinPresentSeq = 0;
     for (NSUInteger i = vstart; i + 2 < vstart + vcount; i += 3) {
         pectin_triangle((PectinCanvas){fb, _colorTex->_depthBuf, W, H, stridePx}, verts + i, u, _cullBack);
     }
+#endif
 }
 - (void)drawPrimitives:(NSUInteger)primType vertexStart:(NSUInteger)vstart vertexCount:(NSUInteger)vcount instanceCount:(NSUInteger)icount {
     (void)icount; [self drawPrimitives:primType vertexStart:vstart vertexCount:vcount];
@@ -13366,10 +13395,15 @@ static int gPectinCommitLog = 0;
                 tex->_srcKind |= 8;
                 NSUInteger loadAct = start->load;
                 MTLClearColor cc = start->clear;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+                uint32_t bgra = pectin_metal_raster_clear((float)cc.red, (float)cc.green,
+                                                          (float)cc.blue, (float)cc.alpha);
+#else
                 uint32_t bgra = ((uint32_t)(clamp01((float)cc.alpha) * 255.0f) << 24) |
                                 ((uint32_t)(clamp01((float)cc.red)   * 255.0f) << 16) |
                                 ((uint32_t)(clamp01((float)cc.green) * 255.0f) << 8)  |
                                 ((uint32_t)(clamp01((float)cc.blue)  * 255.0f));
+#endif
                 NSUInteger bpp = pectin_bpp(tex->_pixelFormat);
                 /* Client 3D Metal apps (PECTIN_METAL_APP): open a real batched Hardware V3D 7.1.7 3D pass! */
                 static int sMetalApp = -1;

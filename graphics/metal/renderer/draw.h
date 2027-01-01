@@ -10,6 +10,7 @@ typedef struct {
     uint8_t stride, count, offset[4], components[4];
 } PectinVertexLayout;
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static const PectinVertexLayout pectin_quad = {
     sizeof(PectinQuadVertex), 3,
     { offsetof(PectinQuadVertex, x), offsetof(PectinQuadVertex, u), offsetof(PectinQuadVertex, r) },
@@ -21,6 +22,7 @@ static const PectinVertexLayout pectin_mesh = {
       offsetof(PectinMeshVertex, r), offsetof(PectinMeshVertex, u) },
     { 3, 3, 4, 2 }
 };
+#endif
 
 typedef struct {
     const uint32_t *constants;
@@ -37,6 +39,9 @@ typedef struct {
     int blend;  // 0 opaque, 1 premultiplied, 2 straight
 } PectinDraw;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../../crates/graphics-metal/native/fixed_draw.h"
+#else
 // Return the CPU view and the GPU address of the same aligned allocation.
 // A failed request still consumes any alignment padding in the stream.
 static inline uint8_t *pectin_indirect(PectinRenderer *ctx, uint32_t alignment,
@@ -98,10 +103,24 @@ static inline void pectin_attributes(uint8_t *out, const PectinDraw *draw,
         out += V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD_length;
     }
 }
+#endif
 
 static inline bool pectin_shader_state(PectinRenderer *ctx, const PectinDraw *draw, uint32_t *gpu) {
     const PectinPipeline *p = &pectin_pipelines[draw->pipe];
     const PectinProgram *cs = &p->coordinate, *vs = &p->vertex, *fs = &p->fragment;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    PectinFixedStream stream = pectin_fixed_stream(ctx);
+    const PectinFixedRange ranges[3] = {
+        pectin_fixed_range(cs), pectin_fixed_range(vs), pectin_fixed_range(fs)
+    };
+    const PectinFixedState statePlan = pectin_metal_fixed_state(
+        &stream, pectin_fixed_bindings(ctx, &draw->bindings), &ranges, draw->layout, draw->vertex);
+    ctx->pass.indirect_bytes = stream.used;
+    if (!statePlan.record.valid) return false;
+    *gpu = statePlan.record.address;
+    uint8_t *out = ctx->indirect.cpu + statePlan.record.start;
+    const uint32_t coord = statePlan.uniforms[0], vertex = statePlan.uniforms[1], fragment = statePlan.uniforms[2];
+#else
     const uint32_t coord = pectin_uniforms(ctx, cs, &draw->bindings);
     const uint32_t vertex = pectin_uniforms(ctx, vs, &draw->bindings);
     const uint32_t fragment = pectin_uniforms(ctx, fs, &draw->bindings);
@@ -111,6 +130,7 @@ static inline bool pectin_shader_state(PectinRenderer *ctx, const PectinDraw *dr
                           V3D71_GL_SHADER_STATE_ATTRIBUTE_RECORD_length * draw->layout->count;
     uint8_t *out = pectin_indirect(ctx, 32, size, gpu);
     if (!out) return false;
+#endif
     // On 7.1.10 the old implicit-varying bit inserts a primitive ID,
     // shifting each interpolated color and texture coordinate by one.
     _Static_assert(V3D71_GL_SHADER_STATE_RECORD_length == V3D71_GL_SHADER_STATE_RECORD_DRAW_INDEX_length,
@@ -152,10 +172,15 @@ static inline bool pectin_shader_state(PectinRenderer *ctx, const PectinDraw *dr
     else
         PECTIN_ENCODE_STATE(V3D71_GL_SHADER_STATE_RECORD);
 #undef PECTIN_ENCODE_STATE
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    pectin_fixed_attributes(out + V3D71_GL_SHADER_STATE_RECORD_length, draw, p, &statePlan);
+#else
     pectin_attributes(out + V3D71_GL_SHADER_STATE_RECORD_length, draw, p);
+#endif
     return true;
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static inline void pectin_raster_state(PectinCommandStream *commands, const PectinDraw *draw) {
     PECTIN_PACKET(commands, CFG_BITS,
         .enable_forward_facing_primitive = true,
@@ -199,3 +224,4 @@ static inline int pectin_draw(PectinRenderer *ctx, PectinDraw draw) {
     ctx->pass.draws++;
     return 1;
 }
+#endif

@@ -26,6 +26,8 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 mod attachment;
 mod attachment_ffi;
+mod bitmap;
+mod bitmap_ffi;
 mod blur;
 mod blur_ffi;
 mod capabilities;
@@ -41,6 +43,8 @@ mod draw;
 mod draw_ffi;
 mod encoder;
 mod encoder_ffi;
+mod fixed_draw;
+mod fixed_draw_ffi;
 mod fragment;
 mod heap;
 mod heap_ffi;
@@ -55,6 +59,10 @@ mod metallib;
 mod metallib_ffi;
 mod pipeline;
 mod pipeline_ffi;
+mod pixels;
+mod pixels_ffi;
+mod raster;
+mod raster_ffi;
 mod recording;
 mod recording_ffi;
 mod sampling;
