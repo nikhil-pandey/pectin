@@ -210,28 +210,23 @@ impl Renderer<'_> {
             cc.arg("-I").arg(path);
         }
         // lld cannot synthesize the Objective-C class selector stubs.
-        cc.args([
-            "-O2",
-            "-fno-stack-protector",
-            "-fno-builtin",
-            "-DPECTIN_RUST_V3D_GRID",
-        ])
-        .arg(format!("-DPECTIN_GRAPHICS_DIAGNOSTICS={diagnostics}"))
-        .args([
-            "-fobjc-runtime=macosx-15.0",
-            "-fno-objc-arc",
-            "-fobjc-weak",
-            "-fno-objc-msgsend-selector-stubs",
-            "-fno-objc-msgsend-class-selector-stubs",
-        ])
-        .arg("-I")
-        .arg(graphics.join("compositor"))
-        .arg("-I")
-        .arg(graphics.join("compiler"))
-        .arg("-c")
-        .arg(metal.join("device.m"))
-        .arg("-o")
-        .arg(object);
+        cc.args(["-O2", "-fno-stack-protector", "-fno-builtin"])
+            .arg(format!("-DPECTIN_GRAPHICS_DIAGNOSTICS={diagnostics}"))
+            .args([
+                "-fobjc-runtime=macosx-15.0",
+                "-fno-objc-arc",
+                "-fobjc-weak",
+                "-fno-objc-msgsend-selector-stubs",
+                "-fno-objc-msgsend-class-selector-stubs",
+            ])
+            .arg("-I")
+            .arg(graphics.join("compositor"))
+            .arg("-I")
+            .arg(graphics.join("compiler"))
+            .arg("-c")
+            .arg(metal.join("device.m"))
+            .arg("-o")
+            .arg(object);
         run(&mut cc)
     }
 

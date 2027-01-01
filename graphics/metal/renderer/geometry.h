@@ -1,6 +1,22 @@
 #pragma once
 #include "draw.h"
 
+typedef struct {
+    float x, y, width, height;
+    float u0, v0, u1, v1;
+    float r, g, b, a;
+} PectinQuad;
+
+typedef struct {
+    const void *data;
+    size_t bytes, offset;
+} PectinSpan;
+
+typedef enum { PECTIN_STAGED, PECTIN_NO_SPACE, PECTIN_INVALID_MESH } PectinStage;
+
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../../crates/graphics-metal/native/fixed_geometry.h"
+#else
 // A pass has a bounded synchronization list in addition to its own
 // command, indirect, dynamic vertex and destination buffers.
 static inline void pectin_reference(PectinRenderer *ctx, uint32_t handle) {
@@ -20,12 +36,6 @@ static inline void *pectin_vertices(PectinRenderer *ctx, size_t count, size_t st
     ctx->pass.vertex_bytes += (uint32_t)(count * stride);
     return ctx->vertices.cpu + start;
 }
-
-typedef struct {
-    float x, y, width, height;
-    float u0, v0, u1, v1;
-    float r, g, b, a;
-} PectinQuad;
 
 static inline bool pectin_draw_quad(PectinRenderer *ctx, int pipe, PectinQuad q,
                                      PectinBindings bindings, uint32_t handle, int blend) {
@@ -48,11 +58,6 @@ static inline bool pectin_draw_quad(PectinRenderer *ctx, int pipe, PectinQuad q,
     });
 }
 
-typedef struct {
-    const void *data;
-    size_t bytes, offset;
-} PectinSpan;
-
 static inline const uint8_t *pectin_element(PectinSpan span, size_t index, size_t stride) {
     if (!span.data || span.offset > span.bytes || index >= (span.bytes - span.offset) / stride)
         return NULL;
@@ -61,8 +66,6 @@ static inline const uint8_t *pectin_element(PectinSpan span, size_t index, size_
 
 // The compact layout contains ten floats, ending immediately before UV.
 // Indices can refer to either layout. Expand to one packed triangle stream.
-typedef enum { PECTIN_STAGED, PECTIN_NO_SPACE, PECTIN_INVALID_MESH } PectinStage;
-
 static inline PectinStage pectin_stage_mesh(PectinRenderer *ctx, PectinSpan vertices, bool with_uv,
                                       size_t first, size_t count, PectinSpan indices,
                                       unsigned index_width, uint32_t *address) {
@@ -110,3 +113,4 @@ static inline void pectin_draw_mesh(PectinRenderer *ctx, uint32_t address, uint3
         .cull = cull, .depth = true, .write_depth = true,
     });
 }
+#endif

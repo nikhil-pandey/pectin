@@ -2,9 +2,10 @@
 //! Translated from the V3D 7.1 encoder in graphics/v3d/mfv3d_job.c.
 //! Mesa 26.3.2 adaptations are covered by third_party/licenses/mesa.txt.
 
-use super::{Surface, blocks};
+use super::Surface;
 use crate::abi::{Buffer, Device, MAX_JOB_BOS, SubmitCl};
 use core::mem::{align_of, offset_of, size_of};
+pub(crate) use pectin_graphics_layout::Grid;
 
 pub(crate) const LOAD: u32 = 1;
 
@@ -15,39 +16,6 @@ pub(crate) struct Rect {
     pub(super) y0: i32,
     pub(super) x1: i32,
     pub(super) y1: i32,
-}
-
-#[repr(C)]
-pub(crate) struct Grid {
-    pub(super) width: u32,
-    pub(super) height: u32,
-    pub(super) columns: u32,
-    pub(super) rows: u32,
-}
-
-impl Grid {
-    // graphics/v3d/grid.h at 78de17a. V3D 7.1 frame coordinates are byte-sized.
-    // Try a square, then grow the height before increasing the width.
-    pub(crate) fn new(x: u32, y: u32, budget: u32) -> Self {
-        let mut width = 1;
-        loop {
-            let columns = blocks(x, width);
-            if columns <= 255 {
-                for height in [width, width + 1] {
-                    let rows = blocks(y, height);
-                    if rows <= 255 && columns * rows <= budget {
-                        return Self {
-                            width,
-                            height,
-                            columns,
-                            rows,
-                        };
-                    }
-                }
-            }
-            width += 1;
-        }
-    }
 }
 
 #[repr(C)]

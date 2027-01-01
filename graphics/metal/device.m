@@ -10250,6 +10250,21 @@ static int gPectinPresentSeq = 0;
     } else if (action == PECTIN_FILL_LAYER) {
         uint32_t fillBgra = 0xFF000000u;
         if (fragment.first.base && fragment.first.bytes >= 16) (void)pectin_layer_color(fragment.first, &fillBgra);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+        const PectinDesktopSolid fill = pectin_metal_desktop_solid(
+            destination, (PectinClip){clipX0, clipY0, clipX1, clipY1}, fillBgra);
+        const PectinLayer area = fill.area;
+        if (area.width && area.height) {
+            if (_wsHwPassActive && gDev.hwCtx.pass.active) {
+                pectin_clip(&gDev.hwCtx, area.x, area.y, area.width, area.height);
+                const PectinQuad quad = {area.x, area.y, area.width, area.height, 0, 0, 1, 1,
+                                         fill.rgba[0], fill.rgba[1], fill.rgba[2], fill.rgba[3]};
+                pectin_draw_quad(&gDev.hwCtx, PECTIN_QUAD_SOLID, quad, (PectinBindings){0}, 0, 0);
+            } else {
+                fill_texture(_colorTex, area.x, area.y, area.width, area.height, fillBgra, NO);
+            }
+        }
+#else
         NSUInteger fx0 = dx > clipX0 ? dx : clipX0;
         NSUInteger fy0 = dy > clipY0 ? dy : clipY0;
         NSUInteger fx1 = (dx + dw) < clipX1 ? (dx + dw) : clipX1;
@@ -10268,6 +10283,7 @@ static int gPectinPresentSeq = 0;
                 fill_texture(_colorTex, fx0, fy0, fx1 - fx0, fy1 - fy0, fillBgra, NO);
             }
         }
+#endif
     }
     if (srcRetained && src) [src release];
 }

@@ -4,6 +4,7 @@
     reason = "native/fixed_draw.h exports and borrowed shader memory"
 )]
 
+use crate::fixed_compute::{Compute, Dispatch};
 use crate::fixed_draw::{Allocation, Draw, Layout, Packets, State, Stream, Uniform};
 use core::{mem::offset_of, slice};
 
@@ -26,6 +27,12 @@ struct Bindings {
 }
 
 const _: () = {
+    assert!(size_of::<Dispatch>() == 16 && align_of::<Dispatch>() == 4);
+    assert!(offset_of!(Dispatch, base) == 0 && offset_of!(Dispatch, groups) == 4);
+    assert!(offset_of!(Dispatch, offset) == 8 && offset_of!(Dispatch, threads) == 10);
+    assert!(offset_of!(Dispatch, single_segment) == 11 && offset_of!(Dispatch, saxpy) == 12);
+    assert!(size_of::<Compute>() == 36 && align_of::<Compute>() == 4);
+    assert!(offset_of!(Compute, cfg) == 0 && offset_of!(Compute, inputs) == 32);
     assert!(size_of::<Layout>() == 10 && align_of::<Layout>() == 1);
     assert!(offset_of!(Layout, stride) == 0 && offset_of!(Layout, count) == 1);
     assert!(offset_of!(Layout, offsets) == 2 && offset_of!(Layout, components) == 6);
@@ -105,21 +112,26 @@ impl Bindings {
 }
 
 /// # Safety
-/// Lend an exclusive initialized stream cursor until return.
-// SAFETY: Unique native/fixed_draw.h allocation entry. No mapping is accessed.
+/// Supply the generated uniform table, readable selected constants when present
+/// and writable indirect storage as specified in native/fixed_draw.h.
+// SAFETY: Unique fixed compute entry. The renderer owns all mappings.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_fixed_indirect(
-    stream: &mut Stream,
-    alignment: u32,
-    bytes: u32,
-) -> Allocation {
-    stream.allocate(alignment, bytes)
+unsafe extern "C" fn pectin_metal_fixed_compute(
+    stream: Stream,
+    bindings: Bindings,
+    range: Range,
+    dispatch: Dispatch,
+) -> Compute {
+    dispatch.plan(stream, |cursor| {
+        // SAFETY: The caller lends the stream for this synchronous dispatch.
+        unsafe { bindings.write(cursor, range) }
+    })
 }
 
 /// # Safety
-/// Supply the generated uniform table, readable selected constants when present
-/// and writable indirect storage as specified in native/fixed_draw.h.
-// SAFETY: Unique compute program entry. The renderer owns all mappings.
+/// Supply a writable cursor and the same uniform storage as for a dispatch.
+// SAFETY: Only the comparison fixture inspects a single uniform allocation.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_fixed_uniforms(
     stream: &mut Stream,
@@ -132,7 +144,7 @@ unsafe extern "C" fn pectin_metal_fixed_uniforms(
 
 /// # Safety
 /// Lend three initialized program ranges and one layout. Supply the same
-/// storage as pectin_metal_fixed_uniforms for all three programs.
+/// storage as pectin_metal_fixed_compute for all three programs.
 // SAFETY: Unique native/fixed_draw.h record entry. No storage is retained.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_fixed_state(

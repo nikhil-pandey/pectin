@@ -31,6 +31,7 @@ DEVICE_SRCS = [
     "src/copy_ffi.rs",
     "src/descriptor.rs",
     "src/desktop.rs",
+    "src/desktop/pass.rs",
     "src/desktop_ffi.rs",
     "src/device.rs",
     "src/display.rs",
@@ -40,8 +41,15 @@ DEVICE_SRCS = [
     "src/encoder.rs",
     "src/encoder_ffi.rs",
     "src/encoder_ffi/reflection.rs",
+    "src/fixed_compute.rs",
     "src/fixed_draw.rs",
     "src/fixed_draw_ffi.rs",
+    "src/fixed_geometry.rs",
+    "src/fixed_geometry_ffi.rs",
+    "src/fixed_pass.rs",
+    "src/fixed_pass_ffi.rs",
+    "src/fixed_texture.rs",
+    "src/fixed_texture_ffi.rs",
     "src/fragment.rs",
     "src/heap.rs",
     "src/heap_ffi.rs",
@@ -115,7 +123,7 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The argument, fragment, vertex and transfer fixtures inspect individual operations directly.
+# Comparison workloads inspect selected operations that have no native production caller.
 rust_static_library(
     name = "comparison",
     testonly = True,

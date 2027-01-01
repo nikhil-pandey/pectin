@@ -23,6 +23,42 @@ pub fn blocks(size: u32, unit: u32) -> u32 {
     size.wrapping_add(unit - 1) / unit
 }
 
+/// Byte-sized V3D 7.1 supertile coordinates for the fixed renderer and V3D jobs.
+/// Moved from graphics-v3d/src/job/render.rs at ae766158.
+#[repr(C)]
+pub struct Grid {
+    pub width: u32,
+    pub height: u32,
+    pub columns: u32,
+    pub rows: u32,
+}
+
+impl Grid {
+    // graphics/v3d/grid.h at 78de17a. V3D 7.1 frame coordinates are byte-sized.
+    // Try a square, then grow the height before increasing the width.
+    /// Use a nonzero supertile budget and the tile dimensions of a verified target.
+    pub fn new(x: u32, y: u32, budget: u32) -> Self {
+        let mut width = 1;
+        loop {
+            let columns = blocks(x, width);
+            if columns <= 255 {
+                for height in [width, width + 1] {
+                    let rows = blocks(y, height);
+                    if rows <= 255 && columns * rows <= budget {
+                        return Self {
+                            width,
+                            height,
+                            columns,
+                            rows,
+                        };
+                    }
+                }
+            }
+            width += 1;
+        }
+    }
+}
+
 pub fn align(size: u32, unit: u32) -> u32 {
     blocks(size, unit) * unit
 }

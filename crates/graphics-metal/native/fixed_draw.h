@@ -101,8 +101,6 @@ _Static_assert(sizeof(PectinFixedPackets) == 7 && _Alignof(PectinFixedPackets) =
 // Lend the exclusive stream cursor and mapping for each call. Keep the
 // generated table, selected inline words and vertex layout readable until
 // return. The program determines which words of non-null constants exist.
-PectinFixedAllocation pectin_metal_fixed_indirect(PectinFixedStream *, uint32_t alignment, uint32_t bytes);
-uint32_t pectin_metal_fixed_uniforms(PectinFixedStream *, PectinFixedBindings, PectinFixedRange);
 PectinFixedState pectin_metal_fixed_state(PectinFixedStream *, PectinFixedBindings,
                                           const PectinFixedRange (*)[3], const PectinVertexLayout *, uint32_t vertex);
 PectinFixedPackets pectin_metal_fixed_packets(PectinFixedDraw);
@@ -123,15 +121,8 @@ static inline PectinFixedBindings pectin_fixed_bindings(const PectinRenderer *ct
     };
 }
 
-static inline uint8_t *pectin_indirect(PectinRenderer *ctx, uint32_t alignment, uint32_t bytes, uint32_t *address) {
-    PectinFixedStream stream = pectin_fixed_stream(ctx);
-    const PectinFixedAllocation block = pectin_metal_fixed_indirect(&stream, alignment, bytes);
-    ctx->pass.indirect_bytes = stream.used;
-    if (!block.valid) return NULL;
-    *address = block.address;
-    return ctx->indirect.cpu + block.start;
-}
-
+#ifdef PECTIN_METAL_PASS_COMPARISON
+uint32_t pectin_metal_fixed_uniforms(PectinFixedStream *, PectinFixedBindings, PectinFixedRange);
 static inline uint32_t pectin_uniforms(PectinRenderer *ctx, const PectinProgram *shader,
                                        const PectinBindings *bindings) {
     PectinFixedStream stream = pectin_fixed_stream(ctx);
@@ -140,6 +131,7 @@ static inline uint32_t pectin_uniforms(PectinRenderer *ctx, const PectinProgram 
     ctx->pass.indirect_bytes = stream.used;
     return gpu;
 }
+#endif
 
 static inline void pectin_fixed_attributes(uint8_t *out, const PectinDraw *draw,
                                            const PectinPipeline *pipe, const PectinFixedState *plan) {

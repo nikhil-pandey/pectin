@@ -3,6 +3,9 @@
 #include "packets.h"
 
 #include "../../v3d/grid.h"
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../../crates/graphics-metal/native/fixed_pass.h"
+#endif
 
 // The fixed-function pipeline uses one raster target and 64x64 tiles.
 // The generic tile list occupies the first 256 bytes of the render BO.
@@ -20,12 +23,21 @@ static inline uint32_t pectin_stream_end(const PectinCommandStream *s) {
 
 static inline void pectin_clip(PectinRenderer *ctx, uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
     if (!ctx || !ctx->pass.active) return;
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinFixedWindow window = pectin_metal_fixed_clip(ctx->pass.target, (PectinFixedWindow){x, y, w, h});
+    PECTIN_PACKET(&ctx->pass.binning, CLIP_WINDOW,
+        .clip_window_left_pixel_coordinate = window.x,
+        .clip_window_bottom_pixel_coordinate = window.y,
+        .clip_window_width_in_pixels = window.width,
+        .clip_window_height_in_pixels = window.height);
+#else
     if (x >= ctx->pass.target.width || y >= ctx->pass.target.height) x = y = w = h = 0;
     PECTIN_PACKET(&ctx->pass.binning, CLIP_WINDOW,
         .clip_window_left_pixel_coordinate = x,
         .clip_window_bottom_pixel_coordinate = y,
         .clip_window_width_in_pixels = w > ctx->pass.target.width - x ? ctx->pass.target.width - x : w,
         .clip_window_height_in_pixels = h > ctx->pass.target.height - y ? ctx->pass.target.height - y : h);
+#endif
 }
 
 static inline void pectin_binning(PectinRenderer *ctx) {
@@ -52,6 +64,7 @@ static inline void pectin_binning(PectinRenderer *ctx) {
     PECTIN_PACKET(s, VIEWPORT_OFFSET, .fine_x = pectin_half_width(ctx), .fine_y = pectin_half_height(ctx));
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 // V3D 7.1 common target dimensions are 16 bits. Raster tile load/store
 // packets encode a 20-bit byte stride and a 32-bit GPU address.
 static inline bool pectin_valid_target(PectinRenderTarget t) {
@@ -65,6 +78,7 @@ static inline bool pectin_same_storage(PectinRenderTarget a, PectinRenderTarget 
     return a.address == b.address && a.handle == b.handle &&
            a.width == b.width && a.height == b.height && a.pitch == b.pitch;
 }
+#endif
 
 static inline bool pectin_begin_pass(PectinRenderer *ctx, PectinRenderTarget target) {
     if (!ctx || !ctx->initialized || !pectin_valid_target(target)) return false;
@@ -131,9 +145,15 @@ static inline void pectin_prime_tile(PectinCommandStream *s, bool clear) {
 
 static inline void pectin_render_list(PectinRenderer *ctx) {
     const uint32_t tile_end = pectin_tile_list(ctx);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    const PectinFixedTiles tiles = pectin_metal_fixed_tiles(ctx->pass.target);
+    const uint32_t x = tiles.columns, y = tiles.rows;
+    const PectinGrid grid = tiles.grid;
+#else
     const uint32_t x = (ctx->pass.target.width + 63) / 64;
     const uint32_t y = (ctx->pass.target.height + 63) / 64;
     const PectinGrid grid = pectin_grid(x, y, 256);
+#endif
     PectinCommandStream *s = &ctx->pass.rendering;
     *s = pectin_stream(ctx->rendering, PECTIN_RENDER_OFFSET);
     pectin_target(s, ctx);
@@ -158,6 +178,9 @@ static inline void pectin_render_list(PectinRenderer *ctx) {
 static inline PectinClBatch pectin_batch(PectinRenderer *ctx) {
     PECTIN_PACKET(&ctx->pass.binning, FLUSH);
     pectin_render_list(ctx);
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+    return pectin_fixed_batch(ctx);
+#else
     PectinClBatch batch = {
         .cl = {
             .rcl_start = ctx->pass.rendering.gpuBase, .rcl_end = pectin_stream_end(&ctx->pass.rendering),
@@ -181,6 +204,7 @@ static inline PectinClBatch pectin_batch(PectinRenderer *ctx) {
     for (unsigned i = 0; i < ctx->pass.dependency_count && batch.pre_sync_count < limit; i++)
         batch.pre_sync_handles[batch.pre_sync_count++] = ctx->pass.dependencies[i];
     return batch;
+#endif
 }
 
 static inline int pectin_end_pass(PectinRenderer *ctx, uint64_t *duration) {

@@ -2,6 +2,8 @@
 //! and desktop_gpu.h at d5eb7eab. Shader names and cutoffs describe those draws.
 #![forbid(unsafe_code)]
 
+pub(crate) mod pass;
+
 pub(crate) fn screen(width: usize, height: usize) -> bool {
     width >= 1024 && height >= 700
 }

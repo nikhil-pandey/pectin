@@ -42,11 +42,12 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     -DPECTIN_RUST_COMPOSITOR_DAMAGE "$root/tests/graphics/test_damage.c" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o damage_rust
 ./damage_rust
-# Isolate the plug-in's grid with the original desktop input planner. The
-# device archive exercises the Rust planner separately below.
+# Exercise the shared grid with the original pass and desktop input planner.
+# Its standalone C entry is confined to the V3D comparison backend.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_V3D_GRID -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" \
-    "$root/tests/graphics/test_draw.c" libmfv3d_standalone.a -o draw_grid_rust
+    "$root/tests/graphics/test_draw.c" bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+    -o draw_grid_rust
 ./draw_grid_rust
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
     -Wl,-dead_strip "$compiler_comparison" -o texture_access
@@ -78,8 +79,8 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 # Geometry reads a single record and its point diameter. The integral
 # fixture uses the device table builder. The display fixture replaces IOKit
 # with the same changing framebuffer snapshots in both implementations.
-# Layer selection, placement, desktop actions and GPU quad inputs share the
-# existing C callers for the original and Rust implementations.
+# The existing C workloads also cover desktop layers, pixel conversions,
+# clipped blits, rasterization, fixed draws and pass resources in both modes.
 bazel-bin/crates/graphics-metal/device_unit
 for name in arguments geometry integral display layers desktop draw resources pixels blit raster; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
@@ -90,6 +91,8 @@ for name in arguments geometry integral display layers desktop draw resources pi
         encoder=(-DPECTIN_METAL_ARGUMENT_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     elif [[ $name == pixels || $name == blit || $name == raster ]]; then
         encoder=(-DPECTIN_METAL_PIXEL_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
+    elif [[ $name == draw || $name == resources ]]; then
+        encoder=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     elif [[ $name == geometry ]]; then
         encoder=(-DPECTIN_METAL_VERTEX_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
     fi

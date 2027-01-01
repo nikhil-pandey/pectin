@@ -3,14 +3,15 @@
 use crate::abi::{Buffer, Device, SubmitCl};
 use crate::device_ffi::{record_sync, release_buffer};
 use crate::job::Surface;
-use crate::job::render::{DepthTarget, Grid, Job, Pool, Rect, Sync};
+use crate::job::render::{DepthTarget, Job, Pool, Rect, Sync};
 use core::ptr::null_mut;
 
-// SAFETY: Sole external definition for graphics/v3d/grid.h. Metal passes a
-// budget of 256 and the comparison workload also uses the job limit of 255.
+// SAFETY: Only the job and fixed draw comparisons call graphics/v3d/grid.h.
+// Both production encoders use the layout crate directly.
+#[cfg(any(test, feature = "compositor-test"))]
 #[unsafe(no_mangle)]
-extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> Grid {
-    Grid::new(x, y, budget)
+extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> pectin_graphics_layout::Grid {
+    pectin_graphics_layout::Grid::new(x, y, budget)
 }
 
 /// # Safety

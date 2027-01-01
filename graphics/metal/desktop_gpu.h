@@ -84,6 +84,9 @@ static inline void pectin_desktop_flush(PectinDesktopPass *pass) {
     pass->active = false;
 }
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../crates/graphics-metal/native/desktop_pass.h"
+#else
 static inline bool pectin_desktop_draw(PectinDesktopPass *pass, PectinBitmap target,
                                        uint32_t dst, uint32_t target_handle,
                                        const PectinDesktopInput *input, uint32_t src, uint32_t source_handle,
@@ -114,3 +117,4 @@ static inline bool pectin_desktop_draw(PectinDesktopPass *pass, PectinBitmap tar
     };
     return pectin_draw_quad(ctx, input->pipeline, quad, bindings, source_handle, !full || ctx->pass.draws);
 }
+#endif

@@ -15,6 +15,9 @@ typedef struct {
     uint32_t base, bytes;
 } PectinSurface;
 
+#ifndef PECTIN_METAL_RENDER_REFERENCE
+#include "../../../crates/graphics-metal/native/fixed_texture.h"
+#else
 static inline PectinTexture pectin_texture(uint32_t width, uint32_t height, uint32_t level) {
     const uint32_t rows = (height + 7) / 8;
     return (PectinTexture){ width, height, level, rows, rows % 16 == 0 };
@@ -66,6 +69,7 @@ static inline PectinTfuJob pectin_transfer(PectinTexture t, uint32_t source,
                ((t.last_level & 15) << V3D71_TFU_IOC_NUMMM_SHIFT),
     };
 }
+#endif
 
 static inline bool pectin_upload_texture(mach_port_t connection, PectinTexture t,
                                           uint32_t source, uint32_t destination, uint32_t pitch) {
@@ -77,6 +81,7 @@ static inline bool pectin_upload_texture(mach_port_t connection, PectinTexture t
                                &elapsed, &count, NULL, NULL) == KERN_SUCCESS;
 }
 
+#ifdef PECTIN_METAL_RENDER_REFERENCE
 static inline bool pectin_sampler(PectinRenderer *ctx, PectinTexture t, uint32_t source,
                                    bool bgra, bool linear, bool clamp, uint32_t *image, uint32_t *filter) {
     if (!ctx || !source || !t.width || !t.height) return false;
@@ -106,3 +111,4 @@ static inline bool pectin_sampler(PectinRenderer *ctx, PectinTexture t, uint32_t
     *filter = address + 32;
     return true;
 }
+#endif
