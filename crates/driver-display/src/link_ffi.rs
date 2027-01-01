@@ -2,14 +2,32 @@
 //! Synchronous link synthesis ABI declared by native/link_policy.hpp and native/sink.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::link::phy::{self, Lane};
 use crate::link::sink::{Phase, State, Step};
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
 
+#[repr(C)]
+pub struct Phy {
+    phy: *const c_void,
+    rate: *const c_void,
+    write: unsafe extern "C" fn(*const c_void, u32, u32),
+    read: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
+    delay_us: extern "C" fn(u32),
+    sleep_ms: extern "C" fn(u32),
+}
+
 const _: () = {
+    assert!(size_of::<Lane>() == 8 && align_of::<Lane>() == 4);
+    assert!(offset_of!(Lane, data) == 0 && offset_of!(Lane, clock) == 4);
+    assert!(size_of::<Phy>() == 48 && align_of::<Phy>() == 8);
+    assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
+    assert!(offset_of!(Phy, write) == 16 && offset_of!(Phy, read) == 24);
+    assert!(offset_of!(Phy, delay_us) == 32 && offset_of!(Phy, sleep_ms) == 40);
     assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
     assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
@@ -63,6 +81,51 @@ const _: () = {
     assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
 };
+
+impl phy::Bus for Phy {
+    fn write_phy(&self, offset: u32, value: u32) {
+        // SAFETY: The locked transmitter owns the mapped PHY. The fixed
+        // program checks every aligned offset against the aperture at build time.
+        unsafe { (self.write)(self.phy, offset, value) }
+    }
+
+    fn write_rate(&self, offset: u32, value: u32) {
+        // SAFETY: Only startup writes the checked rate-manager word.
+        unsafe { (self.write)(self.rate, offset, value) }
+    }
+
+    fn read_phy(&self, offset: u32) -> Option<u32> {
+        let mut word = 0;
+        // SAFETY: The adapter checks mapping validity before the pulse read
+        // and writes only this local word before returning synchronously.
+        unsafe { (self.read)(self.phy, offset, &mut word) }.then_some(word)
+    }
+
+    fn delay_us(&self, us: u32) {
+        (self.delay_us)(us)
+    }
+
+    fn sleep_ms(&self, ms: u32) {
+        (self.sleep_ms)(ms)
+    }
+}
+
+/// # Safety
+/// Hold the HDMI lock across this call. Supply the live PHY mapping and, for
+/// a non-null plan, the rate-manager mapping. The callbacks must be synchronous,
+/// non-reentrant and non-unwinding. Lend immutable lane, PLL and plan data
+/// disjoint from the mapped regions until return.
+// SAFETY: hdmi_kms_bcm2712.cpp owns the regions and the static calibration
+// tables. The native callbacks never retain Rust storage.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_phy(
+    io: &Phy,
+    plan: Option<&Plan>,
+    lanes: &[Lane; 3],
+    pll: &[u32; 9],
+) -> bool {
+    phy::program(io, plan, lanes, pll)
+}
 
 /// # Safety
 /// Supply the initialized, exclusively held port state for this call. Resume

@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 namespace pectin {
+namespace hdmi_kms::calc { struct LaneDrive; }
 namespace timing_program { struct Request; struct Image; }
 namespace link_synthesis { struct Plan; }
 namespace avi_image { struct Image; }
@@ -24,7 +25,18 @@ struct Storage {
 struct Rates {
     uint32_t first, second, third;
 };
+struct Phy {
+    const void *phy, *rate;
+    void (*write)(const void *, uint32_t offset, uint32_t value) noexcept;
+    bool (*read)(const void *, uint32_t offset, uint32_t *value) noexcept;
+    void (*delay_us)(uint32_t) noexcept;
+    void (*sleep_ms)(uint32_t) noexcept;
+};
 
+static_assert(sizeof(Phy) == 48 && alignof(Phy) == 8);
+static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
+static_assert(offsetof(Phy, write) == 16 && offsetof(Phy, read) == 24);
+static_assert(offsetof(Phy, delay_us) == 32 && offsetof(Phy, sleep_ms) == 40);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -42,6 +54,10 @@ extern "C" {
 uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
+// Under the HDMI lock, pass a null plan for shutdown. The read callback
+// checks the PHY mapping immediately before sampling the pulse register.
+bool pectin_display_phy(const display_link::Phy*, const link_synthesis::Plan*,
+                        const hdmi_kms::calc::LaneDrive (*)[3], const uint32_t (*)[9]) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 uint32_t pectin_display_startup(uint32_t old, bool hpositive, bool vpositive) noexcept;

@@ -18,6 +18,7 @@
 #include "producer_stop.hpp"
 #include "receiver_gate.hpp"
 #ifdef PECTIN_RUST_DISPLAY
+#include "../../crates/driver-display/native/link_policy.hpp"
 #include "../../crates/driver-display/native/sink.hpp"
 #else
 #include "sink_handshake.hpp"
@@ -79,6 +80,41 @@ static_assert([] {
     return hits[0][0] == 2 && hits[0][1] == 2;
 }());
 
+#ifdef PECTIN_RUST_DISPLAY
+static_assert(static_program::valid(tx, link::enable) && static_program::valid(off, link::disable));
+static_assert(tx.a_bytes == 0x300 && tx.b_bytes == 0x80 && tx.max_total_us == 17'003);
+static_assert(hdmi_phy::reference == 0x2036 && hdmi_phy::post == 9);
+static_assert(sizeof(calc::LaneDrive) == 8 && alignof(calc::LaneDrive) == 4);
+static_assert(offsetof(calc::LaneDrive, data) == 0 && offsetof(calc::LaneDrive, clock) == 4);
+
+static bool run_phy(const MmioRegion& phy, const MmioRegion& rm,
+                    const transmit_values::Plan *plan) noexcept {
+    const display_link::Phy io{
+        &phy, &rm,
+        [](const void *region, uint32_t offset, uint32_t value) noexcept {
+            static_cast<const MmioRegion *>(region)->wr32(offset, value);
+        },
+        [](const void *region, uint32_t offset, uint32_t *value) noexcept {
+            const auto& mapping = *static_cast<const MmioRegion *>(region);
+            if (!mapping.valid()) return false;
+            *value = mapping.rd32(offset);
+            return true;
+        },
+        [](uint32_t us) noexcept { udelay(us); },
+        [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
+    };
+    return pectin_display_phy(&io, plan, &calc::kLaneProfiles, &link::pll);
+}
+
+static void power_down(const MmioRegion& phy) noexcept {
+    (void)run_phy(phy, phy, nullptr);
+}
+
+[[nodiscard]] static bool power_up(const MmioRegion& phy, const MmioRegion& rm,
+                                   const transmit_values::Plan& plan) noexcept {
+    return run_phy(phy, rm, &plan);
+}
+#else
 static void power_down(const MmioRegion& phy) noexcept {
     constexpr auto unused = [](uint32_t) {};
     (void)static_program::run<off, link::disable>(phy, phy, unused, unused);
@@ -95,6 +131,7 @@ static void power_down(const MmioRegion& phy) noexcept {
     payload[link::divider] = plan.divider_word;
     return static_program::run<tx, link::enable>(phy, rm, payload, udelay, kpi_IOSleep);
 }
+#endif
 
 } // namespace pectin::hdmi_kms::native
 
