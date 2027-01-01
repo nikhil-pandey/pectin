@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! BCM2712 HDMI transmitter sequence from drivers/display/phy_sequence.hpp and
 //! hdmi_kms_bcm2712.cpp at 1082000a. Both ports run under the shared HDMI lock.
+//! HDMI settings and register sequences retain Cam396's Project Malum credit.
+//! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 #![forbid(unsafe_code)]
 
 use super::Plan;

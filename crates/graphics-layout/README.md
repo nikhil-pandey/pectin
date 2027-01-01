@@ -11,6 +11,11 @@ It also supplies format sizes, render target blend support and the mip chain sha
 Block sizes are 1, 2, 4, 8 or 16 bytes. Each microtile holds 64 bytes. Rounding functions require a positive
 unit. Size queries use the original unsigned 32-bit rounding and wrapping rules.
 
+The [supertile calculation](src/lib.rs) moved from [V3D jobs](../graphics-v3d/src/job/render.rs) at
+`ae766158`. Both that encoder and the [fixed Metal pass](../graphics-metal/src/fixed_pass.rs) call
+`Grid::new` in Rust. Each dimension must fit the byte-sized frame coordinates. Try a square first,
+then one extra row before increasing width. Keep the V3D budget at 255 and the fixed pass at 256.
+
 The [Metal attachment planner](../graphics-metal/src/attachment.rs) and
 [compiler pixel formats](../graphics-compiler/src/texture/format.rs) use the same 49 Metal render target mappings.
 The planner checks tile-buffer resolve support against the V3D format. The compiler also uses the mapping for

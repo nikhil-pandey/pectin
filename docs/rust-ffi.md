@@ -5,37 +5,59 @@
 
 ## Current interfaces
 
-**December 31, 2026 · Linux ARM64 through `070139b0`.** Each of the six default and all-feature
+**January 1, 2027 · Linux ARM64 through `b6b5f222`.** Each of the six default and all-feature
 [LLVM scans](#checking-direct-calls-in-llvm-ir) covered 127 units from 56 packages. Linux ARM64, Darwin
 ARM64 and Darwin Intel yielded no direct Rust calls through C exports and no named Rust function passed
 to an indirect call in the checked patterns. Runtime registration and dispatch still need verification.
 
 ### Driver and firmware interfaces
 
-The 26 hosted archives and 26 freestanding archives each supply **503 names**. Each synthetic link
-selects **451** of them, with 639 direct branches to 450 functions and one data symbol. Both diagnostic
-settings agree. The synthetic driver excludes native Wi-Fi. The two Wi-Fi worker objects compiled
-separately with the Rust and comparison interfaces.
+At `891d052d` the 26 hosted archives and 26 freestanding archives each supply **504 names**.
+Each synthetic link selects **452** of them, with 641 direct branches to 451 functions and one data
+symbol. Both diagnostic settings agree. The synthetic driver excludes native Wi-Fi. The earlier
+separate Wi-Fi object checks still apply to the unchanged worker.
 
 | Owner | Change since `0eccb923` |
 | --- | --- |
+| [HDMI](../crates/driver-display/src/link_ffi.rs) | `pectin_display_phy` takes a plan for startup or no plan for shutdown. The four [native callbacks](../drivers/display/hdmi_kms_bcm2712.cpp) write, read, delay and sleep under the HDMI lock. |
 | [Power](../crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
 | [Mailbox](../crates/platform-mailbox/src/ffi.rs) | Display settings, MAC and serial operations replace `pectin_mailbox_frame`. The generic command export introduced at `57773330` was removed at `c13c7478`. |
 | [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Channel::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |
 | [Storage](../crates/driver-sdhci/src/ffi/card.rs) and [audio](../crates/driver-audio/src/ffi.rs) | Added `pectin_sdhci_hotplug` and `pectin_audio_{progress,watchdog_ms}`. The [NVMe wait](../crates/driver-nvme/src/queue.rs) is shared inside Rust. |
 | [Wi-Fi](../crates/driver-wifi/native/worker.hpp) | Five native worker operations cover join selection, failed attempts, wake intervals, scan matching and channels. These account for the difference between the archive and synthetic link deltas. |
 
-Neither link's 47 callback addresses yielded a path back to a Rust export. Across 47 native units,
+The address scan of the standard link found no route back to a Rust export from its 47 detected
+callbacks. Across 47 native units in each mode,
 the unoptimized scan found no candidate pair. The optimized scan retained the four
 [keystore metadata associations](#driver-callback-tables). Full Wi-Fi linkage is still pending.
 
 ### Renderer interfaces
 
+At `b6b5f222` the two production archives supply **305 project names**. Renderer objects use **285**
+on ARM64 and Intel, with diagnostics off and on. The same 20 [workload and DRM names](#earlier-checks-through-45229764)
+remain outside these links. All 189 Metal device names have native callers, including 186 with the
+`pectin_metal_` prefix, the two immutable vertex layouts and `pectin_valid_target`. Neither Rust
+archive imports a project symbol from the other. Each restricted inspection link exports only
+`_OBJC_CLASS_$_PectinV3DDevice`.
+
+| Operation | Native boundary | Direct Rust calls |
+| --- | --- | --- |
+| [Pixel access](../crates/graphics-metal/native/pixels.h) and [bitmaps](../crates/graphics-metal/native/bitmap.h) | Single rows and borrowed mappings | Texture choice and desktop composition share bounds, coverage, decoding and filtering. The sampling call no longer takes a C-computed texel width. |
+| [Compact triangles](../crates/graphics-metal/native/raster.h) | Color and depth capacities, input ranges and clear components | Per-triangle projection, lighting, interpolation and writes stay inside the device. |
+| [Draws](../crates/graphics-metal/native/fixed_draw.h), [geometry](../crates/graphics-metal/native/fixed_geometry.h), [compute](../crates/graphics-metal/native/fixed_compute.h) and [textures](../crates/graphics-metal/native/fixed_texture.h) | Mesa packing, resident tables, buffer mappings and IOKit | Geometry and sampling share the stream allocator. Draws and compute share the uniform writer. |
+| [Desktop](../crates/graphics-metal/native/desktop_pass.h) and [fixed passes](../crates/graphics-metal/native/fixed_pass.h) | Live pass state, command streams and batch submission | Desktop checks target identity in Rust. Metal and V3D both call [Grid::new](../crates/graphics-layout/src/lib.rs) directly. |
+
+The [device comparison archive](../crates/graphics-metal/BUILD.bazel) supplies 18 additional names.
+The 11 new ones cover four scalar conversions, three blit operations, projection, vertex reservation,
+uniform allocation and storage comparison. `pectin_metal_fixed_indirect` has no remaining caller.
+`pectin_grid` moved out of production and remains in the V3D comparison backend. The 30 possible
+callback paths and two unresolved selector names (`endEncoding` and `rvCommit`) still need live review.
+
 At `4f36c752` the two production graphics archives supplied 262 project names. Native objects used
 242, including 145 `pectin_metal_*` names after four [display](../crates/graphics-metal/native/display.h)
 and seven [IOSurface](../crates/graphics-metal/native/texture.h) operations moved to Rust.
 
-At `070139b0` the archives supply 273 names, with 253 used by the renderer and 156 under `pectin_metal_*`.
+At `070139b0` the archives supplied 273 names, with 253 used by the renderer and 156 under `pectin_metal_*`.
 The eleven new calls cover [sampling and ranking](../crates/graphics-metal/native/texture_choice.h),
 [colors, quads and placement](../crates/graphics-metal/native/layer.h) and
 [desktop selection and uniforms](../crates/graphics-metal/native/desktop.h). The screen, fill and

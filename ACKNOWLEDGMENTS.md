@@ -47,7 +47,12 @@ The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter
 translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
 model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt). The
 [Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
-[BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp).
+[BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)
+retains that credit for the [transmitter sequence](drivers/display/phy_sequence.hpp) at `1082000a`.
+The [fixed renderer ports](crates/graphics-metal/README.md#fixed-function-render-lists) retain the same
+credit for the layouts and GPU programs in [the original renderer](graphics/metal/renderer/) at `1082000a`
+and `ae766158`. The [supertile calculation](crates/graphics-layout/src/lib.rs) moved from the
+[V3D job encoder](crates/graphics-v3d/src/job/render.rs) at `ae766158` under the existing Mesa attribution.
 
 The [Rust HDMI audio planner](crates/driver-audio/src/format.rs) translates stream setup from
 [`hdmi_audio_bcm2712.cpp`](drivers/audio/hdmi_audio_bcm2712.cpp) and clock recovery from

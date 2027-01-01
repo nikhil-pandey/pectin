@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#desktop-layer-selection-and-placement)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering)
 
 ## Non-negotiable rules
 
@@ -44,11 +44,12 @@
 ### What's migrated
 
 The production build uses Rust across the original C map, driver policies, part of the Metal device and the
-boot image builder. Source builds use Rust for GPT, BOOT files, xART fields and write planning.
+boot image builder. Source builds use Rust for GPT, BOOT files, xART fields, write planning
+and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**December 31, 2026 · [through `070139b0`](#desktop-layer-selection-and-placement) · macOS 27.2.1 (26B131) target**
+**January 1, 2027 · [through `b6b5f222`](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -57,10 +58,10 @@ boot image builder. Source builds use Rust for GPT, BOOT files, xART fields and 
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Eight still supply native interfaces. The EL1 file now supplies only comparison checks. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 56 packages and 753 Rust files, including tests |
-| Local builds | [Linux ARM64](#desktop-layer-selection-and-placement) built 472 targets per profile, 390 with nightly AddressSanitizer and 39 freestanding. Both synthetic drivers, EL1, EL2 and TF-A linked. Both Darwin architectures linked the renderer for inspection. |
+| Rust workspace | 56 packages and 772 Rust files, including tests |
+| Local builds | [Linux ARM64](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering) built 472 targets per profile, 390 with nightly AddressSanitizer and 39 freestanding. Both synthetic drivers, EL1, EL2 and TF-A linked. Both Darwin architectures linked the renderer for inspection. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [503 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 451. No extra hosted driver exports remain. A new full link is pending. |
+| Driver interfaces | [504 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 452. No extra hosted driver exports remain. A new full link is pending. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -83,10 +84,10 @@ Keep the older results with their revisions. Count each overlapping file once wi
 | 13–15 | GPIO events and inventory, header bus admission and transfer results, target discovery, PL011 FIFO service, NVRAM, journals, kernel runtime, USB transfer limits and DMA pages, Ethernet PHY and queue operations and Bluetooth startup and serial queues | Device loopbacks, persistence, USB boot, cable changes and pairing |
 | 16 | IMX219 mode selection, sensor control, CSI completion, capture sizing, [UVC control and bulk copies](issues/fixed/087-camera-copy.md), HDMI formats, clock readback, stream plans, DMA routing, ring progress, watchdog and PCM clipping, both HEVC address mapping passes, request shapes, reference tracking and session progress | [DMA ownership](issues/open/076-camera-frame-ownership.md), streaming, rate changes and live decode submission |
 | 17 | Boot selection, GPT inspection and recovery, scatter and buffered I/O, NVMe initialization, administration, host memory, polling, requests, completion waits, shutdown and trim, SD hotplug, initialization, tuning, recovery, partition reads, raw and mapped I/O | SD, USB and NVMe boot, sustained I/O and [completion ownership](issues/open/073-nvme-polled-completions.md) |
-| 18 | EDID discovery, mode lists, boot and runtime timing selection, HDR admission, IOAV records, polling, retraining order, framebuffer reuse and HDMI sink retries, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache spans, overlap, paired completion, client accounting, queue replies, direct scanout and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
+| 18 | EDID discovery, mode lists, boot and runtime timing selection, HDR admission, IOAV records, polling, retraining order, framebuffer reuse, HDMI sink retries and PHY programming, notification clients, scanout latching and redraws, GPU buffer lookup, job validation, cache spans, overlap, paired completion, client accounting, queue replies, direct scanout and recovery decisions | Register sequences, hot-plug, fences and recovery on hardware |
 | 19 | Wi-Fi, SDIO discovery and backplane reads, scan matching, join retries, worker scheduling, personal network selection, station records and Skywalk scheduling | Concurrent transmit and retry, firmware startup and reconnect |
-| 20 | Inline data, direct draws, render areas, device limits, pipeline admission, blit batches, shared resolve formats, fixed shader keys, uniform IDs, compilation, layout and pin verification, renderer linking and arm64e packaging, heap placement, shader library lookup, buffer, texture and sampler bindings, mirrors, mip selection, layout and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, plane layouts, Y′CbCr sampling, display mappings, desktop layers, quad inputs, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
-| 21 | Renderer archives, GPU diagnostic assembly, runtime source keys, download plans, receipt inputs, offline Metal, boot logo and CABAC tools, host instruction conversion and direct libc streams, power button bindings, radio and boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, xART role and checksum, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
+| 20 | Inline data, direct draws, render areas, device limits, pipeline admission, blit batches, shared resolve formats, fixed shader keys, uniform IDs, compilation, layout and pin verification, renderer linking and arm64e packaging, heap placement, shader library lookup, buffer, texture and sampler bindings, mirrors, mip selection, layout and transfers, shared stencil pitch, attachments, draw routing, deferred commands, event waits, IOSurface holds, plane layouts, Y′CbCr sampling, display mappings, desktop layers, CPU pixels, blits and triangles, fixed draws, geometry, textures, pass batches and compute, sampler IDs, projection, point and line expansion, WindowServer raster bounds, uniforms, blur and glass, fragment inputs and texture bindings, surface validation, copies, display colors and compute kernels | [Command encoding and resource ownership](../crates/graphics-metal/README.md#device-source-map) |
+| 21 | Renderer archives, GPU diagnostic assembly, runtime source keys, download plans, fresh receipt generation, offline Metal, boot logo and CABAC tools, host instruction conversion and direct libc streams, power button bindings, radio and boot records, memory reservations, Stage 1 generation and patch planning, image layout, Apple tree, CHRP v2 bank, GPT, per-drive settings, xART role and checksum, ordered writes and prebuilt ARM input checks | [Publication and packaging](rust-host-tools.md#next-independent-steps) |
 | 22 | [Retired dependencies](rust-retirement.md#dependency-changes) in drivers, tools, tests and signed bundles. Removed [all 18 hosted driver helpers](rust-retirement.md#remaining-hosted-driver-helpers) and [ten display helpers](#current-driver-interfaces). | Trace [remaining calls](rust-ffi.md#call-paths-to-review) with each port. Record hardware sign-off separately. |
 
 ### Source and test inventory
@@ -322,6 +323,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Check both driver links, separate Wi-Fi objects, installer inputs and both renderer architectures.
 - [x] Link the [desktop layer, draw and resource fixtures](#desktop-layer-selection-and-placement) against
       both the original and Rust planners. Keep the separate V3D grid link independent of the Metal archive.
+- [x] Build [HDMI PHY sequencing, installer receipts, CPU drawing and fixed render passes](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering).
+      Check both renderer architectures, the fixed scene probe link and the comparison-only grid entry.
 - [ ] Compare runtime key bytes, all 29 shader pins and the complete renderer bundle on macOS.
 - [ ] Compare the three offline tools against the original artwork, local Metal archives and HM-16.22 header.
 - [ ] Reduce remaining native compiler and Metal operations. Verify the complete signed bundle on macOS.
@@ -501,7 +504,7 @@ flowchart TD
     Disks --> Drivers["18 · Display and GPU policies"]
     Drivers --> RawEdid["18 · DDC clocks, hot-plug probes and stable EDID records"]
     RawEdid --> EdidModes["18 · EDID mode lists and preferred timing"]
-    EdidModes --> Notify["18 · Boot and runtime timings, HDR, IOAV records,<br/>polling, sink retries and scanout reuse"]
+    EdidModes --> Notify["18 · Boot and runtime timings, HDR, IOAV records,<br/>polling, sink retries, PHY programming and scanout reuse"]
     Notify --> Code
     Drivers --> GpuEndpoints["18 · GPU endpoints, paired jobs, client time,<br/>queue replies and scanout requests"]
     GpuEndpoints --> Code
@@ -513,7 +516,7 @@ flowchart TD
     Radio --> StationReports["19 · Scan matching, join retries, worker scheduling and station reports"]
     StationReports --> Code
     Radio --> MetalTools["20 · Shader keys, inline bytes, direct draws,<br/>renderer archives, pin verification and links"]
-    MetalTools --> OfflineTools["21 · Runtime inputs, downloads, receipts, offline Metal and GPU build,<br/>boot logo encoder and HEVC table generator"]
+    MetalTools --> OfflineTools["21 · Runtime inputs, downloads, receipt generation, offline Metal and GPU build,<br/>boot logo encoder and HEVC table generator"]
     OfflineTools --> Code
     class OfflineTools integrated
     MetalTools --> MetalTexture["20 · Heap placement, shader libraries, display mappings,<br/>IOSurface planes and Y′CbCr sampling"]
@@ -522,6 +525,8 @@ flowchart TD
     Views --> Blits["20 · Transfer plans and mip selection"]
     Blits --> AttachmentPlan["20 · Render-pass attachments and bounds"]
     AttachmentPlan --> Draws["20 · Draw classification, late stores, desktop layers and quad inputs"]
+    Draws --> FixedPass["20 · CPU pixels and rasterization, fixed shaders,<br/>geometry, textures, compute and pass batches"]
+    class FixedPass integrated
     Draws --> EncoderPlan["20 · Compute and tile launches, reflection,<br/>bindings, mirror writeback, samplers, replay batches and tint waits"]
     EncoderPlan --> Metal["20 · Remaining command encoder work"]
     C --> Damage["7 · Compositor surface damage"]
@@ -928,7 +933,7 @@ applicable target checks and retirement.
 ```mermaid
 flowchart TD
     Installer[Installer or manual build] --> Translate["Host instruction translation<br/>Original host.c retired · Pi N/A"]
-    Installer --> Fingerprint[Runtime source key, ordered downloads and receipt paths]
+    Installer --> Fingerprint[Runtime source key, ordered downloads and fresh product receipts]
     Installer --> ButtonBuild[Power button addresses and vtable checks]
     ButtonBuild --> ButtonDriver
     Translate --> HostStdio[Direct libc streams and error status]
@@ -1108,7 +1113,7 @@ flowchart TD
     EdidBlocks --> RawEdid[Validate and parse base, CTA and DisplayID blocks]
     RawEdid --> EdidModes[Merge timings, select preference and add high rates]
     EdidModes --> MonitorPolicy
-    MonitorPolicy --> HdmiLink[Sink handshake, retries, clocks, planes and HDMI packets]
+    MonitorPolicy --> HdmiLink[Sink handshake, retries, clocks, transmitter sequencing, planes and HDMI packets]
     Display --> FramePolicy[Framebuffer and scanout requests, cursor, colors and swaps]
     FramePolicy --> Latch[HVS latch, address words and redraw eligibility]
     Latch --> JobMatch[Direct job match before and after waiting]
@@ -1175,6 +1180,10 @@ flowchart TD
     Views --> RenderAttachments[Image, store, resolve, samples and pass extent]
     RenderAttachments --> LateStores[Late color, depth and stencil stores]
     Metal --> DrawClass[Shader names, draw classification, layer sampling, placement and desktop quads]
+    DrawClass --> CpuDrawing[Pixel conversion, fills, clipped blits and compact triangles]
+    DrawClass --> ResidentDraws[Fixed geometry, compute, texture and submission plans]
+    ResidentDraws --> SharedSupertiles[Shared Rust grid with separate 255 and 256 budgets]
+    class CpuDrawing,ResidentDraws,SharedSupertiles integrated
     Metal --> EncoderPlan[Capabilities, pipelines, reflection, mirrors, samplers, replay, events, display and IOSurface planes]
     EncoderPlan --> TilePlan[Tile layout, validation, bindings, grid and pass resumption]
     EncoderPlan --> SamplerId[Sampler and texture identifiers]
@@ -1590,9 +1599,9 @@ change link, checks, hardware configuration and issue links. Keep raw logs and p
 | 13. Expansion header | [GPIO, UART, I²C and SPI](#phase-13-expansion-header) host verified | Check controller access, GPIO17, UART0 loopback, an I²C1 address NACK and a four-byte SPI0 transfer on the 8 GB Pi 5. |
 | 14. NVRAM and kernel runtime | [Seven units](#phase-14-nvram-and-kernel-runtime) host verified | Check NVRAM registration and reads, root selection, journal persistence, register mappings and add-on scanout on the 8 GB Pi 5. |
 | 15. USB, Ethernet and Bluetooth | [Initial six units](#phase-15-usb-ethernet-and-bluetooth), [PHY transitions and Bluetooth startup](#storage-networking-and-graphics-after-fb64a6e) host verified. [USB DMA plans](../crates/driver-usb/src/dma.rs) linked in both synthetic builds. | Check USB startup, input and storage, Ethernet link and transfers, and Bluetooth pairing and reconnection on the 8 GB Pi 5. |
-| 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map), [NVMe admin](#admin-queues-pipeline-variants-and-windowserver-kernels), [SD transfers](#sd-transfers-vertex-projection-and-compute-dispatch), [recovery](#sd-initialization-fragment-uniforms-and-shared-texture-binding) and [SD requests and inspection](#sd-requests-blur-and-texture-transfers) host verified. [HEVC sessions](../crates/driver-hevc/src/session.rs) and [camera controls](../crates/driver-camera/src/sensor.rs) linked in both synthetic builds. [Audio timing, storage and Wi-Fi workers](#firmware-commands-driver-workers-and-iosurface-textures) built. | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
-| 20. Metal | [Build tools](#metal-build-tools), [transfers](#installer-firmware-cpu-and-metal-transfers), [encoder records](#storage-networking-and-graphics-after-fb64a6e), [fragments](#pending-passes-visible-functions-and-fragments), [WindowServer kernels](#admin-queues-pipeline-variants-and-windowserver-kernels), [projection](#sd-transfers-vertex-projection-and-compute-dispatch), [uniforms](#sd-initialization-fragment-uniforms-and-shared-texture-binding) and [vertex inputs, clipping and blur](#sd-requests-blur-and-texture-transfers) host verified. [Blit plans and shared resolve formats](#driver-requests-shader-bindings-and-offline-tools), [inline bytes and direct draws](#camera-controls-and-renderer-builds) and [mirror transfers](#device-records-compiler-queries-and-mirror-transfers) cross-linked. [Display mapping, IOSurface geometry and Y′CbCr](#firmware-commands-driver-workers-and-iosurface-textures) and [desktop layers](#desktop-layer-selection-and-placement) cross-linked. | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
-| 21. Host tools | [Stage 1 generation](#pipeline-lookup-and-stage-1-generation), [source settings](#installer-firmware-cpu-and-metal-transfers), [partition layout](#partition-maps-render-attachments-and-driver-events), [write order](#host-integration-after-3d268fa), [publication](rust-host-tools.md#output-publication) and [prebuilt ARM inputs](rust-host-tools.md#prebuilt-runtime-verification) host verified. [Source key](rust-host-tools.md#runtime-source-key) and [renderer and GPU build commands](rust-host-tools.md#renderer-archives-and-gpu-diagnostic) compiled. [Source downloads and receipt enumeration](#firmware-commands-driver-workers-and-iosurface-textures) built. | Verify an Intel-enabled package. Qualify installation and serial output in the final Pi pass. |
+| 16–19. Media, storage, graphics and radio | [Mapped policies](#driver-and-metal-source-map), [NVMe admin](#admin-queues-pipeline-variants-and-windowserver-kernels), [SD transfers](#sd-transfers-vertex-projection-and-compute-dispatch), [recovery](#sd-initialization-fragment-uniforms-and-shared-texture-binding) and [SD requests and inspection](#sd-requests-blur-and-texture-transfers) host verified. [HEVC sessions](../crates/driver-hevc/src/session.rs) and [camera controls](../crates/driver-camera/src/sensor.rs) linked in both synthetic builds. [Audio timing, storage and Wi-Fi workers](#firmware-commands-driver-workers-and-iosurface-textures) built. [PHY sequencing](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering) linked in both modes. | Run the [component workloads](#remaining-native-work-and-hardware-gates) with real devices. |
+| 20. Metal | [Build tools](#metal-build-tools), [transfers](#installer-firmware-cpu-and-metal-transfers), [encoder records](#storage-networking-and-graphics-after-fb64a6e), [fragments](#pending-passes-visible-functions-and-fragments), [WindowServer kernels](#admin-queues-pipeline-variants-and-windowserver-kernels), [projection](#sd-transfers-vertex-projection-and-compute-dispatch), [uniforms](#sd-initialization-fragment-uniforms-and-shared-texture-binding) and [vertex inputs, clipping and blur](#sd-requests-blur-and-texture-transfers) host verified. [Blit plans and shared resolve formats](#driver-requests-shader-bindings-and-offline-tools), [inline bytes and direct draws](#camera-controls-and-renderer-builds) and [mirror transfers](#device-records-compiler-queries-and-mirror-transfers) cross-linked. [Display mapping, IOSurface geometry and Y′CbCr](#firmware-commands-driver-workers-and-iosurface-textures), [desktop layers](#desktop-layer-selection-and-placement) and [CPU drawing and fixed passes](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering) cross-linked. | Continue command encoder work. Check the signed plug-in with WindowServer and apps. |
+| 21. Host tools | [Stage 1 generation](#pipeline-lookup-and-stage-1-generation), [source settings](#installer-firmware-cpu-and-metal-transfers), [partition layout](#partition-maps-render-attachments-and-driver-events), [write order](#host-integration-after-3d268fa), [publication](rust-host-tools.md#output-publication) and [prebuilt ARM inputs](rust-host-tools.md#prebuilt-runtime-verification) host verified. [Source key](rust-host-tools.md#runtime-source-key) and [renderer and GPU build commands](rust-host-tools.md#renderer-archives-and-gpu-diagnostic) compiled. [Source downloads](#firmware-commands-driver-workers-and-iosurface-textures) and [format 5 receipts](#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering) built. | Verify an Intel-enabled package. Qualify installation and serial output in the final Pi pass. |
 | 22. Continuous deprecation | [Dependency changes](rust-retirement.md#dependency-changes) and [hosted fixtures](#shader-traversal-and-hosted-fixtures) | Check callers, build inputs, selectors, tests, notices and applicable target evidence for each operation. |
 
 ### Apple silicon host verification
@@ -3174,6 +3183,9 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 16 | [HDMI stream](../drivers/audio/hdmi_audio_iokit.cpp) | [Admission](../crates/driver-audio/src/format.rs), [progress and watchdog](../crates/driver-audio/src/transport.rs) | ✓ | Build | Synthetic | — | — |
 | 17 | [SD hotplug](../drivers/storage/sdhci/sdhci_bcm2712.cpp) and [NVMe waits](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Card state](../crates/driver-sdhci/src/card.rs) and [queue polling](../crates/driver-nvme/src/queue.rs) | ✓ | Build | Synthetic | — | — |
 | 19 | [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join worker](../drivers/wifi/wifi_native_join_worker.cpp) | [Worker policy](../crates/driver-wifi/src/worker.rs) and [scan matching](../crates/driver-wifi/src/apple.rs) | ✓ | Build | Object | — | — |
+| 18 | [HDMI PHY](../drivers/display/phy_sequence.hpp) and [KMS](../drivers/display/hdmi_kms_bcm2712.cpp) | [Transmitter program](../crates/driver-display/src/link/phy.rs) | ✓ | Build | Synthetic | — | — |
+| 20 | [Pixel formats](../graphics/metal/pixels.h), [blits](../graphics/metal/blit.h) and [triangles](../graphics/metal/raster.h) | [Conversion](../crates/graphics-metal/src/pixels.rs), [composition](../crates/graphics-metal/src/bitmap.rs) and [rasterization](../crates/graphics-metal/src/raster.rs) | ✓ | Build | Cross-link | — | — |
+| 20 | [Fixed renderer](../graphics/metal/renderer/) and [desktop draws](../graphics/metal/desktop_gpu.h) | [Fixed draws, compute, geometry, textures and passes](../crates/graphics-metal/README.md#fixed-function-render-lists), [shared grid](../crates/graphics-layout/src/lib.rs) and [desktop pass reuse](../crates/graphics-metal/src/desktop/pass.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Texture choice](../graphics/metal/texture_choice.h), [layers](../graphics/metal/layer.h), [desktop](../graphics/metal/desktop.h) and [quad inputs](../graphics/metal/desktop_gpu.h) | [Binding selection](../crates/graphics-metal/src/texture/choice.rs), [placement](../crates/graphics-metal/src/layer.rs) and [desktop decisions](../crates/graphics-metal/src/desktop.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Display](../graphics/metal/renderer/display.h) and [Metal textures](../graphics/metal/device.m) | [Mode and presentation](../crates/graphics-metal/src/display.rs), [IOSurface layout and color](../crates/graphics-metal/src/texture/iosurface.rs) | ✓ | Build | Cross-link | — | — |
 | 16 | [CSI sensor control and shutdown](../drivers/camera/cam_rp1_csi.cpp) | [Sensor selection, mode, exposure and gain](../crates/driver-camera/src/sensor.rs) and [controller state](../crates/driver-camera/src/ffi.rs) | ✓ | Build | Synthetic | — | — |
@@ -5985,6 +5997,47 @@ AddressSanitizer build compiled 390 and the freestanding build compiled 39. All 
 127 units from 56 packages each and found no direct Rust calls via C exports. The [driver and boot
 links](#firmware-commands-driver-workers-and-iosurface-textures) are unchanged. No fixture ran. Compare
 icon placement, menu coordinates, desktop fills and planar XR with the signed bundle on the reference Pi.
+
+### HDMI transmitter, installer receipts and fixed Metal rendering
+
+**January 1, 2027 · `b6b5f222` · macOS 27.2.1 (26B131) target**
+
+| Revision | Rust integration | Boundary and remaining check |
+| --- | --- | --- |
+| `891d052d` | [HDMI PHY startup and shutdown](../crates/driver-display/README.md#hdmi-transmitter) | The KMS owner retains the lock, calibration data, MMIO and waits. Check gate order, the pulse and hot-plug on the reference board. |
+| `78c0e0e9` | [Installer receipt generation](../crates/tools-installer/src/products.rs) | Python publishes and independently verifies the file. Compare format 5 bytes, hashes and reuse on a build Mac with and without Intel support. |
+| `ae766158` | [CPU pixels, blits and triangles](../crates/graphics-metal/README.md#pixel-conversion-and-cpu-drawing) and [fixed draws](../crates/graphics-metal/src/fixed_draw.rs) | Check planar XR, clipped edges, half conversion, padded rows, depth, lighting and fixed shader records. |
+| `b6b5f222` | [Desktop pass reuse](../crates/graphics-metal/src/desktop/pass.rs), [fixed geometry, textures, compute and submission](../crates/graphics-metal/README.md#fixed-function-render-lists) | Native code owns the mappings, generated program tables, Mesa packet packing and IOKit calls. Verify packet bytes, dependency order and the signed bundle. |
+
+The original triangle routine assumes complete input records and sufficient color and depth storage.
+The Rust port checks these lengths, including the actual capacity of the private depth allocation.
+A bound but incomplete lighting record rejects the draw. An absent binding still selects identity lighting.
+Projection assembly retained ARM64 multiply-add contraction and separate Intel operations.
+
+**Local builds only.** Linux ARM64 Bazel with lint built 472 targets per default, sanitizer and release
+profile, 39 freestanding targets and 390 in an isolated nightly Rust AddressSanitizer build. At `891d052d`,
+both [synthetic driver links](rust-ffi.md#driver-and-firmware-interfaces) selected 452 of 504 names.
+At `ae766158`, EL1 linked at 15,616 bytes with a separate 40-byte dispatch and
+[388 bytes of headroom](#cpu-translation-and-el1-without-c-adapters). EL2 linked at 8,721 bytes
+and TF-A at 32,874. The subsequent renderer changes do not affect those links.
+
+At `b6b5f222` the six [LLVM scans](rust-ffi.md#current-interfaces) each covered 127 units from 56 packages
+and found zero direct Rust calls through C exports. Each Darwin architecture linked 74 executables per
+feature setting with no undefined symbols. All four native renderer reference objects matched `0eccb923`
+byte for byte. Production objects and archives linked in both diagnostic modes. The restricted
+[renderer inspections](rust-ffi.md#renderer-interfaces) exported only the device class and used dynamic
+lookup for external SDK and compiler dependencies.
+
+The existing pixel, blit, raster, draw, resources, layers, desktop and transfer workloads linked against
+both implementations on ARM64 and Intel. The same 32 configurations compiled with AddressSanitizer and
+UndefinedBehaviorSanitizer. Both standalone grid links used the comparison backend. The ARM64
+[fixed probe](../tests/pi/build-fixed.sh) linked with both implementations for inspection using the
+project's LP64 IOKit declarations and dynamic lookup. The IOKit imports agreed. Rust also imports
+libSystem’s `abort`. Both architectures repeated seven production and six comparison compiler links.
+
+No runtime tests or hardware workloads ran. Dynamic callback verification, complete macOS integration and
+signing remain open. This Linux host lacks the private `apple/vma2_raw.img` and macOS signing tools.
+The [retirement count](rust-retirement.md#dependency-changes) remains unchanged.
 
 ### Remaining native work and hardware gates
 

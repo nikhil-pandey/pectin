@@ -7,8 +7,11 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 
 | Source in `device.m` | Portable operation | Native responsibility |
 | --- | --- | --- |
-| `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors and pixel block details, own texture objects, heaps and IOKit mappings |
+| `rvNewTexture:heap:` | [Texture layout and GPU allocation policy](src/texture.rs) | Read Metal descriptors, own texture objects, heaps and IOKit mappings |
 | `newTextureWithDescriptor:iosurface:plane:`, `rv_x420_layout` and `rv_ycc_describe` | [x420 bounds, plane layout, crop, chroma and alpha geometry, Y′CbCr order, range and matrix](src/texture/iosurface.rs) | Retain and lock the IOSurface, read plane metadata and descriptors, publish CPU pointers, log unknown matrices |
+| `rv_texel`, `composite_texture`, `fill_texture` and diagnostic rows | [Pixel formats and conversion](src/pixels.rs), [CPU composition](src/bitmap.rs) | Own the mappings and diagnostic file |
+| `drawPrimitives:vertexStart:vertexCount:` and render clears | [Compact triangles, lighting, coverage, depth and color](src/raster.rs) | Retain buffers and own the separate depth allocation |
+| [Fixed renderer](../../graphics/metal/renderer/) and `_pectinComposite2D:count:` | [Pass decisions](src/desktop/pass.rs), [draw and compute inputs](#fixed-function-render-lists) | Select resident shaders, pack Mesa records, manage mappings and submit through IOKit |
 | `choose_texture`, `_pectinComposite2D:count:` and `pectin_desktop_input` | [Sample counts and binding ranking](src/texture/choice.rs), [layer geometry and color](src/layer.rs), [desktop action and quad uniforms](src/desktop.rs) | Walk retained bindings, resolve texture handles, collect argument pointers and submit the selected draw |
 | `pectin_tex_level`, `rv_tex_from`, `rv_tex_filter`, `rv_bind_texture` and [`rv_gpu_levels`](../../graphics/compositor/mfws_glue.inc) | [Level lookup, AIR texture bindings, draw scale, sampler filtering and GPU mip offsets](src/sampling.rs) | Retain textures and samplers, map GPU storage, lend immutable level tables and publish surface fields |
 | `rv_tex_desc_refusal`, `rv_tex_size_refusal`, `rvViewWithPixelFormat:…` | [Descriptor checks](src/descriptor.rs), [view compatibility, ranges and offsets](src/view.rs) | Read selectors, log refusals, retain the root and share its mapping |
@@ -40,6 +43,30 @@ The linked operations run in Rust. Native selectors and resource owners remain i
 | `PectinV3DDevice` and render encoders | [Feature profile, caller exceptions, memory and texture limits, sample positions and views](src/capabilities.rs) | Read system RAM, resolve the caller, inspect view mappings and fill client storage |
 | Pipeline creation and `rv_ws_air_mode` | [Function routes, archive option, descriptor restrictions, AIR levels, vertex formats, OpenGL, depth and stencil state and constant storage](src/pipeline.rs) | Read selectors, check archive objects, retain functions and constants, call the compiler, report errors and deliver completions |
 
+### Pixel conversion and CPU drawing
+
+[Pixel formats](src/pixels.rs) reproduce [pixels.h](../../graphics/metal/pixels.h) at `1082000a`.
+The format record reports texel or block size and the formats used for conversion. The
+[accessors](src/pixels_ffi.rs) load and store single unaligned pixels. Texture choice, blits and
+diagnostic rows use the same Rust decoder. XR coverage is optional and only applies to the two
+planar formats. Conversion preserves the original half-float mantissa truncation and XR black threshold.
+
+[Composition](src/bitmap.rs) follows [blit.h](../../graphics/metal/blit.h). A source blit requires
+complete rows. A fill can include the final partial row when its full clipped span fits. Filtering
+keeps 16.16 pixel centers and truncates each weight separately even when both taps use one edge texel.
+A missing coverage row leaves the pixel reader without a mask. The [adapter](src/bitmap_ffi.rs) avoids
+overlapping Rust slice borrows when two views share a mapping. The direct BGRA path copies one row at a time.
+
+The [rasterizer](src/raster.rs) follows [raster.h](../../graphics/metal/raster.h). ARM64 uses the original
+multiply-add contractions and Intel uses separate products. The flat-color check compares both red
+differences, one green and one blue. Depth uses a strict less-than comparison and an unpadded stride.
+Color uses the texture pitch. Only an absent lighting binding selects the identity transform.
+
+To bound the [Rust accesses](src/raster_ffi.rs), the encoder retains the depth allocation size alongside
+its pointer and lends the color length and remaining vertex and lighting byte counts. An incomplete
+record or undersized mapping stops the draw before any out-of-bounds access. Fresh depth is initialized
+even if that draw is rejected. The retained native implementation assumes those buffers fit.
+
 ### Desktop layers
 
 The [texture collector](../../graphics/metal/texture_choice.h) passes a bounded image and optional coverage
@@ -51,7 +78,10 @@ adds the same weight as in the original collector.
 records are read, including unaligned arguments. Positive-only unit coordinates may be texture coordinates,
 so the normalized quad path requires a negative edge. Menu glyphs keep top-down placement. Rust also
 chooses whether to skip, fill or draw an image and prepares the [quad uniforms](../../graphics/metal/desktop_gpu.h).
-The native caller still holds the resources and owns pass changes, synchronization and command emission.
+The [pass planner](src/desktop/pass.rs) clips solid layers and selects when to flush or reuse a target.
+An empty clip succeeds before GPU address checks. A target change or 24 dependencies ends a shared pass.
+A full-screen quad skips the initial load and blends only over previous draws in a reused pass.
+The native caller holds the resources, issues pass changes and owns synchronization and command emission.
 
 The [graphics suite](../../tests/graphics.sh) builds the existing layers, desktop, draw and resources cases
 with the original branches and the device archive. A separate draw link uses the Rust V3D grid with the
@@ -744,11 +774,29 @@ Pi checks for live bindings, deferred replay and rendered output.
 
 ### Fixed-function render lists
 
-The [fixed-function pass](../../graphics/metal/renderer/pass.h) uses the [V3D grid calculation](../graphics-v3d/src/job/render.rs)
-through [grid.h](../../graphics/v3d/grid.h). The Metal build selects `PECTIN_RUST_V3D_GRID` and requests up to
-256 supertiles. V3D jobs call the same calculation directly with a limit of 255. A 16×16 frame of tiles therefore
-uses 16 rows in the fixed-function pass and eight in a V3D job. The [draw workload](../../tests/graphics/test_draw.c)
-checks both implementations, and [job parity](../../tests/graphics/job_parity.c) compares all four grid fields.
+[Fixed draws](src/fixed_draw.rs) follow [draw.h](../../graphics/metal/renderer/draw.h) at `1082000a`.
+The allocator accounts for alignment padding even when a request fails. Shader state reserves coordinate,
+vertex and fragment uniforms in order before the 32-byte-aligned record. Each uniform list writes the
+prefetch guard and leaves the padding word untouched. [Compute](src/fixed_compute.rs) uses the same
+uniform writer with a private copy of the cursor for synchronous fill and SAXPY submissions.
+
+[Geometry](src/fixed_geometry.rs) stages compact and textured vertices and records dependencies once.
+An invalid source rolls the cursor back. The [texture planner](src/fixed_texture.rs) sizes the mip chain,
+plans the TFU job and reserves a sampler pair. The native [renderer](../../graphics/metal/renderer/) keeps
+the generated shader metadata, Mesa packet packing, mappings, buffer synchronization and IOKit submission.
+
+[Fixed passes](src/fixed_pass.rs) check the target end address and stride, clip windows, choose 64-pixel
+tiles and assemble the batch. With no draws the batch omits the binning command range but still synchronizes
+the binning buffer. Vertex and load handles take priority over the remaining dependencies. The fixed pass
+and [V3D jobs](../graphics-v3d/src/job/render.rs) call the shared [grid](../graphics-layout/src/lib.rs)
+directly with respective limits of 256 and 255 supertiles. A 16×16 frame of tiles therefore uses 16 rows
+in the fixed-function pass and eight in a V3D job.
+
+The [draw workload](../../tests/graphics/test_draw.c) can select the original pass with the comparison
+grid. [Job parity](../../tests/graphics/job_parity.c) checks all four grid fields. Only comparison builds
+provide individual vertex reservations, uniform writes, storage equality and projection to native fixtures.
+The [fixed scene probe](../../tests/pi/build-fixed.sh) fills its own six mesh vertices. Build it locally
+and defer execution until the final hardware pass.
 
 ## Offline library inspection
 

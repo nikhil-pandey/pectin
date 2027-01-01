@@ -223,6 +223,11 @@ The table already counts these functions.
 
 ### Display and HDMI audio
 
+- **Transmitter sequence.** At `891d052d`, [Rust](../crates/driver-display/src/link/phy.rs) took over
+  [PHY startup and shutdown](../drivers/display/phy_sequence.hpp). Both HDMI connectors use the same
+  calibrated lane and PLL tables. The [KMS owner](../drivers/display/hdmi_kms_bcm2712.cpp) holds the lock
+  and supplies register and timing callbacks. Check the gate order, pulse, failed mapping and reconnect
+  on the reference board. The retained C++ validation still checks the original register sequence.
 - **Timing records.** At `d9f2aec1` the [mode entry](../crates/driver-display/src/modes/selection.rs)
   writes all 20 words of `IOAVVideoTimingData`, including the horizontal total at index 1 and the scan code
   at index 19. Preserve those positions even where the native field names differ. The scanout fixture uses

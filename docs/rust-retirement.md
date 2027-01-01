@@ -54,6 +54,23 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
+**January 1, 2027 · [through `b6b5f222`](rust-migration.md#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering).**
+The [transmitter](../crates/driver-display/src/link/phy.rs) executes one Rust program for both ports.
+The [native KMS owner](../drivers/display/hdmi_kms_bcm2712.cpp) still lends calibration data, region
+access and waits. Preserve the C++ program for validation and upstream changes.
+
+The [installer](rust-host-tools.md#runtime-downloads-and-receipt-inputs) now requests a fresh format 5
+receipt from Rust. The old `products` command and Python creation switch have no callers. Keep the
+independent Python verifier for cache hits and prebuilt installations. Both Intel settings track the
+new digest helper. Only the standalone pixel comparison source joined the exclusions.
+
+The [renderer](rust-ffi.md#renderer-interfaces) no longer selects `PECTIN_RUST_V3D_GRID` for production.
+Both Rust callers use the layout crate. Keep the standalone C grid entry in the comparison backend for
+the existing draw and job fixtures. The fixed sampler calls the Rust allocator directly. Only comparison
+builds expose individual uniform writes, vertex reservations and storage equality. The
+[fixed scene probe](../tests/pi/build-fixed.sh) links that archive without changing its workload.
+Keep the original C headers in place and track remaining Mesa, mapping and IOKit consumers separately.
+
 **December 31, 2026 · [through `4f36c752`](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures).**
 The [driver inventory](rust-ffi.md#current-interfaces) dropped nine exports. Governor comparisons use the
 production operations. [Board](../crates/platform-bcm2712/src/firmware.rs) and

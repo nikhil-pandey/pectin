@@ -379,6 +379,10 @@ in the full 26B131 build.
 ### Runtime source key
 
 The [selector](../crates/tools-installer/src/source_key.rs) still walks 59 source roots in order.
+At `b6b5f222`, all 22 fixed file entries and 176 exact exclusions are present. The new
+[scalar pixel comparisons](../crates/graphics-metal/src/pixels_ffi/comparison.rs) are excluded.
+The shared renderer headers, [grid](../crates/graphics-layout/src/lib.rs), driver sequence and
+[receipt hashing](../crates/tools-installer/src/sha256.rs) remain inputs for either Intel setting.
 At `1082000a`, the 175 exact exclusions included the comparison-only
 [native frame check](../platform/bcm2712/property_frame.hpp). Production
 [display settings](../crates/platform-mailbox/src/display.rs) call the
