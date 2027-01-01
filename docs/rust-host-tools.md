@@ -3,7 +3,7 @@
 The production [26B131 packer](../kernel/pack.py) uses Rust for boot arguments, boot reservations, transfers,
 radio handoffs, the Apple tree, its initial NVRAM bank, the property index and Stage 1 source.
 Python coordinates assembly and publishes the image. Source builds use Rust for
-[runtime downloads and receipt inputs](#runtime-downloads-and-receipt-inputs), GPT, per-drive BOOT settings,
+[runtime downloads and receipts](#runtime-downloads-and-receipt-inputs), GPT, per-drive BOOT settings,
 [detached iBoot checkpoints](#detached-iboot-checkpoints) and [ordered write plans](#write-plan). See
 [partition verification](rust-migration.md#partition-maps-render-attachments-and-driver-events).
 
@@ -295,17 +295,22 @@ Rosetta package at the same point because [Make](../Makefile) uses its presence 
 [Python](../tools/prepare/sources.py) retains the shared downloader, digest and temporary file handling,
 the separate APFS helper and pip installation. A planning failure stops the build.
 
-After Make succeeds, [Rust](../crates/tools-installer/src/products.rs) enumerates BOOT and the Metal bundle
-one tree at a time. Paths cross the process boundary as raw bytes. Sorting follows Python's component order,
-including its treatment of undecodable bytes. The walk returns links at their sorted position and never
-descends through them. [Python](../tools/prepare/prepare.py) rejects them, hashes regular files, checks for
-both translators and writes `installer.json`. Its independent directory walk verifies the new receipt before
-`sources.sha256` is published. Cache hits and [prebuilt installations](#prebuilt-runtime-verification) use
-only the independent walk.
+After Make succeeds, the [receipt generator](../crates/tools-installer/src/products.rs) reads the runtime
+directory as raw bytes. It walks BOOT and then the Metal bundle. It rejects links in sorted order and includes
+both [Rosetta translators](../tools/rosetta/adapt.py) in their declared order when present. The format 5 JSON
+uses Python's path component order and ASCII escapes, including surrogate escapes for undecodable bytes.
+The `receipt` command replaces the per-tree `products` command from `f6f54478`.
+
+Rust hashes each file through [the host SHA-256 tool](../crates/tools-installer/src/sha256.rs) already
+required for the source key. A failure of `/usr/bin/shasum` during receipt generation now stops the build
+before [Python](../tools/prepare/prepare.py) opens `installer.json`. Python writes the complete receipt,
+walks the files independently and checks their hashes with `hashlib` before publishing `sources.sha256`.
+Cache hits and [prebuilt installations](#prebuilt-runtime-verification) use only the independent verifier.
 
 Static comparison preserved the six firmware tree entries, eight radio and archive records and three URL
 prefixes. The Mesa and LLVM digests and the TF-A Git revision agree with the manual recipes. Both Intel
-settings include the two new Rust modules and the WebKit manifest in the [source key](#runtime-source-key).
+settings include the download planner, receipt generator, SHA-256 helper and WebKit manifest in the
+[source key](#runtime-source-key).
 The Linux ARM64 installer command compiled locally. Compare the ordered downloads, rejection paths, full
 receipt bytes and cache reuse on macOS with both Intel settings. No installer or hardware workload ran.
 
@@ -374,13 +379,14 @@ in the full 26B131 build.
 ### Runtime source key
 
 The [selector](../crates/tools-installer/src/source_key.rs) still walks 59 source roots in order.
-The [native frame check](../platform/bcm2712/property_frame.hpp) is now comparison-only, bringing the
-exact exclusions to 175. Production [display settings](../crates/platform-mailbox/src/display.rs) call
-the [Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
+At `1082000a`, the 175 exact exclusions included the comparison-only
+[native frame check](../platform/bcm2712/property_frame.hpp). Production
+[display settings](../crates/platform-mailbox/src/display.rs) call the
+[Rust frame check](../crates/platform-mailbox/src/property.rs) directly.
 
 After `3b4a9627`, the [installer command](../crates/tools-installer/src/source_key.rs) took over the source
 key for builds with and without Intel apps. The [launcher](../tools/prepare/prepare.py) retains the build
-lock, receipt, prebuilt verification and publication. The command streams the original path and content
+lock, receipt publication and independent verification. The command streams the original path and content
 sequence into the existing host SHA-256 tool. Static comparison matched all 59 source roots in order
 and all 174 exact exclusions after the offline tool changes. The Rust selector itself is a new input.
 Recheck output equivalence with the same source bytes when command execution resumes.

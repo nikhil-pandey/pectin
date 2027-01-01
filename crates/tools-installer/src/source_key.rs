@@ -1,10 +1,10 @@
 //! Fingerprint the source build in the order used by tools/prepare/prepare.py.
 //! An explicit prebuilt runtime uses its own receipt and never enters here.
 
-use std::fs::{self, File};
+use crate::sha256::{self, contents};
+use std::fs;
 use std::io::{self, Error, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
 
 // Preserve the order of the runtime trees. Within each tree sort by path
 // components, as in sorted(Path(directory).rglob("*")).
@@ -250,13 +250,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "tools/rosetta/hook.c",
 ];
 
-fn contents(out: &mut impl Write, path: &Path) -> io::Result<()> {
-    let mut file = File::open(path)
-        .map_err(|error| Error::new(error.kind(), format!("{}: {error}", path.display())))?;
-    io::copy(&mut file, out)?;
-    Ok(())
-}
-
 fn walk(out: &mut impl Write, root: &Path, directory: &Path) -> io::Result<()> {
     let mut entries = fs::read_dir(root.join(directory))?.collect::<io::Result<Vec<_>>>()?;
     entries.sort_unstable_by_key(|entry| entry.file_name());
@@ -308,6 +301,7 @@ fn sources(out: &mut impl Write, root: &Path, build: &str, intel: bool) -> io::R
         "crates/tools-installer/src/downloads.rs",
         "crates/tools-installer/src/products.rs",
         "crates/tools-installer/src/restore.rs",
+        "crates/tools-installer/src/sha256.rs",
         "crates/tools-installer/src/source_key.rs",
         "config/config.txt",
         // Generates the Wi-Fi driver linker's address file.
@@ -332,35 +326,7 @@ fn sources(out: &mut impl Write, root: &Path, build: &str, intel: bool) -> io::R
 }
 
 pub(crate) fn fingerprint(root: &str, build: &str, mode: &str) -> io::Result<String> {
-    if build.is_empty() || !build.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
-        return Err(Error::other("invalid macOS build"));
-    }
+    crate::check_build(build)?;
     let intel = crate::intel_apps(mode)?;
-    // Stream the same ordered bytes into the host SHA-256 tool used by the
-    // graphics build. Always close stdin and reap the child on a read error.
-    let mut child = Command::new("/usr/bin/shasum")
-        .args(["-a", "256"])
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let sent = sources(
-        &mut child.stdin.take().expect("piped stdin"),
-        Path::new(root),
-        build,
-        intel,
-    );
-    let result = child.wait_with_output()?;
-    sent?;
-    if !result.status.success() {
-        return Err(Error::other(format!(
-            "shasum failed with {}",
-            result.status
-        )));
-    }
-    let text = str::from_utf8(&result.stdout).map_err(Error::other)?;
-    let key = text.split_ascii_whitespace().next().unwrap_or_default();
-    if key.len() != 64 || !key.bytes().all(|c| c.is_ascii_hexdigit()) {
-        return Err(Error::other("invalid source fingerprint"));
-    }
-    Ok(key.to_owned())
+    sha256::digest(|out| sources(out, Path::new(root), build, intel))
 }

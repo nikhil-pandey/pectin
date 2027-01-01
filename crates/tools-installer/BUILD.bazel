@@ -9,6 +9,7 @@ INSTALLER_SRCS = [
     "src/plan.rs",
     "src/products.rs",
     "src/restore.rs",
+    "src/sha256.rs",
     "src/source_key.rs",
     "src/xart.rs",
 ]

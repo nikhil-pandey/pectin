@@ -22,20 +22,10 @@ from kernel.image import verify_boot_files
 from rosetta import adapt
 
 
-def built_products(directory):
-    paths = sources.installer_output(os.fsencode(directory), "products", failure="Could not list runtime products")
-    *names, tail = paths.split(b"\0")
-    if tail or not all(names):
-        raise ValueError("Incomplete runtime product list")
-    return (Path(os.fsdecode(name)) for name in names)
-
-
-def product_files(runtime, *, creating=False):
+def product_files(runtime):
+    # Verify every receipt with an independent walk, including on cache hits.
     for folder in ["BOOT", "Library/GPUBundles/PectinMetal.bundle"]:
-        directory = runtime / folder
-        # Always verify the receipt with an independent walk, including on cache hits.
-        items = built_products(directory) if creating else sorted(directory.rglob("*"))
-        for item in items:
+        for item in sorted((runtime / folder).rglob("*")):
             if item.is_symlink():
                 raise ValueError(f"Unexpected link in runtime: {item}")
             if item.is_file():
@@ -43,10 +33,9 @@ def product_files(runtime, *, creating=False):
     yield from adapt.translators(runtime / "Library/Apple/usr")
 
 
-def receipt(runtime, build, *, creating=False):
-    files = product_files(runtime, creating=creating)
+def receipt(runtime, build):
     return {"format": 5, "build": build,
-            "sha256": {str(p.relative_to(runtime)): sources.digest(p) for p in files}}
+            "sha256": {str(p.relative_to(runtime)): sources.digest(p) for p in product_files(runtime)}}
 
 
 def verify(runtime, build):
@@ -109,7 +98,9 @@ def compile_runtime(directory, build, intel):
                                 stdout=stream, stderr=subprocess.STDOUT)
     if result.returncode:
         raise ValueError(f"Compilation failed. See {log}")
-    (runtime / "installer.json").write_text(json.dumps(receipt(runtime, build, creating=True), indent=2))
+    manifest = sources.installer_output(os.fsencode(runtime), "receipt", build, *adapt.FILES,
+                                        failure="Could not create installer receipt")
+    (runtime / "installer.json").write_bytes(manifest)
     verify(runtime, build)
     stamp.write_text(key)
     return runtime

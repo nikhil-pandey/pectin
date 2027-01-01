@@ -8,6 +8,7 @@ mod gpt;
 mod plan;
 mod products;
 mod restore;
+mod sha256;
 mod source_key;
 #[cfg(test)]
 mod tests;
@@ -15,6 +16,13 @@ mod xart;
 
 use std::io::{self, Read, Write};
 use std::process::ExitCode;
+
+fn check_build(build: &str) -> io::Result<()> {
+    if build.is_empty() || !build.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+        return Err(io::Error::other("invalid macOS build"));
+    }
+    Ok(())
+}
 
 fn intel_apps(mode: &str) -> io::Result<bool> {
     match mode {
@@ -34,10 +42,10 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         [command, mode] if command == "downloads" => {
             downloads::plan(&template()?, intel_apps(mode)?)?.into_bytes()
         }
-        [command] if command == "products" => {
+        [command, build, runtime, aot] if command == "receipt" => {
             let mut directory = Vec::new();
             io::stdin().lock().read_to_end(&mut directory)?;
-            products::list(&directory)?
+            products::receipt(&directory, build, [runtime, aot])?.into_bytes()
         }
         [command, kind] if command == "im4p" => {
             let mut member = Vec::new();
@@ -66,7 +74,7 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
         }
         _ => {
             return Err(
-                "Expected source-key ROOT BUILD MODE, downloads MODE, products, im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
+                "Expected source-key ROOT BUILD MODE, downloads MODE, receipt BUILD RUNTIME AOT, im4p KIND, gpt SIZE, xart, extents, writes BOOT_OFFSET BACKUP_OFFSET, cmdline ROOT HDMI UART or config UART CONSOLE FAN".into(),
             );
         }
     };
