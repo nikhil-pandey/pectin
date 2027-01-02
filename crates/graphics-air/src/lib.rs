@@ -81,4 +81,6 @@ pub mod compiler {
     pub use crate::nir::interface::Info;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::reflect::argument_buffer::check_argument_buffer;
+    #[cfg(feature = "compiler-test")]
+    pub use crate::stitch::resolve_constants;
 }

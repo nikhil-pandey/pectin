@@ -16,6 +16,7 @@ macro_rules! check {
 
 mod blit;
 mod compute;
+mod constants;
 mod depth;
 mod device;
 mod embedded;
@@ -93,7 +94,6 @@ unsafe extern "C" {
     fn test_ci_replay(dir: *const c_char) -> c_int;
     fn test_rp(dir: *const c_char, all: c_int) -> c_int;
     fn test_ws_storm(directory: *const c_char);
-    fn pectin_mfcs_cases(directory: *const c_char);
     fn pectin_mfcs_render_cases(directory: *const c_char);
     fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
@@ -141,12 +141,11 @@ fn main(args: &[&CStr]) -> c_int {
     // SAFETY: The main thread exclusively owns the initialized fixture.
     unsafe { test_ws_storm(directory.as_ptr()) };
     kernels::run(&mut run, directory, &air);
-    // SAFETY: The directory and initialized fixture outlive this group.
-    unsafe { pectin_mfcs_cases(directory.as_ptr()) };
     mip::generate(&mut run, directory);
     blit::fill(&mut run);
     blit::copy(&mut run);
     tile::run(&mut run, directory);
+    constants::run(&mut run, directory);
     // SAFETY: The directory and initialized fixture outlive this group.
     unsafe { pectin_mfcs_render_cases(directory.as_ptr()) };
     threadgroup::run(&mut run, directory);

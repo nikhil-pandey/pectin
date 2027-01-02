@@ -5,6 +5,8 @@ pub(crate) mod constants;
 mod ffi;
 #[cfg(all(test, feature = "comparison"))]
 pub(crate) use ffi::inspection;
+#[cfg(feature = "compiler-test")]
+pub use ffi::resolve_constants;
 mod types;
 
 use crate::llvm::{MAX_OPS, Module, Value};

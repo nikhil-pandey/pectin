@@ -1027,6 +1027,16 @@ pub(crate) struct Constants {
 }
 
 impl Constants {
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn capture(set: [u64; 2], values: [[core::mem::MaybeUninit<u8>; 16]; 128]) -> Self {
+        Self { set, values }
+    }
+
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn raw(&self) -> (&[u64; 2], &[[core::mem::MaybeUninit<u8>; 16]; 128]) {
+        (&self.set, &self.values)
+    }
+
     // Both compute and render use the same AIR table. Only selected input
     // rows are live. Clear all other rows and the tails of scalar values.
     pub(crate) fn pack(

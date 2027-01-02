@@ -38,6 +38,15 @@ unsafe extern "C" {
         error: *mut u8,
         capacity: usize,
     ) -> Ptr;
+    fn mfcs_pipeline_create_raw(
+        bitcode: *const u8,
+        size: usize,
+        name: *const c_char,
+        mask: &[u64; 2],
+        rows: &[[core::mem::MaybeUninit<u8>; 16]; 128],
+        error: *mut u8,
+        capacity: usize,
+    ) -> Ptr;
     fn mfcs_pipeline_create_linked(
         bitcode: *const u8,
         size: usize,
@@ -109,6 +118,29 @@ impl Compute {
                 code.len(),
                 name.as_ptr(),
                 constants.map_or(null(), |c| core::ptr::from_ref(c).cast()),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        NonNull::new(handle).map(Self)
+    }
+
+    pub(super) fn raw_constants(
+        name: &CStr,
+        code: &[u8],
+        constants: &Constants,
+        error: &mut Error,
+    ) -> Option<Self> {
+        let (mask, rows) = constants.raw();
+        // SAFETY: The resolver initialized each selected sixteen-byte row.
+        // The captured module and tables stay live through AIR translation.
+        let handle = unsafe {
+            mfcs_pipeline_create_raw(
+                code.as_ptr(),
+                code.len(),
+                name.as_ptr(),
+                mask,
+                rows,
                 error.as_mut_ptr(),
                 error.len(),
             )

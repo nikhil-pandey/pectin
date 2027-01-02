@@ -64,6 +64,12 @@ impl Descriptor {
         self.fs_size = module.len();
     }
 
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn constant_tables(&mut self, vertex: &Constants, fragment: &Constants) {
+        self.vs_constants = vertex;
+        self.fs_constants = fragment;
+    }
+
     pub(crate) fn target_fixture(
         module: &[u8],
         vertex: &CStr,

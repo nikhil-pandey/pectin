@@ -180,6 +180,38 @@ unsafe fn stitch(
     }
 }
 
+/// Resolve captured (name, index, Metal data type, bytes) values against
+/// one AIR stage. An empty name selects the index. As at the Metal entry
+/// point, an empty list skips bitcode parsing and leaves diagnostics alone.
+#[cfg(feature = "compiler-test")]
+pub fn resolve_constants<'a>(
+    bitcode: &[u8],
+    values: impl Iterator<Item = (&'a [u8], i32, u32, &'a [u8])>,
+    output: &mut [[MaybeUninit<u8>; WIDTH]; LIMIT],
+    error: &mut [u8],
+) -> Option<[u64; 2]> {
+    let mut values = values.peekable();
+    if values.peek().is_none() {
+        return Some([0; 2]);
+    }
+    // SAFETY: Diagnostics borrow exactly the caller's exclusive byte span.
+    let mut message = unsafe { diagnostic(error.as_mut_ptr().cast(), error.len()) };
+    let Ok(module) = Module::parse(bitcode) else {
+        message.report(Error::Constants(b"the AIR is not readable bitcode"));
+        return None;
+    };
+    let values = values.map(|(name, index, data_type, bytes)| Constant {
+        name,
+        index,
+        data_type,
+        size: bytes.len() as u32,
+        bytes: Some(bytes),
+    });
+    constants::resolve(&module, values, output)
+        .map_err(|err| message.report(err))
+        .ok()
+}
+
 /// # Safety
 /// set is a writable aligned pair. For positive count, bitcode and values
 /// are immutable initialized arrays of the declared sizes. Each non-null

@@ -72,6 +72,11 @@ impl Descriptor {
     }
 
     #[cfg(native_mfcs_test)]
+    pub(crate) fn load_color(&mut self, load: u8) {
+        self.color[0].load = load;
+    }
+
+    #[cfg(native_mfcs_test)]
     pub(crate) fn depth_bounds_fixture(
         handle: u32,
         va: u32,

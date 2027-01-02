@@ -6,9 +6,11 @@ use crate::pass_ffi::Buffer as Binding;
 use crate::render::Constants;
 use core::ffi::CStr;
 
+mod backdrop;
 mod integral;
 mod sampling;
 mod texture;
+mod transfer;
 
 struct Random(u32);
 
@@ -178,4 +180,6 @@ pub(super) fn run(run: &mut Run, directory: &CStr, air: &[u8]) {
     sampling::subsampled(run, air, &mut random);
     integral::core_image(run, directory, &mut random);
     integral::mps(run, directory, &mut random);
+    transfer::run(run, directory);
+    backdrop::run(run, directory);
 }

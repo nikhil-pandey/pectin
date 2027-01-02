@@ -142,6 +142,9 @@ The [AIR kernels](src/mfcs_test/kernels.rs) share a deterministic stream of buff
 through CoreImage and MPS. Their [CPU reference](src/mfcs_test/kernels/texture.rs) models Apple chroma
 reconstruction and edge handling. The [integral kernels](src/mfcs_test/kernels/integral.rs) compare
 columns first, then build the row reference from the actual intermediate texture.
+The [VideoToolbox transfer](src/mfcs_test/kernels/transfer.rs) checks captured luma and chroma planes.
+The [backdrop captures](src/mfcs_test/kernels/backdrop.rs) and [render cases](src/mfcs_test/constants.rs)
+resolve named and indexed constants directly against the AIR module for each stage.
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.

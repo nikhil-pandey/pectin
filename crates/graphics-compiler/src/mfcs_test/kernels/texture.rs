@@ -60,6 +60,11 @@ impl Image {
         texture
     }
 
+    pub(super) fn write_row(&mut self, y: usize, bytes: &[u8]) {
+        assert_eq!(bytes.len(), (self.width * self.bpp) as usize);
+        self.buffer.write_at(y * self.pitch as usize, bytes);
+    }
+
     pub(super) fn randomize(&mut self, random: &mut Random) {
         // The subsampled cases fill even the spare rows from page rounding.
         // They advance the common random stream once for every active byte.
@@ -76,7 +81,7 @@ impl Image {
                     random.word() as u8
                 };
             }
-            self.buffer.write_at((y * self.pitch) as usize, &row);
+            self.write_row(y as usize, &row);
         }
     }
 

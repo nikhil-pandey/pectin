@@ -42,6 +42,20 @@ pub struct Sampler {
 
 #[cfg(native_mfcs_test)]
 impl Sampler {
+    pub(crate) fn capture([min, mag, mip, s, t, normalized, border]: [u32; 7]) -> Self {
+        Self {
+            valid: 1,
+            min_linear: u8::from(min == 1),
+            mag_linear: u8::from(mag == 1),
+            mip: mip as u8,
+            addr_s: s as u8,
+            addr_t: t as u8,
+            normalized: normalized as u8,
+            border: border as u8,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn fixture(
         min: bool,
         mag: bool,
