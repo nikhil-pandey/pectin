@@ -166,8 +166,10 @@ unsafe fn send(engine: NonNull<Engine>, token: usize, name: &str, flags: u32) {
 
 // Independently assemble hevc_uapi.h wire bytes from the standalone decoder.
 // decoder_parity checks its pictures, output queue and FIFO against the C parser.
-fn commands() -> Vec<u8> {
+fn commands() -> (Vec<u8>, u32) {
     let mut bytes = Vec::new();
+    // The failed setup maps two buffers before handle 3 forces a rollback.
+    let mut maps = 2;
     let mut storage = Storage::new().unwrap();
     let decoder = &mut storage.decoder;
     for (id, depth, sps, pictures) in [
@@ -179,6 +181,7 @@ fn commands() -> Vec<u8> {
         }
         let frames = u32::from(decoder.sps[0].max_dpb) + 3;
         decoder.config.slots = frames;
+        maps += frames + 4; // Each OPEN maps every frame and four bitstream buffers.
         for word in [1, 256, 128, depth, frames, 4] {
             bytes.extend(word.to_le_bytes());
         }
@@ -245,7 +248,7 @@ fn commands() -> Vec<u8> {
             bytes.extend(nal);
         }
     }
-    bytes
+    (bytes, maps)
 }
 
 fn check_trace() {
@@ -293,9 +296,11 @@ fn check_trace() {
     assert_eq!(trace.emitted, emitted);
     drop(trace);
 
+    let (expected_commands, expected_maps) = commands();
     let device = DEVICE.lock().unwrap();
     assert_eq!(device.sessions, 2);
     assert_eq!(device.closes, device.sessions);
+    assert_eq!(device.maps, expected_maps);
     assert_eq!(device.maps, device.unmaps);
     assert_eq!(device.submissions, 8);
     assert!(!device.busy);
@@ -311,7 +316,7 @@ fn check_trace() {
     waits.extend([(2, 6, 0), (2, 7, 50_000), (2, 8, 50_000)]);
     assert_eq!(device.waits, waits);
     assert_eq!(device.commands.len(), 38_021);
-    assert_eq!(device.commands, commands());
+    assert_eq!(device.commands, expected_commands);
 }
 
 #[test]
