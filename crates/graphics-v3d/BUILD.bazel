@@ -1,4 +1,5 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
@@ -231,6 +232,27 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
+rust_binary(
+    name = "packet_bindings",
+    testonly = True,
+    srcs = ["test_support/packet_bindings.rs"],
+    crate_root = "test_support/packet_bindings.rs",
+    edition = "2024",
+)
+
+genrule(
+    name = "mesa_packets",
+    testonly = True,
+    srcs = ["@mesa//:job_packets"],
+    outs = [
+        "mesa_packets.h",
+        "src/device_test/mesa_packets.rs",
+    ],
+    cmd = "$(location :packet_bindings) $< $(location src/device_test/mesa_packets.rs) $(location mesa_packets.h)",
+    tools = [":packet_bindings"],
+    visibility = ["//tests/graphics:__pkg__"],
+)
+
 rust_test(
     name = "device_test",
     size = "small",
@@ -239,6 +261,8 @@ rust_test(
         "src/device_test/compute.rs",
         "src/device_test/compute_packets.rs",
         "src/device_test/counters.rs",
+        "src/device_test/mesa_packets.rs",
+        "src/device_test/packets.rs",
         "src/device_test/texture.rs",
         "src/shader/tests.rs",
     ],
@@ -280,12 +304,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":backend_test", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":prepared_test"],
+    targets = [":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":prepared_test"],
 )
 
 test_suite(

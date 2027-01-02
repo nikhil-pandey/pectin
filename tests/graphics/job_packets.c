@@ -47,20 +47,8 @@ _Static_assert(V3D_CSD_CFG012_WG_COUNT_SHIFT == 16 && V3D_CSD_CFG3_MAX_SG_ID_SHI
                V3D_CSD_CFG3_WG_SIZE_SHIFT == 0 && V3D_CSD_CFG5_SINGLE_SEG == 2 && V3D_CSD_CFG5_THREADING == 1,
                "CSD configuration");
 
-LAYOUT(V3D71_TEXTURE_SHADER_STATE, 96, 4);
-FIELD(V3D71_TEXTURE_SHADER_STATE, level_0_ub_pad, 24);
-FIELD(V3D71_TEXTURE_SHADER_STATE, swizzle_a, 36);
-FIELD(V3D71_TEXTURE_SHADER_STATE, texture_type, 56);
-FIELD(V3D71_TEXTURE_SHADER_STATE, texture_base_pointer, 80);
-FIELD(V3D71_TEXTURE_SHADER_STATE, transfer_func, 88);
-LAYOUT(V3D71_SAMPLER_STATE, 64, 4);
-FIELD(V3D71_SAMPLER_STATE, wrap_r, 28);
-FIELD(V3D71_SAMPLER_STATE, min_level_of_detail, 48);
-FIELD(V3D71_SAMPLER_STATE, anisotropy_enable, 60);
-
 #define PACK(name, bytes) \
    _Static_assert(V3D71_##name##_length == bytes, #name); \
    void pectin_mesa_##name(uint8_t *out, const struct V3D71_##name *fields) \
    { V3D71_##name##_pack(NULL, out, fields); }
-PACK(TEXTURE_SHADER_STATE, 24)
-PACK(SAMPLER_STATE, 24)
+#include "crates/graphics-v3d/mesa_packets.h"

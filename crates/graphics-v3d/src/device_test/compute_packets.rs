@@ -5,75 +5,7 @@
 //! The original comparison uses Mesa's generated packers. Supply their
 //! unpacked inputs here, including explicit addresses in place of BO tokens.
 
-use core::mem::{align_of, offset_of, size_of};
-
-#[repr(C)]
-#[derive(Default)]
-struct Texture {
-    pad: u32,
-    cr: u32,
-    cb: u32,
-    chroma_y: u32,
-    chroma_x: u32,
-    disable_xor: bool,
-    uif: bool,
-    xor: bool,
-    ub_pad: u32,
-    base_level: u32,
-    max_level: u32,
-    swizzle_abgr: [u32; 4],
-    extended: bool,
-    texture_type: u32,
-    depth: u32,
-    height: u32,
-    width: u32,
-    array_stride: u32,
-    swap: bool,
-    address: u32,
-    reverse: bool,
-    transfer: u32,
-    flip_y: bool,
-    flip_x: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct Sampler {
-    border_color: [u32; 4],
-    max_aniso: u32,
-    border_mode: u32,
-    wrap_i: bool,
-    wrap_r: u32,
-    wrap_t: u32,
-    wrap_s: u32,
-    bias: f32,
-    max_lod: f32,
-    min_lod: f32,
-    srgb_disable: bool,
-    depth_compare: u32,
-    anisotropy: bool,
-    nearest_mip: bool,
-    nearest_min: bool,
-    nearest_mag: bool,
-}
-
-// These match the generated record checks in tests/graphics/job_packets.c.
-const _: () = {
-    assert!(size_of::<Texture>() == 96 && align_of::<Texture>() == 4);
-    assert!(offset_of!(Texture, ub_pad) == 24 && offset_of!(Texture, swizzle_abgr) == 36);
-    assert!(offset_of!(Texture, texture_type) == 56 && offset_of!(Texture, address) == 80);
-    assert!(offset_of!(Texture, transfer) == 88);
-    assert!(size_of::<Sampler>() == 64 && align_of::<Sampler>() == 4);
-    assert!(offset_of!(Sampler, wrap_r) == 28 && offset_of!(Sampler, min_lod) == 48);
-    assert!(offset_of!(Sampler, anisotropy) == 60);
-};
-
-// SAFETY: The adapter checks both packet lengths and accepts one immutable
-// generated record and one exclusive byte array per synchronous call.
-unsafe extern "C" {
-    fn pectin_mesa_TEXTURE_SHADER_STATE(out: &mut [u8; 24], fields: &Texture);
-    fn pectin_mesa_SAMPLER_STATE(out: &mut [u8; 24], fields: &Sampler);
-}
+use crate::mesa_packets::{SamplerState, TextureShaderState};
 
 // Texture_Data_Formats from the original CSD switch, indexed by mf_format.
 // The two ASTC ranges use the same 14 block geometries.
@@ -85,16 +17,23 @@ const TYPES: [u32; 69] = [
 
 pub(super) fn states(output: &mut [u8; 64], format: u32, mode: u32, slot: u32) {
     let uif = matches!(mode, 1 | 2);
-    let texture = Texture {
-        cr: 0xe234_0080 >> 6,
-        cb: 0xe234_0080 >> 6,
-        chroma_y: 1,
-        chroma_x: 1,
-        uif,
-        xor: mode == 2,
+    let [swizzle_a, swizzle_b, swizzle_g, swizzle_r] = if slot & 2 != 0 {
+        [2, 4, 3, 5]
+    } else if matches!(format, 5..=7) {
+        [1, 0, 0, 2]
+    } else {
+        [5, 4, 3, 2]
+    };
+    let texture = TextureShaderState {
+        texture_base_pointer_cr: 0xe234_0080 >> 6,
+        texture_base_pointer_cb: 0xe234_0080 >> 6,
+        chroma_offset_y: 1,
+        chroma_offset_x: 1,
+        level_0_is_strictly_uif: uif,
+        level_0_xor_enable: mode == 2,
         // The CSD reference also borrowed the driver's UIF padding helper.
         // The image layout workload checks the padding separately.
-        ub_pad: if uif {
+        level_0_ub_pad: if uif {
             crate::job::uif_pad(517, format)
         } else {
             0
@@ -104,66 +43,59 @@ pub(super) fn states(output: &mut [u8; 64], format: u32, mode: u32, slot: u32) {
         } else {
             0
         },
-        swizzle_abgr: if slot & 2 != 0 {
-            [2, 4, 3, 5]
-        } else if matches!(format, 5..=7) {
-            [1, 0, 0, 2]
-        } else {
-            [5, 4, 3, 2]
-        },
+        swizzle_a,
+        swizzle_b,
+        swizzle_g,
+        swizzle_r,
         extended: uif,
         texture_type: if format < 69 {
             TYPES[format as usize]
         } else {
             64 + (format - 69) % 14
         },
-        depth: 1,
-        height: 517,
-        width: 869,
-        swap: matches!(format, 0 | 17 | 20 | 26),
-        address: 0xe234_0080,
-        transfer: u32::from(matches!(
+        image_depth: 1,
+        image_height: 517,
+        image_width: 869,
+        r_b_swap: matches!(format, 0 | 17 | 20 | 26),
+        texture_base_pointer: 0xe234_0080,
+        transfer_func: u32::from(matches!(
             format,
             16 | 17 | 53 | 55 | 57 | 60 | 62 | 64 | 83..
         )),
-        ..Texture::default()
+        ..TextureShaderState::default()
     };
     let sampler = if slot < 4 {
-        Sampler {
+        SamplerState {
             wrap_r: 1,
             wrap_t: slot >> 1,
             wrap_s: slot >> 1,
-            max_lod: 15.0,
-            nearest_mip: true,
-            nearest_min: slot & 1 == 0,
-            nearest_mag: slot & 1 == 0,
-            ..Sampler::default()
+            max_level_of_detail: 15.0,
+            mip_filter_nearest: true,
+            min_filter_nearest: slot & 1 == 0,
+            mag_filter_nearest: slot & 1 == 0,
+            ..SamplerState::default()
         }
     } else {
-        Sampler {
-            max_aniso: match slot {
+        SamplerState {
+            maximum_anisotropy: match slot {
                 4..=6 => 0,
                 7..=8 => 1,
                 9..=12 => 2,
                 _ => 3,
             },
-            border_mode: slot % 3,
+            border_color_mode: slot % 3,
             wrap_r: 1,
             wrap_t: (slot + 1) % 4,
             wrap_s: slot % 4,
-            max_lod: (3584 - slot) as f32 / 256.0,
-            min_lod: (128 + slot) as f32 / 256.0,
-            anisotropy: slot >= 6,
-            nearest_mip: slot % 3 != 2,
-            nearest_min: slot & 1 == 0,
-            nearest_mag: slot & 2 == 0,
-            ..Sampler::default()
+            max_level_of_detail: (3584 - slot) as f32 / 256.0,
+            min_level_of_detail: (128 + slot) as f32 / 256.0,
+            anisotropy_enable: slot >= 6,
+            mip_filter_nearest: slot % 3 != 2,
+            min_filter_nearest: slot & 1 == 0,
+            mag_filter_nearest: slot & 2 == 0,
+            ..SamplerState::default()
         }
     };
-    // SAFETY: Each disjoint destination covers the checked 24 bytes, and
-    // the records and their value-only fields live through the native pack.
-    unsafe {
-        pectin_mesa_TEXTURE_SHADER_STATE((&mut output[..24]).try_into().unwrap(), &texture);
-        pectin_mesa_SAMPLER_STATE((&mut output[32..56]).try_into().unwrap(), &sampler);
-    }
+    output[..24].copy_from_slice(&texture.pack());
+    output[32..56].copy_from_slice(&sampler.pack());
 }

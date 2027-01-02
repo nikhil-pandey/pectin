@@ -50,6 +50,7 @@ cc_library(
         "job_packets.c",
         "job_packets.h",
         "shader_formats.h",
+        "//crates/graphics-v3d:mesa_packets.h",
         "//crates/graphics-v3d:native/mfv3d_job_abi.c",
     ],
     copts = ["-UNDEBUG"],

@@ -64,6 +64,9 @@ pub mod diagnostic;
 mod iokit;
 mod job;
 mod job_ffi;
+#[cfg(native_device_test)]
+#[path = "device_test/packets.rs"]
+mod mesa_packets;
 mod offline;
 mod offline_ffi;
 #[cfg(native_failure_test)]
