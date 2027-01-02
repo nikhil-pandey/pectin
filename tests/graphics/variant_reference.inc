@@ -132,8 +132,9 @@ reference_lower_partial_group(nir_builder *b, nir_intrinsic_instr *in, void *dat
    return true;
 }
 
-static struct variant *
-reference_get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
+struct variant *
+pectin_variant_reference(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size,
+                         nir_shader **capture, uint32_t *mask)
 {
    for (struct variant *v = p->variants; v; v = v->next)
       if (!memcmp(&v->key, key, sizeof(*key))) {
@@ -247,13 +248,13 @@ reference_get_variant(struct mfcs_pipeline *p, const struct variant_key *key, ch
    nir_validate_shader(s, "mfcs");
    v->uneven = cs_has_uneven_loop(p->tmpl);
    mf_perf_record_setup(0, mf_perf_now_ns() - lower_start);
-   v->ok = mf_compute_compile(&g_dev, s, tex32, &v->cp, g_log);
-   if (!v->ok) {
-      snprintf(err, err_size, "%s: V3D compile failed (local %ux%ux%u)", p->name, key->local[0], key->local[1],
-               key->local[2]);
-      logf_("mfcs: %s", err);
-      return NULL;
-   }
+   /* Hand the original shader and mask to the same Rust serializer used
+    * for the port. A cache hit must never reach this point. */
+   if (!capture || *capture)
+      abort();
+   *capture = s;
+   *mask = tex32;
+   v->ok = true;
    logf_("mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s",
          p->name, p->nvariants, key->local[0], key->local[1], key->local[2],
          key->bounded ? " bounded" : "", key->coarsened ? " coarsened" : "",

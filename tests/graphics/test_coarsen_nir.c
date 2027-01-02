@@ -182,6 +182,16 @@ make_shader(enum scenario scenario, unsigned variant)
    return b.shader;
 }
 
+#ifdef PECTIN_VARIANT_TEST
+#include "variant_reference.inc"
+
+_Static_assert(COUNT == 16 && IMAGEBLOCK == 11, "shared coarsening scenarios");
+nir_shader *
+pectin_variant_make(unsigned scenario, unsigned flags)
+{
+   return make_shader(scenario, flags);
+}
+#else
 static size_t
 compare(enum scenario scenario, unsigned variant, const uint32_t size[3])
 {
@@ -288,3 +298,4 @@ main(void)
    printf("Workgroup coarsening matched %u shaders (%zu bytes)\n", count, bytes);
    return 0;
 }
+#endif

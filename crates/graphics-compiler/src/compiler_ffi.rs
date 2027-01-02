@@ -15,6 +15,8 @@ mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use metadata::Argument;
 mod tile;
+#[cfg(native_variant_test)]
+mod variant_test;
 
 use crate::compiler::{self, RunResult, Slice, WorkgroupBox};
 use crate::pass_ffi::pending::{self, Pending};

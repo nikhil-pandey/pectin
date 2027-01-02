@@ -1,7 +1,6 @@
 //! Direct calls to the dispatch components for the C comparison workloads.
 
 use super::{JobView, Launch, Locked, Outcome, Size, Submit, Usage, compiler, variant};
-use super::{VariantKey, cache};
 use crate::compiler::pipeline;
 use crate::compiler::variant::{Step, Variant};
 use crate::compiler::{Access, Plan};
@@ -319,19 +318,6 @@ unsafe extern "C" fn pectin_cs_preflight(
 }
 
 /// # Safety
-/// Supply a live, initialized texture key array for all MFCS_MAX_TEXTURES slots.
-// SAFETY: Unique implementation of pectin_cs_forbidden in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_forbidden(
-    formats: &[u8; crate::texture::SLOTS],
-    exact: u32,
-    writes: u32,
-    raster: u32,
-) -> u32 {
-    variant::forbidden(formats, exact, writes, raster)
-}
-
-/// # Safety
 /// Lend the aligned, initialized scratch cursor exclusively for the call.
 /// No mapped storage or client pointers cross this boundary.
 // SAFETY: Unique implementation of pectin_cs_buffer in mfcs_dispatch.h.
@@ -419,17 +405,4 @@ unsafe extern "C" fn pectin_cs_get_variant(
             unsafe { describe(context).prepare(|step| apply(context, step)) }
         },
     )
-}
-
-/// # Safety
-/// Supply the same private cursor and live native clone as for dispatch.
-// SAFETY: Unique entry for the variant_nir comparison in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_compare_variant(
-    key: &VariantKey,
-    request: cache::Request,
-    ops: &cache::Ops,
-) -> bool {
-    // SAFETY: The comparison owns its pipeline and result slot exclusively.
-    unsafe { request.resolve(key, ops) }
 }

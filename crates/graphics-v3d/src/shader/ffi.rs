@@ -798,8 +798,7 @@ pub unsafe fn compatible(candidate: *const c_void, inputs: LenderInputs<'_>) -> 
     }
 }
 
-/// The Metal compiler lends a device and an exclusive output slot. The
-/// comparison archive can substitute a fixture's shader capture function.
+/// The Metal compiler lends a device and an exclusive output slot.
 #[repr(C)]
 pub struct ComputeStage {
     device: *mut Device,
@@ -807,15 +806,14 @@ pub struct ComputeStage {
     output: *mut ComputePipeline,
     log: Ptr,
     mask: u32,
-    capture: Option<unsafe extern "C" fn(*mut Device, Ptr, u32, *mut ComputePipeline, Ptr) -> bool>,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<ComputeStage>() == 48 && align_of::<ComputeStage>() == 8);
+    assert!(size_of::<ComputeStage>() == 40 && align_of::<ComputeStage>() == 8);
     assert!(offset_of!(ComputeStage, device) == 0 && offset_of!(ComputeStage, shader) == 8);
     assert!(offset_of!(ComputeStage, output) == 16 && offset_of!(ComputeStage, log) == 24);
-    assert!(offset_of!(ComputeStage, mask) == 32 && offset_of!(ComputeStage, capture) == 40);
+    assert!(offset_of!(ComputeStage, mask) == 32);
 };
 
 impl ComputeStage {
@@ -826,16 +824,17 @@ impl ComputeStage {
         (self.shader, self.output.cast())
     }
 
+    /// Transfer the pre-backend shader and texture mask to the offline
+    /// variant comparison. The caller must release the private clone.
+    #[cfg(feature = "compiler-test")]
+    pub fn into_capture(self) -> (Ptr, u32) {
+        (self.shader, self.mask)
+    }
+
     /// # Safety
     /// Transfer the private NIR root. Retain the device, optional log
     /// and exclusive pipeline output through the synchronous operation.
-    /// A capture function must honor the same ownership contract.
     pub unsafe fn compile(self) -> bool {
-        #[cfg(feature = "compiler-test")]
-        if let Some(capture) = self.capture {
-            // SAFETY: The fixture takes the shader exactly once.
-            return unsafe { capture(self.device, self.shader, self.mask, self.output, self.log) };
-        }
         // SAFETY: The caller transfers the root and lends disjoint storage.
         unsafe { compile_compute(self.device, self.shader, self.mask, self.output, self.log) }
     }

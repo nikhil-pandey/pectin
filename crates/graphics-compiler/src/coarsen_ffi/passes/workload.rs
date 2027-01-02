@@ -128,3 +128,28 @@ impl Config<'_> {
         }
     }
 }
+
+/// # Safety
+/// Supply one exclusive, validated compute clone and its initial shared
+/// size. No shader handles may escape the final dead-code cleanup.
+pub(crate) unsafe fn hoist(shader: Job, actual: bool, shared: u32, local: &[u32; 3]) {
+    use super::{Ctx, PhantomData, hoist};
+
+    let ops = Ops::fixture();
+    // SAFETY: The job borrows the shader for a single pass. The private
+    // context and both native tables are the ones used by Ops::hoist.
+    unsafe {
+        let job = pectin_fixture_job(shader);
+        if actual {
+            ops.hoist(job, local, shared, |pass| Ops::cleanup(shader, pass));
+        } else {
+            let ctx = Ctx((ops.context)(job, true), PhantomData);
+            let workgroup = &*ops.workgroup.cast::<super::super::Ops<'_>>();
+            let extra = &*ops.hoisting.cast::<hoist::HoistOps<'_>>();
+            let updated = hoist::reference::run(workgroup, extra, ctx, *local, shared);
+            (ops.finish_hoist)(job, updated);
+            Ops::cleanup(shader, CleanupPass::DeadCode);
+        }
+        pectin_fixture_job_free(job);
+    }
+}

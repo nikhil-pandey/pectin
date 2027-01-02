@@ -46,7 +46,11 @@ Rust walks the locked list using one native view of each node. It selects the te
 passes before hoisting and reads the resulting shared size before placing threadgroup buffers. V3D takes
 the clone directly from Rust on both success and failure. Teardown saves the next node before releasing any
 compiled program and freeing the current record. Only after unlocking does it release the template and pipeline.
-The variant fixture intercepts compilation through the comparison archive. The
+The [variant workload](src/compiler_ffi/variant_test.rs) uses the same cache request with a Rust closure
+that consumes each private clone before hardware compilation. It compares the serialized shaders, texture
+units, fetch masks, loop divergence, diagnostics and cache hits for all 4,015
+[original inputs](https://github.com/nikhil-pandey/pectin/blob/678702a4/tests/graphics/test_variant_nir.c).
+It also checks 65,536 format masks. The
 [partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
 It interprets each actual slice of the dispatch in lockstep before the offline submission. Mesa supplies the NIR
 control flow, SSA metadata and constant evaluator. Rust checks barrier participation in each set of 16 lanes
@@ -78,6 +82,10 @@ operations select the swizzle on each input. The
 format or unsupported slice. Only a completed, nonempty flush invalidates metadata and runs final cleanup.
 Production and comparison callers use the same [Mesa callbacks](native/compute_pass.h). The driver runs
 each cleanup pass between walks so no instruction handles survive dead code elimination.
+The [hoist workload](src/sampling_nir/lower/workload/hoist.rs) compares 9,450 pairs of compute shaders.
+Its [reference traversal](src/coarsen_ffi/hoist/reference.rs) reads the live graph after each edit. It
+checks serialized control flow and shared memory size, with separate checks for both incoming values of
+the original merge phi when a value escapes a branch.
 The [flush workload](src/sampling_nir/lower/workload/flush.rs) compares cloned shaders with an
 [independent reference](src/texture/format/reference/flush.rs) for all sixteen slice formats. It checks
 partial replacements, failure flags and diagnostics as well as the serialized store and loop instructions.

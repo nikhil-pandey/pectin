@@ -273,20 +273,18 @@ struct pectin_cs_program {
    void *shader;
    const uint32_t *shared;
 };
-/* The backend takes the NIR root and borrows the other fields. Only the
- * two shader capture fixtures substitute a compiler. */
+/* The backend takes the NIR root and borrows the other fields. */
 struct pectin_cs_target {
    struct mf_device *device;
    struct nir_shader *shader;
    struct mf_compute_pipeline *output;
    FILE *log;
    uint32_t mask;
-   bool (*capture)(struct mf_device *, struct nir_shader *, uint32_t, struct mf_compute_pipeline *, FILE *);
 };
-_Static_assert(sizeof(struct pectin_cs_target) == 48 && _Alignof(struct pectin_cs_target) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_target) == 40 && _Alignof(struct pectin_cs_target) == 8 &&
                offsetof(struct pectin_cs_target, device) == 0 && offsetof(struct pectin_cs_target, shader) == 8 &&
                offsetof(struct pectin_cs_target, output) == 16 && offsetof(struct pectin_cs_target, log) == 24 &&
-               offsetof(struct pectin_cs_target, mask) == 32 && offsetof(struct pectin_cs_target, capture) == 40,
+               offsetof(struct pectin_cs_target, mask) == 32,
                "pectin_cs_target");
 struct pectin_cs_passes;
 struct pectin_nir_pass;
@@ -579,8 +577,6 @@ struct pectin_cs_memory pectin_cs_memory(struct pectin_image_block block, struct
                                          uint32_t shared, uint32_t mask, const uint32_t *bound, const uint32_t *required);
 struct pectin_cs_placement pectin_cs_place(uint32_t shared, const uint16_t lengths[31]);
 
-uint32_t pectin_cs_forbidden(const uint8_t formats[16], uint32_t exact, uint32_t writes, uint32_t raster);
-
 bool pectin_cs_get_variant(const uint8_t key[PECTIN_CS_KEY_BYTES], uint32_t count, void *context,
                            pectin_cs_next_variant next, pectin_cs_cache_step perform,
                            struct pectin_cs_variant (*describe)(void *), bool (*apply)(void *, struct pectin_cs_step));
@@ -610,8 +606,6 @@ bool pectin_cs_finish(bool ready, uint32_t boxes, uint32_t shadows, uint32_t wri
                       void *context, struct pectin_cs_result (*run_box)(void *, uint32_t),
                       void (*apply)(void *, uint8_t, uint32_t, struct pectin_cs_result));
 
-bool pectin_cs_compare_variant(const struct variant_key *, struct pectin_cs_request,
-                               const struct pectin_cs_cache_ops *);
 enum { PECTIN_CS_FAILED, PECTIN_CS_COMPLETE, PECTIN_CS_NO_VARIANT };
 /* Comparison entry for dispatch with the simulated compiler lock held. */
 uint8_t pectin_cs_dispatch_locked(struct pectin_cs_usage, uint32_t buffers, bool reads_addresses, bool pending,

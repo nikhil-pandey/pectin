@@ -8,6 +8,9 @@ use crate::coarsen::{
 };
 use core::mem::{MaybeUninit, offset_of};
 
+#[cfg(native_texture_test)]
+pub(super) mod reference;
+
 #[repr(C)]
 struct ScalarFields {
     name: *const core::ffi::c_char,

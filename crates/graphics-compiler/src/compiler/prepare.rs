@@ -13,15 +13,15 @@ use core::mem::offset_of;
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct VariantKey {
-    raster_reads: u32,
+    pub(crate) raster_reads: u32,
     pub(crate) local: Dimensions,
-    whole: Dimensions,
+    pub(crate) whole: Dimensions,
     pub(crate) bounded: u8,
     pub(crate) coarsened: u8,
     pub(crate) width: u16,
     pub(crate) height: u16,
-    lengths: [u16; BUFFERS],
-    formats: [u8; SLOTS],
+    pub(crate) lengths: [u16; BUFFERS],
+    pub(crate) formats: [u8; SLOTS],
     swizzles: [u32; SLOTS],
     samplers: [Key; SLOTS + INLINE],
 }
@@ -70,6 +70,15 @@ pub(crate) fn flushes<T: Copy>(
 }
 
 impl VariantKey {
+    #[cfg(native_variant_test)]
+    pub(crate) fn fixture(local: Dimensions) -> Self {
+        Self {
+            local,
+            whole: local,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn select(&mut self, plan: &Plan, index: u32) {
         let region = plan.boxes[index as usize];
         self.local = region.local;

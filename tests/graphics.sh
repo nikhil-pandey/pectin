@@ -26,6 +26,7 @@ metal_headers=(
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:shared_jobs //crates/graphics-compiler:split_pass \
         //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
+        //crates/graphics-compiler:variant_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
@@ -78,11 +79,12 @@ bazel-bin/crates/graphics-metal/device_unit
 
 # Exercise internal pass and cache operations with an offline GPU.
 for name in mip_cache depth_stencil open_passes sampling_nir \
-    attributes_nir variant_nir coarsen_nir imageblock_hoist_nir; do
+    attributes_nir variant_nir coarsen_nir; do
     case "$name" in
         mip_cache) fixture=PECTIN_MIP_CACHE_TEST ;;
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
         attributes_nir) fixture=PECTIN_ATTRIBUTE_TEST ;;
+        variant_nir) fixture=PECTIN_VARIANT_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
         sampling_nir) fixture=PECTIN_TEXTURE_TEST ;;
         *) fixture= ;;
@@ -93,6 +95,8 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
         target="$name"
         if [[ $name == sampling_nir ]]; then
             target=texture_nir
+        elif [[ $name == variant_nir ]]; then
+            input=("-D$fixture" "$root/tests/graphics/test_coarsen_nir.c")
         fi
         archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$target.a"
     else
@@ -111,8 +115,10 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
         done
     fi
 done
-ln -sf sampling_nir imageblock_flush_nir
-./imageblock_flush_nir
+for workload in imageblock_hoist_nir imageblock_flush_nir; do
+    ln -sf sampling_nir "$workload"
+    "./$workload"
+done
 
 # Exercise the stream with platform locks and the queue with scripted IOKit replies.
 (

@@ -148,15 +148,6 @@ mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
    return cs_initialize((struct pectin_cs_backend){.ops = ops, .backend = backend, .supplied = true});
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* ---- formats -------------------------------------------------------------- */
-static const struct fmt_desc *
-fmt_lookup(uint32_t mtl)
-{
-   return pectin_texture_format(mtl);
-}
-#endif
-
 /* ---- pipelines and variants ------------------------------------------------ */
 
 #define SMP_LOD_ONE 256u
@@ -550,7 +541,7 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
 #include "mfcs_tmu.h"
 #include "nir_pass.h"
 
-#ifdef PECTIN_TEXTURE_TEST
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Keep Mesa's inline builders, shader ownership and cursor storage here.
  * The Rust workload supplies the operands and compares serialized graphs. */
 struct pectin_texture_fixture {
@@ -723,46 +714,6 @@ lower_instr(nir_builder *b, nir_instr *instr, void *data)
  *      bitops for power-of-2 widths, and raw 64/128-bit shared->SSBO copies when
  *      imageblock and texture formats match bit-for-bit. */
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Independent reference for the imageblock hoist fixture. */
-static inline bool
-extract_const_u32(nir_def *d, unsigned comp, uint32_t *out, int depth)
-{
-   if (!d || depth > 12 || comp >= d->num_components)
-      return false;
-   nir_instr *in = nir_def_instr(d);
-   if (in->type == nir_instr_type_load_const) {
-      nir_load_const_instr *lc = nir_instr_as_load_const(in);
-      switch (lc->def.bit_size) {
-      case 1:  *out = lc->value[comp].b ? 1u : 0u; return true;
-      case 8:  *out = lc->value[comp].u8; return true;
-      case 16: *out = lc->value[comp].u16; return true;
-      case 32: *out = lc->value[comp].u32; return true;
-      default: return false;
-      }
-   }
-   if (in->type != nir_instr_type_alu)
-      return false;
-   nir_alu_instr *alu = nir_instr_as_alu(in);
-   switch (alu->op) {
-   case nir_op_mov:
-   case nir_op_u2u8:
-   case nir_op_u2u16:
-   case nir_op_u2u32:
-   case nir_op_i2i8:
-   case nir_op_i2i16:
-   case nir_op_i2i32:
-      return extract_const_u32(alu->src[0].src.ssa, alu->src[0].swizzle[comp], out, depth + 1);
-   case nir_op_vec2:
-   case nir_op_vec3:
-   case nir_op_vec4:
-      return extract_const_u32(alu->src[comp].src.ssa, alu->src[comp].swizzle[0], out, depth + 1);
-   default:
-      return false;
-   }
-}
-#endif
-
 static void
 emit_wg_shared_barrier(nir_builder *b)
 {
@@ -773,6 +724,55 @@ emit_wg_shared_barrier(nir_builder *b)
 #include "mfcs_hoist.h"
 
 #include "mfcs_imageblock.h"
+
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
+/* Mesa inline builders and shader fields used by the offline compute probes. */
+nir_def *pectin_fixture_local_index(nir_builder *b) { return nir_load_local_invocation_index(b); }
+nir_def *pectin_fixture_local_id(nir_builder *b) { return nir_load_local_invocation_id(b); }
+nir_def *pectin_fixture_group_id(nir_builder *b) { return nir_load_workgroup_id(b); }
+void pectin_fixture_push_else(nir_builder *b, nir_if *guard) { nir_push_else(b, guard); }
+void pectin_fixture_pop_if(nir_builder *b, nir_if *guard) { nir_pop_if(b, guard); }
+void pectin_fixture_push_loop(nir_builder *b) { nir_push_loop(b); }
+void pectin_fixture_break(nir_builder *b) { nir_jump(b, nir_jump_break); }
+void pectin_fixture_pop_loop(nir_builder *b) { nir_pop_loop(b, NULL); }
+void pectin_fixture_return(nir_builder *b) { nir_jump(b, nir_jump_return); }
+void pectin_fixture_barrier(nir_builder *b) { emit_wg_shared_barrier(b); }
+void pectin_fixture_shared(nir_builder *b, uint32_t size) { b->shader->info.shared_size = size; }
+uint32_t pectin_fixture_shared_size(nir_builder *b) { return b->shader->info.shared_size; }
+nir_def *pectin_fixture_phi(nir_builder *b, nir_def *x, nir_def *y) { return nir_if_phi(b, x, y); }
+nir_def *pectin_fixture_eq(nir_builder *b, nir_def *x, nir_def *y) { return nir_ieq(b, x, y); }
+nir_def *pectin_fixture_ne_zero(nir_builder *b, nir_def *x) { return nir_ine_imm(b, x, 0); }
+nir_def *pectin_fixture_u8_to_u32(nir_builder *b, nir_def *x) { return nir_u2u32(b, nir_u2u8(b, x)); }
+nir_def *pectin_fixture_i16_to_i32(nir_builder *b, nir_def *x) { return nir_i2i32(b, nir_i2i16(b, x)); }
+
+void
+pectin_fixture_store_shared(nir_builder *b, nir_def *value, nir_def *address)
+{
+   nir_store_shared(b, value, address, .align_mul = 4, .write_mask = 1);
+}
+#endif
+
+#ifdef PECTIN_TEXTURE_TEST
+unsigned
+pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
+{
+   *predecessors = 0;
+   nir_foreach_block(block, nir_shader_get_entrypoint(b->shader)) {
+      nir_phi_instr *phi = nir_first_phi_in_block(block);
+      if (!phi)
+         continue;
+      *predecessors = nir_block_num_preds(block);
+      unsigned live = 0;
+      nir_foreach_pred(pred, block) {
+         nir_phi_src *src = nir_phi_get_src_from_block(phi, pred);
+         if (src && src->src.ssa)
+            ++live;
+      }
+      return live;
+   }
+   return 0;
+}
+#endif
 
 #ifdef PECTIN_COMPILER_COMPARISON
 /* The shared-memory offsets of the [[threadgroup(n)]] buffer arguments (air2nir reads them from
@@ -862,7 +862,7 @@ pectin_fixture_job_free(void *job)
 }
 #endif
 
-#ifdef PECTIN_TEXTURE_TEST
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_VARIANT_TEST)
 struct pectin_nir_alu
 pectin_fixture_clone(nir_builder *source)
 {
@@ -891,12 +891,18 @@ pectin_fixture_slices(uint32_t *formats)
    return expected;
 }
 
-nir_def *
-pectin_fixture_imageblock_setup(nir_builder *b, unsigned shared, unsigned physical)
+void
+pectin_fixture_setup(nir_builder *b, unsigned shared, unsigned physical)
 {
    b->shader->info.shared_size = shared;
    b->shader->info.workgroup_size[0] = physical;
    b->shader->info.workgroup_size[1] = b->shader->info.workgroup_size[2] = 1;
+}
+
+nir_def *
+pectin_fixture_imageblock_setup(nir_builder *b, unsigned shared, unsigned physical)
+{
+   pectin_fixture_setup(b, shared, physical);
    return nir_load_workgroup_id(b);
 }
 
@@ -1074,9 +1080,6 @@ cs_compile_target(void *context, bool uneven)
    ctx->v->uneven = uneven;
    return (struct pectin_cs_target){
       .device = &g_dev, .shader = ctx->s, .output = &ctx->v->cp, .log = g_log, .mask = ctx->tex32,
-#ifdef mf_compute_compile /* The NIR variant comparison captures the clone. */
-      .capture = mf_compute_compile,
-#endif
    };
 }
 
@@ -1109,15 +1112,107 @@ cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct va
    };
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static struct variant *
-get_variant(struct mfcs_pipeline *p, const struct variant_key *key, char *err, size_t err_size)
+#ifdef PECTIN_VARIANT_TEST
+/* Pair each isolated cache with stationary storage for its request. The
+ * offline workload supplies its own template, key and compile operation. */
+struct pectin_variant_job {
+   struct mfcs_pipeline pipeline;
+   struct variant_context context;
+};
+
+struct mfcs_pipeline *
+pectin_variant_new(nir_shader *shader, uint32_t buffers, uint32_t base, uint32_t bytes, uint32_t exact)
 {
-   struct variant_context ctx;
-   struct variant *output;
-   const struct pectin_cs_request request = cs_request(&ctx, p, key, err, err_size, &output);
-   pectin_cs_compare_variant(key, request, &cs_cache_ops);
-   return output;
+   struct pectin_variant_job *job = calloc(1, sizeof(*job));
+   if (!job)
+      abort();
+   job->pipeline = (struct mfcs_pipeline){
+      .tmpl = shader, .exact_tex_mask = exact,
+      .info = {.tg_buffer_mask = buffers, .imageblock_shared_base = base, .imageblock_pixel_bytes = bytes},
+   };
+   return &job->pipeline;
+}
+
+struct pectin_cs_request
+pectin_variant_request(struct mfcs_pipeline *p, const struct variant_key *key, char *err,
+                       size_t err_size, struct variant **output)
+{
+   return cs_request(&((struct pectin_variant_job *)p)->context, p, key, err, err_size, output);
+}
+
+const struct pectin_cs_cache_ops *
+pectin_variant_ops(void)
+{
+   return &cs_cache_ops;
+}
+
+struct pectin_variant_state {
+   struct rp_unit units[MF_CS_MAX_TEXTURES];
+   struct compute_fetches fetches;
+   uint32_t count;
+   bool uneven;
+};
+_Static_assert(sizeof(struct pectin_variant_state) == 48 && sizeof(struct rp_unit) == 2 &&
+               offsetof(struct pectin_variant_state, fetches) == 32 &&
+               offsetof(struct pectin_variant_state, count) == 40 &&
+               offsetof(struct pectin_variant_state, uneven) == 44, "variant observations");
+
+struct pectin_variant_state
+pectin_variant_state(const struct variant *v)
+{
+   struct pectin_variant_state state = {.fetches = v->fetches, .count = v->nunits, .uneven = v->uneven};
+   memcpy(state.units, v->units, sizeof(state.units));
+   return state;
+}
+
+struct variant *
+pectin_variant_head(const struct mfcs_pipeline *p, uint32_t *count)
+{
+   *count = p->nvariants;
+   return p->variants;
+}
+
+_Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type_float32 == 160,
+               "threadgroup offsets and imageblock format");
+
+nir_def *
+pectin_variant_load(nir_builder *b, unsigned width, nir_def *index, nir_def *address)
+{
+   return nir_load_ubo(b, width, 32, index, address, .align_mul = 1, .range = 4 * width);
+}
+
+void
+pectin_variant_store(nir_builder *b, nir_def *value, nir_def *index, nir_def *address, unsigned mask)
+{
+   nir_store_ssbo(b, value, index, address, .align_mul = 4, .write_mask = mask);
+}
+
+nir_def *
+pectin_variant_read(nir_builder *b, unsigned count, unsigned bits, nir_def *address,
+                    unsigned base, unsigned alignment, unsigned offset)
+{
+   return nir_load_shared(b, count, bits, address, .base = base, .align_mul = alignment, .align_offset = offset);
+}
+
+void
+pectin_variant_write(nir_builder *b, nir_def *value, nir_def *address, unsigned base,
+                     unsigned alignment, unsigned offset, unsigned mask)
+{
+   nir_store_shared(b, value, address, .base = base, .align_mul = alignment, .align_offset = offset, .write_mask = mask);
+}
+
+nir_def *
+pectin_variant_coord(nir_builder *b, int x, int y)
+{
+   return nir_imm_ivec2(b, x, y);
+}
+
+nir_def *
+pectin_variant_insert(nir_builder *b, nir_tex_instr *tex, unsigned count)
+{
+   nir_def_init(&tex->instr, &tex->def, count, 32);
+   nir_builder_instr_insert(b, &tex->instr);
+   return &tex->def;
 }
 #endif
 
@@ -2592,12 +2687,20 @@ rp_window_server(void)
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
 #if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
-    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST)
+    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)
 {
    return &g_dev;
+}
+#endif
+
+#if defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_VARIANT_TEST)
+void
+pectin_fixture_validate(nir_shader *shader, const char *label)
+{
+   nir_validate_shader(shader, label);
 }
 #endif
 
@@ -2876,12 +2979,6 @@ void
 pectin_fixture_restore(struct mfrp_pipeline *p, const struct blob *saved)
 {
    p->fs.packed = *saved;
-}
-
-void
-pectin_fixture_validate(nir_shader *shader, const char *label)
-{
-   nir_validate_shader(shader, label);
 }
 
 uint64_t

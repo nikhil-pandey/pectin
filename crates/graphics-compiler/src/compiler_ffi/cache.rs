@@ -207,6 +207,20 @@ impl Request {
     /// lends the clone and its shared-size field until Compile or Discard.
     /// All callbacks are synchronous, never unwind and retain no temporaries.
     pub(super) unsafe fn resolve(self, key: &VariantKey, ops: &Ops) -> bool {
+        // SAFETY: The locked request transfers its shader to the backend.
+        unsafe { self.resolve_with(key, ops, |target| target.compile()) }
+    }
+
+    /// # Safety
+    /// The same lock, list and storage requirements as resolve apply here.
+    /// The provided compiler consumes the private clone exactly once. A
+    /// successful result must leave initialized program fields for publish.
+    pub(super) unsafe fn resolve_with(
+        self,
+        key: &VariantKey,
+        ops: &Ops,
+        mut compile: impl FnMut(ComputeStage) -> bool,
+    ) -> bool {
         let context = self.context;
         // SAFETY: The checked layout of VariantKey has no padding. The
         // comparison includes all explicit reserved bytes of sampler keys.
@@ -312,7 +326,7 @@ impl Request {
                         let target = (ops.target)(context, uneven);
                         #[cfg(all(native_pipeline_test, feature = "comparison"))]
                         crate::pipeline_test::partial_groups::capture(&target);
-                        let compiled = target.compile();
+                        let compiled = compile(target);
                         self.publish(ops, key, &node, uneven, compiled)
                     }
                 }

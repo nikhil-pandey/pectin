@@ -9,6 +9,7 @@ use core::ffi::{CStr, c_char};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
 mod flush;
+mod hoist;
 mod sample;
 mod texel;
 mod tmu;
@@ -81,6 +82,7 @@ unsafe extern "C" fn run(argc: i32, argv: *const *const c_char) -> i32 {
     };
     match name {
         b"imageblock_flush_nir" => flush::run(device),
+        b"imageblock_hoist_nir" => hoist::run(device),
         b"sampling_nir" => sample::run(device),
         b"texel_nir" => texel::run(device),
         b"tmu_nir" => tmu::run(device),

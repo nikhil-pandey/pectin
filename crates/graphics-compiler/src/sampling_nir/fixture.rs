@@ -18,7 +18,10 @@ unsafe extern "C" {
     fn pectin_texture_fixture_create(name: *const c_char, fragment: bool) -> Fixture;
     pub(crate) fn pectin_texture_fixture_shader(nir: Ptr, label: *const c_char) -> Ptr;
     fn pectin_texture_fixture_destroy(nir: Ptr);
+    pub(crate) fn pectin_fixture_local_index<'a>(b: Ptr) -> Def<'a>;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_clone(source: Ptr) -> Fixture;
+    #[cfg(native_texture_test)]
     pub(crate) fn pectin_fixture_slices(formats: &mut [u32; 16]) -> &'static [u32; 17];
     pub(crate) fn pectin_fixture_imageblock_store(
         builder: Ptr,
@@ -63,24 +66,34 @@ impl Fixture {
         }
     }
 
-    pub(crate) fn serialize(self, label: Option<&CStr>) -> Vec<u8> {
-        let mut len = 0;
-        // SAFETY: No pass is active. The shader is live until drop and the
-        // diagnostic label remains valid through validation.
-        let bytes = unsafe {
-            let shader = pectin_texture_fixture_shader(
-                self.nir,
-                label.map_or(core::ptr::null(), CStr::as_ptr),
-            );
-            pectin_nir_serialize(shader, &mut len)
-        };
-        assert!(!bytes.is_null() && len != 0 && len <= isize::MAX as usize);
-        // SAFETY: Copy the initialized blob before releasing its allocation.
+    pub(crate) fn shader(&self, label: Option<&CStr>) -> Ptr {
+        // SAFETY: The shader is live until drop. The optional label remains
+        // valid through synchronous validation.
         unsafe {
-            let data = core::slice::from_raw_parts(bytes.cast(), len).to_vec();
-            free(bytes);
-            data
+            pectin_texture_fixture_shader(self.nir, label.map_or(core::ptr::null(), CStr::as_ptr))
         }
+    }
+
+    #[cfg(native_texture_test)]
+    pub(crate) fn serialize(self, label: Option<&CStr>) -> Vec<u8> {
+        // SAFETY: No pass is active. The fixture owns the complete shader.
+        unsafe { serialize(self.shader(label)) }
+    }
+}
+
+/// # Safety
+/// Keep the complete, idle shader live for the duration of serialization.
+pub(crate) unsafe fn serialize(shader: Ptr) -> Vec<u8> {
+    let mut len = 0;
+    // SAFETY: The caller pins the shader. Mesa writes the length of the
+    // initialized malloc buffer on success and returns null on failure.
+    let bytes = unsafe { pectin_nir_serialize(shader, &mut len) };
+    assert!(!bytes.is_null() && len != 0 && len <= isize::MAX as usize);
+    // SAFETY: Copy the initialized blob before releasing its allocation.
+    unsafe {
+        let data = core::slice::from_raw_parts(bytes.cast(), len).to_vec();
+        free(bytes);
+        data
     }
 }
 
@@ -89,4 +102,27 @@ impl Drop for Fixture {
         // SAFETY: The fixture owns this builder and its shader exclusively.
         unsafe { pectin_texture_fixture_destroy(self.nir) }
     }
+}
+
+// SAFETY: The Mesa inline builders in compiler_abi.c take a live fixture
+// cursor and operands from its shader. The fixture retains every definition.
+#[cfg(native_texture_test)]
+unsafe extern "C" {
+    pub(crate) fn pectin_fixture_local_id<'a>(b: Ptr) -> Def<'a>;
+    pub(crate) fn pectin_fixture_group_id<'a>(b: Ptr) -> Def<'a>;
+    pub(crate) fn pectin_fixture_push_else(b: Ptr, guard: Ptr);
+    pub(crate) fn pectin_fixture_pop_if(b: Ptr, guard: Ptr);
+    pub(crate) fn pectin_fixture_push_loop(b: Ptr);
+    pub(crate) fn pectin_fixture_break(b: Ptr);
+    pub(crate) fn pectin_fixture_pop_loop(b: Ptr);
+    pub(crate) fn pectin_fixture_return(b: Ptr);
+    pub(crate) fn pectin_fixture_barrier(b: Ptr);
+    pub(crate) fn pectin_fixture_shared(b: Ptr, shared: u32);
+    pub(crate) fn pectin_fixture_shared_size(b: Ptr) -> u32;
+    pub(crate) fn pectin_fixture_phi<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> Def<'a>;
+    pub(crate) fn pectin_fixture_eq<'a>(b: Ptr, x: Def<'a>, y: Def<'a>) -> super::Pred<'a>;
+    pub(crate) fn pectin_fixture_ne_zero<'a>(b: Ptr, x: Def<'a>) -> super::Pred<'a>;
+    pub(crate) fn pectin_fixture_u8_to_u32<'a>(b: Ptr, x: Def<'a>) -> Def<'a>;
+    pub(crate) fn pectin_fixture_i16_to_i32<'a>(b: Ptr, x: Def<'a>) -> Def<'a>;
+    pub(crate) fn pectin_fixture_store_shared(b: Ptr, value: Def<'_>, address: Def<'_>);
 }
