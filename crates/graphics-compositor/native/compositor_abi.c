@@ -172,54 +172,9 @@ nir_intrinsic_instr *(*const pectin_color_demote_if)(nir_builder *, nir_def *) =
 void (*const pectin_color_break_if)(nir_builder *, nir_def *) = nir_break_if;
 void (*const pectin_color_store)(nir_builder *, nir_variable *, nir_def *, unsigned) = nir_store_var;
 
-/* Mesa packs variable metadata in bitfields. */
-void
-pectin_color_location(nir_variable *v, unsigned location, bool smooth)
-{
-   v->data.location = location;
-   if (smooth)
-      v->data.interpolation = INTERP_MODE_SMOOTH;
-}
-
-unsigned
-pectin_color_storage(const nir_variable *v, unsigned *mode)
-{
-   *mode = v->data.mode;
-   return glsl_get_vector_elements(v->type);
-}
-
 #ifdef PECTIN_COLOR_NIR_TEST
 /* The stand-alone shader comparison links Mesa without the platform backend. */
 #include "util/blob.h"
-
-/* Keep the texture sources and tile-buffer intrinsic independent of the
- * production adapter, as in mfws.c at 2bcf1b8. */
-nir_def *
-pectin_reference_txl(nir_builder *b, nir_def *xy)
-{
-   if (xy->num_components != 2)
-      abort();
-   nir_tex_instr *t = nir_tex_instr_create(b->shader, 2);
-   if (!t)
-      abort();
-   t->op = nir_texop_txl;
-   t->sampler_dim = GLSL_SAMPLER_DIM_2D;
-   t->coord_components = 2;
-   t->dest_type = nir_type_float32;
-   t->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, xy);
-   t->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(b, 0));
-   nir_def_init(&t->instr, &t->def, 4, 32);
-   nir_builder_instr_insert(b, &t->instr);
-   return &t->def;
-}
-
-nir_def *
-pectin_reference_tlb(nir_builder *b, unsigned target, unsigned component)
-{
-   if (target > 1 || component > 3)
-      abort();
-   return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, target), .base = 0, .component = component);
-}
 
 nir_def *(*const pectin_color_undef)(nir_builder *, unsigned, unsigned) = nir_undef;
 void (*const pectin_color_validate)(nir_shader *, const char *) = nir_validate_shader;

@@ -5,7 +5,7 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 use super::{Builder, Def, Ptr, Variable, VariableKind, require};
 use crate::runtime::report::Report;
-use crate::v3d::ShaderBuilder;
+use crate::v3d::{self, ShaderBuilder};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::offset_of;
@@ -62,14 +62,12 @@ const _: () = {
     assert!(offset_of!(Blob, out_of_memory) == 25);
 };
 
-// SAFETY: compositor_abi.c provides the independent texture operations and
-// inline Mesa addresses. mfv3d_shader_abi.c verifies the blob layout.
+// SAFETY: compositor_abi.c provides the inline Mesa addresses.
+// mfv3d_shader_abi.c verifies the blob layout.
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
     fn nir_variable_create(shader: Ptr, mode: u32, ty: *const c_void, name: *const c_char) -> Ptr;
-    fn pectin_reference_txl<'a>(builder: Builder<'a>, xy: Def<'a>) -> Def<'a>;
-    fn pectin_reference_tlb<'a>(builder: Builder<'a>, target: u32, component: u32) -> Def<'a>;
     safe static pectin_color_undef: unsafe extern "C" fn(Ptr, u32, u32) -> Ptr;
     safe static pectin_color_validate: unsafe extern "C" fn(Ptr, *const c_char);
     fn blob_init(blob: &mut Blob);
@@ -166,20 +164,13 @@ impl<'a> Builder<'a> {
             };
             let var =
                 nir_variable_create(self.shader(), if input { 4 } else { 8 }, ty, name.as_ptr());
-            super::pectin_color_location(var, location, smooth);
+            v3d::set_variable_location(var, location);
+            if smooth {
+                v3d::set_variable_smooth(var);
+            }
             var
         };
         Variable(ptr, PhantomData)
-    }
-
-    fn reference_txl(self, xy: Def<'a>) -> Def<'a> {
-        // SAFETY: The reference passes a two-component coordinate from this shader.
-        unsafe { pectin_reference_txl(self, xy) }
-    }
-
-    fn reference_tlb(self, target: u32, component: u32) -> Def<'a> {
-        // SAFETY: The fixture bounds-checks the target and scalar component.
-        unsafe { pectin_reference_tlb(self, target, component) }
     }
 
     fn undef(self, components: u32) -> Def<'a> {

@@ -299,10 +299,11 @@ archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the pr
 for individual expressions, fragment stages and complete shaders.
 The [independent references](src/color_nir/test_ffi/reference.rs) decode their own keys and keep separate
 program tables, parameter offsets, texture reads, bindings and instruction order.
-Both sides use the same primitive [Mesa operations](src/color_nir/primitives.rs). The runner
-builds `compositor_abi.c` with `PECTIN_COLOR_NIR_TEST` for independent texture and tile-buffer
-instructions and Mesa's inline functions. Rust validates and serializes both shaders before optimization,
-compares the nonempty byte streams and releases both roots.
+Both sides use the same primitive [Mesa operations](src/color_nir/primitives.rs) and
+[V3D variable accessors](../graphics-v3d/src/shader/nir/variables.rs). The
+[reference builders](src/color_nir/texture.rs) independently emit texture sources and tile-buffer indices.
+The runner builds `compositor_abi.c` with `PECTIN_COLOR_NIR_TEST` for Mesa's inline functions. Rust validates
+and serializes both shaders before optimization, compares the nonempty byte streams and releases both roots.
 The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
 Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.

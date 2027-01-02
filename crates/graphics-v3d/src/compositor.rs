@@ -26,6 +26,9 @@ pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
 pub use crate::offline_ffi::window;
 pub use crate::shader::builder::Builder as ShaderBuilder;
 pub use crate::shader::ffi::compile_compositor as compile_pipeline;
+pub use crate::shader::{
+    set_variable_location, set_variable_smooth, variable_mode, variable_width,
+};
 
 /// Opaque, stationary mf_job_pool storage embedded in each submission slot.
 /// Only the V3D job implementation accesses the pool's fields.

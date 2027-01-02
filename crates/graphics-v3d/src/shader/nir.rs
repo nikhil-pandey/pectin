@@ -377,8 +377,8 @@ pub use half::Alu as NirAlu;
 mod intrinsics;
 mod variables;
 pub use variables::{
-    make_temporary, set_variable_location, shader_outputs, variable_location, variable_mode,
-    variable_type,
+    make_temporary, set_variable_location, set_variable_smooth, shader_outputs, variable_location,
+    variable_mode, variable_type, variable_width,
 };
 
 #[cfg(native_prepared_test)]

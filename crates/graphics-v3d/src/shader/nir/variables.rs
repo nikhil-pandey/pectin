@@ -108,6 +108,23 @@ pub unsafe fn variable_type(variable: Raw) -> *const c_void {
 }
 
 /// # Safety
+/// Retain the live variable and its scalar or vector type during the query.
+pub unsafe fn variable_width(variable: Raw) -> u32 {
+    // SAFETY: The caller retains the variable's interned GLSL type.
+    unsafe { pectin_nir_elements_in_type(variable_type(variable)) }
+}
+
+/// # Safety
+/// Own a freshly allocated varying on a private shader. Its initialized
+/// qualifier word remains exclusive through this update.
+pub unsafe fn set_variable_smooth(variable: Raw) {
+    let variable = variable.cast::<Variable>();
+    // SAFETY: The adapter verifies INTERP_MODE_SMOOTH == 1. Only replace
+    // the interpolation bits, preserving the fraction and other qualifiers.
+    unsafe { (*variable).qualifiers = ((*variable).qualifiers & !INTERPOLATION) | (1 << 7) };
+}
+
+/// # Safety
 /// Own the variable exclusively in its private shader and select a
 /// valid location for its stage.
 pub unsafe fn set_variable_location(variable: Raw, location: i32) {

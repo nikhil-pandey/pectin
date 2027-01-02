@@ -6,7 +6,7 @@
 )]
 
 use crate::params::shader::{OFFSETS, Offsets};
-use crate::v3d::ShaderBuilder;
+use crate::v3d::{self, ShaderBuilder};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use primitives::require;
@@ -66,8 +66,6 @@ unsafe extern "C" {
         ty: *const c_void,
         name: *const c_char,
     ) -> Ptr;
-    fn pectin_color_location(variable: Ptr, location: u32, smooth: bool);
-    fn pectin_color_storage(variable: Ptr, mode: &mut u32) -> u32;
     safe static pectin_color_store: unsafe extern "C" fn(Ptr, Ptr, Ptr, u32);
     safe static pectin_color_demote_if: unsafe extern "C" fn(Ptr, Ptr) -> Ptr;
     safe static pectin_color_break_if: unsafe extern "C" fn(Ptr, Ptr);
@@ -151,14 +149,18 @@ impl<'a> Builder<'a> {
         let ptr = unsafe { (*self.nir.cast::<ShaderBuilder>()).varying(input, ty, name.as_ptr()) };
         assert!(!ptr.is_null());
         // SAFETY: Only this builder can access the newly allocated variable.
-        unsafe { pectin_color_location(ptr, location, matches!(kind, Varying)) };
+        unsafe {
+            v3d::set_variable_location(ptr, location as i32);
+            if matches!(kind, Varying) {
+                v3d::set_variable_smooth(ptr);
+            }
+        }
         Variable(ptr, PhantomData)
     }
 
     pub(crate) fn store(self, var: Variable<'a>, value: Def<'a>) {
-        let mut mode = 0;
-        // SAFETY: The variable and its type belong to the active shader.
-        let width = unsafe { pectin_color_storage(var.0, &mut mode) };
+        // SAFETY: The variable and its scalar or vector type belong to the active shader.
+        let (mode, width) = unsafe { (v3d::variable_mode(var.0), v3d::variable_width(var.0)) };
         require(mode != 4 && width == value.shape().0);
         // SAFETY: The matching writable scalar or vector receives every lane.
         unsafe { pectin_color_store(self.nir, var.0, value.0, (1 << width) - 1) };

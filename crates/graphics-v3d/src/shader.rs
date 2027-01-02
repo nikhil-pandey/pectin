@@ -16,7 +16,8 @@ mod nir;
 #[cfg(not(test))]
 pub use nir::{
     NirAlu, NirMetadata, NirOptimization, NirPass, make_temporary, set_variable_location,
-    shader_outputs, traversal, variable_location, variable_mode, variable_type,
+    set_variable_smooth, shader_outputs, traversal, variable_location, variable_mode,
+    variable_type, variable_width,
 };
 #[cfg(not(test))]
 pub(crate) mod serialization;

@@ -140,3 +140,54 @@ impl<'a> Builder<'a> {
         Def(result, PhantomData)
     }
 }
+
+// Independent instructions from compositor_abi.c at 79e240bf, originally
+// mfws.c at 2bcf1b8. Share Mesa's checked layouts and primitive constructors
+// with the production builders. The reference supplies its own sources,
+// result types, indices and instruction order before serialization.
+#[cfg(native_color_test)]
+impl<'a> Builder<'a> {
+    pub(super) fn reference_txl(self, xy: Def<'a>) -> Def<'a> {
+        require(xy.shape().0 == 2);
+        // SAFETY: The active graph owns this two-source instruction. Write
+        // the coordinate and then LOD zero before inserting its four-lane
+        // result at the current builder position.
+        unsafe {
+            let tex = nir_tex_instr_create(self.shader(), 2);
+            require(!tex.is_null());
+            (*tex).opcode = 2;
+            (*tex).dimension = 1;
+            (*tex).coordinates = 2;
+            (*tex).destination = 160;
+            let slots = (*tex).sources;
+            slots.write(pectin_color_source(0, xy.0));
+            slots
+                .add(1)
+                .write(pectin_color_source(5, self.imm_float(0.).0));
+            let result = (&raw mut (*tex).definition).cast();
+            nir_def_init(tex.cast(), result, 4, 32);
+            nir_builder_instr_insert(self.nir, tex.cast());
+            Def(result, PhantomData)
+        }
+    }
+
+    pub(super) fn reference_tlb(self, target: u32, component: u32) -> Def<'a> {
+        require(target <= 1 && component <= 3);
+        // SAFETY: The scalar target is bound to this shader. Mesa takes the
+        // checked single-channel indices by value and owns the fresh result.
+        let result = unsafe {
+            pectin_color_inline_tlb(
+                self.nir,
+                1,
+                32,
+                self.imm_int(target as i32).0,
+                Tile {
+                    _reserved: 0,
+                    base: 0,
+                    component,
+                },
+            )
+        };
+        Def(result, PhantomData)
+    }
+}
