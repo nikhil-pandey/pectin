@@ -19,7 +19,7 @@ bool pectin_wifi_regulatory_country(const uint8_t *, char *) noexcept;
 bool pectin_wifi_bss_info(uint8_t *, const uint8_t *beacon, size_t len, int16_t rssi, int16_t noise) noexcept;
 void pectin_wifi_traffic_counters(uint8_t *, uint64_t tx, uint64_t rx, uint64_t now_usec) noexcept;
 void pectin_wifi_extended_bss_info(uint8_t *, uint16_t chanspec, const uint8_t *rsn, size_t len) noexcept;
-void pectin_wifi_card_capabilities(uint8_t *) noexcept;
+bool pectin_wifi_card_capabilities(uint8_t *, size_t) noexcept;
 void pectin_wifi_assoc_event(uint8_t *, uint16_t, uint16_t, bool, const uint8_t *) noexcept;
 void pectin_wifi_set_ssid_event(uint8_t *, uint16_t, uint16_t, const uint8_t *) noexcept;
 void pectin_wifi_connect_event(uint8_t *, uint16_t, uint16_t, const uint8_t *) noexcept;
@@ -31,14 +31,12 @@ RateDetails pectin_wifi_decode_nrate(uint32_t) noexcept;
 void pectin_wifi_mcs(uint8_t *, const RateDetails *) noexcept;
 void pectin_wifi_vht_mcs(uint8_t *, const RateDetails *) noexcept;
 void pectin_wifi_availability(uint8_t *, bool, uint32_t) noexcept;
-bool pectin_wifi_rssi(uint8_t *, int16_t) noexcept;
+bool pectin_wifi_rssi(uint8_t *, size_t, int16_t) noexcept;
 bool pectin_wifi_link_quality(uint8_t *, const LinkQuality *) noexcept;
 }
 
 inline bool write_card_capabilities(uint8_t *destination, size_t capacity) noexcept {
-    if (!destination || capacity < kCardCapabilityBytes) return false;
-    pectin_wifi_card_capabilities(destination);
-    return true;
+    return pectin_wifi_card_capabilities(destination, capacity);
 }
 
 inline void write_assoc_event(uint8_t (&destination)[kAssocEventBytes], uint16_t status, uint16_t reason,
@@ -94,7 +92,7 @@ inline void write_driver_availability(uint8_t (&destination)[kDriverAvailability
 }
 
 inline bool write_rssi(uint8_t *destination, size_t capacity, int16_t dbm) noexcept {
-    return destination && capacity >= kRssiBytes && pectin_wifi_rssi(destination, dbm);
+    return pectin_wifi_rssi(destination, capacity, dbm);
 }
 
 inline bool write_link_quality(uint8_t (&destination)[kLinkQualityBytes], const LinkQuality &link) noexcept {

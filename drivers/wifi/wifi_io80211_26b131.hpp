@@ -45,25 +45,6 @@ struct LinkQuality {
 };
 
 #ifndef PECTIN_RUST_WIFI
-constexpr bool write_card_capabilities(uint8_t *destination, size_t capacity) noexcept {
-    if (!destination || capacity < kCardCapabilityBytes) return false;
-    for (size_t i = 0; i < kCardCapabilityBytes; ++i) destination[i] = 0;
-    store_le32(destination, 1);
-    // Match verified CYW43455 WPA2-PSK/CCMP + 802.11n/ac + async SCAN_DONE capabilities on 26B131.
-    // byte 4: TKIP | AES | AES_CCM | PMGT (0x4e)
-    // byte 5: SHSLOT | SHPREAMBLE | WPA1 | WPA2 | WPA (0xe6)
-    // byte 6: WME | SHORT_GI_20 | SHORT_GI_40 (0x61)
-    // byte 9: 0x40 (bit 46: required by Apple80211Scan to wait on SCAN_DONE semaphore for live scans)
-    // byte 12..13: 0x0201 (stock AppleBCMWLANCore base capability bits)
-    destination[4] = 0x4eu;
-    destination[5] = 0xe6u;
-    destination[6] = 0x61u;
-    destination[9] = 0x40u;
-    destination[12] = 0x01u;
-    destination[13] = 0x02u;
-    return true;
-}
-
 constexpr void write_assoc_event(uint8_t (&destination)[kAssocEventBytes], uint16_t status, uint16_t reason,
                                  bool is_assoc, const uint8_t *bssid) noexcept {
     for (auto &byte : destination) byte = 0;
@@ -171,47 +152,6 @@ constexpr void write_vht_mcs_data(uint8_t (&data)[20], const RateDetails &rate) 
     store_le32(data + 8, valid ? rate.streams : 0);
     store_le32(data + 12, valid ? rate.width_mhz : 0);
     store_le32(data + 16, valid ? rate.guard_ns : 0);
-}
-
-constexpr void write_driver_availability(uint8_t (&destination)[kDriverAvailabilityBytes],
-                                         bool available, uint32_t reason) noexcept {
-    for (auto &byte : destination) byte = 0;
-    store_le32(destination, 3);
-    store_le32(destination + 0x08, available ? 1 : 0);
-    store_le32(destination + 0x10, reason);
-}
-
-constexpr bool write_rssi(uint8_t *destination, size_t capacity, int16_t dbm) noexcept {
-    if (!destination || capacity < kRssiBytes || dbm >= 0 || dbm < -127) return false;
-    for (size_t i = 0; i < kRssiBytes; ++i) destination[i] = 0;
-    store_le32(destination, 1);
-    store_le32(destination + 0x04, 1);
-    store_le32(destination + 0x0c, static_cast<uint32_t>(dbm));
-    store_le32(destination + 0x1c, static_cast<uint32_t>(dbm));
-    return true;
-}
-
-// 26B131 AppleBCMWLANCore::postLQMEvent. WCLNetManager leaves the network when 60 seconds pass
-// without a report that has beacons, or without one that has traffic.
-constexpr bool write_link_quality(uint8_t (&destination)[kLinkQualityBytes], const LinkQuality &link) noexcept {
-    for (auto &byte : destination) byte = 0;
-    if (link.rssi >= 0 || link.rssi < -127) return false;
-    destination[0] = 1;
-    store_le32(destination + 4, static_cast<uint32_t>(static_cast<int32_t>(link.rssi)));
-    if (link.noise < 0 && link.noise >= -127) {
-        destination[11] = 1;
-        store_le16(destination + 12, static_cast<uint16_t>(link.rssi > link.noise ? link.rssi - link.noise : 0));
-        destination[14] = 1;
-        store_le16(destination + 16, static_cast<uint16_t>(link.noise));
-    }
-    store_le32(destination + 108, link.tx_packets);
-    store_le32(destination + 116, link.rx_packets);
-    store_le32(destination + 120, 1); // Beacons received. The firmware gives no count, only that there were some.
-    destination[128] = 1; // Beacon fields valid.
-    destination[129] = 1; // Packet fields valid.
-    destination[560] = 1;
-    destination[561] = 1;
-    return true;
 }
 #endif
 

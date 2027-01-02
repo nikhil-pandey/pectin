@@ -307,20 +307,10 @@ IOReturn regulatory_country(void *, void *, uint8_t *data) noexcept {
 
 IOReturn set_regulatory_country(void *, void *, const uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
-#if defined(PECTIN_RUST_WIFI)
     char country[2];
     if (!pectin_wifi_regulatory_country(data + 4, country)) return kIOReturnBadArgument;
     const char c0 = country[0];
     const char c1 = country[1];
-#else
-    auto up = [](uint8_t c) noexcept -> char {
-        if (c >= 'a' && c <= 'z') c = static_cast<uint8_t>(c - 'a' + 'A');
-        return (c >= 'A' && c <= 'Z') ? static_cast<char>(c) : '\0';
-    };
-    const char c0 = up(data[4]);
-    const char c1 = up(data[5]);
-    if (!c0 || !c1) return kIOReturnBadArgument;
-#endif
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     IOReturn rc = kIOReturnNotReady;
@@ -411,45 +401,18 @@ IOReturn station_bss_info(void *, uint8_t *data) noexcept {
     const int16_t rssi = station.cached_rssi;
     const int16_t noise = station.cached_noise;
     IOReturn result = static_cast<IOReturn>(0xe0822403u);
-#if defined(PECTIN_RUST_WIFI)
     static_assert(kWclBeaconHeaderBytes == 0x44 && sizeof(station.active_beacon) == 0x44 + 2048);
     if (active && pectin_wifi_bss_info(data, station.active_beacon, len, rssi, noise)) result = kIOReturnSuccess;
-#else
-    if (active && len >= kWclBeaconHeaderBytes && len <= kWclBeaconBytesMax) {
-        mem_zero(data, kWclBeaconBytesMax);
-        mem_copy(data, station.active_beacon, len);
-        if (rssi < 0 && rssi >= -127)
-            store_le32(data + 0x30, static_cast<uint32_t>(static_cast<int32_t>(rssi)));
-        if (noise < 0 && noise >= -127) {
-            store_le16(data + 0x34, static_cast<uint16_t>(noise));
-            if (rssi < 0 && rssi >= -127)
-                store_le16(data + 0x36, static_cast<uint16_t>(rssi > noise ? rssi - noise : 0));
-        }
-        result = kIOReturnSuccess;
-    }
-#endif
     kpi_IOLockUnlock(station.lock);
     return result;
 }
 
 IOReturn station_traffic_counters(void *, uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
-#if defined(PECTIN_RUST_WIFI)
     const auto &station = *registry.endpoint;
     const auto tx = station.tx_packets;
     const auto rx = station.rx_packets;
     pectin_wifi_traffic_counters(data, tx, rx, now_usec());
-#else
-    auto store_u64 = [](uint8_t *p, uint64_t v) noexcept {
-        store_le32(p, static_cast<uint32_t>(v));
-        store_le32(p + 4, static_cast<uint32_t>(v >> 32));
-    };
-    const auto &station = *registry.endpoint;
-    mem_zero(data, 56);
-    store_u64(data + 16, station.tx_packets);
-    store_u64(data + 24, station.rx_packets);
-    store_u64(data + 48, now_usec() * 1000ULL);
-#endif
     return kIOReturnSuccess;
 }
 
@@ -458,41 +421,12 @@ IOReturn station_extended_bss_info(void *, uint8_t *data) noexcept {
     auto &station = *registry.endpoint;
     kpi_IOLockLock(station.lock);
     const bool active = station.associated || station.connected;
-#if defined(PECTIN_RUST_WIFI)
     static_assert(sizeof(station.active_rsn) == 64);
     IOReturn result = static_cast<IOReturn>(0xe0822403u);
     if (active) {
         pectin_wifi_extended_bss_info(data, station.active_bss.chanspec, station.active_rsn, station.active_rsn_len);
         result = kIOReturnSuccess;
     }
-#else
-    const bool is_5g = (station.active_bss.chanspec & 0xc000u) == 0xc000u;
-    const size_t rsn_len = station.active_rsn_len;
-    IOReturn result = static_cast<IOReturn>(0xe0822403u);
-    if (active) {
-        mem_zero(data, 548);
-        // +0..+187: apple80211_rate_set_data (version=1, num_rates=8, rates[8])
-        static constexpr uint32_t kOfdmRates[8]{6, 9, 12, 18, 24, 36, 48, 54};
-        store_le32(data + 0, 1);
-        store_le16(data + 4, 8);
-        for (unsigned i = 0; i < 8u; ++i) {
-            store_le32(data + 8 + i * 12u, 1);
-            store_le32(data + 12 + i * 12u, kOfdmRates[i]);
-        }
-        // +188..+203: HT MCS (1x1 MCS 0..7)
-        store_le32(data + 188, 1);
-        data[192] = 0xffu;
-        // +204..+211: VHT MCS (1x1 MCS 0..9 on 5 GHz)
-        if (is_5g) {
-            store_le32(data + 204, 1);
-            store_le16(data + 208, 0x0002u);
-        }
-        // +288..+544: Associated WPA/RSN IE (257 bytes max)
-        if (rsn_len && rsn_len <= sizeof(station.active_rsn))
-            mem_copy(data + 288, station.active_rsn, rsn_len);
-        result = kIOReturnSuccess;
-    }
-#endif
     kpi_IOLockUnlock(station.lock);
     return result;
 }

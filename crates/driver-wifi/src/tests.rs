@@ -5,6 +5,8 @@ use core::mem::MaybeUninit;
 use pectin_platform_firmware::radio::{copy_bytes, firmware_crc32};
 
 mod board;
+mod frames;
+mod protocol;
 mod sdio;
 mod skywalk;
 
@@ -14,6 +16,10 @@ fn wide_channel_flags() {
     assert_eq!(wide_channel_flag(0xd826), 0x200);
     assert_eq!(wide_channel_flag(0xd926), 0x04);
     assert_eq!(wide_channel_flag(0xd068), 0);
+}
+
+fn load_le16(bytes: &[u8], offset: usize) -> u16 {
+    u16::from_le_bytes(*bytes[offset..].first_chunk().unwrap())
 }
 
 fn load_le32(bytes: &[u8], offset: u32) -> u32 {

@@ -6,7 +6,7 @@ const FIRST_READ: u32 = 64;
 const FRAME_LIMIT: u32 = 2048;
 pub const GLOM_LIMIT: u32 = 32768;
 
-fn round_block(bytes: u32) -> u32 {
+pub(super) fn round_block(bytes: u32) -> u32 {
     bytes.wrapping_add(BLOCK - 1) & !(BLOCK - 1)
 }
 

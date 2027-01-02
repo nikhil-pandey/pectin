@@ -456,13 +456,14 @@ fn write_name(field: &mut [u8; 36], ssid: &[u8]) {
     write_field(&mut field[4..], ssid);
 }
 
-pub fn pack_station_join(
-    join: &mut [u8; 70],
+pub fn pack_station_join<'a>(
+    output: &'a mut MaybeUninit<[u8; 70]>,
     ssid: &[u8],
     bssid: &[u8; 6],
     chanspec: u16,
     channel: u8,
-) {
+) -> &'a mut [u8; 70] {
+    let join = output.write([0; 70]);
     if let Some(field) = join.first_chunk_mut() {
         write_name(field, ssid);
     }
@@ -471,6 +472,7 @@ pub fn pack_station_join(
     write_field(&mut join[56..62], bssid);
     join[64] = 1;
     join[68..70].copy_from_slice(&station_join_chanspec(chanspec, channel).to_le_bytes());
+    join
 }
 
 pub fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
@@ -502,12 +504,13 @@ pub fn pack_sae_tx(
     copy_field(data, body);
 }
 
-pub fn pack_sae_result(
-    command: &mut [u8; 60],
+pub fn pack_sae_result<'a>(
+    output: &'a mut MaybeUninit<[u8; 60]>,
     ssid: &[u8],
     bssid: &[u8; 6],
     pmkid: Option<&[u8; 16]>,
-) {
+) -> &'a mut [u8; 60] {
+    let command = output.write([0; 60]);
     command[0] = if pmkid.is_some() { 4 } else { 3 };
     write_field(&mut command[2..8], bssid);
     if let Some(field) = command[8..].first_chunk_mut() {
@@ -516,15 +519,17 @@ pub fn pack_sae_result(
     if let Some(pmkid) = pmkid {
         write_field(&mut command[44..60], pmkid);
     }
+    command
 }
 
-pub fn pack_ccmp_key(
-    out: &mut [u8; 164],
+pub fn pack_ccmp_key<'a>(
+    output: &'a mut MaybeUninit<[u8; 164]>,
     bssid: Option<&[u8; 6]>,
     index: u32,
     key: Option<&[u8; 16]>,
     rsc: Option<&[u8; 6]>,
-) {
+) -> &'a mut [u8; 164] {
+    let out = output.write([0; 164]);
     out[..4].copy_from_slice(&index.to_le_bytes());
     if let Some(bssid) = bssid {
         write_field(&mut out[156..162], bssid);
@@ -541,6 +546,7 @@ pub fn pack_ccmp_key(
         out[140..144].copy_from_slice(&rsc[2..]);
         out[144..146].copy_from_slice(&rsc[..2]);
     }
+    out
 }
 
 // macOS queues are ordered Best Effort, Background, Video, Voice.

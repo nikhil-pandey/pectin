@@ -41,7 +41,6 @@ exports_files(
 
 exports_files(
     [
-        "platform/bcm2712/radio_boot_data.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__", "//tests/wifi:__pkg__"],
 )
@@ -57,7 +56,6 @@ exports_files(
         "drivers/wifi/sdio_bcm2712.cpp",
         "drivers/wifi/sdio_bcm2712.hpp",
         "drivers/wifi/sdio_bcm2712_dat1.hpp",
-        "drivers/wifi/wifi_boot_firmware.hpp",
         "drivers/wifi/wifi_io80211_26b131.hpp",
         "drivers/wifi/wifi_native_channels.hpp",
         "drivers/wifi/wifi_native_scan_events.cpp",

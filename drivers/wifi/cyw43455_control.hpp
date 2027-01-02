@@ -1,6 +1,7 @@
 #pragma once
 
-#include "wifi_boot_firmware.hpp"
+#include <stddef.h>
+#include <stdint.h>
 
 namespace pectin::wifi {
 
@@ -45,6 +46,11 @@ struct SdpcmGlom {
 
 inline constexpr uint32_t kGetIovar = 262;
 inline constexpr uint32_t kSetIovar = 263;
+
+constexpr uint32_t load_le32(const uint8_t *bytes) noexcept {
+    return bytes[0] | (static_cast<uint32_t>(bytes[1]) << 8) |
+           (static_cast<uint32_t>(bytes[2]) << 16) | (static_cast<uint32_t>(bytes[3]) << 24);
+}
 
 constexpr void store_le32(uint8_t *bytes, uint32_t value) noexcept {
     bytes[0] = static_cast<uint8_t>(value);

@@ -245,18 +245,33 @@ pub unsafe extern "C" fn pectin_radio_firmware_crc32(
     radio::firmware_crc32(|off| unsafe { read(context, off) }, length)
 }
 
-/// # Safety
-/// Lend 32 initialized bytes read-only when present and a separate aligned,
-/// exclusively writable descriptor.
-// SAFETY: The OSData owner retains the property through this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_firmware_descriptor(
-    data: &[u8; 32],
+#[inline(always)]
+pub(super) fn decode_descriptor(
+    data: Option<&[u8]>,
     address: u32,
     capacity: u32,
     out: &mut MaybeUninit<Descriptor>,
 ) -> bool {
-    publish(out, firmware::descriptor(data, address, capacity))
+    let descriptor =
+        data.and_then(|bytes| firmware::descriptor(bytes.try_into().ok()?, address, capacity));
+    publish(out, descriptor)
+}
+
+/// # Safety
+/// Pass null or lend the initialized property read-only for this call.
+/// Supply a separate aligned, exclusively writable descriptor.
+// SAFETY: The OSData owner retains the property through this call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_wifi_firmware_descriptor(
+    data: *const u8,
+    size: usize,
+    address: u32,
+    capacity: u32,
+    out: &mut MaybeUninit<Descriptor>,
+) -> bool {
+    let property = ByteView::new(data, size);
+    // SAFETY: The OSData owner lends the full property or passes null.
+    decode_descriptor(unsafe { property.as_slice() }, address, capacity, out)
 }
 
 /// # Safety

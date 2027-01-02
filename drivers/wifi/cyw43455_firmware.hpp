@@ -2,7 +2,7 @@
 
 #include "backplane.hpp"
 #include "sdio_bcm2712.hpp"
-#include "wifi_boot_firmware.hpp"
+#include "firmware.hpp"
 
 namespace pectin::wifi {
 

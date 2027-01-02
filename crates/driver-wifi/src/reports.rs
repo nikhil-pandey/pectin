@@ -3,6 +3,7 @@
 
 use crate::apple::{BEACON_HEADER, BEACON_IE_MAX};
 use crate::station::write_field;
+use core::mem::MaybeUninit;
 
 pub const BEACON_BYTES: usize = BEACON_HEADER + BEACON_IE_MAX;
 // StationEndpoint retains up to 64 bytes of the 257-byte field in the reply.
@@ -25,12 +26,21 @@ pub struct Quality {
     pub rx_packets: u32,
 }
 
-pub fn capabilities(data: &mut [u8; 28]) {
+fn reply<const N: usize>(out: Option<&mut [MaybeUninit<u8>]>) -> Option<&mut [u8; N]> {
+    let prefix = out?.first_chunk_mut::<N>()?;
+    prefix.write_copy_of_slice(&[0; N]).try_into().ok()
+}
+
+pub fn capabilities(out: Option<&mut [MaybeUninit<u8>]>) -> bool {
+    let Some(data) = reply::<28>(out) else {
+        return false;
+    };
     // CYW43455 station capabilities. Bit 46 enables asynchronous SCAN_DONE.
     data[0] = 1;
     data[4..7].copy_from_slice(&[0x4e, 0xe6, 0x61]);
     data[9] = 0x40;
     data[12..14].copy_from_slice(&[1, 2]);
+    true
 }
 
 fn result(status: u16, reason: u16) -> [u8; 4] {
@@ -152,7 +162,8 @@ pub fn vht_mcs(data: &mut [u8; 20], rate: &Rate) {
     }
 }
 
-pub fn availability(data: &mut [u8; 248], available: bool, reason: u32) {
+pub fn availability(out: &mut MaybeUninit<[u8; 248]>, available: bool, reason: u32) {
+    let data = out.write([0; 248]);
     data[0] = 3;
     data[8] = u8::from(available);
     data[16..20].copy_from_slice(&reason.to_le_bytes());
@@ -209,16 +220,24 @@ pub fn extended_bss_info(data: &mut [u8; 548], chanspec: u16, rsn: &[u8]) {
     write_field(&mut data[288..545], rsn);
 }
 
-pub fn rssi(data: &mut [u8; 52], dbm: i16) {
+pub fn rssi(out: Option<&mut [MaybeUninit<u8>]>, dbm: i16) -> bool {
+    if !valid_dbm(dbm) {
+        return false;
+    }
+    let Some(data) = reply::<52>(out) else {
+        return false;
+    };
     data[0] = 1;
     data[4] = 1;
     let measurement = i32::from(dbm).to_le_bytes();
     data[12..16].copy_from_slice(&measurement);
     data[28..32].copy_from_slice(&measurement);
+    true
 }
 
 // WCLNetManager requires both the beacon and traffic indications.
-pub fn quality(data: &mut [u8; 592], link: &Quality) -> bool {
+pub fn quality(out: &mut MaybeUninit<[u8; 592]>, link: &Quality) -> bool {
+    let data = out.write([0; 592]);
     if !valid_dbm(link.rssi) {
         return false;
     }

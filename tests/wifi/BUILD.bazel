@@ -37,14 +37,10 @@ _STATION = [
     "//:drivers/wifi/cyw43455_control.hpp",
     "//:drivers/wifi/cyw43455_scan.hpp",
     "//:drivers/wifi/cyw43455_station.hpp",
-    "//:drivers/wifi/wifi_boot_firmware.hpp",
-    "//:platform/bcm2712/radio_boot_data.hpp",
 ]
 
 _STATION_ADAPTERS = [
     "control.hpp",
-    "firmware.hpp",
-    "radio.hpp",
     "station.hpp",
     "station_scan.hpp",
 ]
@@ -59,7 +55,7 @@ _STATION_ADAPTERS = [
             ["//crates/driver-wifi:native/" + header for header in adapters] if implementation == "rust" else []
         ),
         copts = _HOST_COPTS if suite == "link" else _COPTS,
-        local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
+        local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else [],
         visibility = ["//crates/driver-wifi:__pkg__"],
         # Native WPA2 includes the station headers but calls no Rust driver entries.
         deps = ["//crates/driver-wifi"] if implementation == "rust" and suite != "native_wpa2" else [],
@@ -69,6 +65,7 @@ _STATION_ADAPTERS = [
             "link",
             _HOST + _STATION + [
                 "//:drivers/wifi/cyw43455_firmware.hpp",
+                "//crates/driver-wifi:native/firmware.hpp",
                 "//:drivers/wifi/cyw43455_link.cpp",
                 "//:drivers/wifi/cyw43455_link.hpp",
                 "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
@@ -100,13 +97,6 @@ _STATION_ADAPTERS = [
                 "//:drivers/wifi/wifi_native_wpa2.hpp",
             ],
             _STATION_ADAPTERS,
-        ),
-        (
-            "sdio",
-            _STATION + [
-                "//:drivers/wifi/wifi_io80211_26b131.hpp",
-            ],
-            _STATION_ADAPTERS + ["reports.hpp"],
         ),
     ]
     for implementation in [

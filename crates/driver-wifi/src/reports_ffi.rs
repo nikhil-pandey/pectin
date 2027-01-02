@@ -95,11 +95,29 @@ pub unsafe extern "C" fn pectin_wifi_extended_bss_info(
 }
 
 /// # Safety
-/// Exclusively lend a complete card capability record.
-// SAFETY: The adapter checks non-null and capacity before this call.
+/// A non-null pointer must exclusively lend the indicated writable prefix
+/// for the returned lifetime. No caller needs more than one report.
+unsafe fn output<'a>(
+    out: *mut MaybeUninit<u8>,
+    capacity: usize,
+    size: usize,
+) -> Option<&'a mut [MaybeUninit<u8>]> {
+    let prefix = core::ptr::slice_from_raw_parts_mut(out, capacity.min(size));
+    // SAFETY: The prefix is bounded by the supplied allocation and report size.
+    // Null indicates a missing destination, and no bytes need initialization.
+    unsafe { prefix.as_mut() }
+}
+
+/// # Safety
+/// Pass null or exclusively lend up to 28 writable bytes within capacity.
+// SAFETY: The driver passes the buffer together with its caller's capacity.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_card_capabilities(out: &mut MaybeUninit<[u8; 28]>) {
-    reports::capabilities(zero(out));
+pub unsafe extern "C" fn pectin_wifi_card_capabilities(
+    out: *mut MaybeUninit<u8>,
+    capacity: usize,
+) -> bool {
+    // SAFETY: Only the reported prefix of the reply is borrowed.
+    reports::capabilities(unsafe { output(out, capacity, 28) })
 }
 
 /// # Safety
@@ -223,19 +241,20 @@ pub unsafe extern "C" fn pectin_wifi_availability(
     available: bool,
     reason: u32,
 ) {
-    reports::availability(zero(out), available, reason);
+    reports::availability(out, available, reason);
 }
 
 /// # Safety
-/// Exclusively lend a complete RSSI record.
-// SAFETY: The adapter checks non-null and capacity before this call.
+/// Pass null or exclusively lend up to 52 writable bytes within capacity.
+// SAFETY: The registry passes the reply capacity and a snapshot of the RSSI.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_rssi(out: &mut MaybeUninit<[u8; 52]>, dbm: i16) -> bool {
-    if !reports::valid_dbm(dbm) {
-        return false;
-    }
-    reports::rssi(zero(out), dbm);
-    true
+pub unsafe extern "C" fn pectin_wifi_rssi(
+    out: *mut MaybeUninit<u8>,
+    capacity: usize,
+    dbm: i16,
+) -> bool {
+    // SAFETY: Only the reported prefix of the reply is borrowed.
+    reports::rssi(unsafe { output(out, capacity, 52) }, dbm)
 }
 
 /// # Safety
@@ -246,5 +265,5 @@ pub unsafe extern "C" fn pectin_wifi_link_quality(
     out: &mut MaybeUninit<[u8; 592]>,
     link: &Quality,
 ) -> bool {
-    reports::quality(zero(out), link)
+    reports::quality(out, link)
 }

@@ -29,6 +29,8 @@ rust_test(
     srcs = WIFI_SRCS + [
         "src/tests.rs",
         "src/tests/board.rs",
+        "src/tests/frames.rs",
+        "src/tests/protocol.rs",
         "src/tests/sdio.rs",
         "src/tests/skywalk.rs",
     ],
@@ -61,7 +63,6 @@ test_suite(
             "link",
             "native_wcl",
             "native_wpa2",
-            "sdio",
         ]
         for implementation in [
             "cpp",

@@ -468,7 +468,7 @@ pub unsafe extern "C" fn pectin_wifi_pack_station_join(
 ) {
     // SAFETY: The SSID belongs to the live join request.
     if let Some(name) = unsafe { ssid.as_slice() } {
-        station::pack_station_join(join.write([0; 70]), name, bssid, chanspec, channel);
+        station::pack_station_join(join, name, bssid, chanspec, channel);
     }
 }
 
@@ -521,7 +521,7 @@ pub unsafe extern "C" fn pectin_wifi_pack_sae_result(
 ) {
     // SAFETY: The worker holds the station SSID for this call.
     if let Some(name) = unsafe { ssid.as_slice() } {
-        station::pack_sae_result(command.write([0; 60]), name, bssid, pmkid);
+        station::pack_sae_result(command, name, bssid, pmkid);
     }
 }
 
@@ -537,7 +537,7 @@ pub unsafe extern "C" fn pectin_wifi_pack_ccmp_key(
     key: Option<&[u8; 16]>,
     rsc: Option<&[u8; 6]>,
 ) {
-    station::pack_ccmp_key(out.write([0; 164]), bssid, index, key, rsc)
+    station::pack_ccmp_key(out, bssid, index, key, rsc);
 }
 
 // SAFETY: Flow control and access category are passed as ordinary bytes.

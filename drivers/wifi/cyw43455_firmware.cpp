@@ -1,4 +1,5 @@
 #include "cyw43455_firmware.hpp"
+#include "radio.hpp"
 #include "board.hpp"
 #include "cyw43455_link.hpp"
 

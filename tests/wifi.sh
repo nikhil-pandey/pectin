@@ -17,8 +17,6 @@ for suite in native_wcl native_wpa2 link; do
     "$binaries/${suite}_rust"
 done
 "$binaries/sdio_link_native"
-"$binaries/sdio_cpp"
-"$binaries/sdio_rust"
 # Supply local inputs only to the compiled Rust workload.
 PECTIN_WIFI_NVRAM="$firmware/brcmfmac43455-sdio.txt" \
     "$unit" --ignored --exact tests::board::calibration_file

@@ -3,6 +3,7 @@
 
 #include "cyw43455_debug.hpp"
 #include "cyw43455_firmware.hpp"
+#include "radio.hpp"
 #include "vc_mailbox.hpp"
 #if PECTIN_WIFI_NATIVE_RUNTIME
 #include "wifi_native_registry.hpp"
@@ -37,7 +38,7 @@ bool validate_firmware(MmioRegion &firmware, FirmwareDescriptor &descriptor) noe
     // The address and total length were checked against the unmanaged boot reservation.
     // This one boot-lifetime mapping is read only by the driver. Stage-1 cleans it to PoC.
     if (!firmware.map(kFirmwarePa, descriptor.bytes)) return false;
-    const uint32_t crc = firmware_crc32([&firmware](uint32_t off) { return firmware.rd32(off); },
+    const uint32_t crc = boot::firmware_crc32([&firmware](uint32_t off) { return firmware.rd32(off); },
                                         descriptor.bytes);
     if (crc != descriptor.crc32) {
         klog("[pectin:wifi] firmware checksum mismatch (got=%08x expected=%08x)\n", crc, descriptor.crc32);

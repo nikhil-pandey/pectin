@@ -13,6 +13,11 @@ calibration order and duplicate entries. The [board workload](src/tests/board.rs
 [The local runner](../../tests/wifi.sh) supplies calibration data and each modified Pi device tree directly to
 the compiled workload, keeping private inputs outside Bazel.
 
+[Station frames](src/tests/frames.rs) cover association records, roaming, packet aggregation and firmware scans.
+[Protocol records](src/tests/protocol.rs) cover the boot descriptor, SDPCM and BCDC headers, availability,
+capabilities and signal measurements. Both groups call the same Rust record writers and parsers as production.
+These cases replace the remaining SDIO fixture from `tests/wifi/test_wifi_sdio.cpp` at `175d7bb3`.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure
