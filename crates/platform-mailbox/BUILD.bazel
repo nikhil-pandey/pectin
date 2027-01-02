@@ -4,7 +4,6 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 SRCS = [
     "src/clock.rs",
     "src/decoder.rs",
-    "src/display.rs",
     "src/ffi.rs",
     "src/lib.rs",
     "src/property.rs",

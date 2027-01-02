@@ -369,32 +369,6 @@ bool get_temperature(uint32_t *out_millic) noexcept {
 }
 
 namespace {
-FbAllocDiag g_fb_diag{};
-}  // namespace
-
-const FbAllocDiag &last_fb_alloc_diag() noexcept { return g_fb_diag; }
-
-bool alloc_framebuffer(uint32_t width, uint32_t height, uint32_t depth,
-                       FramebufferInfo &out, bool double_buffer) noexcept {
-    if (!g.ready) return false;
-    return property::pectin_mailbox_framebuffer(call_property, width, height, depth, double_buffer, &out, &g_fb_diag);
-}
-
-bool blank_screen(bool blank) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x40002, blank, 0);
-}
-
-bool blank_screen_on_display(uint32_t index, bool blank) noexcept {
-    if (!g.ready || index > 1) return false;
-    platform::ScopedIoLock selection(g.lock);
-    return property::pectin_mailbox_blank(call_property_locked, index, blank);
-}
-
-bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept {
-    return property::pectin_mailbox_edid(call_property, block_num, out_block);
-}
-
-namespace {
 
 // Keep one boot-lifetime mapping per HDMI DDC controller. A probe and a
 // mode change each take their own snapshot of the selected window (P133).
@@ -503,8 +477,8 @@ bool get_board_rev(uint32_t *out_rev) noexcept {
         *out_rev = g.board_rev;
         return true;
     }
-    uint32_t rev = 0u;
-    if (!property::pectin_mailbox_property(call_property, kTagGetBoardRev, 0, 0, &rev) || rev == 0u) return false;
+    const auto rev = property::pectin_mailbox_board_revision(call_property);
+    if (rev == 0u) return false;
     g.board_rev = rev;
     *out_rev = rev;
     return true;

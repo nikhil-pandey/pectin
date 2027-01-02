@@ -13,6 +13,12 @@ The driver then considers the remaining bounded console sizes before using 1920�
 support for adoption only when a single output has a valid console at a different size. The software
 page flip keeps VSYNC and offset updates in separate mailbox transactions.
 
+The [framebuffer allocator](src/modes/firmware.rs) follows `587c489d`. It requests a single 32-bit buffer,
+rejects a substituted mode or a range extending beyond 1 GiB, and preserves the firmware reply for
+diagnostics. At boot it tries the requested size, 1920×1080 if different and finally 1024×768. Hot-plug
+sends one candidate per call and logs each reply. The [shared mailbox code](../platform-mailbox-channel/src/display.rs)
+also checks EDID block zero and restores display selection after blanking.
+
 [Firmware scanout capture](src/modes/hvs.rs) follows `drivers/display/display_bcm2712.cpp` and the
 settings request in `crates/platform-mailbox/src/display.rs` at `c3478aad`. It reads each firmware ID and
 setting separately, then checks the matching C0 channel and rechecks the list before trusting the plane.

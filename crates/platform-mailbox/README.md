@@ -1,6 +1,7 @@
 # BCM2712 VideoCore mailbox
 
-[Property encoding](../platform-mailbox-channel/src/property.rs), [display validation](src/display.rs)
+[Property encoding](../platform-mailbox-channel/src/property.rs),
+[display validation](../platform-mailbox-channel/src/display.rs)
 and [clock policy](src/clock.rs)
 serve the [native mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp). Single tags, framebuffer negotiation,
 display selection and caller-built frames use the same [Rust property channel](../platform-mailbox-channel/README.md)

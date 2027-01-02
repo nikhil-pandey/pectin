@@ -5,7 +5,9 @@
 
 use super::Mode;
 use crate::hotplug::port_for_display_id;
-use pectin_platform_mailbox_channel::{Mailbox, Reply, property};
+use core::mem::MaybeUninit;
+use pectin_platform_mailbox_channel::display::{self, Diagnostic, Framebuffer};
+use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply, property};
 
 fn send(mailbox: &impl Mailbox) -> impl FnMut(&mut [u32]) -> bool {
     |words| matches!(mailbox.exchange(words), Reply::Received)
@@ -102,4 +104,56 @@ pub fn flip(mailbox: &impl Mailbox, wait: bool, y: u32) {
         let _ = property::request(0x4800e, 0, 0, send(mailbox));
     }
     let _ = property::request(0x48009, 0, y, send(mailbox));
+}
+
+// Single buffering keeps the scanout within the legacy VideoCore heap.
+// HVS6's second buffer lives in XNU DRAM. Preserve the last response even
+// when the driver refuses a substituted mode or a range outside low RAM.
+pub fn allocate(
+    channel: &Channel,
+    requested: Mode,
+    boot: bool,
+    mut publish: impl FnMut(Framebuffer),
+    mut report: impl FnMut(Diagnostic),
+) -> bool {
+    let mut attempt = |mode: Mode| {
+        if !channel.ready() {
+            return false;
+        }
+        let Some(fb) = display::framebuffer(
+            mode.width,
+            mode.height,
+            32,
+            false,
+            send(channel),
+            &mut report,
+        ) else {
+            return false;
+        };
+        // The EL2 stub is at 0x40080000. Retain the 1 GiB boundary and
+        // reject a silent firmware fallback such as 640x480 for an ultrawide.
+        let accepted = fb.width == mode.width
+            && fb.height == mode.height
+            && fb.address != 0
+            && fb.size != 0
+            && fb.address + u64::from(fb.size) <= 0x4000_0000;
+        publish(fb);
+        accepted
+    };
+    let hd = Mode::new(1920, 1080);
+    // Hot-plug already supplies individual candidates and logs each reply.
+    attempt(requested)
+        || (boot && ((requested != hd && attempt(hd)) || attempt(Mode::new(1024, 768))))
+}
+
+pub fn edid(mailbox: &impl Mailbox, output: Option<&mut [MaybeUninit<u8>; 128]>) -> bool {
+    display::edid(0, output, send(mailbox))
+}
+
+pub fn blank(channel: &Channel, selected: bool, index: u32, blank: bool) -> bool {
+    if selected {
+        channel.blank_selected(index, blank)
+    } else {
+        property::request(0x40002, u32::from(blank), 0, send(channel)).is_some()
+    }
 }

@@ -9,7 +9,6 @@ extern crate std;
 
 mod clock;
 mod decoder;
-mod display;
 mod ffi;
 mod property;
 mod telemetry;

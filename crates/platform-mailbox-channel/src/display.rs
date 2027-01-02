@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
-//! Display clock and EDID replies from display_properties.hpp and property_pair.hpp.
+//! EDID replies from display_properties.hpp and property_pair.hpp.
 //! Framebuffer negotiation and display selection follow properties.hpp.
+//! Moved from platform-mailbox/src/display.rs at 587c489d.
+#![forbid(unsafe_code)]
 
 use crate::property;
 use core::mem::MaybeUninit;
@@ -14,7 +16,7 @@ fn publish_word(chunk: &mut [MaybeUninit<u8>; 4], word: u32) {
 
 // Keep the caller's 128 bytes untouched until the entire reply is valid.
 // A missing destination must not send a request.
-pub(crate) fn edid(
+pub fn edid(
     block: u32,
     output: Option<&mut [MaybeUninit<u8>; 128]>,
     send: impl FnMut(&mut [u32]) -> bool,

@@ -221,6 +221,37 @@ static_assert(offsetof(DisplayModeEntry, h_blank) == 16 && offsetof(DisplayModeE
 static_assert(offsetof(DisplayModeEntry, flags) == 32 && offsetof(DisplayModeEntry, preferred) == 34);
 static_assert(sizeof(ModeLimits) == 8 && offsetof(ModeLimits, max_tmds) == 4 && offsetof(ModeLimits, scdc) == 7);
 
+struct FramebufferInfo {
+    uint64_t phys_addr;
+    uint32_t size;
+    uint32_t width;
+    uint32_t height;
+    uint32_t virtual_height;
+    uint32_t pitch;
+    uint32_t depth;
+};
+
+// Last framebuffer property reply, including failed attempts.
+struct FbAllocDiag {
+    uint32_t req_w, req_h, double_buffer, call_ok;
+    uint32_t msg_code;                 /* 0x80000000 = processed */
+    uint32_t phys_rc, phys_w, phys_h;  /* set physical WH tag: response code, width, height */
+    uint32_t alloc_rc, alloc_base, alloc_size, pitch;
+};
+
+static_assert(sizeof(FramebufferInfo) == 32 && alignof(FramebufferInfo) == 8);
+static_assert(offsetof(FramebufferInfo, phys_addr) == 0 && offsetof(FramebufferInfo, size) == 8);
+static_assert(offsetof(FramebufferInfo, width) == 12 && offsetof(FramebufferInfo, height) == 16);
+static_assert(offsetof(FramebufferInfo, virtual_height) == 20);
+static_assert(offsetof(FramebufferInfo, pitch) == 24 && offsetof(FramebufferInfo, depth) == 28);
+static_assert(sizeof(FbAllocDiag) == 48 && alignof(FbAllocDiag) == 4);
+static_assert(offsetof(FbAllocDiag, req_w) == 0 && offsetof(FbAllocDiag, req_h) == 4);
+static_assert(offsetof(FbAllocDiag, double_buffer) == 8 && offsetof(FbAllocDiag, call_ok) == 12);
+static_assert(offsetof(FbAllocDiag, msg_code) == 16 && offsetof(FbAllocDiag, phys_rc) == 20);
+static_assert(offsetof(FbAllocDiag, phys_w) == 24 && offsetof(FbAllocDiag, phys_h) == 28);
+static_assert(offsetof(FbAllocDiag, alloc_rc) == 32 && offsetof(FbAllocDiag, alloc_base) == 36);
+static_assert(offsetof(FbAllocDiag, alloc_size) == 40 && offsetof(FbAllocDiag, pitch) == 44);
+
 struct BootConnector {
     uint32_t id;
     int32_t port;
@@ -242,6 +273,10 @@ static_assert(sizeof(BootChoice) == 12 && alignof(BootChoice) == 4);
 static_assert(offsetof(BootChoice, mode) == 0 && offsetof(BootChoice, adopt) == 8);
 
 extern "C" {
+bool pectin_display_allocate(const mbox::property::Channel *, hotplug::Mode requested, bool boot,
+                             FramebufferInfo *frame, FbAllocDiag *diagnostic) noexcept;
+bool pectin_display_firmware_edid(const mbox::property::Channel *, uint8_t block[128]) noexcept;
+bool pectin_display_blank(const mbox::property::Channel *, bool selected, uint32_t index, bool blank) noexcept;
 uint32_t pectin_display_count(const mbox::property::Channel *) noexcept;
 BootConnector pectin_display_primary(const mbox::property::Channel *) noexcept;
 BootChoice pectin_display_boot_choice(const mbox::property::Channel *, const display_link::Device *,

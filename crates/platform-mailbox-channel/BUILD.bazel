@@ -4,6 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 CHANNEL_SRCS = [
     "src/channel.rs",
     "src/clock.rs",
+    "src/display.rs",
     "src/lib.rs",
     "src/property.rs",
     "src/transport.rs",

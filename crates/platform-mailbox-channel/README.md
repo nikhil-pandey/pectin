@@ -18,6 +18,11 @@ The [fixed board and display requests](src/property.rs) from `platform-mailbox/s
 count and ID require exactly one returned word. The physical size query checks both dimensions, while
 VSYNC and virtual offset requests use the transport result.
 
+[Framebuffer allocation, EDID and display selection](src/display.rs) moved from
+`platform-mailbox/src/display.rs` at `587c489d`. The [display driver](../driver-display/src/modes/firmware.rs)
+and [mailbox fixtures](../platform-mailbox/src/tests.rs) use these functions directly. Blanking one of
+two outputs takes the channel lock once and keeps it through the attempt to select display zero again.
+
 The board and power drivers call `Channel::command` directly. General VideoCore text commands advertise
 1024 bytes of text and reserve a separate word for status. They require an answered tag, stop at the
 first NUL and leave space for a terminator even on truncation. The decoder's clock measurement uses a

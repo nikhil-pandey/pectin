@@ -31,16 +31,6 @@ struct Telemetry {
     uint32_t throttled;
 };
 
-struct FramebufferInfo {
-    uint64_t phys_addr;
-    uint32_t size;
-    uint32_t width;
-    uint32_t height;
-    uint32_t virtual_height;
-    uint32_t pitch;
-    uint32_t depth;
-};
-
 inline constexpr uint32_t kEdidMaxTimings = 32u;
 inline constexpr uint8_t kEdidFlagPreferred = 1u << 0;
 inline constexpr uint8_t kEdidFlagHasDtd    = 1u << 1;
@@ -113,11 +103,6 @@ uint32_t cached_board_revision() noexcept;
 [[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
 bool hevc_clocks_live() noexcept;
 bool hevc_clocks_owned() noexcept;  // the same without the momentary thermal limit
-bool alloc_framebuffer(uint32_t width, uint32_t height, uint32_t depth, FramebufferInfo &out,
-                       bool double_buffer = true) noexcept;
-bool blank_screen(bool blank) noexcept;
-bool blank_screen_on_display(uint32_t index, bool blank) noexcept;
-bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept;
 bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port = nullptr,
                    uint32_t *out_attempts = nullptr) noexcept;
 bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_len,
@@ -128,14 +113,6 @@ bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_l
 enum class DdcProbe : uint8_t { kNoAnswer, kEdid, kNotEdid, kUnavailable };
 DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st = nullptr) noexcept;
 
-/* Words the firmware returned for the last alloc_framebuffer() property message. */
-struct FbAllocDiag {
-    uint32_t req_w, req_h, double_buffer, call_ok;
-    uint32_t msg_code;                 /* 0x80000000 = processed */
-    uint32_t phys_rc, phys_w, phys_h;  /* set physical WH tag: response code, width, height */
-    uint32_t alloc_rc, alloc_base, alloc_size, pitch;
-};
-const FbAllocDiag &last_fb_alloc_diag() noexcept;
 /* With a DDC port, blocks after the first two are read from the display as well. */
 inline constexpr uint32_t kNoDdcPort = ~0u;
 bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out,

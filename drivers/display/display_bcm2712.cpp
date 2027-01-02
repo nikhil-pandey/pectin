@@ -937,19 +937,8 @@ bool parse_boot_res_arg(uint32_t &out_w, uint32_t &out_h) noexcept {
     return true;
 }
 
-bool alloc_vc_fb_safe(uint32_t w, uint32_t h, mbox::FramebufferInfo &fbi) noexcept {
-    /* Allocate single-buffered VideoCore FB so higher resolutions (e.g. 2560x1080 = 10.55 MiB,
-     * 2560x1440 = 14.06 MiB) fit inside VideoCore's <16 MiB legacy FB heap and HVS6 two-buffer
-     * direct scanout remains active (buffer 1 lives in XNU DRAM). */
-    if (!mbox::alloc_framebuffer(w, h, 32u, fbi, false)) return false;
-    /* Reject silent firmware fallback (e.g. 640x480 when requesting ultrawide 2560x1080)
-     * and guard against any VideoCore FB colliding with EL2 stub @ 0x40080000. */
-    if (fbi.width != w || fbi.height != h) return false;
-    if (fbi.phys_addr == 0ULL || fbi.size == 0u || (fbi.phys_addr + fbi.size) > 0x40000000ULL) {
-        return false;
-    }
-    return true;
-}
+// Written during registration, then owned by the hot-plug worker.
+FbAllocDiag g_fb_diag{};
 
 void set_boot_console(IOService *platform, PE_Video &video) noexcept {
     if (!g_text_boot) {
@@ -1539,9 +1528,8 @@ bool set_display_blank(DisplayState &d, bool blank) noexcept {
         tints_changed_locked();
         kpi_IOLockUnlock(g_swaps_lock);
     }
-    const bool mbox_ok = dual_displays_published()
-        ? mbox::blank_screen_on_display(d.firmware_index, blank)
-        : mbox::blank_screen(blank);
+    const bool selected = dual_displays_published();
+    const bool mbox_ok = pectin_display_blank(mbox::board_channel(), selected, selected ? d.firmware_index : 0u, blank);
     return hvs_blanked || mbox_ok;
 }
 
@@ -2460,7 +2448,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         mbox::parse_edid_full(g_primary.edid_raw, g_primary.edid_len, g_primary.edid_mode, ddc_port)) {
         g_primary.has_edid = true;
         edid_src = (ddc_port == 0u) ? "ddc0" : "ddc1";
-    } else if (mbox::get_edid_block(0u, g_primary.edid_raw) &&
+    } else if (pectin_display_firmware_edid(mbox::board_channel(), g_primary.edid_raw) &&
                mbox::parse_edid_full(g_primary.edid_raw, 128u, g_primary.edid_mode)) {
         g_primary.edid_len = 128u;
         g_primary.has_edid = true;
@@ -2498,10 +2486,9 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         ? hotplug::Mode{g_primary.edid_mode.width, g_primary.edid_mode.height} : hotplug::Mode{};
     const auto choice = pectin_display_boot_choice(mbox::board_channel(), &hdmi_kms::session, &stage1,
                                                    {boot_w, boot_h}, preferred, g_display_count);
-    const uint32_t req_w = choice.mode.w, req_h = choice.mode.h;
     const bool stage1_matches = choice.adopt;
 
-    mbox::FramebufferInfo fbi{};
+    FramebufferInfo fbi{};
     if (stage1_matches) {
         g_primary.fb_frame_bytes = static_cast<uint32_t>(vid.v_rowBytes * vid.v_height);
         g_primary.fb_double_buffered = false;
@@ -2509,9 +2496,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         g_primary.fb_is_firmware = true;
         klog("[pectin:display] Adopted Stage-1 VideoCore HDMI FB: pa=0x%lx %lux%lu stride=%lu bpp=%lu\n",
              vid.v_baseAddr, vid.v_width, vid.v_height, vid.v_rowBytes, vid.v_depth);
-    } else if (alloc_vc_fb_safe(req_w, req_h, fbi) ||
-               ((req_w != 1920u || req_h != 1080u) && alloc_vc_fb_safe(1920u, 1080u, fbi)) ||
-               alloc_vc_fb_safe(1024u, 768u, fbi)) {
+    } else if (pectin_display_allocate(mbox::board_channel(), choice.mode, true, &fbi, &g_fb_diag)) {
         mem_zero(&vid, sizeof(vid));
         vid.v_baseAddr = static_cast<unsigned long>(fbi.phys_addr);
         vid.v_rowBytes = static_cast<unsigned long>(fbi.pitch);
@@ -3805,7 +3790,7 @@ bool hp_probe(hotplug::EdidId &id, uint32_t &port, uint32_t st_out[2]) noexcept 
 
 /* Moves the IOMFB onto a new firmware framebuffer. The previous mapping stays valid until the
  * change after this one (a two-buffer setup may still be copying from it). */
-[[gnu::cold, clang::minsize]] bool hp_switch_fb(const mbox::FramebufferInfo &fbi) noexcept {
+[[gnu::cold, clang::minsize]] bool hp_switch_fb(const FramebufferInfo &fbi) noexcept {
     IOMemoryDescriptor *md = kpi_IOMemoryDescriptor_withPhysicalAddress(fbi.phys_addr, fbi.size, kIODirectionInOut);
     IOMemoryMap *map = md ? kpi_IOMemoryDescriptor_map(md, 0u) : nullptr;
     uint8_t *pixels = map ? reinterpret_cast<uint8_t *>(kpi_IOMemoryMap_getVirtualAddress(map)) : nullptr;
@@ -3891,14 +3876,14 @@ bool hvs_output_running() noexcept {
 }
 
 /* Firmware framebuffer for the monitor: preferred mode, then 1920x1080, then 1024x768. */
-[[gnu::cold, clang::minsize]] bool hp_bring_up(const mbox::EdidMode &mode, mbox::FramebufferInfo &fbi) noexcept {
+[[gnu::cold, clang::minsize]] bool hp_bring_up(const mbox::EdidMode &mode, FramebufferInfo &fbi) noexcept {
     uint32_t boot_w = 0u, boot_h = 0u;
     (void)parse_boot_res_arg(boot_w, boot_h);
     hotplug::Mode cand[4];
     const uint32_t n = hotplug::scanout_candidates(boot_w, boot_h, mode.width, mode.height, cand);
     for (uint32_t i = 0; i < n; ++i) {
-        const bool ok = alloc_vc_fb_safe(cand[i].w, cand[i].h, fbi);
-        const mbox::FbAllocDiag &d = mbox::last_fb_alloc_diag();
+        const bool ok = pectin_display_allocate(mbox::board_channel(), cand[i], false, &fbi, &g_fb_diag);
+        const auto &d = g_fb_diag;
         klog("[pectin:hotplug] firmware framebuffer %ux%u: %s (call=%u msg=0x%08x phys rc=0x%08x %ux%u, alloc rc=0x%08x "
              "base=0x%08x size=%u pitch=%u)\n",
              cand[i].w, cand[i].h, ok ? "allocated" : "refused", d.call_ok, d.msg_code, d.phys_rc, d.phys_w,
@@ -4019,7 +4004,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
         }
         if (!kms_ok && !g_primary.fb_dram) {
             uint8_t fw_edid[128];
-            const bool fw_edid_ok = mbox::get_edid_block(0u, fw_edid);
+            const bool fw_edid_ok = pectin_display_firmware_edid(mbox::board_channel(), fw_edid);
             klog("[pectin:hotplug] bringing up scanout: current fb %ux%u (%s), firmware displays=%u, firmware EDID read %s\n",
                  g_primary.fb.width, g_primary.fb.height, g_primary.fb_is_firmware ? "firmware" : "RAM fallback, not scanned out",
                  pectin_display_count(mbox::board_channel()), fw_edid_ok ? "ok" : "failed");
@@ -4039,8 +4024,8 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
                 if (armed_buf0) kpi_IOSleep(25u);
             }
             g_primary.blanked = false;
-            mbox::blank_screen(false);
-            mbox::FramebufferInfo fbi{};
+            (void)pectin_display_blank(mbox::board_channel(), false, 0u, false);
+            FramebufferInfo fbi{};
             if (!hp_bring_up(mode, fbi) || !hp_switch_fb(fbi)) {
                 if (g_primary.fb_lock && cursor_was_ready) {
                     /* the firmware refused: it still scans the old buffer through our display list */

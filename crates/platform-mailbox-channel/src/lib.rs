@@ -6,6 +6,7 @@
 
 mod channel;
 pub mod clock;
+pub mod display;
 pub mod property;
 mod transport;
 

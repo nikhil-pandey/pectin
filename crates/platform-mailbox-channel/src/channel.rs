@@ -154,8 +154,20 @@ impl Channel {
         sent
     }
 
-    // The native sender may already own the lock across a clock update or
-    // display selection. In that case it also owns readiness and clock policy.
+    /// Firmware selection is global. Hold one lock across selection,
+    /// blanking and restoration even when the first request fails.
+    pub fn blank_selected(&self, index: u32, blank: bool) -> bool {
+        if !self.ready() || index > 1 {
+            return false;
+        }
+        (self.lock)();
+        let done = crate::display::blank_selected(index, blank, |w| self.exchange_locked(w));
+        (self.unlock)();
+        done
+    }
+
+    // Native clock updates and the display selector already own the lock.
+    // Those callers establish readiness and clock policy before sending.
     fn exchange_locked(&self, words: &mut [u32]) -> bool {
         let [_, _, tag, _, ..] = words else {
             return false;

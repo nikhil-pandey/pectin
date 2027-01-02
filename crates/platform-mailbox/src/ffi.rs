@@ -6,7 +6,6 @@ use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
 use crate::decoder::{self, Report};
-use crate::display::{self, Diagnostic, Framebuffer};
 use crate::property;
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender, clock};
@@ -33,23 +32,6 @@ const _: () = {
     assert!(offset_of!(Range, low) == 0 && offset_of!(Range, high) == 4);
     assert!(size_of::<Rates>() == 8 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, arm) == 0 && offset_of!(Rates, v3d) == 4);
-    assert!(size_of::<Framebuffer>() == 32 && align_of::<Framebuffer>() == 8);
-    assert!(offset_of!(Framebuffer, address) == 0 && offset_of!(Framebuffer, size) == 8);
-    assert!(offset_of!(Framebuffer, width) == 12 && offset_of!(Framebuffer, height) == 16);
-    assert!(offset_of!(Framebuffer, virtual_height) == 20);
-    assert!(offset_of!(Framebuffer, pitch) == 24 && offset_of!(Framebuffer, depth) == 28);
-    assert!(size_of::<Diagnostic>() == 48 && align_of::<Diagnostic>() == 4);
-    assert!(offset_of!(Diagnostic, width) == 0 && offset_of!(Diagnostic, height) == 4);
-    assert!(offset_of!(Diagnostic, double_buffer) == 8 && offset_of!(Diagnostic, success) == 12);
-    assert!(
-        offset_of!(Diagnostic, response) == 16 && offset_of!(Diagnostic, physical_status) == 20
-    );
-    assert!(
-        offset_of!(Diagnostic, physical_width) == 24
-            && offset_of!(Diagnostic, physical_height) == 28
-    );
-    assert!(offset_of!(Diagnostic, allocation_status) == 32 && offset_of!(Diagnostic, base) == 36);
-    assert!(offset_of!(Diagnostic, size) == 40 && offset_of!(Diagnostic, pitch) == 44);
 };
 
 /// # Safety
@@ -191,42 +173,12 @@ pub unsafe extern "C" fn pectin_mailbox_exchange(
 }
 
 /// # Safety
-/// Supply an unlocked sender and optional writable words. The native
-/// width and height pointers may alias, so store them in order.
-// SAFETY: The caller lends writable storage disjoint from the sender.
+/// Supply a live unlocked board sender.
+// SAFETY: get_board_rev queries firmware only on a cache miss. A failed
+// exchange and an all-zero revision both leave the cache untouched.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_property(
-    sender: Sender<'_>,
-    tag: u32,
-    x: u32,
-    y: u32,
-    first: *mut u32,
-    second: *mut u32,
-) -> bool {
-    let Some([a, b]) = property::request(tag, x, y, |w| sender.send(w)) else {
-        return false;
-    };
-    if !first.is_null() {
-        // SAFETY: The first output is writable when supplied.
-        unsafe { first.write(a) };
-    }
-    if !second.is_null() {
-        // SAFETY: The second output is writable after the first store.
-        unsafe { second.write(b) };
-    }
-    true
-}
-
-/// # Safety
-/// Supply an unlocked sender and a null or separate writable EDID block.
-// SAFETY: The native output is exclusive and need not be initialized.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_edid(
-    sender: Sender<'_>,
-    block: u32,
-    output: Option<&mut [MaybeUninit<u8>; 128]>,
-) -> bool {
-    display::edid(block, output, |w| sender.send(w))
+pub unsafe extern "C" fn pectin_mailbox_board_revision(sender: Sender<'_>) -> u32 {
+    property::request(0x10002, 0, 0, |w| sender.send(w)).map_or(0, |[value, _]| value)
 }
 
 /// # Safety
@@ -257,43 +209,6 @@ pub unsafe extern "C" fn pectin_mailbox_board_mac(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_mailbox_board_serial(sender: Sender<'_>) -> u64 {
     property::board_serial(&sender)
-}
-
-/// # Safety
-/// Supply a sender under the same conditions as exchange. The aligned
-/// output records must be exclusively writable and disjoint from each other
-/// and the sender. Neither record needs to contain initialized data.
-// SAFETY: mailbox.hpp lends the native output and diagnostics for the negotiation.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_framebuffer(
-    sender: Sender<'_>,
-    width: u32,
-    height: u32,
-    depth: u32,
-    double_buffer: bool,
-    output: &mut MaybeUninit<Framebuffer>,
-    diagnostic: &mut MaybeUninit<Diagnostic>,
-) -> bool {
-    let result = display::framebuffer(
-        width,
-        height,
-        depth,
-        double_buffer,
-        |w| sender.send(w),
-        |report| {
-            diagnostic.write(report);
-        },
-    );
-    publish(result, Some(output))
-}
-
-/// # Safety
-/// Supply a live synchronous sender as for exchange and hold the native lock
-/// for the entire selection, blank and restore sequence.
-// SAFETY: vc_mailbox.cpp uses the locked sender for all three calls.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_blank(sender: Sender<'_>, index: u32, blank: bool) -> bool {
-    display::blank_selected(index, blank, |w| sender.send(w))
 }
 
 // SAFETY: Both ranges and the two rate pairs are passed by value.

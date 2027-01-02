@@ -15,18 +15,6 @@ struct Sender {
 
 static_assert(sizeof(Sender) == 16 && alignof(Sender) == 8);
 static_assert(offsetof(Sender, channel) == 0 && offsetof(Sender, locked) == 8);
-static_assert(sizeof(FramebufferInfo) == 32 && alignof(FramebufferInfo) == 8);
-static_assert(offsetof(FramebufferInfo, phys_addr) == 0 && offsetof(FramebufferInfo, size) == 8);
-static_assert(offsetof(FramebufferInfo, width) == 12 && offsetof(FramebufferInfo, height) == 16);
-static_assert(offsetof(FramebufferInfo, virtual_height) == 20);
-static_assert(offsetof(FramebufferInfo, pitch) == 24 && offsetof(FramebufferInfo, depth) == 28);
-static_assert(sizeof(FbAllocDiag) == 48 && alignof(FbAllocDiag) == 4);
-static_assert(offsetof(FbAllocDiag, req_w) == 0 && offsetof(FbAllocDiag, req_h) == 4);
-static_assert(offsetof(FbAllocDiag, double_buffer) == 8 && offsetof(FbAllocDiag, call_ok) == 12);
-static_assert(offsetof(FbAllocDiag, msg_code) == 16 && offsetof(FbAllocDiag, phys_rc) == 20);
-static_assert(offsetof(FbAllocDiag, phys_w) == 24 && offsetof(FbAllocDiag, phys_h) == 28);
-static_assert(offsetof(FbAllocDiag, alloc_rc) == 32 && offsetof(FbAllocDiag, alloc_base) == 36);
-static_assert(offsetof(FbAllocDiag, alloc_size) == 40 && offsetof(FbAllocDiag, pitch) == 44);
 static_assert(kClkM2mc == 13 && kClkPixelBvb == 14 && kClkDisp == 16);
 
 static_assert(sizeof(bool) == 1 && alignof(bool) == 1);
@@ -67,14 +55,9 @@ bool pectin_mailbox_thermal_transition(Sender, uint32_t avs, bool *thermal,
 bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
                                    void (*log)(const DecoderClocks *) noexcept) noexcept;
 bool pectin_mailbox_exchange(Sender, uint32_t *words, uint32_t count) noexcept;
-bool pectin_mailbox_property(Sender, uint32_t tag, uint32_t x, uint32_t y,
-                             uint32_t *first = nullptr, uint32_t *second = nullptr) noexcept;
-bool pectin_mailbox_edid(Sender, uint32_t block, uint8_t output[128]) noexcept;
+uint32_t pectin_mailbox_board_revision(Sender) noexcept;
 bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
 uint64_t pectin_mailbox_board_serial(Sender) noexcept;
-bool pectin_mailbox_framebuffer(Sender, uint32_t width, uint32_t height, uint32_t depth,
-                                bool double_buffer, FramebufferInfo *, FbAllocDiag *) noexcept;
-bool pectin_mailbox_blank(Sender, uint32_t index, bool blank) noexcept;
 }
 
 } // namespace pectin::mbox::property

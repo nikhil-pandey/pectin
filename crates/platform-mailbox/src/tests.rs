@@ -3,10 +3,10 @@
 //! Keep the expected wire words independent of the production encoders.
 
 use crate::clock::{Range, Rates};
-use crate::{display, ffi, property, telemetry};
+use crate::{ffi, property, telemetry};
 use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicBool;
-use pectin_platform_mailbox_channel::{Simulated, clock};
+use pectin_platform_mailbox_channel::{Simulated, clock, display};
 
 // Each fixture checks the outbound words in the simulated DMA buffer and
 // supplies its own firmware response before the matching FIFO completion.
