@@ -8,12 +8,12 @@ use core::mem::offset_of;
 use core::slice;
 
 #[repr(C)]
-struct Capture {
-    data: *const u8,
-    sequence: u64,
-    stride: u32,
-    width: u32,
-    height: u32,
+pub(super) struct Capture {
+    pub(super) data: *const u8,
+    pub(super) sequence: u64,
+    pub(super) stride: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
 }
 
 const _: () = {
@@ -99,10 +99,31 @@ unsafe extern "C" fn pectin_camera_convert(
     plan: &Frame,
     capture: &Capture,
     previous: u64,
-    mut output: *mut u8,
+    output: *mut u8,
     red: u32,
     blue: u32,
     brightness: i32,
+    stats: &mut Stats,
+) -> bool {
+    let adjust = Adjustments {
+        red,
+        blue,
+        brightness,
+    };
+    // SAFETY: The caller lends the completed input and exclusive output as above.
+    unsafe { convert(plan, capture, previous, output, adjust, stats) }
+}
+
+/// # Safety
+/// Keep a non-null capture readable for stride * height bytes and lend
+/// plan.width * plan.height * 2 initialized bytes exclusively at output.
+/// These must be separate allocations, disjoint from all other arguments.
+pub(super) unsafe fn convert(
+    plan: &Frame,
+    capture: &Capture,
+    previous: u64,
+    mut output: *mut u8,
+    adjust: Adjustments,
     stats: &mut Stats,
 ) -> bool {
     *stats = Stats::default();
@@ -121,11 +142,6 @@ unsafe extern "C" fn pectin_camera_convert(
     // SAFETY: Conversion exclusively owns the selected YUY2 rows.
     let Some(dst) = (unsafe { plane(&mut output, pitch, plan.height, pitch as usize) }) else {
         return false;
-    };
-    let adjust = Adjustments {
-        red,
-        blue,
-        brightness,
     };
     plan.convert(&raw, capture.width as usize, dst, adjust, stats)
 }

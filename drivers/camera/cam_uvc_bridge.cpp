@@ -709,7 +709,7 @@ IOReturn hc_io_gated(AppleUSBHostController *, AppleUSBHostRequest *req) noexcep
     bool log_ep0 = false;
     {
         platform::ScopedIoLock guard(slot->lock);
-        res = slot->uvc.handle_ep0(*setup, ctl_buf, sizeof(ctl_buf), out_len, fx);
+        res = pectin_camera_ep0(&slot->uvc, setup, ctl_buf, sizeof(ctl_buf), &out_len, &fx);
         if (slot->ep0_log_count < 16u || fx.commit_changed ||
             (res == Ep0Result::Ok && !slot->logged_first_cfg && setup->bRequest == kUsbReqSetConfiguration)) {
             ++slot->ep0_log_count;
@@ -1033,7 +1033,7 @@ bool register_bridge() noexcept {
         if (!slot.lock) return false;
         const char *prod = (p == 0u) ? "Raspberry Pi Camera (CAM0)" : "Raspberry Pi Camera (CAM1)";
         const char *ser  = (p == 0u) ? "PI5-CAM0-CSI" : "PI5-CAM1-CSI";
-        slot.uvc.init(p, prod, ser);
+        pectin_camera_uvc_init(&slot.uvc, p, prod, ser);
         (void)prepare_slot_stream(slot, 1u);
         ++b->slot_count;
     }

@@ -241,19 +241,6 @@ cc_test(
     ],
 )
 
-cc_test(
-    name = "camera_native",
-    size = "small",
-    srcs = [
-        "cam_rp1_host_test.cpp",
-        "//:drivers/camera/cam_uvc_proto.hpp",
-        "//crates/driver-camera:native/uvc.hpp",
-    ],
-    copts = ["-std=c++20", "-UNDEBUG"],
-    visibility = ["//crates/driver-camera:__pkg__"],
-    deps = ["//crates/driver-camera"],
-)
-
 # The native GPU probes include the Clang-specific KPI definitions.
 cc_test(
     name = "gpu_host_native",

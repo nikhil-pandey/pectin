@@ -6,11 +6,6 @@ exports_files(
     visibility = ["//:__pkg__"],
 )
 
-exports_files(
-    ["native/uvc.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 CAMERA_SRCS = [
     "src/capture.rs",
     "src/ffi.rs",
@@ -34,7 +29,6 @@ rust_static_library(
     srcs = CAMERA_SRCS,
     crate_name = "pectin_driver_camera",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
     deps = CAMERA_DEPS,
 )
 
@@ -42,6 +36,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = CAMERA_SRCS + [
+        "src/ffi/tests.rs",
         "src/sensor/tests.rs",
         "src/tests.rs",
         "src/uvc/tests.rs",
@@ -68,6 +63,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:camera_native",
     ],
 )

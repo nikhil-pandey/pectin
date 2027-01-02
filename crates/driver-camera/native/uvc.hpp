@@ -96,13 +96,4 @@ uint32_t pectin_camera_bulk(UvcPayloadFramer *, const uint8_t *, uint32_t, uint8
                             uint32_t, uint64_t, uint64_t, bool *) noexcept;
 }
 
-inline void UvcDeviceState::init(uint32_t port, const char *prod, const char *ser) noexcept {
-    pectin_camera_uvc_init(this, port, prod, ser);
-}
-
-inline Ep0Result UvcDeviceState::handle_ep0(const UsbSetupPacket &setup, uint8_t *data, uint32_t cap,
-                                            uint32_t &length, UvcControlSideEffects &effects) noexcept {
-    return pectin_camera_ep0(this, &setup, data, cap, &length, &effects);
-}
-
 } // namespace pectin::cam::uvc

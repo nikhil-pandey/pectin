@@ -5,6 +5,8 @@
 )]
 
 mod pump;
+#[cfg(test)]
+mod tests;
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -319,19 +321,7 @@ pub unsafe extern "C" fn pectin_camera_uvc_init(
     product: *const u8,
     serial: *const u8,
 ) {
-    device.port = port;
-    install_descriptors(&mut device.desc);
-    device.product = if product.is_null() {
-        c"Raspberry Pi Camera".as_ptr().cast()
-    } else {
-        product
-    };
-    device.serial = if serial.is_null() {
-        c"PI5-CAM0".as_ptr().cast()
-    } else {
-        serial
-    };
-    device.controls.init(device.port, &mut device.desc);
+    device.init(port, product, serial);
 }
 
 /// # Safety
@@ -348,29 +338,63 @@ pub unsafe extern "C" fn pectin_camera_ep0(
     length: &mut u32,
     effects: &mut Effects,
 ) -> u32 {
-    let missing = data.is_null() && cap != 0;
-    let bytes = if data.is_null() {
-        &mut []
-    } else {
-        // SAFETY: The native scratch is initialized and exclusive, and cap fits isize.
-        unsafe { slice::from_raw_parts_mut(data, cap as usize) }
-    };
-    let mut request = Request {
-        setup: *setup,
-        data: bytes,
-        missing,
-    };
-    let strings = Strings {
-        // SAFETY: The caller's immutable strings outlive this call. EP0 uses 128-byte descriptors.
-        product: unsafe { ascii(&device.product, 63) },
-        // SAFETY: The same lifetime and length bound apply to the serial string.
-        serial: unsafe { ascii(&device.serial, 63) },
-    };
-    let reply = device
-        .controls
-        .handle(&mut request, &device.desc, strings, effects);
-    *length = reply.unwrap_or(0);
-    u32::from(reply.is_none())
+    // SAFETY: The native caller supplies the strings and scratch storage described above.
+    unsafe { device.ep0(setup, data, cap, length, effects) }
+}
+
+impl Device {
+    fn init(&mut self, port: u32, product: *const u8, serial: *const u8) {
+        self.port = port;
+        install_descriptors(&mut self.desc);
+        self.product = if product.is_null() {
+            c"Raspberry Pi Camera".as_ptr().cast()
+        } else {
+            product
+        };
+        self.serial = if serial.is_null() {
+            c"PI5-CAM0".as_ptr().cast()
+        } else {
+            serial
+        };
+        self.controls.init(self.port, &mut self.desc);
+    }
+
+    /// # Safety
+    /// Keep the stored product and serial strings readable through their NUL.
+    /// A non-null data pointer must exclusively lend cap initialized bytes in a
+    /// single allocation disjoint from every other argument and both strings.
+    unsafe fn ep0(
+        &mut self,
+        setup: &[u8; 8],
+        data: *mut u8,
+        cap: u32,
+        length: &mut u32,
+        effects: &mut Effects,
+    ) -> u32 {
+        let missing = data.is_null() && cap != 0;
+        let bytes = if data.is_null() {
+            &mut []
+        } else {
+            // SAFETY: The native scratch is initialized and exclusive, and cap fits isize.
+            unsafe { slice::from_raw_parts_mut(data, cap as usize) }
+        };
+        let mut request = Request {
+            setup: *setup,
+            data: bytes,
+            missing,
+        };
+        let strings = Strings {
+            // SAFETY: The caller's immutable strings outlive this call. EP0 uses 128-byte descriptors.
+            product: unsafe { ascii(&self.product, 63) },
+            // SAFETY: The same lifetime and length bound apply to the serial string.
+            serial: unsafe { ascii(&self.serial, 63) },
+        };
+        let reply = self
+            .controls
+            .handle(&mut request, &self.desc, strings, effects);
+        *length = reply.unwrap_or(0);
+        u32::from(reply.is_none())
+    }
 }
 
 // Keep the address by value while tying the reader to the call's pointer

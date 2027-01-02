@@ -84,10 +84,6 @@ struct UvcDeviceState {
     uint32_t exposure_100us = 166u;    /* 16.6 ms default (~1/60s), range [1..330] */
     int16_t  brightness = 0;           /* [-64..+64] Y-offset */
     uint16_t gain_x100 = 100u;         /* [100..1067] -> 1.00x..10.67x */
-
-    void init(uint32_t port, const char *prod, const char *ser) noexcept;
-    Ep0Result handle_ep0(const UsbSetupPacket &, uint8_t *, uint32_t,
-                         uint32_t &, UvcControlSideEffects &) noexcept;
 };
 
 struct UvcPayloadFramer {

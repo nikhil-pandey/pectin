@@ -64,8 +64,10 @@ Run `bazelisk test //crates/driver-camera:tests` for the host workloads, Clippy 
 - The [sensor fixture](src/sensor/tests.rs) checks register writes, abort recovery, all five sensors and
   both IMX219 modes. It probes without the port's standby write and passes the first mode's layout to
   the simulated receiver to check D-PHY sequencing and CSI address latching.
-- The [native fixture](../../tests/drivers/cam_rp1_host_test.cpp) checks RAW10 pointer and geometry guards,
-  full-resolution YUY2 statistics, native strings and packed USB requests.
+- The [adapter cases](src/ffi/tests.rs) pass a null pointer, an invalid RAW10 width and a padded gray frame
+  through the UVC converter. They check full-resolution YUY2 statistics, native strings and packed USB requests
+  from `cam_rp1_host_test.cpp` at `542aa2db`. The [native bridge header](native/uvc.hpp) checks record layouts
+  against the Rust adapter at compile time.
 
 Verify sensor controls, streaming and
 [CAM0 slot reuse](../../docs/issues/open/076-camera-frame-ownership.md) in the final Pi pass.
