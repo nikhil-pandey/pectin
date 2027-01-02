@@ -91,61 +91,7 @@ _Static_assert(offsetof(struct stage_draw, op) == 0 && offsetof(struct stage_dra
                offsetof(struct stage_draw, ntex) == 12 && offsetof(struct stage_draw, used) == 16 &&
                offsetof(struct stage_draw, fmt) == 20, "stage fields");
 
-struct pectin_texture_format {
-   int format;
-   uint32_t bpp;
-};
-
-_Static_assert(sizeof(struct pectin_texture_format) == 8 && _Alignof(struct pectin_texture_format) == 4 &&
-               offsetof(struct pectin_texture_format, format) == 0 && offsetof(struct pectin_texture_format, bpp) == 4,
-               "texture format");
+_Static_assert(MFWS_FS_COLOR == 1 && MFWS_FS_TEX == 2 && MFWS_FS_TEX_ALPHA == 3 &&
+               MFWS_FS_TEX_MASK == 4 && MFWS_FS_SHADOW_ALPHA == 5, "fragment shorthands");
 _Static_assert(MFWS_BLEND_NONE == 0 && MFWS_BLEND_ADC == 8, "blend range");
-
-static inline struct pectin_texture_format
-stage_format(const void *draw, uint32_t slot)
-{
-   const struct mfws_draw *d = draw;
-   const struct mfws_surface *s = &d->tex[slot];
-   return (struct pectin_texture_format){s->fmt, s->fmt == MFWS_FMT_BGRA8 ? s->bpp : 0};
-}
-
-struct pectin_stage_fields {
-   int fs, op, inputs[2], texfn, taps, symmetry;
-   const int *blend;
-};
-_Static_assert(sizeof(struct pectin_stage_fields) == 40 && _Alignof(struct pectin_stage_fields) == 8,
-               "stage fields");
-#define CHECK_STAGE(field, offset) _Static_assert(offsetof(struct pectin_stage_fields, field) == offset, #field)
-CHECK_STAGE(fs, 0);
-CHECK_STAGE(op, 4);
-CHECK_STAGE(inputs, 8);
-CHECK_STAGE(texfn, 16);
-CHECK_STAGE(taps, 20);
-CHECK_STAGE(symmetry, 24);
-CHECK_STAGE(blend, 32);
-#undef CHECK_STAGE
-
-static inline struct pectin_stage_fields
-stage_fields(const struct mfws_draw *d)
-{
-   const bool explicit_stages = d->fs == 0;
-   const bool blur = explicit_stages && d->op == MFWS_OP_BLUR;
-   return (struct pectin_stage_fields){
-      d->fs, explicit_stages ? d->op : 0, {explicit_stages ? d->in[0] : 0, explicit_stages ? d->in[1] : 0},
-      d->texfn, blur ? d->blur_taps : 0, blur ? d->blur_sym : 0, &d->blend,
-   };
-}
-
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-bool pectin_stages(struct pectin_stage_fields, const void *draw,
-                   struct pectin_texture_format (*texture)(const void *, uint32_t), struct stage_draw *stages);
-int pectin_v3d_factor(int factor);
-int pectin_v3d_mode(int mode);
-
-static inline bool
-normalise(const struct mfws_draw *d, struct stage_draw *n)
-{
-   return pectin_stages(stage_fields(d), d, stage_format, n);
-}
-#endif
 #endif

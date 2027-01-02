@@ -1,6 +1,9 @@
 //! Presentation copies and full-surface clears.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use super::Surface;
 use crate::compositor::{BGR10A2, BGRA8, RG16U, RGBA8, RGBA16F};
 pub(crate) use crate::damage::MAX_RECTS;

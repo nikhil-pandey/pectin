@@ -37,7 +37,7 @@ xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
 compiler_comparison=bazel-bin/crates/graphics-compiler/libpectin_graphics_comparison.a
 v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}")
 
-# Exercise damage, picture history, dependencies, upload storage and pass scheduling.
+# Exercise damage, picture history, uploads, scheduling, draw stages and surface validation.
 bazel-bin/crates/graphics-compositor/unit
 # The fixed renderer and its native workload use the same Metal archive
 # for both grid variants. Only the V3D comparison backend exports pectin_grid.

@@ -62,7 +62,7 @@ fields(const void *draw, uint32_t slot, int fmt)
    projections++;
    const struct mfws_draw *d = draw;
    const struct mfws_surface *s = &d->tex[slot];
-   struct pectin_texture_fields result = {.surface = surface_fields(s, fmt, true)};
+   struct pectin_texture_fields result = {.surface = surface_fields(s, fmt)};
    if (!s->handle)
       result.source = upload_source(s, fmt);
    return result;

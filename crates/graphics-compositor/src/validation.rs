@@ -1,6 +1,9 @@
 //! Preserve the first decline reason and the unsigned arithmetic of mfws.c.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 pub mod presentation;
 
 use crate::compositor::*;

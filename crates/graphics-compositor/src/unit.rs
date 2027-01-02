@@ -24,6 +24,11 @@ mod rings;
 mod schedule;
 #[allow(
     dead_code,
+    reason = "the shader builders consume the remaining stage constants"
+)]
+mod stage;
+#[allow(
+    dead_code,
     reason = "allocation and native uploads require the renderer"
 )]
 mod storage;
@@ -32,3 +37,8 @@ mod storage;
     reason = "slot initialization belongs to the runtime workload"
 )]
 mod submission;
+#[allow(
+    dead_code,
+    reason = "the renderer builds the CPU image after texture validation"
+)]
+mod validation;

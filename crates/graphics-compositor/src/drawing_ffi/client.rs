@@ -221,8 +221,8 @@ impl Source {
     /// A CPU image needs no GPU address. Only live mip and plane descriptors
     /// lend the corresponding layout fields.
     unsafe fn surface(src: *const Self, fmt: i32, texture: bool) -> Surface {
-        // SAFETY: Each branch selects just the fields projected by
-        // surface_fields in validation.h. No whole source borrow is formed.
+        // SAFETY: Read only the fields initialized for this backing and
+        // texture or target role. No whole source borrow is formed.
         unsafe {
             let handle = (*src).reference.handle;
             let mut surface = Surface {

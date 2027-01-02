@@ -95,9 +95,10 @@ the six vertices to the same submission function used by the public draw entries
 
 The [client adapter](src/drawing_ffi/client.rs) checks both descriptor layouts against
 [drawing.h](../../graphics/compositor/drawing.h). It reads active fields through raw pointers because clients
-may leave unused fields uninitialized. Rust resolves the texture slots before reading the blend mode, validates
-the destination, then reads the full target key. The Rust encoder keeps the normalized stages through
-recording. Only the comparison archive uses a native draw frame and exports the individual decisions.
+may leave unused fields uninitialized. Rust [resolves the texture slots](src/stage.rs) before reading the
+blend mode, [validates the destination](src/validation.rs), then reads the full target key. The Rust encoder
+keeps the normalized stages through recording. Only the comparison archive uses a native draw frame and
+exports the individual decisions.
 
 Texture validation reads mip layout only for a GPU buffer with a positive mix. A CPU image supplies integer
 addresses for snapshot identity and the original pointers for pixel comparisons and uploads. The snapshot
@@ -213,8 +214,13 @@ they check [picture history](src/picture/tests.rs) across colliding handles, [ri
 and cache boundaries, [target switches and held clears](src/schedule/tests.rs), and
 [submission order and failure recovery](src/submission/tests.rs). They also check [batch dependencies and
 sync history](src/batch/tests.rs), [buffer reuse and snapshots](src/storage/tests.rs),
-[plane sizes](src/compositor/tests.rs) and [copied bytes](src/upload_ffi/planes/tests.rs). The pool, display,
-draw plan and drawing comparisons still call individual operations through the comparison archive.
+[plane sizes](src/compositor/tests.rs) and [copied bytes](src/upload_ffi/planes/tests.rs).
+
+The [stage workload](src/stage/tests.rs) checks explicit inputs and fragment shorthands, texture slots,
+blend factors, write masks and clipping. The [bounds workload](src/validation/tests.rs) checks which decline
+reason the client sees first. The [presentation workload](src/validation/presentation/tests.rs) compares
+every float bit in clear colors and vertex arrays. The drawing, display and scanout comparisons still call
+the raster, clear and presentation operations through the comparison archive.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)

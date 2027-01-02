@@ -15,46 +15,9 @@ use crate::submission::SLOTS;
 use crate::validation::Surface;
 use core::ffi::CStr;
 
-#[repr(C)]
-pub struct Stages {
-    pub(crate) op: i32,
-    pub(crate) inputs: [i32; 2],
-    pub(crate) count: i32,
-    pub(crate) used: [bool; 2],
-    pub(crate) formats: [i32; 2],
-}
+pub(crate) use crate::stage::Stages;
 
 impl Stages {
-    pub(crate) fn resolve(
-        inputs: crate::stage::Inputs,
-        texture: impl Fn(usize) -> (i32, u32),
-        blend: impl FnOnce() -> i32,
-    ) -> Option<Self> {
-        use crate::compositor::{BGRA8, R8};
-        let mut stages = Self {
-            op: inputs.op,
-            inputs: inputs.kinds,
-            count: 0,
-            used: [false; 2],
-            formats: [0; 2],
-        };
-        for slot in 0..inputs.count {
-            if crate::stage::textured(inputs.kinds[slot]) {
-                let (format, bpp) = texture(slot);
-                stages.count = slot as i32 + 1;
-                stages.used[slot] = true;
-                // Older clients use one byte per pixel with the default format.
-                stages.formats[slot] = if format == BGRA8 && bpp == 1 {
-                    R8
-                } else {
-                    format
-                };
-            }
-        }
-        // MFWS_BLEND_NONE through MFWS_BLEND_ADC.
-        (0..=8).contains(&blend()).then_some(stages)
-    }
-
     pub(crate) fn textures(&self) -> impl Iterator<Item = (usize, i32)> + '_ {
         self.slots()
             .take_while(|&slot| (slot as i32) < self.count)
@@ -459,10 +422,6 @@ pub fn draw(
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<Stages>() == 28 && align_of::<Stages>() == 4);
-    assert!(offset_of!(Stages, op) == 0 && offset_of!(Stages, inputs) == 4);
-    assert!(offset_of!(Stages, count) == 12 && offset_of!(Stages, used) == 16);
-    assert!(offset_of!(Stages, formats) == 20);
     assert!(size_of::<Fields>() == 136 && align_of::<Fields>() == 8);
     assert!(offset_of!(Fields, surface) == 0 && offset_of!(Fields, source) == 88);
     assert!(size_of::<Texture>() == 48 && align_of::<Texture>() == 8);
