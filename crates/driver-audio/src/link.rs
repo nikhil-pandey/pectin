@@ -5,12 +5,15 @@
 
 use crate::stream::{Mode, Plan};
 
+pub mod packet;
+
 #[derive(Clone, Copy)]
 pub enum Bank {
     Hdmi,
     Mai,
     Phy,
     Rate,
+    Packet,
 }
 
 #[derive(Clone, Copy)]
@@ -23,6 +26,7 @@ impl Register {
             Bank::Mai => 0x14,
             Bank::Phy => 0x30,
             Bank::Rate => 0x1c,
+            Bank::Packet => 0xb4,
         };
         assert!(offset.is_multiple_of(4) && offset <= bytes - 4);
         Self(bank, offset)
@@ -61,9 +65,42 @@ const RESET: u32 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 9) | (1 << 15);
 const END_RECOVERY: u32 = 0x0200_0000;
 
 pub trait Registers {
-    fn current(&self, state: u32) -> bool;
+    fn generation(&self) -> u32;
+    fn valid(&self, bank: Bank) -> bool;
     fn read(&self, register: Register) -> u32;
     fn write(&self, register: Register, value: u32);
+    fn sleep_ms(&self, ms: u32);
+    fn restore_timeout(&self, sample: u32);
+}
+
+#[repr(C)]
+pub struct Running {
+    pub state: u32,
+    pub rm: u32,
+    pub vco: u32,
+}
+
+pub struct Playback<'a, R> {
+    link: Link<'a, R>,
+    rm: u32,
+    vco: u32,
+}
+
+impl<'a, R: Registers> Playback<'a, R> {
+    pub fn new(io: &'a R, running: Running) -> Self {
+        Self {
+            link: Link {
+                io,
+                state: running.state,
+            },
+            rm: running.rm,
+            vco: running.vco,
+        }
+    }
+
+    fn connected(&self) -> bool {
+        self.link.state & 3 == 1 && self.link.active() && self.link.clock_matches(self.rm, self.vco)
+    }
 }
 
 pub struct Link<'a, R> {
@@ -81,7 +118,7 @@ pub struct Probe {
 
 impl<R: Registers> Link<'_, R> {
     fn current(&self) -> bool {
-        self.io.current(self.state)
+        self.io.generation() == self.state
     }
 
     // A failed predicate must suppress all subsequent reads and guards.
@@ -212,7 +249,10 @@ impl<R: Registers> Link<'_, R> {
         complete
     }
 
-    pub fn quiesce(&self) -> bool {
+    fn quiesce(&self) -> bool {
+        if !self.io.valid(Bank::Mai) || !self.io.valid(Bank::Hdmi) {
+            return false;
+        }
         let (written, _) = self.write_plan(&[(CONTROL, RESET), (RECOVERY, END_RECOVERY)]);
         // Retirement after the final store must not repeat the shutdown.
         written == 2

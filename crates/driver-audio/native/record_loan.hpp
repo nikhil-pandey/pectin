@@ -4,7 +4,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::restoration {
+namespace pectin::hdmi_audio {
 
 // The display lock protects the Rust loan and both nine-word snapshots.
 struct Loan {
@@ -18,18 +18,23 @@ static_assert(sizeof(Loan) == 80 && alignof(Loan) == 4);
 static_assert(offsetof(Loan, original_enabled) == 1 && offsetof(Loan, expected_enabled) == 2);
 static_assert(offsetof(Loan, token) == 4 && offsetof(Loan, original) == 8 && offsetof(Loan, expected) == 44);
 
+struct Slot {
+    Loan loan;
+    bool quiesced, enable_only, armed;
+};
+
+static_assert(sizeof(Slot) == 84 && alignof(Slot) == 4);
+static_assert(offsetof(Slot, loan) == 0 && offsetof(Slot, quiesced) == 80);
+static_assert(offsetof(Slot, enable_only) == 81 && offsetof(Slot, armed) == 82);
+
+struct LinkIo;
+struct Running;
+
 extern "C" {
-bool pectin_audio_pending(const Loan *) noexcept;
-bool pectin_audio_capture(Loan *, uint32_t token, const uint32_t (&original)[9], bool enabled) noexcept;
-bool pectin_audio_note_missing(Loan *, uint32_t token) noexcept;
-bool pectin_audio_matches(const Loan *, uint32_t token, const uint32_t (&observed)[9], bool enabled) noexcept;
-bool pectin_audio_original_enabled(const Loan *, uint32_t token) noexcept;
-bool pectin_audio_saved(const Loan *, uint32_t token, uint32_t (&out)[9]) noexcept;
-bool pectin_audio_report_word(Loan *, uint32_t token, size_t index, uint32_t value) noexcept;
-bool pectin_audio_report_enabled(Loan *, uint32_t token, bool enabled) noexcept;
-bool pectin_audio_finish(Loan *, uint32_t token, const uint32_t (&observed)[9], bool enabled) noexcept;
-bool pectin_audio_finish_missing(Loan *, uint32_t token, bool independently_enabled) noexcept;
-bool pectin_audio_retire_if_changed(Loan *, uint32_t current_token) noexcept;
+bool pectin_audio_pending(const Slot *) noexcept;
+bool pectin_audio_take_slot(const LinkIo *, Running, Slot *) noexcept;
+bool pectin_audio_enable_packet(const LinkIo *, Running, Slot *, const uint32_t (&packet)[9]) noexcept;
+bool pectin_audio_return_slot(const LinkIo *, Running, Slot *, bool owned) noexcept;
 }
 
-} // namespace pectin::restoration
+} // namespace pectin::hdmi_audio

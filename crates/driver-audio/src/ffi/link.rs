@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
-use crate::link::{Bank, Link, Probe, Register, Registers};
+use crate::link::packet::{Packet, Slot};
+use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use crate::stream::Plan;
 use core::ffi::c_void;
@@ -13,52 +14,77 @@ struct LinkIo {
     mai: *const c_void,
     phy: *const c_void,
     rate: *const c_void,
-    current: extern "C" fn(u32) -> bool,
+    packet: *const c_void,
+    generation: extern "C" fn() -> u32,
+    valid: unsafe extern "C" fn(*const c_void) -> bool,
     read: unsafe extern "C" fn(*const c_void, u32) -> u32,
     write: unsafe extern "C" fn(*const c_void, u32, u32),
+    sleep_ms: extern "C" fn(u32),
+    restore_timeout: extern "C" fn(u32),
 }
 
 const _: () = {
-    assert!(size_of::<LinkIo>() == 56 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 88 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
-    assert!(offset_of!(LinkIo, current) == 32 && offset_of!(LinkIo, read) == 40);
-    assert!(offset_of!(LinkIo, write) == 48);
+    assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, generation) == 40);
+    assert!(offset_of!(LinkIo, valid) == 48 && offset_of!(LinkIo, read) == 56);
+    assert!(offset_of!(LinkIo, write) == 64 && offset_of!(LinkIo, sleep_ms) == 72);
+    assert!(offset_of!(LinkIo, restore_timeout) == 80);
+    assert!(size_of::<Running>() == 12 && align_of::<Running>() == 4);
+    assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
+    assert!(offset_of!(Running, vco) == 8);
+    assert!(size_of::<Slot>() == 84 && align_of::<Slot>() == 4);
+    assert!(offset_of!(Slot, loan) == 0 && offset_of!(Slot, quiesced) == 80);
+    assert!(offset_of!(Slot, enable_only) == 81 && offset_of!(Slot, armed) == 82);
     assert!(size_of::<Probe>() == 40 && align_of::<Probe>() == 4);
     assert!(offset_of!(Probe, hotplug) == 0 && offset_of!(Probe, scheduler) == 4);
     assert!(offset_of!(Probe, config) == 8 && offset_of!(Probe, mode) == 12);
 };
 
 impl LinkIo {
-    fn address(&self, register: Register) -> (*const c_void, u32) {
-        let (bank, offset) = register.address();
-        let region = match bank {
+    fn region(&self, bank: Bank) -> *const c_void {
+        match bank {
             Bank::Hdmi => self.hdmi,
             Bank::Mai => self.mai,
             Bank::Phy => self.phy,
             Bank::Rate => self.rate,
-        };
-        (region, offset)
+            Bank::Packet => self.packet,
+        }
     }
 }
 
 impl Registers for LinkIo {
-    fn current(&self, state: u32) -> bool {
-        (self.current)(state)
+    fn generation(&self) -> u32 {
+        (self.generation)()
+    }
+
+    fn valid(&self, bank: Bank) -> bool {
+        // SAFETY: Each bank refers to a live native region object, including
+        // when that region does not currently have a valid mapping.
+        unsafe { (self.valid)(self.region(bank)) }
     }
 
     fn read(&self, register: Register) -> u32 {
-        let (region, offset) = self.address(register);
+        let (bank, offset) = register.address();
         // SAFETY: The adapter retains its mapping and supplies rd32 with DMB LD.
         // Register construction checks word alignment and the bank's bounds.
-        unsafe { (self.read)(region, offset) }
+        unsafe { (self.read)(self.region(bank), offset) }
     }
 
     fn write(&self, register: Register, value: u32) {
-        let (region, offset) = self.address(register);
-        // SAFETY: The driver holds the display lock and validates both regions
-        // before the sequence. wr32 brackets the word store with DMB ST and DSB SY.
-        unsafe { (self.write)(region, offset, value) };
+        let (bank, offset) = register.address();
+        // SAFETY: The driver holds the display lock and owns the mapping.
+        // wr32 brackets the bounded word store with DMB ST and DSB SY.
+        unsafe { (self.write)(self.region(bank), offset, value) };
+    }
+
+    fn sleep_ms(&self, ms: u32) {
+        (self.sleep_ms)(ms)
+    }
+
+    fn restore_timeout(&self, sample: u32) {
+        (self.restore_timeout)(sample)
     }
 }
 
@@ -147,9 +173,50 @@ unsafe extern "C" fn pectin_audio_program(io: &LinkIo, state: u32, plan: &Plan) 
 }
 
 /// # Safety
-/// Hold the display lock and lend the validated, writable MAI and HDMI banks.
-// SAFETY: The caller has checked ownership and disabled the packet.
+/// Keep the initialized slot readable under the display lock.
+// SAFETY: The owner checks for an unsettled packet before changing streams.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_quiesce(io: &LinkIo, state: u32) -> bool {
-    Link { io, state }.quiesce()
+unsafe extern "C" fn pectin_audio_pending(slot: &Slot) -> bool {
+    slot.loan.pending()
+}
+
+/// # Safety
+/// Lend the initialized slot exclusively under the display lock. Keep all
+/// mappings and callbacks live. No callback may access the borrowed slot.
+// SAFETY: The native owner has already resolved the previous loan.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_take_slot(
+    io: &LinkIo,
+    running: Running,
+    slot: &mut Slot,
+) -> bool {
+    Playback::new(io, running).take_slot(slot)
+}
+
+/// # Safety
+/// Lend the initialized slot exclusively under the display lock, a disjoint
+/// packet and live register mappings. Callbacks must leave the slot untouched.
+// SAFETY: The locked stream owns the captured packet during publication.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_enable_packet(
+    io: &LinkIo,
+    running: Running,
+    slot: &mut Slot,
+    packet: &Packet,
+) -> bool {
+    Playback::new(io, running).enable_packet(slot, packet)
+}
+
+/// # Safety
+/// Lend a pending slot exclusively under the display lock, retaining its
+/// mappings and callbacks. No callback may access the borrowed slot.
+// SAFETY: The owner reports DMA ownership before running any restoration.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_return_slot(
+    io: &LinkIo,
+    running: Running,
+    slot: &mut Slot,
+    owned: bool,
+) -> bool {
+    Playback::new(io, running).return_slot(slot, owned)
 }

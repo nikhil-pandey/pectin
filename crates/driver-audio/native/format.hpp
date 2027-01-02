@@ -12,9 +12,17 @@ struct StreamMode {
 
 struct LinkIo {
     const void *hdmi, *mai, *phy, *rate;
-    bool (*current)(uint32_t) noexcept;
+    const void *packet;
+    uint32_t (*generation)() noexcept;
+    bool (*valid)(const void *) noexcept;
     uint32_t (*read)(const void *, uint32_t) noexcept;
     void (*write)(const void *, uint32_t, uint32_t) noexcept;
+    void (*sleep_ms)(uint32_t) noexcept;
+    void (*restore_timeout)(uint32_t) noexcept;
+};
+
+struct Running {
+    uint32_t state, rm, vco;
 };
 
 struct Probe {
@@ -22,10 +30,15 @@ struct Probe {
     StreamMode mode;
 };
 
-static_assert(sizeof(LinkIo) == 56 && alignof(LinkIo) == 8);
+static_assert(sizeof(LinkIo) == 88 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
 static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
-static_assert(offsetof(LinkIo, current) == 32 && offsetof(LinkIo, read) == 40 && offsetof(LinkIo, write) == 48);
+static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, generation) == 40);
+static_assert(offsetof(LinkIo, valid) == 48 && offsetof(LinkIo, read) == 56);
+static_assert(offsetof(LinkIo, write) == 64 && offsetof(LinkIo, sleep_ms) == 72);
+static_assert(offsetof(LinkIo, restore_timeout) == 80);
+static_assert(sizeof(Running) == 12 && alignof(Running) == 4);
+static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4 && offsetof(Running, vco) == 8);
 static_assert(sizeof(Probe) == 40 && alignof(Probe) == 4);
 static_assert(offsetof(Probe, hotplug) == 0 && offsetof(Probe, scheduler) == 4);
 static_assert(offsetof(Probe, config) == 8 && offsetof(Probe, mode) == 12);
@@ -80,7 +93,6 @@ bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates 
 bool pectin_audio_probe(const LinkIo *, uint32_t state, Probe *) noexcept;
 bool pectin_audio_fault(const LinkIo *, uint32_t state, uint32_t *words) noexcept;
 bool pectin_audio_program(const LinkIo *, uint32_t state, const StreamPlan *) noexcept;
-bool pectin_audio_quiesce(const LinkIo *, uint32_t state) noexcept;
 StreamStatus pectin_audio_plan(LpcmRates, StreamMode, StreamFormat,
                                uint32_t revision, StreamPlan *) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;

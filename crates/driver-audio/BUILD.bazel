@@ -15,6 +15,7 @@ SRCS = [
     "src/format.rs",
     "src/lib.rs",
     "src/link.rs",
+    "src/link/packet.rs",
     "src/loan.rs",
     "src/sink.rs",
     "src/stream.rs",

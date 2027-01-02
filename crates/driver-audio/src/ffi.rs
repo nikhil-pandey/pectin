@@ -17,7 +17,6 @@ use crate::stream::{self, Mode, Plan, Route, Status};
 use crate::transport::{self, Dma, Progress, Ring, WatchdogSample};
 use crate::volume;
 
-type Packet = [u32; 9];
 type Loan = crate::loan::Loan<9>;
 
 const _: () = {
@@ -309,122 +308,6 @@ pub extern "C" fn pectin_audio_dma_frame(source: u32, info: u32, base: u64) -> u
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_gain(level: i32) -> u32 {
     volume::gain(level)
-}
-
-/// # Safety
-/// Lend the initialized packet loan under the display lock.
-// SAFETY: The caller holds the lock for the synchronous read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_pending(loan: &Loan) -> bool {
-    loan.pending()
-}
-
-/// # Safety
-/// Lend an exclusive, initialized loan and a separate, readable nine-word snapshot.
-// SAFETY: The locked owner captures the suspended packet before changing any words.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_capture(
-    loan: &mut Loan,
-    token: u32,
-    original: &Packet,
-    enabled: bool,
-) -> bool {
-    loan.capture(token, original, enabled)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively under the display lock.
-// SAFETY: The locked owner records a missing snapshot synchronously.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_note_missing(loan: &mut Loan, token: u32) -> bool {
-    loan.note_missing(token)
-}
-
-/// # Safety
-/// Lend a readable, initialized loan and nine observed words under the display lock.
-// SAFETY: The caller holds both snapshots stable during the comparison.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_matches(
-    loan: &Loan,
-    token: u32,
-    observed: &Packet,
-    enabled: bool,
-) -> bool {
-    loan.matches(token, observed, enabled)
-}
-
-/// # Safety
-/// Lend the initialized packet loan under the display lock.
-// SAFETY: The caller holds the lock for the synchronous read.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_original_enabled(loan: &Loan, token: u32) -> bool {
-    loan.original_enabled(token)
-}
-
-/// # Safety
-/// Lend a readable loan and disjoint, writable storage for nine initialized words.
-// SAFETY: The driver supplies its zero-initialized local InfoFrame under the lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_saved(loan: &Loan, token: u32, out: &mut Packet) -> bool {
-    loan.saved(token, out)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively under the display lock.
-// SAFETY: The owner reports each word only after a confirmed write.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_report_word(
-    loan: &mut Loan,
-    token: u32,
-    index: usize,
-    value: u32,
-) -> bool {
-    loan.report_word(token, index, value)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively under the display lock.
-// SAFETY: The owner reports a confirmed flag change while holding the lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_report_enabled(
-    loan: &mut Loan,
-    token: u32,
-    enabled: bool,
-) -> bool {
-    loan.report_enabled(token, enabled)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively and nine separate, readable observed words.
-// SAFETY: The owner compares both records and settles the loan under the same lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_finish(
-    loan: &mut Loan,
-    token: u32,
-    observed: &Packet,
-    enabled: bool,
-) -> bool {
-    loan.finish(token, observed, enabled)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively under the display lock.
-// SAFETY: The owner checks the independent enable flag under the same lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_finish_missing(
-    loan: &mut Loan,
-    token: u32,
-    enabled: bool,
-) -> bool {
-    loan.finish_missing(token, enabled)
-}
-
-/// # Safety
-/// Lend the initialized loan exclusively under the display lock.
-// SAFETY: The owner checks the current generation under the display lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_retire_if_changed(loan: &mut Loan, token: u32) -> bool {
-    loan.retire_if_changed(token)
 }
 
 #[cfg(target_os = "none")]

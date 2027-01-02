@@ -18,7 +18,7 @@ a snapshot. The [stream plan](src/stream.rs) decodes the clock, filters rates by
 MAI settings, HDMI InfoFrame and IEC status for a supported stream. Rust also selects the DMA request for
 the chip revision. Startup requires a generation match after all eleven writes. Shutdown counts both stores
 even if a notification arrives immediately after the second one. The [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp)
-supplies the mapped register accessors and retains packet publication and DMA ownership.
+supplies the mapped register accessors and retains DMA ownership.
 
 The freestanding build uses one code generation unit to keep record producers with their callers.
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check
@@ -37,9 +37,13 @@ and returns the HDMI samples in macOS channel order. The [ring writer](src/trans
 on each frame. The [DMA adapter](src/ffi.rs) copies the 32-byte descriptor behind the largest ring, then
 publishes silence and live samples with 32-bit volatile stores. The caller retains the pinned mapping,
 serializes writes to each frame and completes the stores with the original system barrier.
-[Packet ownership checks](src/loan.rs) protect the
-firmware's original InfoFrame during teardown. Rust keeps both nine-word snapshots under the display lock
-and validates each reported change against the link generation. The native caller still confirms each write.
+
+The [packet transaction](src/link/packet.rs) translates the HDMI slot operations at `1d7f4150`.
+It keeps both nine-word snapshots under the display lock and updates the [loan](src/loan.rs)
+only after reading back each word on the same link generation. On teardown a changed packet blocks
+restoration. If suspension failed without a usable snapshot, a retry waits for the previous owner to
+rearm its own packet. A new sink generation retires the loan without rewriting the new owner's bytes.
+The native callbacks supply one-millisecond sleeps and the existing restore timeout message.
 
 Run `bazelisk test //crates/driver-audio:tests` for [format negotiation](src/format/tests.rs),
 [restoration](src/loan/tests.rs), the simulated hardware slot and the

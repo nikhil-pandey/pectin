@@ -29,6 +29,7 @@ namespace {
 // Independent offsets from the original BCM2712 register trace.
 constexpr uint32_t kMaiFmt = 0x08, kChannelMap = 0xa4, kMaiConfig = 0xa8, kAudioPacket = 0xc0;
 constexpr uint32_t kScheduler = 0xe8, kHorizontalA = 0xec, kHorizontalB = 0xf0, kHotplug = 0x1c8;
+constexpr uint32_t kPacketStatus = 0xcc, kAudioSlotMask = 1u << 4;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
 
 // Most cases are about the packet and the link, so they play 16-bit stereo.
@@ -83,7 +84,6 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     g_sink_rates = kEverything;
     g_owned = g_ungated = g_dma_stuck = false;
     g_packet_return = {};
-    g_enable_only = g_armed = g_quiesced = false;
     trial = {};
     assert(prepare());
 }
@@ -576,7 +576,7 @@ int main() {
         assert(start(hz));
         trial = {};
         trial.drop_config = 1;
-        assert(!stop_transport() && !trial.words && !g_quiesced && pectin_audio_pending(&g_packet_return));
+        assert(!stop_transport() && !trial.words && !g_packet_return.quiesced && pectin_audio_pending(&g_packet_return));
         assert(!start(hz) && trial.configs == 1 && trial.resets == 1);
         invalidate_link();
         assert(stop() && !pectin_audio_pending(&g_packet_return));
@@ -644,7 +644,7 @@ int main() {
             assert(start(hz));
             const auto saved = regs[g_hdmi.base + reg];
             regs[g_hdmi.base + reg] = 0;
-            assert(!stop_transport() && !g_quiesced);
+            assert(!stop_transport() && !g_packet_return.quiesced);
             regs[g_hdmi.base + reg] = saved;
             regs[g_packet.base + kAudioSlotOffset] ^= 1;
             const auto changed = regs;
