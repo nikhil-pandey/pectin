@@ -2,10 +2,8 @@
 #include "hdmi_audio_format.hpp"
 #include "generation_sample.hpp"
 #include "stream_transaction.hpp"
-#include "mai_positions.hpp"
 #include "core_positions.hpp"
 #include "../../crates/driver-audio/native/record_loan.hpp"
-#include "dma4_channel.hpp"
 #include "bounded_sample.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
@@ -44,30 +42,9 @@ constexpr uint32_t kColorDepth = 0x18c;
 constexpr uint32_t kHotplug = 0x1c8;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28, kPhyVco = 0x2c;
 constexpr uint32_t kRmOffset = 0x18;
-struct MaiImages {
-    uint32_t enable, reset, c0_thresholds;
-    bool valid;
-};
-constexpr auto kMai = [] {
-    MaiImages images{};
-    images.valid = mai::pack_thresholds(28, 28, 16, 16, images.c0_thresholds);
-    images.enable = mai::enable;
-    images.reset = mai::reset | mai::errorf | mai::errore | mai::flush | mai::dlate;
-    return images;
-}();
-static_assert(kMai.valid);
-constexpr uint32_t kMaiEnable = kMai.enable;
-
-#ifdef PECTIN_HDMI_AUDIO_HOST_TEST
-constexpr uint32_t mai_running(uint32_t channels) noexcept {
-    uint32_t count{};
-    (void)mai::pack_raw_channel(channels, count);
-    return mai::whole_sample | mai::channel_alignment | count | mai::enable;
-}
-
-// Each nibble sends a sample to the slot with the same number.
-constexpr uint32_t channel_map(uint32_t channels) noexcept { return 0x76543210u & (~0u >> (32 - 4 * channels)); }
-#endif
+// MAI fields from mai_positions.hpp (MIT). Read ENABLE, write RESET, ERRORF, ERRORE, FLUSH and DLATE.
+constexpr uint32_t kMaiEnable = 1u << 3;
+constexpr uint32_t kMaiReset = (1u << 0) | (1u << 1) | (1u << 2) | (1u << 9) | (1u << 15);
 constexpr uint32_t kEndRecovery = 0x02000000u;
 
 using AudioLocation = pectin::packet::Slot<4, 4>;
@@ -76,16 +53,13 @@ constexpr uint32_t kAudioSlotMask = AudioLocation::mask;
 constexpr uint32_t kAudioSlotOffset = AudioLocation::byte_offset;
 static_assert(sizeof(AudioInfoFrame) == pectin::packet::group_bytes);
 
-constexpr uint32_t kDmaCs = dma4_channel::cs_offset, kDmaCb = dma4_channel::cb_offset;
-constexpr uint32_t kDmaDebug = dma4_channel::debug_offset, kDmaTi = dma4_channel::ti_offset;
-constexpr uint32_t kDmaSrc = dma4_channel::src_offset, kDmaSrcInfo = dma4_channel::srci_offset;
-constexpr uint32_t kDmaLen = dma4_channel::len_offset, kDmaNext = dma4_channel::next_cb_offset;
-constexpr uint32_t kDmaActive = dma4_channel::active_mask, kDmaError = dma4_channel::error_mask;
-constexpr uint32_t kDmaOutstanding = dma4_channel::outstanding_transactions_mask;
+// Byte offsets and status bits from dma4_channel.hpp (MIT).
+constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c, kDmaTi = 0x10;
+constexpr uint32_t kDmaSrc = 0x14, kDmaSrcInfo = 0x18, kDmaLen = 0x24, kDmaNext = 0x28;
+constexpr uint32_t kDmaActive = 1u << 0, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
 constexpr uint32_t kDmaReset = 1u << 23;
 constexpr uint32_t kDmaProtection = 3u << 8;
-constexpr uint32_t kDmaRequestCsFlags = dma4_channel::persistent_policy(~0u);
-static_assert(kDmaRequestCsFlags == 0x30ff0000 && kDmaProtection == 0x300);
+static_assert(kDmaProtection == 0x300);
 
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
@@ -287,7 +261,7 @@ bool restore_audio_info_frame() noexcept {
         // The slot can change owners without a generation change. Never disable a foreign packet.
         if (!g_owned || !expected_packet(observed) || !set_loan_enabled(false)) return false;
         const auto stopped = transaction::quiesce<kMaiBytes, kAudioCoreBytes, stream_registers>(
-            g_mai, g_hdmi, same_stream_link, kMai.reset, kEndRecovery);
+            g_mai, g_hdmi, same_stream_link, kMaiReset, kEndRecovery);
         // Retirement after the final store must not repeat the shutdown.
         if (stopped.step != 2) return false;
         g_quiesced = true;
@@ -334,20 +308,6 @@ bool enable_audio_info_frame(const AudioInfoFrame &info) noexcept {
     AudioInfoFrame observed;
     return started.status == outcome::matched && expected_packet(observed);
 }
-
-
-#ifdef PECTIN_HDMI_AUDIO_HOST_TEST
-constexpr uint32_t resolve_dreq(uint32_t port, uint32_t hvs_version, uint32_t fdt_dreq) noexcept {
-    // BCM2712 D0 silicon (HVS version 0x54) remaps HDMI0/HDMI1 MAI DREQs from
-    // C0's 10/17 to 12/13. The bootloader normally supplies the D0 values with
-    // overlays/bcm2712d0.dtbo. This covers a boot volume without that overlay.
-    if (hvs_version == 0x54u) {
-        if (port == 0u && fdt_dreq == 10u) return 12u;
-        if (port == 1u && fdt_dreq == 17u) return 13u;
-    }
-    return fdt_dreq;
-}
-#endif
 
 } // namespace
 
@@ -557,7 +517,7 @@ struct StreamStart {
     bool program() noexcept {
         const auto &words = plan.words;
         const transaction::Words settings{
-            .divider = plan.divider, .reset = kMai.reset, .run = words.run,
+            .divider = plan.divider, .reset = kMaiReset, .run = words.run,
             .format = plan.pcm, .thresholds = plan.thresholds,
             .config = words.config, .mapping = words.mapping,
             .packet = words.packet, .recovery_n = words.recovery_n, .cts = words.cts,

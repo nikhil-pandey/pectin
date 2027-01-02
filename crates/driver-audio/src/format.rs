@@ -283,25 +283,43 @@ const _: () = {
     }
 };
 
+const fn mai_running(channels: u32) -> u32 {
+    const WHOLE_SAMPLE: u32 = 1 << 12;
+    const CHANNEL_ALIGNMENT: u32 = 1 << 13;
+    const ENABLE: u32 = 1 << 3;
+    WHOLE_SAMPLE | CHANNEL_ALIGNMENT | (channels << 4) | ENABLE
+}
+
+// Each nibble routes a sample to the slot with the same number.
+const fn channel_map(channels: u32) -> u32 {
+    0x7654_3210 & (u32::MAX >> (32 - 4 * channels))
+}
+
 pub fn stream_words(tmds_hz: u32, sample_hz: u32, n: u32, channels: u32) -> Option<StreamWords> {
     let cts = nearest_cts(tmds_hz, sample_hz, n)?;
     if !(1..=8).contains(&channels) {
         return None;
     }
-    // MAI uses a bit per channel and a nibble per slot in the identity map.
     let mask = (1 << channels) - 1;
-    const WHOLE_SAMPLE: u32 = 1 << 12;
-    const CHANNEL_ALIGNMENT: u32 = 1 << 13;
-    const ENABLE: u32 = 1 << 3;
     Some(StreamWords {
-        run: WHOLE_SAMPLE | CHANNEL_ALIGNMENT | (channels << 4) | ENABLE,
+        run: mai_running(channels),
         config: 0x0c00_0000 | mask,
-        mapping: 0x7654_3210 & (u32::MAX >> (32 - 4 * channels)),
+        mapping: channel_map(channels),
         packet: 0x2100_2000 | mask,
         recovery_n: START_RECOVERY | n,
         cts,
     })
 }
+
+// The MAI control and identity maps from tests/drivers/hdmi_audio_slot_test.cpp.
+const _: () = {
+    assert!(mai_running(2) == 0x3028);
+    assert!(mai_running(6) == 0x3068);
+    assert!(mai_running(8) == 0x3088);
+    assert!(channel_map(2) == 0x10);
+    assert!(channel_map(6) == 0x0054_3210);
+    assert!(channel_map(8) == 0x7654_3210);
+};
 
 pub fn supported_format(sink: LpcmRates, format: StreamFormat) -> Option<&'static PcmRate> {
     if format.hz == 0 {

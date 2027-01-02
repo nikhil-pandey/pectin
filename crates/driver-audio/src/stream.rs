@@ -8,6 +8,12 @@ use crate::format::{self, StreamFormat, StreamWords};
 use crate::sink::LpcmRates;
 use crate::transport;
 
+// Each BCM2708 MAI threshold occupies six bits. D0 shifts the upper
+// three fields down one bit. Both low and high watermarks are equal.
+const DREQ_THRESHOLD: u32 = 28;
+const PANIC_THRESHOLD: u32 = 16;
+const _: () = assert!(DREQ_THRESHOLD <= 0x3f && PANIC_THRESHOLD <= 0x3f);
+
 /// A single generation-checked snapshot in the hardware read order.
 #[repr(C)]
 pub struct Mode {
@@ -73,11 +79,16 @@ impl Mode {
             tmds,
             divider: rate.mai_divider,
             pcm: (2 << 16) | (u32::from(rate.mai_code) << 8),
-            // D0 moves the upper three MAI threshold fields down one bit.
             thresholds: if revision == 0x54 {
-                (16 << 23) | (16 << 15) | (28 << 7) | 28
+                (PANIC_THRESHOLD << 23)
+                    | (PANIC_THRESHOLD << 15)
+                    | (DREQ_THRESHOLD << 7)
+                    | DREQ_THRESHOLD
             } else {
-                (16 << 24) | (16 << 16) | (28 << 8) | 28
+                (PANIC_THRESHOLD << 24)
+                    | (PANIC_THRESHOLD << 16)
+                    | (DREQ_THRESHOLD << 8)
+                    | DREQ_THRESHOLD
             },
             info: info_frame(stream.channels),
             iec_rate: rate.iec_code,
@@ -132,9 +143,18 @@ pub struct Route {
     pub config: u32,
 }
 
-pub fn dma_route(port: u32, revision: u32, request: u32) -> Route {
-    // Only translate C0 device-tree requests on D0 silicon. Preserve the
-    // firmware's QoS, wait-for-writes and debug policy from dma4_channel.hpp.
+// Preserve the firmware's DMA4 channel policy from dma4_channel.hpp.
+const fn persistent_policy(request: u32) -> u32 {
+    const QOS: u32 = 0xff << 16;
+    const WAIT_FOR_WRITES: u32 = 1 << 28;
+    const DISDEBUG: u32 = 1 << 29;
+    request & (QOS | WAIT_FOR_WRITES | DISDEBUG)
+}
+
+const _: () = assert!(persistent_policy(u32::MAX) == 0x30ff_0000);
+
+pub const fn dma_route(port: u32, revision: u32, request: u32) -> Route {
+    // Only translate C0 device-tree requests on D0 silicon.
     let dreq = match (revision, port, request & 31) {
         (0x54, 0, 10) => 12,
         (0x54, 1, 17) => 13,
@@ -142,6 +162,17 @@ pub fn dma_route(port: u32, revision: u32, request: u32) -> Route {
     };
     Route {
         dreq,
-        config: (3 << 8) | (request & 0x30ff_0000),
+        config: (3 << 8) | persistent_policy(request),
     }
 }
+
+// The slot fixture covers C0, D0 without the overlay and D0 with its
+// requests already remapped by bcm2712d0.dtbo.
+const _: () = {
+    assert!(dma_route(0, 0x53, 10).dreq == 10);
+    assert!(dma_route(1, 0x53, 17).dreq == 17);
+    assert!(dma_route(0, 0x54, 10).dreq == 12);
+    assert!(dma_route(1, 0x54, 17).dreq == 13);
+    assert!(dma_route(0, 0x54, 12).dreq == 12);
+    assert!(dma_route(1, 0x54, 13).dreq == 13);
+};

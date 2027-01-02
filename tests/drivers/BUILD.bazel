@@ -378,7 +378,6 @@ cc_library(
 )
 
 _AUDIO_FORMAT_HEADERS = [
-    "//:drivers/audio/audio_image.hpp",
     "//:drivers/audio/hdmi_audio_bcm2712.hpp",
     "//:drivers/audio/hdmi_audio_format.hpp",
     "//:drivers/audio/hdmi_sink.hpp",
@@ -391,7 +390,6 @@ _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/platform.hpp",
     "stereo_reader.hpp",
     ":audio_vlog",
-    "//:drivers/audio/dma4_channel.hpp",
     "//:drivers/audio/dma_window.hpp",
     "//:drivers/audio/generation_sample.hpp",
     "//:drivers/audio/hdmi_dma_route.hpp",
@@ -399,7 +397,6 @@ _AUDIO_SLOT_HEADERS = [
     "//:drivers/display/bounded_sample.hpp",
     "//:drivers/display/core_positions.hpp",
     "//:drivers/display/level_cycle.hpp",
-    "//:drivers/display/mai_positions.hpp",
     "//:drivers/display/ordered_ops.hpp",
     "//:drivers/display/word_access.hpp",
     "//:drivers/display/word_wait.hpp",

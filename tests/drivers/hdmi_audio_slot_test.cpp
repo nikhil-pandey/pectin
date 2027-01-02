@@ -24,18 +24,6 @@ template<class... Args> void log(const char *format, Args... args) { capture(1, 
 }
 #include "hdmi_audio_bcm2712.cpp"
 
-static_assert(pectin::hdmi_audio::mai_running(2) == 0x3028);
-static_assert(pectin::hdmi_audio::mai_running(6) == 0x3068);
-static_assert(pectin::hdmi_audio::mai_running(8) == 0x3088);
-static_assert(pectin::hdmi_audio::channel_map(2) == 0x10);
-static_assert(pectin::hdmi_audio::channel_map(6) == 0x543210);
-static_assert(pectin::hdmi_audio::channel_map(8) == 0x76543210);
-static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x53, 10) == 10);
-static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x53, 17) == 17);
-static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x54, 10) == 12);
-static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x54, 17) == 13);
-static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x54, 12) == 12);
-static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x54, 13) == 13);
 using namespace pectin;
 using namespace pectin::hdmi_audio;
 namespace {
