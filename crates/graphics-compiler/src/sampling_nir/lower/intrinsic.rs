@@ -133,6 +133,26 @@ impl<'a> Inputs<'a> {
         }
     }
 
+    pub(crate) fn store_fields(&self) -> (u8, bool, bool) {
+        // SAFETY: Check the generated operation before using image indices.
+        // Only a noncoherent subpass store needs its descriptor inspected.
+        unsafe {
+            assert_eq!(
+                (*self.instruction.cast::<Header>()).operation,
+                pectin_texture_image_store
+            );
+            let dimension = pectin_sample_inline_intrinsic_image_dim(self.instruction) as u8;
+            let coherent = dimension == 9
+                && super::super::primitives::pectin_sample_inline_intrinsic_access(
+                    self.instruction,
+                ) & 1
+                    != 0;
+            let fixed =
+                dimension == 9 && !coherent && pectin_sample_inline_src_is_const(self.source(0));
+            (dimension, coherent, fixed)
+        }
+    }
+
     pub(crate) fn ubo_index(&self) -> Option<u64> {
         // SAFETY: Check the generated operation before reading any operands.
         if unsafe { (*self.instruction.cast::<Header>()).operation } != pectin_texture_load_ubo {

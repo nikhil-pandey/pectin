@@ -4,7 +4,7 @@
 use super::{
     Access, Builder, Edit, Emit, Inputs, Instr, Open, Pass, analysis, instruction, nir_ffi, offsets,
 };
-use core::ffi::{CStr, c_void};
+use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 
@@ -33,11 +33,11 @@ impl Edit<'_> {
         unsafe {
             pass.run(|raw| {
                 let instr = Instr(NonNull::new(raw).expect("linked instruction"), PhantomData);
-                let fields = (ops.instruction)(instr);
-                if fields.ty != 4 || fields.name.is_null() {
+                let fields = instr.fields();
+                if fields.ty != 4 || fields.name.is_empty() {
                     return false;
                 }
-                let name = CStr::from_ptr(fields.name).to_bytes();
+                let name = fields.name;
                 match self {
                     Self::Partial(whole) => {
                         let index = name == b"load_local_invocation_index";

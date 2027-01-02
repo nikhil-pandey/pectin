@@ -2,8 +2,7 @@
 //! each edit, independently of the production pass's immutable edit plan.
 use super::{Ctx, Emit, Flow, Instr, Message, Ops, Read, Site, edits};
 use crate::coarsen::uniform;
-use crate::coarsen_ffi::{Cursor, Fields};
-use core::{ffi::CStr, mem::MaybeUninit};
+use crate::coarsen_ffi::{Fields, nodes};
 
 mod condition;
 
@@ -28,7 +27,7 @@ struct Item<'a> {
 }
 
 impl Item<'_> {
-    unsafe fn classify(fields: Fields, control: bool) -> Kind {
+    fn classify(fields: Fields, control: bool) -> Kind {
         if control {
             return match fields.ty {
                 1 => If,
@@ -38,24 +37,19 @@ impl Item<'_> {
         }
         match fields.ty {
             0 | 5 | 7 => Pure,
-            4 => {
-                // SAFETY: wg_instruction returns a static Mesa name for
-                // each intrinsic and copies the scope and subpass fields.
-                let name = unsafe { CStr::from_ptr(fields.name) }.to_bytes();
-                match name {
-                    b"load_ubo"
-                    | b"load_workgroup_id"
-                    | b"load_num_workgroups"
-                    | b"load_workgroup_size"
-                    | b"nop" => Pure,
-                    b"barrier" if fields.scope != 0 => Barrier,
-                    b"image_store" if fields.dimension == 9 && fields.coherent => Parallel,
-                    b"image_store" if fields.dimension == 9 => Pending {
-                        fixed: fields.fixed,
-                    },
-                    _ => Other,
-                }
-            }
+            4 => match fields.name {
+                b"load_ubo"
+                | b"load_workgroup_id"
+                | b"load_num_workgroups"
+                | b"load_workgroup_size"
+                | b"nop" => Pure,
+                b"barrier" if fields.scope != 0 => Barrier,
+                b"image_store" if fields.dimension == 9 && fields.coherent => Parallel,
+                b"image_store" if fields.dimension == 9 => Pending {
+                    fixed: fields.fixed,
+                },
+                _ => Other,
+            },
             6 if fields.jump == 0 => Return,
             8 => Phi,
             _ => Other,
@@ -80,25 +74,11 @@ struct Reference<'a> {
 impl<'a> Reference<'a> {
     fn list(&self, parent: Option<Flow<'a>>, alternate: bool) -> Vec<Item<'a>> {
         let mut result = Vec::new();
-        let mut cursor = Cursor::default();
-        let mut site = MaybeUninit::uninit();
-        let mut fields = MaybeUninit::uninit();
         // SAFETY: The root or attached parent supplies one immutable list.
-        // Every successful advance writes both outputs. No block identity
-        // survives this cursor, even when a later edit merges blocks.
-        unsafe {
-            while (self.ops.next_site)(
-                self.ctx,
-                parent,
-                alternate,
-                &mut cursor,
-                &mut site,
-                &mut fields,
-            ) {
-                let site = site.assume_init_read();
-                let kind = Item::classify(fields.assume_init_read(), site.flow().is_some());
-                result.push(Item { site, kind });
-            }
+        // No block identity survives this cursor or a later edit.
+        for (site, fields) in unsafe { nodes::sites(self.ctx, parent, alternate) } {
+            let kind = Item::classify(fields, site.flow().is_some());
+            result.push(Item { site, kind });
         }
         result
     }

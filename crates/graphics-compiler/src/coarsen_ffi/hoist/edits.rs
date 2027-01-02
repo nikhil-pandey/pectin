@@ -59,7 +59,7 @@ unsafe fn store<'a>(flush: Instr<'a>) -> Inputs<'a> {
     // SAFETY: The workgroup instruction reader checks both list links.
     // Only a subpass image store can provide the deferred operands.
     unsafe {
-        let fields = (analysis::workgroup().0.instruction)(flush);
+        let fields = flush.fields();
         assert_eq!(fields.ty, instruction::INTRINSIC);
         let inputs = Inputs::new(flush.0.as_ptr());
         assert!(inputs.is_flush());

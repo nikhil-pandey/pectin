@@ -118,8 +118,7 @@ _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg
 
 #include "mfcs_coarsen.h"
 
-/* The resource scan borrows wg_ops only to walk control-flow nodes.
- * Its private context never opens any of the mutable builder cursors. */
+/* Mutation callbacks for preparing and editing workgroup shaders. */
 const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
 _Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
                offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
@@ -300,6 +299,21 @@ _Static_assert(offsetof(nir_instr, block) == 16 && offsetof(nir_block, cf_node) 
                sizeof(nir_cf_node) == 32 && _Alignof(nir_cf_node) == 8 &&
                offsetof(nir_cf_node, type) == 16 && sizeof(nir_cf_node_type) == 4 &&
                offsetof(nir_cf_node, parent) == 24, "workgroup block and guard");
+
+SAMPLE_INLINE(cf_node_next);
+SAMPLE_INLINE(if_first_then_block);
+SAMPLE_INLINE(if_first_else_block);
+SAMPLE_INLINE(loop_first_block);
+#ifdef PECTIN_COARSEN_TEST
+SAMPLE_INLINE(if_last_then_block);
+SAMPLE_INLINE(if_last_else_block);
+SAMPLE_INLINE(block_ends_in_jump);
+#endif
+SAMPLE_INLINE(intrinsic_execution_scope);
+_Static_assert(nir_cf_node_block == 0 && offsetof(nir_loop, cf_node) == 0 &&
+               offsetof(nir_loop, divergent_break) == 111 &&
+               offsetof(nir_jump_instr, instr) == 0 && offsetof(nir_jump_instr, type) == 32 &&
+               sizeof(nir_jump_type) == 4 && sizeof(mesa_scope) == 4, "workgroup control fields");
 
 SAMPLE_INLINE(src_rewrite);
 SAMPLE_INLINE(foreach_src);
@@ -721,19 +735,6 @@ const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");
-#endif
-
-#ifdef PECTIN_COARSEN_TEST
-_Static_assert(offsetof(nir_if, cf_node) == 0 && offsetof(nir_loop, cf_node) == 0,
-               "coarsening reference reopens the guarded or unguarded loop body");
-
-bool
-pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
-{
-   nir_if *branch = nir_cf_node_as_if(node);
-   nir_block *last = alternate ? nir_if_last_else_block(branch) : nir_if_last_then_block(branch);
-   return nir_block_ends_in_jump(last);
-}
 #endif
 
 #ifdef PECTIN_VARIANT_TEST

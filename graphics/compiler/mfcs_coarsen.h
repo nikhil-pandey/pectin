@@ -40,48 +40,11 @@ wg_attached(nir_instr *i)
 
 static nir_instr *wg_producer(nir_def *d) { return wg_attached(nir_def_instr(d)); }
 
-/* The type belongs to the instruction or control node identified by wg_site.
- * Read only metadata present on that kind of instruction. Mesa's intrinsic
- * names are static and do not depend on generated opcode numbering. */
-struct wg_fields {
-   const char *name;
-   uint8_t type, scope, dimension, jump;
-   bool coherent, fixed, divergent, barriers;
-};
 _Static_assert(nir_instr_type_alu == 0 && nir_instr_type_intrinsic == 4 && nir_instr_type_load_const == 5 &&
                nir_instr_type_jump == 6 && nir_instr_type_undef == 7 && nir_instr_type_phi == 8,
                "Mesa workgroup instruction types");
 _Static_assert(nir_cf_node_if == 1 && nir_cf_node_loop == 2 && nir_jump_return == 0 &&
                SCOPE_NONE == 0 && GLSL_SAMPLER_DIM_SUBPASS == 9, "Mesa workgroup control flow");
-_Static_assert(sizeof(struct wg_fields) == 16 && _Alignof(struct wg_fields) == 8 &&
-               offsetof(struct wg_fields, name) == 0 && offsetof(struct wg_fields, type) == 8 &&
-               offsetof(struct wg_fields, scope) == 9 && offsetof(struct wg_fields, dimension) == 10 &&
-               offsetof(struct wg_fields, jump) == 11 && offsetof(struct wg_fields, coherent) == 12 &&
-               offsetof(struct wg_fields, fixed) == 13 && offsetof(struct wg_fields, divergent) == 14 &&
-               offsetof(struct wg_fields, barriers) == 15, "wg_fields");
-
-static struct wg_fields
-wg_instruction(nir_instr *i)
-{
-   struct wg_fields fields = {.type = wg_attached(i)->type};
-   if (i->type == nir_instr_type_jump) {
-      fields.jump = nir_instr_as_jump(i)->type;
-   } else if (i->type == nir_instr_type_intrinsic) {
-      const nir_intrinsic_instr *in = nir_instr_as_intrinsic(i);
-      fields.name = nir_intrinsic_infos[in->intrinsic].name;
-      if (in->intrinsic == nir_intrinsic_barrier)
-         fields.scope = nir_intrinsic_execution_scope(in);
-      if (in->intrinsic == nir_intrinsic_image_store) {
-         fields.dimension = nir_intrinsic_image_dim(in);
-         if (fields.dimension == GLSL_SAMPLER_DIM_SUBPASS) {
-            fields.coherent = (nir_intrinsic_access(in) & ACCESS_COHERENT) != 0;
-            fields.fixed = !fields.coherent && nir_src_is_const(in->src[0]);
-         }
-      }
-   }
-   return fields;
-}
-
 static bool
 wg_entrypoint(struct wg_context *ctx)
 {
@@ -95,65 +58,6 @@ wg_progress(struct wg_context *ctx)
    if (ctx->pending)
       abort();
    nir_progress(true, ctx->impl, nir_metadata_none);
-}
-
-/* Borrow only instruction and control-flow identities. Mesa may split and
- * merge basic blocks during extraction, invalidating their identities. */
-
-struct wg_walk_cursor {
-   nir_cf_node *node;
-   nir_instr *instruction;
-};
-
-_Static_assert(sizeof(struct wg_walk_cursor) == 16 && _Alignof(struct wg_walk_cursor) == 8 &&
-               offsetof(struct wg_walk_cursor, node) == 0 && offsetof(struct wg_walk_cursor, instruction) == 8,
-               "wg_walk_cursor");
-
-/* The Rust caller collects a complete list before any graph edits.
- * A block identity is valid only while this read-only cursor is live. */
-static bool
-wg_next_site(struct wg_context *ctx, nir_cf_node *parent, bool alternate, struct wg_walk_cursor *cursor,
-             struct wg_site *site, struct wg_fields *fields)
-{
-   nir_cf_node *node = cursor->node;
-   if (!node) {
-      struct exec_list *list = &ctx->impl->body;
-      if (parent && parent->type == nir_cf_node_loop) {
-         list = &nir_cf_node_as_loop(parent)->body;
-      } else if (parent) {
-         nir_if *branch = nir_cf_node_as_if(parent);
-         list = alternate ? &branch->else_list : &branch->then_list;
-      }
-      node = exec_node_data(nir_cf_node, exec_list_get_head(list), node);
-   } else if (!cursor->instruction) {
-      node = nir_cf_node_next(node);
-   }
-   for (; node; node = nir_cf_node_next(node)) {
-      if (node->type == nir_cf_node_block) {
-         if (ctx->scan == WG_DIVERGENCE)
-            continue;
-         nir_instr *i = cursor->instruction ? nir_instr_next(cursor->instruction)
-                                            : nir_block_first_instr(nir_cf_node_as_block(node));
-         cursor->instruction = NULL;
-         if (i) {
-            *cursor = (struct wg_walk_cursor){node, i};
-            *site = (struct wg_site){.instr = i};
-            *fields = wg_instruction(i);
-            fields->barriers = ctx->scan == WG_BARRIERS;
-            return true;
-         }
-      } else if (node->type == nir_cf_node_if || node->type == nir_cf_node_loop) {
-         *cursor = (struct wg_walk_cursor){.node = node};
-         *site = (struct wg_site){.node = node};
-         *fields = (struct wg_fields){
-            .type = node->type,
-            .divergent = ctx->scan == WG_DIVERGENCE && node->type == nir_cf_node_loop &&
-                         nir_cf_node_as_loop(node)->divergent_break,
-         };
-         return true;
-      }
-   }
-   return false;
 }
 
 static nir_variable *
@@ -381,25 +285,23 @@ wg_store(nir_builder *b, nir_variable *var, nir_def *value, uint32_t mask)
 #define WG_OPERATIONS(X) \
    X(0, wg_entrypoint, bool, struct wg_context *) \
    X(1, wg_progress, void, struct wg_context *) \
-   X(2, wg_instruction, struct wg_fields, nir_instr *) \
-   X(3, wg_next_site, bool, struct wg_context *, nir_cf_node *, bool, struct wg_walk_cursor *, struct wg_site *, struct wg_fields *) \
-   X(4, wg_deref, nir_variable *, nir_instr *) \
-   X(5, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
-   X(6, wg_first_phi, nir_def *, struct wg_context *) \
-   X(7, wg_lower_phi, void, struct wg_context *, nir_variable *) \
-   X(8, wg_hoist, void, struct wg_context *, nir_instr *) \
-   X(9, wg_rewrite, void, nir_src *, nir_def *) \
-   X(10, wg_replace, void, nir_def *, nir_def *) \
-   X(11, wg_remove, void, nir_instr *) \
-   X(12, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
-   X(13, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
-   X(14, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
-   X(15, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
-   X(16, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
-   X(17, wg_at_entry, nir_builder *, struct wg_context *) \
-   X(18, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
-   X(19, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
-   X(20, wg_load, nir_def *, nir_builder *, nir_variable *)
+   X(2, wg_deref, nir_variable *, nir_instr *) \
+   X(3, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
+   X(4, wg_first_phi, nir_def *, struct wg_context *) \
+   X(5, wg_lower_phi, void, struct wg_context *, nir_variable *) \
+   X(6, wg_hoist, void, struct wg_context *, nir_instr *) \
+   X(7, wg_rewrite, void, nir_src *, nir_def *) \
+   X(8, wg_replace, void, nir_def *, nir_def *) \
+   X(9, wg_remove, void, nir_instr *) \
+   X(10, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
+   X(11, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
+   X(12, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
+   X(13, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
+   X(14, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
+   X(15, wg_at_entry, nir_builder *, struct wg_context *) \
+   X(16, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
+   X(17, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
+   X(18, wg_load, nir_def *, nir_builder *, nir_variable *)
 
 struct wg_operations {
 #define WG_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -409,7 +311,7 @@ struct wg_operations {
 #define WG_CHECK(index, fn, type, ...) _Static_assert(offsetof(struct wg_operations, fn) == 8 * (index), #fn);
 WG_OPERATIONS(WG_CHECK)
 #undef WG_CHECK
-_Static_assert(sizeof(struct wg_operations) == 21 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
+_Static_assert(sizeof(struct wg_operations) == 19 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
 static const struct wg_operations wg_ops = {
 #define WG_BIND(index, fn, type, ...) .fn = fn,
    WG_OPERATIONS(WG_BIND)

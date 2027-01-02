@@ -20,7 +20,7 @@ type Context = *mut c_void;
 type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
 
 #[repr(u32)]
-enum Mode {
+pub(super) enum Mode {
     Full = 0,
     Barriers = 1,
     Divergence = 2,
@@ -31,11 +31,11 @@ enum Mode {
 #[repr(C)]
 pub(super) struct Cursor {
     shader: Context,
-    implementation: Context,
+    pub(super) implementation: Context,
     _body_top: [MaybeUninit<u8>; 80],
     pub(super) at: MaybeUninit<pectin_graphics_v3d::compiler::Builder>,
     _extraction: [MaybeUninit<u8>; 52],
-    mode: Mode,
+    pub(super) mode: Mode,
 }
 
 const _: () = {

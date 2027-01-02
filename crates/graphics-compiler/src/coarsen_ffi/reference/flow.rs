@@ -1,22 +1,20 @@
 //! Original workgroup-barrier and divergent-loop walks from
 //! barrier_reference.inc and uneven_reference.inc at 05e619e8.
-use crate::coarsen_ffi::{Cursor, Fields, Flow, Graph, Site};
-use core::ffi::CStr;
-use core::mem::MaybeUninit;
+use crate::coarsen_ffi::{Fields, Flow, Graph, Site, nodes};
+use core::ffi::c_void;
 
-// SAFETY: The fixture reads the actual last block of one Mesa branch.
+// SAFETY: These are Mesa's inline helpers for the last block of each branch.
 unsafe extern "C" {
-    fn pectin_fixture_arm_jumps(branch: Flow<'_>, alternate: bool) -> bool;
+    safe static pectin_sample_inline_if_last_then_block:
+        unsafe extern "C" fn(Flow<'_>) -> *mut c_void;
+    safe static pectin_sample_inline_if_last_else_block:
+        unsafe extern "C" fn(Flow<'_>) -> *mut c_void;
+    safe static pectin_sample_inline_block_ends_in_jump: unsafe extern "C" fn(*mut c_void) -> bool;
 }
 
 impl Fields {
     pub(in crate::coarsen_ffi) fn intrinsic(&self) -> &'static [u8] {
-        if self.ty != 4 || self.name.is_null() {
-            return &[];
-        }
-        // SAFETY: Mesa's intrinsic table owns these static NUL-terminated
-        // names. The native cursor copies them only for intrinsic nodes.
-        unsafe { CStr::from_ptr(self.name) }.to_bytes()
+        if self.ty == 4 { self.name } else { &[] }
     }
 
     pub(in crate::coarsen_ffi) fn parallel_flush(&self) -> bool {
@@ -42,25 +40,8 @@ impl<'a> Graph<'a> {
         parent: Option<Flow<'a>>,
         alternate: bool,
     ) -> Vec<(Site<'a>, Fields)> {
-        let mut cursor = Cursor::default();
-        let mut site = MaybeUninit::uninit();
-        let mut fields = MaybeUninit::uninit();
-        let mut result = Vec::new();
-        // SAFETY: The attached parent or entry point lends a live list
-        // for the whole walk. Each advance initializes both output records.
-        unsafe {
-            while (self.read.0.next_site)(
-                self.ctx,
-                parent,
-                alternate,
-                &mut cursor,
-                &mut site,
-                &mut fields,
-            ) {
-                result.push((site.assume_init_read(), fields.assume_init_read()));
-            }
-        }
-        result
+        // SAFETY: The attached parent or entry point lends a live list for the entire walk.
+        unsafe { nodes::sites(self.ctx, parent, alternate) }.collect()
     }
 
     pub(in crate::coarsen_ffi) fn barriers(
@@ -85,8 +66,11 @@ impl<'a> Graph<'a> {
                         // SAFETY: This is an attached if node, and the two
                         // completed walks only inspected its instructions.
                         result.bad_jump |= unsafe {
-                            pectin_fixture_arm_jumps(branch, false)
-                                || pectin_fixture_arm_jumps(branch, true)
+                            pectin_sample_inline_block_ends_in_jump(
+                                pectin_sample_inline_if_last_then_block(branch),
+                            ) || pectin_sample_inline_block_ends_in_jump(
+                                pectin_sample_inline_if_last_else_block(branch),
+                            )
                         };
                     }
                 }

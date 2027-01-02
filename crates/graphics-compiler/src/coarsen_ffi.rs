@@ -10,6 +10,7 @@ pub(crate) mod analysis;
 mod edges;
 pub(crate) mod hoist;
 pub(crate) mod instructions;
+mod nodes;
 pub(crate) mod passes;
 #[cfg(any(native_coarsen_test, native_variant_test))]
 mod reference;
@@ -22,9 +23,9 @@ use crate::sampling_nir::{
     Alu,
     imageblock::{Jump, nir_pop_if, nir_pop_loop, nir_push_if, nir_push_loop, pectin_ib_jump},
 };
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::NonNull;
 
 // Identities are invariant over one synchronous pass. Mesa owns the graph, builder storage and all newly allocated values.
@@ -74,9 +75,9 @@ pub(crate) struct Shape {
     pub(crate) bits: u32,
 }
 
-#[repr(C)]
+#[derive(Default)]
 struct Fields {
-    name: *const c_char,
+    name: &'static [u8],
     ty: u8,
     scope: u8,
     dimension: u8,
@@ -88,19 +89,10 @@ struct Fields {
 }
 
 impl Fields {
-    /// # Safety
-    /// Only use a record returned by wg_instruction, with a null name or
-    /// a pointer to a NUL-terminated name in Mesa's intrinsic table.
-    unsafe fn instruction(&self) -> Kind {
-        let name = if self.name.is_null() {
-            &[][..]
-        } else {
-            // SAFETY: Mesa's static name outlives this instruction.
-            unsafe { CStr::from_ptr(self.name) }.to_bytes()
-        };
+    fn instruction(&self) -> Kind {
         Kind::instruction(
             self.ty,
-            name,
+            self.name,
             self.scope,
             self.dimension,
             self.jump,
@@ -125,26 +117,6 @@ pub(crate) struct Edge<'a> {
     pub(crate) def: Def<'a>,
     pub(crate) site: Site<'a>,
 }
-
-// A block can be split during edits. Its handle stays in this cursor and
-// never gets stored in a Site returned to the workgroup planner.
-#[repr(C)]
-#[derive(Default)]
-struct Cursor<'a> {
-    node: Option<Flow<'a>>,
-    instruction: Option<Instr<'a>>,
-}
-
-const _: () = {
-    assert!(size_of::<Fields>() == 16 && align_of::<Fields>() == 8);
-    assert!(offset_of!(Fields, name) == 0 && offset_of!(Fields, ty) == 8);
-    assert!(offset_of!(Fields, scope) == 9 && offset_of!(Fields, dimension) == 10);
-    assert!(offset_of!(Fields, jump) == 11 && offset_of!(Fields, coherent) == 12);
-    assert!(offset_of!(Fields, fixed) == 13 && offset_of!(Fields, divergent) == 14);
-    assert!(offset_of!(Fields, barriers) == 15);
-    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
-    assert!(offset_of!(Cursor, node) == 0 && offset_of!(Cursor, instruction) == 8);
-};
 
 // These capabilities have no public constructor. In particular, immutable
 // uniform analysis receives only Read and never a context or a builder.
@@ -220,25 +192,23 @@ macro_rules! operations {
 operations! {
     0 prepare(Ctx<'a>) -> bool;
     1 finish(Ctx<'a>) -> ();
-    2 instruction(Instr<'a>) -> Fields;
-    3 next_site(Ctx<'a>, Option<Flow<'a>>, bool, &mut Cursor<'a>, &mut MaybeUninit<Site<'a>>, &mut MaybeUninit<Fields>) -> bool;
-    4 deref(Instr<'a>) -> Option<Var<'a>>;
-    5 phis(Ctx<'a>, Flow<'a>, bool) -> ();
-    6 first_phi(Ctx<'a>) -> Option<Def<'a>>;
-    7 lower_phi(Ctx<'a>, Var<'a>) -> ();
-    8 hoist(Ctx<'a>, Instr<'a>) -> ();
-    9 rewrite(Source<'a>, Def<'a>) -> ();
-    10 replace(Def<'a>, Def<'a>) -> ();
-    11 remove(Instr<'a>) -> ();
-    12 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
-    13 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
-    14 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
-    15 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
-    16 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
-    17 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
-    18 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
-    19 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
-    20 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
+    2 deref(Instr<'a>) -> Option<Var<'a>>;
+    3 phis(Ctx<'a>, Flow<'a>, bool) -> ();
+    4 first_phi(Ctx<'a>) -> Option<Def<'a>>;
+    5 lower_phi(Ctx<'a>, Var<'a>) -> ();
+    6 hoist(Ctx<'a>, Instr<'a>) -> ();
+    7 rewrite(Source<'a>, Def<'a>) -> ();
+    8 replace(Def<'a>, Def<'a>) -> ();
+    9 remove(Instr<'a>) -> ();
+    10 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
+    11 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
+    12 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
+    13 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
+    14 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
+    15 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
+    16 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
+    17 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
+    18 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
 }
 
 // Check that each producer is still linked before borrowing its definition
@@ -290,7 +260,7 @@ const _: () = {
     assert!(offset_of!(Site, instr) == 0 && offset_of!(Site, node) == 8);
     assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 21 * 8 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 19 * 8 && align_of::<Ops>() == 8);
 };
 
 trait Operand {
@@ -344,9 +314,8 @@ impl<'a> Read<'a> {
     }
 
     pub(crate) fn kind(&self, i: Instr<'a>) -> Kind {
-        // SAFETY: wg_instruction verifies membership and returns a static
-        // intrinsic name or null. No graph references leave the projection.
-        unsafe { (self.0.instruction)(i).instruction() }
+        // SAFETY: This immutable graph retains the instruction and sources.
+        unsafe { i.fields() }.instruction()
     }
 
     pub(crate) fn operands(&self, site: Site<'a>) -> Vec<Edge<'a>> {
@@ -362,29 +331,13 @@ impl<'a> Graph<'a> {
 
     pub(crate) fn walk(&self, parent: Option<Flow<'a>>, alternate: bool) -> Vec<(Site<'a>, Kind)> {
         let mut items = Vec::new();
-        let mut cursor = Cursor::default();
-        let mut site = MaybeUninit::uninit();
-        let mut fields = MaybeUninit::uninit();
         // SAFETY: The entry point and optional parent belong to this graph.
         // The list stays immutable until this private cursor is discarded.
-        while unsafe {
-            (self.read.0.next_site)(
-                self.ctx,
-                parent,
-                alternate,
-                &mut cursor,
-                &mut site,
-                &mut fields,
-            )
-        } {
-            // SAFETY: Each advance fills both records. Instruction records
-            // come from wg_instruction, including its static name contract.
-            let (site, fields) = unsafe { (site.assume_init_read(), fields.assume_init_read()) };
+        for (site, fields) in unsafe { nodes::sites(self.ctx, parent, alternate) } {
             let kind = if site.flow().is_some() {
                 Kind::flow(fields.ty, fields.divergent)
             } else {
-                // SAFETY: This is the instruction case of wg_next_site.
-                unsafe { fields.instruction() }
+                fields.instruction()
             };
             if !fields.barriers || kind.control_instruction() {
                 items.push((site, kind));
