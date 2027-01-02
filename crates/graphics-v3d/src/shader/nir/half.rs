@@ -87,6 +87,13 @@ unsafe extern "C" {
         unsafe extern "C" fn(*const Operand) -> *const Instruction;
 }
 
+/// Use the same architecture-specific Mesa conversion for NIR constants
+/// and for sampler LOD limits in both compiler stages.
+pub fn half_to_float(bits: u16) -> f32 {
+    // SAFETY: The immutable inline helper accepts all 16-bit encodings.
+    unsafe { (pectin_half_ops.from_half)(bits) }
+}
+
 // Borrowed views for one synchronous callback or conversion visit. Each
 // iterator keeps a separate source cursor to resume after recursive visits.
 pub struct Alu<'nir>(*const Operation, PhantomData<&'nir Nir>);
@@ -279,8 +286,7 @@ unsafe fn already_half(value: Scalar, depth: u32) -> bool {
         // double-to-float narrowing before the Mesa half round trip.
         let f = unsafe { (pectin_half_ops.scalar_float)(value) } as f32;
         // SAFETY: Both helpers accept all floating-point bit patterns.
-        return f.is_nan()
-            || unsafe { (pectin_half_ops.from_half)((pectin_half_ops.to_half)(f)) == f };
+        return f.is_nan() || unsafe { half_to_float((pectin_half_ops.to_half)(f)) == f };
     }
     // SAFETY: Recursive source walks are read-only and bounded.
     let Some(alu) = (unsafe { Alu::from_instruction(instruction) }) else {

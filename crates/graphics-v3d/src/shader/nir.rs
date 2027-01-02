@@ -452,7 +452,7 @@ impl Nir {
 
 mod geometry;
 mod half;
-pub use half::Alu as NirAlu;
+pub use half::{Alu as NirAlu, half_to_float};
 mod intrinsics;
 mod variables;
 #[cfg(any(feature = "diagnostic", native_command_list, native_prepared_test))]

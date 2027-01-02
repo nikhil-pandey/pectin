@@ -25,9 +25,8 @@ pub(crate) struct Fixture {
 }
 
 // SAFETY: V3D checks the shader and builder layouts. compiler_abi.c
-// supplies the device and Mesa slice formats used by the fixtures.
+// supplies the Mesa slice formats used by the fixtures.
 unsafe extern "C" {
-    pub(crate) fn pectin_fixture_device() -> Ptr;
     #[link_name = "pectin_fixture_slice_formats"]
     pub(crate) safe static MESA_SLICE_FORMATS: [u32; 17];
     #[cfg(any(native_texture_test, native_variant_test))]

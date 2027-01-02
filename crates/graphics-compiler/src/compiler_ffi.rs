@@ -86,11 +86,6 @@ use crate::tmu_ffi::ComputeResources;
 use crate::compiler::prepare::{self, VariantKey};
 use crate::pass::Diagnostic;
 
-// SAFETY: compiler_abi.c calls Mesa's architecture-specific half-float conversion.
-unsafe extern "C" {
-    pub(crate) fn pectin_cs_half_to_float(value: u16) -> f32;
-}
-
 /// # Safety
 /// Enter unlocked with a stable device. A null pipeline means unavailable.
 /// Otherwise supply readable group counts through the first zero. For
@@ -160,9 +155,11 @@ pub(crate) unsafe fn dispatch_compute(
                     // SAFETY: AIR initializes the entire table. Mesa converts
                     // only the selected sampler prefix.
                     let inline = unsafe {
-                        inline_samplers(&words, info.inline_sampler_count(), |bits| {
-                            pectin_cs_half_to_float(bits)
-                        })
+                        inline_samplers(
+                            &words,
+                            info.inline_sampler_count(),
+                            pectin_graphics_v3d::compiler::half_to_float,
+                        )
                     };
                     stage.compute(
                         dispatch,

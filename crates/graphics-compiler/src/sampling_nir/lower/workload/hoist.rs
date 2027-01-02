@@ -7,10 +7,42 @@ use crate::sampling_nir::imageblock::{
 };
 use crate::sampling_nir::{Pred, fixture::*};
 
-// SAFETY: The adapter walks the first leading phi and counts the block's
-// predecessors and the incoming edges with live SSA values.
+// SAFETY: The native comparison exposes the inline functions from nir.h.
+// Their pointers and the predecessor array live with the current shader.
 unsafe extern "C" {
-    fn pectin_fixture_merge_sources(builder: Ptr, predecessors: &mut u32) -> u32;
+    fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
+    safe static pectin_first_phi: unsafe extern "C" fn(Ptr) -> Ptr;
+    safe static pectin_num_preds: unsafe extern "C" fn(Ptr) -> usize;
+    safe static pectin_pred_begin: unsafe extern "C" fn(Ptr) -> *const Ptr;
+    safe static pectin_phi_src: unsafe extern "C" fn(Ptr, Ptr) -> Ptr;
+}
+
+fn merge_sources(fixture: &Fixture) -> (usize, usize) {
+    use crate::nir_ffi::{pectin_sample_inline_shader_get_entrypoint, start_block};
+    // SAFETY: The workload has just validated the complete shader and keeps
+    // the control-flow tree and all phi sources immutable through this walk.
+    unsafe {
+        let entry = pectin_sample_inline_shader_get_entrypoint(fixture.shader(None));
+        let mut block = start_block(entry);
+        while !block.is_null() {
+            let phi = pectin_first_phi(block);
+            if !phi.is_null() {
+                let count = pectin_num_preds(block);
+                let preds = pectin_pred_begin(block);
+                let mut live = 0;
+                for index in 0..count {
+                    let source = pectin_phi_src(phi, *preds.add(index));
+                    // compiler_abi.c checks nir_phi_src.src.ssa at byte 48.
+                    if !source.is_null() && !(*source.byte_add(48).cast::<Ptr>()).is_null() {
+                        live += 1;
+                    }
+                }
+                return (count, live);
+            }
+            block = nir_block_cf_tree_next(block);
+        }
+    }
+    (0, 0)
 }
 
 #[derive(Clone, Copy)]
@@ -280,11 +312,7 @@ impl Probe {
         let context = self.context as u8;
         if matches!(self.shape, Escape | EscapeThenFlush | PredefinedMerge) {
             for fixture in [&original, &port] {
-                let mut predecessors = 0;
-                // SAFETY: This only reads the validated shader's first phi.
-                let live =
-                    unsafe { pectin_fixture_merge_sources(fixture.alu().nir, &mut predecessors) };
-                if predecessors != 2 || live != 2 {
+                if merge_sources(fixture) != (2, 2) {
                     eprintln!(
                         "invalid imageblock merge kind={kind} shape={shape} context={context}"
                     );

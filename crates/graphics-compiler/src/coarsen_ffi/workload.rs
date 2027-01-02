@@ -1,10 +1,7 @@
 //! Compare resource use, nested control flow and complete workgroup graphs
 //! before V3D optimization. Based on test_coarsen_nir.c at 0a16c0d1.
 use super::{analysis::reference::Scan, passes};
-use crate::sampling_nir::fixture::{
-    pectin_fixture_device,
-    workgroup::{Scenario, control},
-};
+use crate::sampling_nir::fixture::workgroup::{Scenario, control};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
 fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
@@ -71,7 +68,9 @@ fn check_control(flags: u32) {
 extern "C" fn run() -> i32 {
     // SAFETY: The process exclusively owns the global device storage
     // through the final shader release.
-    let Some(device) = (unsafe { OfflineDevice::open(pectin_fixture_device()) }) else {
+    let Some(device) =
+        (unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) })
+    else {
         return 1;
     };
     for flags in 0..8 {

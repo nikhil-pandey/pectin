@@ -24,9 +24,8 @@ enum Type {
 }
 
 // SAFETY: compiler_abi.c checks the stages and base types and provides
-// Mesa's inline builder addresses. The device storage belongs to this process.
+// Mesa's inline builder addresses.
 unsafe extern "C" {
-    fn pectin_fixture_device() -> Scratch;
     safe static pectin_sample_inline_load_vertex_id:
         for<'a> unsafe extern "C" fn(Alu<'a>) -> Option<Def<'a>>;
     safe static pectin_sample_inline_load_base_vertex:
@@ -292,7 +291,9 @@ extern "C" fn run() -> i32 {
     use Xr::*;
     // SAFETY: The process owns unused device storage until every shader
     // and compiler job has been released.
-    let Some(device) = (unsafe { OfflineDevice::open(pectin_fixture_device()) }) else {
+    let Some(device) =
+        (unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) })
+    else {
         return 1;
     };
     let mut cases = 0;

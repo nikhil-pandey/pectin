@@ -1,7 +1,7 @@
 //! Synthetic, pre-optimization memory texture shaders on one offline device.
 //! Rust owns the builder and the root of each linked Mesa shader.
 use super::{Alu, Builder, Def, Ptr};
-use crate::sampling_nir::fixture::{Fixture, Texture, pectin_fixture_device};
+use crate::sampling_nir::fixture::{Fixture, Texture};
 use core::ffi::{CStr, c_char};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
@@ -60,7 +60,9 @@ unsafe extern "C" fn run(argc: i32, argv: *const *const c_char) -> i32 {
     let path = unsafe { CStr::from_ptr(*argv) }.to_bytes();
     let name = path.rsplit(|&c| c == b'/').next().unwrap();
     // SAFETY: This standalone process exclusively owns the global device.
-    let Some(device) = (unsafe { OfflineDevice::open(pectin_fixture_device()) }) else {
+    let Some(device) =
+        (unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) })
+    else {
         return 1;
     };
     match name {

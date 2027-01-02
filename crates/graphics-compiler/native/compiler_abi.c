@@ -42,7 +42,6 @@
 #include "compiler/nir/nir_format_convert.h"
 #include "util/blend.h"
 #include "util/box.h"
-#include "util/half_float.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
 #define MFCS_TEX_SSBO_BASE 32      /* NIR SSBO index of texture slot 0's memory */
@@ -567,25 +566,12 @@ _Static_assert(MFCS_SWIZZLE_IDENTITY == 0x05040302u && MFCS_ADDR_CLAMP_EDGE == 0
                MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && MFCS_ADDR_REPEAT == 2 && MFCS_ADDR_MIRROR_REPEAT == 3 &&
                MFCS_ADDR_CLAMP_ZERO == 4 && MFCS_ADDR_CLAMP_BORDER == 5, "sampler and swizzle tags");
 
-unsigned
-pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
-{
-   *predecessors = 0;
-   nir_foreach_block(block, nir_shader_get_entrypoint(b->shader)) {
-      nir_phi_instr *phi = nir_first_phi_in_block(block);
-      if (!phi)
-         continue;
-      *predecessors = nir_block_num_preds(block);
-      unsigned live = 0;
-      nir_foreach_pred(pred, block) {
-         nir_phi_src *src = nir_phi_get_src_from_block(phi, pred);
-         if (src && src->src.ssa)
-            ++live;
-      }
-      return live;
-   }
-   return 0;
-}
+/* Let the fixture inspect the original predecessor vector independently
+ * of the workgroup pass and its own source list traversal. */
+__typeof__(&nir_first_phi_in_block) const pectin_first_phi = nir_first_phi_in_block;
+__typeof__(&nir_block_num_preds) const pectin_num_preds = nir_block_num_preds;
+__typeof__(&_nir_pred_iter_begin) const pectin_pred_begin = _nir_pred_iter_begin;
+__typeof__(&nir_phi_get_src_from_block) const pectin_phi_src = nir_phi_get_src_from_block;
 #endif
 
 _Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
@@ -638,13 +624,6 @@ _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type
                "threadgroup offsets and imageblock format");
 
 #endif
-
-/* Mesa selects the architecture-specific conversion in its inline routine. */
-float
-pectin_cs_half_to_float(uint16_t value)
-{
-   return _mesa_half_to_float(value);
-}
 
 void
 mfcs_log_failure(const char *what)
@@ -1138,15 +1117,6 @@ _Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 
 /* job pools (control lists, tile state) reused across passes */
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || \
-    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Lend the actual compiler storage to the offline Rust fixture. */
-struct mf_device *
-pectin_fixture_device(void)
-{
-   return &g_dev;
-}
-#endif
 
 #ifdef PECTIN_ATTRIBUTE_TEST
 /* Vertex and fragment declarations used by the offline attribute shaders. */
@@ -1190,32 +1160,10 @@ _Static_assert(offsetof(nir_function_impl, ssa_alloc) == 120 && sizeof(((nir_fun
 _Static_assert(nir_jump_break == 3 && nir_jump_continue == 4 && nir_atomic_op_iadd == 0 &&
                sizeof(nir_atomic_op) == 4 && SCOPE_WORKGROUP == 4, "partial-group operations");
 
-struct pectin_fixture_vertex {
-   const char *name;
-   uint32_t attributes, targets;
-   uint8_t type[2], components[2], write_mask, blend;
-   bool read_only;
-};
-
-_Static_assert(sizeof(struct pectin_fixture_vertex) == 24 &&
-               offsetof(struct pectin_fixture_vertex, attributes) == 8 &&
-               offsetof(struct pectin_fixture_vertex, type) == 16 &&
-               offsetof(struct pectin_fixture_vertex, read_only) == 22, "vertex observations");
-
-struct pectin_fixture_vertex
-pectin_fixture_vertex(const struct mfrp_pipeline *p)
-{
-   return (struct pectin_fixture_vertex){
-      p->name, p->nattrs, p->fs.info.render_target_mask, { p->attr_type[0], p->attr_type[1] },
-      { p->attr_comps[0], p->attr_comps[1] }, p->color[0].write_mask, p->color[0].blend, p->fs.read_only,
-   };
-}
-
-uint8_t
-pectin_fixture_clip_slot(unsigned distance, unsigned component)
-{
-   return v3d_slot_from_slot_and_component(VARYING_SLOT_CLIP_DIST0 + distance, component).slot_and_component;
-}
+_Static_assert(VARYING_SLOT_CLIP_DIST0 == 17 && VARYING_SLOT_CLIP_DIST1 == 18 &&
+               sizeof(struct v3d_varying_slot) == 1 && _Alignof(struct v3d_varying_slot) == 1 &&
+               offsetof(struct v3d_varying_slot, slot_and_component) == 0, "clip slots");
+__typeof__(&v3d_slot_from_slot_and_component) const pectin_fixture_clip_slot = v3d_slot_from_slot_and_component;
 
 #endif
 #endif

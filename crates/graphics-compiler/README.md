@@ -15,6 +15,8 @@ The [argument buffer fixture](src/pipeline_test/argument_buffer.rs) adds the com
 variant compilation. It checks the actual offline submission logs and the
 [AIR reflection tree](../graphics-air/src/reflect/argument_buffer.rs). The [clip fixture](src/pipeline_test/clip.rs)
 compiles paired vertex and fragment stages, examines visibility commands and simulates GPU counter updates.
+It reads the published pipeline directly and asks Mesa to pack each expected clip-distance slot. Compute
+and render samplers share [V3D’s Mesa conversion](../graphics-v3d/src/shader/nir/half.rs) for half-float LODs.
 The [configuration fixture](src/pipeline_test/config.rs) sets the Rust specialization threshold to zero
 and observes priority changes on a real detached Darwin utility thread. The compiler adapter checks the
 Mach thread info layout and the SDK's pthread storage.

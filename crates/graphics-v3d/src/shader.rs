@@ -20,7 +20,7 @@ mod nir;
 pub(crate) use nir::set_variable_interpolation;
 #[cfg(not(test))]
 pub use nir::{
-    NirAlu, NirMetadata, NirOptimization, NirPass, ShaderPrefix, make_temporary,
+    NirAlu, NirMetadata, NirOptimization, NirPass, ShaderPrefix, half_to_float, make_temporary,
     set_variable_location, set_variable_smooth, shader_outputs, traversal, variable_location,
     variable_mode, variable_type, variable_width,
 };

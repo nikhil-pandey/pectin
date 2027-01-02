@@ -34,7 +34,6 @@ const _: () = {
 // sizes against the Mesa headers.
 // mfcs.h declares the pass lifetime and tiled row operations.
 unsafe extern "C" {
-    fn pectin_fixture_device() -> Ptr;
     fn pectin_depth_ready() -> Ptr;
     fn pectin_depth_state(
         pass: Ptr,
@@ -242,7 +241,8 @@ extern "C" fn run() -> c_int {
     depth_stencil::rows();
     // SAFETY: This process owns the unused global device. Publish readiness
     // only after the real offline backend has initialized it.
-    let device = unsafe { OfflineDevice::open(pectin_fixture_device()) }.expect("offline device");
+    let device = unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) }
+        .expect("offline device");
     // SAFETY: The adapter returns the process's live stderr.
     let log = unsafe { pectin_depth_ready() };
     let bo = device

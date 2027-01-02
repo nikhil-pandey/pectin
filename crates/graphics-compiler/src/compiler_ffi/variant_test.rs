@@ -2,7 +2,7 @@
 //! failed cache entries. Based on tests/graphics/test_variant_nir.c at 678702a4.
 use super::{Pipeline, Usage, VariantKey, cache, free, metadata::Storage};
 use crate::compiler::variant;
-use crate::sampling_nir::fixture::{pectin_fixture_device, serialize};
+use crate::sampling_nir::fixture::serialize;
 use crate::texture::format;
 use core::ffi::{CStr, c_void};
 use core::ptr;
@@ -211,7 +211,9 @@ fn masks() -> usize {
 extern "C" fn run() -> i32 {
     // SAFETY: The process exclusively owns the offline device until the
     // complete comparison, including every cache lookup, has finished.
-    let Some(device) = (unsafe { OfflineDevice::open(pectin_fixture_device()) }) else {
+    let Some(device) =
+        (unsafe { OfflineDevice::open(crate::compiler_ffi::startup::state().device) })
+    else {
         return 1;
     };
     let mut counts = Counts::default();

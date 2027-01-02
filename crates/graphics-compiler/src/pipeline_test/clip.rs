@@ -7,9 +7,8 @@ use super::{
 };
 use crate::pass_ffi::{FixtureInput, Record, count_at, fixture_draw, set_visibility};
 use crate::render::stage::VariantKey;
-use crate::render_ffi::variants::fixture::program;
-use core::ffi::{CStr, c_char, c_void};
-use core::mem::offset_of;
+use crate::render_ffi::variants::fixture::{Vertex, program, vertex};
+use core::ffi::{CStr, c_void};
 use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler::{
     FragmentProgram, Prediction, draw_packets, finish_tile_lists, inputs_equal,
@@ -20,27 +19,14 @@ type Error = [u8; 256];
 type Results = [u64; 4];
 
 #[repr(C)]
-struct Vertex {
-    name: *const c_char,
-    attributes: u32,
-    targets: u32,
-    types: [u8; 2],
-    components: [u8; 2],
-    write_mask: u8,
-    blend: u8,
-    read_only: bool,
+struct Slot {
+    slot_and_component: u8,
 }
 
-const _: () = {
-    assert!(size_of::<Vertex>() == 24 && offset_of!(Vertex, attributes) == 8);
-    assert!(offset_of!(Vertex, types) == 16 && offset_of!(Vertex, read_only) == 22);
-};
-
-// SAFETY: compiler_abi.c checks the vertex observation against its native
-// record and provides the Mesa clip slot.
+// SAFETY: compiler_abi.c checks the one-byte slot, both clip-distance
+// locations and the address of Mesa's own varying slot helper.
 unsafe extern "C" {
-    fn pectin_fixture_vertex(pipeline: Ptr) -> Vertex;
-    fn pectin_fixture_clip_slot(distance: u32, component: u32) -> u8;
+    safe static pectin_fixture_clip_slot: unsafe extern "C" fn(u8, u8) -> Slot;
 }
 
 struct Pipeline(NonNull<c_void>);
@@ -65,7 +51,7 @@ impl Pipeline {
         // through the check. No deferred translation can mutate the result.
         let matches = unsafe {
             let variant = variant(pipeline, key, error);
-            !variant.is_null() && check(pectin_fixture_vertex(pipeline), program(variant))
+            !variant.is_null() && check(vertex(pipeline), program(variant))
         };
         if matches {
             self.release();
@@ -288,7 +274,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
     let slots: [_; 6] = core::array::from_fn(|i| {
         // SAFETY: These are the first six clip-distance components. Mesa
         // packs the varying and component using the real compiler helper.
-        unsafe { pectin_fixture_clip_slot(i as u32 / 4, i as u32 % 4) }
+        unsafe { pectin_fixture_clip_slot(17 + i as u8 / 4, i as u8 % 4).slot_and_component }
     });
     let inputs = Prediction::expected(&slots);
     let clipped = create(&desc, &mut error).is_some_and(|pipeline| {

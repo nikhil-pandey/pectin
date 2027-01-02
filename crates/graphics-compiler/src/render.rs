@@ -348,7 +348,7 @@ pub struct Blend {
 #[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Color {
     pub(crate) pixel_format: u32,
-    blend: u8,
+    pub(crate) blend: u8,
     factors: Blend,
     pub(crate) write_mask: u8,
 }

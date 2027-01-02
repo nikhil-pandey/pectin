@@ -17,7 +17,7 @@ use super::{
     pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
     translation,
 };
-use crate::compiler_ffi::{calloc, free, pectin_cs_half_to_float, snprintf};
+use crate::compiler_ffi::{calloc, free, snprintf};
 use crate::pass::BindingStatus;
 use crate::pass::Texture;
 use crate::pass_ffi::{Buffer, DrawRecord, StageBindings, copy_fragment_value};
@@ -103,9 +103,11 @@ unsafe fn key(
             let input = &stages[index];
             // SAFETY: Only declared inline words are decoded during this call.
             let inline = unsafe {
-                inline_samplers(&input.inline_bits, input.inline_count, |bits| {
-                    pectin_cs_half_to_float(bits)
-                })
+                inline_samplers(
+                    &input.inline_bits,
+                    input.inline_count,
+                    pectin_graphics_v3d::compiler::half_to_float,
+                )
             };
             stage.prepare(
                 input.texture_mask,
