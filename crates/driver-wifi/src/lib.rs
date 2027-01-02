@@ -16,6 +16,10 @@ mod reports;
 mod reports_ffi;
 mod sdio;
 mod skywalk;
+#[cfg(target_os = "none")]
+mod skywalk_ffi;
+#[cfg(any(test, target_os = "none"))]
+mod skywalk_packet;
 mod station;
 mod station_ffi;
 mod worker;

@@ -527,16 +527,3 @@ pub fn join_request(wire: &[u8; JOIN_BYTES]) -> Result<JoinRequest<'_>, JoinResu
         association_ies,
     })
 }
-
-const FRAME_MAX: usize = 1514;
-
-pub fn skywalk_frame(bytes: usize) -> bool {
-    (14..=FRAME_MAX).contains(&bytes)
-}
-
-pub fn skywalk_fragment(length: u32, offset: u32, capacity: u32, copied: u32) -> bool {
-    offset <= capacity
-        && length <= capacity - offset
-        && copied <= FRAME_MAX as u32
-        && length <= FRAME_MAX as u32 - copied
-}

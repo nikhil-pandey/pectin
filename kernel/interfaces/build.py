@@ -98,8 +98,6 @@ NATIVE_WIFI_SOURCES = (
     "wifi_native_wcl_kernel.cpp",
     "wifi_native_wcl_join.cpp",
     "wifi_native_join_worker.cpp",
-    "wifi_native_skywalk.cpp",
-    "wifi_native_skywalk_radio.cpp",
     "wifi_native_wpa2.cpp",
 )
 
@@ -497,6 +495,24 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_IORS232SerialStreamSync",
     "kpi_vtable_OSMetaClass",
 })
+# Only native 26B131 Wi-Fi callers select Skywalk queue operations.
+SKYWALK_IMPORTS = frozenset({
+    "kpi_SkywalkBuffer_getBufferSize",
+    "kpi_SkywalkBuffer_getDataLength",
+    "kpi_SkywalkBuffer_getDataOffset",
+    "kpi_SkywalkBuffer_getMemorySegment",
+    "kpi_SkywalkBuffer_getMemorySegmentOffset",
+    "kpi_SkywalkMemorySegment_getVirtualAddress",
+    "kpi_SkywalkPacket_getPacketBufferCount",
+    "kpi_SkywalkPacket_getPacketBuffers",
+    "kpi_SkywalkPacket_prepare",
+    "kpi_SkywalkPacket_setDataOffsetAndLength",
+    "kpi_SkywalkPool_allocatePacket",
+    "kpi_SkywalkPool_deallocatePacket",
+    "kpi_SkywalkRxQueue_enqueuePackets",
+    "kpi_SkywalkTxQueue_completePackets",
+    "kpi_SkywalkTxQueue_enqueuePackets",
+})
 KERNEL_IMPORTS = {
     "kernel-runtime": frozenset({
         "kpi_PE_get_default",
@@ -514,7 +530,9 @@ KERNEL_IMPORTS = {
 }
 
 
-def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:
+def build_rust_objects(
+    root: Path, build: Path, callers: list[Path], *, synthetic: bool, native_wifi: bool
+) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
         "driver-audio", "driver-bluetooth", "driver-camera", "driver-display", "driver-ethernet",
@@ -557,7 +575,10 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
         subprocess.run([
             "llvm-objcopy", *(f"--keep-global-symbol={symbol}" for symbol in exports), obj,
         ], check=True)
-        check_rust_object(obj, KERNEL_IMPORTS.get(crate, frozenset()))
+        expected = KERNEL_IMPORTS.get(crate, frozenset())
+        if crate == "driver-wifi" and native_wifi:
+            expected = SKYWALK_IMPORTS
+        check_rust_object(obj, expected)
         objects.append(obj)
         if synthetic and crate == "driver-wifi":
             # Synthetic KPIs omit native Wi-Fi callers. Check their Rust code
@@ -566,7 +587,7 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
             wifi_exports = sorted({symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)})
             inspection = build / "driver_wifi_abi.o"
             link_rust_object(archive, wifi_exports, inspection)
-            check_rust_object(inspection)
+            check_rust_object(inspection, SKYWALK_IMPORTS)
     return objects
 
 
@@ -707,7 +728,7 @@ def main() -> None:
         opt = ["-Oz"] if src_name in compact else ["-Os"] if src_name in size_opt_sources else []
         subprocess.run([*cflags, *opt, "-c", str(units[src_name]), "-o", str(obj)], check=True)
         callers.append(obj)
-    objs = build_rust_objects(root, build, callers, synthetic=args.synthetic_kpi) + callers
+    objs = build_rust_objects(root, build, callers, synthetic=args.synthetic_kpi, native_wifi=native_wifi) + callers
 
     # 3. Link at the exact addresses inside acfs, in ascending order
     ld_path = build / "pi5_kext.ld"

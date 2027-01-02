@@ -479,23 +479,6 @@ pub extern "C" fn pectin_wifi_worker_schedule(
     worker::schedule(station, tx, rx_more, retry_pending)
 }
 
-// SAFETY: Skywalk passes a frame length by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_skywalk_frame(bytes: usize) -> bool {
-    apple::skywalk_frame(bytes)
-}
-
-// SAFETY: The adapter reads these scalar dimensions before mapping a packet buffer.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_skywalk_fragment(
-    length: u32,
-    offset: u32,
-    capacity: u32,
-    copied: u32,
-) -> bool {
-    apple::skywalk_fragment(length, offset, capacity, copied)
-}
-
 #[repr(C)]
 pub struct RingStep {
     slot: u32,

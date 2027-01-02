@@ -6,10 +6,12 @@ namespace pectin::wifi::native {
 
 static_assert(kStationFrameMax == 1514);
 
-// Skywalk retains all mapped memory and packet pointers.
-extern "C" bool pectin_wifi_skywalk_frame(size_t bytes) noexcept;
-extern "C" bool pectin_wifi_skywalk_fragment(unsigned length, unsigned offset,
-                                            unsigned capacity, unsigned copied) noexcept;
+// Each call borrows the worker's packet and queue. Between assemble and
+// finish, ControlLink sends only the populated prefix on the selected lane.
+extern "C" bool pectin_wifi_skywalk_receive(IOSkywalkPacketBufferPool *, IOSkywalkRxCompletionQueue *,
+                                            ByteView frame) noexcept;
+extern "C" size_t pectin_wifi_skywalk_assemble(IOSkywalkPacket *, uint8_t (*)[kStationFrameMax]) noexcept;
+extern "C" void pectin_wifi_skywalk_finish(IOSkywalkTxCompletionQueue *, IOSkywalkPacket *, uint8_t) noexcept;
 
 struct RingCursor {
     unsigned head, tail;

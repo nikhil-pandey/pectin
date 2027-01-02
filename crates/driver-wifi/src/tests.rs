@@ -6,6 +6,7 @@ use pectin_platform_firmware::radio::{copy_bytes, firmware_crc32};
 
 mod board;
 mod sdio;
+mod skywalk;
 
 #[test]
 fn wide_channel_flags() {
@@ -50,7 +51,7 @@ fn bluetooth_handoff_copy() {
     }
 }
 
-// test_wifi_native_skywalk.cpp uses packet addresses. The corresponding
+// test_wifi_native_skywalk.cpp at 67c66f0e used packet addresses. The corresponding
 // (category, slot) pairs identify the same packets without native storage.
 #[test]
 fn transmit_order() {

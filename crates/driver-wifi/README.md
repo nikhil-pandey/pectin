@@ -28,6 +28,13 @@ receive work, more transmit work or a pending join retry takes another pass befo
 Blocked transmit waits 1 ms. The existing polling intervals apply if interrupts are unavailable or rearming
 fails. Native code owns the clock, interrupt operations, packet and key storage, and WCL event delivery.
 
-The [host fixtures](../../tests/wifi/) cover the transport, WCL records, Skywalk queues and supplicant.
+The [packet path](src/skywalk_packet.rs) returns failed RX allocations to their pool and assembles up to eight
+TX fragments. The [kernel adapter](src/skywalk_ffi.rs) accesses the packet buffers on the owning worker.
+The station sends the populated prefix through the radio, then hands the result to Rust for completion.
+A blocked send leaves the packet in its ring. Native Wi-Fi imports 15 Skywalk methods from XNU.
+
+The [packet fixture](src/tests/skywalk.rs) checks RX transfers and cleanup, fragment offsets, retry and completion.
+The [queue fixture](src/tests.rs) checks priority and ring limits. The remaining [native workloads](../../tests/wifi/)
+cover the transport, WCL records and supplicant.
 The synthetic driver omits the native Wi-Fi worker. Build the complete 26B131 image before checking scans,
 first association, retry, reconnect and roaming in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

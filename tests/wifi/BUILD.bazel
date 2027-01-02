@@ -76,14 +76,6 @@ _STATION_ADAPTERS = [
             _STATION_ADAPTERS,
         ),
         (
-            "native_skywalk",
-            _STATION + [
-                "//:drivers/wifi/wifi_native_skywalk.cpp",
-                "//:drivers/wifi/wifi_native_skywalk.hpp",
-            ],
-            _STATION_ADAPTERS + ["apple_skywalk.hpp"],
-        ),
-        (
             "native_wcl",
             _STATION + [
                 "//:drivers/wifi/wifi_io80211_26b131.hpp",

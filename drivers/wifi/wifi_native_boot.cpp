@@ -235,7 +235,7 @@ void receive_frame(void *context, ByteView frame) noexcept {
     if ((st == ControlLink::Station::Connected ||
          (st == ControlLink::Station::Associated && is_eapol)) &&
         endpoint.pool && endpoint.rx) {
-        const bool ok = receive_skywalk_frame(*endpoint.pool, *endpoint.rx, frame);
+        const bool ok = pectin_wifi_skywalk_receive(endpoint.pool, endpoint.rx, frame);
         if (ok) {
             ++station.rx_ok;
             endpoint.rx_packets = station.rx_ok;
@@ -723,9 +723,15 @@ ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
         more = endpoint.tx_rings.waiting();
         kpi_IOLockUnlock(endpoint.lock);
         if (!packet) return more ? TxRing::Retry : TxRing::Idle;
-        const auto tx = transmit_skywalk_packet(station.radio, *endpoint.tx, *packet, category);
-        if (tx == PacketTransmission::Retry) return TxRing::Retry;
-        if (tx == PacketTransmission::Sent) {
+        using Tx = ControlLink::Tx;
+        static_assert(static_cast<uint8_t>(Tx::Sent) == 0 && static_cast<uint8_t>(Tx::Blocked) == 1 &&
+                      static_cast<uint8_t>(Tx::Failed) == 2);
+        uint8_t frame[kStationFrameMax];
+        const auto bytes = pectin_wifi_skywalk_assemble(packet, &frame);
+        const auto tx = bytes ? station.radio.send_data({frame, bytes}, category) : Tx::Failed;
+        pectin_wifi_skywalk_finish(endpoint.tx, packet, static_cast<uint8_t>(tx));
+        if (tx == Tx::Blocked) return TxRing::Retry;
+        if (tx == Tx::Sent) {
             ++station.tx_ok;
             endpoint.tx_packets = station.tx_ok;
         }

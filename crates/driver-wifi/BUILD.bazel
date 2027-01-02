@@ -30,6 +30,7 @@ rust_test(
         "src/tests.rs",
         "src/tests/board.rs",
         "src/tests/sdio.rs",
+        "src/tests/skywalk.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -58,7 +59,6 @@ test_suite(
         "//tests/wifi:" + suite + "_" + implementation
         for suite in [
             "link",
-            "native_skywalk",
             "native_wcl",
             "native_wpa2",
             "sdio",

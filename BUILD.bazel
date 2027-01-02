@@ -63,8 +63,6 @@ exports_files(
         "drivers/wifi/wifi_native_channels.hpp",
         "drivers/wifi/wifi_native_scan_events.cpp",
         "drivers/wifi/wifi_native_scan_worker.hpp",
-        "drivers/wifi/wifi_native_skywalk.cpp",
-        "drivers/wifi/wifi_native_skywalk.hpp",
         "drivers/wifi/wifi_native_wcl_join.cpp",
         "drivers/wifi/wifi_native_wcl_join.hpp",
         "drivers/wifi/wifi_native_wcl_scan.cpp",
