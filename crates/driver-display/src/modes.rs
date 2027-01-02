@@ -162,6 +162,14 @@ pub struct Timing {
 }
 
 impl Timing {
+    pub fn h_positive(&self) -> bool {
+        self.flags & edid::H_POS != 0
+    }
+
+    pub fn v_positive(&self) -> bool {
+        self.flags & edid::V_POS != 0
+    }
+
     fn mode(&self) -> Mode {
         Mode::new(self.width.into(), self.height.into())
     }

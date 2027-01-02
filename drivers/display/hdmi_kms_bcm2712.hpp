@@ -17,10 +17,6 @@ struct ModeWaits {
     };
     uint8_t checked;
     uint8_t expired;
-    void record(Check check, bool matched) noexcept {
-        checked |= check;
-        if (!matched) expired |= check;
-    }
 };
 
 struct ModeSetResult {

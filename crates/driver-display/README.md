@@ -127,6 +127,13 @@ after an initial acknowledgement. Either phase can confirm the configuration. Th
 attempts. As at `6799de16`, a monitor probe may precede display change admission. Whether the probe can
 overlap a live transaction on the same DDC controller remains unverified.
 
+The [locked transaction](src/link/drive.rs) follows `drivers/display/output_engine.hpp`,
+`display_session.hpp` and `paired_start.hpp` at `67c66f0e`. The native session delivers the optional
+single-display notification before entering Rust. Both displays stop before a paired clock change,
+secondary first. They restart primary first. Every failure retains earlier effects and blocks later
+steps. Only two confirmed startups can publish a paired mode. The [paired-start cases](src/tests/kms.rs)
+retain all five failure positions, success and rejection without a clock plan.
+
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.
 The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the actual register writes, callback

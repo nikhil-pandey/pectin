@@ -26,6 +26,7 @@ DISPLAY_SRCS = [
     "src/link.rs",
     "src/link/clocks.rs",
     "src/link/completion.rs",
+    "src/link/drive.rs",
     "src/link/phy.rs",
     "src/link/pipeline.rs",
     "src/link/selection.rs",

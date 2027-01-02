@@ -7,7 +7,6 @@
 #include "vma2_kpi.hpp"
 #include "io_sync.hpp"
 #include "hdmi_kms_bcm2712.hpp"
-#include "paired_start.hpp"
 #include "output_signal.hpp"
 #include "board_clock.hpp"
 #include "bcm2712_resources.hpp"
@@ -447,29 +446,6 @@ void wait_matrix() {
 #endif
 }
 
-// Both scanouts must stop before a shared clock change. No later operation
-// may run if a stop, clock request or restart fails.
-static void check_paired_start() {
-    using paired_start::Result;
-    enum Step { stop_secondary, stop_primary, clocks, start_primary, start_secondary, complete };
-    for (unsigned fail = 0; fail <= complete; ++fail) {
-        unsigned next = 0;
-        auto step = [&](Step current) {
-            assert(next == unsigned(current));
-            return next++ != fail;
-        };
-        auto run = [&](bool ready) {
-            return paired_start::run(ready,
-                [&](unsigned i) { return step(i ? stop_secondary : stop_primary); },
-                [&] { return step(clocks); },
-                [&](unsigned i) { return step(i ? start_secondary : start_primary); });
-        };
-        assert(run(false) == Result::rejected && next == 0);
-        assert(run(true) == (fail == complete ? Result::complete : Result::uncertain));
-        assert(next == (fail == complete ? unsigned(complete) : fail + 1));
-    }
-}
-
 int main(int argc, char **argv) {
     // The same optional IOLock guard as platform_host_test.cpp at 52d928b2.
     {
@@ -479,7 +455,6 @@ int main(int argc, char **argv) {
     }
     assert(!engine.held && trace.unlocks == 1);
     trace = {};
-    check_paired_start();
     assert(argc == 4);
     chip = std::atoi(argv[1]);
     port = std::atoi(argv[2]);

@@ -5,7 +5,9 @@
 
 namespace pectin {
 struct IoPages;
-namespace hdmi_kms { struct ModeSetResult; }
+namespace hdmi_kms { struct ModeSetResult; struct BootTarget; }
+namespace board_mode { struct Values; }
+namespace mbox { struct EdidTiming; }
 namespace mbox::property { struct Channel; }
 
 // Timing and register images borrowed by the mode setter. The native owner
@@ -97,19 +99,33 @@ struct Phy {
     void *ddc;
     bool (*map_ddc)(uint32_t port, const IoPages *, void *) noexcept;
     uint64_t (*now_usec)() noexcept;
+    void (*report)(uint32_t port, const mbox::EdidTiming*, uint8_t chip,
+                   const hdmi_kms::ModeSetResult*, bool high, bool acknowledged) noexcept;
 };
-struct Start {
-    const link_synthesis::Plan *plan;
-    const timing_program::Image *image;
-    const avi_image::Image *frame;
-    hdmi_kms::ModeSetResult *output;
-    bool hdmi, hpositive, vpositive;
-    uint8_t hdr_peak;
-    bool high, acknowledged;
-    uint32_t link_hz;
+struct Port {
+    uint32_t rate;
+    SinkState sink;
+    bool firmware;
+};
+struct Engine {
+    Port ports[2];
+    uint8_t setup, chip;
+};
+struct Output {
+    const Phy *io;
+    const hdmi_kms::BootTarget *target;
+    const board_mode::Values *values;
+    hdmi_kms::ModeSetResult *result;
 };
 
-static_assert(sizeof(Phy) == 168 && alignof(Phy) == 8);
+static_assert(sizeof(Port) == 8 && alignof(Port) == 4);
+static_assert(offsetof(Port, rate) == 0 && offsetof(Port, sink) == 4 && offsetof(Port, firmware) == 7);
+static_assert(sizeof(Engine) == 20 && alignof(Engine) == 4);
+static_assert(offsetof(Engine, ports) == 0 && offsetof(Engine, setup) == 16 && offsetof(Engine, chip) == 17);
+static_assert(sizeof(Output) == 32 && alignof(Output) == 8);
+static_assert(offsetof(Output, io) == 0 && offsetof(Output, target) == 8);
+static_assert(offsetof(Output, values) == 16 && offsetof(Output, result) == 24);
+static_assert(sizeof(Phy) == 176 && alignof(Phy) == 8);
 static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
 static_assert(offsetof(Phy, hdmi) == 16 && offsetof(Phy, dvp) == 24);
 static_assert(offsetof(Phy, valve) == 32 && offsetof(Phy, csc) == 40);
@@ -121,13 +137,7 @@ static_assert(offsetof(Phy, delay_us) == 104 && offsetof(Phy, sleep_ms) == 112);
 static_assert(offsetof(Phy, unconfirmed_hdr) == 120 && offsetof(Phy, dsb_sy) == 128);
 static_assert(offsetof(Phy, ddc_base) == 136 && offsetof(Phy, ddc) == 144);
 static_assert(offsetof(Phy, map_ddc) == 152 && offsetof(Phy, now_usec) == 160);
-static_assert(sizeof(Start) == 48 && alignof(Start) == 8);
-static_assert(offsetof(Start, plan) == 0 && offsetof(Start, image) == 8);
-static_assert(offsetof(Start, frame) == 16 && offsetof(Start, output) == 24);
-static_assert(offsetof(Start, hdmi) == 32 && offsetof(Start, hpositive) == 33);
-static_assert(offsetof(Start, vpositive) == 34 && offsetof(Start, hdr_peak) == 35);
-static_assert(offsetof(Start, high) == 36 && offsetof(Start, acknowledged) == 37);
-static_assert(offsetof(Start, link_hz) == 40);
+static_assert(offsetof(Phy, report) == 168);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -145,14 +155,11 @@ extern "C" {
 uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
-// The inactive HVS list and shared setup byte remain under the HDMI lock
-// across the receiver handshake between selection and startup.
-bool pectin_display_select_plane(const display_link::Phy*, uint32_t port, bool later, uint8_t *setup,
-                           uint32_t slot, const plane_program::Image*, uint32_t (*)[8]) noexcept;
-// Lend all three images and the exclusive result for startup. Pass a null
-// Start for shutdown.
-bool pectin_display_phy(const display_link::Phy*, uint32_t port, bool later, display_link::SinkState*,
-                        display_link::Start*) noexcept;
+// Borrow the initialized engine exclusively while holding the shared HDMI
+// lock. Both inactive HVS lists remain separate from every active list.
+bool pectin_display_stop(display_link::Engine*, const display_link::Phy*, uint32_t port) noexcept;
+bool pectin_display_drive(display_link::Engine*, uint32_t primary, const mbox::property::Channel*,
+                          display_link::Rates, display_link::Output*, display_link::Output*) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 bool pectin_display_avi(uint16_t width, uint16_t height, uint8_t vic, bool hdr, avi_image::Image*) noexcept;
@@ -164,6 +171,5 @@ bool pectin_display_separate(display_link::Storage, display_link::Storage) noexc
 // stop and apply stages. Each request separately acquires the mailbox lock.
 display_link::Rates pectin_display_prepare_clocks(const mbox::property::Channel*, uint32_t target,
                                                    display_link::ClockPeer peer, uint32_t peer_hz) noexcept;
-bool pectin_display_apply_clocks(const mbox::property::Channel*, display_link::Rates) noexcept;
 }
 } // namespace pectin

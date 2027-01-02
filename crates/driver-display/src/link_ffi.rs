@@ -7,13 +7,15 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::ddc;
 use crate::link::clocks::{self, Peer};
-use crate::link::completion::{self, ModeSetResult, Start, Waits};
-use crate::link::selection::{self, Setup};
+use crate::link::completion::{self, ModeSetResult, Waits};
+use crate::link::drive::{Engine, Output, Port, Target, Values};
+use crate::link::selection::Setup;
 use crate::link::sink::State;
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
 use crate::link::{phy, pipeline};
+use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
 use pectin_platform_mailbox_channel::Channel as Mailbox;
 
@@ -40,12 +42,13 @@ pub struct Phy {
     ddc: *mut c_void,
     map_ddc: unsafe extern "C" fn(u32, &IoPages, *mut c_void) -> bool,
     now_usec: extern "C" fn() -> u64,
+    report: unsafe extern "C" fn(u32, &Timing, u8, &ModeSetResult, bool, bool),
 }
 
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
-    assert!(size_of::<Phy>() == 168 && align_of::<Phy>() == 8);
+    assert!(size_of::<Phy>() == 176 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
     assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
     assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
@@ -67,13 +70,30 @@ const _: () = {
     );
     assert!(size_of::<Waits>() == 2 && align_of::<Waits>() == 1);
     assert!(offset_of!(Waits, checked) == 0 && offset_of!(Waits, expired) == 1);
-    assert!(size_of::<Start>() == 48 && align_of::<Start>() == 8);
-    assert!(offset_of!(Start, plan) == 0 && offset_of!(Start, image) == 8);
-    assert!(offset_of!(Start, frame) == 16 && offset_of!(Start, output) == 24);
-    assert!(offset_of!(Start, hdmi) == 32 && offset_of!(Start, hpositive) == 33);
-    assert!(offset_of!(Start, vpositive) == 34 && offset_of!(Start, hdr_peak) == 35);
-    assert!(offset_of!(Start, high) == 36 && offset_of!(Start, acknowledged) == 37);
-    assert!(offset_of!(Start, link_hz) == 40);
+    assert!(offset_of!(Phy, report) == 168);
+    assert!(size_of::<Port>() == 8 && align_of::<Port>() == 4);
+    assert!(
+        offset_of!(Port, rate) == 0
+            && offset_of!(Port, sink) == 4
+            && offset_of!(Port, firmware) == 7
+    );
+    assert!(size_of::<Engine>() == 20 && align_of::<Engine>() == 4);
+    assert!(
+        offset_of!(Engine, ports) == 0
+            && offset_of!(Engine, setup) == 16
+            && offset_of!(Engine, chip) == 17
+    );
+    assert!(size_of::<Output<Phy>>() == 32 && align_of::<Output<Phy>>() == 8);
+    assert!(offset_of!(Output<Phy>, io) == 0 && offset_of!(Output<Phy>, target) == 8);
+    assert!(offset_of!(Output<Phy>, values) == 16 && offset_of!(Output<Phy>, result) == 24);
+    assert!(size_of::<Target>() == 56 && align_of::<Target>() == 8);
+    assert!(offset_of!(Target, timing) == 0 && offset_of!(Target, address) == 32);
+    assert!(offset_of!(Target, stride) == 40 && offset_of!(Target, slot) == 44);
+    assert!(offset_of!(Target, hdmi) == 48 && offset_of!(Target, scdc) == 49);
+    assert!(size_of::<Values>() == 176 && align_of::<Values>() == 8);
+    assert!(offset_of!(Values, image) == 0 && offset_of!(Values, frame) == 36);
+    assert!(offset_of!(Values, plan) == 72 && offset_of!(Values, plane) == 120);
+    assert!(offset_of!(Values, slot) == 164 && offset_of!(Values, high) == 168);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
     assert!(offset_of!(State, clear) == 1 && offset_of!(State, completed) == 2);
     assert!(size_of::<Axis>() == 8 && align_of::<Axis>() == 2);
@@ -288,46 +308,49 @@ impl completion::Bus for Phy {
     fn unconfirmed_hdr(&self, port: u32) {
         (self.unconfirmed_hdr)(port)
     }
+
+    fn report(
+        &self,
+        port: u32,
+        timing: &Timing,
+        chip: u8,
+        out: &ModeSetResult,
+        high: bool,
+        acknowledged: bool,
+    ) {
+        // SAFETY: The native logger reads these initialized snapshots
+        // synchronously and retains neither pointer.
+        unsafe { (self.report)(port, timing, chip, out, high, acknowledged) }
+    }
 }
 
 /// # Safety
-/// Hold the HDMI lock and supply the live mapped port. The display list
-/// must be inactive and disjoint from every active list. Lend the immutable
-/// plane, exclusive setup byte (zero on first use) and exclusive output prefix
-/// for the call. All callbacks must be synchronous and non-reentrant.
-// SAFETY: output_engine.hpp owns the locked scaler and its initialized state.
-// No native callback retains the image or the result.
+/// Hold the HDMI lock and lend the initialized engine exclusively. Keep the
+/// selected port mapped with its own DDC scratch and non-reentrant callbacks.
+// SAFETY: The native session supplies only a ready port under the HDMI lock.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_select_plane(
-    io: &Phy,
-    port: u32,
-    later: bool,
-    setup: &mut Setup,
-    slot: u32,
-    plane: &Plane,
-    prefix: &mut [u32; 8],
-) -> bool {
-    selection::select(io, port, later, setup, slot, plane, prefix)
+pub unsafe extern "C" fn pectin_display_stop(engine: &mut Engine, io: &Phy, port: u32) -> bool {
+    engine.stop(io, port)
 }
 
 /// # Safety
-/// Hold the HDMI lock across this call. Supply all mapped regions for the
-/// selected port with the lengths checked in the mode setter.
-/// Lend the plan, raster and packet immutably and the initialized result
-/// exclusively. Provide the exclusive sink state and private DDC mapping
-/// scratch for this port. Keep all storage disjoint from mapped regions.
+/// Hold the HDMI lock. Lend the initialized engine, results and DDC scratch
+/// exclusively and each prepared image and target immutably. The two lists
+/// must be inactive and disjoint from each other and any live display list.
+/// Supply the validated clocks, port mappings and unlocked mailbox channel.
 /// All callbacks must be synchronous, non-reentrant and non-unwinding.
-// SAFETY: hdmi_kms_bcm2712.cpp owns the regions and lends the stack images
-// until return. The native callbacks never retain Rust storage.
+// SAFETY: The native session retains each stack image through this call.
+// A null second port selects an already admitted single-port request.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_phy(
-    io: &Phy,
-    port: u32,
-    later: bool,
-    sink: &mut State,
-    start: Option<&mut Start<'_>>,
+pub unsafe extern "C" fn pectin_display_drive(
+    engine: &mut Engine,
+    primary: u32,
+    mailbox: &Mailbox,
+    plan: Rates,
+    first: &mut Output<'_, Phy>,
+    second: Option<&mut Output<'_, Phy>>,
 ) -> bool {
-    completion::program(io, port, later, sink, start)
+    engine.drive(primary, mailbox, plan, first, second)
 }
 
 // SAFETY: output_signal.hpp supplies the frequency by value and compares the high-rate code.
@@ -439,13 +462,4 @@ pub unsafe extern "C" fn pectin_display_prepare_clocks(
     peer_hz: u32,
 ) -> Rates {
     clocks::prepare(mailbox, target, peer, peer_hz).unwrap_or_default()
-}
-
-/// # Safety
-/// Keep the same channel and HDMI lock as during preparation. Supply that
-/// plan after stopping the affected outputs. Callbacks must not unwind.
-// SAFETY: display_session.hpp owns the reservation and serializes all writes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_apply_clocks(mailbox: &Mailbox, plan: Rates) -> bool {
-    clocks::apply(mailbox, plan)
 }

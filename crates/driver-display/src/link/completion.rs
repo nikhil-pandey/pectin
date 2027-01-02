@@ -10,6 +10,7 @@ use super::pipeline::Region;
 use super::sink::{Phase, State};
 use super::{AviImage, Plan, Raster, channel, phy, pipeline, startup};
 use crate::hdr;
+use crate::modes::Timing;
 
 const BLANK_PIXELS: u32 = 1 << 18;
 const PACKET_ENABLE: u32 = 1 << 16;
@@ -27,9 +28,17 @@ pub trait Bus: phy::Bus {
     fn separate_packet_bank(&self) -> bool;
     fn unconfirmed_hdr(&self, port: u32);
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool;
+    fn report(
+        &self,
+        port: u32,
+        timing: &Timing,
+        chip: u8,
+        out: &ModeSetResult,
+        high: bool,
+        acknowledged: bool,
+    );
 }
 
-#[repr(C)]
 pub struct Start<'a> {
     pub plan: &'a Plan,
     pub image: &'a Raster,
@@ -68,6 +77,10 @@ impl Waits {
     const AVI_IDLE: u8 = 4;
     const AVI_ACTIVE: u8 = 8;
     const ALIGNMENT: u8 = 16;
+
+    pub fn record_stop(&mut self, stopped: bool) {
+        self.record(Self::VALVE_STOP, stopped);
+    }
 
     fn record(&mut self, check: u8, matched: bool) {
         self.checked |= check;

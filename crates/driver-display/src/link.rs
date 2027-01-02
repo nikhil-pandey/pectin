@@ -4,6 +4,7 @@
 
 pub mod clocks;
 pub mod completion;
+pub mod drive;
 pub mod phy;
 pub mod pipeline;
 pub mod selection;

@@ -27,6 +27,38 @@ const HD: Request = Request {
 };
 const ADDRESS: u64 = 0x1_0000_0000;
 
+// check_paired_start from hdmi_kms_notify_test.cpp at 67c66f0e. No later
+// operation may run if either stop, the clock change or either restart fails.
+#[test]
+fn paired_start() {
+    use crate::link::drive::{Pair, Stage, paired};
+    const COMPLETE: usize = 5;
+    for fail in 0..=COMPLETE {
+        let mut next = 0;
+        let step = |current| {
+            let index = match current {
+                Stage::StopSecondary => 0,
+                Stage::StopPrimary => 1,
+                Stage::Clocks => 2,
+                Stage::StartPrimary => 3,
+                Stage::StartSecondary => 4,
+            };
+            assert_eq!(next, index);
+            next += 1;
+            index != fail
+        };
+        assert_eq!(paired(false, |_| panic!("unprepared pair")), Pair::Rejected);
+        let result = paired(true, step);
+        if fail == COMPLETE {
+            assert_eq!(result, Pair::Complete);
+            assert_eq!(next, COMPLETE);
+        } else {
+            assert_eq!(result, Pair::Uncertain);
+            assert_eq!(next, fail + 1);
+        }
+    }
+}
+
 #[test]
 fn mode_timing() {
     for horizontal in [false, true] {

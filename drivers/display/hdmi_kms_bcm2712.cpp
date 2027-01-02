@@ -10,22 +10,14 @@
 #include "hvs_plane.hpp"
 #include "hdmi_clock_bcm2712.hpp"
 #include "output_signal.hpp"
-#include "paired_start.hpp"
 #include "receiver_gate.hpp"
 #include "../../crates/driver-display/native/link_policy.hpp"
 
 namespace pectin::hdmi_kms::native {
 
 // Both ports share a lock. A missing firmware rate does not mean the port is idle.
-struct State {
-    DisplayApertures<MmioRegion> regions;
-    display_link::SinkState sinks[2]{};
-    uint8_t setup{};
-    uint32_t rate[2]{};
-    bool firmware[2]{};
-    uint8_t chip{};
-};
-static constinit State state{};
+static constinit DisplayApertures<MmioRegion> regions{};
+static constinit display_link::Engine engine{};
 
 namespace device = bcm2712_resources;
 
@@ -61,9 +53,31 @@ static_assert(offsetof(ModeSetResult, waits) == 2 && offsetof(ModeSetResult, vco
 static_assert(offsetof(ModeSetResult, rm_offset) == 8 && offsetof(ModeSetResult, pclk_hz) == 12);
 static_assert(offsetof(ModeSetResult, hvs_ctrl0) == 16 && offsetof(ModeSetResult, hvs_primary) == 20);
 
+static_assert(sizeof(BootTarget) == 56 && alignof(BootTarget) == 8);
+static_assert(offsetof(BootTarget, timing) == 0 && offsetof(BootTarget, address) == 32);
+static_assert(offsetof(BootTarget, stride) == 40 && offsetof(BootTarget, slot) == 44);
+static_assert(offsetof(BootTarget, hdmi) == 48 && offsetof(BootTarget, scdc) == 49);
+static_assert(mbox::kEdidFlagHPos == 4 && mbox::kEdidFlagVPos == 8);
+using board_mode::Values;
+static_assert(sizeof(Values) == 176 && alignof(Values) == 8);
+static_assert(offsetof(Values, image) == 0 && offsetof(Values, frame) == 36);
+static_assert(offsetof(Values, plan) == 72 && offsetof(Values, plane) == 120);
+static_assert(offsetof(Values, slot) == 164 && offsetof(Values, high) == 168);
+
+static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
+                   const ModeSetResult *result, bool high, bool acknowledged) noexcept {
+    const auto& t = *timing;
+    const auto& out = *result;
+    klog("[pectin:kms] port %u %ux%u %u mHz pixel %u kHz chip %02x div %u mult %u "
+         "SCDC required %u accepted %u ctrl0 %08x hdr %u\n",
+         port, t.width, t.height, t.refresh_mhz, t.pclk_hz / 1000, chip,
+         out.vco_div, out.rm_offset, high, acknowledged, out.hvs_ctrl0,
+         unsigned(t.hdr_peak));
+}
+
 static display_link::Phy port_io(uint32_t port, MmioRegion& ddc) noexcept {
-    const auto& local = state.regions.local(port);
-    const auto& shared = state.regions.shared();
+    const auto& local = regions.local(port);
+    const auto& shared = regions.shared();
     bus_contract::Resource bus{};
     (void)bus_contract::lookup(port, bus);
     return {
@@ -87,12 +101,11 @@ static display_link::Phy port_io(uint32_t port, MmioRegion& ddc) noexcept {
             klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
         },
         platform::dsb_sy,
-        bus.base, &ddc, mbox::scdc_region, now_usec,
+        bus.base, &ddc, mbox::scdc_region, now_usec, report,
     };
 }
 
 } // namespace pectin::hdmi_kms::native
 
 // Keep both ports under a single lock and one shared clock reservation.
-#include "output_engine.hpp"
 #include "display_session.hpp"

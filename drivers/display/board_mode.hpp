@@ -40,7 +40,6 @@ struct Values {
     avi_image::Image frame;
     transmit_values::Plan plan;
     scanout_image::Image plane;
-    scanout_image::Channel channel;
     uint32_t slot;
     bool high;
 };
@@ -64,7 +63,6 @@ struct Values {
             return draft.plan.divider && draft.plan.profile < r.profiles ? Stage::ok : Stage::phy;
         },
         [](const Request& r, Values& draft) noexcept {
-            draft.channel = scanout_image::channel(r.later, r.port);
             draft.slot = r.slot % scanout_image::capacity;
             return scanout_image::compose(r.later, r.port, r.raster.h.active, r.raster.v.active,
                 r.address, r.stride, r.context, r.hdr, draft.plane) ? Stage::ok : Stage::plane;
