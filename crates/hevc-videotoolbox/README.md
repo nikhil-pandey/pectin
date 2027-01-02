@@ -35,9 +35,13 @@ through 8,192 FIFO entries, and all 72 wait replies with and without a duration 
 target SDK on macOS.
 
 The [software workload](src/software_test.rs) scripts 14 scenarios and checks session numbers, errors,
-callback timing and ownership. Bazel links a [native framework mock](../../tests/hevc/software_framework.c)
-into this test alone. This keeps real `dlsym` resolution, pthread delivery and packed callback records in
-the test path. A separate [layout check](../../tests/hevc/software_layout.c) uses the SDK on macOS.
+callback timing and ownership. Its [Rust framework mock](src/software_test/framework.rs) replaces
+[`software_framework.c` at 55bfa30b](https://github.com/nikhil-pandey/pectin/blob/55bfa30b/tests/hevc/software_framework.c).
+The resolver compares all nine function addresses and three global addresses from `dlsym` with the test
+executable's exports. The test table and packed callback records hold Rust function pointers. Production
+retains the native framework ABI. The mock checks factory state on a separate thread and covers inline,
+deferred and background delivery. The [native layout check](../../tests/hevc/software_layout.c) uses the SDK
+on macOS and provides each host's pthread mutex initializer for byte comparison with the Rust resolver.
 
 The ARM64 [SAND workload](src/sand_test.rs) runs two passes of 4,000 random pictures. It reads each 8-bit
 or packed 10-bit sample independently, checks untouched stride padding and places the last byte of each

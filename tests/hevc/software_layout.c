@@ -32,6 +32,14 @@ FIELD(CMBlockBufferCustomBlockSource, FreeBlock, 12);
 FIELD(CMBlockBufferCustomBlockSource, refCon, 20);
 
 _Static_assert(sizeof(pthread_mutex_t) <= 64 && _Alignof(pthread_mutex_t) <= 8, "mutex storage");
+// Lend the target's exact initializer bytes to the Rust comparison.
+static const pthread_mutex_t initial = PTHREAD_MUTEX_INITIALIZER;
+__attribute__((visibility("hidden")))
+const struct {
+    const void *bytes;
+    size_t length;
+} software_mutex_initializer = {&initial, sizeof(initial)};
+
 _Static_assert(sizeof(pthread_cond_t) <= 48 && _Alignof(pthread_cond_t) <= 8, "condition storage");
 _Static_assert(sizeof(struct timeval) == 16 && sizeof(struct timespec) == 16, "clock sizes");
 FIELD(struct timeval, tv_sec, 0);

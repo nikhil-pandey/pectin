@@ -29,34 +29,17 @@ cc_library(
         "software/VideoToolbox/VideoToolbox.h",
     ],
     strip_include_prefix = "software",
-    visibility = ["//media/hevc/src:__pkg__"],
 )
 
 cc_library(
     name = "software_layout",
     testonly = True,
     srcs = ["software_layout.c"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
     deps = select({
         "@platforms//os:macos": [],
         "//conditions:default": [":software_headers"],
     }),
-)
-
-cc_library(
-    name = "software_framework",
-    testonly = True,
-    srcs = ["software_framework.c"],
-    copts = ["-UNDEBUG"],
-    linkopts = select({
-        "@platforms//os:macos": [],
-        "//conditions:default": ["-ldl", "-pthread"],
-    }),
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":software_headers",
-        ":software_layout",
-        "//media/hevc/src:kept_header",
-    ],
 )
 
 cc_library(
@@ -85,7 +68,10 @@ cc_library(
     ],
     linkopts = select({
         "@platforms//os:macos": [],
-        "//conditions:default": ["-ldl", "-pthread"],
+        "//conditions:default": [
+            "-ldl",
+            "-pthread",
+        ],
     }),
     local_defines = ["_GNU_SOURCE"],
     textual_hdrs = ["//crates/hevc-videotoolbox:native/provider_spi.c"],

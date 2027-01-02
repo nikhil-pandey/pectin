@@ -29,7 +29,12 @@ macro_rules! framework {
      { $($field:ident: $ty:ty = $value:expr;)+ }) => {
         #[allow(non_snake_case)]
         struct Api {
-            $($name: unsafe extern "C" fn($($arg),*) $(-> $result)?,)+
+            $(
+                #[cfg(not(native_software_test))]
+                $name: unsafe extern "C" fn($($arg),*) $(-> $result)?,
+                #[cfg(native_software_test)]
+                $name: unsafe fn($($arg),*) $(-> $result)?,
+            )+
             $($field: $ty,)+
         }
 
@@ -45,6 +50,14 @@ macro_rules! framework {
                             }
                         };
                         let address = $crate::framework::symbol(name)?;
+                        // Check the real process lookup, then use the typed
+                        // Rust function directly in the software workload.
+                        #[cfg(native_software_test)]
+                        {
+                            assert_eq!(address, mock::$name as *mut core::ffi::c_void, "{name:?}");
+                            mock::$name
+                        }
+                        #[cfg(not(native_software_test))]
                         // SAFETY: The named system export has this C signature.
                         // The frameworks stay loaded while the provider is registered.
                         unsafe { core::mem::transmute::<*mut core::ffi::c_void, unsafe extern "C" fn($($arg),*) $(-> $result)?>(address) }

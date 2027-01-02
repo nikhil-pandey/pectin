@@ -17,6 +17,15 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::{null, null_mut};
 use core::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
 
+#[cfg(native_software_test)]
+#[path = "software_test/framework.rs"]
+pub(crate) mod mock;
+#[cfg(native_software_test)]
+use mock::{
+    CFDictionaryCreate, CFRetain, kCFBooleanFalse, kCFBooleanTrue, kCFTypeDictionaryKeyCallBacks,
+    kCFTypeDictionaryValueCallBacks,
+};
+
 type Object = *const c_void;
 type Context = *mut c_void;
 
@@ -35,8 +44,7 @@ struct Timeval {
     micros: i64,
 }
 
-// SAFETY: libSystem and CoreFoundation are already linked by the Metal bundle.
-// The dictionary callback records are opaque and passed only by address.
+// SAFETY: libSystem and glibc pthread and clock signatures.
 unsafe extern "C" {
     fn pthread_key_create(key: *mut Key, destructor: Option<unsafe extern "C" fn(Context)>) -> i32;
     fn pthread_setspecific(key: Key, value: Object) -> i32;
@@ -47,6 +55,12 @@ unsafe extern "C" {
         until: *const Deadline,
     ) -> i32;
     fn gettimeofday(now: *mut Timeval, zone: Context) -> i32;
+}
+
+// SAFETY: CoreFoundation is linked by the Metal bundle. Dictionary
+// callback records are opaque and passed only by address.
+#[cfg(not(native_software_test))]
+unsafe extern "C" {
     fn CFRetain(value: Object) -> Object;
     fn CFDictionaryCreate(
         allocator: Object,
@@ -66,7 +80,10 @@ unsafe extern "C" {
 // The block source is built on the stack because its pointers are unaligned.
 #[repr(C, packed(4))]
 struct Callback {
+    #[cfg(not(native_software_test))]
     finished: unsafe extern "C" fn(Context, Context, i32, u32, Object, Time, Time),
+    #[cfg(native_software_test)]
+    finished: unsafe fn(Context, Context, i32, u32, Object, Time, Time),
     context: Context,
 }
 
@@ -74,7 +91,10 @@ struct Callback {
 struct BlockSource {
     version: u32,
     allocate: Option<unsafe extern "C" fn(Context, usize) -> Context>,
+    #[cfg(not(native_software_test))]
     free: unsafe extern "C" fn(Context, Context, usize),
+    #[cfg(native_software_test)]
+    free: unsafe fn(Context, Context, usize),
     context: Context,
 }
 
@@ -114,6 +134,13 @@ framework! {
 
 static API: AtomicPtr<Api> = AtomicPtr::new(null_mut());
 
+// Darwin pthread/pthread.h uses _PTHREAD_MUTEX_SIG_init from pthread_impl.h.
+// The workload compares this storage with the native PTHREAD_MUTEX_INITIALIZER.
+#[cfg(target_vendor = "apple")]
+const INITIAL_LOCK: Mutex = [0x32aaaba7, 0, 0, 0, 0, 0, 0, 0];
+#[cfg(not(target_vendor = "apple"))]
+const INITIAL_LOCK: Mutex = [0; 8];
+
 fn api() -> Option<&'static Api> {
     // SAFETY: Only a complete table can be published and it is immutable for
     // the life of the process. The acquire pairs with publication in resolve.
@@ -128,15 +155,12 @@ pub(crate) fn resolve() -> bool {
     let Some(mut functions) = Api::load() else {
         return false;
     };
+    #[cfg(native_software_test)]
+    mock::check_keys(&functions);
     // Keep dlsym outside the lock. Publish the table and recursion key together
     // since provider factories can run on other threads as soon as we register.
     static mut TABLE: MaybeUninit<Api> = MaybeUninit::uninit();
-    // Darwin pthread/pthread.h initializes the signature using _PTHREAD_MUTEX_SIG_init
-    // from pthread/pthread_impl.h. software_framework.c verifies the actual initializer.
-    #[cfg(target_vendor = "apple")]
-    static mut LOCK: Mutex = [0x32aaaba7, 0, 0, 0, 0, 0, 0, 0];
-    #[cfg(not(target_vendor = "apple"))]
-    static mut LOCK: Mutex = [0; 8];
+    static mut LOCK: Mutex = INITIAL_LOCK;
     // SAFETY: LOCK has a stable address. Only the first successful resolver
     // writes TABLE. The release store makes all its fields visible at once.
     unsafe {
@@ -172,11 +196,42 @@ pub(crate) struct Session {
     owed: *mut Kept,
 }
 
+// The mock records the same packed fields but calls Rust callbacks directly.
+#[cfg(native_software_test)]
+use {deliver as finished, release_block as unkeep};
+
+/// # Safety
+/// VideoToolbox supplies the two registered contexts and lends the output
+/// image during the callback, as required by deliver.
+#[cfg(not(native_software_test))]
+unsafe extern "C" fn finished(
+    context: Context,
+    source: Context,
+    status: i32,
+    flags: u32,
+    image: Object,
+    presentation: Time,
+    duration: Time,
+) {
+    // SAFETY: Forward the framework's callback synchronously.
+    unsafe {
+        deliver(
+            context,
+            source,
+            status,
+            flags,
+            image,
+            presentation,
+            duration,
+        )
+    }
+}
+
 /// # Safety
 /// The session and sample are the contexts supplied to Create and DecodeFrame.
 /// Both are live until this callback releases its reference or close drains it.
 /// A non-null image must be retainable for the duration of the callback.
-unsafe extern "C" fn finished(
+unsafe fn deliver(
     context: Context,
     source: Context,
     status: i32,
@@ -212,7 +267,15 @@ unsafe extern "C" fn finished(
 
 /// # Safety
 /// CoreMedia returns the block's one retained sample exactly once at disposal.
-unsafe extern "C" fn unkeep(context: Context, _: Context, _: usize) {
+#[cfg(not(native_software_test))]
+unsafe extern "C" fn unkeep(context: Context, data: Context, size: usize) {
+    // SAFETY: The context is the original reference transferred to CoreMedia.
+    unsafe { release_block(context, data, size) }
+}
+
+/// # Safety
+/// The context owns the one reference transferred to the block on creation.
+unsafe fn release_block(context: Context, _: Context, _: usize) {
     // SAFETY: The block owns this reference independently of the callback.
     drop(Sample(context.cast()));
 }

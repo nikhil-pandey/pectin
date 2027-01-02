@@ -2,7 +2,10 @@ load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/provider_spi.c"], visibility = ["//tests/hevc:__pkg__"])
+exports_files(
+    ["native/provider_spi.c"],
+    visibility = ["//tests/hevc:__pkg__"],
+)
 
 config_setting(
     name = "metal",
@@ -148,18 +151,21 @@ rust_test(
 rust_test(
     name = "software_test",
     size = "small",
-    srcs = SOFTWARE_SRCS + ["src/software_test.rs"],
+    srcs = SOFTWARE_SRCS + [
+        "src/software_test.rs",
+        "src/software_test/framework.rs",
+    ],
     crate_root = "src/software_test.rs",
     edition = "2024",
     rustc_flags = ["--cfg=native_software_test"] + select({
         "@platforms//os:macos": ["-Clink-arg=-Wl,-export_dynamic"],
         "//conditions:default": ["-Clink-arg=-rdynamic"],
     }) + select({
-        # Let the C compiler driver link the instrumented framework's sanitizer runtimes.
+        # The native pthread initializer is an ASan-instrumented global.
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
         "//conditions:default": [],
     }),
-    deps = ["//tests/hevc:software_framework"],
+    deps = ["//tests/hevc:software_layout"],
 )
 
 SAND_CHECKS = select({
@@ -197,11 +203,11 @@ test_suite(
     tests = [
         ":clippy",
         ":engine_test",
-        ":rustfmt",
         ":kernel_test",
+        ":provider_test",
+        ":rustfmt",
         ":sand_test",
         ":software_test",
-        ":provider_test",
     ],
 )
 

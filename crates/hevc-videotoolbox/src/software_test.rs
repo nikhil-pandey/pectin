@@ -21,24 +21,14 @@ mod sample_abi;
 mod software;
 mod threads;
 
-use core::ffi::c_void;
 use core::ptr::{null, null_mut};
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use core::sync::atomic::Ordering::SeqCst;
+use decoder::mock as platform;
 use ffi::engine_samples::{Input, Snapshot};
 use ffi::software_ffi as decoder;
-use platform::CFRelease;
-use sample_abi::Kept;
+use platform::{CFRelease, observe};
 
-mod platform {
-    // SAFETY: The native mock owns all retained framework objects.
-    #[allow(unsafe_code, reason = "Match the provider's CoreFoundation import")]
-    unsafe extern "C" {
-        pub(crate) fn CFRelease(object: *const core::ffi::c_void);
-    }
-}
-
-#[derive(Default)]
-#[repr(C)]
+#[derive(Clone, Copy, Default)]
 struct Responses {
     format: i32,
     session: i32,
@@ -54,7 +44,6 @@ struct Responses {
     hold_block: bool,
 }
 
-#[repr(C)]
 struct Observations {
     waits: u32,
     resets: u32,
@@ -67,26 +56,6 @@ struct Observations {
     sample: u32,
     block: u32,
     image: u32,
-}
-
-// SAFETY: tests/hevc/software_framework.c copies each reply and lends its
-// static objects to this one sequential workload. Only the mock changes counts.
-#[allow(
-    unsafe_code,
-    reason = "Script the native framework symbols resolved by the decoder"
-)]
-unsafe extern "C" {
-    static software_image: AtomicU32;
-    static software_attributes: AtomicU32;
-    fn CFRetain(object: *const c_void) -> *const c_void;
-    fn software_script(picture: *mut Kept, making: extern "C" fn() -> bool, replies: &Responses);
-    fn software_observe() -> Observations;
-    fn software_complete();
-}
-
-// The framework calls this on the creating thread and a second pthread.
-extern "C" fn making() -> bool {
-    decoder::making()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,7 +105,7 @@ impl Case {
 #[test]
 #[allow(
     unsafe_code,
-    reason = "Drive the retained sample and synchronous native framework mock"
+    reason = "Drive the retained sample through the decoder and framework callbacks"
 )]
 fn session_callbacks_errors_and_reference_ownership() {
     use Case::*;
@@ -152,7 +121,7 @@ fn session_callbacks_errors_and_reference_ownership() {
         assert!(decoder::open(picture, null()).is_null());
         assert!(ffi::add_set(&mut (*picture).sets, &[64, 1, 0]));
     }
-    let image = (&raw const software_image).cast::<c_void>().cast_mut();
+    let image = platform::image();
     for case in [
         BadFormat,
         BadSession,
@@ -172,14 +141,14 @@ fn session_callbacks_errors_and_reference_ownership() {
         let attributes = if case == BadSession {
             null()
         } else {
-            (&raw const software_attributes).cast()
+            platform::attributes()
         };
         // SAFETY: The sample and static attributes remain live through close.
         // The mock copies the reply and joins its factory check before returning.
         let (session, opened) = unsafe {
-            software_script(picture, making, &case.responses());
+            platform::script(picture, case.responses());
             let session = decoder::open(picture, attributes);
-            (session, software_observe())
+            (session, observe())
         };
         assert!(!decoder::making());
         assert_eq!((opened.specification, opened.yes, opened.no), (0, 0, 0));
@@ -195,19 +164,19 @@ fn session_callbacks_errors_and_reference_ownership() {
         let (out, status) = unsafe {
             (*picture).number = u64::MAX - case as u64;
             if case == Normal {
-                (*picture).image = CFRetain(image).cast_mut();
+                (*picture).image = platform::CFRetain(image).cast_mut();
             }
             decoder::give(session, picture, case == Hidden, case == Normal);
             // The three refused opens consume the first three session numbers.
             assert_eq!((*picture).given, case as u64 + 1);
-            assert_eq!(software_observe().resets, u32::from(case == Normal));
+            assert_eq!(observe().resets, u32::from(case == Normal));
             decoder::take(session, picture)
         };
         if case == Refused {
             // SAFETY: The mock still owns the delayed callback. Its rejection
             // reference is owed until close and a late success cannot replace it.
             unsafe {
-                software_complete();
+                platform::complete();
                 assert_eq!((*picture).status, -6);
             }
         }
@@ -226,7 +195,7 @@ fn session_callbacks_errors_and_reference_ownership() {
         // until the next callback. No background thread survives give.
         unsafe {
             assert!((*picture).image.is_null());
-            assert_eq!(software_observe().image, u32::from(got_image));
+            assert_eq!(observe().image, u32::from(got_image));
             if got_image {
                 assert_eq!(decoder::take(session, picture), (null_mut(), expected));
                 CFRelease(out);
@@ -238,7 +207,7 @@ fn session_callbacks_errors_and_reference_ownership() {
             };
             assert_eq!((*picture).refs.load(SeqCst), held);
             decoder::close(session);
-            let closed = software_observe();
+            let closed = observe();
             assert_eq!(
                 (closed.format, closed.session, closed.sample, closed.block),
                 (0, 0, 0, 0)
@@ -263,6 +232,5 @@ fn session_callbacks_errors_and_reference_ownership() {
         }
     }
     drop(sample);
-    // SAFETY: All callbacks have drained and the native mock is still loaded.
-    assert_eq!(unsafe { software_observe() }.image, 0);
+    assert_eq!(observe().image, 0);
 }

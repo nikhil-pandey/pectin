@@ -1,5 +1,5 @@
-// Only the declarations exercised by the framework mock. On macOS the
-// separate software_layout.c compilation checks these assumptions against the SDK.
+// Linux layout assertions and shared types for the provider fixture.
+// On macOS software_layout.c checks these assumptions against the SDK.
 #pragma once
 #include <CoreFoundation/CoreFoundation.h>
 #include <stdint.h>
@@ -8,7 +8,6 @@ typedef int32_t OSStatus;
 typedef uint32_t VTDecodeInfoFlags;
 typedef ptrdiff_t CMItemCount;
 typedef void *CVImageBufferRef;
-typedef CFTypeRef VTDecompressionSessionRef;
 typedef CFTypeRef CMVideoFormatDescriptionRef;
 typedef CFTypeRef CMSampleBufferRef;
 typedef CFTypeRef CMBlockBufferRef;
@@ -44,21 +43,5 @@ typedef struct {
 } CMBlockBufferCustomBlockSource;
 #pragma pack(pop)
 
-extern const CFStringRef kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder;
 extern const CFStringRef kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder;
 extern const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding;
-
-OSStatus VTDecompressionSessionCreate(CFTypeRef, CMVideoFormatDescriptionRef, CFDictionaryRef, CFDictionaryRef,
-                                      const VTDecompressionOutputCallbackRecord *, VTDecompressionSessionRef *);
-OSStatus VTDecompressionSessionDecodeFrame(VTDecompressionSessionRef, CMSampleBufferRef,
-                                          uint32_t, void *, VTDecodeInfoFlags *);
-OSStatus VTDecompressionSessionWaitForAsynchronousFrames(VTDecompressionSessionRef);
-void VTDecompressionSessionInvalidate(VTDecompressionSessionRef);
-OSStatus VTSessionCopyProperty(VTDecompressionSessionRef, CFStringRef, CFTypeRef, CFTypeRef *);
-OSStatus CMVideoFormatDescriptionCreateFromHEVCParameterSets(
-    CFTypeRef, size_t, const uint8_t *const *, const size_t *, int, CFDictionaryRef, CMVideoFormatDescriptionRef *);
-OSStatus CMBlockBufferCreateWithMemoryBlock(CFTypeRef, void *, size_t, CFTypeRef, const CMBlockBufferCustomBlockSource *,
-                                           size_t, size_t, uint32_t, CMBlockBufferRef *);
-OSStatus CMSampleBufferCreateReady(CFTypeRef, CMBlockBufferRef, CMVideoFormatDescriptionRef, CMItemCount, CMItemCount,
-                                   const CMSampleTimingInfo *, CMItemCount, const size_t *, CMSampleBufferRef *);
-void CMSetAttachment(CFTypeRef, CFStringRef, CFTypeRef, uint32_t);

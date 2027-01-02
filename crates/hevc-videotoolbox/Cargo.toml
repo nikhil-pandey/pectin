@@ -25,6 +25,6 @@ pectin-hevc-layout = { path = "../hevc-layout" }
 pectin-hevc-bitstream = { path = "../hevc-bitstream" }
 pectin-hevc-layout = { path = "../hevc-layout" }
 
-# Only the Bazel software workload links the native dlsym fixture.
+# Only Bazel supplies the SDK layout record and dynamic export flags.
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_software_test)'] }
