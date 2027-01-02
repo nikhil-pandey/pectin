@@ -3,7 +3,6 @@
  * 0666e381 used a second copy. Keep their access to private records and hooks
  * under PECTIN_COMPILER_COMPARISON, sharing the actual locks and device. */
 #include "mfcs.h"
-#include "mfcs_dispatch.h"
 #include "mfcs_pass.h"
 #include "mfcs_render.h"
 #include "tile_pass.h"
@@ -62,23 +61,13 @@ _Static_assert(PARAM_GRID == MF_AIR_GRID_PARAM_OFF, "threads per grid: air2nir a
 
 /* ---- state -------------------------------------------------------------- */
 
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-/* AIR -> NIR translation (LLVM) of pipeline creation, kept out of g_lock so
+pthread_mutex_t pectin_compiler_lock = PTHREAD_MUTEX_INITIALIZER;
+/* AIR -> NIR translation (LLVM) of pipeline creation, kept outside the compiler lock so
  * running passes are not held up by it */
 pthread_mutex_t pectin_render_frontend = PTHREAD_MUTEX_INITIALIZER;
-static struct mf_iokit g_kio;
-/* Read errors and timings from the active IOKit backend, which may be supplied by the caller. */
-static struct mf_iokit *g_kio_used;
-static const struct pectin_pending_ops rp_pending_ops;
-static struct mf_device g_dev;
-static const struct pectin_render_queue rp_queue = { .device = &g_dev, .client = &g_kio_used };
-static bool g_inited, g_ok;
-static struct mf_bo *g_scratch;
-
-const struct pectin_cs_state pectin_cs_state = {
-   .lock = &g_lock, .device = &g_dev, .scratch = &g_scratch, .initialized = &g_inited, .ready = &g_ok,
-   .client = &g_kio_used, .iokit = &g_kio, .pending = &rp_pending_ops,
-};
+_Static_assert(sizeof(struct mf_device) == 64 && _Alignof(struct mf_device) == 8 &&
+               sizeof(struct mf_iokit) == 184 && _Alignof(struct mf_iokit) == 8,
+               "compiler device and IOKit storage");
 
 /* ---- pipelines and variants ------------------------------------------------ */
 
@@ -815,12 +804,14 @@ struct pectin_frame_paths {
 _Static_assert(sizeof(struct pectin_frame_paths) == 24 &&
                offsetof(struct pectin_frame_paths, flags) == 16, "frame paths");
 #if PECTIN_GRAPHICS_DIAGNOSTICS
+const bool pectin_compiler_diagnostics = true;
 static const struct pectin_frame_paths frame_paths = {
    "/private/tmp/pectin_perf_frames", "/private/tmp/pectin_perf_frames.log",
    O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC,
 };
 const struct pectin_frame_paths *const pectin_frame_paths = &frame_paths;
 #else
+const bool pectin_compiler_diagnostics = false;
 const struct pectin_frame_paths *const pectin_frame_paths = NULL;
 #endif
 
@@ -840,13 +831,6 @@ _Static_assert(CLOCK_THREAD_CPUTIME_ID == 3 && sizeof(((struct rusage *)0)->ru_u
 
 _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
                "Rust render retirement status");
-
-static const struct pectin_pending_ops rp_pending_ops = {
-   .queue = &rp_queue,
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-   .diagnostics = true,
-#endif
-};
 
 _Static_assert(PECTIN_FAULT_TIMEOUT == 1 && PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_MEMORY == 3,
                "Rust mfrp_metal_error fault values");

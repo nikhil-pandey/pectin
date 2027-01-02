@@ -54,7 +54,7 @@ impl<'a> Job<'a> {
     }
 }
 
-// Confined to one acquisition under g_lock. The selected entry survives
+// Confined to one acquisition under the compiler lock. The selected entry survives
 // every callback. Evictions only happen on a miss, before create_entry.
 struct Native<'a> {
     job: &'a Job<'a>,

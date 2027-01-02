@@ -25,15 +25,6 @@ _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
 _Static_assert(sizeof(struct mfrp_ticket) == 12 && _Alignof(struct mfrp_ticket) == 4 &&
                offsetof(struct mfrp_ticket, outstanding) == 0 && offsetof(struct mfrp_ticket, failed) == 4 &&
                offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
-/* The compiler lock protects the current IOKit client slot. */
-struct mf_iokit;
-struct pectin_render_queue {
-   struct mf_device *device;
-   struct mf_iokit *const *client;
-};
-_Static_assert(sizeof(struct pectin_render_queue) == 16 && _Alignof(struct pectin_render_queue) == 8 &&
-               offsetof(struct pectin_render_queue, device) == 0 && offsetof(struct pectin_render_queue, client) == 8,
-               "pectin_render_queue");
 _Static_assert(sizeof(struct mfrp_output) == 32 && _Alignof(struct mfrp_output) == 8 &&
                offsetof(struct mfrp_output, sid) == 0 && offsetof(struct mfrp_output, handle) == 4 &&
                offsetof(struct mfrp_output, width) == 8 && offsetof(struct mfrp_output, height) == 12 &&
@@ -49,14 +40,6 @@ _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) 
 _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12, "mf_rect");
-struct pectin_pending_ops {
-   const struct pectin_render_queue *queue;
-   bool diagnostics;
-};
-_Static_assert(sizeof(struct pectin_pending_ops) == 16 && _Alignof(struct pectin_pending_ops) == 8 &&
-               offsetof(struct pectin_pending_ops, queue) == 0 &&
-               offsetof(struct pectin_pending_ops, diagnostics) == 8, "pectin_pending_ops");
-
 _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Alignof(struct mfrp_pass_desc) == 8 &&
                offsetof(struct mfrp_pass_desc, color) == 0 && offsetof(struct mfrp_pass_desc, depth) == 768 &&
                offsetof(struct mfrp_pass_desc, stencil) == 864 && offsetof(struct mfrp_pass_desc, width) == 960 &&

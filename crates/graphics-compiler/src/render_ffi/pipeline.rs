@@ -40,7 +40,7 @@ const MUTEX_WORDS: usize = if cfg!(all(
     8
 };
 
-pub(super) type Mutex = [MaybeUninit<u64>; MUTEX_WORDS];
+pub(crate) type Mutex = [MaybeUninit<u64>; MUTEX_WORDS];
 
 // pthread_t is an opaque pointer on Darwin and unsigned long on glibc.
 #[cfg(target_os = "linux")]

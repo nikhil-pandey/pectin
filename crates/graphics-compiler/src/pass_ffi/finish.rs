@@ -64,7 +64,7 @@ impl Completion {
     /// completion. The pass can be released only after its last operation.
     unsafe fn new(context: *mut c_void, reason: Reason, error: *mut c_char, size: usize) -> Self {
         // SAFETY: The recording pass outlives each wait on earlier jobs.
-        let pending = unsafe { pending::Pending::locked(startup::state().pending) };
+        let pending = unsafe { pending::Pending::locked(&startup::state().queue) };
         let record = context.cast::<Record>();
         // SAFETY: The embedded job retains its address across restarts.
         let (job, width, height) = unsafe {

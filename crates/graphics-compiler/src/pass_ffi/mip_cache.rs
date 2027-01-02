@@ -14,7 +14,7 @@ use core::ffi::{c_int, c_void};
 use core::sync::atomic::AtomicU32;
 use pectin_graphics_layout::image::format::RGBA8_UNORM;
 use pectin_graphics_layout::transfer::Surface;
-use pectin_graphics_v3d::compiler::{OfflineDevice, mip};
+use pectin_graphics_v3d::compiler::{OfflineDevice, RenderQueue, mip};
 pub(super) use queue::mark;
 
 type Ptr = *mut c_void;
@@ -24,7 +24,7 @@ struct Globals {
     used: *mut Ptr,
     queued: *mut bool,
     pending: *mut AtomicU32,
-    ops: &'static pending::Ops,
+    queue: &'static RenderQueue,
 }
 
 pub(super) struct Pass {
@@ -44,7 +44,7 @@ struct Fixture<'a> {
 impl Fixture<'_> {
     fn pending(&self) -> pending::Pending<'_> {
         // SAFETY: This fixture is the sole owner of the retained jobs.
-        unsafe { pending::Pending::locked(self.globals.ops) }
+        unsafe { pending::Pending::locked(self.globals.queue) }
     }
 
     fn cache(&self) -> Cache<'_> {
@@ -133,7 +133,7 @@ extern "C" fn run() -> c_int {
         used: state.client,
         queued,
         pending,
-        ops: state.pending,
+        queue: &state.queue,
     };
     mip::install(globals.client, &pending::tickets::COUNT);
     let fixture = Fixture {

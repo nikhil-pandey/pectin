@@ -169,20 +169,14 @@ impl Output {
     }
 }
 
-#[repr(C)]
-pub(crate) struct Ops {
-    pub(crate) queue: &'static RenderQueue,
-    diagnostics: bool,
+// SAFETY: The renderer and comparison builds select diagnostics in
+// compiler_abi.c independently of the shared Rust archive.
+unsafe extern "C" {
+    static pectin_compiler_diagnostics: bool;
 }
 
-const _: () = {
-    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, queue) == 0);
-    assert!(offset_of!(Ops, diagnostics) == 8);
-};
-
 #[derive(Clone, Copy)]
-pub(crate) struct Pending<'a>(&'a Ops);
+pub(crate) struct Pending<'a>(&'a RenderQueue);
 
 pub(super) struct Pass<'a> {
     pending: Pending<'a>,
@@ -191,11 +185,10 @@ pub(super) struct Pass<'a> {
 
 impl<'a> Pending<'a> {
     /// # Safety
-    /// Hold the compiler lock while using this controller. The operations
-    /// must satisfy mfcs_pass.h and retain each job and its storage until
-    /// release. Only retirement can remove jobs from the queue.
-    pub(crate) unsafe fn locked(ops: &'a Ops) -> Self {
-        Self(ops)
+    /// Hold the compiler lock throughout the borrow. The queue retains
+    /// each job and its storage until retirement releases its final claim.
+    pub(crate) unsafe fn locked(queue: &'a RenderQueue) -> Self {
+        Self(queue)
     }
 
     /// # Safety
@@ -218,7 +211,8 @@ impl<'a> Pending<'a> {
     }
 
     pub(super) fn diagnostics(self) -> bool {
-        self.0.diagnostics
+        // SAFETY: An immutable, process-lifetime build setting.
+        unsafe { pectin_compiler_diagnostics }
     }
 
     /// # Safety
@@ -249,7 +243,7 @@ impl<'a> Pending<'a> {
     }
 
     pub(crate) fn queue(self) -> &'a RenderQueue {
-        self.0.queue
+        self.0
     }
 
     pub(super) fn submit_shared(self) {

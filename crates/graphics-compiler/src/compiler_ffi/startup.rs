@@ -1,38 +1,53 @@
 //! The compiler and its fixtures share one locked device, scratch buffer
-//! and pending queue. The native adapter supplies their stationary addresses.
+//! and pending queue. These slots stay at their original addresses until exit.
 use super::{fopen, getenv};
 use crate::compiler;
-use crate::pass_ffi::pending::{Ops, Pending};
+use crate::pass_ffi::pending::Pending;
 use core::ffi::{c_char, c_int, c_void};
-use core::mem::offset_of;
+use core::mem::MaybeUninit;
 use core::sync::atomic::{AtomicPtr, Ordering};
 use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
+use pectin_graphics_v3d::compositor::{ClientStorage, DeviceStorage};
 
-#[repr(C)]
 pub(crate) struct State {
-    lock: *mut c_void,
     pub(crate) device: *mut c_void,
     pub(super) scratch: *mut *mut Buffer,
     initialized: *mut bool,
     pub(crate) ready: *mut bool,
     pub(crate) client: *mut *mut c_void,
     pub(crate) iokit: *mut c_void,
-    pub(crate) pending: &'static Ops,
+    pub(crate) queue: v3d::RenderQueue,
 }
 
-const _: () = {
-    assert!(size_of::<State>() == 64 && align_of::<State>() == 8);
-    assert!(offset_of!(State, lock) == 0 && offset_of!(State, device) == 8);
-    assert!(offset_of!(State, scratch) == 16 && offset_of!(State, initialized) == 24);
-    assert!(offset_of!(State, ready) == 32 && offset_of!(State, client) == 40);
-    assert!(offset_of!(State, iokit) == 48 && offset_of!(State, pending) == 56);
+// SAFETY: The table contains immutable process-lifetime addresses only.
+// Dereferencing a slot requires the compiler lock or exclusive startup
+// ownership. A published device is retained through all worker joins.
+unsafe impl Sync for State {}
+
+// A fixture can supply its own backend. Keep the active client separate
+// from the default storage so the queue observes changes under the lock.
+static mut DEVICE: MaybeUninit<DeviceStorage> = MaybeUninit::zeroed();
+static mut IOKIT: MaybeUninit<ClientStorage> = MaybeUninit::zeroed();
+static mut CLIENT: *mut c_void = core::ptr::null_mut();
+static mut SCRATCH: *mut Buffer = core::ptr::null_mut();
+static mut INITIALIZED: bool = false;
+static mut READY: bool = false;
+
+static STATE: State = State {
+    device: (&raw mut DEVICE).cast(),
+    scratch: &raw mut SCRATCH,
+    initialized: &raw mut INITIALIZED,
+    ready: &raw mut READY,
+    client: &raw mut CLIENT,
+    iokit: (&raw mut IOKIT).cast(),
+    queue: v3d::RenderQueue::new((&raw mut DEVICE).cast(), &raw const CLIENT),
 };
 
-// SAFETY: compiler_abi.c initializes the immutable table, including the
-// address of its process-wide pthread mutex. All pointees live until exit.
+// SAFETY: The SDK provides the process-wide mutex initializer. Borrow only
+// its address and use the same checked layout as the render pipeline.
 unsafe extern "C" {
-    static pectin_cs_state: State;
+    static mut pectin_compiler_lock: crate::render_ffi::Mutex;
     pub(crate) fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
     pub(crate) fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
@@ -87,8 +102,7 @@ unsafe extern "C" fn mfcs_log_failure(what: *const c_char) {
 }
 
 pub(crate) fn state() -> &'static State {
-    // SAFETY: The table is immutable and all addresses have static lifetime.
-    unsafe { &pectin_cs_state }
+    &STATE
 }
 
 /// Pass allocation starts before locking and retains the lock through
@@ -107,7 +121,7 @@ impl Drop for Lock {
 /// Enter without the compiler lock. End all exclusive borrows of compiler
 /// state before dropping the returned lock. Never reenter the mutex.
 pub(crate) unsafe fn acquire() -> Lock {
-    let mutex = state().lock;
+    let mutex = (&raw mut pectin_compiler_lock).cast();
     // SAFETY: The mutex is statically initialized and the caller enters unlocked.
     unsafe { pthread_mutex_lock(mutex) };
     Lock(mutex)
@@ -185,7 +199,7 @@ unsafe fn initialize(
         || {
             // SAFETY: The old device remains live through the drain and all
             // shadow releases. No new work can enter under the compiler lock.
-            let pending = unsafe { Pending::locked(setup.pending) };
+            let pending = unsafe { Pending::locked(&setup.queue) };
             pending.drain();
             pending.cache().clear();
         },

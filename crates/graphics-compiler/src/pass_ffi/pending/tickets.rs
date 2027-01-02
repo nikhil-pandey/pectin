@@ -94,7 +94,7 @@ unsafe extern "C" fn mfrp_enqueue(pass: *mut c_void, ticket: *const Ticket) {
 fn locked<T>(work: impl FnOnce(Pending<'_>) -> T) -> T {
     // SAFETY: These external waits enter without the compiler lock and
     // complete synchronously. Earlier jobs may retire under that lock.
-    unsafe { startup::locked(|state| work(Pending::locked(state.pending))) }
+    unsafe { startup::locked(|state| work(Pending::locked(&state.queue))) }
 }
 
 pub(crate) fn finish(ticket: &Ticket) -> bool {

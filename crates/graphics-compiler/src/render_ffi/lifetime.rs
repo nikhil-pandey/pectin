@@ -122,7 +122,7 @@ impl Ops {
         let mut variant = unsafe { (*p).variants };
         if !variant.is_null() {
             // SAFETY: The same lock covers the queue through final release.
-            unsafe { Pending::locked(startup::state().pending) }.drain();
+            unsafe { Pending::locked(&startup::state().queue) }.drain();
         }
         while !variant.is_null() {
             // SAFETY: No readers or jobs remain. Only successful variants

@@ -744,7 +744,7 @@ unsafe fn encode(
     // SAFETY: The active state slot and stencil storage are private to this draw.
     unsafe { recording.prepare_stencil(&mut batch) };
     let copies = Job::recording(
-        crate::compiler_ffi::startup::state().pending.queue,
+        &startup::state().queue,
         recording.pass.cast(),
         recording.error.cast(),
         recording.size,

@@ -9,7 +9,6 @@ use super::{Client, ffi};
 use crate::abi::{Buffer, Device, SubmitTfu};
 use crate::job_ffi::{self, finish::RenderCommands};
 use core::ffi::c_void;
-use core::mem::offset_of;
 use core::sync::atomic::Ordering::Relaxed;
 
 #[cfg(all(feature = "compiler-test", feature = "hosted"))]
@@ -21,18 +20,26 @@ pub fn iokit_operations() -> *const c_void {
     core::ptr::from_ref(ffi::IOKIT.table).cast()
 }
 
-#[repr(C)]
+/// Addresses of the compiler's stationary device and client slot. Only
+/// operations performed under its lock may dereference either pointer.
 pub struct RenderQueue {
     device: *mut Device,
     client: *const *mut Client,
 }
 
-const _: () = {
-    assert!(size_of::<RenderQueue>() == 16 && align_of::<RenderQueue>() == 8);
-    assert!(offset_of!(RenderQueue, device) == 0 && offset_of!(RenderQueue, client) == 8);
-};
-
 impl RenderQueue {
+    /// Record the device address before initialization. The active client
+    /// can change when the compiler installs a different backend.
+    pub const fn new(
+        device: *mut crate::compositor::DeviceStorage,
+        client: *const *mut c_void,
+    ) -> Self {
+        Self {
+            device: device.cast(),
+            client: client.cast(),
+        }
+    }
+
     /// # Safety
     /// Hold the compiler lock through the active client check.
     pub unsafe fn has_client(&self) -> bool {

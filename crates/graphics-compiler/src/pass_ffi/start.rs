@@ -283,7 +283,7 @@ pub(crate) unsafe fn begin_pass(
             let lock = unsafe { startup::acquire() };
             owner = Some((view.pass, lock));
             // SAFETY: Earlier queued jobs own distinct, locked recordings.
-            unsafe { pending::Pending::locked(state.pending) }.make_room();
+            unsafe { pending::Pending::locked(&state.queue) }.make_room();
             Some(view)
         },
         // SAFETY: The planner supplies a validated index and a matching target.
@@ -322,7 +322,7 @@ pub(crate) unsafe fn begin_pass(
             true
         },
         // SAFETY: Only older pending passes can be retired while allocating.
-        || unsafe { pending::Pending::locked(state.pending).retire_if_pending() },
+        || unsafe { pending::Pending::locked(&state.queue).retire_if_pending() },
         |view, bounds| {
             // SAFETY: The eight temporary slots were zeroed before binding.
             // A new pass has no prior jobs, so its load actions are unchanged.

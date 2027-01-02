@@ -22,7 +22,8 @@ and observes priority changes on a real detached Darwin utility thread. The comp
 Mach thread info layout and the SDK's pthread storage.
 
 [Device initialization](src/compiler_ffi/startup.rs) drains old jobs and clears shadows before replacing an explicit
-backend. The compiler fixtures install a backend and configure a private shader cache directly in Rust.
+backend. Rust owns the device, default IOKit client, active client slot and scratch buffer at stable addresses.
+The compiler fixtures install a backend and configure a private shader cache directly in Rust.
 A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
 optional append log, identifies the IOKit client by its native operations table and publishes the scratch buffer
 before reporting readiness. Only a successful borrowed connection setup enables the user cache.
@@ -159,7 +160,7 @@ with the [compiler adapter](native/compiler_abi.c) built with `PECTIN_COMPILER_C
 compiler fixtures. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
 The [capture pipeline owner](src/mfcs_test/render.rs) and [pipeline fixtures](src/pipeline_test.rs) call
 the same [Rust creation and release functions](src/render_ffi/lifetime.rs) as Metal. Rust reads the
-compiler's readiness flag and the published pipeline key through the native operation tables. The
+compiler's readiness flag and the published pipeline key directly. The
 last creator unlinks shared pipelines before releasing its reference. Background cancellation detaches
 the queue under its lock and reports the count after processing the detached jobs.
 The [threadgroup workload](src/mfcs_test/threadgroup.rs) reads the advertised thread count and argument
@@ -567,7 +568,7 @@ check packed sampling order, all 28 ASTC formats and ten ETC2 and EAC formats ag
 The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a variant by key. The separate
 `:config_test` archive also probes prediction, configuration bytes and fragment specialization. All three
-call the Rust variant selector directly with the native compiler's operation table. The grid, address-space
+call the Rust variant selector with the production compiler queue. The grid, address-space
 and target fixtures link `:pipeline_test` with the production compiler settings.
 
 The [manual split-pass workload](src/pipeline_test/split.rs) uses `//crates/graphics-compiler:split_pass`.

@@ -187,7 +187,7 @@ pub(crate) unsafe fn dispatch_compute(
                 // SAFETY: The locked device, pipeline prefix and binding tables
                 // remain live until all synchronous submissions have finished.
                 let (metadata, bindings) = unsafe { (&(*pipeline).metadata, &*source) };
-                let queue = state.pending.queue;
+                let queue = &state.queue;
                 // SAFETY: The compiler lock pins the currently selected IOKit client.
                 let (overlap, queued) = unsafe { queue.compute_overlap() };
                 let launch = Dispatch {
@@ -264,7 +264,7 @@ pub(crate) unsafe fn dispatch_compute(
                     )
                 };
                 // SAFETY: The compiler lock covers the pending queue until unlock.
-                let pending = unsafe { Pending::locked(state.pending) };
+                let pending = unsafe { Pending::locked(&state.queue) };
                 let mut prepare = |step, index, read| {
                     use compiler::Preparation::*;
                     match step {
