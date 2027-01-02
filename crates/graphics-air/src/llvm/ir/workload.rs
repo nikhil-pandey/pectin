@@ -39,8 +39,7 @@ unsafe extern "C" {
 // The remaining native comparisons in tests/graphics/reflect/fixtures.c
 // borrow the given calls synchronously.
 unsafe extern "C" {
-    fn pectin_test_call(inst: Value<'_>);
-    fn pectin_test_totals(counts: &mut [u32; 2]);
+    fn compare_texture(inst: Value<'_>) -> u32;
 }
 
 impl Module {
@@ -91,6 +90,12 @@ impl Value<'_> {
 }
 
 impl<'m> Instruction<'m> {
+    pub(crate) fn first_operand_is_callee(self) -> bool {
+        assert_eq!(self.opcode(), opcode::CALL);
+        // SAFETY: The LLVM call and all its operands are live in this module.
+        self.operands().next().unwrap().0 == unsafe { super::LLVMGetCalledValue(self.value().0) }
+    }
+
     pub(crate) fn text(self) -> std::string::String {
         // SAFETY: LLVM returns an owned terminated message. Copy it before release.
         unsafe {
@@ -148,7 +153,8 @@ impl<'m> Function<'m> {
             self.compare_value(inst.value(), counts);
             if inst.opcode() == opcode::CALL {
                 // SAFETY: These probes inspect a verified call and borrow its module.
-                unsafe { pectin_test_call(inst.value()) };
+                counts.textures += unsafe { compare_texture(inst.value()) } as usize;
+                counts.simd += nir::reflection::compare_simd(inst);
                 counts.imageblock += nir::reflection::compare_imageblock(inst);
                 if arithmetic {
                     counts.calls += nir::reflection::compare_arithmetic(inst);
@@ -169,6 +175,8 @@ struct Counts {
     globals: usize,
     constants: usize,
     imageblock: usize,
+    simd: usize,
+    textures: usize,
     calls: usize,
     pointers: usize,
     orders: usize,
@@ -211,15 +219,11 @@ impl Counts {
     }
 
     fn report(self, modules: usize) {
-        let mut totals = [0; 2];
-        // SAFETY: The fixture writes exactly two uint32_t counters.
-        unsafe { pectin_test_totals(&mut totals) };
-        let [simd, textures] = totals;
         std::println!(
             "PASS AIR function constant specialization matched for {} cases",
             self.constants
         );
-        std::println!("PASS AIR SIMD lowering matched for {simd} calls");
+        std::println!("PASS AIR SIMD lowering matched for {} calls", self.simd);
         std::println!(
             "PASS AIR imageblock lowering matched for {} calls",
             self.imageblock
@@ -228,7 +232,10 @@ impl Counts {
             "PASS AIR arithmetic dispatch matched for {} calls",
             self.calls
         );
-        std::println!("PASS AIR texture lowering matched for {textures} calls");
+        std::println!(
+            "PASS AIR texture lowering matched for {} calls",
+            self.textures
+        );
         std::println!(
             "PASS AIR reflection matched for {} lookups in {modules} modules",
             self.lookups

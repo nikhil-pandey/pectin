@@ -125,23 +125,6 @@ impl<'m> Value<'m> {
 }
 
 /// # Safety
-/// Supply an attached block from a live immutable function and a separate,
-/// aligned, writable bool for the cycle flag, as in air2nir.c.
-// SAFETY: Sole definition of mf_air_block_uniform in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_block_uniform(
-    block: Block<'_>,
-    uniform_args: u64,
-    in_cycle: *mut bool,
-) -> bool {
-    let (uniform, cycle) = flow::block_uniform(block, uniform_args);
-    // SAFETY: The caller reserves this slot for the duration of the query.
-    unsafe { in_cycle.write(cycle) };
-    uniform
-}
-
-/// # Safety
 /// The output has capacity writable slots disjoint from the live module.
 pub(super) unsafe fn order<'m>(
     function: Value<'m>,

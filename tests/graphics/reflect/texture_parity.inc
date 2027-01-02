@@ -135,9 +135,9 @@ static struct blob texture_graph(LLVMValueRef inst, mesa_shader_stage stage, uns
     return blob;
 }
 
-static unsigned texture_checks;
-
-static void compare_texture(LLVMValueRef inst) {
+unsigned compare_texture(LLVMValueRef inst) {
+    unsigned texture_checks = 0;
+    t_int64 = true;
     static const mesa_shader_stage stages[] = { MESA_SHADER_COMPUTE, MESA_SHADER_FRAGMENT };
     for (unsigned i = 0; i < ARRAY_SIZE(stages); i++) {
         for (unsigned mode = 0; mode < 6; mode++) {
@@ -158,4 +158,5 @@ static void compare_texture(LLVMValueRef inst) {
             texture_checks += handled;
         }
     }
+    return texture_checks;
 }

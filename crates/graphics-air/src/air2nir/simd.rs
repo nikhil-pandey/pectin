@@ -12,13 +12,10 @@ use crate::nir::{
     simd::{Barrier, Reduction, Tile},
 };
 
-// The comparison fixture uses mf_air_simd_status in air_lower.h.
-#[cfg_attr(feature = "comparison", repr(u32))]
+// The original comparison records 1 on success and these codes on failure.
 pub(crate) enum Status {
     Other,
-    #[cfg(feature = "comparison")]
-    Handled,
-    Missing,
+    Missing = 2,
     Scratch,
     Divergent,
     Barrier,

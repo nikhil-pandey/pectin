@@ -191,19 +191,35 @@ fn reference<'a>(
         count,
         int64: inputs.int64,
     };
-    match group.emit(name,tile,subgroups) {
+    match group.emit(name, tile, subgroups) {
         Ok(result) => return Ok(result),
         Err(simd::Status::Other) => {}
         Err(simd::Status::Missing) => {
             inputs.plain(operand(0));
             return Ok(None);
         }
-        Err(simd::Status::Scratch) => return Err(b"too many 32-wide SIMD-group operations (threadgroup memory for their lanes)".to_vec()),
-        Err(simd::Status::Divergent) => return Err([original, b" in control flow that not every thread of the threadgroup takes: 32-wide SIMD-groups (a tile function's) are emulated with threadgroup barriers"].concat()),
-        Err(simd::Status::Barrier) => return Err(b"simdgroup_barrier in control flow that not every thread of the threadgroup takes (32-wide SIMD-groups of a tile function)".to_vec()),
-        Err(simd::Status::Unsupported) => return Err([name,b" with 32-wide SIMD-groups (a tile function's) is not supported"].concat()),
-        #[cfg(feature="comparison")]
-        Err(simd::Status::Handled) => unreachable!(),
+        Err(simd::Status::Scratch) => {
+            return Err(
+                b"too many 32-wide SIMD-group operations (threadgroup memory for their lanes)"
+                    .to_vec(),
+            );
+        }
+        Err(simd::Status::Divergent) => {
+            return Err([original,
+                b" in control flow that not every thread of the threadgroup takes: 32-wide SIMD-groups \
+                  (a tile function's) are emulated with threadgroup barriers"].concat());
+        }
+        Err(simd::Status::Barrier) => {
+            return Err(b"simdgroup_barrier in control flow that not every thread of the threadgroup takes \
+                        (32-wide SIMD-groups of a tile function)".to_vec());
+        }
+        Err(simd::Status::Unsupported) => {
+            return Err([
+                name,
+                b" with 32-wide SIMD-groups (a tile function's) is not supported",
+            ]
+            .concat());
+        }
     }
     if name == b"air.discard_fragment" {
         b.demote();

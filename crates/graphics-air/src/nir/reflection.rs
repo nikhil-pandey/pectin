@@ -3,8 +3,12 @@
 use super::{Builder, Def, texture::Texel};
 use crate::llvm::{Value, ir::wide_shape};
 
+mod arithmetic;
 mod imageblock;
+mod simd;
+pub(crate) use arithmetic::compare as compare_arithmetic;
 pub(crate) use imageblock::compare as compare_imageblock;
+pub(crate) use simd::compare as compare_simd;
 
 fn undef<'a>(b: Builder<'a>, value: Value<'_>) -> Def<'a> {
     let (ok, width, bits, _) = wide_shape(value);
@@ -43,9 +47,6 @@ fn image_store<'a>(
     // into a single instruction and does not retain the source array.
     unsafe { pectin_test_image_store(b, src.as_ptr(), slot, dim, array, format, kind) };
 }
-
-mod arithmetic;
-pub(crate) use arithmetic::compare as compare_arithmetic;
 
 // AIR call errors use an optional, byte-limited callee substitution.
 fn diagnostic(template: &[u8], name: &[u8]) -> std::vec::Vec<u8> {

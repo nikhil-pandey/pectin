@@ -239,6 +239,8 @@ rust_static_library(
         "src/nir/reflection.rs",
         "src/nir/reflection/arithmetic.rs",
         "src/nir/reflection/imageblock.rs",
+        "src/nir/reflection/simd.rs",
+        "src/nir/reflection/simd/tile.rs",
     ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_air_comparison",

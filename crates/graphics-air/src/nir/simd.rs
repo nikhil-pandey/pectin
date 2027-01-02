@@ -1,19 +1,9 @@
 //! Subgroup builders and the tile publication cache used during call emission.
 
 use super::{Builder, Def, Pred};
-#[cfg(feature = "comparison")]
-use crate::air2nir::simd::{self, Status};
-#[cfg(feature = "comparison")]
-use crate::llvm::Value;
 use crate::llvm::ir::flow::Block;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of, size_of};
-#[cfg(feature = "comparison")]
-use core::{
-    ffi::{CStr, c_char},
-    ptr::null_mut,
-    slice,
-};
 
 // Indices into reduction_ops in air_math_abi.c, independent of Mesa's
 // generated opcode numbering.
@@ -145,26 +135,12 @@ impl State {
     }
 }
 
-#[cfg(feature = "comparison")]
-#[repr(C)]
-struct Output {
-    value: *mut c_void,
-    status: Status,
-    has_subgroups: bool,
-}
-
 const _: () = {
     assert!(size_of::<Publication>() == 16 && align_of::<Publication>() == 8);
     assert!(offset_of!(Publication, offset) == 8 && offset_of!(Publication, is_float) == 12);
     assert!(size_of::<State>() == 272 && align_of::<State>() == 8);
     assert!(offset_of!(State, scratch) == 8 && offset_of!(State, count) == 12);
     assert!(offset_of!(State, published) == 16);
-};
-
-#[cfg(feature = "comparison")]
-const _: () = {
-    assert!(size_of::<Output>() == 16 && align_of::<Output>() == 8);
-    assert!(offset_of!(Output, status) == 8 && offset_of!(Output, has_subgroups) == 12);
 };
 
 pub(super) type SameBlock<'a> = unsafe extern "C" fn(*mut c_void, Block<'a>, Def<'a>) -> bool;
@@ -188,6 +164,21 @@ impl State {
             scratch,
             ..Self::default()
         }
+    }
+
+    pub(super) fn fixture_publications(
+        &self,
+        args: &[Def<'_>],
+    ) -> std::vec::Vec<(u32, bool, [bool; 4])> {
+        self.published[..self.count as usize]
+            .iter()
+            .map(|p| {
+                let aliases = core::array::from_fn(|i| {
+                    p.def == args.get(i).map_or(core::ptr::null_mut(), |arg| arg.0)
+                });
+                (p.offset, p.is_float, aliases)
+            })
+            .collect()
     }
 
     pub(super) fn scratch_bytes(&self) -> u32 {
@@ -235,62 +226,4 @@ impl<'a> Tile<'a, '_> {
             Blocks::Fixture(b, mapped) => mapped.contains(&Some(block)) && b.in_entry(value),
         }
     }
-}
-
-/// # Safety
-/// Supply a live LLVM call and immutable module, its normalized C name,
-/// an exclusive builder and the first min(count, 4) definition slots in
-/// that shader. A non-null tile state must be zero-initialized at shader
-/// creation and exclusively borrowed here. Its block map and synchronous
-/// lookup must belong to the same translation.
-// SAFETY: Sole definition of mf_air_simd_call in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_simd_call<'a>(
-    b: Builder<'a>,
-    value: Value<'a>,
-    name: *const c_char,
-    args: *const Def<'a>,
-    count: u32,
-    int64: bool,
-    tile: *mut State,
-    blocks: *mut c_void,
-    same_block: SameBlock<'a>,
-) -> Output {
-    let mut output = Output {
-        value: null_mut(),
-        status: Status::Other,
-        has_subgroups: false,
-    };
-    // SAFETY: The caller keeps the normalized name and four aligned
-    // argument slots alive throughout this call, including for count zero.
-    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    // SAFETY: The indicated prefix of the caller's array is initialized.
-    let args = unsafe { slice::from_raw_parts(args, count.min(4) as usize) };
-    if args.iter().any(|d| d.0.is_null()) {
-        return output;
-    }
-    let Some(inst) = value.instruction() else {
-        return output;
-    };
-    // SAFETY: Only the tile path supplies its exclusive, initialized state.
-    let tile = unsafe { tile.as_mut() }.map(|state| Tile {
-        state,
-        blocks: Blocks::Native(blocks, same_block),
-    });
-    let call = simd::Call {
-        b,
-        inst,
-        args,
-        count,
-        int64,
-    };
-    output.status = match call.emit(name, tile, &mut output.has_subgroups) {
-        Ok(result) => {
-            output.value = result.map_or(null_mut(), |d| d.0);
-            Status::Handled
-        }
-        Err(status) => status,
-    };
-    output
 }
