@@ -7,6 +7,7 @@ use crate::link::session::{Action, Finish, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use core::mem::{MaybeUninit, offset_of};
+use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::Mapping;
 #[cfg(not(target_os = "none"))]
@@ -21,7 +22,7 @@ struct LinkIo {
     packet: *const Mapping,
     dma: *const Mapping,
     clock: *const Mapping,
-    generation: extern "C" fn() -> u32,
+    generation: *mut u32,
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     restore_timeout: extern "C" fn(u32),
@@ -30,6 +31,7 @@ struct LinkIo {
 }
 
 const _: () = {
+    assert!(size_of::<AtomicU32>() == 4 && align_of::<AtomicU32>() == 4);
     assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
@@ -86,7 +88,9 @@ impl LinkIo {
 
 impl Registers for LinkIo {
     fn generation(&self) -> u32 {
-        (self.generation)()
+        // SAFETY: The owner supplies its aligned, initialized sink state for
+        // the lifetime of LinkIo. Concurrent accesses to it are 32-bit atomics.
+        unsafe { AtomicU32::from_ptr(self.generation) }.load(Ordering::Acquire)
     }
 
     fn valid(&self, bank: Bank) -> bool {

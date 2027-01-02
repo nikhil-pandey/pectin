@@ -74,7 +74,7 @@ bool same_stream_link() noexcept {
 
 constexpr LinkIo link_io{
     &g_hdmi.mapping(), &g_mai.mapping(), &g_phy.mapping(), &g_rm.mapping(),
-    &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), current_generation,
+    &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
     [](uint32_t status) noexcept {
@@ -128,7 +128,7 @@ void invalidate_link() noexcept {
 }
 
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept {
-    uint32_t previous = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
+    uint32_t previous = current_generation();
     if ((previous & kSinkReady) == 0) return; // No audio sink was captured at boot.
     if (port != g_sink_port || !edid || length == 0 || length > sizeof(g_boot_edid)) {
         invalidate_link();
@@ -144,7 +144,7 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
             return;
         }
         invalidate_link();
-        previous = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
+        previous = current_generation();
         g_sink_rates = rates;
         mem_copy(g_boot_edid, edid, length);
         g_boot_edid_length = length;
@@ -232,7 +232,7 @@ static bool describe_ring() noexcept {
 }
 
 bool prepare() noexcept {
-    if (!sink_ready(__atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE))) return false;
+    if (!sink_ready(current_generation())) return false;
     uint32_t dma_request = 0;
     g_controller_compatible = bootdev::hdmi_audio_route(g_sink_port, dma_request);
     if (!g_controller_compatible) {
@@ -275,14 +275,14 @@ static bool finish_locked(Action action) noexcept {
 
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
-    const uint32_t state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
+    const uint32_t state = current_generation();
     return lock && pectin_audio_offered_rates(&link_io, state, &g_sink_rates, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
-    const uint32_t sink_state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
+    const uint32_t sink_state = current_generation();
     const StartRequest request{sink_state, g_hvs_version, kPorts[g_sink_port].clock_gate, g_dma_config,
                                format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);

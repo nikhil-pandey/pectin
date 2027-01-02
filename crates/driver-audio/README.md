@@ -14,7 +14,9 @@ again. An interrupt can have published a newer time. A link change stops the str
 unchanged position times out after 64 ms.
 
 The [link reader](src/link.rs) guards each register read and confirms the sink generation before publishing
-a snapshot. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the
+a snapshot. As in `drivers/audio/hdmi_audio_bcm2712.cpp` at `fac3ac6c`, each check acquires the same
+32-bit state published by the hot-plug handler. The driver lends the address of that static word for
+direct atomic reads. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the
 MAI settings, HDMI InfoFrame and IEC status for a supported stream. Rust also selects the DMA request for
 the chip revision. Startup requires a generation match after all eleven writes. Shutdown counts both stores
 even if a notification arrives immediately after the second one. The

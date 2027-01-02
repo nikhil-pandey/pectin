@@ -23,7 +23,8 @@ struct LinkIo {
     // The driver lends IoMapping records. The host fixture lends ScriptedMapping records.
     const void *hdmi, *mai, *phy, *rate;
     const void *packet, *dma, *clock;
-    uint32_t (*generation)() noexcept;
+    // Aligned sink state, accessed atomically throughout each call.
+    uint32_t *generation;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     void (*restore_timeout)(uint32_t) noexcept;
@@ -35,6 +36,7 @@ struct Running {
     uint32_t state, rm, vco, gate_mask;
 };
 
+static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
 static_assert(sizeof(LinkIo) == 104 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
 static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
