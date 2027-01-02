@@ -12,7 +12,7 @@ use core::slice;
 use crate::memory::{self, Arena, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS};
 use crate::performance::{self, BusyTime, ClientUsage, Clients, Utilization};
 use crate::queue::{self, Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Work};
-use crate::recovery::{self, MappingChanges, Overflow, Reserve};
+use crate::recovery::{self, MappingChanges, Overflow, Readiness, Recovery, Reserve, Retirement};
 use crate::submission::{
     self, CachePlan, Commands, DisplayMapping, Handles, Job, Mapping, ScreenBuffer, SyncSpan,
 };
@@ -96,10 +96,16 @@ const _: () = {
     assert!(size_of::<Outcome>() == 1 && size_of::<queue::Result>() == 2);
     assert!(align_of::<queue::Result>() == 1 && offset_of!(queue::Result, fault) == 1);
     assert!(size_of::<MappingChanges>() == 1 && align_of::<MappingChanges>() == 1);
+    assert!(size_of::<Readiness>() == 1);
+    assert!(size_of::<Recovery>() == 32 && align_of::<Recovery>() == 8);
+    assert!(offset_of!(Recovery, unavailable) == 0 && offset_of!(Recovery, last_attempt) == 8);
+    assert!(offset_of!(Recovery, completed) == 16 && offset_of!(Recovery, failed) == 24);
     assert!(size_of::<Reserve>() == 12 && align_of::<Reserve>() == 4);
     assert!(offset_of!(Reserve, address) == 4 && offset_of!(Reserve, bytes) == 8);
     assert!(size_of::<Overflow>() == 24 && align_of::<Overflow>() == 4);
     assert!(offset_of!(Overflow, count) == 16 && offset_of!(Overflow, borrowed) == 20);
+    assert!(size_of::<Retirement>() == 8 && align_of::<Retirement>() == 4);
+    assert!(offset_of!(Retirement, release) == 0 && offset_of!(Retirement, retained) == 4);
     assert!(size_of::<Commands>() == 28 && align_of::<Commands>() == 4);
     assert!(offset_of!(Commands, bin_end) == 4 && offset_of!(Commands, render) == 8);
     assert!(offset_of!(Commands, render_end) == 12 && offset_of!(Commands, tiles) == 16);
@@ -395,16 +401,62 @@ pub unsafe extern "C" fn pectin_gpu_finish_writes(
     })
 }
 
-// SAFETY: Native code snapshots both microsecond timestamps by value.
+/// # Safety
+/// Hold the hardware lock and supply the live atomic recovery record and
+/// a synchronous, non-throwing microsecond clock.
+// SAFETY: hw_usable_locked retains the driver state throughout the call.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpu_retry_due(now: u64, last_attempt: u64) -> bool {
-    recovery::retry_due(now, last_attempt)
+unsafe extern "C" fn pectin_gpu_readiness(
+    state: &Recovery,
+    clock: unsafe extern "C" fn() -> u64,
+) -> Readiness {
+    state.readiness(|| {
+        // SAFETY: The uptime KPI stays available while the engine is blocked.
+        unsafe { clock() }
+    })
+}
+
+/// # Safety
+/// Under the hardware lock, supply the same atomic records as readiness and
+/// sync_mappings, the actual SMS reset result, and synchronous non-throwing
+/// callbacks. On success the core, hub and scratch page must be mapped.
+/// The freestanding BCM2712 driver runs on Cortex-A76 with FEAT_LSE.
+// SAFETY: reset_after_fault_locked keeps the mappings and driver state live.
+#[cfg_attr(
+    all(target_arch = "aarch64", target_os = "none"),
+    target_feature(enable = "lse")
+)]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_recover(
+    state: &Recovery,
+    reset: bool,
+    changes: &MappingChanges,
+    program: unsafe extern "C" fn(),
+    flush: unsafe extern "C" fn() -> bool,
+    clock: unsafe extern "C" fn() -> u64,
+) -> bool {
+    state.finish(
+        reset,
+        changes,
+        || {
+            // SAFETY: Only a completed SMS reset permits register access.
+            unsafe { program() }
+        },
+        || {
+            // SAFETY: The MMU has just been programmed under the same lock.
+            unsafe { flush() }
+        },
+        || {
+            // SAFETY: Uptime remains available on either reset outcome.
+            unsafe { clock() }
+        },
+    )
 }
 
 /// # Safety
 /// Supply disjoint initialized overflow and reserve records exclusively
 /// under the hardware lock for the duration of this call.
-// SAFETY: recovery.hpp pairs the current job's record and the shared reserve.
+// SAFETY: use_tile_reserve pairs the current job's record and the shared reserve.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_gpu_borrow_tiles(
     overflow: &mut Overflow,
@@ -414,15 +466,15 @@ pub unsafe extern "C" fn pectin_gpu_borrow_tiles(
 }
 
 /// # Safety
-/// Same as borrow_tiles. The caller may free the reported handles only once
-/// the device is idle, after both borrows end.
+/// Same as borrow_tiles. Report the actual device idle state. Only the
+/// release prefix can be freed, after both borrows end.
 // SAFETY: Native release runs only on confirmed idle, after this call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_gpu_retire_tiles(
     overflow: &mut Overflow,
     pool: &mut Reserve,
     idle: bool,
-) -> u32 {
+) -> Retirement {
     overflow.retire(pool, idle)
 }
 

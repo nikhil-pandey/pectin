@@ -4,7 +4,6 @@ exports_files(
     [
         "completion.hpp",
         "conversion.hpp",
-        "recovery.hpp",
         "service_class.hpp",
         "submission.hpp",
         "v3d71_hw.hpp",

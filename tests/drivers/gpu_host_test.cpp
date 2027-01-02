@@ -1,4 +1,3 @@
-#include "recovery.hpp"
 #include "submission.hpp"
 #include "conversion.hpp"
 #include "../../crates/driver-gpu/native/memory.hpp"
@@ -183,72 +182,6 @@ static_assert(larger.owns(4) && !larger.owns(1));
 static_assert(replaced.owns(5) && back.owns(2));
 }
 
-static void recovery() {
-    using namespace pectin::v3d;
-    struct Sms {
-        unsigned port, command, reads;
-        bool stalled;
-        void wr32(unsigned offset, unsigned value) {
-            port = offset;
-            command = value;
-            reads = 0;
-        }
-        unsigned rd32(unsigned offset) {
-            assert(port == offset);
-            ++reads;
-            if (stalled || reads == 1) return 0xfa;
-            return reads == 2 ? 0xfb : 0xf0;
-        }
-    } sms{};
-    unsigned waits = 0;
-    auto delay = [&](unsigned us) { assert(us == 1); ++waits; };
-    assert(transition(sms, Transition::Power, delay));
-    assert(sms.port == 0x400 && sms.command == (1u << 29) && waits == 2);
-    Recovery state{};
-    unsigned attempts = 0, restores = 0;
-    bool mmu = false;
-    uint64_t now = 15;
-    auto clock = [&] { return now; };
-    auto reset = [&] { ++attempts; return transition(sms, Transition::Reset, delay); };
-    auto restore = [&] { ++restores; return mmu; };
-    auto retry = [&] { return state.attempt(reset, restore, clock); };
-    assert(state.ready(clock, retry) && !attempts);
-    sms.stalled = true;
-    assert(!retry() && state.blocked() && !restores);
-    assert(sms.port == 0 && sms.command == 4 && waits == 100002);
-    sms.stalled = false;
-    now += 999999;
-    assert(!state.ready(clock, retry) && attempts == 1);
-    ++now;
-    assert(!state.ready(clock, retry) && restores == 1 && state.failed == 2);
-    mmu = true;
-    assert(!state.ready(clock, retry) && attempts == 2);
-    now += 1000000;
-    assert(state.ready(clock, retry) && !state.blocked() && state.completed == 1);
-    assert(state.ready(clock, retry) && attempts == 3 && restores == 2);
-
-    TileReserve pool{};
-    TileOverflow first{}, second{};
-    assert(!first.borrow(pool));
-    pool.address = 4096;
-    pool.bytes = TileOverflow::chunk;
-    assert(first.borrow(pool) && !first.borrow(pool) && !second.borrow(pool));
-    unsigned freed = 0;
-    auto release = [&](const uint32_t *ids, unsigned n) {
-        assert(n == TileOverflow::limit);
-        for (unsigned i = 0; i < n; ++i) assert(ids[i] == 10 + i);
-        freed += n;
-    };
-    for (unsigned i = 0; i < TileOverflow::limit; ++i) first.handles[first.count++] = 10 + i;
-    assert(first.regions() == 5 && !first.retire(pool, true, release));
-    assert(!first.regions() && freed == 4 && second.borrow(pool));
-    assert(!first.retire(pool, true, release) && !first.borrow(pool));
-    second.handles[second.count++] = 82;
-    assert(second.retire(pool, false, release) == 1 && !second.regions());
-    assert(!second.retire(pool, true, release) && freed == 4);
-    assert(pool.state == TileReserve::State::Quarantined && !first.borrow(pool));
-}
-
 static void converted_sources() {
     using namespace pectin::v3d;
     static_assert(needs_conversion(kScanoutRgbaHalf));
@@ -276,8 +209,7 @@ static void converted_sources() {
 
 int main() {
     converted_sources();
-    recovery();
     jobs();
     addresses();
-    puts("PASS GPU reset, tile retirement, job replies, display mappings, page reuse and job layouts");
+    puts("PASS GPU job replies, display mappings, page reuse and job layouts");
 }

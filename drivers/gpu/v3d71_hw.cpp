@@ -4,7 +4,7 @@
 #include "../../crates/driver-gpu/native/submission.hpp"
 #include "conversion.hpp"
 #include "../../crates/driver-gpu/native/memory.hpp"
-#include "recovery.hpp"
+#include "../../crates/driver-gpu/native/recovery.hpp"
 #include "platform.hpp"
 #include "vc_mailbox.hpp"
 #include "uart_log.hpp"
@@ -615,7 +615,7 @@ void setup_irqs() noexcept {
 
 /* Program the hub/core interrupt state and the GPU MMU. The page table itself lives in RAM
  * and survives a V3D reset, so this is all that recovery needs to redo. */
-bool program_mmu_and_irqs() noexcept {
+void program_mmu_and_irqs() noexcept {
     // Reads just past a buffer return 0, as on Apple's GPUs. A failed job may have written here.
     auto *scratch = reinterpret_cast<volatile uint32_t *>(g.scratch_map.raw());
     for (uint32_t i = 0; i < kGpuPageBytes / 4; ++i) scratch[i] = 0u;
@@ -630,18 +630,19 @@ bool program_mmu_and_irqs() noexcept {
                             kMmuCtlWrvInt | kMmuCtlCapAbort | kMmuCtlCapInt);
     g.hub.wr32(kMmuIllegalAddr, static_cast<uint32_t>(kV3dScratchPhys >> 12) | kMmuIllegalEnable);
     g.hub.wr32(kMmucControl, kMmucEnable);
-    return pectin_gpu_sync_mappings(&g.mappings, true, mmu_flush_all);
 }
 
 bool reset_after_fault_locked() noexcept {
-    const bool ok = g.recovery.attempt([] { return transition(g.sms, Transition::Reset, udelay); },
-                                       program_mmu_and_irqs, now_usec);
+    const bool reset = transition(g.sms, Transition::Reset, udelay);
+    const bool ok = pectin_gpu_recover(&g.recovery, reset, &g.mappings, program_mmu_and_irqs,
+                                       mmu_flush_all, now_usec);
     vlog("[pectin:gpu] recovery %s\n", ok ? "complete" : "blocked");
     return ok;
 }
 
 inline bool hw_usable_locked() noexcept {
-    return g.recovery.ready(now_usec, reset_after_fault_locked);
+    const auto status = pectin_gpu_readiness(&g.recovery, now_usec);
+    return status == Readiness::Ready || (status == Readiness::Retry && reset_after_fault_locked());
 }
 
 // Only flush between jobs or at a tile allocation stall. Flushing a
@@ -979,7 +980,7 @@ struct BclExecState {
 };
 
 bool use_tile_reserve(BclExecState &job) noexcept {
-    if (!job.overflow.borrow(g.tiles)) return false;
+    if (!pectin_gpu_borrow_tiles(&job.overflow, &g.tiles)) return false;
     g.core0.wr32(kPtbBpoa, g.tiles.address);
     g.core0.wr32(kPtbBpos, g.tiles.bytes);
     return true;
@@ -1105,12 +1106,13 @@ bool finish_bcl_hw(const ClJobReq &req, BclExecState &st) noexcept {
 }
 
 void retire_tiles(BclExecState &job, bool idle) noexcept {
-    const auto retained = job.overflow.retire(g.tiles, idle, [](const uint32_t *handles, unsigned n) {
+    const auto retired = pectin_gpu_retire_tiles(&job.overflow, &g.tiles, idle);
+    if (retired.release) {
         kpi_IOLockLock(g.lock);
-        for (unsigned i = 0; i < n; ++i) destroy_bo_locked(handles[i]);
+        for (unsigned i = 0; i < retired.release; ++i) destroy_bo_locked(job.overflow.handles[i]);
         kpi_IOLockUnlock(g.lock);
-    });
-    if (retained) vlog("[pectin:gpu] retained %u tile allocations after failed reset\n", retained);
+    }
+    if (retired.retained) vlog("[pectin:gpu] retained %u tile allocations after failed reset\n", retired.retained);
 }
 
 bool submit_cl_locked(const ClJobReq &req, uint64_t *elapsed_us) noexcept {
@@ -1256,7 +1258,8 @@ bool init() noexcept {
     for (uint32_t i = 0; i < kV3dPtEntries; ++i) g.pt[i] = 0u;
     __asm__ volatile("dsb sy" ::: "memory");
 
-    if (!program_mmu_and_irqs()) return false;
+    program_mmu_and_irqs();
+    if (!pectin_gpu_sync_mappings(&g.mappings, true, mmu_flush_all)) return false;
 
     int d4_arg = 1;
     (void)kpi_PE_parse_boot_argn("pi5_v3d_d4", &d4_arg, sizeof(d4_arg));

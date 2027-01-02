@@ -10,7 +10,8 @@ use crate::queue::{
     Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Overlap, Work, disjoint, room,
 };
 use crate::recovery::{
-    MappingChanges, Overflow, Reserve, State, finish_writes, retry_due, transition,
+    MappingChanges, Overflow, Readiness, Recovery, Reserve, State, finish_writes, retry_due,
+    transition,
 };
 use crate::submission::Commands;
 
@@ -373,13 +374,21 @@ fn coherency() {
 
 #[test]
 fn recovery() {
+    use core::cell::Cell;
+    use core::sync::atomic::Ordering;
+
     let mut waits = 0;
     let attempt = |offset, command, stalled: bool, waits: &mut u32| {
+        let issued = Cell::new(None);
         let mut reads = 0;
         transition(
             offset,
-            |reg, value| assert_eq!((reg, value), (offset, command)),
+            |reg, value| {
+                assert_eq!((reg, value), (offset, command));
+                issued.set(Some((reg, value)));
+            },
             |reg| {
+                assert_eq!(issued.get(), Some((reg, command)));
                 assert_eq!(reg, offset);
                 reads += 1;
                 if stalled || reads == 1 {
@@ -398,21 +407,57 @@ fn recovery() {
     };
     assert!(attempt(0x400, 1 << 29, false, &mut waits));
     assert_eq!(waits, 2);
-    assert!(!attempt(0, 4, true, &mut waits));
-    assert_eq!(waits, 100_002);
 
+    // Preserve the attempt and restore counts from gpu_host_test.cpp at 77bd9176.
+    let state = Recovery::default();
+    let changes = MappingChanges::default();
+    let attempts = Cell::new(0);
+    let restores = Cell::new(0);
+    let retry = |now, stalled, mmu, waits: &mut u32| {
+        attempts.set(attempts.get() + 1);
+        let reset = attempt(0, 4, stalled, waits);
+        assert_ne!(reset, stalled);
+        state.finish(
+            reset,
+            &changes,
+            || restores.set(restores.get() + 1),
+            || mmu,
+            || now,
+        )
+    };
+    let ready = |now, mmu, waits: &mut u32| match state.readiness(|| now) {
+        Readiness::Ready => true,
+        Readiness::Blocked => false,
+        Readiness::Retry => retry(now, false, mmu, waits),
+    };
     let mut now = 15;
+    assert!(ready(now, false, &mut waits));
+    assert_eq!(attempts.get(), 0);
+    assert!(!retry(now, true, false, &mut waits));
+    assert!(state.unavailable.load(Ordering::Acquire));
+    assert_eq!(restores.get(), 0);
+    assert_eq!(waits, 100_002);
     let stalled = now;
     now += 999_999;
     assert!(!retry_due(now, stalled));
+    assert!(!ready(now, false, &mut waits));
+    assert_eq!(attempts.get(), 1);
     now += 1;
     assert!(retry_due(now, stalled));
-    assert!(attempt(0, 4, false, &mut waits));
+    assert!(!ready(now, false, &mut waits));
+    assert_eq!(restores.get(), 1);
+    assert_eq!(state.failed.load(Ordering::Relaxed), 2);
     let failed_restore = now;
     assert!(!retry_due(now, failed_restore));
+    assert!(!ready(now, true, &mut waits));
+    assert_eq!(attempts.get(), 2);
     now += 1_000_000;
     assert!(retry_due(now, failed_restore));
-    assert!(attempt(0, 4, false, &mut waits));
+    assert!(ready(now, true, &mut waits));
+    assert!(!state.unavailable.load(Ordering::Acquire));
+    assert_eq!(state.completed.load(Ordering::Relaxed), 1);
+    assert!(ready(now, true, &mut waits));
+    assert_eq!((attempts.get(), restores.get()), (3, 2));
 }
 
 #[test]
@@ -437,17 +482,28 @@ fn tile_retirement() {
     first.handles = [10, 11, 12, 13];
     first.count = 4;
     assert_eq!(first.count + u32::from(first.borrowed), 5);
-    // Rust returns a count. Only the native caller releases idle handles.
-    assert_eq!(first.retire(&mut pool, true), 4);
+    let retire = |job: &mut Overflow, pool: &mut Reserve, idle, freed: &mut u32| {
+        let retired = job.retire(pool, idle);
+        if retired.release != 0 {
+            assert_eq!(retired.release, 4);
+            assert_eq!(job.handles, [10, 11, 12, 13]);
+            *freed += retired.release;
+        }
+        retired.retained
+    };
+    let mut freed = 0;
+    assert_eq!(retire(&mut first, &mut pool, true, &mut freed), 0);
+    assert_eq!(freed, 4);
     assert_eq!(first.handles, [10, 11, 12, 13]);
     assert!(first.count == 0 && !first.borrowed);
     assert!(second.borrow(&mut pool));
-    assert_eq!(first.retire(&mut pool, true), 0);
+    assert_eq!(retire(&mut first, &mut pool, true, &mut freed), 0);
     assert!(!first.borrow(&mut pool));
     second.handles[0] = 82;
     second.count = 1;
-    assert_eq!(second.retire(&mut pool, false), 1);
+    assert_eq!(retire(&mut second, &mut pool, false, &mut freed), 1);
     assert!(second.count == 0 && !second.borrowed);
-    assert_eq!(second.retire(&mut pool, true), 0);
+    assert_eq!(retire(&mut second, &mut pool, true, &mut freed), 0);
+    assert_eq!(freed, 4);
     assert!(pool.state == State::Quarantined && !first.borrow(&mut pool));
 }

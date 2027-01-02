@@ -5,8 +5,50 @@
 namespace pectin::v3d {
 
 enum class Transition : uint32_t { Power = 0x400, Reset = 0 };
-struct TileReserve;
-struct TileOverflow;
+
+// Reset and retry decisions are serialized by hw_lock. Buffer teardown
+// checks blocked() independently under the BO table lock.
+struct Recovery {
+    bool unavailable;
+    uint64_t lastAttempt;
+    uint64_t completed, failed;
+
+    bool blocked() const noexcept {
+        return __atomic_load_n(&unavailable, __ATOMIC_ACQUIRE);
+    }
+};
+static_assert(sizeof(Recovery) == 32 && alignof(Recovery) == 8);
+static_assert(offsetof(Recovery, unavailable) == 0 && offsetof(Recovery, lastAttempt) == 8);
+static_assert(offsetof(Recovery, completed) == 16 && offsetof(Recovery, failed) == 24);
+enum class Readiness : uint8_t { Ready, Blocked, Retry };
+
+// The binner can consume one preallocated region and up to four temporary
+// allocations. A job owns these through rendering, even across a queue handoff.
+struct TileReserve {
+    enum class State : uint8_t { Free, InUse, Quarantined };
+    State state;
+    uint32_t address, bytes;
+};
+
+struct TileOverflow {
+    static constexpr unsigned limit = 4;
+    static constexpr unsigned chunk = 2 * 1024 * 1024;
+    uint32_t handles[limit];
+    unsigned count;
+    bool borrowed;
+
+    unsigned regions() const noexcept { return count + unsigned(borrowed); }
+};
+
+struct TileRetirement {
+    uint32_t release, retained;
+};
+static_assert(sizeof(TileRetirement) == 8 && alignof(TileRetirement) == 4);
+static_assert(offsetof(TileRetirement, release) == 0 && offsetof(TileRetirement, retained) == 4);
+static_assert(sizeof(TileReserve) == 12 && alignof(TileReserve) == 4);
+static_assert(offsetof(TileReserve, address) == 4 && offsetof(TileReserve, bytes) == 8);
+static_assert(sizeof(TileOverflow) == 24 && alignof(TileOverflow) == 4);
+static_assert(offsetof(TileOverflow, count) == 16 && offsetof(TileOverflow, borrowed) == 20);
 
 // Zero-initialized in the V3D state. Rust owns every atomic access.
 struct MappingChanges {
@@ -23,9 +65,11 @@ bool pectin_gpu_transition(uint32_t offset, void *context,
                            uint32_t (*read)(void *, uint32_t) noexcept,
                            void (*delay)(void *, uint32_t) noexcept) noexcept;
 bool pectin_gpu_finish_writes(void *context, bool (*command)(void *, uint32_t, uint32_t) noexcept) noexcept;
-bool pectin_gpu_retry_due(uint64_t now, uint64_t lastAttempt) noexcept;
+Readiness pectin_gpu_readiness(const Recovery *, uint64_t (*clock)() noexcept) noexcept;
+bool pectin_gpu_recover(Recovery *, bool reset, MappingChanges *, void (*program)() noexcept,
+                        bool (*flush)() noexcept, uint64_t (*clock)() noexcept) noexcept;
 bool pectin_gpu_borrow_tiles(TileOverflow *, TileReserve *) noexcept;
-uint32_t pectin_gpu_retire_tiles(TileOverflow *, TileReserve *, bool idle) noexcept;
+TileRetirement pectin_gpu_retire_tiles(TileOverflow *, TileReserve *, bool idle) noexcept;
 }
 
 // The hardware lock protects the register mapping during recovery. During

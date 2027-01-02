@@ -21,6 +21,14 @@ claims the flag with an acquire-release exchange before a flush. A failed flush 
 and an edit made while the flush runs remains pending. The freestanding exchange uses the existing
 Cortex-A76 LSE instruction. The native driver still owns MMU register access and timeout logging.
 
+After an SMS reset, [recovery](src/recovery.rs) restores the MMU and interrupt registers only if
+the reset completed. It forces a flush, timestamps the attempt, publishes availability and increments
+the corresponding counter. A failed attempt blocks teardown and defers the next retry for one second.
+The hardware lock covers the attempt. Buffer teardown reads the same atomic flag under the buffer lock.
+Retirement returns the number of idle tile handles to release or the number to retain after a failed
+reset. An unconfirmed reset also quarantines the borrowed reserve. The [host cases](src/tests.rs)
+preserve the retry sequence and tile handles from `gpu_host_test.cpp` at `77bd9176`.
+
 For queued jobs that request cache synchronization, the worker snapshots the pinned mappings into its existing
 24-byte span slots under the lock. [Rust](src/submission.rs) compacts the array in submission order and returns
 the skipped operation and byte counts. Only a retained span suppresses a later alias. A skipped mapping still
