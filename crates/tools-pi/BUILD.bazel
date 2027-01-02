@@ -1,0 +1,74 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+
+APPLE_SILICON = [
+    "@platforms//cpu:aarch64",
+    "@platforms//os:macos",
+]
+
+rust_binary(
+    name = "raw-read",
+    srcs = [
+        "src/raw_read.rs",
+        "src/raw_read/native.rs",
+    ],
+    crate_root = "src/raw_read.rs",
+    edition = "2024",
+    rustc_flags = ["-Copt-level=2"],
+    target_compatible_with = APPLE_SILICON,
+)
+
+rust_binary(
+    name = "nvme-smart",
+    srcs = [
+        "src/iokit.rs",
+        "src/nvme_smart.rs",
+        "src/nvme_smart/native.rs",
+        "src/nvme_smart/report.rs",
+    ],
+    crate_root = "src/nvme_smart.rs",
+    edition = "2024",
+    rustc_flags = ["-Copt-level=2"],
+    target_compatible_with = APPLE_SILICON,
+)
+
+rust_binary(
+    name = "header-io",
+    srcs = [
+        "src/header_io.rs",
+        "src/header_io/native.rs",
+        "src/header_io/probe.rs",
+        "src/header_io/uart.rs",
+        "src/iokit.rs",
+    ],
+    crate_root = "src/header_io.rs",
+    edition = "2024",
+    rustc_flags = ["-Copt-level=2"],
+    target_compatible_with = APPLE_SILICON,
+)
+
+PROBES = [
+    ":header-io",
+    ":nvme-smart",
+    ":raw-read",
+]
+
+rust_clippy_test(
+    name = "clippy",
+    target_compatible_with = APPLE_SILICON,
+    targets = PROBES,
+)
+
+rustfmt_test(
+    name = "rustfmt",
+    target_compatible_with = APPLE_SILICON,
+    targets = PROBES,
+)
+
+test_suite(
+    name = "tests",
+    tests = [
+        ":clippy",
+        ":rustfmt",
+    ],
+)

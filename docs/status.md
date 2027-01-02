@@ -71,7 +71,7 @@ Sign in, then lock the screen with **Apple menu → Lock Screen** (Control-Comma
 
 ## Compute Module 5 with NVMe
 
-The CM5 booted from a SanDisk SSD Plus 250 GB A3N on the CM5 IO Board. NVMe controllers must accept 4 KiB memory pages. System Information reported S.M.A.R.T. status as Verified. Stats 3.1.4 displayed temperature, health and lifetime counters. See the [NVMe health check](../tests/pi/nvme_smart.c).
+The CM5 booted from a SanDisk SSD Plus 250 GB A3N on the CM5 IO Board. NVMe controllers must accept 4 KiB memory pages. System Information reported S.M.A.R.T. status as Verified. Stats 3.1.4 displayed temperature, health and lifetime counters. See the [NVMe health check](../crates/tools-pi/src/nvme_smart/report.rs).
 
 On a Pi 5 with a Phison E13 (PS5013) on a PCIe HAT, sequential 1 GiB writes ran at about 30 MB/s at both Gen 2 and Gen 3 x1. The driver mapped the whole request buffer, up to 64 MiB, before every NVMe command. Mapping it once per request raised writes to 391 MB/s at Gen 3 x1, with file reads at 464 MB/s and raw reads at 590 MB/s. A SHA-256 round trip of 512 MiB of random data matched.
 

@@ -108,10 +108,13 @@ Replace **Pending** with a linked result and date. Split a row when only some op
 
 ### Sessions requiring another setup
 
+Build the [storage and expansion header diagnostics](../../crates/tools-pi/README.md) on the Mac and copy the
+commands to the Pi for the corresponding session.
+
 | Setup and migration phases | Check and evidence | Result |
 | --- | --- | --- |
-| SD and NVMe drives · 14, 15, 17, 21 | Repeat the boot, root, USB input, restart and sustained I/O checks per medium, including USB. Run [raw reads](raw_read.c) against an unchanged range of the identified disk. Expect `PASS`. Run [NVMe SMART](nvme_smart.c) with the NVMe disk’s BSD name and retain the health report. | Pending |
-| Expansion header · 13–14 | Follow the [four header checks](../../docs/rust-migration.md#phase-13-expansion-header) in order with [header_io.c](header_io.c). Check controller isolation, GPIO17, I²C1 NACK at `0x44`, four SPI0 bytes at 1 MHz and logged-out denial. Power down before jumpering only pins 8 and 10 for the 512-byte UART0 loopback. | Pending |
+| SD and NVMe drives · 14, 15, 17, 21 | Repeat the boot, root, USB input, restart and sustained I/O checks per medium, including USB. Run [raw reads](../../crates/tools-pi/README.md#raw-disk-reads) against an unchanged range of the identified disk. Expect `PASS`. Run [NVMe SMART](../../crates/tools-pi/README.md#nvme-smart) with the NVMe disk’s BSD name and retain the health report. | Pending |
+| Expansion header · 13–14 | Follow the [four header checks](../../docs/rust-migration.md#phase-13-expansion-header) in order with [`header-io`](../../crates/tools-pi/README.md#expansion-header). Check controller isolation, GPIO17, I²C1 NACK at `0x44`, four SPI0 bytes at 1 MHz and logged-out denial. Power down before jumpering only pins 8 and 10 for the 512-byte UART0 loopback. | Pending |
 | RTC · 11 | Compare calendar and monotonic time across restart and power loss with and without a [backup cell](../../docs/runtime.md#device-trees). Record voltage, network correction and preservation of an enabled alarm. | Pending |
 | CAM0 · 16 | Exercise [camera controls](../../docs/issues/fixed/074-camera-control-buffer.md) and stream at full and half resolution under load. Check output after format changes and correlate conversion times with [DMA slot reuse](../../docs/issues/open/076-camera-frame-ownership.md). | Pending |
 | Intel support · 9 | Use a separate [Rosetta installation](../../docs/rosetta.md) on a drive of at least 64 GB. Select Intel support during build and preparation. Verify [both translator hooks](../../docs/issues/fixed/014-rosetta-history.md), launch Intel apps and record EL1 emulation results. | Pending |

@@ -2993,7 +2993,7 @@ to all 11 Rust entry points. Relative to `5db2ca2`, `.text` grew by 1,280 bytes.
 `.data` and `.bss` were unchanged. The rebuilt runtime passed [verification](../tests/runtime.py) with arm64
 and arm64e Metal slices. The optional Intel slice was absent.
 
-**Final Pi check.** Run the [header workload](../tests/pi/header_io.c) on the 8 GB Pi 5 with the
+**Final Pi check.** Run the [header workload](../crates/tools-pi/src/header_io/probe.rs) on the 8 GB Pi 5 with the
 [standard header configuration](header.md#controller-discovery). Start with nothing connected to the header.
 
 1. Run without arguments to check controller isolation and open UART0 at 115200 baud, 8N1.

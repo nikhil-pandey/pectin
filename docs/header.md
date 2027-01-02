@@ -51,7 +51,7 @@ Applications use [RP1IO.h](../drivers/gpio/RP1IO.h) and IOKit. Anyone can query 
 
 1. Match the desired controller with `IOServiceMatching` using `RP1_GPIO_SERVICE`, `RP1_I2C_SERVICE` or `RP1_SPI_SERVICE`.
 2. Open connection type 0 with `IOServiceOpen`. Send a zero-initialized `RP1Request` with `version = RP1Version` using `IOConnectCallStructMethod`. Allow space for a full `RP1Reply`.
-3. Call `RP1Inventory` before using the controller. Close the connection when finished. The [sample client](../tests/pi/header_io.c) shows complete calls.
+3. Call `RP1Inventory` before using the controller. Close the connection when finished. The [sample client](../crates/tools-pi/src/header_io/probe.rs) shows complete calls.
 
 ### GPIO and interrupts
 
