@@ -63,7 +63,7 @@ impl LifetimeMutex {
     /// Supply a shared, aligned, initially null slot accessed only atomically.
     /// Each successful allocation must return a fresh initialized lock. The
     /// published handle and its operations stay valid for the entire boot.
-    pub(crate) unsafe fn get_or_create(&self) -> *mut c_void {
+    unsafe fn get_or_create(&self) -> *mut c_void {
         // SAFETY: Both clients lend the same live pointer slot.
         let slot = unsafe { AtomicPtr::from_ptr(self.slot) };
         Self::published(

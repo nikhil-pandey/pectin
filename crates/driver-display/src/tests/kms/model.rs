@@ -6,10 +6,11 @@
 
 use crate::link::apertures::Mapper;
 use crate::link::completion::{self, ModeSetResult};
-use crate::link::drive::{Engine, Output, Target, Values};
+use crate::link::drive::{Engine, Target};
 use crate::link::pipeline::Region;
-use crate::link::prepare::{Draft, Session, prepare};
+use crate::link::prepare::Session;
 use crate::link::{AviImage, Plan, make_plan, metadata, phy};
+use crate::link_ffi::transaction;
 use crate::modes::{Detail, Timing};
 use core::cell::{Cell, RefCell, RefMut};
 use core::mem::MaybeUninit;
@@ -231,39 +232,27 @@ impl Board {
             scdc: request.hdmi,
             ..Target::default()
         };
-        let mut values = Values::default();
         let guard = self.lock(request, timing.hdr_peak != 0);
         let mut engine = self.engine.borrow_mut();
-        let mut draft = Draft {
-            timing: &timing,
-            target: &mut target,
-            values: &mut values,
-            result: report.storage(),
-        };
-        let plan = prepare(
+        let mut mode = transaction::Request::new(&timing, &mut target, &guard, report.storage());
+        let accepted = transaction::program(
             Some(&mut engine),
             &guard,
             &guard,
             self.port,
-            &mut draft,
+            &mut mode,
             None,
+            || {
+                if request.notify {
+                    guard.before_program();
+                }
+            },
         );
-        assert_eq!(plan.is_some(), request.accept);
+        assert_eq!(accepted, request.accept);
         if request.failure.is_some() {
             assert!(guard.injected.get());
         }
-        if let Some(plan) = plan {
-            if request.notify {
-                guard.before_program();
-            }
-            let mut output = Output {
-                io: Some(&guard),
-                target: &target,
-                values: &values,
-                result: report.initialized(),
-            };
-            assert!(engine.drive(self.port, &guard, plan, &mut output, None));
-        } else {
+        if !accepted {
             assert_eq!(report.0, [0; 52]);
             assert_eq!(guard.trace.borrow().accesses, 0);
         }

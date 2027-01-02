@@ -1,8 +1,8 @@
 # BCM2712 display driver
 
 This crate supplies monitor discovery, timing selection, HDMI link programming and scanout decisions to the
-[display driver](../../drivers/display/). The native owners retain the display and HDMI locks, mappings, barriers,
-framebuffer storage and IOKit lifetimes.
+[display driver](../../drivers/display/). The native owners retain the outer display lock, mappings, barriers,
+framebuffer storage and IOKit lifetimes. Display and audio share a Rust guard for the HDMI lock.
 
 ## Monitor and color workloads
 
@@ -79,8 +79,8 @@ against the actual kernel declarations.
 `drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
-The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, mode result and region callbacks
-for a locked transaction. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
+The [native adapter](native/link_policy.hpp) lends the timing, target, result and register callbacks for
+a locked transaction. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
 the PHY and rate manager. Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
 [mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
@@ -94,8 +94,10 @@ previous mappings available for a retry. The adapter supplies the board's addres
 [Mode preparation](src/link/prepare.rs) follows `drivers/display/board_mode.hpp`, `board_timing.hpp`,
 `board_clock.hpp`, `output_signal.hpp`, `board_planes.hpp`, `display_session.hpp` and
 `hdmi_kms_entrypoints.inc` at `521ceb41`. Rust clears the reports before admission, snapshots the timing
-after mapping and stages all images before reserving clocks. The native session retains the snapshot
-across notification. Register images are written field by field to keep the freestanding build free of
+after mapping and stages all images before reserving clocks. The
+[transaction](src/link_ffi/transaction.rs) at the native boundary follows
+`drivers/display/hdmi_kms_bcm2712.cpp` at `51663b3b`. It releases the caller's timing before notification
+and retains the snapshot and images through the subsequent register writes. Register images are written field by field to keep the freestanding build free of
 bulk copies that use XNU's reserved x18.
 
 At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
@@ -129,8 +131,9 @@ clock. A rejected request or changed rate stops the sequence without rolling bac
 `drivers/display/output_engine.hpp`, `descriptor_setup.hpp` and `hvs_layout.hpp` at `751833ff`. The reset
 uses a single snapshot and two 10 µs delays. Both ports share one scaler setup. Rust writes all ten
 descriptor words, calls the native `dsb sy` barrier, selects the list and saves its eight-word prefix
-for the cursor before restarting the channel. The native mode setter keeps the HDMI lock across the
-receiver handshake between plane selection and PHY startup.
+for the cursor before restarting the channel. The Rust [mode setter](src/link_ffi.rs) borrows the engine
+only after acquiring the shared [HDMI lock](../kernel-iokit/src/lifetime_mutex.rs). It keeps the same guard
+through notification, the receiver handshake, register programming and the final report.
 
 The [SCDC handshake](src/link/sink.rs) and [DDC writer](src/ddc.rs) follow `native/sink.hpp`,
 `drivers/display/output_engine.hpp` and `platform/bcm2712/vc_mailbox.cpp` at `6799de16`.

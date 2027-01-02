@@ -9,16 +9,42 @@ use core::sync::atomic::AtomicU32;
 use crate::ddc;
 use crate::link::apertures::Mapper;
 use crate::link::completion::{self, ModeSetResult, Waits};
-use crate::link::drive::{Engine, Output, Port, Target, Values};
-use crate::link::prepare::{self, Draft, Session};
+use crate::link::drive::{Engine, Port, Target, Values};
+use crate::link::prepare::Session;
 use crate::link::selection::Setup;
 use crate::link::sink::State;
 use crate::link::{self, AviImage, Channel, Plan, Plane, Raster, Rates};
 use crate::link::{phy, pipeline};
 use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
-use pectin_kernel_iokit::{Operations, ScanoutStorage};
+use pectin_kernel_iokit::{LifetimeMutex, Operations, ScanoutStorage};
 use pectin_platform_mailbox_channel::Channel as Mailbox;
+
+pub(crate) mod transaction;
+
+#[repr(C)]
+pub struct Device {
+    engine: *mut Engine,
+    apertures: &'static Apertures,
+    mutex: &'static LifetimeMutex,
+    mailbox: extern "C" fn() -> &'static Mailbox,
+}
+
+impl Device {
+    // Never construct an engine reference until the shared lock is held.
+    // Keep the guard on this thread across validation and all callbacks.
+    fn locked<T>(&self, operation: impl FnOnce(Option<&mut Engine>) -> T) -> T {
+        // SAFETY: The native table and shared audio/display lock slot have
+        // boot lifetime. Callers run on ordinary threads without recursion.
+        let guard = unsafe { self.mutex.acquire() };
+        let engine = guard.as_ref().map(|_| {
+            // SAFETY: The native adapter retains one initialized engine.
+            // Only the lock owner may borrow it after serialized boot.
+            unsafe { &mut *self.engine }
+        });
+        operation(engine)
+    }
+}
 
 // The callback lends the same boot-owned words and register-independent
 // log sink as drivers/audio/hdmi_audio_bcm2712.cpp. Never borrow the entire
@@ -173,9 +199,9 @@ const _: () = {
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
     assert!(offset_of!(Apertures, valid) == 408 && offset_of!(Apertures, map) == 416);
     assert!(offset_of!(Apertures, chip_id) == 424 && offset_of!(Apertures, enabled) == 432);
-    assert!(size_of::<Draft>() == 32 && align_of::<Draft>() == 8);
-    assert!(offset_of!(Draft, timing) == 0 && offset_of!(Draft, target) == 8);
-    assert!(offset_of!(Draft, values) == 16 && offset_of!(Draft, result) == 24);
+    assert!(size_of::<Device>() == 32 && align_of::<Device>() == 8);
+    assert!(offset_of!(Device, engine) == 0 && offset_of!(Device, apertures) == 8);
+    assert!(offset_of!(Device, mutex) == 16 && offset_of!(Device, mailbox) == 24);
     assert!(offset_of!(Engine, ready) == 18);
     assert!(size_of::<Phy>() == 176 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
@@ -212,9 +238,6 @@ const _: () = {
             && offset_of!(Engine, setup) == 16
             && offset_of!(Engine, chip) == 17
     );
-    assert!(size_of::<Output<Phy>>() == 32 && align_of::<Output<Phy>>() == 8);
-    assert!(offset_of!(Output<Phy>, io) == 0 && offset_of!(Output<Phy>, target) == 8);
-    assert!(offset_of!(Output<Phy>, values) == 16 && offset_of!(Output<Phy>, result) == 24);
     assert!(size_of::<Target>() == 56 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, timing) == 0 && offset_of!(Target, address) == 32);
     assert!(offset_of!(Target, stride) == 40 && offset_of!(Target, slot) == 44);
@@ -428,59 +451,90 @@ impl completion::Bus for Phy {
 }
 
 /// # Safety
-/// Supply the exclusive initialized engine and immutable register table for
-/// this boot. Hold the HDMI lock through all synchronous, non-throwing calls.
-/// Pass an immutable port number or null to acquire only shared windows.
-// SAFETY: The native adapter retains the region objects and all callbacks.
+/// Supply the boot-owned mode setter and call from an ordinary thread
+/// outside the shared HDMI lock. No callback may reenter modesetting.
+// SAFETY: The native caller lends an immutable device with synchronized state.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_acquire(
-    engine: &mut Engine,
-    io: &Apertures,
-    port: Option<&u32>,
+pub unsafe extern "C" fn pectin_display_supported(device: &Device) -> bool {
+    device.locked(|engine| {
+        engine
+            .is_some_and(|engine| device.apertures.enabled() && engine.supported(device.apertures))
+    })
+}
+
+/// # Safety
+/// Use the same boot-owned device and lock contract as the support query.
+// SAFETY: The native monitor calls this outside the HDMI lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_detached(device: &Device, port: u32) {
+    device.locked(|engine| {
+        if let Some(port) = engine.and_then(|engine| engine.ports.get_mut(port as usize)) {
+            port.sink = State::default();
+        }
+    });
+}
+
+/// # Safety
+/// Lend the boot-owned device and the selected port's register interface,
+/// including exclusive DDC scratch, outside the HDMI lock. Supply disjoint
+/// writable storage for the optional admission flag.
+// SAFETY: The display owner keeps the selected mappings live through shutdown.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_stop(
+    device: &Device,
+    port: u32,
+    io: Option<&Phy>,
+    began: Option<&mut MaybeUninit<bool>>,
 ) -> bool {
-    if !io.enabled() {
-        return false;
-    }
-    match port {
-        None => engine.supported(io),
-        Some(&port) => engine.request(io, port),
-    }
+    device.locked(|mut engine| {
+        let admitted = engine.as_mut().is_some_and(|engine| {
+            device.apertures.enabled() && engine.request(device.apertures, port)
+        });
+        if let Some(began) = began {
+            began.write(admitted);
+        }
+        let (Some(engine), Some(io)) = (engine, io) else {
+            return false;
+        };
+        admitted && engine.ready.get(port as usize) == Some(&true) && engine.stop(io, port)
+    })
 }
 
 /// # Safety
-/// Hold the HDMI lock and lend the initialized engine exclusively. Keep the
-/// selected port mapped with its own DDC scratch and non-reentrant callbacks.
-// SAFETY: The native session supplies only a ready port under the HDMI lock.
+/// Lend the boot-owned device outside its lock. Each request must lend a
+/// readable timing through validation, a private initialized target, its
+/// own register interface and DDC scratch, and a disjoint writable result.
+/// The inactive lists must be disjoint from each other and all live lists.
+/// A single-port notification may reuse the timing. It must supply the
+/// native owners' records for Notification::apply. No callback may unwind,
+/// retain a request or reenter the driver.
+// SAFETY: The display owner holds its outer mode admission throughout.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_stop(engine: &mut Engine, io: &Phy, port: u32) -> bool {
-    engine.stop(io, port)
-}
-
-/// # Safety
-/// Hold the HDMI lock. Lend the initialized engine, results and DDC scratch
-/// exclusively and each prepared image and target immutably. The two lists
-/// must be inactive and disjoint from each other and any live display list.
-/// Supply the validated clocks, port mappings and unlocked mailbox channel.
-/// The optional notification lends its boot audio record and the mode
-/// owner's scanout record under the contract of Notification::apply.
-/// All callbacks must be synchronous, non-reentrant and non-unwinding.
-// SAFETY: The native session retains each stack image through this call.
-// A null second port selects an already admitted single-port request.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_drive(
-    engine: &mut Engine,
+pub unsafe extern "C" fn pectin_display_program(
+    device: &Device,
     primary: u32,
-    mailbox: &Mailbox,
-    plan: Rates,
-    first: &mut Output<'_, Phy>,
-    second: Option<&mut Output<'_, Phy>>,
-    change: Option<&Notification>,
+    first: &mut transaction::Request<'_, Phy>,
+    second: Option<&mut transaction::Request<'_, Phy>>,
+    notify: Option<unsafe extern "C" fn() -> Notification>,
 ) -> bool {
-    if let Some(change) = change {
-        // SAFETY: The adapter invokes this only for accepted mode requests.
-        unsafe { change.apply() };
-    }
-    engine.drive(primary, mailbox, plan, first, second)
+    device.locked(|engine| {
+        let mailbox = (device.mailbox)();
+        transaction::program(
+            engine,
+            device.apertures,
+            mailbox,
+            primary,
+            first,
+            second,
+            || {
+                if let Some(notify) = notify {
+                    // SAFETY: The callback runs once after timing validation
+                    // under the lock. Its records stay live through the change.
+                    unsafe { notify().apply() };
+                }
+            },
+        )
+    })
 }
 
 // SAFETY: receiver_gate.hpp supplies a decoded clock and SCDC flag by value.
@@ -499,24 +553,4 @@ pub unsafe extern "C" fn pectin_display_channel(
     out: &mut MaybeUninit<Channel>,
 ) {
     out.write(link::channel(later, index));
-}
-
-/// # Safety
-/// Lend the exclusive engine under the HDMI lock, or null on lock failure.
-/// Supply the live register and mailbox interfaces. Each draft borrows only
-/// its input timing. Its initialized target and images, and its writable result must
-/// be exclusively writable, disjoint and live until return. No callback
-/// may retain these records, unwind or reenter the mode setter.
-// SAFETY: The native session holds one guard through preparation, optional
-// notification and the subsequent drive. A zero first rate rejects the mode.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_prepare(
-    engine: Option<&mut Engine>,
-    io: &Apertures,
-    mailbox: &Mailbox,
-    primary: u32,
-    first: &mut Draft<'_>,
-    second: Option<&mut Draft<'_>>,
-) -> Rates {
-    prepare::prepare(engine, io, mailbox, primary, first, second).unwrap_or_default()
 }

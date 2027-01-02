@@ -34,6 +34,7 @@ DISPLAY_SRCS = [
     "src/link/selection.rs",
     "src/link/sink.rs",
     "src/link_ffi.rs",
+    "src/link_ffi/transaction.rs",
     "src/modes.rs",
     "src/modes/edid.rs",
     "src/modes/edid/blocks.rs",

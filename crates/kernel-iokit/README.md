@@ -52,8 +52,9 @@ Live device access and cache visibility await the final Pi pass.
 [Lock publication](src/lifetime_mutex.rs) follows `platform/bcm2712/lifetime_mutex.hpp` at `d5565395`.
 Audio and display use one [native pointer slot](../../platform/bcm2712/hdmi_access.hpp). A successful
 compare-exchange publishes the lock for the boot. A competing creator frees only its private candidate.
-Failed allocation retries the acquire load once. The display guard enters and leaves the published
-lock in C++. Audio acquires a Rust guard that releases it on the same thread.
+Failed allocation retries the acquire load once. As of the
+[mode setter](../driver-display/src/link_ffi.rs) port from `51663b3b`, both drivers acquire a Rust
+guard and release it on the same thread. The display borrows its engine only under the guard.
 
 ## Class registration and logging
 

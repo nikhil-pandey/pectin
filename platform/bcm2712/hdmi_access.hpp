@@ -24,23 +24,4 @@ static_assert(offsetof(Mutex, leave) == 32);
 inline constinit IOLock *shared = nullptr;
 inline constexpr Mutex mutex{&shared, kpi_IOLockAlloc, kpi_IOLockFree, kpi_IOLockLock, kpi_IOLockUnlock};
 
-extern "C" IOLock *pectin_iokit_lifetime_handle(const Mutex *) noexcept;
-
-class [[nodiscard]] Guard {
-    IOLock *const acquired_;
-public:
-    Guard() noexcept : acquired_(pectin_iokit_lifetime_handle(&mutex)) {
-        if (acquired_) kpi_IOLockLock(acquired_);
-    }
-    ~Guard() noexcept {
-        if (acquired_) kpi_IOLockUnlock(acquired_);
-    }
-    explicit operator bool() const noexcept { return acquired_ != nullptr; }
-
-    Guard(const Guard &) = delete;
-    Guard &operator=(const Guard &) = delete;
-    Guard(Guard &&) = delete;
-    Guard &operator=(Guard &&) = delete;
-};
-
 } // namespace pectin::hdmi_access

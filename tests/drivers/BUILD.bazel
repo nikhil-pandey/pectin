@@ -244,10 +244,7 @@ cc_binary(
         "-Iplatform/bcm2712",
     ],
     target_compatible_with = ["@platforms//cpu:aarch64"],
-    deps = [
-        "//crates/driver-display",
-        "//crates/kernel-iokit",
-    ],
+    deps = ["//crates/driver-display"],
 )
 
 sh_test(

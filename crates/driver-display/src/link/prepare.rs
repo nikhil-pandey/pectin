@@ -7,11 +7,9 @@
 
 use super::apertures::Mapper;
 use super::clocks::{self, Peer};
-use super::completion::ModeSetResult;
 use super::drive::{Engine, Target, Values};
 use super::{AviImage, Axis, Plan, PlaneRequest, Rate, Rates, Request, Storage};
 use crate::modes::Timing;
-use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::Mailbox;
 
 pub trait Session: Mapper {
@@ -33,12 +31,10 @@ pub trait Session: Mapper {
     }
 }
 
-#[repr(C)]
 pub struct Draft<'a> {
     pub timing: &'a Timing,
     pub target: &'a mut Target,
     pub values: &'a mut Values,
-    pub result: &'a mut MaybeUninit<ModeSetResult>,
 }
 
 impl Target {
@@ -136,20 +132,16 @@ impl Draft<'_> {
     }
 }
 
-// A failed lock still clears every byte of the report. No notification
-// or programming access can precede the completed reservation.
+// No notification or programming access can precede the completed reservation.
 pub fn prepare(
-    engine: Option<&mut Engine>,
+    engine: &mut Engine,
     io: &impl Session,
     mailbox: &impl Mailbox,
     primary: u32,
     first: &mut Draft<'_>,
     second: Option<&mut Draft<'_>>,
 ) -> Option<Rates> {
-    first.result.write(ModeSetResult::default());
     if let Some(second) = second {
-        second.result.write(ModeSetResult::default());
-        let engine = engine?;
         if primary >= 2
             || !io.enabled()
             || !engine.supported(io)
@@ -171,7 +163,6 @@ pub fn prepare(
         );
     }
 
-    let engine = engine?;
     if !io.enabled() {
         return None;
     }

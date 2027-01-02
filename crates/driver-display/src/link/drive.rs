@@ -63,7 +63,6 @@ pub struct Engine {
     pub ready: [bool; 2],
 }
 
-#[repr(C)]
 pub struct Output<'a, B> {
     pub io: Option<&'a B>,
     pub target: &'a Target,

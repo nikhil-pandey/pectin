@@ -1,16 +1,7 @@
-//! C linkage for native/pages.hpp and platform/bcm2712/hdmi_access.hpp.
+//! C linkage for native/pages.hpp.
 #![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
 
-use crate::{LifetimeMutex, Mapping, mmio};
-
-/// # Safety
-/// Supply the immutable HDMI lock operations and shared pointer slot.
-// SAFETY: The display guard retains ownership of the native enter and leave.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_iokit_lifetime_handle(mutex: &LifetimeMutex) -> *mut core::ffi::c_void {
-    // SAFETY: Both drivers share one boot-lifetime IOLock slot.
-    unsafe { mutex.get_or_create() }
-}
+use crate::{Mapping, mmio};
 
 // SAFETY: Ethernet and PCIe supply their live mapping, aligned status
 // offset, and the synchronous now_usec and IODelay functions.
