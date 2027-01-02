@@ -47,17 +47,8 @@ struct StationBss {
 
 inline constexpr unsigned kWsecKeyBytes = 164;
 
-// Wi-Fi Multimedia access categories, in the order of macOS's queues.
-enum class AccessCategory : uint8_t { BestEffort, Background, Video, Voice };
-inline constexpr unsigned kAccessCategories = 4;
-inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
-    AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
-
 static_assert(kStationFrameHead == 16 && kWsecKeyBytes == 164);
 static_assert(kExtendedEventBytes == 25 && kExtAuthRequest == 187 && kExtAuthFrame == 188 && kExtAuthTxStatus == 189);
-static_assert(static_cast<unsigned>(AccessCategory::BestEffort) == 0 &&
-              static_cast<unsigned>(AccessCategory::Background) == 1 &&
-              static_cast<unsigned>(AccessCategory::Video) == 2 && static_cast<unsigned>(AccessCategory::Voice) == 3);
 static_assert(kRsnxeMax == 17 && kRsnIeMax == 257);
 static_assert(sizeof(StationBss) == 290 && alignof(StationBss) == 2);
 static_assert(offsetof(StationBss, bssid) == 0 && offsetof(StationBss, chanspec) == 6);

@@ -3,7 +3,6 @@
 
 #include "aes_accel.hpp"
 #include "reports.hpp"
-#include "wifi_native_skywalk.hpp"
 #include "wpa2.hpp"
 #include "apple_wcl.hpp"
 #include "worker.hpp"
@@ -48,6 +47,7 @@ struct NativeStation {
     uint64_t reported_tx{};
     uint64_t reported_rx{};
     StationEndpoint endpoint;
+    TxService tx_service{};
 };
 
 struct ScanDelivery {
@@ -612,44 +612,6 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
     prev_state = cur;
 }
 
-ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
-    using TxRing = ControlLink::TxRing;
-    auto &endpoint = station.endpoint;
-    if (!endpoint.tx) return TxRing::Idle;
-    // Without a connection, sending drops the packets, whatever the flow control says.
-    const auto blocked = [&](AccessCategory category) {
-        return station.radio.station() == ControlLink::Station::Connected &&
-               pectin_wifi_link_blocked(&station.radio.transport, category);
-    };
-    bool more = false;
-    for (unsigned n = 0; n < 64; ++n) {
-        auto category = AccessCategory::BestEffort;
-        kpi_IOLockLock(endpoint.lock);
-        auto *packet = endpoint.tx_rings.next(blocked, category);
-        more = endpoint.tx_rings.waiting();
-        kpi_IOLockUnlock(endpoint.lock);
-        if (!packet) return more ? TxRing::Retry : TxRing::Idle;
-        using Tx = ControlLink::Tx;
-        static_assert(static_cast<uint8_t>(Tx::Sent) == 0 && static_cast<uint8_t>(Tx::Blocked) == 1 &&
-                      static_cast<uint8_t>(Tx::Failed) == 2);
-        uint8_t frame[kStationFrameMax];
-        const auto bytes = pectin_wifi_skywalk_assemble(packet, &frame);
-        const auto tx = bytes ? pectin_wifi_link_send(&station.radio.transport, station.radio.station(),
-                                                      {frame, bytes}, category) : Tx::Failed;
-        pectin_wifi_skywalk_finish(endpoint.tx, packet, static_cast<uint8_t>(tx));
-        if (tx == Tx::Blocked) return TxRing::Retry;
-        if (tx == Tx::Sent) {
-            ++station.tx_ok;
-            endpoint.tx_packets = station.tx_ok;
-        }
-        kpi_IOLockLock(endpoint.lock);
-        endpoint.tx_rings[category].pop();
-        more = endpoint.tx_rings.waiting();
-        kpi_IOLockUnlock(endpoint.lock);
-    }
-    return more ? TxRing::More : TxRing::Idle;
-}
-
 void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) noexcept {
     constexpr uint64_t interval_us = 5000000;
     if (now - station.reported_us < interval_us || !pectin_wifi_link_confirms_peer(station.radio.worker())) return;
@@ -672,9 +634,8 @@ bool start_firmware(NativeStation &station) noexcept {
     if (!pectin_wifi_start_radio(station.radio.worker(), &station.firmware.mapping(), &station.descriptor,
                                  endpoint.address) ||
         !pectin_wifi_link_prepare(station.radio.worker(), receive_frame, on_roam_started, &station)) return false;
-    station.radio.send_during_scans([](void *context) noexcept {
-        return service_tx_ring(*static_cast<NativeStation *>(context));
-    });
+    station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.tx_ok, &endpoint.tx_packets};
+    station.radio.state.service = &station.tx_service;
     FirmwareScanChannels channels;
     mem_zero(&channels, sizeof(channels));
     pectin_wifi_link_channels(station.radio.worker(), &channels);
@@ -796,7 +757,7 @@ void worker(void *context) noexcept {
         flush_pending_eapol(*station);
         service_roam(*station, prev_state);
         service_station_state(*station, prev_state);
-        const auto tx_state = service_tx_ring(*station);
+        const auto tx_state = pectin_wifi_skywalk_service(station->radio.worker());
         const bool rx_more = station->radio.has_rx_pending();
         if (irq_ok && (station->rx_ok != rx_before || station->tx_ok != tx_before))
             station->irq.note_progress();

@@ -1,7 +1,6 @@
 #include "wifi_native_registry.hpp"
 
 #include "wifi_native_boot_slots.hpp"
-#include "wifi_native_skywalk.hpp"
 #include "reports.hpp"
 
 struct IOSkywalkPacket;
@@ -165,7 +164,7 @@ unsigned submit_tx_packets(OSObject *, IOSkywalkTxSubmissionQueue *queue, IOSkyw
     unsigned accepted = 0;
     kpi_IOLockLock(station.lock);
     if (station.accepting) {
-        while (accepted < count && ring.push(packets[accepted])) ++accepted;
+        accepted = pectin_wifi_skywalk_submit(&ring, packets, count);
     }
     kpi_IOLockUnlock(station.lock);
     if (accepted) station.wake();
@@ -410,7 +409,8 @@ IOReturn station_bss_info(void *, uint8_t *data) noexcept {
 IOReturn station_traffic_counters(void *, uint8_t *data) noexcept {
     if (!data) return kIOReturnBadArgument;
     const auto &station = *registry.endpoint;
-    const auto tx = station.tx_packets;
+    // The worker publishes individual counts without nesting the queue lock.
+    const auto tx = __atomic_load_n(&station.tx_packets, __ATOMIC_RELAXED);
     const auto rx = station.rx_packets;
     pectin_wifi_traffic_counters(data, tx, rx, now_usec());
     return kIOReturnSuccess;

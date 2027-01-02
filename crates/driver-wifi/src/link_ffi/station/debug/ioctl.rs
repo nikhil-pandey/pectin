@@ -1,6 +1,7 @@
 //! Version 6 of drivers/wifi/cyw43455_debug_ioctl.h. The pending slot
 //! doubles as XNU's stable wait address. No Rust borrow spans sleep.
 use super::{Runtime, Shared, abi::*};
+use crate::boot_ffi::{kpi_IOLockLock, kpi_IOLockUnlock};
 use crate::sdio_ffi::{kpi_clock_get_uptime, kpi_nanoseconds_to_absolutetime};
 use crate::{station::write_field, wipe};
 use core::mem::MaybeUninit;

@@ -25,6 +25,8 @@ unsafe extern "C" {
     pub(super) fn kpi_OSObject_release(object: *const c_void);
     fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
     pub(super) fn kpi_IOMallocData(bytes: usize) -> *mut MaybeUninit<u8>;
+    pub(super) fn kpi_IOLockLock(lock: Object);
+    pub(super) fn kpi_IOLockUnlock(lock: Object);
     pub(super) fn kpi_IOFreeData(address: *mut MaybeUninit<u8>, bytes: usize);
 }
 

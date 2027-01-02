@@ -5,12 +5,18 @@
     reason = "XNU packet and segment access on the owning worker"
 )]
 
+use crate::boot_ffi::{kpi_IOLockLock, kpi_IOLockUnlock};
+use crate::link::Tx as RadioResult;
+use crate::link_ffi::Transport;
+use crate::skywalk::queues::{Ring, Rings};
 use crate::skywalk_packet::{self as packet, Completion, FRAME_MAX, Fragment, Receive, Transmit};
 use crate::station_ffi::ByteView;
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
+use core::mem::offset_of;
 use core::ptr::{self, NonNull};
 use core::slice;
+use core::sync::atomic::{AtomicU64, Ordering};
 
 type Object = *mut c_void;
 type Handle = NonNull<c_void>;
@@ -212,23 +218,110 @@ unsafe extern "C" fn pectin_wifi_skywalk_receive(
     packet::receive(&mut Rx { pool, queue }, data)
 }
 
-// SAFETY: The worker owns the packet and lends an uninitialized stack frame.
-// The radio sends only the returned prefix, and zero means to drop it.
+// SAFETY: The Skywalk submission callback holds the endpoint lock and
+// lends count initialized packet handles. Accepted slots remain owned by
+// the ring until the worker completes transmission.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_skywalk_assemble(
-    packet: Object,
-    frame: &mut [MaybeUninit<u8>; FRAME_MAX],
-) -> usize {
-    packet::assemble(&Tx { packet }, frame).unwrap_or(0)
+unsafe extern "C" fn pectin_wifi_skywalk_submit(
+    ring: &mut Ring,
+    packets: *const Object,
+    count: u32,
+) -> u32 {
+    // SAFETY: The native callback rejected null, empty and unknown queues.
+    ring.submit(unsafe { slice::from_raw_parts(packets, count as usize) })
 }
 
-// SAFETY: The station passes the same live packet and queue, and only
-// one of the three checked ControlLink::Tx values.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_skywalk_finish(
-    queue: Object,
-    packet: Object,
-    result: packet::Transmission,
-) {
-    packet::finish(&mut CompletionQueue { packet, queue }, result);
+// This record is fixed for each radio initialization. Registration
+// populates the completion slot before the first worker dispatch.
+#[repr(C)]
+pub(crate) struct Service {
+    lock: Object,
+    queue: *const Object,
+    rings: *mut Rings,
+    sent: *mut u64,
+    published: *mut u64,
+}
+
+const _: () = {
+    assert!(size_of::<Service>() == 40 && align_of::<Service>() == 8);
+    assert!(offset_of!(Service, lock) == 0 && offset_of!(Service, queue) == 8);
+    assert!(offset_of!(Service, rings) == 16 && offset_of!(Service, sent) == 24);
+    assert!(offset_of!(Service, published) == 32);
+    assert!(size_of::<AtomicU64>() == 8 && align_of::<AtomicU64>() == 8);
+};
+
+impl Service {
+    fn locked<T>(&self, action: impl FnOnce(&mut Rings) -> T) -> T {
+        // SAFETY: The registry uses the same IOLock around submission.
+        // The ring borrow ends before unlock, SDIO and completion calls.
+        unsafe {
+            kpi_IOLockLock(self.lock);
+            let value = action(&mut *self.rings);
+            kpi_IOLockUnlock(self.lock);
+            value
+        }
+    }
+
+    fn record_send(&self) {
+        // SAFETY: Only this worker accesses sent. The registry reads the
+        // aligned published word using a relaxed atomic load. Neither
+        // side uses this statistic to synchronize other station state.
+        unsafe {
+            let count = self.sent.read().wrapping_add(1);
+            self.sent.write(count);
+            AtomicU64::from_ptr(self.published).store(count, Ordering::Relaxed);
+        }
+    }
+
+    /// Drain one bounded worker pass from wifi_native_boot.cpp at 284415f8.
+    /// The head stays in its ring through copy, send and completion. Only
+    /// this worker can pop it. A concurrent producer appends at the tail.
+    pub(crate) fn drain(&self, transport: &mut Transport, phase: u8) -> u8 {
+        const IDLE: u8 = 0;
+        const MORE: u8 = 1;
+        const RETRY: u8 = 2;
+        // SAFETY: The station owns a permanent queue slot. A null value
+        // before successful registration leaves the rings untouched.
+        let queue = unsafe { self.queue.read() };
+        if queue.is_null() {
+            return IDLE;
+        }
+        let mut more = false;
+        for _ in 0..64 {
+            let front = self.locked(|rings| {
+                // A disconnected station drops packets regardless of flow.
+                let front = rings.next(true, |category| phase == 3 && transport.blocked(category));
+                more = rings.waiting();
+                front
+            });
+            let Some((category, packet)) = front else {
+                return if more { RETRY } else { IDLE };
+            };
+            let mut frame = [MaybeUninit::uninit(); FRAME_MAX];
+            let result = if let Some(count) = packet::assemble(&Tx { packet }, &mut frame)
+                && let Some(bytes) = frame.get(..count)
+            {
+                // SAFETY: assemble wrote every byte in the accepted prefix.
+                let bytes = unsafe { bytes.assume_init_ref() };
+                match transport.send(phase, bytes, category as u8) {
+                    RadioResult::Sent => packet::Transmission::Sent,
+                    RadioResult::Blocked => packet::Transmission::Retry,
+                    RadioResult::Failed => packet::Transmission::Dropped,
+                }
+            } else {
+                packet::Transmission::Dropped
+            };
+            packet::finish(&mut CompletionQueue { queue, packet }, result);
+            match result {
+                packet::Transmission::Retry => return RETRY,
+                packet::Transmission::Sent => self.record_send(),
+                packet::Transmission::Dropped => {}
+            }
+            more = self.locked(|rings| {
+                rings.pop(category);
+                rings.waiting()
+            });
+        }
+        if more { MORE } else { IDLE }
+    }
 }

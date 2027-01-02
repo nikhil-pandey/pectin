@@ -22,7 +22,10 @@ type Context = *mut c_void;
 #[cfg(target_os = "none")]
 type Receive = unsafe extern "C" fn(Context, ByteView);
 type Roam = unsafe extern "C" fn(Context);
-type Service = unsafe extern "C" fn(Context) -> u8;
+#[cfg(target_os = "none")]
+type Service = crate::skywalk_ffi::Service;
+#[cfg(native_wifi_link)]
+type Service = c_void;
 pub(super) type Report = unsafe extern "C" fn(Context, &ScanBss);
 
 #[repr(C)]
@@ -62,7 +65,7 @@ pub(crate) struct Events {
     #[cfg(native_wifi_link)]
     input: bool,
     roam: Option<Roam>,
-    pub(crate) service: Option<Service>,
+    pub(crate) service: *const Service,
     pub(super) context: Context,
     pub(crate) phase: u8,
     sae: bool,
@@ -111,7 +114,7 @@ impl Events {
             #[cfg(target_os = "none")]
             input: None,
             roam: None,
-            service: None,
+            service: core::ptr::null(),
             context: null_mut(),
             phase: 0,
             sae: false,

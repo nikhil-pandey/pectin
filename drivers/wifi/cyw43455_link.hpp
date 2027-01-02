@@ -5,7 +5,7 @@
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
-namespace native { struct WclJoinPlan; struct FirmwareScanChannels; }
+namespace native { struct TxService; struct WclJoinPlan; struct FirmwareScanChannels; }
 
 struct FirmwareDescriptor {
     uint32_t bytes;
@@ -88,8 +88,6 @@ public:
     enum class Station : uint8_t { Idle, Joining, Associated, Connected, Roaming, Failed };
     enum class Tx : uint8_t { Sent, Blocked, Failed };
     enum class TxRing : uint8_t { Idle, More, Retry };
-    // Sends queued packets. A scan holds the radio worker for seconds and calls this in between.
-    using ServiceTxRing = TxRing (*)(void *) noexcept;
     using ReceiveData = void (*)(void *, ByteView);
     using RoamStarted = void (*)(void *);
     // Called on the radio worker. ScanBss views borrow the receive buffer until callback return.
@@ -120,7 +118,7 @@ public:
     struct Events {
         ReceiveData input{};
         RoamStarted roam{};
-        ServiceTxRing service{};
+        const native::TxService *service{};
         void *context{};
         Station phase = Station::Idle;
         bool sae{};
@@ -132,7 +130,6 @@ public:
         uint32_t failure{};
     };
     Events state{};
-    void send_during_scans(ServiceTxRing service) noexcept { state.service = service; }
     const uint8_t *bssid() const noexcept { return state.association.bssid; }
     bool fw_supplicant() const noexcept { return state.association.fw_supplicant; }
     ByteView last_assoc_rsn() const noexcept { return {state.rsn, state.rsn_len}; }
@@ -217,8 +214,6 @@ static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLi
               unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);
 static_assert(unsigned(ControlLink::Tx::Sent) == 0 && unsigned(ControlLink::Tx::Blocked) == 1 &&
               unsigned(ControlLink::Tx::Failed) == 2 && sizeof(ControlLink::Tx) == 1);
-extern "C" ControlLink::Tx pectin_wifi_link_send(LinkTransport *, ControlLink::Station, ByteView,
-                                                 AccessCategory = AccessCategory::BestEffort) noexcept;
-extern "C" bool pectin_wifi_link_blocked(const LinkTransport *, AccessCategory) noexcept;
+extern "C" ControlLink::Tx pectin_wifi_link_send(LinkTransport *, ControlLink::Station, ByteView) noexcept;
 
 } // namespace pectin::wifi

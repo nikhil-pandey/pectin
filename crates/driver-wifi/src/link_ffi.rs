@@ -255,30 +255,28 @@ impl Transport {
     }
 }
 
-// SAFETY: The station worker lends its initialized link and a disjoint
-// packet for a synchronous send. Neither the command nor scan loop holds
-// any Rust borrow of the transport across the station's transmit callback.
+// SAFETY: The native supplicant owns its reply and the transport for
+// this synchronous best-effort send. The worker retains no packet bytes.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_send(
     transport: &mut Transport,
     station: u8,
     packet: crate::station_ffi::ByteView,
-    category: u8,
 ) -> Tx {
     // SAFETY: The worker owns the initialized packet throughout submission.
     let Some(bytes) = (unsafe { packet.as_slice() }) else {
         return Tx::Failed;
     };
-    transport.send(station, bytes, category)
+    transport.send(station, bytes, 0)
 }
 
-// SAFETY: Only the native station worker reads this link while selecting
-// the next queued packet. The C++ caller supplies the access category by value.
+// SAFETY: The native worker pins the queue bindings and the controller.
+// No event dispatch runs while the worker is draining this queue.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> bool {
-    transport.blocked(category)
+unsafe extern "C" fn pectin_wifi_skywalk_service(worker: Worker) -> u8 {
+    Active::new(&worker).transmit()
 }
 
 /// Passed by value to a synchronous operation on the station worker.
@@ -310,6 +308,18 @@ impl<'a> Active<'a> {
 }
 
 impl Active<'_> {
+    #[cfg(target_os = "none")]
+    fn transmit(&mut self) -> u8 {
+        let events = self.events();
+        let phase = events.phase;
+        // SAFETY: The native station pins its service record separately
+        // from the link. Its lifetime includes every synchronous scan.
+        let Some(service) = (unsafe { events.service.as_ref() }) else {
+            return 0;
+        };
+        service.drain(self.transport(), phase)
+    }
+
     fn transport(&mut self) -> &mut Transport {
         // SAFETY: All native entry points require a live, exclusive worker
         // for the operation. The result borrows self to prevent dispatch.

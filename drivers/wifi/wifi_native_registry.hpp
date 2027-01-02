@@ -1,7 +1,7 @@
 #pragma once
 
 #include "cyw43455_link.hpp"
-#include "wifi_native_skywalk.hpp"
+#include "apple_skywalk.hpp"
 #include "apple_wcl.hpp"
 
 namespace pectin::wifi::native {

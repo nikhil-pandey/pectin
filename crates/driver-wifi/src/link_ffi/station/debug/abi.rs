@@ -73,8 +73,6 @@ unsafe extern "C" {
     ) -> Object;
     pub(super) fn kpi_IOExitThread();
     pub(super) fn kpi_IOLockAlloc() -> Object;
-    pub(super) fn kpi_IOLockLock(lock: Object);
-    pub(super) fn kpi_IOLockUnlock(lock: Object);
     pub(super) fn kpi_IOLockFree(lock: Object);
     pub(super) fn kpi_IOLockSleepDeadline(
         lock: Object,

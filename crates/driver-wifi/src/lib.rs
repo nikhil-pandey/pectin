@@ -43,6 +43,7 @@ mod sdio;
 mod sdio_ffi;
 #[cfg(any(test, target_os = "none"))]
 mod sdio_host;
+#[cfg(any(target_os = "none", test))]
 mod skywalk;
 #[cfg(target_os = "none")]
 mod skywalk_ffi;

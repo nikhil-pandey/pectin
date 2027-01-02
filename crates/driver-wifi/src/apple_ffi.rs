@@ -11,7 +11,6 @@ use crate::apple::{
     self, Authentication, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
     SUPPORTED_BYTES,
 };
-use crate::skywalk::{self, Cursor};
 #[cfg(target_os = "none")]
 use crate::station::StationBss;
 use crate::station::{self, MAX_SSIDS, copy_field};
@@ -406,48 +405,4 @@ pub extern "C" fn pectin_wifi_worker_schedule(
     retry_pending: bool,
 ) -> WorkerSchedule {
     worker::schedule(station, tx, rx_more, retry_pending)
-}
-
-#[repr(C)]
-pub struct RingStep {
-    slot: u32,
-    next: u32,
-}
-
-#[repr(C)]
-pub struct RingCursors {
-    rings: [Cursor; skywalk::CATEGORIES],
-}
-
-const _: () = {
-    assert!(size_of::<Cursor>() == 8 && align_of::<Cursor>() == 4);
-    assert!(offset_of!(Cursor, head) == 0 && offset_of!(Cursor, tail) == 4);
-    assert!(size_of::<RingStep>() == 8 && align_of::<RingStep>() == 4);
-    assert!(offset_of!(RingStep, slot) == 0 && offset_of!(RingStep, next) == 4);
-    assert!(size_of::<RingCursors>() == 32 && align_of::<RingCursors>() == 4);
-    assert!(offset_of!(RingCursors, rings) == 0);
-};
-
-// SAFETY: apple_skywalk.hpp supplies only copied queue indices and a direction.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_skywalk_step(mut cursor: Cursor, push: bool) -> RingStep {
-    let (slot, next) = if push {
-        (cursor.push(), cursor.tail)
-    } else {
-        (cursor.pop(), cursor.head)
-    };
-    RingStep {
-        slot: slot.unwrap_or(skywalk::SLOTS),
-        next,
-    }
-}
-
-// SAFETY: Only a by-value snapshot and scalar selection inputs cross the ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_skywalk_category(
-    cursors: RingCursors,
-    transmit: bool,
-    skipped: u32,
-) -> u32 {
-    skywalk::select(&cursors.rings, transmit, skipped).unwrap_or(skywalk::CATEGORIES) as u32
 }

@@ -136,18 +136,17 @@ impl Active<'_> {
         if events.phase != 3 {
             return 0;
         }
-        let context = events.context;
-        #[cfg(target_os = "none")]
+        #[cfg(all(target_os = "none", not(feature = "debug-station")))]
         {
-            let Some(service) = events.service else {
-                return 0;
-            };
-            // SAFETY: The station retains its context for this worker pass.
-            // No borrow of the event or transport records spans the call.
-            unsafe { service(context) }
+            self.transmit()
+        }
+        #[cfg(all(target_os = "none", feature = "debug-station"))]
+        {
+            0
         }
         #[cfg(native_wifi_link)]
         {
+            let context = events.context;
             let phase = events.phase;
             // SAFETY: A non-null context is the session's live traffic record.
             unsafe { crate::link_host::session::send_queued(context, self.transport(), phase) }

@@ -45,3 +45,85 @@ pub fn select(cursors: &[Cursor; CATEGORIES], transmit: bool, skipped: u32) -> O
                 .is_some_and(|ring| ring.front().is_some())
     })
 }
+
+// Native storage from drivers/wifi/wifi_native_skywalk.hpp at 284415f8.
+// The packet handles are opaque here. The producer and consumer call
+// these methods only with the station's endpoint lock held.
+#[cfg(target_os = "none")]
+pub(crate) mod queues {
+    use super::{CATEGORIES, Cursor, SLOTS, select};
+    use core::ffi::c_void;
+    use core::mem::offset_of;
+    use core::ptr::null_mut;
+
+    type Packet = *mut c_void;
+
+    #[repr(C)]
+    pub(crate) struct Ring {
+        packets: [Packet; SLOTS as usize],
+        cursor: Cursor,
+    }
+
+    #[repr(C)]
+    pub(crate) struct Rings {
+        categories: [Ring; CATEGORIES],
+    }
+
+    const _: () = {
+        assert!(size_of::<Cursor>() == 8 && align_of::<Cursor>() == 4);
+        assert!(offset_of!(Cursor, head) == 0 && offset_of!(Cursor, tail) == 4);
+        assert!(size_of::<Ring>() == 1032 && align_of::<Ring>() == 8);
+        assert!(offset_of!(Ring, packets) == 0 && offset_of!(Ring, cursor) == 1024);
+        assert!(size_of::<Rings>() == 4128 && align_of::<Rings>() == 8);
+        assert!(offset_of!(Rings, categories) == 0);
+    };
+
+    impl Ring {
+        pub(crate) fn submit(&mut self, packets: &[Packet]) -> u32 {
+            let mut accepted = 0;
+            for &packet in packets {
+                let Some(index) = self.cursor.push() else {
+                    break;
+                };
+                if let Some(slot) = self.packets.get_mut(index as usize) {
+                    *slot = packet;
+                    accepted += 1;
+                }
+            }
+            accepted
+        }
+    }
+
+    impl Rings {
+        pub(crate) fn next(
+            &self,
+            transmit: bool,
+            blocked: impl Fn(u8) -> bool,
+        ) -> Option<(usize, Packet)> {
+            let cursors = self.categories.each_ref().map(|ring| ring.cursor);
+            let mut skipped = 0;
+            while let Some(index) = select(&cursors, transmit, skipped) {
+                let ring = self.categories.get(index)?;
+                let packet = *ring.packets.get(ring.cursor.head as usize)?;
+                if !packet.is_null() && !blocked(index as u8) {
+                    return Some((index, packet));
+                }
+                skipped |= 1 << index;
+            }
+            None
+        }
+
+        pub(crate) fn waiting(&self) -> bool {
+            self.next(false, |_| false).is_some()
+        }
+
+        pub(crate) fn pop(&mut self, category: usize) {
+            if let Some(ring) = self.categories.get_mut(category)
+                && let Some(index) = ring.cursor.pop()
+                && let Some(slot) = ring.packets.get_mut(index as usize)
+            {
+                *slot = null_mut();
+            }
+        }
+    }
+}
