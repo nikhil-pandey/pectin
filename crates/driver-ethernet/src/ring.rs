@@ -36,7 +36,7 @@ pub fn idle(slot: u32, mask: u32) -> u32 {
     TX_OWNED | if slot == mask { TX_WRAP } else { 0 }
 }
 
-#[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Default))]
 pub struct Receive {
     pub low: u32,
     pub high: u32,
@@ -50,7 +50,6 @@ pub fn receive(address: u64, slot: u32, mask: u32) -> Receive {
     }
 }
 
-#[repr(C)]
 pub struct Transmit {
     pub slot: u32,
     pub low: u32,

@@ -1,5 +1,6 @@
 //! Synchronous GEM receive operations under the native driver's RX lock.
 
+use super::descriptor::DmaRing;
 use crate::ring::{self, Batch, Delivery, Receive};
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -10,11 +11,9 @@ type Context = *mut c_void;
 struct Receiver {
     context: Context,
     acquire: unsafe extern "C" fn(Context),
-    low: unsafe extern "C" fn(Context, u32) -> u32,
-    status: unsafe extern "C" fn(Context, u32) -> u32,
+    ring: DmaRing,
     replace: unsafe extern "C" fn(Context, u32, Delivery) -> u64,
     recycle: unsafe extern "C" fn(Context, u32, bool) -> u64,
-    write: unsafe extern "C" fn(Context, u32, Receive),
     append: unsafe extern "C" fn(Context),
 }
 
@@ -26,11 +25,11 @@ const _: () = {
     assert!(offset_of!(Batch, taken) == 0 && offset_of!(Batch, packets) == 4);
     assert!(offset_of!(Batch, bytes) == 8 && offset_of!(Batch, errors) == 12);
     assert!(offset_of!(Batch, dropped) == 16);
-    assert!(size_of::<Receiver>() == 64 && align_of::<Receiver>() == 8);
+    assert!(size_of::<Receiver>() == 56 && align_of::<Receiver>() == 8);
     assert!(offset_of!(Receiver, context) == 0 && offset_of!(Receiver, acquire) == 8);
-    assert!(offset_of!(Receiver, low) == 16 && offset_of!(Receiver, status) == 24);
+    assert!(offset_of!(Receiver, ring) == 16);
     assert!(offset_of!(Receiver, replace) == 32 && offset_of!(Receiver, recycle) == 40);
-    assert!(offset_of!(Receiver, write) == 48 && offset_of!(Receiver, append) == 56);
+    assert!(offset_of!(Receiver, append) == 48);
 };
 
 impl ring::Receiver for Receiver {
@@ -40,13 +39,13 @@ impl ring::Receiver for Receiver {
     }
 
     fn low(&self, slot: u32) -> u32 {
-        // SAFETY: The native owner reads this masked slot with a volatile load.
-        unsafe { (self.low)(self.context, slot) }
+        // SAFETY: The RX lock protects the masked cursor into the live ring.
+        unsafe { self.ring.slot(slot) }.low()
     }
 
     fn status(&self, slot: u32) -> u32 {
         // SAFETY: The driver acquired this slot after observing RX_USED.
-        unsafe { (self.status)(self.context, slot) }
+        unsafe { self.ring.slot(slot) }.status()
     }
 
     fn replace(&self, slot: u32, delivery: Delivery) -> u64 {
@@ -61,8 +60,9 @@ impl ring::Receiver for Receiver {
     }
 
     fn write(&self, slot: u32, words: Receive) {
-        // SAFETY: Native code still owns the consumed slot and both fences.
-        unsafe { (self.write)(self.context, slot, words) }
+        // SAFETY: The returned, masked RX slot still belongs to the CPU.
+        let entry = unsafe { self.ring.slot(slot) };
+        entry.receive(words, || (self.ring.store)());
     }
 
     fn append(&self) {
@@ -74,7 +74,9 @@ impl ring::Receiver for Receiver {
 /// # Safety
 /// Lend an exclusive cursor into a live power-of-two ring under the receive
 /// lock. Supply the ring size minus one and usable buffer capacity after the
-/// receive offset. Keep all mbufs live until recycled or detached. Callbacks
+/// receive offset. The mapped descriptors are initialized and 16-byte
+/// aligned. Fence each ownership transition with the native load and store
+/// barriers. Keep all mbufs live until recycled or detached. Callbacks
 /// run synchronously and cannot reenter or access the borrowed cursor.
 // SAFETY: The adapter owns the DMA mapping and XNU objects for the whole call.
 #[unsafe(no_mangle)]

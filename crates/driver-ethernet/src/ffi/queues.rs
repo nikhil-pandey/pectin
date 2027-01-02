@@ -1,5 +1,6 @@
 //! Synchronous IOKit mapping, volatile descriptor stores and GEM startup writes.
 
+use super::descriptor::DmaRing;
 use crate::ring::{Receive, queues};
 use core::ffi::c_void;
 use core::mem::offset_of;
@@ -20,7 +21,7 @@ struct Rings {
     reset_tx: unsafe extern "C" fn(Context, u32, u32),
     finish_tx: unsafe extern "C" fn(Context),
     allocate_rx: unsafe extern "C" fn(Context, u32) -> u64,
-    arm_rx: unsafe extern "C" fn(Context, u32, Receive),
+    rx: DmaRing,
 }
 
 #[repr(C)]
@@ -34,10 +35,10 @@ const _: () = {
     assert!(size_of::<Pages>() == 24 && align_of::<Pages>() == 8);
     assert!(offset_of!(Pages, context) == 0 && offset_of!(Pages, allocate) == 8);
     assert!(offset_of!(Pages, prepare) == 16);
-    assert!(size_of::<Rings>() == 48 && align_of::<Rings>() == 8);
+    assert!(size_of::<Rings>() == 56 && align_of::<Rings>() == 8);
     assert!(offset_of!(Rings, context) == 0 && offset_of!(Rings, park) == 8);
     assert!(offset_of!(Rings, reset_tx) == 16 && offset_of!(Rings, finish_tx) == 24);
-    assert!(offset_of!(Rings, allocate_rx) == 32 && offset_of!(Rings, arm_rx) == 40);
+    assert!(offset_of!(Rings, allocate_rx) == 32 && offset_of!(Rings, rx) == 40);
     assert!(size_of::<Registers>() == 24 && align_of::<Registers>() == 8);
     assert!(offset_of!(Registers, context) == 0 && offset_of!(Registers, configure) == 8);
     assert!(offset_of!(Registers, write) == 16);
@@ -77,8 +78,10 @@ impl queues::Rings for Rings {
     }
 
     fn arm_rx(&self, slot: u32, words: Receive) {
-        // SAFETY: The live mbuf was mapped for the same slot immediately before.
-        unsafe { (self.arm_rx)(self.context, slot, words) }
+        // SAFETY: This initialized slot is in the inactive RX ring.
+        // Its mbuf was mapped immediately before publication.
+        let entry = unsafe { self.rx.slot(slot) };
+        entry.receive(words, || (self.rx.store)());
     }
 }
 
@@ -106,7 +109,9 @@ unsafe extern "C" fn pectin_ethernet_allocate(pages: &Pages) -> bool {
 
 /// # Safety
 /// Supply the sizes minus one of the live, inactive RX and TX rings and
-/// matching metadata arrays. Retain the parked slots and all allocated mbufs.
+/// matching metadata arrays. The RX page holds 16-byte aligned, zeroed
+/// descriptors. Retain the parked slots and all allocated mbufs. The store
+/// callback must fence each publication before the next operation.
 // SAFETY: Initialization runs before enabling DMA or publishing the interface.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_initialize(rings: &Rings, rx_mask: u32, tx_mask: u32) -> bool {

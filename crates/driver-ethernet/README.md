@@ -20,7 +20,7 @@ The native driver owns the IOKit descriptors and keeps the linear transmit buffe
 unused queues and initializes the transmit ring, then requests and arms each receive mbuf in turn.
 After the ring setup succeeds, Rust programs the AXI pipeline and DMA controls before the primary
 queue addresses and the enabled secondary queues. [Native operations](src/ffi/queues.rs) keep the
-volatile writes, barriers and object lifetimes in the driver.
+register writes, barriers and object lifetimes in the driver.
 
 Under the driver's transmit lock, the [ring policy](src/ring.rs) walks the mbuf chain, skipping empty
 segments. The native driver maps each segment and cleans its cache lines. A mapping failure or a 25th
@@ -28,8 +28,9 @@ nonempty segment selects the shared linear buffer. The driver holds the packet f
 is busy or the ring has too few slots. A completely empty chain is dropped.
 
 Rust publishes an admitted packet in reverse descriptor order. The
-[native adapter](native/ethernet_policy.hpp) writes each DMA address and the reserved
-word using volatile stores. It issues a store barrier before the head status transfers ownership to GEM,
+[descriptor adapter](src/ffi/descriptor.rs) accesses each live slot through a raw pointer into the
+driver's mapped DMA page. It writes the address and reserved words with separate volatile 32-bit stores.
+The driver supplies a store barrier before the head status transfers ownership to GEM,
 then a second barrier before committing the packet record and advancing the head. Rust checks whether
 GEM is still sending and records a pending kick if necessary. Both initial submission and recovery
 set TSTART through the same read-modify-write operation. The driver counts the sent packet afterward.
@@ -46,8 +47,8 @@ GEM has stopped and compares the device's next descriptor against the producer h
 
 The [receive loop](src/ffi/receive.rs) borrows the cursor under the receive lock. Both the worker and
 XNU input polling consume the same Rust batch logic. Each acquired descriptor uses a fresh mbuf or
-recycles the original. Native code publishes the high word and clears status before the first store
-barrier, then gives GEM ownership with the low word and fences again. Only then does the adapter pass
+recycles the original. Rust clears status, writes the high word and clears the reserved word before
+the first store barrier, then gives GEM ownership with the low word and fences again. Only then does the adapter pass
 the old packet to the input chain. The worker counts consumed descriptors, including malformed and
 dropped frames. XNU polling returns only delivered packets and their full frame lengths.
 
@@ -59,8 +60,9 @@ Run `bazelisk test //crates/driver-ethernet:unit` for the MDIO checks, [fragment
 and [queue and receive cases](src/ring/tests.rs). These cover every head and tail combination, all queue
 enable masks, page allocation failures, receive budgets and the shared transmit buffer decision.
 
-The [native descriptor probe](../../tests/drivers/ethernet_descriptors_test.cpp) checks the volatile stores
-on either side of the ownership fences, ring wrap and packet release through the driver's production adapters.
+The [descriptor cases](src/ffi/descriptor/tests.rs) check the same volatile stores on either side of
+the ownership fences, ring wrap and packet release. They replace `tests/drivers/ethernet_descriptors_test.cpp`
+and the descriptor helpers in `native/ethernet_policy.hpp` at `181c0545`.
 The [interface probe](../../tests/drivers/ethernet_interface_test.cpp) uses Darwin SDK request codes,
 packed records, media flags and copy errors. Run the [full suite](../../tests/drivers/run_ethernet_tests.sh)
 on macOS. Link negotiation and packet traffic remain in the final Pi pass.

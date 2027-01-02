@@ -5,17 +5,19 @@
 
 namespace pectin::eth::gem {
 
-// The native driver retains its lock and volatile DMA ring. Rust borrows
-// mapped fragment addresses only until the head descriptor is published.
+// The native driver pins the page mapping under the respective RX/TX
+// lock. Rust accesses only the initialized, masked slots during this call.
 struct Fragment;
-
-struct Receive {
-    uint32_t low, high;
+struct Descriptor;
+struct DmaRing {
+    Descriptor *entries;
+    void (*store)() noexcept;
 };
 
-struct Transmit {
-    unsigned slot;
-    uint32_t low, high, status;
+struct TxMeta {
+    void *packet;
+    uint16_t descriptors, bytes;
+    bool linear;
 };
 
 struct PacketMap {
@@ -34,7 +36,7 @@ struct TxControl {
 struct Producer {
     PacketMap mapping;
     uint64_t (*copy)(void *, void *, unsigned) noexcept;
-    void (*write)(void *, Transmit, bool) noexcept;
+    DmaRing ring;
     void (*stall)(void *) noexcept;
     void (*commit)(void *, unsigned, bool, unsigned) noexcept;
     void (*mark_pending)(void *) noexcept;
@@ -50,21 +52,12 @@ struct Submission {
     Queued result;
 };
 
-struct Completed {
-    void *packet;
-    unsigned descriptors;
-    bool linear;
-};
-
 struct Consumer {
-    void *context;
-    uint32_t (*status)(void *, unsigned) noexcept;
-    Completed (*take)(void *, unsigned) noexcept;
-    void (*reset)(void *, unsigned, uint32_t) noexcept;
-    void (*release)(void *, void *) noexcept;
+    DmaRing ring;
+    TxMeta *records;
+    void (*release)(void *) noexcept;
     const TxControl *ack;
     void (*acquire)() noexcept;
-    void (*publish)() noexcept;
 };
 
 struct Position {
@@ -80,34 +73,29 @@ struct Recovery {
     TxControl regs;
 };
 
-static_assert(sizeof(Receive) == 8 && alignof(Receive) == 4);
-static_assert(offsetof(Receive, low) == 0 && offsetof(Receive, high) == 4);
-static_assert(sizeof(Transmit) == 16 && alignof(Transmit) == 4);
-static_assert(offsetof(Transmit, slot) == 0 && offsetof(Transmit, low) == 4);
-static_assert(offsetof(Transmit, high) == 8 && offsetof(Transmit, status) == 12);
+static_assert(sizeof(DmaRing) == 16 && alignof(DmaRing) == 8);
+static_assert(offsetof(DmaRing, entries) == 0 && offsetof(DmaRing, store) == 8);
+static_assert(sizeof(TxMeta) == 16 && alignof(TxMeta) == 8);
+static_assert(offsetof(TxMeta, packet) == 0 && offsetof(TxMeta, descriptors) == 8);
+static_assert(offsetof(TxMeta, bytes) == 10 && offsetof(TxMeta, linear) == 12);
 static_assert(sizeof(PacketMap) == 32 && alignof(PacketMap) == 8);
 static_assert(offsetof(PacketMap, context) == 0 && offsetof(PacketMap, next) == 8);
 static_assert(offsetof(PacketMap, length) == 16 && offsetof(PacketMap, address) == 24);
 static_assert(sizeof(TxControl) == 24 && alignof(TxControl) == 8);
 static_assert(offsetof(TxControl, context) == 0 && offsetof(TxControl, read) == 8 && offsetof(TxControl, write) == 16);
-static_assert(sizeof(Producer) == 104 && alignof(Producer) == 8);
-static_assert(offsetof(Producer, mapping) == 0 && offsetof(Producer, copy) == 32 && offsetof(Producer, write) == 40);
-static_assert(offsetof(Producer, stall) == 48 && offsetof(Producer, commit) == 56);
-static_assert(offsetof(Producer, mark_pending) == 64 && offsetof(Producer, sent) == 72);
-static_assert(offsetof(Producer, regs) == 80);
+static_assert(sizeof(Producer) == 112 && alignof(Producer) == 8);
+static_assert(offsetof(Producer, mapping) == 0 && offsetof(Producer, copy) == 32 && offsetof(Producer, ring) == 40);
+static_assert(offsetof(Producer, stall) == 56 && offsetof(Producer, commit) == 64);
+static_assert(offsetof(Producer, mark_pending) == 72 && offsetof(Producer, sent) == 80);
+static_assert(offsetof(Producer, regs) == 88);
 static_assert(sizeof(Queued) == 1 && uint8_t(Queued::sent) == 0);
 static_assert(uint8_t(Queued::full) == 1 && uint8_t(Queued::dropped) == 2);
 static_assert(sizeof(Submission) == 12 && alignof(Submission) == 4);
 static_assert(offsetof(Submission, next) == 0 && offsetof(Submission, count) == 4);
 static_assert(offsetof(Submission, linear) == 8 && offsetof(Submission, result) == 9);
-static_assert(sizeof(Completed) == 16 && alignof(Completed) == 8);
-static_assert(offsetof(Completed, packet) == 0 && offsetof(Completed, descriptors) == 8 &&
-              offsetof(Completed, linear) == 12);
-static_assert(sizeof(Consumer) == 64 && alignof(Consumer) == 8);
-static_assert(offsetof(Consumer, context) == 0 && offsetof(Consumer, status) == 8 &&
-              offsetof(Consumer, take) == 16 && offsetof(Consumer, reset) == 24 &&
-              offsetof(Consumer, release) == 32);
-static_assert(offsetof(Consumer, ack) == 40 && offsetof(Consumer, acquire) == 48 && offsetof(Consumer, publish) == 56);
+static_assert(sizeof(Consumer) == 48 && alignof(Consumer) == 8);
+static_assert(offsetof(Consumer, ring) == 0 && offsetof(Consumer, records) == 16);
+static_assert(offsetof(Consumer, release) == 24 && offsetof(Consumer, ack) == 32 && offsetof(Consumer, acquire) == 40);
 static_assert(sizeof(Position) == 16 && alignof(Position) == 4);
 static_assert(offsetof(Position, head) == 0 && offsetof(Position, tail) == 4);
 static_assert(offsetof(Position, mask) == 8 && offsetof(Position, base) == 12);
@@ -152,7 +140,8 @@ TxControl tx_control(Registers &regs) noexcept {
 }
 
 template<class Packet, class Port, unsigned Capacity>
-Submission submit(Port &port, const TxControl &regs, Packet packet, unsigned length, Fragment (&parts)[Capacity],
+Submission submit(Port &port, const TxControl &regs, DmaRing ring, Packet packet, unsigned length,
+                  Fragment (&parts)[Capacity],
                   unsigned head, unsigned tail, unsigned mask, bool busy) noexcept {
     static_assert(Capacity > 0);
     const Producer producer{
@@ -160,9 +149,7 @@ Submission submit(Port &port, const TxControl &regs, Packet packet, unsigned len
         [](void *ctx, void *packet, unsigned length) noexcept {
             return static_cast<Port *>(ctx)->copy(static_cast<Packet>(packet), length);
         },
-        [](void *ctx, Transmit words, bool first) noexcept {
-            static_cast<Port *>(ctx)->write(words, first);
-        },
+        ring,
         [](void *ctx) noexcept { static_cast<Port *>(ctx)->stall(); },
         [](void *ctx, unsigned count, bool linear, unsigned next) noexcept {
             static_cast<Port *>(ctx)->commit(count, linear, next);
@@ -172,52 +159,6 @@ Submission submit(Port &port, const TxControl &regs, Packet packet, unsigned len
         regs,
     };
     return pectin_ethernet_submit(&producer, packet, length, parts, Capacity, head, tail, mask, busy);
-}
-
-template<class Entry, class Fence>
-void write_tx(Entry *ring, Transmit words, bool first, Fence &store) noexcept {
-    auto &entry = ring[words.slot];
-    entry.low = words.low;
-    entry.high = words.high;
-    entry.reserved = 0;
-    if (first) store();
-    entry.status = words.status;
-}
-
-template<class Release>
-struct TxCompletion {
-    Release release;
-    const TxControl *ack;
-    void (*acquire)() noexcept;
-    void (*publish)() noexcept;
-};
-
-template<class Entry, class Meta, class Release>
-unsigned reclaim(Entry *ring, Meta *records, unsigned &tail, unsigned head, unsigned mask,
-                 bool &linear_busy, TxCompletion<Release> &ops) noexcept {
-    struct Context {
-        Entry *ring;
-        Meta *records;
-        Release &release;
-    } context{ring, records, ops.release};
-    const Consumer consumer{
-        &context,
-        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].status; },
-        [](void *ctx, unsigned slot) noexcept {
-            auto &record = static_cast<Context *>(ctx)->records[slot];
-            const Completed packet{record.mbuf, record.desc_count, record.uses_tx_lin};
-            record = {};
-            return packet;
-        },
-        [](void *ctx, unsigned slot, uint32_t status) noexcept {
-            static_cast<Context *>(ctx)->ring[slot].status = status;
-        },
-        [](void *ctx, void *mbuf) noexcept {
-            static_cast<Context *>(ctx)->release(static_cast<decltype(Meta::mbuf)>(mbuf));
-        },
-        ops.ack, ops.acquire, ops.publish,
-    };
-    return pectin_ethernet_reclaim(&consumer, &tail, head, mask, &linear_busy);
 }
 
 struct PageOps {
@@ -232,7 +173,7 @@ struct RingOps {
     void (*reset_tx)(void *, unsigned, uint32_t) noexcept;
     void (*finish_tx)(void *) noexcept;
     uint64_t (*allocate_rx)(void *, unsigned) noexcept;
-    void (*arm_rx)(void *, unsigned, Receive) noexcept;
+    DmaRing rx;
 };
 
 struct QueueOps {
@@ -243,10 +184,10 @@ struct QueueOps {
 
 static_assert(sizeof(PageOps) == 24 && alignof(PageOps) == 8);
 static_assert(offsetof(PageOps, context) == 0 && offsetof(PageOps, allocate) == 8 && offsetof(PageOps, prepare) == 16);
-static_assert(sizeof(RingOps) == 48 && alignof(RingOps) == 8);
+static_assert(sizeof(RingOps) == 56 && alignof(RingOps) == 8);
 static_assert(offsetof(RingOps, context) == 0 && offsetof(RingOps, park) == 8);
 static_assert(offsetof(RingOps, reset_tx) == 16 && offsetof(RingOps, finish_tx) == 24);
-static_assert(offsetof(RingOps, allocate_rx) == 32 && offsetof(RingOps, arm_rx) == 40);
+static_assert(offsetof(RingOps, allocate_rx) == 32 && offsetof(RingOps, rx) == 40);
 static_assert(sizeof(QueueOps) == 24 && alignof(QueueOps) == 8);
 static_assert(offsetof(QueueOps, context) == 0 && offsetof(QueueOps, configure) == 8 && offsetof(QueueOps, write) == 16);
 
@@ -282,14 +223,14 @@ bool allocate(Memory &memory, Owner *owners, void **mapped, uint64_t *addresses)
 }
 
 template<class Port>
-bool initialize(Port &port, unsigned rx_mask, unsigned tx_mask) noexcept {
+bool initialize(Port &port, DmaRing rx_ring, unsigned rx_mask, unsigned tx_mask) noexcept {
     const RingOps rings{
         &port,
         [](void *ctx, uint32_t rx, uint32_t tx) noexcept { static_cast<Port *>(ctx)->park(rx, tx); },
         [](void *ctx, unsigned slot, uint32_t status) noexcept { static_cast<Port *>(ctx)->reset_tx(slot, status); },
         [](void *ctx) noexcept { static_cast<Port *>(ctx)->finish_tx(); },
         [](void *ctx, unsigned slot) noexcept { return static_cast<Port *>(ctx)->allocate_rx(slot); },
-        [](void *ctx, unsigned slot, Receive words) noexcept { static_cast<Port *>(ctx)->arm_rx(slot, words); },
+        rx_ring,
     };
     return pectin_ethernet_initialize(&rings, rx_mask, tx_mask);
 }
@@ -416,11 +357,9 @@ struct Batch {
 struct Receiver {
     void *context;
     void (*acquire)(void *) noexcept;
-    uint32_t (*low)(void *, unsigned) noexcept;
-    uint32_t (*status)(void *, unsigned) noexcept;
+    DmaRing ring;
     uint64_t (*replace)(void *, unsigned, Delivery) noexcept;
     uint64_t (*recycle)(void *, unsigned, bool) noexcept;
-    void (*write)(void *, unsigned, Receive) noexcept;
     void (*append)(void *) noexcept;
 };
 
@@ -429,49 +368,28 @@ static_assert(offsetof(Delivery, bytes) == 0 && offsetof(Delivery, payload) == 4
 static_assert(sizeof(Batch) == 20 && alignof(Batch) == 4);
 static_assert(offsetof(Batch, taken) == 0 && offsetof(Batch, packets) == 4 && offsetof(Batch, bytes) == 8);
 static_assert(offsetof(Batch, errors) == 12 && offsetof(Batch, dropped) == 16);
-static_assert(sizeof(Receiver) == 64 && alignof(Receiver) == 8);
+static_assert(sizeof(Receiver) == 56 && alignof(Receiver) == 8);
 static_assert(offsetof(Receiver, context) == 0 && offsetof(Receiver, acquire) == 8);
-static_assert(offsetof(Receiver, low) == 16 && offsetof(Receiver, status) == 24);
+static_assert(offsetof(Receiver, ring) == 16);
 static_assert(offsetof(Receiver, replace) == 32 && offsetof(Receiver, recycle) == 40);
-static_assert(offsetof(Receiver, write) == 48 && offsetof(Receiver, append) == 56);
+static_assert(offsetof(Receiver, append) == 48);
 
 extern "C" Batch pectin_ethernet_drain(const Receiver *, unsigned *cursor, unsigned mask,
                                        unsigned budget, unsigned capacity) noexcept;
 
-template<class Entry, class Fence>
-void write_rx(Entry &entry, Receive words, Fence &store) noexcept {
-    entry.status = 0;
-    entry.high = words.high;
-    entry.reserved = 0;
-    store();
-    // GEM owns the buffer as soon as the low word clears RX_USED.
-    entry.low = words.low;
-    store();
-}
-
-template<class Entry, class Port>
-unsigned drain_batch(Entry *ring, unsigned &cursor, unsigned mask, unsigned budget, unsigned capacity, Port &port) {
-    struct Context {
-        Entry *ring;
-        Port &port;
-    } context{ring, port};
+template<class Port>
+unsigned drain_batch(DmaRing ring, unsigned &cursor, unsigned mask, unsigned budget, unsigned capacity, Port &port) {
     const Receiver receiver{
-        &context,
-        [](void *ctx) noexcept { static_cast<Context *>(ctx)->port.acquire(); },
-        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].low; },
-        [](void *ctx, unsigned slot) noexcept { return static_cast<Context *>(ctx)->ring[slot].status; },
+        &port,
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->acquire(); },
+        ring,
         [](void *ctx, unsigned slot, Delivery packet) noexcept {
-            return static_cast<Context *>(ctx)->port.replace(slot, packet);
+            return static_cast<Port *>(ctx)->replace(slot, packet);
         },
         [](void *ctx, unsigned slot, bool dropped) noexcept {
-            return static_cast<Context *>(ctx)->port.reuse(slot, dropped);
+            return static_cast<Port *>(ctx)->reuse(slot, dropped);
         },
-        [](void *ctx, unsigned slot, Receive words) noexcept {
-            auto &batch = *static_cast<Context *>(ctx);
-            auto store = [&] { batch.port.store(); };
-            write_rx(batch.ring[slot], words, store);
-        },
-        [](void *ctx) noexcept { static_cast<Context *>(ctx)->port.append(); },
+        [](void *ctx) noexcept { static_cast<Port *>(ctx)->append(); },
     };
     const auto batch = pectin_ethernet_drain(&receiver, &cursor, mask, budget, capacity);
     port.finish(batch);

@@ -154,13 +154,6 @@ inline constexpr uint32_t kIfnetRxCsum       = 0x20000000u;
 using RxRing = gem::Ring<kRxRingSize>;
 using TxRing = gem::Ring<kTxRingSize>;
 
-struct TxSlotMeta {
-    mbuf_t mbuf;
-    uint16_t desc_count;
-    uint16_t byte_len;
-    bool uses_tx_lin; /* frame was copied into the shared tx_lin bounce buffer */
-};
-
 /* Heap-allocated driver state to keep static .bss tiny */
 struct DriverState {
     MmioRegion mmio;
@@ -190,7 +183,7 @@ struct DriverState {
     uint64_t rp1_bar1_pa;  /* Live RP1 BAR1 CPU physical base (0x1c_0000_0000 or 0x1f_0000_0000) */
 
     mbuf_t rx_mbufs[kRxRingSize];
-    TxSlotMeta tx_meta[kTxRingSize];
+    gem::TxMeta tx_meta[kTxRingSize];
     uint32_t rx_tail;
     uint32_t tx_head;
     uint32_t tx_tail;
@@ -586,10 +579,6 @@ struct RingStartup {
         driver.rx_mbufs[slot] = packet;
         return address;
     }
-
-    void arm_rx(unsigned slot, gem::Receive words) const {
-        gem::write_rx(driver.rx_ring[slot], words, platform::dsb_st);
-    }
 };
 
 struct QueueRegisters {
@@ -637,7 +626,7 @@ bool init_rings() noexcept {
     g_drv->tx_lin_va = static_cast<uint8_t *>(mapped[gem::linear]);
 
     RingStartup rings{*g_drv};
-    if (!gem::initialize(rings, RxRing::mask, TxRing::mask)) return false;
+    if (!gem::initialize(rings, {g_drv->rx_ring, platform::dsb_st}, RxRing::mask, TxRing::mask)) return false;
     g_drv->rx_tail = 0u;
     g_drv->tx_head = 0u;
     g_drv->tx_tail = 0u;
@@ -668,11 +657,13 @@ void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
  * restarts a start callback that stopped on a full ring. */
 uint32_t reclaim_tx_locked(const gem::TxControl *ack = nullptr) noexcept {
-    gem::TxCompletion completion{
-        [](mbuf_t m) { kpi_mbuf_freem(m); }, ack, platform::dsb_ld, platform::dsb_st,
+    const gem::Consumer consumer{
+        {g_drv->tx_ring, platform::dsb_st}, g_drv->tx_meta,
+        [](void *m) noexcept { kpi_mbuf_freem(static_cast<mbuf_t>(m)); },
+        ack, platform::dsb_ld,
     };
-    const unsigned total = gem::reclaim(g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head,
-                                        TxRing::mask, g_drv->tx_lin_busy, completion);
+    const unsigned total = gem::pectin_ethernet_reclaim(&consumer, &g_drv->tx_tail, g_drv->tx_head,
+                                                        TxRing::mask, &g_drv->tx_lin_busy);
     // Return the exclusive tail and busy flag before waking the interface.
     recover_tx_locked(*g_drv, total);
     return total;
@@ -687,8 +678,6 @@ struct InputBatch {
 
     mbuf_t detached = nullptr;
     gem::Delivery delivery{};
-
-    void store() const { platform::dsb_st(); }
 
     uint64_t reuse(unsigned slot, bool dropped) {
         if (dropped) ++driver.rx_drops;
@@ -757,7 +746,7 @@ uint32_t poll_rx_batch() noexcept {
     platform::ScopedIoLock guard(g_drv->rx_lock);
     if (g_drv->rx_polled) return 0;
     InputBatch batch{*g_drv};
-    auto count = gem::drain_batch(g_drv->rx_ring, g_drv->rx_tail, RxRing::mask, kRxBatchMax,
+    auto count = gem::drain_batch({g_drv->rx_ring, platform::dsb_st}, g_drv->rx_tail, RxRing::mask, kRxBatchMax,
                                   kRxBufSize - kRxBufOffset, batch);
     batch.submit();
     return count;
@@ -769,7 +758,7 @@ void macb_input_poll(ifnet_t, uint32_t, uint32_t max_count, mbuf_t *first, mbuf_
     InputBatch batch{*g_drv};
     if (g_drv->running && max_count) {
         platform::ScopedIoLock guard(g_drv->rx_lock);
-        gem::drain_batch(g_drv->rx_ring, g_drv->rx_tail, RxRing::mask, max_count,
+        gem::drain_batch({g_drv->rx_ring, platform::dsb_st}, g_drv->rx_tail, RxRing::mask, max_count,
                          kRxBufSize - kRxBufOffset, batch);
         batch.check_status();
     }
@@ -819,9 +808,6 @@ struct OutputMapping {
         cpu_cache_clean_inv(driver.tx_lin_va, length);
         return to_rp1_dma(driver.physical[gem::linear]);
     }
-    void write(gem::Transmit words, bool first) const {
-        gem::write_tx(driver.tx_ring, words, first, platform::dsb_st);
-    }
     void stall() const { driver.tx_stalled = true; }
     void commit(unsigned count, bool linear, unsigned next) const {
         platform::dsb_st();
@@ -842,8 +828,8 @@ Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     reclaim_tx_locked(&regs);
     OutputMapping mapping{d, packet, length};
     gem::Fragment parts[kTxMaxSegs];
-    return gem::submit(mapping, regs, packet, length, parts, d.tx_head, d.tx_tail,
-                       TxRing::mask, d.tx_lin_busy).result;
+    return gem::submit(mapping, regs, {d.tx_ring, platform::dsb_st}, packet, length, parts,
+                       d.tx_head, d.tx_tail, TxRing::mask, d.tx_lin_busy).result;
 }
 
 // XNU's start callback runs on the interface's own thread, one call at a

@@ -4,6 +4,7 @@
     reason = "C linkage, locked descriptor access and the kernel panic trap"
 )]
 
+mod descriptor;
 mod phy;
 mod queues;
 mod receive;
@@ -13,15 +14,9 @@ use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, Mode};
 use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
-use crate::ring::{self, Receive, Transmit};
+use crate::ring;
 
 const _: () = {
-    assert!(size_of::<Receive>() == 8 && align_of::<Receive>() == 4);
-    assert!(offset_of!(Receive, low) == 0 && offset_of!(Receive, high) == 4);
-    assert!(size_of::<Transmit>() == 16 && align_of::<Transmit>() == 4);
-    assert!(offset_of!(Transmit, slot) == 0 && offset_of!(Transmit, low) == 4);
-    assert!(offset_of!(Transmit, high) == 8 && offset_of!(Transmit, status) == 12);
-
     assert!(size_of::<Mode>() == 8 && align_of::<Mode>() == 4);
     assert!(offset_of!(Mode, mbps) == 0 && offset_of!(Mode, full) == 4);
     assert!(size_of::<Checksum>() == 8 && align_of::<Checksum>() == 4);

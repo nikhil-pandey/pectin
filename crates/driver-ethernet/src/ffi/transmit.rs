@@ -1,5 +1,6 @@
 //! Synchronous transmit ring operations under the native driver's TX lock.
 
+use super::descriptor::{DmaRing, TxMeta};
 use crate::ring::{self, Fragment, Position, Queued, Submission, Transmit};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
@@ -8,7 +9,6 @@ use core::ptr::NonNull;
 
 type Context = *mut c_void;
 type Packet = NonNull<c_void>;
-type Write = unsafe extern "C" fn(Context, Transmit, bool);
 
 #[repr(C)]
 struct Control {
@@ -29,7 +29,7 @@ struct Mapping {
 struct Producer {
     mapping: Mapping,
     copy: unsafe extern "C" fn(Context, Packet, u32) -> u64,
-    write: Write,
+    ring: DmaRing,
     stall: unsafe extern "C" fn(Context),
     commit: unsafe extern "C" fn(Context, u32, bool, u32),
     mark_pending: unsafe extern "C" fn(Context),
@@ -38,22 +38,12 @@ struct Producer {
 }
 
 #[repr(C)]
-struct Completed {
-    packet: Option<Packet>,
-    descriptors: u32,
-    linear: bool,
-}
-
-#[repr(C)]
 struct Consumer<'a> {
-    context: Context,
-    status: unsafe extern "C" fn(Context, u32) -> u32,
-    take: unsafe extern "C" fn(Context, u32) -> Completed,
-    reset: unsafe extern "C" fn(Context, u32, u32),
-    release: unsafe extern "C" fn(Context, Packet),
+    ring: DmaRing,
+    records: *mut TxMeta,
+    release: unsafe extern "C" fn(Packet),
     ack: Option<&'a Control>,
     acquire: unsafe extern "C" fn(),
-    publish: unsafe extern "C" fn(),
 }
 
 #[repr(C)]
@@ -74,24 +64,20 @@ const _: () = {
     assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
     assert!(offset_of!(Mapping, context) == 0 && offset_of!(Mapping, next) == 8);
     assert!(offset_of!(Mapping, length) == 16 && offset_of!(Mapping, address) == 24);
-    assert!(size_of::<Producer>() == 104 && align_of::<Producer>() == 8);
+    assert!(size_of::<Producer>() == 112 && align_of::<Producer>() == 8);
     assert!(offset_of!(Producer, mapping) == 0 && offset_of!(Producer, copy) == 32);
-    assert!(offset_of!(Producer, write) == 40 && offset_of!(Producer, stall) == 48);
-    assert!(offset_of!(Producer, commit) == 56 && offset_of!(Producer, mark_pending) == 64);
-    assert!(offset_of!(Producer, sent) == 72 && offset_of!(Producer, regs) == 80);
+    assert!(offset_of!(Producer, ring) == 40 && offset_of!(Producer, stall) == 56);
+    assert!(offset_of!(Producer, commit) == 64 && offset_of!(Producer, mark_pending) == 72);
+    assert!(offset_of!(Producer, sent) == 80 && offset_of!(Producer, regs) == 88);
     assert!(size_of::<Queued>() == 1 && Queued::Sent as u8 == 0);
     assert!(Queued::Full as u8 == 1 && Queued::Dropped as u8 == 2);
     assert!(size_of::<Submission>() == 12 && align_of::<Submission>() == 4);
     assert!(offset_of!(Submission, next) == 0 && offset_of!(Submission, count) == 4);
     assert!(offset_of!(Submission, linear) == 8 && offset_of!(Submission, result) == 9);
-    assert!(size_of::<Completed>() == 16 && align_of::<Completed>() == 8);
-    assert!(offset_of!(Completed, packet) == 0 && offset_of!(Completed, descriptors) == 8);
-    assert!(offset_of!(Completed, linear) == 12);
-    assert!(size_of::<Consumer>() == 64 && align_of::<Consumer>() == 8);
-    assert!(offset_of!(Consumer, context) == 0 && offset_of!(Consumer, status) == 8);
-    assert!(offset_of!(Consumer, take) == 16 && offset_of!(Consumer, reset) == 24);
-    assert!(offset_of!(Consumer, release) == 32 && offset_of!(Consumer, ack) == 40);
-    assert!(offset_of!(Consumer, acquire) == 48 && offset_of!(Consumer, publish) == 56);
+    assert!(size_of::<Consumer>() == 48 && align_of::<Consumer>() == 8);
+    assert!(offset_of!(Consumer, ring) == 0 && offset_of!(Consumer, records) == 16);
+    assert!(offset_of!(Consumer, release) == 24 && offset_of!(Consumer, ack) == 32);
+    assert!(offset_of!(Consumer, acquire) == 40);
     assert!(size_of::<Position>() == 16 && align_of::<Position>() == 4);
     assert!(offset_of!(Position, head) == 0 && offset_of!(Position, tail) == 4);
     assert!(offset_of!(Position, mask) == 8 && offset_of!(Position, base) == 12);
@@ -161,8 +147,9 @@ impl ring::Producer for Producer {
 /// exclusive fragment scratch array of capacity entries, with capacity > 0.
 /// All callbacks run synchronously without accessing that array. The driver
 /// supplies valid cursors for its power-of-two ring and holds the copy
-/// buffer when free. Keep GEM mapped and the packet live until the commit
-/// callback fences the descriptor stores and transfers ownership to the ring.
+/// buffer when free. Keep the mapped, initialized and 16-byte aligned TX
+/// descriptors live. The store barrier precedes the head status write.
+/// Fence again in commit before publishing the packet record and head.
 // SAFETY: The native queue lends one mapping and one packet at a time.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_ethernet_submit(
@@ -179,31 +166,71 @@ unsafe extern "C" fn pectin_ethernet_submit(
     // SAFETY: The caller lends the full array. A u32 count of 16-byte
     // fragments fits in isize on both targets. Only the prefix is written.
     let parts = unsafe { core::slice::from_raw_parts_mut(parts, capacity.get() as usize) };
+    let frame = submit(
+        &port.mapping,
+        packet,
+        parts,
+        Queue {
+            head,
+            tail,
+            mask,
+            busy,
+        },
+        |packet| {
+            // SAFETY: Admission reserved the idle shared buffer and one slot.
+            // The caller checked the packet length before taking the lock.
+            let address = unsafe { (port.copy)(port.mapping.context, packet, length) };
+            Fragment {
+                address,
+                bytes: length,
+            }
+        },
+        |words, first| {
+            // SAFETY: Admission reserved the masked slots under the TX lock.
+            let entry = unsafe { port.ring.slot(words.slot) };
+            entry.transmit(words, first, || (port.ring.store)());
+        },
+    );
+    ring::finish(port, &port.regs, frame)
+}
+
+pub(super) struct Queue {
+    pub head: u32,
+    pub tail: u32,
+    pub mask: u32,
+    pub busy: bool,
+}
+
+// Share the exact mapping, initialized prefix and publication path with the
+// descriptor fixture. The fragments remain borrowed until the last write.
+pub(super) fn submit<M: ring::Mapping>(
+    mapping: &M,
+    packet: Option<M::Part>,
+    parts: &mut [MaybeUninit<Fragment>],
+    queue: Queue,
+    copy: impl FnOnce(M::Part) -> Fragment,
+    write: impl FnMut(Transmit, bool),
+) -> Submission {
+    let Queue {
+        head,
+        tail,
+        mask,
+        busy,
+    } = queue;
     let available = ring::available(head, tail, mask);
-    let frame = ring::gather(&port.mapping, packet, parts, available, busy);
+    let frame = ring::gather(mapping, packet, parts, available, busy);
     if !frame.ready {
-        return ring::finish(port, &port.regs, frame.submission(head));
+        return frame.submission(head);
     }
-    let context = port.mapping.context;
     if let (true, Some(packet)) = (frame.linear, packet) {
-        // SAFETY: Admission reserved the idle shared buffer and one slot.
-        // The caller checked the packet length before taking the lock.
-        let address = unsafe { (port.copy)(context, packet, length) };
-        parts[0].write(Fragment {
-            address,
-            bytes: length,
-        });
+        parts[0].write(copy(packet));
     }
     // SAFETY: A ready gather required a packet and wrote each fragment, or
     // the copy above supplied its single replacement. No callback borrows
     // this scratch storage. All addresses stay live through reclamation.
     let mapped =
         unsafe { core::slice::from_raw_parts(parts.as_ptr().cast(), frame.count as usize) };
-    let next = ring::publish(mapped, head, mask, |entry, first| {
-        // SAFETY: Admission reserved these slots under the transmit lock.
-        unsafe { (port.write)(context, entry, first) }
-    });
-    ring::finish(port, &port.regs, frame.submission(next))
+    frame.submission(ring::publish(mapped, head, mask, write))
 }
 
 impl ring::Reclaimer for Consumer<'_> {
@@ -215,36 +242,37 @@ impl ring::Reclaimer for Consumer<'_> {
     }
 
     fn status(&self, slot: u32) -> u32 {
-        // SAFETY: The native descriptor stays mapped for this volatile read.
-        unsafe { (self.status)(self.context, slot) }
+        // SAFETY: The locked tail is in the live, initialized TX ring.
+        unsafe { self.ring.slot(slot) }.status()
     }
 
     fn take(&self, slot: u32) -> (Option<Packet>, u32, bool) {
-        // SAFETY: Only a returned head slot can surrender its packet. The
-        // native owner clears its private metadata before returning a copy.
-        let entry = unsafe { (self.take)(self.context, slot) };
-        (entry.packet, entry.descriptors, entry.linear)
+        // SAFETY: The locked, returned head has a matching initialized
+        // software record. GEM and the callbacks never access that record.
+        let entry = unsafe { &mut *self.records.add(slot as usize) };
+        entry.detach()
     }
 
     fn reset(&self, slot: u32, status: u32) {
         // SAFETY: The slot belongs to the completed packet being retired.
-        unsafe { (self.reset)(self.context, slot, status) }
+        unsafe { self.ring.slot(slot) }.reset(status);
     }
 
     fn release(&self, packet: Packet) {
         // SAFETY: A detached non-null packet is released once after reset.
-        unsafe { (self.release)(self.context, packet) }
+        unsafe { (self.release)(packet) }
     }
 
     fn publish(&self) {
-        // SAFETY: Native code fences the reset descriptors before recovery.
-        unsafe { (self.publish)() }
+        (self.ring.store)();
     }
 }
 
 /// # Safety
 /// Under the transmit lock, lend the exclusive tail and linear-buffer flag.
-/// Keep the power-of-two ring and software metadata live through all calls.
+/// Lend a mapped, initialized, 16-byte aligned power-of-two ring and an
+/// exclusive, disjoint array of initialized TxMeta records of the same
+/// length. Supply load and store barriers for the shared DMA page.
 /// Head and tail are valid cursors. Each queued head owns a disjoint packet
 /// chain ending by head. Native operations cannot reenter or access the two
 /// borrowed fields. The controller supplies only the volatile status word.

@@ -9,7 +9,9 @@ namespace pectin::eth::gem {
 struct alignas(16) Descriptor {
     volatile uint32_t low, status, high, reserved;
 };
-static_assert(sizeof(Descriptor) == 16);
+static_assert(sizeof(Descriptor) == 16 && alignof(Descriptor) == 16);
+static_assert(offsetof(Descriptor, low) == 0 && offsetof(Descriptor, status) == 4);
+static_assert(offsetof(Descriptor, high) == 8 && offsetof(Descriptor, reserved) == 12);
 
 struct Fragment {
     uint64_t address;
