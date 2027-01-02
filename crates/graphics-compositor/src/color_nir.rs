@@ -1,12 +1,18 @@
-//! Mesa 26.3.2's inline NIR builders, supplied by graphics/compositor/color_nir.h.
+//! Typed Mesa 26.3.2 builders for the compositor. The original shader
+//! controls lived in graphics/compositor/color_nir.h at a7a38fee.
 #![allow(
     unsafe_code,
-    reason = "borrow opaque Mesa pointers and call the native inline builder table"
+    reason = "Mesa shader ownership, bitfields and inline builders"
 )]
 
+use crate::params::shader::{OFFSETS, Offsets};
+use crate::v3d::ShaderBuilder;
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
-use core::mem::offset_of;
+use primitives::require;
+
+mod primitives;
+mod texture;
 
 type Ptr = *mut c_void;
 type Shader<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
@@ -29,192 +35,80 @@ pub(crate) struct Half<'a>(Ptr, Shader<'a>);
 #[derive(Clone, Copy)]
 pub(crate) struct Variable<'a>(Ptr, Shader<'a>);
 
-#[repr(u32)]
 pub(crate) enum VariableKind {
-    Varying = 0,
-    Color = 1,
-    Uint = 2,
-    Index = 3,
-    Sum = 4,
-    Attribute2 = 5,
-    Attribute4 = 6,
-    Position = 7,
-    VertexVarying = 8,
+    Varying,
+    Color,
+    Uint,
+    Index,
+    Sum,
+    Attribute2,
+    Attribute4,
+    Position,
+    VertexVarying,
 }
 
-#[repr(C)]
+#[repr(transparent)]
 #[derive(Clone, Copy)]
 pub(crate) struct Builder<'a> {
     nir: Ptr,
-    ops: &'a Ops<'a>,
+    shader: Shader<'a>,
 }
 
-// SAFETY: The order and signatures match COLOR_BUILDERS in color_nir.h.
-// The table has static storage. The builder and all NIR definitions are
-// borrowed only for the synchronous call, without creating Rust references
-// to Mesa's mutable objects.
-macro_rules! builders {
-    ($($slot:literal $name:ident($($arg:ident: $ty:ty),*) -> $out:ident $(if $check:expr)?;)*) => {
-        #[repr(C)]
-        struct Ops<'a> {
-            $($name: unsafe extern "C" fn(Ptr, $($ty),*) -> Ptr,)*
-            demote_if: unsafe extern "C" fn(Ptr, Pred<'a>),
-            variable: unsafe extern "C" fn(Ptr, u32, u32, *const c_char) -> Ptr,
-            store: unsafe extern "C" fn(Ptr, Variable<'a>, Def<'a>),
-            push_loop: unsafe extern "C" fn(Ptr) -> Ptr,
-            break_if: unsafe extern "C" fn(Ptr, Pred<'a>),
-            pop_loop: unsafe extern "C" fn(Ptr, Ptr),
-            push_if: unsafe extern "C" fn(Ptr, Pred<'a>) -> Ptr,
-            push_else: unsafe extern "C" fn(Ptr, Ptr) -> Ptr,
-            pop_if: unsafe extern "C" fn(Ptr, Ptr),
-            if_phi: unsafe extern "C" fn(Ptr, Def<'a>, Def<'a>) -> Ptr,
-            offsets: Offsets,
-        }
-
-        const _: () = {
-            $(assert!(offset_of!(Ops, $name) == 8 * $slot);)*
-        };
-
-        impl<'a> Builder<'a> {
-            $(
-                pub(crate) fn $name(self, $($arg: $ty),*) -> $out<'a> {
-                    $(assert!($check);)?
-                    // SAFETY: Only the entry points below construct handles. Operands
-                    // are from this builder, indices, masks and UBO widths are checked
-                    // by the C adapter. Mesa broadcasts scalars for vector ALU ops.
-                    let result = unsafe { (self.ops.$name)(self.nir, $($arg),*) };
-                    assert!(!result.is_null());
-                    $out(result, PhantomData)
-                }
-            )*
-        }
-    };
-}
-
-builders! {
-    0 param(n: u32, offset: u32) -> Def;
-    1 channel(v: Def<'a>, index: u32) -> Def;
-    2 channels(v: Def<'a>, mask: u32) -> Def;
-    3 imm_float(value: f32) -> Def;
-    4 imm_vec3(x: f32, y: f32, z: f32) -> Def;
-    5 vec3(x: Def<'a>, y: Def<'a>, z: Def<'a>) -> Def;
-    6 vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
-    7 fabs(x: Def<'a>) -> Def;
-    8 fneg(x: Def<'a>) -> Def;
-    9 fsat(x: Def<'a>) -> Def;
-    10 frcp(x: Def<'a>) -> Def;
-    11 fsqrt(x: Def<'a>) -> Def;
-    12 flog2(x: Def<'a>) -> Def;
-    13 fexp2(x: Def<'a>) -> Def;
-    14 fpow(x: Def<'a>, y: Def<'a>) -> Def;
-    15 fmin(x: Def<'a>, y: Def<'a>) -> Def;
-    16 fmax(x: Def<'a>, y: Def<'a>) -> Def;
-    17 fmul(x: Def<'a>, y: Def<'a>) -> Def;
-    18 fdiv(x: Def<'a>, y: Def<'a>) -> Def;
-    19 fadd(x: Def<'a>, y: Def<'a>) -> Def;
-    20 fsub(x: Def<'a>, y: Def<'a>) -> Def;
-    21 fdot3(x: Def<'a>, y: Def<'a>) -> Def;
-    22 flrp(x: Def<'a>, y: Def<'a>, t: Def<'a>) -> Def;
-    23 fadd_imm(x: Def<'a>, y: f64) -> Def;
-    24 fmul_imm(x: Def<'a>, y: f64) -> Def;
-    25 flt(x: Def<'a>, y: Def<'a>) -> Pred;
-    26 flt_imm(x: Def<'a>, y: f64) -> Pred;
-    27 fgt_imm(x: Def<'a>, y: f64) -> Pred;
-    28 fge_imm(x: Def<'a>, y: f64) -> Pred;
-    29 feq_imm(x: Def<'a>, y: f64) -> Pred;
-    30 ieq_imm(x: Def<'a>, y: u64) -> Pred;
-    31 ine_imm(x: Def<'a>, y: u64) -> Pred;
-    32 iand(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    33 bcsel(cond: Pred<'a>, x: Def<'a>, y: Def<'a>) -> Def;
-    34 pack_half_2x16(x: Def<'a>) -> Def;
-    35 pack_half_2x16_split(x: Def<'a>, y: Def<'a>) -> Def;
-    36 unpack_half_2x16(x: Def<'a>) -> Def;
-    37 imm_int(x: i32) -> Def;
-    38 imm_vec4(x: f32, y: f32, z: f32, w: f32) -> Def;
-    39 vec2(x: Def<'a>, y: Def<'a>) -> Def;
-    40 f2i32(x: Def<'a>) -> Def;
-    41 i2f32(x: Def<'a>) -> Def;
-    42 u2f32(x: Def<'a>) -> Def;
-    43 ffloor(x: Def<'a>) -> Def;
-    44 fdot4(x: Def<'a>, y: Def<'a>) -> Def;
-    45 iadd(x: Def<'a>, y: Def<'a>) -> Def;
-    46 isub(x: Def<'a>, y: Def<'a>) -> Def;
-    47 imul(x: Def<'a>, y: Def<'a>) -> Def;
-    48 imin(x: Def<'a>, y: Def<'a>) -> Def;
-    49 imax(x: Def<'a>, y: Def<'a>) -> Def;
-    50 umin(x: Def<'a>, y: Def<'a>) -> Def;
-    51 iadd_bits(x: Def<'a>, y: u64) -> Def;
-    52 iand_imm(x: Def<'a>, mask: u64) -> Def;
-    53 ishl_imm(x: Def<'a>, bits: u32) -> Def if bits < 32;
-    54 ushr_imm(x: Def<'a>, bits: u32) -> Def if bits < 32;
-    55 ushr(x: Def<'a>, shift: Def<'a>) -> Def;
-    56 ult(x: Def<'a>, y: Def<'a>) -> Pred;
-    57 ilt_imm(x: Def<'a>, y: u64) -> Pred;
-    58 ige(x: Def<'a>, y: Def<'a>) -> Pred;
-    59 ior(x: Pred<'a>, y: Pred<'a>) -> Pred;
-    60 unpack_unorm_4x8(x: Def<'a>) -> Def;
-    61 texture_load(slot: u32, n: u32, offset: Def<'a>) -> Def;
-    62 texture_txl(xy: Def<'a>) -> Def;
-    63 tlb_color(target: u32, component: u32) -> Def;
-    64 fge(x: Def<'a>, y: Def<'a>) -> Pred;
-    65 fneu(x: Def<'a>, y: Def<'a>) -> Pred;
-    66 ddx(x: Def<'a>) -> Def;
-    67 ddy(x: Def<'a>) -> Def;
-    68 f2u32(x: Def<'a>) -> Def;
-    69 imm_bool(value: bool) -> Pred;
-    70 ilt(x: Def<'a>, y: Def<'a>) -> Pred;
-    71 umax(x: Def<'a>, y: Def<'a>) -> Def;
-    72 ishl(x: Def<'a>, y: Def<'a>) -> Def;
-    73 ior_imm(x: Def<'a>, mask: u64) -> Def;
-    74 ieq(x: Def<'a>, y: Def<'a>) -> Pred;
-    75 b2i32(x: Pred<'a>) -> Def;
-    76 f2f16_rtne(x: Def<'a>) -> Half;
-    77 f2f32(x: Half<'a>) -> Def;
-    78 ige_imm(x: Def<'a>, y: u64) -> Pred;
-    79 bit_and(x: Def<'a>, y: Def<'a>) -> Def;
-    80 bit_or(x: Def<'a>, y: Def<'a>) -> Def;
-    81 pred_channel(x: Pred<'a>, index: u32) -> Pred;
-    82 indexed_param(n: u32, offset: Def<'a>) -> Def;
-    83 load(var: Variable<'a>) -> Def;
-}
-
-#[repr(C)]
-pub(crate) struct Offsets {
-    pub blend: u32,
-    pub bvcm: u32,
-    pub bvcm_ok: u32,
-    pub sdf_k: u32,
-    pub tf: u32,
-    pub hk: u32,
-    pub tex: u32,
-    pub alpha_off: u32,
-    pub alpha_pitch: u32,
-    pub ycc: u32,
-    pub ycc2p: u32,
-    pub next: u32,
-    pub next_mix: u32,
-    pub blur_crop: u32,
-    pub st: u32,
-    pub vcm: u32,
-    pub vcm_ok: u32,
-    pub param_stride: u32,
-    pub glass: u32,
-    pub blur_off: u32,
-    pub blur_w: u32,
-    pub blur_edr: u32,
-    pub cs_n: u32,
-    pub vb: u32,
-    pub vb_edr: u32,
-    pub copy_rc: u32,
-    pub glass_cm: u32,
-    pub glass_op: u32,
+// SAFETY: The builder and variable identifiers are checked in compositor_abi.c.
+// Use only the addresses of the opaque GLSL type singletons.
+unsafe extern "C" {
+    static glsl_type_builtin_vec4: u8;
+    static glsl_type_builtin_uint: u8;
+    static glsl_type_builtin_int: u8;
+    fn glsl_vec_type(width: u32) -> *const c_void;
+    fn nir_local_variable_create(
+        implementation: Ptr,
+        ty: *const c_void,
+        name: *const c_char,
+    ) -> Ptr;
+    fn pectin_color_location(variable: Ptr, location: u32, smooth: bool);
+    fn pectin_color_storage(variable: Ptr, mode: &mut u32) -> u32;
+    safe static pectin_color_store: unsafe extern "C" fn(Ptr, Ptr, Ptr, u32);
+    safe static pectin_color_demote_if: unsafe extern "C" fn(Ptr, Ptr) -> Ptr;
+    safe static pectin_color_break_if: unsafe extern "C" fn(Ptr, Ptr);
+    fn nir_push_if(b: Ptr, condition: Ptr) -> Ptr;
+    fn nir_push_else(b: Ptr, branch: Ptr) -> Ptr;
+    fn nir_pop_if(b: Ptr, branch: Ptr);
+    fn nir_if_phi(b: Ptr, left: Ptr, right: Ptr) -> Ptr;
+    fn nir_push_loop(b: Ptr) -> Ptr;
+    fn nir_pop_loop(b: Ptr, node: Ptr);
 }
 
 impl<'a> Builder<'a> {
+    /// # Safety
+    /// Hold a GLSL singleton reference. Keep the returned shader alive
+    /// through emission and transfer its root once, after the builder borrow.
+    pub(crate) unsafe fn stage(device: Ptr, fragment: bool) -> ShaderBuilder {
+        let (stage, name) = if fragment {
+            (4, c"mfws_fs")
+        } else {
+            (0, c"mfws_vs")
+        };
+        // SAFETY: These are the checked Mesa stage IDs and permanent names.
+        unsafe { ShaderBuilder::for_stage(device, stage, name) }
+    }
+
+    pub(crate) fn new(storage: &'a mut ShaderBuilder) -> Self {
+        Self {
+            nir: core::ptr::from_mut(storage).cast(),
+            shader: PhantomData,
+        }
+    }
+
+    fn shader(self) -> Ptr {
+        // SAFETY: The builder borrow keeps its storage live and stationary.
+        unsafe { (*self.nir.cast::<ShaderBuilder>()).shader() }
+    }
+
     pub(crate) fn demote_if(self, predicate: Pred<'a>) {
-        // SAFETY: The predicate belongs to this builder. The adapter checks
-        // Mesa's scalar boolean requirement before inserting the intrinsic.
-        unsafe { (self.ops.demote_if)(self.nir, predicate) };
+        predicate.scalar();
+        // SAFETY: Mesa requires a scalar one-bit predicate.
+        unsafe { pectin_color_demote_if(self.nir, predicate.0) };
     }
 
     pub(crate) fn variable(
@@ -223,17 +117,51 @@ impl<'a> Builder<'a> {
         slot: u32,
         name: &'static CStr,
     ) -> Variable<'a> {
-        // SAFETY: The native adapter verifies the slot and creates a variable
-        // in this shader. The null-terminated name has static storage.
-        let ptr = unsafe { (self.ops.variable)(self.nir, kind as u32, slot, name.as_ptr()) };
+        use VariableKind::*;
+        let vec4 = (&raw const glsl_type_builtin_vec4).cast();
+        let uint = (&raw const glsl_type_builtin_uint).cast();
+        let int = (&raw const glsl_type_builtin_int).cast();
+        let attribute = matches!(kind, Attribute2 | Attribute4);
+        require(slot < if attribute { 3 } else { 2 });
+        let (input, ty, location) = match kind {
+            Attribute2 => {
+                // SAFETY: The shader's type reference covers the vec2 singleton.
+                (true, unsafe { glsl_vec_type(2) }, 15 + slot)
+            }
+            Attribute4 => (true, vec4, 15 + slot),
+            Position => (false, vec4, 0),
+            VertexVarying => (false, vec4, 32 + slot),
+            Varying => (true, vec4, 32 + slot),
+            Color => (false, vec4, 4 + slot),
+            Uint => (false, uint, 4 + slot),
+            Index | Sum => {
+                let ty = if matches!(kind, Index) { int } else { vec4 };
+                // SAFETY: The implementation belongs to this live builder. Mesa
+                // copies the terminated name and owns the local until teardown.
+                let ptr = unsafe {
+                    let implementation = (*self.nir.cast::<ShaderBuilder>()).implementation();
+                    nir_local_variable_create(implementation, ty, name.as_ptr())
+                };
+                assert!(!ptr.is_null());
+                return Variable(ptr, PhantomData);
+            }
+        };
+        // SAFETY: The storage borrow and type reference cover allocation.
+        // The name is permanent and the slot and role were checked above.
+        let ptr = unsafe { (*self.nir.cast::<ShaderBuilder>()).varying(input, ty, name.as_ptr()) };
         assert!(!ptr.is_null());
+        // SAFETY: Only this builder can access the newly allocated variable.
+        unsafe { pectin_color_location(ptr, location, matches!(kind, Varying)) };
         Variable(ptr, PhantomData)
     }
 
     pub(crate) fn store(self, var: Variable<'a>, value: Def<'a>) {
-        // SAFETY: Both handles belong to the shader. The adapter checks the
-        // storage mode and component count and supplies the full write mask.
-        unsafe { (self.ops.store)(self.nir, var, value) };
+        let mut mode = 0;
+        // SAFETY: The variable and its type belong to the active shader.
+        let width = unsafe { pectin_color_storage(var.0, &mut mode) };
+        require(mode != 4 && width == value.shape().0);
+        // SAFETY: The matching writable scalar or vector receives every lane.
+        unsafe { pectin_color_store(self.nir, var.0, value.0, (1 << width) - 1) };
     }
 
     // Keep Mesa's mutable control-flow nodes private. Each closure emits NIR
@@ -244,20 +172,20 @@ impl<'a> Builder<'a> {
         yes: impl FnOnce() -> Def<'a>,
         no: impl FnOnce() -> Def<'a>,
     ) -> Def<'a> {
-        // SAFETY: The adapter checks the scalar predicate. Only this method
-        // holds the live node and both closures finish any nested structures.
-        let branch = unsafe { (self.ops.push_if)(self.nir, test) };
+        test.scalar();
+        // SAFETY: Only this method holds the live node. Both closures finish
+        // any nested structures before returning.
+        let branch = unsafe { nir_push_if(self.nir, test.0) };
         assert!(!branch.is_null());
         let left = yes();
         // SAFETY: The matching if is still open and its first arm is complete.
-        unsafe { (self.ops.push_else)(self.nir, branch) };
+        unsafe { nir_push_else(self.nir, branch) };
         let right = no();
-        // SAFETY: Close this branch exactly once. The checked phi consumes
-        // the two values at the merge before any other NIR is emitted.
-        let ptr = unsafe {
-            (self.ops.pop_if)(self.nir, branch);
-            (self.ops.if_phi)(self.nir, left, right)
-        };
+        // SAFETY: Both arms are complete. Close this branch exactly once.
+        unsafe { nir_pop_if(self.nir, branch) };
+        require(left.shape() == right.shape());
+        // SAFETY: Both values have the same shape and reach this merge.
+        let ptr = unsafe { nir_if_phi(self.nir, left.0, right.0) };
         assert!(!ptr.is_null());
         Def(ptr, PhantomData)
     }
@@ -270,16 +198,17 @@ impl<'a> Builder<'a> {
     ) {
         // SAFETY: This builder owns the loop. Its handle never leaves this
         // method, so inner loops and branches cannot close the outer loop.
-        let node = unsafe { (self.ops.push_loop)(self.nir) };
+        let node = unsafe { nir_push_loop(self.nir) };
         assert!(!node.is_null());
         let k = self.load(index);
         let predicate = done(k);
-        // SAFETY: The loop is open. The adapter verifies a scalar predicate.
-        unsafe { (self.ops.break_if)(self.nir, predicate) };
+        predicate.scalar();
+        // SAFETY: The loop is open and the predicate is scalar.
+        unsafe { pectin_color_break_if(self.nir, predicate.0) };
         body(k);
         self.store(index, self.iadd_imm(k, 1));
         // SAFETY: Nested structures have closed. Pop the matching node once.
-        unsafe { (self.ops.pop_loop)(self.nir, node) };
+        unsafe { nir_pop_loop(self.nir, node) };
     }
 
     // Mesa masks its unsigned immediate down to the operand width.
@@ -287,54 +216,10 @@ impl<'a> Builder<'a> {
         self.iadd_bits(x, delta as u64)
     }
 
-    pub(crate) fn offsets(self) -> &'a Offsets {
-        &self.ops.offsets
+    pub(crate) fn offsets(self) -> &'static Offsets {
+        &OFFSETS
     }
 }
-
-const _: () = {
-    assert!(size_of::<Builder>() == 16 && align_of::<Builder>() == 8);
-    assert!(offset_of!(Builder, nir) == 0 && offset_of!(Builder, ops) == 8);
-    assert!(size_of::<Ops>() == 864 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, demote_if) == 672);
-    assert!(offset_of!(Ops, variable) == 680);
-    assert!(offset_of!(Ops, store) == 688);
-    assert!(offset_of!(Ops, push_loop) == 696);
-    assert!(offset_of!(Ops, break_if) == 704);
-    assert!(offset_of!(Ops, pop_loop) == 712);
-    assert!(offset_of!(Ops, push_if) == 720);
-    assert!(offset_of!(Ops, push_else) == 728);
-    assert!(offset_of!(Ops, pop_if) == 736);
-    assert!(offset_of!(Ops, if_phi) == 744);
-    assert!(offset_of!(Ops, offsets.blend) == 752);
-    assert!(offset_of!(Ops, offsets.bvcm) == 756);
-    assert!(offset_of!(Ops, offsets.bvcm_ok) == 760);
-    assert!(offset_of!(Ops, offsets.sdf_k) == 764);
-    assert!(offset_of!(Ops, offsets.tf) == 768);
-    assert!(offset_of!(Ops, offsets.hk) == 772);
-    assert!(offset_of!(Ops, offsets.tex) == 776);
-    assert!(offset_of!(Ops, offsets.alpha_off) == 780);
-    assert!(offset_of!(Ops, offsets.alpha_pitch) == 784);
-    assert!(offset_of!(Ops, offsets.ycc) == 788);
-    assert!(offset_of!(Ops, offsets.ycc2p) == 792);
-    assert!(offset_of!(Ops, offsets.next) == 796);
-    assert!(offset_of!(Ops, offsets.next_mix) == 800);
-    assert!(offset_of!(Ops, offsets.blur_crop) == 804);
-    assert!(offset_of!(Ops, offsets.st) == 808);
-    assert!(offset_of!(Ops, offsets.vcm) == 812);
-    assert!(offset_of!(Ops, offsets.vcm_ok) == 816);
-    assert!(offset_of!(Ops, offsets.param_stride) == 820);
-    assert!(offset_of!(Ops, offsets.glass) == 824);
-    assert!(offset_of!(Ops, offsets.blur_off) == 828);
-    assert!(offset_of!(Ops, offsets.blur_w) == 832);
-    assert!(offset_of!(Ops, offsets.blur_edr) == 836);
-    assert!(offset_of!(Ops, offsets.cs_n) == 840);
-    assert!(offset_of!(Ops, offsets.vb) == 844);
-    assert!(offset_of!(Ops, offsets.vb_edr) == 848);
-    assert!(offset_of!(Ops, offsets.copy_rc) == 852);
-    assert!(offset_of!(Ops, offsets.glass_cm) == 856);
-    assert!(offset_of!(Ops, offsets.glass_op) == 860);
-};
 
 #[cfg(native_color_test)]
 mod test_ffi;

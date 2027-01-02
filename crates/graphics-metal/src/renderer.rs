@@ -25,7 +25,6 @@ const STUBS: &[&str] = &[
 const COMPOSITOR_HEADERS: &[&str] = &[
     "mfws.h",
     "batch.h",
-    "color_nir.h",
     "display.h",
     "draw_plan.h",
     "drawing.h",

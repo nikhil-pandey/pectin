@@ -165,8 +165,12 @@ The existing [offline compositor workload](src/drawing_ffi/window.rs) matched it
 the tinted desktop and Y′CbCr cases. Live video, display color and conversion checks remain open.
 
 On a cache miss, [Rust](src/pipeline_ffi.rs) times both shader builds and compilation into the corresponding
-slot of the stationary native pipeline array. The [Mesa adapter](../../graphics/compositor/color_nir.h)
-initializes opaque stack storage and checks its size and alignment. Rust calls the [vertex](src/vertex.rs)
+slot of the stationary native pipeline array. The [V3D builder](../graphics-v3d/src/shader/builder.rs)
+creates the Mesa shader roots. [Rust](src/color_nir.rs) chooses the input and output bindings, checks
+predicate and vector shapes, and reads uniform offsets from the [draw layout](src/params.rs).
+[Texture reads](src/color_nir/texture.rs) use the generated UBO and tile-buffer index records and
+the live texture instruction layout. The [Mesa adapter](native/compositor_abi.c) checks these layouts
+and exposes opcode values, inline functions and variable bitfields. Rust calls the [vertex](src/vertex.rs)
 and [fragment](src/fragment/output.rs) builders directly. The vertex borrow ends before the fragment stage
 reuses the slot and reads the program words selected by the key.
 [V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure.
@@ -293,9 +297,10 @@ archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the pr
 for individual expressions, fragment stages and complete shaders.
 The [independent references](src/color_nir/test_ffi/reference.rs) decode their own keys and keep separate
 program tables, parameter offsets, texture reads, bindings and instruction order.
-Both sides use the same primitive [Mesa operations](../../graphics/compositor/color_nir.h). The runner
-builds `compositor_abi.c` with `PECTIN_COLOR_NIR_TEST` for fresh shader storage, independent Mesa input
-and output bindings, texture and tile-buffer intrinsics, validation and byte comparison before optimization.
+Both sides use the same primitive [Mesa operations](src/color_nir/primitives.rs). The runner
+builds `compositor_abi.c` with `PECTIN_COLOR_NIR_TEST` for independent texture and tile-buffer
+instructions and Mesa's inline functions. Rust validates and serializes both shaders before optimization,
+compares the nonempty byte streams and releases both roots.
 The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
 Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.

@@ -7,7 +7,6 @@
 use crate::color_nir::Builder;
 use crate::pipeline::{self, CACHE_SIZE, CacheSlot, CompilePlan};
 use core::ffi::c_void;
-use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
 /// # Safety
@@ -19,33 +18,20 @@ unsafe extern "C" fn pectin_ws_color_program(steps: &[u8; 6]) -> u32 {
     crate::color::pack_program(steps).unwrap_or(u32::MAX)
 }
 
-// Only the native initializer and Mesa operations access this storage.
-// color_nir.h checks the layout for both supported architectures.
-#[repr(C, align(8))]
-pub(crate) struct MesaBuilder([u8; 40]);
-
-type BeginShader = for<'a> unsafe extern "C" fn(
-    &'a mut MaybeUninit<MesaBuilder>,
-    bool,
-    &mut *mut c_void,
-) -> Builder<'a>;
-
 #[repr(C)]
 pub(crate) struct Pipelines {
     programs: *mut [u32; 31],
     slots: *mut [CacheSlot; CACHE_SIZE],
     device: *mut c_void,
     pipelines: *mut c_void,
-    begin: BeginShader,
 }
 
 const _: () = {
     use core::mem::offset_of;
-    assert!(size_of::<MesaBuilder>() == 40 && align_of::<MesaBuilder>() == 8);
     assert!(align_of::<Pipelines>() == 8);
     assert!(offset_of!(Pipelines, programs) == 0 && offset_of!(Pipelines, slots) == 8);
     assert!(offset_of!(Pipelines, device) == 16 && offset_of!(Pipelines, pipelines) == 24);
-    assert!(offset_of!(Pipelines, begin) == 32 && size_of::<Pipelines>() == 40);
+    assert!(size_of::<Pipelines>() == 32);
 };
 
 impl Pipelines {
@@ -64,21 +50,21 @@ impl Pipelines {
 
     /// # Safety
     /// Hold g_lock and supply a fresh cache slot and an initialized program
-    /// table. The native initializer fills the borrowed stack storage and
-    /// transfers a fresh, independently allocated shader root on each call.
+    /// table. Mesa allocates two independent shader roots, each consumed
+    /// once by the compiler after the builder borrow ends.
     unsafe fn compile(&self, index: u32, key: u64, plan: CompilePlan) -> bool {
         // SAFETY: This unused output is in the disjoint native pipeline array.
         let out = unsafe { crate::v3d::pipeline_at(self.pipelines, index) };
         let start = crate::v3d::monotonic_us();
-        let mut storage = MaybeUninit::uninit();
-        let mut vs = core::ptr::null_mut();
-        let mut fs = core::ptr::null_mut();
-        // SAFETY: The returned builder borrows the exclusive stack slot
-        // through emission. The shader itself stays owned by its Mesa root.
-        unsafe { (self.begin)(&mut storage, false, &mut vs) }.build_vertex();
-        // SAFETY: Vertex emission ended the first borrow. The program table
-        // under g_lock is disjoint from both the output and the cache slots.
-        let fragment = unsafe { (self.begin)(&mut storage, true, &mut fs) };
+        // SAFETY: The locked device owns a live GLSL type reference.
+        let mut storage = unsafe { Builder::stage(self.device, false) };
+        let vs = storage.shader();
+        Builder::new(&mut storage).build_vertex();
+        // SAFETY: Vertex emission ended the first borrow. Its shader lives
+        // independently of the builder slot reused here.
+        storage = unsafe { Builder::stage(self.device, true) };
+        let fs = storage.shader();
+        let fragment = Builder::new(&mut storage);
         // SAFETY: ID assignment finished before this lookup began.
         let programs = pipeline::programs(unsafe { &*self.programs }, key);
         fragment.build_fragment(key, programs);

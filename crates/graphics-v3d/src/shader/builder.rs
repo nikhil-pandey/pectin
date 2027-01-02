@@ -7,8 +7,8 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 
-// Mesa returns the builder by value. Only Mesa reads the cursor, flags
-// and implementation. Keep its padding opaque through every move.
+// Mesa returns the builder by value. Only Mesa reads the cursor
+// and flags. Keep padding opaque through every move.
 #[repr(C)]
 pub struct Builder {
     state: [MaybeUninit<u64>; 3],
@@ -50,7 +50,7 @@ impl Builder {
     /// Hold a GLSL type reference and select a valid Mesa stage. The device
     /// may be null for the shared V3D 7.1 compiler options. Consume the
     /// returned shader once after all uses of this builder and its definitions.
-    pub(crate) unsafe fn for_stage(device: *mut c_void, stage: u32, name: &CStr) -> Self {
+    pub unsafe fn for_stage(device: *mut c_void, stage: u32, name: &CStr) -> Self {
         // SAFETY: Mesa formats the name synchronously and returns a complete
         // builder whose cursor and implementation point into its new shader.
         unsafe {
@@ -67,10 +67,14 @@ impl Builder {
         self.shader
     }
 
+    pub fn implementation(&self) -> *mut c_void {
+        self.implementation
+    }
+
     /// # Safety
     /// Keep the shader and type table alive. Supply a valid GLSL type
     /// and a null or terminated name. The new variable belongs to this shader.
-    pub(crate) unsafe fn varying(
+    pub unsafe fn varying(
         &self,
         input: bool,
         ty: *const c_void,

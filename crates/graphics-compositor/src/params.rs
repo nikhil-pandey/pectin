@@ -131,6 +131,33 @@ pub(crate) struct Params {
     next: [Level; 2],
 }
 
+// Shader byte offsets come from the same record the upload path writes.
+// The comparison workload keeps its own constants.
+#[cfg(not(native_compositor_unit))]
+pub(crate) mod shader {
+    use super::{Params, STRIDE};
+    use core::mem::offset_of;
+
+    macro_rules! offsets {
+        ($($field:ident),+ $(,)?) => {
+            pub(crate) struct Offsets {
+                $(pub $field: u32,)+
+                pub param_stride: u32,
+            }
+            pub(crate) const OFFSETS: Offsets = Offsets {
+                $($field: offset_of!(Params, $field) as u32,)+
+                param_stride: STRIDE as u32,
+            };
+        };
+    }
+
+    offsets! {
+        blend, bvcm, bvcm_ok, sdf_k, tf, hk, tex, alpha_off, alpha_pitch,
+        ycc, ycc2p, next, next_mix, blur_crop, st, vcm, vcm_ok, glass, blur_off,
+        blur_w, blur_edr, cs_n, vb, vb_edr, copy_rc, glass_cm, glass_op,
+    }
+}
+
 const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<Texture>() == 32 && align_of::<Texture>() == 4);

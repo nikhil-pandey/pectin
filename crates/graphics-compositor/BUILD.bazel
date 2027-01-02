@@ -38,6 +38,8 @@ COMPOSITOR_SRCS = DAMAGE_SRCS + STREAM_SRCS + [
     "src/color/display.rs",
     "src/color_ffi.rs",
     "src/color_nir.rs",
+    "src/color_nir/primitives.rs",
+    "src/color_nir/texture.rs",
     "src/compositor.rs",
     "src/display.rs",
     "src/draw_plan.rs",
@@ -188,7 +190,7 @@ rust_static_library(
 )
 
 # The local runner links the production and independent Rust shader builders
-# with the Mesa validation and serialization operations in compositor_abi.c.
+# with the Mesa inline operations and independent texture reference.
 rust_static_library(
     name = "color_test",
     testonly = True,

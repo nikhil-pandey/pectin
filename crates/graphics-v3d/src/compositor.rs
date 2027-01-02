@@ -24,6 +24,7 @@ pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
 #[cfg(native_window_test)]
 pub use crate::offline_ffi::window;
+pub use crate::shader::builder::Builder as ShaderBuilder;
 pub use crate::shader::ffi::compile_compositor as compile_pipeline;
 
 /// Opaque, stationary mf_job_pool storage embedded in each submission slot.
