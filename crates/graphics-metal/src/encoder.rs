@@ -261,13 +261,15 @@ impl Sampler {
     }
 }
 
+const TEXTURE_TAG: u64 = 0x5241_5659;
+
 // The device holds its texture lock during each operation. Slot zero
 // aliases slot one, generation zero aliases one, and the first number is two.
 fn texture_id(issued: u32) -> u64 {
     let number = issued.wrapping_add(1);
     let slot = (number & 0xfff).max(1);
     let generation = (number >> 12).max(1);
-    0x5241_5659_0000_0000 | u64::from((generation << 12) | slot)
+    (TEXTURE_TAG << 32) | u64::from((generation << 12) | slot)
 }
 
 // Entries are non-owning. Only the native caller may retain or dereference a texture.
@@ -285,7 +287,11 @@ pub(crate) struct TextureTable {
 }
 
 impl TextureTable {
-    fn slot(id: u64) -> usize {
+    pub(crate) fn candidate(id: u64) -> bool {
+        id >> 32 == TEXTURE_TAG && Self::slot(id) != 0
+    }
+
+    pub(crate) fn slot(id: u64) -> usize {
         (id & 0xfff) as usize
     }
 

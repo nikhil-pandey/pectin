@@ -588,8 +588,10 @@ the descriptor fields, both LOD clamps and rejection of zero, one and a texture 
 Texture IDs retain the existing 20-bit generation and 12-bit slot layout, with zero mapped to one in either
 field. Rust publishes, looks up and retires non-owning pointers while the native device holds its lock.
 Retirement compares the original pointer because two sequential IDs can alias one slot. The
-[texture bindings](../../graphics/metal/encoder/textures.h) use the clipped range before touching the caller's
-array. The [vertex reader](src/vertex.rs) uses the same range check as argument
+[texture bindings](src/encoder_ffi/textures.rs) clip each range before touching the caller's array.
+Direct slots retain replacements before releasing the old texture. The first 32 distinct indirect
+textures stay live through encoder teardown. Both slices use the same [Objective-C runtime calls](src/objc.rs)
+that Clang emits for the original retain and release messages. The [vertex reader](src/vertex.rs) uses the same range check as argument
 slots and reads only complete records.
 
 The [byte setters](src/recording_ffi/bytes.rs) follow the three encoder paths at `12d33d03`.

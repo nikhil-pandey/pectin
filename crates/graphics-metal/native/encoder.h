@@ -69,7 +69,6 @@ void pectin_encode(uint8_t *field, uint64_t value);
 // The low word contains 20 generation bits and 12 slot bits. The tag and
 // the treatment of zero in either field are part of the existing ABI.
 enum { PECTIN_TEXTURE_SLOTS = 4096 };
-static const uint64_t pectin_texture_tag = 0x5241565900000000ULL;
 
 typedef struct {
     uint64_t id;
@@ -81,20 +80,16 @@ typedef struct {
     PectinTextureEntry slots[PECTIN_TEXTURE_SLOTS];
 } PectinTextureTable;
 
-static inline unsigned pectin_texture_slot(uint64_t id) {
-    return id & (PECTIN_TEXTURE_SLOTS - 1);
-}
-
 _Static_assert(sizeof(PectinTextureEntry) == 16 && _Alignof(PectinTextureEntry) == 8 &&
                offsetof(PectinTextureEntry, id) == 0 && offsetof(PectinTextureEntry, object) == 8, "Texture entry");
 _Static_assert(sizeof(PectinTextureTable) == 65544 && _Alignof(PectinTextureTable) == 8 &&
                offsetof(PectinTextureTable, issued) == 0 && offsetof(PectinTextureTable, slots) == 8, "Texture table");
 
+bool pectin_texture_candidate(uint64_t id);
 // Hold the texture lock through each call and until any returned object has been retained.
-uint64_t pectin_publish_texture(PectinTextureTable *table, void *object);
+uint64_t pectin_publish_texture(PectinTextureTable *table, void *object, uint64_t *id, uint32_t *slot);
 void *pectin_find_texture(const PectinTextureTable *table, uint64_t id);
-void pectin_retire_texture(PectinTextureTable *table, uint64_t id, const void *object);
-size_t pectin_metal_texture_count(size_t first, size_t count, size_t limit);
+void pectin_retire_texture(PectinTextureTable *table, const void *object, uint64_t *id, uint32_t *slot);
 // The source must be disjoint from the encoder's private slots. The
 // optional compute slot and length are supplied together for slots 0..11.
 void pectin_inline_copy(PectinInlineData *slot, const void *bytes, size_t length);
@@ -106,6 +101,34 @@ struct mfcs_buffer;
 struct mfcs_buffer pectin_metal_inline_buffer(const void *bytes, size_t length, PectinMetalStorage *storage);
 
 #ifdef __OBJC__
+@class PectinV3DTexture;
+bool pectin_is_cls(id object, const char *name);
+void pectin_assign_retained(id *slot, id object, const char *name);
+
+// Each bound slot owns a reference. Indirect resources are a separate
+// ordered set used by the compositor when resolving an argument buffer.
+enum {
+    PECTIN_VERTEX_TEXTURES = 16,
+    PECTIN_FRAGMENT_TEXTURES = 32,
+    PECTIN_INDIRECT_TEXTURES = 32,
+};
+typedef struct {
+    PectinV3DTexture *fragment[PECTIN_FRAGMENT_TEXTURES];
+    PectinV3DTexture *vertex[PECTIN_VERTEX_TEXTURES];
+    PectinV3DTexture *indirect[PECTIN_INDIRECT_TEXTURES];
+    uint32_t indirect_count, fragment_mask;
+} PectinEncoderTextures;
+typedef enum { PECTIN_BIND_VERTEX, PECTIN_BIND_FRAGMENT } PectinTextureStage;
+_Static_assert(sizeof(PectinEncoderTextures) == 648 && _Alignof(PectinEncoderTextures) == 8 &&
+               offsetof(PectinEncoderTextures, fragment) == 0 && offsetof(PectinEncoderTextures, vertex) == 256 &&
+               offsetof(PectinEncoderTextures, indirect) == 384 && offsetof(PectinEncoderTextures, indirect_count) == 640 &&
+               offsetof(PectinEncoderTextures, fragment_mask) == 644 && sizeof(PectinTextureStage) == 4 &&
+               PECTIN_BIND_VERTEX == 0 && PECTIN_BIND_FRAGMENT == 1, "Metal encoder texture slots");
+
+void pectin_set_textures(PectinEncoderTextures *, PectinTextureStage, size_t first, size_t count, const id *textures);
+void pectin_use_textures(PectinEncoderTextures *, const id *resources, size_t count);
+void pectin_release_textures(const PectinEncoderTextures *);
+
 // The encoder retains the reflected tree. All property readers are synchronous
 // and return borrowed objects or copied values. A nil root selects fixed slots.
 typedef struct {

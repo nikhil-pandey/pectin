@@ -5,6 +5,7 @@
 )]
 
 pub(crate) mod reflection;
+mod textures;
 
 use crate::encoder::{self, Geometry, Record, Sampler, SamplerBinding};
 use crate::encoder::{TextureEntry, TextureTable};
@@ -115,10 +116,26 @@ unsafe fn write_word(field: *mut u8, value: u64) {
     unsafe { field.cast::<u64>().write_unaligned(value) }
 }
 
-// SAFETY: The caller holds the texture lock and lends the initialized table exclusively.
+// SAFETY: The caller holds the texture lock and lends the initialized table
+// and the texture's disjoint ID and slot fields exclusively.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_publish_texture(table: &mut TextureTable, object: *mut c_void) -> u64 {
-    table.publish(object)
+extern "C" fn pectin_publish_texture(
+    table: &mut TextureTable,
+    object: *mut c_void,
+    id: &mut u64,
+    slot: &mut u32,
+) -> u64 {
+    if *id == 0 {
+        *id = table.publish(object);
+        *slot = TextureTable::slot(*id) as u32;
+    }
+    *id
+}
+
+// SAFETY: Reject unrelated argument buffer words before taking the lock.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_texture_candidate(id: u64) -> bool {
+    TextureTable::candidate(id)
 }
 
 // SAFETY: The lock protects the table and the returned object through the caller's retain.
@@ -127,14 +144,16 @@ extern "C" fn pectin_find_texture(table: &TextureTable, id: u64) -> *mut c_void 
     table.find(id)
 }
 
-// SAFETY: The lock protects the table during final release. The object is only compared.
+// SAFETY: The lock protects the table and both disjoint ivars during final
+// release. The object itself is only compared by address.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_retire_texture(table: &mut TextureTable, id: u64, object: *const c_void) {
-    table.retire(id, object);
-}
-
-// SAFETY: Unique native/encoder.h symbol. The texture array stays with the caller.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_texture_count(first: usize, count: usize, limit: usize) -> usize {
-    encoder::texture_count(first, count, limit)
+extern "C" fn pectin_retire_texture(
+    table: &mut TextureTable,
+    object: *const c_void,
+    id: &mut u64,
+    slot: &mut u32,
+) {
+    table.retire(*id, object);
+    *slot = 0;
+    *id = 0;
 }

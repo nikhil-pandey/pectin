@@ -63,6 +63,7 @@ mod layer_ffi;
 mod math_ffi;
 mod metallib;
 mod metallib_ffi;
+mod objc;
 mod pipeline;
 mod pipeline_ffi;
 mod pixels;

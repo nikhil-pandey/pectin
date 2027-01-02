@@ -1198,7 +1198,6 @@ _Static_assert(sizeof(struct rv_used_set) == 24 && _Alignof(struct rv_used_set) 
 - (void)endEncoding;
 @end
 
-#include "encoder/textures.h"
 #include "../../crates/graphics-metal/native/projection.h"
 
 struct rv_mirror_set;
@@ -1803,12 +1802,6 @@ static inline void pectin_tex_unlock(void) {
     os_unfair_lock_unlock(&gTexLock);
 }
 
-static inline BOOL pectin_is_cls(id obj, const char *clsName) {
-    if (!obj) return NO;
-    const char *cn = object_getClassName(obj);
-    return cn && strcmp(cn, clsName) == 0;
-}
-
 /* Typed messages to Metal descriptor objects (duck-typed: the selector may be missing) */
 extern void objc_msgSend(void);
 #ifdef __x86_64__
@@ -1855,21 +1848,11 @@ static double rv_host_seconds(void) {
     }
     return (double)mach_absolute_time() * scale;
 }
-static inline void pectin_assign_retained(id *slot, id obj, const char *clsName) {
-    id valid = (obj && (!clsName || pectin_is_cls(obj, clsName))) ? [obj retain] : nil;
-    id old = *slot;
-    *slot = valid;
-    if (old) [old release];
-}
 
 static uint64_t texture_resource_id(PectinV3DTexture *texture) {
     if (!texture) return 0;
     pectin_tex_lock();
-    if (!texture->_resId) {
-        texture->_resId = pectin_publish_texture(&textures, texture);
-        texture->_resSlot = pectin_texture_slot(texture->_resId);
-    }
-    const uint64_t result = texture->_resId;
+    const uint64_t result = pectin_publish_texture(&textures, texture, &texture->_resId, &texture->_resSlot);
     pectin_tex_unlock();
     return result;
 }
@@ -1877,14 +1860,13 @@ static uint64_t texture_resource_id(PectinV3DTexture *texture) {
 static void retire_texture(PectinV3DTexture *texture) {
     if (!texture) return;
     pectin_tex_lock();
-    pectin_retire_texture(&textures, texture->_resId, texture);
-    texture->_resId = texture->_resSlot = 0;
+    pectin_retire_texture(&textures, texture, &texture->_resId, &texture->_resSlot);
     pectin_tex_unlock();
 }
 
 static PectinV3DTexture *retain_texture(uint64_t token) {
     // Most words in an argument buffer are not texture handles.
-    if ((token >> 32) != (pectin_texture_tag >> 32) || !pectin_texture_slot(token)) return nil;
+    if (!pectin_texture_candidate(token)) return nil;
     pectin_tex_lock();
     PectinV3DTexture *texture = pectin_find_texture(&textures, token);
     PectinV3DTexture *result = texture && texture->_contents ? [texture retain] : nil;
