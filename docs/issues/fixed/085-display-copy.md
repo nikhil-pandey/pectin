@@ -26,5 +26,5 @@ mode list from `85db49b` passed `check_rust_object`. Neither display object cont
 
 A local comparison checked eight resolutions, all 256 VIC byte values and both HDR settings.
 All 4,096 return values and all nine output words matched the
-[C++ implementation](../../../drivers/display/output_signal.hpp) before and after inlining.
+[C++ implementation](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/output_signal.hpp) before and after inlining.
 The build check runs on the host. Display output and mode changes still need verification on the Pi.

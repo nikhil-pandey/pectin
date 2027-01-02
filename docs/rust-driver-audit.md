@@ -16,7 +16,7 @@ and assembles monitor timings in Rust. The native mailbox caller still controls 
 At `f9ad0b0`, [platform-firmware](../crates/platform-firmware/src/fdt.rs) took over the bounded property
 parser from Wi-Fi. A [firmware tree](../crates/platform-firmware/native/tree.hpp) lends its data pointer and
 byte length. Fan and LED discovery, both HEVC identity operations and four RP1 operations read it directly.
-The [native Wi-Fi adapter](../crates/driver-wifi/native/board.hpp) still serves C++ users. The separate
+The [native Wi-Fi adapter](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/crates/driver-wifi/native/board.hpp) still serves C++ users. The separate
 pre-MMU console and USB shim retained their own reader until `77c7f53b`.
 
 See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa),
@@ -45,6 +45,28 @@ resets the window. The [Ethernet queue initializer](../crates/driver-ethernet/sr
 all four allocation calls, conditional mapping of the complete set and parked queues. Native code owns DMA mappings
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
+
+## Radio handoff and HDMI modes
+
+At `ff98ba3d` the [SDIO records](../crates/driver-wifi/src/tests/protocol.rs) and
+[station frames](../crates/driver-wifi/src/tests/frames.rs) replaced the last cases in the SDIO fixture.
+Null destinations, short buffers, failed descriptor publication and reuse of output storage are checked
+by the same Rust functions as the driver. The two comparison targets and dead registry variants are gone.
+
+At `81002ff0` the [Wi-Fi boot path](../crates/driver-wifi/src/boot_ffi.rs) takes the two `/chosen`
+properties, checks the padded spans and reads mapped words through [Mapping](../crates/kernel-iokit/src/mmio.rs).
+It copies the firmware tree before parsing. Both diagnostics modes compiled the boot worker, firmware,
+radio, link and debug sources for ARM64. The native registry needs the private 26B131 slot generation.
+Verify cold upload, MAC identity, scans and reconnect alongside Bluetooth on the reference board.
+
+At `f0ea123c` [mode preparation](../crates/driver-display/src/link/prepare.rs) checks both results before
+clock or display writes. The [KMS matrix](../crates/driver-display/src/tests/kms.rs) at `8f19ba29`
+covers forced rejections, 11 timing examples, refresh and depth transitions, 128 wait combinations,
+8,192 FIFO histories and 176 all-low starts per chip and port. Both diagnostics builds preserved the
+display object bytes in that fixture move. At `51663b3b` the mode change invalidates audio via
+[the shared generation transition](../crates/driver-audio/src/generation.rs) and clears scanout via
+[IOKit storage](../crates/kernel-iokit/src/storage.rs). Keep live audio timing, display hotplug and the
+physical mailbox and SCDC transactions for the final Pi pass.
 
 ## Bluetooth registration and network queues
 
@@ -587,7 +609,7 @@ this audit. No test result or hardware milestone is implied.
 
 | Rust owner and source | Function-level change | Existing check and boundary |
 | --- | --- | --- |
-| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](../platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](../tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
+| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
 | `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
 | `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
 | `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
@@ -752,9 +774,9 @@ The table already counts these functions.
   and [`start_output` and `stop_output`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/display/output_engine.hpp) depend on compile-time tables,
   device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
   trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
-  and the shared clock lock native. [`make_plan`](../drivers/display/board_clock.hpp) already calls Rust at
+  and the shared clock lock native. [`make_plan`](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/board_clock.hpp) already calls Rust at
   runtime while retaining C++ constant evaluation. The four
-  [included entry points](../drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
+  [included entry points](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
 - **Audio.** [Rust stream setup](../crates/driver-audio/src/format.rs) validates the clock recovery parameters,
   rounds CTS and computes the MAI control, channel mask and map, packet and recovery words.
   [The native caller](../drivers/audio/hdmi_audio_bcm2712.cpp) retains register programming. At `1157536`, the

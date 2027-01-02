@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `f44f76ea`](rust-migration.md#bluetooth-registration-skywalk-and-compiler-ownership).**
+**January 2, 2027 · [through `1f10978b`](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,13 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [radio and HDMI changes](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs) through `1f10978b`
+remove four radio headers, six HDMI headers and fragments, and the C++ SDIO workload. Both Wi-Fi builds
+use the kernel IOKit registration library for aligned reads, mapping and logging. Display uses the shared
+audio generation transition and IOKit scanout clear directly. The separate forced rejection target and
+two SDIO binaries are gone. Nine C++ test sources remain. Render jobs, shader graph traversal and draw
+readiness no longer need the corresponding Pectin callback tables. Mesa owns the NIR source iterator.
 
 The [Bluetooth and Skywalk ports](rust-migration.md#bluetooth-registration-skywalk-and-compiler-ownership)
 through `f44f76ea` removed the CYW43455 service, the sysctl wrapper, two Skywalk implementations and
@@ -739,7 +746,7 @@ constant evaluation separately. Tests can use a different source list from the i
 | [GPIO and bus handlers](../drivers/gpio/header.cpp), `driver-gpio`, `driver-i2c`, `driver-spi` | Separate edge counts and request decisions from locks, wakeups and interrupt acknowledgement. `transaction.hpp` and `ssi.hpp` are comparisons. Controller callbacks remain live in the header driver. | Header, RP1 and tree cases. Trace shared I²C timing into camera setup. | Check GPIO17 edges and timeout, I²C1 NACK and SPI0 exchange. |
 | [UART](../drivers/serial/pl011.cpp), `driver-serial` | Check queue wrap, flow control and event delivery. Keep FIFO access, masking and locks native. | Header and direct queue cases. | Run UART0 loopback and check interrupts. |
 | [Ethernet](../drivers/ethernet/), `driver-ethernet` | Review DMA and mbuf effects after the [Rust ring port](../crates/driver-ethernet/README.md). Preserve native mbuf retirement, mappings and packet delivery. | Ethernet host and interface pairs. | Check link recovery, bidirectional transfers and SSH. |
-| [Bluetooth](https://github.com/nikhil-pandey/pectin/tree/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth) and [radio data](../platform/bcm2712/radio_boot_data.hpp), `driver-bluetooth` and `driver-wifi` | Trace both firmware readers, HCD records, H4 responses and baud changes. Keep aligned device loads, UART timing and native registration. | Bluetooth host and port pairs plus SDIO descriptor cases. | Verify cold upload, pairing and reconnect with Wi-Fi active. |
+| [Bluetooth](https://github.com/nikhil-pandey/pectin/tree/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth) and [radio data](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp), `driver-bluetooth` and `driver-wifi` | Trace both firmware readers, HCD records, H4 responses and baud changes. Keep aligned device loads, UART timing and native registration. | Bluetooth host and port pairs plus SDIO descriptor cases. | Verify cold upload, pairing and reconnect with Wi-Fi active. |
 | [Wi-Fi](../drivers/wifi/), `driver-wifi` | Trace SDIO, firmware, station selection, scan, join, registry records and Skywalk retry. Preserve private framework layouts, DAT1, packet and key lifetimes. | Run both driver configurations and [Wi-Fi suite](../tests/wifi.sh). The [WCL verifier](../tests/wifi/verify_wifi_native_wcl.py) also feeds the [linker generator](../kernel/interfaces/gen_wifi_native_boot.py). | Verify first association, reconnect, concurrent transmit, retry and roaming. |
 
 ### Display, GPU and media

@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#bluetooth-registration-skywalk-and-compiler-ownership)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#radio-handoff-hdmi-modes-and-render-jobs)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `f44f76ea`](#bluetooth-registration-skywalk-and-compiler-ownership) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `1f10978b`](#radio-handoff-hdmi-modes-and-render-jobs) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,276 Rust files, including tests |
-| Local builds | At `f44f76ea` [Linux ARM64](#bluetooth-registration-skywalk-and-compiler-ownership) built 354 targets per profile, 322 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
+| Rust workspace | 55 packages and 1,288 Rust files, including tests |
+| Local builds | At `1f10978b` [Linux ARM64](#radio-handoff-hdmi-modes-and-render-jobs) built 351 targets per profile, 321 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `f44f76ea` both sets shared [500 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler and three Skywalk operations. Both synthetic links selected 461 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `51663b3b` the archives shared [488 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler, three Wi-Fi boot operations and three Skywalk operations. Both synthetic links selected 452 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -174,6 +174,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `f44f76ea` · outside `tests/` | 12 | 45 | 284 | 1 | 1,276 |
 | `f44f76ea` · under `tests/` | 0 | 10 | 23 | 71 | 0 |
 | `f44f76ea` · all paths | 12 | 55 | 307 | 72 | 1,276 |
+| `1f10978b` · outside `tests/` | 12 | 45 | 274 | 1 | 1,288 |
+| `1f10978b` · under `tests/` | 0 | 9 | 23 | 71 | 0 |
+| `1f10978b` · all paths | 12 | 54 | 297 | 72 | 1,288 |
+
+Through `1f10978b` the tree lost 249 C and C++ files and 299 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 133,586 lines. Nine C++ fixtures remain under `tests/`.
 
 Through `f44f76ea` the tree lost 248 C and C++ files and 289 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 131,486 lines. Ten C++ fixtures remain under `tests/`.
@@ -339,6 +345,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
   and polling coverage. Remove their standalone C++ targets, mock headers and unneeded exports.
 - [x] Move [BLTH registration, Skywalk packets and AIR stage ownership](#bluetooth-registration-skywalk-and-compiler-ownership)
   into Rust. Remove the native controller, packet fixture and obsolete compiler tables.
+- [x] Move [Wi-Fi boot validation, SDIO records and HDMI mode changes](#radio-handoff-hdmi-modes-and-render-jobs)
+  to Rust. Share the generation, mapping and scanout operations across drivers.
+- [x] Read the shader graph, schedule render work and poll draw readiness in Rust.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -812,7 +821,8 @@ flowchart TD
     Reports --> ClockService["22 · RTC and NVRAM services, HDMI callbacks<br/>Mesa resource scan and shadow cache"]
     ClockService --> Uart["22 · UART worker, HDMI completion and HVS<br/>Fragment and compute passes"]
     Uart --> Packets["22 · Bluetooth service, HDMI clocks and Skywalk<br/>Render storage and AIR stages"]
-    Packets --> Coverage["Remaining workloads and FFI review"]
+    Packets --> Handoff["22 · Wi-Fi firmware, HDMI modes and SDIO cases<br/>Render variants and shader graph traversal"]
+    Handoff --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1640,6 +1650,7 @@ flowchart TD
     AIR --> PassCases[Block compression, unroll and compiler pool]
     Device --> WindowVectors[Window vectors, layers and video]
     Device --> ReportCases[QPU reports and packet checks]
+    Device --> RadioCases[SDIO frames and HDMI timing and wait histories]
     Device --> QueueCases[RX recycling, TX offsets and renderer layouts]
     Device --> UartCases[UART wakeups and audio slot interruptions]
     Device --> ClockCases[Startup order, clock and Mesa pipeline fixtures]
@@ -1768,7 +1779,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases,ClockCases,UartCases,QueueCases comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases,FanCases,TicketCases,ClockCases,UartCases,QueueCases,RadioCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -3391,7 +3402,7 @@ The [later bridge port](#native-boundaries-and-comparison-evidence) covers all c
 suites passed with ASan and UBSan at `0f46335`. The five [Apple USB checks](../tests/test_apple_usb.py),
 [four header and RP1 workloads and five firmware trees](../tests/drivers/run_header_tests.sh),
 [VM identity](../tests/drivers/run_identity_tests.sh) and the
-[Bluetooth firmware descriptor checks in the SDIO suite](../tests/wifi/test_wifi_sdio.cpp#L462-L474) also passed.
+[Bluetooth firmware descriptor checks in the SDIO suite](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp#L462-L474) also passed.
 
 **USB.** The [PCI bridge](apple-usb.md#usb-startup) routes by BAR address because IOPCIFamily can assign the
 two BARs in either order. The [controller workload](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/usb_controller_test.cpp) covers all 256
@@ -3522,7 +3533,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 17 | [SDHCI](../drivers/storage/sdhci/) · detection, power and bus negotiation, command order, transfer layout and recovery, card layout and identity | [driver-sdhci](../crates/driver-sdhci/src/) · [card initialization](../crates/driver-sdhci/src/start.rs), [clock controls and tuning](../crates/driver-sdhci/src/bus.rs), [retries](../crates/driver-sdhci/src/retry.rs), [DMA and programmed I/O](../crates/driver-sdhci/src/engine.rs), [block requests](../crates/driver-sdhci/src/ffi/io.rs), [partition inspection](../crates/driver-sdhci/src/ffi/inspect.rs), command, card and identity | ✓ | ✓ | ✓ | — | — |
 | 18 | [Monitor and mode table](../drivers/display/display_bcm2712.cpp), [notification clients](../drivers/display/display_hotplug.hpp), `display_firmware_scanout.hpp`, `monitor_controller.hpp`, DDC probes and clock selection, detailed timings, EDID extensions, sink capabilities and HDR | [driver-display](../crates/driver-display/src/) · [polling](../crates/driver-display/src/hotplug/watch.rs), [boot and runtime timings, HDR and IOAV records](../crates/driver-display/src/modes/selection.rs), [timing search and scanout reuse](../crates/driver-display/src/modes/reconnect.rs), [sink handshake](../crates/driver-display/src/link/sink.rs), port release plans, modes, [DDC acquisition](../crates/driver-display/src/ddc/discovery.rs), EDID and HDR | ✓ | ✓ | ✓ | — | — |
 | 18 | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp) · EDID identity, extensions, timing lists, preferences, reduced blanking and high rates | [Block parser](../crates/driver-display/src/modes/edid/blocks.rs), [mode assembly](../crates/driver-display/src/modes/edid.rs) and [native interface](../crates/driver-display/native/edid_modes.hpp) | ✓ | ✓ | ✓ | — | — |
-| 18 | [HDMI session](../drivers/display/display_session.hpp) · board clocks, timing, plane geometry, HVS channel, output signal, TMDS link, AVI and storage checks | [driver-display link](../crates/driver-display/src/link.rs) | ✓ | ✓ | ✓ | — | — |
+| 18 | [HDMI session](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/display_session.hpp) · board clocks, timing, plane geometry, HVS channel, output signal, TMDS link, AVI and storage checks | [driver-display link](../crates/driver-display/src/link.rs) | ✓ | ✓ | ✓ | — | — |
 | 18 | [Scanout](../drivers/display/scanout.hpp), software frames, cursor, HVS planes, latch and redraw checks, job matching, sample grids, swaps, overscan, text console, tint and transfer policy | [driver-display scanout](../crates/driver-display/src/scanout.rs) | ✓ | ✓ | ✓ | — | — |
 | 18 | [GPU](../drivers/gpu/) · page arena and tables, address index, buffer use, job queue, completion, recovery, conversion, display mapping and submission | [driver-gpu](../crates/driver-gpu/src/) · memory, queue, recovery, endpoint checks, implicit handles, [cache plans](../crates/driver-gpu/src/submission.rs) and [utilization](../crates/driver-gpu/src/performance.rs) | ✓ | ✓ | ✓ | — | — |
 | 19 | [SDIO](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/drivers/wifi/sdio_protocol.hpp), `sdio_bcm2712.cpp`, backplane, firmware, board FDT, NVRAM, SDPCM, BCDC and link credit | [SDIO discovery](../crates/driver-wifi/src/sdio.rs) · [driver-wifi](../crates/driver-wifi/src/) firmware and control | ✓ | ✓ | ✓ | — | — |
@@ -3635,7 +3646,7 @@ separately from the hardware behavior they exercise.
 | 13 · `e9b4180` | [PL011 pump](../drivers/serial/pl011.cpp) | [driver-serial](../crates/driver-serial/src/pump.rs) · FIFO budgets, XON/XOFF, queue writes and interrupt masks | ✓ | ✓ | ✓ | — | — |
 | 13 · `1df7a85a` | [Port sessions](../drivers/serial/pl011.cpp) and [queue](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) | [driver-serial](../crates/driver-serial/src/port.rs) · line events, waits and transfers | ✓ | ✓ | ✓ | — | — |
 | 15 · `cd6a404` | [PCI reads and writes](../drivers/usb/apple_usb_bridge.hpp), [controller lookup](../drivers/usb/apple_usb.cpp) | [driver-usb](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
-| 15, 19 · `85255df`, `d43c94f` | [Radio descriptor, word extraction and firmware CRC32](../platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [platform-firmware](../crates/platform-firmware/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
+| 15, 19 · `85255df`, `d43c94f` | [Radio descriptor, word extraction and firmware CRC32](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | [driver-bluetooth](../crates/driver-bluetooth/src/hcd.rs) and [platform-firmware](../crates/platform-firmware/src/radio.rs) | ✓ | ✓ | ✓ | — | — |
 | 16 · `0067f93` | [UVC conversion inputs and destinations](../drivers/camera/cam_uvc_bridge.cpp) | [driver-camera](../crates/driver-camera/src/ffi.rs) | ✓ | ✓ | ✓ | — | — |
 | 17 · `603b060` | [Boot, reset, USB, HDMI, DMA40 and Ethernet properties](../drivers/storage/boot_device.cpp) | [driver-storage](../crates/driver-storage/src/firmware.rs) | ✓ | ✓ | ✓ | — | — |
 | 19 · `85255df` | Native Wi-Fi byte views | [protocol](../crates/driver-wifi/src/ffi.rs) and [station](../crates/driver-wifi/src/station_ffi.rs) call lifetimes | ✓ | ✓ | ✓ | — | — |
@@ -3681,7 +3692,7 @@ GPU diagnostic tests they gave 36 test functions across ten unit targets.
 | [UART](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) | [2](../crates/driver-serial/src/queue/tests.rs) | Queue fill, wrap, drain and receive events. The interrupt path needs hardware. |
 | [PCI bridge](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/usb_bridge_test.cpp) | [1](../crates/driver-usb/src/bridge/tests.rs) | Native bridge initialization, mask and routing |
 | [Boot device](../tests/drivers/run_bootdev_tests.sh) and [partition](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) | 7 across [firmware](../crates/driver-storage/src/firmware/tests.rs) and [GPT](../crates/driver-block/src/gpt/tests.rs) | Both implementations passed all 47 boot cases. Keep tree and UUID integration checks. |
-| [Radio firmware](../tests/wifi/test_wifi_sdio.cpp) | [1 Bluetooth](../crates/driver-bluetooth/src/hcd/tests.rs), [2 Wi-Fi](../crates/driver-wifi/src/tests.rs) | Aligned native reads, including partial words. Rust checked 90 copy ranges. |
+| [Radio firmware](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) | [1 Bluetooth](../crates/driver-bluetooth/src/hcd/tests.rs), [2 Wi-Fi](../crates/driver-wifi/src/tests.rs) | Aligned native reads, including partial words. Rust checked 90 copy ranges. |
 | [ImageAbiTests](../tests/test_fileset.py) | [3](../crates/tools-image-builder/src/tests.rs) | Independent Python record, command limits and serial slot. The [later layout port](#graphics-drivers-and-boot-image) covers transfers. |
 
 **Apple silicon host, macOS 27.3 (26C62).** Run `bazelisk test --config=ci --nocache_test_results //crates/...`
@@ -3741,6 +3752,7 @@ matched both signed ARM Metal slices in 18,897 signature records. No reference P
 
 | Phase and source | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
+| 19 · Wi-Fi boot data | [Registry handoff](../crates/driver-wifi/src/boot_ffi.rs), [bounds and decoding](../crates/driver-wifi/src/firmware.rs) | ✓ | Build | Synthetic link | — | — |
 | 19 · Skywalk RX and TX | [Ownership and assembly](../crates/driver-wifi/src/skywalk_packet.rs), [XNU packet access](../crates/driver-wifi/src/skywalk_ffi.rs) | ✓ | Build | Synthetic inspection | — | — |
 | 19 · [Skywalk packet rings](../drivers/wifi/wifi_native_skywalk.hpp) | [driver-wifi](../crates/driver-wifi/src/skywalk.rs) | ✓ | ✓ | ✓ | — | — |
 
@@ -3759,6 +3771,8 @@ lock, then exercise congestion, retries and reconnect on the Pi.
 | --- | --- | --- |
 | [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-sdhci/src/transfer/tests.rs) cover 1,444,365 clock requests, 4,096 CSD v1 sizes, two larger capacities and five transfer commands. | ADMA, callbacks and recovery |
 | [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-nvme/src/tests.rs) cover command words, doorbells, all 65,536 statuses, 4,096 page offsets and list limits. | Queue wrap, retries and ABI callers of `pectin_nvme_request_pair` and `pectin_nvme_create` |
+| SDIO · `ff98ba3d` | [Station frames](../crates/driver-wifi/src/tests/frames.rs), [descriptor, reports and control](../crates/driver-wifi/src/tests/protocol.rs) | Radio upload, native association and scan results |
+| HDMI · `8f19ba29` | [Timing and mode changes](../crates/driver-display/src/tests/kms/timings.rs), [poll histories](../crates/driver-display/src/tests/kms/waits.rs) | Real lock, shared caller state, SCDC and mailbox transport |
 | Skywalk · `f44f76ea` | [Queue order](../crates/driver-wifi/src/tests.rs), [packet delivery, retries and cleanup](../crates/driver-wifi/src/tests/skywalk.rs) | Live packet pool, segment mappings and completions |
 
 At `5ef3059` all three Bazel profiles passed 250 targets with test result reuse disabled. The 750 executions
@@ -4156,7 +4170,7 @@ in place. The [baseline inventory](rust-ffi.md#hosted-helpers) lists the exact n
 | 16 | [HDMI speaker layout](../crates/driver-audio/src/ffi.rs) | [Formats](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/hdmi_formats_test.cpp) | 1 | 2 |
 | 16 | [Camera bus, sensor, UVC and pixel helpers](../crates/driver-camera/src/ffi.rs) | [Camera](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) | 9 | 40 |
 | 17 | [Card checksum](../crates/driver-sdhci/src/ffi.rs) and [current limit](../crates/driver-sdhci/src/ffi/bus.rs) | [Partitions](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) and [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) | 2 | 7 |
-| 19 | [CMD53](../crates/driver-wifi/src/ffi.rs) and [channel width](../crates/driver-wifi/src/apple_ffi.rs) | [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) | 2 | 16 |
+| 19 | [CMD53](../crates/driver-wifi/src/ffi.rs) and [channel width](../crates/driver-wifi/src/apple_ffi.rs) | [SDIO](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) | 2 | 16 |
 
 The camera also limited [`nv12`](../crates/driver-camera/src/image.rs) and
 [`register_gain`](../crates/driver-camera/src/sensor.rs) to hosted builds. Changing the export set exposed
@@ -4220,7 +4234,7 @@ Complete migration, host validation and production integration before the [final
 | 6 · `7c8c501` | [Deferred texture copies](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | [Copy order](../crates/graphics-compiler/src/shadow.rs), [receipts](../crates/graphics-compiler/src/resources/retirement.rs) and [cache publication](../crates/graphics-compiler/src/shadow/cache.rs) | Lock, acquire loads, queue mutation, storage waits and timed TFU fills |
 | 7 · `8858e67` | [Compositor uploads](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Draw admission](../crates/graphics-compositor/src/drawing.rs), [upload pool](../crates/graphics-compositor/src/storage_ffi.rs) and [slot waits](../crates/graphics-compositor/src/flight_ffi.rs) | Lock, buffer creation and destruction, queue failure recovery and wait callbacks for other pools and blur |
 | 9 · `f99f352` | [Kept slots](../kernel/translation/kept_sites.h) and [scalar access](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) | [Slot index](../crates/kernel-el1/src/kept_sites.rs) and [scalar transfers](../crates/kernel-el1/src/scalar.rs) in [EL1 memory handling](../crates/kernel-el1/src/memory.rs) | [Table allocation](../kernel/runtime/root_search.cpp), [assembly lookup](../kernel/translation/fast_path.S), size assertion and faultable access |
-| 12, 17, 19 · `9ab2ad9` | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp), [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp), [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
+| 12, 17, 19 · `9ab2ad9` | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp), [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp), [SDIO](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
 | 16 · `1c42bd4` | [HDMI packet calculations](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp) and [stream setup](../drivers/audio/hdmi_audio_bcm2712.cpp) | [Audio format and clock recovery](../crates/driver-audio/src/format.rs) | PCM records, clock reads, stream ownership, register order, waits and DMA |
 | 16, 17 · `8c2e527` | [Camera](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp), [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) and [partition](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) workloads | [Three camera](../crates/driver-camera/src/tests.rs) and [two SDHCI](../crates/driver-sdhci/src/tests.rs) cases | [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) comparisons, record layout, invalid inputs and callback failures |
 | 18 · `35e6f56` | [GPU address lookup](https://github.com/nikhil-pandey/pectin/blob/583797198e49aa8956b33f2308d93560c0e7cd47/drivers/gpu/address_index.hpp) and [job validation](../drivers/gpu/v3d71_hw.cpp) | [Memory ranges](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | Bounds reads, ownership checks, locks, pinning, rollback and cache synchronization |
@@ -6884,6 +6898,25 @@ synthetic driver configurations passed the [archive checks](rust-ffi.md#current-
 388 bytes and EL2 used 8,721 bytes. TF-A and the three synthetic Stage 1 layouts built. Stage 1 used
 18,476, 19,492 and 19,700 bytes.
 The private 26B131 kernelcache remains necessary for the native Wi-Fi registry and complete signed
+images. macOS integration, signature verification, workload execution and Pi checks remain open.
+
+### Radio handoff, HDMI modes and render jobs
+
+The [driver audit](rust-driver-audit.md#radio-handoff-and-hdmi-modes) records the boot mappings, SDIO
+workload and display paths. The [native audit](rust-native-audit.md#workgroup-traversal-and-render-jobs)
+covers workgroup traversal, render queues, variant storage and readiness. The
+[retirement checklist](rust-retirement.md#dependency-changes) separates deleted files from hardware sign-off.
+
+At `51663b3b` both synthetic drivers linked and passed the [archive checks](rust-ffi.md#current-interfaces).
+The complete Rust Wi-Fi object requires ten boot imports and fifteen Skywalk methods. Five ARM64 Darwin
+startup and storage harnesses linked. EL1 retained 388 bytes. EL2 used 8,721 bytes. TF-A built and
+the three synthetic Stage 1 layouts used 18,476, 19,492 and 19,700 bytes.
+
+The Linux configuration build exposed a Darwin-only pointer declaration of `pthread_self` in the
+priority workload. At `1f10978b` the fixture uses the renderer's platform type. The default, sanitizer
+and release builds each compiled 351 targets. Nightly Rust ASan built 321 and freestanding ARM64 built 39.
+The reduced counts reflect removal of separate comparison targets. All results here are build, link or
+static checks. The private 26B131 kernelcache is still required for the full Wi-Fi registry and signed
 images. macOS integration, signature verification, workload execution and Pi checks remain open.
 
 ### Remaining native work and hardware gates

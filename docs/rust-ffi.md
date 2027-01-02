@@ -5,6 +5,15 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Radio handoff and HDMI modes](rust-migration.md#radio-handoff-hdmi-modes-and-render-jobs).**
+At `51663b3b` both synthetic configurations built 34 native sources. The 26 archive pairs share 488 names.
+The kernel adds ten entries, including three Wi-Fi boot operations, three Skywalk operations, the Darwin
+logger, the process identity hook and two audio interrupt operations. Both links select 452 functions,
+no data and two registration wrappers with 1,040 branch sites. Eight of 68 literal callback roots reach
+only the logger. The [Wi-Fi object](../crates/driver-wifi/src/boot_ffi.rs) uses the kernel IOKit mapping
+directly, removing the two native radio reader callbacks. The standalone check covers 92 exports and
+the exact union of ten boot and fifteen Skywalk imports. Dynamic verification remains open.
+
 **January 2, 2027 · [Bluetooth registration and Skywalk](rust-migration.md#bluetooth-registration-skywalk-and-compiler-ownership).**
 At `f44f76ea` both synthetic configurations built 34 native sources. The 26 archive pairs share 500
 names. The kernel adds the Darwin logger, two audio interrupt operations, `pectin_hv_vmm_present_hook`
@@ -1557,7 +1566,7 @@ driver links before disconnecting an export. Keep compile-time checks and their 
 
 | Symbol | Source still naming it | What to verify |
 | --- | --- | --- |
-| `pectin_display_fits_vertical` | [Board timing](../drivers/display/board_timing.hpp) | The runtime branch of a `constexpr` wrapper can disappear when [Rust mode selection](../crates/driver-display/src/modes.rs) checks the full request. Check DTD rejection. |
+| `pectin_display_fits_vertical` | [Board timing](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/board_timing.hpp) | The runtime branch of a `constexpr` wrapper can disappear when [Rust mode selection](../crates/driver-display/src/modes.rs) checks the full request. Check DTD rejection. |
 | `pectin_scanout_fits` | [`Rect::fits`](../drivers/display/scanout.hpp) | Check all native rectangle callers against the [Rust bounds check](../crates/driver-display/src/scanout.rs). |
 | `pectin_scanout_premultiply` | [Cursor](../drivers/display/cursor.hpp) | The [fixture](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) uses constant assertions. The live Rust branch calls `pectin_scanout_cursor_pixel`. Compare alpha and tint together. |
 | `pectin_wifi_valid_ies` | [Scan wrapper](../crates/driver-wifi/native/station_scan.hpp) | Trace scan and join selectors. Keep the Rust validation used by [station parsing](../crates/driver-wifi/src/station.rs) and [Apple records](../crates/driver-wifi/src/apple.rs). |
