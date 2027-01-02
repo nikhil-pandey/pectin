@@ -1,6 +1,4 @@
 #include "cyw43455_firmware.hpp"
-#include "radio.hpp"
-#include "board.hpp"
 #include "cyw43455_link.hpp"
 
 namespace pectin::wifi {
@@ -10,9 +8,6 @@ using sdio::Direction;
 using sdio::TransferMode;
 
 namespace {
-constexpr uint32_t kFirmwareFdtMax = 0x100000u;
-constexpr uint32_t kFirmwareFdtHeader = 40u;
-
 // This diagnostic runs once per boot. Favor code size in the shared RX cave.
 constexpr uint32_t kWindowBytes = 0x8000;
 constexpr uint32_t kBackplaneAddress = 0x8000;
@@ -36,40 +31,6 @@ constexpr uint32_t kChunk = 4096;
 // These early-boot polling loops share the kernel's timebase conversion.
 [[gnu::noinline]] uint64_t probe_usec() noexcept { return now_usec(); }
 [[gnu::noinline]] void probe_delay(uint32_t usec) noexcept { udelay(usec); }
-
-[[clang::minsize]] void boot_bytes(const MmioRegion &region, uint32_t offset, uint8_t *dest, uint32_t size) noexcept {
-    boot::copy_bytes([&region](uint32_t off) { return region.rd32(off); }, offset, dest, size);
-}
-
-[[gnu::cold, clang::minsize]] bool read_wifi_mac(uint8_t (&mac)[6]) noexcept {
-    IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
-    if (!chosen) return false;
-    OSObject *property = kpi_IORegistryEntry_copyProperty(chosen, "firmware-fdt");
-    kpi_OSObject_release(reinterpret_cast<const OSObject *>(chosen));
-    if (!property) return false;
-    uint64_t pa = 0;
-    uint32_t size = 0;
-    if (kpi_OSMetaClassBase_metaCast(property, "OSData")) {
-        const auto *data = reinterpret_cast<const OSData *>(property);
-        const auto *bytes = static_cast<const uint8_t *>(kpi_OSData_getBytesNoCopy(data));
-        if (bytes && kpi_OSData_getLength(data) == 16 && !load_le32(bytes + 12)) {
-            pa = load_le32(bytes) | (static_cast<uint64_t>(load_le32(bytes + 4)) << 32);
-            size = load_le32(bytes + 8);
-        }
-    }
-    kpi_OSObject_release(property);
-    constexpr uint64_t kFdtEnd = 0x40080000;
-    if (!pa || (pa & 7u) || size < kFirmwareFdtHeader || size > kFirmwareFdtMax ||
-        pa > kFdtEnd - ((size + 3u) & ~3u)) return false;
-    MmioRegion fdt;
-    if (!fdt.map(pa, size)) return false;
-    auto *copy = static_cast<uint8_t *>(kpi_IOMallocData(size));
-    if (!copy) return false;
-    boot_bytes(fdt, 0, copy, size);
-    const bool found = wifi_mac_from_fdt(copy, size, mac);
-    kpi_IOFreeData(copy, size);
-    return found;
-}
 
 [[gnu::cold, clang::minsize]] bool assert_reset(Backplane &bus, uint32_t wrapper, uint32_t before, uint32_t during) noexcept {
     constexpr uint32_t forced = kClock | kForceGatedClocks;
@@ -138,8 +99,8 @@ constexpr uint32_t kChunk = 4096;
     auto *scratch = static_cast<uint8_t *>(kpi_IOMallocData(bytes));
     if (!scratch) return false;
     auto *readback = scratch + kChunk;
-    boot_bytes(firmware, descriptor.binary_bytes, scratch, descriptor.nvram_bytes);
-    const uint32_t vars = pack_nvram(readback, kChunk, scratch, descriptor.nvram_bytes, mac);
+    pectin_radio_copy_bytes(&firmware.mapping(), descriptor.binary_bytes, scratch, descriptor.nvram_bytes);
+    const uint32_t vars = pectin_wifi_nvram(readback, kChunk, scratch, descriptor.nvram_bytes, mac);
     // F1 backplane transfers are padded to whole words. Keep both writes inside TCM
     // and ensure the end-of-RAM NVRAM token has no intervening padding.
     const uint32_t code_end = (descriptor.binary_bytes + 3u) & ~3u;
@@ -151,7 +112,7 @@ constexpr uint32_t kChunk = 4096;
         const uint32_t remaining = descriptor.binary_bytes - offset;
         const uint32_t part = remaining < kChunk ? remaining : kChunk;
         const uint32_t padded = (part + 3u) & ~3u;
-        boot_bytes(firmware, offset, scratch, part);
+        pectin_radio_copy_bytes(&firmware.mapping(), offset, scratch, part);
         for (uint32_t i = part; i < padded; ++i) scratch[i] = 0;
         ok = write_verify(bus, kTcmBase + offset, scratch, readback, padded);
     }
@@ -183,8 +144,8 @@ constexpr uint32_t kChunk = 4096;
         store_le16(buffer + 2, 2); // CLM download type.
         store_le32(buffer + 4, size);
         store_le32(buffer + 8, 0); // Handler v1 does not require a CRC field.
-        boot_bytes(firmware, descriptor.binary_bytes + descriptor.nvram_bytes + position,
-                   buffer + header_bytes, size);
+        pectin_radio_copy_bytes(&firmware.mapping(), descriptor.binary_bytes + descriptor.nvram_bytes + position,
+                                buffer + header_bytes, size);
         if (!link.iovar(kSetIovar, "clmload", buffer, size + header_bytes)) {
             uint8_t status[4]{};
             if (link.iovar(kGetIovar, "clmload_status", status, sizeof(status)))
@@ -289,7 +250,7 @@ constexpr uint32_t kChunk = 4096;
         klog("[pectin:wifi] 7.45.265 assets and device 4345 required\n");
         return false;
     }
-    if (!read_wifi_mac(mac)) {
+    if (!pectin_wifi_read_mac(mac)) {
         klog("[pectin:wifi] invalid or missing FDT wifi0 MAC\n");
         return false;
     }

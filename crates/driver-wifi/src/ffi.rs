@@ -8,7 +8,8 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
-use pectin_platform_firmware::{FDT_MAX, radio};
+#[cfg(any(test, target_os = "none"))]
+use pectin_platform_firmware::FDT_MAX;
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
@@ -203,94 +204,16 @@ pub unsafe extern "C" fn pectin_wifi_cores(
     .is_some()
 }
 
-type ReadWord = unsafe extern "C" fn(*mut c_void, u32) -> u32;
-
-/// # Safety
-/// Keep the reader and mapping live through the call. The callback must
-/// synchronously read each requested aligned word, including a padded tail,
-/// without unwinding. Lend a disjoint writable output allocation exclusively
-/// for `size` bytes. The callback must not access that output.
-// SAFETY: native/radio.hpp keeps the reader on its stack. Callers supply
-// separate RAM for the HCD record, firmware scratch buffer or firmware tree.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_radio_copy_bytes(
-    context: *mut c_void,
-    read: ReadWord,
-    offset: u32,
-    dest: *mut MaybeUninit<u8>,
-    size: u32,
-) {
-    if size == 0 {
-        return;
-    }
-    // SAFETY: The caller owns the entire byte-aligned destination. It can be
-    // uninitialized. A u32 byte count fits isize on the 64-bit driver target.
-    let dest = unsafe { slice::from_raw_parts_mut(dest, size as usize) };
-    // SAFETY: The reader is live and each aligned load intersects the requested range.
-    radio::copy_bytes(|off| unsafe { read(context, off) }, offset, dest);
-}
-
-/// # Safety
-/// Keep the reader and mapping live through the call. The callback must
-/// synchronously read each aligned word covering `length` bytes, including
-/// a padded tail, without unwinding.
-// SAFETY: native/radio.hpp lends the reader on its stack for this call only.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_radio_firmware_crc32(
-    context: *mut c_void,
-    read: ReadWord,
-    length: u32,
-) -> u32 {
-    // SAFETY: The reader is live and the final word includes any Stage 1 padding.
-    radio::firmware_crc32(|off| unsafe { read(context, off) }, length)
-}
-
+#[cfg(any(test, target_os = "none"))]
 #[inline(always)]
-pub(super) fn decode_descriptor(
-    data: Option<&[u8]>,
-    address: u32,
-    capacity: u32,
-    out: &mut MaybeUninit<Descriptor>,
-) -> bool {
-    let descriptor =
-        data.and_then(|bytes| firmware::descriptor(bytes.try_into().ok()?, address, capacity));
+pub(super) fn decode_descriptor(data: Option<&[u8]>, out: &mut MaybeUninit<Descriptor>) -> bool {
+    let descriptor = data.and_then(|bytes| firmware::descriptor(bytes.try_into().ok()?));
     publish(out, descriptor)
 }
 
 /// # Safety
-/// Pass null or lend the initialized property read-only for this call.
-/// Supply a separate aligned, exclusively writable descriptor.
-// SAFETY: The OSData owner retains the property through this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_firmware_descriptor(
-    data: *const u8,
-    size: usize,
-    address: u32,
-    capacity: u32,
-    out: &mut MaybeUninit<Descriptor>,
-) -> bool {
-    let property = ByteView::new(data, size);
-    // SAFETY: The OSData owner lends the full property or passes null.
-    decode_descriptor(unsafe { property.as_slice() }, address, capacity, out)
-}
-
-/// # Safety
-/// Lend an initialized tree copy read-only or pass null. The six-byte output
-/// must be disjoint and exclusively writable for this call.
-// SAFETY: read_wifi_mac owns the copy until it frees it after this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_board_mac(
-    tree: *const u8,
-    size: u32,
-    out: &mut MaybeUninit<[u8; 6]>,
-) -> bool {
-    let copy = ByteView::new(tree, size as usize);
-    // SAFETY: The caller retains the initialized firmware copy.
-    publish(out, unsafe { copied_board_mac(copy) })
-}
-
-/// # Safety
 /// A non-null view must name one initialized, immutable firmware copy.
+#[cfg(any(test, target_os = "none"))]
 pub(crate) unsafe fn copied_board_mac(copy: ByteView) -> Option<[u8; 6]> {
     if copy.count > FDT_MAX {
         return None;

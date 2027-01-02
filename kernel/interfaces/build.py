@@ -495,6 +495,19 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_IORS232SerialStreamSync",
     "kpi_vtable_OSMetaClass",
 })
+# Both the diagnostic and native stations validate the same two /chosen properties.
+WIFI_BOOT_IMPORTS = frozenset({
+    "kpi_IOBSDRegistryEntryForDeviceTree",
+    "kpi_IOFreeData",
+    "kpi_IOLog",
+    "kpi_IOMallocData",
+    "kpi_IORegistryEntry_copyProperty",
+    "kpi_OSData_getBytesNoCopy",
+    "kpi_OSData_getLength",
+    "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSObject_release",
+    "kpi_ml_io_map",
+})
 # Only native 26B131 Wi-Fi callers select Skywalk queue operations.
 SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkBuffer_getBufferSize",
@@ -520,6 +533,7 @@ KERNEL_IMPORTS = {
         "kpi_sysctl_handle_int",
     }),
     "driver-bluetooth": BLUETOOTH_IMPORTS,
+    "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
     "driver-storage": STORAGE_IMPORTS,
@@ -577,7 +591,7 @@ def build_rust_objects(
         ], check=True)
         expected = KERNEL_IMPORTS.get(crate, frozenset())
         if crate == "driver-wifi" and native_wifi:
-            expected = SKYWALK_IMPORTS
+            expected |= SKYWALK_IMPORTS
         check_rust_object(obj, expected)
         objects.append(obj)
         if synthetic and crate == "driver-wifi":
@@ -587,7 +601,7 @@ def build_rust_objects(
             wifi_exports = sorted({symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)})
             inspection = build / "driver_wifi_abi.o"
             link_rust_object(archive, wifi_exports, inspection)
-            check_rust_object(inspection, SKYWALK_IMPORTS)
+            check_rust_object(inspection, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS)
     return objects
 
 

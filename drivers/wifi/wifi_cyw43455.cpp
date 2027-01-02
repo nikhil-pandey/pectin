@@ -3,7 +3,6 @@
 
 #include "cyw43455_debug.hpp"
 #include "cyw43455_firmware.hpp"
-#include "radio.hpp"
 #include "vc_mailbox.hpp"
 #if PECTIN_WIFI_NATIVE_RUNTIME
 #include "wifi_native_registry.hpp"
@@ -18,36 +17,6 @@ constexpr uint8_t kAlpAvailable = 0x40;
 constexpr uint8_t kForceAlp = 0x01;
 constexpr uint32_t kChipCommonId = kEnumerationBase;
 constexpr uint32_t kChipCommonErom = kEnumerationBase + 0xfcu;
-
-bool validate_firmware(MmioRegion &firmware, FirmwareDescriptor &descriptor) noexcept {
-    IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
-    if (!chosen) return false;
-    OSObject *property = kpi_IORegistryEntry_copyProperty(chosen, "pi5-wifi-firmware");
-    kpi_OSObject_release(reinterpret_cast<const OSObject *>(chosen));
-    if (!property) return false;
-
-    bool valid = false;
-    if (kpi_OSMetaClassBase_metaCast(property, "OSData")) {
-        const auto *data = reinterpret_cast<const OSData *>(property);
-        const auto *bytes = static_cast<const uint8_t *>(kpi_OSData_getBytesNoCopy(data));
-        valid = decode_firmware_descriptor(bytes, kpi_OSData_getLength(data), descriptor);
-    }
-    kpi_OSObject_release(property);
-    if (!valid) return false;
-
-    // The address and total length were checked against the unmanaged boot reservation.
-    // This one boot-lifetime mapping is read only by the driver. Stage-1 cleans it to PoC.
-    if (!firmware.map(kFirmwarePa, descriptor.bytes)) return false;
-    const uint32_t crc = boot::firmware_crc32([&firmware](uint32_t off) { return firmware.rd32(off); },
-                                        descriptor.bytes);
-    if (crc != descriptor.crc32) {
-        klog("[pectin:wifi] firmware checksum mismatch (got=%08x expected=%08x)\n", crc, descriptor.crc32);
-        return false;
-    }
-    klog("[pectin:wifi] firmware handoff verified (bin=%u nvram=%u clm=%u crc32=%08x)\n",
-         descriptor.binary_bytes, descriptor.nvram_bytes, descriptor.clm_bytes, crc);
-    return true;
-}
 
 bool alp_on(sdio::Bcm2712Host &host) noexcept {
     uint8_t clock = 0;
@@ -119,7 +88,7 @@ void probe() noexcept {
     }
     MmioRegion firmware;
     FirmwareDescriptor descriptor{};
-    if (!validate_firmware(firmware, descriptor)) {
+    if (!pectin_wifi_map_firmware(&firmware.mapping(), &descriptor)) {
         klog("[pectin:wifi] firmware handoff missing or invalid; SDIO probe skipped\n");
         return;
     }

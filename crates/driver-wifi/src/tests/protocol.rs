@@ -122,18 +122,16 @@ fn firmware_descriptor() {
         0, 0, 0xe0, 0x42, 0, 0, 0, 0, 9, 0, 0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 4, 0, 0, 0, 2, 0, 0, 0,
         0x26, 0x39, 0xf4, 0xcb,
     ];
-    let decode =
-        |data: Option<&[u8]>, out: &mut _| decode_descriptor(data, 0x42e0_0000, 0x000f_0000, out);
     let mut result = MaybeUninit::uninit();
-    assert!(decode(Some(&property), &mut result));
+    assert!(decode_descriptor(Some(&property), &mut result));
     // SAFETY: The decoder returned success and published all five fields.
     let d = unsafe { result.assume_init_ref() };
     assert_eq!(
         (d.bytes, d.binary_bytes, d.nvram_bytes, d.clm_bytes, d.crc32),
         (9, 3, 4, 2, 0xcbf4_3926)
     );
-    assert!(!decode(Some(&property[..31]), &mut result));
-    assert!(!decode(None, &mut result));
+    assert!(!decode_descriptor(Some(&property[..31]), &mut result));
+    assert!(!decode_descriptor(None, &mut result));
     for changes in [
         &[(3, 0x43)][..],
         &[(12, 1)],
@@ -145,7 +143,7 @@ fn firmware_descriptor() {
         for &(offset, value) in changes {
             invalid[offset] = value;
         }
-        assert!(!decode(Some(&invalid), &mut result));
+        assert!(!decode_descriptor(Some(&invalid), &mut result));
     }
     // SAFETY: Failed decodes do not replace or uninitialize the last good descriptor.
     assert_eq!(unsafe { result.assume_init() }.bytes, 9);

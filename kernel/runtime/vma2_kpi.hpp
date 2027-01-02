@@ -115,6 +115,7 @@ public:
         return true;
     }
 
+    constexpr IoMapping &mapping() noexcept { return mapping_; }
     constexpr const IoMapping &mapping() const noexcept { return mapping_; }
     bool valid() const noexcept { return mapping_.bytes != 0; }
     volatile uint8_t *raw() const noexcept { return mapping_.base; }

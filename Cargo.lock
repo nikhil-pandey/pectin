@@ -331,6 +331,7 @@ dependencies = [
 name = "pectin-driver-wifi"
 version = "0.1.0"
 dependencies = [
+ "pectin-kernel-iokit",
  "pectin-platform-firmware",
 ]
 

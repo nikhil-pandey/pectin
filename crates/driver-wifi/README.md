@@ -18,6 +18,12 @@ the compiled workload, keeping private inputs outside Bazel.
 capabilities and signal measurements. Both groups call the same Rust record writers and parsers as production.
 These cases replace the remaining SDIO fixture from `tests/wifi/test_wifi_sdio.cpp` at `175d7bb3`.
 
+The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until its descriptor has been decoded.
+The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
+firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
+volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
+imports for this handoff, with the native station adding the Skywalk imports.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure

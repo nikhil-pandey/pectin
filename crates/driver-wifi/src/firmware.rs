@@ -1,6 +1,33 @@
 //! The boot descriptor, copied firmware tree and the single-board NVRAM format.
 use core::mem::MaybeUninit;
+#[cfg(any(test, target_os = "none"))]
 use pectin_platform_firmware::property;
+
+// The Wi-Fi image ends before the Bluetooth HCD at 0x42ef0000.
+#[cfg(any(test, target_os = "none"))]
+pub const ADDRESS: u32 = 0x42e0_0000;
+#[cfg(any(test, target_os = "none"))]
+const CAPACITY: u32 = 0x42ef_0000 - ADDRESS;
+
+#[cfg(target_os = "none")]
+pub fn tree_location(property: &[u8]) -> Option<(u64, u32)> {
+    let property: &[u8; 16] = property.try_into().ok()?;
+    let [low, high, size, reserved] = property
+        .as_chunks::<4>()
+        .0
+        .first_chunk::<4>()?
+        .map(u32::from_le_bytes);
+    let address = u64::from(low) | (u64::from(high) << 32);
+    if reserved != 0
+        || address == 0
+        || address & 7 != 0
+        || !(40..=pectin_platform_firmware::FDT_MAX).contains(&(size as usize))
+    {
+        return None;
+    }
+    let padded = (size + 3) & !3;
+    (address <= 0x4008_0000 - u64::from(padded)).then_some((address, size))
+}
 
 #[repr(C)]
 pub struct Descriptor {
@@ -13,21 +40,22 @@ pub struct Descriptor {
 
 // Keep the five fields in the caller. Copying the return value out of a
 // separate stack slot pulls in compiler-builtins memcpy, which uses XNU's x18.
+#[cfg(any(test, target_os = "none"))]
 #[inline(always)]
-pub fn descriptor(data: &[u8; 32], address: u32, capacity: u32) -> Option<Descriptor> {
+pub fn descriptor(data: &[u8; 32]) -> Option<Descriptor> {
     let [pa, high, bytes, reserved, binary, nvram, clm, crc32] = data
         .as_chunks::<4>()
         .0
         .first_chunk::<8>()?
         .map(u32::from_le_bytes);
-    if pa != address
+    if pa != ADDRESS
         || high != 0
         || reserved != 0
         || binary == 0
         || nvram == 0
         || clm == 0
         || binary.checked_add(nvram)?.checked_add(clm)? != bytes
-        || bytes > capacity
+        || bytes > CAPACITY
     {
         return None;
     }
@@ -44,6 +72,7 @@ fn valid_mac(mac: &[u8; 6]) -> bool {
     mac[0] & 1 == 0 && *mac != [0; 6]
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn board_mac(tree: &[u8]) -> Option<[u8; 6]> {
     let alias = property(tree, b"/aliases", b"wifi0")?;
     let path = alias.strip_suffix(&[0])?;

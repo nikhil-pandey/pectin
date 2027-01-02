@@ -9,6 +9,8 @@ extern crate std;
 
 mod apple;
 mod apple_ffi;
+#[cfg(target_os = "none")]
+mod boot_ffi;
 mod control;
 mod ffi;
 mod firmware;
