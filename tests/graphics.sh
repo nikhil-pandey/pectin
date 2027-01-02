@@ -22,7 +22,7 @@ metal_headers=(
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:survey_test //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
-        //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:open_passes \
+        //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
@@ -76,10 +76,10 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 bazel-bin/crates/graphics-metal/device_unit
 
 # Exercise internal pass and cache operations with an offline GPU.
-# The comparison compiler enables the mip layout entry used by mip_cache.
 for name in mip_cache depth_stencil open_passes sampling_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     case "$name" in
+        mip_cache) fixture=PECTIN_MIP_CACHE_TEST ;;
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
         sampling_nir) fixture=PECTIN_TEXTURE_TEST ;;

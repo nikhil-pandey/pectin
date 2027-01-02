@@ -27,7 +27,7 @@ before reporting readiness. Only a successful borrowed connection setup enables 
 The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, compositor and one shared V3D backend.
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
 [panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
-workloads retain their separate archives. Compiler comparisons include the mip layout used by the mip cache fixture.
+workloads retain their separate archives.
 The [depth and stencil fixture](src/pass/creation/depth_stencil.rs) uses the shared Rust layout directly.
 It compares independent UIF sample addresses with Mesa's tiled transfers. The
 [native adapter](src/pass_ffi/depth_stencil.rs) checks the submitted lists with the independent command
@@ -282,8 +282,9 @@ missing buffer, upload failure or slot overflow. Client wrappers and GPU mapping
 [Draw state](src/pass_ffi/draw/state.rs) reads only the active fields of the locked subdraw. An empty scissor
 publishes the viewport and ends encoding before depth, stencil, visibility and vertex setup. Visibility queries
 and draws use the same [counter layout](src/pass.rs). Fixed-position bounds read the published UBO table and
-vertex stride after encoding. Other read-only draws can record a partial scissor. The offline mip cache fixture
-uses the comparison archive to supply that clip to its existing coverage cases.
+vertex stride after encoding. Other read-only draws can record a partial scissor. The
+[offline geometry cases](src/pass_ffi/bounds/mip.rs) use that clip rule and the native upload lookup to check
+the V3D render lists for disjoint, mixed and conservative coverage.
 
 The [WindowServer AIR planner](src/pass/window.rs) reads the Metal encoder's fully initialized stage tables.
 It selects the QuartzCore backdrop and SkyLight pixel-copy masks before the readiness check. A dirty IOSurface
@@ -337,7 +338,10 @@ loads the receipt with acquire ordering while the compiler lock keeps the reader
 Output registration assigns a surface ID only to a matching first attachment. Queueing checks the current
 job target against the tracked output. Submission and completion mark scanout damage under the same Metal
 lock, using the job's bounds only for a successful partial store. Empty bounds invalidate the record.
-Only the shared-job and mip-cache comparisons register native callbacks for these operations.
+The [mip-cache workload](src/pass_ffi/mip_cache.rs) records damage in Rust. Its
+[queue script](../graphics-v3d/src/iokit/compiler/mip.rs) supplies the six IOKit replies while the real
+submission and retirement paths retain tickets and report failures. The [transfer cases](src/pass_ffi/mip_cache/transfers.rs)
+check TFU source addresses, eviction through another import and copies deferred by pinned or aborted readers.
 
 The recording pass retains its wrapper chunks through these waits. A chunk preserves binding order, including
 duplicate handles. Each required storage wait precedes its writer wait. A failed writer wait stops submission.
@@ -345,7 +349,9 @@ Accepted asynchronous jobs publish writes to the backend's existing writer table
 
 Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
 individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
-fixtures use that archive for isolated cache operations, copies, submissions, splits and the open-pass limit check.
+`:mip_cache`, `:depth_stencil` and `:open_passes` archives use the compiler's private storage through the
+native adapter. The [mip-cache cases](https://github.com/nikhil-pandey/pectin/blob/c908691f/tests/graphics/test_mip_cache.c)
+check packed sampling order, all 28 ASTC formats and ten ETC2 and EAC formats against independent data.
 The pass and render comparisons retain the individual capacity, binding, sampler, blend, scheduling and coverage
 queries. The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a variant by key. The separate

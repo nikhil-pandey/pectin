@@ -173,7 +173,10 @@ impl From<Rect> for [i32; 4] {
 }
 
 impl Rect {
-    #[cfg(native_command_list)]
+    #[cfg(any(
+        native_command_list,
+        all(feature = "compiler-test", feature = "hosted", not(test))
+    ))]
     pub(crate) fn coordinates(self) -> [i32; 4] {
         [self.x0, self.y0, self.x1, self.y1]
     }

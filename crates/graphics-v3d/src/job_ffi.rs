@@ -11,14 +11,13 @@ use crate::abi::Device;
 #[cfg(any(not(test), native_device_test))]
 use crate::abi::SubmitTfu;
 use crate::job::{self, Surface};
-#[cfg(any(native_device_test, feature = "compiler-test"))]
+#[cfg(native_device_test)]
 use pectin_graphics_layout::image::Miptree;
 
 // The standalone archive exposes individual format queries.
-// The hosted compiler fixtures also inspect selected mip layouts directly.
 // SAFETY: Each symbol below uniquely implements the same-named mfv3d.h
 // function. Format and tiling enums use the native 32-bit integer ABI.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 extern "C" fn mf_format_cpp(format: u32) -> u32 {
     pectin_graphics_layout::image::cpp(format)
@@ -75,23 +74,7 @@ unsafe extern "C" fn mf_surface_init_raster(
     unsafe { out.write(surface) }
 }
 
-/// # Safety
-/// Lend an exclusive, aligned mf_miptree output for the duration of the call.
-// SAFETY: Unique mfv3d.h export with the native descriptor layout.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_miptree_layout(
-    out: *mut Miptree,
-    width: u32,
-    height: u32,
-    format: u32,
-    levels: u32,
-) -> bool {
-    // SAFETY: The lent storage is writable even when uninitialized.
-    unsafe { write_miptree(&mut *out.cast(), width, height, format, levels) }
-}
-
-#[cfg(any(native_device_test, feature = "compiler-test"))]
+#[cfg(native_device_test)]
 pub(crate) fn write_miptree(
     out: &mut core::mem::MaybeUninit<Miptree>,
     width: u32,

@@ -394,7 +394,7 @@ struct mf_surface {
    enum mf_tiling tiling;
    enum mf_format format;
    uint32_t levels;               /* mip levels the TMU may sample (0 or 1: level 0 only); the
-                                   * smaller levels sit below level 0 as mf_miptree_layout puts them */
+                                   * smaller levels sit below level 0 in the V3D mip layout */
 };
 
 /* A sampled mip chain laid out as the TMU walks it from level 0 (v3dv_image.c:
@@ -410,7 +410,6 @@ struct mf_miptree {
       enum mf_tiling tiling;
    } slice[MF_MAX_LEVELS];
 };
-bool mf_miptree_layout(struct mf_miptree *mt, uint32_t width, uint32_t height, enum mf_format fmt, uint32_t levels);
 
 /* Lay out a single-level UIF texture in caller-allocated storage.
  * mf_surface_uif_size computes the allocation for RGBA8. */

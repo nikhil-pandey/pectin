@@ -3,6 +3,8 @@
 
 pub(crate) mod acquisition;
 mod binding;
+#[cfg(native_mip_cache)]
+pub(crate) use binding::Compute;
 pub(crate) use binding::{Output, Shadows};
 #[cfg(feature = "comparison")]
 mod comparison;

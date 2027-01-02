@@ -265,7 +265,7 @@ pub(crate) unsafe fn begin_depth(
 /// Lend a live device, stationary job output, optional idle pool and count
 /// initialized render targets. Keep the targets' buffers live through completion.
 // SAFETY: Unique mfv3d.h general-pass entry point.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_begin_targets(
     dev: *mut Device,

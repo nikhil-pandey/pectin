@@ -452,12 +452,7 @@ struct mfrp_damage {
 };
 struct mfrp_output {
    uint32_t sid, handle, width, height, pitch;
-#ifdef PECTIN_COMPILER_COMPARISON
-   void (*mark)(uint32_t sid, uint32_t width, uint32_t height,
-                uint32_t x0, uint32_t y0, uint32_t x1, uint32_t y1);
-#else
    const struct mfrp_damage *damage;
-#endif
 };
 void mfrp_track_output(struct mfrp_pass *pass, struct mfrp_output output);
 

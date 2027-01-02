@@ -3,10 +3,11 @@
 use super::{Offline, initialize, mf_offline_ops};
 use crate::abi::{Buffer, Device, SubmitCl};
 use crate::device_ffi;
-use crate::job::render::Job;
+use crate::job::render::{Job, Target};
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
+use pectin_graphics_layout::transfer::Surface;
 use std::boxed::Box;
 use std::vec::Vec;
 
@@ -139,6 +140,83 @@ impl OfflineDevice {
         })
     }
 
+    pub fn tfu_count(&self) -> u32 {
+        // SAFETY: Synchronous offline submissions publish the count last.
+        unsafe { self.backend.assume_init_ref().tfu_count }
+    }
+
+    pub fn tfu(&self, index: u32) -> (u32, u32, u32) {
+        assert!(index < self.tfu_count());
+        // SAFETY: Every submitted transfer initializes these three words.
+        // The log remains idle and owned by this device while read.
+        unsafe {
+            let record = self.backend.assume_init_ref().tfu[index as usize].as_ptr();
+            ((*record).iia, (*record).ios, (*record).iis)
+        }
+    }
+
+    /// # Safety
+    /// Lend exclusive stationary job storage and an initialized raster surface
+    /// whose backing allocation remains live until the job is destroyed.
+    pub unsafe fn begin_coverage(
+        &self,
+        job: *mut c_void,
+        surface: Surface,
+        load: u32,
+        draws: u32,
+        end: [u32; 2],
+    ) -> bool {
+        let target = Target {
+            surf: surface,
+            load,
+            store: true,
+            clear: [0.; 4],
+            resolve: Surface::default(),
+            layer_stride: 0,
+        };
+        let job = job.cast::<Job>();
+        // SAFETY: The pool is optional. Begin copies the single live target
+        // into the job and initializes the command lists before use.
+        unsafe {
+            if !crate::job_ffi::setup::begin_targets(
+                self.device.as_ptr(),
+                job,
+                core::ptr::null_mut(),
+                (&target, 1),
+                [surface.width, surface.height],
+                1,
+                1,
+            ) {
+                return false;
+            }
+            (*job).render_bbox_only = true;
+            (*job).bb_x1 = end[0];
+            (*job).bb_y1 = end[1];
+            (*job).draw_count = draws;
+            true
+        }
+    }
+
+    /// # Safety
+    /// Supply a live job from begin_coverage. Keep the command lists and
+    /// target exclusively available until finish returns.
+    pub unsafe fn finish_coverage(&self, job: *mut c_void) -> Option<(u32, u32, [i32; 4])> {
+        let mut submission = MaybeUninit::<SubmitCl>::uninit();
+        let job = job.cast::<Job>();
+        // SAFETY: The offline fixture finishes this job exactly once, copies
+        // the results while live, and never submits the command lists.
+        unsafe {
+            if !crate::job_ffi::finish::end(job, submission.as_mut_ptr()) {
+                return None;
+            }
+            Some((
+                (*job).perf_st_emit,
+                (*job).perf_st_grid,
+                (*job).store_bounds.coordinates(),
+            ))
+        }
+    }
+
     /// # Safety
     /// Finish the render pass first and retain all referenced mappings.
     /// Serialize access to the device and lend a writable FILE or null.
@@ -176,6 +254,10 @@ pub struct OfflineBuffer<'a> {
 }
 
 impl OfflineBuffer<'_> {
+    pub fn as_ptr(&self) -> *mut Buffer {
+        self.buffer.as_ptr()
+    }
+
     pub fn binding(&self) -> (u32, u32) {
         // SAFETY: The offline backend does not mutate the handle or address
         // after publication, and the owner keeps this allocation live.

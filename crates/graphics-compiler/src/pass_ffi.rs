@@ -16,6 +16,8 @@ pub(crate) use draw::state::config::ConfigState;
 #[cfg(native_pipeline_test)]
 pub(crate) use draw::state::{FixtureInput, fixture_draw};
 mod finish;
+#[cfg(native_mip_cache)]
+mod mip_cache;
 #[cfg(native_open_passes)]
 mod open_passes;
 pub(crate) mod pending;
@@ -94,16 +96,6 @@ extern "C" fn pectin_stencil_layout(width: u32, height: u32) -> StencilLayout {
         padded: level.padded_height,
         xor: level.tiling == UIF_XOR,
     }
-}
-
-/// # Safety
-/// The texture descriptor must be live, initialized, aligned and immutable
-/// for the call. None of the described GPU memory is accessed.
-// SAFETY: Unique implementation of pectin_pass_texture_span in mfcs_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pass_texture_span(texture: &Texture) -> u32 {
-    texture.source_span()
 }
 
 // SAFETY: Direct counter query for the pass comparison archive.
@@ -361,7 +353,7 @@ use core::mem::offset_of;
 
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
-#[cfg_attr(native_pipeline_test, derive(Default))]
+#[cfg_attr(any(native_pipeline_test, native_mip_cache), derive(Default))]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
     pub(crate) va: u32,

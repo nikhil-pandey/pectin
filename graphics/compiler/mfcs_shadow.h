@@ -95,10 +95,6 @@ struct pectin_cache_mip {
    const struct mfcs_texture *root;
    uint32_t format, handle;
 };
-struct pectin_shadow_hold {
-   struct shadow_cache_ent **entry;
-   struct mf_bo **buffer;
-};
 _Static_assert(sizeof(struct pectin_cache_ops) == 64 && _Alignof(struct pectin_cache_ops) == 8 &&
                offsetof(struct pectin_cache_ops, entries) == 0 && offsetof(struct pectin_cache_ops, count) == 8 &&
                offsetof(struct pectin_cache_ops, bytes) == 16 && offsetof(struct pectin_cache_ops, pool) == 24 &&
@@ -109,8 +105,6 @@ _Static_assert(sizeof(struct pectin_cache_mip) == 176 && _Alignof(struct pectin_
                offsetof(struct pectin_cache_mip, store) == 0 && offsetof(struct pectin_cache_mip, root) == 160 &&
                offsetof(struct pectin_cache_mip, format) == 168 && offsetof(struct pectin_cache_mip, handle) == 172,
                "pectin_cache_mip");
-_Static_assert(sizeof(struct pectin_shadow_hold) == 16 && offsetof(struct pectin_shadow_hold, buffer) == 8,
-               "pectin_shadow_hold");
 void pectin_cache_invalidate(const struct pectin_cache_ops *ops, uint32_t handle, uint32_t sid);
 
 /* Pass release consumes an unqueued job under the same lock. Start lends
@@ -226,14 +220,6 @@ uint32_t pectin_bo_give(const struct pectin_bo_pool *pool, uint32_t bytes);
  * the scratch slots while selecting the next entry. */
 struct pectin_shadow_removals pectin_shadow_invalidate(struct pectin_shadow_slot slots[RP_SHADOW_CACHE_MAX],
                                                       uint32_t count, uint32_t handle, uint32_t surface_id);
-
-#ifdef PECTIN_COMPILER_COMPARISON
-const struct mf_surface *pectin_test_shadow(void *request, const struct pectin_shadow_ops *, const struct mfcs_texture *,
-                                            uint32_t format, bool render);
-void pectin_test_cache_clear(const struct pectin_cache_ops *ops);
-void pectin_test_cache_release(const struct pectin_cache_ops *ops, struct pectin_shadow_hold hold);
-void pectin_test_cache_store(const struct pectin_cache_ops *ops, struct pectin_cache_mip mip);
-#endif
 
 struct pectin_shadow_key pectin_shadow_key(const struct mfcs_texture *texture, uint32_t format);
 struct pectin_copy_mode {

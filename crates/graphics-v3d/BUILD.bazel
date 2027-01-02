@@ -169,6 +169,7 @@ rust_library(
         testonly = comparison,
         srcs = V3D_SRCS + ([
             "src/decoder.rs",
+            "src/iokit/compiler/mip.rs",
             "src/offline_ffi/compiler.rs",
         ] if comparison else []),
         crate_features = ["hosted"] + (["compiler-test"] if comparison else []),

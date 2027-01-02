@@ -219,34 +219,19 @@ _Static_assert(sizeof(struct pectin_cache_targets) == 16 && _Alignof(struct pect
                offsetof(struct pectin_cache_targets, colors) == 0 && offsetof(struct pectin_cache_targets, count) == 8 &&
                offsetof(struct pectin_cache_targets, sid) == 12,
                "pectin_cache_targets");
-/* The compiler lock protects the client slot. Only comparison workloads
- * substitute their own IOKit operations, keeping the native prototypes. */
+/* The compiler lock protects the current IOKit client slot. */
 struct mf_iokit;
-struct pectin_queue_hooks {
-   bool (*wait)(struct mf_iokit *, uint64_t);
-   bool (*writer)(struct mf_iokit *, uint32_t);
-   void (*note)(uint32_t, uint64_t);
-   uint64_t (*transfer)(struct mf_iokit *, const struct mf_submit_tfu *);
-   uint64_t (*submit)(struct mf_iokit *, const struct mf_submit_cl *, bool *);
-   bool (*finish)(struct mf_iokit *, const struct mf_submit_cl *, uint64_t, bool);
-};
 struct pectin_render_queue {
    struct mf_device *device;
    struct mf_iokit *const *client;
-   const struct pectin_queue_hooks *hooks;
 };
 struct pectin_submission {
    const struct mf_submit_cl *commands;
    bool post;
 };
-_Static_assert(sizeof(struct pectin_queue_hooks) == 48 && _Alignof(struct pectin_queue_hooks) == 8 &&
-               offsetof(struct pectin_queue_hooks, wait) == 0 && offsetof(struct pectin_queue_hooks, writer) == 8 &&
-               offsetof(struct pectin_queue_hooks, note) == 16 && offsetof(struct pectin_queue_hooks, transfer) == 24 &&
-               offsetof(struct pectin_queue_hooks, submit) == 32 && offsetof(struct pectin_queue_hooks, finish) == 40,
-               "pectin_queue_hooks");
-_Static_assert(sizeof(struct pectin_render_queue) == 24 && _Alignof(struct pectin_render_queue) == 8 &&
-               offsetof(struct pectin_render_queue, device) == 0 && offsetof(struct pectin_render_queue, client) == 8 &&
-               offsetof(struct pectin_render_queue, hooks) == 16, "pectin_render_queue");
+_Static_assert(sizeof(struct pectin_render_queue) == 16 && _Alignof(struct pectin_render_queue) == 8 &&
+               offsetof(struct pectin_render_queue, device) == 0 && offsetof(struct pectin_render_queue, client) == 8,
+               "pectin_render_queue");
 _Static_assert(sizeof(struct pectin_submission) == 16 && _Alignof(struct pectin_submission) == 8 &&
                offsetof(struct pectin_submission, commands) == 0 && offsetof(struct pectin_submission, post) == 8,
                "pectin_submission");
@@ -258,11 +243,7 @@ _Static_assert(sizeof(struct mfrp_output) == 32 && _Alignof(struct mfrp_output) 
                offsetof(struct mfrp_output, sid) == 0 && offsetof(struct mfrp_output, handle) == 4 &&
                offsetof(struct mfrp_output, width) == 8 && offsetof(struct mfrp_output, height) == 12 &&
                offsetof(struct mfrp_output, pitch) == 16, "mfrp_output");
-#ifdef PECTIN_COMPILER_COMPARISON
-_Static_assert(offsetof(struct mfrp_output, mark) == 24, "fixture mark");
-#else
 _Static_assert(offsetof(struct mfrp_output, damage) == 24, "damage sink");
-#endif
 /* The locked pass retains its output and first job target. Read the
  * bounds only for a partial store. A tracked output retains its damage
  * lock and table through dequeue. */
@@ -497,7 +478,6 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(struct mfrp_pass_desc) == 976 && _Ali
                offsetof(struct mfrp_pass_desc, height) == 964 && offsetof(struct mfrp_pass_desc, samples) == 968 &&
                offsetof(struct mfrp_pass_desc, layers) == 972, "mfrp_pass_desc");
 
-uint32_t pectin_pass_texture_span(const struct mfcs_texture *texture);
 struct pectin_stencil_layout {
    uint32_t stride, padded;
    bool use_xor;
@@ -689,11 +669,7 @@ bool pectin_complete_barrier(void *pass, void *context, const struct pectin_comp
                              struct pectin_barrier (*lock)(void *), void (*unlock)(void), char *error, size_t size);
 
 #ifdef PECTIN_COMPILER_COMPARISON
-struct mf_bo *pectin_test_wrap(struct pectin_wrappers, struct pectin_access, uint32_t size, bool no_sync,
-                               bool no_post_sync);
-struct mf_bo *pectin_test_wrap_buffer(struct pectin_wrappers, const struct mfcs_buffer *, bool read_only);
 bool pectin_test_copy_shadows(void *context, const struct pectin_completion_ops *ops);
-bool pectin_test_submit_render(void *context, const struct pectin_completion_ops *ops);
 #endif
 
 /* Individual decisions and callback scripts in the pass comparison. */

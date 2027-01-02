@@ -42,23 +42,6 @@ bool mf_iokit_attach(struct mf_iokit *k, uint32_t conn, FILE *log);
 bool mf_iokit_open(struct mf_iokit *k, FILE *log);
 /* Close the user client; the kernel frees any BO this client still owns. */
 void mf_iokit_close(struct mf_iokit *k);
-/* uAPI v2 async CL submit: returns seqno (> 0) on success, 0 on failure.
- * When s->bo_nosync_mask != 0, skips kernel-wide cache sync (pre-syncs only
- * non-nosync BOs) and sets *out_need_post_sync = true so the caller syncs
- * the target BO after mf_iokit_wait_seqno(). */
-uint64_t mf_iokit_submit_cl_async(struct mf_iokit *k, const struct mf_submit_cl *s, bool *out_need_post_sync);
-/* Complete cache maintenance after an asynchronous render receipt. */
-bool mf_iokit_finish_cl(struct mf_iokit *k, const struct mf_submit_cl *s, uint64_t seqno, bool post);
-/* uAPI v2 wait for a submitted seqno; false on timeout or GPU failure. */
-bool mf_iokit_wait_seqno(struct mf_iokit *k, uint64_t seqno);
-/* uAPI v2 raster copy in the same queue as the render jobs. Returns its seqno, 0 on failure. The
- * destination must need no CPU cache sync afterwards. */
-uint64_t mf_iokit_submit_tfu_async(struct mf_iokit *k, const struct mf_submit_tfu *s);
-/* The kernel runs queued jobs in order, so GPU work that follows a job needs no wait. The CPU does, and
- * so does a direct transfer, which does not go through the queue. note_write records the queued job
- * that writes a buffer, for all renderers. wait_writer waits for it, false if it is still running. */
-void mf_iokit_note_write(uint32_t handle, uint64_t seqno);
-bool mf_iokit_wait_writer(struct mf_iokit *k, uint32_t handle);
 
 #ifdef __cplusplus
 }

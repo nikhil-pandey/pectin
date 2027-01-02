@@ -99,18 +99,7 @@ static inline uint64_t rp_last_job_us(void)
    return g_kio_used ? __atomic_load_n(&g_kio_used->last_job_us, __ATOMIC_RELAXED) : 0u;
 }
 static struct mf_device g_dev;
-#ifdef PECTIN_COMPILER_COMPARISON
-static const struct pectin_queue_hooks rp_queue_hooks = {
-   .wait = mf_iokit_wait_seqno, .writer = mf_iokit_wait_writer, .note = mf_iokit_note_write,
-   .transfer = mf_iokit_submit_tfu_async, .submit = mf_iokit_submit_cl_async, .finish = mf_iokit_finish_cl,
-};
-#endif
-static const struct pectin_render_queue rp_queue = {
-   .device = &g_dev, .client = &g_kio_used,
-#ifdef PECTIN_COMPILER_COMPARISON
-   .hooks = &rp_queue_hooks,
-#endif
-};
+static const struct pectin_render_queue rp_queue = { .device = &g_dev, .client = &g_kio_used };
 static bool g_inited, g_ok;
 static struct mf_bo *g_scratch;
 static FILE *g_log;
@@ -1048,22 +1037,11 @@ struct cs_shadow_ref {
 
 struct shadow_request {
    struct mfrp_pass *pass;
-#ifdef PECTIN_COMPILER_COMPARISON
-   struct cs_shadow_ref *compute;
-#endif
    char *err;
    size_t err_size;
 };
 
 static const struct pectin_shadow_ops shadow_ops;
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static uint32_t
-tex_byte_span(const struct mfcs_texture *bt)
-{
-   return pectin_pass_texture_span(bt);
-}
-#endif
 
 static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
 
@@ -1237,16 +1215,6 @@ _Static_assert(RP_PARAM_BASE_VERTEX == 0, "render parameter offset");
 _Static_assert(MF_AIR_MAX_INLINE_SAMPLERS == 8, "render stage inline samplers");
 #define RP_ZERO_BYTES (16u << 10)
 #define RP_MAX_SHADOWS 32
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static enum mf_format
-rp_rt_format(uint32_t mtl, bool *ok)
-{
-   const uint8_t target = pectin_texture_target(mtl);
-   *ok = target != UINT8_MAX;
-   return *ok ? target : MF_FORMAT_RGBA8_UNORM;
-}
-#endif
 
 struct rp_stage {
    bool read_only;
@@ -2560,7 +2528,8 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_DEPTH_STENCIL_TEST)
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
+    defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)
@@ -3075,28 +3044,6 @@ shadow_cache_mip(const struct mf_surface *rt, const struct mfcs_texture *root, u
    };
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static void
-shadow_cache_clear_locked(void)
-{
-   pectin_test_cache_clear(&rp_cache_ops);
-}
-
-static void
-shadow_cache_store_mip_locked(const struct mf_surface *rt, const struct mfcs_texture *root, uint64_t next_gen)
-{
-   pectin_test_cache_store(&rp_cache_ops, shadow_cache_mip(rt, root, next_gen));
-}
-#endif
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static void
-shadow_ref_release_locked(struct cs_shadow_ref *ref)
-{
-   pectin_test_cache_release(&rp_cache_ops, (struct pectin_shadow_hold){&ref->cache_ent, &ref->uncached_bo});
-}
-#endif
-
 void
 mfcs_invalidate_bo(uint32_t handle)
 {
@@ -3216,22 +3163,6 @@ rp_wrappers(struct mfrp_pass *ps)
 {
    return (struct pectin_wrappers){&ps->wraps, rp_alloc_chunk};
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static struct mf_bo *
-rp_wrap_ex(struct mfrp_pass *ps, uint32_t handle, uint32_t va, uint32_t size, bool no_sync,
-           bool no_post_sync, bool shared_read)
-{
-   const struct pectin_access access = {handle, va, 0, shared_read};
-   return pectin_test_wrap(rp_wrappers(ps), access, size, no_sync, no_post_sync);
-}
-
-static struct mf_bo *
-rp_wrap_buffer(struct mfrp_pass *ps, const struct mfcs_buffer *b, bool read_only)
-{
-   return pectin_test_wrap_buffer(rp_wrappers(ps), b, read_only);
-}
-#endif
 
 static struct pectin_pass_buffers
 rp_release_start(void *data)
@@ -3619,15 +3550,6 @@ rp_publish_submission(void *data)
 #endif
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool
-rp_submit_render(struct mfrp_pass *ps, struct mf_submit_cl *sub)
-{
-   struct rp_completion job = {.pass = ps, .commands = *sub};
-   return pectin_test_submit_render(&job, &rp_completion_ops);
-}
-#endif
-
 void
 mfrp_pass_set_prepare_split(struct mfrp_pass *ps, void (*prepare)(void *), void *ctx)
 {
@@ -3770,11 +3692,7 @@ shadow_output(void *data)
    const struct shadow_request *job = data;
    struct mfrp_pass *ps = job->pass;
    return (struct pectin_shadow_output){
-#ifdef PECTIN_COMPILER_COMPARISON
-      .compute = job->compute, .render = ps ? ps->shadow : NULL, .count = ps ? &ps->nshadow : NULL,
-#else
       .render = ps->shadow, .count = &ps->nshadow,
-#endif
       .error = job->err, .capacity = job->err_size,
    };
 }
@@ -3783,23 +3701,6 @@ static const struct pectin_shadow_ops shadow_ops = {
    .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
    .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static int
-shadow_acquire_and_copy_locked(const struct mfcs_texture *bt, enum mf_format mf,
-                               struct cs_shadow_ref *out, char *err, size_t err_size)
-{
-   struct shadow_request request = {.compute = out, .err = err, .err_size = err_size};
-   return pectin_test_shadow(&request, &shadow_ops, bt, mf, false) != NULL;
-}
-
-static const struct mf_surface *
-rp_shadow(struct mfrp_pass *ps, const struct mfcs_texture *bt, enum mf_format mf, char *err, size_t err_size)
-{
-   struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
-   return pectin_test_shadow(&request, &shadow_ops, bt, mf, true);
-}
-#endif
 
 static uint32_t g_last_vb_stride;
 uint32_t
@@ -3825,18 +3726,6 @@ rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state stat
    tb->swizzle_explicit = true;
    memcpy(tb->swizzle, state.swizzle, 4);
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-/* test_mip_cache.c includes this helper to set up mixed coverage.
- * The hardware clip window intersects this scissor with the viewport.
- * A draw whose vertex transform we don't know can cover at most this area. */
-static void
-rp_record_clip(const struct mfrp_pass *ps, struct rp_qc_bounds *q, const struct mf_draw *d)
-{
-   if (d->has_scissor && pectin_partial_clip(ps->width, ps->height, d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1))
-      q->clip = (struct mf_rect){d->sc_x0, d->sc_y0, d->sc_x1, d->sc_y1};
-}
-#endif
 
 void
 mfrp_pass_set_visibility(struct mfrp_pass *ps, void *results, size_t size, int add)
@@ -4422,5 +4311,108 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
    V3D71_LOAD_TILE_BUFFER_GENERAL_unpack(bytes, &op);
    return (struct pectin_depth_transfer){op.buffer_to_load, op.input_image_format, op.address,
                                          op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
+}
+#endif
+
+#ifdef PECTIN_MIP_CACHE_TEST
+/* Lend the compiler's private storage to the single-threaded offline fixture. */
+struct pectin_mip_globals {
+   struct mf_iokit *client, **used;
+   bool *queued;
+   unsigned *pending;
+   struct mfrp_pass **waiting;
+   _Atomic unsigned *count;
+   const struct pectin_pending_ops *ops;
+   const struct pectin_shadow_ops *shadow;
+};
+struct pectin_mip_pass {
+   struct mfrp_pass *pass;
+   struct pectin_wrappers wrappers;
+   struct mf_job *job;
+   struct rp_qc_bounds *draws;
+   uint64_t *receipt;
+   bool *post;
+};
+struct pectin_mip_pipeline {
+   struct mfrp_pipeline *pipeline;
+   bool *fixed, *vertex_read, *fragment_read;
+   uint32_t *vertex_mask, *fragment_mask;
+   int *translation;
+};
+_Static_assert(sizeof(struct pectin_mip_globals) == 64 && sizeof(struct pectin_mip_pass) == 56 &&
+               sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
+_Static_assert(sizeof(struct mfrp_ticket) == 12 && offsetof(struct mfrp_ticket, failed) == 4 &&
+               offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
+_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8 &&
+               sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
+               offsetof(struct shadow_request, err_size) == 16, "locked mip requests");
+
+struct pectin_mip_globals
+pectin_mip_ready(void)
+{
+   g_ok = true;
+   return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
+                                      in_flight, &in_flight_count, &rp_pending_ops, &shadow_ops};
+}
+
+bool
+pectin_mip_allocate(struct pectin_mip_pass *out)
+{
+   struct mfrp_pass *ps = calloc(1, sizeof(*ps));
+   if (!ps) return false;
+   *out = (struct pectin_mip_pass){ps, rp_wrappers(ps), &ps->job, ps->qc, &ps->receipt, &ps->post_sync};
+   return true;
+}
+
+void
+pectin_mip_shape(struct mfrp_pass *ps, uint32_t width, uint32_t height)
+{
+   ps->width = width;
+   ps->height = height;
+   ps->nrt = ps->samples = ps->layers = ps->njobs = 1;
+}
+
+void
+pectin_mip_target(struct mfrp_pass *ps, struct mf_surface surface, struct mf_rect bounds)
+{
+   ps->rts[0] = (struct mf_rt_target){.surf = surface, .load = MF_LOAD_LOAD, .store = true};
+   ps->job.rt[0] = ps->rts[0];
+   ps->job.store_bounds = bounds;
+}
+
+const struct pectin_completion_ops *
+pectin_mip_completion(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size)
+{
+   *job = (struct rp_completion){.pass = ps, .err = err, .err_size = size};
+   return &rp_completion_ops;
+}
+
+struct pectin_cache_mip
+pectin_mip_store(const struct mf_surface *surface, const struct mfcs_texture *texture, uint64_t generation)
+{
+   return shadow_cache_mip(surface, texture, generation);
+}
+
+struct pectin_mip_pipeline
+pectin_mip_pipeline(void)
+{
+   struct mfrp_pipeline *p = calloc(1, sizeof(*p));
+   if (!p) return (struct pectin_mip_pipeline){0};
+   pthread_mutex_init(&p->lock, NULL);
+   return (struct pectin_mip_pipeline){p, &p->qc_fixed_position, &p->vs.read_only, &p->fs.read_only,
+                                       &p->vs.tex_mask, &p->fs.tex_mask, &p->xlate};
+}
+
+void
+pectin_mip_release_pipeline(struct mfrp_pipeline *p)
+{
+   pthread_mutex_destroy(&p->lock);
+   free(p);
+}
+
+const void *
+pectin_mip_unmapped(void *context, uint32_t handle, uint32_t va, size_t *size)
+{
+   return NULL;
 }
 #endif

@@ -93,6 +93,11 @@ pub(crate) enum Release {
 }
 
 impl Entry {
+    #[cfg(native_mip_cache)]
+    pub(crate) fn state(&self) -> (u32, bool, u32) {
+        (self.surface_id, self.evicted, self.pins)
+    }
+
     pub(crate) fn new(key: Key, surface_id: u32, tree: &Miptree, destination: Surface) -> Self {
         Self {
             key,

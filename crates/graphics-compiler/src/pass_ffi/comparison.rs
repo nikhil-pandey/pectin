@@ -527,15 +527,6 @@ unsafe extern "C" fn pectin_test_copy_shadows(context: *mut c_void, ops: &finish
     unsafe { finish::Native::new(context, ops) }.copy()
 }
 
-/// # Safety
-/// The offline fixture supplies the same locked job as pectin_complete_pass.
-// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_submit_render(context: *mut c_void, ops: &finish::Ops) -> bool {
-    // SAFETY: All borrowed pass storage remains live through the operation.
-    unsafe { finish::Native::new(context, ops) }.submit(false)
-}
-
 // SAFETY: Unique scalar implementation matching mfcs_pass.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_split_aspects(depth: bool, stencil: bool, packed: bool) -> u8 {
@@ -667,39 +658,4 @@ unsafe extern "C" fn pectin_merge_binding(
 #[unsafe(no_mangle)]
 extern "C" fn pectin_compact_job(job: Job, window_server: bool, disabled: bool) -> bool {
     job.compact(window_server, disabled)
-}
-
-/// # Safety
-/// Lend the locked wrapper list and allocator from the offline pass fixture.
-// SAFETY: Sole implementation of pectin_test_wrap in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_wrap(
-    wrappers: super::wrappers::Wrappers,
-    access: Access,
-    size: u32,
-    no_sync: bool,
-    no_post_sync: bool,
-) -> *mut pectin_graphics_layout::transfer::Buffer {
-    // SAFETY: The fixture retains the same list and lock as the pass starter.
-    unsafe {
-        wrappers.wrap(resources::Client {
-            access,
-            size,
-            no_sync,
-            no_post_sync,
-        })
-    }
-}
-
-/// # Safety
-/// Supply a locked pass and one initialized client buffer descriptor.
-// SAFETY: Sole implementation of pectin_test_wrap_buffer in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_wrap_buffer(
-    wrappers: super::wrappers::Wrappers,
-    buffer: *const super::Buffer,
-    read_only: bool,
-) -> *mut pectin_graphics_layout::transfer::Buffer {
-    // SAFETY: The offline draw fixture satisfies the binding contract.
-    unsafe { wrappers.buffer(buffer, read_only) }
 }

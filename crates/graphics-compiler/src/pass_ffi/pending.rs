@@ -32,7 +32,7 @@ struct Submission {
     post: bool,
 }
 
-#[cfg(not(feature = "comparison"))]
+#[cfg(not(native_mip_cache))]
 #[repr(C)]
 struct DamageSink {
     table: *mut pectin_graphics_compositor::compiler::Damage,
@@ -41,8 +41,8 @@ struct DamageSink {
     release: unsafe extern "C" fn(*mut c_void),
 }
 
-#[cfg(feature = "comparison")]
-type Mark = unsafe extern "C" fn(u32, u32, u32, u32, u32, u32, u32);
+#[cfg(native_mip_cache)]
+type DamageSink = [usize; 4];
 
 #[repr(C)]
 pub(super) struct Output {
@@ -51,9 +51,6 @@ pub(super) struct Output {
     width: u32,
     height: u32,
     pitch: u32,
-    #[cfg(feature = "comparison")]
-    sink: Option<Mark>,
-    #[cfg(not(feature = "comparison"))]
     sink: Option<&'static DamageSink>,
 }
 
@@ -68,7 +65,7 @@ struct Damage {
     target: *const Color,
 }
 
-#[cfg(not(feature = "comparison"))]
+#[cfg(not(native_mip_cache))]
 const _: () = {
     assert!(size_of::<DamageSink>() == 32 && align_of::<DamageSink>() == 8);
     assert!(offset_of!(DamageSink, table) == 0 && offset_of!(DamageSink, lock) == 8);
@@ -113,6 +110,20 @@ unsafe extern "C" fn pectin_track_output(
 }
 
 impl Output {
+    #[cfg(native_mip_cache)]
+    pub(super) fn scripted(sid: u32, handle: u32) -> Self {
+        // The C pass only retains this non-null token. Damage is recorded in Rust.
+        static TRACKED: DamageSink = [0; 4];
+        Self {
+            sid,
+            handle,
+            width: 64,
+            height: 32,
+            pitch: 256,
+            sink: Some(&TRACKED),
+        }
+    }
+
     /// # Safety
     /// The locked job retains its target BO when non-null.
     pub(super) unsafe fn queues(&self, job: &Job, queued: bool, target: *const Buffer) -> bool {
@@ -397,13 +408,12 @@ impl Pass<'_> {
         } else {
             [0; 4]
         };
-        #[cfg(feature = "comparison")]
-        // SAFETY: The fixture retains its mark callback for the entire pass.
-        unsafe {
-            let [x0, y0, x1, y1] = bounds;
-            sink(output.sid, output.width, output.height, x0, y0, x1, y1);
+        #[cfg(native_mip_cache)]
+        {
+            let _ = sink;
+            super::mip_cache::mark(output.sid, output.width, output.height, bounds);
         }
-        #[cfg(not(feature = "comparison"))]
+        #[cfg(not(native_mip_cache))]
         // SAFETY: The native lock grants exclusive access to the
         // initialized table. The borrow ends before releasing that lock.
         unsafe {

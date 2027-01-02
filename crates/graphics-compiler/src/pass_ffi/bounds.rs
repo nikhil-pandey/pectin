@@ -10,9 +10,13 @@ use pectin_graphics_layout::transfer::Buffer;
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
 
+#[cfg(native_mip_cache)]
+pub(super) mod mip;
+
 type Rect = [i32; 4];
 
 #[repr(C)]
+#[cfg_attr(native_mip_cache, derive(Clone, Copy, Default))]
 struct Draw {
     vertex: *const Buffer,
     matrix: *const Buffer,

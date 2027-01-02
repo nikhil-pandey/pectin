@@ -116,35 +116,6 @@ unsafe extern "C" fn pectin_shadow_invalidate(
     )
 }
 
-use super::storage::{Cache, Hold, Mip, Ops};
-
-/// # Safety
-/// Hold the compiler lock and retain the old backend through clear.
-// SAFETY: Sole implementation of the hosted backend reset in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_cache_clear(ops: &Ops) {
-    // SAFETY: The fixture supplies the same compiler tables as production.
-    unsafe { Cache::locked(ops) }.clear();
-}
-
-/// # Safety
-/// Hold the compiler lock and transfer one compute reference.
-// SAFETY: Sole hosted compute release entry in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_cache_release(ops: &Ops, hold: Hold) {
-    // SAFETY: The fixture holds a live slot through release.
-    unsafe { Cache::locked(ops).release(hold, true) };
-}
-
-/// # Safety
-/// Hold the compiler lock and lend the live mip root, if present.
-// SAFETY: Sole hosted mip store entry in mfcs_shadow.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_cache_store(ops: &Ops, mip: Mip) {
-    // SAFETY: The fixture retains its root and exclusive cache table.
-    unsafe { Cache::locked(ops).store_mip(mip) };
-}
-
 /// # Safety
 /// Lend an aligned, immutable array with count initialized records, count <= 32.
 // SAFETY: Sole implementation of pectin_job_lookup in mfcs_shadow.h.
@@ -166,28 +137,6 @@ unsafe extern "C" fn pectin_job_budget(
 ) -> u32 {
     // SAFETY: Both initialized prefixes stay live throughout the lookup.
     unsafe { JobView::budget(active(copies, count), active(units, used)) }
-}
-
-/// # Safety
-/// Supply an exclusive locked shadow request with one compute output or
-/// a retained render pass, as for dispatch or draw respectively.
-// SAFETY: Sole entry for the native mip-cache acquisition fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_shadow(
-    context: *mut core::ffi::c_void,
-    ops: &super::acquisition::Ops,
-    texture: &crate::pass::Texture,
-    format: u32,
-    render: bool,
-) -> *const core::ffi::c_void {
-    let job = super::acquisition::Job { context, ops };
-    if render {
-        // SAFETY: The fixture owns the pass and its current shadow list.
-        unsafe { job.render(texture, format) }
-    } else {
-        // SAFETY: The fixture supplies a single exclusive output slot.
-        unsafe { job.compute(texture, format, 0, &(ops.output)(context)) }
-    }
 }
 
 // SAFETY: Unique by-value implementation in mfcs_shadow.h. The caller

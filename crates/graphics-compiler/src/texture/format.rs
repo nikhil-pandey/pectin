@@ -85,7 +85,7 @@ pub struct Format {
     pub(crate) metal: u32,
     kind: Kind,
     bytes: u8,
-    srgb: u8,
+    pub(crate) srgb: u8,
     alpha: u8,
     channels: u8,
     bits: u8,
@@ -140,7 +140,7 @@ const fn format(metal: u32, kind: Kind, bytes: u8, alpha: bool) -> Format {
 }
 
 impl Format {
-    pub(super) fn bytes(&self) -> u32 {
+    pub(crate) fn bytes(&self) -> u32 {
         self.bytes.into()
     }
 
@@ -174,7 +174,7 @@ impl Format {
         self.subsampled != 0
     }
 
-    pub(super) fn has_alpha(&self) -> bool {
+    pub(crate) fn has_alpha(&self) -> bool {
         self.alpha != 0
     }
 

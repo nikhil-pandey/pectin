@@ -244,30 +244,14 @@ unsafe fn sync(ctx: *mut c_void, bo: *const Buffer) -> bool {
     unsafe { (&*ctx.cast::<Client>()).cache_sync((*bo).handle, (*bo).size) }
 }
 
-// SAFETY: The process-wide writer tracker takes two scalar arguments only.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-extern "C" fn mf_iokit_note_write(handle: u32, seqno: u64) {
-    note_write(handle, seqno);
-}
-
 pub fn note_write(handle: u32, seqno: u64) {
     sys::with_writes(|writes| writes.note(handle, seqno));
 }
 
 /// # Safety
-/// Lend a live client until the wait returns. Keep each submitted buffer
-/// alive until its last access ends, including if this call times out.
-// SAFETY: Unique mfv3d_iokit.h wait for a queued job.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_wait_seqno(client: &Client, seqno: u64) -> bool {
-    client.wait_seqno(seqno).is_ok()
-}
-
-/// # Safety
-/// As for mf_iokit_wait_seqno. If supplied, fault points to an exclusive
-/// writable u32 separate from the client and all other active waits.
+/// Retain the client and its submitted buffers through completion.
+/// If supplied, fault points to an exclusive writable u32 separate from
+/// the client and all other active waits.
 // SAFETY: Private compositor entry point declared by mfws_wait_job in compositor_abi.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_v3d_wait_job(client: &Client, seqno: u64, fault: *mut u32) -> bool {
@@ -277,61 +261,6 @@ unsafe extern "C" fn pectin_v3d_wait_job(client: &Client, seqno: u64, fault: *mu
         unsafe { fault.write(result.as_ref().err().map_or(0, |error| error.fault)) };
     }
     result.is_ok()
-}
-
-/// # Safety
-/// Lend a live client and keep the handle live while waiting for its writer.
-// SAFETY: Unique mfv3d_iokit.h wait for a queued writer.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_wait_writer(client: &Client, handle: u32) -> bool {
-    client.wait_writer(handle)
-}
-
-/// # Safety
-/// Lend a live client and initialized job, plus null or an exclusive bool
-/// output. Keep its buffers pinned and prevent conflicting CPU access until
-/// the queue retires the job and any required post-sync finishes.
-// SAFETY: Unique queued CL submission declared by mfv3d_iokit.h.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_submit_cl_async(
-    client: &Client,
-    job: &SubmitCl,
-    out_post: *mut bool,
-) -> u64 {
-    let mut post = false;
-    let seqno = client.submit_cl_async(job, &mut post);
-    if !out_post.is_null() {
-        // SAFETY: The exclusive bool slot need not be initialized on entry.
-        unsafe { out_post.write(post) };
-    }
-    seqno
-}
-
-/// # Safety
-/// Lend the submitting client and original job. Keep all resources live
-/// through completion and cache maintenance, even if an earlier wait failed.
-// SAFETY: Unique completion operation declared by mfv3d_iokit.h.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_finish_cl(
-    client: &Client,
-    job: &SubmitCl,
-    seqno: u64,
-    post: bool,
-) -> bool {
-    client.finish_cl(job, seqno, post)
-}
-
-/// # Safety
-/// Lend a live client and initialized transfer. Keep all source and destination
-/// buffers live and free of conflicting CPU access until completion.
-// SAFETY: Unique queued TFU submission declared by mfv3d_iokit.h.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_iokit_submit_tfu_async(client: &Client, job: &SubmitTfu) -> u64 {
-    client.submit_tfu_async(job)
 }
 
 macro_rules! submit {

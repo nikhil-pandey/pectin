@@ -34,7 +34,6 @@ pub(crate) struct Mip {
     handle: u32,
 }
 
-#[repr(C)]
 pub(crate) struct Hold {
     pub(super) entry: *mut *mut Entry,
     pub(super) buffer: *mut Buffer,
@@ -49,7 +48,6 @@ const _: () = {
     assert!(size_of::<Mip>() == 176 && align_of::<Mip>() == 8);
     assert!(offset_of!(Mip, store) == 0 && offset_of!(Mip, root) == 160);
     assert!(offset_of!(Mip, format) == 168 && offset_of!(Mip, handle) == 172);
-    assert!(size_of::<Hold>() == 16 && offset_of!(Hold, buffer) == 8);
 };
 
 #[derive(Clone, Copy)]
@@ -64,7 +62,14 @@ impl<'a> Cache<'a> {
         Self(ops)
     }
 
-    fn count(self) -> usize {
+    #[cfg(native_mip_cache)]
+    pub(crate) fn first(self) -> pectin_graphics_layout::transfer::Surface {
+        assert_ne!(self.count(), 0);
+        // SAFETY: The locked table owns every entry in its active prefix.
+        unsafe { (*(*self.0.entries)[0]).destination }
+    }
+
+    pub(crate) fn count(self) -> usize {
         // SAFETY: Only this controller changes the active prefix.
         unsafe { *self.0.count as usize }
     }

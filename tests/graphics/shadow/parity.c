@@ -1,5 +1,5 @@
 /* Compare decisions and removal order with the original locked helpers.
- * test_mip_cache.c exercises the actual GPU allocation and transfer adapters. */
+ * The compiler's mip_cache workload exercises GPU allocation and transfer adapters. */
 #include "graphics/compiler/mfcs.h"
 #include "graphics/compiler/mfcs_shadow.h"
 #include "mfv3d.h"

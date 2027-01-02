@@ -88,7 +88,7 @@ It checks 4,096 binary16 inputs, 66,248 mip layouts and 509,214 TFU requests. In
 Mesa's inline microtile dimensions determine the expected sizes, strides, UIF padding and addresses. It compares
 every mip and submission word, including untouched words on refusal. Each transfer drains the frame counters
 to check both synchronized and skipped bytes. The workload shares the same Rust operations as the compiler's
-native mip-cache check and the standalone TFU fixture.
+[mip-cache check](../graphics-compiler/src/pass_ffi/mip_cache.rs) and the standalone TFU fixture.
 
 ## Supertile coverage and submissions
 

@@ -1,42 +1,28 @@
 //! The Metal compiler borrows its device and current IOKit connection under
-//! the compiler lock. The comparison archive also accepts the six scripted
-//! operations supplied by the mip cache workload.
+//! the compiler lock. The mip-cache workload scripts only the six queue operations.
 #![allow(
     unsafe_code,
     reason = "The compiler lends native device slots, command records and BOs under its lock"
 )]
 
 use super::{Client, ffi};
-use crate::abi::{Buffer, Device, SubmitCl, SubmitTfu};
+use crate::abi::{Buffer, Device, SubmitTfu};
 use crate::job_ffi;
 use core::ffi::c_void;
 use core::mem::offset_of;
 
-#[repr(C)]
-struct Hooks {
-    wait: unsafe extern "C" fn(*mut Client, u64) -> bool,
-    writer: unsafe extern "C" fn(*mut Client, u32) -> bool,
-    note: unsafe extern "C" fn(u32, u64),
-    transfer: unsafe extern "C" fn(*mut Client, &SubmitTfu) -> u64,
-    submit: unsafe extern "C" fn(*mut Client, *const SubmitCl, *mut bool) -> u64,
-    finish: unsafe extern "C" fn(*mut Client, *const SubmitCl, u64, bool) -> bool,
-}
+#[cfg(all(feature = "compiler-test", feature = "hosted"))]
+pub mod mip;
 
 #[repr(C)]
 pub struct RenderQueue {
     device: *mut Device,
     client: *const *mut Client,
-    hooks: Option<&'static Hooks>,
 }
 
 const _: () = {
-    assert!(size_of::<Hooks>() == 48 && align_of::<Hooks>() == 8);
-    assert!(offset_of!(Hooks, wait) == 0 && offset_of!(Hooks, writer) == 8);
-    assert!(offset_of!(Hooks, note) == 16 && offset_of!(Hooks, transfer) == 24);
-    assert!(offset_of!(Hooks, submit) == 32 && offset_of!(Hooks, finish) == 40);
-    assert!(size_of::<RenderQueue>() == 24 && align_of::<RenderQueue>() == 8);
+    assert!(size_of::<RenderQueue>() == 16 && align_of::<RenderQueue>() == 8);
     assert!(offset_of!(RenderQueue, device) == 0 && offset_of!(RenderQueue, client) == 8);
-    assert!(offset_of!(RenderQueue, hooks) == 16);
 };
 
 impl RenderQueue {
@@ -47,9 +33,9 @@ impl RenderQueue {
         // SAFETY: The locked connection stays live through this wait.
         unsafe {
             let client = *self.client;
-            #[cfg(feature = "compiler-test")]
-            if let Some(hooks) = self.hooks {
-                return (hooks.wait)(client, sequence);
+            #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+            if let Some(result) = mip::wait(client, sequence) {
+                return result;
             }
             (*client).wait_seqno(sequence).is_ok()
         }
@@ -62,9 +48,9 @@ impl RenderQueue {
         // SAFETY: The compiler holds the current connection through the wait.
         unsafe {
             let client = *self.client;
-            #[cfg(feature = "compiler-test")]
-            if let Some(hooks) = self.hooks {
-                return (hooks.writer)(client, handle);
+            #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+            if let Some(result) = mip::writer(client, handle) {
+                return result;
             }
             (*client).wait_writer(handle)
         }
@@ -73,10 +59,9 @@ impl RenderQueue {
     /// # Safety
     /// Hold the compiler lock. The handle must be writable by this receipt.
     pub unsafe fn note_write(&self, handle: u32, sequence: u64) {
-        #[cfg(feature = "compiler-test")]
-        if let Some(hooks) = self.hooks {
-            // SAFETY: The scripted writer observes only these scalar values.
-            return unsafe { (hooks.note)(handle, sequence) };
+        #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+        if mip::note(handle, sequence) {
+            return;
         }
         ffi::note_write(handle, sequence);
     }
@@ -108,9 +93,9 @@ impl RenderQueue {
                 return u64::from(job_ffi::submit_tfu(self.device, job));
             }
             let client = *self.client;
-            #[cfg(feature = "compiler-test")]
-            if let Some(hooks) = self.hooks {
-                return (hooks.transfer)(client, job);
+            #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+            if let Some(result) = mip::copy(client, job) {
+                return result;
             }
             (*client).submit_tfu_async(job)
         }
@@ -133,9 +118,10 @@ impl RenderQueue {
         // Publish the post flag even when the returned receipt is zero.
         unsafe {
             let client = *self.client;
-            #[cfg(feature = "compiler-test")]
-            if let Some(hooks) = self.hooks {
-                return (hooks.submit)(client, commands.cast(), post);
+            #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+            if let Some(result) = mip::enqueue(client) {
+                post.write(true);
+                return result;
             }
             let mut required = false;
             let sequence = (*client).submit_cl_async(&*commands.cast(), &mut required);
@@ -151,9 +137,9 @@ impl RenderQueue {
         // SAFETY: The retiring pass retains the submitted descriptor.
         unsafe {
             let client = *self.client;
-            #[cfg(feature = "compiler-test")]
-            if let Some(hooks) = self.hooks {
-                return (hooks.finish)(client, commands.cast(), sequence, post);
+            #[cfg(all(feature = "compiler-test", feature = "hosted"))]
+            if let Some(result) = mip::finish(client, sequence) {
+                return result;
             }
             (*client).finish_cl(&*commands.cast(), sequence, post)
         }
