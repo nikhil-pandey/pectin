@@ -85,9 +85,29 @@ pub struct Available {
     pub rate: SampleRate,
 }
 
-/// Resume the original channel, depth, rate traversal after IOAudioFamily
-/// publishes one entry. No engine or stream pointer is needed here.
-pub fn next_format(sink: LpcmRates, start: u32) -> Option<(u32, Available)> {
+#[repr(C)]
+pub struct Speakers {
+    pub channels: u32,
+    pub labels: [u8; 8],
+}
+
+/// From hdmi_audio_iokit.cpp at aef3f12e. Resume the channel, depth and rate
+/// traversal from the next index after each synchronous IOAudioFamily call.
+/// Read the live masks again for the speaker layout after the final scan.
+pub fn publish_formats(rates: impl Fn() -> LpcmRates, mut add: impl FnMut(&Available)) -> Speakers {
+    let mut cursor = 0;
+    while let Some((next, available)) = next_format(rates(), cursor) {
+        add(&available);
+        cursor = next;
+    }
+    Speakers {
+        channels: speaker_channels(rates()),
+        // IOAudioTypes.h numbering for the stereo, 5.1 and 7.1 prefixes.
+        labels: [1, 2, 3, 4, 5, 6, 33, 34],
+    }
+}
+
+fn next_format(sink: LpcmRates, start: u32) -> Option<(u32, Available)> {
     let entries = CHANNELS.len() * BITS.len() * RATES.len();
     for index in start as usize..entries {
         let rate = &RATES[index % RATES.len()];
@@ -200,7 +220,7 @@ pub fn change(
     }
 }
 
-pub fn speaker_channels(sink: LpcmRates) -> u32 {
+fn speaker_channels(sink: LpcmRates) -> u32 {
     let mut speakers = 2;
     for (masks, channels) in sink.rates.iter().zip(CHANNELS) {
         if masks.iter().any(|&mask| mask != 0) {

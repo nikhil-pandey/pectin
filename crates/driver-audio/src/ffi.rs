@@ -10,9 +10,11 @@ mod link;
 #[cfg(test)]
 pub(crate) mod mapped;
 
-use core::mem::{MaybeUninit, align_of, offset_of, size_of};
+use core::mem::{align_of, offset_of, size_of};
 
-use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, StreamWords};
+use crate::format::{
+    self, AudioFormat, Available, SampleRate, Speakers, StreamFormat, StreamWords,
+};
 
 use crate::sink::LpcmRates;
 use crate::stream::{self, Mode, Plan, Route};
@@ -35,6 +37,8 @@ const _: () = {
     assert!(offset_of!(SampleRate, whole) == 0 && offset_of!(SampleRate, fraction) == 4);
     assert!(size_of::<Available>() == 32 && align_of::<Available>() == 4);
     assert!(offset_of!(Available, format) == 0 && offset_of!(Available, rate) == 24);
+    assert!(size_of::<Speakers>() == 12 && align_of::<Speakers>() == 4);
+    assert!(offset_of!(Speakers, channels) == 0 && offset_of!(Speakers, labels) == 4);
     assert!(size_of::<StreamWords>() == 24 && align_of::<StreamWords>() == 4);
     assert!(offset_of!(StreamWords, config) == 4 && offset_of!(StreamWords, mapping) == 8);
     assert!(offset_of!(StreamWords, packet) == 12 && offset_of!(StreamWords, recovery_n) == 16);
@@ -64,20 +68,21 @@ pub extern "C" fn pectin_audio_format(stream: StreamFormat) -> AudioFormat {
 }
 
 /// # Safety
-/// Lend exclusive, aligned output storage.
-/// Only a nonzero cursor initializes the output.
-// SAFETY: add_formats uses a local record for each synchronous publication.
+/// Keep the engine's rate masks initialized and readable on the work loop.
+/// The synchronous callback must borrow each format only until it returns.
+// SAFETY: publish_formats supplies the engine's static rates and a callback
+// forwarding the same sample rate pointer as both IOAudioFamily bounds.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_next_format(
-    sink: LpcmRates,
-    cursor: u32,
-    out: &mut MaybeUninit<Available>,
-) -> u32 {
-    let Some((next, available)) = format::next_format(sink, cursor) else {
-        return 0;
-    };
-    out.write(available);
-    next
+pub unsafe extern "C" fn pectin_audio_publish_formats(
+    rates: *const LpcmRates,
+    add: unsafe extern "C" fn(*const Available),
+) -> Speakers {
+    format::publish_formats(
+        // SAFETY: No borrow of the engine's masks spans a native call.
+        || unsafe { rates.read() },
+        // SAFETY: The initialized format and sample rate live through add.
+        |available| unsafe { add(available) },
+    )
 }
 
 /// # Safety
@@ -142,12 +147,6 @@ pub unsafe extern "C" fn pectin_audio_valid_buffer(
     count: u32,
 ) -> bool {
     format.valid_buffer(stream, first, count)
-}
-
-// SAFETY: Only the sink's channel/rate masks are copied by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_speaker_channels(sink: LpcmRates) -> u32 {
-    format::speaker_channels(sink)
 }
 
 // SAFETY: The IOAudioFamily callback copies both records by value.

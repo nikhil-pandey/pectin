@@ -35,16 +35,22 @@ struct AvailableFormat {
     AudioFormat format;
     SampleRate rate;
 };
+struct Speakers {
+    uint32_t channels;
+    uint8_t labels[kMaxChannels];
+};
 enum class FormatChange : uint8_t { Unsupported, Unchanged, Busy, Apply };
 static_assert(sizeof(AvailableFormat) == 32 && alignof(AvailableFormat) == 4);
 static_assert(offsetof(AvailableFormat, format) == 0 && offsetof(AvailableFormat, rate) == 24);
 static_assert(kMaxChannels == 8);
-extern "C" uint32_t pectin_audio_next_format(LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
+static_assert(sizeof(Speakers) == 12 && alignof(Speakers) == 4);
+static_assert(offsetof(Speakers, channels) == 0 && offsetof(Speakers, labels) == 4);
+extern "C" Speakers pectin_audio_publish_formats(const LpcmRates *,
+                                                 void (*add)(const AvailableFormat *) noexcept) noexcept;
 extern "C" FormatChange pectin_audio_change(LpcmRates, StreamFormat *,
                                            const AudioFormat *, const SampleRate *, bool timer_armed) noexcept;
 extern "C" uint32_t pectin_audio_watchdog_ms(bool irq) noexcept;
 extern "C" bool pectin_audio_valid_buffer(const AudioFormat *, StreamFormat, uint32_t, uint32_t) noexcept;
-extern "C" uint32_t pectin_audio_speaker_channels(LpcmRates) noexcept;
 
 extern "C" {
 extern const OSMetaClass kpi_gMetaClass_IOAudioDevice;
@@ -376,22 +382,15 @@ bool add_controls(AudioEngine *engine) noexcept {
                            false, kControlAllChannels, kControlAllChannelsName, 1, kControlOutput), mute_changed);
 }
 
-void add_formats() noexcept {
-    uint32_t cursor = 0;
-    AvailableFormat available;
-    while ((cursor = pectin_audio_next_format(g_rates, cursor, &available)) != 0) {
-        kpi_IOAudioStream_addAvailableFormat(g_stream, &available.format, &available.rate, &available.rate, nullptr, 0);
-    }
-}
-
-// The speaker of each channel, as numbered in IOAudioTypes.h.
-void publish_speakers(AudioEngine *engine) noexcept {
-    constexpr uint8_t labels[kMaxChannels] = {1, 2, 3, 4, 5, 6, 33, 34};
-    const uint32_t channels = pectin_audio_speaker_channels(g_rates);
-    auto *list = kpi_OSArray_withCapacity(channels);
+void publish_formats(AudioEngine *engine) noexcept {
+    const auto add = [](const AvailableFormat *entry) noexcept {
+        kpi_IOAudioStream_addAvailableFormat(g_stream, &entry->format, &entry->rate, &entry->rate, nullptr, 0);
+    };
+    const auto speakers = pectin_audio_publish_formats(&g_rates, add);
+    auto *list = kpi_OSArray_withCapacity(speakers.channels);
     if (!list) return;
-    for (uint32_t channel = 0; channel < channels; ++channel) {
-        auto *label = kpi_OSNumber_withNumber(labels[channel], 32);
+    for (uint32_t channel = 0; channel < speakers.channels; ++channel) {
+        auto *label = kpi_OSNumber_withNumber(speakers.labels[channel], 32);
         if (label) (void)kpi_OSArray_setObject(list, label);
         release(label);
     }
@@ -415,8 +414,7 @@ void refresh_formats(OSObject *target, IOTimerEventSource *) noexcept {
     kpi_IOAudioEngine_beginConfigurationChange(engine);
     g_rates = rates;
     kpi_IOAudioStream_clearAvailableFormats(g_stream);
-    add_formats();
-    publish_speakers(engine);
+    publish_formats(engine);
     if (!pectin_audio_supported_format(rates, g_format)) {
         (void)kpi_IOAudioEngine_pauseAudioEngine(engine);
         if (!select_format(engine, pectin_audio_default_format(rates)))
@@ -448,8 +446,7 @@ bool engine_init_hardware(AudioEngine *engine, IOService *provider) noexcept {
     if (ok) {
         g_stream = stream;
         kpi_IOAudioStream_setSampleBuffer(stream, g_pcm, kPcmBytes);
-        add_formats();
-        publish_speakers(engine);
+        publish_formats(engine);
         ok = select_format(engine, pectin_audio_default_format(g_rates)) &&
              kpi_IOAudioEngine_addAudioStream(engine, stream) == kIOReturnSuccess && add_controls(engine) &&
              add_timer(engine, refresh_formats, g_refresh) == kIOReturnSuccess;

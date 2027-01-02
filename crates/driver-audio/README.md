@@ -7,6 +7,12 @@ before lending a format record. Rust ignores the driver tag on input and sets it
 A supported request for the current format succeeds while playing. A different supported format requires
 the engine to pause first.
 
+During startup and refresh, Rust resumes enumeration after each synchronous IOAudioFamily call
+and reloads the engine's masks. As in `drivers/audio/hdmi_audio_iokit.cpp` at `aef3f12e`, the
+same sample rate supplies both bounds. A final mask read determines the two, six or eight speaker
+labels. The [native publisher](../../drivers/audio/hdmi_audio_iokit.cpp) creates and releases the
+IOKit array and its numbers.
+
 The [watchdog](src/transport.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `789c6344`.
 It arms for 100 ms with DMA interrupts or 4 ms when polling. After advancing the progress
 timestamp, Rust reports a polled ring wrap to IOAudioFamily through the native time conversion
