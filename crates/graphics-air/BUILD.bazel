@@ -61,6 +61,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/air2nir/values.rs",
     "src/bc.rs",
     "src/lib.rs",
+    "src/llvm/graph.rs",
     "src/llvm/ir.rs",
     "src/llvm/ir/constants.rs",
     "src/llvm/ir/entry.rs",

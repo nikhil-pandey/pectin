@@ -22,6 +22,8 @@ pub(crate) mod scripted;
 pub(crate) use scripted::{Module, Value};
 
 #[cfg(not(test))]
+pub(crate) mod graph;
+#[cfg(not(test))]
 pub(crate) mod ir;
 #[cfg(not(test))]
 pub(crate) mod pointer;

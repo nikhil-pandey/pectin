@@ -12,6 +12,7 @@ use crate::air2nir::{
         offset::{self, ResourceError},
     },
 };
+use crate::llvm::graph::Graph;
 use crate::llvm::pointer::{Pointer, PrivateVariable};
 use crate::llvm::{
     Value,
@@ -46,7 +47,7 @@ struct Record<'a> {
 pub(crate) struct Entry<'a>(NonNull<Record<'a>>);
 
 pub(crate) struct Values<'a> {
-    graph: Ptr,
+    graph: *mut Graph,
     pub(crate) b: Builder<'a>,
     layout: Ptr,
     pub(crate) phi_storage: &'a Storage,
@@ -83,8 +84,6 @@ unsafe extern "C" {
         kind: LocalType,
         name: *const c_char,
     ) -> Local<'a>;
-    fn pectin_air_cached<'a>(graph: Ptr, v: Value<'a>) -> Option<Entry<'a>>;
-    fn pectin_air_insert<'a>(graph: Ptr, v: Value<'a>, size: usize) -> Entry<'a>;
     fn pectin_air_base_constant<'a>(b: Builder<'a>) -> Def<'a>;
     fn pectin_air_set_base(value: Def<'_>, base: u32);
     fn pectin_air_private_array(b: Builder<'_>, words: u32, name: *const c_char)
@@ -113,7 +112,7 @@ impl<'a> Values<'a> {
     /// The exclusive graph starts with its initialized Mesa builder. The
     /// graph, LLVM layout and input module must stay live for this borrow.
     pub(crate) unsafe fn new(
-        graph: Ptr,
+        graph: *mut Graph,
         layout: Ptr,
         info: &'a mut Info,
         error: Diagnostic<'a>,
@@ -121,7 +120,7 @@ impl<'a> Values<'a> {
     ) -> Self {
         Self {
             graph,
-            b: Builder(graph, core::marker::PhantomData),
+            b: Builder(graph.cast(), core::marker::PhantomData),
             layout,
             phi_storage,
             phis: PhiList::default(),
@@ -159,14 +158,14 @@ impl<'a> Values<'a> {
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
         // SAFETY: A hit belongs to this shader and stays live through emission.
-        unsafe { pectin_air_cached(self.graph, v) }
+        NonNull::new(unsafe { (*self.graph).cached(v) }.cast()).map(Entry)
     }
 
     pub(crate) fn create(&mut self, v: Value<'a>, kind: u32) -> Entry<'a> {
-        // SAFETY: The adapter aborts on allocation failure. The arena
+        // SAFETY: The cache aborts on allocation failure. The arena
         // aligns each record to at least eight bytes. All fields accept
         // zero and no lookup precedes initialization of kind.
-        let entry = unsafe { pectin_air_insert(self.graph, v, size_of::<Record>()) };
+        let entry = Entry(unsafe { (*self.graph).insert(v, size_of::<Record>()) }.cast());
         self.edit(entry).kind = kind;
         entry
     }

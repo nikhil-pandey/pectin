@@ -5,7 +5,7 @@ use super::{
     LLVMIsAInstruction, Value, opcode,
 };
 use crate::air2nir::{flow, interface::Outputs};
-use crate::llvm::{Module, pointer::Table};
+use crate::llvm::{Module, graph::Table};
 use crate::nir::{Builder, calls::Calls, values::Values};
 use crate::storage::{Allocation, Storage};
 use core::marker::PhantomData;
@@ -293,7 +293,7 @@ pub(super) unsafe fn emit<'a>(
     // SAFETY: The array holds exactly capacity aligned pointer slots.
     // Release the fresh visited set before mapping any blocks.
     let count = unsafe {
-        let mut seen = Table::new(ctx);
+        let mut seen = Table::new(ctx.cast());
         order(function, slots.as_mut_ptr().cast(), capacity, |block| {
             !seen.seen(block.0, true)
         })

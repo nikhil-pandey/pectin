@@ -1,6 +1,6 @@
 //! Synchronous access to the AIR translator's value cache and visited set.
 
-use super::{Handle, Value};
+use super::{Handle, Value, graph::Table};
 use crate::nir::values::Values;
 
 // NIR private arrays are distinguished only by their shader-owned identity.
@@ -33,38 +33,6 @@ pub(crate) struct Pointer {
     pub private: PrivateVariable,
     pub candidates: u64,
     pub nullable: bool,
-}
-
-// SAFETY: These air_entry_abi.c adapters create, access and destroy a Mesa
-// pointer table. It records identities only, never dereferencing keys.
-unsafe extern "C" {
-    fn pectin_air_pointer_table(ctx: Handle) -> Handle;
-    fn pectin_air_pointer_seen(data: Handle, value: Handle, record: bool) -> bool;
-    fn pectin_air_free_pointer_table(data: Handle);
-}
-
-pub(super) struct Table(Handle);
-
-impl Table {
-    /// # Safety
-    /// Supply null for an independent table or a live translation context
-    /// whose allocation arena outlives the table.
-    pub(super) unsafe fn new(ctx: Handle) -> Self {
-        // SAFETY: The caller guarantees the optional arena lifetime.
-        Self(unsafe { pectin_air_pointer_table(ctx) })
-    }
-
-    pub(super) fn seen(&mut self, key: Handle, record: bool) -> bool {
-        // SAFETY: The table is private to this walk and only compares keys.
-        unsafe { pectin_air_pointer_seen(self.0, key, record) }
-    }
-}
-
-impl Drop for Table {
-    fn drop(&mut self) {
-        // SAFETY: The table belongs to this walk and has no other owners.
-        unsafe { pectin_air_free_pointer_table(self.0) };
-    }
 }
 
 impl<'m> Values<'m> {

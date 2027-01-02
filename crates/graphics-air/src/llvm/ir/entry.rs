@@ -3,35 +3,21 @@
 
 use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{COMPUTE, FRAGMENT, Interface, VERTEX, Varyings};
+use crate::llvm::graph::Graph;
 use crate::nir::{Builder, calls::Calls, interface::Info, passes, values::Values};
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char};
-use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
-// The graph holds the stack builder and Mesa's private arena handles. The
-// adapter checks size, alignment and builder offset. Rust never reads it.
-type Graph = MaybeUninit<[u64; 7]>;
-const _: () = assert!(size_of::<Graph>() == 56 && align_of::<Graph>() == 8);
-
 // SAFETY: LLVM-C creates a separate layout from the function's module.
-// air_entry_abi.c owns access to Mesa fields, including the builder at
-// offset zero. The graph arena and the resulting shader are separate.
+// The graph arena and the resulting shader are separately owned.
 unsafe extern "C" {
     fn LLVMGetGlobalParent(function: Handle) -> Handle;
     fn LLVMGetDataLayoutStr(module: Handle) -> *const c_char;
     fn LLVMCreateTargetData(layout: *const c_char) -> Handle;
     fn LLVMDisposeTargetData(layout: Handle);
-    fn pectin_air_create_graph(
-        graph: Handle,
-        device: Handle,
-        name: *const c_char,
-        stage: i32,
-        workgroup_x: u32,
-    ) -> Handle;
     fn pectin_air_sample_shading(b: Builder<'_>, enabled: bool);
     fn pectin_air_validate(shader: Handle);
-    fn pectin_air_free_graph(graph: Handle);
     fn pectin_air_print(shader: Handle);
     fn ralloc_free(shader: Handle);
     fn getenv(name: *const c_char) -> *mut c_char;
@@ -66,24 +52,22 @@ impl Entry<'_> {
             _ => unreachable!(),
         };
         let workgroup_x = if self.stage == COMPUTE { 64 } else { 0 };
-        let mut storage = Graph::uninit();
-        let graph = storage.as_mut_ptr().cast();
-        // SAFETY: The function is attached to its live module. Keep the
-        // aligned graph storage fixed on the stack until final release.
-        let (layout, shader) = unsafe {
+        // SAFETY: The function is attached to its live module. Supply a
+        // checked stage and a fixed initial width only for compute.
+        let (layout, mut storage) = unsafe {
             let module = LLVMGetGlobalParent(self.function.0);
             let layout = LLVMCreateTargetData(LLVMGetDataLayoutStr(module));
-            let shader =
-                pectin_air_create_graph(graph, device, name.as_ptr(), info.stage, workgroup_x);
-            (layout, shader)
+            (layout, Graph::new(device, name, info.stage, workgroup_x))
         };
+        let shader = storage.shader();
+        let graph = &raw mut storage;
         // SAFETY: No graph or layout borrow escapes the translation.
         // Complete the shader first, then release the cache and target
         // layout exactly once on both success and failure.
         unsafe {
             let phis = Storage::default();
             let mut values = Values::new(graph, layout, info, error, &phis);
-            self.translate(graph, shader, vary, &mut values);
+            self.translate(graph.cast(), shader, vary, &mut values);
             let result = if values.failed() {
                 ralloc_free(shader);
                 null_mut()
@@ -91,7 +75,7 @@ impl Entry<'_> {
                 pectin_air_validate(shader);
                 shader
             };
-            pectin_air_free_graph(graph);
+            drop(storage);
             LLVMDisposeTargetData(layout);
             result
         }

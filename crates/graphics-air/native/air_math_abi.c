@@ -3,6 +3,16 @@
 #include "compiler/nir/nir_builtin_builder.h"
 #include "air_imageblock.h"
 #include "compiler/nir/nir_format_convert.h"
+#include "util/hash_table.h"
+
+/* Mesa returns a builder by value. AIR owns its stack storage and cache. */
+_Static_assert(sizeof(mesa_shader_stage) == 4 && sizeof(nir_builder) == 40 &&
+               _Alignof(nir_builder) == 8 && offsetof(nir_builder, shader) == 24 &&
+               offsetof(nir_builder, impl) == 32, "AIR builder layout");
+_Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
+               sizeof(((nir_shader *)0)->info.workgroup_size) == 6, "AIR workgroup dimensions");
+_Static_assert(sizeof(struct hash_entry) == 24 && _Alignof(struct hash_entry) == 8 &&
+               offsetof(struct hash_entry, data) == 16, "AIR pointer cache");
 
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16, "update MAX_COMPONENTS in nir/math.rs");
 

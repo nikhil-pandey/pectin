@@ -118,21 +118,8 @@ struct graph {
    struct hash_table *vals, *blocks;
 };
 _Static_assert(sizeof(struct graph) == 56 && _Alignof(struct graph) == 8 &&
-               offsetof(struct graph, b) == 0, "opaque AIR graph storage");
-
-nir_shader *
-pectin_air_create_graph(struct graph *c, struct mf_device *dev, const char *name, int stage,
-                        uint32_t workgroup_x)
-{
-   c->vals = _mesa_pointer_hash_table_create(NULL);
-   c->b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
-   if (workgroup_x) {
-      c->b.shader->info.workgroup_size[0] = workgroup_x;
-      c->b.shader->info.workgroup_size[1] = 1;
-      c->b.shader->info.workgroup_size[2] = 1;
-   }
-   return c->b.shader;
-}
+               offsetof(struct graph, b) == 0 && offsetof(struct graph, vals) == 40 &&
+               offsetof(struct graph, blocks) == 48, "AIR graph storage");
 
 void
 pectin_air_sample_shading(nir_builder *b, bool enabled)
@@ -153,32 +140,6 @@ pectin_air_print(nir_shader *shader)
 }
 
 void
-pectin_air_free_graph(struct graph *c)
-{
-   _mesa_hash_table_destroy(c->vals, NULL);
-}
-
-/* Each cache entry has a stable address across insertions. Only the Rust
- * resolver interprets the payload. The table owns all entries until release. */
-void *
-pectin_air_cached(struct graph *c, LLVMValueRef v)
-{
-   struct hash_entry *he = _mesa_hash_table_search(c->vals, v);
-   return he ? he->data : NULL;
-}
-
-void *
-pectin_air_insert(struct graph *c, LLVMValueRef v, size_t size)
-{
-   void *entry = rzalloc_size(c->vals, size);
-   /* As in new_val, allocation failure is fatal. Rust receives a NonNull entry. */
-   if (!entry)
-      abort();
-   _mesa_hash_table_insert(c->vals, v, entry);
-   return entry;
-}
-
-void
 pectin_air_shared_layout(nir_builder *b)
 {
    b->shader->info.shared_memory_explicit_layout = true;
@@ -190,29 +151,6 @@ pectin_air_constant_cursor(nir_builder *b, nir_def *after, nir_cursor *saved)
 {
    *saved = b->cursor;
    b->cursor = after ? nir_after_instr(nir_def_instr(after)) : nir_before_impl(b->impl);
-}
-
-void *
-pectin_air_pointer_table(struct graph *c)
-{
-   return _mesa_pointer_hash_table_create(c ? c->vals : NULL);
-}
-
-void
-pectin_air_free_pointer_table(void *data)
-{
-   _mesa_hash_table_destroy(data, NULL);
-}
-
-bool
-pectin_air_pointer_seen(void *data, void *v, bool record)
-{
-   struct hash_table *seen = data;
-   if (_mesa_hash_table_search(seen, v))
-      return true;
-   if (record)
-      _mesa_hash_table_insert(seen, v, v);
-   return false;
 }
 
 nir_variable *
