@@ -35,6 +35,12 @@ unsafe extern "C" {
 #[repr(transparent)]
 pub(crate) struct Block<'m>(Handle, PhantomData<&'m Module>);
 
+impl Block<'_> {
+    pub(crate) fn as_ptr(self) -> Handle {
+        self.0
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Terminator<'m>(Instruction<'m>);
 
@@ -154,22 +160,15 @@ pub(super) unsafe fn order<'m>(
 // SAFETY: llvm-c/Core.h, nir.h and the AIR adapters use opaque pointers. Each adapter
 // operates on a single live function and its exclusive Mesa builder.
 unsafe extern "C" {
-    fn pectin_air_init_blocks(ctx: Handle, multi: bool) -> Handle;
-    fn pectin_air_map_block(ctx: Handle, source: Block<'_>, target: Handle);
     fn pectin_nir_append_block(builder: Builder<'_>) -> Handle;
     fn nir_lower_goto_ifs(shader: Handle) -> bool;
     fn nir_lower_vars_to_ssa(shader: Handle) -> bool;
     fn LLVMCountIncoming(phi: Handle) -> u32;
     fn LLVMGetIncomingBlock(phi: Handle, index: u32) -> Handle;
     fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
-    fn pectin_air_begin_block(ctx: Handle, block: Handle);
-    fn pectin_air_end_block(ctx: Handle, block: Handle);
-    fn pectin_air_jump(ctx: Handle, yes: Handle, condition: Handle, no: Handle);
-    fn pectin_air_phi_cursor(ctx: Handle, pred: Handle) -> bool;
 }
 
 struct Emitter<'a, 's> {
-    ctx: Handle,
     outputs: &'s Outputs<'a>,
     calls: &'s mut Calls<'a>,
     blocks: &'s [Block<'a>],
@@ -184,7 +183,7 @@ impl<'a> Emitter<'a, '_> {
             // SAFETY: Each ordered block already has a Mesa block. Emission
             // updates only the native context, never LLVM's instruction list.
             unsafe {
-                pectin_air_begin_block(self.ctx, block.0);
+                self.values.b.begin_block(self.values.cache.target(block.0));
                 let mut inst = super::LLVMGetFirstInstruction(block.0);
                 let stop = term.map_or(null_mut(), |t| t.0.value().0);
                 while !inst.is_null() && inst != stop {
@@ -200,7 +199,9 @@ impl<'a> Emitter<'a, '_> {
                 }
                 let Some(term) = term else { break };
                 if self.multi {
-                    pectin_air_end_block(self.ctx, block.0);
+                    self.values
+                        .cache
+                        .set_marker(block.0, self.values.b.end_marker());
                 }
                 let op = term.0.opcode();
                 let emitted = match flow::exit(op, self.multi, self.values) {
@@ -211,7 +212,7 @@ impl<'a> Emitter<'a, '_> {
                                 .emit_instruction(term.0, self.outputs, self.calls);
                         if self.multi {
                             // Close the block even after a failed return store.
-                            pectin_air_jump(self.ctx, null_mut(), null_mut(), null_mut());
+                            self.values.b.jump(null_mut(), null_mut(), null_mut());
                         }
                         ok
                     }
@@ -230,8 +231,15 @@ impl<'a> Emitter<'a, '_> {
                         if self.values.failed() {
                             return false;
                         }
-                        let no = if yes == no { null_mut() } else { no };
-                        pectin_air_jump(self.ctx, yes, condition, no);
+                        let target = |source: Handle| {
+                            if source.is_null() {
+                                null_mut()
+                            } else {
+                                self.values.cache.target(source)
+                            }
+                        };
+                        let other = if yes == no { null_mut() } else { target(no) };
+                        self.values.b.jump(target(yes), condition, other);
                         true
                     }
                     flow::Exit::Unsupported => false,
@@ -254,11 +262,13 @@ impl<'a> Emitter<'a, '_> {
                     let pred = LLVMGetIncomingBlock(phi.0, edge);
                     let value = Value(LLVMGetIncomingValue(phi.0, edge), PhantomData);
                     // Ignore dead predecessors before resolving their inputs.
-                    if (aggregate && value.undef_or_poison())
-                        || !pectin_air_phi_cursor(self.ctx, pred)
-                    {
+                    if aggregate && value.undef_or_poison() {
                         continue;
                     }
+                    let Some(marker) = self.values.cache.marker(pred) else {
+                        continue;
+                    };
+                    self.values.b.after_marker(marker);
                     if !self.values.store_phi(phi, dest, value) {
                         return false;
                     }
@@ -272,10 +282,9 @@ impl<'a> Emitter<'a, '_> {
 /// # Safety
 /// The entry and its metadata belong to one immutable module. The
 /// initialized bindings, cache, builder and optional tile state belong to
-/// the exclusive translation context. The same-block callback only reads
-/// its block map and never reenters translation.
+/// the exclusive translation context. Same-block queries only inspect
+/// the completed block map.
 pub(super) unsafe fn emit<'a>(
-    ctx: Handle,
     shader: Handle,
     function: Value<'a>,
     outputs: &Outputs<'a>,
@@ -293,7 +302,7 @@ pub(super) unsafe fn emit<'a>(
     // SAFETY: The array holds exactly capacity aligned pointer slots.
     // Release the fresh visited set before mapping any blocks.
     let count = unsafe {
-        let mut seen = Table::new(ctx.cast());
+        let mut seen = Table::new(Some(values.cache));
         order(function, slots.as_mut_ptr().cast(), capacity, |block| {
             !seen.seen(block.0, true)
         })
@@ -310,17 +319,19 @@ pub(super) unsafe fn emit<'a>(
     // SAFETY: All targets and the map belong to this entry. The shader's
     // first block already exists. Append one block per subsequent source.
     unsafe {
-        let first = pectin_air_init_blocks(ctx, multi);
-        pectin_air_map_block(ctx, blocks[0], first);
+        values.cache.init_blocks();
+        let first = values.b.start_block(multi);
+        values.cache.map_block(blocks[0].0, first);
         for &source in &blocks[1..] {
-            pectin_air_map_block(ctx, source, pectin_nir_append_block(values.b));
+            values
+                .cache
+                .map_block(source.0, pectin_nir_append_block(values.b));
         }
     }
     if multi {
         values.info().blocks = count;
     }
     let mut emitter = Emitter {
-        ctx,
         outputs,
         calls,
         blocks,

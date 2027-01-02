@@ -81,6 +81,7 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/nir.rs",
     "src/nir/air2nir.rs",
     "src/nir/atomic.rs",
+    "src/nir/builder.rs",
     "src/nir/calls.rs",
     "src/nir/imageblock.rs",
     "src/nir/instruction.rs",

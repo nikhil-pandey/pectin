@@ -71,6 +71,8 @@ pub(crate) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
 #[cfg(native_bc_test)]
 mod bc_workload;
 #[cfg(not(test))]
+pub(crate) mod builder;
+#[cfg(not(test))]
 pub(crate) mod calls;
 #[cfg(any(
     native_lower_test,

@@ -1,9 +1,6 @@
 //! Mesa builders used by the AIR translator.
 
-use super::{
-    Builder, Def, Pred,
-    math::{int_width, pectin_nir_restore},
-};
+use super::{Builder, Def, Pred, math::int_width};
 use core::ffi::c_void;
 
 fn float_width(bits: u32) -> bool {
@@ -79,28 +76,4 @@ builders! {
     rgb(x: Def<'a>) -> Def if x.components() >= 3;
     format_linear_to_srgb(x: Def<'a>) -> Def;
     format_srgb_to_linear(x: Def<'a>) -> Def;
-}
-
-// SAFETY: air_entry_abi.c updates the two requested builder flags and
-// air_math_abi.c saves the builder's FP controls as a uint32_t.
-unsafe extern "C" {
-    fn pectin_air_preserve(b: Builder<'_>, nan: bool, inf: bool);
-    fn pectin_nir_exact(b: Builder<'_>) -> u32;
-}
-
-impl Builder<'_> {
-    pub(crate) fn preserve(self, nan: bool, inf: bool) {
-        // SAFETY: Only the current shader's live builder is updated.
-        unsafe { pectin_air_preserve(self, nan, inf) };
-    }
-
-    pub(crate) fn exact<T>(self, emit: impl FnOnce() -> T) -> T {
-        // SAFETY: This builder owns its FP controls. Comparisons set only
-        // nir_fp_exact and inherit the enclosing NaN and infinity flags.
-        let saved = unsafe { pectin_nir_exact(self) };
-        let result = emit();
-        // SAFETY: The same live builder receives the controls it returned.
-        unsafe { pectin_nir_restore(self, saved) };
-        result
-    }
 }

@@ -1,7 +1,7 @@
 //! Subgroup builders and the tile publication cache used during call emission.
 
 use super::{Builder, Def, Pred};
-use crate::llvm::ir::flow::Block;
+use crate::llvm::{graph::Cache, ir::flow::Block};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of, size_of};
 
@@ -143,10 +143,8 @@ const _: () = {
     assert!(offset_of!(State, published) == 16);
 };
 
-pub(super) type SameBlock<'a> = unsafe extern "C" fn(*mut c_void, Block<'a>, Def<'a>) -> bool;
-
 pub(super) enum Blocks<'a> {
-    Native(*mut c_void, SameBlock<'a>),
+    Native(&'a Cache),
     #[cfg(native_reflection_test)]
     Fixture(Builder<'a>, [Option<Block<'a>>; 4]),
 }
@@ -217,11 +215,7 @@ impl<'a> Tile<'a, '_> {
 
     pub(crate) fn same_block(&self, block: Block<'a>, value: Def<'a>) -> bool {
         match &self.blocks {
-            Blocks::Native(map, same_block) => {
-                // SAFETY: The map, LLVM block and NIR definition all belong to
-                // this translation. The callback only reads the map.
-                unsafe { same_block(*map, block, value) }
-            }
+            Blocks::Native(cache) => cache.same_block(block.as_ptr(), value),
             #[cfg(native_reflection_test)]
             Blocks::Fixture(b, mapped) => mapped.contains(&Some(block)) && b.in_entry(value),
         }

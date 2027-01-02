@@ -12,8 +12,7 @@ use crate::air2nir::{
     interface::{FRAGMENT, Interface},
     texture,
 };
-use crate::llvm::ir::flow::Block;
-use core::ffi::c_void;
+use crate::llvm::graph::Cache;
 
 pub(crate) struct Calls<'a> {
     size: Option<Def<'a>>,
@@ -21,7 +20,7 @@ pub(crate) struct Calls<'a> {
     offsets: [u32; 8],
     targets: [u32; 8],
     tile: Option<State>,
-    graph: *mut c_void,
+    cache: &'a Cache,
     gradients: bool,
     subgroups: bool,
     members: u32,
@@ -30,17 +29,14 @@ pub(crate) struct Calls<'a> {
 }
 
 impl<'a> Calls<'a> {
-    /// # Safety
-    /// Supply the graph that owns these values. Its block map must be
-    /// complete before the first call and live throughout emission.
-    pub(crate) unsafe fn new(graph: *mut c_void, io: Interface, values: &Values<'a>) -> Self {
+    pub(crate) fn new(io: Interface, values: &Values<'a>) -> Self {
         Self {
             size: values.size,
             base: values.base,
             offsets: io.offsets,
             targets: io.targets,
             tile: io.simd32.then(|| State::new(io.uniform_args)),
-            graph,
+            cache: values.cache,
             gradients: false,
             subgroups: false,
             members: io.members,
@@ -84,7 +80,7 @@ impl<'a> Calls<'a> {
     pub(crate) fn tile(&mut self) -> Option<Tile<'a, '_>> {
         self.tile.as_mut().map(|state| Tile {
             state,
-            blocks: Blocks::Native(self.graph, pectin_air_same_block),
+            blocks: Blocks::Native(self.cache),
         })
     }
 
@@ -102,7 +98,6 @@ impl<'a> Calls<'a> {
 
 // SAFETY: Each Mesa adapter acts synchronously on the current shader.
 unsafe extern "C" {
-    fn pectin_air_same_block<'a>(graph: *mut c_void, block: Block<'a>, value: Def<'a>) -> bool;
     fn pectin_nir_demote(b: Builder<'_>);
     fn pectin_nir_workgroup_fence(b: Builder<'_>);
     fn pectin_nir_writes_memory(b: Builder<'_>);

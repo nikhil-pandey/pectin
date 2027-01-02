@@ -42,7 +42,7 @@ impl<'m> Values<'m> {
         inspect: fn(&mut Resolver<'w, 'm>, Value<'m>) -> T,
     ) -> T {
         // SAFETY: Each query has its own table, even after a rejected walk.
-        let table = unsafe { Table::new(core::ptr::null_mut()) };
+        let table = unsafe { Table::new(None) };
         inspect(
             &mut Resolver {
                 table,

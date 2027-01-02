@@ -1,4 +1,4 @@
-//! Borrow the translator's value cache and save Mesa cursors. The cache
+//! Borrow the translator's value cache. The cache
 //! owns each zero-initialized record separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
@@ -12,7 +12,7 @@ use crate::air2nir::{
         offset::{self, ResourceError},
     },
 };
-use crate::llvm::graph::Graph;
+use crate::llvm::graph::Cache;
 use crate::llvm::pointer::{Pointer, PrivateVariable};
 use crate::llvm::{
     Value,
@@ -21,7 +21,7 @@ use crate::llvm::{
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::{NonNull, null_mut};
 
 pub(crate) const MEMBERS: usize = 24;
@@ -47,7 +47,7 @@ struct Record<'a> {
 pub(crate) struct Entry<'a>(NonNull<Record<'a>>);
 
 pub(crate) struct Values<'a> {
-    graph: *mut Graph,
+    pub(crate) cache: &'a Cache,
     pub(crate) b: Builder<'a>,
     layout: Ptr,
     pub(crate) phi_storage: &'a Storage,
@@ -72,9 +72,6 @@ const _: () = {
     assert!(offset_of!(Raw, candidates) == 240 && offset_of!(Raw, which) == 248);
 };
 
-// Mesa alone interprets the cursor, including its possible padding.
-type Cursor = MaybeUninit<[u64; 2]>;
-
 // SAFETY: The air_entry_abi.c adapters use the same shader and module throughout
 // each lookup. Only the translator owns the cache, and Mesa owns the shader.
 unsafe extern "C" {
@@ -89,38 +86,23 @@ unsafe extern "C" {
     fn pectin_air_private_array(b: Builder<'_>, words: u32, name: *const c_char)
     -> PrivateVariable;
     fn pectin_air_store_constant(b: Builder<'_>, var: PrivateVariable, index: u32, word: u32);
-    fn pectin_air_constant_cursor(b: Builder<'_>, after: Ptr, saved: *mut Cursor);
-    fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
-}
-
-impl<'a> Builder<'a> {
-    pub(crate) fn at_constant<T>(self, after: Option<Def<'a>>, emit: impl FnOnce() -> T) -> T {
-        let mut saved = Cursor::uninit();
-        // SAFETY: A base definition belongs to this implementation. A null
-        // base selects the top of the entry block, dominating every use.
-        unsafe { pectin_air_constant_cursor(self, after.map_or(null_mut(), |d| d.0), &mut saved) };
-        let value = emit();
-        // SAFETY: Emission only inserts instructions. The original cursor is
-        // still live and is restored even if the operation returned an error.
-        unsafe { pectin_nir_restore_cursor(self, &saved) };
-        value
-    }
 }
 
 impl<'a> Values<'a> {
     /// # Safety
-    /// The exclusive graph starts with its initialized Mesa builder. The
-    /// graph, LLVM layout and input module must stay live for this borrow.
+    /// Borrow the exclusive builder and its value cache together with the
+    /// layout and input module for the duration of this translation.
     pub(crate) unsafe fn new(
-        graph: *mut Graph,
+        b: Builder<'a>,
+        cache: &'a Cache,
         layout: Ptr,
         info: &'a mut Info,
         error: Diagnostic<'a>,
         phi_storage: &'a Storage,
     ) -> Self {
         Self {
-            graph,
-            b: Builder(graph.cast(), core::marker::PhantomData),
+            cache,
+            b,
             layout,
             phi_storage,
             phis: PhiList::default(),
@@ -157,15 +139,14 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn cached(&self, v: Value<'a>) -> Option<Entry<'a>> {
-        // SAFETY: A hit belongs to this shader and stays live through emission.
-        NonNull::new(unsafe { (*self.graph).cached(v) }.cast()).map(Entry)
+        NonNull::new(self.cache.cached(v).cast()).map(Entry)
     }
 
     pub(crate) fn create(&mut self, v: Value<'a>, kind: u32) -> Entry<'a> {
         // SAFETY: The cache aborts on allocation failure. The arena
         // aligns each record to at least eight bytes. All fields accept
         // zero and no lookup precedes initialization of kind.
-        let entry = Entry(unsafe { (*self.graph).insert(v, size_of::<Record>()) }.cast());
+        let entry = Entry(unsafe { self.cache.insert(v, size_of::<Record>()) }.cast());
         self.edit(entry).kind = kind;
         entry
     }

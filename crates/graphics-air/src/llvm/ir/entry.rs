@@ -3,8 +3,8 @@
 
 use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{COMPUTE, FRAGMENT, Interface, VERTEX, Varyings};
-use crate::llvm::graph::Graph;
-use crate::nir::{Builder, calls::Calls, interface::Info, passes, values::Values};
+use crate::llvm::graph::Cache;
+use crate::nir::{Builder, builder::State, calls::Calls, interface::Info, passes, values::Values};
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
@@ -54,20 +54,23 @@ impl Entry<'_> {
         let workgroup_x = if self.stage == COMPUTE { 64 } else { 0 };
         // SAFETY: The function is attached to its live module. Supply a
         // checked stage and a fixed initial width only for compute.
-        let (layout, mut storage) = unsafe {
+        let (layout, cache, mut storage) = unsafe {
             let module = LLVMGetGlobalParent(self.function.0);
             let layout = LLVMCreateTargetData(LLVMGetDataLayoutStr(module));
-            (layout, Graph::new(device, name, info.stage, workgroup_x))
+            (
+                layout,
+                Cache::new(),
+                State::new(device, name, info.stage, workgroup_x),
+            )
         };
         let shader = storage.shader();
-        let graph = &raw mut storage;
         // SAFETY: No graph or layout borrow escapes the translation.
         // Complete the shader first, then release the cache and target
         // layout exactly once on both success and failure.
         unsafe {
             let phis = Storage::default();
-            let mut values = Values::new(graph, layout, info, error, &phis);
-            self.translate(graph.cast(), shader, vary, &mut values);
+            let mut values = Values::new(storage.borrow(), &cache, layout, info, error, &phis);
+            self.translate(shader, vary, &mut values);
             let result = if values.failed() {
                 ralloc_free(shader);
                 null_mut()
@@ -75,7 +78,7 @@ impl Entry<'_> {
                 pectin_air_validate(shader);
                 shader
             };
-            drop(storage);
+            drop(cache);
             LLVMDisposeTargetData(layout);
             result
         }
@@ -87,7 +90,6 @@ impl<'a> Entry<'a> {
     /// Use the initialized graph, shader and values from this entry's emit.
     unsafe fn translate(
         self,
-        graph: Handle,
         shader: Handle,
         vary: Option<&mut Varyings>,
         values: &mut Values<'a>,
@@ -114,11 +116,9 @@ impl<'a> Entry<'a> {
             return;
         }
 
-        // SAFETY: The module, bindings and graph stay live through emission.
-        // The map is initialized before any tile operation can inspect it.
-        let mut calls = unsafe { Calls::new(graph, io, values) };
+        let mut calls = Calls::new(io, values);
         // SAFETY: The bound metadata and cache belong to this entry.
-        if !unsafe { flow::emit(graph, shader, self.function, &bindings, values, &mut calls) } {
+        if !unsafe { flow::emit(shader, self.function, &bindings, values, &mut calls) } {
             return;
         }
         if let Some(block) = calls.allocation(values.b, values.info()) {

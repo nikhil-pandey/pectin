@@ -7,8 +7,18 @@
 
 /* Mesa returns a builder by value. AIR owns its stack storage and cache. */
 _Static_assert(sizeof(mesa_shader_stage) == 4 && sizeof(nir_builder) == 40 &&
-               _Alignof(nir_builder) == 8 && offsetof(nir_builder, shader) == 24 &&
+               _Alignof(nir_builder) == 8 && offsetof(nir_builder, cursor) == 0 &&
+               offsetof(nir_builder, fp_math_ctrl) == 20 && sizeof(((nir_builder *)0)->fp_math_ctrl) == 4 &&
+               offsetof(nir_builder, shader) == 24 &&
                offsetof(nir_builder, impl) == 32, "AIR builder layout");
+_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
+               offsetof(nir_intrinsic_instr, instr) == 0, "AIR cursor and end marker");
+_Static_assert(sizeof(nir_function_impl) >= 160 && _Alignof(nir_function_impl) == 8 &&
+               offsetof(nir_function_impl, end_block) == 80 &&
+               offsetof(nir_function_impl, structured) == 152 && sizeof(((nir_function_impl *)0)->structured) == 1,
+               "AIR implementation prefix");
+_Static_assert(nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
+               nir_fp_preserve_sz_inf_nan == 7 && nir_fp_exact == 56, "AIR FP controls");
 _Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
                sizeof(((nir_shader *)0)->info.workgroup_size) == 6, "AIR workgroup dimensions");
 _Static_assert(sizeof(struct hash_entry) == 24 && _Alignof(struct hash_entry) == 8 &&
@@ -41,6 +51,11 @@ ALU(vec4);
 #undef ALU
 
 #define BUILDER(name) __typeof__(&nir_##name) const pectin_air_inline_##name = nir_##name
+BUILDER(before_impl);
+BUILDER(after_instr);
+BUILDER(start_block);
+BUILDER(nop);
+BUILDER(def_block);
 BUILDER(imm_false);
 BUILDER(imm_vec3);
 BUILDER(fmul_imm);
@@ -218,24 +233,6 @@ UNARY(format_linear_to_srgb)
 UNARY(format_srgb_to_linear)
 
 OP(vector)(nir_builder *b, value *values, uint32_t n) { return nir_vec(b, values, n); }
-
-uint32_t
-pectin_nir_precise(nir_builder *b)
-{
-   uint32_t saved = b->fp_math_ctrl;
-   b->fp_math_ctrl |= nir_fp_exact | nir_fp_preserve_sz_inf_nan;
-   return saved;
-}
-
-void pectin_nir_restore(nir_builder *b, uint32_t flags) { b->fp_math_ctrl = flags; }
-
-uint32_t
-pectin_nir_exact(nir_builder *b)
-{
-   uint32_t saved = b->fp_math_ctrl;
-   b->fp_math_ctrl |= nir_fp_exact;
-   return saved;
-}
 
 /* LocalType in nir/math.rs is shared by arithmetic, phi and interface variables. */
 _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3 &&

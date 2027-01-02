@@ -109,8 +109,6 @@ builders! {
 // Builder, Def, Pred and Local are transparent wrappers for shader-owned pointers.
 unsafe extern "C" {
     fn pectin_nir_math_vector<'a>(b: Builder<'a>, values: *const Def<'a>, n: u32) -> Def<'a>;
-    fn pectin_nir_precise(b: Builder<'_>) -> u32;
-    pub(super) fn pectin_nir_restore(b: Builder<'_>, flags: u32);
     fn pectin_nir_local<'a>(
         b: Builder<'a>,
         kind: LocalType,
@@ -120,14 +118,14 @@ unsafe extern "C" {
     fn pectin_nir_store<'a>(b: Builder<'a>, var: Local<'a>, value: Def<'a>);
     fn pectin_nir_structured(b: Builder<'_>) -> bool;
     fn pectin_nir_append_block(b: Builder<'_>) -> *mut c_void;
-    fn pectin_nir_goto(b: Builder<'_>, target: *mut c_void);
-    fn pectin_nir_goto_if<'a>(
+    pub(super) fn pectin_nir_goto(b: Builder<'_>, target: *mut c_void);
+    pub(super) fn pectin_nir_goto_if<'a>(
         b: Builder<'a>,
         target: *mut c_void,
         cond: Pred<'a>,
         other: *mut c_void,
     );
-    fn pectin_nir_after_block(b: Builder<'_>, block: *mut c_void);
+    pub(super) fn pectin_nir_after_block(b: Builder<'_>, block: *mut c_void);
     fn pectin_nir_break_if<'a>(b: Builder<'a>, done: Pred<'a>);
     fn pectin_nir_atomic_ssa(b: Builder<'_>);
     fn nir_push_if<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void;
@@ -172,16 +170,6 @@ impl<'a> Builder<'a> {
     pub(crate) fn store(self, var: Local<'a>, value: Def<'a>) {
         // SAFETY: Both the variable and the definition belong to this shader.
         unsafe { pectin_nir_store(self, var, value) }
-    }
-
-    pub(crate) fn precise<T>(self, emit: impl FnOnce() -> T) -> T {
-        // SAFETY: Only this builder owns the FP controls. Nesting saves the
-        // enclosing flags, preserving NaN comparisons and rounding errors.
-        let saved = unsafe { pectin_nir_precise(self) };
-        let result = emit();
-        // SAFETY: The builder stays live across the synchronous emission.
-        unsafe { pectin_nir_restore(self, saved) };
-        result
     }
 
     pub(crate) fn if_then(self, cond: Pred<'a>, body: impl FnOnce()) {

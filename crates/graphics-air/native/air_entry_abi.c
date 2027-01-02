@@ -106,21 +106,6 @@ _Static_assert(sizeof(struct mf_air_linked_function) == 24 && _Alignof(struct mf
                offsetof(struct mf_air_linked_function, bitcode) == 8 &&
                offsetof(struct mf_air_linked_function, size) == 16, "linked functions in llvm/translate.rs");
 
-struct ablock {
-   nir_block *block;
-   nir_instr *end_nop;
-};
-
-/* This record lives on the Rust entry's stack until its last shader operation.
- * The builder at offset zero lets the builder APIs borrow that same storage. */
-struct graph {
-   nir_builder b;
-   struct hash_table *vals, *blocks;
-};
-_Static_assert(sizeof(struct graph) == 56 && _Alignof(struct graph) == 8 &&
-               offsetof(struct graph, b) == 0 && offsetof(struct graph, vals) == 40 &&
-               offsetof(struct graph, blocks) == 48, "AIR graph storage");
-
 void
 pectin_air_sample_shading(nir_builder *b, bool enabled)
 {
@@ -143,14 +128,6 @@ void
 pectin_air_shared_layout(nir_builder *b)
 {
    b->shader->info.shared_memory_explicit_layout = true;
-}
-
-_Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
-void
-pectin_air_constant_cursor(nir_builder *b, nir_def *after, nir_cursor *saved)
-{
-   *saved = b->cursor;
-   b->cursor = after ? nir_after_instr(nir_def_instr(after)) : nir_before_impl(b->impl);
 }
 
 nir_variable *
@@ -265,75 +242,4 @@ uint16_t
 pectin_air_half_bits(float value)
 {
    return _mesa_float_to_half(value);
-}
-
-void
-pectin_air_preserve(nir_builder *b, bool nan, bool inf)
-{
-   b->fp_math_ctrl &= ~(nir_fp_preserve_nan | nir_fp_preserve_inf);
-   b->fp_math_ctrl |= (nan ? nir_fp_preserve_nan : 0) | (inf ? nir_fp_preserve_inf : 0);
-}
-
-static struct ablock *
-ablock(struct graph *c, LLVMBasicBlockRef bb)
-{
-   struct hash_entry *he = _mesa_hash_table_search(c->blocks, bb);
-   return he ? he->data : NULL;
-}
-
-bool
-pectin_air_same_block(void *data, LLVMBasicBlockRef bb, nir_def *value)
-{
-   const struct ablock *translated = ablock(data, bb);
-   return translated && nir_def_instr(value)->block == translated->block;
-}
-
-nir_block *
-pectin_air_init_blocks(struct graph *c, bool multi)
-{
-   c->blocks = _mesa_pointer_hash_table_create(c->vals);
-   if (multi)
-      c->b.impl->structured = false;
-   return nir_start_block(c->b.impl);
-}
-
-void
-pectin_air_map_block(struct graph *c, LLVMBasicBlockRef bb, nir_block *block)
-{
-   struct ablock *ab = rzalloc(c->vals, struct ablock);
-   ab->block = block;
-   _mesa_hash_table_insert(c->blocks, bb, ab);
-}
-
-void
-pectin_air_begin_block(struct graph *c, LLVMBasicBlockRef bb)
-{
-   c->b.cursor = nir_after_block(ablock(c, bb)->block);
-}
-
-void
-pectin_air_end_block(struct graph *c, LLVMBasicBlockRef bb)
-{
-   ablock(c, bb)->end_nop = &nir_nop(&c->b)->instr;
-}
-
-void
-pectin_air_jump(struct graph *c, LLVMBasicBlockRef yes, nir_def *cond, LLVMBasicBlockRef no)
-{
-   nir_builder *b = &c->b;
-   nir_block *target = yes ? ablock(c, yes)->block : b->impl->end_block;
-   if (no)
-      nir_goto_if(b, target, cond, ablock(c, no)->block);
-   else
-      nir_goto(b, target);
-}
-
-bool
-pectin_air_phi_cursor(struct graph *c, LLVMBasicBlockRef pred)
-{
-   struct ablock *block = ablock(c, pred);
-   if (!block || !block->end_nop)
-      return false;
-   c->b.cursor = nir_after_instr(block->end_nop);
-   return true;
 }
