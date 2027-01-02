@@ -199,6 +199,20 @@ rust_static_library(
 )
 
 rust_static_library(
+    name = "survey_test",
+    testonly = True,
+    srcs = AIR_SRCS + [
+        "src/survey.rs",
+        "src/survey/abi.rs",
+        "src/survey/quad.rs",
+    ],
+    crate_name = "pectin_graphics_air_survey_test",
+    deps = ["//crates/graphics-v3d:diagnostic"],
+    edition = "2024",
+    rustc_flags = ["--cfg=native_survey_test"] + AIR_FLAGS,
+)
+
+rust_static_library(
     name = "unordered_test",
     testonly = True,
     srcs = AIR_SRCS + [

@@ -8,7 +8,7 @@
  * keep their Metal slots, varyings are matched between stages by their AIR
  * name (e.g. "generated(3texDv2_f)") through a shared mf_air_varyings table.
  * Everything else fails with a precise reason, which the coverage survey
- * (tests/graphics/test_air2nir.c) aggregates over whole system metallibs. */
+ * (crates/graphics-air/src/survey.rs) aggregates over whole system metallibs. */
 #ifndef AIR2NIR_H
 #define AIR2NIR_H
 
@@ -133,14 +133,6 @@ struct mf_air_info {
    } arg_resources[MF_AIR_MAX_ARG_RESOURCES];
    uint32_t arg_resource_count;
 };
-
-/* Translate function 'name' of one AIR bitcode module. Returns NULL and a
- * message in 'err' when the function uses something the prototype does not
- * handle yet. */
-struct nir_shader *mf_air_to_nir(struct mf_device *dev, const void *bitcode, size_t size,
-                                 const char *name, const struct mf_air_constants *constants,
-                                 struct mf_air_varyings *varyings, struct mf_air_info *info,
-                                 char *err, size_t err_size);
 
 /* A visible function a pipeline links statically (MTLLinkedFunctions
  * .functions / .privateFunctions): a call to an extern [[visible]] function

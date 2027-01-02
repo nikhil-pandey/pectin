@@ -20,7 +20,7 @@ metal_headers=(
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
-        //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
+        //crates/graphics-air:survey_test //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:texture_access \
@@ -176,18 +176,22 @@ for name in clip config bits grid partial_groups argument_buffer targets address
     esac
 done
 
-# Compare C and Rust trees with the driver's LLVM and the same bitcode.
+# Compare the independent readers with the driver's LLVM and the same bitcode.
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/specialization.ll" -o specialization.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/pointer_walks.ll" -o pointer_walks.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/simd.ll" -o simd.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/imageblock.ll" -o imageblock.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/arithmetic.ll" -o arithmetic.bc
 "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/fc_null_fragment.ll" -o fc_null_fragment.bc
-# Compile the specialized fragment through the V3D backend with the table absent and present.
-xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
-    "$root/tests/graphics/test_air2nir_fc.c" -o air2nir_fc \
-    "$out/lib/libair2nir.a" "$out/lib/libmfv3d.a" libdiagnostics.a "$out/lib/libpectin_mesa.a" \
+# The standalone survey accepts an extracted directory. Its air2nir_fc
+# entry checks the assembled fragment with the table absent and present.
+xcrun clang $CFLAGS -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
+    -DPECTIN_AIR_SURVEY_TEST "$root/crates/graphics-air/native/air_entry_abi.c" -o test_air2nir \
+    bazel-bin/crates/graphics-air/libpectin_graphics_air_survey_test.a \
+    "$out"/obj/{air_math_abi,air_nir_abi,air2nir_passes}.o "${v3d_native[@]}" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
+ln -sf test_air2nir air2nir_fc
 ./air2nir_fc .
 
 xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \

@@ -35,18 +35,20 @@ impl Context {
         mask: u32,
     ) -> Option<Pipeline<'_>> {
         // SAFETY: The caller transfers both stages and their two-attribute layout.
-        unsafe { self.compile_stages(stages, &components, depth_only, mask) }
+        unsafe { self.compile_stages(stages, &components, depth_only, mask, self.log) }
     }
 
     /// # Safety
     /// Transfer independent vertex and fragment NIR roots to this device.
-    /// Supply the component count of each attribute in slot order.
+    /// Supply up to 16 attribute widths in slot order and lend a writable
+    /// FILE or null until the call returns.
     pub unsafe fn compile_stages(
         &self,
         stages: [*mut c_void; 2],
         components: &[u8],
         depth_only: bool,
         mask: u32,
+        log: *mut c_void,
     ) -> Option<Pipeline<'_>> {
         assert!(components.len() <= 16);
         // SAFETY: The compiler initializes this exclusive pipeline in place.
@@ -68,7 +70,7 @@ impl Context {
                 depth_only,
                 mask,
                 raw.as_ptr(),
-                self.log,
+                log,
             )
         };
         if !ok {
@@ -93,6 +95,18 @@ impl Context {
     /// # Safety
     /// Transfer an independent compute NIR root matching this device.
     pub unsafe fn compute(&self, shader: *mut c_void) -> Option<Compute<'_>> {
+        // SAFETY: The caller transfers this shader and the context retains its log.
+        unsafe { self.compute_logged(shader, self.log) }
+    }
+
+    /// # Safety
+    /// Transfer an independent compute NIR root matching this device.
+    /// Lend a writable FILE or null until the call returns.
+    pub unsafe fn compute_logged(
+        &self,
+        shader: *mut c_void,
+        log: *mut c_void,
+    ) -> Option<Compute<'_>> {
         // SAFETY: The compiler initializes this exclusive pipeline in place.
         let raw = unsafe { malloc(size_of::<ComputePipeline>()) };
         let Some(raw) = NonNull::new(raw.cast::<ComputePipeline>()) else {
@@ -101,8 +115,7 @@ impl Context {
             return None;
         };
         // SAFETY: Compilation consumes the shader and retains no output pointer.
-        if !unsafe { ffi::compile_compute(self.device.as_ptr(), shader, 0, raw.as_ptr(), self.log) }
-        {
+        if !unsafe { ffi::compile_compute(self.device.as_ptr(), shader, 0, raw.as_ptr(), log) } {
             // SAFETY: The compiler already released partial pipeline state.
             unsafe { free(raw.as_ptr().cast()) };
             return None;

@@ -55,6 +55,20 @@ inspect scalar and vector stores, including the two 32-bit halves of each 64-bit
 The [OpenCL cases](src/nir/module_workload/opencl.rs) check Apple's buffer bindings and the level query.
 `PECTIN_AIR_MODULE_TEST` enables Mesa instruction accessors only in this executable.
 
+## Offline AIR survey
+
+The [graphics runner](../../tests/graphics.sh) links `:survey_test` with the offline V3D backend, Mesa and LLVM.
+Its `air2nir_fc AIRDIR` entry translates and compiles `fc_null_fragment.bc` twice. With `has_tables` unset it
+expects render target mask `0x1` and buffer mask `0x5`. With the constant enabled it expects `0x2` and `0x7`.
+
+For an extracted directory of trusted modules, run `build/tests/graphics/test_air2nir AIRDIR [outdir]`.
+The [survey](src/survey.rs) sorts up to 512 bitcode entries and reports translation and QPU compilation for
+each with constants unset and with every constant set to one. The [quad](src/survey/quad.rs) links
+`SimpleVertex` and `SimpleTextureFragment` by varying name, checks the bindings and validates the encoded
+draw offline. The output directory defaults to `out/test`. It receives the survey, compiler log, shader
+listing, validation log, CLIF dump and `air_pipeline.bin`. Use that MFAP file only with the same Mesa build
+of [pectin-gpu-test](../tools-gpu-test/README.md).
+
 ## Following a shader
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate

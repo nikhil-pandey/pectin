@@ -280,45 +280,6 @@ impl Translation<'_> {
     }
 }
 
-/// # Safety
-/// Supply a live device or null for offline compilation, readable bitcode,
-/// a terminated name and optional immutable function constants. The optional
-/// varying table, info record and diagnostic buffer must be disjoint and
-/// exclusively lent to the translator until it returns.
-// SAFETY: Sole implementation of the single-module entry in air2nir.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_to_nir(
-    device: Handle,
-    bitcode: *const u8,
-    size: usize,
-    name: *const c_char,
-    constants: Option<&Constants>,
-    vary: Option<&mut Varyings>,
-    info: *mut Info,
-    error: *mut c_char,
-    capacity: usize,
-) -> Handle {
-    // SAFETY: A zero count permits the null descriptor array.
-    unsafe {
-        translate(
-            Input {
-                device,
-                bitcode,
-                size,
-                name,
-                constants,
-                linked: core::ptr::null(),
-                count: 0,
-                opencl: false,
-            },
-            vary,
-            info,
-            error,
-            capacity,
-        )
-    }
-}
-
 /// One unpublished compute or render stage lent by the native pipeline.
 /// Varyings belong to the pipeline and survive both render translations.
 #[repr(C)]
@@ -364,12 +325,29 @@ impl Stage {
         varyings: &mut Varyings,
         error: &mut [u8],
     ) -> (Handle, Info) {
+        // SAFETY: Identical device and shader ownership, with all constants unset.
+        unsafe { Self::translate_fixture(device, bytes, name, opencl, None, varyings, error) }
+    }
+
+    /// # Safety
+    /// Supply a live V3D device or null for offline compilation. Transfer
+    /// or release any shader returned before dropping that device.
+    #[cfg(any(feature = "compiler-test", native_module_test, native_survey_test))]
+    pub(crate) unsafe fn translate_fixture(
+        device: Handle,
+        bytes: &[u8],
+        name: &CStr,
+        opencl: bool,
+        constants: Option<&Constants>,
+        varyings: &mut Varyings,
+        error: &mut [u8],
+    ) -> (Handle, Info) {
         let input = Input {
             device,
             bitcode: bytes.as_ptr(),
             size: bytes.len(),
             name: name.as_ptr(),
-            constants: None,
+            constants,
             linked: core::ptr::null(),
             count: 0,
             opencl,

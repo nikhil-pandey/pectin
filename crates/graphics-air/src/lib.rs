@@ -12,6 +12,7 @@
     native_math_test,
     native_module_test,
     native_reflection_test,
+    native_survey_test,
     native_unordered_test,
     native_unroll_test,
     feature = "hosted",
@@ -26,6 +27,7 @@ extern crate std;
     not(native_math_test),
     not(native_module_test),
     not(native_reflection_test),
+    not(native_survey_test),
     not(native_unordered_test),
     not(native_unroll_test),
     not(native_bc_test),
@@ -65,6 +67,8 @@ mod reflect;
 mod stitch;
 #[cfg(not(test))]
 mod storage;
+#[cfg(native_survey_test)]
+mod survey;
 #[cfg(any(not(test), feature = "hosted"))]
 mod zstd_stubs;
 

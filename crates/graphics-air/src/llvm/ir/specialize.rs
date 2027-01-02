@@ -65,6 +65,22 @@ pub(crate) struct Constants {
 }
 
 impl Constants {
+    #[cfg(native_survey_test)]
+    pub(crate) fn ones(count: usize) -> Self {
+        assert!(count <= LIMIT);
+        let mut constants = Self {
+            set: [0; LIMIT / 64],
+            value: [MaybeUninit::zeroed(); LIMIT],
+        };
+        let mut one = [0; WIDTH];
+        one[0] = 1;
+        for index in 0..count {
+            constants.set[index / 64] |= 1 << (index % 64);
+            constants.value[index].write(one);
+        }
+        constants
+    }
+
     pub(crate) fn get(&self, index: usize) -> Option<&[u8; WIDTH]> {
         if self.set.get(index / 64)? & (1 << (index % 64)) == 0 {
             return None;

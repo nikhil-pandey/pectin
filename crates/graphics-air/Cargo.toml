@@ -23,6 +23,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(native_math_test)',
     'cfg(native_module_test)',
     'cfg(native_reflection_test)',
+    'cfg(native_survey_test)',
     'cfg(native_unordered_test)',
     'cfg(native_unroll_test)',
 ] }

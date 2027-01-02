@@ -111,6 +111,20 @@ struct ablock {
    nir_instr *end_nop;
 };
 
+#ifdef PECTIN_AIR_SURVEY_TEST
+/* Mesa's inline simple builder and immediates for a one-output stage. */
+nir_shader *
+pectin_air_survey_output(struct mf_device *dev, int stage, const char *name,
+                         const char *output, uint32_t location, const float value[4])
+{
+   nir_builder b = nir_builder_init_simple_shader(stage, mf_nir_options(dev), "%s", name);
+   nir_variable *var = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), output);
+   var->data.location = location;
+   nir_store_var(&b, var, nir_imm_vec4(&b, value[0], value[1], value[2], value[3]), 0xf);
+   return b.shader;
+}
+#endif
+
 /* This record lives on the Rust entry's stack until its last shader operation.
  * The builder at offset zero lets the builder APIs borrow that same storage. */
 struct graph {

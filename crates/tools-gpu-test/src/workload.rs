@@ -175,7 +175,7 @@ fn binning_report(job: &Job<'_>) {
     }
 }
 
-// tests/graphics/test_air2nir.c writes the optional MFAP file. Only its
+// The Rust AIR survey writes the optional MFAP file. Only its
 // envelope is portable. Mesa must deserialize its own trusted NIR payloads.
 pub(crate) fn read_air(path: &CStr) -> Option<Vec<u8>> {
     let mut file = File::open(OsStr::from_bytes(path.to_bytes())).ok()?;

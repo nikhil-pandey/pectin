@@ -4,7 +4,7 @@ On an Apple silicon Mac with the graphics build prerequisites, run `make gpu-tes
 This builds the diagnostic without running it. To encode and validate commands without contacting a GPU, run
 `build/graphics/out/bin/pectin-gpu-test --offline`. The offline check requires no administrator privileges.
 The optional `--air FILE` reads a serialized pipeline, defaulting to `air_pipeline.bin` when present.
-Use only trusted output from [test_air2nir](../../tests/graphics/test_air2nir.c) built with the same Mesa version.
+Use only trusted output from [the AIR survey](../graphics-air/src/survey/quad.rs) built with the same Mesa version.
 Use `--dump DIR` to write a CLIF file for each render pass.
 
 Without `--offline`, run the binary only on the Pi with the Pectin driver installed. It submits jobs using its

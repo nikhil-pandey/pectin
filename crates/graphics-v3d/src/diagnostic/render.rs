@@ -91,17 +91,34 @@ impl Context {
         store: bool,
         draws: &[Draw<'a>],
     ) -> Option<Job<'a>> {
+        // SAFETY: The caller retains the attachments and draw resources.
+        unsafe { self.encode_checked(color, clear, depth, format, store, draws) }.ok()
+    }
+
+    /// Report the first failed encoding step for offline workloads.
+    ///
+    /// # Safety
+    /// Follow the attachment, layout and exclusive access rules of encode.
+    pub unsafe fn encode_checked<'a>(
+        &'a self,
+        color: Option<&'a Surface<'a>>,
+        clear: Option<&[f32; 4]>,
+        depth: Option<&'a Surface<'a>>,
+        format: u32,
+        store: bool,
+        draws: &[Draw<'a>],
+    ) -> Result<Job<'a>, &'static str> {
         // The largest diagnostic pass contains two draws. No workload
         // splits a full control list across multiple jobs.
         if draws.len() > 2 || (color.is_none() && depth.is_none()) {
-            return None;
+            return Err("begin");
         }
         // SAFETY: All fields of the job and submit records accept zero
         // bits. Drop can release a partially initialized job immediately.
         let raw = unsafe { calloc(1, size_of::<Commands>()) };
         let job = Job {
             context: self,
-            commands: NonNull::new(raw.cast())?,
+            commands: NonNull::new(raw.cast()).ok_or("begin")?,
         };
         let commands = job.commands.as_ptr();
         let dev = self.device.as_ptr();
@@ -124,7 +141,7 @@ impl Context {
                     clear.map_or(null(), core::ptr::from_ref),
                 )
             } {
-                return None;
+                return Err("begin");
             }
             if format != 0 {
                 // SAFETY: Absent depth denotes transient storage. The caller
@@ -135,9 +152,17 @@ impl Context {
             // SAFETY: Without a color target the checks above require a
             // retained depth attachment and the queue owns no earlier job.
             if !unsafe {
-                job_ffi::setup::begin_depth(dev, encoded, null_mut(), zs?, CLEAR, store, (1., 0))
+                job_ffi::setup::begin_depth(
+                    dev,
+                    encoded,
+                    null_mut(),
+                    zs.ok_or("begin")?,
+                    CLEAR,
+                    store,
+                    (1., 0),
+                )
             } {
-                return None;
+                return Err("begin");
             }
         }
 
@@ -148,23 +173,25 @@ impl Context {
                 if end * bytes > u64::from(index.bytes)
                     || index.bytes as usize > index.buffer.word_count() * 4
                 {
-                    return None;
+                    return Err("draw");
                 }
             } else if end.saturating_mul(input.stride.into())
                 > input.vertices.word_count() as u64 * 4
             {
-                return None;
+                return Err("draw");
             }
             let draw = draw::Draw::diagnostic(input);
             // SAFETY: The exclusive job borrows the assembled draw only
             // during encoding. Its inputs stay live through synchronous use.
             if !unsafe { job_ffi::draw::encode(&mut *encoded, &draw) } {
-                return None;
+                return Err("draw");
             }
         }
         // SAFETY: Setup initialized the job and the allocation includes a
         // separate submission record. No command mapping is in use yet.
-        unsafe { job_ffi::finish::end(encoded, &raw mut (*commands).submit) }.then_some(job)
+        unsafe { job_ffi::finish::end(encoded, &raw mut (*commands).submit) }
+            .then_some(job)
+            .ok_or("end")
     }
 }
 

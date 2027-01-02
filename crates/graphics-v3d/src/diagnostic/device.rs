@@ -58,12 +58,6 @@ impl Context {
     }
 
     /// # Safety
-    /// Lend a writable FILE, or null, until the next change or teardown.
-    pub unsafe fn set_log(&mut self, log: *mut c_void) {
-        self.log = log;
-    }
-
-    /// # Safety
     /// Open once on the diagnostic's main thread, with exclusive use of the
     /// signal handlers during the probe. Lend stdout through teardown and
     /// keep the process environment stable. The live driver must initialize
