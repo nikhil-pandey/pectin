@@ -78,16 +78,8 @@ bool same_stream_link() noexcept {
 }
 
 constexpr LinkIo link_io{
-    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, &g_clock, current_generation,
-    [](const void *region) noexcept {
-        return static_cast<const MmioRegion *>(region)->valid();
-    },
-    [](const void *region, uint32_t offset) noexcept {
-        return static_cast<const MmioRegion *>(region)->rd32(offset);
-    },
-    [](const void *region, uint32_t offset, uint32_t value) noexcept {
-        static_cast<const MmioRegion *>(region)->wr32(offset, value);
-    },
+    &g_hdmi.mapping(), &g_mai.mapping(), &g_phy.mapping(), &g_rm.mapping(),
+    &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), current_generation,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
     [](uint32_t status) noexcept {

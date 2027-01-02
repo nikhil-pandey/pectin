@@ -2,6 +2,7 @@
 #pragma once
 #define PECTIN_HDMI_AUDIO_HOST_TEST 1
 #include <cassert>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 
@@ -14,6 +15,19 @@ inline void kpi_IOLockFree(IOLock *) { assert(false); }
 inline void kpi_IOLockLock(IOLock *lock) { assert(!lock->held); lock->held = true; }
 inline void kpi_IOLockUnlock(IOLock *lock) { assert(lock->held); lock->held = false; }
 inline constexpr uint32_t kHostPageSize = 16384;
+// The host maps register accesses to the scripted operations in
+// hdmi_audio_slot_test.cpp. The kernel uses the actual IoMapping.
+struct ScriptedMapping {
+    const void *region;
+    bool (*valid)(const void *) noexcept;
+    uint32_t (*read)(const void *, uint32_t) noexcept;
+    void (*write)(const void *, uint32_t, uint32_t) noexcept;
+};
+
+static_assert(sizeof(ScriptedMapping) == 32 && alignof(ScriptedMapping) == 8);
+static_assert(offsetof(ScriptedMapping, region) == 0 && offsetof(ScriptedMapping, valid) == 8);
+static_assert(offsetof(ScriptedMapping, read) == 16 && offsetof(ScriptedMapping, write) == 24);
+
 struct MmioRegion {
     uint64_t base{};
     size_t bytes{};
@@ -25,6 +39,21 @@ struct MmioRegion {
     }
     uint32_t rd32(uint32_t offset) const noexcept;
     void wr32(uint32_t offset, uint32_t value) const noexcept;
+    constexpr const ScriptedMapping &mapping() const noexcept { return mapping_; }
+
+private:
+    ScriptedMapping mapping_{
+        this,
+        [](const void *region) noexcept {
+            return static_cast<const MmioRegion *>(region)->valid();
+        },
+        [](const void *region, uint32_t offset) noexcept {
+            return static_cast<const MmioRegion *>(region)->rd32(offset);
+        },
+        [](const void *region, uint32_t offset, uint32_t value) noexcept {
+            static_cast<const MmioRegion *>(region)->wr32(offset, value);
+        },
+    };
 };
 
 namespace platform {

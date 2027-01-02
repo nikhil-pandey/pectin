@@ -37,6 +37,10 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/drivers:__pkg__"],
+    deps = select({
+        "@platforms//os:none": ["//crates/kernel-iokit:dma"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

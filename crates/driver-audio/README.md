@@ -20,6 +20,13 @@ the chip revision. Startup requires a generation match after all eleven writes. 
 even if a notification arrives immediately after the second one. The
 [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and pinned buffer.
 
+The [register interface](src/ffi/link.rs) borrows the seven mappings from
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `52fa48da`. The freestanding driver calls
+[Mapping](../kernel-iokit/src/mmio.rs) directly for 32-bit accesses. Each load ends with `dmb ld` and
+each store runs between `dmb st` and `dsb sy`. Only the hosted slot fixture uses
+[scripted mappings](../../tests/drivers/hdmi_audio_mock/platform.hpp) to inject link changes and
+check the native lock and register trace.
+
 The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transaction.hpp` and the
 channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and
 enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,

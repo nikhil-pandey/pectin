@@ -25,6 +25,7 @@ rust_library(
     crate_name = "pectin_kernel_iokit",
     edition = "2024",
     visibility = [
+        "//crates/driver-audio:__pkg__",
         "//crates/driver-nvme:__pkg__",
         "//crates/driver-sdhci:__pkg__",
     ],

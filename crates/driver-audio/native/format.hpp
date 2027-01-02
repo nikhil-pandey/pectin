@@ -7,12 +7,10 @@
 namespace pectin::hdmi_audio {
 
 struct LinkIo {
+    // The driver lends IoMapping records. The host fixture lends ScriptedMapping records.
     const void *hdmi, *mai, *phy, *rate;
     const void *packet, *dma, *clock;
     uint32_t (*generation)() noexcept;
-    bool (*valid)(const void *) noexcept;
-    uint32_t (*read)(const void *, uint32_t) noexcept;
-    void (*write)(const void *, uint32_t, uint32_t) noexcept;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     void (*restore_timeout)(uint32_t) noexcept;
@@ -24,15 +22,14 @@ struct Running {
     uint32_t state, rm, vco, gate_mask;
 };
 
-static_assert(sizeof(LinkIo) == 128 && alignof(LinkIo) == 8);
+static_assert(sizeof(LinkIo) == 104 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
 static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
 static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 56);
-static_assert(offsetof(LinkIo, valid) == 64 && offsetof(LinkIo, read) == 72);
-static_assert(offsetof(LinkIo, write) == 80 && offsetof(LinkIo, sleep_ms) == 88);
-static_assert(offsetof(LinkIo, delay_us) == 96 && offsetof(LinkIo, restore_timeout) == 104);
-static_assert(offsetof(LinkIo, mai_busy) == 112 && offsetof(LinkIo, barrier) == 120);
+static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
+static_assert(offsetof(LinkIo, restore_timeout) == 80 && offsetof(LinkIo, mai_busy) == 88);
+static_assert(offsetof(LinkIo, barrier) == 96);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
 static_assert(offsetof(Running, vco) == 8 && offsetof(Running, gate_mask) == 12);

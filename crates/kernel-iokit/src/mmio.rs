@@ -42,6 +42,12 @@ impl Mapping {
 }
 
 impl Mapping {
+    /// Preserve MmioRegion::valid(), including a previously installed
+    /// mapping when a replacement failed.
+    pub fn valid(&self) -> bool {
+        self.bytes != 0
+    }
+
     unsafe fn load<T: Copy>(&self, offset: usize) -> T {
         // SAFETY: The caller selects a naturally aligned, readable register
         // within the live device mapping with the specified integer width.

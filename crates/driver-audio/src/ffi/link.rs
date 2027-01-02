@@ -6,22 +6,22 @@ use crate::link::packet::Slot;
 use crate::link::session::{Report, Request, Session, Stop};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
-use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
+#[cfg(target_os = "none")]
+use pectin_kernel_iokit::Mapping;
+#[cfg(not(target_os = "none"))]
+use scripted::Mapping;
 
 #[repr(C)]
 struct LinkIo {
-    hdmi: *const c_void,
-    mai: *const c_void,
-    phy: *const c_void,
-    rate: *const c_void,
-    packet: *const c_void,
-    dma: *const c_void,
-    clock: *const c_void,
+    hdmi: *const Mapping,
+    mai: *const Mapping,
+    phy: *const Mapping,
+    rate: *const Mapping,
+    packet: *const Mapping,
+    dma: *const Mapping,
+    clock: *const Mapping,
     generation: extern "C" fn() -> u32,
-    valid: unsafe extern "C" fn(*const c_void) -> bool,
-    read: unsafe extern "C" fn(*const c_void, u32) -> u32,
-    write: unsafe extern "C" fn(*const c_void, u32, u32),
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     restore_timeout: extern "C" fn(u32),
@@ -30,15 +30,14 @@ struct LinkIo {
 }
 
 const _: () = {
-    assert!(size_of::<LinkIo>() == 128 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
     assert!(offset_of!(LinkIo, clock) == 48 && offset_of!(LinkIo, generation) == 56);
-    assert!(offset_of!(LinkIo, valid) == 64 && offset_of!(LinkIo, read) == 72);
-    assert!(offset_of!(LinkIo, write) == 80 && offset_of!(LinkIo, sleep_ms) == 88);
-    assert!(offset_of!(LinkIo, delay_us) == 96 && offset_of!(LinkIo, restore_timeout) == 104);
-    assert!(offset_of!(LinkIo, mai_busy) == 112 && offset_of!(LinkIo, barrier) == 120);
+    assert!(offset_of!(LinkIo, sleep_ms) == 64 && offset_of!(LinkIo, delay_us) == 72);
+    assert!(offset_of!(LinkIo, restore_timeout) == 80 && offset_of!(LinkIo, mai_busy) == 88);
+    assert!(offset_of!(LinkIo, barrier) == 96);
     assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
     assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
     assert!(offset_of!(Fault, debug) == 8);
@@ -68,8 +67,8 @@ const _: () = {
 };
 
 impl LinkIo {
-    fn region(&self, bank: Bank) -> *const c_void {
-        match bank {
+    fn region(&self, bank: Bank) -> &Mapping {
+        let mapping = match bank {
             Bank::Hdmi => self.hdmi,
             Bank::Mai => self.mai,
             Bank::Phy => self.phy,
@@ -77,7 +76,11 @@ impl LinkIo {
             Bank::Packet => self.packet,
             Bank::Dma => self.dma,
             Bank::Clock => self.clock,
-        }
+        };
+        // SAFETY: LinkIo refers to seven static region descriptors. They
+        // stay initialized even before mapping, and the driver excludes
+        // replacement while any register operation is in progress.
+        unsafe { &*mapping }
     }
 }
 
@@ -87,23 +90,21 @@ impl Registers for LinkIo {
     }
 
     fn valid(&self, bank: Bank) -> bool {
-        // SAFETY: Each bank refers to a live native region object, including
-        // when that region does not currently have a valid mapping.
-        unsafe { (self.valid)(self.region(bank)) }
+        self.region(bank).valid()
     }
 
     fn read(&self, register: Register) -> u32 {
         let (bank, offset) = register.address();
-        // SAFETY: The adapter retains its mapping and supplies rd32 with DMB LD.
-        // Register construction checks word alignment and the bank's bounds.
-        unsafe { (self.read)(self.region(bank), offset) }
+        // SAFETY: The driver retains the bank for this read. The register
+        // constructor checks word alignment and the bank's mapped extent.
+        unsafe { self.region(bank).read32(offset as usize) }
     }
 
     fn write(&self, register: Register, value: u32) {
         let (bank, offset) = register.address();
-        // SAFETY: The driver holds the display lock and owns the mapping.
-        // wr32 brackets the bounded word store with DMB ST and DSB SY.
-        unsafe { (self.write)(self.region(bank), offset, value) };
+        // SAFETY: The display lock gives the stream exclusive access to this
+        // aligned register in its live bank. write32 keeps DMB ST and DSB SY.
+        unsafe { self.region(bank).write32(offset as usize, value) };
     }
 
     fn sleep_ms(&self, ms: u32) {
@@ -256,4 +257,43 @@ unsafe extern "C" fn pectin_audio_stop(
     transport: bool,
 ) -> Stop {
     Playback::new(io, running).stop(session, config, transport)
+}
+
+// Hosted audio links use the native register script in
+// tests/drivers/hdmi_audio_mock/platform.hpp, with no device mappings.
+#[cfg(not(target_os = "none"))]
+mod scripted {
+    use core::ffi::c_void;
+    use core::mem::offset_of;
+
+    #[repr(C)]
+    pub(super) struct Mapping {
+        region: *const c_void,
+        valid: unsafe extern "C" fn(*const c_void) -> bool,
+        read: unsafe extern "C" fn(*const c_void, u32) -> u32,
+        write: unsafe extern "C" fn(*const c_void, u32, u32),
+    }
+
+    const _: () = {
+        assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
+        assert!(offset_of!(Mapping, region) == 0 && offset_of!(Mapping, valid) == 8);
+        assert!(offset_of!(Mapping, read) == 16 && offset_of!(Mapping, write) == 24);
+    };
+
+    impl Mapping {
+        pub(super) fn valid(&self) -> bool {
+            // SAFETY: The fixture embeds the table in its static region.
+            unsafe { (self.valid)(self.region) }
+        }
+
+        pub(super) unsafe fn read32(&self, offset: usize) -> u32 {
+            // SAFETY: The caller selects an aligned in-range u32 offset.
+            unsafe { (self.read)(self.region, offset as u32) }
+        }
+
+        pub(super) unsafe fn write32(&self, offset: usize, value: u32) {
+            // SAFETY: The caller holds the lock for the checked u32 store.
+            unsafe { (self.write)(self.region, offset as u32, value) }
+        }
+    }
 }
