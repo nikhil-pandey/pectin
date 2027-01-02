@@ -8,8 +8,11 @@
 extern crate std;
 
 mod battery;
+mod calendar;
 mod clock;
+mod controller;
 mod ffi;
+mod kpi;
 mod mailbox;
 
 #[cfg(test)]

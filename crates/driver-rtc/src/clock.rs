@@ -33,7 +33,7 @@ pub fn to_calendar(offset: i64, monotonic: u64) -> Option<(u64, u32)> {
 }
 
 #[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct WriteLimiter {
     pub has_written: bool,
     pub last_epoch: u32,
@@ -79,8 +79,7 @@ impl WriteLimiter {
 }
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Clone, Copy, Default)]
 pub struct Sample {
     pub raw: u32,
     pub readable: bool,
@@ -88,7 +87,7 @@ pub struct Sample {
 }
 
 #[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct Snapshot {
     pub time: Sample,
     pub battery: BatteryTelemetry,
@@ -207,7 +206,7 @@ impl<T: Transport> Clock for T {}
 // The clock lock protects all fields, including writes before timed takes
 // over the calendar. The monotonic epoch is immutable after registration.
 #[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub(crate) struct Calendar {
     history: WriteLimiter,
     pub offset: i64,

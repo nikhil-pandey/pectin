@@ -1,10 +1,11 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/rtc_policy.hpp"], visibility = ["//tests/drivers:__pkg__"])
-
 RTC_SRCS = [
     "src/battery.rs",
+    "src/calendar.rs",
+    "src/controller.rs",
+    "src/kpi.rs",
     "src/clock.rs",
     "src/ffi.rs",
     "src/lib.rs",
@@ -16,7 +17,10 @@ rust_static_library(
     srcs = RTC_SRCS,
     crate_name = "pectin_driver_rtc",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_test(
@@ -28,7 +32,10 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_clippy_test(

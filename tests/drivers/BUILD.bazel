@@ -68,7 +68,6 @@ cc_library(
             "//crates/driver-power:native/button_policy.hpp",
             "//crates/driver-power:native/led_policy.hpp",
             "//crates/platform-firmware:native/tree.hpp",
-            "//crates/driver-rtc:native/rtc_policy.hpp",
             "//crates/kernel-runtime:native/startup_policy.hpp",
             "//drivers/gpu:completion.hpp",
             "//drivers/gpu:v3d71_hw.hpp",

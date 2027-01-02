@@ -16,7 +16,6 @@
 #include "../../crates/driver-power/native/button_policy.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
 #include "aon_gpio.hpp"
-#include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "sdhci_bcm2712.hpp"
 #include "smc_pi5.hpp"
 #include "sysinfo_pi5.hpp"
@@ -33,6 +32,8 @@ extern "C" const volatile addon_slot pectin_addon_slot;
 extern "C" uint64_t *volatile pectin_kept_sites;
 
 namespace pectin {
+extern "C" bool pectin_rtc_register(const mbox::property::Channel *, const uint32_t *charge,
+                                    const uint32_t (*slots)[9]) noexcept;
 extern "C" bool pectin_nvram_register(uint32_t count, uint32_t d0, uint32_t d1, uint32_t meta,
                                       uint32_t sync, uint32_t read, uint32_t write) noexcept;
 extern "C" bool pectin_fan_init(const fan::Config *, const mbox::property::Channel *, const IoMapping *,
@@ -110,7 +111,19 @@ void discover_board() {
         klog("[pectin:led] ACT trigger not supported, keeping its default state\n");
     if (started == led::Startup::failed || started == led::Startup::input)
         klog("[pectin:led] ACT LED left as the firmware set it\n");
-    rtc::register_rtc();
+    constexpr uint32_t rtc_slots[] = {
+        kpi::kVtableSlotsIORTC, kpi::kSlotDtorD0, kpi::kSlotDtorD1, kpi::kSlotGetMetaClass,
+        kpi::kSlotRtcGetGMTTimeOfDay, kpi::kSlotRtcSetGMTTimeOfDay,
+        kpi::kSlotRtcGetUTCTimeOfDay, kpi::kSlotRtcSetUTCTimeOfDay, kpi::kSlotRtcSetAlarmEnable,
+    };
+    static_assert([](const auto &slots) {
+        for (unsigned i = 1; i < 9; ++i) if (slots[i] >= slots[0]) return false;
+        return true;
+    }(rtc_slots));
+    uint32_t charge = 0;
+    const auto *channel = mbox::is_ready() ? mbox::board_channel() : nullptr;
+    pectin_rtc_register(channel, channel && bootdev::rtc_charge_microvolts(charge) ? &charge : nullptr,
+                        &rtc_slots);
     static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
     static_assert(kpi::kSlotDtorD0 < kpi::kVtableSlotsIONVRAMController &&
                   kpi::kSlotDtorD1 < kpi::kVtableSlotsIONVRAMController &&

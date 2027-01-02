@@ -9,7 +9,6 @@
 #include "identity_guard.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
 #include "../../crates/driver-power/native/pmic_policy.hpp"
-#include "../../crates/driver-rtc/native/rtc_policy.hpp"
 #include "../../crates/platform-mailbox-channel/native/channel.hpp"
 #include "vma2_kpi.hpp"
 
@@ -584,29 +583,6 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 bool parse_edid_preferred_mode(const uint8_t edid[128], EdidMode &out) noexcept {
     return parse_edid_full(edid, 128u, out);
 }
-
-static void log_rtc_failure(bool write, uint32_t reg_id, uint32_t val, bool call_ok,
-                            const uint32_t *req) noexcept {
-    if (!write) {
-        static uint32_t s_rtc_get_fail_logs = 0u;
-        if (s_rtc_get_fail_logs < 8u) {
-            ++s_rtc_get_fail_logs;
-            klog("[pectin:rtc] get_rtc_reg(reg=%u) failed: call_ok=%u status=0x%08x tag=0x%08x "
-                 "resp=0x%08x val0=0x%08x val1=0x%08x\n",
-                 reg_id, call_ok ? 1u : 0u, req[1], req[2], req[4], req[5], req[6]);
-        }
-    } else {
-        static uint32_t s_rtc_set_fail_logs = 0u;
-        if (s_rtc_set_fail_logs < 8u) {
-            ++s_rtc_set_fail_logs;
-            klog("[pectin:rtc] set_rtc_reg(reg=%u, val=%u) failed: call_ok=%u status=0x%08x "
-                 "tag=0x%08x resp=0x%08x val0=0x%08x val1=0x%08x\n",
-                 reg_id, val, call_ok ? 1u : 0u, req[1], req[2], req[4], req[5], req[6]);
-        }
-    }
-}
-
-const rtc::Mailbox rtc_mailbox{&kChannel, log_rtc_failure};
 
 bool get_board_mac(uint8_t out_mac[6]) noexcept {
     return get_board_mac(out_mac, nullptr);

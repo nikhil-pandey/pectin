@@ -9,4 +9,5 @@ publish.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }

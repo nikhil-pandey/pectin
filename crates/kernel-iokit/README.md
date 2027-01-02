@@ -12,8 +12,9 @@ option stays at `0x800` so that a subdescriptor can clip its parent's range. Thi
 at `0022adac`. The [Rust fixture](src/segment/tests.rs) covers 2 MiB transfers starting at three offsets,
 512 KiB splits, clipped tails and nested descriptors, with an explicit end-of-buffer check.
 
-The [NVRAM controller](../driver-nvram/src/controller.rs) uses `//crates/kernel-iokit:registration`
-to initialize its [class](src/class.rs) under the same [XNU locks](src/registration.rs) as native services.
+The [NVRAM](../driver-nvram/src/controller.rs) and [RTC](../driver-rtc/src/controller.rs) services use
+[the shared constructor](src/service.rs) in `//crates/kernel-iokit:registration` to initialize their
+[classes](src/class.rs) under the same [XNU locks](src/registration.rs) as native services.
 The registration target gives Rust direct access to these operations. Its XNU imports stay out of
 `:dma`, which also supplies hosted device fixtures.
 

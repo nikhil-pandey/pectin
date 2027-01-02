@@ -109,10 +109,19 @@ pub unsafe fn log_word(format: &CStr, argument: u64) {
     // Hosted builds use the target C variadic convention directly.
     unsafe {
         #[cfg(target_os = "none")]
-        pectin_darwin_iolog_tramp(format.as_ptr(), &argument, 1);
+        log_words(format, &[argument]);
         #[cfg(not(target_os = "none"))]
         kpi_IOLog(format.as_ptr(), argument);
     }
+}
+
+/// # Safety
+/// Match each format argument with one Darwin variadic stack word.
+/// Pointers in the argument list must stay valid throughout the log call.
+#[cfg(target_os = "none")]
+pub unsafe fn log_words(format: &CStr, arguments: &[u64]) {
+    // SAFETY: The assembly copies the initialized words synchronously.
+    unsafe { pectin_darwin_iolog_tramp(format.as_ptr(), arguments.as_ptr(), arguments.len()) }
 }
 
 /// # Safety

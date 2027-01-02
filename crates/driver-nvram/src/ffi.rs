@@ -11,7 +11,6 @@ pub(super) type Bytes = *mut MaybeUninit<u8>;
 // release. The journal methods are supplied by the linked startup store.
 unsafe extern "C" {
     pub(super) static kpi_vtable_IONVRAMController: u64;
-    pub(super) static kpi_vtable_OSMetaClass: u64;
     pub(super) static kpi_gMetaClass_IONVRAMController: u8;
 
     pub(super) fn kpi_IOBSDRegistryEntryForDeviceTree(path: *const c_char) -> Object;
@@ -25,18 +24,9 @@ unsafe extern "C" {
     pub(super) fn kpi_IOLockUnlock(lock: Object);
     pub(super) fn kpi_IOMallocData(bytes: usize) -> Object;
     pub(super) fn kpi_IOFreeData(address: Object, bytes: usize);
-    pub(super) fn kpi_OSMetaClass_ctor(
-        meta: Object,
-        name: *const c_char,
-        parent: *const c_void,
-        size: u32,
-    );
-    pub(super) fn kpi_OSMetaClass_instanceConstructed(meta: *const c_void);
     pub(super) fn kpi_IONVRAMController_ctor(service: Object, meta: *const c_void);
     pub(super) fn kpi_IONVRAMController_registerService(service: Object, options: u32);
     pub(super) fn kpi_IOService_getResourceService() -> Object;
-    pub(super) fn kpi_IOService_init(service: Object, properties: Object) -> bool;
-    pub(super) fn kpi_IOService_attach(service: Object, provider: Object) -> bool;
     pub(super) fn kpi_IOService_start(service: Object, provider: Object) -> bool;
     pub(super) fn kpi_IORegistryEntry_setName(entry: Object, name: *const c_char, plane: Object);
     pub(super) fn kpi_IORegistryEntry_setPropStr(

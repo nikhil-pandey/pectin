@@ -107,7 +107,12 @@ const led::Config &bootdev::activity_led() noexcept {
 led::Startup led::pectin_led_start(led::Config, led::Hardware *, uint64_t, uint64_t) noexcept {
     return record("led") ? led::Startup::running : led::Startup::failed;
 }
-bool rtc::register_rtc() noexcept { return record("rtc"); }
+bool mbox::is_ready() noexcept { return false; }
+bool bootdev::rtc_charge_microvolts(uint32_t &) noexcept { return false; }
+extern "C" bool pectin_rtc_register(const mbox::property::Channel *, const uint32_t *,
+                                    const uint32_t (*)[9]) noexcept {
+    return record("rtc");
+}
 extern "C" bool pectin_nvram_register(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t,
                                       uint32_t) noexcept {
     return record("nvram");

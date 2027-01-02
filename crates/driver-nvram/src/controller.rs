@@ -11,11 +11,9 @@ use crate::ffi::*;
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 use core::ptr;
-use pectin_kernel_iokit::class::{self, Definition, MetaClass};
-use pectin_kernel_iokit::{clone_vtable, log_word, with_module};
+use pectin_kernel_iokit::{class::MetaClass, log_word, service::Service};
 
 const NAME: &CStr = c"PectinNVRAM";
-const OBJECT_BYTES: usize = 512;
 const STORE_KEY: u32 = u32::from_be_bytes(*b"NVRM");
 const BAD_ARGUMENT: i32 = 0xe000_02c2_u32 as i32;
 const NO_MEMORY: i32 = 0xe000_02bd_u32 as i32;
@@ -155,94 +153,8 @@ unsafe fn load_bank() -> Result<(), &'static CStr> {
     Ok(())
 }
 
-unsafe extern "C" fn no_destroy(_: Object) {}
-
-unsafe extern "C" fn no_factory(_: *const c_void) -> Object {
-    ptr::null_mut()
-}
-
 unsafe extern "C" fn get_meta(_: *const c_void) -> *const c_void {
     ptr::addr_of!(CLASS).cast()
-}
-
-// The release-selected slot indices come from vma2_kpi_slots.hpp.
-struct Slots {
-    count: u32,
-    d0: u32,
-    d1: u32,
-    meta: u32,
-    sync: u32,
-    read: u32,
-    write: u32,
-}
-
-unsafe fn attach(provider: Object, slots: Slots) -> Object {
-    // SAFETY: Use the selected OSMetaClass template and XNU constructor.
-    // The class, name, parent and allocation hook all live for this boot.
-    let ok = unsafe {
-        with_module(c"com.apple.driver.FairPlayIOKit", || {
-            class::initialize(
-                ptr::addr_of_mut!(CLASS),
-                ptr::addr_of!(kpi_vtable_OSMetaClass),
-                Definition {
-                    name: NAME.as_ptr(),
-                    parent: ptr::addr_of!(kpi_gMetaClass_IONVRAMController).cast(),
-                    bytes: OBJECT_BYTES as u32,
-                    factory: no_factory as *const () as u64,
-                },
-                |bytes| kpi_IOMallocData(bytes),
-                |meta, name, parent, bytes| kpi_OSMetaClass_ctor(meta, name, parent, bytes),
-            )
-        })
-    };
-    if !ok {
-        return ptr::null_mut();
-    }
-    // SAFETY: The caller verified that the table spans all supplied slots.
-    // Install the address point and object methods before service publication.
-    unsafe {
-        let methods = clone_vtable(
-            ptr::addr_of!(kpi_vtable_IONVRAMController),
-            slots.count,
-            |bytes| kpi_IOMallocData(bytes),
-        );
-        if methods.is_null() {
-            return ptr::null_mut();
-        }
-        methods
-            .add(slots.d0 as usize)
-            .write(no_destroy as *const () as u64);
-        methods
-            .add(slots.d1 as usize)
-            .write(no_destroy as *const () as u64);
-        methods
-            .add(slots.meta as usize)
-            .write(get_meta as *const () as u64);
-        methods
-            .add(slots.sync as usize)
-            .write(sync as *const () as u64);
-        methods
-            .add(slots.read as usize)
-            .write(read as *const () as u64);
-        methods
-            .add(slots.write as usize)
-            .write(write as *const () as u64);
-        let instance = kpi_IOMallocData(OBJECT_BYTES);
-        if instance.is_null() {
-            return instance;
-        }
-        instance.write_bytes(0, OBJECT_BYTES);
-        let meta = ptr::addr_of!(CLASS).cast();
-        kpi_IONVRAMController_ctor(instance, meta);
-        instance.cast::<*mut u64>().write(methods);
-        kpi_OSMetaClass_instanceConstructed(meta);
-        if kpi_IOService_init(instance, ptr::null_mut()) && kpi_IOService_attach(instance, provider)
-        {
-            return instance;
-        }
-        kpi_IOFreeData(instance, OBJECT_BYTES);
-        ptr::null_mut()
-    }
 }
 
 /// # Safety
@@ -277,17 +189,23 @@ unsafe extern "C" fn pectin_nvram_register(
         if LOCK.is_null() {
             return false;
         }
-        let instance = attach(
+        let controller = Service {
+            name: NAME,
+            class: ptr::addr_of_mut!(CLASS),
+            parent: ptr::addr_of!(kpi_gMetaClass_IONVRAMController).cast(),
+            table: ptr::addr_of!(kpi_vtable_IONVRAMController),
+            count,
+            destructors: [d0, d1],
+            construct: kpi_IONVRAMController_ctor,
+        };
+        let instance = controller.attach(
             resources,
-            Slots {
-                count,
-                d0,
-                d1,
-                meta,
-                sync,
-                read,
-                write,
-            },
+            &[
+                (meta, get_meta as *const ()),
+                (sync, self::sync as *const ()),
+                (read, self::read as *const ()),
+                (write, self::write as *const ()),
+            ],
         );
         if instance.is_null() {
             kpi_IOLog(c"[pectin:nvram] no controller: could not create it\n".as_ptr());

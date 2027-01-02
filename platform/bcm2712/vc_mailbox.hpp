@@ -7,7 +7,6 @@
 #include "overscan.hpp"
 
 namespace pectin { struct IoMapping; }
-namespace pectin::rtc { struct Mailbox; }
 
 namespace pectin::mbox {
 
@@ -164,7 +163,6 @@ bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_max_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
-extern const rtc::Mailbox rtc_mailbox;
 bool get_board_mac(uint8_t out_mac[6]) noexcept;
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
 bool get_board_rev(uint32_t *out_rev) noexcept;

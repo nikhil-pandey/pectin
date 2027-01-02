@@ -17,6 +17,8 @@ mod mmio;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 mod registration;
 mod segment;
+#[cfg(feature = "registration")]
+pub mod service;
 mod storage;
 mod storage_ffi;
 mod table;
@@ -25,6 +27,8 @@ mod table;
 // alone supplies native entry points and the panic handler.
 pub use lifetime_mutex::{LifetimeMutex, LockGuard};
 pub use mmio::Mapping;
+#[cfg(all(target_os = "none", any(feature = "native", feature = "registration")))]
+pub use registration::log_words;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 pub use registration::{log_word, with_module};
 pub use segment::physical_segment;

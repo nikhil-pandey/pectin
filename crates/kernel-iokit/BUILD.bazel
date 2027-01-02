@@ -40,6 +40,7 @@ rust_library(
 REGISTRATION_SRCS = DMA_SRCS + [
     "src/class.rs",
     "src/registration.rs",
+    "src/service.rs",
 ]
 
 rust_library(
@@ -48,7 +49,10 @@ rust_library(
     crate_features = ["registration"],
     crate_name = "pectin_kernel_iokit",
     edition = "2024",
-    visibility = ["//crates/driver-nvram:__pkg__"],
+    visibility = [
+        "//crates/driver-nvram:__pkg__",
+        "//crates/driver-rtc:__pkg__",
+    ],
     deps = ["//crates/kernel-io-pages"],
 )
 
