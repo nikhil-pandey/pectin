@@ -26,9 +26,14 @@ FIFO write. The C++ comparison profile retains its original 802.1D priority, flo
 
 [Receive](src/link_ffi/receive.rs) reads 64 bytes first and bounds the remaining transfer by the channel limit.
 The worker updates credits from the descriptor and then from the validated aggregate header. It validates all
-subframes before delivering the first one. The station still owns the native input and event callbacks, so its
-dispatch method and class pointer are borrowed through a synchronous command or service pass. Neither a
-transport borrow nor an aggregate slice spans a callback. The station and event ports will remove this boundary.
+subframes before delivering the first one. The station still owns native event delivery. Its method and class
+pointer are borrowed through a synchronous command or service pass. Neither a transport borrow nor an aggregate
+slice spans a callback.
+
+[Station setup](src/link_ffi/station.rs) preserves the existing event mask, then enables the seven association
+events and installs the callbacks only after all required commands succeed. Data delivery requires a primary
+interface and a valid Ethernet frame. Before connection, the worker delivers only EAPOL. Both hosted profiles
+call the Rust traffic receiver directly. The C++ profile still uses its own BDC and EAPOL parsers.
 
 [Control commands](src/link_command.rs) share the worker's sequence with data frames. A single
 [exchange](src/link_ffi/command.rs) waits up to 300 ms, processes pending frames before sending and matches the

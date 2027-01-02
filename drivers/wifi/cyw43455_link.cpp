@@ -13,23 +13,6 @@ ControlLink::~ControlLink() {
     pectin_wifi_link_close(&transport);
 }
 
-// Rust calls this class method synchronously until event and station
-// delivery move with the remaining native callback state.
-void ControlLink::dispatch(ControlLink *link, ByteView body, unsigned channel) noexcept {
-    if (channel == kSdpcmEventChannel) {
-        link->receive_event(body);
-    } else if (channel == kSdpcmDataChannel && link->input_ &&
-               link->station_ != Station::Idle && link->station_ != Station::Failed) {
-        BdcFrame data{};
-        if (!parse_bdc(body, data) || data.interface || data.ethernet.count > kStationFrameMax) {
-            klog("[pectin:wifi] invalid or non-primary BDC data (bytes=%zu ifidx=%u)\n", body.count, data.interface);
-            return;
-        }
-        if (link->station_ == Station::Connected || eapol_frame(data.ethernet))
-            link->input_(link->input_context_, data.ethernet);
-    }
-}
-
 extern "C" bool pectin_wifi_link_exchange(LinkWorker, uint32_t, bool, const char *, uint8_t *,
                                           uint32_t, bool, ByteView, uint32_t *) noexcept;
 
@@ -38,46 +21,49 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
     return pectin_wifi_link_exchange(worker(), command, set, name, data, bytes, allow_short, selector, read_bytes);
 }
 
-void ControlLink::receive_event(ByteView body) noexcept {
-    if (!scan_pending_ && !input_) return;
+// The class still owns station transitions and scan callbacks. The worker
+// borrows this method and its owner only for the current operation.
+void ControlLink::receive_event(ControlLink *link, ByteView body) noexcept {
+    auto &state = link->state;
+    if (!state.scan.pending && !state.input) return;
     BdcFrame bdc{};
     FirmwareEvent event{};
     if (!parse_bdc(body, bdc) ||
         !parse_firmware_event(bdc.ethernet, event)) {
-        if (scan_pending_) ++scan_invalid_;
-        if (sae_ && station_ == Station::Joining && sae_event_logs_ < 16) {
-            ++sae_event_logs_;
+        if (state.scan.pending) ++state.scan.invalid;
+        if (state.sae && state.phase == Station::Joining && state.sae_logs < 16) {
+            ++state.sae_logs;
             klog("[pectin:wifi] SAE event channel frame rejected (bytes=%zu)\n", body.count);
         }
         return;
     }
-    if (sae_ && station_ == Station::Joining && sae_event_logs_ < 16) {
-        ++sae_event_logs_;
+    if (state.sae && state.phase == Station::Joining && state.sae_logs < 16) {
+        ++state.sae_logs;
         klog("[pectin:wifi] SAE firmware event=%u status=%u reason=%u flags=%04x bytes=%zu "
              "peer=%012llx bdc=%u ifidx=%u bsscfg=%u\n",
              event.type, event.status, event.reason, event.flags, event.payload.count,
              static_cast<unsigned long long>(mac_number(event.peer)), bdc.interface, event.interface, event.bsscfg);
     }
     if (bdc.interface || event.interface || event.bsscfg) return;
-    if (input_) station_event(event);
-    if (!scan_pending_ || event.type != kEscanEvent) return;
-    if (event.payload.count >= 12 && load_le16(event.payload.bytes + 8) != scan_id_) return;
+    if (state.input) link->station_event(event);
+    if (!state.scan.pending || event.type != kEscanEvent) return;
+    if (event.payload.count >= 12 && load_le16(event.payload.bytes + 8) != state.scan.id) return;
     if (event.status != kEventPartial) {
-        scan_status_ = event.status;
-        scan_pending_ = false;
+        state.scan.status = event.status;
+        state.scan.pending = false;
         return;
     }
     ScanBss bss{};
-    if (!parse_scan_bss(event.payload, scan_id_, bss)) {
-        ++scan_invalid_;
+    if (!parse_scan_bss(event.payload, state.scan.id, bss)) {
+        ++state.scan.invalid;
         return;
     }
-    if (!scan_reports_ || bss.rssi > strongest_rssi_) {
-        strongest_rssi_ = bss.rssi;
-        strongest_chanspec_ = bss.chanspec;
+    if (!state.scan.reports || bss.rssi > state.scan.strongest_rssi) {
+        state.scan.strongest_rssi = bss.rssi;
+        state.scan.strongest_chanspec = bss.chanspec;
     }
-    ++scan_reports_;
-    if (scan_report_) scan_report_(scan_context_, bss);
+    ++state.scan.reports;
+    if (state.scan.report) state.scan.report(state.scan.context, bss);
 }
 
 bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *context,
@@ -91,7 +77,7 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
     const bool version2 = iovar(kGetIovar, "scan_ver", value, sizeof(value));
     if (!version2 && transport.firmware_status != unsupported) return false;
     mem_zero(value, sizeof(value));
-    if ((!input_ && !exchange(up, true, nullptr, value, sizeof(value), false)) ||
+    if ((!state.input && !exchange(up, true, nullptr, value, sizeof(value), false)) ||
         !iovar(kGetIovar, "event_msgs", events, sizeof(events))) return false;
     events[kEscanEvent / 8] |= 1u << (kEscanEvent % 8);
     if (!iovar(kSetIovar, "event_msgs", events, sizeof(events)) ||
@@ -99,33 +85,33 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
 
     // The owner has started the interrupt. The first wait below needs it armed.
     if (dat1 && !dat1->rearm_after_drain()) return false;
-    scan_reports_ = scan_invalid_ = 0;
-    ++scan_id_;
+    state.scan.reports = state.scan.invalid = 0;
+    ++state.scan.id;
     uint8_t request[kEscanTargetedBytes];
     const EscanTarget passive{};
-    const unsigned bytes = targeted_escan(request, version2, scan_id_, target ? *target : passive);
+    const unsigned bytes = targeted_escan(request, version2, state.scan.id, target ? *target : passive);
     if (!bytes) return false;
     struct ScanScope {
         ControlLink &link;
         ~ScanScope() {
-            link.scan_pending_ = false;
-            link.scan_report_ = nullptr;
-            link.scan_context_ = nullptr;
+            link.state.scan.pending = false;
+            link.state.scan.report = nullptr;
+            link.state.scan.context = nullptr;
         }
     } scope{*this};
-    scan_report_ = report;
-    scan_context_ = context;
-    scan_pending_ = true;
+    state.scan.report = report;
+    state.scan.context = context;
+    state.scan.pending = true;
     if (!iovar(kSetIovar, "escan", request, bytes)) return false;
     klog("[pectin:wifi] %s escan started (ABI=%u token=%04x)\n", target && target->active ? "active" : "passive",
-         version2 ? 2 : 1, scan_id_);
+         version2 ? 2 : 1, state.scan.id);
     constexpr uint64_t timeout_us = 6000000;
     uint64_t uptime = 0, timeout_abs = 0;
     kpi_clock_get_uptime(&uptime);
     kpi_nanoseconds_to_absolutetime(timeout_us * 1000, &timeout_abs);
     const auto start = probe_usec();
     auto tx = TxRing::Idle;
-    while (scan_pending_ && probe_usec() - start < timeout_us) {
+    while (state.scan.pending && probe_usec() - start < timeout_us) {
         if (dat1 && !transport.mailbox.drain && tx != TxRing::More) {
             uint64_t wake = uptime + timeout_abs;
             if (tx == TxRing::Retry) {
@@ -138,8 +124,8 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
             (void)dat1->wait(wake);
         }
         if (!pectin_wifi_link_service(worker())) return false;
-        tx = service_tx_ring_ && station_ == Station::Connected ? service_tx_ring_(input_context_) : TxRing::Idle;
-        if (!transport.mailbox.drain && scan_pending_ && tx != TxRing::More) {
+        tx = state.service && state.phase == Station::Connected ? state.service(state.context) : TxRing::Idle;
+        if (!transport.mailbox.drain && state.scan.pending && tx != TxRing::More) {
             if (dat1) {
                 if (!dat1->rearm_after_drain()) return false;
             } else {
@@ -147,19 +133,19 @@ bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *conte
             }
         }
     }
-    if (scan_pending_) {
-        klog("[pectin:wifi] escan timed out (reports=%u invalid=%u)\n", scan_reports_, scan_invalid_);
+    if (state.scan.pending) {
+        klog("[pectin:wifi] escan timed out (reports=%u invalid=%u)\n", state.scan.reports, state.scan.invalid);
         return false;
     }
-    if (completion) *completion = {true, scan_status_};
+    if (completion) *completion = {true, state.scan.status};
     klog("[pectin:wifi] %s escan complete (status=%u reports=%u invalid=%u strongest_dbm=%d chanspec=%04x)\n",
-         target && target->active ? "active" : "passive", scan_status_, scan_reports_, scan_invalid_,
-         strongest_rssi_, strongest_chanspec_);
+         target && target->active ? "active" : "passive", state.scan.status, state.scan.reports, state.scan.invalid,
+         state.scan.strongest_rssi, state.scan.strongest_chanspec);
     if (dat1 && !dat1->count()) {
         klog("[pectin:wifi] no SDIO2 DAT1 interrupt observed\n");
         return false;
     }
-    return scan_status_ == kEventSuccess && !scan_invalid_;
+    return state.scan.status == kEventSuccess && !state.scan.invalid;
 }
 
 } // namespace pectin::wifi
@@ -269,36 +255,6 @@ bool ControlLink::read_channel_info(uint16_t chanspec, uint32_t &info) noexcept 
     return true;
 }
 
-bool ControlLink::prepare_station(ReceiveData receive_data, ExternalAuth auth, RoamStarted roam,
-                                  void *context) noexcept {
-    constexpr uint32_t up = 2;
-    constexpr uint32_t infra = 20;
-    uint8_t value[4]{};
-    uint8_t events[16]{};
-    if (!exchange(up, true, nullptr, value, sizeof(value), false) ||
-        !iovar(kGetIovar, "event_msgs", events, sizeof(events))) return false;
-    constexpr uint8_t selected[]{kSetSsidEvent, kDeauthEvent, kDeauthIndEvent, kDisassocIndEvent,
-                                 kLinkEvent, kRoamEvent, kPskSupEvent};
-    for (const auto event : selected) events[event / 8] |= 1u << (event % 8);
-    store_le32(value, 1);
-    if (!iovar(kSetIovar, "event_msgs", events, sizeof(events)) ||
-        !exchange(infra, true, nullptr, value, sizeof(value), false) ||
-        !station_iovar("mpc", 0) || !station_iovar("roam_off", 1)) return false;
-    constexpr uint32_t set_pm = 86;
-    uint8_t pm_off[4]{};
-    (void)exchange(set_pm, true, nullptr, pm_off, sizeof(pm_off), false);
-    (void)station_iovar("allmulti", 1);
-    // Without beacons for this long, the firmware ends the association. confirms_peer() relies on it.
-    constexpr uint32_t beacon_timeout_seconds = 8;
-    if (!station_iovar("bcn_timeout", beacon_timeout_seconds))
-        klog("[pectin:wifi] firmware keeps its own beacon timeout\n");
-    input_ = receive_data;
-    external_auth_ = auth;
-    roam_started_ = roam;
-    input_context_ = context;
-    return true;
-}
-
 bool ControlLink::enable_sae_events() noexcept {
     uint8_t legacy[16]{};
     if (!iovar(kGetIovar, "event_msgs", legacy, sizeof(legacy))) return false;
@@ -384,15 +340,15 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     };
     if (!open && !sae && !rsn.count) rsn = {kDefaultWpa2Rsn, sizeof(kDefaultWpa2Rsn)};
     if (!open && (!rsn_personal(rsn, sae) || rsn.count > kRsnIeMax)) { last_join_fail_step_ = 2; return false; }
-    if (station_ != Station::Idle) (void)disconnect();
-    sae_ = !open && sae;
+    if (state.phase != Station::Idle) (void)disconnect();
+    state.sae = !open && sae;
     open_ = open;
     fw_supplicant_ = !open && !sae && pmk && pmk_len > 0;
     sae_started_ = false;
-    sae_event_logs_ = 0;
+    state.sae_logs = 0;
     last_disconnect_reason_ = 0;
     last_disconnect_deauth_ = true;
-    PersonalScan scan_state{ssid, wanted_bssid, bss, sae_, open_, target};
+    PersonalScan scan_state{ssid, wanted_bssid, bss, state.sae, open_, target};
     if (target && target->channel_count > 0) {
         const EscanTarget targeted{false, target->channels, target->channel_count, nullptr, 0};
         for (unsigned attempt = 0; attempt < 2 && !scan_state.found; ++attempt)
@@ -403,11 +359,11 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     if (!scan_state.found || !station_join_chanspec(bss)) {
         last_join_fail_step_ = scan_state.found ? 4 : 3;
         klog("[pectin:wifi] no matching BSS for %s (requested=%012llx)\n",
-             open_ ? "Open" : (sae_ ? "WPA3-SAE" : "WPA2-PSK"),
+             open_ ? "Open" : (state.sae ? "WPA3-SAE" : "WPA2-PSK"),
              static_cast<unsigned long long>(mac_number(wanted_bssid)));
         return false;
     }
-    if (sae_ && (!bss.channel || !enable_sae_events())) { last_join_fail_step_ = 9; return false; }
+    if (state.sae && (!bss.channel || !enable_sae_events())) { last_join_fail_step_ = 9; return false; }
     // Note: Raspberry Pi CYW43455 firmware 7.45.265 does not include the in-firmware supplicant
     // ("sup_wpa" / "wsec_pmk" are absent). Keep EAPOL on host so Wpa2Supplicant runs M1-M4 & G1-G2.
     assoc_rsn_len_ = 0;
@@ -426,31 +382,31 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
             last_join_fail_step_ = 6;
             return false;
         }
-        if (!station_iovar("auth", sae_ ? 3 : 0) || !station_iovar("wsec", 4) ||
-            !station_iovar("mfp", sae_ ? 2 : 0) || !station_iovar("wpa_auth", sae_ ? 0x40000 : 0x80)) {
+        if (!station_iovar("auth", state.sae ? 3 : 0) || !station_iovar("wsec", 4) ||
+            !station_iovar("mfp", state.sae ? 2 : 0) || !station_iovar("wpa_auth", state.sae ? 0x40000 : 0x80)) {
             last_join_fail_step_ = 7;
             return false;
         }
     }
-    if (sae_) log_sae_configuration();
+    if (state.sae) log_sae_configuration();
     uint8_t request[70];
     pack_station_join(request, ssid, bss);
     station_ssid_bytes_ = static_cast<unsigned>(ssid.count);
     mem_copy(station_ssid_, ssid.bytes, ssid.count);
     mem_copy(bssid_, bss.bssid, sizeof(bssid_));
     ++association_generation_;
-    station_ = Station::Joining;
+    state.phase = Station::Joining;
     if (iovar(kSetIovar, "join", request, sizeof(request))) {
         last_join_fail_step_ = 0;
         klog("[pectin:wifi] %s association submitted (bssid=%012llx channel=%u scan_chanspec=%04x "
              "join_chanspec=%04x rssi=%d fw_sup=%u)\n",
-             open_ ? "Open" : (sae_ ? "WPA3" : "WPA2"),
+             open_ ? "Open" : (state.sae ? "WPA3" : "WPA2"),
              static_cast<unsigned long long>(mac_number(bss.bssid)),
              bss.channel, bss.chanspec, station_join_chanspec(bss), bss.rssi, fw_supplicant_);
         return true;
     }
     last_join_fail_step_ = 8;
-    station_ = Station::Failed;
+    state.phase = Station::Failed;
     return false;
 }
 
@@ -468,7 +424,7 @@ unsigned ControlLink::association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rs
     if (!exchange(kGetIovar, false, "assoc_req_ies", ies, sizeof(ies), true, {}, &returned) ||
         returned < req) return 0;
     const auto rsn = find_ie({ies, req}, 48);
-    if (!rsn_personal(rsn, sae_)) return 0;
+    if (!rsn_personal(rsn, state.sae)) return 0;
     mem_copy(out, rsn.bytes, rsn.count);
     const auto extension = find_ie({ies, req}, 244);
     rsnxe_bytes = extension.count <= kRsnxeMax ? static_cast<unsigned>(extension.count) : 0;
@@ -478,7 +434,7 @@ unsigned ControlLink::association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rs
 }
 
 bool ControlLink::set_ccmp_key(bool pairwise, unsigned index, const uint8_t *key, const uint8_t *rsc) noexcept {
-    if ((pairwise && index != 0) || (!pairwise && index > (sae_ ? 5u : 3u))) return false;
+    if ((pairwise && index != 0) || (!pairwise && index > (state.sae ? 5u : 3u))) return false;
     uint8_t data[kWsecKeyBytes];
     pack_ccmp_key(data, pairwise ? bssid_ : nullptr, index, key, rsc);
     const bool written = iovar(kSetIovar, "wsec_key", data, sizeof(data));
@@ -492,16 +448,16 @@ bool ControlLink::set_ccmp_key(bool pairwise, unsigned index, const uint8_t *key
 }
 
 bool ControlLink::authorize() noexcept {
-    if ((station_ != Station::Joining && station_ != Station::Associated && station_ != Station::Connected) ||
-        !pairwise_key_ || !(group_keys_ & 0x0fu) || (sae_ && !(group_keys_ & 0x30u)))
+    if ((state.phase != Station::Joining && state.phase != Station::Associated && state.phase != Station::Connected) ||
+        !pairwise_key_ || !(group_keys_ & 0x0fu) || (state.sae && !(group_keys_ & 0x30u)))
         return false;
-    station_ = Station::Connected;
+    state.phase = Station::Connected;
     return true;
 }
 
 bool ControlLink::read_rssi(int16_t &dbm) noexcept {
     uint8_t scb[12]{};
-    if ((station_ != Station::Connected && station_ != Station::Associated) ||
+    if ((state.phase != Station::Connected && state.phase != Station::Associated) ||
         !exchange(127, false, nullptr, scb, sizeof(scb), true)) return false;
     const auto value = static_cast<int32_t>(load_le32(scb));
     if (value >= 0 || value < -127) return false;
@@ -522,7 +478,7 @@ bool ControlLink::read_noise(int16_t &dbm) noexcept {
 bool ControlLink::read_rate(uint32_t &mbps) noexcept {
     constexpr uint32_t kWlcGetRate = 12;
     uint8_t raw[4]{};
-    if ((station_ != Station::Connected && station_ != Station::Associated) ||
+    if ((state.phase != Station::Connected && state.phase != Station::Associated) ||
         !exchange(kWlcGetRate, false, nullptr, raw, sizeof(raw), true)) return false;
     const uint32_t half_mbps = load_le32(raw);
     if (!half_mbps) return false;
@@ -532,7 +488,7 @@ bool ControlLink::read_rate(uint32_t &mbps) noexcept {
 
 bool ControlLink::read_nrate(uint32_t &word) noexcept {
     uint8_t raw[4]{};
-    if (station_ != Station::Connected || nrate_refused_) return false;
+    if (state.phase != Station::Connected || nrate_refused_) return false;
     if (!iovar(kGetIovar, "nrate", raw, sizeof(raw))) {
         nrate_refused_ = transport.firmware_status != 0;
         return false;
@@ -543,7 +499,7 @@ bool ControlLink::read_nrate(uint32_t &word) noexcept {
 
 bool ControlLink::read_chanspec(uint16_t &chanspec) noexcept {
     uint8_t raw[4]{};
-    if (station_ != Station::Connected || !iovar(kGetIovar, "chanspec", raw, sizeof(raw))) return false;
+    if (state.phase != Station::Connected || !iovar(kGetIovar, "chanspec", raw, sizeof(raw))) return false;
     chanspec = load_le16(raw);
     return chanspec != 0;
 }
@@ -592,11 +548,11 @@ bool ControlLink::read_bssid(uint8_t *current) noexcept {
 
 bool ControlLink::confirms_peer() noexcept {
     uint8_t current[6]{};
-    return station_ == Station::Connected && read_bssid(current) && same_bytes(current, bssid_, sizeof(current));
+    return state.phase == Station::Connected && read_bssid(current) && same_bytes(current, bssid_, sizeof(current));
 }
 
 bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept {
-    if (station_ != Station::Roaming || sae_) return false;
+    if (state.phase != Station::Roaming || state.sae) return false;
     uint8_t peer[6]{};
     if (!read_bssid(peer) || !same_bytes(peer, roam_peer_, 6)) {
         klog("[pectin:wifi] WPA2 roam BSSID readback mismatch\n");
@@ -620,14 +576,14 @@ bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsig
     uint8_t request_rsnxe[kRsnxeMax];
     unsigned request_rsnxe_bytes = 0;
     request_bytes = association_rsn(request_rsn, request_rsnxe, request_rsnxe_bytes);
-    if (!request_bytes || station_ != Station::Roaming || !clear_keys() ||
-        !read_bssid(peer) || !same_bytes(peer, roam_peer_, 6) || station_ != Station::Roaming) {
+    if (!request_bytes || state.phase != Station::Roaming || !clear_keys() ||
+        !read_bssid(peer) || !same_bytes(peer, roam_peer_, 6) || state.phase != Station::Roaming) {
         klog("[pectin:wifi] WPA2 roam security handoff failed (request_rsn=%u)\n", request_bytes);
         return false;
     }
     copy_personal_bss(current, find_ie(current.information_elements, 48), bss);
     mem_copy(bssid_, peer, sizeof(bssid_));
-    station_ = Station::Associated;
+    state.phase = Station::Associated;
     klog("[pectin:wifi] WPA2 roam verified (bssid=%012llx channel=%u chanspec=%04x generation=%u)\n",
          static_cast<unsigned long long>(mac_number(peer)), bss.channel, bss.chanspec, association_generation_);
     return true;
@@ -642,16 +598,16 @@ bool ControlLink::clear_keys() noexcept {
 
 bool ControlLink::disconnect() noexcept {
     constexpr uint32_t disassoc = 52;
-    const bool started = station_ != Station::Idle;
+    const bool started = state.phase != Station::Idle;
     if (sae_started_) finish_sae(nullptr);
-    station_ = Station::Idle;
+    state.phase = Station::Idle;
     const bool down = !started || exchange(disassoc, true, nullptr, nullptr, 0, false);
     const bool keys_cleared = clear_keys();
     return down && keys_cleared;
 }
 
 bool ControlLink::send_sae(ByteView frame, const StationBss &bss) noexcept {
-    if (!sae_started_ || station_ != Station::Joining || frame.count < 6 || frame.count > kSaeFrameMax ||
+    if (!sae_started_ || state.phase != Station::Joining || frame.count < 6 || frame.count > kSaeFrameMax ||
         load_le16(frame.bytes) != 3) return false;
     uint8_t payload[32 + kSaeFrameMax];
     pack_sae_tx(payload, frame, bss, ++mgmt_id_);
@@ -672,36 +628,36 @@ bool ControlLink::finish_sae(const uint8_t *pmkid) noexcept {
 }
 
 void ControlLink::station_event(const FirmwareEvent &event) noexcept {
-    if (station_ == Station::Idle || station_ == Station::Failed) return;
+    if (state.phase == Station::Idle || state.phase == Station::Failed) return;
     if (event.type == kRoamEvent) {
         klog("[pectin:wifi] firmware roam (status=%u reason=%u peer=%012llx expected=%012llx)\n",
              event.status, event.reason, static_cast<unsigned long long>(mac_number(event.peer)),
              static_cast<unsigned long long>(mac_number(bssid_)));
         if (event.status != kEventSuccess || same_bytes(event.peer, eapol_peer(), 6)) return;
-        if (station_ == Station::Connected && !sae_ && unicast_bssid(event.peer) && roam_started_) {
+        if (state.phase == Station::Connected && !state.sae && unicast_bssid(event.peer) && state.roam) {
             mem_copy(roam_peer_, event.peer, sizeof(roam_peer_));
             ++association_generation_;
-            station_ = Station::Roaming;
-            roam_started_(input_context_);
-        } else if (station_ == Station::Connected || station_ == Station::Associated || station_ == Station::Roaming) {
+            state.phase = Station::Roaming;
+            state.roam(state.context);
+        } else if (state.phase == Station::Connected || state.phase == Station::Associated || state.phase == Station::Roaming) {
             klog("[pectin:wifi] firmware peer change requires a new association\n");
-            station_ = Station::Failed;
+            state.phase = Station::Failed;
         }
         return;
     }
-    if (sae_ && station_ == Station::Joining && external_auth_) {
+    if (state.sae && state.phase == Station::Joining && state.auth) {
         if (event.type == kExtAuthRequest) {
             const auto request = parse_sae_request(event.payload, {station_ssid_, station_ssid_bytes_}, bssid_);
             if (request != SaeRequest::Invalid) {
                 sae_started_ = request == SaeRequest::Start;
-                external_auth_(input_context_, sae_started_ ? 1u : 3u, {});
+                state.auth(state.context, sae_started_ ? 1u : 3u, {});
                 klog("[pectin:wifi] SAE external auth (flags=%u)\n", load_le16(event.payload.bytes));
             } else {
                 klog("[pectin:wifi] SAE external auth payload rejected (bytes=%zu)\n", event.payload.count);
             }
         } else if (event.type == kExtAuthFrame && sae_started_ && same_bytes(bssid_, event.peer, 6)) {
             const auto frame = sae_event_body(event.payload);
-            if (frame.count) external_auth_(input_context_, 2, frame);
+            if (frame.count) state.auth(state.context, 2, frame);
         } else if (event.type == kExtAuthTxStatus && event.payload.count >= 4 &&
                    load_le32(event.payload.bytes) == mgmt_id_) {
             klog("[pectin:wifi] SAE TX completion (status=%u)\n", event.status);
@@ -712,13 +668,13 @@ void ControlLink::station_event(const FirmwareEvent &event) noexcept {
              event.status, event.reason, static_cast<unsigned long long>(mac_number(event.peer)), fw_supplicant_);
         if (fw_supplicant_) {
             if (event.status == kSupKeyedStatus &&
-                (station_ == Station::Associated || station_ == Station::Joining || station_ == Station::Connected)) {
-                station_ = Station::Connected;
+                (state.phase == Station::Associated || state.phase == Station::Joining || state.phase == Station::Connected)) {
+                state.phase = Station::Connected;
                 klog("[pectin:wifi] firmware supplicant keyed; station connected\n");
             } else if (event.reason != 0) {
                 last_disconnect_reason_ = static_cast<uint16_t>(event.reason);
                 last_disconnect_deauth_ = true;
-                station_ = Station::Failed;
+                state.phase = Station::Failed;
             }
         }
         return;
@@ -730,14 +686,14 @@ void ControlLink::station_event(const FirmwareEvent &event) noexcept {
              event.type, event.status, event.reason, static_cast<unsigned long long>(mac_number(event.peer)));
         last_disconnect_reason_ = static_cast<uint16_t>(event.reason ? event.reason : 1u);
         last_disconnect_deauth_ = (event.type != kDisassocIndEvent);
-        station_ = Station::Failed;
+        state.phase = Station::Failed;
         return;
     }
-    if (station_ == Station::Joining && event.type == kSetSsidEvent && same_bytes(event.peer, bssid_, 6)) {
-        station_ = open_ ? Station::Connected : Station::Associated;
+    if (state.phase == Station::Joining && event.type == kSetSsidEvent && same_bytes(event.peer, bssid_, 6)) {
+        state.phase = open_ ? Station::Connected : Station::Associated;
         klog("[pectin:wifi] station associated (%s)\n",
              open_ ? "open -> connected" : (fw_supplicant_ ? "awaiting firmware PSK_SUP" :
-                                            (sae_ ? "awaiting host WPA3 handshake" : "awaiting host WPA2 handshake")));
+                                            (state.sae ? "awaiting host WPA3 handshake" : "awaiting host WPA2 handshake")));
     }
 }
 

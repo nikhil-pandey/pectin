@@ -5,6 +5,7 @@
 )]
 
 use super::{BSSID, CHANNEL_100, SSID, radio};
+use crate::link_ffi::Events;
 use crate::station::StationBss;
 use crate::station_ffi::{ByteView, ScanBss};
 use core::cell::Cell;
@@ -17,7 +18,6 @@ use std::vec::Vec;
 type Ptr = *mut c_void;
 type Rank = extern "C" fn(Ptr, &ScanBss) -> u32;
 type Report = unsafe extern "C" fn(Ptr, &ScanBss);
-type Receive = unsafe extern "C" fn(Ptr, ByteView);
 
 #[repr(C)]
 struct Handles {
@@ -26,6 +26,7 @@ struct Handles {
     irq: Ptr,
     selected: *mut StationBss,
     transport: *mut crate::link_ffi::Transport,
+    events: *mut Events,
 }
 
 #[repr(C)]
@@ -38,10 +39,10 @@ struct Target {
 }
 
 const _: () = {
-    assert!(size_of::<Handles>() == 40 && align_of::<Handles>() == 8);
+    assert!(size_of::<Handles>() == 48 && align_of::<Handles>() == 8);
     assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, link) == 8);
     assert!(offset_of!(Handles, irq) == 16 && offset_of!(Handles, selected) == 24);
-    assert!(offset_of!(Handles, transport) == 32);
+    assert!(offset_of!(Handles, transport) == 32 && offset_of!(Handles, events) == 40);
     assert!(size_of::<Target>() == 40 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, channels) == 0 && offset_of!(Target, count) == 8);
     assert!(offset_of!(Target, rank) == 16 && offset_of!(Target, report) == 24);
@@ -54,21 +55,11 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_link_open() -> Handles;
     fn pectin_link_close(session: Ptr);
-    fn pectin_link_station(link: Ptr) -> u8;
-    fn pectin_link_tx_ring(link: Ptr, service: unsafe extern "C" fn(Ptr) -> u8);
     fn pectin_link_worker(link: Ptr) -> crate::link_ffi::Worker;
     #[link_name = "_ZN6pectin4wifi11ControlLink10read_noiseERs"]
     fn read_noise(link: Ptr, value: *mut i16) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink9read_rssiERs"]
     fn read_rssi(link: Ptr, value: *mut i16) -> bool;
-    #[link_name = "_ZN6pectin4wifi11ControlLink15prepare_stationEPFvPvNS0_8ByteViewEEPFvS2_jS3_EPFvS2_ES2_"]
-    fn prepare_station(
-        link: Ptr,
-        receive: Receive,
-        auth: Option<extern "C" fn(Ptr, u32, ByteView)>,
-        roam: Option<extern "C" fn(Ptr)>,
-        context: Ptr,
-    ) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink11join_nativeENS0_8ByteViewES2_PKhRNS0_10StationBssEbbS4_jbPNS1_10JoinTargetE"]
     fn join_native(
         link: Ptr,
@@ -141,15 +132,20 @@ pub(super) const VIDEO: u8 = 2;
 pub(super) const VOICE: u8 = 3;
 
 pub(super) struct Traffic {
-    link: Ptr,
     transport: *mut crate::link_ffi::Transport,
+    events: *mut Events,
     pub queued: Cell<u32>,
     pub sent: Cell<u32>,
     pub received: Cell<u32>,
     pub last_sent_us: Cell<u64>,
 }
 
-unsafe extern "C" fn receive(context: Ptr, _: ByteView) {
+/// # Safety
+/// The session keeps any non-null traffic record alive through delivery.
+pub(crate) unsafe fn receive(context: Ptr) {
+    if context.is_null() {
+        return;
+    }
     // SAFETY: The session retains a stable traffic record until native
     // destruction. Only the single radio worker invokes these callbacks.
     let traffic = unsafe { &*context.cast::<Traffic>() };
@@ -164,7 +160,7 @@ unsafe extern "C" fn send_queued(context: Ptr) -> u8 {
         // SAFETY: ControlLink services this callback in its scan loop and
         // copies the packet synchronously. The native object is still live.
         let result = unsafe {
-            let station = pectin_link_station(traffic.link);
+            let station = (*traffic.events).phase;
             (*traffic.transport).send(station, &frame, BEST_EFFORT) as u8
         };
         if result == BLOCKED {
@@ -213,7 +209,7 @@ impl Link {
         // SAFETY: The new link owns its bus and host through destruction.
         unsafe { (*handles.transport).ready(0) };
         let traffic = Box::new(Traffic {
-            link: handles.link,
+            events: handles.events,
             transport: handles.transport,
             queued: Cell::new(0),
             sent: Cell::new(0),
@@ -280,7 +276,6 @@ impl Link {
     }
 
     pub fn connect(&self, queued: u32) {
-        extern "C" fn ignore(_: Ptr, _: ByteView) {}
         self.traffic.queued.set(queued);
         let link = self.handles.link;
         // SAFETY: The callbacks use only this session's pinned heap record.
@@ -288,15 +283,15 @@ impl Link {
         unsafe {
             if queued != 0 {
                 let context = core::ptr::from_ref(self.traffic.as_ref()).cast_mut().cast();
-                assert!(prepare_station(link, receive, None, None, context));
-                pectin_link_tx_ring(link, send_queued);
+                assert!(pectin_link_worker(link).prepare(context));
+                (*self.handles.events).service = Some(send_queued);
             } else {
-                assert!(prepare_station(link, ignore, None, None, null_mut()));
+                assert!(pectin_link_worker(link).prepare(null_mut()));
             }
         }
         assert!(self.join(None));
         // SAFETY: Same live link, queried synchronously after service.
-        assert!(self.service() && unsafe { pectin_link_station(link) } == 3);
+        assert!(self.service() && unsafe { (*self.handles.events).phase } == 3);
     }
 
     pub fn service(&self) -> bool {
@@ -337,7 +332,7 @@ impl Link {
     pub fn send(&self, packet: &[u8], category: u8) -> u8 {
         // SAFETY: The link copies the whole borrowed packet before return.
         unsafe {
-            let station = pectin_link_station(self.handles.link);
+            let station = (*self.handles.events).phase;
             (*self.handles.transport).send(station, packet, category) as u8
         }
     }

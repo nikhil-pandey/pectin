@@ -40,12 +40,13 @@ struct Handles {
     sdio::Dat1Interrupt *irq;
     StationBss *selected;
     LinkTransport *transport;
+    ControlLink::Events *events;
 };
 
-static_assert(sizeof(Handles) == 40 && alignof(Handles) == 8);
+static_assert(sizeof(Handles) == 48 && alignof(Handles) == 8);
 static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, link) == 8 &&
               offsetof(Handles, irq) == 16 && offsetof(Handles, selected) == 24);
-static_assert(offsetof(Handles, transport) == 32);
+static_assert(offsetof(Handles, transport) == 32 && offsetof(Handles, events) == 40);
 using Target = ControlLink::JoinTarget;
 static_assert(sizeof(Target) == 40 && alignof(Target) == 8);
 static_assert(offsetof(Target, channels) == 0 && offsetof(Target, channel_count) == 8 &&
@@ -67,19 +68,17 @@ static_assert(kEscanV2Bytes == 80 && kEscanEvent == 69 && kSetSsidEvent == 0 &&
 
 extern "C" Handles pectin_link_open() noexcept {
     auto *session = new Session;
-    return {session, &session->link, &session->irq, &session->selected, &session->link.transport};
+    return {session, &session->link, &session->irq, &session->selected, &session->link.transport, &session->link.state};
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 
-// These accessors are inline in the native class.
+// The worker accessor is inline in the native class.
 extern "C" LinkWorker pectin_link_worker(ControlLink *link) noexcept { return link->worker(); }
-extern "C" ControlLink::Station pectin_link_station(ControlLink *link) noexcept { return link->station(); }
-extern "C" void pectin_link_tx_ring(ControlLink *link, ControlLink::ServiceTxRing service) noexcept {
-    link->send_during_scans(service);
-}
-
 #ifndef PECTIN_RUST_WIFI
 // The reference profile binds the original constexpr functions directly.
+static_assert(sizeof(BdcFrame) == 24 && alignof(BdcFrame) == 8);
+static_assert(offsetof(BdcFrame, ethernet) == 0 && offsetof(BdcFrame, interface) == 16 && offsetof(BdcFrame, priority) == 17);
+extern "C" decltype(&parse_bdc) const pectin_link_bdc = parse_bdc;
 static_assert(sizeof(SdpcmHeader) == 8 && alignof(SdpcmHeader) == 2);
 static_assert(offsetof(SdpcmHeader, size) == 0 && offsetof(SdpcmHeader, channel) == 2);
 static_assert(offsetof(SdpcmHeader, offset) == 3 && offsetof(SdpcmHeader, credit) == 4);

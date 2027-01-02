@@ -704,7 +704,7 @@ bool start_firmware(NativeStation &station) noexcept {
     station.host.begin_firmware_probe();
     if (!start_radio(station.bus, station.firmware, station.descriptor, station.radio,
                      endpoint.address) ||
-        !station.radio.prepare_station(receive_frame, nullptr, on_roam_started, &station)) return false;
+        !pectin_wifi_link_prepare(station.radio.worker(), receive_frame, nullptr, on_roam_started, &station)) return false;
     station.radio.send_during_scans([](void *context) noexcept {
         return service_tx_ring(*static_cast<NativeStation *>(context));
     });

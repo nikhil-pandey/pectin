@@ -593,7 +593,8 @@ bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareD
         station->bus.identify(true)) {
         station->host.begin_firmware_probe();
         if (start_radio(station->bus, firmware, descriptor, station->link, station->mac) &&
-            station->link.prepare_station(input, input_sae, roam_started, station) && attach(*station, station->mac)) {
+            pectin_wifi_link_prepare(station->link.worker(), input, input_sae, roam_started, station) &&
+            attach(*station, station->mac)) {
             klog("[pectin:wifi] wifi-debug ready (BSD interface " WIFI_DEBUG_IFNAME ")\n");
             return true;
         }

@@ -87,7 +87,6 @@ impl Transport {
 
 impl Active<'_> {
     pub(super) fn receive(&mut self) -> Option<Header> {
-        let worker = self.0;
         let transport = self.transport();
         let header = transport.read_header()?;
         if header.size == 0 {
@@ -97,8 +96,7 @@ impl Active<'_> {
         let frame = unsafe { slice::from_raw_parts(transport.rx.cast::<u8>(), header.size.into()) };
         if header.channel != AGGREGATE {
             let body = frame.get(header.offset as usize..)?;
-            // SAFETY: The class receives only this frame's initialized body.
-            unsafe { (worker.dispatch)(worker.owner, body.into(), header.channel.into()) };
+            self.dispatch(body, header.channel);
             return Some(header);
         }
         // Unlike ordinary frames, aggregate descriptors begin immediately
@@ -144,8 +142,7 @@ impl Active<'_> {
             let part = buffer.get(start..end)?;
             let sub = profile::subframe(part)?;
             let body = part.get(sub.offset as usize..sub.size as usize)?;
-            // SAFETY: Dispatch borrows this subframe until it returns.
-            unsafe { (worker.dispatch)(worker.owner, body.into(), sub.channel.into()) };
+            self.dispatch(body, sub.channel);
             start = end;
         }
         Some(header)

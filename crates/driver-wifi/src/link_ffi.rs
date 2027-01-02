@@ -20,6 +20,8 @@ use core::mem::{MaybeUninit, offset_of};
 
 mod command;
 mod receive;
+mod station;
+pub(crate) use station::Events;
 
 const RX: usize = 2112;
 const TX: usize = 2560;
@@ -232,18 +234,19 @@ extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> b
 }
 
 /// Passed by value to a synchronous worker operation. The station still
-/// owns dispatch until its data and event handlers move into this crate.
+/// owns event delivery until its station transitions move into this crate.
 #[repr(C)]
 pub(crate) struct Worker {
     transport: *mut Transport,
     owner: *mut c_void,
-    dispatch: unsafe extern "C" fn(*mut c_void, ByteView, u32),
+    receive_event: unsafe extern "C" fn(*mut c_void, ByteView),
+    events: *mut Events,
 }
 
 const _: () = {
-    assert!(size_of::<Worker>() == 24 && align_of::<Worker>() == 8);
+    assert!(size_of::<Worker>() == 32 && align_of::<Worker>() == 8);
     assert!(offset_of!(Worker, transport) == 0 && offset_of!(Worker, owner) == 8);
-    assert!(offset_of!(Worker, dispatch) == 16);
+    assert!(offset_of!(Worker, receive_event) == 16 && offset_of!(Worker, events) == 24);
 };
 
 /// The worker has exclusive use of its controller except while dispatching
@@ -252,9 +255,15 @@ struct Active<'a>(&'a Worker);
 
 impl Active<'_> {
     fn transport(&mut self) -> &mut Transport {
-        // SAFETY: Both native entry points require a live, exclusive worker
+        // SAFETY: All native entry points require a live, exclusive worker
         // for the operation. The result borrows self to prevent dispatch.
         unsafe { &mut *self.0.transport }
+    }
+
+    fn events(&mut self) -> &mut Events {
+        // SAFETY: Worker borrows its class's initialized callback state
+        // exclusively. This reference cannot span a synchronous dispatch.
+        unsafe { &mut *self.0.events }
     }
 
     fn poll(&mut self) -> Option<u32> {

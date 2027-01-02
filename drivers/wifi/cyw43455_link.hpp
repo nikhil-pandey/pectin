@@ -50,17 +50,7 @@ static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
 extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
 
-class ControlLink;
-struct LinkWorker {
-    LinkTransport *transport;
-    ControlLink *owner;
-    void (*dispatch)(ControlLink *, ByteView, unsigned) noexcept;
-};
-
-static_assert(sizeof(LinkWorker) == 24 && alignof(LinkWorker) == 8);
-static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, owner) == 8);
-static_assert(offsetof(LinkWorker, dispatch) == 16);
-extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
+struct LinkWorker;
 
 class ControlLink {
 public:
@@ -98,10 +88,35 @@ public:
         bool received;
         uint32_t firmware_status;
     };
+    struct ScanState {
+        ScanReport report{};
+        void *context{};
+        uint16_t id = 0x1233;
+        bool pending{};
+        uint32_t status{}, reports{}, invalid{};
+        int16_t strongest_rssi = -128;
+        uint16_t strongest_chanspec{};
+    };
+    struct Events {
+#if defined(PECTIN_WIFI_NATIVE_RUNTIME)
+        ReceiveData input{};
+#else
+        // The hosted worker delivers directly to its Rust traffic record.
+        bool input{};
+#endif
+        ExternalAuth auth{};
+        RoamStarted roam{};
+        ServiceTxRing service{};
+        void *context{};
+        Station phase = Station::Idle;
+        bool sae{};
+        unsigned sae_logs{};
+        ScanState scan{};
+    };
+    Events state{};
     ByteView read_chanspecs(uint8_t *data, uint32_t capacity) noexcept;
     bool read_channel_info(uint16_t chanspec, uint32_t &info) noexcept;
-    bool prepare_station(ReceiveData receive, ExternalAuth auth, RoamStarted roam, void *context) noexcept;
-    void send_during_scans(ServiceTxRing service) noexcept { service_tx_ring_ = service; }
+    void send_during_scans(ServiceTxRing service) noexcept { state.service = service; }
     bool join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae) noexcept;
     bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
                      bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
@@ -115,7 +130,7 @@ public:
     bool clear_keys() noexcept;
     bool authorize() noexcept;
     bool confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept;
-    const uint8_t *eapol_peer() const noexcept { return station_ == Station::Roaming ? roam_peer_ : bssid_; }
+    const uint8_t *eapol_peer() const noexcept { return state.phase == Station::Roaming ? roam_peer_ : bssid_; }
     const uint8_t *bssid() const noexcept { return bssid_; }
     unsigned association_generation() const noexcept { return association_generation_; }
     bool fw_supplicant() const noexcept { return fw_supplicant_; }
@@ -134,9 +149,9 @@ public:
     bool set_radio_power(bool on) noexcept;
     void log_current_peer() noexcept;
     bool disconnect() noexcept;
-    LinkWorker worker() noexcept { return {&transport, this, dispatch}; }
+    LinkWorker worker() noexcept;
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
-    Station station() const noexcept { return station_; }
+    Station station() const noexcept { return state.phase; }
     bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
         return exchange(command, command == kSetIovar, name, data, bytes, allow_short);
     }
@@ -150,48 +165,62 @@ public:
 private:
     bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                   uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
-    static void dispatch(ControlLink *, ByteView body, unsigned channel) noexcept;
-    void receive_event(ByteView body) noexcept;
+    static void receive_event(ControlLink *, ByteView body) noexcept;
     Backplane &bus_;
     bool enable_sae_events() noexcept;
     void log_sae_configuration() noexcept;
     bool station_iovar(const char *name, uint32_t value) noexcept;
     bool read_bssid(uint8_t *current) noexcept;
     void station_event(const FirmwareEvent &event) noexcept;
-    ReceiveData input_ = nullptr;
-    ExternalAuth external_auth_ = nullptr;
-    RoamStarted roam_started_ = nullptr;
-    ServiceTxRing service_tx_ring_ = nullptr;
-    void *input_context_ = nullptr;
-    Station station_ = Station::Idle;
     uint8_t bssid_[6]{};
     uint8_t roam_peer_[6]{};
     unsigned association_generation_ = 0;
-    bool sae_ = false, sae_started_ = false;
+    bool sae_started_ = false;
     bool open_ = false, fw_supplicant_ = false;
     uint8_t assoc_rsn_[kRsnIeMax]{};
     size_t assoc_rsn_len_ = 0;
     uint32_t last_join_fail_step_ = 0;
     uint16_t last_disconnect_reason_ = 0;
     bool last_disconnect_deauth_ = true;
-    unsigned sae_event_logs_ = 0;
     uint8_t station_ssid_[32];
     unsigned station_ssid_bytes_ = 0;
     uint32_t mgmt_id_ = 0;
     bool pairwise_key_ = false;
     bool nrate_refused_ = false;
     uint8_t group_keys_ = 0;
-    ScanReport scan_report_ = nullptr;
-    void *scan_context_ = nullptr;
-    uint16_t scan_id_ = 0x1233;
-    bool scan_pending_ = false;
-    uint32_t scan_status_ = 0;
-    unsigned scan_reports_ = 0;
-    unsigned scan_invalid_ = 0;
-    int16_t strongest_rssi_ = -128;
-    uint16_t strongest_chanspec_ = 0;
-
 };
+
+struct LinkWorker {
+    LinkTransport *transport;
+    ControlLink *owner;
+    void (*receive_event)(ControlLink *, ByteView) noexcept;
+    ControlLink::Events *events;
+};
+
+inline LinkWorker ControlLink::worker() noexcept { return {&transport, this, receive_event, &state}; }
+
+static_assert(sizeof(LinkWorker) == 32 && alignof(LinkWorker) == 8);
+static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, owner) == 8);
+static_assert(offsetof(LinkWorker, receive_event) == 16 && offsetof(LinkWorker, events) == 24);
+static_assert(sizeof(ControlLink::Events) == 88 && alignof(ControlLink::Events) == 8);
+static_assert(offsetof(ControlLink::Events, input) == 0 && offsetof(ControlLink::Events, auth) == 8);
+static_assert(offsetof(ControlLink::Events, roam) == 16 && offsetof(ControlLink::Events, service) == 24);
+static_assert(offsetof(ControlLink::Events, context) == 32 && offsetof(ControlLink::Events, phase) == 40);
+static_assert(offsetof(ControlLink::Events, sae) == 41 && offsetof(ControlLink::Events, sae_logs) == 44);
+static_assert(offsetof(ControlLink::Events, scan) == 48);
+static_assert(sizeof(ControlLink::ScanState) == 40 && alignof(ControlLink::ScanState) == 8);
+static_assert(offsetof(ControlLink::ScanState, report) == 0 && offsetof(ControlLink::ScanState, context) == 8);
+static_assert(offsetof(ControlLink::ScanState, id) == 16 && offsetof(ControlLink::ScanState, pending) == 18);
+static_assert(offsetof(ControlLink::ScanState, status) == 20 && offsetof(ControlLink::ScanState, reports) == 24);
+static_assert(offsetof(ControlLink::ScanState, invalid) == 28 && offsetof(ControlLink::ScanState, strongest_rssi) == 32);
+static_assert(offsetof(ControlLink::ScanState, strongest_chanspec) == 34);
+static_assert(kGetIovar == 262 && kSetIovar == 263 && kSetSsidEvent == 0 && kDeauthEvent == 5);
+static_assert(kDeauthIndEvent == 6 && kDisassocIndEvent == 12 && kLinkEvent == 16 && kRoamEvent == 19);
+static_assert(kSdpcmDataChannel == 2 && kSdpcmEventChannel == 1 && unsigned(ControlLink::Station::Failed) == 5);
+static_assert(kPskSupEvent == 46 && unsigned(ControlLink::Station::Idle) == 0);
+extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData, ControlLink::ExternalAuth,
+                                         ControlLink::RoamStarted, void *) noexcept;
 
 static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&
               unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);

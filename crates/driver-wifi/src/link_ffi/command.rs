@@ -204,3 +204,41 @@ unsafe extern "C" fn pectin_wifi_link_exchange(
     };
     Active(&worker).exchange(&command, &buffers)
 }
+
+impl Active<'_> {
+    pub(super) fn get(&mut self, name: &CStr, output: &mut [u8]) -> bool {
+        let command = Command {
+            code: 262,
+            name: Some(name),
+            set: false,
+            bytes: output.len(),
+            allow_short: false,
+        };
+        let buffers = Buffers {
+            input: ByteView::new(core::ptr::null(), 0),
+            output: output.as_mut_ptr().cast(),
+            read_bytes: core::ptr::null_mut(),
+        };
+        command.fits(0) && self.exchange(&command, &buffers)
+    }
+
+    pub(super) fn set(&mut self, code: u32, name: Option<&CStr>, input: &[u8]) -> bool {
+        let command = Command {
+            code,
+            name,
+            set: true,
+            bytes: input.len(),
+            allow_short: false,
+        };
+        let buffers = Buffers {
+            input: input.into(),
+            output: core::ptr::null_mut(),
+            read_bytes: core::ptr::null_mut(),
+        };
+        command.fits(0) && self.exchange(&command, &buffers)
+    }
+
+    pub(super) fn iovar(&mut self, name: &CStr, input: &[u8]) -> bool {
+        self.set(263, Some(name), input)
+    }
+}

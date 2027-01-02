@@ -52,9 +52,9 @@ impl From<&[u8]> for ByteView {
 
 #[repr(C)]
 pub struct BdcFrame {
-    ethernet: ByteView,
-    interface: u8,
-    priority: u8,
+    pub(crate) ethernet: ByteView,
+    pub(crate) interface: u8,
+    pub(crate) priority: u8,
 }
 
 #[repr(C)]
