@@ -38,6 +38,7 @@ pub(crate) struct Transport {
     flow: Flow,
     request: u16,
     firmware_status: u32,
+    nrate_refused: bool,
 }
 
 const _: () = {
@@ -47,6 +48,7 @@ const _: () = {
     assert!(offset_of!(Transport, glom) == 32 && offset_of!(Transport, mailbox) == 40);
     assert!(offset_of!(Transport, flow) == 48);
     assert!(offset_of!(Transport, request) == 52 && offset_of!(Transport, firmware_status) == 56);
+    assert!(offset_of!(Transport, nrate_refused) == 60);
     assert!(size_of::<Flow>() == 3 && align_of::<Flow>() == 1);
     assert!(offset_of!(Flow, sequence) == 0 && offset_of!(Flow, credit) == 1);
     assert!(offset_of!(Flow, priority) == 2);

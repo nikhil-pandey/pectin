@@ -11,8 +11,10 @@ const MHZ20: u16 = 0x02;
 const MHZ40: u16 = 0x04;
 const GHZ2: u16 = 0x08;
 const GHZ5: u16 = 0x10;
-const ACTIVE: u16 = 0x80;
-const DFS: u16 = 0x100;
+#[cfg(any(test, target_os = "none"))]
+pub(crate) const ACTIVE: u16 = 0x80;
+#[cfg(any(test, target_os = "none"))]
+pub(crate) const DFS: u16 = 0x100;
 const EXTENSION_ABOVE: u16 = 0x200;
 const MHZ80: u16 = 0x400;
 
@@ -28,6 +30,7 @@ pub const BEACON_HEADER: usize = 0x44;
 pub const BEACON_IE_MAX: usize = 2048;
 
 #[repr(C)]
+#[derive(Clone, Copy)]
 pub struct FirmwareChannel {
     pub chanspec: u16,
     pub flags: u16,
@@ -94,6 +97,7 @@ fn scan_channel(chanspec: u16) -> u16 {
     primary_scan_chanspec(primary_channel(chanspec), band.into())
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn wide_channel_flag(spec: u32) -> u16 {
     match (spec >> 11) & 7 {
         3 if spec & 0x700 != 0 => MHZ40,
@@ -104,6 +108,7 @@ pub fn wide_channel_flag(spec: u32) -> u16 {
 }
 
 // The firmware list may put wider channels before the corresponding primary.
+#[cfg(any(test, target_os = "none"))]
 pub fn parse_channels(wire: &[u8], out: &mut Inventory) -> bool {
     out.count = 0;
     let Some((count, records)) = wire.split_first_chunk::<4>() else {
@@ -155,6 +160,7 @@ pub fn parse_channels(wire: &[u8], out: &mut Inventory) -> bool {
     out.count != 0
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn firmware_scan_flags(mut flags: u16, info: u32) -> u16 {
     const VALID: u32 = 3; // per_chan_info hardware and software validity
     const RADAR: u32 = 1 << 3;
@@ -171,6 +177,7 @@ pub fn firmware_scan_flags(mut flags: u16, info: u32) -> u16 {
     flags
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn firmware_country(data: &[u8]) -> Option<[u8; 4]> {
     let &[a, b, c, end] = data.first_chunk()?;
     let valid = |byte: u8| byte.is_ascii_uppercase() || byte.is_ascii_digit();

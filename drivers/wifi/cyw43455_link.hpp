@@ -6,7 +6,7 @@
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
-namespace native { struct WclJoinPlan; }
+namespace native { struct WclJoinPlan; struct FirmwareScanChannels; }
 
 // The worker owns both SDIO records and all three buffers through
 // destruction. A restart reconstructs the link after its backplane.
@@ -27,6 +27,7 @@ struct LinkTransport {
     LinkFlow flow{};
     uint16_t request{};
     uint32_t firmware_status{};
+    bool nrate_refused{};
 };
 
 static_assert(kSdpcmRxMaximum == 2048 && kSdpcmGlomFrames == 64);
@@ -43,6 +44,7 @@ static_assert(offsetof(LinkMailbox, drain) == 5 && offsetof(LinkMailbox, halted)
 static_assert(offsetof(LinkTransport, flow) == 48 && sizeof(LinkFlow) == 3 && alignof(LinkFlow) == 1);
 static_assert(offsetof(LinkFlow, sequence) == 0 && offsetof(LinkFlow, credit) == 1 && offsetof(LinkFlow, priority) == 2);
 static_assert(offsetof(LinkTransport, request) == 52 && offsetof(LinkTransport, firmware_status) == 56);
+static_assert(offsetof(LinkTransport, nrate_refused) == 60);
 static_assert(kSdpcmHeader == 12 && kBcdcHeader == 16 && kControlPayloadMax == 2048);
 static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
 static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
@@ -123,14 +125,11 @@ public:
         Association association;
     };
     Events state{};
-    ByteView read_chanspecs(uint8_t *data, uint32_t capacity) noexcept;
-    bool read_channel_info(uint16_t chanspec, uint32_t &info) noexcept;
     void send_during_scans(ServiceTxRing service) noexcept { state.service = service; }
     bool join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae) noexcept;
     bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
                      bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
                      JoinTarget *target = nullptr) noexcept;
-    bool set_cur_etheraddr(const uint8_t mac[6]) noexcept;
     bool set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noexcept;
     bool send_sae(ByteView frame, const StationBss &bss) noexcept;
     bool finish_sae(const uint8_t *pmkid) noexcept;
@@ -149,16 +148,6 @@ public:
     uint32_t last_join_fail_step() const noexcept { return last_join_fail_step_; }
     uint16_t last_disconnect_reason() const noexcept { return state.association.reason; }
     bool last_disconnect_deauth() const noexcept { return state.association.deauth; }
-    bool read_rssi(int16_t &dbm) noexcept;
-    // The firmware still holds the association, so it received a beacon within its beacon timeout.
-    bool confirms_peer() noexcept;
-    bool read_noise(int16_t &dbm) noexcept;
-    bool read_rate(uint32_t &mbps) noexcept;
-    bool read_nrate(uint32_t &word) noexcept;
-    bool read_chanspec(uint16_t &chanspec) noexcept;
-    bool set_country(const char country[3]) noexcept;
-    bool set_radio_power(bool on) noexcept;
-    void log_current_peer() noexcept;
     bool disconnect() noexcept;
     LinkWorker worker() noexcept;
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
@@ -173,12 +162,10 @@ private:
     bool enable_sae_events() noexcept;
     void log_sae_configuration() noexcept;
     bool station_iovar(const char *name, uint32_t value) noexcept;
-    bool read_bssid(uint8_t *current) noexcept;
     uint8_t assoc_rsn_[kRsnIeMax]{};
     size_t assoc_rsn_len_ = 0;
     uint32_t last_join_fail_step_ = 0;
     bool pairwise_key_ = false;
-    bool nrate_refused_ = false;
     uint8_t group_keys_ = 0;
 };
 
@@ -224,6 +211,19 @@ static_assert(offsetof(ControlLink::ScanCompletion, firmware_status) == 4);
 extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::ScanReport, void *,
                                       ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_read_rssi(LinkWorker, int16_t *dbm) noexcept;
+extern "C" bool pectin_wifi_link_read_noise(LinkWorker, int16_t *dbm) noexcept;
+extern "C" bool pectin_wifi_link_read_rate(LinkWorker, uint32_t *mbps) noexcept;
+extern "C" bool pectin_wifi_link_read_nrate(LinkWorker, uint32_t *word) noexcept;
+extern "C" bool pectin_wifi_link_read_chanspec(LinkWorker, uint16_t *chanspec) noexcept;
+extern "C" bool pectin_wifi_link_read_bssid(LinkWorker, uint8_t *current) noexcept;
+// The firmware still holds the association, so it received a beacon within its beacon timeout.
+extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
+extern "C" void pectin_wifi_link_log_current_peer(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_set_country(LinkWorker, const char *country) noexcept;
+extern "C" bool pectin_wifi_link_set_cur_etheraddr(LinkWorker, const uint8_t *mac) noexcept;
+extern "C" bool pectin_wifi_link_set_radio_power(LinkWorker, bool on) noexcept;
+extern "C" void pectin_wifi_link_channels(LinkWorker, native::FirmwareScanChannels *) noexcept;
 extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData, ControlLink::ExternalAuth,
                                          ControlLink::RoamStarted, void *) noexcept;
 

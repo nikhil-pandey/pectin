@@ -207,19 +207,34 @@ unsafe extern "C" fn pectin_wifi_link_exchange(
 
 impl Active<'_> {
     pub(super) fn get(&mut self, name: &CStr, output: &mut [u8]) -> bool {
+        self.query(262, Some(name), output, false, &[]).is_some()
+    }
+
+    pub(super) fn query(
+        &mut self,
+        code: u32,
+        name: Option<&CStr>,
+        output: &mut [u8],
+        allow_short: bool,
+        selector: &[u8],
+    ) -> Option<usize> {
         let command = Command {
-            code: 262,
-            name: Some(name),
+            code,
+            name,
             set: false,
             bytes: output.len(),
-            allow_short: false,
+            allow_short,
         };
+        let mut count = 0;
         let buffers = Buffers {
-            input: ByteView::new(core::ptr::null(), 0),
+            input: selector.into(),
             output: output.as_mut_ptr().cast(),
-            read_bytes: core::ptr::null_mut(),
+            read_bytes: &mut count,
         };
-        command.fits(0) && self.exchange(&command, &buffers)
+        if !command.fits(selector.len()) || !self.exchange(&command, &buffers) {
+            return None;
+        }
+        Some(count as usize)
     }
 
     pub(super) fn set(&mut self, code: u32, name: Option<&CStr>, input: &[u8]) -> bool {

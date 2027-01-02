@@ -11,15 +11,12 @@ inline constexpr unsigned kSupportedChannelMax = (kChannelIncludeFlagsOffset - 8
 inline constexpr size_t kChannelExcludeFlagsOffset = 0x12cc;
 inline constexpr size_t kChannelCountryRequestedOffset = 0x12d1;
 inline constexpr size_t kChannelCountryOffset = 0x12d2;
-inline constexpr uint16_t kChannel20Mhz = 0x02, kChannel2Ghz = 0x08, kChannel5Ghz = 0x10;
-inline constexpr uint16_t kChannelActive = 0x80, kChannelDfs = 0x100;
-inline constexpr uint16_t kChannel40Mhz = 0x04, kChannelExtensionAbove = 0x200, kChannel80Mhz = 0x400;
 inline constexpr unsigned kFirmwareScanChannelMax = 14 + (196 - 34 + 1);
 
 struct FirmwareScanChannel {
     uint16_t chanspec;
     uint16_t flags;
-    uint16_t widths; // Wider channels: kChannel40Mhz (extension below), kChannelExtensionAbove, kChannel80Mhz.
+    uint16_t widths; // Wider channel flags from the firmware inventory in apple.rs.
 };
 
 struct FirmwareScanChannels {
@@ -43,27 +40,12 @@ static_assert(kSupportedChannelBytes == 0x12d8 && kChannelIncludeFlagsOffset == 
 
 extern "C" {
 unsigned pectin_wifi_wcl_primary_channel(uint16_t) noexcept;
-bool pectin_wifi_parse_firmware_scan_channels(ByteView, FirmwareScanChannels *) noexcept;
-uint16_t pectin_wifi_firmware_scan_flags(uint16_t, uint32_t) noexcept;
-bool pectin_wifi_read_firmware_country(ByteView, char *) noexcept;
 bool pectin_wifi_channel_country_matches(const char *, const uint8_t *) noexcept;
 unsigned pectin_wifi_write_supported_channels(const FirmwareScanChannels *, uint32_t, uint32_t, uint8_t *) noexcept;
 }
 
 inline unsigned wcl_primary_channel(uint16_t chanspec) noexcept {
     return pectin_wifi_wcl_primary_channel(chanspec);
-}
-
-inline bool parse_firmware_scan_channels(ByteView wire, FirmwareScanChannels &channels) noexcept {
-    return pectin_wifi_parse_firmware_scan_channels(wire, &channels);
-}
-
-inline uint16_t firmware_scan_flags(uint16_t flags, uint32_t info) noexcept {
-    return pectin_wifi_firmware_scan_flags(flags, info);
-}
-
-inline bool read_firmware_country(ByteView country, char (&code)[4]) noexcept {
-    return pectin_wifi_read_firmware_country(country, code);
 }
 
 inline bool channel_country_matches(const FirmwareScanChannels &channels, const uint8_t *data) noexcept {

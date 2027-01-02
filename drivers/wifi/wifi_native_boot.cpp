@@ -61,36 +61,6 @@ struct ScanDelivery {
     unsigned reported;
 };
 
-[[gnu::cold, clang::minsize]] void read_firmware_channels(ControlLink &radio, FirmwareScanChannels &channels) noexcept {
-    uint8_t country[12];
-    if (radio.iovar(kGetIovar, "country", country, sizeof(country)))
-        (void)read_firmware_country({country, sizeof(country)}, channels.country);
-
-    uint8_t data[1536]; // BRCMF_DCMD_MEDLEN for firmware chanspec lists.
-    if (!parse_firmware_scan_channels(radio.read_chanspecs(data, sizeof(data)), channels)) {
-        klog("[pectin:wifi] native firmware channel list unavailable\n");
-        return;
-    }
-    unsigned kept = 0, active = 0, dfs = 0;
-    for (unsigned index = 0; index < channels.count; ++index) {
-        auto channel = channels.entries[index];
-        uint32_t info = 0;
-        if (!radio.read_channel_info(channel.chanspec, info)) {
-            klog("[pectin:wifi] native per_chan_info failed chanspec=%04x\n", channel.chanspec);
-            channels.count = 0;
-            return;
-        }
-        channel.flags = firmware_scan_flags(channel.flags, info);
-        if (!channel.flags) continue;
-        channels.entries[kept++] = channel;
-        active += (channel.flags & kChannelActive) != 0;
-        dfs += (channel.flags & kChannelDfs) != 0;
-    }
-    channels.count = kept;
-    klog("[pectin:wifi] native firmware channels count=%u active=%u dfs=%u country=%s\n",
-         kept, active, dfs, channels.country);
-}
-
 bool matches_scan(const ScanDelivery &delivery, const ScanBss &bss) noexcept {
     const auto &request = delivery.request;
     return pectin_wifi_matches_scan(request.bssid, request.ssids, &delivery.target, &bss);
@@ -364,7 +334,7 @@ void service_power(NativeStation &station) noexcept {
     kpi_IOLockUnlock(endpoint.lock);
     bool ok = true;
     if (pending) {
-        ok = station.radio.set_radio_power(target);
+        ok = pectin_wifi_link_set_radio_power(station.radio.worker(), target);
         klog("[pectin:wifi] native radio power=%u ok=%u\n", target, ok);
     }
     // When the interface attaches after airportd has started, airportd refuses to auto-join until it hears that
@@ -384,12 +354,12 @@ void service_country(NativeStation &station) noexcept {
     }
     kpi_IOLockUnlock(endpoint.lock);
     if (!pending) return;
-    const bool ok = station.radio.set_country(cc);
+    const bool ok = pectin_wifi_link_set_country(station.radio.worker(), cc);
     klog("[pectin:wifi] country %s ok=%u\n", cc, ok);
     if (!ok) return;
     FirmwareScanChannels updated;
     mem_zero(&updated, sizeof(updated));
-    read_firmware_channels(station.radio, updated);
+    pectin_wifi_link_channels(station.radio.worker(), &updated);
     if (!updated.count) return;
     kpi_IOLockLock(endpoint.lock);
     mem_copy(&endpoint.channels, &updated, sizeof(updated));
@@ -409,7 +379,7 @@ void service_mac_address(NativeStation &station) noexcept {
     }
     kpi_IOLockUnlock(endpoint.lock);
     if (!pending) return;
-    if (station.radio.set_cur_etheraddr(mac)) {
+    if (pectin_wifi_link_set_cur_etheraddr(station.radio.worker(), mac)) {
         kpi_IOLockLock(endpoint.lock);
         mem_copy(endpoint.radio_address, mac, sizeof(mac));
         kpi_IOLockUnlock(endpoint.lock);
@@ -489,7 +459,7 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
 
     const auto assoc_rsn = station.radio.last_assoc_rsn();
     int16_t live_noise = 0;
-    const bool got_noise = station.radio.read_noise(live_noise);
+    const bool got_noise = pectin_wifi_link_read_noise(station.radio.worker(), &live_noise);
     kpi_IOLockLock(endpoint.lock);
     if (got_noise) endpoint.cached_noise = live_noise;
     const int16_t noise = endpoint.cached_noise;
@@ -532,7 +502,7 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
     if (cur == ControlLink::Station::Associated) {
         if (station.wpa2.armed) confirm_assoc_rsn(station);
         int16_t noise = 0;
-        const bool got_noise = station.radio.read_noise(noise);
+        const bool got_noise = pectin_wifi_link_read_noise(station.radio.worker(), &noise);
         const bool host_rsn = !station.radio.fw_supplicant();
         kpi_IOLockLock(endpoint.lock);
         if (got_noise) endpoint.cached_noise = noise;
@@ -549,14 +519,14 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         station.join_retries = 0;
         int16_t rssi = 0, noise = 0;
         uint32_t rate = 0;
-        const bool got_rssi = station.radio.read_rssi(rssi);
-        const bool got_noise = station.radio.read_noise(noise);
-        const bool got_rate = station.radio.read_rate(rate);
+        const bool got_rssi = pectin_wifi_link_read_rssi(station.radio.worker(), &rssi);
+        const bool got_noise = pectin_wifi_link_read_noise(station.radio.worker(), &noise);
+        const bool got_rate = pectin_wifi_link_read_rate(station.radio.worker(), &rate);
         // The router's channel can be wider than the one both sides agreed on.
         uint16_t chanspec = 0;
         uint32_t nrate = 0;
-        const bool got_nrate = station.radio.read_nrate(nrate);
-        const bool got_channel = station.radio.read_chanspec(chanspec) && wcl_primary_channel(chanspec);
+        const bool got_nrate = pectin_wifi_link_read_nrate(station.radio.worker(), &nrate);
+        const bool got_channel = pectin_wifi_link_read_chanspec(station.radio.worker(), &chanspec) && wcl_primary_channel(chanspec);
         klog("[pectin:wifi] connected on channel %u (chanspec=%04x router=%04x rate=%u nrate=%08x country=%s)\n",
              wcl_primary_channel(chanspec), chanspec, endpoint.active_bss.chanspec, rate, nrate,
              endpoint.channels.country);
@@ -685,7 +655,7 @@ ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
 
 void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) noexcept {
     constexpr uint64_t interval_us = 5000000;
-    if (now - station.reported_us < interval_us || !station.radio.confirms_peer()) return;
+    if (now - station.reported_us < interval_us || !pectin_wifi_link_confirms_peer(station.radio.worker())) return;
     auto &endpoint = station.endpoint;
     kpi_IOLockLock(endpoint.lock);
     const int16_t noise = endpoint.cached_noise;
@@ -710,7 +680,7 @@ bool start_firmware(NativeStation &station) noexcept {
     });
     FirmwareScanChannels channels;
     mem_zero(&channels, sizeof(channels));
-    read_firmware_channels(station.radio, channels);
+    pectin_wifi_link_channels(station.radio.worker(), &channels);
     kpi_IOLockLock(endpoint.lock);
     mem_copy(endpoint.radio_address, endpoint.address, sizeof(endpoint.radio_address));
     mem_copy(&endpoint.channels, &channels, sizeof(channels));
@@ -851,10 +821,10 @@ void worker(void *context) noexcept {
                 last_telemetry_us = now;
                 int16_t rssi = 0, noise = 0;
                 uint32_t rate = 0, nrate = 0;
-                const bool got_rssi = station->radio.read_rssi(rssi);
-                const bool got_noise = station->radio.read_noise(noise);
-                const bool got_rate = station->radio.read_rate(rate);
-                const bool got_nrate = station->radio.read_nrate(nrate);
+                const bool got_rssi = pectin_wifi_link_read_rssi(station->radio.worker(), &rssi);
+                const bool got_noise = pectin_wifi_link_read_noise(station->radio.worker(), &noise);
+                const bool got_rate = pectin_wifi_link_read_rate(station->radio.worker(), &rate);
+                const bool got_nrate = pectin_wifi_link_read_nrate(station->radio.worker(), &nrate);
                 if (got_rssi || got_noise || got_rate || got_nrate) {
                     kpi_IOLockLock(station->endpoint.lock);
                     if (got_rssi) station->endpoint.cached_rssi = rssi;
@@ -906,7 +876,7 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
         klog("[pectin:wifi] native WCL scan requested type=%u private=%u active=%u channels=%u ssids=%u\n",
              request.scan_type, request.private_address, target.active, target.channel_count, target.ssid_count);
         int16_t live_noise = 0;
-        if (station.radio->read_noise(live_noise)) {
+        if (pectin_wifi_link_read_noise(station.radio->worker(), &live_noise)) {
             kpi_IOLockLock(station.lock);
             station.cached_noise = live_noise;
             kpi_IOLockUnlock(station.lock);
@@ -933,7 +903,7 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
         ControlLink::ScanCompletion completion{};
         const auto interrupt = dat1 ? dat1->view() : sdio::Dat1View{};
         const bool ok = pectin_wifi_link_scan(station.radio->worker(), interrupt, report, &delivery, &completion, &target);
-        if (station.radio->read_noise(live_noise)) {
+        if (pectin_wifi_link_read_noise(station.radio->worker(), &live_noise)) {
             kpi_IOLockLock(station.lock);
             station.cached_noise = live_noise;
             kpi_IOLockUnlock(station.lock);
@@ -978,7 +948,7 @@ bool start_native_station(bool is_d0, const MmioRegion &firmware,
     station->descriptor = descriptor;
     if (station->endpoint.lock && station->host.initialize(is_d0) && start_firmware(*station)) {
         int16_t noise = 0;
-        if (station->radio.read_noise(noise)) station->endpoint.cached_noise = noise;
+        if (pectin_wifi_link_read_noise(station->radio.worker(), &noise)) station->endpoint.cached_noise = noise;
         station->endpoint.radio_up = true;
         if (kpi_IOCreateThread(worker, station)) return true;
     }

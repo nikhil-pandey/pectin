@@ -6,6 +6,9 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
 mod events;
+mod metrics;
+#[cfg(target_os = "none")]
+mod settings;
 
 type Context = *mut c_void;
 #[cfg(target_os = "none")]

@@ -53,10 +53,6 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_link_open() -> Handles;
     fn pectin_link_close(session: Ptr);
-    #[link_name = "_ZN6pectin4wifi11ControlLink10read_noiseERs"]
-    fn read_noise(link: Ptr, value: *mut i16) -> bool;
-    #[link_name = "_ZN6pectin4wifi11ControlLink9read_rssiERs"]
-    fn read_rssi(link: Ptr, value: *mut i16) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink11join_nativeENS0_8ByteViewES2_PKhRNS0_10StationBssEbbS4_jbPNS1_10JoinTargetE"]
     fn join_native(
         link: Ptr,
@@ -305,12 +301,12 @@ impl Link {
 
     pub fn read_noise(&self) -> bool {
         // SAFETY: The native session owns the link and the output is local.
-        unsafe { read_noise(self.handles.link, &mut 0) }
+        unsafe { self.handles.worker.read_noise() }.is_some()
     }
 
     pub fn read_rssi(&self) {
         // SAFETY: The native session owns the link and the output is local.
-        unsafe { read_rssi(self.handles.link, &mut 0) };
+        let _ = unsafe { self.handles.worker.read_rssi() };
     }
 
     pub fn send(&self, packet: &[u8], category: u8) -> u8 {

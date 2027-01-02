@@ -106,21 +106,6 @@ bool ControlLink::station_iovar(const char *name, uint32_t value) noexcept {
     return iovar(kSetIovar, name, payload, sizeof(payload));
 }
 
-ByteView ControlLink::read_chanspecs(uint8_t *data, uint32_t capacity) noexcept {
-    uint32_t received = 0;
-    if (!exchange(kGetIovar, false, "chanspecs", data, capacity, true, {}, &received)) return {};
-    return {data, received};
-}
-
-bool ControlLink::read_channel_info(uint16_t chanspec, uint32_t &info) noexcept {
-    uint8_t value[4];
-    store_le32(value, chanspec);
-    if (!exchange(kGetIovar, false, "per_chan_info", value, sizeof(value), false, {value, sizeof(value)}))
-        return false;
-    info = load_le32(value);
-    return true;
-}
-
 bool ControlLink::enable_sae_events() noexcept {
     uint8_t legacy[16]{};
     if (!iovar(kGetIovar, "event_msgs", legacy, sizeof(legacy))) return false;
@@ -165,16 +150,6 @@ void ControlLink::log_sae_configuration() noexcept {
     }
     klog("[pectin:wifi] SAE configuration (cap_read=%u external=%u read_mask=%u auth=%u wpa_auth=%x mfp=%u)\n",
          read, external_sae, read_fields, values[0], values[1], values[2]);
-}
-
-bool ControlLink::set_cur_etheraddr(const uint8_t mac[6]) noexcept {
-    if (!mac || !unicast_bssid(mac)) return false;
-    uint8_t addr[6];
-    mem_copy(addr, mac, sizeof(addr));
-    const bool ok = iovar(kSetIovar, "cur_etheraddr", addr, sizeof(addr));
-    klog("[pectin:wifi] cur_etheraddr=%012llx ok=%u\n",
-         static_cast<unsigned long long>(mac_number(mac)), ok);
-    return ok;
 }
 
 bool ControlLink::set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noexcept {
@@ -322,106 +297,10 @@ bool ControlLink::authorize() noexcept {
     return true;
 }
 
-bool ControlLink::read_rssi(int16_t &dbm) noexcept {
-    uint8_t scb[12]{};
-    if ((state.phase != Station::Connected && state.phase != Station::Associated) ||
-        !exchange(127, false, nullptr, scb, sizeof(scb), true)) return false;
-    const auto value = static_cast<int32_t>(load_le32(scb));
-    if (value >= 0 || value < -127) return false;
-    dbm = static_cast<int16_t>(value);
-    return true;
-}
-
-bool ControlLink::read_noise(int16_t &dbm) noexcept {
-    constexpr uint32_t kWlcGetPhyNoise = 135;
-    uint8_t raw[4]{};
-    if (!exchange(kWlcGetPhyNoise, false, nullptr, raw, sizeof(raw), true)) return false;
-    const auto value = static_cast<int32_t>(load_le32(raw));
-    if (value >= 0 || value < -127) return false;
-    dbm = static_cast<int16_t>(value);
-    return true;
-}
-
-bool ControlLink::read_rate(uint32_t &mbps) noexcept {
-    constexpr uint32_t kWlcGetRate = 12;
-    uint8_t raw[4]{};
-    if ((state.phase != Station::Connected && state.phase != Station::Associated) ||
-        !exchange(kWlcGetRate, false, nullptr, raw, sizeof(raw), true)) return false;
-    const uint32_t half_mbps = load_le32(raw);
-    if (!half_mbps) return false;
-    mbps = (half_mbps + 1u) / 2u;
-    return true;
-}
-
-bool ControlLink::read_nrate(uint32_t &word) noexcept {
-    uint8_t raw[4]{};
-    if (state.phase != Station::Connected || nrate_refused_) return false;
-    if (!iovar(kGetIovar, "nrate", raw, sizeof(raw))) {
-        nrate_refused_ = transport.firmware_status != 0;
-        return false;
-    }
-    word = load_le32(raw);
-    return true;
-}
-
-bool ControlLink::read_chanspec(uint16_t &chanspec) noexcept {
-    uint8_t raw[4]{};
-    if (state.phase != Station::Connected || !iovar(kGetIovar, "chanspec", raw, sizeof(raw))) return false;
-    chanspec = load_le16(raw);
-    return chanspec != 0;
-}
-
-bool ControlLink::set_country(const char country[3]) noexcept {
-    if (!country || country[0] < 'A' || country[0] > 'Z' || country[1] < 'A' || country[1] > 'Z')
-        return false;
-    uint8_t payload[12]{};
-    payload[0] = static_cast<uint8_t>(country[0]);
-    payload[1] = static_cast<uint8_t>(country[1]);
-    payload[8] = static_cast<uint8_t>(country[0]);
-    payload[9] = static_cast<uint8_t>(country[1]);
-    store_le32(payload + 4, 0u);
-    if (iovar(kSetIovar, "country", payload, sizeof(payload))) return true;
-    store_le32(payload + 4, 0xffffffffu); // rev = -1 fallback
-    return iovar(kSetIovar, "country", payload, sizeof(payload));
-}
-
-bool ControlLink::set_radio_power(bool on) noexcept {
-    constexpr uint32_t kWlcSetRadio = 11;
-    uint8_t val[4];
-    store_le32(val, on ? 0x00010000u : 0x00010001u); // WL_RADIO_SW_DISABLE mask + state
-    if (!on) {
-        const bool mpc_ok = station_iovar("mpc", 1);
-        const bool rf_ok = exchange(kWlcSetRadio, true, nullptr, val, sizeof(val), false);
-        return mpc_ok || rf_ok;
-    }
-    const bool rf_ok = exchange(kWlcSetRadio, true, nullptr, val, sizeof(val), false);
-    const bool mpc_ok = station_iovar("mpc", 0);
-    return rf_ok || mpc_ok;
-}
-
-void ControlLink::log_current_peer() noexcept {
-    uint8_t current[6]{}, roam[4]{};
-    const bool read = read_bssid(current);
-    const bool read_roam = iovar(kGetIovar, "roam_off", roam, sizeof(roam));
-    klog("[pectin:wifi] firmware peer current=%012llx valid=%u expected=%012llx roam_off=%d\n",
-         static_cast<unsigned long long>(mac_number(current)), read,
-         static_cast<unsigned long long>(mac_number(state.association.bssid)), read_roam ? static_cast<int>(load_le32(roam)) : -1);
-}
-
-bool ControlLink::read_bssid(uint8_t *current) noexcept {
-    constexpr uint32_t get_bssid = 23; // WLC_GET_BSSID
-    return exchange(get_bssid, false, nullptr, current, 6, false) && unicast_bssid(current);
-}
-
-bool ControlLink::confirms_peer() noexcept {
-    uint8_t current[6]{};
-    return state.phase == Station::Connected && read_bssid(current) && same_bytes(current, state.association.bssid, sizeof(current));
-}
-
 bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept {
     if (state.phase != Station::Roaming || state.sae) return false;
     uint8_t peer[6]{};
-    if (!read_bssid(peer) || !same_bytes(peer, state.association.roam_peer, 6)) {
+    if (!pectin_wifi_link_read_bssid(worker(), peer) || !same_bytes(peer, state.association.roam_peer, 6)) {
         klog("[pectin:wifi] WPA2 roam BSSID readback mismatch\n");
         return false;
     }
@@ -444,7 +323,8 @@ bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsig
     unsigned request_rsnxe_bytes = 0;
     request_bytes = association_rsn(request_rsn, request_rsnxe, request_rsnxe_bytes);
     if (!request_bytes || state.phase != Station::Roaming || !clear_keys() ||
-        !read_bssid(peer) || !same_bytes(peer, state.association.roam_peer, 6) || state.phase != Station::Roaming) {
+        !pectin_wifi_link_read_bssid(worker(), peer) || !same_bytes(peer, state.association.roam_peer, 6) ||
+        state.phase != Station::Roaming) {
         klog("[pectin:wifi] WPA2 roam security handoff failed (request_rsn=%u)\n", request_bytes);
         return false;
     }

@@ -84,44 +84,6 @@ pub extern "C" fn pectin_wifi_wcl_primary_channel(chanspec: u16) -> u32 {
 }
 
 /// # Safety
-/// Lend the initialized wire bytes immutably and a separate, aligned and
-/// initialized inventory exclusively until return.
-// SAFETY: read_firmware_channels uses the worker's zeroed inventory and local iovar reply.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_firmware_scan_channels(
-    wire: ByteView,
-    channels: &mut Inventory,
-) -> bool {
-    // SAFETY: The worker owns the received length of this reply throughout the call.
-    let data = unsafe { wire.as_slice() }.unwrap_or_default();
-    apple::parse_channels(data, channels)
-}
-
-// SAFETY: apple_channels.hpp supplies only the flag and per_chan_info values.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_firmware_scan_flags(flags: u16, info: u32) -> u16 {
-    apple::firmware_scan_flags(flags, info)
-}
-
-/// # Safety
-/// Lend the first four available country bytes immutably and a distinct
-/// writable four-byte code exclusively for this call.
-// SAFETY: The worker owns both the country reply and destination inventory.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_read_firmware_country(
-    mut country: ByteView,
-    code: &mut MaybeUninit<[u8; 4]>,
-) -> bool {
-    country.count = country.count.min(4);
-    // SAFETY: Only the bounded four-byte prefix of the reply can be read.
-    let Some(value) = unsafe { country.as_slice() }.and_then(apple::firmware_country) else {
-        return false;
-    };
-    code.write(value);
-    true
-}
-
-/// # Safety
 /// Supply the immutable four-byte firmware code and three requested bytes or null.
 // SAFETY: The station lock protects the country while the ioctl is handled.
 #[unsafe(no_mangle)]

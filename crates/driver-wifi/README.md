@@ -48,6 +48,12 @@ report context only through completion. The worker waits for DAT1 when available
 A blocked transmit gets another attempt after 1 ms. The interrupt latch and registration remain separate. The
 hosted fixture uses its original registration limit and advances the virtual clock to the next frame or deadline.
 
+[Station measurements](src/link_ffi/station/metrics.rs) preserve the signed dBm limits and firmware rate
+units. The worker skips further nrate queries only after the firmware explicitly rejects one.
+[Radio settings](src/link_ffi/station/settings.rs) keep the command order for power changes, query each
+firmware channel before publication and clear the entire inventory if an individual query fails. The
+endpoint lock still protects publication of the completed records.
+
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
 in place from initialization until interrupt teardown. A failed CMD11 forces a power cycle and suppresses

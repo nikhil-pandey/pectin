@@ -299,7 +299,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
         request.sae = station.sae;
         if (station.state == WIFI_DEBUG_CONNECTED && now_usec() >= station.rssi_next) {
             station.rssi = 0;
-            station.link.read_rssi(station.rssi);
+            pectin_wifi_link_read_rssi(station.link.worker(), &station.rssi);
             station.rssi_next = now_usec() + 1000000;
         }
         request.state = station.link.station() == ControlLink::Station::Roaming ? WIFI_DEBUG_ROAMING : station.state;
@@ -506,7 +506,7 @@ void worker(void *context) {
         }
         if (station.peer_check_pending) {
             station.peer_check_pending = false;
-            station.link.log_current_peer();
+            pectin_wifi_link_log_current_peer(station.link.worker());
         }
         if (station.link.station() == ControlLink::Station::Roaming) {
             publish(station, WIFI_DEBUG_ROAMING);
@@ -529,7 +529,7 @@ void worker(void *context) {
             disconnect(station);
             publish(station, WIFI_DEBUG_FAILED);
         } else if (status == ControlLink::Station::Associated && station.state != WIFI_DEBUG_ASSOCIATED) {
-            station.link.log_current_peer();
+            pectin_wifi_link_log_current_peer(station.link.worker());
             station.association_rsn_bytes = station.link.association_rsn(station.association_rsn,
                                                 station.association_rsnxe, station.association_rsnxe_bytes);
             if (!station.association_rsn_bytes)
