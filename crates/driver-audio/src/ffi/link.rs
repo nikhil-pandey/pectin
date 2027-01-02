@@ -2,6 +2,7 @@
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
 use crate::link::diagnostics::{self, Message, Shape};
+use crate::link::notifications::BootSink;
 use crate::link::packet::Slot;
 use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
@@ -33,6 +34,10 @@ struct LinkIo {
 }
 
 const _: () = {
+    assert!(size_of::<BootSink>() == 576 && align_of::<BootSink>() == 8);
+    assert!(offset_of!(BootSink, edid) == 0 && offset_of!(BootSink, length) == 512);
+    assert!(offset_of!(BootSink, port) == 520 && offset_of!(BootSink, revision) == 524);
+    assert!(offset_of!(BootSink, name) == 528 && offset_of!(BootSink, rates) == 560);
     assert!(size_of::<AtomicU32>() == 4 && align_of::<AtomicU32>() == 4);
     assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
@@ -145,6 +150,32 @@ impl Registers for LinkIo {
         // loggers borrow all arguments synchronously.
         unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr(), text) };
     }
+}
+
+/// # Safety
+/// Exclusively lend initialized storage before publishing the boot sink.
+/// Keep any eligible EDID readable and disjoint from the output. Supply a
+/// separate monitor name readable through the first NUL or 31 bytes.
+// SAFETY: capture_boot_sink checks the port and buffer size before calling.
+// The primary display supplies the terminated name from its EDID record.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_capture(
+    boot: &mut BootSink,
+    port: u32,
+    revision: u32,
+    edid: *const u8,
+    length: usize,
+    monitor: *const c_char,
+) -> bool {
+    if edid.is_null() || !(128..=notifications::EDID_BYTES).contains(&length) {
+        return false;
+    }
+    // SAFETY: The bounded input lives through boot capture.
+    let bytes = unsafe { core::slice::from_raw_parts(edid, length) };
+    boot.capture(port, revision, bytes, |index| {
+        // SAFETY: Capture stops at the first terminator or after 31 bytes.
+        unsafe { monitor.cast::<u8>().add(index).read() }
+    })
 }
 
 /// # Safety

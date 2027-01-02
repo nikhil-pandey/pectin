@@ -79,10 +79,10 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     regs[h.hdmi.base + kHorizontalB] = 148u << 16 | 44;
     for (unsigned i = 0; i < 9; ++i) regs[h.packet.base + kAudioSlotOffset + 4*i] = 123 + i;
     g_sink_state = kSinkReady;
-    g_boot_edid_length = 128;
-    g_sink_port = port;
-    g_hvs_version = chip;
-    g_sink_rates = kEverything;
+    g_boot.length = 128;
+    g_boot.port = port;
+    g_boot.revision = chip;
+    g_boot.rates = kEverything;
     g_session = {};
     trial = {};
     assert(prepare());
@@ -168,11 +168,11 @@ void check_sink() {
     // Preserve delivery through the native callback across a reconnect.
     prepare_case(0, 0x54, true);
     set_sink_callback(count_sink_change, nullptr);
-    reconnect_sink(0, g_boot_edid, g_boot_edid_length);
+    reconnect_sink(0, g_boot.edid, g_boot.length);
     assert(g_sink_changes == 0);
     invalidate_link();
     assert(g_sink_changes == 0);
-    reconnect_sink(0, g_boot_edid, g_boot_edid_length);
+    reconnect_sink(0, g_boot.edid, g_boot.length);
     assert(g_sink_changes == 1);
     set_sink_callback(nullptr, nullptr);
     std::puts("PASS short blanking, hotplug and sink change callback");
@@ -233,7 +233,7 @@ int main() {
                 assert(bool(regs[expected_dma_base + kDmaCb]) == trial.stuck);
                 // A failed DMA cleanup blocks retry even if MAI has since become idle.
                 // A retained MAI enable also prevents a new start on a healthy channel.
-                if (!reconnect) reconnect_sink(port, g_boot_edid, g_boot_edid_length);
+                if (!reconnect) reconnect_sink(port, g_boot.edid, g_boot.length);
                 if (failure) regs[g_mai.base + kMaiCtl] = 0;
                 trial = {};
                 assert(!start(hz) && !trial.starts && !trial.resets && !trial.words);

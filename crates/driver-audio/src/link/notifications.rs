@@ -11,6 +11,54 @@ const READY: u32 = 1;
 const INVALIDATED: u32 = 2;
 const FLAGS: u32 = READY | INVALIDATED;
 
+// The display lends its boot record exclusively before starting the hot-plug
+// monitor. Later reconnects replace the rates and EDID in native storage.
+#[repr(C)]
+pub struct BootSink {
+    pub edid: [u8; EDID_BYTES],
+    pub length: usize,
+    pub port: u32,
+    pub revision: u32,
+    pub name: [u8; 32],
+    pub rates: LpcmRates,
+}
+
+impl BootSink {
+    /// From hdmi_audio_bcm2712.cpp at 5dba7249. Preserve the original
+    /// unmodified name suffix and leave the last byte available for NUL.
+    pub fn capture(
+        &mut self,
+        port: u32,
+        revision: u32,
+        bytes: &[u8],
+        monitor: impl Fn(usize) -> u8,
+    ) -> bool {
+        let rates = sink::lpcm_rates(bytes);
+        if !matches!(revision, 0x53 | 0x54) || rates.rates == [[0; 3]; 3] {
+            return false;
+        }
+        self.port = port;
+        self.revision = revision;
+        self.rates = rates;
+        // As with the loan snapshots, update only changed bytes in this
+        // initialized RAM. A bulk copy pulls in memcpy using XNU's x18.
+        for (saved, &byte) in self.edid.iter_mut().zip(bytes) {
+            if *saved != byte {
+                *saved = byte;
+            }
+        }
+        self.length = bytes.len();
+        for (index, out) in self.name.iter_mut().take(31).enumerate() {
+            let byte = monitor(index);
+            if byte == 0 {
+                break;
+            }
+            *out = byte;
+        }
+        true
+    }
+}
+
 pub const fn ready(state: u32) -> bool {
     state & FLAGS == READY
 }

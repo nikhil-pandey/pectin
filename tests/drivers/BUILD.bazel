@@ -207,8 +207,6 @@ cc_library(
 
 _AUDIO_FORMAT_HEADERS = [
     "//:drivers/audio/hdmi_audio_bcm2712.hpp",
-    "//:drivers/audio/hdmi_audio_format.hpp",
-    "//:drivers/audio/hdmi_sink.hpp",
     "//:drivers/display/bcm2712_resources.hpp",
     "//:drivers/display/hdmi_clock_bcm2712.hpp",
 ]

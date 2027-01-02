@@ -14,7 +14,7 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, StreamWords};
 
-use crate::sink::{self, LpcmRates};
+use crate::sink::LpcmRates;
 use crate::stream::{self, Mode, Plan, Route};
 use crate::transport::{self, Dma, Progress, Ring, WatchdogSample};
 use crate::volume;
@@ -170,21 +170,6 @@ pub unsafe extern "C" fn pectin_audio_valid_buffer(
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_speaker_channels(sink: LpcmRates) -> u32 {
     format::speaker_channels(sink)
-}
-
-/// # Safety
-/// A non-null EDID must be readable and immutable through the call for
-/// `length` bytes, up to the 256 blocks addressable by the base header.
-// SAFETY: capture_boot_sink borrows the display's EDID buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_rates(edid: *const u8, length: usize) -> LpcmRates {
-    if edid.is_null() || length < 128 {
-        return LpcmRates::default();
-    }
-    // SAFETY: The caller supplies initialized bytes. The bound also ensures
-    // the slice fits isize and no undeclared trailing data is needed.
-    let bytes = unsafe { core::slice::from_raw_parts(edid, length.min(256 * 128)) };
-    sink::lpcm_rates(bytes)
 }
 
 // SAFETY: The IOAudioFamily callback copies both records by value.

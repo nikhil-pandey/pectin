@@ -1,20 +1,15 @@
 #pragma once
 
-#include "hdmi_sink.hpp"
-
 #include <stddef.h>
 #include <stdint.h>
+
+namespace pectin::hdmi_packets { struct LpcmRates; }
 
 namespace pectin::hdmi_audio {
 
 using hdmi_packets::LpcmRates;
 
-struct StreamFormat {
-    uint32_t hz;
-    uint8_t channels, bits;
-
-    constexpr bool operator==(const StreamFormat &) const = default;
-};
+struct StreamFormat;
 
 bool enabled() noexcept;
 void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32_t hvs_version,

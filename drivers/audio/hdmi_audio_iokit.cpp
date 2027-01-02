@@ -1,6 +1,5 @@
 #include "hdmi_audio_bcm2712.hpp"
-#include "hdmi_audio_format.hpp"
-#include "hdmi_sink.hpp"
+#include "../../crates/driver-audio/native/format.hpp"
 #include "uart_log.hpp"
 #include "vma2_kpi.hpp"
 

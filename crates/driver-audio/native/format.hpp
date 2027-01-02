@@ -1,10 +1,58 @@
+// SPDX-License-Identifier: MIT
+// Native layouts and ring dimensions from drivers/audio/hdmi_sink.hpp and
+// hdmi_audio_format.hpp at 5dba7249.
 #pragma once
+
+#include "bcm2712_resources.hpp"
+#include "hdmi_audio_bcm2712.hpp"
+#include "hdmi_clock_bcm2712.hpp"
 
 #include <stddef.h>
 #include <stdint.h>
 
-// hdmi_audio_format.hpp supplies the shared stream types.
+namespace pectin::hdmi_packets {
+
+// Rates that a sink takes per channel count (2, 6 or 8) and sample size (16, 20 or 24 bits),
+// as bits 0..6 in CTA order, 32 through 192 kHz.
+struct LpcmRates {
+    uint8_t rates[3][3];
+
+    constexpr bool operator==(const LpcmRates&) const = default;
+};
+
+static_assert(sizeof(LpcmRates) == 9 && alignof(LpcmRates) == 1);
+
+} // namespace pectin::hdmi_packets
+
+// See Project Malum: https://github.com/Cam396/ProjectMalum/commit/bf11e5c
+// See Linux: https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c
 namespace pectin::hdmi_audio {
+
+inline constexpr uint32_t kMaxChannels = 8;
+inline constexpr uint32_t kBlockFrames = 192;
+inline constexpr uint32_t kRingFrames = 64 * kBlockFrames;
+inline constexpr uint32_t kMaxDmaBytes = kRingFrames * kMaxChannels * sizeof(uint32_t);
+
+inline constexpr uint32_t kDescriptorBytes = 32;
+
+struct StreamFormat {
+    uint32_t hz;
+    uint8_t channels, bits;
+
+    constexpr bool operator==(const StreamFormat &) const = default;
+};
+
+struct BootSink {
+    uint8_t edid[512];
+    size_t length;
+    uint32_t port, revision;
+    char name[32];
+    LpcmRates rates;
+};
+static_assert(sizeof(BootSink) == 576 && alignof(BootSink) == 8);
+static_assert(offsetof(BootSink, edid) == 0 && offsetof(BootSink, length) == 512);
+static_assert(offsetof(BootSink, port) == 520 && offsetof(BootSink, revision) == 524);
+static_assert(offsetof(BootSink, name) == 528 && offsetof(BootSink, rates) == 560);
 
 // Kernel.framework IOAudioTypes.h, with Darwin ARM64 alignment.
 struct AudioFormat {
@@ -103,6 +151,8 @@ extern "C" {
 AudioFormat pectin_audio_format(StreamFormat) noexcept;
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
 StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
+bool pectin_audio_capture(BootSink *, uint32_t port, uint32_t revision, const uint8_t *edid,
+                         size_t length, const char *monitor) noexcept;
 void pectin_audio_invalidate(const LinkIo *) noexcept;
 bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length,
                             const uint8_t *saved, const size_t *saved_length,

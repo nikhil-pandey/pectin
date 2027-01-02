@@ -1,5 +1,5 @@
 #include "hdmi_audio_bcm2712.hpp"
-#include "hdmi_audio_format.hpp"
+#include "../../crates/driver-audio/native/format.hpp"
 #include "core_positions.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
@@ -45,15 +45,10 @@ static_assert(hdmi_dma::registers.size == 0x100);
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
 platform::UncachedDmaRegion g_buffer;
-uint32_t g_hvs_version;
+BootSink g_boot{};
 uint32_t g_sink_state;
-uint32_t g_sink_port;
 uint32_t g_dma_config, g_dma_request;
 const char *g_controller_compatible;
-uint8_t g_boot_edid[512];
-size_t g_boot_edid_length;
-char g_sink_name[32];
-LpcmRates g_sink_rates;
 Running g_running{};
 static_assert(pectin::packet::words_per_group == 9);
 Session g_session{};
@@ -95,7 +90,7 @@ constexpr LinkIo link_io{
     &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
-    &g_sink_port, log_message,
+    &g_boot.port, log_message,
     platform::dsb_sy,
 };
 
@@ -109,22 +104,15 @@ bool enabled() noexcept {
 
 void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32_t hvs_version,
                        const char *monitor) noexcept {
-    if (!enabled() || port >= sizeof(kPorts) / sizeof(kPorts[0]) || length > sizeof(g_boot_edid)) return;
-    const LpcmRates rates = hdmi_packets::lpcm_rates(edid, length);
-    if ((hvs_version != 0x53 && hvs_version != 0x54) || rates == LpcmRates{}) {
+    if (!enabled() || port >= sizeof(kPorts) / sizeof(kPorts[0]) || length > sizeof(g_boot.edid)) return;
+    if (!pectin_audio_capture(&g_boot, port, hvs_version, edid, length, monitor)) {
         klog("[pectin:audio] HDMI%u EDID/capability or HVS revision unsupported\n", port);
         return;
     }
-    g_sink_port = port;
-    g_hvs_version = hvs_version;
-    g_sink_rates = rates;
-    mem_copy(g_boot_edid, edid, length);
-    g_boot_edid_length = length;
-    for (size_t i = 0; i + 1 < sizeof(g_sink_name) && monitor[i]; ++i) g_sink_name[i] = monitor[i];
     __atomic_store_n(&g_sink_state, kSinkReady, __ATOMIC_RELEASE);
 }
 
-const char *sink_name() noexcept { return g_sink_name[0] ? g_sink_name : "HDMI"; }
+const char *sink_name() noexcept { return g_boot.name[0] ? g_boot.name : "HDMI"; }
 const char *controller_compatible() noexcept { return g_controller_compatible; }
 
 static void (*g_sink_cb)(void *) noexcept = nullptr;
@@ -141,11 +129,11 @@ void invalidate_link() noexcept {
 
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept {
     const auto replace = [](LpcmRates rates, const uint8_t *bytes, size_t size) noexcept {
-        g_sink_rates = rates;
-        mem_copy(g_boot_edid, bytes, size);
-        g_boot_edid_length = size;
+        g_boot.rates = rates;
+        mem_copy(g_boot.edid, bytes, size);
+        g_boot.length = size;
     };
-    if (!pectin_audio_reconnect(&link_io, port, edid, length, g_boot_edid, &g_boot_edid_length, replace)) return;
+    if (!pectin_audio_reconnect(&link_io, port, edid, length, g_boot.edid, &g_boot.length, replace)) return;
     if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
         cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
 }
@@ -211,7 +199,7 @@ void set_wrap_callback(void (*cb)(void *, uint64_t) noexcept, void *ctx) noexcep
 
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 
-static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_sink_port].mai_offset + kMaiData; }
+static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_boot.port].mai_offset + kMaiData; }
 
 // Fill the ring with silence and point the descriptor behind it at the part that these channels use.
 static bool describe_ring() noexcept {
@@ -225,12 +213,12 @@ static bool describe_ring() noexcept {
 bool prepare() noexcept {
     if (!sink_ready(current_generation())) return false;
     uint32_t dma_request = 0;
-    g_controller_compatible = bootdev::hdmi_audio_route(g_sink_port, dma_request);
+    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, dma_request);
     if (!g_controller_compatible) {
-        klog("[pectin:audio] HDMI%u DMA40 route unavailable in firmware device tree\n", g_sink_port);
+        klog("[pectin:audio] HDMI%u DMA40 route unavailable in firmware device tree\n", g_boot.port);
         return false;
     }
-    const PortRegisters &port = kPorts[g_sink_port];
+    const PortRegisters &port = kPorts[g_boot.port];
     if (!g_hdmi.map(port.hdmi, kAudioCoreBytes) || !g_mai.map(kHdAudio + port.mai_offset, kMaiBytes) ||
         !g_packet.map(port.packets, kAudioSlotOffset + pectin::packet::group_bytes) ||
         !g_clock.map(kDvpClock, 0x0c) ||
@@ -240,11 +228,11 @@ bool prepare() noexcept {
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
     const uint32_t fdt_dreq = dma_request & 31u;
-    const auto route = pectin_audio_dma_route(g_sink_port, g_hvs_version, dma_request);
+    const auto route = pectin_audio_dma_route(g_boot.port, g_boot.revision, dma_request);
     const uint32_t dreq = route.dreq;
     if (dreq != fdt_dreq) {
         klog("[pectin:audio] HDMI%u BCM2712 D0 silicon overriding C0 FDT DREQ %u -> %u\n",
-             g_sink_port, fdt_dreq, dreq);
+             g_boot.port, fdt_dreq, dreq);
     }
     g_dma_request = dreq;
     if (!describe_ring()) {
@@ -253,24 +241,24 @@ bool prepare() noexcept {
     }
     g_dma_config = route.config;
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
-         g_sink_port, g_controller_compatible, dreq, static_cast<unsigned long long>(ring_fifo()));
+         g_boot.port, g_controller_compatible, dreq, static_cast<unsigned long long>(ring_fifo()));
     return true;
 }
 
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
     const uint32_t state = current_generation();
-    return lock && pectin_audio_offered_rates(&link_io, state, &g_sink_rates, &out);
+    return lock && pectin_audio_offered_rates(&link_io, state, &g_boot.rates, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = current_generation();
-    const StartRequest request{sink_state, g_hvs_version, kPorts[g_sink_port].clock_gate, g_dma_config,
+    const StartRequest request{sink_state, g_boot.revision, kPorts[g_boot.port].clock_gate, g_dma_config,
                                format, g_buffer.phys, ring_fifo(), g_dma_request, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
-    return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_sink_rates, ring);
+    return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_boot.rates, ring);
 }
 
 bool stop() noexcept {

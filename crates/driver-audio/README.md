@@ -22,6 +22,13 @@ the chip revision. Startup requires a generation match after all eleven writes. 
 even if a notification arrives immediately after the second one. The
 [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and pinned buffer.
 
+The display lends [boot sink storage](native/format.hpp) exclusively during capture. Following
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `5dba7249`, Rust checks the EDID and HVS revision and
+saves the rates, EDID and up to 31 name bytes before the driver publishes readiness with a release
+store. The [parser](src/sink.rs) rejects a bad base checksum and skips invalid extensions.
+Updating only changed bytes of the initialized EDID array avoids a freestanding copy using XNU's
+reserved x18. The native layout header retains the format and transport credits.
+
 The [sink transitions](src/link/notifications.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp`
 at `50e0de94`. Invalidation sets the flag with release ordering. A matching EDID on a ready link
 leaves the generation alone. A changed, supported EDID invalidates the link before the native
