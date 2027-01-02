@@ -41,16 +41,6 @@ const _: () = {
 // controller rather than retaining a copy of its online or identify state.
 static SOURCE: AtomicPtr<Source> = AtomicPtr::new(ptr::null_mut());
 
-fn current() -> (Controller, &'static Operations) {
-    // SAFETY: Only methods installed after publication call this function.
-    // Both tables have static storage. The native owner keeps the returned
-    // controller and its Identify strings live through the call.
-    unsafe {
-        let source = SOURCE.load(Ordering::Acquire).as_ref().unwrap();
-        ((source.current)(), source.operations)
-    }
-}
-
 struct Media {
     vendor: *const c_char,
     product: *const c_char,
@@ -74,9 +64,22 @@ struct Nvme {
     _opaque: [u8; 0],
 }
 
+impl Nvme {
+    fn current(&self) -> (Controller, &'static Operations) {
+        // SAFETY: A live Nvme receiver is supplied only by the methods
+        // installed below. The non-null source is published before those
+        // methods, has static storage and is never cleared. The controller
+        // owner keeps the Identify strings and queue live through each call.
+        unsafe {
+            let source = &*SOURCE.load(Ordering::Acquire);
+            ((source.current)(), source.operations)
+        }
+    }
+}
+
 impl Device for Nvme {
     fn describe(&self) -> Media {
-        let (controller, _) = current();
+        let (controller, _) = self.current();
         let mut report = Media {
             vendor: c"NVMe".as_ptr(),
             product: c"BCM2712 NVMe".as_ptr(),
@@ -109,7 +112,7 @@ impl Device for Nvme {
     }
 
     fn flush(&self) -> i32 {
-        let (controller, operations) = current();
+        let (controller, operations) = self.current();
         if !controller.online {
             return NOT_READY;
         }
