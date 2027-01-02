@@ -33,7 +33,7 @@ pub(crate) struct Stats {
     depth_bounds_max: f32,
     pub(crate) loads: u32,
     pub(crate) stores: u32,
-    load_addr: [u32; 8],
+    pub(crate) load_addr: [u32; 8],
     pub(crate) store_addr: [u32; 8],
 }
 

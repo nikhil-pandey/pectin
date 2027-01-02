@@ -1,5 +1,8 @@
 //! Standalone WindowServer workload. The offline device is shared between the
 //! driver's allocation calls and the compositor, just like the hardware client.
+mod offline;
+mod scanout;
+
 use crate::{entry_ffi, v3d};
 use core::ffi::c_void;
 use core::ptr;
@@ -23,10 +26,6 @@ unsafe extern "C" {
     fn pectin_window_hdr10_display(conn: u32, hw: i32) -> i32;
     fn pectin_window_tinted_display(conn: u32, hw: i32) -> i32;
     fn pectin_window_draws(hw: bool, conn: u32, off: *mut c_void, complete: *mut bool) -> i32;
-    fn pectin_window_test_clearfold_synctrack(conn: u32, off: *mut c_void);
-    fn pectin_window_test_mip_levels(conn: u32, off: *mut c_void);
-    fn pectin_window_test_scanout_copy(conn: u32, off: *mut c_void);
-    fn pectin_window_test_scanout_conversion(conn: u32, off: *mut c_void) -> i32;
     fn pectin_window_large_uploads(conn: u32, off: *const c_void) -> i32;
 }
 
@@ -108,10 +107,11 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
         if failed {
             println!("FAIL expected batched jobs across Wave 1-6 targets");
         }
-        pectin_window_test_clearfold_synctrack(0, backend);
-        pectin_window_test_mip_levels(0, backend);
-        pectin_window_test_scanout_copy(0, backend);
-        if pectin_window_test_scanout_conversion(0, backend) != 0 {
+        let gpu = offline::Gpu::new(pectin_window_device(), backend);
+        failed |= !gpu.clear_and_sync();
+        failed |= !gpu.mip_levels();
+        failed |= !gpu.scanout_copy();
+        if !gpu.scanout_conversion() {
             return 1;
         }
         failed |= replay.is_some_and(|mode| !mode.passed());

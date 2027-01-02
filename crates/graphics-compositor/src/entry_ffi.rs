@@ -45,12 +45,12 @@ fn context() -> &'static Context<'static> {
     unsafe { &pectin_ws_context }
 }
 
-#[cfg(native_shared_jobs)]
+#[cfg(any(native_shared_jobs, native_window_test))]
 pub(crate) fn draw_ops() -> &'static DrawOps<'static> {
     context().draw
 }
 
-#[cfg(native_shared_jobs)]
+#[cfg(any(native_shared_jobs, native_window_test))]
 pub(crate) fn flush_shared() {
     // SAFETY: The fixture enters unlocked. No native caller address is available.
     unsafe { flush(context(), 0) }
@@ -210,6 +210,16 @@ unsafe extern "C" fn mfws_copy_tiles(
     rects: *const Rect,
     count: i32,
 ) -> i32 {
+    // SAFETY: The caller supplies the borrowed client records through the locked operation.
+    unsafe { copy_tiles(src, bgra, rects, count) }
+}
+
+pub(crate) unsafe fn copy_tiles(
+    src: *const c_void,
+    bgra: *const c_void,
+    rects: *const Rect,
+    count: i32,
+) -> i32 {
     let ctx = context();
     // SAFETY: Both scanout operations sample startup only after locking.
     unsafe {
@@ -271,6 +281,11 @@ pub(crate) unsafe fn present(
 // SAFETY: Sole production clear query in mfws.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfws_take_clear(dst: *const Source) -> i32 {
+    // SAFETY: The caller supplies the borrowed client records through the locked operation.
+    unsafe { take_clear(dst) }
+}
+
+pub(crate) unsafe fn take_clear(dst: *const Source) -> i32 {
     let ctx = context();
     // SAFETY: The handle is the only client field read before acquiring g_lock.
     if !ctx.draw.setup.started() || dst.is_null() || unsafe { (*dst).reference.handle } == 0 {

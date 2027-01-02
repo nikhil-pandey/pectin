@@ -12,7 +12,7 @@ pub(super) type Draw = *const core::ffi::c_void;
 
 #[repr(C)]
 #[cfg_attr(
-    any(test, native_failure_test, native_shared_jobs),
+    any(test, native_failure_test, native_shared_jobs, native_window_test),
     derive(Default, Clone)
 )]
 pub(crate) struct Source {
@@ -67,7 +67,10 @@ const _: () = {
 };
 
 #[repr(C)]
-#[cfg_attr(any(test, native_failure_test, native_shared_jobs), derive(Default))]
+#[cfg_attr(
+    any(test, native_failure_test, native_shared_jobs, native_window_test),
+    derive(Default)
+)]
 pub(crate) struct ClientDraw {
     pub(super) dst: Source,
     pub(super) fs: i32,

@@ -143,7 +143,11 @@ rust_static_library(
 rust_static_library(
     name = "window_test",
     testonly = True,
-    srcs = COMPOSITOR_SRCS + ["src/drawing_ffi/window.rs"],
+    srcs = COMPOSITOR_SRCS + [
+        "src/drawing_ffi/window.rs",
+        "src/drawing_ffi/window/offline.rs",
+        "src/drawing_ffi/window/scanout.rs",
+    ],
     crate_name = "pectin_graphics_window_test",
     edition = "2024",
     deps = ["//crates/graphics-v3d:renderer_window"],
