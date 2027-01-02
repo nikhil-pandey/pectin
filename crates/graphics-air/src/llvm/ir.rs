@@ -1,4 +1,4 @@
-//! LLVM queries for air_analysis.h. Only specialize edits the borrowed module.
+//! LLVM queries for AIR translation. Only specialize edits the borrowed module.
 
 use super::{
     Handle, LLVMGetIntTypeWidth, LLVMGetOperand, LLVMIsAConstantExpr, LLVMIsAFunction, LLVMTypeOf,
@@ -23,7 +23,7 @@ mod workload;
 pub(crate) use workload::{fixture_shape, texture_shape, wide_shape};
 
 // SAFETY: llvm-c/Core.h uses borrowed opaque pointers for all handles.
-// air_analysis.h checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
+// air_entry_abi.c checks LLVMTypeKind, LLVMOpcode and LLVMLinkage against
 // the driver's headers. LLVMBool and the operand count are C int.
 unsafe extern "C" {
     fn LLVMGetTypeKind(ty: Handle) -> u32;
@@ -339,7 +339,7 @@ impl<'m> Instruction<'m> {
 
     pub(crate) fn comparison(self) -> Option<u32> {
         // SAFETY: Query the predicate only for the matching instruction
-        // kind. air_lower.h checks both LLVM predicate layouts.
+        // kind. air_entry_abi.c checks both LLVM predicate layouts.
         unsafe {
             match self.opcode() {
                 opcode::ICMP => Some(LLVMGetICmpPredicate(self.value.0)),

@@ -305,7 +305,7 @@ unsafe fn lower_call(builder: Handle, call: Handle, cast: Cast) {
     // establish the operand types required by the LLVM builders.
     let name = c"".as_ptr();
     // SAFETY: The caller supplies a live insertion point. Each arm checks
-    // the LLVM scalar kinds above, with LLVMIntNE = 33 in air_lower.h.
+    // the LLVM scalar kinds above, with LLVMIntNE = 33 in air_entry_abi.c.
     // The result has the type of the call that it replaces.
     unsafe {
         LLVMPositionBuilderBefore(builder, call);

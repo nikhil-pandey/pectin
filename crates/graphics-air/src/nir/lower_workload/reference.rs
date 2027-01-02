@@ -160,7 +160,7 @@ fn unordered<'a>(b: Builder<'a>, x: Def<'a>, y: Def<'a>) -> Pred<'a> {
     )
 }
 
-// LLVM-C predicate numbers are checked by air_lower.h.
+// LLVM-C predicate numbers are checked by air_entry_abi.c.
 pub(super) fn fcmp<'a>(b: Builder<'a>, p: u32, x: Def<'a>, y: Def<'a>) -> Option<Pred<'a>> {
     b.exact(|| {
         Some(match p {

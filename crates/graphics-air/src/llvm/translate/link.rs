@@ -56,7 +56,7 @@ unsafe extern "C" {
     fn LLVMDeleteFunction(function: Handle);
 }
 
-// LLVMInternalLinkage is checked in air_analysis.h.
+// LLVMInternalLinkage is checked in air_entry_abi.c.
 const INTERNAL: u32 = 8;
 
 pub(super) fn prefix(name: &[u8], limit: usize) -> &[u8] {

@@ -7,7 +7,7 @@ use crate::llvm::pointer::{Pointer, PrivateVariable};
 use crate::nir::{Builder, Def, Local, Pred};
 use core::ffi::CStr;
 
-// enum aval_kind in air_analysis.h.
+// Original AIR value kinds.
 const UBO: u32 = 2;
 const SSBO: u32 = 3;
 const SHARED: u32 = 4;

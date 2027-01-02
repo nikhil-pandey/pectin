@@ -1,8 +1,8 @@
 //! Lifetime-bound access to the translator's private arrays, memory builders
 //! and AIR addresses. The builder owns every dereference and definition.
 
-use super::{Builder, Def, pointer::RawAddress};
-use crate::air2nir::pointer::memory::Memory;
+use super::{Builder, Def};
+use crate::air2nir::pointer::{lower::Address, memory::Memory};
 use crate::llvm::pointer::PrivateVariable;
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -83,8 +83,7 @@ impl<'a> Builder<'a> {
 /// # Safety
 /// Any non-null private identity must be a live function-local uint array
 /// from the shader of the corresponding address, for the entire borrow.
-pub(super) unsafe fn decode<'a>(raw: RawAddress<'a>) -> Memory<'a> {
-    let address = raw.decode();
+pub(super) unsafe fn decode<'a>(address: Address<'a>) -> Memory<'a> {
     let private = address.root.private;
     let array =
         (private != PrivateVariable::default()).then_some(PrivateArray(private, PhantomData));

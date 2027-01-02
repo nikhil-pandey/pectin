@@ -4,7 +4,7 @@ use crate::air2nir::fcmp;
 use crate::nir::fixture::{self, with_glsl};
 use core::ptr::null_mut;
 
-// LLVMRealPredicate values checked against the compiler headers in air_lower.h.
+// LLVMRealPredicate values checked against the compiler headers in air_entry_abi.c.
 const UEQ: u32 = 9;
 const ONE: u32 = 6;
 const UNO: u32 = 8;

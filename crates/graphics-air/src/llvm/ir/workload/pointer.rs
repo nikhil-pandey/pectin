@@ -10,7 +10,7 @@ use crate::llvm::pointer::{Pointer, PrivateVariable, Walk};
 use std::collections::{HashMap, HashSet};
 use std::vec::Vec;
 
-// Original aval_kind discriminants checked by air_analysis.h.
+// Keep the original pointer kind numbers independent of the translator.
 const UBO: u32 = 2;
 const SSBO: u32 = 3;
 const SHARED: u32 = 4;

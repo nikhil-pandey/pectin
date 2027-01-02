@@ -31,7 +31,7 @@ pub(crate) fn inline_sampler_slot(
     Some(used as u32)
 }
 
-// enum aval_kind is checked in air_analysis.h.
+// The cache distinguishes null pointers, textures and samplers by kind.
 pub(crate) struct Resource<'a> {
     pub kind: u32,
     pub slot: u32,

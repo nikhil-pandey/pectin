@@ -20,7 +20,7 @@ use crate::nir::{
 use crate::storage::{Allocation, Diagnostic, Storage};
 use core::fmt::Write;
 
-// enum aval_kind is checked in air_analysis.h.
+// Other AIR value kinds live in pointer.rs.
 pub(super) const VALUE: u32 = 0;
 pub(super) const AGGREGATE: u32 = 1;
 pub(super) const SAMPLER: u32 = 9;

@@ -2,7 +2,6 @@
 
 use super::{Handle, Value};
 use crate::nir::values::Values;
-use core::mem::{align_of, offset_of, size_of};
 
 // NIR private arrays are distinguished only by their shader-owned identity.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -28,7 +27,6 @@ impl PrivateVariable {
 
 #[derive(Clone, Copy, Default)]
 #[cfg_attr(native_reflection_test, derive(PartialEq, Eq))]
-#[repr(C)]
 pub(crate) struct Pointer {
     pub kind: u32,
     pub resource: u32,
@@ -36,13 +34,6 @@ pub(crate) struct Pointer {
     pub candidates: u64,
     pub nullable: bool,
 }
-
-const _: () = {
-    assert!(size_of::<Pointer>() == 32 && align_of::<Pointer>() == 8);
-    assert!(offset_of!(Pointer, kind) == 0 && offset_of!(Pointer, resource) == 4);
-    assert!(offset_of!(Pointer, private) == 8 && offset_of!(Pointer, candidates) == 16);
-    assert!(offset_of!(Pointer, nullable) == 24);
-};
 
 // SAFETY: These air_entry_abi.c adapters create, access and destroy a Mesa
 // pointer table. It records identities only, never dereferencing keys.

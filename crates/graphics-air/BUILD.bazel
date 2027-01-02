@@ -90,7 +90,6 @@ AIR_SRCS = REFLECT_SRCS + [
     "src/nir/offset.rs",
     "src/nir/opencl.rs",
     "src/nir/passes.rs",
-    "src/nir/pointer.rs",
     "src/nir/simd.rs",
     "src/nir/texture.rs",
     "src/nir/values.rs",

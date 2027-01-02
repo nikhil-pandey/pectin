@@ -2,7 +2,7 @@
 //! owns each zero-initialized record separately, so insertion never moves
 //! an earlier record. No record reference spans a recursive lookup.
 
-use super::{Builder, Def, Local, LocalType, Pred, memory, pointer::RawAddress};
+use super::{Builder, Def, Local, LocalType, Pred, memory};
 use super::{interface::Info, texture::Operand};
 use crate::air2nir::{
     constants::{self, Binding},
@@ -19,6 +19,7 @@ use crate::llvm::{
 };
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char, c_void};
+use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null_mut};
 
@@ -245,12 +246,11 @@ impl<'a> Values<'a> {
     }
 
     pub(crate) fn publish_address(&mut self, v: Value<'a>, address: Address<'a>) {
-        let raw = RawAddress::encode(address);
-        let entry = self.create_address(v, raw.root);
+        let entry = self.create_address(v, address.root);
         let record = self.edit(entry);
-        record.which = raw.which;
-        record.offset = raw.offset;
-        record.nonnull = raw.nn;
+        record.which = address.which.unwrap_or(Def(null_mut(), PhantomData));
+        record.offset = address.offset.unwrap_or(Def(null_mut(), PhantomData));
+        record.nonnull = address.nonnull.unwrap_or(Pred(null_mut(), PhantomData));
     }
 
     pub(crate) fn copy_base(&mut self, entry: Entry<'a>, base: Entry<'a>) {
@@ -440,26 +440,22 @@ impl<'a> Values<'a> {
     ) -> crate::air2nir::pointer::memory::Memory<'a> {
         // SAFETY: The private array, if present, is owned by this shader's
         // implementation and stays live through all uses of the address.
-        unsafe { memory::decode(self.raw_address(entry)) }
+        unsafe { memory::decode(self.address(entry)) }
     }
 
     pub(crate) fn address(&self, entry: Entry<'a>) -> Address<'a> {
-        self.raw_address(entry).decode()
-    }
-
-    fn raw_address(&self, entry: Entry<'a>) -> RawAddress<'a> {
         let record = self.read(entry);
-        RawAddress {
-            root: crate::llvm::pointer::Pointer {
+        Address {
+            root: Pointer {
                 kind: record.kind,
                 resource: record.resource,
                 private: record.private,
                 candidates: record.candidates,
                 nullable: !record.nonnull.0.is_null(),
             },
-            offset: record.offset,
-            nn: record.nonnull,
-            which: record.which,
+            offset: (!record.offset.0.is_null()).then_some(record.offset),
+            nonnull: (!record.nonnull.0.is_null()).then_some(record.nonnull),
+            which: (!record.which.0.is_null()).then_some(record.which),
         }
     }
 

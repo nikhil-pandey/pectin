@@ -19,7 +19,7 @@ use crate::llvm::{
 use crate::nir::{Def, MAX_COMPONENTS, calls::Calls, values::Values, vector_width};
 use core::fmt::Write;
 
-// LLVMFastMathFlags checked in air_analysis.h.
+// LLVMFastMathFlags checked in air_entry_abi.c.
 const NO_NANS: u32 = 1 << 1;
 const NO_INFS: u32 = 1 << 2;
 

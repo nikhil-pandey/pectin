@@ -201,7 +201,7 @@ impl<'m> Uniformity<'_, 'm> {
             }),
             CALL => inst.callee_name().starts_with(b"air.get_simdgroup_size."),
             // Arithmetic and logical operators, numeric casts, comparisons,
-            // and vector/aggregate operations. air_analysis.h pins the ranges.
+            // and vector/aggregate operations. air_entry_abi.c pins the ranges.
             ADD..=XOR
             | FNEG
             | TRUNC..=FP_EXT

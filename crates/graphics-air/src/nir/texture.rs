@@ -135,7 +135,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Operand<'a> {
     pub(super) def: Def<'a>,
     pub(super) kind: u32,

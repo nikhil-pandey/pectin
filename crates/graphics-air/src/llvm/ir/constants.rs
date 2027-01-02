@@ -267,7 +267,7 @@ impl<'m> Constant<'m> {
 
     pub(crate) fn data(self) -> Option<Data<'m>> {
         let value = self.value;
-        // SAFETY: air_analysis.h verifies the LLVM type discriminants. Only
+        // SAFETY: air_entry_abi.c verifies the LLVM type discriminants. Only
         // ask for a type's width, members or element type in its own arm.
         unsafe {
             if value.aggregate_zero()
