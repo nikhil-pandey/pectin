@@ -5,12 +5,15 @@
 use super::{Descriptor, OwnedKey, PipelinePrefix, release_key};
 use crate::compiler_ffi::{calloc, free, snprintf, startup};
 use crate::nir_ffi::ralloc_free;
+use crate::render::stage::VariantKey;
 use crate::render::{Blend, Color, ColorPlan, Constants, Samples, VertexLayout, templates::Names};
 use crate::schedule::{ReferenceEvent, References, Translation};
 use crate::specialization::{Fields, Wanted};
+use crate::texture::tmu::{DRAW_UNITS, Unit};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use pectin_graphics_v3d::compiler::RenderStorage;
 
 #[repr(C)]
 pub(super) struct Multisample {
@@ -35,6 +38,58 @@ const MUTEX_WORDS: usize = if cfg!(all(
 } else {
     8
 };
+
+// pthread_t is an opaque pointer on Darwin and unsigned long on glibc.
+#[cfg(target_os = "linux")]
+pub(super) type Runner = usize;
+#[cfg(not(target_os = "linux"))]
+pub(super) type Runner = *mut c_void;
+
+// The pipeline mutex protects the list, state and runner identity. Keys and
+// serial numbers are immutable after insertion. The compiling worker alone
+// can access outputs and the diagnostic until it publishes completion.
+#[repr(C)]
+pub(super) struct VariantStorage {
+    pub(super) key: VariantKey,
+    pub(super) program: RenderStorage,
+    units: [Unit; DRAW_UNITS],
+    nunits: u32,
+    tex32: u32,
+    mip_used: u32,
+    pub(super) serial: u32,
+    pub(super) state: u32,
+    pub(super) runner: Runner,
+    pub(super) ok: bool,
+    pub(super) error: [c_char; 256],
+    pub(super) next: *mut c_void,
+}
+
+const _: () = {
+    assert!(size_of::<VariantStorage>() == 1648 && align_of::<VariantStorage>() == 8);
+    assert!(offset_of!(VariantStorage, key) == 0 && offset_of!(VariantStorage, program) == 1040);
+    assert!(
+        offset_of!(VariantStorage, units) == 1296 && offset_of!(VariantStorage, nunits) == 1344
+    );
+    assert!(
+        offset_of!(VariantStorage, tex32) == 1348 && offset_of!(VariantStorage, mip_used) == 1352
+    );
+    assert!(
+        offset_of!(VariantStorage, serial) == 1356 && offset_of!(VariantStorage, state) == 1360
+    );
+    assert!(offset_of!(VariantStorage, runner) == 1368 && offset_of!(VariantStorage, ok) == 1376);
+    assert!(offset_of!(VariantStorage, error) == 1377 && offset_of!(VariantStorage, next) == 1640);
+};
+
+impl VariantStorage {
+    /// # Safety
+    /// Supply a live, pinned variant. Only the compiling thread may
+    /// inspect the embedded program before successful publication.
+    pub(super) unsafe fn program(entry: *mut c_void) -> *const c_void {
+        // SAFETY: Project only this field. Other fields can be accessed
+        // under the pipeline lock while V3D fills the worker's output.
+        unsafe { (&raw const (*entry.cast::<Self>()).program).cast() }
+    }
+}
 
 // Neither synchronization object can be copied after initialization.
 // Only the owning translator can write shader fields before publication.
@@ -72,7 +127,7 @@ pub(super) struct PipelineStorage {
     wanted: [Wanted; 8],
     pub(super) refs: References,
     pub(super) xlate: c_int,
-    runner: *mut c_void,
+    pub(super) runner: Runner,
     pub(super) ddesc: *mut Descriptor,
     pub(super) dconst: [Constants; 2],
     pub(super) dname: Names,
@@ -132,6 +187,7 @@ const _: () = {
 // The SDK checks the opaque storage sizes and alignment in compiler_abi.c.
 // stdlib.h declares malloc. The descriptor allocation is released by free.
 unsafe extern "C" {
+    pub(super) safe fn pthread_self() -> Runner;
     fn pthread_mutex_init(lock: *mut c_void, attributes: *const c_void) -> c_int;
     fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
     fn pthread_cond_init(condition: *mut c_void, attributes: *const c_void) -> c_int;

@@ -301,6 +301,9 @@ A reset releases the graphs before finishing and reinitializing both blobs. Cach
 the complete native AIR records, including padding, followed by the vertex and fragment payloads in order.
 
 [Variant selection](src/render_ffi/variants.rs) uses the published pipeline for polls, predictions and draws.
+Rust inserts each variant under the pipeline mutex. Its key and serial stay fixed while the compiling
+thread fills its [V3D program storage](../graphics-v3d/src/shader/ffi.rs). The same mutex guards the runner
+identity, completion and any diagnostic. Only successful variants release initialized V3D programs.
 A poll rejects a missing pipeline before locking. It can inspect an existing key and enqueue a copy of a
 missing one. It has no wait or compile callbacks.
 A draw checks for an already compiled fragment specialization before requesting the general key. A draw or

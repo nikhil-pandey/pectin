@@ -3,10 +3,11 @@
 //! Neither lock is held while publishing a job or draining GPU work.
 
 use super::{
-    Descriptor, deferred_names, pipeline::PipelineStorage, release_key, share_deferred, share_key,
-    translation, variants,
+    Descriptor, deferred_names,
+    pipeline::{PipelineStorage, VariantStorage, pthread_self},
+    release_key, share_deferred, share_key, translation, variants,
 };
-use crate::compiler_ffi::{free, startup};
+use crate::compiler_ffi::{calloc, free, startup};
 use crate::pass_ffi::pending::Pending;
 use crate::render::stage::VariantKey;
 use crate::render::templates::Create;
@@ -19,23 +20,6 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 type Pipeline = *mut c_void;
 type Entry = *mut c_void;
-
-#[repr(C)]
-pub(super) struct VariantFields {
-    next: *mut Entry,
-    key: *const VariantKey,
-    pub(super) state: *mut u32,
-    pub(super) ok: *mut bool,
-    pub(super) serial: *mut u32,
-    pub(super) error: *mut c_char,
-}
-
-const _: () = {
-    assert!(size_of::<VariantFields>() == 48 && align_of::<VariantFields>() == 8);
-    assert!(offset_of!(VariantFields, next) == 0 && offset_of!(VariantFields, key) == 8);
-    assert!(offset_of!(VariantFields, state) == 16 && offset_of!(VariantFields, ok) == 24);
-    assert!(offset_of!(VariantFields, serial) == 32 && offset_of!(VariantFields, error) == 40);
-};
 
 /// # Safety
 /// Hold the owning lock over an acyclic list. Each live node lends
@@ -61,13 +45,6 @@ unsafe fn unlink(
     }
 }
 
-#[repr(C)]
-struct Retired {
-    next: *mut c_void,
-    device: *mut c_void,
-    pipeline: *mut c_void,
-}
-
 // The public setter publishes a scalar limit independently of the queue.
 static THREAD_LIMIT: AtomicU32 = AtomicU32::new(0);
 
@@ -89,9 +66,7 @@ pub(super) struct Jobs {
     condition: *mut c_void,
     active: unsafe extern "C" fn() -> i32,
     start: unsafe extern "C" fn(*mut usize, Thread, *mut c_void, bool) -> bool,
-    allocate_variant: unsafe extern "C" fn(*const c_void, Variant) -> Entry,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
-    pub(super) variant: unsafe extern "C" fn(Entry) -> VariantFields,
 }
 
 #[repr(C)]
@@ -99,7 +74,6 @@ pub(super) struct Ops {
     pub(super) jobs: &'static Jobs,
     registry_lock: *mut c_void,
     registry: *mut Pipeline,
-    retire: unsafe extern "C" fn(*mut c_void) -> Retired,
 }
 
 #[repr(C)]
@@ -109,17 +83,13 @@ pub(super) struct Creation {
 }
 
 const _: () = {
-    assert!(size_of::<Jobs>() == 56 && align_of::<Jobs>() == 8);
+    assert!(size_of::<Jobs>() == 40 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, mutex) == 0 && offset_of!(Jobs, condition) == 8);
     assert!(offset_of!(Jobs, active) == 16 && offset_of!(Jobs, start) == 24);
-    assert!(offset_of!(Jobs, allocate_variant) == 32 && offset_of!(Jobs, log) == 40);
-    assert!(offset_of!(Jobs, variant) == 48);
-    assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
-    assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
-    assert!(offset_of!(Retired, pipeline) == 16);
-    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Jobs, log) == 32);
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
-    assert!(offset_of!(Ops, registry) == 16 && offset_of!(Ops, retire) == 24);
+    assert!(offset_of!(Ops, registry) == 16);
     assert!(size_of::<Creation>() == 16 && align_of::<Creation>() == 8);
     assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, variants) == 8);
 };
@@ -173,15 +143,13 @@ impl Ops {
             // SAFETY: No readers or jobs remain. Only successful variants
             // own pipelines. V3D detaches borrowed programs before release.
             unsafe {
-                let item = (self.retire)(variant);
-                if !item.pipeline.is_null() {
-                    pectin_graphics_v3d::compiler::release_render_pipeline(
-                        item.device,
-                        item.pipeline,
-                    );
+                let item = variant.cast::<VariantStorage>();
+                if (*item).ok {
+                    (*item).program.release(startup::state().device);
                 }
+                let next = (*item).next;
                 free(variant);
-                variant = item.next;
+                variant = next;
             }
         }
         // SAFETY: All variants are retired and the device is still locked.
@@ -201,29 +169,31 @@ impl Ops {
 
 impl Jobs {
     /// # Safety
-    /// Hold the pipeline lock over a complete immutable key. The native
-    /// allocation copies the key and captures the calling thread identity.
+    /// Hold the pipeline lock over a complete immutable key. The new
+    /// record captures the key and the calling thread identity.
     pub(super) unsafe fn new_variant(
         &self,
         pipeline: Pipeline,
         key: *const c_void,
         initial: Variant,
     ) -> Entry {
-        // SAFETY: The allocator returns a fresh zeroed node or null.
-        let entry = unsafe { (self.allocate_variant)(key, initial) };
+        // SAFETY: The allocation owns a complete, aligned zeroed record.
+        let entry = unsafe { calloc(1, size_of::<VariantStorage>()).cast::<VariantStorage>() };
         if !entry.is_null() {
-            // SAFETY: The fresh node remains disjoint from every published
-            // link. Publish in newest-first order under the pipeline lock.
+            // SAFETY: The request lends a complete initialized key. Publish
+            // in newest-first order under the owning pipeline lock.
             unsafe {
                 let owner = pipeline.cast::<PipelineStorage>();
-                let fields = (self.variant)(entry);
-                *fields.next = (*owner).variants;
-                (*owner).variants = entry;
+                (*entry).key = *key.cast::<VariantKey>();
+                (*entry).state = initial as u32;
+                (*entry).runner = pthread_self();
+                (*entry).next = (*owner).variants;
+                (*owner).variants = entry.cast();
                 (*owner).nvariants = (*owner).nvariants.wrapping_add(1);
-                *fields.serial = (*owner).nvariants;
+                (*entry).serial = (*owner).nvariants;
             }
         }
-        entry
+        entry.cast()
     }
 
     /// # Safety
@@ -240,9 +210,9 @@ impl Jobs {
             // SAFETY: Each live node supplies an initialized next pointer
             // and its immutable key until the pipeline lock is released.
             unsafe {
-                let fields = (self.variant)(current);
-                cursor = *fields.next;
-                Some((current, &*fields.key))
+                let node = current.cast::<VariantStorage>();
+                cursor = (*node).next;
+                Some((current, &(*node).key))
             }
         })
     }
@@ -256,11 +226,11 @@ impl Jobs {
         // SAFETY: The native enum is one 32-bit word. Read ok only once
         // state has reached Done under the same lock.
         unsafe {
-            let fields = (self.variant)(entry);
-            match *fields.state {
+            let node = entry.cast::<VariantStorage>();
+            match (*node).state {
                 0 => (Variant::Queued, false),
                 1 => (Variant::Compiling, false),
-                2 => (Variant::Done, *fields.ok),
+                2 => (Variant::Done, (*node).ok),
                 _ => unreachable!(),
             }
         }
@@ -274,9 +244,9 @@ impl Jobs {
         // the lock is released after waking all waiters.
         unsafe {
             PipelineStorage::lock(pipeline);
-            let fields = (self.variant)(entry);
-            *fields.ok = ok;
-            *fields.state = Variant::Done as u32;
+            let node = entry.cast::<VariantStorage>();
+            (*node).ok = ok;
+            (*node).state = Variant::Done as u32;
             PipelineStorage::notify(pipeline);
             PipelineStorage::unlock(pipeline);
         }
@@ -828,7 +798,7 @@ unsafe fn cancel_background(ops: &Ops) -> u32 {
                         unlink(
                             &raw mut (*pipeline.cast::<PipelineStorage>()).variants,
                             entry,
-                            |v| (jobs.variant)(v).next,
+                            |v| &raw mut (*v.cast::<VariantStorage>()).next,
                         );
                         free(entry);
                     }

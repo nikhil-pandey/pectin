@@ -876,6 +876,15 @@ struct rp_variant {
    struct rp_variant *next;
 };
 
+_Static_assert(sizeof(struct rp_variant) == 1648 && _Alignof(struct rp_variant) == 8 &&
+               offsetof(struct rp_variant, key) == 0 && offsetof(struct rp_variant, rp) == 1040 &&
+               offsetof(struct rp_variant, units) == 1296 && offsetof(struct rp_variant, nunits) == 1344 &&
+               offsetof(struct rp_variant, tex32) == 1348 && offsetof(struct rp_variant, mip_used) == 1352 &&
+               offsetof(struct rp_variant, serial) == 1356 && offsetof(struct rp_variant, state) == 1360 &&
+               offsetof(struct rp_variant, runner) == 1368 && offsetof(struct rp_variant, ok) == 1376 &&
+               offsetof(struct rp_variant, err) == 1377 && sizeof(((struct rp_variant *)0)->err) == 256 &&
+               offsetof(struct rp_variant, next) == 1640, "render variant storage");
+
 struct mfrp_pipeline {
    char name[160];
    bool qc_fixed_position;
@@ -1010,12 +1019,6 @@ rp_clone_template(const struct rp_stage *stage)
 }
 
 static const struct pectin_lifetime_ops rp_lifetime_ops;
-
-static struct pectin_retired_variant
-rp_retire_variant(struct rp_variant *v)
-{
-   return (struct pectin_retired_variant){v->next, &g_dev, v->ok ? &v->rp : NULL};
-}
 
 static uint64_t
 rp_now_us(void)
@@ -1163,18 +1166,6 @@ struct rp_vs_job {
 static bool rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached);
 
 static const struct pectin_lender_ops rp_lenders;
-
-static const struct rp_key *
-rp_variant_key(const struct rp_variant *v)
-{
-   return &v->key;
-}
-
-static const struct mf_render_pipeline *
-rp_lender_pipeline(const struct rp_variant *v)
-{
-   return &v->rp;
-}
 
 static bool
 rp_predict_vertex(void *storage, const struct mf_fs_inputs *in, uint8_t step)
@@ -1455,41 +1446,6 @@ rp_wait_locked(struct mfrp_pipeline *p, pthread_t runner)
       pthread_override_qos_class_end_np(raised);
 }
 
-/* Compile v, which the caller has just moved to RP_V_COMPILING, and publish
- * the result. */
-
-/* Allocation copies the native key and records the compiling thread.
- * Rust inserts the record and assigns the next serial under the lock. */
-static struct rp_variant *
-rp_allocate_variant(const struct rp_key *key, uint8_t state)
-{
-   struct rp_variant *v = calloc(1, sizeof(*v));
-   if (v) {
-      v->key = *key;
-      v->state = state;
-      v->runner = pthread_self();
-   }
-   return v;
-}
-
-/* The native runner identity and QoS override must stay paired across a wait.
- * A null variant selects the translator that owns the entire pipeline. */
-static void
-rp_claim_runner(struct mfrp_pipeline *p, struct rp_variant *v)
-{
-   if (v)
-      v->runner = pthread_self();
-   else
-      p->runner = pthread_self();
-}
-
-static uint8_t
-rp_wait_runner(struct mfrp_pipeline *p, const struct rp_variant *v)
-{
-   rp_wait_locked(p, v ? v->runner : p->runner);
-   return p->xlate;
-}
-
 /* ---- background compiles ---------------------------------------------------- */
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -1540,23 +1496,14 @@ const struct pectin_creation_ops pectin_render_creation = {
 
 _Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline error capacity");
 
-static struct pectin_variant_fields
-rp_variant_fields(struct rp_variant *v)
-{
-   _Static_assert(sizeof(v->err) == 256, "variant error capacity");
-   return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial, v->err};
-}
-
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
    .active = rp_active_cpus, .start = rp_thread_start,
-   .allocate_variant = rp_allocate_variant, .log = logf_,
-   .variant = rp_variant_fields,
+   .log = logf_,
 };
 
 static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .jobs = &rp_pipeline_jobs, .registry_lock = &g_rp_share_lock, .registry = &g_rp_share,
-   .retire = rp_retire_variant,
 };
 
 static struct pectin_shader_io
@@ -1642,15 +1589,15 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 
 static const struct pectin_lender_ops rp_lenders = {
-   .lookup = &rp_variant_lookup, .key = rp_variant_key, .pipeline = rp_lender_pipeline,
+   .lookup = &rp_variant_lookup,
    .predict = rp_predict_vertex, .target = rp_fragment_target, .now = rp_now_us,
 };
 
 static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
-   .values = rp_variant_values, .claim = rp_claim_runner,
+   .values = rp_variant_values,
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
-   .wait = rp_wait_runner, .templates = &rp_template_ops,
+   .wait = rp_wait_locked, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 

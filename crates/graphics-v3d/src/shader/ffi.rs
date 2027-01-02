@@ -50,12 +50,19 @@ unsafe fn destroy(dev: *mut Device, shader: &mut Shader) {
     }
 }
 
-/// # Safety
-/// Supply the live device and its exclusive initialized render pipeline
-/// after its final GPU use. Keep any lender alive until release.
-pub unsafe fn release_render_pipeline(device: Ptr, pipeline: Ptr) {
-    // SAFETY: The caller transfers ownership of this retired pipeline.
-    unsafe { destroy_pipeline(device.cast(), &mut *pipeline.cast()) };
+/// Storage for an embedded mf_render_pipeline. Incomplete and failed
+/// variants can remain in the compiler cache without a valid program.
+#[repr(transparent)]
+pub struct RenderStorage(MaybeUninit<RenderPipeline>);
+
+impl RenderStorage {
+    /// # Safety
+    /// Supply the live device and a successfully compiled, exclusively owned
+    /// pipeline after its final GPU use. Keep any lender alive through release.
+    pub unsafe fn release(&mut self, device: Ptr) {
+        // SAFETY: The caller transfers the initialized, retired pipeline.
+        unsafe { destroy_pipeline(device.cast(), self.0.assume_init_mut()) };
+    }
 }
 
 /// # Safety

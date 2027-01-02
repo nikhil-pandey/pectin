@@ -12,7 +12,11 @@ mod fragment;
 mod instructions;
 mod lender;
 
-use super::{lifetime, pipeline::PipelineStorage, translation};
+use super::{
+    lifetime,
+    pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
+    translation,
+};
 use crate::compiler_ffi::snprintf;
 use crate::pass::BindingStatus;
 use crate::pass::Texture;
@@ -255,12 +259,11 @@ pub(crate) struct Ops {
     prediction: unsafe extern "C" fn(*mut Scratch) -> *mut [Texture; SLOTS],
     free_prediction: unsafe extern "C" fn(Scratch),
     values: unsafe extern "C" fn(Pipeline, State) -> Values,
-    claim: unsafe extern "C" fn(Pipeline, Entry),
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
     compile: unsafe extern "C" fn(Scratch, compile::Step) -> bool,
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
     stats: unsafe extern "C" fn(*const c_void) -> lender::Stats,
-    wait: unsafe extern "C" fn(Pipeline, Entry) -> Translation,
+    wait: unsafe extern "C" fn(Pipeline, Runner),
     pub(super) templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
@@ -268,21 +271,20 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
     assert!(offset_of!(Ops, values) == 24);
-    assert!(offset_of!(Ops, claim) == 32);
-    assert!(offset_of!(Ops, begin) == 40);
-    assert!(offset_of!(Ops, compile) == 48);
-    assert!(offset_of!(Ops, vertex) == 56);
-    assert!(offset_of!(Ops, stats) == 64);
-    assert!(offset_of!(Ops, wait) == 72);
-    assert!(offset_of!(Ops, templates) == 80);
-    assert!(offset_of!(Ops, fragments) == 88);
-    assert!(offset_of!(Ops, attributes) == 96);
-    assert!(offset_of!(Ops, open) == 104);
+    assert!(offset_of!(Ops, begin) == 32);
+    assert!(offset_of!(Ops, compile) == 40);
+    assert!(offset_of!(Ops, vertex) == 48);
+    assert!(offset_of!(Ops, stats) == 56);
+    assert!(offset_of!(Ops, wait) == 64);
+    assert!(offset_of!(Ops, templates) == 72);
+    assert!(offset_of!(Ops, fragments) == 80);
+    assert!(offset_of!(Ops, attributes) == 88);
+    assert!(offset_of!(Ops, open) == 96);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -336,14 +338,14 @@ impl Context<'_> {
         // SAFETY: The native entry owns a 256-byte terminated error, and
         // the caller's disjoint output stays live until after unlock.
         unsafe {
-            let fields = (self.lookup.jobs.variant)(entry);
-            if *fields.ok {
+            let node = entry.cast::<VariantStorage>();
+            if (*node).ok {
                 return true;
             }
-            let message = if *fields.error == 0 {
+            let message = if (*node).error[0] == 0 {
                 c"variant failed to compile".as_ptr()
             } else {
-                fields.error.cast_const()
+                (*node).error.as_ptr()
             };
             snprintf(self.error, self.size, c"%s".as_ptr(), message);
         }
@@ -384,19 +386,20 @@ impl Context<'_> {
                     // SAFETY: Under the pipeline lock this queued entry cannot
                     // be cancelled or claimed by another worker.
                     unsafe {
-                        *(jobs.variant)(entry).state = Variant::Compiling as u32;
-                        (ops.claim)(self.pipeline, entry);
+                        let node = entry.cast::<VariantStorage>();
+                        (*node).state = Variant::Compiling as u32;
+                        (*node).runner = pthread_self();
                     }
                 }
                 Release => {
                     // SAFETY: The queue handed this entry to the worker. The
                     // retained pipeline name and entry's error are disjoint.
                     unsafe {
-                        let fields = (jobs.variant)(entry);
-                        *fields.state = Variant::Done as u32;
-                        *fields.ok = false;
+                        let node = entry.cast::<VariantStorage>();
+                        (*node).state = Variant::Done as u32;
+                        (*node).ok = false;
                         snprintf(
-                            fields.error,
+                            (*node).error.as_mut_ptr(),
                             256,
                             c"%s: released before it was compiled".as_ptr(),
                             (*self.pipeline.cast::<PipelineStorage>())
@@ -411,8 +414,9 @@ impl Context<'_> {
                     // SAFETY: A compiling entry cannot be detached while the
                     // wait drops the lock. Read its state only after reacquiring.
                     unsafe {
-                        (ops.wait)(self.pipeline, entry);
-                        return *(jobs.variant)(entry).state == Variant::Done as u32;
+                        let node = entry.cast::<VariantStorage>();
+                        (ops.wait)(self.pipeline, (*node).runner);
+                        return (*node).state == Variant::Done as u32;
                     }
                 }
                 EndWait => {
@@ -685,11 +689,11 @@ impl Context<'_> {
 
     /// # Safety
     /// Hold the pipeline lock over the transition from pending or queued.
-    unsafe fn claim_translation(&self, ops: &Ops) {
+    unsafe fn claim_translation(&self) {
         // SAFETY: Only this thread can change the state and runner until unlock.
         unsafe {
             (*self.pipeline.cast::<PipelineStorage>()).xlate = Translation::Running as i32;
-            (ops.claim)(self.pipeline, ptr::null_mut());
+            (*self.pipeline.cast::<PipelineStorage>()).runner = pthread_self();
         }
     }
 
@@ -710,14 +714,18 @@ impl Context<'_> {
         let ok = schedule::ensure_translated(translation, |action| {
             if matches!(action, Action::Run) {
                 // SAFETY: The lock pins the pending or queued translation.
-                unsafe { self.claim_translation(ops) };
+                unsafe { self.claim_translation() };
                 self.unlock();
                 self.translate(ops, job);
                 self.lock().0
             } else {
                 // SAFETY: Wait on the translator's runner and return the
                 // translation state observed under the reacquired mutex.
-                unsafe { (ops.wait)(self.pipeline, ptr::null_mut()) }
+                unsafe {
+                    let p = self.pipeline.cast::<PipelineStorage>();
+                    (ops.wait)(self.pipeline, (*p).runner);
+                    PipelineStorage::translation(p)
+                }
             }
         });
         if !ok {
@@ -914,7 +922,7 @@ unsafe fn work(
         let run = matches!(action, Action::Run);
         if run {
             // SAFETY: This worker claimed an outstanding queued translation.
-            unsafe { worker.claim_translation(ops) };
+            unsafe { worker.claim_translation() };
         } else if matches!(action, Action::Reset) {
             // SAFETY: The queue handed the worker a retained pipeline. Only
             // the locked owner may return this translation to pending.

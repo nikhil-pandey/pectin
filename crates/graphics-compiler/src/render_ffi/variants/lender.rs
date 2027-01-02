@@ -2,10 +2,9 @@
 //! early prediction has only fragment input slots. The final decision
 //! compares the compiled V3D fragment programs after both workers finish.
 
-use super::{Context, Entry, Lookup, Scratch, VariantKey, instructions, snprintf};
+use super::{Context, Entry, Lookup, Scratch, VariantStorage, instructions, snprintf};
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
-use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::{
@@ -75,28 +74,25 @@ const _: () = {
 #[repr(C)]
 pub(super) struct Lenders {
     pub(super) lookup: &'static Lookup,
-    key: unsafe extern "C" fn(Entry) -> *const VariantKey,
-    pub(super) pipeline: unsafe extern "C" fn(Entry) -> *const c_void,
     predict: unsafe extern "C" fn(Scratch, &Prediction, compile::Prediction) -> bool,
     target: unsafe extern "C" fn(Scratch, bool) -> Target,
     pub(super) now: extern "C" fn() -> u64,
 }
 
 const _: () = {
-    assert!(size_of::<Lenders>() == 48 && align_of::<Lenders>() == 8);
-    assert!(offset_of!(Lenders, lookup) == 0 && offset_of!(Lenders, key) == 8);
-    assert!(offset_of!(Lenders, pipeline) == 16 && offset_of!(Lenders, predict) == 24);
-    assert!(offset_of!(Lenders, target) == 32 && offset_of!(Lenders, now) == 40);
+    assert!(size_of::<Lenders>() == 32 && align_of::<Lenders>() == 8);
+    assert!(offset_of!(Lenders, lookup) == 0 && offset_of!(Lenders, predict) == 8);
+    assert!(offset_of!(Lenders, target) == 16 && offset_of!(Lenders, now) == 24);
 };
 
 impl Context<'_> {
     // The requester owns the compiling variant and its immutable key. A
     // completed lender stays pinned by the same pipeline after unlocking.
-    fn lender(&self, ops: &Lenders, requested: Entry, inputs: Option<&Prediction>) -> Entry {
+    fn lender(&self, requested: Entry, inputs: Option<&Prediction>) -> Entry {
         self.lock();
         // SAFETY: The requester is already linked. Both the key and list
         // are immutable throughout this locked search.
-        let key = unsafe { &*(ops.key)(requested) };
+        let key = unsafe { &(*requested.cast::<VariantStorage>()).key };
         // SAFETY: Consume every native key borrow before unlocking below.
         let candidates = unsafe { self.entries() }.map(|(entry, key)| {
             let (state, ok) = self.status(entry);
@@ -105,12 +101,12 @@ impl Context<'_> {
         let inputs = match inputs {
             Some(inputs) => LenderInputs::Predicted(inputs),
             // SAFETY: Only the final search reads the completed requester.
-            None => LenderInputs::Compiled(unsafe { (ops.pipeline)(requested) }),
+            None => LenderInputs::Compiled(unsafe { VariantStorage::program(requested) }),
         };
         let found = compile::lender(requested, key, candidates, |entry| {
             // SAFETY: Only published, successful candidates pass the key
             // filter. The lock pins their programs through this comparison.
-            unsafe { v3d::compatible((ops.pipeline)(entry), inputs) }
+            unsafe { v3d::compatible(VariantStorage::program(entry), inputs) }
         });
         self.unlock();
         found.unwrap_or(ptr::null_mut())
@@ -144,7 +140,7 @@ impl Context<'_> {
                 unsafe {
                     match step {
                         CloneFragment => {
-                            let key = &*(ops.lenders.key)(entry);
+                            let key = &(*entry.cast::<VariantStorage>()).key;
                             ops.fragments.compile(job, self.pipeline, entry, key);
                         }
                         PackXr => {
@@ -164,7 +160,7 @@ impl Context<'_> {
                         LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
                         LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),
                         LowerStencil => {
-                            let key = &*(ops.lenders.key)(entry);
+                            let key = &(*entry.cast::<VariantStorage>()).key;
                             ops.attributes.stencil(job, u32::from(key.stencil_step));
                         }
                         LowerPointSize => ops.attributes.point(job),
@@ -198,25 +194,25 @@ impl Context<'_> {
                     match step {
                         VertexStep::InputsMatch => {
                             return prediction.take().is_some_and(|inputs| {
-                                v3d::inputs_equal((ops.lenders.pipeline)(entry), &inputs)
+                                v3d::inputs_equal(VariantStorage::program(entry), &inputs)
                             });
                         }
                         VertexStep::FindLender => {
-                            lender = self.lender(ops.lenders, entry, None);
+                            lender = self.lender(entry, None);
                             return !lender.is_null();
                         }
                         VertexStep::DropVertex => vertex.stages.discard_vertex(),
                         VertexStep::ReportMismatch => (jobs.log)(
                             c"mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again".as_ptr(),
                             (*self.pipeline.cast::<super::PipelineStorage>()).prefix.name.as_ptr(),
-                            *(jobs.variant)(entry).serial,
+                            (*entry.cast::<VariantStorage>()).serial,
                         ),
                         VertexStep::DropCoordinate => vertex.stages.discard_coordinate(),
                         VertexStep::FreeSource => vertex.stages.discard_source(),
                         VertexStep::DropPipeline => vertex.stages.discard_pipeline(),
                         VertexStep::StartTimer => start.set((ops.lenders.now)()),
                         VertexStep::Borrow => {
-                            return vertex.stages.borrow((ops.lenders.pipeline)(lender));
+                            return vertex.stages.borrow(VariantStorage::program(lender));
                         }
                         VertexStep::Finish => return vertex.stages.finish(),
                         VertexStep::Compile => return vertex.stages.compile(),
@@ -251,16 +247,17 @@ impl Context<'_> {
         // SAFETY: The retained pipeline's name and the entry's serial
         // stay immutable. Only this thread writes the 256-byte diagnostic
         // before publication. Lowering has already terminated any error.
-        let (name, fields) = unsafe {
+        let (name, serial, error) = unsafe {
+            let node = entry.cast::<VariantStorage>();
             (
                 (*self.pipeline.cast::<super::PipelineStorage>())
                     .prefix
                     .name
                     .as_ptr(),
-                (jobs.variant)(entry),
+                (*node).serial,
+                (*node).error.as_mut_ptr(),
             )
         };
-        let error = fields.error;
         // SAFETY: Each message consumes terminated names. Counts are
         // unsigned int and millisecond values are unsigned long long.
         unsafe {
@@ -304,7 +301,7 @@ impl Context<'_> {
                 };
                 (jobs.log)(
                     c"mfrp: %s variant #%u%s: VS %u, layer GS %u (%s), FS %u QPU instructions (%llu ms: FS %llu)".as_ptr(),
-                    name, *fields.serial, points.as_ptr(), stats.vs, stats.gs, primitive.as_ptr(),
+                    name, serial, points.as_ptr(), stats.vs, stats.gs, primitive.as_ptr(),
                     stats.fs, ms, stats.fragment / 1000,
                 );
                 return;
@@ -321,7 +318,7 @@ impl Context<'_> {
             };
             (jobs.log)(
                 c"mfrp: %s variant #%u%s: VS %u%s, FS %u QPU instructions, spill %u bytes/thread, %u TMU units (%llu ms: FS %llu, CS %llu alongside, VS %llu%s)".as_ptr(),
-                name, *fields.serial, points.as_ptr(), stats.vs, shared.as_ptr(), stats.fs,
+                name, serial, points.as_ptr(), stats.vs, shared.as_ptr(), stats.fs,
                 stats.spill, stats.units, ms, stats.fragment / 1000, stats.coordinate / 1000,
                 vertex / 1000, suffix.as_ptr(),
             );
@@ -350,7 +347,7 @@ impl Context<'_> {
             };
             let enabled = crate::render_ffi::integer_setting(c"MFRP_VS_ALONGSIDE") != Some(0);
             let started = compile::start_vertex(enabled, inputs.valid, |action| match action {
-                compile::Prediction::FindLender => !self.lender(ops, entry, Some(inputs)).is_null(),
+                compile::Prediction::FindLender => !self.lender(entry, Some(inputs)).is_null(),
                 _ => step(action),
             });
             if started {

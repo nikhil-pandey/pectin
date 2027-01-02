@@ -3,7 +3,7 @@
 use super::super::{Fields, config_key, ensure, values_key};
 use super::{Context, Entry, Frame, Pipeline, VariantKey, ops};
 use crate::pass_ffi::ConfigState;
-use crate::render_ffi::pipeline::PipelineStorage;
+use crate::render_ffi::pipeline::{PipelineStorage, pthread_self};
 use crate::schedule::{Translation, Variant};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
@@ -169,12 +169,12 @@ impl Configuration {
     pub(crate) unsafe fn publish(&self, state: Translation) {
         self.0.lock();
         let running = matches!(state, Translation::Running);
-        // SAFETY: The pipeline mutex covers the state and runner. A null
-        // variant assigns pthread_self() to the translating pipeline.
+        // SAFETY: The pipeline mutex covers the translation state and the
+        // identity of the thread performing the translation.
         unsafe {
             (*self.0.pipeline.cast::<PipelineStorage>()).xlate = state as i32;
             if running {
-                (ops().claim)(self.0.pipeline, ptr::null_mut());
+                (*self.0.pipeline.cast::<PipelineStorage>()).runner = pthread_self();
             }
             PipelineStorage::notify(self.0.pipeline);
         }
