@@ -324,42 +324,24 @@ const bool pectin_shader_statistics = true;
 const bool pectin_shader_statistics = false;
 #endif
 
-/* src/qpu.rs calls Mesa's unpacker directly. Keep the union tag and bitfields
- * in C so no caller needs to assume a bitfield allocation order. */
-_Static_assert(sizeof(struct v3d_qpu_instr) == 92 && _Alignof(struct v3d_qpu_instr) == 4,
-               "unpacked QPU instruction");
+/* src/qpu.rs reads only the tag and the selected arm of Mesa's unpacked record. */
+_Static_assert(sizeof(struct v3d_qpu_instr) == 92 && _Alignof(struct v3d_qpu_instr) == 4 &&
+               offsetof(struct v3d_qpu_instr, type) == 0 && sizeof(enum v3d_qpu_instr_type) == 4 &&
+               V3D_QPU_INSTR_TYPE_ALU == 0 && V3D_QPU_INSTR_TYPE_BRANCH == 1 &&
+               offsetof(struct v3d_qpu_instr, sig) == 4 && sizeof(struct v3d_qpu_sig) == 3 &&
+               offsetof(struct v3d_qpu_instr, sig_addr) == 7, "unpacked QPU instruction");
+_Static_assert(sizeof(struct v3d_qpu_alu_instr) == 56 && sizeof(struct v3d_qpu_branch_instr) == 24 &&
+               offsetof(struct v3d_qpu_instr, alu.add.op) == 36 && sizeof(enum v3d_qpu_add_op) == 4 &&
+               offsetof(struct v3d_qpu_instr, alu.add.waddr) == 56 &&
+               offsetof(struct v3d_qpu_instr, alu.add.magic_write) == 57 &&
+               offsetof(struct v3d_qpu_instr, alu.mul.op) == 64 && sizeof(enum v3d_qpu_mul_op) == 4 &&
+               offsetof(struct v3d_qpu_instr, alu.mul.waddr) == 84 &&
+               offsetof(struct v3d_qpu_instr, alu.mul.magic_write) == 85 &&
+               offsetof(struct v3d_qpu_instr, branch.ub) == 52, "QPU opcodes and write addresses");
 _Static_assert(V3D_QPU_A_BALLOT == 96 && V3D_QPU_A_SETNNMODE_UU == 103 &&
                V3D_QPU_A_SETNNMODE_SU == 104 && V3D_QPU_A_SETNNMODE_US == 105 &&
                V3D_QPU_A_SETNNMODE_SS == 106 && V3D_QPU_M_UMUL24_RTOP0 == 3 &&
                V3D_QPU_M_V8DOT == 21, "QPU opcodes");
-
-struct pectin_qpu_fields {
-   uint32_t add, mul;
-   bool thrsw, ldtlb, ldtlbu, ldunif, ldunifrf, wrtmuc;
-   bool add_magic;
-   uint8_t add_address;
-   bool mul_magic;
-   uint8_t mul_address;
-   bool branch_uniform;
-};
-_Static_assert(sizeof(struct pectin_qpu_fields) == 20 && _Alignof(struct pectin_qpu_fields) == 4 &&
-               offsetof(struct pectin_qpu_fields, thrsw) == 8 &&
-               offsetof(struct pectin_qpu_fields, add_magic) == 14 &&
-               offsetof(struct pectin_qpu_fields, branch_uniform) == 18, "QPU instruction fields");
-
-void
-pectin_qpu_fields(const struct v3d_qpu_instr *op, struct pectin_qpu_fields *out)
-{
-   if (op->type == V3D_QPU_INSTR_TYPE_ALU) {
-      *out = (struct pectin_qpu_fields){
-         op->alu.add.op, op->alu.mul.op,
-         op->sig.thrsw, op->sig.ldtlb, op->sig.ldtlbu, op->sig.ldunif, op->sig.ldunifrf, op->sig.wrtmuc,
-         op->alu.add.magic_write, op->alu.add.waddr, op->alu.mul.magic_write, op->alu.mul.waddr, false,
-      };
-   } else {
-      *out = (struct pectin_qpu_fields){.add = UINT32_MAX, .mul = UINT32_MAX, .branch_uniform = op->branch.ub};
-   }
-}
 
 _Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
                offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "NIR scalar");

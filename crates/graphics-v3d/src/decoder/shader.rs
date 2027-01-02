@@ -116,7 +116,7 @@ impl Validator<'_> {
             };
             instructions += 1;
             switches += u32::from(op.thrsw);
-            if op.ldunif || op.ldunifrf || op.branch_uniform || op.wrtmuc {
+            if op.uniforms.load || op.uniforms.wrtmuc {
                 let Some(value) = self.mesa.uniform(uniforms.wrapping_add(reads * 4)) else {
                     error!(
                         self,
@@ -124,7 +124,7 @@ impl Validator<'_> {
                     );
                     return;
                 };
-                if op.wrtmuc {
+                if op.uniforms.wrtmuc {
                     self.config(what, parameter, value);
                     parameter += 1;
                 }
@@ -132,10 +132,7 @@ impl Validator<'_> {
             }
             // TMUA, TMUAU, TMUS, TMUSCM, TMUSF, TMUSLOD reset the
             // parameter index after any uniform read by this instruction.
-            for (magic, target) in [
-                (op.add_magic, op.add_address),
-                (op.mul_magic, op.mul_address),
-            ] {
+            for (magic, target) in op.uniforms.writes {
                 if magic && matches!(target, 12 | 13 | 33 | 40..=42) {
                     parameter = 0;
                 }
