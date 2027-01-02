@@ -1,31 +1,17 @@
 //! Synchronous AIR pipeline creation and dispatch for the capture workloads.
-use super::{Error, Ptr, Run, device::Buffer, message};
+use super::{Error, Run, device::Buffer, message};
 use crate::compiler_ffi::{
-    Bindings, KernelOptions, Pipeline, create_pipeline, destroy_pipeline, set_exact_sampling,
+    Bindings, KernelOptions, Pipeline, create_pipeline, destroy_pipeline, dispatch_compute,
+    set_exact_sampling,
 };
 use crate::pass_ffi::Buffer as Binding;
 use crate::render::Constants;
-use core::ffi::{CStr, c_int, c_void};
+use core::ffi::{CStr, c_void};
 use core::ptr::{NonNull, null};
 use pectin_graphics_air::compiler::Info;
 pub(super) use pectin_graphics_air::compiler::Linked;
 
 type Dimensions = [u32; 3];
-
-// SAFETY: The native adapter borrows the live template and dispatch
-// descriptors through each synchronous call.
-unsafe extern "C" {
-    fn mfcs_pipeline_static_shared(pipeline: Ptr) -> u32;
-    fn mfcs_dispatch(
-        pipeline: Ptr,
-        bindings: &Bindings,
-        groups: &Dimensions,
-        local: &Dimensions,
-        grid: *const Dimensions,
-        error: *mut u8,
-        capacity: usize,
-    ) -> c_int;
-}
 
 pub(super) struct Compute(NonNull<c_void>);
 
@@ -46,7 +32,7 @@ impl Compute {
 
     pub(super) fn static_shared(&self) -> u32 {
         // SAFETY: The pipeline owns its live Mesa shader template.
-        unsafe { mfcs_pipeline_static_shared(self.0.as_ptr()) }
+        unsafe { crate::compiler_ffi::mfcs_pipeline_static_shared(self.0.as_ptr()) }
     }
 
     pub(super) fn set_exact(pipeline: Option<&Self>, mask: u32) {
@@ -205,7 +191,7 @@ impl Compute {
         // SAFETY: The caller retains the complete bindings. All dimensions
         // and error bytes live in disjoint storage for this call.
         unsafe {
-            mfcs_dispatch(
+            dispatch_compute(
                 self.0.as_ptr(),
                 bindings,
                 &groups,

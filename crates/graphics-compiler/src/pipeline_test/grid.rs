@@ -2,7 +2,7 @@
 //! including partial threadgroups and a local size above V3D's 256 threads.
 
 use super::{
-    Fixture, KernelOptions, create_pipeline, destroy_pipeline, diagnostic, mfcs_dispatch, nir,
+    Fixture, KernelOptions, create_pipeline, destroy_pipeline, diagnostic, dispatch_compute, nir,
     pectin_fixture_grid,
 };
 use crate::compiler_ffi::Bindings;
@@ -47,7 +47,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
             // SAFETY: Buffer zero and the pipeline are retained for every
             // dispatch. dispatchThreadgroups: supplies no explicit grid.
             let ok = unsafe {
-                mfcs_dispatch(
+                dispatch_compute(
                     pipeline.as_ptr(),
                     &bindings,
                     groups,

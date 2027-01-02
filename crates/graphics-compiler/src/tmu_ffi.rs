@@ -73,19 +73,18 @@ unsafe extern "C" fn pectin_compute_unsampled(
 
 // The first compiled variant supplies one unit table for the whole dispatch.
 // Keep all native pointers unborrowed between individual bindings and submissions.
-#[repr(C)]
 pub(crate) struct ComputeResources {
     pub(crate) words: *mut [u32; crate::pass::params::COMPUTE_WORDS],
-    textures: *const [MaybeUninit<Texture>; SLOTS],
-    buffers: *const [MaybeUninit<Buffer>; BUFFERS],
-    samplers: *const [Key; SLOTS + INLINE],
-    swizzles: *const [u32; SLOTS],
-    units: *const Unit,
-    fetches: *const tmu::Fetches,
+    pub(crate) textures: *const [MaybeUninit<Texture>; SLOTS],
+    pub(crate) buffers: *const [MaybeUninit<Buffer>; BUFFERS],
+    pub(crate) samplers: *const [Key; SLOTS + INLINE],
+    pub(crate) swizzles: *const [u32; SLOTS],
+    pub(crate) units: *const Unit,
+    pub(crate) fetches: *const tmu::Fetches,
     pub(crate) count: u32,
-    written: u32,
-    width: u16,
-    height: u16,
+    pub(crate) written: u32,
+    pub(crate) width: u16,
+    pub(crate) height: u16,
     pub(crate) writes_addresses: bool,
     pub(crate) logging: bool,
     pub(crate) dispatch: *mut pectin_graphics_v3d::compiler::ComputeDispatch,
@@ -94,22 +93,6 @@ pub(crate) struct ComputeResources {
     pub(crate) error: *mut core::ffi::c_char,
     pub(crate) capacity: usize,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    type R = ComputeResources;
-    assert!(size_of::<R>() == 112 && align_of::<R>() == 8);
-    assert!(offset_of!(R, words) == 0);
-    assert!(offset_of!(R, textures) == 8 && offset_of!(R, buffers) == 16);
-    assert!(offset_of!(R, samplers) == 24 && offset_of!(R, swizzles) == 32);
-    assert!(offset_of!(R, units) == 40 && offset_of!(R, fetches) == 48);
-    assert!(offset_of!(R, count) == 56 && offset_of!(R, written) == 60);
-    assert!(offset_of!(R, width) == 64 && offset_of!(R, height) == 66);
-    assert!(offset_of!(R, writes_addresses) == 68 && offset_of!(R, logging) == 69);
-    assert!(offset_of!(R, dispatch) == 72 && offset_of!(R, scratch) == 80);
-    assert!(offset_of!(R, wrappers) == 88 && offset_of!(R, error) == 96);
-    assert!(offset_of!(R, capacity) == 104);
-};
 
 impl ComputeResources {
     /// # Safety

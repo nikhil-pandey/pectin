@@ -22,8 +22,8 @@ pub(crate) struct VariantKey {
     pub(crate) height: u16,
     pub(crate) lengths: [u16; BUFFERS],
     pub(crate) formats: [u8; SLOTS],
-    swizzles: [u32; SLOTS],
-    samplers: [Key; SLOTS + INLINE],
+    pub(crate) swizzles: [u32; SLOTS],
+    pub(crate) samplers: [Key; SLOTS + INLINE],
 }
 
 const _: () = {

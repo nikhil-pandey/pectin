@@ -31,6 +31,42 @@ pub(crate) struct TextureBinding {
     max_aniso: u8,
 }
 
+/// The explicit sampler and read swizzle selected by the Metal compiler.
+#[cfg(not(test))]
+#[repr(C)]
+#[derive(Default)]
+pub struct SamplerState {
+    pub min_lod: u16,
+    pub max_lod: u16,
+    pub min_linear: u8,
+    pub mag_linear: u8,
+    pub wrap_s: u8,
+    pub wrap_t: u8,
+    pub border: u8,
+    pub mip_filter: u8,
+    pub max_aniso: u8,
+    pub swizzle: [u8; 4],
+}
+
+#[cfg(not(test))]
+impl TextureBinding {
+    pub(crate) fn bind(&mut self, surface: *const Surface, state: &SamplerState) {
+        self.surface = surface;
+        self.sampler_explicit = true;
+        self.min_linear = state.min_linear;
+        self.mag_linear = state.mag_linear;
+        self.wrap_s = state.wrap_s;
+        self.wrap_t = state.wrap_t;
+        self.border = state.border;
+        self.mip_filter = state.mip_filter;
+        self.min_lod = state.min_lod;
+        self.max_lod = state.max_lod;
+        self.max_aniso = state.max_aniso;
+        self.swizzle_explicit = true;
+        self.swizzle = state.swizzle;
+    }
+}
+
 #[cfg(native_command_list)]
 impl TextureBinding {
     pub(crate) fn lod_clamps(&mut self) {

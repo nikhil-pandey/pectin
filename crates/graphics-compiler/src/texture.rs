@@ -167,20 +167,7 @@ pub(crate) struct StageKey<'a> {
     pub samplers: &'a mut [Key; SLOTS + INLINE],
 }
 
-#[repr(C)]
-#[derive(Default)]
-pub struct State {
-    min_lod: u16,
-    max_lod: u16,
-    min_linear: u8,
-    mag_linear: u8,
-    wrap_s: u8,
-    wrap_t: u8,
-    border: u8,
-    mip_filter: u8,
-    max_aniso: u8,
-    swizzle: [u8; 4],
-}
+pub use pectin_graphics_v3d::compiler::SamplerState as State;
 
 // The u4.8 field saturates at 15.996. A negative or NaN clamp selects level zero.
 fn quantize(lod: f32) -> u16 {

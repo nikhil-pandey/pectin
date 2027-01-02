@@ -3,7 +3,7 @@
 
 use super::{
     Descriptor, Fixture, KernelOptions, Pass, create_pipeline, destroy_pipeline, diagnostic,
-    mfcs_dispatch, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy,
+    dispatch_compute, mfrp_pass_begin, mfrp_pass_end, mfrp_pipeline_create, mfrp_pipeline_destroy,
     nir, pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
     variant,
 };
@@ -122,7 +122,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         // SAFETY: Each dispatch borrows initialized buffers and keeps the
         // same arguments and grid. Only the number of named buffers changes.
         let dispatch = |bindings: &Bindings, error: &mut [u8]| unsafe {
-            mfcs_dispatch(
+            dispatch_compute(
                 kernel.as_ptr(),
                 bindings,
                 &[4, 1, 1],

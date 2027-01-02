@@ -33,14 +33,6 @@ const _: () = {
 // layouts. Each compiled shader clone is a separate Mesa ralloc root.
 unsafe extern "C" {
     fn pectin_variant_new(shader: Ptr, buffers: u32, base: u32, bytes: u32, exact: u32) -> Ptr;
-    fn pectin_variant_ops() -> &'static cache::Ops;
-    fn pectin_variant_request(
-        pipeline: Ptr,
-        key: *const VariantKey,
-        error: *mut c_char,
-        capacity: usize,
-        output: *mut Ptr,
-    ) -> cache::Request;
     fn pectin_variant_state(entry: Ptr) -> State;
     fn pectin_variant_head(pipeline: Ptr, count: &mut u32) -> Ptr;
     fn pectin_fixture_validate(shader: Ptr, label: *const c_char);
@@ -100,14 +92,15 @@ impl Cache {
         // reference request. The capture must consume the clone on a miss
         // and must never run again for a cached success or rejection.
         unsafe {
-            let request = pectin_variant_request(
+            let mut cursor = cache::Cursor::new();
+            let request = cursor.request(
                 self.pipeline,
                 key,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
                 &mut output,
             );
-            request.reference(key, pectin_variant_ops(), |shader, mask| {
+            request.reference(key, cache::operations(), |shader, mask| {
                 assert!(!cached, "reference cache hit attempted to compile again");
                 self.capture.record(shader, mask);
             })
@@ -122,14 +115,15 @@ impl Cache {
         // retains the key and output only for the request. Capture consumes
         // the clone and leaves the zero-initialized program fields intact.
         unsafe {
-            let request = pectin_variant_request(
+            let mut cursor = cache::Cursor::new();
+            let request = cursor.request(
                 self.pipeline,
                 key,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
                 &mut entry,
             );
-            request.resolve_with(key, pectin_variant_ops(), |target| {
+            request.resolve_with(key, cache::operations(), |target| {
                 assert!(!cached, "cache hit attempted to compile again");
                 let (shader, mask) = target.into_capture();
                 self.capture.record(shader, mask);

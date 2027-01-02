@@ -15,7 +15,7 @@ use pectin_graphics_layout::image::{MAX_LEVELS, Miptree};
 use pectin_graphics_layout::transfer::{Buffer, Surface};
 
 #[repr(C)]
-#[cfg_attr(native_mip_cache, derive(Default))]
+#[derive(Default)]
 pub(crate) struct Compute {
     pub(crate) entry: *mut Entry,
     uncached: *mut Buffer,
@@ -76,15 +76,19 @@ const _: () = {
 };
 
 impl Output {
-    #[cfg(native_mip_cache)]
-    pub(crate) fn slot(compute: &mut Compute, error: &mut [u8]) -> Self {
+    pub(crate) fn compute(compute: *mut Compute, error: *mut u8, capacity: usize) -> Self {
         Self {
             compute,
             render: ptr::null_mut(),
             count: ptr::null_mut(),
-            error: error.as_mut_ptr(),
-            capacity: error.len(),
+            error,
+            capacity,
         }
+    }
+
+    #[cfg(native_mip_cache)]
+    pub(crate) fn slot(compute: &mut Compute, error: &mut [u8]) -> Self {
+        Self::compute(compute, error.as_mut_ptr(), error.len())
     }
 
     pub(crate) fn diagnostic(&self) -> (*mut c_char, usize) {

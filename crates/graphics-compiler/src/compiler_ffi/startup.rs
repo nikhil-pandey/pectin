@@ -12,13 +12,13 @@ use pectin_graphics_v3d::compiler as v3d;
 pub(super) struct State {
     lock: *mut c_void,
     pub(super) device: *mut c_void,
-    scratch: *mut *mut Buffer,
+    pub(super) scratch: *mut *mut Buffer,
     initialized: *mut bool,
     pub(super) ready: *mut bool,
     pub(super) stream: *mut *mut c_void,
     client: *mut *mut c_void,
     iokit: *mut c_void,
-    pending: &'static Ops,
+    pub(super) pending: &'static Ops,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
 }
 

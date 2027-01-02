@@ -913,14 +913,17 @@ cs_compile_target(void *context, bool uneven)
    };
 }
 
-static const struct pectin_cs_cache_ops cs_cache_ops = {
+const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
    .describe = cs_describe_variant,
    .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
-static struct pectin_cs_request
-cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
+_Static_assert(sizeof(struct variant_context) == 568 && _Alignof(struct variant_context) == 8,
+               "compute variant cursor");
+
+struct pectin_cs_request
+pectin_cs_request(struct variant_context *ctx, struct mfcs_pipeline *p, const struct variant_key *key,
            char *err, size_t err_size, struct variant **output)
 {
    *ctx = (struct variant_context){.p = p, .key = key, .err = err, .err_size = err_size};
@@ -1034,37 +1037,18 @@ pectin_fixture_divergence(struct cs_creation *job)
 #endif
 
 #ifdef PECTIN_VARIANT_TEST
-/* Pair each isolated cache with stationary storage for its request. The
- * offline workload supplies its own template, key and compile operation. */
-struct pectin_variant_job {
-   struct mfcs_pipeline pipeline;
-   struct variant_context context;
-};
-
+/* The offline workload supplies its own template, key and compile operation. */
 struct mfcs_pipeline *
 pectin_variant_new(nir_shader *shader, uint32_t buffers, uint32_t base, uint32_t bytes, uint32_t exact)
 {
-   struct pectin_variant_job *job = calloc(1, sizeof(*job));
-   if (!job)
+   struct mfcs_pipeline *pipeline = calloc(1, sizeof(*pipeline));
+   if (!pipeline)
       abort();
-   job->pipeline = (struct mfcs_pipeline){
+   *pipeline = (struct mfcs_pipeline){
       .tmpl = shader, .exact_tex_mask = exact,
       .info = {.tg_buffer_mask = buffers, .imageblock_shared_base = base, .imageblock_pixel_bytes = bytes},
    };
-   return &job->pipeline;
-}
-
-struct pectin_cs_request
-pectin_variant_request(struct mfcs_pipeline *p, const struct variant_key *key, char *err,
-                       size_t err_size, struct variant **output)
-{
-   return cs_request(&((struct pectin_variant_job *)p)->context, p, key, err, err_size, output);
-}
-
-const struct pectin_cs_cache_ops *
-pectin_variant_ops(void)
-{
-   return &cs_cache_ops;
+   return pipeline;
 }
 
 /* The reference reads the lowering result directly and mutates the
@@ -1177,33 +1161,11 @@ struct shadow_request {
    size_t err_size;
 };
 
-static const struct pectin_shadow_ops shadow_ops;
-
-static void rp_sampler_state(struct mf_texture_binding *tb, struct pectin_sampler_state state);
-
-struct cs_submission {
-   struct mfcs_pipeline *pipeline;
-   const struct mfcs_bindings *bindings;
-   struct variant_context cache;
-   struct variant *variants[8];
-   struct mf_compute_dispatch *dispatch;
-   struct mf_bo *bos;
-   struct cs_shadow_ref *shadows;
-   char *err;
-   size_t err_size;
-};
-
-static struct pectin_cs_selected
-cs_select_box(void *context, uint32_t index)
+/* Mesa selects the architecture-specific conversion in its inline routine. */
+float
+pectin_cs_half_to_float(uint16_t value)
 {
-   const struct cs_submission *job = context;
-   struct variant *v = job->variants[index];
-   job->dispatch->pipeline = &v->cp;
-   return (struct pectin_cs_selected){
-      .physical = cs_size(v->cp.local_size), .uneven = v->uneven,
-      .estimate = &v->us_per_wg, .peak = &v->peak_us,
-      .context = job->dispatch, .device = &g_dev, .last_us = rp_last_job_us,
-   };
+   return _mesa_half_to_float(value);
 }
 
 void
@@ -1212,118 +1174,31 @@ mfcs_log_failure(const char *what)
    logf_("mfcs: FAILED: %s", what);
 }
 
-static struct pectin_cs_request
-cs_begin_variant(void *context, uint32_t index, const struct variant_key *key)
-{
-   struct cs_submission *job = context;
-   return cs_request(&job->cache, job->pipeline, key, job->err, job->err_size, &job->variants[index]);
-}
-
-static struct pectin_cs_resources
-cs_resources(void *context)
-{
-   struct cs_submission *job = context;
-   struct mf_compute_dispatch *d = job->dispatch;
-   _Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
-                  CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
-   _Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_TEX_SSBO_BASE == 32 &&
-                  SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
-   _Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
-   _Static_assert(MFCS_PARAM_UBO == 31 && MF_CS_MAX_UBOS == 32 && MF_CS_MAX_SSBOS == 64,
-                  "compute dispatch table lengths");
-   _Static_assert(sizeof(struct mf_compute_dispatch) == 2128 && _Alignof(struct mf_compute_dispatch) == 8 &&
-                  offsetof(struct mf_compute_dispatch, ubo_bo) == 32 && offsetof(struct mf_compute_dispatch, ubo_offset) == 288 &&
-                  offsetof(struct mf_compute_dispatch, ubo_size) == 416 && offsetof(struct mf_compute_dispatch, ssbo_bo) == 544 &&
-                  offsetof(struct mf_compute_dispatch, ssbo_offset) == 1056 && offsetof(struct mf_compute_dispatch, ssbo_size) == 1312 &&
-                  offsetof(struct mf_compute_dispatch, ssbo_readonly_mask) == 1568 &&
-                  offsetof(struct mf_compute_dispatch, textures) == 1576 && offsetof(struct mf_compute_dispatch, num_textures) == 2088 &&
-                  offsetof(struct mf_compute_dispatch, all_x) == 2092 && offsetof(struct mf_compute_dispatch, all_y) == 2096 &&
-                  offsetof(struct mf_compute_dispatch, all_z) == 2100 && offsetof(struct mf_compute_dispatch, used) == 2112 &&
-                  offsetof(struct mf_compute_dispatch, used_count) == 2120 && offsetof(struct mf_compute_dispatch, used_written) == 2124,
-                  "mf_compute_dispatch");
-   /* The local dimensions and edge flags can differ across boxes. The
-    * validated sampler, swizzle and imageblock fields are common to all. */
-   const struct variant *v = job->variants[0];
-   return (struct pectin_cs_resources){
-      .words = g_scratch->map,
-      .textures = job->bindings->textures, .buffers = job->bindings->buffers,
-      .samplers = v->key.smp, .swizzles = v->key.tex_swz,
-      .units = v->units, .fetches = &v->fetches, .count = v->nunits,
-      .written = job->pipeline->usage.buf_write_mask, .width = v->key.ib_w, .height = v->key.ib_h,
-      .writes_addresses = job->pipeline->info.writes_addresses, .logging = g_log != NULL,
-      .dispatch = d, .scratch = g_scratch, .wrappers = job->bos, .error = job->err, .capacity = job->err_size,
-   };
-}
-
-static void
-cs_bind_unit(void *context, uint32_t unit, uint32_t slot, const struct pectin_tmu_binding *binding)
-{
-   struct cs_submission *job = context;
-   struct mf_texture_binding *tb = &job->dispatch->textures[unit];
-   tb->surface = &job->shadows[slot].dst;
-   rp_sampler_state(tb, binding->state);
-}
-
-/* Translation initializes the entire AIR record. Only a dynamic memory
- * declaration needs access to Mesa's template shared size. */
-static struct pectin_cs_inputs
-cs_inputs(void *context)
-{
-   const struct cs_submission *request = context;
-   const struct mf_air_info *info = &request->pipeline->info;
-   _Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
-   _Static_assert(sizeof(struct mfcs_bindings) == 4904 && _Alignof(struct mfcs_bindings) == 8 &&
-                  offsetof(struct mfcs_bindings, buffers) == 0 && offsetof(struct mfcs_bindings, textures) == 1488 &&
-                  offsetof(struct mfcs_bindings, samplers) == 4432 && offsetof(struct mfcs_bindings, imageblock_width) == 4752 &&
-                  offsetof(struct mfcs_bindings, imageblock_height) == 4756 &&
-                  offsetof(struct mfcs_bindings, threadgroup_length) == 4760 &&
-                  offsetof(struct mfcs_bindings, used) == 4888 && offsetof(struct mfcs_bindings, used_count) == 4896,
-                  "mfcs_bindings");
-   return (struct pectin_cs_inputs){
-      .block = {0, 0, info->imageblock_min_w, info->imageblock_min_h,
-                info->imageblock_pixel_bytes, info->imageblock_shared_base, info->tile_rt_mask},
-      .shared = info->tg_buffer_mask ? request->pipeline->tmpl->info.shared_size : 0,
-      .mask = info->tg_buffer_mask, .required = info->tg_buffer_size, .inline_count = &info->inline_sampler_count,
-      .dimensions = info->texture_dim, .bits = info->inline_sampler_bits,
-   };
-}
-
-static struct pectin_cs_locked
-cs_lock(void *context)
-{
-   struct cs_submission *job = context;
-   const struct mfcs_pipeline *p = job->pipeline;
-   pthread_mutex_lock(&g_lock);
-   /* Joint render/compute dispatch requires disjoint sets of pinned allocations. */
-   const bool pending = g_kio_used && __atomic_load_n(&g_kio_used->render_pending, __ATOMIC_RELAXED);
-   return (struct pectin_cs_locked){
-      .usage = p->usage, .buffers = p->info.buffer_mask, .reads_addresses = p->info.reads_addresses,
-      .pending = pending, .queued = pending && g_kio_used->queued_compute,
-   };
-}
-
-int
-mfcs_dispatch(struct mfcs_pipeline *p, const struct mfcs_bindings *bind, const uint32_t tgs[3],
-              const uint32_t tpg[3], const uint32_t *grid, char *err, size_t err_size)
-{
-   err[0] = 0;
-   const struct pectin_cs_usage *usage = p && g_ok ? &p->usage : NULL;
-   static struct mf_bo bos[MFCS_MAX_BUFFERS + MFCS_MAX_TEXTURES];
-   struct mf_compute_dispatch d;
-   struct cs_shadow_ref shadows[MF_CS_MAX_TEXTURES] = {0};
-   struct cs_submission job = {
-      .pipeline = p, .bindings = bind, .dispatch = &d, .bos = bos, .shadows = shadows,
-      .err = err, .err_size = err_size,
-   };
-   const struct pectin_shadow_output output = { .compute = shadows, .error = err, .capacity = err_size };
-   static const struct pectin_cs_launch_ops ops = {
-      .select_box = cs_select_box, .last_status = rp_last_kr, .log = logf_,
-   };
-   return pectin_cs_dispatch(usage, bind, usage ? p->name : NULL, tgs, tpg, grid, &job,
-                             cs_inputs, _mesa_half_to_float, cs_lock, compiler_unlock, &ops,
-                             cs_begin_variant, &cs_cache_ops, &rp_pending_ops, cs_resources,
-                             &output, &shadow_ops, cs_bind_unit);
-}
+_Static_assert(CS_PARAM_BYTES == 4512 && CS_PARAM_IB == 272 && CS_PARAM_TEX_MIP == 288 &&
+               CS_PARAM_TEX_LAYERS == 4128 && PARAM_TEX == 16, "Rust compute parameter layout");
+_Static_assert(MFCS_MAX_BUFFERS == 31 && MFCS_MAX_TEXTURES == 16 && MFCS_TEX_SSBO_BASE == 32 &&
+               SCRATCH_SIZE == 65536 && CS_ZERO_BYTES == 4096, "Rust compute buffer limits");
+_Static_assert(MF_CS_MAX_TEXTURES == 16, "compute texture view capacity");
+_Static_assert(MFCS_PARAM_UBO == 31 && MF_CS_MAX_UBOS == 32 && MF_CS_MAX_SSBOS == 64,
+               "compute dispatch table lengths");
+_Static_assert(sizeof(struct mf_compute_dispatch) == 2128 && _Alignof(struct mf_compute_dispatch) == 8 &&
+               offsetof(struct mf_compute_dispatch, ubo_bo) == 32 && offsetof(struct mf_compute_dispatch, ubo_offset) == 288 &&
+               offsetof(struct mf_compute_dispatch, ubo_size) == 416 && offsetof(struct mf_compute_dispatch, ssbo_bo) == 544 &&
+               offsetof(struct mf_compute_dispatch, ssbo_offset) == 1056 && offsetof(struct mf_compute_dispatch, ssbo_size) == 1312 &&
+               offsetof(struct mf_compute_dispatch, ssbo_readonly_mask) == 1568 &&
+               offsetof(struct mf_compute_dispatch, textures) == 1576 && offsetof(struct mf_compute_dispatch, num_textures) == 2088 &&
+               offsetof(struct mf_compute_dispatch, all_x) == 2092 && offsetof(struct mf_compute_dispatch, all_y) == 2096 &&
+               offsetof(struct mf_compute_dispatch, all_z) == 2100 && offsetof(struct mf_compute_dispatch, used) == 2112 &&
+               offsetof(struct mf_compute_dispatch, used_count) == 2120 && offsetof(struct mf_compute_dispatch, used_written) == 2124,
+               "mf_compute_dispatch");
+_Static_assert(MFCS_MAX_TG_BUFFERS == 31 && MFCS_MAX_THREADGROUP_MEMORY == 32768u, "compute memory limits");
+_Static_assert(sizeof(struct mfcs_bindings) == 4904 && _Alignof(struct mfcs_bindings) == 8 &&
+               offsetof(struct mfcs_bindings, buffers) == 0 && offsetof(struct mfcs_bindings, textures) == 1488 &&
+               offsetof(struct mfcs_bindings, samplers) == 4432 && offsetof(struct mfcs_bindings, imageblock_width) == 4752 &&
+               offsetof(struct mfcs_bindings, imageblock_height) == 4756 &&
+               offsetof(struct mfcs_bindings, threadgroup_length) == 4760 &&
+               offsetof(struct mfcs_bindings, used) == 4888 && offsetof(struct mfcs_bindings, used_count) == 4896,
+               "mfcs_bindings");
 
 /* ======================================================================== *
  * Render pipelines (mfrp). See mfcs.h.
@@ -3899,7 +3774,7 @@ shadow_output(void *data)
    };
 }
 
-static const struct pectin_shadow_ops shadow_ops = {
+const struct pectin_shadow_ops pectin_shadow_ops = {
    .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
    .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
 };
@@ -4344,7 +4219,7 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
       .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
    };
-   return pectin_render_encode(recording, &ctx, &ops, &request, &shadow_ops);
+   return pectin_render_encode(recording, &ctx, &ops, &request, &pectin_shadow_ops);
 }
 
 void
@@ -4590,7 +4465,7 @@ pectin_mip_ready(void)
 {
    g_ok = true;
    return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
-                                      in_flight, &in_flight_count, &rp_pending_ops, &shadow_ops};
+                                      in_flight, &in_flight_count, &rp_pending_ops, &pectin_shadow_ops};
 }
 
 bool

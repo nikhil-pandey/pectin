@@ -10,6 +10,7 @@ use crate::abi::{Buffer, Device, SubmitTfu};
 use crate::job_ffi;
 use core::ffi::c_void;
 use core::mem::offset_of;
+use core::sync::atomic::Ordering::Relaxed;
 
 #[cfg(all(feature = "compiler-test", feature = "hosted"))]
 pub mod mip;
@@ -32,6 +33,47 @@ const _: () = {
 };
 
 impl RenderQueue {
+    /// # Safety
+    /// Hold the compiler lock and retain the active client, if any. The
+    /// render count can change independently of the compiler lock.
+    pub unsafe fn compute_overlap(&self) -> (bool, bool) {
+        // SAFETY: The locked slot points to a live client or is null for
+        // a different backend. Read the queue capability only if needed.
+        unsafe {
+            let client = *self.client;
+            let pending = !client.is_null() && (*client).render_pending.load(Relaxed) != 0;
+            (pending, pending && (*client).queued_compute)
+        }
+    }
+
+    /// # Safety
+    /// The compiler lock must pin the client slot through this read.
+    pub unsafe fn last_status(&self) -> u32 {
+        // SAFETY: Other submitters may update the live atomic concurrently.
+        unsafe {
+            let client = *self.client;
+            if client.is_null() {
+                0
+            } else {
+                crate::compositor::last_kr(client.cast())
+            }
+        }
+    }
+
+    /// # Safety
+    /// The compiler lock must pin the client slot through this read.
+    pub unsafe fn last_job_us(&self) -> u64 {
+        // SAFETY: Other submitters may update the live atomic concurrently.
+        unsafe {
+            let client = *self.client;
+            if client.is_null() {
+                0
+            } else {
+                (*client).last_job_us.load(Relaxed)
+            }
+        }
+    }
+
     /// # Safety
     /// Hold the compiler lock and retain the submitting client and buffers
     /// through the wait, including after a timeout.

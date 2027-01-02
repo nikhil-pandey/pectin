@@ -30,7 +30,7 @@ pub(crate) struct Job<'a> {
 pub(crate) struct Ops {
     wrappers: unsafe extern "C" fn(*mut c_void) -> Wrappers,
     cache: &'static storage::Ops,
-    queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
+    pub(crate) queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
     calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
     clock: *mut u64,
     pub(super) output: unsafe extern "C" fn(*mut c_void) -> Output,

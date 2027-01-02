@@ -7,7 +7,7 @@ mod mesa;
 
 use super::{
     Bindings, Buffer, Dimensions, File, Fixture, KernelOptions, Read, create_buffer,
-    create_pipeline, destroy_pipeline, diagnostic, mfcs_dispatch, pectin_fixture_grid,
+    create_pipeline, destroy_pipeline, diagnostic, dispatch_compute, pectin_fixture_grid,
 };
 use core::cell::RefCell;
 use core::ffi::{CStr, c_void};
@@ -150,7 +150,7 @@ struct Run {
     limits: u32,
 }
 
-// mfcs_dispatch is synchronous. Keep the active case on this thread while
+// dispatch_compute is synchronous. Keep the active case on this thread while
 // native compiler locks are held, with no borrow spanning a call back into
 // the Rust compiler. Other pipeline fixtures have no active case.
 std::thread_local! {
@@ -259,7 +259,7 @@ impl Run {
         // SAFETY: The current thread keeps the entire case, pipeline and
         // input buffers live for the synchronous sequence of slices.
         let ok = unsafe {
-            mfcs_dispatch(
+            dispatch_compute(
                 pipeline,
                 &bindings,
                 &groups,

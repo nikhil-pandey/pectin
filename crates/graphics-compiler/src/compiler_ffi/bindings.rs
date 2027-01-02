@@ -15,7 +15,7 @@ use pectin_graphics_layout::transfer::Buffer as Bo;
 
 #[repr(C)]
 pub(crate) struct Bindings {
-    buffers: [MaybeUninit<Descriptor>; BUFFERS],
+    pub(super) buffers: [MaybeUninit<Descriptor>; BUFFERS],
     pub(super) textures: [MaybeUninit<Texture>; SLOTS],
     pub(super) samplers: [MaybeUninit<Sampler>; SLOTS],
     width: MaybeUninit<u32>,
@@ -89,19 +89,35 @@ impl Bindings {
     /// threadgroup inputs. Each active slot has an AIR minimum length.
     pub(super) unsafe fn memory(
         &self,
-        mut input: super::Inputs,
+        info: &pectin_graphics_air::compiler::Info,
+        shared: u32,
         local: [u32; 3],
     ) -> compiler::Memory {
-        if input.block.pixel_bytes != 0 || input.block.tile != 0 {
+        let (min_width, min_height) = info.imageblock_minimum();
+        let mut block = compiler::ImageBlock {
+            width: 0,
+            height: 0,
+            min_width,
+            min_height,
+            pixel_bytes: info.imageblock_pixel_bytes(),
+            base: info.imageblock_shared_base(),
+            tile: info.tile_rt_mask(),
+        };
+        if block.pixel_bytes != 0 || block.tile != 0 {
             // SAFETY: A declared imageblock supplies both request dimensions.
             unsafe {
-                input.block.width = self.width.assume_init();
-                input.block.height = self.height.assume_init();
+                block.width = self.width.assume_init();
+                block.height = self.height.assume_init();
             }
         }
-        compiler::memory(input.block, local, input.shared, input.mask, |slot| {
+        compiler::memory(block, local, shared, info.threadgroup_mask(), |slot| {
             // SAFETY: The memory planner reads only declared dynamic slots.
-            unsafe { (self.lengths[slot].assume_init(), *input.required.add(slot)) }
+            unsafe {
+                (
+                    self.lengths[slot].assume_init(),
+                    info.threadgroup_size(slot as u32),
+                )
+            }
         })
     }
 

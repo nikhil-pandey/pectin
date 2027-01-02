@@ -10,7 +10,7 @@ use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
 use crate::texture::{access::Fetches, tmu::Unit};
 use core::ffi::{c_char, c_void};
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 use pectin_graphics_v3d::compiler::{ComputeStage, ComputeStorage, now_ns, record_setup};
 
@@ -23,15 +23,15 @@ extern "C" fn mfcs_write_cache_behind() {
 type Entry = *mut c_void;
 
 #[repr(C)]
-struct Node {
-    us_per_group: f32,
-    peak_us: f32,
-    uneven: bool,
-    key: VariantKey,
-    program: ComputeStorage,
-    units: [Unit; 16],
-    fetches: Fetches,
-    unit_count: u32,
+pub(super) struct Node {
+    pub(super) us_per_group: f32,
+    pub(super) peak_us: f32,
+    pub(super) uneven: bool,
+    pub(super) key: VariantKey,
+    pub(super) program: ComputeStorage,
+    pub(super) units: [Unit; 16],
+    pub(super) fetches: Fetches,
+    pub(super) unit_count: u32,
     compiled: bool,
     next: Entry,
 }
@@ -98,6 +98,53 @@ pub(crate) unsafe fn destroy_pipeline(pipeline: *mut c_void) {
 unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
     // SAFETY: The caller transfers the pipeline after its final dispatch.
     unsafe { destroy_pipeline(pipeline) };
+}
+
+/// Mesa lowering and traversal fields for one locked variant request.
+#[repr(C, align(8))]
+pub(super) struct Cursor([MaybeUninit<u8>; 568]);
+
+const _: () = assert!(size_of::<Cursor>() == 568 && align_of::<Cursor>() == 8);
+
+// SAFETY: compiler_abi.c supplies the fixed Mesa pass table and initializes
+// the retained native cursor for the duration of this lookup only.
+unsafe extern "C" {
+    static pectin_cs_cache_ops: Ops;
+    fn pectin_cs_request(
+        cursor: *mut Cursor,
+        pipeline: *mut c_void,
+        key: &VariantKey,
+        error: *mut c_char,
+        capacity: usize,
+        output: *mut Entry,
+    ) -> Request;
+}
+
+pub(super) fn operations() -> &'static Ops {
+    // SAFETY: The table is immutable and contains only static callbacks.
+    unsafe { &pectin_cs_cache_ops }
+}
+
+impl Cursor {
+    pub(super) fn new() -> Self {
+        Self([MaybeUninit::new(0); 568])
+    }
+
+    /// # Safety
+    /// Keep this cursor stationary and exclusive until resolution ends.
+    /// Lend the locked pipeline, immutable key and disjoint writable
+    /// diagnostic and result slots for the same interval.
+    pub(super) unsafe fn request(
+        &mut self,
+        pipeline: *mut c_void,
+        key: &VariantKey,
+        error: *mut c_char,
+        capacity: usize,
+        output: *mut Entry,
+    ) -> Request {
+        // SAFETY: The caller retains each loan through this request.
+        unsafe { pectin_cs_request(self, pipeline, key, error, capacity, output) }
+    }
 }
 
 #[repr(C)]

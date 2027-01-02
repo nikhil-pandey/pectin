@@ -6,9 +6,7 @@
 
 pub(crate) mod acquisition;
 mod binding;
-#[cfg(native_mip_cache)]
-pub(crate) use binding::Compute;
-pub(crate) use binding::{Output, Shadows};
+pub(crate) use binding::{Compute, Output, Shadows};
 pub(crate) mod storage;
 mod transfer;
 

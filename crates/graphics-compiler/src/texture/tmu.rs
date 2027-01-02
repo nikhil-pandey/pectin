@@ -187,7 +187,7 @@ pub(crate) struct Unit {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct Binding {
-    state: State,
+    pub(crate) state: State,
     levels: u32,
     format: u8,
     owned_bo: u8,

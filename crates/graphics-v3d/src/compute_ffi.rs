@@ -73,6 +73,25 @@ impl Dispatch {
         }
     }
 
+    /// Select a successfully compiled program and its physical workgroup.
+    ///
+    /// # Safety
+    /// Retain the selected compute pipeline through every slice of this box.
+    pub unsafe fn select(&mut self, program: &crate::shader::ffi::ComputeStorage) -> [u32; 3] {
+        self.pipeline = core::ptr::from_ref(program).cast();
+        // SAFETY: The transparent storage contains a live initialized program.
+        unsafe { (*self.pipeline).local_size }
+    }
+
+    pub fn bind_texture(
+        &mut self,
+        unit: usize,
+        surface: *const crate::job::Surface,
+        state: &crate::job::texture::SamplerState,
+    ) {
+        self.textures[unit].bind(surface, state);
+    }
+
     /// Metal constant and device buffers share a slot in the two tables.
     pub fn bind_buffer(&mut self, index: usize, bo: *mut Buffer, offset: u32, size: u32) {
         self.ubo_bo[index] = bo;

@@ -76,6 +76,26 @@ impl Info {
             .unwrap_or(0)
     }
 
+    pub fn inline_sampler_bits(&self) -> &[u64; 8] {
+        &self.inline_sampler_bits
+    }
+
+    pub fn texture_dimensions(&self) -> &[u8; 16] {
+        &self.texture_dim
+    }
+
+    pub fn imageblock_minimum(&self) -> (u32, u32) {
+        (self.imageblock_min_w, self.imageblock_min_h)
+    }
+
+    pub fn imageblock_shared_base(&self) -> u32 {
+        self.imageblock_shared_base
+    }
+
+    pub fn writes_addresses(&self) -> bool {
+        self.writes_addresses
+    }
+
     pub fn imageblock_pixel_bytes(&self) -> u32 {
         self.imageblock_pixel_bytes
     }

@@ -213,8 +213,10 @@ After the flush, Rust checks the kernel's thread dimensions and requests only th
 target mask. The [reader](native/tile_pass.h) copies retained texture fields without messaging the encoder.
 Objective-C saves the selected texture slots, dispatches the kernel and restores them in the same order.
 
+The [submission](src/compiler_ffi/submission.rs) owns one variant slot per box and a shared shadow table.
 [Binding](src/compiler_ffi/bindings.rs) starts after all boxes compile. The first variant supplies the
-common sampler and texture fields. Rust clears the parameter area and initializes the
+common sampler and texture fields. Each selected variant supplies its physical workgroup size and receives
+its own timing update, including after a failed slice. Rust clears the parameter area and initializes the
 [V3D dispatch](../graphics-v3d/src/compute_ffi.rs) under the compiler lock. A nonempty `setBytes` upload
 uses scratch without reading a client handle. Missing read slots share the first cleared range. Both
 temporary `useResource` arrays stay live through the last slice and shadow release. Even a partial

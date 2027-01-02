@@ -23,7 +23,8 @@ mod split;
 mod targets;
 
 use crate::compiler_ffi::{
-    Bindings, KernelOptions, create_pipeline, destroy_pipeline, startup::initialize_backend,
+    Bindings, KernelOptions, create_pipeline, destroy_pipeline, dispatch_compute,
+    startup::initialize_backend,
 };
 use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
@@ -57,15 +58,6 @@ unsafe extern "C" {
 // synchronous call. Every successful create or begin returns one handle.
 // compiler_abi.c lends the mapped grid following a dispatch.
 unsafe extern "C" {
-    fn mfcs_dispatch(
-        pipeline: *mut c_void,
-        bindings: &Bindings,
-        groups: &Dimensions,
-        local: &Dimensions,
-        grid: *const Dimensions,
-        error: *mut u8,
-        capacity: usize,
-    ) -> c_int;
     fn pectin_fixture_grid() -> *const Dimensions;
     fn mfrp_pipeline_create(desc: &Descriptor, error: *mut u8, capacity: usize) -> *mut c_void;
     fn mfrp_pipeline_destroy(pipeline: *mut c_void);

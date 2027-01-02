@@ -353,10 +353,10 @@ fn aligned(bytes: u32) -> u32 {
 pub struct ImageBlock {
     pub(crate) width: u32,
     pub(crate) height: u32,
-    min_width: u32,
-    min_height: u32,
+    pub(crate) min_width: u32,
+    pub(crate) min_height: u32,
     pub(crate) pixel_bytes: u32,
-    base: u32,
+    pub(crate) base: u32,
     pub(crate) tile: u32,
 }
 
@@ -462,7 +462,7 @@ const _: () = {
 
 // What a compute shader actually uses, including accesses through dynamic
 // buffer indices. One hardware lane runs every round of its virtual thread.
-#[derive(Default)]
+#[derive(Default, Clone, Copy)]
 #[cfg_attr(native_coarsen_test, derive(Debug, PartialEq))]
 #[repr(C)]
 pub(crate) struct Usage {
