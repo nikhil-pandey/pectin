@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 namespace pectin { struct IoMapping; }
+namespace pectin::display_link { struct Device; }
 namespace pectin::mbox {
 namespace property { struct Channel; }
 struct EdidTiming;
@@ -142,7 +143,6 @@ static_assert(offsetof(Publication, before) == 4 && offsetof(Publication, after)
 struct NotifyTable;
 using SetAsyncReference = void (*)(uint64_t *, void *, uint64_t, uint64_t, void *);
 extern "C" {
-int32_t pectin_display_port(uint32_t) noexcept;
 bool pectin_display_connected_at_boot(bool, uint32_t) noexcept;
 EdidId pectin_display_identity(const uint8_t *, uint32_t) noexcept;
 void pectin_display_boot(Monitor *, bool, bool, EdidId, bool require_probe = false) noexcept;
@@ -220,7 +220,34 @@ static_assert(offsetof(DisplayModeEntry, width) == 4 && offsetof(DisplayModeEntr
 static_assert(offsetof(DisplayModeEntry, h_blank) == 16 && offsetof(DisplayModeEntry, pclk_hz) == 28);
 static_assert(offsetof(DisplayModeEntry, flags) == 32 && offsetof(DisplayModeEntry, preferred) == 34);
 static_assert(sizeof(ModeLimits) == 8 && offsetof(ModeLimits, max_tmds) == 4 && offsetof(ModeLimits, scdc) == 7);
+
+struct BootConnector {
+    uint32_t id;
+    int32_t port;
+};
+struct BootConsole {
+    uint64_t address, stride, width, height, depth;
+};
+struct BootChoice {
+    hotplug::Mode mode;
+    bool adopt;
+};
+static_assert(sizeof(BootConnector) == 8 && alignof(BootConnector) == 4);
+static_assert(offsetof(BootConnector, id) == 0 && offsetof(BootConnector, port) == 4);
+static_assert(sizeof(BootConsole) == 40 && alignof(BootConsole) == 8);
+static_assert(offsetof(BootConsole, address) == 0 && offsetof(BootConsole, stride) == 8);
+static_assert(offsetof(BootConsole, width) == 16 && offsetof(BootConsole, height) == 24);
+static_assert(offsetof(BootConsole, depth) == 32);
+static_assert(sizeof(BootChoice) == 12 && alignof(BootChoice) == 4);
+static_assert(offsetof(BootChoice, mode) == 0 && offsetof(BootChoice, adopt) == 8);
+
 extern "C" {
+uint32_t pectin_display_count(const mbox::property::Channel *) noexcept;
+BootConnector pectin_display_primary(const mbox::property::Channel *) noexcept;
+BootChoice pectin_display_boot_choice(const mbox::property::Channel *, const display_link::Device *,
+                                      const BootConsole *, hotplug::Mode boot, hotplug::Mode preferred,
+                                      uint32_t count) noexcept;
+void pectin_display_firmware_flip(const mbox::property::Channel *, bool wait, uint32_t y) noexcept;
 BootReport pectin_display_boot_scanouts(const IoMapping *, const mbox::property::Channel *,
                                          uint32_t primary, const FramebufferDesc *, uint32_t page,
                                          BootHdmiScanout *outputs) noexcept;

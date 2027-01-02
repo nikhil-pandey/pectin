@@ -33,6 +33,13 @@ pub struct Device {
 }
 
 impl Device {
+    pub(crate) fn supported(&self) -> bool {
+        self.locked(|engine| {
+            engine
+                .is_some_and(|engine| self.apertures.enabled() && engine.supported(self.apertures))
+        })
+    }
+
     // Never construct an engine reference until the shared lock is held.
     // Keep the guard on this thread across validation and all callbacks.
     fn locked<T>(&self, operation: impl FnOnce(Option<&mut Engine>) -> T) -> T {
@@ -211,10 +218,7 @@ const _: () = {
 // SAFETY: The native caller lends an immutable device with synchronized state.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_supported(device: &Device) -> bool {
-    device.locked(|engine| {
-        engine
-            .is_some_and(|engine| device.apertures.enabled() && engine.supported(device.apertures))
-    })
+    device.supported()
 }
 
 /// # Safety

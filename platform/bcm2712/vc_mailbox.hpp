@@ -113,17 +113,10 @@ uint32_t cached_board_revision() noexcept;
 [[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
 bool hevc_clocks_live() noexcept;
 bool hevc_clocks_owned() noexcept;  // the same without the momentary thermal limit
-bool get_physical_wh(uint32_t *out_w, uint32_t *out_h) noexcept;
 bool alloc_framebuffer(uint32_t width, uint32_t height, uint32_t depth, FramebufferInfo &out,
                        bool double_buffer = true) noexcept;
-bool set_virtual_offset(uint32_t x, uint32_t y) noexcept;
-bool wait_vsync() noexcept;
 bool blank_screen(bool blank) noexcept;
 bool blank_screen_on_display(uint32_t index, bool blank) noexcept;
-uint32_t get_num_displays() noexcept;
-bool query_display_count(uint32_t &count) noexcept;
-bool get_display_id(uint32_t index, uint32_t &id) noexcept;
-bool set_display_num(uint32_t display_id) noexcept;
 bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept;
 bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port = nullptr,
                    uint32_t *out_attempts = nullptr) noexcept;

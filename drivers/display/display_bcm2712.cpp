@@ -1733,8 +1733,7 @@ IOReturn handle_swap_submit(MfbUcState *st, const uint32_t *in, uint32_t in_size
             cpu_cache_clean_inv(dst_fb, d.fb_frame_bytes);
             if (d.fb_double_buffered) {
                 /* Tear-free 60 Hz hardware HDMI page-flip synchronized to VideoCore VSync */
-                if (d.has_edid) mbox::wait_vsync();
-                mbox::set_virtual_offset(0u, target_idx * d.fb.height);
+                pectin_display_firmware_flip(mbox::board_channel(), d.has_edid, target_idx * d.fb.height);
                 const uint64_t flip_now = now_usec();
                 if (d.last_flip_us != 0ULL && flip_now > d.last_flip_us) {
                     const uint64_t dt = flip_now - d.last_flip_us;
@@ -2444,16 +2443,14 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     if (g_boot_fb) return true;
 
     IOService *resources = kpi_IOService_getResourceService();
-    g_display_count = mbox::get_num_displays();
+    g_display_count = pectin_display_count(mbox::board_channel());
     if (g_hvs.valid() || g_hvs.map(kHvs6PhysBase, kHvs6MmioSize)) setup_hvs_eof_irq();
-    uint32_t firmware_id = 0u;
-    const int firmware_port = mbox::get_display_id(0u, firmware_id)
-        ? hotplug::hdmi_port_for_display_id(firmware_id) : -1;
-    const bool firmware_port_known = firmware_port >= 0;
-    uint32_t ddc_port = firmware_port_known ? static_cast<uint32_t>(firmware_port) : 0u;
+    const auto connector = pectin_display_primary(mbox::board_channel());
+    const bool firmware_port_known = connector.port >= 0;
+    uint32_t ddc_port = firmware_port_known ? static_cast<uint32_t>(connector.port) : 0u;
     uint32_t ddc_attempts = 0u;
     if (firmware_port_known) {
-        klog("[pectin:disp] boot display index 0 ID=%u -> DDC%u\n", firmware_id, ddc_port);
+        klog("[pectin:disp] boot display index 0 ID=%u -> DDC%u\n", connector.id, ddc_port);
     }
     const bool ddc_read = firmware_port_known
         ? mbox::read_ddc_edid_on_port(ddc_port, g_primary.edid_raw, &g_primary.edid_len, &ddc_attempts)
@@ -2493,42 +2490,16 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     // PE_Video uses a boolean, while setConsoleInfo takes an operation code.
     g_text_boot = kr == kIOReturnSuccess && vid.v_display == 0;
 
-    /* Choose boot resolution: pi5_res=WxH > EDID preferred > VC 0x00040003 > Stage-1 PE_Video > 1920x1080 */
-    uint32_t req_w = 1920u, req_h = 1080u;
     uint32_t boot_w = 0u, boot_h = 0u;
-    uint32_t phys_w = 0u, phys_h = 0u;
     const bool has_boot_res = parse_boot_res_arg(boot_w, boot_h);
-    if (has_boot_res) {
-        req_w = boot_w;
-        req_h = boot_h;
-    } else if (g_primary.has_edid && g_primary.edid_mode.width >= 640u && g_primary.edid_mode.width <= 3840u &&
-               g_primary.edid_mode.height >= 480u && g_primary.edid_mode.height <= 2160u) {
-        req_w = g_primary.edid_mode.width;
-        req_h = g_primary.edid_mode.height;
-    } else if (kr == kIOReturnSuccess && vid.v_baseAddr != 0ul && vid.v_baseAddr < 0x40000000ul &&
-               vid.v_width >= 1024ul && vid.v_width <= 3840ul &&
-               vid.v_height >= 720ul && vid.v_height <= 2160ul &&
-               vid.v_depth == 32ul && vid.v_rowBytes >= vid.v_width * 4ul) {
-        req_w = static_cast<uint32_t>(vid.v_width);
-        req_h = static_cast<uint32_t>(vid.v_height);
-    } else if (mbox::get_physical_wh(&phys_w, &phys_h) &&
-               phys_w >= 640u && phys_w <= 3840u && phys_h >= 480u && phys_h <= 2160u) {
-        req_w = phys_w;
-        req_h = phys_h;
-    } else if (kr == kIOReturnSuccess && vid.v_baseAddr != 0ul && vid.v_baseAddr < 0x40000000ul &&
-               vid.v_width >= 640ul && vid.v_width <= 3840ul &&
-               vid.v_height >= 480ul && vid.v_height <= 2160ul) {
-        req_w = static_cast<uint32_t>(vid.v_width);
-        req_h = static_cast<uint32_t>(vid.v_height);
-    }
-
-    const bool stage1_valid =
-        (kr == kIOReturnSuccess && vid.v_baseAddr != 0ul && vid.v_baseAddr < 0x40000000ul &&
-         vid.v_width >= 640ul && vid.v_height >= 480ul && vid.v_depth == 32ul &&
-         vid.v_rowBytes >= vid.v_width * 4ul);
-    const bool stage1_matches =
-        stage1_valid && ((vid.v_width == req_w && vid.v_height == req_h) ||
-                         g_display_count >= 2u || pectin_display_supported(&hdmi_kms::session));
+    const BootConsole stage1{kr == kIOReturnSuccess ? vid.v_baseAddr : 0ul,
+                             vid.v_rowBytes, vid.v_width, vid.v_height, vid.v_depth};
+    const auto preferred = g_primary.has_edid
+        ? hotplug::Mode{g_primary.edid_mode.width, g_primary.edid_mode.height} : hotplug::Mode{};
+    const auto choice = pectin_display_boot_choice(mbox::board_channel(), &hdmi_kms::session, &stage1,
+                                                   {boot_w, boot_h}, preferred, g_display_count);
+    const uint32_t req_w = choice.mode.w, req_h = choice.mode.h;
+    const bool stage1_matches = choice.adopt;
 
     mbox::FramebufferInfo fbi{};
     if (stage1_matches) {
@@ -2616,7 +2587,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
 
     g_primary.port = ddc_port;
     g_primary.firmware_index = 0u;
-    if (firmware_port_known) capture_boot_hdmi_scanouts(static_cast<uint32_t>(firmware_port));
+    if (firmware_port_known) capture_boot_hdmi_scanouts(static_cast<uint32_t>(connector.port));
     BootHdmiScanout secondary;
     if (firmware_port_known && boot_hdmi_scanout(ddc_port ^ 1u, secondary)) {
         auto &d = g_secondary;
@@ -4051,7 +4022,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
             const bool fw_edid_ok = mbox::get_edid_block(0u, fw_edid);
             klog("[pectin:hotplug] bringing up scanout: current fb %ux%u (%s), firmware displays=%u, firmware EDID read %s\n",
                  g_primary.fb.width, g_primary.fb.height, g_primary.fb_is_firmware ? "firmware" : "RAM fallback, not scanned out",
-                 mbox::get_num_displays(), fw_edid_ok ? "ok" : "failed");
+                 pectin_display_count(mbox::board_channel()), fw_edid_ok ? "ok" : "failed");
             bool cursor_was_ready = false;
             if (g_primary.fb_lock) {
                 /* Return HVS6 to buffer 0 (d.fb.phys_addr) before asking VideoCore for a framebuffer
@@ -4106,7 +4077,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     if (g_primary.fb_lock) kpi_IOLockUnlock(g_primary.fb_lock);
     const bool was_connected = __atomic_load_n(&g_primary.digital_out_state, __ATOMIC_ACQUIRE) != 0u;
     if (rebuild) {
-        g_display_count = mbox::get_num_displays();
+        g_display_count = pectin_display_count(mbox::board_channel());
         if (g_primary.mfb_instance) publish_mode_properties(g_primary, static_cast<IOService *>(g_primary.mfb_instance));
     }
     klog("[pectin:hotplug] display %ux%u ready: %u modes (ids %u..), %s, %s\n", g_primary.fb.width, g_primary.fb.height, g_primary.mode_count,

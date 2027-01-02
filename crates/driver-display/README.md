@@ -6,6 +6,13 @@ mapping caches and IOKit lifetimes. Display and audio share a Rust guard for the
 
 ## Monitor and color workloads
 
+[Firmware selection](src/modes/firmware.rs) follows `drivers/display/display_bcm2712.cpp` and
+`platform/bcm2712/vc_mailbox.cpp` at `34eecb81`. The boot override and EDID take precedence. A valid
+32-bit Stage-1 console at 1024×720 or above within the boot limits precedes the physical size query.
+The driver then considers the remaining bounded console sizes before using 1920×1080. It checks HDMI
+support for adoption only when a single output has a valid console at a different size. The software
+page flip keeps VSYNC and offset updates in separate mailbox transactions.
+
 [Firmware scanout capture](src/modes/hvs.rs) follows `drivers/display/display_bcm2712.cpp` and the
 settings request in `crates/platform-mailbox/src/display.rs` at `c3478aad`. It reads each firmware ID and
 setting separately, then checks the matching C0 channel and rechecks the list before trusting the plane.

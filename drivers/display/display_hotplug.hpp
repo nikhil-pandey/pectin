@@ -21,12 +21,6 @@
 
 namespace pectin::display::hotplug {
 
-// GET_DISPLAY_ID returns the firmware output ID. Firmware display indices
-// are compacted, so index zero can represent either HDMI connector.
-inline int hdmi_port_for_display_id(uint32_t id) noexcept {
-    return pectin_display_port(id);
-}
-
 /* --------------------------------------------------------------------------------------------
  * Monitor identity: HDMI port and EDID bytes 8..17 (manufacturer, product, serial, week, year).
  * ------------------------------------------------------------------------------------------ */

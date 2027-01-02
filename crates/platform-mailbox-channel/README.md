@@ -13,6 +13,11 @@ The mailbox and display drivers share the [single-tag encoder and indexed displa
 per mailbox lock interval while holding the separate HDMI lock. At boot it reads each display ID and its
 settings in separate mailbox exchanges before checking that port's HVS plane.
 
+The [fixed board and display requests](src/property.rs) from `platform-mailbox/src/property.rs` at
+`34eecb81` also serve the [boot framebuffer decision](../driver-display/src/modes/firmware.rs). Display
+count and ID require exactly one returned word. The physical size query checks both dimensions, while
+VSYNC and virtual offset requests use the transport result.
+
 The board and power drivers call `Channel::command` directly. General VideoCore text commands advertise
 1024 bytes of text and reserve a separate word for status. They require an answered tag, stop at the
 first NUL and leave space for a terminator even on truncation. The decoder's clock measurement uses a

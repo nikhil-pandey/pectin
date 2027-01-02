@@ -125,3 +125,30 @@ fn checked_display_reply(
         _ => false,
     }
 }
+
+// Board and display callers issue only these fixed-size properties.
+// Count and ID need a complete, answered tag. The ordinary setters and reads
+// use the transport status alone, as in vc_mailbox.cpp at 7c4949aa.
+pub fn request(tag: u32, x: u32, y: u32, send: impl FnMut(&mut [u32]) -> bool) -> Option<[u32; 2]> {
+    let (request_bytes, checked) = match tag {
+        0x10002 => (0, false), // board revision
+        0x40013 => (0, true),  // display count
+        0x40016 => {
+            return display_id(x, send).map(|id| [id, 0]);
+        }
+        0x4800e | 0x40002 => (4, false), // vsync, blank
+        0x40003 | 0x48009 => {
+            let mut words = [0, 0, 0, 0, 0, x, y, 0];
+            let read = tag == 0x40003;
+            if !single(&mut words, tag, if read { 0 } else { 8 }, false, send)
+                || (read && (words[5] == 0 || words[6] == 0))
+            {
+                return None;
+            }
+            return Some([words[5], words[6]]);
+        }
+        _ => return None,
+    };
+    let mut words = [0, 0, 0, 0, 0, x, 0];
+    single(&mut words, tag, request_bytes, checked, send).then_some([words[5], 0])
+}

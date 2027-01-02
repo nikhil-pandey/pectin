@@ -2,6 +2,7 @@
 use crate::link;
 
 pub mod edid;
+pub mod firmware;
 pub mod hvs;
 pub mod reconnect;
 pub mod selection;

@@ -368,10 +368,6 @@ bool get_temperature(uint32_t *out_millic) noexcept {
     return property::pectin_mailbox_temperature(call_property, avs_sample(), out_millic);
 }
 
-bool get_physical_wh(uint32_t *out_w, uint32_t *out_h) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x40003, 0, 0, out_w, out_h);
-}
-
 namespace {
 FbAllocDiag g_fb_diag{};
 }  // namespace
@@ -384,14 +380,6 @@ bool alloc_framebuffer(uint32_t width, uint32_t height, uint32_t depth,
     return property::pectin_mailbox_framebuffer(call_property, width, height, depth, double_buffer, &out, &g_fb_diag);
 }
 
-bool set_virtual_offset(uint32_t x, uint32_t y) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x48009, x, y);
-}
-
-bool wait_vsync() noexcept {
-    return property::pectin_mailbox_property(call_property, 0x4800e, 0, 0);
-}
-
 bool blank_screen(bool blank) noexcept {
     return property::pectin_mailbox_property(call_property, 0x40002, blank, 0);
 }
@@ -400,24 +388,6 @@ bool blank_screen_on_display(uint32_t index, bool blank) noexcept {
     if (!g.ready || index > 1) return false;
     platform::ScopedIoLock selection(g.lock);
     return property::pectin_mailbox_blank(call_property_locked, index, blank);
-}
-
-uint32_t get_num_displays() noexcept {
-    if (!g.ready) return 1u;
-    uint32_t count = 0u;
-    return query_display_count(count) && count != 0u ? count : 1u;
-}
-
-bool query_display_count(uint32_t &count) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x40013, 0, 0, &count);
-}
-
-bool get_display_id(uint32_t index, uint32_t &id) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x40016, index, 0, &id);
-}
-
-bool set_display_num(uint32_t display_id) noexcept {
-    return property::pectin_mailbox_property(call_property, 0x48013, display_id, 0);
 }
 
 bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept {

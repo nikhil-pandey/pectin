@@ -15,6 +15,7 @@ use crate::scanout::Overscan;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+mod firmware;
 mod hvs;
 
 type Handle = *mut c_void;
@@ -149,12 +150,6 @@ const _: () = {
     assert!(offset_of!(EdidMode, timings) == 128);
     assert!(offset_of!(Timings, count) == 0 && offset_of!(Timings, entries) == 4);
 };
-
-// SAFETY: Only the firmware's output ID crosses the interface.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_port(id: u32) -> i32 {
-    hotplug::port_for_display_id(id)
-}
 
 // SAFETY: The caller copies the scanout and boot flags.
 #[unsafe(no_mangle)]
