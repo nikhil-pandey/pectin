@@ -298,12 +298,6 @@ pub unsafe extern "C" fn pectin_audio_write_frame(base: *mut u32, frame: u32, sa
     );
 }
 
-// SAFETY: Only numerical addresses cross this boundary. UINT32_MAX signals failure.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_dma_frame(source: u32, info: u32, base: u64) -> u32 {
-    RING.position(source, info, base).unwrap_or(u32::MAX)
-}
-
 // SAFETY: The mixer passes a scalar slider level.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_audio_gain(level: i32) -> u32 {

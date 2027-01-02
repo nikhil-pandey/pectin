@@ -1,9 +1,7 @@
 #include "hdmi_audio_bcm2712.hpp"
 #include "hdmi_audio_format.hpp"
-#include "stream_transaction.hpp"
 #include "core_positions.hpp"
 #include "../../crates/driver-audio/native/record_loan.hpp"
-#include "bounded_sample.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
 #include "hdmi_dma_route.hpp"
@@ -48,10 +46,7 @@ static_assert(kAudioSlotOffset == 0x90 && sizeof(AudioInfoFrame) == pectin::pack
 // Byte offsets and status bits from dma4_channel.hpp (MIT).
 constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c, kDmaTi = 0x10;
 constexpr uint32_t kDmaSrc = 0x14, kDmaSrcInfo = 0x18, kDmaLen = 0x24, kDmaNext = 0x28;
-constexpr uint32_t kDmaActive = 1u << 0, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
-constexpr uint32_t kDmaReset = 1u << 23;
-constexpr uint32_t kDmaProtection = 3u << 8;
-static_assert(kDmaProtection == 0x300);
+static_assert(hdmi_dma::registers.size == 0x100);
 
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
@@ -86,7 +81,7 @@ bool same_stream_link() noexcept {
 }
 
 constexpr LinkIo link_io{
-    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, current_generation,
+    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, current_generation,
     [](const void *region) noexcept {
         return static_cast<const MmioRegion *>(region)->valid();
     },
@@ -97,6 +92,7 @@ constexpr LinkIo link_io{
         static_cast<const MmioRegion *>(region)->wr32(offset, value);
     },
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
+    [](uint32_t us) noexcept { kpi_IODelay(us); },
     [](uint32_t status) noexcept {
         vlog("[pectin:audio] firmware audio InfoFrame restore timed out, status=0x%08x\n", status);
     },
@@ -104,40 +100,6 @@ constexpr LinkIo link_io{
 
 bool active_link(uint32_t state) noexcept {
     return sink_ready(state) && pectin_audio_active(&link_io, state);
-}
-
-bool idle_dma(bool report_busy = false) noexcept {
-    const auto cb = g_dma.rd32(kDmaCb);
-    if (cb != 0 && !report_busy) return false;
-    const auto cs = g_dma.rd32(kDmaCs);
-    if (cb == 0 && (cs & (kDmaActive | kDmaOutstanding | kDmaError)) == 0) return true;
-    if (report_busy) {
-        const auto debug = g_dma.rd32(kDmaDebug);
-        vlog("[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
-             cs, cb, debug);
-    }
-    return false;
-}
-
-// A changed sink cancels only work for that stream. DMA shutdown
-// must observe the full drain/reset waits even after a disconnect.
-enum class WaitScope { stream, shutdown };
-using bounded_sample::outcome;
-using bounded_sample::sampling_result;
-
-sampling_result wait_bits(WaitScope scope, const MmioRegion &reg, uint32_t offset,
-                          uint32_t mask, uint32_t expected, unsigned delay_us) noexcept {
-    const auto current = [scope] { return scope == WaitScope::shutdown || same_stream_link(); };
-    auto result = bounded_sample::run_while(100, bounded_sample::pause_policy::after_each_mismatch,
-        [&] { return reg.rd32(offset); },
-        [=](uint32_t value) { return (value & mask) == expected; },
-        [=] {
-            if (delay_us >= 1000) kpi_IOSleep(delay_us / 1000);
-            else kpi_IODelay(delay_us);
-        }, current);
-    // The final timeout delay can itself span a notification.
-    if (!current()) result.status = outcome::cancelled;
-    return result;
 }
 
 bool enable_audio_clock() noexcept {
@@ -253,7 +215,7 @@ static bool g_dma_irq_enabled = false;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 static IOService *g_dma_irq_nub = nullptr;
 static constexpr unsigned kDma10IntId = 122u; /* BCM2712 DMA40 ch10 GIC SPI 90 */
-static constexpr uint32_t kDmaInt = 1u << 2;
+static constexpr uint32_t kDmaInt = 1u << 2, kDmaError = 1u << 10;
 
 static int64_t dma10_relay(bool enable) noexcept {
     register uint64_t x0 __asm__("x0") = 0x77770008ULL;
@@ -328,7 +290,8 @@ bool prepare() noexcept {
         !g_clock.map(kDvpClock, 0x0c) ||
         !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
-        !link_ok() || !idle_dma() || (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
+        !link_ok() || !pectin_audio_dma_idle(&link_io, nullptr) ||
+        (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
     const uint32_t fdt_dreq = dma_request & 31u;
@@ -350,54 +313,6 @@ bool prepare() noexcept {
 }
 
 static bool stop_locked() noexcept;
-
-namespace {
-struct StreamStart {
-    const StreamFormat &format;
-    const StreamPlan &plan;
-    bool configured = false;
-
-    bool current() const noexcept { return same_stream_link(); }
-    bool link_matches() const noexcept {
-        if (active_link(g_running.state) && link_clock_unchanged()) return true;
-        vlog("[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
-             g_sink_port, configured ? "DMA" : "MAI setup");
-        return false;
-    }
-    bool program() noexcept {
-        configured = g_mai.valid() && g_hdmi.valid() &&
-                     pectin_audio_program(&link_io, g_running.state, &plan);
-        return configured;
-    }
-    bool verify_packet() const noexcept {
-        return pectin_audio_enable_packet(&link_io, g_running, &g_packet_return, plan.info.words);
-    }
-    bool publish() const noexcept {
-        g_dma.wr32(kDmaCb, static_cast<uint32_t>((g_buffer.phys + kMaxDmaBytes) >> 5));
-        return true;
-    }
-    bool enable() const noexcept {
-        g_dma.wr32(kDmaCs, g_dma_config | kDmaActive);
-        return true;
-    }
-    bool poll_active() const noexcept {
-        const auto state = wait_bits(WaitScope::stream, g_dma, kDmaCs,
-                                     kDmaError | kDmaActive, kDmaActive, 10);
-        if (state.status == outcome::exhausted) {
-            const auto cb = g_dma.rd32(kDmaCb);
-            const auto debug = g_dma.rd32(kDmaDebug);
-            vlog("[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
-                 state.sample, cb, debug);
-        }
-        return state.status == outcome::matched;
-    }
-    void report() const noexcept {
-        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
-             g_sink_port, format.hz, format.channels, format.bits, plan.tmds);
-    }
-    void cleanup() const noexcept { (void)stop_locked(); }
-};
-} // namespace
 
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
@@ -430,7 +345,12 @@ bool start(const StreamFormat &format) noexcept {
         return false;
     }
 
-    if (!idle_dma(/*report_busy=*/true)) return false;
+    DmaFault fault{};
+    if (!pectin_audio_dma_idle(&link_io, &fault)) {
+        vlog("[pectin:audio] start rejected: DMA10 busy or faulted, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
+             fault.cs, fault.cb, fault.debug);
+        return false;
+    }
     if ((config & kPacketEnable) == 0) {
         vlog("[pectin:audio] start rejected: HDMI%u packet RAM disabled\n", g_sink_port);
         return false;
@@ -467,21 +387,33 @@ bool start(const StreamFormat &format) noexcept {
         (void)stop_locked();
         return false;
     }
-    StreamStart stream{format, plan};
-    return audio::stream_transaction::start(stream);
+    const auto started = pectin_audio_start_dma(&link_io, g_running, &g_packet_return, &plan,
+                                                 g_buffer.phys, g_dma_config, &fault);
+    switch (started) {
+    case DmaStart::active:
+        vlog("[pectin:audio] HDMI%u DMA channel 10 started, PCM=%u Hz %u ch %u bit TMDS=%u Hz\n",
+             g_sink_port, format.hz, format.channels, format.bits, plan.tmds);
+        if (same_stream_link()) return true;
+        break;
+    case DmaStart::before_mai:
+    case DmaStart::before_dma:
+        vlog("[pectin:audio] start rejected: HDMI%u link or clock changed before %s\n",
+             g_sink_port, started == DmaStart::before_dma ? "DMA" : "MAI setup");
+        break;
+    case DmaStart::timeout:
+        vlog("[pectin:audio] start rejected: DMA10 did not start, CS=0x%08x CB=0x%08x DEBUG=0x%08x\n",
+             fault.cs, fault.cb, fault.debug);
+        break;
+    case DmaStart::cancelled:
+        break;
+    }
+    (void)stop_locked();
+    return false;
 }
 
 static bool stop_locked() noexcept {
     if (!g_owned) return finish_packet_return() && !g_dma_stuck;
-    if (g_dma.rd32(kDmaCb) != 0 || !idle_dma()) {
-        g_dma.wr32(kDmaCs, g_dma_config);
-        (void)wait_bits(WaitScope::shutdown, g_dma, kDmaCs, kDmaOutstanding, 0, 10);
-        g_dma.wr32(kDmaCs, kDmaProtection);
-        g_dma.wr32(kDmaDebug, g_dma.rd32(kDmaDebug) | kDmaReset);
-        const bool cb_cleared =
-            wait_bits(WaitScope::shutdown, g_dma, kDmaCb, ~0u, 0, 10).status == outcome::matched;
-        g_dma_stuck = !cb_cleared || !idle_dma();
-    }
+    pectin_audio_stop_dma(&link_io, g_dma_config, &g_dma_stuck);
     const bool returned = finish_packet_return();
     g_owned = false;
     if (g_dma_stuck) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
@@ -506,10 +438,7 @@ bool stop_transport() noexcept {
 }
 
 bool dma_frame(uint32_t &frame) noexcept {
-    if ((g_dma.rd32(kDmaCs) & (kDmaActive | kDmaError)) != kDmaActive) return false;
-    const uint32_t source = g_dma.rd32(kDmaSrc);
-    const uint32_t info = g_dma.rd32(kDmaSrcInfo);
-    const uint32_t position = pectin_audio_dma_frame(source, info, g_buffer.phys);
+    const uint32_t position = pectin_audio_dma_frame(&link_io, g_buffer.phys);
     if (position == UINT32_MAX) return false;
     frame = position;
     return true;

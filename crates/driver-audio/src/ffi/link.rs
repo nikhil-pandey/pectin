@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
-use crate::link::packet::{Packet, Slot};
+use crate::link::dma::{self, Fault, Start};
+use crate::link::packet::Slot;
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use crate::stream::Plan;
@@ -15,22 +16,29 @@ struct LinkIo {
     phy: *const c_void,
     rate: *const c_void,
     packet: *const c_void,
+    dma: *const c_void,
     generation: extern "C" fn() -> u32,
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     read: unsafe extern "C" fn(*const c_void, u32) -> u32,
     write: unsafe extern "C" fn(*const c_void, u32, u32),
     sleep_ms: extern "C" fn(u32),
+    delay_us: extern "C" fn(u32),
     restore_timeout: extern "C" fn(u32),
 }
 
 const _: () = {
-    assert!(size_of::<LinkIo>() == 88 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
-    assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, generation) == 40);
-    assert!(offset_of!(LinkIo, valid) == 48 && offset_of!(LinkIo, read) == 56);
-    assert!(offset_of!(LinkIo, write) == 64 && offset_of!(LinkIo, sleep_ms) == 72);
-    assert!(offset_of!(LinkIo, restore_timeout) == 80);
+    assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
+    assert!(offset_of!(LinkIo, generation) == 48 && offset_of!(LinkIo, valid) == 56);
+    assert!(offset_of!(LinkIo, read) == 64 && offset_of!(LinkIo, write) == 72);
+    assert!(offset_of!(LinkIo, sleep_ms) == 80 && offset_of!(LinkIo, delay_us) == 88);
+    assert!(offset_of!(LinkIo, restore_timeout) == 96);
+    assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
+    assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
+    assert!(offset_of!(Fault, debug) == 8);
+    assert!(size_of::<Start>() == 4);
     assert!(size_of::<Running>() == 12 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8);
@@ -50,6 +58,7 @@ impl LinkIo {
             Bank::Phy => self.phy,
             Bank::Rate => self.rate,
             Bank::Packet => self.packet,
+            Bank::Dma => self.dma,
         }
     }
 }
@@ -81,6 +90,10 @@ impl Registers for LinkIo {
 
     fn sleep_ms(&self, ms: u32) {
         (self.sleep_ms)(ms)
+    }
+
+    fn delay_us(&self, us: u32) {
+        (self.delay_us)(us)
     }
 
     fn restore_timeout(&self, sample: u32) {
@@ -164,12 +177,29 @@ unsafe extern "C" fn pectin_audio_fault(
 }
 
 /// # Safety
-/// Hold the display lock and lend the validated, writable MAI and HDMI banks.
-/// The plan must stay immutable throughout the synchronous sequence.
-// SAFETY: The caller owns the saved slot before programming the stream.
+/// Retain the DMA10 mapping and callbacks, and exclusively lend an initialized
+/// fault record for a diagnostic probe or pass null for a quiet probe.
+// SAFETY: prepare and start retain the channel until the read completes.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_program(io: &LinkIo, state: u32, plan: &Plan) -> bool {
-    Link { io, state }.program(plan)
+unsafe extern "C" fn pectin_audio_dma_idle(io: &LinkIo, report: Option<&mut Fault>) -> bool {
+    dma::idle(io, report)
+}
+
+/// # Safety
+/// Keep DMA10 mapped and lend the initialized failure flag exclusively
+/// throughout the operation. The caller owns the channel under the lock.
+// SAFETY: The owner retains the pinned buffer even after a failed reset.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_stop_dma(io: &LinkIo, config: u32, stuck: &mut bool) {
+    dma::stop(io, config, stuck)
+}
+
+/// # Safety
+/// Keep the active channel mapped and supply its pinned physical base.
+// SAFETY: The timer reads DMA10 synchronously and treats UINT32_MAX as failure.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
+    dma::frame(io, &super::RING, base).unwrap_or(u32::MAX)
 }
 
 /// # Safety
@@ -194,17 +224,21 @@ unsafe extern "C" fn pectin_audio_take_slot(
 }
 
 /// # Safety
-/// Lend the initialized slot exclusively under the display lock, a disjoint
-/// packet and live register mappings. Callbacks must leave the slot untouched.
-// SAFETY: The locked stream owns the captured packet during publication.
+/// Hold the display lock, keep the initialized plan readable, the banks mapped
+/// and the described ring pinned. Lend the initialized slot and fault record
+/// exclusively throughout this operation, including in all callbacks.
+// SAFETY: The caller owns the suspended slot and has published the descriptor.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_enable_packet(
+unsafe extern "C" fn pectin_audio_start_dma(
     io: &LinkIo,
     running: Running,
     slot: &mut Slot,
-    packet: &Packet,
-) -> bool {
-    Playback::new(io, running).enable_packet(slot, packet)
+    plan: &Plan,
+    physical: u64,
+    config: u32,
+    report: &mut Fault,
+) -> Start {
+    Playback::new(io, running).start(slot, plan, physical, config, report)
 }
 
 /// # Safety

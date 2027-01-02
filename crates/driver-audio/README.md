@@ -17,8 +17,15 @@ The [link reader](src/link.rs) guards each register read and confirms the sink g
 a snapshot. The [stream plan](src/stream.rs) decodes the clock, filters rates by packet capacity, and prepares the
 MAI settings, HDMI InfoFrame and IEC status for a supported stream. Rust also selects the DMA request for
 the chip revision. Startup requires a generation match after all eleven writes. Shutdown counts both stores
-even if a notification arrives immediately after the second one. The [native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp)
-supplies the mapped register accessors and retains DMA ownership.
+even if a notification arrives immediately after the second one. The
+[native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp) retains the register mappings and pinned buffer.
+
+The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transaction.hpp` and the
+channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and
+enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,
+then resets the channel and checks the descriptor again, even when the sink has disconnected. Both polls
+allow 100 reads and pause ten microseconds after every mismatch. The native driver reports the captured
+status and rechecks the sink after logging a successful start.
 
 The freestanding build uses one code generation unit to keep record producers with their callers.
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check

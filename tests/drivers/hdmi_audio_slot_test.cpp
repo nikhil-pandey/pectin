@@ -30,6 +30,8 @@ namespace {
 constexpr uint32_t kMaiFmt = 0x08, kChannelMap = 0xa4, kMaiConfig = 0xa8, kAudioPacket = 0xc0;
 constexpr uint32_t kScheduler = 0xe8, kHorizontalA = 0xec, kHorizontalB = 0xf0, kHotplug = 0x1c8;
 constexpr uint32_t kPacketStatus = 0xcc, kAudioSlotMask = 1u << 4;
+constexpr uint32_t kDmaActive = 1u, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
+constexpr uint32_t kDmaReset = 1u << 23, kDmaProtection = 0x300;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
 
 // Most cases are about the packet and the link, so they play 16-bit stereo.

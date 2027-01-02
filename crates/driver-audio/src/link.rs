@@ -5,6 +5,7 @@
 
 use crate::stream::{Mode, Plan};
 
+pub mod dma;
 pub mod packet;
 
 #[derive(Clone, Copy)]
@@ -14,6 +15,7 @@ pub enum Bank {
     Phy,
     Rate,
     Packet,
+    Dma,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +29,7 @@ impl Register {
             Bank::Phy => 0x30,
             Bank::Rate => 0x1c,
             Bank::Packet => 0xb4,
+            Bank::Dma => 0x100,
         };
         assert!(offset.is_multiple_of(4) && offset <= bytes - 4);
         Self(bank, offset)
@@ -70,7 +73,54 @@ pub trait Registers {
     fn read(&self, register: Register) -> u32;
     fn write(&self, register: Register, value: u32);
     fn sleep_ms(&self, ms: u32);
+    fn delay_us(&self, us: u32);
     fn restore_timeout(&self, sample: u32);
+}
+
+enum Poll {
+    Matched,
+    Exhausted(u32),
+    Cancelled,
+}
+
+enum Wait {
+    Packet(u32),
+    Activation(u32),
+    Shutdown,
+}
+
+impl Wait {
+    // From drivers/display/bounded_sample.hpp and hdmi_audio_bcm2712.cpp
+    // at 948ecf00. Shutdown must drain and reset even after sink loss.
+    fn bits(&self, io: &impl Registers, register: Register, mask: u32, expected: u32) -> Poll {
+        let current = || match *self {
+            Self::Packet(state) | Self::Activation(state) => io.generation() == state,
+            Self::Shutdown => true,
+        };
+        let mut result = Poll::Cancelled;
+        for _ in 0..100 {
+            if !current() {
+                result = Poll::Cancelled;
+                break;
+            }
+            let sample = io.read(register);
+            if !current() {
+                result = Poll::Cancelled;
+                break;
+            }
+            if sample & mask == expected {
+                result = Poll::Matched;
+                break;
+            }
+            result = Poll::Exhausted(sample);
+            match self {
+                Self::Packet(_) => io.sleep_ms(1),
+                Self::Activation(_) | Self::Shutdown => io.delay_us(10),
+            }
+        }
+        // A final generation change overrides a match or the last delay.
+        if current() { result } else { Poll::Cancelled }
+    }
 }
 
 #[repr(C)]
@@ -231,7 +281,10 @@ impl<R: Registers> Link<'_, R> {
         (steps.len(), self.current())
     }
 
-    pub fn program(&self, plan: &Plan) -> bool {
+    fn program(&self, plan: &Plan) -> bool {
+        if !self.io.valid(Bank::Mai) || !self.io.valid(Bank::Hdmi) {
+            return false;
+        }
         let words = &plan.words;
         let (_, complete) = self.write_plan(&[
             (DIVIDER, plan.divider),

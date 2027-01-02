@@ -33,7 +33,6 @@ struct Running;
 extern "C" {
 bool pectin_audio_pending(const Slot *) noexcept;
 bool pectin_audio_take_slot(const LinkIo *, Running, Slot *) noexcept;
-bool pectin_audio_enable_packet(const LinkIo *, Running, Slot *, const uint32_t (&packet)[9]) noexcept;
 bool pectin_audio_return_slot(const LinkIo *, Running, Slot *, bool owned) noexcept;
 }
 

@@ -3,13 +3,13 @@
 //! and drivers/display/{bounded_sample,core_positions}.hpp at 1d7f4150.
 #![forbid(unsafe_code)]
 
-use super::{Bank, Link, PACKET_CONFIG, PACKET_STATUS, Playback, Register, Registers};
+use super::{Bank, Link, PACKET_CONFIG, PACKET_STATUS, Playback, Poll, Register, Registers, Wait};
 use crate::loan::Loan;
 
 const ENABLE: u32 = 1 << 16;
 const SLOT: u32 = 1 << 4;
 const GROUP: usize = 4;
-pub type Packet = [u32; 9];
+type Packet = [u32; 9];
 
 // A packet group includes every unused word. Confirm all nine, even for
 // a shorter InfoFrame, so we never take over a replacement owner's packet.
@@ -32,38 +32,9 @@ pub struct Slot {
     pub armed: bool,
 }
 
-enum Poll {
-    Matched,
-    Exhausted(u32),
-    Cancelled,
-}
-
 impl<R: Registers> Link<'_, R> {
     fn wait_packet(&self, enabled: bool) -> Poll {
-        let mut result = Poll::Cancelled;
-        for _ in 0..100 {
-            if !self.current() {
-                result = Poll::Cancelled;
-                break;
-            }
-            let sample = self.io.read(PACKET_STATUS);
-            if !self.current() {
-                result = Poll::Cancelled;
-                break;
-            }
-            if (sample & SLOT != 0) == enabled {
-                result = Poll::Matched;
-                break;
-            }
-            result = Poll::Exhausted(sample);
-            self.io.sleep_ms(1);
-        }
-        // Cancellation wins on a match and during the last timeout delay.
-        if self.current() {
-            result
-        } else {
-            Poll::Cancelled
-        }
+        Wait::Packet(self.state).bits(self.io, PACKET_STATUS, SLOT, if enabled { SLOT } else { 0 })
     }
 
     fn slot_config(&self, enabled: bool) -> Option<u32> {
@@ -165,7 +136,7 @@ impl<R: Registers> Playback<'_, R> {
         self.expected_packet(slot, &mut observed)
     }
 
-    pub fn enable_packet(&self, slot: &mut Slot, packet: &Packet) -> bool {
+    pub(super) fn enable_packet(&self, slot: &mut Slot, packet: &Packet) -> bool {
         matches!(self.link.wait_packet(false), Poll::Matched)
             && self.write_packet(slot, packet)
             && self.set_enabled(slot, true)
