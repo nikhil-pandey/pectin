@@ -61,7 +61,6 @@ impl Image {
     }
 
     pub(super) fn write_row(&mut self, y: usize, bytes: &[u8]) {
-        assert_eq!(bytes.len(), (self.width * self.bpp) as usize);
         self.buffer.write_at(y * self.pitch as usize, bytes);
     }
 

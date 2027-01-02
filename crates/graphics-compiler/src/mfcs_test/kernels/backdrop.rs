@@ -1,8 +1,9 @@
 //! Core Animation's Kbds and Kbdsd backdrop captures. Keep directory
 //! iteration order and the exact inputs from tests/graphics/mfcs/qcbd_pattern.h.
 use super::super::{
-    constants::{Value, records, resolve, sscanf},
+    constants::{Value, resolve},
     mfcs::half,
+    records, sscanf,
 };
 use super::{Bindings, CStr, Compute, Run, message, path, read, texture::Image};
 use crate::compiler::BUFFERS;
@@ -265,17 +266,17 @@ impl Capture {
             );
             return;
         };
-        let groups = if self.threads {
-            core::array::from_fn(|i| {
-                self.grid[i].wrapping_add(self.local[i]).wrapping_sub(1) / self.local[i]
-            })
-        } else {
-            self.grid
-        };
-        let grid = self.threads.then_some(self.grid);
         // SAFETY: Each buffer has process lifetime. All captured textures
         // stay live and idle through this synchronous dispatch.
-        let ok = unsafe { pipeline.dispatch(&self.bindings, groups, self.local, grid, &mut error) };
+        let ok = unsafe {
+            pipeline.capture(
+                &self.bindings,
+                self.grid,
+                self.local,
+                self.threads,
+                &mut error,
+            )
+        };
         check!(run, ok, "{name}: {}", message(&error));
         if ok && run.hardware {
             self.compare(run, dir, variant, name);

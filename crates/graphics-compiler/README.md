@@ -145,6 +145,9 @@ columns first, then build the row reference from the actual intermediate texture
 The [VideoToolbox transfer](src/mfcs_test/kernels/transfer.rs) checks captured luma and chroma planes.
 The [backdrop captures](src/mfcs_test/kernels/backdrop.rs) and [render cases](src/mfcs_test/constants.rs)
 resolve named and indexed constants directly against the AIR module for each stage.
+The [CoreImage replay](src/mfcs_test/kernels/replay.rs) reads the captured dispatches in order, creates
+each requested pipeline once and keeps upload slots across pipeline changes. It selects the first matching
+`pNNN_*.bc` in filename byte order and compares the captured destination bytes on hardware.
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.

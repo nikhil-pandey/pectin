@@ -63,6 +63,39 @@ fn lines(list: &[u8]) -> impl Iterator<Item = &[u8]> {
         .filter(|line| !line.is_empty())
 }
 
+// SAFETY: Every caller passes a terminated capture record, a constant
+// format and writable typed destinations for all conversion specifiers.
+unsafe extern "C" {
+    fn sscanf(text: *const c_char, format: *const c_char, ...) -> c_int;
+}
+
+// Match each fixed-size fgets call, including a retained newline and
+// separate reads of overlong lines. Scanning stops at the first NUL.
+fn records<const N: usize>(data: &[u8]) -> impl Iterator<Item = CString> {
+    data.split_inclusive(|&b| b == b'\n')
+        .flat_map(|line| line.chunks(N - 1))
+        .map(|line| CString::new(line.split(|&b| b == 0).next().unwrap()).unwrap())
+}
+
+// Use the same LP64 time.h layout and CLOCK_MONOTONIC selector as the
+// V3D user client. CLOCK_UPTIME_RAW has different sleep accounting.
+fn monotonic() -> [i64; 2] {
+    // SAFETY: The native adapter supplies the immutable clock identifier.
+    unsafe extern "C" {
+        static pectin_v3d_monotonic: c_int;
+        fn clock_gettime(clock: c_int, ts: *mut [i64; 2]) -> c_int;
+    }
+    let mut ts = [0; 2];
+    // SAFETY: Darwin and the host expose two longs in a timespec.
+    unsafe { clock_gettime(pectin_v3d_monotonic, &raw mut ts) };
+    ts
+}
+
+fn now_us() -> u64 {
+    let [sec, nsec] = monotonic();
+    sec as u64 * 1_000_000 + nsec as u64 / 1_000
+}
+
 // MFCS_DUMP_DIR compares raw V3D output offline. Keep the original
 // pitched rows and ignore an unavailable diagnostic destination.
 fn dump(section: &[u8], name: &[u8], output: &[u8], bytes: &[u8]) {
@@ -88,10 +121,9 @@ fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
 }
 
 // SAFETY: These unported cases retain their original synchronous C entry
-// points. Only the main thread calls them. They borrow the path and AIR
-// bytes for the invocation and report their combined totals once.
+// points. Only the main thread calls them. They borrow the directory
+// for the invocation and report their combined totals once.
 unsafe extern "C" {
-    fn test_ci_replay(dir: *const c_char) -> c_int;
     fn test_rp(dir: *const c_char, all: c_int) -> c_int;
     fn test_ws_storm(directory: *const c_char);
     fn pectin_mfcs_render_cases(directory: *const c_char);
@@ -124,7 +156,7 @@ fn main(args: &[&CStr]) -> c_int {
     unsafe {
         match directory.to_bytes() {
             b"--rg16" => return render::rg16(&run),
-            b"--ci-replay" => return extra.map_or(2, |dir| test_ci_replay(dir.as_ptr())),
+            b"--ci-replay" => return extra.map_or(2, |dir| kernels::replay(&run, dir)),
             b"--rp-all" => return test_rp(extra.unwrap_or(c".").as_ptr(), 1),
             b"--rp" => return extra.map_or(2, |dir| test_rp(dir.as_ptr(), 0)),
             _ => {}

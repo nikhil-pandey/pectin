@@ -199,6 +199,7 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/kernels.rs",
             "src/mfcs_test/kernels/backdrop.rs",
             "src/mfcs_test/kernels/integral.rs",
+            "src/mfcs_test/kernels/replay.rs",
             "src/mfcs_test/kernels/sampling.rs",
             "src/mfcs_test/kernels/texture.rs",
             "src/mfcs_test/kernels/transfer.rs",

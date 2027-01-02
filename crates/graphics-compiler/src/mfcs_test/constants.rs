@@ -1,26 +1,13 @@
 //! Named and indexed function constants recovered from Apple captures.
 use super::{Error, Run, message, path, read, render};
+use super::{records, sscanf};
 use crate::pass::creation::Descriptor as Pass;
 use crate::pass_ffi::DrawState;
 use crate::render::Constants;
 use crate::render_ffi::Descriptor;
-use core::ffi::{CStr, c_char, c_int};
+use core::ffi::{CStr, c_char};
 use core::mem::MaybeUninit;
 use pectin_graphics_air::compiler::resolve_constants;
-
-// SAFETY: Every caller passes a terminated capture record, a constant
-// format and writable typed destinations for all conversion specifiers.
-unsafe extern "C" {
-    pub(super) fn sscanf(text: *const c_char, format: *const c_char, ...) -> c_int;
-}
-
-// Match each fixed-size fgets call, including a retained newline and
-// separate reads of overlong lines. Scanning stops at the first NUL.
-pub(super) fn records<const N: usize>(data: &[u8]) -> impl Iterator<Item = std::ffi::CString> {
-    data.split_inclusive(|&b| b == b'\n')
-        .flat_map(|line| line.chunks(N - 1))
-        .map(|line| std::ffi::CString::new(line.split(|&b| b == 0).next().unwrap()).unwrap())
-}
 
 pub(super) struct Value {
     pub(super) name: Vec<u8>,

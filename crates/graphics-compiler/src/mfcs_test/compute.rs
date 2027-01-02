@@ -208,6 +208,26 @@ impl Compute {
     }
 
     /// # Safety
+    /// Supply the live bindings required by dispatch. For dispatchThreads
+    /// the captured dimensions are the exact grid and local sizes are nonzero.
+    pub(super) unsafe fn capture(
+        &self,
+        bindings: &Bindings,
+        grid: Dimensions,
+        local: Dimensions,
+        threads: bool,
+        error: &mut Error,
+    ) -> bool {
+        let groups = if threads {
+            core::array::from_fn(|i| grid[i].wrapping_add(local[i]).wrapping_sub(1) / local[i])
+        } else {
+            grid
+        };
+        // SAFETY: The caller retains every input through dispatch.
+        unsafe { self.dispatch(bindings, groups, local, threads.then_some(grid), error) }
+    }
+
+    /// # Safety
     /// Keep all referenced BOs and upload bytes stationary and live
     /// until this synchronous dispatch returns. Exclude CPU map users.
     pub(super) unsafe fn dispatch(

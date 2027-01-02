@@ -8,6 +8,8 @@ use core::ffi::CStr;
 
 mod backdrop;
 mod integral;
+mod replay;
+pub(super) use replay::replay;
 mod sampling;
 mod texture;
 mod transfer;
