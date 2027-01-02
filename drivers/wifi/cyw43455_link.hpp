@@ -5,7 +5,7 @@
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
-namespace native { struct TxService; struct WclJoinPlan; struct FirmwareScanChannels; }
+namespace native { struct TxService; struct WclJoinPlan; }
 
 struct FirmwareDescriptor {
     uint32_t bytes;
@@ -203,10 +203,6 @@ extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint
 extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
 // The firmware still holds the association, so it received a beacon within its beacon timeout.
 extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
-extern "C" bool pectin_wifi_link_set_country(LinkWorker, const char *country) noexcept;
-extern "C" bool pectin_wifi_link_set_cur_etheraddr(LinkWorker, const uint8_t *mac) noexcept;
-extern "C" bool pectin_wifi_link_set_radio_power(LinkWorker, bool on) noexcept;
-extern "C" void pectin_wifi_link_channels(LinkWorker, native::FirmwareScanChannels *) noexcept;
 extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData,
                                          ControlLink::RoamStarted, void *) noexcept;
 

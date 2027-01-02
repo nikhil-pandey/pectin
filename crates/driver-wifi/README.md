@@ -131,6 +131,10 @@ The optional passive probe owns a separate DAT1 filter and registration. It comp
 the controller buffers, including on partial interrupt setup or scan failure.
 
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
+[Power, address and country requests](src/link_ffi/station/endpoint.rs) follow the same sequence as
+`drivers/wifi/wifi_native_boot.cpp` at `120255f4`. Rust borrows only the selected fields of the 26B131 endpoint.
+The worker drops the lock before firmware commands, availability events and WCL notifications. An initial scan
+inventory replaces the entire table. A country change publishes its replacement only when the new table has entries.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure
 before connect completion must reach macOS immediately. Later failures report link loss.

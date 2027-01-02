@@ -1,22 +1,14 @@
 //! Station configuration and the 26B131 channel inventory from
 //! cyw43455_link.cpp and wifi_native_boot.cpp at 6384fd56.
-use super::{Active, Worker};
+use super::Active;
 use crate::apple::{self, Inventory};
 use crate::station::{mac_number, unicast_bssid};
 use pectin_kernel_iokit::log_words;
 
-// SAFETY: The worker lends an initialized station and two readable
-// country bytes, or null. The payload is separate from both.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_set_country(
-    worker: Worker,
-    country: Option<&[u8; 2]>,
-) -> bool {
-    let Some(&[a, b]) = country else { return false };
+pub(super) fn set_country(active: &mut Active<'_>, [a, b, _]: [u8; 3]) -> bool {
     if !a.is_ascii_uppercase() || !b.is_ascii_uppercase() {
         return false;
     }
-    let mut active = Active::new(&worker);
     let mut payload = [a, b, 0, 0, 0, 0, 0, 0, a, b, 0, 0];
     if active.iovar(c"country", &payload) {
         return true;
@@ -25,17 +17,11 @@ unsafe extern "C" fn pectin_wifi_link_set_country(
     active.iovar(c"country", &payload)
 }
 
-// SAFETY: The worker lends a live station and the six immutable address
-// bytes copied from the endpoint under its lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_set_cur_etheraddr(
-    worker: Worker,
-    mac: Option<&[u8; 6]>,
-) -> bool {
-    let Some(mac) = mac.filter(|address| unicast_bssid(address)) else {
+pub(super) fn set_address(active: &mut Active<'_>, mac: &[u8; 6]) -> bool {
+    if !unicast_bssid(mac) {
         return false;
-    };
-    let ok = Active::new(&worker).iovar(c"cur_etheraddr", mac);
+    }
+    let ok = active.iovar(c"cur_etheraddr", mac);
     // SAFETY: A 64-bit peer address and one unsigned boolean.
     unsafe {
         log_words(
@@ -46,10 +32,7 @@ unsafe extern "C" fn pectin_wifi_link_set_cur_etheraddr(
     ok
 }
 
-// SAFETY: The station worker holds the radio through both commands.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_set_radio_power(worker: Worker, on: bool) -> bool {
-    let mut active = Active::new(&worker);
+pub(super) fn set_power(active: &mut Active<'_>, on: bool) -> bool {
     // WL_RADIO_SW_DISABLE mask and state. Always issue both commands.
     let radio = (0x0001_0000u32 | u32::from(!on)).to_le_bytes();
     if on {
@@ -63,11 +46,7 @@ unsafe extern "C" fn pectin_wifi_link_set_radio_power(worker: Worker, on: bool) 
     }
 }
 
-// SAFETY: Both callers zero their own complete channel inventory and
-// publish it under the endpoint lock only after this function returns.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_channels(worker: Worker, channels: &mut Inventory) {
-    let mut active = Active::new(&worker);
+pub(super) fn channels(active: &mut Active<'_>, channels: &mut Inventory) {
     let mut country = [0; 12];
     if active.get(c"country", &mut country)
         && let Some(code) = apple::firmware_country(&country)

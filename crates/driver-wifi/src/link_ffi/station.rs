@@ -11,6 +11,8 @@ use core::mem::{MaybeUninit, offset_of};
 mod association;
 #[cfg(all(target_os = "none", feature = "debug-station"))]
 pub(super) mod debug;
+#[cfg(target_os = "none")]
+mod endpoint;
 mod events;
 pub(super) mod join;
 mod keys;

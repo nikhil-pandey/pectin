@@ -133,6 +133,14 @@ pub unsafe extern "C" fn pectin_wifi_notify(
     peer: Option<&[u8; 6]>,
     reason: u16,
 ) {
+    // SAFETY: The native worker retains the target and borrowed peer.
+    unsafe { notify(target, notice, peer, reason) }
+}
+
+/// # Safety
+/// Hold the initialized target and optional peer through all synchronous
+/// command-gate deliveries. The endpoint lock must be released first.
+pub(crate) unsafe fn notify(target: &Target, notice: Notice, peer: Option<&[u8; 6]>, reason: u16) {
     let sender = Sender(target);
     notifications::notify(notice, peer.unwrap_or(&[0; 6]), reason, |kind, bytes| {
         sender.send(kind, bytes)

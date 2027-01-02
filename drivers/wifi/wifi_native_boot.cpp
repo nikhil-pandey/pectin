@@ -317,74 +317,6 @@ void service_leave_and_abort(NativeStation &station, ControlLink::Station &prev_
     klog("[pectin:wifi] native station disconnected (leave=%u abort=%u)\n", leave, abort);
 }
 
-void service_power(NativeStation &station) noexcept {
-    auto &endpoint = station.endpoint;
-    bool pending = false;
-    bool target = true;
-    kpi_IOLockLock(endpoint.lock);
-    if (endpoint.power_pending) {
-        pending = true;
-        target = endpoint.power_target;
-        endpoint.power_pending = false;
-    }
-    const bool in_use = endpoint.associated || endpoint.connected || endpoint.join_pending;
-    const bool announce = endpoint.announce_pending && !in_use;
-    endpoint.announce_pending = false;
-    kpi_IOLockUnlock(endpoint.lock);
-    bool ok = true;
-    if (pending) {
-        ok = pectin_wifi_link_set_radio_power(station.radio.worker(), target);
-        klog("[pectin:wifi] native radio power=%u ok=%u\n", target, ok);
-    }
-    // When the interface attaches after airportd has started, airportd refuses to auto-join until it hears that
-    // the driver is available. It missed the first message, so repeat it when macOS asks for the radio to be on.
-    if (announce && target && ok) (void)publish_mac80211_availability(true);
-}
-
-void service_country(NativeStation &station) noexcept {
-    auto &endpoint = station.endpoint;
-    char cc[3]{};
-    bool pending = false;
-    kpi_IOLockLock(endpoint.lock);
-    if (endpoint.country_pending && endpoint.radio_up) {
-        mem_copy(cc, endpoint.pending_country, sizeof(cc));
-        endpoint.country_pending = false;
-        pending = true;
-    }
-    kpi_IOLockUnlock(endpoint.lock);
-    if (!pending) return;
-    const bool ok = pectin_wifi_link_set_country(station.radio.worker(), cc);
-    klog("[pectin:wifi] country %s ok=%u\n", cc, ok);
-    if (!ok) return;
-    FirmwareScanChannels updated;
-    mem_zero(&updated, sizeof(updated));
-    pectin_wifi_link_channels(station.radio.worker(), &updated);
-    if (!updated.count) return;
-    kpi_IOLockLock(endpoint.lock);
-    mem_copy(&endpoint.channels, &updated, sizeof(updated));
-    kpi_IOLockUnlock(endpoint.lock);
-    pectin_wifi_notify(&endpoint.wcl, WclNotice::CountryChanged, nullptr, 0);
-}
-
-void service_mac_address(NativeStation &station) noexcept {
-    auto &endpoint = station.endpoint;
-    uint8_t mac[6];
-    bool pending = false;
-    kpi_IOLockLock(endpoint.lock);
-    if (endpoint.mac_pending) {
-        mem_copy(mac, endpoint.pending_address, sizeof(mac));
-        endpoint.mac_pending = false;
-        pending = !same_bytes(mac, endpoint.radio_address, sizeof(mac));
-    }
-    kpi_IOLockUnlock(endpoint.lock);
-    if (!pending) return;
-    if (pectin_wifi_link_set_cur_etheraddr(station.radio.worker(), mac)) {
-        kpi_IOLockLock(endpoint.lock);
-        mem_copy(endpoint.radio_address, mac, sizeof(mac));
-        kpi_IOLockUnlock(endpoint.lock);
-    }
-}
-
 void service_join(NativeStation &station, ControlLink::Station &prev_state) noexcept {
     auto &endpoint = station.endpoint;
     uint8_t request[kWclAssociateBytes];
@@ -636,13 +568,7 @@ bool start_firmware(NativeStation &station) noexcept {
         !pectin_wifi_link_prepare(station.radio.worker(), receive_frame, on_roam_started, &station)) return false;
     station.tx_service = {endpoint.lock, &endpoint.tx, &endpoint.tx_rings, &station.tx_ok, &endpoint.tx_packets};
     station.radio.state.service = &station.tx_service;
-    FirmwareScanChannels channels;
-    mem_zero(&channels, sizeof(channels));
-    pectin_wifi_link_channels(station.radio.worker(), &channels);
-    kpi_IOLockLock(endpoint.lock);
-    mem_copy(endpoint.radio_address, endpoint.address, sizeof(endpoint.radio_address));
-    mem_copy(&endpoint.channels, &channels, sizeof(channels));
-    kpi_IOLockUnlock(endpoint.lock);
+    pectin_wifi_initial_channels(station.radio.worker(), &endpoint);
     return true;
 }
 
@@ -740,8 +666,10 @@ void worker(void *context) noexcept {
     for (;;) {
         station->host.begin_firmware_probe();
         service_leave_and_abort(*station, prev_state);
-        service_power(*station);
-        service_mac_address(*station);
+        // airportd may have missed the first availability event before attachment.
+        if (pectin_wifi_service_power(station->radio.worker(), &station->endpoint))
+            (void)publish_mac80211_availability(true);
+        pectin_wifi_service_address(station->radio.worker(), &station->endpoint);
         service_cipher_keys(*station);
         service_join(*station, prev_state);
         const uint64_t rx_before = station->rx_ok;
@@ -764,7 +692,7 @@ void worker(void *context) noexcept {
         const auto cur_st = station->radio.station();
         if (cur_st != ControlLink::Station::Joining && cur_st != ControlLink::Station::Associated &&
             !station->pending_eapol.active) {
-            service_country(*station);
+            pectin_wifi_service_country(station->radio.worker(), &station->endpoint);
             service_mac80211_scan(station->endpoint, irq_ok ? &station->irq : nullptr);
         }
 

@@ -74,6 +74,22 @@ struct StationEndpoint {
     }
 };
 
+static_assert(sizeof(StationEndpoint) == 17952 && alignof(StationEndpoint) == 8);
+static_assert(offsetof(StationEndpoint, lock) == 8 && offsetof(StationEndpoint, address) == 16);
+static_assert(offsetof(StationEndpoint, radio_address) == 22 && offsetof(StationEndpoint, pending_address) == 28);
+static_assert(offsetof(StationEndpoint, mac_pending) == 34 && offsetof(StationEndpoint, radio_up) == 36);
+static_assert(offsetof(StationEndpoint, power_pending) == 37 && offsetof(StationEndpoint, power_target) == 38);
+static_assert(offsetof(StationEndpoint, announce_pending) == 39 && offsetof(StationEndpoint, country_pending) == 40);
+static_assert(offsetof(StationEndpoint, pending_country) == 41 && offsetof(StationEndpoint, join_pending) == 46);
+static_assert(offsetof(StationEndpoint, associated) == 50 && offsetof(StationEndpoint, connected) == 51);
+static_assert(offsetof(StationEndpoint, channels) == 56 && offsetof(StationEndpoint, active_bss) == 1128);
+static_assert(offsetof(StationEndpoint, wcl) == 13760 && offsetof(StationEndpoint, pool) == 13784);
+
+extern "C" void pectin_wifi_initial_channels(LinkWorker, StationEndpoint *) noexcept;
+extern "C" bool pectin_wifi_service_power(LinkWorker, StationEndpoint *) noexcept;
+extern "C" void pectin_wifi_service_country(LinkWorker, StationEndpoint *) noexcept;
+extern "C" void pectin_wifi_service_address(LinkWorker, StationEndpoint *) noexcept;
+
 bool start_mac80211_service(StationEndpoint &station) noexcept;
 bool publish_mac80211_availability(bool available) noexcept;
 void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1 = nullptr) noexcept;
