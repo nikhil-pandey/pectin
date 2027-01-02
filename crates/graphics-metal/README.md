@@ -817,6 +817,11 @@ expectations. Only comparison builds provide individual vertex reservations to n
 The [fixed scene probe](../../tests/pi/build-fixed.sh) fills its own six mesh vertices. Build it locally
 and defer execution until the final hardware pass.
 
+The [resource workload](src/fixed_test/resources.rs) retains the [original failures and fingerprints](https://github.com/nikhil-pandey/pectin/blob/a6b5d726/tests/graphics/test_resources.c).
+Its simulated IOKit client checks the seven allocation and mapping steps, the 29 resident program uploads,
+dispatch words, batch synchronization order and clear retries. CommonCrypto checks the complete shader mapping
+and all nine pairs of command and uniform streams, including untouched padding.
+
 ## Offline library inspection
 
 The [metallib reader](src/archive.rs) accepts thin Metal libraries and both widths of fat Mach-O tables.

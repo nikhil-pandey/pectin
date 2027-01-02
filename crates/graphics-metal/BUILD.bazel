@@ -135,6 +135,7 @@ rust_static_library(
     srcs = DEVICE_SRCS + [
         "src/fixed_test.rs",
         "src/fixed_test/draw.rs",
+        "src/fixed_test/resources.rs",
     ],
     crate_features = ["fixed-test"],
     crate_name = "pectin_graphics_metal_fixed_test",

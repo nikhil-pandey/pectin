@@ -207,6 +207,9 @@ layout!(
     alpha_pitch = 24
 );
 
+#[path = "fixed_test/resources.rs"]
+mod resources;
+
 // SAFETY: These immutable addresses are initialized by native/fixed.c with
 // the actual inline functions. The layouts above and the native headers
 // check both sides of each call. The caller retains all pointed-to storage.
@@ -254,26 +257,10 @@ fn report(message: &CStr) {
     unsafe { puts(message.as_ptr()) };
 }
 
-// SAFETY: Only the simulated IOKit client for this fixture supplies the symbol.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_test_method(
-    _: u32,
-    _: u32,
-    _: *const u64,
-    _: u32,
-    _: *const c_void,
-    _: usize,
-    _: *mut u64,
-    _: *mut u32,
-    _: *mut c_void,
-    _: *mut usize,
-) -> i32 {
-    panic!("a clipped desktop layer cannot submit a batch")
-}
-
 // SAFETY: This archive supplies the only entry point in the host executable.
 #[unsafe(export_name = "main")]
 extern "C" fn fixed_renderer() -> i32 {
     draw::run();
+    resources::run();
     0
 }

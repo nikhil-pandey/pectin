@@ -2,12 +2,18 @@
 /* The fixed renderer emits Mesa packets in static inline functions. Publish
  * their actual addresses and check the records borrowed by the Rust workload. */
 #include <IOKit/IOKitLib.h>
+#include <CommonCrypto/CommonDigest.h>
 #include <math.h>
 
 extern __typeof__(IOConnectCallMethod) pectin_test_method;
+extern __typeof__(IOConnectCallScalarMethod) pectin_test_scalar;
+extern __typeof__(IOConnectMapMemory64) pectin_test_map;
 #define IOConnectCallMethod pectin_test_method
+#define IOConnectCallScalarMethod pectin_test_scalar
+#define IOConnectMapMemory64 pectin_test_map
 #include "desktop_gpu.h"
 #include "encoder/mesh.h"
+#include "renderer/compute.h"
 #include "renderer/texture.h"
 
 #define LAYOUT(type, bytes, alignment) \
@@ -72,6 +78,18 @@ FIELD(DesktopPass, elapsed, 16);
 LAYOUT(DesktopInput, 28, 4);
 FIELD(DesktopInput, alpha_offset, 4);
 FIELD(DesktopInput, constants, 8);
+LAYOUT(GpuInfo, 136, 8);
+FIELD(GpuInfo, ver, 28);
+FIELD(GpuInfo, iprev, 32);
+FIELD(GpuInfo, fb_blits, 104);
+LAYOUT(ClearState, 56, 8);
+FIELD(ClearState, tiles, 24);
+FIELD(ClearState, disabled, 48);
+LAYOUT(Upload, 4, 2);
+FIELD(Upload, count, 2);
+_Static_assert(sizeof(pectin_uploads) / sizeof(*pectin_uploads) == 29, "resident programs");
+_Static_assert(sizeof(CC_LONG) == 4 && CC_SHA256_DIGEST_LENGTH == 32, "CommonCrypto SHA-256");
+_Static_assert(kIOMapAnywhere == 1 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_BATCH == 11, "user client");
 _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH_LIT == 6 &&
                PECTIN_MESH_TEXTURE == 7 && PECTIN_MESH_SAMPLER == 8 && PECTIN_PIPELINE_COUNT == 9,
                "fixed shader slots");
@@ -88,6 +106,16 @@ ENTRY(draw_quad);
 ENTRY(stage_mesh);
 ENTRY(desktop_input);
 ENTRY(desktop_draw);
+ENTRY(desktop_flush);
+ENTRY(initialize);
+ENTRY(upload_programs);
+ENTRY(import);
+ENTRY(compute);
+ENTRY(clear);
+
+const PectinUpload *const pectin_test_uploads = pectin_uploads;
+const uint8_t *const pectin_test_code = (const uint8_t *)pectin_code;
+const size_t pectin_test_code_bytes = sizeof(pectin_code);
 
 void pectin_test_saxpy(const PectinRenderer *ctx, const PectinBindings *bindings,
                        PectinFixedBindings *out, PectinFixedRange *range)
