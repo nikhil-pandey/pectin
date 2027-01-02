@@ -147,13 +147,6 @@ fn integer(value: f64, bits: u32, signed: bool, normalized: bool) -> u32 {
     truncated as u32
 }
 
-// The platform supplies the XR rounding policy and Mesa RGB9E5 packer.
-#[derive(Clone, Copy)]
-pub(crate) struct ClearMath {
-    pub xr_scale: fn(f64) -> f64,
-    pub rgb9e5: extern "C" fn(f32, f32, f32) -> u32,
-}
-
 pub(super) struct TargetConfig {
     pub class: u32,
     pub clamping: u8,
@@ -161,7 +154,7 @@ pub(super) struct TargetConfig {
 }
 
 impl TargetConfig {
-    pub(super) fn general(format: u32, color: [f64; 4], math: ClearMath) -> Self {
+    pub(super) fn general(format: u32, color: [f64; 4], xr_scale: fn(f64) -> f64) -> Self {
         let mode = clamp(format);
         let class = bpp_class(format);
         let mut words = [0; 4];
@@ -169,12 +162,12 @@ impl TargetConfig {
             Clamp::U32 if format == BGR10_XR => {
                 // Keep the packed 30-bit code integral. XR has no alpha channel.
                 for &channel in &color[..3] {
-                    let code = (((math.xr_scale)(channel) + 0.5) as u32).min(1023);
+                    let code = ((xr_scale(channel) + 0.5) as u32).min(1023);
                     words[0] = (words[0] << 10) | code;
                 }
             }
             Clamp::U32 if format == RGB9E5 => {
-                words[0] = (math.rgb9e5)(color[0] as f32, color[1] as f32, color[2] as f32);
+                words[0] = super::rgb9e5::pack([color[0] as f32, color[1] as f32, color[2] as f32]);
             }
             Clamp::Unorm8 => words[0] = unorm8(color),
             Clamp::F32 => {
@@ -229,9 +222,9 @@ impl TargetConfig {
         }
     }
 
-    pub(super) fn simple(format: u32, color: [f32; 4], math: ClearMath) -> Self {
+    pub(super) fn simple(format: u32, color: [f32; 4], xr_scale: fn(f64) -> f64) -> Self {
         if format == BGR10A2_UNORM {
-            return Self::general(format, color.map(f64::from), math);
+            return Self::general(format, color.map(f64::from), xr_scale);
         }
         // The compositor path clears half-float targets to zero.
         if format == RGBA16F {

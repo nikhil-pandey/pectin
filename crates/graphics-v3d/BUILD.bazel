@@ -23,8 +23,8 @@ cc_library(
 
 exports_files(
     [
-        "native/mfv3d_job_abi.c",
         "native/mfv3d_shader_abi.c",
+        "native/program_layout.h",
     ],
     visibility = ["//tests/graphics:__pkg__"],
 )
@@ -52,6 +52,7 @@ DEVICE_SRCS = [
     "src/job/finish.rs",
     "src/job/pack.rs",
     "src/job/render.rs",
+    "src/job/rgb9e5.rs",
     "src/job/setup.rs",
     "src/job/target.rs",
     "src/job/texture.rs",

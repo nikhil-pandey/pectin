@@ -6,7 +6,7 @@ use super::blocks;
 use super::format::*;
 use super::pack::Commands;
 use super::render::{Grid, Job, LOAD, Rect};
-use super::target::{ClearMath, TargetConfig};
+use super::target::TargetConfig;
 use super::tile::TileList;
 
 pub(crate) struct Frame<'a> {
@@ -67,7 +67,7 @@ impl Commands<'_> {
         base + job.tile_h * stride / 8
     }
 
-    fn configure(&mut self, job: &Job, math: ClearMath) {
+    fn configure(&mut self, job: &Job, xr_scale: fn(f64) -> f64) {
         let count = if job.general {
             job.nrt.max(1)
         } else {
@@ -104,7 +104,7 @@ impl Commands<'_> {
                 let clear = if job.nrt == 0 { [0.0; 4] } else { target.clear };
                 base = self.target(
                     i as u8,
-                    TargetConfig::general(format, clear, math),
+                    TargetConfig::general(format, clear, xr_scale),
                     job,
                     base,
                 );
@@ -115,7 +115,7 @@ impl Commands<'_> {
             } else {
                 RGBA8_UNORM
             };
-            let first = TargetConfig::simple(format, job.clear_color, math);
+            let first = TargetConfig::simple(format, job.clear_color, xr_scale);
             let base = self.target(0, first, job, 0);
             if job.has_color1 {
                 self.target(1, TargetConfig::second(job.color1.format), job, base);
@@ -285,10 +285,10 @@ impl Frame<'_> {
         &self,
         rcl: &mut Commands<'_>,
         indirect: &mut Commands<'_>,
-        math: ClearMath,
+        xr_scale: fn(f64) -> f64,
     ) -> Rendered {
         let job = self.job;
-        rcl.configure(job, math);
+        rcl.configure(job, xr_scale);
         rcl.tile_base(self.tile_base);
         rcl.grid(job, &self.grid);
 

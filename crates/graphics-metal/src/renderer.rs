@@ -125,6 +125,7 @@ fn check_inputs(project: &Path, renderer: &Path, compiler: &Path) -> Result<()> 
     // The two adapters depend on the same Mesa traversal.
     let cursor = project.join("crates/graphics-v3d/native/nir_cursor.h");
     inputs.push(cursor.clone());
+    inputs.push(project.join("crates/graphics-v3d/native/program_layout.h"));
     check_archive(renderer, &inputs, " to avoid renderer ABI mismatch")?;
 
     let native = project.join("crates/graphics-compiler/native");

@@ -27,6 +27,7 @@
 #include "util/ralloc.h"
 #include "nir_options.h"
 #include "nir_cursor.h"
+#include "program_layout.h"
 
 #define SIZE(type, bytes) _Static_assert(sizeof(struct type) == (bytes), #type)
 #define FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == (offset), #type "." #field)
@@ -146,14 +147,6 @@ pectin_nir_stage(nir_shader *s)
 {
    return s->info.stage;
 }
-
-/* Mesa keeps a variable-size ralloc object per stage. The uniforms are
- * children of that object. Their enum type is a 32-bit word in this ABI. */
-_Static_assert(sizeof(enum quniform_contents) == sizeof(uint32_t), "uniform word");
-_Static_assert(offsetof(struct v3d_prog_data, uniforms) == 0 &&
-               offsetof(struct v3d_uniform_list, contents) == 0 &&
-               offsetof(struct v3d_uniform_list, data) == 8 &&
-               offsetof(struct v3d_uniform_list, count) == 16, "uniform layout");
 
 /* Only dyld supplies this image. Its load commands remain mapped for
  * the lifetime of the caller. The Linux fixture supplies the same prefix. */

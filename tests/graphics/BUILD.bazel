@@ -36,7 +36,7 @@ cc_library(
         "job_packets.h",
         "shader_formats.h",
         "//crates/graphics-v3d:mesa_packets.h",
-        "//crates/graphics-v3d:native/mfv3d_job_abi.c",
+        "//crates/graphics-v3d:native/program_layout.h",
     ],
     copts = ["-UNDEBUG"],
     visibility = ["//crates/graphics-v3d:__pkg__"],

@@ -1,23 +1,12 @@
-/* Check the Mesa compiler records read directly by the Rust draw and
- * dispatch encoders, shader compiler and reporter. */
-#include "mfv3d.h"
+/* Compiler records shared by the V3D renderer and host packet fixture. */
+#pragma once
 #include <stddef.h>
-#include "broadcom/common/v3d_device_info.h"
 #include "broadcom/compiler/v3d_compiler.h"
-#include "util/format_rgb9e5.h"
 
-uint32_t
-pectin_v3d_rgb9e5(float red, float green, float blue)
-{
-   return float3_to_rgb9e5((const float[3]){ red, green, blue });
-}
-
-/* Shared program records used directly by Rust. The shader adapter also
- * checks the uniform list where shader caching is built. */
 #define CHECK_FIELD(record, field, offset, bytes) \
    _Static_assert(offsetof(struct record, field) == offset && \
                   sizeof(((struct record *)0)->field) == bytes, #record "." #field)
-_Static_assert(sizeof(struct v3d_uniform_list) == 24, "uniform list");
+_Static_assert(sizeof(struct v3d_uniform_list) == 24 && _Alignof(struct v3d_uniform_list) == 8, "uniform list");
 CHECK_FIELD(v3d_uniform_list, contents, 0, 8);
 CHECK_FIELD(v3d_uniform_list, data, 8, 8);
 CHECK_FIELD(v3d_uniform_list, count, 16, 4);

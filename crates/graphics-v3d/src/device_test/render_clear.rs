@@ -2,7 +2,12 @@
 //! adapted from Mesa 26.3.2 v3dvx_formats.c, v3dvx_device.c and v3d_packet.xml.
 //! See third_party/licenses/mesa.txt.
 use super::super::layout::binary16;
-use crate::job_ffi::finish::pectin_v3d_rgb9e5;
+
+// SAFETY: job_packets.c exposes Mesa's inline reference directly. It
+// reads three floats synchronously and retains no pointer.
+unsafe extern "C" {
+    safe static pectin_mesa_rgb9e5: extern "C" fn(&[f32; 3]) -> u32;
+}
 
 pub(super) fn image(format: u32) -> u32 {
     // V3D71_Output_Image_Format in native mf_format order. Compressed
@@ -62,7 +67,7 @@ pub(super) fn clear(format: u32, color: [f64; 4]) -> [u32; 4] {
             words[0] = (words[0] << 10) | (code.clamp(0.0, 1023.0) + 0.5) as u32;
         }
     } else if format == 58 {
-        words[0] = pectin_v3d_rgb9e5(color[0] as f32, color[1] as f32, color[2] as f32);
+        words[0] = pectin_mesa_rgb9e5(&[color[0] as f32, color[1] as f32, color[2] as f32]);
     } else if mode == 8 {
         words[0] = u32::from_le_bytes(color.map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5) as u8));
     } else if matches!(mode, 9 | 24 | 25) {

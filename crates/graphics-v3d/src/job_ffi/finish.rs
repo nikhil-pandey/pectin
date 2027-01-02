@@ -5,7 +5,6 @@ use super::render::{add_buffer, finish_submission};
 use crate::abi::SubmitCl;
 use crate::job::finish::Frame;
 use crate::job::render::Job;
-use crate::job::target::ClearMath;
 use crate::job::tile::TileList;
 
 // Preserve graphics/flags.sh's single rounding on ARM64 and two roundings
@@ -26,16 +25,6 @@ fn xr_scale(value: f64) -> f64 {
 fn xr_scale(value: f64) -> f64 {
     value * 510.0 + 384.0
 }
-
-// SAFETY: mfv3d_job_abi.c passes three scalar floats to Mesa's inline packer.
-unsafe extern "C" {
-    pub(crate) safe fn pectin_v3d_rgb9e5(red: f32, green: f32, blue: f32) -> u32;
-}
-
-const CLEAR_MATH: ClearMath = ClearMath {
-    xr_scale,
-    rgb9e5: pectin_v3d_rgb9e5,
-};
 
 /// # Safety
 /// Exclusively lend an initialized, stationary job and disjoint submission
@@ -132,7 +121,7 @@ pub(crate) unsafe fn end(raw: *mut Job, submit: *mut SubmitCl) -> bool {
         tile_base,
         indirect_base,
     };
-    let rendered = frame.render(&mut rcl, &mut indirect, CLEAR_MATH);
+    let rendered = frame.render(&mut rcl, &mut indirect, xr_scale);
     let (rcl_end, indirect_end) = (rcl.offset, indirect.offset);
     job.failed |= rcl.failed || indirect.failed;
     job.rcl.next = job.rcl.base.wrapping_add(rcl_end);

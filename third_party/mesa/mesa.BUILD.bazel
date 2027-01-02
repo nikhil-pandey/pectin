@@ -48,7 +48,7 @@ cc_library(
 )
 
 # Mesa's inline RGB9E5 packer uses two macros supplied by its compiler
-# headers. Keep the same definitions in the native reference and the ABI.
+# headers. Supply them for the independent device fixture reference.
 genrule(
     name = "rgb9e5_header",
     testonly = True,

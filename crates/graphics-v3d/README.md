@@ -144,7 +144,7 @@ counts and positions only. It leaves generated code, shader identity and cache c
 
 The [Rust records](src/abi.rs) follow Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h` and
 `src/broadcom/compiler/v3d_compiler.h`. The [device](native/mfv3d_device_abi.c) and
-[job](native/mfv3d_job_abi.c) adapters check the 36-byte device record, 24-byte uniform list and
+[program layout](native/program_layout.h) checks cover the 36-byte device record, 24-byte uniform list and
 56-byte program prefix. The full vertex, geometry, fragment and compute records occupy 344, 152, 168
 and 72 bytes respectively. Both languages check sizes, alignments and field offsets. Unused ranges
 remain opaque. Every input slot and uniform array stays with its owner.
@@ -163,9 +163,12 @@ The [native adapter](native/mfv3d_shader_abi.c) exposes Mesa's inline builders, 
 list traversal and qualifier bitfields.
 
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
-[the native implementation](native/mfv3d_job_abi.c) at `fb070438`. ARM64 uses one fused multiply-add
+[the native implementation](https://github.com/nikhil-pandey/pectin/blob/fb070438/crates/graphics-v3d/native/mfv3d_job_abi.c)
+at `fb070438`. ARM64 uses one fused multiply-add
 for `value * 510 + 384`. Intel rounds the product and sum separately. Both then add 0.5 before conversion.
-The two forms can yield different codes at half steps. The RGB9E5 conversion still calls Mesa's inline packer.
+The two forms can yield different codes at half steps. The [RGB9E5 packer](src/job/rgb9e5.rs)
+preserves Mesa's unsigned clamps, shared exponent carry and upward rounding at half steps.
+The [host workload](src/device_test/render_clear.rs) uses the original Mesa inline packer for its expected words.
 
 ## Native consumers
 

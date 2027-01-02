@@ -1,4 +1,4 @@
-//! Mesa quniform_contents, checked against v3d_compiler.h in mfv3d_job_abi.c.
+//! Mesa quniform_contents, checked against v3d_compiler.h in native/program_layout.h.
 
 pub(crate) const CONSTANT: u32 = 0;
 pub(crate) const VIEWPORT_X_SCALE: u32 = 2;

@@ -18,6 +18,7 @@ pub(crate) mod draw;
 pub(crate) mod finish;
 pub(crate) mod pack;
 pub(crate) mod render;
+mod rgb9e5;
 pub(crate) mod setup;
 pub(crate) mod target;
 pub(crate) mod texture;

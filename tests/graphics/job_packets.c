@@ -2,7 +2,8 @@
  * Rust supplies resolved addresses and checks submission handles independently. */
 #include "mfv3d.h"
 #include "grid.h"
-#include "broadcom/compiler/v3d_compiler.h"
+#include "crates/graphics-v3d/native/program_layout.h"
+#include "util/format_rgb9e5.h"
 #include "job_packets.h"
 #include <stddef.h>
 #include <stdlib.h>
@@ -90,6 +91,9 @@ _Static_assert(V3D71_TFU_ICFG_FORMAT_RASTER == 0 && V3D71_TFU_ICFG_OTYPE_SHIFT =
                V3D71_TFU_IOC_FORMAT_UBLINEAR_2_COLUMN == 5 && V3D71_TFU_IOC_FORMAT_UIF_NO_XOR == 6 &&
                V3D71_TFU_IOC_FORMAT_UIF_XOR == 7, "TFU register fields");
 
+/* Keep the original Mesa packer independent of the Rust clear path. */
+__typeof__(&float3_to_rgb9e5) const pectin_mesa_rgb9e5 = float3_to_rgb9e5;
+
 uint32_t pectin_mesa_utile_width(int cpp) { return v3d_utile_width(cpp); }
 uint32_t pectin_mesa_utile_height(int cpp) { return v3d_utile_height(cpp); }
 
@@ -158,29 +162,6 @@ FIELD(mf_draw, blend_color, 1312);
 FIELD(mf_draw, used, 1328);
 FIELD(mf_draw, counter_bo, 1344);
 FIELD(v3d_device_info, clipper_xy_granularity, 16);
-LAYOUT(v3d_vs_prog_data, 344, 8);
-FIELD(v3d_vs_prog_data, uses_iid, 56);
-FIELD(v3d_vs_prog_data, uses_biid, 57);
-FIELD(v3d_vs_prog_data, uses_vid, 58);
-FIELD(v3d_vs_prog_data, vattr_sizes, 59);
-FIELD(v3d_vs_prog_data, vpm_input_size, 76);
-FIELD(v3d_vs_prog_data, vpm_output_size, 80);
-FIELD(v3d_vs_prog_data, writes_psiz, 86);
-LAYOUT(v3d_fs_prog_data, 168, 8);
-FIELD(v3d_fs_prog_data, uses_pid, 56);
-FIELD(v3d_fs_prog_data, flat_shade_flags, 124);
-FIELD(v3d_fs_prog_data, noperspective_flags, 136);
-FIELD(v3d_fs_prog_data, centroid_flags, 148);
-FIELD(v3d_fs_prog_data, num_inputs, 160);
-FIELD(v3d_fs_prog_data, writes_z, 161);
-FIELD(v3d_fs_prog_data, disable_ez, 163);
-FIELD(v3d_fs_prog_data, uses_center_w, 164);
-FIELD(v3d_fs_prog_data, uses_implicit_point_line_varyings, 165);
-FIELD(v3d_fs_prog_data, lock_scoreboard_on_first_thrsw, 166);
-LAYOUT(v3d_gs_prog_data, 152, 8);
-FIELD(v3d_gs_prog_data, uses_pid, 56);
-FIELD(v3d_gs_prog_data, num_invocations, 146);
-FIELD(v3d_gs_prog_data, writes_psiz, 147);
 
 FIELD(mf_perf_counters, sync_bytes, 296);
 FIELD(mf_perf_counters, sync_skipped_bytes, 304);
