@@ -54,6 +54,14 @@ impl DrawState {
         self.state.vs.buffers[slot].write(buffer);
     }
 
+    pub(crate) fn fragment_buffer(&mut self, slot: usize, buffer: Buffer) {
+        self.state.fs.buffers[slot].write(buffer);
+    }
+
+    pub(crate) fn sampler(&mut self, slot: usize, sampler: crate::texture::Sampler) {
+        self.state.fs.samplers[slot].write(sampler);
+    }
+
     pub(crate) fn bias(&mut self, bias: f32, slope: f32, clamp: f32) {
         self.state.depth_bias = bias;
         self.state.depth_slope = slope;

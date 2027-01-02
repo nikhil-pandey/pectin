@@ -69,6 +69,39 @@ impl Sampler {
         }
     }
 
+    pub(crate) fn typed(
+        [
+            min_linear,
+            mag_linear,
+            mip,
+            addr_s,
+            addr_t,
+            addr_r,
+            border,
+            compare,
+        ]: [u8; 8],
+        lod: Option<[f32; 2]>,
+        max_aniso: u8,
+    ) -> Self {
+        let [lod_min, lod_max] = lod.unwrap_or_default();
+        Self {
+            valid: 1,
+            min_linear,
+            mag_linear,
+            addr_s,
+            addr_t,
+            normalized: 1,
+            border,
+            mip,
+            addr_r,
+            compare,
+            lod_clamp: u8::from(lod.is_some()),
+            max_aniso,
+            lod_min,
+            lod_max,
+        }
+    }
+
     pub(crate) fn fixture(
         min: bool,
         mag: bool,

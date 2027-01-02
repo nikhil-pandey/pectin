@@ -1,6 +1,6 @@
 //! Recorded draw, depth and barrier cases. The capture list determines
 //! case order. A case counts as run only after successful pass completion.
-use super::{Run, lines, message, path, read, render, sscanf};
+use super::{Run, Section, lines, message, render, sscanf};
 use crate::pass::creation::Descriptor as Pass;
 use crate::pass_ffi::DrawState;
 use crate::render_ffi::Descriptor;
@@ -43,39 +43,6 @@ impl Totals {
                 self.same, self.cases
             );
         }
-    }
-}
-
-struct Section<'a> {
-    directory: &'a CStr,
-    folder: &'a str,
-}
-
-impl Section<'_> {
-    fn list(&self, label: &str) -> Option<Vec<u8>> {
-        let file = path::<1200>(
-            self.directory,
-            &[self.folder.as_bytes(), b"/cases.txt"].concat(),
-        );
-        let list = read(&file);
-        if list.is_none() {
-            println!("  (skipping {label}: no {})", file.to_string_lossy());
-        }
-        list
-    }
-
-    fn file(&self, base: &[u8], suffix: &[u8]) -> Option<Vec<u8>> {
-        let file = path::<1200>(
-            self.directory,
-            &[self.folder.as_bytes(), b"/", base, suffix].concat(),
-        );
-        read(&file)
-    }
-
-    fn description(&self, raw: &[u8]) -> Vec<u8> {
-        let mut data = self.file(raw, b".txt").unwrap_or_default();
-        data.push(0);
-        data
     }
 }
 

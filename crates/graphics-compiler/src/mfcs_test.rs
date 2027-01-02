@@ -26,6 +26,7 @@ mod kernels;
 mod linked;
 mod mip;
 mod render;
+mod textures;
 mod threadgroup;
 mod tile;
 
@@ -122,6 +123,49 @@ fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
     CString::new(path).expect("capture path")
 }
 
+struct Section<'a> {
+    directory: &'a CStr,
+    folder: &'a str,
+}
+
+impl Section<'_> {
+    fn list(&self, label: &str) -> Option<Vec<u8>> {
+        let file = path::<1200>(
+            self.directory,
+            &[self.folder.as_bytes(), b"/cases.txt"].concat(),
+        );
+        let list = read(&file);
+        if list.is_none() {
+            println!("  (skipping {label}: no {})", file.to_string_lossy());
+        }
+        list
+    }
+
+    fn file(&self, base: &[u8], suffix: &[u8]) -> Option<Vec<u8>> {
+        let file = path::<1200>(
+            self.directory,
+            &[self.folder.as_bytes(), b"/", base, suffix].concat(),
+        );
+        read(&file)
+    }
+
+    fn module(&self, run: &mut Run, function: &[u8]) -> Option<Vec<u8>> {
+        let file = path::<1200>(
+            self.directory,
+            &[self.folder.as_bytes(), b"/", function, b".bc"].concat(),
+        );
+        let code = read(&file);
+        check!(run, code.is_some(), "no {}", file.to_string_lossy());
+        code
+    }
+
+    fn description(&self, raw: &[u8]) -> Vec<u8> {
+        let mut data = self.file(raw, b".txt").unwrap_or_default();
+        data.push(0);
+        data
+    }
+}
+
 // SAFETY: These unported cases retain their original synchronous C entry
 // points. Only the main thread calls them. They borrow the directory
 // for the invocation and report their combined totals once.
@@ -178,6 +222,7 @@ fn main(args: &[&CStr]) -> c_int {
     let (mut passed, mut failed) = (0, 0);
     // SAFETY: Both totals are disjoint and all directory bytes stay live.
     unsafe { pectin_mfcs_render_cases(directory.as_ptr(), &mut passed, &mut failed) };
+    textures::run(&mut run, directory);
     threadgroup::run(&mut run, directory);
     geometry::run(&mut run, directory);
     depth::run(&mut run, directory);

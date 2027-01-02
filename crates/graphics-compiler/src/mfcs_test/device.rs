@@ -135,9 +135,18 @@ impl Buffer {
     /// Initialize the requested prefix before reading and exclude GPU
     /// writes until the byte borrow ends.
     pub(super) unsafe fn prefix(&self, size: usize) -> &[u8] {
-        assert!(size <= self.size as usize);
-        // SAFETY: The checked prefix lies inside the idle mapping.
-        unsafe { core::slice::from_raw_parts(self.mapping(), size) }
+        // SAFETY: The caller initialized this prefix and excluded writes.
+        unsafe { self.range(0, size) }
+    }
+
+    /// # Safety
+    /// Initialize this range before reading and exclude GPU writes until
+    /// the byte borrow ends. Bytes before and after it may be padding.
+    pub(super) unsafe fn range(&self, offset: usize, size: usize) -> &[u8] {
+        let len = self.size as usize;
+        assert!(offset <= len && size <= len - offset);
+        // SAFETY: The checked range lies inside the idle mapping.
+        unsafe { core::slice::from_raw_parts(self.mapping().add(offset), size) }
     }
 }
 

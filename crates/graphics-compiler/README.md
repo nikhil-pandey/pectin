@@ -157,6 +157,10 @@ packets offline, including the count and limits of bounded draws.
 The [geometry captures](src/mfcs_test/geometry.rs) read the emitted vertex stride and the number of jobs
 ended by barriers, including a barrier with no intervening draw. The private-array and non-finite cases
 compare RGBA32Float pixels bit for bit. The depth-state comparison retains the one-row slope exception.
+The [texture types](src/mfcs_test/textures/types.rs) use the sampler order from
+[tt_cases.h](../../tests/graphics/mfcs/tt_cases.h) and pack tight captures into 64-byte rows with 256-byte
+level alignment. The [comparison](src/mfcs_test/textures/types/compare.rs) checks written texels, read and
+sample tolerances and whether V3D's anisotropic taps are closer to Apple's anisotropic or isotropic result.
 The [multisample captures](src/mfcs_test/geometry/multisample.rs) check each stored sample, the hardware
 resolve and a fragment shader's weighted sum. Their [comparison](src/mfcs_test/geometry/multisample/compare.rs)
 allows 0.25% of samples or pixels at triangle edges and 8% variation in alpha-to-coverage counts. Five
