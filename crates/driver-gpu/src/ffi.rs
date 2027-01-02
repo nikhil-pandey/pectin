@@ -140,31 +140,61 @@ pub unsafe extern "C" fn pectin_gpu_give_pages(
 }
 
 /// # Safety
-/// The live descriptor provider and volatile table writer must not unwind.
-/// The caller owns the reservation under the BO lock until it publishes the
-/// edits and performs the required cache and MMU synchronization.
-// SAFETY: memory.hpp pairs both callbacks with one live native stack object.
+/// The aligned page must be writable in the active V3D page table. Hold
+/// the buffer lock and retain the mapping until the native publication barrier.
+unsafe fn write_page(table: *mut u32, page: u32, value: u32) {
+    // SAFETY: The caller confines the index to the live MMIO mapping. No
+    // Rust reference is formed to device-visible memory. One store per PTE.
+    unsafe { table.wrapping_add(page as usize).write_volatile(value) };
+}
+
+#[cfg(test)]
+pub(crate) fn write_fixture_page(table: &mut [u32], page: u32, value: u32) {
+    assert!((page as usize) < table.len());
+    // SAFETY: The fixture owns this aligned word exclusively for the store.
+    unsafe { write_page(table.as_mut_ptr(), page, value) };
+}
+
+/// # Safety
+/// Under the buffer lock, supply a live aligned table covering the reservation
+/// and a non-throwing descriptor provider valid through this call. Keep the
+/// scratch page live until unmapping. Publish all edits before returning the
+/// reservation or making a successful mapping available.
+// SAFETY: install_buffer_locked reserves the data pages and one guard.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_gpu_populate(
     range: PageRange,
     length: u64,
     context: *mut c_void,
     next: unsafe extern "C" fn(*mut c_void, u64) -> PhysicalRun,
-    write: unsafe extern "C" fn(*mut c_void, u32, u32, u32),
+    table: *mut u32,
+    scratch: u64,
 ) -> bool {
-    memory::populate(
+    memory::install(
         range,
         length,
+        scratch,
         |offset| {
             // SAFETY: populate only asks for offsets below length.
             unsafe { next(context, offset) }
         },
-        |first, count, entry| {
-            // SAFETY: The validated byte count bounds each run and its rollback
-            // to the supplied reservation. The caller retains the table mapping.
-            unsafe { write(context, first, count, entry) }
+        |page, value| {
+            // SAFETY: install confines writes, rollback and the guard to range.
+            unsafe { write_page(table, page, value) }
         },
     )
+}
+
+/// # Safety
+/// Hold the buffer lock and supply the aligned live table with the buffer's
+/// installed pages and guard. Publish the edits before recycling the range.
+// SAFETY: destroy_bo_locked retains the mapping and reservation through return.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpu_clear_pages(table: *mut u32, first: u32, count: u32) {
+    memory::clear(first, count, |page, value| {
+        // SAFETY: clear walks only the caller's installed range in reverse.
+        unsafe { write_page(table, page, value) }
+    });
 }
 
 impl BufferTable<'_> {

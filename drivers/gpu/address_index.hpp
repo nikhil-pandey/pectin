@@ -10,7 +10,7 @@ namespace pectin::v3d {
 template<class Arena, uint32_t Slots>
 struct AddressIndex {
     static_assert(Slots && Slots <= UINT16_MAX);
-    static constexpr uint64_t stride = Arena::group * PageTable::unit;
+    static constexpr uint64_t stride = Arena::group * kGpuPageBytes;
     static constexpr uint64_t extent = uint64_t{1} << 32;
     static_assert(extent % stride == 0 && Arena::base % Arena::group == 0);
 

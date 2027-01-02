@@ -5,6 +5,8 @@
 
 namespace pectin::v3d {
 
+constexpr uint64_t kGpuPageBytes = 4096;
+
 struct PageRange {
     uint32_t first, end;
     uint32_t count() const { return end - first; }
@@ -114,7 +116,8 @@ PageRange pectin_gpu_take_pages(ArenaState *, PageRange *, uint32_t pages, uint3
 void pectin_gpu_give_pages(ArenaState *, PageRange *, PageRange, uint32_t capacity) noexcept;
 bool pectin_gpu_populate(PageRange, uint64_t length, void *context,
                          PhysicalRun (*next)(void *, uint64_t) noexcept,
-                         void (*write)(void *, uint32_t, uint32_t, uint32_t) noexcept) noexcept;
+                         volatile uint32_t *table, uint64_t scratch) noexcept;
+void pectin_gpu_clear_pages(volatile uint32_t *table, uint32_t first, uint32_t count) noexcept;
 bool pectin_gpu_endpoints(const BufferTable *, const Endpoints *, uintptr_t owner,
                           bool (*authorize)(uintptr_t, uint16_t, bool, uint32_t *) noexcept,
                           uint32_t *handles, uint32_t *count) noexcept;
@@ -159,41 +162,6 @@ struct PageArena {
         used = state.used;
         frontier = state.frontier;
         lost = state.lost;
-    }
-};
-
-// The native caller owns the descriptor and device-visible table. A zero
-// entry requests rollback in reverse order before the caller publishes edits.
-struct PageTable {
-    static constexpr uint64_t unit = 4096;
-    static constexpr uint64_t limit = uint64_t{1} << 36;
-    static constexpr uint32_t valid = 1u << 28;
-    static constexpr uint32_t writable = (1u << 29) | valid;
-    volatile uint32_t *entries;
-
-    void clear(uint32_t first, uint32_t count) const noexcept {
-        while (count) entries[first + --count] = 0;
-    }
-
-    void guard(uint32_t page, uint64_t address) const noexcept {
-        entries[page] = valid | static_cast<uint32_t>(address / unit);
-    }
-
-    template<class Next>
-    bool populate(PageRange reservation, uint64_t length, Next next) const noexcept {
-        struct Context {
-            Next &next;
-            const PageTable &table;
-        } context{next, *this};
-        return pectin_gpu_populate(reservation, length, &context,
-            [](void *ctx, uint64_t offset) noexcept {
-                return static_cast<Context *>(ctx)->next(offset);
-            },
-            [](void *ctx, uint32_t first, uint32_t count, uint32_t entry) noexcept {
-                const auto &table = static_cast<Context *>(ctx)->table;
-                if (!entry) return table.clear(first, count);
-                for (uint32_t i = 0; i < count; ++i) table.entries[first + i] = entry + i;
-            });
     }
 };
 

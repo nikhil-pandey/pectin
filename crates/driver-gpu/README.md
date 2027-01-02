@@ -4,6 +4,12 @@ The [hardware driver](../../drivers/gpu/v3d71_hw.cpp) holds the buffer lock whil
 [resolves addresses](src/memory.rs) and [checks job endpoints](src/submission.rs). Native code authorizes each
 buffer and pins it until retirement. The [queue](src/queue.rs) tracks completion and exceptional results.
 
+The driver reserves one extra page behind each buffer. Rust installs writable entries in forward order,
+then writes the read-only scratch guard. An invalid physical run clears the installed prefix in reverse.
+Teardown clears the guard and then the data pages in the same reverse order. Each entry uses a single
+[volatile 32-bit store](src/ffi.rs). The driver publishes the edits behind a full system barrier before
+making the buffer available or recycling its reservation.
+
 For queued jobs that request cache synchronization, the worker snapshots the pinned mappings into its existing
 24-byte span slots under the lock. [Rust](src/submission.rs) compacts the array in submission order and returns
 the skipped operation and byte counts. Only a retained span suppresses a later alias. A skipped mapping still
@@ -40,8 +46,10 @@ The [Rust host workloads](src/tests.rs) cover memory, job validation, queue pair
 [Diagnostics](src/tests/diagnostics.rs) build the copy and compute requests and check timing, data patterns
 and QPU instructions. The production driver does not run these diagnostics.
 
+The [Rust page table cases](src/tests.rs) use the production volatile stores for all 4,096 split
+positions, rollback, guard and cleanup. Completion cases exercise the full batch and snapshot path.
 Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The [native host fixture](../../tests/drivers/gpu_host_test.cpp)
-checks volatile page writes, pointer identity, callbacks and job layouts. The
+checks pointer identity, callbacks and job layouts. The
 [service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication.
 Both use synthetic KPI slots. Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
 [final Pi pass](../../docs/rust-retirement.md#display-gpu-and-media).

@@ -1,5 +1,4 @@
 #include "recovery.hpp"
-#include "completion.hpp"
 #include "submission.hpp"
 #include "display_mapping.hpp"
 #include "conversion.hpp"
@@ -16,55 +15,6 @@ static_assert(offsetof(PectinTfuJob, iua) == 16 && offsetof(PectinTfuJob, ioa) =
 static_assert(offsetof(PectinTfuJob, ios) == 24 && offsetof(PectinTfuJob, ioc) == 28);
 static_assert(offsetof(PectinTfuJob, coef) == 32 && sizeof(PectinTfuJob) == 48);
 static_assert(offsetof(PectinCsdJob, cfg) == 0 && offsetof(PectinCsdJob, cfg7) == 28 && sizeof(PectinCsdJob) == 32);
-
-static void page_table() {
-    using namespace pectin::v3d;
-    uint32_t values[] = {99, 0, 0, 0, 77};
-    PageTable table{values};
-    const PageRange span{1, 4};
-    const auto untouched = [&] {
-        assert(values[0] == 99 && !values[1] && !values[2] && !values[3] && values[4] == 77);
-    };
-    const auto empty = [](uint64_t) -> PhysicalRun { assert(false); return {}; };
-    assert(!table.populate(span, 0, empty));
-    assert(!table.populate(span, 12289, empty));
-    assert(!table.populate({}, 4096, empty));
-    assert(!table.populate(span, ~uint64_t{0}, empty));
-    untouched();
-
-    // A logical page split over contiguous descriptor runs needs one PTE.
-    for (unsigned split = 1; split <= 4096; ++split) {
-        assert(table.populate(span, 8193, [=](uint64_t at) -> PhysicalRun {
-            if (!at) return {0x4000, split};
-            if (at == split) return {0x4000 + split, 8192 - split};
-            assert(at == 8192);
-            return {PageTable::limit - 4096, 4096};
-        }));
-        assert(values[1] == 0x30000004 && values[2] == 0x30000005 && values[3] == 0x30ffffff);
-        table.clear(1, 3);
-        untouched();
-    }
-    const PhysicalRun invalid[] = {{0, 4096}, {0x8000, 0}, {0x8001, 16},
-                                   {PageTable::limit, 4096}, {PageTable::limit - 4096, 4097}};
-    for (auto run : invalid) {
-        assert(!table.populate(span, 8193, [=](uint64_t at) {
-            return at ? run : PhysicalRun{4096, 4096};
-        }));
-        untouched();
-    }
-    assert(!table.populate(span, 4096, [](uint64_t at) -> PhysicalRun {
-        return {at ? 0x20800u : 0x10000u, 2048};
-    }));
-    untouched();
-    assert(table.populate(span, 6144, [](uint64_t at) -> PhysicalRun {
-        return {at ? 0x8000u : 0x1000u, 4096};
-    }));
-    assert(values[1] == 0x30000001 && values[2] == 0x30000008 && values[3] == 0);
-    table.guard(3, 0x6001000);
-    assert(values[3] == 0x10006001 && values[2] == 0x30000008 && values[4] == 77);
-    table.clear(1, 3);
-    untouched();
-}
 
 static void addresses() {
     using namespace pectin::v3d;
@@ -168,47 +118,6 @@ static void addresses() {
             assert(find(end - 1, 1) == buffers + j && !find(end - 1, 2));
         }
     }
-}
-
-static void pages() {
-    using namespace pectin::v3d;
-    PageArena<1u << 20, 512> arena;
-    PageRange holes[512];
-    arena.reset(holes);
-    assert(!arena.take(0).first && !arena.take(~0u).first);
-    const auto a = arena.take(1), b = arena.take(31), c = arena.take(15), d = arena.take(17);
-    assert(a.first == 4096 && a.count() == 16 && b.first == a.end && b.count() == 32);
-    arena.give(c);
-    arena.give(a);
-    assert(arena.take(7).first == c.first);
-    arena.give(c);
-    arena.give(b);
-    assert(arena.used == 1 && holes[0].first == a.first && holes[0].end == c.end);
-    auto low = arena.take(18);
-    assert(low.first == a.first && holes[0].first == low.end);
-    arena.give(d);
-    assert(!arena.used && arena.frontier == low.end);
-    arena.give(low);
-    assert(arena.frontier == arena.base);
-    assert(!arena.take(arena.limit - arena.base).first);
-    auto full = arena.take(arena.limit - arena.base - 16);
-    assert(full.first && !arena.take(1).first);
-    arena.give(full);
-    assert(arena.frontier == arena.base);
-
-    // Release every other buffer of a busy desktop. Each one leaves a hole.
-    static PageRange many[8192];
-    const auto churn = [](auto &table) {
-        table.reset(many);
-        PageRange live[1200];
-        for (auto &r : live) r = table.take(16 + 16 * (&r - live) % 48);
-        for (unsigned i = 0; i < 1200; i += 2) table.give(live[i]);
-        return table.used;
-    };
-    PageArena<1u << 20, 512> small;
-    assert(churn(small) == 512 && small.lost);
-    PageArena<1u << 20, 8192> enough;
-    assert(churn(enough) == 600 && !enough.lost);
 }
 
 static void jobs() {
@@ -315,39 +224,6 @@ static void displays() {
     assert(front.resolve(1, 8, out, map) && calls == 3 && out.handle == 1);
     assert(front.resolve(1, 4097, out, map) && front.owns(4) && !front.owns(1));
     assert(front.resolve(3, 8, out, map) && front.owns(5) && back.owns(2));
-}
-
-static void completions() {
-    using namespace pectin::v3d;
-    CompletionHistory<3> history{};
-    assert(history.result(0) == JobOutcome::Succeeded);
-    assert(history.result(1) == JobOutcome::Pending);
-    history.retire(1, false, false);
-    history.retire(2, false, false);
-    history.retire(3, true, true);
-    for (unsigned i = 4; i < 1000; ++i) history.retire(i, true, false);
-    assert(history.result(1) == JobOutcome::Failed);
-    assert(history.result(2) == JobOutcome::Failed);
-    assert(history.result(3) == JobOutcome::Cancelled);
-    assert(history.result(4) == JobOutcome::Succeeded);
-    assert(history.result(1000) == JobOutcome::Pending);
-    history.retire(1000, false, false);
-    assert(history.result(1) == JobOutcome::Expired);
-    assert(history.result(2) == JobOutcome::Failed);
-    assert(history.result(3) == JobOutcome::Cancelled);
-    assert(history.result(999) == JobOutcome::Succeeded);
-    assert(history.result(1000) == JobOutcome::Failed);
-
-    // A failure keeps its reason; cancelled, successful and expired jobs report none.
-    history.retire(1001, false, false, JobFault::Timeout);
-    history.retire(1002, false, false, JobFault::PageFault);
-    history.retire(1003, false, true, JobFault::Timeout);
-    assert(history.fault(1001) == JobFault::Timeout && history.fault(1002) == JobFault::PageFault);
-    assert(history.fault(1003) == JobFault::None && history.result(1003) == JobOutcome::Cancelled);
-    assert(history.fault(1000) == JobFault::None && history.fault(999) == JobFault::None);
-    assert(history.fault(1004) == JobFault::None && history.fault(0) == JobFault::None);
-    history.retire(1004, false, false);
-    assert(history.fault(1004) == JobFault::Other);
 }
 
 static void coherency() {
@@ -466,68 +342,12 @@ static void converted_sources() {
     assert(find_conversion(slots, 6, &a, 7, 16, 4) == &slots[5]);
 }
 
-static void independence() {
-    constexpr unsigned n = PECTIN_JOB_BUFFERS;
-    // Exercise the production pair decision for two private jobs from one owner.
-    const auto can_pair = [](const uint32_t (&a)[n], uint32_t na,
-                             const uint32_t (&b)[n], uint32_t nb) {
-        using namespace pectin::v3d;
-        const PectinClJob commands{};
-        const QueueWork render{&commands, &a, 1, na, true, false, false, false};
-        const QueueWork compute{nullptr, &b, 1, nb, true, true, false, false};
-        return pectin_gpu_overlap(&render, &compute) == Overlap::Compute;
-    };
-    uint32_t a[n], b[n];
-    for (unsigned i = 0; i < n; ++i) {
-        a[i] = i + 1;
-        b[i] = n + i + 1;
-    }
-    assert(!can_pair(a, 0, b, n));
-    assert(!can_pair(a, n, b, 0));
-    assert(!can_pair(a, n + 1, b, n));
-    assert(!can_pair(a, n, b, n + 1));
-    assert(can_pair(a, n, b, n));
-    a[0] = b[n-1];
-    assert(!can_pair(a, n, b, n));
-    assert(!can_pair(b, n, a, n));
-    assert(can_pair(a, n, b, n - 1));
-    a[n-1] = b[0];
-    assert(!can_pair(a, n, b, 1));
-}
-
-static void releases() {
-    pectin::v3d::BufferUse idle{};
-    assert(!idle.released() && idle.release() && idle.released());
-
-    pectin::v3d::BufferUse busy{};
-    assert(busy.pin() && busy.pin());
-    assert(!busy.release() && busy.released());
-    assert(!busy.unpin());
-    assert(busy.unpin() && !busy.users());
-
-    pectin::v3d::BufferUse kept{};
-    assert(kept.pin() && !kept.unpin() && !kept.users());
-    for (unsigned i = 0; i < 255; ++i) assert(kept.pin());
-    assert(!kept.pin() && kept.users() == 255);
-}
-
 int main() {
-    using pectin::v3d::pectin_gpu_queue_room;
-    releases();
-    // A full desktop leaves clients their slots, and the other way round.
-    assert(pectin_gpu_queue_room(256, 0, 0) && pectin_gpu_queue_room(256 + 63, 63, 0));
-    assert(!pectin_gpu_queue_room(64, 64, 0) && !pectin_gpu_queue_room(256 + 64, 64, 0));
-    assert(pectin_gpu_queue_room(64, 64, 1) && pectin_gpu_queue_room(255 + 64, 64, 1));
-    assert(!pectin_gpu_queue_room(256, 0, 1));
-    independence();
     converted_sources();
-    completions();
     coherency();
     recovery();
     displays();
     jobs();
-    page_table();
-    pages();
     addresses();
     puts("PASS GPU reset, tile retirement, job replies, display mappings, page reuse and job layouts");
 }

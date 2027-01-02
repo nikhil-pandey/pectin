@@ -155,7 +155,7 @@ enum BoKind : uint8_t {
 
 using BufferPages = PageArena<kV3dPtEntries, kMaxFreeSpans>;
 using BufferIndex = AddressIndex<BufferPages, kMaxBos>;
-static_assert(BufferIndex::extent == kV3dPtEntries * PageTable::unit);
+static_assert(BufferIndex::extent == kV3dPtEntries * kGpuPageBytes);
 
 struct BoEntry {
     bool used;
@@ -619,7 +619,7 @@ void setup_irqs() noexcept {
 bool program_mmu_and_irqs() noexcept {
     // Reads just past a buffer return 0, as on Apple's GPUs. A failed job may have written here.
     auto *scratch = reinterpret_cast<volatile uint32_t *>(g.scratch_map.raw());
-    for (uint32_t i = 0; i < PageTable::unit / 4; ++i) scratch[i] = 0u;
+    for (uint32_t i = 0; i < kGpuPageBytes / 4; ++i) scratch[i] = 0u;
     __asm__ volatile("dsb sy" ::: "memory");
 
     g.core0.wr32(kCtlL2tFlSta, 0u);
@@ -725,14 +725,16 @@ void publish_page_edits() noexcept {
 // Under g.lock, a failed mapping leaves neither a handle nor a VA reservation.
 template<class Runs>
 BoEntry *install_buffer_locked(BoKind kind, size_t bytes, Runs runs) noexcept {
-    if (!g.online || !bytes || bytes > kV3dPtEntries * PageTable::unit) return nullptr;
+    if (!g.online || !bytes || bytes > kV3dPtEntries * kGpuPageBytes) return nullptr;
     const int slot = alloc_bo_slot_locked();
     if (slot < 0) return nullptr;
-    const auto pages = static_cast<uint32_t>(1 + (bytes - 1) / PageTable::unit);
+    const auto pages = static_cast<uint32_t>(1 + (bytes - 1) / kGpuPageBytes);
     const auto range = g.pages.take(pages + 1);
     if (!range.first) return nullptr;
-    const bool ready = PageTable{g.pt}.populate(range, bytes, runs);
-    if (ready) PageTable{g.pt}.guard(range.first + pages, kV3dScratchPhys);
+    const bool ready = pectin_gpu_populate(range, bytes, &runs,
+        [](void *context, uint64_t offset) noexcept {
+            return (*static_cast<Runs *>(context))(offset);
+        }, g.pt, kV3dScratchPhys);
     publish_page_edits();
     if (!ready) {
         g.pages.give(range);
@@ -835,8 +837,8 @@ BoEntry *import_iosurface_locked(uint32_t surface_id, task_t task) noexcept {
 }
 
 BoEntry *map_phys_bo_locked(uint64_t phys_addr, size_t size_bytes) noexcept {
-    if (!size_bytes || size_bytes > kV3dPtEntries * PageTable::unit) return nullptr;
-    const auto bytes = (size_bytes + PageTable::unit - 1) & ~(PageTable::unit - 1);
+    if (!size_bytes || size_bytes > kV3dPtEntries * kGpuPageBytes) return nullptr;
+    const auto bytes = (size_bytes + kGpuPageBytes - 1) & ~(kGpuPageBytes - 1);
     return install_buffer_locked(kBoKindPhys, bytes, [=](uint64_t) {
         return PhysicalRun{phys_addr, bytes};
     });
@@ -847,7 +849,7 @@ bool destroy_bo_locked(uint32_t handle) noexcept {
     if (!bo) return false;
 
     const uint32_t start_page = bo->gpu_va >> 12;
-    PageTable{g.pt}.clear(start_page, bo->num_pages_4k + 1);
+    pectin_gpu_clear_pages(g.pt, start_page, bo->num_pages_4k + 1);
     publish_page_edits();
     const PageRange reservation{start_page, start_page + bo->va_alloc_pages};
     g.addresses->retire(reservation);

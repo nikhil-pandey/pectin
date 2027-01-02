@@ -1,4 +1,6 @@
 //! The V3D address space uses 4 KiB pages and 64 KiB reservations.
+#![forbid(unsafe_code)]
+
 const UNIT: u64 = 4096;
 const GROUP: u32 = 16;
 const BASE: u32 = 0x0100_0000 >> 12;
@@ -113,13 +115,40 @@ pub struct PhysicalRun {
     pub bytes: u64,
 }
 
-// C++ owns the descriptor and volatile table. Emit consecutive writable entries
-// per run. If a run is invalid, undo exactly the entries already installed.
+// Destruction and a failed installation both clear the highest entry first.
+pub fn clear(first: u32, count: u32, mut write: impl FnMut(u32, u32)) {
+    for offset in (0..count).rev() {
+        write(first.wrapping_add(offset), 0);
+    }
+}
+
+// The native allocator includes one extra page backed by read-only scratch.
+// Publish the guard only after all descriptor runs have been installed.
+pub fn install(
+    reservation: PageRange,
+    length: u64,
+    scratch: u64,
+    next: impl FnMut(u64) -> PhysicalRun,
+    mut write: impl FnMut(u32, u32),
+) -> bool {
+    let pages = length.div_ceil(UNIT);
+    if pages >= u64::from(reservation.count()) || !populate(reservation, length, next, &mut write) {
+        return false;
+    }
+    write(
+        reservation.first + pages as u32,
+        0x1000_0000 | (scratch / UNIT) as u32,
+    );
+    true
+}
+
+// Emit consecutive writable entries per run. If a run is invalid, undo
+// exactly the entries already installed.
 pub fn populate(
     reservation: PageRange,
     length: u64,
     mut next: impl FnMut(u64) -> PhysicalRun,
-    mut write: impl FnMut(u32, u32, u32),
+    mut write: impl FnMut(u32, u32),
 ) -> bool {
     if length == 0
         || reservation.first >= reservation.end
@@ -145,9 +174,7 @@ pub fn populate(
             || bytes > PHYSICAL_LIMIT - run.address
             || !aligned
         {
-            if written != 0 {
-                write(reservation.first, written, 0);
-            }
+            clear(reservation.first, written, write);
             return false;
         }
         // A page split across two contiguous descriptor runs needs one entry.
@@ -155,7 +182,9 @@ pub fn populate(
         if delta < bytes {
             let count = (bytes - delta).div_ceil(UNIT) as u32;
             let frame = ((run.address + delta) / UNIT) as u32;
-            write(reservation.first + written, count, 0x3000_0000 | frame);
+            for i in 0..count {
+                write(reservation.first + written + i, (0x3000_0000 | frame) + i);
+            }
             written += count;
         }
         offset += bytes;

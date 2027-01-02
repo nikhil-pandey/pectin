@@ -4,8 +4,11 @@
 mod allocation;
 mod diagnostics;
 
-use crate::memory::{Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, populate, resolve};
-use crate::queue::{Exception, History, MAX_BUFFERS, Outcome, Overlap, Work, disjoint, room};
+use crate::ffi::write_fixture_page;
+use crate::memory::{self, Bounds, BufferUse, PageRange, PhysicalRun, TOKENS, populate, resolve};
+use crate::queue::{
+    Batch, Counters, Exception, History, MAX_BUFFERS, Outcome, Overlap, Work, disjoint, room,
+};
 use crate::recovery::{Overflow, Reserve, State, finish_writes, retry_due, transition};
 use crate::submission::Commands;
 
@@ -15,15 +18,19 @@ fn page_table() {
     const LIMIT: u64 = 1 << 36;
     const EMPTY: [u32; 5] = [99, 0, 0, 0, 77];
 
-    // Apply the runs to ordinary memory. A zero entry rolls back prior writes.
+    // The native workload at 9fbac7e7 used the same volatile stores for
+    // descriptor runs, reverse rollback, the scratch guard and teardown.
     fn install(table: &mut [u32; 5], length: u64, next: impl FnMut(u64) -> PhysicalRun) -> bool {
-        populate(SPAN, length, next, |first, count, entry| {
-            for i in 0..count {
-                table[(first + i) as usize] = if entry == 0 { 0 } else { entry + i };
-            }
+        populate(SPAN, length, next, |page, value| {
+            write_fixture_page(table, page, value)
         })
     }
 
+    fn clear(table: &mut [u32; 5]) {
+        memory::clear(1, 3, |page, value| write_fixture_page(table, page, value));
+    }
+
+    let mut table = EMPTY;
     for (range, length) in [
         (SPAN, 0),
         (SPAN, 12_289),
@@ -34,11 +41,11 @@ fn page_table() {
             range,
             length,
             |_| unreachable!(),
-            |_, _, _| unreachable!()
+            |_, _| unreachable!()
         ));
     }
     let run = |address, bytes| PhysicalRun { address, bytes };
-    let mut table = EMPTY;
+    assert_eq!(table, EMPTY);
     for split in 1..=4096 {
         assert!(install(&mut table, 8193, |offset| {
             if offset == 0 {
@@ -51,7 +58,7 @@ fn page_table() {
             }
         }));
         assert_eq!(&table[1..4], &[0x3000_0004, 0x3000_0005, 0x30ff_ffff]);
-        table[1..4].fill(0);
+        clear(&mut table);
         assert_eq!(table, EMPTY);
     }
     for (address, bytes) in [
@@ -74,10 +81,21 @@ fn page_table() {
         run(if offset == 0 { 0x10000 } else { 0x20800 }, 2048)
     }));
     assert_eq!(table, EMPTY);
-    assert!(install(&mut table, 6144, |offset| {
-        run(if offset == 0 { 0x1000 } else { 0x8000 }, 4096)
-    }));
-    assert_eq!(table, [99, 0x3000_0001, 0x3000_0008, 0, 77]);
+    assert!(memory::install(
+        SPAN,
+        6144,
+        0x0600_1000,
+        |offset| run(if offset == 0 { 0x1000 } else { 0x8000 }, 4096),
+        |page, value| {
+            if page == 3 {
+                assert_eq!(table, [99, 0x3000_0001, 0x3000_0008, 0, 77]);
+            }
+            write_fixture_page(&mut table, page, value);
+        },
+    ));
+    assert_eq!(table, [99, 0x3000_0001, 0x3000_0008, 0x1000_6001, 77]);
+    clear(&mut table);
+    assert_eq!(table, EMPTY);
 }
 
 #[test]
@@ -255,37 +273,62 @@ fn completions() {
         outcome: Pending,
         fault: NONE,
     }; 3];
-    assert!(matches!(history.result(&entries, 0).outcome, Succeeded));
-    assert!(matches!(history.result(&entries, 1).outcome, Pending));
-    history.retire(&mut entries, 1, false, false, OTHER);
-    history.retire(&mut entries, 2, false, false, OTHER);
-    history.retire(&mut entries, 3, true, true, OTHER);
+    // CompletionHistory used an unpaired completion and queried each
+    // sequence as its own fault source. Keep the full production route.
+    let retire =
+        |history: &mut History, entries: &mut [Exception], sequence, ok, cancelled, fault| {
+            let job = Batch {
+                sequence,
+                partner: 0,
+                paired: false,
+                ok,
+                cancelled,
+                fault,
+            };
+            let mut counters = Counters {
+                last_failed: 0,
+                failed_jobs: 0,
+                paired: 0,
+            };
+            history.finish(entries, &job, &mut counters);
+        };
+    let result = |history: &History, entries: &[Exception], sequence| {
+        history.snapshot(entries, sequence, sequence)
+    };
+    assert!(matches!(result(&history, &entries, 0).outcome, Succeeded));
+    assert!(matches!(result(&history, &entries, 1).outcome, Pending));
+    retire(&mut history, &mut entries, 1, false, false, OTHER);
+    retire(&mut history, &mut entries, 2, false, false, OTHER);
+    retire(&mut history, &mut entries, 3, true, true, OTHER);
     for i in 4..1000 {
-        history.retire(&mut entries, i, true, false, OTHER);
+        retire(&mut history, &mut entries, i, true, false, OTHER);
     }
-    assert!(matches!(history.result(&entries, 1).outcome, Failed));
-    assert!(matches!(history.result(&entries, 2).outcome, Failed));
-    assert!(matches!(history.result(&entries, 3).outcome, Cancelled));
-    assert!(matches!(history.result(&entries, 4).outcome, Succeeded));
-    assert!(matches!(history.result(&entries, 1000).outcome, Pending));
-    history.retire(&mut entries, 1000, false, false, OTHER);
-    assert!(matches!(history.result(&entries, 1).outcome, Expired));
-    assert!(matches!(history.result(&entries, 2).outcome, Failed));
-    assert!(matches!(history.result(&entries, 3).outcome, Cancelled));
-    assert!(matches!(history.result(&entries, 999).outcome, Succeeded));
-    assert!(matches!(history.result(&entries, 1000).outcome, Failed));
+    assert!(matches!(result(&history, &entries, 1).outcome, Failed));
+    assert!(matches!(result(&history, &entries, 2).outcome, Failed));
+    assert!(matches!(result(&history, &entries, 3).outcome, Cancelled));
+    assert!(matches!(result(&history, &entries, 4).outcome, Succeeded));
+    assert!(matches!(result(&history, &entries, 1000).outcome, Pending));
+    retire(&mut history, &mut entries, 1000, false, false, OTHER);
+    assert!(matches!(result(&history, &entries, 1).outcome, Expired));
+    assert!(matches!(result(&history, &entries, 2).outcome, Failed));
+    assert!(matches!(result(&history, &entries, 3).outcome, Cancelled));
+    assert!(matches!(result(&history, &entries, 999).outcome, Succeeded));
+    assert!(matches!(result(&history, &entries, 1000).outcome, Failed));
 
-    history.retire(&mut entries, 1001, false, false, TIMEOUT);
-    history.retire(&mut entries, 1002, false, false, PAGE);
-    history.retire(&mut entries, 1003, false, true, TIMEOUT);
-    assert_eq!(history.result(&entries, 1001).fault, TIMEOUT);
-    assert_eq!(history.result(&entries, 1002).fault, PAGE);
-    assert!(matches!(history.result(&entries, 1003).outcome, Cancelled));
+    retire(&mut history, &mut entries, 1001, false, false, TIMEOUT);
+    retire(&mut history, &mut entries, 1002, false, false, PAGE);
+    retire(&mut history, &mut entries, 1003, false, true, TIMEOUT);
+    assert_eq!(result(&history, &entries, 1001).fault, TIMEOUT);
+    assert_eq!(result(&history, &entries, 1002).fault, PAGE);
+    assert!(matches!(
+        result(&history, &entries, 1003).outcome,
+        Cancelled
+    ));
     for i in [1003, 1000, 999, 1004, 0] {
-        assert_eq!(history.result(&entries, i).fault, NONE);
+        assert_eq!(result(&history, &entries, i).fault, NONE);
     }
-    history.retire(&mut entries, 1004, false, false, OTHER);
-    assert_eq!(history.result(&entries, 1004).fault, OTHER);
+    retire(&mut history, &mut entries, 1004, false, false, OTHER);
+    assert_eq!(result(&history, &entries, 1004).fault, OTHER);
 }
 
 #[test]

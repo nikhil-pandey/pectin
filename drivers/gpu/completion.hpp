@@ -70,13 +70,6 @@ struct CompletionHistory {
         const HistoryState state{completed, expiredThrough, next};
         return pectin_gpu_snapshot(&state, exceptions, Capacity, seq, last_failed);
     }
-
-    void retire(uint64_t seq, bool ok, bool cancelled, JobFault fault = JobFault::Other) noexcept {
-        QueueCounters counters{};
-        finish({seq, 0, false, ok, cancelled, fault}, counters);
-    }
-    JobOutcome result(uint64_t seq) const noexcept { return snapshot(seq, seq).outcome; }
-    JobFault fault(uint64_t seq) const noexcept { return snapshot(seq, seq).fault; }
 };
 
 } // namespace pectin::v3d
