@@ -18,16 +18,18 @@ the launcher leaves the faulting mapping alone and exits before submission.
 
 The [launcher](native/build.sh) builds the ARM64 workload library and the
 [`assemble-gpu-test` host command](src/assemble.rs) with Bazel. The command compiles Mesa's decoder
-and both the 4.2 and 7.1 CLIF dumpers. It archives them with the command validator for reuse by the
+and both the 4.2 and 7.1 CLIF dumpers. It archives them with the
+[packet and QPU adapter](../graphics-v3d/native/decoder_abi.c) for reuse by the
 [offline suite](../../tests/graphics.sh). The diagnostic already owns its Rust backend. The final link
 uses the four native V3D adapter objects from the renderer build and the Mesa and IOKit libraries.
 
 The [shader programs](src/ffi/nir/stages.rs) choose all stages, attributes, varyings and compute operations.
 Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of its shader handles.
 The [Mesa adapter](native/gpu_nir_abi.c) checks the builder layout and supplies individual NIR operations.
-V3D takes ownership of the completed roots. The [build](native/build.sh) links the four native V3D adapters and the
-[C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Rust lends the decoder all 14 ASTC
-block sizes with each submission, including the [depth bounds cases](../graphics-compiler/src/mfcs_test/depth.rs).
+V3D takes ownership of the completed roots. Each job calls the independent
+[Rust command decoder](../graphics-v3d/src/decoder.rs) for its validation counts and CLIF dump.
+The decoder uses all 14 ASTC block sizes from the shared graphics layout and also checks the
+[depth bounds cases](../graphics-compiler/src/mfcs_test/depth.rs).
 
 After the build, `make test-graphics` [compares the offline output and CLIF files](../../tests/graphics.sh) with the
 [offline reference](src/reference.rs). The comparison translates `tools/graphics/gpu_test/gpu_test.c`

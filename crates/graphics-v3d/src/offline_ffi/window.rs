@@ -96,7 +96,6 @@ pub struct Scanout {
 /// Supply the allocation device and shared offline log between submissions.
 /// Decode before the next job can reuse command buffers or release mappings.
 pub unsafe fn scanout(device: *mut c_void, backend: *const c_void, index: u32) -> Option<Scanout> {
-    use crate::decoder::{Stats, validate_record};
     // SAFETY: The workload serializes access to both devices and the log.
     let log = unsafe { &*backend.cast::<Offline>() };
     if index >= log.cl_count {
@@ -104,10 +103,9 @@ pub unsafe fn scanout(device: *mut c_void, backend: *const c_void, index: u32) -
     }
     let job = log.cl.get(index as usize)?.as_ptr();
     let buffers = &log.buffers.bos[..log.buffers.bo_count as usize];
-    let mut stats = Stats::default();
     // SAFETY: The recorded job and buffer prefix remain resident throughout
-    // synchronous validation. The native decoder reads only submitted fields.
-    let errors = unsafe { validate_record(device.cast(), job, buffers, &mut stats, stdout) };
+    // synchronous validation. The decoder reads only submitted fields.
+    let (errors, stats) = unsafe { crate::decoder::validate(device.cast(), job, buffers, stdout) };
     (errors == 0).then_some(Scanout {
         draws: stats.draws,
         shaders: stats.shader_records,

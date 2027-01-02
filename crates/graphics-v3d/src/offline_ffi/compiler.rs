@@ -229,13 +229,7 @@ impl OfflineDevice {
             let bos = &state.buffers.bos[..count];
             let last = state.cl_count.checked_sub(1).expect("render submission");
             let submit = state.cl[last as usize].as_ptr();
-            crate::decoder::validate_record(
-                self.device.as_ptr(),
-                submit,
-                bos,
-                core::ptr::null_mut(),
-                log,
-            )
+            crate::decoder::validate(self.device.as_ptr(), submit, bos, log).0
         }
     }
 }

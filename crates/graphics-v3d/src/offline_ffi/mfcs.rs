@@ -2,7 +2,7 @@
 //! compute and render workload from tests/graphics/test_mfcs.c.
 use super::{Offline, dispatch_cl};
 use crate::abi::{Device, SubmitCl};
-use crate::decoder::{self, Stats};
+use crate::decoder;
 use crate::iokit::{Client, ffi};
 use core::ffi::c_void;
 use std::boxed::Box;
@@ -86,13 +86,12 @@ pub fn end() -> DepthBounds {
 /// published buffer table live and stable through validation and recording.
 pub(super) unsafe fn submit(ctx: *mut c_void, job: *const SubmitCl) -> bool {
     if let Some(capture) = CAPTURE.lock().unwrap().as_mut() {
-        let mut stats = Stats::default();
         // SAFETY: Validate the original list before the backend records
         // it, while all buffers and command allocations are still live.
-        let errors = unsafe {
+        let (errors, stats) = unsafe {
             let buffers = &(*ctx.cast::<Offline>()).buffers;
             let bos = &buffers.bos[..buffers.bo_count as usize];
-            decoder::validate_record(capture.device, job, bos, &mut stats, core::ptr::null_mut())
+            decoder::validate(capture.device, job, bos, core::ptr::null_mut())
         };
         let total = &mut capture.stats;
         total.errors += errors;

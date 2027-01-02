@@ -163,8 +163,13 @@ The two forms can yield different codes at half steps. The RGB9E5 conversion sti
 The [offline command lists](src/command_list.rs) cover clear, a textured quad, multisample resolve,
 layered rendering, point size, depth bias and sampler state. The [staged pipeline inputs](src/command_list/quad.rs)
 use Rust compilation directly, including separate fragment and vertex stages. The shared
-[decoder interface](src/decoder.rs) passes the 14 ASTC block dimensions to the independent packet
-validator and dumps each job through Mesa CLIF. The offline TFU records the submission. Mesa tiles
+[decoder](src/decoder.rs) preserves the [original validator](https://github.com/nikhil-pandey/pectin/blob/ddd41393/tests/graphics/command_decoder.c).
+It checks [packet order and buffer residency](src/decoder/lists.rs) and walks
+[QPU instructions, uniforms and texture state](src/decoder/shader.rs) independently of the encoder.
+The [Mesa interface](src/decoder/mesa.rs) registers the job buffers and writes CLIF using the seven
+initialized command and tile fields. The [native adapter](native/decoder_abi.c) checks the external
+layouts and exposes Mesa's generated packet unpackers and QPU union fields.
+The offline TFU records the submission. Mesa tiles
 the pixels before any draw reads them, as in the C workload at `80058580`.
 
 The [prepared shader workload](src/shader/nir/prepared_test.rs) counts misses in the same Rust
