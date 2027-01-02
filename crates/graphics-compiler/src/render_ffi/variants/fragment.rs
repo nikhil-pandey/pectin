@@ -1,18 +1,34 @@
 //! The translator collects constant addresses before publication. Later
 //! compilations read the same fields while specializing private clones.
 
-use super::{
-    Entry, Pipeline, Scratch, VariantKey,
-    translation::storage::{Storage, Template},
-};
+use super::{Entry, Pipeline, Scratch, VariantKey, translation::storage};
 use crate::nir_ffi::{self, Kind};
 use crate::pass::bindings;
+use crate::render_ffi::{NativeStage, PipelinePrefix};
 use crate::sampling_nir::{Alu, instruction, lower::Inputs};
 use crate::specialization::{self, Fields};
 use core::ffi::c_void;
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
-use pectin_graphics_v3d::compiler::AirCache;
+use pectin_graphics_v3d::compiler::{AirCache, deserialize_nir};
+
+// The Mesa cursor remains opaque. The compiler owns this private fragment
+// and all its cache state while the published pipeline stays immutable.
+#[repr(C)]
+struct Fragment {
+    cursor: [MaybeUninit<u64>; 18],
+    pipeline: *const PipelinePrefix,
+    key: *const VariantKey,
+    stage: NativeStage,
+    digest: [u8; 32],
+}
+
+const _: () = {
+    assert!(size_of::<Fragment>() == 1032 && align_of::<Fragment>() == 8);
+    assert!(offset_of!(Fragment, cursor) == 0 && offset_of!(Fragment, pipeline) == 144);
+    assert!(offset_of!(Fragment, key) == 152 && offset_of!(Fragment, stage) == 160);
+    assert!(offset_of!(Fragment, digest) == 1000);
+};
 
 #[repr(C)]
 struct Source {
@@ -31,10 +47,7 @@ pub(super) struct Ops {
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> Source,
     apply: unsafe extern "C" fn(Scratch, specialization::Step) -> bool,
     digest: unsafe extern "C" fn(Scratch) -> AirCache,
-    deserialize: unsafe extern "C" fn(Scratch, *const u8, usize),
-    stage: unsafe extern "C" fn(Scratch) -> Template,
     open: nir_ffi::Open,
-    storage: &'static Storage,
 }
 
 const _: () = {
@@ -43,11 +56,9 @@ const _: () = {
     assert!(offset_of!(Source, count) == 16 && offset_of!(Source, instructions) == 24);
     assert!(offset_of!(Source, threshold) == 28 && offset_of!(Source, cacheable) == 32);
     assert!(offset_of!(Source, shader) == 40 && offset_of!(Source, installed) == 48);
-    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
-    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, deserialize) == 24);
-    assert!(offset_of!(Ops, stage) == 32 && offset_of!(Ops, open) == 40);
-    assert!(offset_of!(Ops, storage) == 48);
+    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, open) == 24);
 };
 
 impl Source {
@@ -208,6 +219,10 @@ impl Ops {
         fields: &Fields,
         count: u32,
     ) {
+        let fragment = context.cast::<Fragment>();
+        // SAFETY: The job owns this private fragment until all cache and
+        // transformation operations have completed.
+        let stage = unsafe { &raw mut (*fragment).stage };
         let mut cache = None;
         key.specialize_fragment(cacheable, |step| {
             if matches!(
@@ -226,8 +241,12 @@ impl Ops {
                 // SAFETY: Mesa borrows the cache allocation only during
                 // deserialization and takes ownership of the new graph.
                 if let Some(bytes) = unsafe { entry.read() } {
-                    // SAFETY: The allocation covers the entire byte range.
-                    unsafe { (self.deserialize)(context, bytes.as_ptr(), bytes.len()) };
+                    // SAFETY: The entry contains this build's complete shader
+                    // and the pipeline retains its original compiler options.
+                    unsafe {
+                        let options = (*(*fragment).pipeline).fs.options;
+                        (*stage).template = deserialize_nir(options, &bytes);
+                    }
                     return true;
                 }
                 cache = Some(entry);
@@ -237,19 +256,19 @@ impl Ops {
                 specialization::Step::Pack => {
                     // SAFETY: The private specialized graph and empty blob
                     // belong to this job through the final Finish step.
-                    return unsafe { self.storage.pack((self.stage)(context)) };
+                    return unsafe { storage::pack(stage) };
                 }
                 specialization::Step::Store => {
                     let entry = cache.as_ref().expect("missing specialized fragment digest");
                     // SAFETY: Only a cache miss followed by successful packing
                     // reaches Store. Reload the shader after queuing the copy.
-                    unsafe { self.storage.reload((self.stage)(context), entry) };
+                    unsafe { storage::reload(stage, entry) };
                     return false;
                 }
                 specialization::Step::Finish => {
                     // SAFETY: Both successful and failed packing initialized
                     // the blob. No caller borrows its bytes after Store.
-                    unsafe { self.storage.finish_fragment((self.stage)(context)) };
+                    unsafe { storage::finish_fragment(stage) };
                     return false;
                 }
                 _ => {}

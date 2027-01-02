@@ -78,7 +78,6 @@ pub(super) struct Ops {
     begin: unsafe extern "C" fn(Pipeline) -> Fields,
     lock: unsafe extern "C" fn(),
     digest: unsafe extern "C" fn(&Context, &OwnedKey) -> AirCache,
-    storage: &'static storage::Storage,
     position: unsafe extern "C" fn(Pipeline) -> Position,
     create_position: unsafe extern "C" fn(Pipeline, *const c_char) -> NonNull<c_void>,
     write_position: unsafe extern "C" fn(NonNull<c_void>, NonNull<c_void>, &[f32; 4], u32),
@@ -120,18 +119,18 @@ const _: () = {
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
     assert!(offset_of!(Inspection, textures) == 32 && offset_of!(Inspection, samplers) == 40);
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, lock) == 8);
-    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, storage) == 24);
-    assert!(offset_of!(Ops, position) == 32 && offset_of!(Ops, create_position) == 40);
-    assert!(offset_of!(Ops, write_position) == 48 && offset_of!(Ops, inputs) == 56);
-    assert!(offset_of!(Ops, float_input) == 64);
-    assert!(offset_of!(Ops, append) == 72 && offset_of!(Ops, inspect) == 80);
-    assert!(offset_of!(Ops, hash) == 88);
-    assert!(offset_of!(Ops, publish) == 96 && offset_of!(Ops, stage) == 104);
-    assert!(offset_of!(Ops, unlock) == 112 && offset_of!(Ops, empty) == 120);
-    assert!(offset_of!(Ops, read_only) == 128 && offset_of!(Ops, release) == 136);
-    assert!(offset_of!(Ops, now) == 144 && offset_of!(Ops, log) == 152);
+    assert!(offset_of!(Ops, digest) == 16);
+    assert!(offset_of!(Ops, position) == 24 && offset_of!(Ops, create_position) == 32);
+    assert!(offset_of!(Ops, write_position) == 40 && offset_of!(Ops, inputs) == 48);
+    assert!(offset_of!(Ops, float_input) == 56);
+    assert!(offset_of!(Ops, append) == 64 && offset_of!(Ops, inspect) == 72);
+    assert!(offset_of!(Ops, hash) == 80);
+    assert!(offset_of!(Ops, publish) == 88 && offset_of!(Ops, stage) == 96);
+    assert!(offset_of!(Ops, unlock) == 104 && offset_of!(Ops, empty) == 112);
+    assert!(offset_of!(Ops, read_only) == 120 && offset_of!(Ops, release) == 128);
+    assert!(offset_of!(Ops, now) == 136 && offset_of!(Ops, log) == 144);
 };
 
 impl Source {
@@ -248,7 +247,7 @@ impl Context {
                     return false;
                 };
                 // SAFETY: The owned pair stays live through a partial reset.
-                unsafe { ops.storage.restore(self, &pair) }
+                unsafe { storage::restore(self, &pair) }
             }
             Step::Hit => {
                 // SAFETY: The pipeline retains its terminated name until release.
@@ -344,16 +343,13 @@ impl Context {
             }
             Step::PackVertex | Step::PackFragment => {
                 // SAFETY: A cache miss produced a private graph for each stage.
-                unsafe {
-                    ops.storage
-                        .pack_stage(self.pipeline, matches!(step, Step::PackFragment))
-                }
+                unsafe { storage::pack_stage(self.pipeline, matches!(step, Step::PackFragment)) }
             }
             Step::Store => {
                 if let Some(cache) = cache {
                     // SAFETY: Both serialized templates remain private until
                     // the cache write has copied the data.
-                    unsafe { ops.storage.store(self, cache) };
+                    unsafe { storage::store(self, cache) };
                 }
                 true
             }

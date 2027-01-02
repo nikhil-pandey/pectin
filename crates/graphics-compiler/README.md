@@ -274,7 +274,8 @@ The two Mesa load operations receive only the selected index, address, width and
 With rasterization disabled, translation reuses the vertex position output or creates it before writing
 `(-3, -3, -3, 1)`. This preserves vertex buffer writes while keeping the primitives outside the view volume.
 The [template driver](src/render_ffi/translation/storage.rs) packs both render stages and specialized fragments
-through the same [Mesa adapter](native/template_pass.h). A failed serialization retains the live shader.
+through the [V3D serializer](../graphics-v3d/src/shader/serialization.rs). Each stage embeds its own Mesa blob
+and retains the original shader's compiler options. A failed serialization retains the live shader.
 Restoration attempts both stage copies before checking allocation status and both clones before checking
 the pair. Rust stops the translation timer before reading the two live shader slots. It sets the vertex-only
 flag after both stages are ready and reports a packing failure to the creator or worker.

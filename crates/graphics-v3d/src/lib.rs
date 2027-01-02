@@ -71,6 +71,7 @@ pub mod compiler {
     };
     #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
     pub use crate::shader::serialization::serialize_nir;
+    pub use crate::shader::serialization::{Blob, deserialize as deserialize_nir, shader_options};
 }
 #[cfg(not(test))]
 pub mod compositor;

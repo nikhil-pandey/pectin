@@ -22,6 +22,13 @@ struct ShaderPrefix {
     outputs_written: u64,
 }
 
+/// # Safety
+/// Retain a live Mesa shader while reading its static compiler options.
+pub unsafe fn shader_options(shader: *const c_void) -> *const c_void {
+    // SAFETY: Only the checked options slot of the live shader is read.
+    unsafe { (*shader.cast::<ShaderPrefix>()).options }
+}
+
 const _: () = {
     assert!(size_of::<ShaderPrefix>() == 152 && align_of::<ShaderPrefix>() == 8);
     assert!(
@@ -246,7 +253,7 @@ impl Nir {
         // The existing shader supplies its static compiler options. Mesa
         // consumes the new root while retaining the original shader address.
         unsafe {
-            let options = (*self.raw().cast::<ShaderPrefix>()).options;
+            let options = shader_options(self.raw());
             let source = serialization::deserialize(options, &bytes);
             nir_shader_replace(self.raw(), source);
         }

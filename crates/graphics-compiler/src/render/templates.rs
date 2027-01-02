@@ -10,7 +10,7 @@ pub(crate) mod parity;
 pub(crate) struct Header {
     vertex: u32,
     fragment: u32,
-    varyings: u32,
+    pub(crate) varyings: u32,
     reserved: u32,
 }
 

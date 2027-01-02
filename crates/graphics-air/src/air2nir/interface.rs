@@ -167,6 +167,12 @@ impl Varyings {
         self.count
     }
 
+    /// A validated cache hit restores the published varying count. The
+    /// pair is already translated, so there are no names left to link.
+    pub fn restore_count(&mut self, count: u32) {
+        self.count = count;
+    }
+
     fn slot(&mut self, name: &[u8]) -> Result<u32, Problem> {
         for (i, saved) in self.names.iter().take(self.count as usize).enumerate() {
             if saved.split(|&b| b == 0).next() == Some(name) {

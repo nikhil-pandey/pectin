@@ -311,7 +311,7 @@ const _: () = {
 struct NativeStage {
     read_only: AtomicBool,
     template: *mut c_void,
-    packed: translation::storage::Blob,
+    packed: pectin_graphics_v3d::compiler::Blob,
     options: *const c_void,
     info: pectin_graphics_air::compiler::Info,
     tex_mask: u32,

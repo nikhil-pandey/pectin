@@ -1197,6 +1197,7 @@ struct mfrp_pipeline {
 };
 
 /* The compiler borrows only this prefix during pipeline admission. */
+_Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "Mesa blob storage");
 _Static_assert(sizeof(struct rp_stage) == 840 && _Alignof(struct rp_stage) == 8 &&
                offsetof(struct rp_stage, read_only) == 0 && sizeof(((struct rp_stage *)0)->read_only) == 1 &&
                offsetof(struct rp_stage, tmpl) == 8 && offsetof(struct rp_stage, packed) == 16 &&
@@ -1491,6 +1492,11 @@ struct rp_fragment {
    uint8_t digest[32];
 };
 
+_Static_assert(sizeof(struct rp_fragment) == 1032 && _Alignof(struct rp_fragment) == 8 &&
+               offsetof(struct rp_fragment, cursor) == 0 && offsetof(struct rp_fragment, p) == 144 &&
+               offsetof(struct rp_fragment, key) == 152 && offsetof(struct rp_fragment, stage) == 160 &&
+               offsetof(struct rp_fragment, digest) == 1000, "Rust fragment stage storage");
+
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8 &&
                _Alignof(nir_const_value) == 8 && sizeof(enum gl_access_qualifier) == 4 &&
                sizeof(nir_metadata) == 4, "fragment load and metadata");
@@ -1506,22 +1512,6 @@ rp_configuration_digest(void *data)
    _mesa_blake3_update(&h, ctx->key->fs_config, ctx->key->fs_config_size);
    _mesa_blake3_final(&h, ctx->digest);
    return (struct rp_air_cache){&g_dev, ctx->digest};
-}
-
-static void
-rp_deserialize_fragment(void *data, const uint8_t *bytes, size_t n)
-{
-   struct rp_fragment *ctx = data;
-   struct blob_reader reader;
-   blob_reader_init(&reader, bytes, n);
-   ctx->stage.tmpl = nir_deserialize(NULL, ctx->p->fs.options, &reader);
-}
-
-static struct rp_template_stage
-rp_fragment_stage(void *data)
-{
-   struct rp_fragment *ctx = data;
-   return (struct rp_template_stage){&ctx->stage, &ctx->stage.packed};
 }
 
 static bool
@@ -1705,22 +1695,17 @@ struct pectin_fragment_ops {
    struct rp_fragment_source (*begin)(void *, struct mfrp_pipeline *, const struct rp_variant *);
    bool (*apply)(void *, uint8_t);
    struct rp_air_cache (*digest)(void *);
-   void (*deserialize)(void *, const uint8_t *, size_t);
-   struct rp_template_stage (*stage)(void *);
    void (*open)(void *, uint8_t, struct pectin_nir_pass *);
-   const struct rp_template_storage *storage;
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 56 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 32 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
-               offsetof(struct pectin_fragment_ops, digest) == 16 && offsetof(struct pectin_fragment_ops, deserialize) == 24 &&
-               offsetof(struct pectin_fragment_ops, stage) == 32 && offsetof(struct pectin_fragment_ops, open) == 40 &&
-               offsetof(struct pectin_fragment_ops, storage) == 48, "pectin_fragment_ops");
+               offsetof(struct pectin_fragment_ops, digest) == 16 && offsetof(struct pectin_fragment_ops, open) == 24,
+               "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
    .begin = rp_begin_fragment, .apply = rp_fragment_step,
-   .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment,
-   .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
+   .open = rp_open_fragment, .digest = rp_configuration_digest,
 };
 
 static void
@@ -1998,7 +1983,7 @@ rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipel
 
 static const struct pectin_template_ops rp_template_ops = {
    .begin = rp_template_fields, .lock = rp_lock_frontend, .digest = rp_disk_digest,
-   .storage = &rp_template_storage_ops, .position = rp_vertex_position,
+   .position = rp_vertex_position,
    .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
    .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
@@ -2484,8 +2469,6 @@ pectin_fixture_variants(void)
 
 #ifdef PECTIN_CONFIG_TEST
 _Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
-_Static_assert(sizeof(struct rp_fragment) == 1032 && _Alignof(struct rp_fragment) == 8 &&
-               sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "offline fragment storage");
 _Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
                offsetof(struct mfrp_draw_state, fs_config) == 9661 &&
                offsetof(struct mfrp_draw_state, fs_values) == 9725, "draw configuration");

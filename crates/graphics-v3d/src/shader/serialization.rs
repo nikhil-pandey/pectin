@@ -4,6 +4,7 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 #![allow(unsafe_code, reason = "Mesa blob ownership and trusted NIR input")]
 
+pub use super::nir::shader_options;
 use super::sys::Bytes;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
@@ -11,7 +12,7 @@ use core::ptr::null_mut;
 
 #[repr(C)]
 #[derive(Default)]
-struct Blob {
+pub struct Blob {
     data: *mut u8,
     allocated: usize,
     size: usize,
@@ -33,7 +34,8 @@ const _: () = {
 // SAFETY: Mesa's blob.h and nir_serialize.h. mfv3d_shader_abi.c checks
 // both records. Mesa does not retain the reader or the caller's buffer.
 unsafe extern "C" {
-    fn blob_init(blob: &mut Blob);
+    fn blob_init(blob: *mut Blob);
+    fn blob_write_bytes(blob: &mut Blob, data: *const c_void, size: usize) -> bool;
     fn nir_serialize(blob: &mut Blob, shader: *const c_void, strip: bool);
     fn blob_finish_get_buffer(blob: &mut Blob, buffer: &mut *mut c_void, size: &mut usize);
     fn free(value: *mut c_void);
@@ -43,6 +45,57 @@ unsafe extern "C" {
         options: *const c_void,
         reader: &mut Reader,
     ) -> *mut c_void;
+}
+
+// A retained shader embeds the Mesa record directly. Its pipeline owns
+// the allocation until explicit release, including on failed writes.
+impl Blob {
+    /// # Safety
+    /// Supply an exclusive, writable blob slot with no live allocation.
+    pub unsafe fn initialize(slot: *mut Self) {
+        // SAFETY: Mesa initializes the complete record in place.
+        unsafe { blob_init(slot) };
+    }
+
+    /// # Safety
+    /// Keep the complete shader alive and idle during serialization.
+    pub unsafe fn serialize(&mut self, shader: *const c_void) {
+        // SAFETY: The initialized blob is exclusive throughout the write.
+        unsafe { nir_serialize(self, shader, false) };
+    }
+
+    /// # Safety
+    /// Lend size bytes from a separate allocation for the duration of
+    /// this copy. Native records can include opaque padding.
+    pub unsafe fn append(&mut self, data: *const u8, size: usize) {
+        // SAFETY: Mesa handles allocation and latches any write failure.
+        unsafe { blob_write_bytes(self, data.cast(), size) };
+    }
+
+    pub fn failed(&self) -> bool {
+        self.out_of_memory
+    }
+
+    pub fn storage(&self) -> (*const u8, usize) {
+        (self.data, self.size)
+    }
+
+    /// # Safety
+    /// The blob must contain one complete, trusted shader serialized
+    /// with these compiler options. The caller owns the returned graph.
+    pub unsafe fn deserialize(&self, options: *const c_void) -> *mut c_void {
+        // SAFETY: The blob stays immutable through the synchronous read.
+        unsafe { read_shader(options, self.data, self.size) }
+    }
+
+    /// # Safety
+    /// End all uses of this allocation. Reinitialize before reusing the slot.
+    pub unsafe fn finish(&mut self) {
+        if !self.fixed {
+            // SAFETY: Mesa's inline blob_finish frees only resizable blobs.
+            unsafe { free(self.data.cast()) };
+        }
+    }
 }
 
 /// # Safety
@@ -55,10 +108,10 @@ pub(super) unsafe fn serialize(shader: *const c_void) -> Option<Bytes> {
     // Mesa's inline blob_finish. On success the detached allocation contains
     // exactly size initialized bytes and ownership passes to Bytes.
     unsafe {
-        blob_init(&mut blob);
-        nir_serialize(&mut blob, shader, false);
-        if blob.out_of_memory {
-            free(blob.data.cast());
+        Blob::initialize(&mut blob);
+        blob.serialize(shader);
+        if blob.failed() {
+            blob.finish();
             return None;
         }
         blob_finish_get_buffer(&mut blob, &mut buffer, &mut size);
@@ -77,11 +130,18 @@ pub unsafe fn serialize_nir(shader: *const c_void) -> Option<impl core::ops::Der
 /// # Safety
 /// The bytes must be trusted output from this build of Mesa. The options
 /// must outlive the newly returned ralloc root, owned by the caller.
-pub(crate) unsafe fn deserialize(options: *const c_void, bytes: &[u8]) -> *mut c_void {
+pub unsafe fn deserialize(options: *const c_void, bytes: &[u8]) -> *mut c_void {
+    // SAFETY: The trusted shader stays live throughout the read.
+    unsafe { read_shader(options, bytes.as_ptr(), bytes.len()) }
+}
+
+/// # Safety
+/// Lend one complete, trusted serialization matching the compiler options.
+unsafe fn read_shader(options: *const c_void, data: *const u8, size: usize) -> *mut c_void {
     let mut reader = Reader([MaybeUninit::uninit(); 4]);
     // SAFETY: The reader borrows the complete input for this synchronous call.
     unsafe {
-        blob_reader_init(&mut reader, bytes.as_ptr(), bytes.len());
+        blob_reader_init(&mut reader, data, size);
         nir_deserialize(null_mut(), options, &mut reader)
     }
 }

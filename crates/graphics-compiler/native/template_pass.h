@@ -1,4 +1,4 @@
-/* Stage objects and blob access for the Rust translation and fragment drivers.
+/* Native pipeline creation and Mesa operations for the Rust translator.
  * Adapted from graphics/compiler/mfcs.c at 9dd5442. */
 #ifndef PECTIN_TEMPLATE_PASS_H
 #define PECTIN_TEMPLATE_PASS_H
@@ -56,119 +56,6 @@ rp_creation_refused(const struct mfrp_pipeline *p, const char *error)
 {
    logf_("mfrp: pipeline %s refused: %s", p->name, error);
 }
-
-struct rp_template_stage {
-   struct rp_stage *stage;
-   struct blob *packed;
-};
-
-struct rp_blob_view {
-   const uint8_t *data;
-   size_t size;
-   bool failed;
-};
-
-_Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "opaque Mesa blob storage");
-_Static_assert(sizeof(struct rp_template_stage) == 16 && _Alignof(struct rp_template_stage) == 8 &&
-               offsetof(struct rp_template_stage, stage) == 0 && offsetof(struct rp_template_stage, packed) == 8,
-               "rp_template_stage");
-_Static_assert(sizeof(struct rp_blob_view) == 24 && _Alignof(struct rp_blob_view) == 8 &&
-               offsetof(struct rp_blob_view, data) == 0 && offsetof(struct rp_blob_view, size) == 8 &&
-               offsetof(struct rp_blob_view, failed) == 16, "rp_blob_view");
-
-static struct rp_template_stage
-rp_template_stage(struct mfrp_pipeline *p, bool fragment)
-{
-   struct rp_stage *stage = fragment ? &p->fs : &p->vs;
-   return (struct rp_template_stage){stage, &stage->packed};
-}
-
-static struct rp_blob_view
-rp_blob_view(const struct blob *blob)
-{
-   return (struct rp_blob_view){blob->data, blob->size, blob->out_of_memory};
-}
-
-static void
-rp_serialize_stage(struct rp_stage *stage)
-{
-   stage->options = stage->tmpl->options;
-   blob_init(&stage->packed);
-   nir_serialize(&stage->packed, stage->tmpl, false);
-}
-
-static void
-rp_release_stage(struct rp_stage *stage)
-{
-   ralloc_free(stage->tmpl);
-   stage->tmpl = NULL;
-}
-
-static void
-rp_copy_info(const struct mfrp_pipeline *p, struct rp_disk_pair *pair)
-{
-   /* The disk representation includes the initialized native padding. */
-   memcpy(&pair->vs, &p->vs.info, sizeof(pair->vs));
-   memcpy(&pair->fs, &p->fs.info, sizeof(pair->fs));
-}
-
-static void
-rp_restore_info(struct rp_translate_context *ctx, const struct rp_disk_pair *pair)
-{
-   struct mfrp_pipeline *p = ctx->pipeline;
-   p->vs.info = pair->vs;
-   p->fs.info = pair->fs;
-   ctx->vary.count = pair->header.varying_count;
-   p->vs.options = p->fs.options = mf_nir_options(&g_dev);
-}
-
-static bool
-rp_restore_stage(struct rp_stage *stage)
-{
-   stage->tmpl = rp_clone_template(stage);
-   return stage->tmpl != NULL;
-}
-
-static void
-rp_reset_stages(struct rp_translate_context *ctx)
-{
-   struct mfrp_pipeline *p = ctx->pipeline;
-   ralloc_free(p->vs.tmpl);
-   ralloc_free(p->fs.tmpl);
-   memset(&p->vs.info, 0, sizeof(p->vs.info));
-   memset(&p->fs.info, 0, sizeof(p->fs.info));
-   p->vs.tmpl = p->fs.tmpl = NULL;
-   ctx->vary.count = 0;
-}
-
-struct rp_template_storage {
-   struct rp_template_stage (*select)(struct mfrp_pipeline *, bool);
-   void (*serialize)(struct rp_stage *);
-   void (*release)(struct rp_stage *);
-   void (*copy_info)(const struct mfrp_pipeline *, struct rp_disk_pair *);
-   void (*restore_info)(struct rp_translate_context *, const struct rp_disk_pair *);
-   bool (*restore_stage)(struct rp_stage *);
-   void (*reset)(struct rp_translate_context *);
-   void (*init)(struct blob *);
-   void (*finish)(struct blob *);
-   bool (*write)(struct blob *, const void *, size_t);
-   struct rp_blob_view (*view)(const struct blob *);
-};
-
-_Static_assert(sizeof(struct rp_template_storage) == 88 && _Alignof(struct rp_template_storage) == 8 &&
-               offsetof(struct rp_template_storage, select) == 0 && offsetof(struct rp_template_storage, serialize) == 8 &&
-               offsetof(struct rp_template_storage, release) == 16 && offsetof(struct rp_template_storage, copy_info) == 24 &&
-               offsetof(struct rp_template_storage, restore_info) == 32 &&
-               offsetof(struct rp_template_storage, restore_stage) == 40 &&
-               offsetof(struct rp_template_storage, reset) == 48 && offsetof(struct rp_template_storage, init) == 56 &&
-               offsetof(struct rp_template_storage, finish) == 64 && offsetof(struct rp_template_storage, write) == 72 &&
-               offsetof(struct rp_template_storage, view) == 80, "rp_template_storage");
-
-static const struct rp_template_storage rp_template_storage_ops = {
-   .select = rp_template_stage, .serialize = rp_serialize_stage, .release = rp_release_stage,
-   .copy_info = rp_copy_info, .restore_info = rp_restore_info, .restore_stage = rp_restore_stage,
-   .reset = rp_reset_stages, .init = blob_init, .finish = blob_finish, .write = blob_write_bytes, .view = rp_blob_view,
-};
 
 struct rp_vertex_position {
    nir_function_impl *entry;
@@ -272,7 +159,6 @@ struct pectin_template_ops {
    struct rp_template_fields (*begin)(struct mfrp_pipeline *);
    void (*lock)(void);
    struct rp_air_cache (*digest)(const struct rp_translate_context *, const struct pectin_pipeline_key *);
-   const struct rp_template_storage *storage;
    struct rp_vertex_position (*position)(struct mfrp_pipeline *);
    nir_variable *(*create_position)(struct mfrp_pipeline *, const char *);
    void (*write_position)(nir_function_impl *, nir_variable *, const float [4], uint32_t);
@@ -291,18 +177,18 @@ struct pectin_template_ops {
    uint64_t (*now)(void);
    void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 160 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 152 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, begin) == 0 && offsetof(struct pectin_template_ops, lock) == 8 &&
-               offsetof(struct pectin_template_ops, digest) == 16 && offsetof(struct pectin_template_ops, storage) == 24 &&
-               offsetof(struct pectin_template_ops, position) == 32 && offsetof(struct pectin_template_ops, create_position) == 40 &&
-               offsetof(struct pectin_template_ops, write_position) == 48 && offsetof(struct pectin_template_ops, inputs) == 56 &&
-               offsetof(struct pectin_template_ops, float_input) == 64 &&
-               offsetof(struct pectin_template_ops, append) == 72 &&
-               offsetof(struct pectin_template_ops, inspect) == 80 && offsetof(struct pectin_template_ops, hash) == 88 &&
-               offsetof(struct pectin_template_ops, publish) == 96 &&
-               offsetof(struct pectin_template_ops, stage) == 104 && offsetof(struct pectin_template_ops, unlock) == 112 &&
-               offsetof(struct pectin_template_ops, empty) == 120 && offsetof(struct pectin_template_ops, read_only) == 128 &&
-               offsetof(struct pectin_template_ops, release) == 136 && offsetof(struct pectin_template_ops, now) == 144 &&
-               offsetof(struct pectin_template_ops, log) == 152, "template operations");
+               offsetof(struct pectin_template_ops, digest) == 16 &&
+               offsetof(struct pectin_template_ops, position) == 24 && offsetof(struct pectin_template_ops, create_position) == 32 &&
+               offsetof(struct pectin_template_ops, write_position) == 40 && offsetof(struct pectin_template_ops, inputs) == 48 &&
+               offsetof(struct pectin_template_ops, float_input) == 56 &&
+               offsetof(struct pectin_template_ops, append) == 64 &&
+               offsetof(struct pectin_template_ops, inspect) == 72 && offsetof(struct pectin_template_ops, hash) == 80 &&
+               offsetof(struct pectin_template_ops, publish) == 88 &&
+               offsetof(struct pectin_template_ops, stage) == 96 && offsetof(struct pectin_template_ops, unlock) == 104 &&
+               offsetof(struct pectin_template_ops, empty) == 112 && offsetof(struct pectin_template_ops, read_only) == 120 &&
+               offsetof(struct pectin_template_ops, release) == 128 && offsetof(struct pectin_template_ops, now) == 136 &&
+               offsetof(struct pectin_template_ops, log) == 144, "template operations");
 
 #endif
