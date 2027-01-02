@@ -1,11 +1,13 @@
 #pragma once
 
-#include "cyw43455_backplane.hpp"
+#include "backplane.hpp"
 #include "sdio_bcm2712.hpp"
 #include "wifi_boot_firmware.hpp"
 
 namespace pectin::wifi {
 
+inline constexpr uint32_t kEnumerationBase = 0x18000000u;
+inline constexpr uint32_t kEnumerationLimit = 0x19000000u;
 inline constexpr uint32_t kClockCsr = 0x1000eu;
 
 class Backplane {
@@ -16,11 +18,9 @@ public:
     bool transfer(sdio::Direction direction, uint32_t address, uint8_t *data, uint32_t size) noexcept;
     bool fifo(sdio::Direction direction, uint8_t *data, uint32_t size) noexcept;
     void renew_deadline() noexcept { host_.begin_firmware_probe(); }
-#ifdef PECTIN_RUST_WIFI
     bool read_cores(uint32_t erom, WlanCores &out) noexcept {
         return discover_cores(host_.discovery(), window_, erom, out);
     }
-#endif
 
 private:
     bool select(uint32_t address) noexcept;

@@ -1,5 +1,7 @@
 #include "sdio_bcm2712.hpp"
+#include "backplane.hpp"
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
@@ -9,6 +11,7 @@ namespace {
 
 using namespace pectin;
 using namespace pectin::sdio;
+using namespace pectin::wifi;
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -181,9 +184,106 @@ void test_link(void (*prepare)(Board &), bool ddr50, unsigned switches, unsigned
     test_device = nullptr;
 }
 
+// Only the native interface takes an output reference. A truncated MANFID
+// must leave the previous block size intact while reporting the CIS pointer.
+void cis_output() {
+    unsigned index = 0;
+    const Discovery probe{
+        &index,
+        [](void *context, uint32_t argument, uint32_t *response) noexcept {
+            auto &index = *static_cast<unsigned *>(context);
+            const uint32_t address = (argument >> 9) & 0x1ffffu;
+            CHECK(argument == (address << 9));
+            if (index < 3) {
+                CHECK(address == 9u + index);
+                *response = index++ == 0 ? 1 : 0;
+                return true;
+            }
+            constexpr uint8_t bytes[]{0x20, 4, 0, 0};
+            if (!address || address > sizeof(bytes)) return false;
+            *response = bytes[address - 1];
+            return true;
+        },
+        [](void *, const Transfer *, uint8_t *) noexcept -> bool { std::abort(); },
+    };
+    uint32_t address = UINT32_MAX;
+    CisInfo info{};
+    info.block_size = 75;
+    CHECK(!pectin_wifi_cis(&probe, 0, &address, &info));
+    CHECK(address == 1);
+    CHECK(info.block_size == 75);
+}
+
+// Reconstruct each EROM word address from the actual window writes and
+// four-byte CMD53, without consulting the driver's cached window.
+template <typename Reader>
+bool read_wlan_cores(Reader read, uint32_t erom, WlanCores &out) {
+    struct Card {
+        Reader &read;
+        uint32_t window, next;
+        unsigned index;
+    } card{read, 0, erom, 0};
+    const Discovery probe{
+        &card,
+        [](void *context, uint32_t arg, uint32_t *) noexcept {
+            auto &card = *static_cast<Card *>(context);
+            CHECK(card.index < 3);
+            CHECK((arg & ~0xffu) == (0x90000000u | ((0x1000au + card.index) << 9)));
+            card.window |= (arg & 0xffu) << (8u + 8u * card.index++);
+            return true;
+        },
+        [](void *context, const Transfer *plan, uint8_t *bytes) noexcept {
+            auto &card = *static_cast<Card *>(context);
+            CHECK(card.index == 3);
+            CHECK(plan->blocks == 1 && plan->block_size == 4 && plan->mode == 0x10);
+            const uint32_t offset = (plan->argument >> 9) & 0x7fffu;
+            CHECK(plan->argument == (0x14000004u | ((0x8000u | offset) << 9)));
+            const uint32_t address = card.window | offset;
+            CHECK(address == card.next);
+            card.next += 4;
+            uint32_t word = 0;
+            if (!card.read(address, word)) return false;
+            for (unsigned i = 0; i < 4; ++i) bytes[i] = static_cast<uint8_t>(word >> (8u * i));
+            return true;
+        },
+    };
+    uint32_t window = UINT32_MAX;
+    return discover_cores(probe, window, erom, out);
+}
+
+void backplane_output() {
+    constexpr uint32_t erom = 0x18100000;
+    std::array<uint32_t, 18> rom{
+        0x00083e01, 0x0a000001, 3, 0x18002005, 0x181020c5, // CR4, master wrapper
+        0x00082901, 0x18000001, 0x18004005, 0x18104085,     // SDIO, slave wrapper
+        0x00081201, 0x15000001, 3, 0x18001005, 0x181010c5, // D11, master wrapper
+        0x1800503d, 0xf, 0x1000, 0xf,                       // skip 64-bit address and explicit size
+    };
+    WlanCores cores{};
+    auto read = [&](uint32_t address, uint32_t &word) {
+        const uint32_t index = (address - erom) / 4u;
+        if (index >= rom.size()) return false;
+        word = rom[index];
+        return true;
+    };
+    CHECK(read_wlan_cores(read, erom, cores));
+    CHECK(cores.arm_cr4.registers == 0x18002000 && cores.arm_cr4.wrapper == 0x18102000 &&
+          cores.arm_cr4.revision == 10);
+    CHECK(cores.sdio.registers == 0x18004000 && cores.sdio.wrapper == 0x18104000 && cores.sdio.revision == 24);
+
+    CHECK(cores.d11_count == 1 && cores.d11[0].wrapper == 0x18101000 && cores.d11[0].revision == 21);
+
+    // The C++ owner publishes its scratch record only after the complete EROM.
+    rom[8] = 0x19004085;
+    CHECK(!read_wlan_cores(read, erom, cores));
+    CHECK(cores.sdio.wrapper == 0x18104000);
+}
+
 } // namespace
 
 int main() {
+    cis_output();
+    backplane_output();
     test_link([](Board &) {}, true, 0, 1, false); // Already at 1.8 V.
     test_link([](Board &board) { board.asks_for_switch = true; }, true, 1, 1, true);
     test_link([](Board &board) { board.asks_for_switch = true; board.holds_dat0 = false; }, false, 1, 2, false);

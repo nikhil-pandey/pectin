@@ -1,10 +1,24 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 
 namespace pectin::sdio { struct Discovery; }
 
 namespace pectin::wifi {
+
+struct CoreRegisters {
+    uint32_t registers = 0;
+    uint32_t wrapper = 0;
+    unsigned revision = 0;
+};
+
+struct WlanCores {
+    CoreRegisters arm_cr4;
+    CoreRegisters sdio;
+    CoreRegisters d11[2];
+    unsigned d11_count = 0;
+};
 
 static_assert(sizeof(CoreRegisters) == 12 && alignof(CoreRegisters) == 4);
 static_assert(offsetof(CoreRegisters, registers) == 0 && offsetof(CoreRegisters, wrapper) == 4);

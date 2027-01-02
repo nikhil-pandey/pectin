@@ -1,6 +1,16 @@
 #pragma once
 
+#include <stddef.h>
+#include <stdint.h>
+
 namespace pectin::sdio {
+
+struct CisInfo {
+    uint16_t vendor = 0;
+    uint16_t device = 0;
+    uint16_t block_size = 0;
+    bool has_identity = false;
+};
 
 struct Transfer {
     uint32_t argument;
@@ -37,27 +47,6 @@ bool pectin_wifi_direct(bool, unsigned, uint32_t, uint8_t, bool, uint32_t *) noe
 bool pectin_wifi_transfer(bool, unsigned, uint32_t, bool, bool, unsigned, size_t, bool, Transfer *) noexcept;
 bool pectin_wifi_matches_cis(const CisInfo *, const CisInfo *, const CisInfo *) noexcept;
 bool pectin_wifi_cis(const Discovery *, unsigned, uint32_t *address, CisInfo *) noexcept;
-}
-
-inline unsigned cmd5_function_count(uint32_t r4) noexcept {
-    return pectin_wifi_cmd5_functions(r4);
-}
-
-inline uint32_t cmd5_wlan_voltage(uint32_t r4) noexcept {
-    return pectin_wifi_cmd5_voltage(r4);
-}
-
-inline bool cccr_ddr50(uint8_t revision, uint8_t uhs_support) noexcept {
-    return pectin_wifi_ddr50(revision, uhs_support);
-}
-
-inline bool direct_arg(Direction direction, unsigned function, uint32_t address, uint8_t value,
-                       bool read_after_write, uint32_t &out) noexcept {
-    return pectin_wifi_direct(direction == Direction::Write, function, address, value, read_after_write, &out);
-}
-
-inline bool cyw43455_cis_matches(const CisInfo &common, const CisInfo &function1, const CisInfo &function2) noexcept {
-    return pectin_wifi_matches_cis(&common, &function1, &function2);
 }
 
 } // namespace pectin::sdio

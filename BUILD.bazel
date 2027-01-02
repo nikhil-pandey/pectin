@@ -72,7 +72,6 @@ exports_files(
 
 exports_files(
     [
-        "drivers/wifi/cyw43455_backplane.hpp",
         "drivers/wifi/cyw43455_control.hpp",
         "drivers/wifi/cyw43455_firmware.hpp",
         "drivers/wifi/cyw43455_link.cpp",
@@ -83,7 +82,6 @@ exports_files(
         "drivers/wifi/sdio_bcm2712.cpp",
         "drivers/wifi/sdio_bcm2712.hpp",
         "drivers/wifi/sdio_bcm2712_dat1.hpp",
-        "drivers/wifi/sdio_protocol.hpp",
         "drivers/wifi/wifi_boot_firmware.hpp",
         "drivers/wifi/wifi_io80211_26b131.hpp",
         "drivers/wifi/wifi_native_channels.hpp",

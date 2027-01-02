@@ -26,7 +26,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = WIFI_SRCS + ["src/tests.rs"],
+    srcs = WIFI_SRCS + [
+        "src/tests.rs",
+        "src/tests/sdio.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = ["//crates/platform-firmware"],
@@ -48,6 +51,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
+        "//tests/wifi:sdio_link_native",
     ] + [
         "//tests/wifi:" + suite + "_" + implementation
         for suite in [
@@ -56,7 +60,6 @@ test_suite(
             "native_wcl",
             "native_wpa2",
             "sdio",
-            "sdio_link",
         ]
         for implementation in [
             "cpp",

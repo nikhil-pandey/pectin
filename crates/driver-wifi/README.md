@@ -1,5 +1,10 @@
 # Pectin Wi-Fi
 
+[SDIO](src/sdio.rs) plans commands and clocks, reads the card information tuples and enumerates the
+backplane. The [Rust fixtures](src/tests/sdio.rs) check fields, limits and device identities. The
+[native link fixture](../../tests/wifi/test_wifi_sdio_link.cpp) exercises the BCM2712 host against simulated
+registers, including voltage switching, restart and the results returned after a failed discovery.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure

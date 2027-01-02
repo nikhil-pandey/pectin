@@ -1,9 +1,7 @@
-#include "cyw43455_backplane.hpp"
 #include "cyw43455_control.hpp"
 #include "cyw43455_nvram.hpp"
 #include "cyw43455_scan.hpp"
 #include "cyw43455_station.hpp"
-#include "sdio_protocol.hpp"
 #include "wifi_boot_firmware.hpp"
 #include "wifi_io80211_26b131.hpp"
 
@@ -16,7 +14,6 @@
 #include <string_view>
 #include <vector>
 
-using namespace pectin::sdio;
 using namespace pectin::wifi;
 
 #define CHECK(condition) do { \
@@ -300,170 +297,6 @@ void bundled_data_and_sae() {
     CHECK(!dhcp_frame({dhcp, sizeof(dhcp)}));
 }
 
-void cmd5_ocr() {
-    // R4 recorded on the BCM2712 C0 Pi 5. NF=3, MP=0, C=0.
-    CHECK(cmd5_function_count(0x30ffff00u) == 3);
-    CHECK(cmd5_wlan_voltage(0x30ffff00u) == 0x00300000u);
-    CHECK(cmd5_wlan_voltage(0x20300000u) == 0x00300000u);
-    CHECK(cmd5_wlan_voltage(0x70300000u) == 0x00300000u);
-    CHECK(cmd5_wlan_voltage(0x00000000u) == 0);
-    CHECK(cmd5_wlan_voltage(0x10300000u) == 0);
-    CHECK(cmd5_wlan_voltage(0x38300000u) == 0); // SD memory present
-    CHECK(cmd5_wlan_voltage(0x30040000u) == 0); // No 3.3 V overlap
-}
-
-void ddr50_support() {
-    CHECK(cccr_ddr50(0x43, 0x04)); // SDIO 3.00, CCCR 3.00
-    CHECK(cccr_ddr50(0x43, 0x07));
-    CHECK(!cccr_ddr50(0x43, 0x03)); // SDR50 and SDR104 only
-    CHECK(!cccr_ddr50(0x32, 0x04)); // The UHS register is reserved before CCCR 3.00.
-}
-
-void command_fields() {
-    uint32_t arg = 0;
-    CHECK(direct_arg(Direction::Write, 1, 0x1000a, 0x80, true, arg));
-    CHECK(arg == 0x9a001480);
-    CHECK(direct_arg(Direction::Read, 0, 0x110, 0xff, false, arg));
-    CHECK(arg == 0x00022000);
-    CHECK(!direct_arg(Direction::Read, 0, 0, 0, true, arg));
-    CHECK(!direct_arg(Direction::Read, 8, 0, 0, false, arg));
-    CHECK(!direct_arg(Direction::Write, 1, 0x20000, 0, false, arg));
-
-#ifndef PECTIN_RUST_WIFI
-    // The Rust CMD53 vectors and field sweep live in driver-wifi/src/tests.rs.
-    CHECK(extended_arg(Direction::Read, 1, 0x8000, AddressMode::Increment,
-                       TransferMode::Bytes, 4, 0, arg));
-    CHECK(arg == 0x15000004);
-    CHECK(extended_arg(Direction::Write, 2, 0x8000, AddressMode::Fixed,
-                       TransferMode::Blocks, 2, 512, arg));
-    CHECK(arg == 0xa9000002);
-    CHECK(extended_arg(Direction::Read, 2, 0, AddressMode::Fixed, TransferMode::Bytes, 512, 0, arg));
-    CHECK(arg == 0x20000000);
-    CHECK(extended_arg(Direction::Read, 1, kMaxAddress, AddressMode::Increment,
-                       TransferMode::Bytes, 1, 0, arg));
-    CHECK(!extended_arg(Direction::Read, 1, kMaxAddress, AddressMode::Increment,
-                        TransferMode::Bytes, 2, 0, arg));
-    CHECK(extended_arg(Direction::Read, 1, kMaxAddress, AddressMode::Fixed,
-                       TransferMode::Blocks, 511, 512, arg));
-    CHECK(!extended_arg(Direction::Read, 1, 0, AddressMode::Fixed, TransferMode::Blocks, 512, 512, arg));
-    CHECK(!extended_arg(Direction::Read, 1, 0, AddressMode::Fixed, TransferMode::Bytes, 0, 0, arg));
-    CHECK(!extended_arg(Direction::Read, 1, 0, AddressMode::Fixed, TransferMode::Blocks, 1, 0, arg));
-    CHECK(!extended_arg(Direction::Read, 1, 0, AddressMode::Fixed, TransferMode::Blocks, 1, 2049, arg));
-    CHECK(!extended_arg(Direction::Read, 9, 0, AddressMode::Fixed, TransferMode::Bytes, 2, 0, arg));
-
-    // Independent field extraction across both address modes and all legal functions.
-    for (unsigned fn = 0; fn <= 7; ++fn) {
-        for (unsigned count = 1; count <= 512; ++count) {
-            for (const auto mode : {AddressMode::Fixed, AddressMode::Increment}) {
-                const uint32_t addr = (fn << 10) | count;
-                CHECK(extended_arg(Direction::Write, fn, addr, mode, TransferMode::Bytes, count, 0, arg));
-                CHECK((arg >> 31) == 1 && ((arg >> 28) & 7) == fn && ((arg >> 27) & 1) == 0);
-                CHECK(((arg >> 26) & 1) == (mode == AddressMode::Increment));
-                CHECK(((arg >> 9) & kMaxAddress) == addr);
-                CHECK((arg & 511) == count % 512);
-            }
-        }
-    }
-#endif
-}
-
-#ifdef PECTIN_RUST_WIFI
-// Adapt the existing tuple reader to the host's CMD52 interface. Supply
-// its starting address through the three F0 pointer registers first.
-template <typename Reader>
-bool read_cis(Reader read, uint32_t start, unsigned function, CisInfo &out) {
-    struct Card {
-        Reader &read;
-        uint32_t pointer, start;
-        unsigned index;
-    } card{read, function * 0x100u + 9u, start, 0};
-    const Discovery probe{
-        &card,
-        [](void *context, uint32_t argument, uint32_t *response) noexcept {
-            auto &card = *static_cast<Card *>(context);
-            const uint32_t address = (argument >> 9) & kMaxAddress;
-            CHECK(argument == (address << 9));
-            if (card.index < 3) {
-                CHECK(address == card.pointer + card.index);
-                *response = (card.start >> (card.index++ * 8)) & 0xffu;
-                return true;
-            }
-            uint8_t byte = 0;
-            if (!card.read(address, byte)) return false;
-            *response = byte;
-            return true;
-        },
-        [](void *, const Transfer *, uint8_t *) noexcept -> bool { std::abort(); },
-    };
-    uint32_t address = UINT32_MAX;
-    const bool valid = pectin_wifi_cis(&probe, function, &address, &out);
-    CHECK(address == start);
-    return valid;
-}
-#endif
-
-template <size_t Size>
-bool parse_cis(const std::array<uint8_t, Size> &bytes, unsigned function, CisInfo &info) {
-    return read_cis([&](uint32_t address, uint8_t &out) {
-        --address;
-        if (address >= bytes.size()) return false;
-        out = bytes[address];
-        return true;
-    }, 1, function, info);
-}
-
-void cis_tuples() {
-    const std::array<uint8_t, 17> common{0, 0x81, 1, 42, 0x20, 4, 0xd0, 2, 0xbf, 0xa9,
-                                         0x22, 4, 0, 0x40, 0, 0x32, 0xff};
-    CisInfo info{};
-    CHECK(parse_cis(common, 0, info));
-    CHECK(info.has_identity && info.vendor == 0x02d0 && info.device == 0xa9bf && info.block_size == 64);
-
-    std::array<uint8_t, 45> function{0x22, 42, 1};
-    function[2 + 13] = 2;
-    function.back() = 0xff;
-    CHECK(parse_cis(function, 2, info));
-    CHECK(!info.has_identity && info.block_size == 512);
-
-    CHECK(parse_cis(std::array<uint8_t, 2>{0x81, 0xff}, 0, info));
-    CHECK(!info.has_identity && info.block_size == 0);
-    info.block_size = 75;
-    CHECK(!parse_cis(std::array<uint8_t, 4>{0x20, 4, 0, 0}, 0, info));
-    CHECK(info.block_size == 75);
-    CHECK(!parse_cis(std::array<uint8_t, 8>{0x22, 3, 0, 0x40, 0, 0xff}, 0, info));
-    CHECK(!parse_cis(std::array<uint8_t, 13>{0x20, 4, 0xd0, 2, 0xbf, 0xa9,
-                                            0x20, 4, 0xd0, 2, 0x45, 0x43, 0xff}, 2, info));
-    CHECK(!parse_cis(std::array<uint8_t, 1024>{}, 2, info));
-    CHECK(!read_cis([](uint32_t, uint8_t &b) { b = 0x22; return true; }, kMaxAddress, 0, info));
-}
-
-void cyw43455_identity() {
-    // MANFID and block limits reported on the live Pi 5. The common ID differs from F2.
-    const CisInfo common{0x02d0, 0xa9a6, 0, true};
-    const CisInfo function1{0x02d0, 0x4345, 64, true};
-    const CisInfo function2{0x02d0, 0x4345, 512, true};
-    CHECK(cyw43455_cis_matches(common, function1, function2));
-
-    auto other = function2;
-    other.device = 0xa9bf;
-    CHECK(cyw43455_cis_matches(common, function1, other));
-    other.device = 0xa9a6;
-    CHECK(!cyw43455_cis_matches(common, function1, other));
-    CHECK(!cyw43455_cis_matches(function2, function1, other));
-    other.has_identity = false;
-    CHECK(!cyw43455_cis_matches(common, function1, other));
-    CHECK(cyw43455_cis_matches(function2, function1, other));
-    other = function2;
-    other.vendor = 0x04b4;
-    CHECK(!cyw43455_cis_matches(common, function1, other));
-    other = function2;
-    other.block_size = 511;
-    CHECK(!cyw43455_cis_matches(common, function1, other));
-    auto short_function1 = function1;
-    short_function1.block_size = 63;
-    CHECK(!cyw43455_cis_matches(common, short_function1, function2));
-}
-
 void descriptor_and_crc() {
     const std::array<uint8_t, 12> payload{'1','2','3','4','5','6','7','8','9',0xfd,0xfe,0xff};
     CHECK(firmware_crc32([&](uint32_t off) { return load_le32(payload.data() + off); }, 9) == 0xcbf43926u);
@@ -521,83 +354,6 @@ void bluetooth_handoff() {
             CHECK(std::memcmp(copy.data(), original.data() + offset, size) == 0);
         }
     }
-}
-
-#ifdef PECTIN_RUST_WIFI
-// Reconstruct each EROM word address from the actual window writes and
-// four-byte CMD53, without consulting the driver's cached window.
-template <typename Reader>
-bool read_wlan_cores(Reader read, uint32_t erom, WlanCores &out) {
-    struct Card {
-        Reader &read;
-        uint32_t window, next;
-        unsigned index;
-    } card{read, 0, erom, 0};
-    const Discovery probe{
-        &card,
-        [](void *context, uint32_t arg, uint32_t *) noexcept {
-            auto &card = *static_cast<Card *>(context);
-            CHECK(card.index < 3);
-            CHECK((arg & ~0xffu) == (0x90000000u | ((0x1000au + card.index) << 9)));
-            card.window |= (arg & 0xffu) << (8u + 8u * card.index++);
-            return true;
-        },
-        [](void *context, const Transfer *plan, uint8_t *bytes) noexcept {
-            auto &card = *static_cast<Card *>(context);
-            CHECK(card.index == 3);
-            CHECK(plan->blocks == 1 && plan->block_size == 4 && plan->mode == 0x10);
-            const uint32_t offset = (plan->argument >> 9) & 0x7fffu;
-            CHECK(plan->argument == (0x14000004u | ((0x8000u | offset) << 9)));
-            const uint32_t address = card.window | offset;
-            CHECK(address == card.next);
-            card.next += 4;
-            uint32_t word = 0;
-            if (!card.read(address, word)) return false;
-            store_le32(bytes, word);
-            return true;
-        },
-    };
-    uint32_t window = UINT32_MAX;
-    return discover_cores(probe, window, erom, out);
-}
-#endif
-
-void backplane_rom() {
-    constexpr uint32_t erom = 0x18100000;
-    std::array<uint32_t, 18> rom{
-        0x00083e01, 0x0a000001, 3, 0x18002005, 0x181020c5, // CR4, master wrapper
-        0x00082901, 0x18000001, 0x18004005, 0x18104085,     // SDIO, slave wrapper
-        0x00081201, 0x15000001, 3, 0x18001005, 0x181010c5, // D11, master wrapper
-        0x1800503d, 0xf, 0x1000, 0xf,                       // skip 64-bit address and explicit size
-    };
-    WlanCores cores{};
-    auto read = [&](uint32_t address, uint32_t &word) {
-        const uint32_t index = (address - erom) / 4u;
-        if (index >= rom.size()) return false;
-        word = rom[index];
-        return true;
-    };
-    CHECK(read_wlan_cores(read, erom, cores));
-    CHECK(cores.arm_cr4.registers == 0x18002000 && cores.arm_cr4.wrapper == 0x18102000 &&
-          cores.arm_cr4.revision == 10);
-    CHECK(cores.sdio.registers == 0x18004000 && cores.sdio.wrapper == 0x18104000 && cores.sdio.revision == 24);
-
-    CHECK(cores.d11_count == 1 && cores.d11[0].wrapper == 0x18101000 && cores.d11[0].revision == 21);
-
-    CHECK(!read_wlan_cores(read, erom + 1, cores));
-    CHECK(!read_wlan_cores(read, kEnumerationLimit - 4, cores));
-    rom.back() = 0;
-    CHECK(!read_wlan_cores(read, erom, cores));
-    rom.back() = 0xf;
-    rom[1] = 5;
-    CHECK(!read_wlan_cores(read, erom, cores));
-    rom[1] = 0x0a000001;
-    rom[8] = 0x19004085;
-    CHECK(!read_wlan_cores(read, erom, cores));
-    CHECK(cores.sdio.wrapper == 0x18104000);
-    unsigned reads = 0;
-    CHECK(!read_wlan_cores([&](uint32_t, uint32_t &word) { ++reads; word = 0; return true; }, erom, cores));
-    CHECK(reads == kEromWordBudget);
 }
 
 void control_headers() {
@@ -792,13 +548,7 @@ void nvram(const char *path) {
 }  // namespace
 
 int main(int argc, char **argv) {
-    cmd5_ocr();
-    ddr50_support();
-    command_fields();
-    cis_tuples();
-    cyw43455_identity();
     descriptor_and_crc();
-    backplane_rom();
     bluetooth_handoff();
     control_headers();
     firmware_scan_frames();
@@ -811,5 +561,5 @@ int main(int argc, char **argv) {
     CHECK(argc >= 3);
     nvram(argv[1]);
     for (int i = 2; i < argc; ++i) board_mac(argv[i]);
-    std::puts("PASS: CMD5/52/53, DDR50 support, CIS bounds and identity, radio descriptors and CRC32, AI EROM, SDPCM/BCDC and BDC, firmware events and escan, FDT MAC, NVRAM, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
+    std::puts("PASS: radio descriptors and CRC32, SDPCM/BCDC and BDC, firmware events and escan, FDT MAC, NVRAM, WPA2 RSN, targeted join, EAPOL and CCMP key framing, SDPCM aggregate bounds and SAE firmware framing");
 }

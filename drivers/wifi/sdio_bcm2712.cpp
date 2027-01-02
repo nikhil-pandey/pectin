@@ -28,6 +28,9 @@ constexpr uint32_t kBufferWriteReady = 1u << 4;
 constexpr uint32_t kBufferReadReady = 1u << 5;
 constexpr uint32_t kCardInterrupt = 1u << 8;
 constexpr uint32_t kErrors = 0xffff8000u;
+constexpr uint32_t kR5ErrorMask = 0xcb00u;
+// CMD5 argument: the host accepts 1.8 V signaling (S18R). R4: the card asks to switch to it (S18A).
+constexpr uint32_t kSignal1v8 = 1u << 24;
 constexpr unsigned kRespShort = 2u | (1u << 3) | (1u << 4);
 constexpr unsigned kRespBusy = kRespShort | 1u;
 constexpr uint64_t kCommandTimeoutUs = 100000u;
@@ -136,14 +139,8 @@ bool Bcm2712Host::reset(unsigned mask) noexcept {
 
 bool Bcm2712Host::clock(uint32_t hz) noexcept {
     host_.wr32(kClock, 0);
-#ifdef PECTIN_RUST_WIFI
     const uint32_t settings = pectin_wifi_clock(base_clock_hz_, hz);
     if (!settings) return false;
-#else
-    const uint32_t divisor = base_clock_hz_ <= hz ? 0u : (base_clock_hz_ + 2u * hz - 1u) / (2u * hz);
-    if (divisor > 1023u) return false;
-    const uint32_t settings = (14u << 16) | ((divisor & 0xffu) << 8) | ((divisor & 0x300u) >> 2) | 1u;
-#endif
     host_.wr32(kClock, settings);
     const auto start = now_usec();
     while (now_usec() - start < kCommandTimeoutUs) {
@@ -200,7 +197,7 @@ bool Bcm2712Host::command(unsigned index, uint32_t argument, unsigned flags,
 
 bool Bcm2712Host::read(unsigned function, uint32_t address, uint8_t &value) noexcept {
     uint32_t arg = 0, r5 = 0;
-    if (!direct_arg(Direction::Read, function, address, 0, false, arg) ||
+    if (!pectin_wifi_direct(false, function, address, 0, false, &arg) ||
         !command(52, arg, kRespShort, r5)) return false;
     value = static_cast<uint8_t>(r5);
     return true;
@@ -208,7 +205,7 @@ bool Bcm2712Host::read(unsigned function, uint32_t address, uint8_t &value) noex
 
 bool Bcm2712Host::write(unsigned function, uint32_t address, uint8_t value) noexcept {
     uint32_t arg = 0, r5 = 0;
-    return direct_arg(Direction::Write, function, address, value, false, arg) &&
+    return pectin_wifi_direct(true, function, address, value, false, &arg) &&
            command(52, arg, kRespShort, r5);
 }
 
@@ -216,7 +213,6 @@ bool Bcm2712Host::transfer(Direction direction, unsigned function, uint32_t addr
                            AddressMode address_mode, TransferMode transfer_mode,
                            unsigned block_size, uint8_t *data, size_t size) noexcept {
     if (!data || size == 0) return false;
-#ifdef PECTIN_RUST_WIFI
     Transfer transfer{};
     if (!pectin_wifi_transfer(direction == Direction::Write, function, address, address_mode == AddressMode::Increment,
                               transfer_mode == TransferMode::Blocks, block_size, size, dma_ready_, &transfer)) return false;
@@ -230,23 +226,8 @@ bool Bcm2712Host::execute(Direction direction, const Transfer &transfer, uint8_t
     const uint16_t mode = transfer.mode;
     const bool use_dma = mode & 1u;
     uint32_t r5 = 0;
-#else
-    if (transfer_mode == TransferMode::Bytes) {
-        if (size > 512) return false;
-        block_size = static_cast<unsigned>(size);
-    }
-    if (block_size == 0 || size % block_size != 0 || size / block_size > 511) return false;
-    const unsigned blocks = static_cast<unsigned>(size / block_size);
-    const unsigned count = transfer_mode == TransferMode::Blocks ? blocks : block_size;
-    uint32_t arg = 0, r5 = 0;
-    if (!extended_arg(direction, function, address, address_mode, transfer_mode, count, block_size, arg)) return false;
-
-#endif
     host_.wr32(0x04, (blocks << 16) | block_size);
     const bool reading = direction == Direction::Read;
-#ifndef PECTIN_RUST_WIFI
-    const bool use_dma = dma_ready_ && size >= 64u && size <= kDmaBufBytes && (size & 3u) == 0u;
-#endif
     const uint16_t hc1 = host_.rd16(0x28);
     if (use_dma) {
         if (!reading) {
@@ -261,9 +242,6 @@ bool Bcm2712Host::execute(Direction direction, const Transfer &transfer, uint8_t
         host_.wr16(0x28, (hc1 & ~0x18u) | 0x18u); /* 64-bit ADMA2 */
         host_.wr32(kAdmaAddrLo, static_cast<uint32_t>(dma_desc_.phys));
         host_.wr32(kAdmaAddrHi, static_cast<uint32_t>(dma_desc_.phys >> 32));
-#ifndef PECTIN_RUST_WIFI
-        const uint16_t mode = 0x01u | (reading ? 0x10u : 0u) | (blocks > 1 ? 0x22u : 0u);
-#endif
         if (!command(53, arg, kRespShort | 0x20u, r5, mode)) return false;
         if (!wait_irq(kTransferDone, kCommandTimeoutUs)) {
             klog("[pectin:wifi] CMD53 ADMA2 timeout/error (size=%zu INT=%08x)\n", size, last_irq_);
@@ -277,9 +255,6 @@ bool Bcm2712Host::execute(Direction direction, const Transfer &transfer, uint8_t
     }
 
     host_.wr16(0x28, hc1 & ~0x18u);
-#ifndef PECTIN_RUST_WIFI
-    const uint16_t mode = (reading ? 0x10u : 0u) | (blocks > 1 ? 0x22u : 0u);
-#endif
     if (!command(53, arg, kRespShort | 0x20u, r5, mode)) return false;
     for (unsigned block = 0; block < blocks; ++block) {
         if (!wait_irq(reading ? kBufferReadReady : kBufferWriteReady, kCommandTimeoutUs)) {
@@ -303,7 +278,6 @@ bool Bcm2712Host::execute(Direction direction, const Transfer &transfer, uint8_t
     return false;
 }
 
-#ifdef PECTIN_RUST_WIFI
 Discovery Bcm2712Host::discovery() noexcept {
     return {
         this,
@@ -315,24 +289,12 @@ Discovery Bcm2712Host::discovery() noexcept {
         },
     };
 }
-#endif
 
 bool Bcm2712Host::cis(unsigned function, CisInfo &info) noexcept {
-#ifdef PECTIN_RUST_WIFI
     const auto probe = discovery();
     uint32_t address = 0xffffffffu; // Outside the 24-bit CIS pointer range.
     if (!pectin_wifi_cis(&probe, function, &address, &info)) {
         if (address == 0xffffffffu) return false;
-#else
-    uint32_t address = 0;
-    for (unsigned i = 0; i < 3; ++i) {
-        uint8_t byte = 0;
-        if (!read(0, 0x100u * function + 9u + i, byte)) return false;
-        address |= static_cast<uint32_t>(byte) << (8u * i);
-    }
-    if (!read_cis([this](uint32_t addr, uint8_t &value) { return read(0, addr, value); },
-                  address, function, info)) {
-#endif
         klog("[pectin:wifi] malformed/unreadable F%u CIS (address=%05x)\n", function, address);
         return false;
     }
@@ -428,13 +390,13 @@ bool Bcm2712Host::bring_up() noexcept {
 
     uint32_t response = 0;
     if (!command(0, 0, 0, response) || !command(5, 0, 2u, response)) return false;
-    const uint32_t voltage = cmd5_wlan_voltage(response);
+    const uint32_t voltage = pectin_wifi_cmd5_voltage(response);
     if (!voltage) {
         klog("[pectin:wifi] unexpected initial SDIO OCR=%08x\n", response);
         return false;
     }
     klog("[pectin:wifi] CMD5 initial R4=%08x (functions=%u voltage=%08x)\n",
-         response, cmd5_function_count(response), voltage);
+         response, pectin_wifi_cmd5_functions(response), voltage);
     const auto ocr_start = now_usec();
     do {
         if (!command(5, voltage | (use_uhs_ ? kSignal1v8 : 0u), 2u, response)) return false;
@@ -468,7 +430,7 @@ bool Bcm2712Host::bring_up() noexcept {
     // https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts
     uint8_t revision = 0, uhs = 0;
     if (!read(0, kCccrRevision, revision) || !read(0, kUhsSupport, uhs)) return false;
-    const bool ddr50 = use_uhs_ && cccr_ddr50(revision, uhs);
+    const bool ddr50 = use_uhs_ && pectin_wifi_ddr50(revision, uhs);
     if (!write(0, kBusInterface, (width & ~3u) | 2u) ||
         !write(0, kBusSpeed, (speed & ~0x0eu) | (ddr50 ? 4u << 1 : 1u << 1))) return false;
     host_.wr32(kClock, 0); // The timing mode may change only while the clock is off.
@@ -487,7 +449,7 @@ bool Bcm2712Host::bring_up() noexcept {
         klog("[pectin:wifi] F%u CIS (MANFID=%04x:%04x max_block=%u)\n", function,
              info[function].vendor, info[function].device, info[function].block_size);
     }
-    if (!cyw43455_cis_matches(info[0], info[1], info[2])) {
+    if (!pectin_wifi_matches_cis(&info[0], &info[1], &info[2])) {
         klog("[pectin:wifi] unexpected CYW43455 CIS identity or block sizes\n");
         return false;
     }

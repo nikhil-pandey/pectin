@@ -10,10 +10,11 @@ bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOO
     --features=asan --features=ubsan //tests/wifi:all //crates/driver-wifi:unit
 "$out/bazel-bin/crates/driver-wifi/unit"
 binaries="$out/bazel-bin/tests/wifi"
-for suite in native_wcl native_skywalk native_wpa2 link sdio_link; do
+for suite in native_wcl native_skywalk native_wpa2 link; do
     "$binaries/${suite}_cpp"
     "$binaries/${suite}_rust"
 done
+"$binaries/sdio_link_native"
 trees=()
 for dtb in "$firmware"/bcm2712*.dtb; do
     target="$out/$(basename "$dtb")"

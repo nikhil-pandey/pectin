@@ -1,14 +1,37 @@
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
-_SDIO = [
-    "//:drivers/wifi/sdio_protocol.hpp",
-]
-
-_HOST = _SDIO + [
+_HOST = [
     "host/platform.hpp",
     "host/vma2_kpi.hpp",
     "//:drivers/wifi/sdio_bcm2712.hpp",
+    "//crates/driver-wifi:native/backplane.hpp",
+    "//crates/driver-wifi:native/sdio.hpp",
 ]
+
+_COPTS = [
+    "-std=c++20",
+    "-UNDEBUG",
+    "-Idrivers/wifi",
+    "-Iplatform/bcm2712",
+    "-Icrates/driver-wifi/native",
+]
+
+_HOST_COPTS = _COPTS + [
+    "-iquote",
+    "tests/wifi/host",
+]
+
+cc_test(
+    name = "sdio_link_native",
+    size = "small",
+    srcs = [
+        "test_wifi_sdio_link.cpp",
+        "//:drivers/wifi/sdio_bcm2712.cpp",
+    ] + _HOST,
+    copts = _HOST_COPTS,
+    visibility = ["//crates/driver-wifi:__pkg__"],
+    deps = ["//crates/driver-wifi"],
+)
 
 _STATION = [
     "//:drivers/wifi/cyw43455_control.hpp",
@@ -36,19 +59,7 @@ _STATION_ADAPTERS = [
             ["//crates/driver-wifi:native/" + header for header in adapters] if implementation == "rust" else []
         ),
         args = ["--public-fixtures"] if suite == "sdio" else [],
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-            "-Icrates/driver-wifi/native",
-        ] + ([
-            "-iquote",
-            "tests/wifi/host",
-        ] if suite in [
-            "link",
-            "sdio_link",
-        ] else []),
+        copts = _HOST_COPTS if suite == "link" else _COPTS,
         local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else ["PECTIN_CPP_REFERENCE"],
         visibility = ["//crates/driver-wifi:__pkg__"],
         # Native WPA2 includes the station headers but calls no Rust driver entries.
@@ -61,16 +72,12 @@ _STATION_ADAPTERS = [
         (
             "link",
             _HOST + _STATION + [
-                "//:drivers/wifi/cyw43455_backplane.hpp",
                 "//:drivers/wifi/cyw43455_firmware.hpp",
                 "//:drivers/wifi/cyw43455_link.cpp",
                 "//:drivers/wifi/cyw43455_link.hpp",
                 "//:drivers/wifi/sdio_bcm2712_dat1.hpp",
             ],
-            _STATION_ADAPTERS + [
-                "sdio.hpp",
-                "backplane.hpp",
-            ],
+            _STATION_ADAPTERS,
         ),
         (
             "native_skywalk",
@@ -108,23 +115,15 @@ _STATION_ADAPTERS = [
         ),
         (
             "sdio",
-            _SDIO + _STATION + [
-                "//:drivers/wifi/cyw43455_backplane.hpp",
+            _STATION + [
                 "//:drivers/wifi/cyw43455_nvram.hpp",
                 "//:drivers/wifi/wifi_board_fdt.hpp",
                 "//:drivers/wifi/wifi_io80211_26b131.hpp",
             ],
             _STATION_ADAPTERS + [
-                "backplane.hpp",
                 "board.hpp",
                 "reports.hpp",
-                "sdio.hpp",
             ],
-        ),
-        (
-            "sdio_link",
-            _HOST + ["//:drivers/wifi/sdio_bcm2712.cpp"],
-            ["sdio.hpp"],
         ),
     ]
     for implementation in [
