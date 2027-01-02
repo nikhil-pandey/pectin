@@ -332,6 +332,7 @@ unsafe fn begin(kind: u32, object: *mut c_void, bytes: usize) -> *mut c_void {
     PENDING_END.store(end, Relaxed);
     op.wrapping_add(1).cast()
 }
+
 /// # Safety
 /// Relinquish payload access and finish the current thread's successful reservation.
 unsafe fn end(signal: bool) {
@@ -344,6 +345,7 @@ unsafe fn end(signal: bool) {
         wake();
     }
 }
+
 fn lock() {
     if !on_worker() {
         LOOKING.fetch_add(1, SeqCst);
@@ -354,6 +356,7 @@ fn lock() {
         LOOKING.fetch_sub(1, SeqCst);
     }
 }
+
 /// # Safety
 /// The caller must hold the state lock.
 unsafe fn unlock() {

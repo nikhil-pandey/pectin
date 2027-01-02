@@ -34,11 +34,12 @@ fn sleep(microseconds: u64) {
     thread::sleep(Duration::from_micros(microseconds));
 }
 
-fn with_state(f: impl FnOnce()) {
+fn with_state<T>(f: impl FnOnce() -> T) -> T {
     lock();
-    f();
+    let result = f();
     // SAFETY: This thread just took the lock, or already owns it on the worker.
     unsafe { unlock() };
+    result
 }
 
 /// # Safety
@@ -172,7 +173,7 @@ impl Stream {
         for value in 1..=EACH {
             self.number(who, value);
             if value % 5000 == 0 {
-                with_state(|| assert_eq!(STATE.load(Relaxed), 0));
+                assert_eq!(with_state(|| STATE.load(Relaxed)), 0);
             }
             if value % 9000 == 0 {
                 sleep(2000);
