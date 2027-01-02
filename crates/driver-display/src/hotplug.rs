@@ -3,6 +3,20 @@ use crate::modes::Mode;
 
 pub mod watch;
 
+// Firmware display indices are compacted. Only GET_DISPLAY_ID identifies
+// which HDMI connector the firmware selected.
+pub fn port_for_display_id(id: u32) -> i32 {
+    match id {
+        2 => 0,
+        7 => 1,
+        _ => -1,
+    }
+}
+
+pub fn connected_at_boot(scanout: bool, mode: u32) -> bool {
+    scanout || mode == 0 || mode == 2
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Identity {
@@ -46,6 +60,7 @@ impl PartialEq for Identity {
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum State {
     Absent,
     NoScanout,
@@ -54,6 +69,7 @@ pub enum State {
 
 #[repr(u8)]
 #[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub enum Event {
     None,
     Connect,
@@ -73,6 +89,8 @@ pub struct Monitor {
     pub since_retry_ms: u32,
 }
 
+// An LT6911UXC can answer once while restarting. Require a second
+// matching response and tolerate two missed polls on a connected display.
 const CONFIRM: u32 = 2;
 const REMOVE: u32 = 3;
 const RETRY_MS: u32 = 5000;

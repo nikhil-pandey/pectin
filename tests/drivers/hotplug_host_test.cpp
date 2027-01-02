@@ -1,15 +1,13 @@
-// Host tests for display_hotplug.hpp (HDMI presence state machine, scanout mode choice and the
-// IOMobileFramebuffer notification table). Run via run_hotplug_tests.sh. Not part of the kext.
+// Native hot-plug checks for boot pixels, firmware descriptors, monitor and mode
+// records, and IOMobileFramebuffer notification rights. See run_hotplug_tests.sh.
 #include <stdio.h>
 #include <vector>
 #include <string.h>
 
 #include "display_hotplug.hpp"
 #include "display_firmware_scanout.hpp"
-#ifdef PECTIN_RUST_DISPLAY
 // Check the monitor record and DDC callback layouts against vc_mailbox.hpp.
 #include "../../crates/driver-display/native/edid_modes.hpp"
-#endif
 
 using namespace pectin::display::hotplug;
 
@@ -40,14 +38,7 @@ static EdidId id_of(uint16_t product, uint32_t serial, uint32_t port = 0u) {
 static const EdidId kNone{};
 
 static Event probe(Monitor &m, bool ok, const EdidId &id = kNone) {
-    return m.on_probe(ok, id, m.poll_interval_ms());
-}
-
-static void test_boot_display_id() {
-    CHECK("firmware display ID 2 identifies HDMI0", hdmi_port_for_display_id(2u) == 0);
-    CHECK("firmware display ID 7 identifies HDMI1", hdmi_port_for_display_id(7u) == 1);
-    CHECK("firmware display indices are not HDMI IDs", hdmi_port_for_display_id(0u) < 0 &&
-          hdmi_port_for_display_id(1u) < 0);
+    return m.on_probe(ok, id, pectin_display_schedule(&m).interval_ms);
 }
 
 static void test_boot_frame() {
@@ -134,104 +125,26 @@ static void test_edid_id() {
     uint8_t h[32];
     make_head(h, 0x1234, 7);
     EdidId a = edid_id_from(h, 0u);
-    CHECK("edid header accepted", edid_header_ok(h) && a.valid);
+    CHECK("edid header accepted", a.valid);
     CHECK("identity = bytes 8..17", a.b[0] == 0x30 && a.b[2] == 0x34 && a.b[3] == 0x12 && a.b[4] == 7);
     h[0] = 0x01;
     CHECK("bad header -> invalid identity", !edid_id_from(h, 0u).valid);
     CHECK("null -> invalid identity", !edid_id_from(nullptr, 0u).valid);
-    CHECK("same id", same_id(id_of(1, 2), id_of(1, 2)));
-    CHECK("other serial differs", !same_id(id_of(1, 2), id_of(1, 3)));
-    CHECK("invalid ids equal", same_id(kNone, kNone));
-    CHECK("valid != invalid", !same_id(id_of(1, 2), kNone));
 }
 
-/* Failing warm reboot: firmware found no display, kext on the RAM fallback, monitor comes later. */
-static void test_headless_boot_then_monitor() {
-    CHECK("RAM console starts offline", !connected_at_boot(false, 1u));
-    CHECK("disabled detection keeps boot display", connected_at_boot(false, 0u));
-    CHECK("forced connection at startup", connected_at_boot(false, 2u));
-    Monitor m;
-    m.boot(false, false, kNone);
-    CHECK("headless boot -> absent", m.state == State::kAbsent);
-    CHECK("absent polls every 1 s", m.poll_interval_ms() == 1000u);
-    CHECK("silence stays quiet", probe(m, false) == Event::kNone && probe(m, false) == Event::kNone);
-    const EdidId kvm = id_of(0x6911, 1);
-    CHECK("first answer not yet a monitor", probe(m, true, kvm) == Event::kNone);
-    CHECK("second answer -> connect", probe(m, true, kvm) == Event::kConnect);
-    m.connected(kvm);
-    CHECK("connected, DDC seen", m.state == State::kConnected && m.ddc_seen);
-    CHECK("connected polls every 2 s", m.poll_interval_ms() == 2000u);
-    CHECK("steady monitor quiet", probe(m, true, kvm) == Event::kNone && probe(m, true, kvm) == Event::kNone);
-}
-
-/* Flicker: the LT6911UXC answers once while restarting. */
-static void test_single_answer_is_ignored() {
-    Monitor m;
-    m.boot(false, false, kNone);
-    const EdidId kvm = id_of(0x6911, 1);
-    CHECK("flicker answer ignored", probe(m, true, kvm) == Event::kNone);
-    CHECK("then silent", probe(m, false) == Event::kNone);
-    CHECK("answer again restarts count", probe(m, true, kvm) == Event::kNone);
-    CHECK("two in a row connect", probe(m, true, kvm) == Event::kConnect);
-}
-
-/* Two different monitors answering alternately never confirm. */
-static void test_alternating_ids_do_not_confirm() {
-    Monitor m;
-    m.boot(false, false, kNone);
-    const EdidId a = id_of(1, 1), b = id_of(2, 2);
-    CHECK("a", probe(m, true, a) == Event::kNone);
-    CHECK("b resets", probe(m, true, b) == Event::kNone);
-    CHECK("a resets", probe(m, true, a) == Event::kNone);
-    CHECK("a confirms", probe(m, true, a) == Event::kConnect);
-}
-
-static void test_unplug_and_replug() {
-    Monitor m;
-    const EdidId kvm = id_of(0x6911, 1);
-    m.boot(true, true, kvm);
-    CHECK("good boot -> connected", m.state == State::kConnected && m.ddc_seen);
-    CHECK("good boot steady", probe(m, true, kvm) == Event::kNone);
-    CHECK("1 miss tolerated", probe(m, false) == Event::kNone);
-    CHECK("answer resets misses", probe(m, true, kvm) == Event::kNone);
-    CHECK("miss 1", probe(m, false) == Event::kNone);
-    CHECK("miss 2", probe(m, false) == Event::kNone);
-    CHECK("miss 3 -> disconnect", probe(m, false) == Event::kDisconnect);
-    CHECK("now absent", m.state == State::kAbsent && !m.ddc_seen);
-    CHECK("absent stays quiet", probe(m, false) == Event::kNone);
-    CHECK("replug 1", probe(m, true, kvm) == Event::kNone);
-    CHECK("replug 2 -> connect", probe(m, true, kvm) == Event::kConnect);
-    m.connected(kvm);
-    CHECK("reconnected", m.state == State::kConnected);
-}
-
-/* Firmware drives a display whose DDC never answered at boot (no EDID): never reported removed. */
-static void test_firmware_display_without_ddc() {
-    CHECK("firmware scanout starts online without EDID", connected_at_boot(true, 1u));
-    Monitor m;
-    m.boot(true, false, kNone);
-    CHECK("fw display, no DDC -> connected", m.state == State::kConnected && !m.ddc_seen);
-    for (int i = 0; i < 10; ++i) {
-        if (probe(m, false) != Event::kNone) { CHECK("silence never disconnects", false); return; }
-    }
-    CHECK("silence never disconnects", m.state == State::kConnected);
-    const EdidId mon = id_of(0x5a5a, 9);
-    CHECK("first DDC answer pending", probe(m, true, mon) == Event::kNone);
-    CHECK("first EDID -> changed", probe(m, true, mon) == Event::kChanged);
-    CHECK("changed only once", probe(m, true, mon) == Event::kNone);
-    m.connected(mon);
-    CHECK("then removable: miss", probe(m, false) == Event::kNone && probe(m, false) == Event::kNone);
-    CHECK("then removable: disconnect", probe(m, false) == Event::kDisconnect);
-}
-
+// Exercise the monitor record through boot, probe, failed read and report,
+// including the schedule returned by value for each connector.
 static void test_failed_first_edid() {
+    const auto awaiting = [](const Monitor &m) {
+        return pectin_display_schedule(&m, nullptr, false, 0, true).count == 1u;
+    };
     for (uint32_t port = 0; port < 2; ++port) {
         const auto mon = id_of(123, 456, port);
         const auto replacement = id_of(123, 457, port);
         Monitor m;
         m.boot(true, false, kNone);
         for (unsigned attempt = 0; attempt < 3; ++attempt) {
-            CHECK("known boot port remains selected", m.awaiting_first_edid());
+            CHECK("known boot port remains selected", awaiting(m));
             CHECK("one answer cannot retrigger a full read", probe(m, true, mon) == Event::kNone);
             CHECK("two answers retry the full read", probe(m, true, mon) == Event::kChanged);
             m.first_edid_failed();
@@ -242,7 +155,7 @@ static void test_failed_first_edid() {
         CHECK("a different identity restarts confirmation", probe(m, true, replacement) == Event::kNone);
         CHECK("the replacement can succeed", probe(m, true, replacement) == Event::kChanged);
         m.connected(replacement);
-        CHECK("no more full reads after success", !m.awaiting_first_edid() &&
+        CHECK("no more full reads after success", !awaiting(m) &&
               probe(m, true, replacement) == Event::kNone);
 
         m.boot(true, false, kNone);
@@ -250,105 +163,10 @@ static void test_failed_first_edid() {
         CHECK("second boot confirmed", probe(m, true, mon) == Event::kChanged);
         m.first_edid_failed();
         CHECK("two misses keep scanout", probe(m, false) == Event::kNone && probe(m, false) == Event::kNone);
-        CHECK("third miss disconnects", probe(m, false) == Event::kDisconnect && !m.awaiting_first_edid());
+        CHECK("third miss disconnects", probe(m, false) == Event::kDisconnect && !awaiting(m));
         CHECK("can reconnect on other port", probe(m, true, id_of(123, 456, port ^ 1)) == Event::kNone &&
               probe(m, true, id_of(123, 456, port ^ 1)) == Event::kConnect);
     }
-}
-
-static void test_monitor_swap() {
-    Monitor m;
-    const EdidId a = id_of(1, 1), b = id_of(2, 2);
-    m.boot(true, true, a);
-    CHECK("swap: new id once pending", probe(m, true, b) == Event::kNone);
-    CHECK("swap: confirmed -> changed", probe(m, true, b) == Event::kChanged);
-    CHECK("swap: no second changed before the outcome", probe(m, true, b) == Event::kNone);
-    m.connected(b);
-    CHECK("swap: settled", probe(m, true, b) == Event::kNone);
-}
-
-static void test_monitor_port_change() {
-    Monitor m;
-    const EdidId hdmi0 = id_of(1, 1, 0), hdmi1 = id_of(1, 1, 1);
-    m.boot(true, true, hdmi0);
-    CHECK("same EDID on HDMI1 waits for confirmation", probe(m, true, hdmi1) == Event::kNone);
-    CHECK("same EDID on HDMI1 changes the active port", probe(m, true, hdmi1) == Event::kChanged);
-    m.connected(hdmi1);
-    CHECK("HDMI1 remains connected", probe(m, true, hdmi1) == Event::kNone);
-}
-
-/* The monitor on an add-on's card stands in for one on this port. */
-static void test_stand_in() {
-    uint8_t edid[128];
-    make_head(edid, 0x5b11, 7u);
-    // 2560x1440, as in bytes 54 to 71 of a monitor's EDID
-    static const uint8_t timing[] = {0x56, 0x5e, 0x00, 0xa0, 0xa0, 0xa0, 0x29, 0x50};
-    memcpy(edid + 54, timing, sizeof timing);
-#ifndef PECTIN_RUST_DISPLAY
-    CHECK("width of the first timing", edid_width(edid) == 2560u);
-    CHECK("height of the first timing", edid_height(edid) == 1440u);
-#endif
-
-    const EdidId card = edid_id_from(edid, kStandInPorts), here = edid_id_from(edid, 0u);
-    Monitor m;
-    m.boot(false, false, kNone);
-    CHECK("no monitor is no stand-in", !m.stand_in());
-    CHECK("stand-in seen once", probe(m, true, card) == Event::kNone);
-    CHECK("stand-in connects", probe(m, true, card) == Event::kConnect);
-    m.connected(card);
-    CHECK("the card's monitor stands in", m.stand_in());
-    CHECK("it stays", probe(m, true, card) == Event::kNone);
-    make_head(edid, 0x5b11, 8u);
-    const EdidId resized = edid_id_from(edid, kStandInPorts);
-    CHECK("another identity, seen once", probe(m, true, resized) == Event::kNone);
-    CHECK("another identity is another size", probe(m, true, resized) == Event::kChanged);
-    m.connected(card);
-    CHECK("the same monitor on the Pi's port, seen once", probe(m, true, here) == Event::kNone);
-    CHECK("the same monitor on the Pi's port is another one", probe(m, true, here) == Event::kChanged);
-    m.connected(here);
-    CHECK("a real monitor is no stand-in", !m.stand_in());
-    CHECK("one missed answer keeps the real one", probe(m, true, card) == Event::kNone &&
-          probe(m, true, here) == Event::kNone && !m.stand_in());
-    m.connected(card);
-    for (unsigned i = 1; i < Monitor::kRemoveConfirm; ++i) (void)probe(m, false);
-    CHECK("gone with the add-on", probe(m, false) == Event::kDisconnect && !m.stand_in());
-}
-
-/* Monitor answers but the firmware gives no framebuffer: retries every 5 s. */
-static void test_no_scanout_retry() {
-    Monitor m;
-    const EdidId a = id_of(1, 1);
-    m.boot(false, false, kNone);
-    probe(m, true, a);
-    CHECK("connect", probe(m, true, a) == Event::kConnect);
-    m.scanout_failed(a);
-    CHECK("no-scanout state", m.state == State::kNoScanout);
-    CHECK("no-scanout polls 1 s", m.poll_interval_ms() == 1000u);
-    int retries = 0, none = 0;
-    for (int i = 0; i < 10; ++i) {
-        Event e = probe(m, true, a);
-        if (e == Event::kRetry) ++retries; else if (e == Event::kNone) ++none;
-    }
-    CHECK("retry every 5 polls of 1 s", retries == 2 && none == 8);
-    const EdidId b = id_of(2, 2);
-    probe(m, true, b);
-    CHECK("other monitor in no-scanout -> connect", probe(m, true, b) == Event::kConnect);
-    m.scanout_failed(b);
-    CHECK("leaves: miss 1", probe(m, false) == Event::kNone);
-    CHECK("leaves: miss 2", probe(m, false) == Event::kNone);
-    CHECK("leaves: miss 3 (no event, macOS never saw it)", probe(m, false) == Event::kNone);
-    CHECK("back to absent", m.state == State::kAbsent);
-}
-
-/* Boot: monitor answered DDC but the firmware made no framebuffer (EDID read, RAM fallback). */
-static void test_boot_edid_but_no_fb() {
-    Monitor m;
-    const EdidId a = id_of(1, 1);
-    m.boot(false, true, a);
-    CHECK("boot edid, no fb -> no-scanout", m.state == State::kNoScanout);
-    int r = 0;
-    for (int i = 0; i < 5; ++i) r += probe(m, true, a) == Event::kRetry;
-    CHECK("first retry after 5 s", r == 1);
 }
 
 static void test_modes() {
@@ -363,11 +181,6 @@ static void test_modes() {
     CHECK("no EDID mode: 1080p, 768", n == 2);
     n = scanout_candidates(1024, 768, 1024, 768, c);
     CHECK("duplicates dropped", n == 2 && c[0].w == 1024 && c[1].w == 1920);
-#ifndef PECTIN_RUST_DISPLAY
-    CHECK("RAM fallback always needs scanout", needs_new_scanout(false, 1920, 1080, {1920, 1080}));
-    CHECK("firmware fb of right size kept", !needs_new_scanout(true, 1920, 1080, {1920, 1080}));
-    CHECK("firmware fb of other size replaced", needs_new_scanout(true, 1024, 768, {1920, 1080}));
-#endif
 }
 
 struct FakePort { int id; };
@@ -429,32 +242,14 @@ static void test_notify_table() {
     CHECK("null client rejected", t.register_port(nullptr, 0, &p1, rel) == kRetBadArgument);
 }
 
-static void test_frame_ticks() {
-    CHECK("144 Hz on a display that prefers 60 Hz", frame_ticks(54000000u, 144000u, 60000u) == 375000u);
-    CHECK("the firmware's mode is the preferred one", frame_ticks(54000000u, 0u, 60000u) == 900000u);
-    CHECK("60 Hz when nothing is known", frame_ticks(54000000u, 0u, 0u) == 900000u);
-}
-
 int main() {
-    test_boot_display_id();
     test_boot_frame();
     test_firmware_scanouts();
     test_native_display_swap();
     test_edid_id();
-    test_headless_boot_then_monitor();
-    test_single_answer_is_ignored();
-    test_alternating_ids_do_not_confirm();
-    test_unplug_and_replug();
-    test_firmware_display_without_ddc();
     test_failed_first_edid();
-    test_monitor_swap();
-    test_monitor_port_change();
-    test_stand_in();
-    test_no_scanout_retry();
-    test_boot_edid_but_no_fb();
     test_modes();
     test_notify_table();
-    test_frame_ticks();
     printf("failures: %d\n", g_fail);
     return g_fail;
 }

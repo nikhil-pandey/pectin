@@ -2,6 +2,7 @@
 
 mod ddc;
 mod edid;
+mod hotplug;
 
 use crate::hotplug::{Identity, candidates, frame_ticks};
 use crate::link::{Axis, Request, Storage, raster};
@@ -187,19 +188,18 @@ fn mode_storage() {
     assert!(fits(ADDRESS, 7680, 0x600));
 }
 
+// The identity consumes the first 18 bytes of make_head in hotplug_host_test.cpp.
+fn head(product: u16, serial: u32) -> [u8; 18] {
+    let mut bytes = [
+        0, 255, 255, 255, 255, 255, 255, 0, 0x30, 0xe4, 0, 0, 0, 0, 0, 0, 10, 34,
+    ];
+    bytes[10..12].copy_from_slice(&product.to_le_bytes());
+    bytes[12..16].copy_from_slice(&serial.to_le_bytes());
+    bytes
+}
+
 #[test]
 fn edid_id() {
-    use crate::hotplug::Identity;
-
-    // The identity consumes the first 18 bytes of make_head in hotplug_host_test.cpp.
-    let head = |product: u16, serial: u32| {
-        let mut bytes = [
-            0, 255, 255, 255, 255, 255, 255, 0, 0x30, 0xe4, 0, 0, 0, 0, 0, 0, 10, 34,
-        ];
-        bytes[10..12].copy_from_slice(&product.to_le_bytes());
-        bytes[12..16].copy_from_slice(&serial.to_le_bytes());
-        bytes
-    };
     let mut bytes = head(0x1234, 7);
     let id = Identity::read(Some(&bytes), 0);
     assert!(id.valid);

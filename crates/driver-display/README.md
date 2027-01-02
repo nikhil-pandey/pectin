@@ -12,10 +12,16 @@ rejected transfers and independent poll and time limits from `tests/drivers/moni
 DisplayID versions, all 2,048 malformed length, tag and version combinations, and the HDMI Forum count override.
 It also checks the CTA metadata and the scan setting in IOAV word 19 from the HDR and scanout workloads.
 
+The [hot-plug cases](src/tests/hotplug.rs) cover delayed detection, interrupted probes, monitor and port changes,
+failed first EDID reads, add-on displays, unplugging and framebuffer retries. They use the monitor's own poll
+interval and check the expected events and retry counts. The [native fixture](../../tests/drivers/hotplug_host_test.cpp)
+checks boot image copies, firmware framebuffer descriptors, native swaps, mode and EDID records, and notification
+rights. It also repeats the failed-read sequence on both connectors through the native monitor interface.
+
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
 from `tests/drivers/hdr_test.cpp` at the same revision. The [scanout fixture](../../tests/drivers/scanout_host_test.cpp)
 still checks native input lengths, null buffers, wire offsets, unchanged outputs on rejection and volatile uploads
-against the Rust driver. The [hot-plug fixture](../../tests/drivers/hotplug_host_test.cpp) compiles the
+against the Rust driver. The native hot-plug fixture compiles the
 [EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The native scanout and KMS
 comparisons still use the cursor conversion and packet builder in [hdr.hpp](../../drivers/display/hdr.hpp).
 

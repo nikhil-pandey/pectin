@@ -152,17 +152,13 @@ const _: () = {
 // SAFETY: Only the firmware's output ID crosses the interface.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_port(id: u32) -> i32 {
-    match id {
-        2 => 0,
-        7 => 1,
-        _ => -1,
-    }
+    hotplug::port_for_display_id(id)
 }
 
 // SAFETY: The caller copies the scanout and boot flags.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_connected_at_boot(scanout: bool, mode: u32) -> bool {
-    scanout || mode == 0 || mode == 2
+    hotplug::connected_at_boot(scanout, mode)
 }
 
 // SAFETY: The native caller lends at least the first 18 EDID bytes or null.
