@@ -39,10 +39,9 @@ const _: () = {
 };
 
 // SAFETY: The AIR adapter checks the builder and texture record offsets.
-// V3D and the compiler expose the two packed fields via their native headers.
+// V3D exposes the packed shader stage through its native header.
 unsafe extern "C" {
     pub(crate) fn pectin_nir_stage(shader: Ptr) -> i32;
-    fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
     pub(crate) safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_builder_at:
@@ -367,7 +366,7 @@ impl<'a> Builder<'a> {
                     0
                 },
                 // SAFETY: This texture has not been replaced.
-                component: unsafe { pectin_sample_component(tex.0) },
+                component: unsafe { (*tex.0).component() },
                 offset_channels: offset.map_or(0, |def| def.shape().0),
                 // SAFETY: The borrowed shader retains the packed stage tag.
                 fragment: unsafe { pectin_nir_stage(self.shader_ptr()) == 4 },

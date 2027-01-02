@@ -1,4 +1,4 @@
-/* Mesa's inline builders, generated opcodes and packed shader fields for AIR. */
+/* Mesa's inline addresses, generated opcodes, layout checks and NIR_PASS hooks for AIR. */
 #include "air2nir.h"
 #include "util/half_float.h"
 #include "compiler/nir/nir_builder.h"
@@ -368,50 +368,18 @@ __typeof__(&exec_list_push_tail) const pectin_air_append = exec_list_push_tail;
 __typeof__(&glsl_vector_type) const pectin_air_vector_type = glsl_vector_type;
 __typeof__(&_mesa_float_to_half) const pectin_air_inline_half = _mesa_float_to_half;
 
-/* The generated load carries designated indices. The remaining setters
- * operate on bitfields in Mesa's shader and variable records. */
-nir_def *
-pectin_air_fetch_channel(nir_builder *b, nir_def *location, uint32_t component)
-{
-   return nir_load_tlb_color_brcm(b, 1, 32, location, .base = 0, .component = component);
-}
-
-void
-pectin_air_sample_shading(nir_builder *b, bool enabled)
-{
-   b->shader->info.fs.uses_sample_shading = enabled;
-}
-
-void
-pectin_air_shared_layout(nir_builder *b)
-{
-   b->shader->info.shared_memory_explicit_layout = true;
-}
-
-void
-pectin_air_input_fields(nir_variable *var, uint32_t location, uint32_t interpolation,
-                        bool centroid, bool sample)
-{
-   var->data.location = location;
-   if (interpolation != INTERP_MODE_NONE)
-      var->data.interpolation = interpolation;
-   var->data.centroid = centroid;
-   var->data.sample = sample;
-}
-
-void
-pectin_air_output_fields(nir_builder *b, nir_variable *var, uint32_t location,
-                         bool second_source, uint32_t clip_width, bool depth)
-{
-   var->data.location = location;
-   var->data.index = second_source;
-   if (clip_width) {
-      var->data.compact = true;
-      b->shader->info.clip_distance_array_size = clip_width;
-   }
-   if (depth)
-      b->shader->info.fs.depth_layout = FRAG_DEPTH_LAYOUT_ANY;
-}
+/* Clang packs these bitfields between addressable members. Guard both
+ * sides here and recheck individual masks when updating Mesa. */
+_Static_assert(offsetof(nir_variable, data) == 32 && _Alignof(nir_variable) == 8 &&
+               offsetof(nir_variable, data.resource_type) == 52 &&
+               offsetof(nir_variable, data.index) == 60 && sizeof(((nir_variable *)0)->data.index) == 4 &&
+               offsetof(nir_variable, data.location) == 68 && sizeof(((nir_variable *)0)->data.location) == 4,
+               "AIR interface variable prefix");
+_Static_assert(offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
+               sizeof(((nir_shader *)0)->info.inlinable_uniform_dw_offsets) == 8 &&
+               offsetof(nir_shader, info.bit_sizes_float) == 402 && offsetof(nir_shader, info.bit_sizes_int) == 403 &&
+               offsetof(nir_shader, info.fs) == 416 && offsetof(nir_shader, info.fs.advanced_blend_modes) == 420 &&
+               FRAG_DEPTH_LAYOUT_ANY == 1, "AIR shader flags");
 
 /* Resolved scalar and swizzle queries in nir/offset.rs. */
 _Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
@@ -445,12 +413,10 @@ _Static_assert(sizeof(nir_tex_instr) == 136 && _Alignof(nir_tex_instr) == 8 &&
                offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, num_srcs) == 80 &&
                offsetof(nir_tex_instr, coord_components) == 84 &&
                offsetof(nir_tex_instr, is_array) == 88 && offsetof(nir_tex_instr, is_shadow) == 89 &&
+               offsetof(nir_tex_instr, is_sparse) == 91 && offsetof(nir_tex_instr, tg4_offsets) == 93 &&
                offsetof(nir_tex_instr, texture_index) == 112 && offsetof(nir_tex_instr, sampler_index) == 120 &&
                offsetof(nir_tex_instr, backend_flags) == 128,
                "AIR texture instruction");
-
-/* The component selector occupies a two-bit field. */
-void pectin_air_texture_component(nir_tex_instr *texture, uint32_t component) { texture->component = component; }
 
 typedef struct _nir_image_store_indices image_indices;
 _Static_assert(sizeof(image_indices) == 28 && _Alignof(image_indices) == 4 &&
@@ -475,8 +441,6 @@ _Static_assert(GLSL_SAMPLER_DIM_SUBPASS == 9 &&
                PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16_FLOAT == 54 &&
                PIPE_FORMAT_R16G16B16_FLOAT == 55 && PIPE_FORMAT_R16G16B16A16_FLOAT == 56,
                "AIR image formats");
-
-void pectin_nir_writes_memory(nir_builder *b) { b->shader->info.writes_memory = true; }
 
 /* Pass numbers match Pass in nir/passes.rs. */
 bool
@@ -539,6 +503,9 @@ _Static_assert(AIR_RECORD(store_ssbo, 24) && AIR_FIELD(store_ssbo, write_mask, 4
                AIR_ALIGNED(store_shared, 16) && AIR_RECORD(store_global_2x32, 20) &&
                AIR_FIELD(store_global_2x32, write_mask, 4) && AIR_FIELD(store_global_2x32, access, 8) &&
                AIR_ALIGNED(store_global_2x32, 12), "AIR memory stores");
+_Static_assert(AIR_RECORD(load_tlb_color_brcm, 12) && AIR_FIELD(load_tlb_color_brcm, base, 4) &&
+               AIR_FIELD(load_tlb_color_brcm, component, 8), "AIR tile-buffer channel");
+AIR_INTRINSIC(load_tlb_color_brcm);
 AIR_INTRINSIC(load_ubo);
 AIR_INTRINSIC(load_ssbo);
 AIR_INTRINSIC(load_shared);

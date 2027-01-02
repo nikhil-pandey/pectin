@@ -100,17 +100,11 @@ impl<'a> Calls<'a> {
 unsafe extern "C" {
     safe static pectin_air_inline_demote:
         unsafe extern "C" fn(Builder<'_>) -> *mut core::ffi::c_void;
-    fn pectin_nir_writes_memory(b: Builder<'_>);
 }
 
 impl Builder<'_> {
     pub(crate) fn demote(self) {
         // SAFETY: The insertion cursor belongs to this builder.
         unsafe { pectin_air_inline_demote(self) };
-    }
-
-    pub(crate) fn writes_memory(self) {
-        // SAFETY: The adapter sets only the shader info bitfield.
-        unsafe { pectin_nir_writes_memory(self) };
     }
 }

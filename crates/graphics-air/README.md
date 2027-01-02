@@ -91,7 +91,9 @@ of [pectin-gpu-test](../tools-gpu-test/README.md).
    helpers for interpolation, clip distances and private array stores. Keep Mesa's default
    interpolation for vertex attributes and point coordinates. Fetch all four tile-buffer channels before taking
    the requested prefix. Publish completed bindings and [shader metadata](src/nir/interface.rs) even when a
-   later argument fails.
+   later argument fails. When changing Mesa, compare Clang record layouts for the packed variable,
+   shader and texture flags on both architectures. Header assertions check the surrounding fields because
+   C does not permit taking a bitfield's offset.
 2. [Control flow](src/llvm/ir/flow.rs) walks reachable blocks and places incoming phi stores at their
    predecessors. Rust maps the first reachable block to Mesa's entry and appends the rest in order. The
    [phi lists](src/air2nir/flow.rs) and aggregate members borrow [temporary storage](src/storage.rs) for one

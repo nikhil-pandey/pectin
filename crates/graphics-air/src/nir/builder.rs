@@ -36,6 +36,15 @@ pub(super) struct ShaderPrefix {
     pub(super) shared_size: u32,
     _sizes: [MaybeUninit<u8>; 8],
     workgroup: [u16; 3],
+    _subgroups_and_uniforms: [MaybeUninit<u8>; 18],
+    clip_and_uniforms: u8,
+    _bit_sizes: [MaybeUninit<u8>; 4],
+    memory_flags: u8,
+    shared_flags: u8,
+    _pipeline: [MaybeUninit<u8>; 10],
+    sample_flags: u8,
+    _interlock: MaybeUninit<u8>,
+    depth_flags: u8,
 }
 
 // The node is the first member of both a block and an implementation.
@@ -74,11 +83,16 @@ const _: () = {
     assert!(size_of::<Options>() == 336 && align_of::<Options>() == 8);
     assert!(offset_of!(Options, max_unroll_iterations) == 176);
     assert!(offset_of!(ShaderPrefix, options) == 40);
-    assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
+    assert!(size_of::<ShaderPrefix>() == 424 && align_of::<ShaderPrefix>() == 8);
     assert!(offset_of!(ShaderPrefix, stage) == 112);
     assert!(offset_of!(ShaderPrefix, shared_size) == 364);
     assert!(offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
+    assert!(offset_of!(ShaderPrefix, clip_and_uniforms) == 400);
+    assert!(offset_of!(ShaderPrefix, memory_flags) == 405);
+    assert!(offset_of!(ShaderPrefix, shared_flags) == 406);
+    assert!(offset_of!(ShaderPrefix, sample_flags) == 417);
+    assert!(offset_of!(ShaderPrefix, depth_flags) == 419);
     assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
     assert!(offset_of!(Node, kind) == 16 && offset_of!(Node, parent) == 24);
     assert!(offset_of!(Implementation, node) == 0 && offset_of!(Implementation, body) == 48);
@@ -181,6 +195,43 @@ impl<'a> Builder<'a> {
     pub(super) fn shader_ptr(self) -> Ptr {
         // SAFETY: The borrowed builder remains bound to its live shader.
         unsafe { (*self.state()).shader.cast() }
+    }
+
+    // nir_shader_create zeroes the record. These masks follow the pinned
+    // Clang layouts and preserve all neighboring shader_info flags.
+    pub(crate) fn writes_memory(self) {
+        // SAFETY: This builder owns the shader during emission.
+        unsafe { (*(*self.state()).shader).memory_flags |= 1 << 2 };
+    }
+
+    pub(crate) fn shared_layout(self) {
+        // SAFETY: Only shared_memory_explicit_layout changes.
+        unsafe { (*(*self.state()).shader).shared_flags |= 1 };
+    }
+
+    pub(crate) fn sample_shading(self, enabled: bool) {
+        // SAFETY: The fragment entry owns this shader while binding inputs.
+        unsafe {
+            let shader = (*self.state()).shader;
+            (*shader).sample_flags = ((*shader).sample_flags & !2) | (u8::from(enabled) << 1);
+        }
+    }
+
+    pub(super) fn clip_width(self, width: u32) {
+        // SAFETY: The clip distance count occupies the high nibble. Preserve
+        // the inlinable uniform count in the low nibble.
+        unsafe {
+            let shader = (*self.state()).shader;
+            (*shader).clip_and_uniforms = ((*shader).clip_and_uniforms & 15) | ((width as u8) << 4);
+        }
+    }
+
+    pub(super) fn depth_output(self) {
+        // SAFETY: FRAG_DEPTH_LAYOUT_ANY occupies the three low bits.
+        unsafe {
+            let shader = (*self.state()).shader;
+            (*shader).depth_flags = ((*shader).depth_flags & !7) | 1;
+        }
     }
 
     pub(super) fn record_image(self, slot: u32) {

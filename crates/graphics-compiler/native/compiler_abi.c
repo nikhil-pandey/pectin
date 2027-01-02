@@ -445,13 +445,6 @@ _Static_assert(MFCS_ADDR_CLAMP_EDGE == 0 && MFCS_ADDR_MIRROR_CLAMP_EDGE == 1 && 
                "sampler address modes");
 _Static_assert(MFCS_BORDER_OPAQUE_BLACK == 1 && MFCS_BORDER_OPAQUE_WHITE == 2, "sampler border colours");
 _Static_assert(SMP_LOD_ONE == 256 && SMP_LOD_TOP == 4095, "sampler LOD encoding");
-/* The gather selector is a two-bit field. All operand access stays with
- * the current texture in src/sampling_nir/instruction.rs. */
-uint8_t
-pectin_sample_component(const nir_tex_instr *tex)
-{
-   return tex->component;
-}
 
 _Static_assert(nir_type_float32 == 160 && nir_type_int32 == 34 && nir_type_uint32 == 36 &&
                nir_type_int == 2 && nir_type_uint == 4, "texel types");

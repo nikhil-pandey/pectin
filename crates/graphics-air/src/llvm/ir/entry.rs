@@ -5,7 +5,6 @@ use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{COMPUTE, FRAGMENT, Interface, VERTEX, Varyings};
 use crate::llvm::graph::Cache;
 use crate::nir::{
-    Builder,
     builder::{State, pectin_air_inline_validate_shader, print_shader, ralloc_free},
     calls::Calls,
     interface::Info,
@@ -23,7 +22,6 @@ unsafe extern "C" {
     fn LLVMGetDataLayoutStr(module: Handle) -> *const c_char;
     fn LLVMCreateTargetData(layout: *const c_char) -> Handle;
     fn LLVMDisposeTargetData(layout: Handle);
-    fn pectin_air_sample_shading(b: Builder<'_>, enabled: bool);
     fn getenv(name: *const c_char) -> *mut c_char;
 }
 
@@ -111,9 +109,8 @@ impl<'a> Entry<'a> {
         info.tile_rt_mask = io.tile_mask;
         let bound = bound.map_err(|error| error.report(values.error()));
         if self.stage == FRAGMENT {
-            // SAFETY: This is the live fragment builder. Publish the
-            // completed prefix even on a binding failure.
-            unsafe { pectin_air_sample_shading(values.b, io.per_sample) };
+            // Publish completed bindings even when a later argument failed.
+            values.b.sample_shading(io.per_sample);
         }
         let Ok(bindings) = bound else { return };
         if values.failed() {

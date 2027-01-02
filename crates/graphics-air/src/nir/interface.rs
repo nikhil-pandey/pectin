@@ -1,12 +1,15 @@
 //! Mesa shader variables and the translation record shared with the compiler.
 //! All native objects belong to the current shader and remain live through
 //! the last return store.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder_opcodes_h.py}.
+//! Copyright © 2014 Connor Abbott, © 2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
 use super::{Builder, Def, Local, LocalType};
 use crate::air2nir::{pointer::offset::Resource, texture::InlineSamplers};
 use core::{
     ffi::{CStr, c_char, c_void},
-    mem::offset_of,
+    mem::{MaybeUninit, offset_of},
     ptr::null,
 };
 
@@ -215,8 +218,30 @@ type Type = *const c_void;
 const INPUT: u32 = 4;
 const OUTPUT: u32 = 8;
 
-// Mesa 26.3.2 src/compiler/nir/nir.h. Copyright © 2014 Connor Abbott.
-// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+// The location and output index are full words. Clang packs interpolation
+// across bytes 36 and 37 of the zeroed variable on both target architectures.
+#[repr(C, align(8))]
+struct VariablePrefix {
+    _links_and_mode: [MaybeUninit<u8>; 35],
+    input_flags: u8,
+    qualifiers: u16,
+    _resource: [MaybeUninit<u8>; 22],
+    index: u32,
+    _binding: MaybeUninit<u32>,
+    location: i32,
+}
+
+const _: () = {
+    assert!(cfg!(target_endian = "little"));
+    assert!(size_of::<VariablePrefix>() == 72 && align_of::<VariablePrefix>() == 8);
+    assert!(offset_of!(VariablePrefix, input_flags) == 35);
+    assert!(offset_of!(VariablePrefix, qualifiers) == 36);
+    assert!(offset_of!(VariablePrefix, index) == 60);
+    assert!(offset_of!(VariablePrefix, location) == 68);
+};
+
+indices!(TileLoad, 12, base: i32 => 4, component: u32 => 8);
+
 // A definition follows the instruction header in dereferences and constants.
 #[repr(C)]
 pub(super) struct Instruction {
@@ -239,7 +264,7 @@ const _: () = {
 };
 
 // SAFETY: air_math_abi.c checks layouts and exposes generated builders and
-// packed fields. The shader owns its variables and copies the optional names.
+// inline helpers. The shader owns its variables and copies the optional names.
 // Read the addresses of Mesa's immutable type singletons without copying them.
 unsafe extern "C" {
     static glsl_type_builtin_uint: u8;
@@ -262,23 +287,8 @@ unsafe extern "C" {
         unsafe extern "C" fn(Builder<'_>, *mut Instruction, i64) -> Ptr;
     pub(super) safe static pectin_air_inline_store_deref:
         for<'a> unsafe extern "C" fn(Builder<'a>, Ptr, Def<'a>, u32);
-    fn pectin_air_input_fields(
-        var: Local<'_>,
-        location: u32,
-        interpolation: Interpolation,
-        centroid: bool,
-        sample: bool,
-    );
-    fn pectin_air_output_fields<'a>(
-        b: Builder<'a>,
-        var: Local<'a>,
-        location: u32,
-        second_source: bool,
-        clip_width: u32,
-        depth: bool,
-    );
-    fn pectin_air_fetch_channel<'a>(b: Builder<'a>, location: Def<'a>, component: u32) -> Def<'a>;
-    fn pectin_air_shared_layout(b: Builder<'_>);
+    safe static pectin_air_build_load_tlb_color_brcm:
+        for<'a> unsafe extern "C" fn(Builder<'a>, u32, u32, Def<'a>, TileLoad) -> Def<'a>;
 }
 
 impl<'a> Builder<'a> {
@@ -298,7 +308,7 @@ impl<'a> Builder<'a> {
         assert!((1..=4).contains(&width));
         // SAFETY: Checked GLSL types and vector width, and a borrowed name
         // that remains readable until Mesa copies it.
-        let var = unsafe {
+        unsafe {
             let ty = pectin_air_vector_type(kind, width);
             let var = nir_variable_create(
                 self.shader_ptr(),
@@ -306,11 +316,17 @@ impl<'a> Builder<'a> {
                 ty,
                 name.map_or(null(), CStr::as_ptr),
             );
-            pectin_air_input_fields(var, location, interpolation, centroid, sample);
+            assert!(!var.as_ptr().is_null());
+            let data = var.as_ptr().cast::<VariablePrefix>();
+            (*data).location = location as i32;
+            if !matches!(interpolation, Interpolation::Default) {
+                (*data).qualifiers =
+                    ((*data).qualifiers & !(7 << 7)) | ((interpolation as u16) << 7);
+            }
+            (*data).input_flags =
+                ((*data).input_flags & !0x30) | (u8::from(centroid) << 4) | (u8::from(sample) << 5);
             var
-        };
-        assert!(!var.as_ptr().is_null());
-        var
+        }
     }
 
     pub(crate) fn output_variable(
@@ -329,7 +345,7 @@ impl<'a> Builder<'a> {
         assert!((1..=if clip { 8 } else { 4 }).contains(&width));
         // SAFETY: Only the clip array can have more than four elements.
         // The shader owns the result until the last return store.
-        let var = unsafe {
+        unsafe {
             let ty = if clip {
                 glsl_array_type((&raw const glsl_type_builtin_float).cast(), width, 0)
             } else {
@@ -341,18 +357,19 @@ impl<'a> Builder<'a> {
                 ty,
                 name.map_or(null(), CStr::as_ptr),
             );
-            pectin_air_output_fields(
-                self,
-                var,
-                location,
-                second_source,
-                if clip { width } else { 0 },
-                depth,
-            );
+            assert!(!var.as_ptr().is_null());
+            let data = var.as_ptr().cast::<VariablePrefix>();
+            (*data).location = location as i32;
+            (*data).index = u32::from(second_source);
+            if clip {
+                (*data).qualifiers |= 1 << 12; // compact
+                self.clip_width(width);
+            }
+            if depth {
+                self.depth_output();
+            }
             var
-        };
-        assert!(!var.as_ptr().is_null());
-        var
+        }
     }
 
     pub(crate) fn store_clip(self, var: Local<'a>, value: Def<'a>, count: u32) {
@@ -382,9 +399,20 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn fetch_channel(self, location: u32, component: u32) -> Def<'a> {
         assert!(location < 8 && component < 4);
+        let indices = TileLoad {
+            component,
+            ..TileLoad::default()
+        };
         // SAFETY: The color target and its component are both in range.
-        let value =
-            unsafe { pectin_air_fetch_channel(self, self.imm_int(location as i32), component) };
+        let value = unsafe {
+            pectin_air_build_load_tlb_color_brcm(
+                self,
+                1,
+                32,
+                self.imm_int(location as i32),
+                indices,
+            )
+        };
         assert!(!value.0.is_null());
         value
     }
@@ -451,11 +479,6 @@ impl<'a> Builder<'a> {
             nir_builder_instr_insert(self, constant.cast());
             Def((&raw mut (*constant).instruction.def).cast(), self.1)
         }
-    }
-
-    pub(crate) fn shared_layout(self) {
-        // SAFETY: The current builder owns this shader's layout flags.
-        unsafe { pectin_air_shared_layout(self) };
     }
 }
 
