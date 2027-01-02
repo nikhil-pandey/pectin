@@ -3,6 +3,8 @@
 //! soon as that lock is dropped. Native compile storage stays on the caller's
 //! stack through publication and any worker joins.
 
+#[cfg(native_attribute_test)]
+mod attribute_test;
 mod attributes;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) mod fixture;

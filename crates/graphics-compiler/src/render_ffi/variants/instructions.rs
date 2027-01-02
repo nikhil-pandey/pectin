@@ -1,6 +1,11 @@
 //! Vertex and fragment intrinsics on one private render clone. Point
 //! coordinates use the original load, so their rewrite starts after it.
 
+#[cfg(native_attribute_test)]
+mod reference;
+#[cfg(native_attribute_test)]
+pub(super) use reference::expected;
+
 use super::Scratch;
 use crate::nir_ffi::{self, Kind, Open};
 use crate::render::xr;
@@ -51,7 +56,6 @@ struct Source<'a> {
     mask: u32,
 }
 
-#[repr(C)]
 #[derive(Default)]
 struct Xr {
     packed: Option<Variable>,
@@ -77,10 +81,6 @@ const _: () = {
     assert!(offset_of!(Ops, output) == 96 && offset_of!(Ops, store) == 104);
     assert!(size_of::<Source>() == 16 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, ops) == 0 && offset_of!(Source, mask) == 8);
-    assert!(size_of::<Xr>() == 16 && align_of::<Xr>() == 8);
-    assert!(
-        offset_of!(Xr, packed) == 0 && offset_of!(Xr, mask) == 8 && offset_of!(Xr, invalid) == 12
-    );
 };
 
 impl<'a> Ops<'a> {
@@ -164,6 +164,15 @@ impl<'a> Ops<'a> {
 /// owns the builder, graph and mask through completion. Return whether a
 /// packed XR output was emitted, or failure after an invalid color store.
 pub(super) unsafe fn run(open: Open, job: Scratch, kind: Kind) -> Result<bool, ()> {
+    // SAFETY: Forward exclusive access to this job for the full traversal.
+    let (invalid, packed) = unsafe { lower(open, job, kind) };
+    if invalid { Err(()) } else { Ok(packed) }
+}
+
+/// # Safety
+/// Uphold run's private shader and cursor contract. The attribute comparison
+/// checks both flags independently, even for an invalid store.
+pub(super) unsafe fn lower(open: Open, job: Scratch, kind: Kind) -> (bool, bool) {
     assert!(matches!(kind, Kind::Base | Kind::Point | Kind::Xr));
     // SAFETY: These three kinds supply the same immutable render source.
     let pass = unsafe { nir_ffi::begin(open, job, kind) };
@@ -177,26 +186,5 @@ pub(super) unsafe fn run(open: Open, job: Scratch, kind: Kind) -> Result<bool, (
     // SAFETY: Each visited intrinsic belongs to the selected shader. This
     // pass alone owns any output, including across function boundaries.
     unsafe { pass.run(|instr| source.ops.visit(alu, instr, kind, &mut state)) };
-    if state.invalid {
-        Err(())
-    } else {
-        Ok(state.packed.is_some())
-    }
-}
-
-/// # Safety
-/// The attributes fixture supplies one live intrinsic and the same native
-/// table as production. XR state is exclusive and belongs to this shader.
-// SAFETY: Sole comparison entry from native/render_pass.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_render_intrinsic<'a>(
-    ops: &'a Ops<'a>,
-    alu: Alu<'a>,
-    instr: Scratch,
-    kind: Kind,
-    state: Option<&mut Xr>,
-) -> bool {
-    // SAFETY: The fixture's Mesa pass advances only upon return.
-    unsafe { ops.visit(alu, instr, kind, state.unwrap_or(&mut Xr::default())) }
+    (state.invalid, state.packed.is_some())
 }

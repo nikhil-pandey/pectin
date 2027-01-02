@@ -1,6 +1,11 @@
 //! Attribute passes borrow the same native NIR cursor through the last
 //! store. No shader definitions survive the pass.
 
+#[cfg(native_attribute_test)]
+mod reference;
+#[cfg(native_attribute_test)]
+pub(super) use reference::{point, stencil};
+
 use super::Scratch;
 use crate::render::attributes::{Output, stencil_output};
 use crate::sampling_nir::{Alu, Def, Pred};
@@ -169,21 +174,5 @@ impl Ops {
             (self.pass)(job, Pass::LowerGlobals);
             (self.pass)(job, Pass::LowerVars);
         }
-    }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture supplies an exclusive compile job containing the selected
-/// vertex or fragment clone and the same callbacks as the compiler.
-// SAFETY: Sole comparison adapter for the existing attribute fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_attributes(ops: &Ops, job: Scratch, stencil: bool, step: u32) {
-    if stencil {
-        // SAFETY: The fixture supplies a fragment clone and steps 0 to 8.
-        unsafe { ops.stencil(job, step) };
-    } else {
-        // SAFETY: The fixture supplies a vertex clone.
-        unsafe { ops.point(job) };
     }
 }

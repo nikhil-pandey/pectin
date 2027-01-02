@@ -1255,8 +1255,8 @@ struct rp_key {
    /* a vertex function writing [[render_target_array_index]]: 1 + the MF_GS_PRIM_* class of
     * the draw's primitives, which the layer geometry shader takes in; 0: no geometry shader */
    uint8_t layer_prim;
-   /* a point draw whose vertex function writes [[point_size]] or whose fragment function reads
-    * [[point_coord]]: rp_lower_point_size, FS compiled with is_points; 2 with rp_flip_point_coord */
+   /* Point draws with [[point_size]] or [[point_coord]] compile the fragment shader
+    * with is_points. A value of 2 also flips the point coordinate. */
    uint8_t points;
    uint8_t stencil_step;   /* mfrp_draw_state.stencil_step */
    uint8_t reserved;          /* explicit padding for bytewise comparison */
@@ -1789,15 +1789,6 @@ rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached)
 /* Metal BGR10_XR uses B:G:R in bits 0:10:20 and has no alpha.
  * Use a single uint tile word. The AIR template stays format-independent
  * for disk caching. Specialize its clone before V3D lowers shader I/O. */
-#ifdef PECTIN_COMPILER_COMPARISON
-struct rp_xr_lower {
-   nir_variable *packed;
-   unsigned mask;
-   bool invalid;
-};
-
-#endif
-
 #include "render_pass.h"
 
 struct rp_compile_job {
@@ -2517,13 +2508,113 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
+#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
     defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)
 {
    return &g_dev;
+}
+#endif
+
+#ifdef PECTIN_ATTRIBUTE_TEST
+/* Mesa owns these two graphs. Both compile jobs use the real render cursor
+ * and attribute operations, with the same source stage and color mask. */
+_Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3,
+               "attribute value types");
+_Static_assert(VARYING_SLOT_VAR0 == 32 && FRAG_RESULT_DATA1 == 5 && FRAG_RESULT_DEPTH == 0,
+               "attribute locations");
+
+struct pectin_attribute_pair {
+   struct rp_compile_job original, clone;
+   struct mfrp_pipeline pipeline;
+   struct rp_variant variant;
+};
+
+struct pectin_attribute_graphs {
+   struct rp_compile_job *original, *clone;
+   nir_shader *reference, *lowered;
+   const struct pectin_variant_ops *ops;
+};
+_Static_assert(sizeof(struct pectin_attribute_graphs) == 40 && offsetof(struct pectin_attribute_graphs, ops) == 32,
+               "attribute shader ownership");
+
+struct pectin_attribute_pair *
+pectin_attribute_create(const char *name, bool fragment)
+{
+   struct pectin_attribute_pair *pair = calloc(1, sizeof(*pair));
+   if (!pair) abort();
+   pair->original.attributes = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
+                                                             mf_nir_options(&g_dev), "%s", name);
+   return pair;
+}
+
+struct pectin_nir_alu
+pectin_attribute_builder(struct pectin_attribute_pair *pair)
+{
+   return nir_alu_builder(&pair->original.attributes);
+}
+
+struct pectin_attribute_graphs
+pectin_attribute_clone(struct pectin_attribute_pair *pair, uint32_t mask)
+{
+   nir_shader *shader = pair->original.attributes.shader;
+   nir_shader *clone = nir_shader_clone(NULL, shader);
+   if (!clone) abort();
+   pair->pipeline.color[0].write_mask = mask;
+   pair->original.p = pair->clone.p = &pair->pipeline;
+   pair->original.v = pair->clone.v = &pair->variant;
+   if (shader->info.stage == MESA_SHADER_FRAGMENT) {
+      pair->original.fs = shader;
+      pair->clone.fs = clone;
+   } else {
+      pair->original.vs = shader;
+      pair->clone.vs = clone;
+   }
+   return (struct pectin_attribute_graphs){&pair->original, &pair->clone, shader, clone, &rp_variant_ops};
+}
+
+uint64_t
+pectin_attribute_outputs(nir_shader *shader, bool *discard)
+{
+   *discard = shader->info.stage == MESA_SHADER_FRAGMENT && shader->info.fs.uses_discard;
+   return shader->info.outputs_written;
+}
+
+nir_variable *
+pectin_attribute_variable(nir_builder *b, bool output, uint32_t location, uint32_t type, uint32_t channels)
+{
+   nir_variable *v = nir_variable_create(b->shader, output ? nir_var_shader_out : nir_var_shader_in,
+                                         glsl_vector_type(type, channels), output ? "out" : "input");
+   v->data.location = location;
+   if (output)
+      b->shader->info.outputs_written |= BITFIELD64_BIT(location);
+   return v;
+}
+
+nir_def *pectin_attribute_vertex(nir_builder *b) { return nir_load_vertex_id(b); }
+nir_def *pectin_attribute_base(nir_builder *b) { return nir_load_base_vertex(b); }
+nir_def *pectin_attribute_load(nir_builder *b, nir_variable *v) { return nir_load_var(b, v); }
+nir_def *pectin_attribute_half(nir_builder *b, nir_def *v) { return nir_f2f16(b, v); }
+nir_def *pectin_attribute_float(nir_builder *b, nir_def *v) { return nir_f2f32(b, v); }
+
+void
+pectin_attribute_store(nir_builder *b, nir_variable *out, nir_def *value, unsigned mask)
+{
+   nir_store_var(b, out, value, mask);
+}
+
+nir_def *
+pectin_attribute_vector(nir_builder *b, nir_def **values, unsigned count)
+{
+   return nir_vec(b, values, count);
+}
+
+nir_def *
+pectin_attribute_fetch(nir_builder *b, nir_def *target, unsigned component)
+{
+   return nir_load_tlb_color_brcm(b, 1, 32, target, .base = 0, .component = component);
 }
 #endif
 

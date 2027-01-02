@@ -21,7 +21,7 @@ metal_headers=(
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:survey_test //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
-        //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
+        //crates/graphics-compiler:attributes_nir //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:mip_cache //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:shared_jobs \

@@ -163,6 +163,11 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
     )
     for name, sources, flags in [
         ("comparison", [], []),
+        ("attributes_nir", [
+            "src/render_ffi/variants/attribute_test.rs",
+            "src/render_ffi/variants/attributes/reference.rs",
+            "src/render_ffi/variants/instructions/reference.rs",
+        ], ["--cfg=native_attribute_test"]),
         ("depth_stencil", [
             "src/pass/creation/depth_stencil.rs",
             "src/pass_ffi/depth_stencil.rs",
@@ -234,12 +239,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":comparison", ":config_test", ":depth_stencil", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":texture_access", ":texture_nir"],
 )
 
 test_suite(

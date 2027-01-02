@@ -141,32 +141,4 @@ _Static_assert(sizeof(struct rp_color_source) == 16 && _Alignof(struct rp_color_
                offsetof(struct rp_color_source, components) == 12 && offsetof(struct rp_color_source, bits) == 13 &&
                offsetof(struct rp_color_source, base) == 14, "rp_color_source");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-_Static_assert(sizeof(struct rp_xr_lower) == 16 && _Alignof(struct rp_xr_lower) == 8 &&
-               offsetof(struct rp_xr_lower, packed) == 0 && offsetof(struct rp_xr_lower, mask) == 8 &&
-               offsetof(struct rp_xr_lower, invalid) == 12, "rp_xr_lower");
-
-bool pectin_test_render_intrinsic(const struct rp_render_ops *, struct pectin_nir_alu, nir_instr *,
-                                  uint8_t, struct rp_xr_lower *);
-
-static bool
-rp_lower_base_vertex(nir_builder *b, nir_intrinsic_instr *in, void *data)
-{
-   (void)data;
-   return pectin_test_render_intrinsic(&rp_render_ops, nir_alu_builder(b), &in->instr, PECTIN_NIR_BASE, NULL);
-}
-
-static bool
-rp_flip_point_coord(nir_builder *b, nir_intrinsic_instr *in, void *data)
-{
-   (void)data;
-   return pectin_test_render_intrinsic(&rp_render_ops, nir_alu_builder(b), &in->instr, PECTIN_NIR_POINT, NULL);
-}
-
-static bool
-rp_xr_instr(nir_builder *b, nir_intrinsic_instr *in, void *arg)
-{
-   return pectin_test_render_intrinsic(&rp_render_ops, nir_alu_builder(b), &in->instr, PECTIN_NIR_XR, arg);
-}
-#endif
 #endif

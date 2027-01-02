@@ -821,9 +821,6 @@ _Noreturn void pectin_pipeline_worker(const struct pectin_variant_ops *, const s
                                       void *job, uint32_t *idle, void (*wait)(void));
 int pectin_pipeline_ready(const struct pectin_variant_lookup *, struct mfrp_pipeline *,
                           const struct mfrp_draw_state *, char *, size_t);
-#ifdef PECTIN_COMPILER_COMPARISON
-void pectin_test_attributes(const struct pectin_attribute_ops *, void *job, bool stencil, uint32_t step);
-#endif
 
 /* Individual vertex and blend queries for the render comparison. */
 struct pectin_vertex_format pectin_render_vertex_format(uint8_t metal);
