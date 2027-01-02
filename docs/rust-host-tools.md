@@ -173,7 +173,7 @@ The generator is excluded from the runtime key. The table, license and Rust emit
 The original HM header was unavailable for an output comparison.
 
 At `15eaedfa`, the [host converter](../crates/tools-cpu-translate/README.md) dropped the
-[C stream adapter](../crates/tools-cpu-translate/native/host_abi.c) from its Bazel link and the runtime key.
+[C stream adapter](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) from its Bazel link and the runtime key.
 The [Rust bindings](../crates/tools-cpu-translate/src/ffi.rs) use the standard streams from each platform's
 libc. The two Darwin architectures import `__stdinp` and `__stdoutp`. Linux imports `stdin` and `stdout`.
 Both keep the four stream operations, inherited signal disposition, input-error check and final flush.
@@ -378,9 +378,13 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `93653ac9` all 22 fixed entries, 59 source roots and 150 exact exclusions resolve in the Git tree.
+Removed comparison inputs leave the list as their Rust workloads move into test-only files. The audit
+checked file selection statically. It did not generate a runtime or compare installed receipts.
+
 The [selector](../crates/tools-installer/src/source_key.rs) still walks 59 source roots in order.
 At `b6b5f222`, all 22 fixed file entries and 176 exact exclusions are present. The new
-[scalar pixel comparisons](../crates/graphics-metal/src/pixels_ffi/comparison.rs) are excluded.
+[scalar pixel comparisons](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/graphics-metal/src/pixels_ffi/comparison.rs) are excluded.
 The shared renderer headers, [grid](../crates/graphics-layout/src/lib.rs), driver sequence and
 [receipt hashing](../crates/tools-installer/src/sha256.rs) remain inputs for either Intel setting.
 At `1082000a`, the 175 exact exclusions included the comparison-only
@@ -466,7 +470,7 @@ Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
 [video plan](../drivers/display/video_plan.hpp).
 
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
-[C comparison](../kernel/translation/scalar.h). The [allocator](../kernel/runtime/root_search.cpp)
+[C comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h). The [allocator](../kernel/runtime/root_search.cpp)
 checks the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
 that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites.rs).
 Remove an exclusion in the same change that restores a production consumer.
@@ -491,12 +495,12 @@ both keys. Individual changes to the bitstream crate root and emitter, layout ca
 client, compositor order and V3D submission code each invalidated both keys.
 
 At `21171d7`, both settings hashed 1,153 files, including 664 crate inputs. Editing all 133 excluded
-sources, including the [Metal block-range fixture](../crates/graphics-metal/src/transfer_ffi/comparison.rs),
+sources, including the [Metal block-range fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/graphics-metal/src/transfer_ffi/comparison.rs),
 preserved both keys. Seven individual edits covering vertex decoding, deferred commands, device code,
 transfers, HEVC mapping, HDMI audio and compositor recovery each changed both keys.
 
 At `2c8fd2e`, the key covered the [register library](../crates/hevc-registers/) in place of the
-comparison-only command crate. The kernel no longer includes [check.h](../drivers/video/check.h).
+comparison-only command crate. The kernel no longer includes [check.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/drivers/video/check.h).
 Both Intel settings hashed 1,153 inputs at that revision, including 665 crate files. Editing all 134
 explicit exclusions preserved both keys. Editing each of ten production sources covering commands,
 driver admission, mapping, V3D and compositor draws and pools changed both keys.
@@ -565,7 +569,7 @@ at the first revision and 28 Rust and 15 native files at the second changed both
 At `057a8de`, ten Rust and seven native edits changed both keys. At `5e98037`, 18 Rust and
 nine native edits changed both keys. At `274b010`, the two settings each covered 1,227 inputs,
 including 740 crate files. All 24 Rust and 11 native edits changed the key. The 139 exclusions,
-including [the vertex fixture entries](../crates/graphics-metal/src/vertex_ffi/comparison.rs),
+including [the vertex fixture entries](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/graphics-metal/src/vertex_ffi/comparison.rs),
 had no effect.
 
 At `038f707`, 16 Rust and eight native edits changed both keys among 1,218 inputs. At `60e328f`,

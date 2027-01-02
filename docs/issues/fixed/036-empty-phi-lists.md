@@ -18,6 +18,6 @@ nonempty lists and compare the ordering of stores for the nonempty case.
 
 ## Code and checks
 
-- [`air2nir.c`](../../../graphics/compiler/air2nir.c)
+- [`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c)
 - [`flow.rs`](../../../crates/graphics-air/src/air2nir/flow.rs)
 - [`test_shared_jobs.c`](../../../tests/graphics/test_shared_jobs.c)

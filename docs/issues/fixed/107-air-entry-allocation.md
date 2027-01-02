@@ -9,7 +9,7 @@
 The [entry adapter](../../../crates/graphics-air/native/air_entry_abi.c) used a nullable arena allocation
 for the value cache. The [Rust handle](../../../crates/graphics-air/src/nir/values.rs) represents a
 non-null record. Passing a null value across that boundary would violate the Rust representation even
-before dereferencing the handle. The original [C translator](../../../graphics/compiler/air2nir.c)
+before dereferencing the handle. The original [C translator](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c)
 already required allocation to succeed.
 
 The adapter now terminates on allocation failure before publishing a cache entry or copying nonempty

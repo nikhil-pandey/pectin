@@ -36,5 +36,5 @@ confirm that a replaced declaration cannot reach type checking, use replacement 
 ## Code and checks
 
 - [Translation loop](../../../crates/graphics-air/src/llvm/translate.rs)
-- [Retained C implementation](../../../graphics/compiler/air2nir.c)
+- [Retained C implementation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c)
 - [AIR build and comparison workloads](../../../crates/graphics-air/README.md)

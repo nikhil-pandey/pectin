@@ -553,7 +553,7 @@ The [original cache workload](../../tests/graphics/test_heap_cache.c) still uses
 
 ### Argument buffers and vertex records
 
-The [encoder rules](src/encoder.rs) translate [argument records](../../graphics/metal/arguments.h) and the
+The [encoder rules](src/encoder.rs) translate [argument records](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/arguments.h) and the
 [device](../../graphics/metal/device.m) at `fb64a6e`. The [adapter](src/encoder_ffi.rs) receives copied
 values and short-lived borrows through the [encoder](native/encoder.h) and [sampler](native/sampler.h) interfaces.
 Objective-C retains the buffers and owns their mappings.
@@ -854,9 +854,9 @@ Neither tool ships in the Metal bundle.
   records by virtual address, then confines each fixup to the file-backed bytes of its page. Packaging combines
   the slices and signs and verifies the finished bundle.
 
-These tools translate Pectin's [fixed compiler](../../graphics/metal/shaders/compile.cpp),
-[shader recipes](../../graphics/metal/shaders/recipes.hpp), [slice command](../../graphics/metal/packaging/slice.cpp)
-and [chain conversion](../../graphics/metal/packaging/slice.hpp) at `fa7c578`. The fixed pipelines retain
+These tools translate Pectin's [fixed compiler](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/compile.cpp),
+[shader recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp), [slice command](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/packaging/slice.cpp)
+and [chain conversion](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/packaging/slice.hpp) at `fa7c578`. The fixed pipelines retain
 [Cam396's Project Malum](../../ACKNOWLEDGMENTS.md) layouts and shading model under the
 [MIT license](../../third_party/licenses/cam396.txt). The last C++ versions are in Git at `8b9bac3b`.
 

@@ -19,5 +19,5 @@ never wraps to zero. Verify ordinary retain and release sequences still free eac
 ## Code and checks
 
 - [`ffi.rs`](../../../crates/hevc-videotoolbox/src/ffi.rs)
-- [`kept.c`](../../../media/hevc/src/kept.c)
-- [`kept_parity.c`](../../../tests/hevc/kept_parity.c)
+- [`kept.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/kept.c)
+- [`kept_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/kept_parity.c)

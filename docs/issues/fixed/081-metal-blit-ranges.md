@@ -18,7 +18,7 @@ remains available.
 
 ## Verification on December 28, 2026
 
-On Apple silicon both planners passed [3,360 texture boxes](../../../tests/graphics/test_transfer.c) and all
+On Apple silicon both planners passed [3,360 texture boxes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_transfer.c) and all
 34 [Metal host checks](../../../tests/metal.sh). After the correction all 259 trace entries still matched
 across seven workloads. The specific overflow cases were identified by inspection. The offline blit checks
 exercise refusals and unchanged destinations. Verify successful copies, mip selection and synchronization

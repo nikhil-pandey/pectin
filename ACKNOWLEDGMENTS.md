@@ -1,16 +1,16 @@
 # Acknowledgments
 
-Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](kernel/translation/complex_float.h) and [unaligned atomic](kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
+Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](kernel/translation/complex_float.h) and [unaligned atomic](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
 
 The Rust ports retain that credit for the parts derived from Project Malum. Pectin's
-[EL1 controller](kernel/translation/controller.c) and [exception shim](kernel/translation/el1_shim.c)
-now live in [kernel-el1](crates/kernel-el1/src/), the [resident EL2 code](kernel/shim/el2.c) in
+[EL1 controller](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/controller.c) and [exception shim](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/el1_shim.c)
+now live in [kernel-el1](crates/kernel-el1/src/), the [resident EL2 code](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/shim/el2.c) in
 [kernel-el2](crates/kernel-el2/src/) and the [Rosetta instruction hook](tools/rosetta/hook.c) in
 [rosetta-hook](crates/rosetta-hook/src/). These translations of the C sources at `735551f` retain the
 assembly entry points, interrupt and firmware interfaces, and floating-point emulation marks.
 
 The [Rust alignment handler](crates/kernel-el1/src/unaligned.rs) and [complex instruction dispatch](crates/kernel-el1/src/shim.rs)
-adapt Pectin's [unaligned.c](kernel/translation/unaligned.c) and [el1_shim.c](kernel/translation/el1_shim.c) at
+adapt Pectin's [unaligned.c](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/unaligned.c) and [el1_shim.c](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/el1_shim.c) at
 [`03ea77b`](https://github.com/Cosmo/pectin/commit/03ea77ba20b14832c48d4f58e1d1756a1b1821a8).
 These ports retain Cam396's Project Malum credit, the shared vector arithmetic and the native assembly routines.
 The [EL1 integer helpers](crates/kernel-el1/src/arithmetic.rs) retain this credit for the FlagM and rounding
@@ -21,16 +21,16 @@ retain Cam396's credit for [x86_float.h](kernel/translation/x86_float.h) and
 [complex_float.h](kernel/translation/complex_float.h) at `1c256e0`. Rust selects operands and processes flags.
 The native assembly still performs floating-point arithmetic and preserves the live registers.
 The [Rust Cortex-A76 instruction rules](crates/kernel-a76/src/lib.rs) translate
-[`a76.h`](kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
+[`a76.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) at `9c4c52b` for the host converter and EL1 shim. They retain
 Cam396's [Project Malum credit and license](third_party/licenses/cam396.txt).
 
 The [Rust FlagM liveness search](crates/kernel-el1/src/flag_sites.rs) translates
-[`flag_sites.h`](kernel/translation/flag_sites.h) at `15eaedfa` and retains Cam396’s Project Malum credit.
+[`flag_sites.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/flag_sites.h) at `15eaedfa` and retains Cam396’s Project Malum credit.
 The [EL1 memory adapter](crates/kernel-el1/src/memory.rs) supplies the original sequence of instruction reads.
 
 The [FlagM table index](crates/kernel-el1/src/kept_sites.rs) and
 [scalar memory accesses](crates/kernel-el1/src/scalar.rs) translate
-[`kept_sites.h`](kernel/translation/kept_sites.h) and [`scalar.h`](kernel/translation/scalar.h) at `3d268fa`.
+[`kept_sites.h`](kernel/translation/kept_sites.h) and [`scalar.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) at `3d268fa`.
 They retain the EL1 port’s Project Malum credit. The index uses the same shifts and mask as the
 [assembly handler](kernel/translation/fast_path.S). Scalar transfers that cross a page boundary resolve
 both sides before accessing memory.
@@ -44,7 +44,7 @@ translates segment clipping, page splitting and allocation rounding from [the US
 at `0fdb947d` under the same credit and license.
 
 The [fixed Metal shaders](crates/graphics-metal/src/recipes.rs) and [NIR adapter](crates/graphics-metal/native/nir.c)
-translate the [C++ recipes](graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
+translate the [C++ recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) at `fa7c578`. The pipeline layouts and shading
 model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt). The
 [Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
 [BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)

@@ -21,6 +21,6 @@ the waiter returns, including during real asynchronous VideoToolbox output on th
 
 ## Code and checks
 
-- [`engine.c`](../../../media/hevc/src/engine.c)
+- [`engine.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/engine.c)
 - [`engine_ffi.rs`](../../../crates/hevc-videotoolbox/src/engine_ffi.rs)
-- [`engine_parity.c`](../../../tests/hevc/engine_parity.c)
+- [`engine_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c)

@@ -13,7 +13,7 @@ the feeder. The ordinary nested decode and finish checks do not force this order
 ## Mac verification
 
 On December 27, 2026, at `67db4c3` on Apple silicon running macOS 27.3 (26C62), a probe using the
-[engine comparison](../../../tests/hevc/engine_parity.c) held the first asynchronous output callback open.
+[engine comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c) held the first asynchronous output callback open.
 It started an 8-bit to 10-bit switch and waited for the feeder to block before calling `mhe_decode` or
 `mhe_parameters` from the callback.
 
@@ -30,7 +30,7 @@ switch with output queued. Investigate [queue timing](003-hevc-queue-lock.md) se
 
 ## Code and checks
 
-- [`engine.c`](../../../media/hevc/src/engine.c)
+- [`engine.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/engine.c)
 - [`engine.rs`](../../../crates/hevc-videotoolbox/src/engine.rs)
 - [`engine_worker.rs`](../../../crates/hevc-videotoolbox/src/engine_worker.rs)
-- [`engine_parity.c`](../../../tests/hevc/engine_parity.c)
+- [`engine_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c)

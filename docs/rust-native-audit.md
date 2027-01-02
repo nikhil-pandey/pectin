@@ -1,7 +1,7 @@
 # Native code in graphics, media, tools and crate adapters
 
 At `78de17a`, three mixed C files supply **464 definitions** to the graphics build.
-[air2nir.c](../graphics/compiler/air2nir.c), [mfcs.c](../graphics/compiler/mfcs.c) and
+[air2nir.c](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c), [mfcs.c](../graphics/compiler/mfcs.c) and
 [mfws.c](../graphics/compositor/mfws.c) all call Rust. They also implement parts of shader translation,
 rendering and composition. The [38-path migration map](rust-migration.md#migration-order-and-file-map) tracks the
 switch to Rust in each path. It cannot tell us which functions remain.
@@ -13,7 +13,7 @@ The [transfer planner](../crates/graphics-metal/README.md#texture-transfers)
 checks blit regions, strides and mip selection. [Render-pass setup](../crates/graphics-metal/README.md#application-render-pass-attachments)
 now selects images and initial store and resolve actions, checks sample counts and bounds the render area.
 The [Metal device](#metal-headers) also calls Rust for late stores and WindowServer draw decisions.
-At `dcb8082b` the [EL1 adapter](../crates/kernel-el1/native/el1_bindings.c) became a set of
+At `dcb8082b` the [EL1 adapter](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) became a set of
 comparison checks. The [production linker](../kernel/translation/el1.py) takes the Rust object and
 five assembly sources. The host converter uses [libc](../crates/tools-cpu-translate/src/ffi.rs) directly.
 Both C files remain at their original paths.
@@ -30,6 +30,30 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Source removal after 8b9bac3b
+
+Through `93653ac9`, the [revised inventory](rust-migration.md#native-source-removal-and-direct-rust-workloads)
+separates source removal from platform verification. Earlier comparisons refer to the revisions that supplied them.
+
+- The compiler, renderer and graphics adapters lost 366 disabled blocks in 14 files, including
+  [mfcs.c](../graphics/compiler/mfcs.c). Preprocessing matched apart from whitespace and locations, including
+  the generated V3D formats. The [device](../graphics/metal/device.m) lost another 3,970 lines of dormant code.
+  Its preprocessed production source matched before moving texture operations.
+- [Rust](../crates/graphics-metal/src/encoder.rs) now publishes textures, looks up their generations and
+  retires matching pointers under the caller’s lock. The device still owns Objective-C retention and synchronization.
+  [Record writes](../crates/graphics-metal/src/encoder_ffi.rs) must support unaligned destinations.
+  [Vertex](../crates/graphics-metal/src/vertex_ffi/tests.rs) and
+  [transfer](../crates/graphics-metal/src/transfer/tests.rs) workloads use the crate directly.
+- [Offline V3D](../crates/graphics-v3d/src/offline_ffi/tests.rs) keeps byte-level comparisons.
+  The [queue script](../crates/graphics-v3d/src/iokit/sys/tests.rs) exercises the IOKit boundary.
+  [zstd stubs](../crates/graphics-air/src/zstd_stubs/tests.rs) keep their LLVM-facing exports.
+  The [slice fixture](../crates/graphics-metal/src/slice/tests.rs) uses the 11 recorded SDK words.
+  A future SDK bitfield change needs an explicit layout review.
+- [HEVC commands](../crates/hevc-bitstream/src/commands.rs) and [layout](../crates/hevc-layout/src/lib.rs)
+  replace the old command archive. The [engine workload](../crates/hevc-videotoolbox/src/engine/tests.rs)
+  checks exact mapping counts as well as balanced releases. The kernel, software and provider comparisons
+  remain separate at this revision.
+
 ## AIR storage and Metal surfaces after 0eccb923
 
 The [build record](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures) covers ARM64
@@ -37,7 +61,7 @@ and Intel Darwin inspection links with both graphics diagnostic settings.
 
 | Original operation | Rust implementation | Native responsibility |
 | --- | --- | --- |
-| [AIR translation](../graphics/compiler/air2nir.c) | [Typed arena allocations](../crates/graphics-air/src/storage.rs), [phi destinations](../crates/graphics-air/src/air2nir/flow.rs) and [stage bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs) | LLVM and Mesa objects, NIR constructors and arena allocation |
+| [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Typed arena allocations](../crates/graphics-air/src/storage.rs), [phi destinations](../crates/graphics-air/src/air2nir/flow.rs) and [stage bindings](../crates/graphics-air/src/air2nir/interface/bindings.rs) | LLVM and Mesa objects, NIR constructors and arena allocation |
 | [Resource scan](../graphics/compiler/mfcs.c) | [Intrinsic index source](../crates/graphics-compiler/src/compiler.rs) | [Mesa cursor](../crates/graphics-compiler/native/resource_pass.h) supplies the current instruction and reads the chosen operand before advancing |
 | [Framebuffer](../graphics/metal/renderer/display.h) and [presentation](../graphics/metal/device.m) | [Mode validation, CPU and GPU mapping readiness, change detection and aspect fit](../crates/graphics-metal/src/display.rs) | IOKit calls, map and unmap, retain objects and submit display jobs |
 | [IOSurface textures](../graphics/metal/device.m) | [Padded x420 bounds, crop, alpha, chroma, component order, range and matrix](../crates/graphics-metal/src/texture/iosurface.rs) | Retain and lock surfaces, read plane descriptors and matrix values, publish pointers, rate-limit diagnostics and release objects |
@@ -196,7 +220,7 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
 ## Shader translation and compilation
 
 At `b127a489`, [AIR sampler binding](../crates/graphics-metal/src/encoder.rs) covers both direct
-samplers and IDs in argument buffers. The six assertions from [the C fixture](../tests/graphics/test_arguments.c)
+samplers and IDs in argument buffers. The six assertions from [the C fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_arguments.c)
 also compile in Rust. Both color encoders share the check for a mip chain on an owned 2D root texture.
 
 At `edcbc319`, [the mirror planner](../crates/graphics-metal/src/sampling.rs) began separating reuse
@@ -433,7 +457,7 @@ thread-local copy of the width decision. The input and output callbacks consume 
 The [Rust block emitter](../crates/graphics-air/src/llvm/ir/flow.rs) handles pointer PHIs through
 [pointer analysis](../crates/graphics-air/src/air2nir/pointer.rs). It selects a common root or candidate set,
 handles all-null inputs and requests offset, candidate and non-null locals as needed.
-[`air2nir.c`](../graphics/compiler/air2nir.c) owns the value cache, creates a fresh visited set per query,
+[`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) owns the value cache, creates a fresh visited set per query,
 records the PHI and emits the loads at the current NIR cursor.
 
 Since `f9582e1`, the block emitter also writes [pointer PHI stores](../crates/graphics-air/src/nir/pointer.rs)
@@ -447,7 +471,7 @@ input and output decisions. It walks argument and return metadata in order. The
 [Rust planner](../crates/graphics-air/src/air2nir/interface.rs) resolves absent bindings, resource and
 varying slots, interpolation, imageblock members and clip counts.
 It also caches [tile thread coordinates](../crates/graphics-air/src/air2nir/compute.rs) for the entry block.
-For each emitted binding, [`air2nir.c`](../graphics/compiler/air2nir.c) applies the
+For each emitted binding, [`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) applies the
 [operation and layout](../graphics/compiler/air_analysis.h) to Mesa variables and the value cache before
 Rust inspects the next record. C still formats the first error. The old binding decisions remain under `#if 0`.
 On ARM64, 70 complete NIR graphs serialized just before SSA conversion matched byte for byte, including
@@ -480,7 +504,7 @@ both the remaining decisions and the native code that applies decisions already 
 
 | Source and owner | Definitions | Next review and boundary |
 | --- | ---: | --- |
-| [AIR translation](../graphics/compiler/air2nir.c) → [graphics-air](../crates/graphics-air/src/air2nir/) | 18 | `is_mem_ptr` through `io_store` cover values and types (16). The original `pectin_air_input` and `pectin_air_output` (2) mixed binding decisions with Mesa variable creation. Keep the current callbacks for graph and cache updates. |
+| [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [graphics-air](../crates/graphics-air/src/air2nir/) | 18 | `is_mem_ptr` through `io_store` cover values and types (16). The original `pectin_air_input` and `pectin_air_output` (2) mixed binding decisions with Mesa variable creation. Keep the current callbacks for graph and cache updates. |
 | AIR lowering and linking in the same file | 45 | Review `store_ptr` through `store_math_result` (21), `emit_call` through `emit_inst` (3), `visit_block` through `pectin_air_write_phi` (10) and `pectin_air_specialize` through `pectin_air_emit` (11). Move remaining opcode selection, result handling and errors alongside Rust lowering. Keep builder cursors, hash entries and graph mutations inside native callbacks. Rust owns the module lifetime. |
 | [AIR header](../graphics/compiler/air2nir.h) and [LLVM passes](../graphics/compiler/air2nir_passes.cpp) → `graphics-air` | 4 | Audit both `mf_air_constant_*` bit operations against Rust specialization. Keep `keep_inf_nan_semantics` and `mf_air_run_cleanup_passes` in C++ for LLVM flag removal and typed pass registration. Preserve the restricted pass list and infinity checks. |
 | [Compute](../graphics/compiler/mfcs.c) → [graphics-compiler](../crates/graphics-compiler/src/) | 85 | `rp_last_kr` through `mfcs_dispatch`. Review `scan_template`, `lower_instr`, `cs_bind_unit` and failure handling in `cs_finish_step`. Preserve callback order, live shadow references and resource masks. Rust already plans dispatch boxes and variants. |
@@ -746,13 +770,13 @@ definitions, including seven from `mfws.h`. Count these at their source paths on
   [Native callers](../graphics/metal/encoder/) retain allocation, memory access and texture ownership.
   [`device.m`](../graphics/metal/device.m) still walks reflected types and nested members. The
   [offline suite](../tests/graphics.sh) exercises both implementations with the same
-  [argument](../tests/graphics/test_arguments.c) and [geometry](../tests/graphics/test_geometry.c) workloads.
+  [argument](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_arguments.c) and [geometry](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_geometry.c) workloads.
 
 | Headers under [graphics/metal](../graphics/metal/) | Definitions | Portable operation and native constraint |
 | --- | ---: | --- |
 | `pixels.h`, `blit.h`, `integral.h`, `raster.h`, `transfer.h` | 41 | Rust handles the transfer planner, [pixel conversion, clipping, sampling, fills and triangle rasterization](../crates/graphics-metal/README.md#pixel-conversion-and-cpu-drawing). The native device retains the mapped rows and allocates depth. Compare edge weights, partial rows, half conversion and depth against the original. |
 | `desktop.h`, `desktop_gpu.h`, `layer.h`, `texture_choice.h`, `heap_cache.h` | 26 | Rust owns [layer sampling, placement and desktop actions](rust-migration.md#desktop-layer-selection-and-placement) and [heap reuse](../crates/graphics-metal/src/heap.rs). [Desktop pass planning](../crates/graphics-metal/src/desktop/pass.rs) handles clipping, dependency capacity and pass reuse. Native code owns retained objects, maps and release timing. |
-| [`arguments.h`](../graphics/metal/arguments.h), `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Check unaligned argument reads and writes, texture table generations and lock order. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
+| [`arguments.h`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/arguments.h), `diagnostics.h`, `opengl.h`, `reflection.h` and `encoder/*.h` | 45 | Check unaligned argument reads and writes, texture table generations and lock order. Retain selector calls in `reflect_binding`, library handles in `rv_gld_load` and texture retain/release operations. |
 | `renderer/*.h` and `freestanding/cle/v3d_packet_helpers.h` | 56 | [Display snapshots](../crates/graphics-metal/src/display.rs) now use Rust. Native code owns IOKit mappings. [Rust](../crates/graphics-metal/README.md#fixed-function-render-lists) plans fixed draws, textures, geometry, compute, clip windows, tiles and batch synchronization. Check encoded bytes, render-list order and fence ownership. Keep Mesa's generated packers and the [packet macro](../graphics/metal/renderer/packets.h) until every caller moves. |
 
 Run the existing [offline graphics suite](../tests/graphics.sh) against replacements, including the header-only
@@ -771,7 +795,7 @@ at the baseline included these distinct interfaces.
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
-| [kernel-el1](../crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](../crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](../kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](../tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
+| [kernel-el1](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
 | [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
 
 ### C++ headers in crates
@@ -802,7 +826,7 @@ for the NVMe and SDHCI decisions and the Ethernet, Bluetooth and Wi-Fi callers s
 
 For [RTC](rust-driver-audit.md#firmware-power-and-expansion), Rust calls the mailbox transport directly.
 At `e0cfc4c`, [direct Rust tests](../crates/driver-rtc/src/tests.rs) replaced the register validation, request
-construction and write evaluation exports. The [host fixture](../tests/drivers/rtc_rust.hpp) has since dropped
+construction and write evaluation exports. The [host fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp) has since dropped
 `pectin_rtc_response` too. It now supplies replies through the production sample and update operations.
 
 ## Retained comparisons
@@ -815,7 +839,7 @@ include a source file or extract part of it. Check those consumers before retire
 | Compiler `air_bc.c`, `air_math.c`, `air_reflect.c`, `air_stitch.c`, `air_metadata.h`, `mfcs_zstd_stubs.c` | 97 | `graphics-air` and `graphics-compiler`. Preserve [reflection and stitching fixtures](../graphics/compiler/BUILD.bazel) and compare the compatibility exports. |
 | Compositor `stream.c` | 22 | `graphics-compositor`. The offline suite still runs ThreadSanitizer on the C implementation. |
 | Metal `packaging/slice.*`, `shaders/compile.cpp`, `shaders/recipes.hpp` | 36 | `graphics-metal`. Preserve the original tools and headers for [shader and slice comparisons](#current-comparison-consumers). |
-| V3D `mfv3d_*.c` and `mfv3d_cl.h` | 172 | `graphics-v3d`. [Bazel](../graphics/v3d/BUILD.bazel) extracts shader reference fragments and exposes the job source. [Queue tests](../tests/graphics/test_queue.c) inspect internal state. |
+| V3D `mfv3d_*.c` and `mfv3d_cl.h` | 172 | `graphics-v3d`. [Bazel](../graphics/v3d/BUILD.bazel) extracts shader reference fragments and exposes the job source. [Queue tests](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c) inspect internal state. |
 | HEVC `lib/` (68), `src/` (122) and `plugin/` (2) | 192 | `hevc-commands`, `hevc-decoder`, `hevc-videotoolbox`. Keep the duplicate `hfe_check_fifo` source accounted for under both consumers. [Contexts](../tests/hevc/contexts.c) includes `emit.c` directly. [The Makefile](../Makefile) still compares headers and runs C fixtures. |
 | GPU `gpu_test.c` (27) and Rosetta `hook.c` (12) | 39 | `tools-gpu-test` and `rosetta-hook`. Compare offline logs and command dumps, then live GPU results. Verify the optional translator image and translated applications when the Apple package is available. |
 
@@ -824,21 +848,21 @@ include a source file or extract part of it. Check those consumers before retire
 These changes follow `9c4c52b`. The counts above stay tied to the original audit. Track
 [final retirement](rust-retirement.md) and hardware verification separately.
 
-- **Fixed shaders.** The retained [C++ compiler](../graphics/metal/shaders/compile.cpp) and
-  [recipes](../graphics/metal/shaders/recipes.hpp) matched the [Rust recipes](../crates/graphics-metal/src/recipes.rs)
+- **Fixed shaders.** The retained [C++ compiler](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/compile.cpp) and
+  [recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/recipes.hpp) matched the [Rust recipes](../crates/graphics-metal/src/recipes.rs)
   with the [V3D](../crates/graphics-metal/native/fixed.c) and [NIR](../crates/graphics-metal/native/nir.c) adapters.
   All 11 JSON records (31,056 bytes) and the 42,701-byte generated header matched byte for byte. The
   [Python linker](../graphics/metal/shaders/link.py) checked [29 program hashes](../graphics/metal/shaders/programs.sha256)
   for 11,296 resident bytes. All seven [shader checks](../tests/graphics/test_shaders.py) and both notice checks passed.
   At `65b540a` the [Rust linker](rust-host-tools.md#fixed-metal-programs) produced the same header. The
   Python script remains available as a reference.
-- **Metal slice conversion.** The [C++ SDK workload](../tests/metal/test_slice.cpp) from `967b21c` retains
-  its assertions and checks [11 shared words](../tests/metal/slice_words.inc) against native bitfields. The
+- **Metal slice conversion.** At `967b21c` the [C++ SDK workload](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/test_slice.cpp) retained
+  its assertions and checked [11 shared words](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/slice_words.inc) against native bitfields. The
   [Rust fixture](../crates/graphics-metal/src/slice/tests.rs) uses those words to call the converter directly,
   covering offsets, bindings, rebases, empty pages and invalid records. The
-  [former test adapter](../tests/metal/slice_rust.hpp) from `4c4a4e6` is dormant. `make test-slice` passed. All six
+  [former test adapter](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/metal/slice_rust.hpp) from `4c4a4e6` was dormant. `make test-slice` passed. All six
   Metal targets passed uncached in default, optimized and native sanitizer builds. The Rust command,
-  [original C++ tool](../graphics/metal/packaging/slice.cpp) and existing arm64e output matched across all
+  [original C++ tool](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/packaging/slice.cpp) and existing arm64e output matched across all
   32,090,352 bytes.
 - **V3D half precision.** [Rust](../crates/graphics-v3d/src/shader/nir.rs) follows uses of a widened value
   through up to three absolute value, negate, saturate or move operations to find a comparison. The

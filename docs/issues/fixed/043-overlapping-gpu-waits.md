@@ -20,5 +20,5 @@ Confirm display timeouts do not mask failed writers or delay retirement.
 ## Code and checks
 
 - [`iokit.rs`](../../../crates/graphics-v3d/src/iokit.rs)
-- [`test_queue.c`](../../../tests/graphics/test_queue.c)
-- [`queue_iokit.c`](../../../tests/graphics/queue_iokit.c)
+- [`test_queue.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c)
+- [`queue_iokit.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/queue_iokit.c)

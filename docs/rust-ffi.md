@@ -5,15 +5,24 @@
 
 ## Current interfaces
 
-**January 1, 2027 · Linux ARM64 through `b6b5f222`.** Each of the six default and all-feature
-[LLVM scans](#checking-direct-calls-in-llvm-ir) covered 127 units from 56 packages. Linux ARM64, Darwin
+**January 2, 2027 · Linux ARM64 through `93653ac9`.** Each of the six default and all-feature
+[LLVM scans](#checking-direct-calls-in-llvm-ir) covered 125 units from 55 packages. Linux ARM64, Darwin
 ARM64 and Darwin Intel yielded no direct Rust calls through C exports and no named Rust function passed
 to an indirect call in the checked patterns. Runtime registration and dispatch still need verification.
 
+The HEVC [command workload](../crates/hevc-bitstream/src/commands.rs) calls the emitter, register planner
+and FIFO validator without the `hfe_sizes`, `hfe_registers` or `hfe_check_fifo` exports. The
+[engine workload](../crates/hevc-videotoolbox/src/engine/tests.rs) uses Rust calls for its scripted callbacks
+and IOKit replies. The remaining provider comparison supplies its own engine symbols. The
+[production imports](../crates/hevc-videotoolbox/src/platform.rs) remain native.
+
 ### Driver and firmware interfaces
 
-At `891d052d` the 26 hosted archives and 26 freestanding archives each supply **504 names**.
-Each synthetic link selects **452** of them, with 641 direct branches to 451 functions and one data
+At `7dae6379` the 26 hosted archives and 26 freestanding archives each supply **502 names**.
+The volume workload calls [Rust](../crates/driver-audio/src/volume/tests.rs) directly. Only the native
+slider needs `pectin_audio_gain`. Clipping uses the ramp and sample conversion internally, so
+`pectin_audio_approach` and `pectin_audio_to_pcm` are gone.
+Each synthetic link selects **452** of them, with 642 direct branches to 451 functions and one data
 symbol. Both diagnostic settings agree. The synthetic driver excludes native Wi-Fi. The earlier
 separate Wi-Fi object checks still apply to the unchanged worker.
 
@@ -33,10 +42,11 @@ the unoptimized scan found no candidate pair. The optimized scan retained the fo
 
 ### Renderer interfaces
 
-At `b6b5f222` the two production archives supply **305 project names**. Renderer objects use **285**
+At `7dae6379` the two production archives supply **309 project names**. Renderer objects use **289**
 on ARM64 and Intel, with diagnostics off and on. The same 20 [workload and DRM names](#earlier-checks-through-45229764)
-remain outside these links. All 189 Metal device names have native callers, including 186 with the
-`pectin_metal_` prefix, the two immutable vertex layouts and `pectin_valid_target`. Neither Rust
+remain outside these links. All 193 Metal device names have native callers. The device now calls
+`pectin_encode`, `pectin_{publish,find,retire}_texture` and `pectin_metal_copy_rows`. The old
+`pectin_metal_texture_id` call is internal to the Rust table. Neither Rust
 archive imports a project symbol from the other. Each restricted inspection link exports only
 `_OBJC_CLASS_$_PectinV3DDevice`.
 
@@ -47,9 +57,11 @@ archive imports a project symbol from the other. Each restricted inspection link
 | [Draws](../crates/graphics-metal/native/fixed_draw.h), [geometry](../crates/graphics-metal/native/fixed_geometry.h), [compute](../crates/graphics-metal/native/fixed_compute.h) and [textures](../crates/graphics-metal/native/fixed_texture.h) | Mesa packing, resident tables, buffer mappings and IOKit | Geometry and sampling share the stream allocator. Draws and compute share the uniform writer. |
 | [Desktop](../crates/graphics-metal/native/desktop_pass.h) and [fixed passes](../crates/graphics-metal/native/fixed_pass.h) | Live pass state, command streams and batch submission | Desktop checks target identity in Rust. Metal and V3D both call [Grid::new](../crates/graphics-layout/src/lib.rs) directly. |
 
-The [device comparison archive](../crates/graphics-metal/BUILD.bazel) supplies 18 additional names.
-The 11 new ones cover four scalar conversions, three blit operations, projection, vertex reservation,
-uniform allocation and storage comparison. `pectin_metal_fixed_indirect` has no remaining caller.
+The [device comparison archive](../crates/graphics-metal/BUILD.bazel) supplies three additional names,
+`pectin_metal_fixed_vertices`, `pectin_metal_fixed_uniforms` and `pectin_same_storage`. The other 15
+single-operation entries no longer have fixture clients. The compiler and compositor comparisons
+dropped `mfcs_pipeline_most_threads`, `mfcs_pipeline_imageblock_pixel_bytes`, `mfrp_format_resolves`
+and `mf_thread_start` after the old renderer callers were removed.
 `pectin_grid` moved out of production and remains in the V3D comparison backend. The 30 possible
 callback paths and two unresolved selector names (`endEncoding` and `rvCommit`) still need live review.
 
@@ -243,7 +255,7 @@ Only ARM64 also registers the image callback with dyld. The two
 [AIR pointer routines](../crates/graphics-air/src/air2nir/pointer.rs) passed as function values
 use the Rust calling convention.
 
-The [engine](../tests/hevc/engine_parity.c) and [software](../tests/hevc/software_parity.c) fixtures
+The [engine](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c) and [software](../tests/hevc/software_parity.c) fixtures
 deliberately reenter the implementation from native callbacks. Keep those comparisons independent.
 
 On ARM64 the AIR, compiler and compositor adapters contained 108, 699 and 170 native definitions
@@ -290,7 +302,7 @@ All original C and C++ implementations remain in place.
 | Hosted EL1 | `pectin_a76_instruction`, `pectin_claim_locally`, `pectin_owner_of`, `pectin_extend_load`, `pectin_scalar_access` | [EL1 unit suite](../crates/kernel-el1/BUILD.bazel) |
 | Hosted EL2 | `pectin_power_request`, `pectin_wake_result`, `pectin_should_report` | [EL2 unit suite](../crates/kernel-el2/BUILD.bazel) |
 
-The [C platform reference](../tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](../crates/kernel-el1/src/host.rs)
+The [C platform reference](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](../crates/kernel-el1/src/host.rs)
 serve the arithmetic and floating-point comparisons. No hosted EL2 exports remain. The [V3D fixture](../tests/graphics/job_parity.c)
 uses `mf_job_touches` and `mf_job_cover`. Neither name appears in the production hosted archives.
 
@@ -690,7 +702,7 @@ selected by the synthetic link rose from 20 to 22.
 
 At `2c8fd2e`, both sets defined 505 names. [Rust HEVC admission](../crates/driver-hevc/src/submission.rs)
 takes the session layout and prepares both register lists. The driver uses `pectin_hevc_accept` in place of
-`pectin_hevc_prepare`. Only [host comparisons](../crates/hevc-commands/README.md) use `hfe_sizes`,
+`pectin_hevc_prepare`. Only [host comparisons](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/README.md) use `hfe_sizes`,
 `hfe_registers` and `hfe_check_fifo` from the separate Rust command archive.
 
 At `21171d7`, both sets defined 508 distinct project names.
@@ -699,7 +711,7 @@ At `21171d7`, both sets defined 508 distinct project names.
 serve the native stream interface, covering format, changes, buffer bounds and speaker channels.
 
 At `21171d7`, the [Metal device](../crates/graphics-metal/README.md) imported all 36 Metal symbols on both
-Darwin targets. Only the [transfer comparison](../crates/graphics-metal/src/transfer_ffi/comparison.rs)
+Darwin targets. Only the [transfer comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/graphics-metal/src/transfer_ffi/comparison.rs)
 adds `pectin_metal_block_range`. The AIR, compiler, combined compositor, Metal and ARM64 provider
 archives showed no C imports satisfied by another Rust archive. This check cannot resolve indirect calls.
 
@@ -1028,9 +1040,9 @@ At `a5020c2`, [fragment slot 1](../crates/graphics-metal/native/uniform.h) added
 stage reads and color setup. Both Metal architectures use 58 imports with either diagnostic setting.
 
 At `057a8de`, [vertex projection](../crates/graphics-metal/native/projection.h) added four calls.
-The [single-record and point diameter entries](../crates/graphics-metal/src/vertex_ffi/comparison.rs)
+The [single-record and point diameter entries](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/graphics-metal/src/vertex_ffi/comparison.rs)
 are comparison-only. Both device architectures import 55 Metal operations with either diagnostic setting.
-The [geometry fixture](../tests/graphics/test_geometry.c) links the comparison archive.
+The [geometry fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_geometry.c) links the comparison archive.
 
 At `288b9aa`, [mip selection](../crates/graphics-metal/native/sampling.h) added five calls.
 Both Metal targets consume 53 Rust functions in both diagnostic configurations. The platform
@@ -1088,7 +1100,7 @@ had 422 native imports from Rust and 370 in the opposite direction.
 
 | Rust archive | Native imports from Rust | Rust imports from native | Change since `d970067` |
 | --- | ---: | ---: | --- |
-| graphics-air | 42 | 262 | [AIR translation](../graphics/compiler/air2nir.c) drops five imports. Rust calls `pectin_air_input_value` for a planned input. |
+| graphics-air | 42 | 262 | [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) drops five imports. Rust calls `pectin_air_input_value` for a planned input. |
 | graphics-compiler | 176 | 0 | [Pass layout](../crates/graphics-compiler/src/pass.rs) shares stencil pitch with Metal. The native pass implementation retains `pectin_pass_pitch`. |
 | graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](../tests/graphics/recording_parity.c) and [ring](../tests/graphics/rings_parity.c) comparisons retain them. |
 | graphics-v3d | 85 | 87 | [Device timing](../crates/graphics-v3d/src/device_ffi.rs) drops `mf_perf_trace`. The native compiler and compositor still call it. |
@@ -1191,7 +1203,7 @@ production operations.
 | `hotplug_host_rust`, `scanout_host_rust` | `display_same_id`, `scanout_{channel,over,set,span}` | — |
 | `nvme_rust` | `nvme_{create,decode_status,request_pair}` | — |
 | `cpu_dvfs_rust` | `dvfs_{append,cap,collapse}`, `pmic_{microwatts,paired,read}` | `dvfs_load` |
-| `rtc_rust` | [`rtc_protocol` data](../tests/drivers/rtc_rust.hpp) | `rtc_voltage` |
+| `rtc_rust` | [`rtc_protocol` data](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp) | `rtc_voltage` |
 | `partition_rust`, `sdhci_rust` | — | `sdhci_{checksum,limit}` |
 | `fan_rust` | `fan_{filter,sample,slew,trips_update}` | `smc_{attributes,find_key,target_rpm}` |
 | `native_wcl_rust`, `sdio_rust` | — | `wifi_{wide_channel_flag,extended}` |
@@ -1253,7 +1265,7 @@ implementation of the same symbol. Check the **actual link** and each test confi
 
 | Retirement unit | Route at `9c4c52b` | Change to check and remaining consumer |
 | --- | --- | --- |
-| [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](../crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | The engine and driver now use the [shared layout](../crates/hevc-layout/) directly. The [layout checks](../tests/hevc/commands_layout.c) and command parity tests keep the host ABI. |
+| [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | The engine and driver now use the [shared layout](../crates/hevc-layout/) directly. The [layout checks](../tests/hevc/commands_layout.c) and command parity tests keep the host ABI. |
 | [HEVC provider](rust-retirement.md#hevc) | [Provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) declares nine [`mhe_*`](../crates/hevc-videotoolbox/src/engine_ffi.rs), six [`mhs_*`](../crates/hevc-videotoolbox/src/software_ffi.rs) and [`sand_convert`](../crates/hevc-videotoolbox/src/sand_ffi.rs) in the same crate. | Use typed internal calls where possible. Keep the callback signatures for copied clients, nested frame delivery and teardown. [Provider parity](../tests/hevc/provider_parity.c) supplies scripted symbols in [a separate target](../crates/hevc-videotoolbox/BUILD.bazel). |
 | [V3D teardown](rust-retirement.md#graphics-and-diagnostics) | [Device finish](../crates/graphics-v3d/src/device_ffi.rs) redeclares [`mf_shader_cache_free`](../crates/graphics-v3d/src/shader/sys.rs). | Call the Rust cache owner directly in the full build. Preserve the drain before freeing the compiler and the [host stub](../tests/graphics/device_mesa.c) where the shader module is excluded. |
 | [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Device harness](../crates/tools-gpu-test/src/ffi/device.rs) imports `mf_bo_{create,destroy}`, `mf_surface_init_{raster,uif}`, `mf_surface_uif_size_fmt` and `mf_tfu_raster_to_uif` from Rust V3D. | Share the Rust operations behind the diagnostic. Keep the public V3D ABI for Metal, the compiler and native fixtures. Check offline command dumps and live device readback separately. |
@@ -1273,8 +1285,8 @@ decisions that can move together from native side effects the current caller mus
 | [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](../drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
 | [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust clock](../crates/driver-rtc/src/clock.rs) → [register callbacks](../crates/driver-rtc/native/rtc_policy.hpp) → [firmware](../drivers/rtc/rtc_bcm2712.cpp) → [mailbox](../platform/bcm2712/vc_mailbox.cpp) → Rust request, reply and FIFO helpers | Move frame decisions together. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
-| [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](../crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](../kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
-| [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](../graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
+| [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
+| [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
 | [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](../graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](../tests/graphics/shadow/) and [pass](../tests/graphics/pass/) parity. |
 | [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](../graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep initialized lock storage in [the stream adapter](../crates/graphics-compositor/native/stream_abi.c). Rust manages the semaphore and launches the native worker. |
 | [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](../crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
@@ -1330,7 +1342,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 | [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
 | [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](../platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
 | [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](../graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
-| [AIR](../graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |
+| [AIR](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |
 
 For the driver, disassemble the synthetic ELF and follow function addresses loaded into argument registers
 before direct calls to selected Rust symbols. Check each branch from those callbacks against the Rust objects.
@@ -1403,7 +1415,7 @@ code for storage, locks and submission. The compositor lost five callbacks at `2
 
 At `d8f74af` and `938a480`, locked offline Cargo builds emitted 110 LLVM IR units across 52 packages in
 each of two configurations, default and all features. These builds needed a separate
-[stdio adapter](../crates/tools-cpu-translate/native/host_abi.c). From `15eaedfa` the CPU converter uses
+[stdio adapter](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c). From `15eaedfa` the CPU converter uses
 [libc directly](../crates/tools-cpu-translate/src/ffi.rs).
 
 Build the workspace libraries, binaries and tests with `--emit=llvm-ir -Ccodegen-units=1 -Copt-level=0`.
@@ -1639,9 +1651,9 @@ The unoptimized scan and the separate scan of 35 address loads in the linked ima
   [DDC access](../crates/driver-display/src/edid_ffi.rs).
   Check buffer initialization, lock scope, callback lifetime and failure order at both ends. For example,
   moving an NVMe retry decision leaves volatile completion reads, barriers and doorbells with the controller.
-- **CPU.** At the baseline `platform.elf` retains ten [EL1 C functions](../crates/kernel-el1/native/el1_bindings.c).
+- **CPU.** At the baseline `platform.elf` retains ten [EL1 C functions](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c).
   Three cover GIC operations, three cover vector operations and four cover A76 classification, kept slots,
-  flag sites and scalar access. The [host translator](../crates/tools-cpu-translate/native/host_abi.c)
+  flag sites and scalar access. The [host translator](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c)
   used a different classification mode and four stdio helpers. Preserve
   [assembly entry and fault intervals](rust-native-audit.md#assembly), EL2 secondary entry, the Rosetta
   continuation and live floating-point registers. Check both images and QEMU.
@@ -1664,7 +1676,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 | --- | --- |
 | [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
 | [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
-| [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](../tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
+| [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
 | [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. At `2425270` the [RTC formatter](../crates/driver-rtc/src/tests.rs) and [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) also use ordinary Rust calls. The native fixture checks the ABI. |
 

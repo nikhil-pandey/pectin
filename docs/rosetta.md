@@ -11,7 +11,7 @@ The Cortex-A76 lacks several features of Apple’s cores that Rosetta relies on.
 | Rosetta needs | pectin |
 | --- | --- |
 | Apple’s bits in AIDR_EL1, which the kernel checks before it starts an Intel program | The [EL2 shim](../crates/kernel-el2/src/resident.rs) answers with these bits. |
-| Flag instructions (`CFINV`, `RMIF`, `SETF8`, `SETF16`) after most x86 arithmetic | If nothing reads the flags, the [EL1 shim](../kernel/translation/flag_sites.h) removes the instruction the first time it runs. Otherwise a [short exception path](../kernel/translation/fast_path.S) emulates it. |
+| Flag instructions (`CFINV`, `RMIF`, `SETF8`, `SETF16`) after most x86 arithmetic | If nothing reads the flags, the [EL1 shim](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/flag_sites.h) removes the instruction the first time it runs. Otherwise a [short exception path](../kernel/translation/fast_path.S) emulates it. |
 | A processor mode for x86 floating-point rules (FEAT_AFP) | The build [adapts Rosetta](../tools/rosetta/adapt.py) so that it uses [a few ordinary instructions](../crates/rosetta-hook/src/lib.rs) instead of each one that depends on this mode. Rare cases, such as results that are not a number, go to the [EL1 shim](../kernel/translation/x86_float.h). |
 | Rounding and comparison instructions (`FRINT32Z`, `FRINT64Z`, `AXFLAG` and similar) for floating point | The adapted Rosetta replaces them in the same way. |
 | A processor mode for the stricter x86 memory order | All Intel threads run on one CPU core, so they can’t see each other’s reordering. |

@@ -64,6 +64,12 @@ the private kernelcache to generate its registry slots.
 | `header.cpp`, `pl011.cpp`, `rp1_msi.cpp`, `vc_mailbox.cpp` | Header bus crates, `driver-serial`, `platform-rp1`, mailbox and power crates | Discovery, hardware transactions and interrupts |
 | `act_led.cpp`, `fan_rp1.cpp`, `smc_pi5.cpp` | `driver-power`, `driver-sensors` | GPIO, PWM and sensor registration |
 
+The [board identity](../crates/platform-bcm2712/src/identity/tests.rs),
+[button](../crates/driver-power/src/button/tests.rs), [fan](../crates/driver-sensors/src/fan/tests.rs),
+[volume](../crates/driver-audio/src/volume/tests.rs) and [RTC](../crates/driver-rtc/src/tests.rs)
+workloads moved to their owning crates by `7dae6379`. The native drivers still call their production adapters.
+The [button argument evaluation order](issues/open/132-button-mode-order.md) remains a separate issue.
+
 ## Driver operations after 0eccb923
 
 The [build record](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures) covers
@@ -210,7 +216,7 @@ The table already counts these functions.
   [Clock updates](../crates/driver-rtc/src/clock.rs) record a write only after the firmware acknowledges it,
   allowing an immediate retry on failure. [The transport](../platform/bcm2712/vc_mailbox.cpp) still moves
   words through the locked DMA buffer and logs failures. [The driver](../drivers/rtc/rtc_bcm2712.cpp) owns
-  the clock lock, IORTC registration and result translation. The [host fixture](../tests/drivers/rtc_rust.hpp)
+  the clock lock, IORTC registration and result translation. The [host fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp)
   replays 14 frames and maps two nulls to transport failures. The C++ reference still passes null pointers
   to its parser. [Rust tests](../crates/driver-rtc/src/tests.rs) check absent GET and SET frames directly.
   At `2425270`, the [simulated register bank](../crates/driver-rtc/src/tests/firmware.rs) began
@@ -363,8 +369,8 @@ The table already counts these functions.
   Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
 - **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
-  [driver](../crates/driver-hevc/README.md) for sizing, FIFO validation and both register lists. Only host
-  comparisons need [the command archive](../crates/hevc-commands/src/ffi.rs). The
+  [driver](../crates/driver-hevc/README.md) for sizing, FIFO validation and both register lists. Host
+  comparisons used [the command archive](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/ffi.rs) until `7dae6379`. The
   [VideoToolbox session](../crates/hevc-videotoolbox/src/engine_kernel.rs) calls the Rust size planner directly.
   At `8d9fe78`, the [mapping cursor](../crates/driver-hevc/src/address.rs) took over
   stream, FIFO, prediction, coefficient, output and motion window order, chroma offsets and table counts.
@@ -552,19 +558,17 @@ The table already counts these functions.
   The [fast path](../kernel/translation/fast_path.S) computes the same index.
 - **EL1 production link.** At `dcb8082b` the seven C calls had all retired. The
   [flag scan](../crates/kernel-el1/src/flag_sites.rs) preserves the separate site reads, 512-word window,
-  32 pending branches and 2,048 steps from [the C reference](../kernel/translation/flag_sites.h).
+  32 pending branches and 2,048 steps from [the C reference](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/flag_sites.h).
   [Integer vector emulation](../crates/kernel-el1/src/lanes.rs) uses the saved operands without live SIMD.
   The [GIC implementation](../crates/kernel-el1/src/gic.rs) distinguishes word indices from software
   interrupt byte offsets. [Hardware access](../crates/kernel-el1/src/hardware.rs) retains the mapped
   bank lifetimes and volatile operations. The [link check](rust-migration.md#cpu-translation-and-el1-without-c-adapters)
   includes the following cache routines. Verify IRQ delivery, emulation and live register preservation
   on the reference board.
-- **CPU comparisons.** The [CPU harness](../tests/cpu/run.py) compiles the retained
-  [layout assertions](../crates/kernel-el1/native/el1_bindings.c).
-  Keep the [x86](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h)
-  references for [paired CPU workloads](../tests/cpu/). The [host converter](../crates/tools-cpu-translate/src/main.rs)
-  and [EL1](../crates/kernel-el1/src/shim.rs) call the [shared Rust classifier](../crates/kernel-a76/src/lib.rs)
-  directly. Keep [`a76.h`](../kernel/translation/a76.h) for [comparison](../tests/cpu/platform.c).
+- **CPU comparisons.** From `3ed2fff8` the [CPU harness](../tests/cpu/run.py) uses Rust and independent
+  probes. The [host converter](../crates/tools-cpu-translate/src/main.rs) and
+  [EL1](../crates/kernel-el1/src/shim.rs) call the [shared Rust classifier](../crates/kernel-a76/src/lib.rs)
+  directly. [Interrupt controller coverage](../crates/kernel-el1/src/gic/tests.rs) lives in EL1.
   Verify the translated image digest and live exception handling separately.
   Check the [16 KiB EL1 limit](../kernel/translation/el1.py) and [reserved register](issues/open/082-reserved-register.md).
 - **Kernel ABI.** [`MmioRegion::map`, `clone_vtable`, `set_vslot` and `install_vptr`](../kernel/runtime/vma2_kpi.hpp)

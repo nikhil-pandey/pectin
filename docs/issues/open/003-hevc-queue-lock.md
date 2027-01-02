@@ -24,7 +24,7 @@ format switches separately. Establish whether lock wait explains any reproducibl
 
 ## Code and checks
 
-- [`engine.c`](../../../media/hevc/src/engine.c)
+- [`engine.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/engine.c)
 - [`engine.rs`](../../../crates/hevc-videotoolbox/src/engine.rs)
 - [`engine_worker.rs`](../../../crates/hevc-videotoolbox/src/engine_worker.rs)
 - [`engine_kernel.rs`](../../../crates/hevc-videotoolbox/src/engine_kernel.rs)

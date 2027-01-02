@@ -40,7 +40,7 @@ One privileged application at a time can request an RPM within that range. The a
 
 ### Monitoring apps
 
-The [SMC interface](../drivers/sensors/smc_keys.hpp) exposes fan keys as readings and controls become available. The connector supplies no rated RPM limits. Apps that require a fixed minimum or maximum may omit the fan slider.
+The [SMC interface](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/drivers/sensors/smc_keys.hpp) exposes fan keys as readings and controls become available. The connector supplies no rated RPM limits. Apps that require a fixed minimum or maximum may omit the fan slider.
 
 | Key | Format | Meaning |
 | --- | --- | --- |

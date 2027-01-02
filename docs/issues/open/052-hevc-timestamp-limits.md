@@ -34,6 +34,6 @@ overflow. Recheck the existing parity workload over the range where the original
 
 ## Code and checks
 
-- [`pace.c`](../../../media/hevc/src/pace.c)
+- [`pace.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/pace.c)
 - [`pace.rs`](../../../crates/hevc-bitstream/src/pace.rs)
-- [`pace_parity.c`](../../../tests/hevc/pace_parity.c)
+- [`pace_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/pace_parity.c)

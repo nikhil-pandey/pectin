@@ -10,7 +10,7 @@ The C `mhe_probe` allocates a decoder. Rust uses `Storage::new` to allocate a pa
 command header and an 8,192-entry FIFO. The buffer is freed when probing finishes. This is a temporary allocation
 per format probe. It does not accumulate per frame.
 
-The Linux ARM64 release [engine comparison](../../../tests/hevc/engine_parity.c) at `815aa3d` contains both
+The Linux ARM64 release [engine comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c) at `815aa3d` contains both
 implementations. The allocation arguments in the compiled functions establish the difference.
 
 | Function | Allocation | Bytes requested |
@@ -29,7 +29,7 @@ cases to preserve probe results.
 
 ## Code and checks
 
-- [`engine.c`](../../../media/hevc/src/engine.c)
+- [`engine.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/media/hevc/src/engine.c)
 - [`engine_ffi.rs`](../../../crates/hevc-videotoolbox/src/engine_ffi.rs)
 - [`engine.rs`](../../../crates/hevc-videotoolbox/src/engine.rs)
 - [`engine_kernel.rs`](../../../crates/hevc-videotoolbox/src/engine_kernel.rs)

@@ -13,7 +13,7 @@ parsing. The [entry owner](src/llvm/ir/entry.rs) creates the target layout and l
 Mesa. The adapter checks its size, alignment and builder offset against the compiled headers. The shader and
 translation arena have independent lifetimes. On failure, discard the shader before releasing the arena and
 the LLVM layout. On success, return the validated shader to the caller. The last C
-[translator](../../graphics/compiler/air2nir.c) is recorded at `8b9bac3b`.
+[translator](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) is recorded at `8b9bac3b`.
 
 ## Following a shader
 
