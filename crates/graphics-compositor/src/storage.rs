@@ -2,6 +2,9 @@
 //! handles here are borrowed. Only the native allocator maps or releases them.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::batch::{Content, SyncHistory};
 use crate::compositor::{BGR10A2, Image, RG16U, RGBA8, RGBA16F, XR10, XR10_1P, XR10_2P};
 use crate::rings::{self, Usage};
@@ -340,16 +343,14 @@ impl UploadPool {
         &self,
         slot: usize,
         streams: StreamBuffers,
-        recording: &crate::recording::Recording,
+        usage: Usage,
     ) -> impl Iterator<Item = (NonNull<c_void>, u32)> {
-        let (vertices, params) = recording.progress.stream_bytes();
-        let usage = Usage::new((vertices, params), recording.small, recording.large);
         [
             (streams.compact, usage.compact_used()),
-            (streams.vertex, vertices),
-            (streams.params, params),
-            (self.small[slot], recording.small),
-            (self.large.slots[slot], recording.large),
+            (streams.vertex, usage.vertex),
+            (streams.params, usage.params),
+            (self.small[slot], usage.small),
+            (self.large.slots[slot], usage.large),
         ]
         .into_iter()
         .filter_map(|(buffer, bytes)| Some((buffer?, bytes.max(1))))
@@ -412,25 +413,6 @@ impl UploadPool {
 pub fn drain_cache(miss: bool, active: bool, readers: &[bool; SLOTS as usize]) -> bool {
     miss && (active || readers.contains(&true))
 }
-
-// Native sub_slot owns its pool and mapped buffers through GPU completion.
-// The first member has the exact layout of V3D's private mf_job_pool.
-#[cfg(not(feature = "comparison"))]
-#[repr(C)]
-pub(crate) struct SubmissionSlot {
-    pub(crate) pool: crate::v3d::PoolStorage,
-    pub(crate) blur: Option<NonNull<Buffer>>,
-    pub(crate) vertex: Handle,
-    pub(crate) params: Handle,
-}
-
-#[cfg(not(feature = "comparison"))]
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<SubmissionSlot>() == 80 && align_of::<SubmissionSlot>() == 8);
-    assert!(offset_of!(SubmissionSlot, pool) == 0 && offset_of!(SubmissionSlot, blur) == 56);
-    assert!(offset_of!(SubmissionSlot, vertex) == 64 && offset_of!(SubmissionSlot, params) == 72);
-};
 
 #[repr(C)]
 #[derive(Default)]

@@ -64,7 +64,7 @@ struct sub_slot {
 _Static_assert(sizeof(struct sub_slot) == 80 && _Alignof(struct sub_slot) == 8 &&
                offsetof(struct sub_slot, pool) == 0 && offsetof(struct sub_slot, blur_uif) == 56 &&
                offsetof(struct sub_slot, vb) == 64 && offsetof(struct sub_slot, params) == 72,
-               "storage.rs submission slot");
+               "storage_ffi.rs submission slot");
 static struct sub_slot g_slots[24];
 _Static_assert(sizeof(g_slots) / sizeof(g_slots[0]) == sizeof(((struct pectin_flights *)0)->pending) / sizeof(bool),
                "submission slot count");

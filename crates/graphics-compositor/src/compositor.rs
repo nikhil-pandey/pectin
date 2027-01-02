@@ -1,6 +1,9 @@
 //! Surface formats and CPU uploads for WindowServer. Format values come from mfws.h.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod tests;
+
 use crate::rings::BIG_CACHE_MAX;
 
 pub const BGRA8: i32 = 0;

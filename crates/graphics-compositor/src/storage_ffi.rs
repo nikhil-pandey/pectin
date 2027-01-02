@@ -5,17 +5,14 @@
     reason = "Borrow native buffer wrappers and export the storage ABI"
 )]
 
-use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(not(feature = "comparison"))]
-use crate::storage::{StreamBuffers, SubmissionSlot};
+use crate::storage::StreamBuffers;
+use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
 #[cfg(feature = "comparison")]
 use crate::{
-    batch::SyncHistory,
     compositor::Image,
     rings::Usage,
-    storage::{
-        self, Client, Foreign, LargePool, Raster, Selected, Snapshot, Source, Stage, StreamBuffers,
-    },
+    storage::{self, Client, Raster, Selected, Stage, StreamBuffers},
 };
 #[cfg(not(feature = "comparison"))]
 use crate::{runtime::report::Report, runtime_ffi::log};
@@ -23,6 +20,25 @@ use core::ffi::CStr;
 #[cfg(feature = "comparison")]
 use core::ffi::c_char;
 use core::ptr::NonNull;
+
+// Native sub_slot owns its pool and mapped buffers through GPU completion.
+// The first member has the exact layout of V3D's private mf_job_pool.
+#[cfg(not(feature = "comparison"))]
+#[repr(C)]
+pub(crate) struct SubmissionSlot {
+    pub(crate) pool: crate::v3d::PoolStorage,
+    pub(crate) blur: Option<NonNull<Buffer>>,
+    pub(crate) vertex: Handle,
+    pub(crate) params: Handle,
+}
+
+#[cfg(not(feature = "comparison"))]
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<SubmissionSlot>() == 80 && align_of::<SubmissionSlot>() == 8);
+    assert!(offset_of!(SubmissionSlot, pool) == 0 && offset_of!(SubmissionSlot, blur) == 56);
+    assert!(offset_of!(SubmissionSlot, vertex) == 64 && offset_of!(SubmissionSlot, params) == 72);
+};
 
 /// Stable native addresses. The active slot may change across a wait,
 /// replay or submission. Each consumer selects it again at the point of use.
@@ -157,81 +173,10 @@ extern "C" fn pectin_raster_storage(format: i32, offset: u32, alpha: u32) -> Ras
 }
 
 #[cfg(feature = "comparison")]
-/// # Safety
-/// The caller exclusively lends the initialized batch table under g_lock.
-/// Previously recorded native pointers remain idle throughout the call.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wrap_source(sources: &mut Foreign, client: Client) -> u32 {
-    sources.sample(client).unwrap_or(u32::MAX)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Under g_lock, lend the initialized table and a disjoint, exclusively
-/// borrowed sync history after the job is successfully submitted.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_record_sources(sources: &Foreign, sync: &mut SyncHistory, target: u32) {
-    sources.record(sync, target);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply count initialized, immutable snapshots and a live lookup key
-/// under g_lock. An empty table needs no backing storage.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_find_upload(
-    entries: *const Snapshot,
-    count: u32,
-    source: &Source,
-) -> u32 {
-    if count == 0 {
-        return u32::MAX;
-    }
-    // SAFETY: The caller supplies either the single large-cache entry or
-    // the occupied prefix of the current batch's snapshot table.
-    let entries = unsafe { core::slice::from_raw_parts(entries, count as usize) };
-    storage::find(entries, source).map_or(u32::MAX, |i| i as u32)
-}
-
-#[cfg(feature = "comparison")]
 // SAFETY: Unique by-value export matching storage.h.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_stage_plan(image: Image, have_big: bool) -> Stage {
     storage::stage(image, have_big)
-}
-
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value export matching storage.h.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_stage_storage(
-    stage: Stage,
-    usage: Usage,
-    pack_small: bool,
-    capacity: u32,
-) -> Storage {
-    stage.place(usage, pack_small, capacity)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the locked, initialized pool with its native buffer identities stable.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_large_wait(pool: &LargePool) -> u32 {
-    pool.wait_for().unwrap_or(u32::MAX)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Exclusively lend the locked pool after waiting for the previous owner
-/// and successfully allocating the next buffer. The slot is below NSUB.
-// SAFETY: Unique definition matching storage.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bind_large(pool: &mut LargePool, slot: u32) {
-    pool.bind(slot);
 }
 
 #[repr(C)]

@@ -26,6 +26,27 @@ pub struct State<'a> {
     pub clear: Option<[f32; 4]>,
 }
 
+impl Batch {
+    #[cfg(not(feature = "comparison"))]
+    pub(crate) fn snapshot(
+        state: &State<'_>,
+        failed: bool,
+        second_store: bool,
+        copy: bool,
+    ) -> Self {
+        Self {
+            parked: state.parked.active,
+            active: state.open.active,
+            draws: state.open.progress.draws != 0,
+            failed,
+            second_store,
+            copy,
+            large_cache: *state.cache,
+            large_upload: state.open.large != 0,
+        }
+    }
+}
+
 impl State<'_> {
     pub fn status(&self) -> Status {
         schedule::status(

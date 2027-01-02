@@ -11,6 +11,7 @@ use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::recording::Recording;
 use crate::recording_ffi;
+use crate::rings::Usage;
 #[cfg(feature = "comparison")]
 use crate::storage::StreamBuffers;
 use crate::storage::{Buffer, Foreign, UploadPool};
@@ -355,7 +356,9 @@ impl flight::Commands for Batch<'_> {
         let (uploads, mut jobs) = unsafe { (&*self.ops.uploads, self.order.driver()) };
         let state = jobs.state();
         let slot = state.queue.slots.current as usize;
-        for (buffer, bytes) in uploads.writes(slot, streams, state.open) {
+        let open = state.open;
+        let usage = Usage::new(open.progress.stream_bytes(), open.small, open.large);
+        for (buffer, bytes) in uploads.writes(slot, streams, usage) {
             // SAFETY: Each present slot BO is live and exclusively writable
             // before encoding. No other field or mapped memory is borrowed.
             unsafe { (*buffer.cast::<Buffer>().as_ptr()).upload_bytes = bytes };

@@ -1,6 +1,9 @@
 //! Dependencies between an open desktop batch and a smaller incoming draw.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 #[repr(C)]
 pub struct SurfaceRef {
@@ -34,36 +37,17 @@ pub fn lets_pass(
 
 #[repr(C)]
 pub struct Batch {
-    parked: bool,
-    active: bool,
-    draws: bool,
-    failed: bool,
-    second_store: bool,
-    copy: bool,
-    large_cache: bool,
-    large_upload: bool,
+    pub(crate) parked: bool,
+    pub(crate) active: bool,
+    pub(crate) draws: bool,
+    pub(crate) failed: bool,
+    pub(crate) second_store: bool,
+    pub(crate) copy: bool,
+    pub(crate) large_cache: bool,
+    pub(crate) large_upload: bool,
 }
 
 impl Batch {
-    #[cfg(not(feature = "comparison"))]
-    pub(crate) fn snapshot(
-        state: &crate::order::State<'_>,
-        failed: bool,
-        second_store: bool,
-        copy: bool,
-    ) -> Self {
-        Self {
-            parked: state.parked.active,
-            active: state.open.active,
-            draws: state.open.progress.draws != 0,
-            failed,
-            second_store,
-            copy,
-            large_cache: *state.cache,
-            large_upload: state.open.large != 0,
-        }
-    }
-
     pub fn can_park(self, size: u64, pixels: u64) -> bool {
         !self.parked
             && self.active

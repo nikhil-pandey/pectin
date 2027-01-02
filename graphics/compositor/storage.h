@@ -32,8 +32,6 @@ struct pectin_binding {
 struct pectin_snapshot { struct pectin_source source; struct pectin_binding binding; };
 enum { PECTIN_STAGE_INVALID, PECTIN_STAGE_RING, PECTIN_STAGE_CACHE, PECTIN_STAGE_CONFLICT };
 struct pectin_stage_plan { uint32_t kind, bytes, pitch, alpha_offset, alpha_pitch; };
-enum { PECTIN_POOL_NONE, PECTIN_POOL_COMPACT, PECTIN_POOL_SMALL, PECTIN_POOL_LARGE, PECTIN_POOL_BIG };
-struct pectin_storage { uint32_t pool, offset, allocate; };
 struct pectin_large_pool {
    struct mf_bo *buffers[8], *slots[24];
    uint32_t owners[8], next;
@@ -97,23 +95,14 @@ _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
 struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
-#endif
 struct pectin_selected pectin_select_streams(struct pectin_stream_buffers, struct pectin_usage,
                                               uint32_t vertex_bytes, uint32_t param_bytes);
 bool pectin_draw_fits(struct mf_bo *const *bos, uint32_t count, struct pectin_usage,
                       uint32_t vertex_bytes, uint32_t param_bytes, struct pectin_stream_buffers);
 bool pectin_drain_cache(bool miss, bool active, const bool readers[24]);
 struct pectin_raster_storage pectin_raster_storage(int fmt, uint32_t offset, uint32_t alpha);
-uint32_t pectin_wrap_source(struct pectin_foreign *, struct pectin_client);
-void pectin_record_sources(const struct pectin_foreign *, struct pectin_history *, uint32_t target);
-uint32_t pectin_find_upload(const struct pectin_snapshot *, uint32_t count, const struct pectin_source *);
 struct pectin_stage_plan pectin_stage_plan(struct pectin_image, bool have_big);
-struct pectin_storage pectin_stage_storage(struct pectin_stage_plan, struct pectin_usage, bool pack_small,
-                                           uint32_t capacity);
-uint32_t pectin_large_wait(const struct pectin_large_pool *);
-void pectin_bind_large(struct pectin_large_pool *, uint32_t slot);
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
 static inline struct pectin_client
 target_storage(const struct mfws_surface *s)
 {
@@ -197,10 +186,6 @@ CHECK_FIELD(pectin_stage_plan, bytes, 4);
 CHECK_FIELD(pectin_stage_plan, pitch, 8);
 CHECK_FIELD(pectin_stage_plan, alpha_offset, 12);
 CHECK_FIELD(pectin_stage_plan, alpha_pitch, 16);
-CHECK_LAYOUT(pectin_storage, 12, 4);
-CHECK_FIELD(pectin_storage, pool, 0);
-CHECK_FIELD(pectin_storage, offset, 4);
-CHECK_FIELD(pectin_storage, allocate, 8);
 CHECK_LAYOUT(pectin_large_pool, 296, 8);
 CHECK_FIELD(pectin_large_pool, buffers, 0);
 CHECK_FIELD(pectin_large_pool, slots, 64);

@@ -102,6 +102,8 @@ recording. Only the comparison archive uses a native draw frame and exports the 
 Texture validation reads mip layout only for a GPU buffer with a positive mix. A CPU image supplies integer
 addresses for snapshot identity and the original pointers for pixel comparisons and uploads. The snapshot
 keeps the second plane's pitch even when the pointer is null. A copy uses zero pitch for an absent plane.
+The [row copy](src/upload_ffi/planes.rs) preserves padding when the source and destination pitches match.
+Only active bytes count when comparing the current image with a cached copy.
 
 [Target switching](src/order_ffi.rs) runs under the same lock for draws, hardware clears and independent GPU
 work. Rust checks a parked job first, resolves its inline BO addresses against the saved copy and finishes
@@ -209,8 +211,10 @@ consumes them.
 Run `bazel test //crates/graphics-compositor:unit` for the portable Rust workloads. Alongside scanout damage,
 they check [picture history](src/picture/tests.rs) across colliding handles, [ring reservations](src/rings/tests.rs)
 and cache boundaries, [target switches and held clears](src/schedule/tests.rs), and
-[submission order and failure recovery](src/submission/tests.rs). The pool, display, draw plan and storage
-comparisons still call individual scheduling, submission and ring operations through the comparison archive.
+[submission order and failure recovery](src/submission/tests.rs). They also check [batch dependencies and
+sync history](src/batch/tests.rs), [buffer reuse and snapshots](src/storage/tests.rs),
+[plane sizes](src/compositor/tests.rs) and [copied bytes](src/upload_ffi/planes/tests.rs). The pool, display,
+draw plan and drawing comparisons still call individual operations through the comparison archive.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)

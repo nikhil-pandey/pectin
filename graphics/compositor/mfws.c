@@ -92,7 +92,7 @@ struct sub_slot {
 _Static_assert(sizeof(struct sub_slot) == 80 && _Alignof(struct sub_slot) == 8 &&
                offsetof(struct sub_slot, pool) == 0 && offsetof(struct sub_slot, blur_uif) == 56 &&
                offsetof(struct sub_slot, vb) == 64 && offsetof(struct sub_slot, params) == 72,
-               "storage.rs submission slot");
+               "storage_ffi.rs submission slot");
 static struct sub_slot g_slots[NSUB];
 _Static_assert(NSUB == 24, "submission.rs queue length");
 static struct pectin_flights g_queue = {.slots.parked = -1};

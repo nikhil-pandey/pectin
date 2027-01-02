@@ -183,9 +183,8 @@ cc_test(
         ] + (["//graphics/compositor:stage.h"] if component in ["display", "draw_plan", "drawing", "order", "params", "pipeline", "pool", "recording", "scanout", "validation"] else []) + ([
             "//graphics/compositor:batch.h",
             "//graphics/compositor:rings.h",
-            "//graphics/compositor:upload.h",
-        ] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout", "storage"] else []) + ([
             "//graphics/compositor:storage.h",
+            "//graphics/compositor:upload.h",
         ] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout"] else []) + ([
             "//graphics/compositor:submission.h",
         ] if component in ["drawing", "flight", "order", "pool", "recording", "runtime", "scanout"] else []) + ([
@@ -221,8 +220,8 @@ cc_test(
             "//crates/graphics-compositor:comparison",
             "//tests/graphics/stream:stream_abi",
         ] + (["//crates/graphics-v3d:device_abi"] if component in ["drawing", "order", "pool", "scanout"] else []) + (
-            ["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout", "storage"] else []
+            ["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout"] else []
         ),
     )
-    for component in ["batch", "display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "pipeline", "pool", "recording", "runtime", "scanout", "stage", "storage", "upload", "validation"]
+    for component in ["display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "pipeline", "pool", "recording", "runtime", "scanout", "stage", "validation"]
 ]

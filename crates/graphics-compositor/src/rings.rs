@@ -18,10 +18,10 @@ pub(crate) const LARGE: u32 = 10 << 20;
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Usage {
-    vertex: u32,
-    params: u32,
-    small: u32,
-    large: u32,
+    pub(crate) vertex: u32,
+    pub(crate) params: u32,
+    pub(crate) small: u32,
+    pub(crate) large: u32,
 }
 
 #[repr(C)]

@@ -12,14 +12,10 @@ struct pectin_batch {
 struct pectin_content { uint32_t handle, va; uint64_t generation; };
 struct pectin_history { struct pectin_content entries[64]; uint32_t next; };
 
-bool pectin_same_memory(struct mfws_ref, struct mfws_ref);
-bool pectin_can_park(struct pectin_batch state, uint64_t size, uint64_t pixels);
-bool pectin_lets_pass(struct mfws_ref target, uint32_t twin, struct mfws_ref dst,
-                      const struct mfws_ref *reads, uint32_t count, const void *job, const void *area,
-                      bool (*batch_reads)(const void *, struct mfws_ref),
-                      bool (*untouched)(const void *, const void *));
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 bool pectin_synced_at(const struct pectin_history *, struct pectin_content);
 void pectin_synced_record(struct pectin_history *, struct pectin_content, bool no_sync, uint32_t dst);
+#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
