@@ -22,4 +22,4 @@ dominance after the pass, then compare serialized output for eligible flushes.
 ## Code and checks
 
 - [`hoist.rs`](../../../crates/graphics-compiler/src/coarsen/hoist.rs)
-- [`test_imageblock_hoist_nir.c`](../../../tests/graphics/test_imageblock_hoist_nir.c)
+- [`test_imageblock_hoist_nir.c`](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/graphics/test_imageblock_hoist_nir.c)

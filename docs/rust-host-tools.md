@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `844f3439` all 58 roots, 22 fixed inputs and 353 exclusions resolve. The split-pass and compositor
+workloads, independent shader and parity references, capture and fixture files stay out of the runtime
+source key. Remove obsolete comparison headers and shadow export inputs from that list when deleted.
+The display, identity, boot selection and production submission paths remain runtime inputs.
+
 At `48ec8343` all 58 roots, 22 fixed inputs and 328 exclusions resolve. Exclude the shader references,
 queue simulations, shared-job client and display comparison sources. Include presentation statistics,
 color input handling and cursor upload in the driver sources.

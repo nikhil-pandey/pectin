@@ -32,7 +32,7 @@ On December 28, 2026, the full 26B131 and synthetic driver builds passed `check_
 running macOS 27.3 (26C62). Both display objects exported the same 107 symbols. Each contained 5,459
 instructions, with no panic handler, `memcpy` or x18 use.
 
-The [hotplug workload](../../../tests/drivers/hotplug_host_test.cpp) passed the same 180 checks against
+The [hotplug workload](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/hotplug_host_test.cpp) passed the same 180 checks against
 C++ and Rust in default, release and native sanitizer builds. They cover monitor identity, invalid
 notification types, port replacement and client slot reuse. Live HDMI changes and notification delivery
 still need verification on the Pi.

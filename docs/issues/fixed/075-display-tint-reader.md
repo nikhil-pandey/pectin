@@ -11,7 +11,7 @@ found that it read shared color state under a per-client lock. A different conne
 state through `set_tint` while [Rust](../../../crates/driver-display/src/scanout_ffi.rs) held a mutable borrow.
 
 The query takes the existing swaps lock after the client lock, matching the writers. Before the swaps lock
-exists, writes cannot run and the initial inversion flag is false. The [scanout workload](../../../tests/drivers/scanout_host_test.cpp)
+exists, writes cannot run and the initial inversion flag is false. The [scanout workload](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp)
 passed against both implementations. It does not exercise concurrent user clients.
 
 ## Next check

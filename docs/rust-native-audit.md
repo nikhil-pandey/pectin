@@ -30,6 +30,28 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Compositor client and compiler references
+
+The [compositor client](../crates/graphics-compositor/src/drawing_ffi/window.rs) preserves offline,
+cold and warm cache modes, hardware options and the probe exit. It exercises the same wait predicate as the
+queue, including an exempt alias followed by a CPU-visible alias and slots 63 and 64. Six clear cases,
+three synchronization checks across two generations, mip bounds and BGRA8 and RGBA16F scanout comparisons now call Rust directly.
+Validation reads only the published command fields before buffer reuse. The C draw vectors remain linked.
+Both revisions built in three ARM64 Linux profiles with sanitized native objects and local Mesa and LLVM.
+Both also linked for ARM64 and Intel Darwin with platform lookup and no unresolved project symbols.
+
+The [split client](../crates/graphics-compiler/src/pipeline_test/split.rs) keeps 48 stencil draws with four
+distinct texture allocations and 96 three-instance layered draws. It validates before recording reuse and
+retains the first 64 validation logs and CLIF files. Hoist comparisons cover 9,450 shader pairs. Variant
+comparisons retain 4,015 cases, cache failures and hits and all 65,536 format masks. A shared Rust builder
+constructs 160 shaders across ten workgroup sizes, eight nested loop cases and 21 uniform checks.
+The independent [scan](../crates/graphics-compiler/src/coarsen_ffi/analysis/reference.rs) and control-flow
+walk still use a separate clone. The final workgroup transformation remains a native reference at `844f3439`.
+
+Texture and shadow comparisons share a hosted Rust test target. The shadow vectors retain 7,200 pool
+decisions, 12,480 cache plans, 20,160 view lookups, 2,520 mip stores and 202,752 job lookups.
+The comparison archive still linked the native dispatch and pass consumers. No comparison ran.
+
 ## Texture operations and the shared queue
 
 The `:texture_nir` archive dispatches on the existing executable names. Rust independently builds the
@@ -605,7 +627,7 @@ At `ed5d2c5`, [compute dispatch](../crates/graphics-compiler/src/compiler_ffi/ca
 resolving each box under the compiler lock. Retain failed nodes. Hoist before reading shared memory
 requirements and placing the image block. Resolve every variant before changing scratch storage.
 The C adapter still manipulates Mesa objects, submits work and reports errors. The
-[variant fixture](../tests/graphics/test_variant_nir.c) now selects the comparison archive.
+[variant fixture](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/graphics/test_variant_nir.c) now selects the comparison archive.
 
 At `038f707`, [vertex reuse](../crates/graphics-compiler/src/render_ffi/variants/lender.rs)
 began searching the locked variant list directly. Only completed, successful variants can lend a
@@ -760,7 +782,7 @@ both the remaining decisions and the native code that applies decisions already 
 | Render pipelines in the same file | 94 | `rp_lower_base_vertex` through `rp_predict_key`. Review `rp_validate_inputs`, `rp_restore_template`, `rp_compile_worker` and `rp_enqueue`. Move decisions on copied inputs. Keep Mesa mutations, pthread locks, wakeups and reference releases ordered around Rust scheduling. |
 | Render passes in the same file | 122 | `rp_window_server` through `mfrp_pass_end_mip`. Inspect `rp_pool_get`, `shadow_acquire_step`, `rp_submit_async`, `rp_draw_step` and `rp_cover_draw`. Preserve submission receipts, store marks on failure, copy completion and the distinction between uploaded and live vertex data. |
 | Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](../graphics/compiler/mfcs_coarsen.h) (35), [hoisting](../graphics/compiler/mfcs_hoist.h) (9), [imageblocks](../graphics/compiler/mfcs_imageblock.h) (3), [sampling](../graphics/compiler/mfcs_sample.h) (12) and [TMU](../graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
-| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](../graphics/compiler/texel_fetch.h) (1) and [access](../graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
+| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](../graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
 
 The remaining eight selected compiler definitions are in [bc67.h](../graphics/compiler/bc67.h). Both Metal and the
 plug-in consume `bc_texel` and its helpers. The four [PVRTC helpers](../graphics/compiler/pvrtc.h) appear via

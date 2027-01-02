@@ -46,6 +46,28 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Software frames, notifications and boot matching
+
+The [frame port](../crates/driver-display/src/scanout/frame.rs) preserves record length and routed format
+guards, the first accepted plane, clipping, sampling, pair and tail widths, odd clears and boot centering.
+The [comparison](../crates/driver-display/src/scanout/tests/frame.rs) checks five pitched copies and short
+input rejection. [Notification state](../crates/driver-display/src/hotplug/notify.rs) now owns 16 clients
+and 12 rights per client. The driver retains the lock across XNU reference creation and drops released
+rights after unlocking. Both HDMI fixtures still compile the EDID, monitor and mapped-copy layouts.
+Selected display imports changed from 109 to 105 and then 107. Joined text changed by +404 and then −452
+bytes. KMS objects and unresolved dependencies were identical.
+
+The [identity port](../crates/kernel-runtime/src/vmm_identity.rs) retains the exact process matches, a
+32-byte zeroed name, release and acquire on the Bluetooth flag and the four-byte firmware default.
+The native shim passes three Darwin functions. Both runtime links gained one import and lost 36 text bytes.
+At `4c522761` synthetic driver RX sizes were 535,728 and 535,888 bytes, RO sizes 74,168 and 74,184 and
+writable sizes 24,845 and 24,853. Eight ARM64 Darwin driver executables had no undefined symbols.
+
+The subsequent [boot port](../crates/driver-storage/src/boot.rs) preserves the 171-byte matching XML,
+firmware range validation and audio DREQ selection. The selected links gained four imports and 147 text
+bytes. The native driver still performs uncached word loads and the read barrier before releasing both
+objects. Six archives linked with the original IOKit boot fixture. No driver or fixture ran.
+
 ## Cursor, tint and presentation
 
 At `2b661174` the [tint wait](../crates/driver-display/src/scanout.rs) retained pending swap suppression,
@@ -152,7 +174,7 @@ Only the MIP1 caller checks the firmware window when strict programming fails. K
 requires successful programming. Both synthetic driver builds preserved the MMIO order and read barriers.
 
 At `11621787` the [monitor workloads](../crates/driver-display/src/tests/hotplug.rs) replaced the alternate
-C++ hot-plug target, monitor state machine and firmware descriptor selection. The [native cases](../tests/drivers/hotplug_host_test.cpp)
+C++ hot-plug target, monitor state machine and firmware descriptor selection. The [native cases](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/hotplug_host_test.cpp)
 still check boot pixels, descriptors, swap rectangles, EDID pointers, notification rights, mode output and a
 two-port probe through the ABI. The display driver object matched byte for byte with both EL2 configurations.
 
@@ -469,7 +491,7 @@ The table already counts these functions.
   began comparing initialized EDID blocks, checking whether the existing framebuffer can be reused
   and choosing the next timing ID base. The native driver checks the running HVS output on request
   and holds its original lock while publishing. The three firmware scanout assertions remain in the
-  [C++ comparison](../tests/drivers/hotplug_host_test.cpp) and now compile [directly in Rust](../crates/driver-display/src/tests.rs).
+  [C++ comparison](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/hotplug_host_test.cpp) and now compile [directly in Rust](../crates/driver-display/src/tests.rs).
 - **Reconnecting a display.** At `daa0e309` the [timing search](../crates/driver-display/src/modes/reconnect.rs)
   began returning one candidate at a time to both hot-plug callers. A single output tries the first descriptor
   at the requested boot size, synthesizing a timing only if none matched. A dual output can retry its active
@@ -500,7 +522,7 @@ The table already counts these functions.
   plus status, retries, per-port buffers and logs from 16,957 attempts to read additional blocks.
   The [EDID workload](../crates/driver-display/src/tests/edid.rs) now checks raw DisplayID flags and
   descriptor parsing directly. [Scripted DDC](../crates/driver-display/src/tests/ddc.rs) covers register
-  traffic and timeouts. The [hotplug workload](../tests/drivers/hotplug_host_test.cpp) compiles the native
+  traffic and timeouts. The [hotplug workload](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/hotplug_host_test.cpp) compiles the native
   layout checks.
 - **Display properties.** The fixed encoders and EDID checks now belong to the [Rust mailbox](../crates/platform-mailbox/).
   The generic multi-tag parser had no remaining consumer and left with its comparison header.
@@ -510,7 +532,7 @@ The table already counts these functions.
   Cases for [monitor identity](../crates/driver-display/src/tests.rs),
   [pointer words and redraw state](../crates/driver-display/src/scanout/tests.rs) replaced the other three
   test exports. The [HDR cases](../crates/driver-display/src/scanout/tests/hdr.rs) now include the
-  independent color calculations. Keep [scanout](../tests/drivers/scanout_host_test.cpp) for the native
+  independent color calculations. Keep [scanout](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) for the native
   buffer checks and volatile cursor stores.
 - **HDMI connection.** At `7c9ef907`, [Rust](../crates/driver-display/src/link/sink.rs) selects the next
   write and delay. The [native adapter](../crates/driver-display/native/sink.hpp) holds the HDMI lock

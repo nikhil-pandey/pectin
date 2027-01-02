@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | Host only |
 
-The [scanout fixture](../../../tests/drivers/scanout_host_test.cpp) gave
+The [scanout fixture](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) gave
 [`Canvas::clear`](../../../drivers/display/scanout.hpp) an aligned array of 32-bit integers. The clear writes
 64-bit pairs on aligned rows. These stores through an incompatible integer type let the optimizer assume
 the 32-bit elements had kept their initial values. GCC 13.2 at `-O2` emitted all four pair stores followed
