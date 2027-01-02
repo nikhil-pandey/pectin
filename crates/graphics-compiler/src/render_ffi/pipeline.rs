@@ -41,6 +41,7 @@ const MUTEX_WORDS: usize = if cfg!(all(
 };
 
 pub(crate) type Mutex = [MaybeUninit<u64>; MUTEX_WORDS];
+pub(crate) type Condition = [MaybeUninit<u64>; 6];
 
 // pthread_t is an opaque pointer on Darwin and unsigned long on glibc.
 #[cfg(target_os = "linux")]
@@ -121,7 +122,7 @@ pub(crate) struct PipelineStorage {
     pub(crate) attr_off: [u32; 16],
     pub(crate) layout: [VertexLayout; 31],
     lock: Mutex,
-    cond: [MaybeUninit<u64>; 6],
+    cond: Condition,
     pub(super) variants: *mut c_void,
     pub(super) nvariants: u32,
     pub(super) field: Fields,

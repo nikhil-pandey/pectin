@@ -20,28 +20,8 @@ _Static_assert(sizeof(struct pectin_template_header) == 16 && _Alignof(struct pe
                offsetof(struct pectin_template_header, reserved) == 12, "template header");
 
 _Static_assert(sizeof(int) == 4 && _Alignof(int) == 4, "compiler integer width");
-struct pectin_pipeline_jobs {
-   pthread_mutex_t *mutex;
-   pthread_cond_t *condition;
-};
 _Static_assert(sizeof(pthread_t) == sizeof(uintptr_t) && _Alignof(pthread_t) == _Alignof(uintptr_t),
                "compiler worker identifier");
-_Static_assert(sizeof(struct pectin_pipeline_jobs) == 16 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
-               offsetof(struct pectin_pipeline_jobs, mutex) == 0 && offsetof(struct pectin_pipeline_jobs, condition) == 8, "pectin_pipeline_jobs");
-
-/* The pipeline lock lends the reference counts exclusively through unlock.
- * The registry pins its list and immutable keys. Lock the device only after
- * removing a pipeline and dropping the last reference, or on creation failure.
- * Retire variants only after all deferred GPU work has drained. */
-struct pectin_lifetime_ops {
-   const struct pectin_pipeline_jobs *jobs;
-   void *registry_lock;
-   struct mfrp_pipeline **registry;
-};
-_Static_assert(sizeof(struct pectin_lifetime_ops) == 24 && _Alignof(struct pectin_lifetime_ops) == 8 &&
-               offsetof(struct pectin_lifetime_ops, jobs) == 0 &&
-               offsetof(struct pectin_lifetime_ops, registry_lock) == 8 &&
-               offsetof(struct pectin_lifetime_ops, registry) == 16, "pectin_lifetime_ops");
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");
 _Static_assert(sizeof(struct mfrp_vertex_attr) == 8 && _Alignof(struct mfrp_vertex_attr) == 4 &&

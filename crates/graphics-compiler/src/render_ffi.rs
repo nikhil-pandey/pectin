@@ -16,7 +16,7 @@ mod pipeline;
 pub(crate) use pipeline::check_joining;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use pipeline::translation_slots;
-pub(crate) use pipeline::{Mutex, PipelineStorage, VariantStorage};
+pub(crate) use pipeline::{Condition, Mutex, PipelineStorage, VariantStorage};
 #[cfg(native_config_test)]
 pub(crate) use pipeline::{Runner, pthread_self};
 mod thread;

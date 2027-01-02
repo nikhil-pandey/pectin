@@ -256,14 +256,13 @@ pub(crate) struct Draw {
 
 // Created only by entries that retain the pipeline and a disjoint error
 // buffer for the whole request. Workers never report to a draw buffer.
-struct Context<'a> {
-    jobs: &'a lifetime::Jobs,
+struct Context {
     pipeline: Pipeline,
     error: *mut c_char,
     size: usize,
 }
 
-impl Context<'_> {
+impl Context {
     fn lock(&self) -> (Translation, bool) {
         // SAFETY: The pipeline is retained. No reference into its fields
         // escapes the matching unlock.
@@ -283,7 +282,7 @@ impl Context<'_> {
     /// expired. Only a claimed or completed entry may survive unlock.
     unsafe fn entries(&self) -> impl Iterator<Item = (Entry, &VariantKey)> {
         // SAFETY: The caller pins the list until all key borrows expire.
-        unsafe { self.jobs.entries(self.pipeline) }
+        unsafe { lifetime::entries(&self.pipeline) }
     }
 
     // The caller holds the pipeline lock through the last use of the
@@ -296,7 +295,7 @@ impl Context<'_> {
 
     fn status(&self, entry: Entry) -> (Variant, bool) {
         // SAFETY: The locked pipeline pins the selected entry.
-        unsafe { self.jobs.status(entry) }
+        unsafe { lifetime::status(entry) }
     }
 
     /// # Safety
@@ -331,15 +330,15 @@ impl Context<'_> {
         };
         let (state, _) = self.status(entry);
         let mut wait_start = 0;
-        let jobs = self.jobs;
         let ready = schedule::schedule_variant(state, mode, destroyed, |step| {
             use schedule::VariantStep::*;
             match step {
                 Create => {
                     // SAFETY: Only a locked draw or predictor with a complete
                     // key can claim a missing variant for immediate compilation.
-                    entry =
-                        unsafe { jobs.new_variant(self.pipeline, key.cast(), Variant::Compiling) };
+                    entry = unsafe {
+                        lifetime::new_variant(self.pipeline, key.cast(), Variant::Compiling)
+                    };
                     return !entry.is_null();
                 }
                 TakeOver => {
@@ -529,7 +528,6 @@ impl Context<'_> {
         }
         let mut error = [0; 64];
         let prediction = Context {
-            jobs: self.jobs,
             pipeline: self.pipeline,
             error: error.as_mut_ptr(),
             size: error.len(),
@@ -575,10 +573,7 @@ impl Context<'_> {
         self.unlock();
         if matches!(action, Action::Queue) {
             // SAFETY: The job copies the complete key before publication.
-            unsafe {
-                self.jobs
-                    .enqueue(self.pipeline, ptr::from_ref(&specialized).cast())
-            };
+            unsafe { lifetime::enqueue(self.pipeline, ptr::from_ref(&specialized).cast()) };
         }
         selected
     }
@@ -762,9 +757,8 @@ impl Draw {
         }
     }
 
-    fn context(&self) -> Context<'static> {
+    fn context(&self) -> Context {
         Context {
-            jobs: lifetime::creation().jobs,
             pipeline: self.pipeline,
             error: self.error,
             size: self.size,
@@ -796,7 +790,6 @@ impl Draw {
 unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage: c_int) -> u32 {
     let mut error = [0; 256];
     let context = Context {
-        jobs: lifetime::creation().jobs,
         pipeline,
         error: error.as_mut_ptr(),
         size: error.len(),
@@ -822,7 +815,6 @@ unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage:
 /// wait, translation and nested compile.
 pub(crate) unsafe fn ensure(pipeline: Pipeline, error: *mut c_char, size: usize) -> bool {
     Context {
-        jobs: lifetime::creation().jobs,
         pipeline,
         error,
         size,
@@ -834,22 +826,19 @@ pub(crate) unsafe fn ensure(pipeline: Pipeline, error: *mut c_char, size: usize)
 /// Enter as a detached compiler thread after publishing the shared queue.
 /// All stage workers must join before receiving another queued job.
 pub(super) unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
-    let creation = lifetime::creation();
-
     loop {
-        let (pipeline, entry) = creation.jobs.queue().receive();
+        let (pipeline, entry) = crate::schedule_ffi::Locked::acquire().receive();
         // SAFETY: Pop transferred the pipeline reference and queued
         // variant to this thread. The queue mutex has been released.
-        unsafe { work(creation, pipeline, entry) };
+        unsafe { work(pipeline, entry) };
     }
 }
 
 /// # Safety
 /// Transfer the dequeued reference outside both locks. Retain it
 /// through publication and all compiler joins.
-unsafe fn work(lifetime: &lifetime::Ops, pipeline: Pipeline, entry: Entry) {
+unsafe fn work(pipeline: Pipeline, entry: Entry) {
     let worker = Context {
-        jobs: lifetime.jobs,
         pipeline,
         error: ptr::null_mut(),
         size: 0,
@@ -875,7 +864,7 @@ unsafe fn work(lifetime: &lifetime::Ops, pipeline: Pipeline, entry: Entry) {
     }
     // SAFETY: All compilation and publication has completed outside the
     // queue lock. This consumes the worker reference exactly once.
-    unsafe { lifetime.release(pipeline) };
+    unsafe { lifetime::release(pipeline) };
 }
 
 /// # Safety
@@ -904,9 +893,7 @@ pub(crate) unsafe fn poll_pipeline(state: State, error: *mut c_char, size: usize
         };
         return -1;
     }
-    let jobs = lifetime::creation().jobs;
     let context = Context {
-        jobs,
         pipeline,
         error,
         size,
@@ -927,7 +914,7 @@ pub(crate) unsafe fn poll_pipeline(state: State, error: *mut c_char, size: usize
         |step| match step {
             QueueTranslation => {
                 // SAFETY: Translation jobs never read a key.
-                unsafe { jobs.enqueue(pipeline, ptr::null()) };
+                unsafe { lifetime::enqueue(pipeline, ptr::null()) };
                 true
             }
             StillMissing => {
@@ -941,10 +928,10 @@ pub(crate) unsafe fn poll_pipeline(state: State, error: *mut c_char, size: usize
             QueueVariant => {
                 // SAFETY: Only a successful lookup followed by another miss
                 // reaches this step. Publication copies the complete key.
-                unsafe { jobs.enqueue(pipeline, key.cast()) };
+                unsafe { lifetime::enqueue(pipeline, key.cast()) };
                 true
             }
-            NoWorkers => jobs.no_workers(),
+            NoWorkers => crate::schedule_ffi::Locked::acquire().threads() == 0,
         },
     )
 }

@@ -266,9 +266,11 @@ the original error order. The [pipeline owner](src/render_ffi/pipeline.rs) initi
 condition variable in place. The native adapter checks both SDK layouts. Rust checks the offsets of each pipeline field.
 
 [Pipeline lifetime](src/render_ffi/lifetime.rs) separates creator claims from references held by queued translation
-and variant jobs. A matching deferred pipeline gains a creator under the registry lock. A new pipeline keeps its
-own names and constant tables. The compiler publishes it before queuing translation. Each accepted job takes a
-reference under the pipeline lock and releases that lock before publication to the worker queue.
+and variant jobs. Rust owns the registry head and queue. The SDK initializes the registry and queue locks
+and the worker condition variable. A matching deferred pipeline gains a creator under the registry lock.
+A new pipeline keeps its own names and constant tables. The compiler publishes it before queuing translation.
+Each accepted job takes a reference under the pipeline lock and releases that lock before publication to
+the worker queue.
 
 The [compile queue](src/schedule_ffi.rs) holds the list, thread count and idle count under one pthread mutex.
 Rust signals the condition while holding the mutex, including after a failed worker start. A worker releases

@@ -657,9 +657,6 @@ _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linke
                   offsetof(struct mfrp_linked_function, size) == offsetof(struct mf_air_linked_function, size),
                "mfrp_linked_function mirrors mf_air_linked_function");
 
-/* deferred pipelines with the same description (mfrp_pipeline_desc.defer_translation) */
-static pthread_mutex_t g_rp_share_lock = PTHREAD_MUTEX_INITIALIZER;
-static struct mfrp_pipeline *g_rp_share;
 /* Store the translated stage pair without pointers or descriptor addresses. */
 struct rp_disk_pair {
    struct pectin_template_header header;
@@ -708,18 +705,10 @@ _Static_assert(nir_var_shader_in == 4 && nir_var_shader_out == 8 && VARYING_SLOT
 _Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_STENCIL == 1 &&
                FRAG_RESULT_SAMPLE_MASK == 3, "Mesa output locations");
 
-/* ---- background compiles ---------------------------------------------------- */
-
-static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-
-static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
-   .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
-};
-
-const struct pectin_lifetime_ops pectin_render_lifetime = {
-   .jobs = &rp_pipeline_jobs, .registry_lock = &g_rp_share_lock, .registry = &g_rp_share,
-};
+/* The registry and worker queue use the SDK's static initializers. */
+pthread_mutex_t pectin_registry_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_mutex_t pectin_background_lock = PTHREAD_MUTEX_INITIALIZER;
+pthread_cond_t pectin_background_condition = PTHREAD_COND_INITIALIZER;
 
 #ifdef PECTIN_COMPILER_COMPARISON
 #ifdef __APPLE__

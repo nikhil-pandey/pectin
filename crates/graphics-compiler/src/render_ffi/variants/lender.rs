@@ -102,7 +102,7 @@ unsafe fn lower(shader: Scratch, variant: *mut VariantStorage, fragment: bool) -
     }
 }
 
-impl Context<'_> {
+impl Context {
     // The requester owns the compiling variant and its immutable key. A
     // completed lender stays pinned by the same pipeline after unlocking.
     fn lender(&self, requested: Entry, inputs: Option<&Prediction>) -> Entry {
@@ -132,7 +132,7 @@ impl Context<'_> {
     // The calling frame owns all shader and thread storage through both joins.
     // Only the Borrow step can consume a completed lender after the search.
     pub(super) fn compile(&self, entry: Entry) {
-        crate::render_ffi::lifetime::count_compile();
+        super::lifetime::count_compile();
         let now = v3d::monotonic_us;
         let mut time = Timings {
             start: now(),
@@ -176,7 +176,6 @@ impl Context<'_> {
         let mut lender = ptr::null_mut();
         let mut packed = false;
         let start = Cell::new(0);
-        let jobs = self.jobs;
         let result = compile::run(
             options,
             |step, layer| {
@@ -336,7 +335,7 @@ impl Context<'_> {
         // diagnostic before publication wakes any waiting draws.
         unsafe {
             self.report(entry, options, result, time);
-            jobs.publish_compile(self.pipeline, entry, ok);
+            super::lifetime::publish_compile(self.pipeline, entry, ok);
         }
     }
 

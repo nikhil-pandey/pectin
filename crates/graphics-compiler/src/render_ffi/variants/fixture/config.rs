@@ -13,7 +13,7 @@ pub(crate) fn now_us() -> u64 {
     pectin_graphics_v3d::compiler::monotonic_us()
 }
 
-pub(crate) struct Configuration(Context<'static>);
+pub(crate) struct Configuration(Context);
 
 impl Configuration {
     /// # Safety
@@ -21,7 +21,6 @@ impl Configuration {
     /// reading fields, predicting a key or preparing a fragment.
     pub(crate) unsafe fn retained(pipeline: Pipeline) -> Self {
         Self(Context {
-            jobs: super::lifetime::creation().jobs,
             pipeline,
             error: ptr::null_mut(),
             size: 0,

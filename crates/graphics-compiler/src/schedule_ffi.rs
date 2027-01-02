@@ -10,9 +10,11 @@ use crate::compiler_ffi::{calloc, free, startup};
 use core::ffi::{c_int, c_void};
 use core::ptr::null_mut;
 
-// SAFETY: Both declarations match pthread.h. The process retains the
-// mutex and its associated condition variable for the worker lifetime.
+// SAFETY: compiler_abi.c checks both pthread types against the SDK and
+// initializes this stationary mutex and condition before the first job.
 unsafe extern "C" {
+    static mut pectin_background_lock: crate::render_ffi::Mutex;
+    static mut pectin_background_condition: crate::render_ffi::Condition;
     fn pthread_cond_wait(condition: *mut c_void, mutex: *mut c_void) -> c_int;
     fn pthread_cond_signal(condition: *mut c_void) -> c_int;
 }
@@ -116,11 +118,11 @@ pub(crate) struct Locked {
 }
 
 impl Locked {
-    /// # Safety
-    /// Use the same process-lifetime mutex and condition on every call.
-    /// The calling thread must not already own this mutex.
-    pub(crate) unsafe fn acquire(mutex: *mut c_void, condition: *mut c_void) -> Self {
-        // SAFETY: The caller lends the unique initialized queue mutex.
+    pub(crate) fn acquire() -> Self {
+        let mutex = (&raw mut pectin_background_lock).cast();
+        let condition = (&raw mut pectin_background_condition).cast();
+        // SAFETY: Every access to BACKGROUND uses this one initialized
+        // process-wide mutex. No caller already owns the queue lock.
         unsafe { startup::pthread_mutex_lock(mutex) };
         Self { mutex, condition }
     }

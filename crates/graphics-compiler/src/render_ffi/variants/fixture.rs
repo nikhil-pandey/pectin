@@ -1,6 +1,6 @@
 //! Offline variant requests use the production pipeline and worker joins.
 
-use super::{Context, Entry, Pipeline, Request, VariantKey, VariantStorage, lifetime};
+use super::{Context, Entry, Pipeline, Request, VariantKey, VariantStorage};
 use core::ptr;
 
 #[cfg(native_config_test)]
@@ -57,7 +57,6 @@ pub(crate) unsafe fn program(entry: Entry) -> pectin_graphics_v3d::compiler::Fra
 /// observations of the returned variant.
 pub(crate) unsafe fn variant(pipeline: Pipeline, key: &VariantKey, error: &mut [u8]) -> Entry {
     Context {
-        jobs: lifetime::creation().jobs,
         pipeline,
         error: error.as_mut_ptr().cast(),
         size: error.len(),
