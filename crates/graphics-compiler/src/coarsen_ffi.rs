@@ -12,6 +12,7 @@ pub(crate) mod hoist;
 pub(crate) mod instructions;
 mod nodes;
 pub(crate) mod passes;
+mod ranges;
 #[cfg(any(native_coarsen_test, native_variant_test))]
 mod reference;
 #[cfg(native_coarsen_test)]
@@ -40,7 +41,6 @@ handles!(Ctx, Source, Builder, If, Loop);
 handles!(pub(crate) Instr, pub(crate) Flow, pub(crate) Var);
 pub(crate) use crate::sampling_nir::Def;
 
-#[repr(C)]
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct Site<'a> {
     instr: Option<Instr<'a>>,
@@ -190,25 +190,13 @@ macro_rules! operations {
 }
 
 operations! {
-    0 prepare(Ctx<'a>) -> bool;
-    1 finish(Ctx<'a>) -> ();
-    2 deref(Instr<'a>) -> Option<Var<'a>>;
-    3 phis(Ctx<'a>, Flow<'a>, bool) -> ();
-    4 first_phi(Ctx<'a>) -> Option<Def<'a>>;
-    5 lower_phi(Ctx<'a>, Var<'a>) -> ();
-    6 hoist(Ctx<'a>, Instr<'a>) -> ();
-    7 rewrite(Source<'a>, Def<'a>) -> ();
-    8 replace(Def<'a>, Def<'a>) -> ();
-    9 remove(Instr<'a>) -> ();
-    10 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
-    11 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
-    12 split(Flow<'a>, Site<'a>) -> Option<Flow<'a>>;
-    13 extract(Ctx<'a>, Site<'a>, Site<'a>) -> Option<Builder<'a>>;
-    14 reinsert(Ctx<'a>, Option<If<'a>>, Def<'a>) -> Option<Builder<'a>>;
-    15 at_entry(Ctx<'a>) -> Option<Builder<'a>>;
-    16 at_site(Ctx<'a>, Site<'a>) -> Option<Builder<'a>>;
-    17 after_def(Ctx<'a>, Def<'a>) -> Option<Builder<'a>>;
-    18 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
+    0 deref(Instr<'a>) -> Option<Var<'a>>;
+    1 phis(Ctx<'a>, Flow<'a>, bool) -> ();
+    2 first_phi(Ctx<'a>) -> Option<Def<'a>>;
+    3 lower_phi(Ctx<'a>, Var<'a>) -> ();
+    4 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
+    5 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
+    6 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
 }
 
 // Check that each producer is still linked before borrowing its definition
@@ -256,11 +244,9 @@ emit! {
 }
 
 const _: () = {
-    assert!(size_of::<Site>() == 16 && align_of::<Site>() == 8);
-    assert!(offset_of!(Site, instr) == 0 && offset_of!(Site, node) == 8);
     assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
     assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 19 * 8 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 7 * 8 && align_of::<Ops>() == 8);
 };
 
 trait Operand {
@@ -387,10 +373,9 @@ impl<'a> Graph<'a> {
 unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[Item<'a>]) {
     let ops = graph.read.0;
     let ctx = graph.ctx;
-    // SAFETY: The schedule partitions each list into disjoint runs. Mesa
+    // SAFETY: The schedule partitions each list into disjoint runs. extract
     // verifies the endpoints are linked and ordered before splitting blocks.
-    let builder = unsafe { (ops.extract)(ctx, items[0].site, items.last().unwrap().site) }
-        .expect("Mesa failed to extract a workgroup segment");
+    let builder = unsafe { ctx.extract(items[0].site, items.last().unwrap().site) };
     let b = Emit { ops, builder };
     pass.initialize(&b, id);
     // SAFETY: The extraction cursor is current. Each nested region is
@@ -423,14 +408,13 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
         for edge in local {
             // SAFETY: These are the current uses of value.def. Only loads
             // and selects were inserted since collecting them.
-            unsafe { (ops.rewrite)(edge.src, loaded) };
+            unsafe { edge.src.rewrite(loaded) };
         }
     }
 
     // SAFETY: Exactly one extraction is pending. The guard, when present,
     // is the current region and the virtual index dominates its body.
-    let builder_top = unsafe { (ops.reinsert)(ctx, guard, round.index) }
-        .expect("Mesa failed to reinsert a workgroup segment");
+    let builder_top = unsafe { ctx.reinsert(guard, round.index) };
     let top = Emit {
         ops,
         builder: builder_top,
@@ -442,7 +426,7 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
         }
         // SAFETY: The adapter checks site membership. This scratch cursor
         // is not exposed beyond the call that computes a replacement.
-        let at = unsafe { (ops.at_site)(ctx, site) }.expect("Mesa failed to position a builder");
+        let at = unsafe { ctx.at_site(site) };
         let edit = pass.rewrite(
             graph,
             &top,
@@ -454,23 +438,22 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
         match edit {
             Edit::Keep => {}
             Edit::RemoveStore => {
-                // SAFETY: This original store is visited once. wg_remove
+                // SAFETY: This original store is visited once. remove_store
                 // checks the kind and both list links before unlinking it.
-                unsafe { (ops.remove)(instr) };
+                unsafe { instr.remove_store() };
             }
             Edit::Replace(value) => {
                 let old = graph.def(instr).expect("expected an SSA definition");
                 // SAFETY: The replacement was emitted before the original.
-                // wg_replace checks liveness, type and distinctness.
-                unsafe { (ops.replace)(old, value) };
+                // replace_intrinsic checks liveness, type and distinctness.
+                unsafe { old.replace_intrinsic(value) };
             }
         }
     });
     for value in pass.outputs(id) {
         // SAFETY: The current producer, updated by rewrite, is still
         // linked. This cursor is used before requesting another one.
-        let after =
-            unsafe { (ops.after_def)(ctx, value.def) }.expect("Mesa failed to position a store");
+        let after = unsafe { ctx.after_def(value.def) };
         value.save(
             &Emit {
                 ops,
@@ -520,13 +503,13 @@ unsafe fn transform<'a>(
     // Discard the original traversal before visiting the new dereferences.
     let mut body = List::read(&graph, None, false);
     body.split_prefixes(&graph, &mut |flow, stop| {
-        // SAFETY: wg_split checks the stop belongs to this then-list.
+        // SAFETY: split checks the stop belongs to this then-list.
         // Extraction and reinsertion are one synchronous Mesa operation.
-        unsafe { (ops.split)(flow, stop) }.expect("Mesa failed to split a conditional prefix")
+        unsafe { flow.split(stop) }
     });
     body.hoist(&mut |i| {
-        // SAFETY: wg_hoist checks kind and membership before the move.
-        unsafe { (ops.hoist)(ctx, i) };
+        // SAFETY: hoist checks kind and membership before the move.
+        unsafe { ctx.hoist(i) };
     });
     pass.plan(&graph, &body)?;
     let mut pieces = Vec::new();
@@ -537,13 +520,12 @@ unsafe fn transform<'a>(
                 for edge in graph.operands(site) {
                     // SAFETY: This is the current branch or flush. Each
                     // scratch cursor is dropped before visiting the next edge.
-                    let at = unsafe { (ops.at_site)(ctx, site) }
-                        .expect("Mesa failed to position a collective");
+                    let at = unsafe { ctx.at_site(site) };
                     if let Some(value) = pass.collective_input(&Emit { ops, builder: at }, edge.def)
                     {
                         // SAFETY: Only a load and unpack were inserted since
                         // collecting this still-attached operand.
-                        unsafe { (ops.rewrite)(edge.src, value) };
+                        unsafe { edge.src.rewrite(value) };
                     }
                 }
             }
@@ -556,7 +538,7 @@ unsafe fn transform<'a>(
     }
     // SAFETY: No structural edit is pending. Only stores to the pass's
     // temporary variables are inserted at the entry cursor.
-    let entry = unsafe { (ops.at_entry)(ctx) }.expect("Mesa failed to position the entry cursor");
+    let entry = unsafe { ctx.at_entry() };
     pass.initialize_phis(&Emit {
         ops,
         builder: entry,
@@ -585,7 +567,7 @@ unsafe fn apply_coarsening<'a>(
     cleanup(RemoveDeadVariables);
     // SAFETY: The caller supplied a fresh, exclusive context. No handle
     // into the shader has yet been lent to Rust.
-    if !unsafe { (ops.prepare)(ctx) } {
+    if !unsafe { ctx.prepare() } {
         return false;
     }
     // SAFETY: Preparation established the entry point. transform owns
@@ -595,7 +577,7 @@ unsafe fn apply_coarsening<'a>(
     }
     // SAFETY: transform has returned and dropped all graph state. DCE
     // and SSA conversion may now invalidate every pass-local handle.
-    unsafe { (ops.finish)(ctx) };
+    unsafe { ctx.finish() };
     cleanup(DeadCode);
     cleanup(RemoveDeadVariables);
     cleanup(LowerVarsToSsa);

@@ -77,7 +77,7 @@ impl<'a> Transform<'a> {
         let ops = self.graph.read.0;
         // SAFETY: Every extracted list has been returned. The shader
         // and all its locals are still owned by this transformation.
-        let builder = unsafe { (ops.at_entry)(self.graph.ctx) }.expect("workgroup entry cursor");
+        let builder = unsafe { self.graph.ctx.at_entry() };
         let entry = Emit { ops, builder };
         for (_, slots) in &self.phis {
             slots.initialize(&entry);
@@ -103,7 +103,7 @@ pub(in crate::coarsen_ffi) unsafe fn run<'a>(
     cleanup(LowerVarsToSsa);
     cleanup(RemoveDeadVariables);
     // SAFETY: No handles to the shader survived the initial cleanup.
-    if !unsafe { (ops.prepare)(ctx) } {
+    if !unsafe { ctx.prepare() } {
         return false;
     }
     let graph = Graph {
@@ -134,7 +134,7 @@ pub(in crate::coarsen_ffi) unsafe fn run<'a>(
     }
     // SAFETY: apply consumed the graph and all handles before the
     // metadata invalidation and the five original cleanup passes.
-    unsafe { (ops.finish)(ctx) };
+    unsafe { ctx.finish() };
     cleanup(DeadCode);
     cleanup(RemoveDeadVariables);
     cleanup(LowerVarsToSsa);

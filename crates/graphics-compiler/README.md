@@ -99,7 +99,9 @@ editing the graph. The [control-flow walk](src/coarsen_ffi/nodes.rs) visits sibl
 It reads loop divergence only after analysis on the private clone.
 Mesa's source iterator invokes a [Rust callback](src/coarsen_ffi/edges.rs) twice over
 the unchanged graph, first to count the operands and then to record them in order. The use list includes
-branch conditions as well as instruction operands.
+branch conditions as well as instruction operands. Before [extracting a range](src/coarsen_ffi/ranges.rs),
+Rust checks that its endpoints belong to the same sibling list and appear in order. The extracted list
+stays at a fixed address until Mesa reinserts it inside the new loop.
 The [workgroup inputs](src/sampling_nir/fixture/workgroup.rs) supply the same 16 shader shapes to
 `:coarsen_nir` and `:variant_nir`. The [coarsening workload](src/coarsen_ffi/workload.rs) compares every
 usage field, loop divergence, success or failure and the serialized graph across ten workgroup sizes.

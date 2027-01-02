@@ -6,8 +6,9 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 use super::{Builder, Ctx, Descriptor, Flow, Instr};
 use crate::coarsen_ffi::{
-    analysis,
     edges::{self, Control},
+    nodes::nir_instr_move,
+    ranges::{pectin_sample_inline_after_instr, pectin_sample_inline_before_cf_node},
 };
 use crate::nir_ffi::{pectin_sample_inline_block_first_instr, pectin_sample_inline_instr_next};
 use crate::sampling_nir::{
@@ -19,19 +20,14 @@ use crate::sampling_nir::{
     lower::Inputs,
 };
 use core::ffi::c_void;
-use core::marker::PhantomData;
-use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
 
 // SAFETY: compiler_abi.c checks the common cursor and block prefixes and
-// exposes Mesa's inline control-flow operations. nir.h declares instr_move.
+// exposes Mesa's inline control-flow operations.
 unsafe extern "C" {
-    safe static pectin_sample_inline_before_cf_node: unsafe extern "C" fn(Ptr) -> Cursor;
     safe static pectin_sample_inline_after_cf_node_and_phis: unsafe extern "C" fn(Ptr) -> Cursor;
-    safe static pectin_sample_inline_after_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     safe static pectin_sample_inline_cf_node_remove: unsafe extern "C" fn(Ptr);
-    fn nir_instr_move(cursor: Cursor, instr: Ptr) -> bool;
 }
 
 /// # Safety
@@ -142,12 +138,6 @@ pub(super) unsafe fn after_guard<'a>(
         assert_eq!((*node.cast::<Control>()).kind, 1);
         nir_instr_remove_v(flush.0.as_ptr());
         let location = pectin_sample_inline_after_cf_node_and_phis(node);
-        let job = ctx.0.cast::<analysis::Cursor>().as_ptr();
-        let at = (&raw mut (*job).at).cast::<pectin_graphics_v3d::compiler::Builder>();
-        at.write(pectin_sample_inline_builder_at(location));
-        Builder(
-            NonNull::new(at).expect("workgroup builder").cast(),
-            PhantomData,
-        )
+        ctx.scratch(location)
     }
 }

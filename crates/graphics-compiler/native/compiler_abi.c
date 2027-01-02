@@ -122,7 +122,9 @@ _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg
 const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
 _Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
                offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
-               offsetof(struct wg_context, at) == 96 &&
+               offsetof(struct wg_context, body) == 16 && offsetof(struct wg_context, top) == 56 &&
+               offsetof(struct wg_context, at) == 96 && offsetof(struct wg_context, extracted) == 136 &&
+               offsetof(struct wg_context, merge) == 176 && offsetof(struct wg_context, pending) == 184 &&
                offsetof(struct wg_context, scan) == 188 && sizeof(((struct wg_context *)0)->scan) == 4 &&
                WG_FULL == 0 && WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "workgroup context");
 _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info) == 8 &&
@@ -291,6 +293,8 @@ SAMPLE_INLINE(fsub_imm);
 SAMPLE_INLINE(before_instr);
 SAMPLE_INLINE(after_instr);
 SAMPLE_INLINE(before_cf_node);
+SAMPLE_INLINE(after_cf_node);
+SAMPLE_INLINE(after_phis);
 SAMPLE_INLINE(after_cf_node_and_phis);
 SAMPLE_INLINE(cf_node_remove);
 SAMPLE_INLINE(intrinsic_set_access);
@@ -300,6 +304,8 @@ _Static_assert(offsetof(nir_instr, block) == 16 && offsetof(nir_block, cf_node) 
                offsetof(nir_cf_node, type) == 16 && sizeof(nir_cf_node_type) == 4 &&
                offsetof(nir_cf_node, parent) == 24, "workgroup block and guard");
 
+_Static_assert(offsetof(nir_function_impl, locals.head_sentinel.next) == 88 &&
+               offsetof(nir_function_impl, locals.tail_sentinel) == 104, "workgroup entry locals");
 SAMPLE_INLINE(cf_node_next);
 SAMPLE_INLINE(if_first_then_block);
 SAMPLE_INLINE(if_first_else_block);

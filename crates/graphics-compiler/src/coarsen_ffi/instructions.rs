@@ -148,7 +148,7 @@ impl Edit<'_> {
                         alu.before(raw);
                         let id = alu.load_local_invocation_id();
                         let value = variant::partial_id(&b, id, whole, index, bits);
-                        (ops.replace)(old, value);
+                        old.replace_intrinsic(value);
                     }
                     Self::Place(layout) => {
                         if Read(ops).kind(instr) != Kind::Ubo {
@@ -175,7 +175,7 @@ impl Edit<'_> {
                         };
                         alu.before(raw);
                         let value = offsets(alu, &layout.offsets[range]);
-                        (ops.replace)(old, value);
+                        old.replace_intrinsic(value);
                     }
                     Self::Pack => {
                         let Some(access) = Access::read(instr) else {
@@ -201,7 +201,7 @@ impl Edit<'_> {
                         } else {
                             let packed = access.load(alu, words);
                             let value = coarsen::unpack_half(&b, packed, words);
-                            (ops.replace)(access.value, value);
+                            access.value.replace_intrinsic(value);
                         }
                     }
                 }

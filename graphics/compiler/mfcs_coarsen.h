@@ -12,18 +12,11 @@ struct wg_context {
    enum { WG_FULL, WG_BARRIERS, WG_DIVERGENCE } scan;
 };
 
-struct wg_site {
-   nir_instr *instr;
-   nir_cf_node *node;
-};
-
 struct wg_shape {
    uint32_t components, bits;
 };
 
 _Static_assert(MFCS_MAX_COARSEN_WG == 1024 && V3D_MAX_WG == 256, "workgroup limits");
-_Static_assert(sizeof(struct wg_site) == 16 && _Alignof(struct wg_site) == 8 &&
-               offsetof(struct wg_site, instr) == 0 && offsetof(struct wg_site, node) == 8, "wg_site");
 _Static_assert(sizeof(struct wg_shape) == 8 && _Alignof(struct wg_shape) == 4 &&
                offsetof(struct wg_shape, components) == 0 && offsetof(struct wg_shape, bits) == 4, "wg_shape");
 
@@ -38,27 +31,11 @@ wg_attached(nir_instr *i)
    return i;
 }
 
-static nir_instr *wg_producer(nir_def *d) { return wg_attached(nir_def_instr(d)); }
-
 _Static_assert(nir_instr_type_alu == 0 && nir_instr_type_intrinsic == 4 && nir_instr_type_load_const == 5 &&
                nir_instr_type_jump == 6 && nir_instr_type_undef == 7 && nir_instr_type_phi == 8,
                "Mesa workgroup instruction types");
 _Static_assert(nir_cf_node_if == 1 && nir_cf_node_loop == 2 && nir_jump_return == 0 &&
                SCOPE_NONE == 0 && GLSL_SAMPLER_DIM_SUBPASS == 9, "Mesa workgroup control flow");
-static bool
-wg_entrypoint(struct wg_context *ctx)
-{
-   ctx->impl = nir_shader_get_entrypoint(ctx->shader);
-   return exec_list_is_empty(&ctx->impl->locals);
-}
-
-static void
-wg_progress(struct wg_context *ctx)
-{
-   if (ctx->pending)
-      abort();
-   nir_progress(true, ctx->impl, nir_metadata_none);
-}
 
 static nir_variable *
 wg_variable(struct wg_context *ctx, struct wg_shape shape, uint8_t name)
@@ -128,140 +105,6 @@ wg_lower_phi(struct wg_context *ctx, nir_variable *var)
    nir_instr_remove(&phi->instr);
 }
 
-static nir_cf_node *
-wg_node(struct wg_site site)
-{
-   return site.instr ? &wg_attached(site.instr)->block->cf_node : site.node;
-}
-
-/* Two sibling lists of the same if share a parent, so check reachability
- * in the actual list before passing the range to nir_cf_extract. */
-static void
-wg_check_range(nir_cf_node *first, struct wg_site last)
-{
-   nir_cf_node *end = wg_node(last);
-   for (nir_cf_node *n = first; n; n = nir_cf_node_next(n))
-      if (n == end)
-         return;
-   abort();
-}
-
-static nir_cursor
-wg_before(struct wg_site site)
-{
-   return site.instr ? nir_before_instr(wg_attached(site.instr)) : nir_before_cf_node(site.node);
-}
-
-static nir_cf_node *
-wg_split(nir_cf_node *node, struct wg_site stop)
-{
-   if (node->type != nir_cf_node_if)
-      abort();
-   nir_if *branch = nir_cf_node_as_if(node);
-   wg_check_range(&nir_if_first_then_block(branch)->cf_node, stop);
-   nir_cf_list prefix;
-   nir_cf_extract(&prefix, nir_before_cf_list(&branch->then_list), wg_before(stop));
-   nir_builder b = nir_builder_at(nir_before_cf_node(node));
-   nir_if *copy = nir_push_if(&b, branch->condition.ssa);
-   nir_cf_reinsert(&prefix, b.cursor);
-   nir_pop_if(&b, NULL);
-   return &copy->cf_node;
-}
-
-static void
-wg_hoist(struct wg_context *ctx, nir_instr *i)
-{
-   wg_attached(i);
-   if (i->type != nir_instr_type_load_const && i->type != nir_instr_type_undef &&
-       (i->type != nir_instr_type_intrinsic ||
-        (nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_load_workgroup_id &&
-         nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_load_num_workgroups)))
-      abort();
-   nir_instr_move(nir_before_block(nir_start_block(ctx->impl)), i);
-}
-
-static nir_builder *
-wg_extract(struct wg_context *ctx, struct wg_site first, struct wg_site last)
-{
-   if (ctx->pending)
-      abort();
-   wg_check_range(wg_node(first), last);
-   if (first.instr && last.instr && first.instr->block == last.instr->block) {
-      nir_instr *i = first.instr;
-      while (i && i != last.instr)
-         i = nir_instr_next(i);
-      if (!i)
-         abort();
-   }
-   ctx->pending = true;
-   nir_cursor end = last.instr ? nir_after_instr(last.instr) : nir_after_cf_node(last.node);
-   ctx->body = nir_builder_at(nir_cf_extract(&ctx->extracted, wg_before(first), end));
-   return &ctx->body;
-}
-
-static nir_builder *
-wg_reinsert(struct wg_context *ctx, nir_if *guard, nir_def *index)
-{
-   if (!ctx->pending)
-      abort();
-   nir_cf_reinsert(&ctx->extracted, ctx->body.cursor);
-   ctx->pending = false;
-   ctx->top = nir_builder_at(guard ? nir_before_cf_list(&guard->then_list) : nir_after_instr(nir_def_instr(index)));
-   return &ctx->top;
-}
-
-static nir_builder *
-wg_at_entry(struct wg_context *ctx)
-{
-   ctx->at = nir_builder_at(nir_before_impl(ctx->impl));
-   return &ctx->at;
-}
-
-static nir_builder *
-wg_at_site(struct wg_context *ctx, struct wg_site site)
-{
-   ctx->at = nir_builder_at(wg_before(site));
-   return &ctx->at;
-}
-
-static nir_builder *
-wg_after_def(struct wg_context *ctx, nir_def *def)
-{
-   nir_instr *i = wg_producer(def);
-   ctx->at = nir_builder_at(i->type == nir_instr_type_phi ? nir_after_phis(i->block) : nir_after_instr(i));
-   return &ctx->at;
-}
-
-static void
-wg_remove(nir_instr *i)
-{
-   if (wg_attached(i)->type != nir_instr_type_intrinsic || nir_instr_as_intrinsic(i)->intrinsic != nir_intrinsic_store_deref)
-      abort();
-   nir_instr_remove(i);
-}
-
-static void
-wg_replace(nir_def *old, nir_def *value)
-{
-   nir_instr *i = wg_producer(old);
-   wg_producer(value);
-   if (i->type != nir_instr_type_intrinsic || old == value ||
-       old->num_components != value->num_components || old->bit_size != value->bit_size)
-      abort();
-   nir_def_replace(old, value);
-}
-
-static void
-wg_rewrite(nir_src *src, nir_def *value)
-{
-   if (!nir_src_is_if(src))
-      wg_attached(nir_src_use_instr(src));
-   wg_producer(value);
-   if (src->ssa->num_components != value->num_components || src->ssa->bit_size != value->bit_size)
-      abort();
-   nir_src_rewrite(src, value);
-}
-
 static nir_def *
 wg_load(nir_builder *b, nir_variable *var)
 {
@@ -283,25 +126,13 @@ wg_store(nir_builder *b, nir_variable *var, nir_def *value, uint32_t mask)
 /* Keep the signatures checked by the C compiler and the slot offsets
  * checked by both consumers. */
 #define WG_OPERATIONS(X) \
-   X(0, wg_entrypoint, bool, struct wg_context *) \
-   X(1, wg_progress, void, struct wg_context *) \
-   X(2, wg_deref, nir_variable *, nir_instr *) \
-   X(3, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
-   X(4, wg_first_phi, nir_def *, struct wg_context *) \
-   X(5, wg_lower_phi, void, struct wg_context *, nir_variable *) \
-   X(6, wg_hoist, void, struct wg_context *, nir_instr *) \
-   X(7, wg_rewrite, void, nir_src *, nir_def *) \
-   X(8, wg_replace, void, nir_def *, nir_def *) \
-   X(9, wg_remove, void, nir_instr *) \
-   X(10, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
-   X(11, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
-   X(12, wg_split, nir_cf_node *, nir_cf_node *, struct wg_site) \
-   X(13, wg_extract, nir_builder *, struct wg_context *, struct wg_site, struct wg_site) \
-   X(14, wg_reinsert, nir_builder *, struct wg_context *, nir_if *, nir_def *) \
-   X(15, wg_at_entry, nir_builder *, struct wg_context *) \
-   X(16, wg_at_site, nir_builder *, struct wg_context *, struct wg_site) \
-   X(17, wg_after_def, nir_builder *, struct wg_context *, nir_def *) \
-   X(18, wg_load, nir_def *, nir_builder *, nir_variable *)
+   X(0, wg_deref, nir_variable *, nir_instr *) \
+   X(1, wg_phis, void, struct wg_context *, nir_cf_node *, bool) \
+   X(2, wg_first_phi, nir_def *, struct wg_context *) \
+   X(3, wg_lower_phi, void, struct wg_context *, nir_variable *) \
+   X(4, wg_store, void, nir_builder *, nir_variable *, nir_def *, uint32_t) \
+   X(5, wg_variable, nir_variable *, struct wg_context *, struct wg_shape, uint8_t) \
+   X(6, wg_load, nir_def *, nir_builder *, nir_variable *)
 
 struct wg_operations {
 #define WG_FIELD(index, fn, type, ...) type (*fn)(__VA_ARGS__);
@@ -311,7 +142,7 @@ struct wg_operations {
 #define WG_CHECK(index, fn, type, ...) _Static_assert(offsetof(struct wg_operations, fn) == 8 * (index), #fn);
 WG_OPERATIONS(WG_CHECK)
 #undef WG_CHECK
-_Static_assert(sizeof(struct wg_operations) == 19 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
+_Static_assert(sizeof(struct wg_operations) == 7 * 8 && _Alignof(struct wg_operations) == 8, "wg_operations");
 static const struct wg_operations wg_ops = {
 #define WG_BIND(index, fn, type, ...) .fn = fn,
    WG_OPERATIONS(WG_BIND)

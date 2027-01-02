@@ -191,7 +191,7 @@ impl<'a> Reference<'a> {
         let desc = unsafe { edits::descriptor(flush) };
         {
             // SAFETY: Both guard and flush remain attached to this shader.
-            let before = unsafe { (self.ops.at_site)(self.ctx, Site::control(guard)) }.unwrap();
+            let before = unsafe { self.ctx.at_site(Site::control(guard)) };
             let msg = message(before);
             let b = &msg.b;
             msg.when(b.eq(b.local_index(), 0), || {
@@ -202,7 +202,7 @@ impl<'a> Reference<'a> {
         {
             // SAFETY: Initialization inserted a branch before the original
             // guard. The store and all its sources are still linked.
-            let inside = unsafe { (self.ops.at_site)(self.ctx, Site::instruction(flush)) }.unwrap();
+            let inside = unsafe { self.ctx.at_site(Site::instruction(flush)) };
             let msg = message(inside);
             let b = &msg.b;
             let fields = b.vec4(

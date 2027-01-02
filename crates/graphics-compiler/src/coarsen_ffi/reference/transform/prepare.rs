@@ -85,7 +85,7 @@ impl<'a> Graph<'a> {
             if let Some(stop) = self.split_point(node) {
                 // SAFETY: The cursor has expired and stop is the first
                 // collective in this attached if's nonempty then list.
-                unsafe { (self.read.0.split)(node, stop) }.expect("split prefix");
+                unsafe { node.split(stop) };
             }
         }
     }
@@ -95,9 +95,9 @@ impl<'a> Graph<'a> {
         self.flatten(None, false, &mut sites);
         for (site, fields) in sites {
             if let Some(instr) = site.instr().filter(|_| fields.hoistable()) {
-                // SAFETY: Moves keep every instruction linked. The native
+                // SAFETY: Moves keep every instruction linked. The move
                 // operation checks the kind before moving to the entry.
-                unsafe { (self.read.0.hoist)(self.ctx, instr) };
+                unsafe { self.ctx.hoist(instr) };
             }
         }
     }

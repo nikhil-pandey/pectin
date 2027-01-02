@@ -39,6 +39,7 @@ const _: () = {
 // SAFETY: compiler_abi.c checks the offsets, tags and common control
 // prefix and exports the addresses of Mesa's inline list operations.
 unsafe extern "C" {
+    pub(super) fn nir_instr_move(cursor: instruction::Cursor, instr: Ptr) -> bool;
     pub(super) safe static pectin_sample_inline_cf_node_next:
         unsafe extern "C" fn(*mut Control) -> *mut Control;
     pub(super) safe static pectin_sample_inline_if_first_then_block:
@@ -144,5 +145,26 @@ pub(super) unsafe fn sites<'a>(
                 }
             }
         })
+    }
+}
+
+impl<'a> Ctx<'a> {
+    /// # Safety
+    /// Only move an instruction from the prepared private shader. All
+    /// graph readers and insertion cursors must have expired.
+    pub(super) unsafe fn hoist(self, instr: Instr<'a>) {
+        // SAFETY: Check membership and independence before moving. Mesa's
+        // before_impl cursor precedes the first instruction of the entry.
+        unsafe {
+            let fields = instr.fields();
+            if !matches!(fields.ty, 5 | 7)
+                && !matches!(fields.name, b"load_workgroup_id" | b"load_num_workgroups")
+            {
+                super::edges::abort();
+            }
+            let implementation = (*self.0.cast::<Cursor>().as_ptr()).implementation;
+            let start = instruction::pectin_sample_inline_before_impl(implementation);
+            nir_instr_move(start, instr.0.as_ptr());
+        }
     }
 }

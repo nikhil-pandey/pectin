@@ -20,14 +20,14 @@ impl<'a> Graph<'a> {
         let ops = self.read.0;
         // SAFETY: The site is linked in this graph. The temporary cursor
         // is consumed before the next insertion site is selected.
-        let builder = unsafe { (ops.at_site)(self.ctx, site) }.expect("workgroup insertion cursor");
+        let builder = unsafe { self.ctx.at_site(site) };
         Emit { ops, builder }
     }
 
     fn rewrite(&self, edge: Edge<'a>, value: Def<'a>) {
         // SAFETY: Each source comes from the current operand or use list
         // and is rewritten once. Mesa checks the linked producer and type.
-        unsafe { (self.read.0.rewrite)(edge.src, value) };
+        unsafe { edge.src.rewrite(value) };
     }
 }
 
@@ -120,8 +120,7 @@ impl<'a> Transform<'a> {
             }
             // SAFETY: The range is reattached and every replaced definition
             // now names its live producer. Mesa accounts for adjacent phis.
-            let builder = unsafe { (ops.after_def)(self.graph.ctx, value.def) }
-                .expect("workgroup output cursor");
+            let builder = unsafe { self.graph.ctx.after_def(value.def) };
             let b = Emit { ops, builder };
             value.slots.store(&b, k, value.pack(&b));
         }
@@ -130,9 +129,9 @@ impl<'a> Transform<'a> {
     fn wrap_range(&mut self, id: u32, first: Site<'a>, last: Site<'a>) {
         let ops = self.graph.read.0;
         let ctx = self.graph.ctx;
-        // SAFETY: Each disjoint range in this list is consumed once. Mesa
+        // SAFETY: Each disjoint range in this list is consumed once. extract
         // checks the endpoints and rejects a second pending extraction.
-        let builder = unsafe { (ops.extract)(ctx, first, last) }.expect("workgroup range");
+        let builder = unsafe { ctx.extract(first, last) };
         let b = Emit { ops, builder };
         for value in &self.values {
             if value.segment == id {
@@ -163,7 +162,7 @@ impl<'a> Transform<'a> {
         self.load_inputs(id, &b, k);
         // SAFETY: Exactly one extraction is pending. The guard, if
         // present, is the innermost open branch at the insertion cursor.
-        let top = unsafe { (ops.reinsert)(ctx, guard, index) }.expect("round entry");
+        let top = unsafe { ctx.reinsert(guard, index) };
         // Both Mesa structs start with their cf_node, checked in compiler_abi.c.
         let body = Flow(guard.map_or(lp.0, |branch| branch.0), PhantomData);
         self.rewrite_intrinsics(body, id, k, index, Emit { ops, builder: top });

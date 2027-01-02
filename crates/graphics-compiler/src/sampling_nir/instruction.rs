@@ -20,7 +20,7 @@ use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 pub(crate) struct Cursor([MaybeUninit<u64>; 2]);
 
 #[repr(C)]
-struct Body([MaybeUninit<u64>; 5]);
+pub(crate) struct Body([MaybeUninit<u64>; 5]);
 
 #[repr(C)]
 struct MesaBuilder {
@@ -43,14 +43,14 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
-    safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
+    pub(crate) safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_builder_at:
         unsafe extern "C" fn(Cursor) -> NirBuilder;
-    fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;
-    fn nir_cf_reinsert(body: *mut Body, position: Cursor) -> Cursor;
+    pub(crate) fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;
+    pub(crate) fn nir_cf_reinsert(body: *mut Body, position: Cursor) -> Cursor;
     pub(crate) safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
-    pub(super) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
+    pub(crate) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
     safe static pectin_sample_inline_imm_zero:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
     safe static pectin_sample_inline_resize_vector:
@@ -59,8 +59,16 @@ unsafe extern "C" {
         for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, u32) -> Option<Def<'a>>;
     fn nir_tex_instr_add_src(tex: *mut TextureInstruction, kind: u32, def: Def<'_>);
     fn nir_get_texture_size<'a>(b: Alu<'a>, tex: Ptr) -> Option<Def<'a>>;
-    fn nir_def_rewrite_uses(def: Ptr, value: Def<'_>);
+    pub(crate) fn nir_def_rewrite_uses(def: Ptr, value: Def<'_>);
     pub(crate) fn nir_instr_remove_v(instr: Ptr);
+}
+
+/// # Safety
+/// Borrow a live builder at its current insertion position. Keep that
+/// position valid until consuming the returned cursor.
+pub(crate) unsafe fn builder_cursor(builder: Ptr) -> Cursor {
+    // SAFETY: Mesa initializes the cursor at the start of the builder.
+    unsafe { (*builder.cast::<MesaBuilder>()).cursor }
 }
 
 /// # Safety
@@ -85,7 +93,7 @@ pub(crate) unsafe fn guard_body(
         let alu = Alu::borrow(&mut builder);
         let condition = predicate(alu);
         nir_push_if(alu.nir, Pred(condition.0, PhantomData));
-        let cursor = (*alu.nir.cast::<MesaBuilder>()).cursor;
+        let cursor = builder_cursor(alu.nir);
         nir_cf_reinsert(body.as_mut_ptr(), cursor);
         nir_pop_if(alu.nir, core::ptr::null_mut());
         crate::nir_ffi::nir_progress(true, implementation, 0);

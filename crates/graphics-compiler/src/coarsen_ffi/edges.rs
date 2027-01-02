@@ -5,6 +5,7 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 
 use super::{Def, Edge, Flow, Instr, Shape, Site, Source};
+use crate::sampling_nir::instruction;
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -63,13 +64,26 @@ type Visit = unsafe extern "C" fn(*mut Operand, Ptr) -> bool;
 // iterator. Use Mesa's helpers to distinguish tagged parents. The native
 // adapter checks the prefixes, list heads and source offsets.
 unsafe extern "C" {
-    safe fn abort() -> !;
+    pub(super) safe fn abort() -> !;
     fn nir_instr_def<'a>(instr: Instr<'a>) -> Option<Def<'a>>;
     safe static pectin_sample_inline_foreach_src:
         unsafe extern "C" fn(Instr<'_>, Visit, Ptr) -> bool;
     safe static pectin_sample_inline_src_is_if: unsafe extern "C" fn(*mut Operand) -> bool;
     safe static pectin_sample_inline_src_use_instr: unsafe extern "C" fn(*mut Operand) -> Ptr;
     safe static pectin_sample_inline_src_use_if: unsafe extern "C" fn(*mut Operand) -> Ptr;
+}
+
+impl<'a> Flow<'a> {
+    /// # Safety
+    /// Supply a linked conditional branch and retain its condition.
+    pub(super) unsafe fn condition(self) -> Def<'a> {
+        let node = self.0.cast::<Control>().as_ptr();
+        // SAFETY: The checked branch prefix includes a live SSA predicate.
+        unsafe {
+            assert_eq!((*node).kind, 1);
+            Def::from_raw((*node.cast::<Branch>()).condition.ssa).expect("branch predicate")
+        }
+    }
 }
 
 impl<'a> Instr<'a> {
@@ -239,4 +253,65 @@ pub(super) unsafe fn uses<'a>(def: Def<'a>) -> impl Iterator<Item = Edge<'a>> {
             })
         }
     })
+}
+
+impl<'a> Source<'a> {
+    /// # Safety
+    /// Supply an active source and a definition that dominates its use.
+    /// The current transformation holds the shader exclusively.
+    pub(super) unsafe fn rewrite(self, value: Def<'a>) {
+        let source = self.0.cast::<Operand>().as_ptr();
+        // SAFETY: Mesa retains the source's parent and original definition.
+        // Check the instruction links and both shapes before editing the use.
+        unsafe {
+            if !pectin_sample_inline_src_is_if(source) {
+                let owner =
+                    NonNull::new(pectin_sample_inline_src_use_instr(source)).expect("source use");
+                Instr(owner, PhantomData).attached();
+            }
+            value.producer();
+            let old = Def::from_raw((*source).ssa).expect("source definition");
+            if old.shape() != value.shape() {
+                abort();
+            }
+            instruction::pectin_sample_inline_src_rewrite(source.cast(), value);
+        }
+    }
+}
+
+impl<'a> Def<'a> {
+    /// # Safety
+    /// Replace a single intrinsic with a dominant value in this private
+    /// shader. No handle may use the removed producer after this edit.
+    pub(super) unsafe fn replace_intrinsic(self, value: Self) {
+        // SAFETY: Verify both links, the old opcode and shape compatibility.
+        // Mesa retains the old instruction through rewriting all its uses.
+        unsafe {
+            let instr = self.producer().0.as_ptr();
+            value.producer();
+            if instruction::tag(instr) != instruction::INTRINSIC
+                || self.raw() == value.raw()
+                || self.shape() != value.shape()
+            {
+                abort();
+            }
+            instruction::nir_def_rewrite_uses(self.raw(), value);
+            instruction::nir_instr_remove_v(instr);
+        }
+    }
+}
+
+impl Instr<'_> {
+    /// # Safety
+    /// Remove an original store exactly once on this private shader.
+    pub(super) unsafe fn remove_store(self) {
+        // SAFETY: The live store has no SSA result. No operand handles
+        // from this instruction are used after its removal.
+        unsafe {
+            if self.fields().name != b"store_deref" {
+                abort();
+            }
+            instruction::nir_instr_remove_v(self.0.as_ptr());
+        }
+    }
 }

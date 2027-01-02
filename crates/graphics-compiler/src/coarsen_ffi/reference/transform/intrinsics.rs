@@ -83,7 +83,7 @@ impl<'a> Transform<'a> {
                     // SAFETY: This linked store has no result. All uses
                     // of its operands have been emitted and the snapshot
                     // visits this instruction only once.
-                    unsafe { (self.graph.read.0.remove)(instr) };
+                    unsafe { instr.remove_store() };
                     continue;
                 }
                 slots.load(&b, k)
@@ -109,7 +109,7 @@ impl<'a> Transform<'a> {
             // SAFETY: The replacement dominates the old intrinsic, and
             // Mesa checks that both linked results have the same type.
             // No later step reads the old instruction or its definition.
-            unsafe { (self.graph.read.0.replace)(old, value) };
+            unsafe { old.replace_intrinsic(value) };
         }
     }
 }

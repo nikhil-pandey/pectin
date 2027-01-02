@@ -1,5 +1,7 @@
 //! Template resource access and divergence scans from native/resource_pass.h
 //! at 68d0c0e2. The template stays immutable. Divergence owns a private clone.
+//! Local list from Mesa 26.3.2 src/compiler/list.h, Copyright © 2008, 2010 Intel Corporation.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa-runtime.txt.
 
 #[cfg(native_coarsen_test)]
 pub(super) mod reference;
@@ -15,6 +17,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 
 type Context = *mut c_void;
 type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
@@ -32,16 +35,21 @@ pub(super) enum Mode {
 pub(super) struct Cursor {
     shader: Context,
     pub(super) implementation: Context,
-    _body_top: [MaybeUninit<u8>; 80],
-    pub(super) at: MaybeUninit<pectin_graphics_v3d::compiler::Builder>,
-    _extraction: [MaybeUninit<u8>; 52],
+    pub(super) body: MaybeUninit<NirBuilder>,
+    pub(super) top: MaybeUninit<NirBuilder>,
+    pub(super) at: MaybeUninit<NirBuilder>,
+    pub(super) extracted: MaybeUninit<instruction::Body>,
+    _merge: Context,
+    pub(super) pending: bool,
     pub(super) mode: Mode,
 }
 
 const _: () = {
     assert!(size_of::<Cursor>() == 192 && align_of::<Cursor>() == 8);
     assert!(offset_of!(Cursor, shader) == 0 && offset_of!(Cursor, implementation) == 8);
-    assert!(offset_of!(Cursor, at) == 96);
+    assert!(offset_of!(Cursor, body) == 16 && offset_of!(Cursor, top) == 56);
+    assert!(offset_of!(Cursor, at) == 96 && offset_of!(Cursor, extracted) == 136);
+    assert!(offset_of!(Cursor, _merge) == 176 && offset_of!(Cursor, pending) == 184);
     assert!(offset_of!(Cursor, mode) == 188 && size_of::<Mode>() == 4);
 };
 
@@ -55,6 +63,50 @@ unsafe extern "C" {
 pub(super) fn workgroup<'a>() -> Read<'a> {
     // SAFETY: Only the immutable operations table is borrowed for 'a.
     Read(unsafe { &*pectin_cs_workgroup_ops.cast() })
+}
+
+// Only borrow the first link and the address of the end sentinel.
+#[repr(C)]
+struct Entry {
+    _header_and_body: [MaybeUninit<u64>; 11],
+    first_local: Context,
+    _previous: MaybeUninit<u64>,
+    end: [MaybeUninit<u64>; 2],
+}
+
+const _: () = {
+    assert!(offset_of!(Entry, first_local) == 88 && offset_of!(Entry, end) == 104);
+};
+
+impl Ctx<'_> {
+    /// # Safety
+    /// Hold the shader exclusively after local cleanup. Do not retain any
+    /// handle into the implementation across those cleanup passes.
+    pub(super) unsafe fn prepare(self) -> bool {
+        let state = self.0.cast::<Cursor>().as_ptr();
+        // SAFETY: Mesa's entry point owns an initialized local list,
+        // which is empty exactly when its head points to its tail sentinel.
+        unsafe {
+            let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint((*state).shader);
+            (*state).implementation = entry;
+            let entry = entry.cast::<Entry>();
+            (*entry).first_local == (&raw mut (*entry).end).cast()
+        }
+    }
+
+    /// # Safety
+    /// End the current exclusive transformation and discard all dependent
+    /// graph identities before any cleanup pass can invalidate them.
+    pub(super) unsafe fn finish(self) {
+        let state = self.0.cast::<Cursor>().as_ptr();
+        // SAFETY: No list may remain extracted at metadata invalidation.
+        unsafe {
+            if (*state).pending {
+                super::edges::abort();
+            }
+            nir_ffi::nir_progress(true, (*state).implementation, 0);
+        }
+    }
 }
 
 impl Cursor {
@@ -93,9 +145,12 @@ impl Cursor {
         Self {
             shader: core::ptr::null_mut(),
             implementation,
-            _body_top: [MaybeUninit::new(0); 80],
+            body: MaybeUninit::zeroed(),
+            top: MaybeUninit::zeroed(),
             at: MaybeUninit::zeroed(),
-            _extraction: [MaybeUninit::new(0); 52],
+            extracted: MaybeUninit::zeroed(),
+            _merge: core::ptr::null_mut(),
+            pending: false,
             mode,
         }
     }

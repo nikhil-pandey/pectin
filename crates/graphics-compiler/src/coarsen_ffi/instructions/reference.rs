@@ -59,7 +59,7 @@ impl Edit<'_> {
                             let origin = b.mul(b.group_id(), size);
                             b.add(origin, local)
                         };
-                        (ops.replace)(old, b.convert(id, bits));
+                        old.replace_intrinsic(b.convert(id, bits));
                     }
                     Self::Place(layout) => {
                         if name != b"load_ubo" {
@@ -88,7 +88,7 @@ impl Edit<'_> {
                         let values = &layout.offsets[first..first + shape.components as usize];
                         alu.before(raw);
                         let values = offsets(alu, values);
-                        (ops.replace)(old, values);
+                        old.replace_intrinsic(values);
                     }
                     Self::Pack => {
                         if !matches!(name, b"load_shared" | b"store_shared") {
@@ -128,7 +128,7 @@ impl Edit<'_> {
                             } else {
                                 b.vec2(x, y)
                             };
-                            (ops.replace)(access.value, value);
+                            access.value.replace_intrinsic(value);
                         }
                     }
                 }

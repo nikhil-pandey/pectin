@@ -253,12 +253,10 @@ pub(super) unsafe fn apply<'a>(
                 let desc = unsafe { edits::descriptor(flush) };
                 // SAFETY: This original if remains linked. Each scoped builder
                 // is consumed before the next call overwrites the cursor.
-                let before = unsafe { (ops.at_site)(ctx, Site::control(guard)) }
-                    .expect("Mesa could not position the mailbox initializer");
+                let before = unsafe { ctx.at_site(Site::control(guard)) };
                 fields.initialize(message(before));
                 // SAFETY: Initializing the mailbox preserves the guarded store.
-                let inside = unsafe { (ops.at_site)(ctx, Site::instruction(flush)) }
-                    .expect("Mesa could not position the mailbox writer");
+                let inside = unsafe { ctx.at_site(Site::instruction(flush)) };
                 fields.write(message(inside), &desc);
                 // SAFETY: The descriptor stores now precede the original flush.
                 // This removes it exactly once. Only slot and format are
