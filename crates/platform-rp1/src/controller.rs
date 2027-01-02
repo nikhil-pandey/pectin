@@ -177,6 +177,11 @@ fn relay(vector: u32, enabled: bool) -> bool {
 // vector and count against the successfully prepared banks.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_rp1_route(line: u32, vector: u32, level: bool, lines: u32) -> bool {
+    route(line, vector, level, lines)
+}
+
+/// Program one validated RP1 interrupt route under the configuration lock.
+pub fn route(line: u32, vector: u32, level: bool, lines: u32) -> bool {
     let Some(_guard) = enter(configuration_lock()) else {
         return false;
     };
@@ -193,6 +198,13 @@ extern "C" fn pectin_rp1_route(line: u32, vector: u32, level: bool, lines: u32) 
 // enabled sources. The bridge remains mapped even during other routes.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_rp1_acknowledge(line: u32) {
+    // SAFETY: Native handlers supply the routed source of their own IRQ.
+    unsafe { acknowledge(line) }
+}
+
+/// # Safety
+/// Acknowledge only a routed RP1 line after successful bridge setup.
+pub unsafe fn acknowledge(line: u32) {
     let banks = &raw const BANKS;
     // SAFETY: The successful prepare permanently fixed this mapping.
     // Interrupt acknowledgments never enter the configuration lock.

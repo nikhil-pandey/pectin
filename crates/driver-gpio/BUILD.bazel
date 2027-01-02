@@ -1,19 +1,37 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 GPIO_SRCS = [
     "src/events.rs",
     "src/ffi.rs",
+    "src/interrupts.rs",
     "src/lib.rs",
     "src/pins.rs",
     "src/requests.rs",
 ]
 
-rust_static_library(
-    name = "driver-gpio",
+GPIO_DEPS = select({
+    "@platforms//os:none": ["//crates/platform-rp1:startup"],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = GPIO_SRCS,
     crate_name = "pectin_driver_gpio",
     edition = "2024",
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = GPIO_DEPS,
+)
+
+rust_static_library(
+    name = "driver-gpio",
+    srcs = GPIO_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_gpio",
+    edition = "2024",
+    deps = GPIO_DEPS,
 )
 
 rust_test(
@@ -22,16 +40,17 @@ rust_test(
     srcs = GPIO_SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = GPIO_DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-gpio", ":unit"],
+    targets = [":driver-gpio", ":startup", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-gpio", ":unit"],
+    targets = [":driver-gpio", ":startup", ":unit"],
 )
 
 test_suite(

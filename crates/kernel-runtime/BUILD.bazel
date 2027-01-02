@@ -25,6 +25,7 @@ rust_static_library(
         "@platforms//os:none": [
             "//crates/driver-bluetooth:startup",
             "//crates/driver-ethernet:startup",
+            "//crates/driver-gpio:startup",
             "//crates/driver-nvram:startup",
             "//crates/driver-power:startup",
             "//crates/driver-rtc:startup",

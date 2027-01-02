@@ -25,12 +25,7 @@ static_assert(offsetof(Config, interruptMap) == 27 && offsetof(Config, targets) 
 
 inline constexpr unsigned kI2cVector = 9u;
 inline constexpr unsigned kSpiVector = 10u;
-
-constexpr unsigned source(unsigned vector) {
-    return vector == 0 ? 0 : vector == 1 ? 25 : vector == kI2cVector ? 8 : vector == kSpiVector ? 19 : 40 + vector;
-}
-static_assert(source(kI2cVector) == 8 && source(kSpiVector) == 19);
-static_assert(source(5) == 45, "last MSI-X source in platform-rp1");
+static_assert(kI2cVector == 9 && kSpiVector == 10); // driver-gpio/src/interrupts.rs
 
 inline Config discover(firmware::Tree t, Target *targets) {
     Config config{};

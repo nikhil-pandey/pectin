@@ -30,4 +30,6 @@ mod msi;
 mod service;
 
 #[cfg(target_os = "none")]
+pub use controller::{acknowledge, route};
+#[cfg(target_os = "none")]
 pub use service::{base, initialize, provider};

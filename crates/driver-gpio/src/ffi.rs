@@ -194,7 +194,7 @@ pub unsafe extern "C" fn pectin_gpio_valid(op: u32, request: &RequestHeader) -> 
     requests::valid(op, request)
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without accessing memory and

@@ -9,6 +9,8 @@ extern crate std;
 
 mod events;
 mod ffi;
+#[cfg(target_os = "none")]
+pub mod interrupts;
 mod pins;
 mod requests;
 

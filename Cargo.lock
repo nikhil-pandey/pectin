@@ -217,6 +217,9 @@ dependencies = [
 [[package]]
 name = "pectin-driver-gpio"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-rp1",
+]
 
 [[package]]
 name = "pectin-driver-gpu"
@@ -443,6 +446,7 @@ version = "0.1.0"
 dependencies = [
  "pectin-driver-bluetooth",
  "pectin-driver-ethernet",
+ "pectin-driver-gpio",
  "pectin-driver-nvram",
  "pectin-driver-power",
  "pectin-driver-rtc",

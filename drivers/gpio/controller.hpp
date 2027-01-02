@@ -33,14 +33,16 @@ struct Bank {
     void set(unsigned n, bool high) { rio.wr32(high ? 0x2000 : 0x3000, bit(n)); }
 };
 
+extern "C" bool pectin_header_route(IOService *, uint32_t *, uint32_t, IOInterruptHandlerFn, void *) noexcept;
+extern "C" void pectin_header_acknowledge(uint32_t) noexcept;
 struct Interrupts {
     IOService *nub;
     uint32_t enabled;
     bool prepare(uint64_t base);
-    bool route(unsigned vector, IOInterruptHandlerFn handler, void *argument);
-    void acknowledge(unsigned vector) {
-        rp1::msi::acknowledge(source(vector));
+    bool route(unsigned vector, IOInterruptHandlerFn handler, void *argument) {
+        return pectin_header_route(nub, &enabled, vector, handler, argument);
     }
+    void acknowledge(unsigned vector) { pectin_header_acknowledge(vector); }
 };
 struct Service {
     IOService *node;

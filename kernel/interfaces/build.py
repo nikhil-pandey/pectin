@@ -648,6 +648,16 @@ KERNEL_IMPORTS = {
     }),
     "driver-bluetooth": BLUETOOTH_IMPORTS,
     "driver-ethernet": ETHERNET_IMPORTS,
+    "driver-gpio": frozenset({
+        "kpi_IOLockAlloc",
+        "kpi_IOLockFree",
+        "kpi_IOLockLock",
+        "kpi_IOLockUnlock",
+        "kpi_IOService_disableInterrupt",
+        "kpi_IOService_enableInterrupt",
+        "kpi_IOService_registerInterrupt",
+        "kpi_IOService_unregisterInterrupt",
+    }),
     "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
@@ -674,7 +684,7 @@ KERNEL_IMPORTS = {
 # These Rust libraries share a single kernel-runtime archive. Startup calls
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
-    "driver-bluetooth", "driver-ethernet", "driver-nvram", "driver-power",
+    "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
     "driver-rtc", "driver-sensors", "kernel-keystore", "platform-bcm2712", "platform-rp1",
 )
 
@@ -724,7 +734,7 @@ def build_rust_objects(
 ) -> list[Path]:
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
-        "driver-audio", "driver-camera", "driver-display", "driver-gpio", "driver-gpu", "driver-hevc",
+        "driver-audio", "driver-camera", "driver-display", "driver-gpu", "driver-hevc",
         "driver-i2c", "driver-nvme", "driver-sdhci", "driver-serial", "driver-spi", "driver-storage",
         "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )

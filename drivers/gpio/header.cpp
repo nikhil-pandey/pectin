@@ -23,23 +23,6 @@ bool Interrupts::prepare(uint64_t base) {
     return nub != nullptr;
 }
 
-bool Interrupts::route(unsigned vector, IOInterruptHandlerFn handler, void *argument) {
-    if ((vector > 5 && vector != kI2cVector && vector != kSpiVector) || !nub || (enabled & bit(vector))) return false;
-    auto *owner = reinterpret_cast<OSObject *>(nub);
-    if (kpi_IOService_registerInterrupt(nub, vector, owner, handler, argument)) return false;
-    if (kpi_IOService_enableInterrupt(nub, vector)) {
-        kpi_IOService_unregisterInterrupt(nub, vector);
-        return false;
-    }
-    if (!rp1::msi::route(source(vector), vector, rp1::msi::Trigger::level)) {
-        kpi_IOService_disableInterrupt(nub, vector);
-        kpi_IOService_unregisterInterrupt(nub, vector);
-        return false;
-    }
-    enabled |= bit(vector);
-    return true;
-}
-
 void prepare() noexcept { uartlog::init(); }
 namespace {
 struct Connection { Interface port; bool closed, localUser; };
