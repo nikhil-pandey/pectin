@@ -5,16 +5,21 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::link::phy::{self, Lane};
 use crate::link::sink::{Phase, State, Step};
 use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
+use crate::link::{phy, pipeline};
 
 #[repr(C)]
 pub struct Phy {
     phy: *const c_void,
     rate: *const c_void,
+    hdmi: *const c_void,
+    dvp: *const c_void,
+    valve: *const c_void,
+    csc: *const c_void,
+    valid: unsafe extern "C" fn(*const c_void) -> bool,
     write: unsafe extern "C" fn(*const c_void, u32, u32),
     read: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
     delay_us: extern "C" fn(u32),
@@ -24,12 +29,13 @@ pub struct Phy {
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
-    assert!(size_of::<Lane>() == 8 && align_of::<Lane>() == 4);
-    assert!(offset_of!(Lane, data) == 0 && offset_of!(Lane, clock) == 4);
-    assert!(size_of::<Phy>() == 48 && align_of::<Phy>() == 8);
+    assert!(size_of::<Phy>() == 88 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
-    assert!(offset_of!(Phy, write) == 16 && offset_of!(Phy, read) == 24);
-    assert!(offset_of!(Phy, delay_us) == 32 && offset_of!(Phy, sleep_ms) == 40);
+    assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
+    assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
+    assert!(offset_of!(Phy, valid) == 48);
+    assert!(offset_of!(Phy, write) == 56 && offset_of!(Phy, read) == 64);
+    assert!(offset_of!(Phy, delay_us) == 72 && offset_of!(Phy, sleep_ms) == 80);
     assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
     assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
@@ -112,21 +118,67 @@ impl phy::Bus for Phy {
     }
 }
 
+struct Region<'a, const BYTES: u32> {
+    io: &'a Phy,
+    bank: *const c_void,
+}
+
+impl<const BYTES: u32> pipeline::Region for Region<'_, BYTES> {
+    const BYTES: u32 = BYTES;
+
+    fn valid(&self) -> bool {
+        // SAFETY: The mapping object is borrowed throughout the locked call.
+        unsafe { (self.io.valid)(self.bank) }
+    }
+
+    fn read(&self, offset: u32) -> Option<u32> {
+        if !offset.is_multiple_of(4) || offset >= BYTES {
+            return None;
+        }
+        let mut word = 0;
+        // SAFETY: Each aperture spans BYTES whole, aligned bytes in multiples
+        // of four. The adapter checks validity before reading one register.
+        unsafe { (self.io.read)(self.bank, offset, &mut word) }.then_some(word)
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        if offset.is_multiple_of(4) && offset < BYTES {
+            // SAFETY: The mode setter owns this live, word-aligned window
+            // exclusively. Stores follow the stage's validity check.
+            unsafe { (self.io.write)(self.bank, offset, value) }
+        }
+    }
+}
+
 /// # Safety
 /// Hold the HDMI lock across this call. Supply the live PHY mapping and, for
-/// a non-null plan, the rate-manager mapping. The callbacks must be synchronous,
-/// non-reentrant and non-unwinding. Lend immutable lane, PLL and plan data
-/// disjoint from the mapped regions until return.
-// SAFETY: hdmi_kms_bcm2712.cpp owns the regions and the static calibration
-// tables. The native callbacks never retain Rust storage.
+/// startup, the five other mapped regions with the lengths checked in the mode
+/// setter. Lend the immutable plan and raster disjoint from those regions.
+/// All callbacks must be synchronous, non-reentrant and non-unwinding.
+// SAFETY: hdmi_kms_bcm2712.cpp owns the regions and lends the stack images
+// until return. The native callbacks never retain Rust storage.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_phy(
     io: &Phy,
     plan: Option<&Plan>,
-    lanes: &[Lane; 3],
-    pll: &[u32; 9],
+    image: Option<&Raster>,
+    ten_bits: bool,
 ) -> bool {
-    phy::program(io, plan, lanes, pll)
+    match (plan, image) {
+        (None, None) => phy::program(io, None),
+        (Some(plan), Some(image)) => {
+            phy::program(io, Some(plan))
+                && pipeline::program(
+                    &Region::<0x300> { io, bank: io.hdmi },
+                    &Region::<0x200> { io, bank: io.dvp },
+                    &Region::<0x100> { io, bank: io.valve },
+                    &Region::<0x80> { io, bank: io.csc },
+                    image,
+                    ten_bits,
+                )
+        }
+        _ => false,
+    }
 }
 
 /// # Safety

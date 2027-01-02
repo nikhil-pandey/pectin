@@ -68,7 +68,10 @@ The [Mesa accessors](crates/graphics-metal/src/nir/mesa.rs) and [native fields](
 carry forward the same credit from `crates/graphics-metal/native/nir.c` at `3ed04540`. The
 [Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
 [BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)
-retains that credit for the [transmitter sequence](drivers/display/phy_sequence.hpp) at `1082000a`.
+retains that credit for the [transmitter sequence](https://github.com/nikhil-pandey/pectin/blob/1082000a74cef8009ee25251be881f7df33f4fa4/drivers/display/phy_sequence.hpp)
+at `1082000a`. The calibration, lane settings and [pixel pipeline](crates/driver-display/src/link/pipeline.rs)
+retain it for `phy_sequence.hpp`, `output_signal.hpp`, `pixel_pipeline.hpp`, `rgb_identity.hpp` and
+`core_positions.hpp` in [the display driver at `852edf0a`](https://github.com/nikhil-pandey/pectin/tree/852edf0ae14442ebb1eea4ceca46a4ff067e0ce8/drivers/display).
 The [fixed renderer ports](crates/graphics-metal/README.md#fixed-function-render-lists) retain the same
 credit for the layouts and GPU programs in [the original renderer](graphics/metal/renderer/) at `1082000a`
 and `ae766158`. The [supertile calculation](crates/graphics-layout/src/lib.rs) moved from the

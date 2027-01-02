@@ -4,7 +4,6 @@
 #include <stdint.h>
 
 namespace pectin {
-namespace hdmi_kms::calc { struct LaneDrive; }
 
 // Timing and register images borrowed by the mode setter. The native owner
 // stages these together and publishes them only after all builders succeed.
@@ -77,17 +76,21 @@ struct Rates {
     uint32_t first, second, third;
 };
 struct Phy {
-    const void *phy, *rate;
+    const void *phy, *rate, *hdmi, *dvp, *valve, *csc;
+    bool (*valid)(const void *) noexcept;
     void (*write)(const void *, uint32_t offset, uint32_t value) noexcept;
     bool (*read)(const void *, uint32_t offset, uint32_t *value) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     void (*sleep_ms)(uint32_t) noexcept;
 };
 
-static_assert(sizeof(Phy) == 48 && alignof(Phy) == 8);
+static_assert(sizeof(Phy) == 88 && alignof(Phy) == 8);
 static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
-static_assert(offsetof(Phy, write) == 16 && offsetof(Phy, read) == 24);
-static_assert(offsetof(Phy, delay_us) == 32 && offsetof(Phy, sleep_ms) == 40);
+static_assert(offsetof(Phy, hdmi) == 16 && offsetof(Phy, dvp) == 24);
+static_assert(offsetof(Phy, valve) == 32 && offsetof(Phy, csc) == 40);
+static_assert(offsetof(Phy, valid) == 48);
+static_assert(offsetof(Phy, write) == 56 && offsetof(Phy, read) == 64);
+static_assert(offsetof(Phy, delay_us) == 72 && offsetof(Phy, sleep_ms) == 80);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -105,10 +108,10 @@ extern "C" {
 uint32_t pectin_display_classify(uint64_t hz) noexcept;
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
-// Under the HDMI lock, pass a null plan for shutdown. The read callback
-// checks the PHY mapping immediately before sampling the pulse register.
+// Under the HDMI lock, pass a null plan and raster for shutdown. The read
+// callback checks the mapping immediately before each register sample.
 bool pectin_display_phy(const display_link::Phy*, const link_synthesis::Plan*,
-                        const hdmi_kms::calc::LaneDrive (*)[3], const uint32_t (*)[9]) noexcept;
+                        const timing_program::Image*, bool ten_bits) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 uint32_t pectin_display_startup(uint32_t old, bool hpositive, bool vpositive) noexcept;

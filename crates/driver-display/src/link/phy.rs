@@ -1,17 +1,44 @@
 // SPDX-License-Identifier: MIT
 //! BCM2712 HDMI transmitter sequence from drivers/display/phy_sequence.hpp and
 //! hdmi_kms_bcm2712.cpp at 1082000a. Both ports run under the shared HDMI lock.
+//! Calibration and lane tables from phy_sequence.hpp and output_signal.hpp at 852edf0a.
 //! HDMI settings and register sequences retain Cam396's Project Malum credit.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 #![forbid(unsafe_code)]
 
 use super::Plan;
 
-#[repr(C)]
-pub struct Lane {
-    pub data: u32,
-    pub clock: u32,
+struct Lane {
+    data: u32,
+    clock: u32,
 }
+
+// Data and clock drive in ascending pixel-clock order.
+const LANES: [Lane; 3] = [
+    Lane {
+        data: 0x8082_8700,
+        clock: 0x8082_8700,
+    },
+    Lane {
+        data: 0xc087_0000,
+        clock: 0xc087_0800,
+    },
+    Lane {
+        data: 0x848f_8700,
+        clock: 0x849f_8f00,
+    },
+];
+const PLL: [u32; 9] = [
+    0x810c_6000,
+    0x00b8_c451,
+    0x4640_2e31,
+    0x00b8_c005,
+    0x4241_0261,
+    0xcc02_1001,
+    0xc830_1c80,
+    0xb080_4444,
+    0xf80f_8000,
+];
 
 pub trait Bus {
     fn write_phy(&self, offset: u32, value: u32);
@@ -78,7 +105,7 @@ const _: () = {
         step += 1;
         let (offset, count) = match op {
             Write(offset, _) => (offset, 1),
-            Calibration(offset) => (offset, 9),
+            Calibration(offset) => (offset, PLL.len()),
             PulseLow(offset, us) => {
                 assert!(us != 0);
                 total_us += us as u64;
@@ -112,14 +139,14 @@ const _: () = {
     assert!(hits[0] == 2 && hits[1] == 2 && rate_written && total_us == 17_003);
 };
 
-pub fn program(bus: &impl Bus, plan: Option<&Plan>, lanes: &[Lane; 3], pll: &[u32; 9]) -> bool {
+pub fn program(bus: &impl Bus, plan: Option<&Plan>) -> bool {
     let Some(plan) = plan else {
         for offset in DISABLE {
             bus.write_phy(offset, 0);
         }
         return true;
     };
-    let Some(lane) = lanes.get(plan.profile as usize) else {
+    let Some(lane) = LANES.get(plan.profile as usize) else {
         return false;
     };
     for &op in &ENABLE {
@@ -135,7 +162,7 @@ pub fn program(bus: &impl Bus, plan: Option<&Plan>, lanes: &[Lane; 3], pll: &[u3
                 bus.write_phy(offset, value);
             }
             Calibration(offset) => {
-                for (i, &word) in pll.iter().enumerate() {
+                for (i, &word) in PLL.iter().enumerate() {
                     bus.write_phy(offset + 4 * i as u32, word);
                 }
             }

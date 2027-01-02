@@ -82,7 +82,7 @@ static bool prepare_output(uint32_t port, const BootTarget& target,
     const auto& t = target.timing;
     const bool capable = target.hdmi && target.scdc;
     if (!display_guard::permits(t.link_hz(), 0, capable)) return false;
-    constexpr auto profiles = sizeof(calc::kLaneProfiles) / sizeof(calc::kLaneProfiles[0]);
+    constexpr unsigned profiles = 3; // link/phy.rs checks all three lane profiles.
     return board_mode::prepare({
         calc::raster_input(t), target.address, target.stride, port, target.slot,
         display::hvs::context, profiles, t.link_hz(), t.vic, state.chip == 0x54, target.hdmi, capable,

@@ -26,6 +26,7 @@ DISPLAY_SRCS = [
     "src/lib.rs",
     "src/link.rs",
     "src/link/phy.rs",
+    "src/link/pipeline.rs",
     "src/link/sink.rs",
     "src/link_ffi.rs",
     "src/modes.rs",

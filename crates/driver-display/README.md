@@ -76,20 +76,23 @@ against the actual kernel declarations.
 
 [Link synthesis](src/link.rs) chooses the divider, rate-manager count, word mode and drive profile.
 [PHY programming](src/link/phy.rs) applies that plan on either connector. It follows the sequence in
-`drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The
-[mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) supplies the
-[nine PLL calibration words](../../drivers/display/phy_sequence.hpp) and
-[three lane profiles](../../drivers/display/output_signal.hpp).
+`drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The nine PLL calibration words
+and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
-The [native adapter](native/link_policy.hpp) lends the plan, constants and region callbacks for one locked call.
-Shutdown passes no plan and clears the gates at offsets `0x04` and `0x00`, in that order. Startup clears them
+The [native adapter](native/link_policy.hpp) lends the plan, raster and region callbacks for one locked call.
+Shutdown passes neither image and clears the gates at offsets `0x04` and `0x00`, in that order. Startup clears them
 before programming the PHY and rate manager. Rust checks the register windows, calibration span, repeated
-destinations and 17,003 µs delay budget at compile time. The native caller checks both ports' aperture sizes
-and the lengths of the calibration and lane tables.
+destinations and 17,003 µs delay budget at compile time. The
+[mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
 
 At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
 writes intact. On success Rust clears bit zero, waits 3 µs, then sets the bit using the same register snapshot.
 It opens the gates 17 ms apart. The adapter performs every volatile access, barrier and wait under the HDMI lock.
+
+The [pixel pipeline](src/link/pipeline.rs) follows `drivers/display/pixel_pipeline.hpp` and `rgb_identity.hpp`
+at `852edf0a`. It programs both progressive fields, announces the packer depth, samples PixelValve control
+again after disabling the valve and installs the six RGB identity words before enabling the FIFO. The PHY
+and pixel programs retain Cam396’s Project Malum credit and [MIT license](../../third_party/licenses/cam396.txt).
 
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.

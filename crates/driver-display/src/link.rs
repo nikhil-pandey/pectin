@@ -3,6 +3,7 @@
 //! the images together before changing any registers or shared clocks.
 
 pub mod phy;
+pub mod pipeline;
 pub mod sink;
 
 const MIN_PIXEL_HZ: u32 = 25_000_000;

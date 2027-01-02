@@ -11,13 +11,6 @@ namespace pectin::hdmi_kms::calc {
 
 using Timing = mbox::EdidTiming;
 
-// BCM2712 data and clock drive settings in ascending pixel-clock order.
-struct LaneDrive { uint32_t data, clock; };
-inline constexpr LaneDrive kLaneProfiles[] = {
-    {0x80828700u, 0x80828700u},
-    {0xc0870000u, 0xc0870800u},
-    {0x848f8700u, 0x849f8f00u},
-};
 using AviLocation = packet::Slot<2, 2>;
 using HdrLocation = packet::Slot<7, 7>;
 

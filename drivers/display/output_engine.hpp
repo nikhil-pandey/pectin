@@ -6,7 +6,6 @@
 #include "board_mode.hpp"
 #include "descriptor_setup.hpp"
 #include "level_cycle.hpp"
-#include "pixel_pipeline.hpp"
 #include "producer_stop.hpp"
 
 namespace pectin::hdmi_kms::native {
@@ -32,7 +31,7 @@ static void quiet_output(uint32_t port) noexcept {
         (void)operations::replace_word(hvs, control, reset, reset);
         (void)operations::replace_word(hvs, control, enabled, 0);
     }
-    power_down(local.phy);
+    (void)run_phy(local, nullptr, false);
     (void)operations::replace_word(local.hdmi, 0x1e4, 1, 0);
     (void)state.sinks[port].retire(mbox::scdc_write, kpi_IOSleep);
 }
@@ -41,7 +40,7 @@ static void quiet_output(uint32_t port) noexcept {
     if (!state.regions.ready(port)) return false;
     const auto& valve = state.regions.local(port).pixelvalve;
     const auto stopped = producer_stop::stop(port, true, 6, bounded_sample::pause_policy::between_attempts,
-        [&]() noexcept { return operations::replace<pixel_pipeline::valve_bytes, 4, 1>(valve, 0); },
+        [&]() noexcept { return operations::replace<0x100, 4, 1>(valve, 0); },
         [&]() noexcept { return valve.rd32(4); },
         [](uint32_t word) noexcept { return !(word & 1); },
         []() noexcept { kpi_IOSleep(1); },
@@ -112,10 +111,7 @@ static void start_output(uint32_t port, const mbox::EdidTiming& t, bool hdmi,
     }
     out.vco_div = values.plan.divider;
     out.rm_offset = values.plan.count;
-    if (!power_up(local.phy, local.rm, values.plan) ||
-        !pixel_pipeline::core(local.hdmi, local.dvp, values.image, t.hdr_peak != 0) ||
-        !pixel_pipeline::valve(local.pixelvalve, values.image.counts) ||
-        !pixel_pipeline::colour(local.csc, local.dvp, local.hdmi)) return;
+    if (!run_phy(local, &values, t.hdr_peak != 0)) return;
     complete_output(port, t, hdmi, values, out, before);
 }
 

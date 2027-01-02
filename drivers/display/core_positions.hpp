@@ -17,7 +17,6 @@ inline constexpr uint32_t blank_pixels = uint32_t{1} << 18;
 } // namespace video
 
 namespace fifo {
-inline constexpr uint32_t master_slave_n = uint32_t{1} << 0;
 inline constexpr uint32_t recenter = uint32_t{1} << 6;
 inline constexpr uint32_t recenter_done = uint32_t{1} << 14;
 inline constexpr uint32_t aggregate_mask = 0x0000efffu;
@@ -26,8 +25,6 @@ inline constexpr uint32_t aggregate_mask = 0x0000efffu;
 namespace scheduler {
 inline constexpr uint32_t mode_request = uint32_t{1} << 0;
 inline constexpr uint32_t mode_active = uint32_t{1} << 1;
-inline constexpr uint32_t ignore_vsync_predictions = uint32_t{1} << 5;
-inline constexpr uint32_t manual_format = uint32_t{1} << 15;
 } // namespace scheduler
 
 namespace packet {
