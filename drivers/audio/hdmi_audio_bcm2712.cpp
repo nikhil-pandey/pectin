@@ -95,26 +95,14 @@ void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32
 const char *sink_name() noexcept { return g_boot.name[0] ? g_boot.name : "HDMI"; }
 const char *controller_compatible() noexcept { return g_controller_compatible; }
 
-static void (*g_sink_cb)(void *) noexcept = nullptr;
-static void *g_sink_ctx = nullptr;
-
-void set_sink_callback(void (*cb)(void *) noexcept, void *ctx) noexcept {
-    __atomic_store_n(&g_sink_ctx, ctx, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_sink_cb, cb, __ATOMIC_RELEASE);
-}
-
 void invalidate_link() noexcept {
     pectin_audio_invalidate(&link_io);
 }
 
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept {
-    if (!pectin_audio_reconnect(&link_io, port, edid, length)) return;
-    if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
-        cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
+    pectin_audio_reconnect(&link_io, port, edid, length);
 }
 
-static void (*g_wrap_cb)(void *, uint64_t) noexcept = nullptr;
-static void *g_wrap_ctx = nullptr;
 static bool g_dma_irq_enabled = false;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 static IOService *g_dma_irq_nub = nullptr;
@@ -129,12 +117,7 @@ static int64_t dma10_relay(bool enable) noexcept {
 }
 
 static void dma10_irq_handler(OSObject *, void *, IOService *, int) noexcept {
-    if (pectin_audio_acknowledge(&link_io)) {
-        const uint64_t ts = kpi_mach_absolute_time();
-        if (auto *cb = __atomic_load_n(&g_wrap_cb, __ATOMIC_ACQUIRE)) {
-            cb(__atomic_load_n(&g_wrap_ctx, __ATOMIC_RELAXED), ts);
-        }
-    }
+    pectin_audio_acknowledge(&link_io, kpi_mach_absolute_time);
 }
 
 static void setup_dma10_irq() noexcept {
@@ -158,11 +141,6 @@ static void setup_dma10_irq() noexcept {
 #else
 static void setup_dma10_irq() noexcept {}
 #endif
-
-void set_wrap_callback(void (*cb)(void *, uint64_t) noexcept, void *ctx) noexcept {
-    __atomic_store_n(&g_wrap_ctx, ctx, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_wrap_cb, cb, __ATOMIC_RELEASE);
-}
 
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 

@@ -18,14 +18,11 @@ const char *controller_compatible() noexcept;
 const char *sink_name() noexcept;
 // What the monitor lists and the video mode leaves room for. Fails without an active link.
 bool offered_rates(LpcmRates &out) noexcept;
-// Called after a new monitor or video mode is ready.
-void set_sink_callback(void (*cb)(void *) noexcept, void *ctx) noexcept;
 void invalidate_link() noexcept;
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept;
 void register_device() noexcept;
 
 bool prepare() noexcept;
-void set_wrap_callback(void (*cb)(void *, uint64_t) noexcept, void *ctx) noexcept;
 bool irq_active() noexcept;
 bool start(const StreamFormat &format) noexcept;
 // stop requires a settled packet. The engine asks only whether transport stopped.

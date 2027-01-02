@@ -140,32 +140,33 @@ pub fn reconnect<'a>(
     incoming: impl FnOnce() -> Option<&'a [u8]>,
     matches: impl FnOnce(&[u8]) -> bool,
     replace: impl FnOnce(LpcmRates, &[u8]),
-) -> bool {
+    notify: impl FnOnce(),
+) {
     let mut previous = state.load(Ordering::Acquire);
     if previous & READY == 0 {
-        return false;
+        return;
     }
     let Some(edid) = (port == io.port()).then(incoming).flatten() else {
         invalidate(io, state);
-        return false;
+        return;
     };
     let same = matches(edid);
     if same && ready(previous) {
-        return false;
+        return;
     }
     if !same {
         let rates = sink::lpcm_rates(edid);
         if rates.rates == [[0; 3]; 3] {
             invalidate(io, state);
-            return false;
+            return;
         }
         invalidate(io, state);
         previous = state.load(Ordering::Acquire);
         replace(rates, edid);
     }
     if !publish(state, previous) {
-        return false;
+        return;
     }
     diagnostics::reconnected(io, same);
-    true
+    notify();
 }

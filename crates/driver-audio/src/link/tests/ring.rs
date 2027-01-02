@@ -3,9 +3,12 @@
 //! Link startup, register and capability cases from hdmi_audio_slot_test.cpp at e0412a09.
 
 use super::{AUDIO, Bank, Case, HPD, Link, LpcmRates, PHYSICAL, Registers, StreamFormat};
+use crate::ffi::callback::Callback;
 use crate::ffi::mapped;
-use crate::link::dma;
+use crate::link::{dma, notifications};
 use crate::transport::RING_FRAMES;
+use core::cell::Cell;
+use core::sync::atomic::AtomicU32;
 
 const FRAMES: usize = 64 * 192;
 const _: () = assert!(RING_FRAMES as usize == FRAMES);
@@ -228,6 +231,34 @@ fn check_sink_capabilities() {
     assert!(case.play(192_000, 2, 24) && case.stop());
     *case.word(Bank::Hdmi, HPD) = 0;
     assert!(case.offered().is_none());
+
+    // check_sink from hdmi_audio_slot_test.cpp at 6eb0a91a reuses the
+    // saved 128 bytes. Only reconnecting after invalidation calls the handler.
+    case.reset();
+    static REFRESH: fn(&Cell<u32>) = |changes| changes.set(changes.get() + 1);
+    let changes = Cell::new(0);
+    let callback = Callback::new();
+    callback.register(Some(&REFRESH), core::ptr::null_mut());
+    let state = AtomicU32::new(case.io.generation());
+    let edid = [0; 128];
+    let reconnect = || {
+        notifications::reconnect(
+            &case.io,
+            &state,
+            0,
+            || Some(&edid),
+            |bytes| bytes == edid,
+            |_, _| unreachable!(),
+            || callback.deliver(|handler, _| handler(&changes)),
+        );
+    };
+    reconnect();
+    assert_eq!(changes.get(), 0);
+    notifications::invalidate(&case.io, &state);
+    assert_eq!(changes.get(), 0);
+    reconnect();
+    assert_eq!(changes.get(), 1);
+    callback.register(None, core::ptr::null_mut());
 
     // Reject unlisted rates, depths and layouts before any interface writes.
     case.reset();

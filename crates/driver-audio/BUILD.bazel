@@ -8,6 +8,7 @@ exports_files(
 
 SRCS = [
     "src/ffi.rs",
+    "src/ffi/callback.rs",
     "src/ffi/link.rs",
     "src/format.rs",
     "src/lib.rs",

@@ -6,6 +6,7 @@
     reason = "C linkage, borrowed driver state, DMA stores and the kernel panic trap"
 )]
 
+pub(crate) mod callback;
 mod link;
 #[cfg(test)]
 pub(crate) mod mapped;

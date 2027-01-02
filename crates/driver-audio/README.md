@@ -46,6 +46,13 @@ to other readers throughout this change. Only a successful compare-exchange publ
 generation and allows native callback delivery. The parser fills the caller's nine-byte rate record
 in place to avoid a freestanding copy routine that uses x18.
 
+[Sink and DMA callbacks](src/ffi/callback.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp` at
+`6eb0a91a`. Rust stores the context before publishing the address of a static function pointer
+with release ordering. Delivery acquires the handler before loading the context. A successful
+reconnect finishes both log calls first. A DMA wrap acknowledges the interrupt and samples the
+timestamp first. The [IOAudioFamily handlers](../../drivers/audio/hdmi_audio_iokit.cpp) retain
+the refresh timer and engine lifetime checks.
+
 The primary display admits one change at a time. Reconnect can run outside the HDMI guard and
 invalidate the sink after the reader's last generation check. To avoid a data race, boot and
 reconnect store each of the nine masks with a relaxed byte atomic. Rate enumeration and playback
@@ -203,7 +210,8 @@ reconnecting the saved EDID without reentering Rust through a register callback.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and
-restart polls before one successful return. The native slot fixture keeps the sink callback on reconnection,
+restart polls before one successful return. The [sink cases](src/link/tests/ring.rs) check short
+blanking, hot-plug and callback counts before and after invalidation. The native slot fixture keeps
 pinned-buffer and restart checks at activation, locking and both diagnostic outputs.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

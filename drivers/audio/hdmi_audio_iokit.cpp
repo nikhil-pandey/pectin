@@ -190,7 +190,7 @@ void remove_timer(AudioEngine *engine, IOTimerEventSource *&timer) noexcept {
 }
 
 void release_timers(AudioEngine *engine) noexcept {
-    set_sink_callback(nullptr, nullptr);
+    pectin_audio_set_sink_callback(nullptr, nullptr);
     remove_timer(engine, g_refresh);
     remove_timer(engine, g_watchdog);
     g_timer_armed = false;
@@ -329,7 +329,8 @@ IOReturn start_engine(AudioEngine *engine) noexcept {
     __atomic_store_n(&g_cursor.polled, 0, __ATOMIC_RELAXED);
     __atomic_store_n(&g_cursor.frame, 0, __ATOMIC_RELAXED);
     mem_zero(g_pcm, kPcmBytes);
-    set_wrap_callback(on_dma_wrap, engine);
+    static constexpr WrapCallback wrap = on_dma_wrap;
+    pectin_audio_set_wrap_callback(&wrap, engine);
     if (!start(g_format)) return kPlaybackOffline;
     kpi_IOAudioEngine_takeTimeStamp(engine, false, nullptr);
     __atomic_store_n(&g_cursor.last_progress, kpi_mach_absolute_time(), __ATOMIC_RELAXED);
@@ -451,7 +452,8 @@ bool engine_init_hardware(AudioEngine *engine, IOService *provider) noexcept {
              kpi_IOAudioEngine_addAudioStream(engine, stream) == kIOReturnSuccess && add_controls(engine) &&
              add_timer(engine, refresh_formats, g_refresh) == kIOReturnSuccess;
     }
-    if (ok) set_sink_callback(on_sink_change, nullptr);
+    static constexpr SinkCallback refresh = on_sink_change;
+    if (ok) pectin_audio_set_sink_callback(&refresh, nullptr);
     else g_stream = nullptr;
     release(stream);
     return ok;

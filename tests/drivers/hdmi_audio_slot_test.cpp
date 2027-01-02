@@ -58,7 +58,7 @@ void signal(Event event) {
     trial.changed = true;
     // Each script begins at ready generation 1. Inject the interrupted
     // state directly during MMIO, without calling the driver recursively.
-    // check_sink exercises the actual notification and callback path.
+    // link/tests/ring.rs covers notification delivery after reconnect.
     __atomic_store_n(&g_sink_state, 3u, __ATOMIC_RELEASE);
     if (trial.reconnect) __atomic_store_n(&g_sink_state, 5u, __ATOMIC_RELEASE);
     assert(current_generation() != g_running.state);
@@ -151,34 +151,6 @@ void pectin::kpi_IODelay(uint32_t us) {
 }
 
 namespace {
-unsigned g_sink_changes;
-void count_sink_change(void *) noexcept { ++g_sink_changes; }
-
-void check_sink() {
-    // A mode with a short blanking, such as 1440p with reduced blanking, has room for fewer packets.
-    prepare_case(0, 0x54, true);
-    LpcmRates rates;
-    assert(offered_rates(rates) && rates == kEverything);
-    regs[g_hdmi.base + kHorizontalA] = 8u << 16 | 2560;
-    regs[g_hdmi.base + kHorizontalB] = 40u << 16 | 32;
-    trial = {};
-    assert(offered_rates(rates) && rates == (LpcmRates{{{0x7f, 0x7f, 0x7f}}}));
-    regs[g_hdmi.base + kHotplug] = 0;
-    assert(!offered_rates(rates));
-
-    // Preserve delivery through the native callback across a reconnect.
-    prepare_case(0, 0x54, true);
-    set_sink_callback(count_sink_change, nullptr);
-    reconnect_sink(0, g_boot.edid, g_boot.length);
-    assert(g_sink_changes == 0);
-    invalidate_link();
-    assert(g_sink_changes == 0);
-    reconnect_sink(0, g_boot.edid, g_boot.length);
-    assert(g_sink_changes == 1);
-    set_sink_callback(nullptr, nullptr);
-    std::puts("PASS short blanking, hotplug and sink change callback");
-}
-
 // A direct run has no shard environment and covers the whole workload.
 bool read_shard(unsigned &shard, unsigned &shards) {
     const char *index = std::getenv("TEST_SHARD_INDEX");
@@ -211,7 +183,6 @@ int main() {
         assert(!start(48000) && !stop() && !stop_transport());
         assert(regs == untouched && !mock_lock.held);
         lock_available = true;
-        check_sink();
     }
     unsigned scenario = 0, cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})

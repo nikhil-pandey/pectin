@@ -271,7 +271,7 @@ pub fn poll(
 }
 
 // From dma10_irq_handler at 946fdc6f. Write one in the interrupt field and
-// zero in the error field. The native handler timestamps after the store.
+// zero in the error field. The handler timestamps after the store.
 #[cfg(target_os = "none")]
 pub fn acknowledge(io: &impl Registers) -> bool {
     const INTERRUPT: u32 = 1 << 2;

@@ -180,6 +180,10 @@ static_assert(sizeof(StreamFormat) == 8 && alignof(StreamFormat) == 4);
 static_assert(offsetof(StreamFormat, channels) == 4 && offsetof(StreamFormat, bits) == 5);
 static_assert(kBlockFrames == 192 && kRingFrames == 12288);
 
+using SinkCallback = void (*)(void *) noexcept;
+using WrapCallback = void (*)(void *, uint64_t) noexcept;
+static_assert(sizeof(SinkCallback) == 8 && sizeof(WrapCallback) == 8);
+
 extern "C" {
 AudioFormat pectin_audio_format(StreamFormat) noexcept;
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
@@ -187,7 +191,8 @@ StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
 bool pectin_audio_capture(const LinkIo *, uint32_t port, uint32_t revision, const uint8_t *edid,
                          size_t length, const char *monitor) noexcept;
 void pectin_audio_invalidate(const LinkIo *) noexcept;
-bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length) noexcept;
+void pectin_audio_set_sink_callback(const SinkCallback *, void *context) noexcept;
+void pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length) noexcept;
 Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, LpcmRates *) noexcept;
@@ -197,7 +202,8 @@ bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegio
                           const platform::StorageOps *, uint32_t revision, const PortRegisters *,
                           uint32_t request, bool (*setup_irq)() noexcept) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
-bool pectin_audio_acknowledge(const LinkIo *) noexcept;
+void pectin_audio_set_wrap_callback(const WrapCallback *, void *context) noexcept;
+void pectin_audio_acknowledge(const LinkIo *, uint64_t (*now)()) noexcept;
 #endif
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const PortRegisters (*)[2],
                         const DmaRoute *, const platform::UncachedDmaRegion *, const StreamFormat *,

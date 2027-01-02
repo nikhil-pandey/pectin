@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
+use super::callback::Callback;
 use crate::format::StreamFormat;
 use crate::link::diagnostics::{self, Message, Shape};
 use crate::link::notifications::BootSink;
@@ -19,6 +20,13 @@ use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
 use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion};
 #[cfg(not(target_os = "none"))]
 use scripted::{Mapping, Operations, UncachedDmaRegion};
+
+type SinkCallback = unsafe extern "C" fn(*mut c_void);
+static SINK: Callback<SinkCallback> = Callback::new();
+#[cfg(target_os = "none")]
+type WrapCallback = unsafe extern "C" fn(*mut c_void, u64);
+#[cfg(target_os = "none")]
+static WRAP: Callback<WrapCallback> = Callback::new();
 
 #[repr(C)]
 struct LinkIo {
@@ -229,6 +237,18 @@ unsafe extern "C" fn pectin_audio_invalidate(io: &LinkIo) {
 }
 
 /// # Safety
+/// Lend a static function pointer or null to clear it. The function must
+/// accept the published context through any concurrent timer teardown.
+// SAFETY: IOAudioFamily registers a static refresh handler with null context.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_set_sink_callback(
+    handler: Option<&'static SinkCallback>,
+    context: *mut c_void,
+) {
+    SINK.register(handler, context);
+}
+
+/// # Safety
 /// The display owner serializes updates to its saved EDID. Keep a non-null
 /// candidate readable for its declared length (up to EDID_BYTES). A changed
 /// candidate must be disjoint from the saved buffer. Keep the saved length
@@ -243,7 +263,7 @@ unsafe extern "C" fn pectin_audio_reconnect(
     port: u32,
     edid: *const u8,
     length: usize,
-) -> bool {
+) {
     notifications::reconnect(
         io,
         io.state(),
@@ -279,6 +299,13 @@ unsafe extern "C" fn pectin_audio_reconnect(
                     bytes,
                 );
             }
+        },
+        || {
+            SINK.deliver(|handler, context| {
+                // SAFETY: Registration retains the handler and its context
+                // through this synchronous refresh request.
+                unsafe { handler(context) }
+            });
         },
     )
 }
@@ -437,12 +464,32 @@ unsafe extern "C" fn pectin_audio_prepare(
 }
 
 /// # Safety
-/// Keep the DMA10 device mapping live for the interrupt handler.
+/// Supply a static function pointer and an engine context that remains
+/// usable by the interrupt handler while playback is running.
+// SAFETY: The callback tests the running flag before using the engine.
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_set_wrap_callback(
+    handler: &'static WrapCallback,
+    context: *mut c_void,
+) {
+    WRAP.register(Some(handler), context);
+}
+
+/// # Safety
+/// Keep the DMA10 device mapping and interrupt-safe time source live.
 // SAFETY: The handler is registered after mapping the channel for the boot.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_acknowledge(io: &LinkIo) -> bool {
-    dma::acknowledge(io)
+unsafe extern "C" fn pectin_audio_acknowledge(io: &LinkIo, now: extern "C" fn() -> u64) {
+    if dma::acknowledge(io) {
+        let timestamp = now();
+        WRAP.deliver(|handler, context| {
+            // SAFETY: IOAudioFamily publishes the engine with its static
+            // handler before starting the channel.
+            unsafe { handler(context, timestamp) }
+        });
+    }
 }
 
 /// # Safety
