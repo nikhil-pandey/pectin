@@ -1,10 +1,10 @@
 /* UBO 1 and the adapter for the client-owned draw data in mfws.h. */
 #ifndef PECTIN_PARAMS_H
 #define PECTIN_PARAMS_H
-#include "stage.h"
+#include "mfws.h"
+#include <stddef.h>
 
 #define PARAM_STRIDE 1024u
-#define KEY_CPROG(k, s) ((unsigned)(((k) >> ((s) ? 52 : 47)) & 31u))
 /* Per-draw parameter block (UBO 1, PARAM_STRIDE bytes per draw).
  * Texture t's memory is UBO 2+t. */
 struct tex_params {
@@ -137,6 +137,6 @@ PARAM_OFFSET(draw_params, pad_gcm, 860);
 PARAM_OFFSET(draw_params, ycc, 864);
 PARAM_OFFSET(draw_params, ycc2p, 960);
 PARAM_OFFSET(draw_params, next, 992);
-_Static_assert(PARAM_STRIDE == 1024 && CPROG_BYTES == 672 && SB_VCM == 5, "parameter ABI");
+_Static_assert(PARAM_STRIDE == 1024 && CPROG_BYTES == 672, "parameter ABI");
 #undef PARAM_OFFSET
 #endif

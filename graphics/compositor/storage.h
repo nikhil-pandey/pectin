@@ -2,7 +2,6 @@
 #ifndef PECTIN_STORAGE_H
 #define PECTIN_STORAGE_H
 #include "batch.h"
-#include "rings.h"
 #include "upload.h"
 #include "mfv3d.h"
 
@@ -11,15 +10,13 @@ struct pectin_client {
    uint64_t generation;
    bool clean, no_post_sync;
 };
-struct pectin_raster_storage {
-   uint32_t format, alpha_offset;
-   bool separate_alpha, twin;
-};
 struct pectin_foreign {
    struct mf_bo buffers[40];
    uint64_t generations[40];
    uint32_t count;
 };
+/* Cached source addresses are identity keys. Never use them to access a
+ * previous client's storage. */
 struct pectin_source {
    struct pectin_image image;
    uint32_t pitch, alpha_pitch;
@@ -30,7 +27,6 @@ struct pectin_binding {
    uint32_t offset, pitch, alpha_offset, alpha_pitch;
 };
 struct pectin_snapshot { struct pectin_source source; struct pectin_binding binding; };
-struct pectin_stage_plan { uint32_t kind, bytes, pitch, alpha_offset, alpha_pitch; };
 struct pectin_large_pool {
    struct mf_bo *buffers[8], *slots[24];
    uint32_t owners[8], next;
@@ -53,15 +49,6 @@ struct pectin_upload_ops {
    struct mf_device *device;
 };
 
-/* Pointers from the current draw only. Cached source addresses are identity
- * keys and cannot be used to access a previous client's storage. */
-struct pectin_upload_data {
-   struct pectin_image image;
-   uint32_t pitch, second_pitch;
-   const void *pixels, *second;
-};
-struct mf_iokit;
-
 /* The slot and compact banks each have NSUB entries. Rust reads the
  * active index at each use, including after replay or a resource wait. */
 struct sub_slot;
@@ -73,11 +60,6 @@ struct pectin_stream_storage {
 _Static_assert(sizeof(struct pectin_stream_storage) == 24 && _Alignof(struct pectin_stream_storage) == 8 &&
                offsetof(struct pectin_stream_storage, current) == 0 && offsetof(struct pectin_stream_storage, slots) == 8 &&
                offsetof(struct pectin_stream_storage, compact) == 16, "stream storage");
-struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
-struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
-_Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_selected) == 8 &&
-               offsetof(struct pectin_selected, vertex) == 0 && offsetof(struct pectin_selected, params) == 8 &&
-               offsetof(struct pectin_selected, param_offset) == 16, "selected streams");
 _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
 
 _Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_RGBA8_UNORM == 1 && MF_FORMAT_R32_UINT == 2 &&
@@ -106,11 +88,6 @@ CHECK_FIELD(pectin_client, surface_id, 12);
 CHECK_FIELD(pectin_client, generation, 16);
 CHECK_FIELD(pectin_client, clean, 24);
 CHECK_FIELD(pectin_client, no_post_sync, 25);
-CHECK_LAYOUT(pectin_raster_storage, 12, 4);
-CHECK_FIELD(pectin_raster_storage, format, 0);
-CHECK_FIELD(pectin_raster_storage, alpha_offset, 4);
-CHECK_FIELD(pectin_raster_storage, separate_alpha, 8);
-CHECK_FIELD(pectin_raster_storage, twin, 9);
 CHECK_LAYOUT(pectin_foreign, 3208, 8);
 CHECK_FIELD(pectin_foreign, buffers, 0);
 CHECK_FIELD(pectin_foreign, generations, 2880);
@@ -130,12 +107,6 @@ CHECK_FIELD(pectin_binding, alpha_pitch, 20);
 CHECK_LAYOUT(pectin_snapshot, 72, 8);
 CHECK_FIELD(pectin_snapshot, source, 0);
 CHECK_FIELD(pectin_snapshot, binding, 48);
-CHECK_LAYOUT(pectin_stage_plan, 20, 4);
-CHECK_FIELD(pectin_stage_plan, kind, 0);
-CHECK_FIELD(pectin_stage_plan, bytes, 4);
-CHECK_FIELD(pectin_stage_plan, pitch, 8);
-CHECK_FIELD(pectin_stage_plan, alpha_offset, 12);
-CHECK_FIELD(pectin_stage_plan, alpha_pitch, 16);
 CHECK_LAYOUT(pectin_large_pool, 296, 8);
 CHECK_FIELD(pectin_large_pool, buffers, 0);
 CHECK_FIELD(pectin_large_pool, slots, 64);
@@ -150,16 +121,6 @@ CHECK_FIELD(pectin_upload_pool, capacity, 520);
 CHECK_FIELD(pectin_upload_pool, compact, 528);
 CHECK_LAYOUT(pectin_upload_ops, 8, 8);
 CHECK_FIELD(pectin_upload_ops, device, 0);
-CHECK_LAYOUT(pectin_upload_data, 48, 8);
-CHECK_FIELD(pectin_upload_data, image, 0);
-CHECK_FIELD(pectin_upload_data, pitch, 20);
-CHECK_FIELD(pectin_upload_data, second_pitch, 24);
-CHECK_FIELD(pectin_upload_data, pixels, 32);
-CHECK_FIELD(pectin_upload_data, second, 40);
-CHECK_LAYOUT(pectin_stream_buffers, 24, 8);
-CHECK_FIELD(pectin_stream_buffers, compact, 0);
-CHECK_FIELD(pectin_stream_buffers, vertex, 8);
-CHECK_FIELD(pectin_stream_buffers, params, 16);
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

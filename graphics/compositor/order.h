@@ -1,8 +1,7 @@
 /* Private compositor order under g_lock. The controller's mutable fields
  * point to disjoint initialized storage. Current, next and last are valid
- * slot indices, and parked is a valid slot or -1. Native operations run
- * synchronously, keep the lock, do not unwind and leave storage in place.
- * Query hooks must not mutate the controller. */
+ * slot indices, and parked is a valid slot or -1. All storage remains in
+ * place across synchronous operations. */
 #ifndef PECTIN_ORDER_H
 #define PECTIN_ORDER_H
 #include "flight.h"
@@ -25,8 +24,6 @@ struct pectin_order {
 
 _Static_assert(sizeof(enum mf_load_action) == 4 && _Alignof(enum mf_load_action) == 4 && MF_LOAD_CLEAR == 2,
                "native clear action");
-_Static_assert(PECTIN_QUEUE == 0 && PECTIN_DRAIN == 1 && PECTIN_FORCE == 2 && PECTIN_SUBMIT == 3 &&
-               PECTIN_SUBMIT_OPEN == 4, "send mode");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)

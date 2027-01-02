@@ -11,13 +11,6 @@ struct pectin_held_clear {
    bool active;
    float color[4];
 };
-enum pectin_send {
-   PECTIN_QUEUE,       /* target change, a clear can be held */
-   PECTIN_DRAIN,       /* submit and wait for all work */
-   PECTIN_FORCE,       /* emitting a held clear, no further deferral */
-   PECTIN_SUBMIT,      /* all work, asynchronous on v2 */
-   PECTIN_SUBMIT_OPEN, /* independent work may leave the desktop parked */
-};
 #define LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)

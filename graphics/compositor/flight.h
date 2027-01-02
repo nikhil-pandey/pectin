@@ -17,7 +17,6 @@ struct pectin_flights {
    bool pending[24], cache_readers[24];
    struct pectin_flight jobs[24];
 };
-struct pectin_timing { uint64_t total, submission, wait, batches; };
 
 /* Synchronous operations under g_lock. Rust snapshots the failure before
  * releasing receipts.
@@ -25,7 +24,6 @@ struct pectin_timing { uint64_t total, submission, wait, batches; };
 struct mf_iokit;
 struct pectin_order;
 struct drawn;
-struct pectin_ws_failure { uint64_t number, seconds; };
 struct pectin_wait_ops {
    struct pectin_flights *queue;
    const uint32_t *parts;
@@ -41,7 +39,6 @@ struct pectin_wait_ops {
  * Every non-null stream or upload BO has a writable upload_bytes field
  * until V3D encodes the job. The target and twin stay initialized through
  * publication. Callbacks run under g_lock and retain no borrowed pointers. */
-enum { PECTIN_OVERFLOW, PECTIN_FAILED_SYNC, PECTIN_FAILED_ASYNC };
 struct pectin_finish {
    const struct pectin_wait_ops *waits;
    void *const *client;
@@ -79,11 +76,6 @@ CHECK_FIELD(pectin_flights, slots, 0);
 CHECK_FIELD(pectin_flights, pending, 16);
 CHECK_FIELD(pectin_flights, cache_readers, 40);
 CHECK_FIELD(pectin_flights, jobs, 64);
-CHECK_LAYOUT(pectin_timing, 32, 8);
-CHECK_FIELD(pectin_timing, total, 0);
-CHECK_FIELD(pectin_timing, submission, 8);
-CHECK_FIELD(pectin_timing, wait, 16);
-CHECK_FIELD(pectin_timing, batches, 24);
 CHECK_FIELD(pectin_wait_ops, queue, 0);
 CHECK_FIELD(pectin_wait_ops, parts, 8);
 CHECK_FIELD(pectin_wait_ops, order, 16);

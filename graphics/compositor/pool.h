@@ -1,15 +1,9 @@
-/* Job-pool operations under g_lock. Callbacks run synchronously, keep the
- * lock held, never unwind and do not modify the scanout pairing table.
+/* Job-pool operations under g_lock leave the scanout pairing table unchanged.
  * Native slot and BO storage remains live through GPU completion. */
 #ifndef PECTIN_POOL_H
 #define PECTIN_POOL_H
 #include "order.h"
 
-struct pectin_pool_source {
-   uint64_t generation;
-   uint32_t surface;
-   bool same_clear;
-};
 struct pectin_pool {
    const struct pectin_order *order;
    const struct pectin_displays *displays;
@@ -22,14 +16,6 @@ struct pectin_pool {
    char *blur;
 };
 
-/* A null clear loads existing contents. Otherwise provide four initialized
- * floats, including when the held clear itself is replayed. Creation copies
- * the surface and clear immediately. Attach reports draws only on success.
- * The AIR pass and receipt have the lifetime and alignment from mfws.h. */
-
-_Static_assert(sizeof(struct pectin_pool_source) == 16 && _Alignof(struct pectin_pool_source) == 8 &&
-               offsetof(struct pectin_pool_source, generation) == 0 && offsetof(struct pectin_pool_source, surface) == 8 &&
-               offsetof(struct pectin_pool_source, same_clear) == 12, "pool source");
 _Static_assert(_Alignof(struct pectin_pool) == 8, "pool operations");
 #define CHECK_OP(field, offset) _Static_assert(offsetof(struct pectin_pool, field) == offset, "pool " #field)
 CHECK_OP(order, 0);

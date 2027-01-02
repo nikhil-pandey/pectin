@@ -1,4 +1,4 @@
-//! Private geometry.h boundary for borrowed vertex and output storage.
+//! Borrowed native vertex and coverage storage checked in drawing.h.
 #![allow(
     unsafe_code,
     reason = "C vertex arrays, libSystem math and ARM64 FP contraction"

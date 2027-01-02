@@ -446,7 +446,7 @@ impl<'a> Builder<'a> {
         b.vec4(distance, b.flrp(d1, s1, h), b.flrp(d2, s2, h), one)
     }
 
-    // SB_* from stage.h. The tile buffer supplies dst for these shader-side blends.
+    // The tile buffer supplies dst for the shader-side blends selected in stage.rs.
     pub(crate) fn blend(self, mode: u32, s: Def<'a>, d: Def<'a>, raw: bool) -> Def<'a> {
         const SOURCE_OVER: u32 = 2;
         const STATE: u32 = 3;

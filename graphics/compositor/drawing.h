@@ -1,28 +1,10 @@
-/* Locked draw operations. The native renderer projects active fields from
- * one live draw. All callbacks are synchronous, retain no client pointers
- * and leave g_lock held. Texture metadata is disjoint from order.h storage.
+/* Locked draw operations. Rust projects fields from one live draw.
+ * Texture metadata is disjoint from order.h storage.
  * Inline wrappers and mappings stay live until the job retires. */
 #ifndef PECTIN_DRAWING_H
 #define PECTIN_DRAWING_H
 #include "order.h"
 
-struct pectin_texture_fields {
-   struct pectin_surface surface;
-   struct pectin_source source;
-};
-struct pectin_client_texture {
-   struct pectin_client client;
-   uint32_t offset, pitch, alpha_offset, alpha_pitch;
-};
-struct pectin_prepared {
-   struct pectin_draw_inputs inputs;
-   struct pectin_source sources[2];
-};
-struct pectin_bound {
-   struct mf_bo *buffers[2];
-   uint32_t offsets[2], pitch[2], alpha_offset[2], alpha_pitch[2];
-   struct pectin_sample samples[2];
-};
 struct pectin_texture_ops {
    const struct pectin_order *order;
    struct pectin_foreign *foreign;
@@ -31,11 +13,8 @@ struct pectin_texture_ops {
    struct pectin_upload_pool *pool;
    const struct pectin_upload_ops *allocator;
 };
-struct blur_region { uint32_t x, y, w, h, size; };
-struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 
-/* Enter unlocked. The draw stays live until submission returns.
- * No callback retains a borrowed pointer. */
+/* Enter unlocked. The draw stays live until submission returns. */
 struct pectin_draw_ops {
    const struct pectin_setup *setup;
    const struct pectin_render_ops *render;
@@ -46,8 +25,24 @@ _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-/* Rust reads selected fields only. The public descriptors must match
- * the records in drawing_ffi/descriptor.rs. */
+/* Public vertices, coverage bounds and draw descriptors. */
+CHECK_LAYOUT(mfws_vertex, 40, 4);
+CHECK_FIELD(mfws_vertex, x, 0);
+CHECK_FIELD(mfws_vertex, y, 4);
+CHECK_FIELD(mfws_vertex, u0, 8);
+CHECK_FIELD(mfws_vertex, v0, 12);
+CHECK_FIELD(mfws_vertex, r, 24);
+CHECK_FIELD(mfws_vertex, g, 28);
+CHECK_FIELD(mfws_vertex, b, 32);
+CHECK_FIELD(mfws_vertex, a, 36);
+CHECK_LAYOUT(mf_rect, 16, 4);
+CHECK_FIELD(mf_rect, x0, 0);
+CHECK_FIELD(mf_rect, y0, 4);
+CHECK_FIELD(mf_rect, x1, 8);
+CHECK_FIELD(mf_rect, y1, 12);
+_Static_assert(MFWS_FS_COLOR == 1 && MFWS_FS_TEX == 2 && MFWS_FS_TEX_ALPHA == 3 &&
+               MFWS_FS_TEX_MASK == 4 && MFWS_FS_SHADOW_ALPHA == 5, "fragment shorthands");
+_Static_assert(MFWS_BLEND_NONE == 0 && MFWS_BLEND_ADC == 8, "blend range");
 CHECK_LAYOUT(mfws_surface, 184, 8);
 CHECK_FIELD(mfws_surface, handle, 0);
 CHECK_FIELD(mfws_surface, surface_id, 4);
@@ -130,25 +125,6 @@ CHECK_FIELD(pectin_draw_ops, setup, 0);
 CHECK_LAYOUT(pectin_draw_ops, 24, 8);
 CHECK_FIELD(pectin_draw_ops, render, 8);
 CHECK_FIELD(pectin_draw_ops, session, 16);
-CHECK_LAYOUT(pectin_texture_fields, 136, 8);
-CHECK_FIELD(pectin_texture_fields, surface, 0);
-CHECK_FIELD(pectin_texture_fields, source, 88);
-CHECK_LAYOUT(pectin_client_texture, 48, 8);
-CHECK_FIELD(pectin_client_texture, client, 0);
-CHECK_FIELD(pectin_client_texture, offset, 32);
-CHECK_FIELD(pectin_client_texture, pitch, 36);
-CHECK_FIELD(pectin_client_texture, alpha_offset, 40);
-CHECK_FIELD(pectin_client_texture, alpha_pitch, 44);
-CHECK_LAYOUT(pectin_prepared, 152, 8);
-CHECK_FIELD(pectin_prepared, inputs, 0);
-CHECK_FIELD(pectin_prepared, sources, 56);
-CHECK_LAYOUT(pectin_bound, 128, 8);
-CHECK_FIELD(pectin_bound, buffers, 0);
-CHECK_FIELD(pectin_bound, offsets, 16);
-CHECK_FIELD(pectin_bound, pitch, 24);
-CHECK_FIELD(pectin_bound, alpha_offset, 32);
-CHECK_FIELD(pectin_bound, alpha_pitch, 40);
-CHECK_FIELD(pectin_bound, samples, 48);
 CHECK_FIELD(pectin_texture_ops, order, 0);
 CHECK_FIELD(pectin_texture_ops, foreign, 8);
 CHECK_FIELD(pectin_texture_ops, synced, 16);
@@ -157,10 +133,6 @@ CHECK_FIELD(pectin_texture_ops, cache, 32);
 CHECK_FIELD(pectin_texture_ops, pool, 40);
 CHECK_LAYOUT(pectin_texture_ops, 56, 8);
 CHECK_FIELD(pectin_texture_ops, allocator, 48);
-CHECK_LAYOUT(pectin_blur_copy, 8, 4);
-CHECK_FIELD(pectin_blur_copy, offset, 0);
-CHECK_FIELD(pectin_blur_copy, ready, 4);
-CHECK_FIELD(pectin_blur_copy, allocate, 5);
 #undef CHECK_LAYOUT
 #undef CHECK_FIELD
 #endif

@@ -365,8 +365,6 @@ _Static_assert(sizeof(struct pectin_color_builder) == 16 && _Alignof(struct pect
 _Static_assert(MFWS_CPROG_OPS == 6, "color program length");
 _Static_assert(MFWS_TF_LUMC == 1 && MFWS_TF_CM3 == 2 && MFWS_TF_SDRN == 3 && MFWS_TF_MIX == 4 &&
                MFWS_TF_GAIN == 5 && MFWS_TF_CM3NB == 7 && MFWS_TF_CM4 == 8, "texture functions");
-_Static_assert(SB_SOVER == 2 && SB_STATE == 3 && SB_PLUSD == 4 && SB_VCM == 5 && SB_CDG == 6 &&
-               SB_SDFU == 7 && SB_DRK == 8 && SB_ADC == 9, "shader blends");
 
 static inline struct pectin_color_builder
 color_builder(nir_builder *b)

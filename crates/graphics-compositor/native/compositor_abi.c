@@ -6,11 +6,8 @@
 #include "params.h"
 #include "pool.h"
 #include "render.h"
-#include "rings.h"
 #include "runtime.h"
 #include "scanout.h"
-#include "stage.h"
-#include "validation.h"
 
 #include <pthread.h>
 #include <stdarg.h>
@@ -290,8 +287,6 @@ static const struct pectin_texture_ops g_textures = {
    .order = &g_order, .foreign = &g_batch.foreign, .synced = &g_synced, .uploads = g_batch.uploads,
    .cache = &g_big_cache.snapshot, .pool = &g_uploads, .allocator = &g_allocator,
 };
-
-#include "geometry.h"
 
 static const struct pectin_draw_job g_draw_job = {
    .job = &g_batch.job, .buffers = g_batch.job.bos, .count = &g_batch.job.bo_count,
