@@ -24,8 +24,12 @@ static_assert(offsetof(ScanoutArm, ptr0) == 8 && offsetof(ScanoutArm, ptr1) == 1
 enum class ConversionEvent : uint32_t {
     Rejected = 0, Copied = 1, Failed = 2, Expired = 3, Superseded = 4, Early = 5, OtherHeld = 6, Acquire = 7
 };
-struct ConversionChange { bool invalid, early_swap, early_superseded, redraw; };
-static_assert(sizeof(ConversionEvent) == 4 && sizeof(ConversionChange) == 4 && alignof(ConversionChange) == 1);
+struct ConversionState { bool invalid, early_swap; };
+struct PresentationStats;
+enum class CopyResult : uint8_t;
+struct CopyTiming;
+static_assert(sizeof(ConversionEvent) == 4 && sizeof(ConversionState) == 2 && alignof(ConversionState) == 1);
+static_assert(offsetof(ConversionState, early_swap) == 1);
 static_assert(sizeof(ScanoutOutput) == 16 && alignof(ScanoutOutput) == 4);
 
 namespace scanout {
@@ -101,9 +105,14 @@ uint32_t pectin_scanout_cursor_refresh(cursor::Shape *shape, uint32_t *shadow, c
                                       const uint8_t *pixels, uint32_t pitch,
                                       uint32_t (*read)(const uint8_t *, uint64_t) noexcept) noexcept;
 uint32_t pectin_scanout_available(const uint32_t *images, uint32_t live, uint32_t pending) noexcept;
-ConversionChange pectin_scanout_conversion(ConversionEvent event, bool invalid, bool early_swap) noexcept;
-bool pectin_scanout_draw_lost(bool current, uint32_t draw) noexcept;
-uint64_t pectin_scanout_resolve_us(uint64_t hardware, uint64_t buffers, uint64_t total) noexcept;
+uint64_t pectin_scanout_observe(uint64_t armed, uint64_t *confirmed, uint64_t *uncertain,
+                                 bool arm, bool observed) noexcept;
+void pectin_scanout_snapshot(const PresentationStats *stats, PresentationStats *out) noexcept;
+bool pectin_scanout_conversion(ConversionState *state, const PresentationStats *stats, ConversionEvent event) noexcept;
+void pectin_scanout_rejection(ConversionState *state, const PresentationStats *stats, CopyResult reason,
+                              uint64_t present, uint64_t acquire, CopyTiming waits, uint64_t total,
+                              bool before_acquire) noexcept;
+void pectin_scanout_finish(ConversionState *state, const PresentationStats *stats, bool current, uint32_t draw) noexcept;
 uint64_t pectin_scanout_sleep_us(uint32_t left, uint64_t remaining) noexcept;
 uint32_t pectin_scanout_woke(uint32_t left, bool interrupt) noexcept;
 uint32_t pectin_scanout_begin(SwapReceipts *receipts) noexcept;

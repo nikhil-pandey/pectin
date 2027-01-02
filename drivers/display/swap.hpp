@@ -4,68 +4,22 @@
 
 namespace pectin::display {
 
-// Only the display's presentation lock may update this history. A rejected
-// transfer never got as far as the GPU. It cannot change either buffer or
-// repair an earlier loss. Once submitted, even a failed copy can leave pixels.
+// Only the presentation thread owns the flags. The sensor thread samples
+// the separate atomic counters without waiting for a transfer to finish.
 struct ConversionHistory {
     PresentationStats stats{};
-    bool invalid = true;
-    bool early_swap = false;
+    ConversionState state{true, false};
 
-    // The periodic stats reader runs on the sensor thread. It must not
-    // wait on a transfer holding present_lock. Each total stands alone.
-    PresentationStats snapshot() const noexcept {
-        return {__atomic_load_n(&stats.rejected, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.copies, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.failures, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.expired, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.superseded, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.early, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.early_superseded, __ATOMIC_RELAXED),
-                __atomic_load_n(&stats.other_held, __ATOMIC_RELAXED),
-                stats.rejection.snapshot()};
+    bool update(ConversionEvent event) noexcept {
+        return pectin_scanout_conversion(&state, &stats, event);
     }
 
-    void reject_before_acquire(uint64_t present, CopyTiming waits, uint64_t elapsed) noexcept {
-        __atomic_fetch_add(&stats.rejection.before_acquire, 1ULL, __ATOMIC_RELAXED);
-        stats.rejection.record(CopyResult::NoConversion, present, 0, waits, elapsed);
-        copy_attempt(true);
-    }
-
-    // Only the presentation thread owns the flags. Keep the independently
-    // sampled atomic totals out of the Rust borrow.
-    bool update(ConversionEvent event, uint64_t *counter = nullptr) noexcept {
-        const auto change = pectin_scanout_conversion(event, invalid, early_swap);
-        invalid = change.invalid;
-        early_swap = change.early_swap;
-        if (change.early_superseded) __atomic_fetch_add(&stats.early_superseded, 1ULL, __ATOMIC_RELAXED);
-        if (counter) __atomic_fetch_add(counter, 1ULL, __ATOMIC_RELAXED);
-        return change.redraw;
-    }
-
-    void held_swap(bool drawing_same_surface) noexcept {
-        if (drawing_same_surface) update(ConversionEvent::Early, &stats.early);
-        else update(ConversionEvent::OtherHeld, &stats.other_held);
-    }
-
-    void supersede() noexcept { update(ConversionEvent::Superseded, &stats.superseded); }
-
-    void copy_attempt(bool rejected) noexcept {
-        if (rejected) update(ConversionEvent::Rejected, &stats.rejected);
-        else update(ConversionEvent::Copied, &stats.copies);
-    }
-
-    void failed() noexcept { update(ConversionEvent::Failed, &stats.failures); }
-    void expire() noexcept { update(ConversionEvent::Expired, &stats.expired); }
-    bool acquire() noexcept { return update(ConversionEvent::Acquire); }
-
-    // The end of a direct draw. A buffer that is given back untouched still holds what it held. One that a GPU job
-    // was sent for does not count as untouched, however early that job stopped.
-    void finish(bool current, DirectDraw draw) noexcept {
-        if (!pectin_scanout_draw_lost(current, uint32_t(draw))) return;
-        failed();
+    void reject(CopyResult why, uint64_t present, uint64_t acquire, CopyTiming waits, uint64_t total,
+                bool before_acquire = false) noexcept {
+        pectin_scanout_rejection(&state, &stats, why, present, acquire, waits, total, before_acquire);
     }
 };
+static_assert(sizeof(ConversionHistory) == 160 && offsetof(ConversionHistory, state) == 152);
 
 // How long to sleep while an armed display list is not active yet. The HVS
 // reports the end of a frame and switches lists shortly after that, without

@@ -61,19 +61,18 @@ struct ScanoutStats {
     uint64_t armed, confirmed, uncertain;
     PresentationStats presentation;
 
-    // One outstanding flip at most. Cursor-only list changes and
-    // resets with no outstanding flip must not advance any counter.
     void settle(bool observed = false) noexcept {
-        if (armed == confirmed + uncertain) return;
-        if (observed) ++confirmed;
-        else ++uncertain;
+        pectin_scanout_observe(armed, &confirmed, &uncertain, false, observed);
     }
-
     void arm() noexcept {
-        settle();
-        ++armed;
+        armed = pectin_scanout_observe(armed, &confirmed, &uncertain, true, false);
     }
 };
+static_assert(sizeof(PresentationStats) == 152 && alignof(PresentationStats) == 8);
+static_assert(offsetof(PresentationStats, rejection) == 64);
+static_assert(sizeof(ScanoutStats) == 176 && alignof(ScanoutStats) == 8);
+static_assert(offsetof(ScanoutStats, presentation) == 24);
+
 ScanoutStats scanout_stats(uint32_t display) noexcept;
 
 struct ScanoutBuffer {
@@ -114,6 +113,7 @@ bool awaited_swapped(void *task, uintptr_t owner, uint32_t ticket) noexcept;
 /* It is drawn or given up. Carries out a swap that came in the meantime. */
 bool awaited_close(void *task, uintptr_t owner, uint32_t sid, uint32_t ticket, int32_t &swap) noexcept;
 enum class DirectDraw { drawn, failed, untouched };
+static_assert(uint32_t(DirectDraw::drawn) == 0 && uint32_t(DirectDraw::failed) == 1 && uint32_t(DirectDraw::untouched) == 2);
 bool direct_finish(void *task, uintptr_t owner, uint32_t display, uint32_t sid, uint32_t index, DirectDraw draw, uint64_t seqno) noexcept;
 /* the GPU queue: job 'seqno' is over. A picture swapped before that is shown now. */
 void direct_job_done(uint64_t seqno, bool ok) noexcept;

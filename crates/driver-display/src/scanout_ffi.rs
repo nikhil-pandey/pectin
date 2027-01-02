@@ -7,6 +7,10 @@
 )]
 
 use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
+use crate::scanout::stats::{
+    ConversionEvent, ConversionState, CopyResult, CopyTiming, Counters, Presentation, Rejection,
+    observe,
+};
 use crate::scanout::{self, Request as TintRequest, *};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -48,7 +52,26 @@ const _: () = {
     assert!(Rejected as u32 == 0 && Copied as u32 == 1 && Failed as u32 == 2);
     assert!(Expired as u32 == 3 && Superseded as u32 == 4 && Early as u32 == 5);
     assert!(OtherHeld as u32 == 6 && Acquire as u32 == 7);
-    assert!(size_of::<ConversionChange>() == 4 && align_of::<ConversionChange>() == 1);
+    assert!(size_of::<ConversionState>() == 2 && align_of::<ConversionState>() == 1);
+    assert!(offset_of!(ConversionState, early_swap) == 1);
+    assert!(size_of::<CopyResult>() == 1 && align_of::<CopyResult>() == 1);
+    assert!(CopyResult::Done as u8 == 0 && CopyResult::Fault as u8 == 1);
+    assert!(CopyResult::InvalidTarget as u8 == 2 && CopyResult::NoSurface as u8 == 3);
+    assert!(
+        CopyResult::Unsupported as u8 == 4
+            && CopyResult::NoConversion as u8 == 5
+            && CopyResult::Mapping as u8 == 6
+    );
+    assert!(size_of::<CopyTiming>() == 16 && offset_of!(CopyTiming, buffers_us) == 8);
+    assert!(size_of::<Rejection<u64>>() == 88 && align_of::<Rejection<u64>>() == 8);
+    assert!(
+        offset_of!(Rejection<u64>, before_acquire) == 40
+            && offset_of!(Rejection<u64>, resolve_us) == 80
+    );
+    assert!(size_of::<Counters>() == 152 && align_of::<Counters>() == 8);
+    assert!(offset_of!(Counters, rejection) == 64);
+    assert!(size_of::<Presentation<u64>>() == 152 && align_of::<Presentation<u64>>() == 8);
+    assert!(offset_of!(Presentation<u64>, rejection) == 64);
     assert!(size_of::<Receipts>() == 12 && align_of::<Receipts>() == 4);
     assert!(size_of::<Awaited>() == 104 && align_of::<Awaited>() == 4);
     assert!(size_of::<SurfaceDisplays>() == 260 && align_of::<SurfaceDisplays>() == 4);
@@ -513,27 +536,78 @@ pub unsafe extern "C" fn pectin_scanout_available(
     scanout::available(images, live, pending)
 }
 
-// SAFETY: The adapter passes a declared ConversionEvent and two copied
-// flags. The sensor thread's atomic counters stay in native code.
+/// # Safety
+/// Hold the framebuffer lock and lend two separate initialized totals.
+/// Pass the armed count by value because native diagnostics also read it.
+// SAFETY: Only the framebuffer owner updates the two observation counters.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_conversion(
+pub unsafe extern "C" fn pectin_scanout_observe(
+    armed: u64,
+    confirmed: &mut u64,
+    uncertain: &mut u64,
+    arm: bool,
+    observed: bool,
+) -> u64 {
+    observe(armed, confirmed, uncertain, arm, observed)
+}
+
+/// # Safety
+/// Keep the counters live and access them only atomically after initialization.
+/// The initialized destination must be separate and exclusively borrowed.
+// SAFETY: The reader writes to its own copy after dropping the framebuffer lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_snapshot(stats: &Counters, out: &mut Presentation<u64>) {
+    stats.snapshot(out);
+}
+
+/// # Safety
+/// Hold the presentation lock for the flags and lend a separate live counter
+/// block accessed only atomically. Pass a declared ConversionEvent.
+// SAFETY: The sensor thread reads only the counters, never the exclusive flags.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_conversion(
+    state: &mut ConversionState,
+    stats: &Counters,
     event: ConversionEvent,
-    invalid: bool,
-    early_swap: bool,
-) -> ConversionChange {
-    scanout::conversion(event, invalid, early_swap)
+) -> bool {
+    state.update(stats, event)
 }
 
-// SAFETY: DirectDraw is passed as its numeric code.
+/// # Safety
+/// Lend exclusive flags under the presentation lock and separate initialized
+/// counters accessed only atomically. Use a declared CopyResult.
+// SAFETY: The caller measured the waits while preparing one rejected copy.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_draw_lost(current: bool, draw: u32) -> bool {
-    scanout::draw_lost(current, draw)
+pub unsafe extern "C" fn pectin_scanout_rejection(
+    state: &mut ConversionState,
+    stats: &Counters,
+    reason: CopyResult,
+    present: u64,
+    acquire: u64,
+    waits: CopyTiming,
+    total: u64,
+    before_acquire: bool,
+) {
+    if before_acquire {
+        state.reject_before_acquire(stats, present, waits, total);
+    } else {
+        stats.record(reason, present, acquire, waits, total);
+        state.update(stats, ConversionEvent::Rejected);
+    }
 }
 
-// SAFETY: The caller retains the atomic timing counters.
+/// # Safety
+/// Hold the presentation lock for the flags and supply a separate live
+/// counter block accessed only atomically.
+// SAFETY: The client passes DirectDraw by value after checking the current buffer.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_resolve_us(hardware: u64, buffers: u64, total: u64) -> u64 {
-    scanout::resolve_us(hardware, buffers, total)
+pub unsafe extern "C" fn pectin_scanout_finish(
+    state: &mut ConversionState,
+    stats: &Counters,
+    current: bool,
+    draw: u32,
+) {
+    state.finish(stats, current, draw);
 }
 
 // SAFETY: FlipWait passes a step count and duration by value.

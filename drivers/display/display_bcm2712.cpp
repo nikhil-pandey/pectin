@@ -1152,7 +1152,7 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     d.present_failed = false;
     d.rejected_presents = 0u;
     d.direct_state = 0u;
-    d.conversions.invalid = true;
+    d.conversions.state.invalid = true;
     d.direct_shown = 0u;
     tint_shown(d, 0u, 0u);
 
@@ -3124,7 +3124,7 @@ ScanoutStats scanout_stats(uint32_t display) noexcept {
     kpi_IOLockLock(d.fb_lock);
     auto stats = d.scan_stats;
     kpi_IOLockUnlock(d.fb_lock);
-    stats.presentation = d.conversions.snapshot();
+    pectin_scanout_snapshot(&d.conversions.stats, &stats.presentation);
     return stats;
 }
 
@@ -3250,7 +3250,7 @@ void direct_show_locked(DisplayState &d, bool good) noexcept {
     const bool current = d.direct_gen == d.fb_phys_gen;
     d.direct_state = 0u;
     __atomic_store_n(&d.direct_seq, 0ULL, __ATOMIC_SEQ_CST);
-    if (!good) d.conversions.failed();
+    if (!good) d.conversions.update(ConversionEvent::Failed);
     if (good && current && owner && scanout_flip_for_display(d, owner, d.direct_index, nullptr, d.direct_layout) == ScanoutResult::kOk) {
         d.direct_shown = d.direct_sid;
         tint_shown(d, d.direct_sid, d.direct_tint);
@@ -3334,7 +3334,7 @@ IOReturn present_surface(DisplayState &d, task_t task, uint32_t sid, bool again 
         kpi_IOLockUnlock(d.fb_lock);
         CopyTiming waits{};
         if (active && v3d::missing_conversion(sid, task, owner, d.fb.hdr_white, waits)) {
-            d.conversions.reject_before_acquire(locked - begin, waits, now_usec() - start);
+            d.conversions.reject(CopyResult::NoConversion, locked - begin, 0, waits, now_usec() - start, true);
             kpi_IOLockUnlock(d.present_lock);
             return kIOReturnUnsupported;
         }
@@ -3357,15 +3357,16 @@ IOReturn present_surface(DisplayState &d, task_t task, uint32_t sid, bool again 
                 }
             } else {
                 // A newer picture is being drawn into the back buffer. Do not write an older one over it.
-                d.conversions.held_swap(d.direct_state == 1u && d.direct_sid == sid &&
-                                        d.direct_index == back.index && d.direct_gen == d.fb_phys_gen);
+                const bool same = d.direct_state == 1u && d.direct_sid == sid &&
+                                  d.direct_index == back.index && d.direct_gen == d.fb_phys_gen;
+                d.conversions.update(same ? ConversionEvent::Early : ConversionEvent::OtherHeld);
                 ++d.direct_skips;
                 ret = kIOReturnSuccess;
             }
             kpi_IOLockUnlock(d.present_lock);
             return ret;
         }
-        if (d.direct_state != 0u) d.conversions.expire();
+        if (d.direct_state != 0u) d.conversions.update(ConversionEvent::Expired);
         d.direct_state = 0u;
         if (d.direct_shown != 0u && d.direct_shown == sid) {
             // Swapped again without a new picture: it is on the screen already.
@@ -3386,9 +3387,8 @@ IOReturn present_surface(DisplayState &d, task_t task, uint32_t sid, bool again 
         const auto blit = v3d::present_iosurface_on_scanout(sid, task, owner, d.port, back.index,
                                                           back.phys, capacity, output, d.fb.hdr_white, layout, tint, waits);
         const bool rejected = blit != CopyResult::Done && blit != CopyResult::Fault;
-        if (rejected) d.conversions.stats.rejection.record(blit, locked - begin, acquired - acquiring,
-                                                         waits, now_usec() - copying);
-        d.conversions.copy_attempt(rejected);
+        if (rejected) d.conversions.reject(blit, locked - begin, acquired - acquiring, waits, now_usec() - copying);
+        else d.conversions.update(ConversionEvent::Copied);
         if (blit == CopyResult::Done) {
             const ScanoutResult flip = scanout_flip_for_display(d, owner, back.index, nullptr, layout);
             if (flip == ScanoutResult::kOk) {
@@ -3404,7 +3404,7 @@ IOReturn present_surface(DisplayState &d, task_t task, uint32_t sid, bool again 
         } else {
             // A failed hardware copy must not flip or recycle its destination.
             d.present_failed = blit == CopyResult::Fault;
-            if (d.present_failed) d.conversions.failed();
+            if (d.present_failed) d.conversions.update(ConversionEvent::Failed);
             if (d.present_failed || d.rejected_presents++ < 8u) {
                 klog("[pectin:dual-hdmi] HDMI%u display-id=%u surface %u blit result=%u\n",
                      d.port, d.mfb_display_id, sid, static_cast<uint32_t>(blit));
@@ -3560,7 +3560,7 @@ void direct_forget(DisplayState &d, uint32_t sid) noexcept {
     if (d.direct_sid == sid) {
         direct_settle_locked(d);
         if (d.direct_sid == sid && d.direct_state != 0u) {   // an older picture that was never swapped
-            d.conversions.expire();
+            d.conversions.update(ConversionEvent::Expired);
             d.direct_state = 0u;
         }
     }
@@ -3665,8 +3665,8 @@ ScanoutResult direct_acquire(task_t task, uintptr_t owner, uint32_t display, uin
         r = ScanoutResult::kBusy;   /* a finished picture still waits for its swap */
     } else if (!d.present_failed && layout.width && layout.pitch == pitch) {
         const uint32_t gen = d.fb_phys_gen;
-        if (!held && d.direct_state != 0u) d.conversions.expire();
-        if (held && d.direct_state == 2u) d.conversions.supersede();
+        if (!held && d.direct_state != 0u) d.conversions.update(ConversionEvent::Expired);
+        if (held && d.direct_state == 2u) d.conversions.update(ConversionEvent::Superseded);
         d.direct_state = 0u;
         r = scanout_acquire_for_display(d, owner, 45000u, out);
         if (r == ScanoutResult::kOk) {
@@ -3677,7 +3677,7 @@ ScanoutResult direct_acquire(task_t task, uintptr_t owner, uint32_t display, uin
             d.direct_layout = layout.scaled(output) ? layout : Raster{};
             d.direct_seq = 0ULL;
             d.direct_time = now_usec();
-            lost = d.conversions.acquire();
+            lost = d.conversions.update(ConversionEvent::Acquire);
             d.direct_tint = out.tint = tint_of(display, out.colors, out.hdr_white);
             d.again.begin(again);
         }
@@ -3743,7 +3743,7 @@ bool direct_finish(task_t task, uintptr_t owner, uint32_t display, uint32_t sid,
     kpi_IOLockLock(d.present_lock);
     const bool ok = d.direct_state == 1u && d.direct_sid == sid && d.direct_index == index;
     const bool drawn = draw == DirectDraw::drawn;
-    d.conversions.finish(ok, draw);
+    pectin_scanout_finish(&d.conversions.state, &d.conversions.stats, ok, uint32_t(draw));
     if (ok) {
         d.direct_state = drawn ? 2u : 0u;
         __atomic_store_n(&d.direct_seq, drawn ? seqno : 0ULL, __ATOMIC_SEQ_CST);
@@ -3798,7 +3798,7 @@ void release_dual_presentation(uintptr_t owner) noexcept {
         for (auto *d : displays) {
             if (!d->present_lock) continue;
             kpi_IOLockLock(d->present_lock);
-            d->conversions.invalid = true;
+            d->conversions.state.invalid = true;
             d->direct_state = 0u;
             d->direct_shown = 0u;
             if (d->fb_lock) {

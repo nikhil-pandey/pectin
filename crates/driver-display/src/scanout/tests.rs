@@ -3,6 +3,7 @@ use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, 
 
 mod hdr;
 mod planes;
+mod stats;
 
 // Model XNU's cached screen width independently of the operation constants.
 #[test]

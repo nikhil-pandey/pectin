@@ -497,11 +497,8 @@ cc_test(
     size = "small",
     srcs = [
         "scanout_host_test.cpp",
-        "//:drivers/display/display_bcm2712.hpp",
         "//:drivers/display/scanout.hpp",
         "//:drivers/display/software_frame.hpp",
-        "//:drivers/display/swap.hpp",
-        "//:drivers/display/tint.hpp",
         "//:drivers/display/transfer.hpp",
         _DISPLAY_SCANOUT,
     ],

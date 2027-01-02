@@ -8,6 +8,7 @@ use crate::{hdr, link};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub mod direct;
+pub mod stats;
 #[cfg(test)]
 mod tests;
 
@@ -825,59 +826,6 @@ pub fn available(images: &[u32; 3], live: u32, pending: u32) -> u32 {
         next += 1;
     }
     next
-}
-
-#[repr(u32)]
-#[derive(Clone, Copy)]
-pub enum ConversionEvent {
-    Rejected,
-    Copied,
-    Failed,
-    Expired,
-    Superseded,
-    Early,
-    OtherHeld,
-    Acquire,
-}
-
-#[repr(C)]
-pub struct ConversionChange {
-    invalid: bool,
-    early_swap: bool,
-    early_superseded: bool,
-    redraw: bool,
-}
-
-// A rejected transfer never reached the GPU and cannot affect existing
-// damage. Once submitted, even a failed copy may have changed pixels.
-pub fn conversion(event: ConversionEvent, invalid: bool, early_swap: bool) -> ConversionChange {
-    use ConversionEvent::*;
-    let mut change = ConversionChange {
-        invalid,
-        early_swap,
-        early_superseded: false,
-        redraw: false,
-    };
-    match event {
-        Rejected | OtherHeld => {}
-        Copied | Failed | Expired => change.invalid = true,
-        Early => change.early_swap = true,
-        Superseded => change.early_superseded = early_swap,
-        Acquire => {
-            change.redraw = invalid;
-            change.invalid = false;
-            change.early_swap = false;
-        }
-    }
-    change
-}
-
-pub fn draw_lost(current: bool, draw: u32) -> bool {
-    draw != 2 && !(current && draw == 0)
-}
-
-pub fn resolve_us(hardware: u64, buffers: u64, total: u64) -> u64 {
-    total.saturating_sub(hardware).saturating_sub(buffers)
 }
 
 pub fn sleep_us(left: u32, remaining: u64) -> u64 {

@@ -41,35 +41,15 @@ struct Raster {
 struct RejectionStats {
     uint64_t invalid, missing, unsupported, unconverted, mapping, before_acquire;
     uint64_t present_us, acquire_us, hardware_us, buffers_us, resolve_us;
-
-    RejectionStats snapshot() const noexcept {
-        auto read = [](const uint64_t &n) { return __atomic_load_n(&n, __ATOMIC_RELAXED); };
-        return {read(invalid), read(missing), read(unsupported), read(unconverted), read(mapping), read(before_acquire),
-                read(present_us), read(acquire_us), read(hardware_us), read(buffers_us), read(resolve_us)};
-    }
-
-    // Only failed preparations contribute time. The three copy stages
-    // partition the measured call, including the cost of releasing locks.
-    void record(CopyResult why, uint64_t present, uint64_t acquire,
-                CopyTiming waits, uint64_t total) noexcept {
-        auto add = [](uint64_t &n, uint64_t v) { __atomic_fetch_add(&n, v, __ATOMIC_RELAXED); };
-        switch (why) {
-            case CopyResult::InvalidTarget: add(invalid, 1); break;
-            case CopyResult::NoSurface: add(missing, 1); break;
-            case CopyResult::Unsupported: add(unsupported, 1); break;
-            case CopyResult::NoConversion: add(unconverted, 1); break;
-            case CopyResult::Mapping: add(mapping, 1); break;
-            case CopyResult::Done:
-            case CopyResult::Fault: return;
-        }
-        add(present_us, present);
-        add(acquire_us, acquire);
-        add(hardware_us, waits.hardware_us);
-        add(buffers_us, waits.buffers_us);
-        const auto resolved = pectin_scanout_resolve_us(waits.hardware_us, waits.buffers_us, total);
-        if (resolved) add(resolve_us, resolved);
-    }
 };
+static_assert(sizeof(CopyResult) == 1 && alignof(CopyResult) == 1);
+static_assert(uint8_t(CopyResult::Done) == 0 && uint8_t(CopyResult::Fault) == 1);
+static_assert(uint8_t(CopyResult::InvalidTarget) == 2 && uint8_t(CopyResult::NoSurface) == 3);
+static_assert(uint8_t(CopyResult::Unsupported) == 4 && uint8_t(CopyResult::NoConversion) == 5);
+static_assert(uint8_t(CopyResult::Mapping) == 6);
+static_assert(sizeof(CopyTiming) == 16 && offsetof(CopyTiming, buffers_us) == 8);
+static_assert(sizeof(RejectionStats) == 88 && alignof(RejectionStats) == 8);
+static_assert(offsetof(RejectionStats, before_acquire) == 40 && offsetof(RejectionStats, resolve_us) == 80);
 
 static_assert(sizeof(Raster) == 12 && alignof(Raster) == 4 && offsetof(Raster, pitch) == 8);
 

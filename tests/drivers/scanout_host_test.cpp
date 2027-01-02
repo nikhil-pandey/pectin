@@ -1,85 +1,11 @@
-// Native framebuffer mappings, counters and callbacks.
+// Native framebuffer mappings and callbacks.
 // The portable scanout cases live in crates/driver-display/src/scanout/tests.
 #include "software_frame.hpp"
-#include "swap.hpp"
-#include "display_bcm2712.hpp"
 #include <cassert>
 #include <cstdio>
 #include <cstring>
-#include <initializer_list>
 
 using namespace pectin::display::scanout;
-
-static void conversion_history() {
-    pectin::display::ConversionHistory history{};
-    history.copy_attempt(true);
-    assert(history.acquire());     // cold even after a rejection
-    history.copy_attempt(true);
-    history.copy_attempt(true);
-    assert(!history.acquire());    // nothing wrote either buffer
-    history.copy_attempt(false);
-    history.copy_attempt(true);
-    assert(history.acquire());     // cannot undo a real overwrite
-    history.copy_attempt(false);
-    history.failed();
-    assert(history.acquire());
-    history.failed();
-    history.copy_attempt(true);
-    assert(history.acquire());     // a failed direct draw still matters
-    history.expire();
-    history.copy_attempt(true);
-    assert(history.acquire() && !history.acquire());
-    history.supersede();
-    assert(!history.acquire());
-    const auto stats = history.snapshot();
-    assert(stats.rejected == 6 && stats.copies == 2);
-    assert(stats.failures == 2 && stats.expired == 1 && stats.superseded == 1);
-}
-
-// During a fade the desktop is drawn again and again, and gives way whenever macOS draws.
-static void redraw_gives_way() {
-    using pectin::display::DirectDraw;
-    pectin::display::ConversionHistory history{};
-    assert(history.acquire());
-    history.finish(true, DirectDraw::drawn);
-    for (unsigned i = 0; i < 200; ++i) {
-        assert(!history.acquire());
-        history.finish(i % 7 != 0, DirectDraw::untouched);
-    }
-    assert(!history.acquire() && !history.snapshot().failures);   // macOS goes on where it was
-    history.finish(true, DirectDraw::failed);                     // the GPU got a job
-    assert(history.acquire() && history.snapshot().failures == 1);
-    history.finish(false, DirectDraw::drawn);                     // drawn, but the buffer was taken back
-    assert(history.acquire() && history.snapshot().failures == 2);
-    puts("PASS a redraw that gives way to macOS leaves the buffers' history alone");
-}
-
-static void swap_timing() {
-    using namespace pectin::display;
-    ConversionHistory history{};
-    history.acquire();
-    history.held_swap(false);
-    history.held_swap(true);
-    history.held_swap(true);
-    history.supersede();
-    assert(!history.acquire());
-    history.supersede();
-    for (auto reason : {CopyResult::Done, CopyResult::Fault, CopyResult::InvalidTarget,
-                        CopyResult::NoSurface, CopyResult::Unsupported, CopyResult::NoConversion,
-                        CopyResult::Mapping})
-        history.stats.rejection.record(reason, 2, 3, {7, 5}, 25);
-    auto s = history.snapshot();
-    assert(s.early == 2 && s.early_superseded == 1 && s.other_held == 1);
-    auto r = s.rejection;
-    assert(r.missing == 1 && r.invalid == 1 && r.unsupported == 1 && r.unconverted == 1 && r.mapping == 1);
-    assert(r.hardware_us == 35 && r.buffers_us == 25 && r.resolve_us == 65);
-    assert(r.present_us == 10 && r.acquire_us == 15);
-    history.reject_before_acquire(2, {0, 3}, 41);
-    s = history.snapshot();
-    assert(s.rejected == 1 && s.rejection.before_acquire == 1 && s.rejection.unconverted == 2);
-    assert(s.rejection.acquire_us == 15 && s.rejection.resolve_us == 103);
-    assert(!history.acquire());
-}
 
 // Canvas writes both 64-bit pairs and single 32-bit pixels. Keep the backing
 // storage byte-addressable and read each pixel without aliasing either store.
@@ -142,27 +68,8 @@ static void software_frame() {
     assert(!SoftwareFrame(request, sizeof request, 5).count);
 }
 
-static void observations() {
-    pectin::display::ScanoutStats counters{};
-    counters.settle(true);  // no pending primary change
-    counters.arm();
-    counters.settle(true);
-    counters.settle(true);  // second poll of the same list
-    assert(counters.armed == 1 && counters.confirmed == 1 && !counters.uncertain);
-    counters.arm();
-    counters.settle();      // time elapsed without an observed latch
-    counters.arm();
-    counters.arm();         // a mode transition invalidates outstanding work
-    counters.settle(true);
-    assert(counters.armed == 4 && counters.confirmed == 2 && counters.uncertain == 2);
-}
-
 int main() {
-    redraw_gives_way();
-    swap_timing();
     software_frame();
-    observations();
-    conversion_history();
     Framebuffer<16> framebuffer;
     const Canvas target{framebuffer.bytes, 5, 2, 32};
     target.clear(0xcc112233);
