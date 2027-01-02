@@ -191,7 +191,7 @@ void poll_tick(OSObject *, IOTimerEventSource *timer) noexcept {
 void log_pinctrl() noexcept {
     mbox::Telemetry tel{};
     mbox::query_telemetry(tel);
-    const bool is_d0 = platform::is_bcm2712_d0(tel.board_rev);
+    const bool is_d0 = platform::pectin_board_is_d0(tel.board_rev);
     MmioRegion pc;
     if (!pc.map(kPinctrlBase, is_d0 ? 0x20u : kPinctrlSize)) return;
     /* D0 pinctrl@7d504100 is only 0x20 bytes (reading C0 pull_off=0x20 on D0 causes an AXI SError). */

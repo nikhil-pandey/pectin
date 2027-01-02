@@ -663,7 +663,7 @@ void bt_bringup_thread(void *arg) {
 
     mbox::Telemetry tel{};
     mbox::query_telemetry(tel);
-    const bool is_d0 = platform::is_bcm2712_d0(tel.board_rev);
+    const bool is_d0 = platform::pectin_board_is_d0(tel.board_rev);
     klog("[pectin:bluetooth] Bringing up CYW43455 Bluetooth (BCM2712 %s, board_rev=0x%x)\n",
          is_d0 ? "D0" : "C0", tel.board_rev);
 

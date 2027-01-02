@@ -118,5 +118,25 @@ impl Mapping {
     }
 }
 
+/// Poll first, including the read at the deadline. The clock is the
+/// wrapping XNU absolute time converted to microseconds by now_usec.
+#[cfg(feature = "native")]
+pub(super) fn wait_until(
+    budget: u64,
+    interval: u32,
+    now: impl Fn() -> u64,
+    mut ready: impl FnMut() -> bool,
+    mut delay: impl FnMut(u32),
+) -> bool {
+    let began = now();
+    while !ready() {
+        if now().wrapping_sub(began) >= budget {
+            return false;
+        }
+        delay(interval);
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests;

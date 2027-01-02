@@ -1273,7 +1273,7 @@ bool pcie1_mdio_write(MmioRegion &rc, uint8_t regad, uint16_t wrdata) noexcept {
     rc.wr32(kPcieMdioAddr, static_cast<uint32_t>(regad) & 0xFFFFu);
     (void)rc.rd32(kPcieMdioAddr);
     rc.wr32(kPcieMdioWrData, 0x80000000u | static_cast<uint32_t>(wrdata));
-    return platform::wait_us_until(1000u, 10u, [&] { return (rc.rd32(kPcieMdioWrData) & 0x80000000u) == 0u; });
+    return pectin_iokit_wait_clear(&rc.mapping(), kPcieMdioWrData, 0x80000000u, 1000, 10, now_usec, kpi_IODelay);
 }
 
 void pcie1_set_outbound_win(MmioRegion &rc, uint32_t win, uint64_t cpu_addr, uint64_t pcie_addr,

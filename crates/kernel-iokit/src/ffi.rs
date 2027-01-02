@@ -1,7 +1,39 @@
 //! C linkage for native/pages.hpp.
 #![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
 
-use crate::Mapping;
+use crate::{Mapping, mmio};
+
+// SAFETY: Ethernet and PCIe supply their live mapping, aligned status
+// offset, and the synchronous now_usec and IODelay functions.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_iokit_wait_clear(
+    mapping: &Mapping,
+    offset: u32,
+    mask: u32,
+    budget: u64,
+    interval: u32,
+    now: extern "C" fn() -> u64,
+    delay: extern "C" fn(u32),
+) -> bool {
+    mmio::wait_until(
+        budget,
+        interval,
+        || now(),
+        // SAFETY: The status register stays readable throughout this wait.
+        || unsafe { mapping.read32(offset as usize) & mask == 0 },
+        |us| {
+            if us != 0 {
+                delay(us);
+            } else {
+                #[cfg(target_arch = "aarch64")]
+                // SAFETY: YIELD is a register-preserving processor hint.
+                unsafe {
+                    core::arch::asm!("yield", options(nostack, preserves_flags))
+                };
+            }
+        },
+    )
+}
 
 /// # Safety
 /// Lend a private mapping and the synchronous XNU page mapper. A nonzero

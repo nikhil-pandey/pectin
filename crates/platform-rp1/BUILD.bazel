@@ -96,6 +96,6 @@ test_suite(
         ":unit",
         "//crates/kernel-iokit:unit",
         "//crates/platform-pcie:unit",
-        "//tests/drivers:platform_rust",
+        "//crates/platform-bcm2712:unit",
     ],
 )

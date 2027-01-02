@@ -886,7 +886,7 @@ void shutdown() noexcept {
     platform::ScopedIoLock guard(d.tx_lock);
     d.running = false;
     d.mmio.wr32(kRegNcr, kNcrMpe | kNcrThalt);
-    (void)platform::wait_us_until(2000, 10, [&] { return !(d.mmio.rd32(kRegTsr) & kTsrTgo); });
+    (void)pectin_iokit_wait_clear(&d.mmio.mapping(), kRegTsr, kTsrTgo, 2000, 10, now_usec, kpi_IODelay);
     d.mmio.wr32(kRegNcr, kNcrMpe);
     (void)d.mmio.rd32(kRegNcr);   // the write has reached RP1
 }

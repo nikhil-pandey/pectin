@@ -5,6 +5,7 @@
 #include <map>
 #include <set>
 #include "vma2_kpi.hpp"
+#include "io_sync.hpp"
 #include "hdmi_kms_bcm2712.hpp"
 #include "paired_start.hpp"
 #include "output_signal.hpp"
@@ -425,6 +426,14 @@ static void check_paired_start() {
 }
 
 int main(int argc, char **argv) {
+    // The same optional IOLock guard as platform_host_test.cpp at 52d928b2.
+    {
+        platform::ScopedIoLock guard(&engine);
+        platform::ScopedIoLock empty(nullptr);
+        assert(engine.held && trace.locks == 1);
+    }
+    assert(!engine.held && trace.unlocks == 1);
+    trace = {};
     check_paired_start();
     assert(argc == 4);
     chip = std::atoi(argv[1]);

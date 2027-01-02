@@ -39,23 +39,6 @@ _APPLE_SILICON = [
     "@platforms//os:macos",
 ]
 
-cc_test(
-    name = "platform_rust",
-    size = "small",
-    srcs = [
-        "platform_host_test.cpp",
-        "//:platform/bcm2712/io_sync.hpp",
-        "//:platform/bcm2712/pcie.hpp",
-        "//:platform/bcm2712/platform.hpp",
-        "//crates/kernel-iokit:native/dma.hpp",
-        "//crates/platform-rp1:native/registers.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS + ["-Iplatform/bcm2712"],
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/platform-rp1:__pkg__"],
-    deps = ["//crates/platform-rp1"],
-)
-
 _STORAGE_COPTS = _KPI_COPTS + [
     "-Idrivers/display",
     "-Idrivers/ethernet",

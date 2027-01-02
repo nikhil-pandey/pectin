@@ -126,7 +126,7 @@ void probe() noexcept {
     int firmware_enabled = 1;
     (void)kpi_PE_parse_boot_argn("pi5_wifi_fw", &firmware_enabled, sizeof(firmware_enabled));
     const bool run_firmware = firmware_enabled != 0;
-    const bool is_d0 = platform::is_bcm2712_d0(board.board_rev);
+    const bool is_d0 = platform::pectin_board_is_d0(board.board_rev);
     int debug = 0;
     kpi_PE_parse_boot_argn("pi5_wifi_debug", &debug, sizeof(debug));
 #if PECTIN_WIFI_NATIVE_RUNTIME

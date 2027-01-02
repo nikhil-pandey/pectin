@@ -40,6 +40,7 @@ rust_test(
     crate_features = ["board"],
     crate_root = "src/lib.rs",
     edition = "2024",
+    visibility = ["//crates/platform-rp1:__pkg__"],
     deps = ["//crates/platform-mailbox-channel"],
 )
 

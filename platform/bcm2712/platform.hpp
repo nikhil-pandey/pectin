@@ -6,17 +6,7 @@
 
 namespace pectin::platform {
 
-// The pin controller on D0 has fewer registers. Use the model and PCB
-// revision fields of the firmware board revision, independent of RAM size.
-constexpr bool is_bcm2712_d0(uint32_t revision) noexcept {
-    switch ((revision >> 4) & 255) {
-    case 0x17: return (revision & 15) != 0; // Pi 5 rev 1.1 and later
-    case 0x18: // CM5
-    case 0x19: // Pi 500
-    case 0x1a: return true; // CM5 Lite
-    default: return false;
-    }
-}
+extern "C" bool pectin_board_is_d0(uint32_t revision) noexcept;
 
 inline void dsb_ld() noexcept { asm volatile("dsb ld" ::: "memory"); }
 inline void dsb_st() noexcept { asm volatile("dsb st" ::: "memory"); }
@@ -24,17 +14,6 @@ inline void dsb_st() noexcept { asm volatile("dsb st" ::: "memory"); }
 inline void configure_bcm2712_inbound_dma(MmioRegion &controller) noexcept {
     pcie::inbound(controller);
     dsb_sy();
-}
-
-template<class Ready>
-bool wait_us_until(uint64_t budget, uint32_t interval, Ready &&ready) noexcept {
-    const auto began = now_usec();
-    while (!ready()) {
-        if (now_usec() - began >= budget) return false;
-        if (interval) kpi_IODelay(interval);
-        else asm volatile("yield" ::: "memory");
-    }
-    return true;
 }
 
 } // namespace pectin::platform

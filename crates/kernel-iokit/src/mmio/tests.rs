@@ -39,3 +39,16 @@ fn io_mapping() {
     }));
     assert_eq!(region.base, base.wrapping_add(16380));
 }
+
+// Polling cases from tests/drivers/platform_host_test.cpp at 52d928b2.
+#[test]
+fn polling_deadlines() {
+    use core::cell::Cell;
+    let ticks = Cell::new(0u64);
+    let now = || ticks.get();
+    let delay = |us| ticks.set(ticks.get() + u64::from(us));
+    assert!(super::wait_until(0, 0, now, || true, delay));
+    assert!(!super::wait_until(20, 5, now, || false, delay));
+    assert_eq!(ticks.get(), 20);
+    assert!(super::wait_until(10, 5, now, || ticks.get() == 30, delay));
+}

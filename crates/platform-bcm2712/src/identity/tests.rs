@@ -17,6 +17,11 @@ fn product_names_housing_colors_and_chip_revisions() {
         assert_eq!(CStr::from_bytes_until_nul(&output).unwrap(), name);
         assert_eq!(board.format_housing_color(), [0, 0, 0, color]);
     }
+    // Pin controller cases from tests/drivers/platform_host_test.cpp at 52d928b2.
+    assert!(!super::is_d0(0xd04170));
+    assert!(super::is_d0(0xd04171));
+    assert!(super::is_d0(0x180));
+    assert!(super::is_d0(0x1a0));
     assert!(BoardRevision::decode(0).is_none());
     assert_eq!(decode_chip_revision(0x27120021), Some(0x21));
     assert_eq!(decode_chip_revision(0x27120030), Some(0x30));

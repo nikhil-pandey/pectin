@@ -17,6 +17,15 @@
 #include "sdhci_bcm2712.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
+#include "platform.hpp"
+
+// Preserve the DMA record checks from platform_host_test.cpp at 52d928b2.
+namespace pectin {
+struct IOBufferMemoryDescriptor {};
+static IOBufferMemoryDescriptor backing;
+static_assert(!platform::UncachedDmaRegion{}.valid());
+static_assert(platform::UncachedDmaRegion{&backing, 0x8000, 1, 8192}.valid());
+} // namespace pectin
 
 using namespace pectin;
 
