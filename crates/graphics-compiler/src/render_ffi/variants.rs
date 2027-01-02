@@ -288,16 +288,17 @@ struct Context<'a> {
 
 impl Context<'_> {
     fn lock(&self) -> (Translation, bool) {
-        let mut state = Translation::Done;
-        // SAFETY: The pipeline is retained. Do not borrow counts across unlock.
-        let destroyed =
-            unsafe { (*(self.lookup.jobs.lock_refs)(self.pipeline, &mut state)).destroyed };
-        (state, destroyed)
+        // SAFETY: The pipeline is retained. No reference into its fields
+        // escapes the matching unlock.
+        unsafe {
+            let p = PipelineStorage::lock(self.pipeline);
+            (PipelineStorage::translation(p), (*p).refs.destroyed)
+        }
     }
 
     fn unlock(&self) {
         // SAFETY: Each lock has one matching unlock on this thread.
-        unsafe { (self.lookup.jobs.unlock_refs)(self.pipeline) };
+        unsafe { PipelineStorage::unlock(self.pipeline) };
     }
 
     /// # Safety
@@ -390,7 +391,10 @@ impl Context<'_> {
                             fields.error,
                             256,
                             c"%s: released before it was compiled".as_ptr(),
-                            (jobs.pipeline)(self.pipeline).name,
+                            (*self.pipeline.cast::<PipelineStorage>())
+                                .prefix
+                                .name
+                                .as_ptr(),
                         );
                     }
                 }
@@ -410,7 +414,10 @@ impl Context<'_> {
                     unsafe {
                         (jobs.log)(
                             c"mfrp: %s: waited %llu ms for its compile".as_ptr(),
-                            (jobs.pipeline)(self.pipeline).name,
+                            (*self.pipeline.cast::<PipelineStorage>())
+                                .prefix
+                                .name
+                                .as_ptr(),
                             ms,
                         );
                     }
@@ -419,7 +426,7 @@ impl Context<'_> {
                 Compile => self.compile(ops, job, entry),
                 Relock => {
                     // SAFETY: The draw retains the pipeline through compilation.
-                    unsafe { (jobs.lock_refs)(self.pipeline, ptr::null_mut()) };
+                    unsafe { PipelineStorage::lock(self.pipeline) };
                 }
                 // SAFETY: Only draws inspect completed entries under the lock.
                 CheckResult => return unsafe { self.check(entry) },
@@ -644,25 +651,23 @@ impl Context<'_> {
                 true
             }
             PublishFailure | PublishSuccess => {
-                let jobs = self.lookup.jobs;
                 // SAFETY: The worker retains the pipeline through prediction.
                 // Publish the state and any diagnostic before waking waiters.
                 // The two 256-byte arrays are disjoint and the source is terminated.
                 unsafe {
-                    (jobs.lock_refs)(self.pipeline, ptr::null_mut());
-                    let fields = (jobs.pipeline)(self.pipeline);
+                    let p = PipelineStorage::lock(self.pipeline);
                     if matches!(step, PublishFailure) {
-                        *fields.translation = Translation::Failed as i32;
+                        (*p).xlate = Translation::Failed as i32;
                         let message = if *source.error == 0 {
                             c"the AIR does not translate".as_ptr()
                         } else {
                             source.error.cast_const()
                         };
-                        snprintf(fields.error, 256, c"%s".as_ptr(), message);
+                        snprintf((*p).xlate_err.as_mut_ptr(), 256, c"%s".as_ptr(), message);
                     } else {
-                        *fields.translation = Translation::Done as i32;
+                        (*p).xlate = Translation::Done as i32;
                     }
-                    (jobs.notify)(self.pipeline);
+                    PipelineStorage::notify(self.pipeline);
                     self.unlock();
                 }
                 true
@@ -675,7 +680,7 @@ impl Context<'_> {
     unsafe fn claim_translation(&self, ops: &Ops) {
         // SAFETY: Only this thread can change the state and runner until unlock.
         unsafe {
-            *(self.lookup.jobs.pipeline)(self.pipeline).translation = Translation::Running as i32;
+            (*self.pipeline.cast::<PipelineStorage>()).xlate = Translation::Running as i32;
             (ops.claim)(self.pipeline, ptr::null_mut());
         }
     }
@@ -685,8 +690,10 @@ impl Context<'_> {
     unsafe fn translation_error(&self) {
         // SAFETY: The terminated diagnostic is separate from the caller's output.
         unsafe {
-            let error = (self.lookup.jobs.pipeline)(self.pipeline).error;
-            snprintf(self.error, self.size, c"%s".as_ptr(), error.cast_const());
+            let error = (*self.pipeline.cast::<PipelineStorage>())
+                .xlate_err
+                .as_ptr();
+            snprintf(self.error, self.size, c"%s".as_ptr(), error);
         }
     }
 
@@ -915,9 +922,7 @@ unsafe fn work(
         } else if matches!(action, Action::Reset) {
             // SAFETY: The queue handed the worker a retained pipeline. Only
             // the locked owner may return this translation to pending.
-            unsafe {
-                *(worker.lookup.jobs.pipeline)(pipeline).translation = Translation::Pending as i32
-            };
+            unsafe { (*pipeline.cast::<PipelineStorage>()).xlate = Translation::Pending as i32 };
         }
         worker.unlock();
         if run {

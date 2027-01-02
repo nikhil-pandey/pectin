@@ -3,8 +3,8 @@
 //! Neither lock is held while publishing a job or draining GPU work.
 
 use super::{
-    Descriptor, OwnedKey, deferred_names, pipeline::PipelineStorage, release_key, share_deferred,
-    share_key, translation,
+    Descriptor, deferred_names, pipeline::PipelineStorage, release_key, share_deferred, share_key,
+    translation,
 };
 use crate::compiler_ffi::{free, startup};
 use crate::pass_ffi::pending::Pending;
@@ -20,19 +20,6 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 type Pipeline = *mut c_void;
 type Entry = *mut c_void;
 
-// The registry lock protects next and key. For a published pipeline the
-// other fields, including every variant link, require its own mutex.
-#[repr(C)]
-pub(super) struct PipelineFields {
-    next: *mut Pipeline,
-    key: *mut OwnedKey,
-    pub(super) translation: *mut i32,
-    variants: *mut Entry,
-    count: *mut u32,
-    pub(super) name: *const c_char,
-    pub(super) error: *mut c_char,
-}
-
 #[repr(C)]
 pub(super) struct VariantFields {
     next: *mut Entry,
@@ -44,13 +31,6 @@ pub(super) struct VariantFields {
 }
 
 const _: () = {
-    assert!(size_of::<PipelineFields>() == 56 && align_of::<PipelineFields>() == 8);
-    assert!(offset_of!(PipelineFields, next) == 0 && offset_of!(PipelineFields, key) == 8);
-    assert!(
-        offset_of!(PipelineFields, translation) == 16 && offset_of!(PipelineFields, variants) == 24
-    );
-    assert!(offset_of!(PipelineFields, count) == 32 && offset_of!(PipelineFields, name) == 40);
-    assert!(offset_of!(PipelineFields, error) == 48);
     assert!(size_of::<VariantFields>() == 48 && align_of::<VariantFields>() == 8);
     assert!(offset_of!(VariantFields, next) == 0 && offset_of!(VariantFields, key) == 8);
     assert!(offset_of!(VariantFields, state) == 16 && offset_of!(VariantFields, ok) == 24);
@@ -111,20 +91,16 @@ pub(super) struct Jobs {
     start: unsafe extern "C" fn() -> bool,
     allocate: unsafe extern "C" fn(Pipeline) -> *mut Job,
     allocate_variant: unsafe extern "C" fn(*const c_void, Variant) -> Entry,
-    pub(super) pipeline: unsafe extern "C" fn(Pipeline) -> PipelineFields,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
     pub(super) free: unsafe extern "C" fn(*mut Job),
     pub(super) variant: unsafe extern "C" fn(Entry) -> VariantFields,
-    pub(super) notify: unsafe extern "C" fn(Pipeline),
-    pub(super) lock_refs: unsafe extern "C" fn(Pipeline, *mut Translation) -> *mut References,
-    pub(super) unlock_refs: unsafe extern "C" fn(Pipeline),
 }
 
 #[repr(C)]
 pub(super) struct Ops {
     pub(super) jobs: &'static Jobs,
-    lock_registry: unsafe extern "C" fn() -> *mut Pipeline,
-    unlock_registry: unsafe extern "C" fn(),
+    registry_lock: *mut c_void,
+    registry: *mut Pipeline,
     retire: unsafe extern "C" fn(*mut c_void) -> Retired,
 }
 
@@ -135,36 +111,50 @@ struct Creation {
 }
 
 const _: () = {
-    assert!(size_of::<Jobs>() == 120 && align_of::<Jobs>() == 8);
+    assert!(size_of::<Jobs>() == 88 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, queue) == 0 && offset_of!(Jobs, threads) == 8);
     assert!(offset_of!(Jobs, lock) == 16 && offset_of!(Jobs, unlock) == 24);
     assert!(offset_of!(Jobs, active) == 32);
     assert!(offset_of!(Jobs, start) == 40 && offset_of!(Jobs, allocate) == 48);
-    assert!(offset_of!(Jobs, allocate_variant) == 56 && offset_of!(Jobs, pipeline) == 64);
-    assert!(offset_of!(Jobs, log) == 72 && offset_of!(Jobs, free) == 80);
-    assert!(offset_of!(Jobs, variant) == 88 && offset_of!(Jobs, notify) == 96);
-    assert!(offset_of!(Jobs, lock_refs) == 104 && offset_of!(Jobs, unlock_refs) == 112);
+    assert!(offset_of!(Jobs, allocate_variant) == 56 && offset_of!(Jobs, log) == 64);
+    assert!(offset_of!(Jobs, free) == 72 && offset_of!(Jobs, variant) == 80);
     assert!(size_of::<Retired>() == 24 && align_of::<Retired>() == 8);
     assert!(offset_of!(Retired, next) == 0 && offset_of!(Retired, device) == 8);
     assert!(offset_of!(Retired, pipeline) == 16);
     assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, lock_registry) == 8);
-    assert!(offset_of!(Ops, unlock_registry) == 16 && offset_of!(Ops, retire) == 24);
+    assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
+    assert!(offset_of!(Ops, registry) == 16 && offset_of!(Ops, retire) == 24);
     assert!(size_of::<Creation>() == 16 && align_of::<Creation>() == 8);
     assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, templates) == 8);
 };
 
 impl Ops {
     /// # Safety
-    /// The caller holds a live reference or the registry lock. The lock
-    /// callback returns this pipeline's exclusive, initialized reference counts.
+    /// Enter without the registry or pipeline mutex. Keep this process-wide
+    /// registry locked until lookup, insertion or unlinking is complete.
+    unsafe fn lock_registry(&self) -> *mut Pipeline {
+        // SAFETY: Both static addresses are fixed before the first creator.
+        unsafe { startup::pthread_mutex_lock(self.registry_lock) };
+        self.registry
+    }
+
+    /// # Safety
+    /// Own the registry lock with no remaining borrows of its links.
+    unsafe fn unlock_registry(&self) {
+        // SAFETY: The caller owns the process-wide registry mutex.
+        unsafe { startup::pthread_mutex_unlock(self.registry_lock) };
+    }
+
+    /// # Safety
+    /// The caller holds a live reference or the registry lock.
     unsafe fn update(&self, pipeline: Pipeline, event: ReferenceEvent) -> References {
         // SAFETY: No pointer or borrow into the pipeline survives unlock.
         unsafe {
-            let refs = (self.jobs.lock_refs)(pipeline, ptr::null_mut());
+            let p = PipelineStorage::lock(pipeline);
+            let refs = &raw mut (*p).refs;
             let next = (*refs).update(event);
             *refs = next;
-            (self.jobs.unlock_refs)(pipeline);
+            PipelineStorage::unlock(pipeline);
             next
         }
     }
@@ -229,12 +219,12 @@ impl Jobs {
             // SAFETY: The fresh node remains disjoint from every published
             // link. Publish in newest-first order under the pipeline lock.
             unsafe {
-                let owner = (self.pipeline)(pipeline);
+                let owner = pipeline.cast::<PipelineStorage>();
                 let fields = (self.variant)(entry);
-                *fields.next = *owner.variants;
-                *owner.variants = entry;
-                *owner.count = (*owner.count).wrapping_add(1);
-                *fields.serial = *owner.count;
+                *fields.next = (*owner).variants;
+                (*owner).variants = entry;
+                (*owner).nvariants = (*owner).nvariants.wrapping_add(1);
+                *fields.serial = (*owner).nvariants;
             }
         }
         entry
@@ -248,7 +238,7 @@ impl Jobs {
         pipeline: Pipeline,
     ) -> impl Iterator<Item = (Entry, &VariantKey)> {
         // SAFETY: The caller pins the complete list and immutable keys.
-        let mut cursor = unsafe { *(self.pipeline)(pipeline).variants };
+        let mut cursor = unsafe { (*pipeline.cast::<PipelineStorage>()).variants };
         core::iter::from_fn(move || {
             let current = core::ptr::NonNull::new(cursor)?.as_ptr();
             // SAFETY: Each live node supplies an initialized next pointer
@@ -287,12 +277,12 @@ impl Jobs {
         // SAFETY: This entry is claimed, and its pipeline is retained until
         // the lock is released after waking all waiters.
         unsafe {
-            (self.lock_refs)(pipeline, ptr::null_mut());
+            PipelineStorage::lock(pipeline);
             let fields = (self.variant)(entry);
             *fields.ok = ok;
             *fields.state = Variant::Done as u32;
-            (self.notify)(pipeline);
-            (self.unlock_refs)(pipeline);
+            PipelineStorage::notify(pipeline);
+            PipelineStorage::unlock(pipeline);
         }
     }
 
@@ -306,9 +296,11 @@ impl Jobs {
         if job.is_null() {
             return;
         }
-        let mut translation = Translation::Done;
         // SAFETY: The lock pins the reference counts through Retain.
-        let refs = unsafe { (self.lock_refs)(pipeline, &mut translation) };
+        let (refs, translation) = unsafe {
+            let p = PipelineStorage::lock(pipeline);
+            (&raw mut (*p).refs, PipelineStorage::translation(p))
+        };
         // SAFETY: Only the locked counts are read before scheduling.
         let destroyed = unsafe { (*refs).destroyed };
         let variant = !key.is_null();
@@ -321,12 +313,12 @@ impl Jobs {
                 },
                 // SAFETY: The pipeline is still locked and translation is pending.
                 MarkTranslation => unsafe {
-                    *(self.pipeline)(pipeline).translation = Translation::Queued as i32;
+                    (*pipeline.cast::<PipelineStorage>()).xlate = Translation::Queued as i32;
                 },
                 // SAFETY: The fresh job takes its own reference before unlock.
                 Retain => unsafe { *refs = (*refs).update(ReferenceEvent::Queue) },
                 // SAFETY: Each accepted or rejected request unlocks once.
-                Unlock => unsafe { (self.unlock_refs)(pipeline) },
+                Unlock => unsafe { PipelineStorage::unlock(pipeline) },
                 Publish => {
                     // SAFETY: The retained job transfers to the queue. A worker
                     // can free it immediately upon unlocking the queue.
@@ -337,7 +329,7 @@ impl Jobs {
                         unsafe {
                             (self.log)(
                                 c"mfrp: %s: no compile thread, %s at its first draw".as_ptr(),
-                                (self.pipeline)(pipeline).name,
+                                (*pipeline.cast::<PipelineStorage>()).prefix.name.as_ptr(),
                                 action.as_ptr(),
                             )
                         };
@@ -422,7 +414,7 @@ impl Creation {
         } else {
             // SAFETY: The registry lock pins every candidate and its key.
             // Only the fresh, disjoint descriptor and tables can be written.
-            let registry = unsafe { (ops.lock_registry)() };
+            let registry = unsafe { ops.lock_registry() };
             // SAFETY: The registry protects keys and successor slots even
             // when another thread is translating one of the pipelines.
             existing = unsafe {
@@ -430,8 +422,8 @@ impl Creation {
                     *registry,
                     &key,
                     |pipeline| {
-                        let fields = (ops.jobs.pipeline)(pipeline);
-                        (*fields.next, fields.key)
+                        let owner = pipeline.cast::<PipelineStorage>();
+                        ((*owner).share_next, &raw mut (*owner).share_key)
                     },
                     d,
                     out,
@@ -443,12 +435,11 @@ impl Creation {
                 // SAFETY: Publish all initialized state and transfer the key
                 // before exposing this pipeline to any other creator.
                 unsafe {
-                    let fields = (ops.jobs.pipeline)(fresh);
-                    *fields.key = key;
-                    *fields.translation = Translation::Pending as i32;
-                    *fields.next = *registry;
+                    (*p).share_key = key;
+                    (*p).xlate = Translation::Pending as i32;
+                    (*p).share_next = *registry;
                     *registry = fresh;
-                    (ops.unlock_registry)();
+                    ops.unlock_registry();
                     ops.jobs.enqueue(fresh, ptr::null());
                 }
                 return fresh;
@@ -456,7 +447,7 @@ impl Creation {
             // SAFETY: Retain a match before another creator can unlink it.
             unsafe {
                 ops.update(existing, ReferenceEvent::Share);
-                (ops.unlock_registry)();
+                ops.unlock_registry();
             }
         }
         // SAFETY: The fresh pipeline and local key were never published.
@@ -540,12 +531,11 @@ unsafe extern "C" fn mfrp_debug_counts(
 /// Enter without the pipeline lock and retain the creator's reference.
 /// Translation writes the texture masks outside the lock until publication.
 pub(super) unsafe fn can_join(pipeline: Pipeline) -> bool {
-    let jobs = creation().lifetime.jobs;
-    let mut translation = Translation::Pending;
     // SAFETY: The live pipeline owns the mutex. The locked translation
     // state guards the fixed-position bit and the published texture masks.
     unsafe {
-        (jobs.lock_refs)(pipeline, &raw mut translation);
+        let p = PipelineStorage::lock(pipeline);
+        let translation = PipelineStorage::translation(p);
         let result = if matches!(translation, Translation::Done) {
             let p = pipeline.cast::<super::PipelinePrefix>();
             let (vertex, fragment) = super::PipelinePrefix::read_only(p);
@@ -559,7 +549,7 @@ pub(super) unsafe fn can_join(pipeline: Pipeline) -> bool {
         } else {
             false
         };
-        (jobs.unlock_refs)(pipeline);
+        PipelineStorage::unlock(pipeline);
         result
     }
 }
@@ -720,20 +710,29 @@ pub(crate) unsafe fn destroy_render_pipeline(pipeline: Pipeline) {
     let ops = creation().lifetime;
     // SAFETY: Publication fixes the registry key for the lifetime of the
     // pipeline. This creator keeps the key alive through registry unlock.
-    let shared = unsafe { !(*(ops.jobs.pipeline)(pipeline).key).bytes.is_null() };
+    let shared = unsafe {
+        !(*pipeline.cast::<PipelineStorage>())
+            .share_key
+            .bytes
+            .is_null()
+    };
     let registry = shared.then(|| {
         // SAFETY: Prevent a new match until the last creator unlinks.
-        unsafe { (ops.lock_registry)() }
+        unsafe { ops.lock_registry() }
     });
     // SAFETY: The creator holds its own reference through registry unlock.
     let refs = unsafe { ops.update(pipeline, ReferenceEvent::Close) };
     if let Some(registry) = registry {
         if refs.destroyed {
             // SAFETY: The last creator unlinks under the registry lock.
-            unsafe { unlink(registry, pipeline, |p| (ops.jobs.pipeline)(p).next) };
+            unsafe {
+                unlink(registry, pipeline, |p| {
+                    &raw mut (*p.cast::<PipelineStorage>()).share_next
+                })
+            };
         }
         // SAFETY: Final release never nests the registry and device locks.
-        unsafe { (ops.unlock_registry)() };
+        unsafe { ops.unlock_registry() };
     }
     // SAFETY: The creator drops exactly one reference after unlinking.
     unsafe { ops.release(pipeline) };
@@ -751,12 +750,12 @@ extern "C" fn mfrp_cancel_background() -> u32 {
 /// Retain this live pipeline through the complete status query and hold
 /// no pipeline locks on entry.
 pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
-    let mut translation = Translation::Pending;
     // SAFETY: The creator's reference keeps the native lock alive. Hold
     // it through the complete list traversal and all variant state reads.
     unsafe {
         let jobs = creation().lifetime.jobs;
-        (jobs.lock_refs)(pipeline, &raw mut translation);
+        let p = PipelineStorage::lock(pipeline);
+        let translation = PipelineStorage::translation(p);
         let result = {
             let mut entries = jobs.entries(pipeline);
             schedule::pipeline_status(translation, || {
@@ -765,7 +764,7 @@ pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
                     .map_or(Variant::Missing, |(entry, _)| jobs.status(entry).0)
             })
         };
-        (jobs.unlock_refs)(pipeline);
+        PipelineStorage::unlock(pipeline);
         result
     }
 }
@@ -802,11 +801,11 @@ unsafe fn cancel_background(ops: &Ops) -> u32 {
     schedule::cancel_background(
         NonNull::new(head),
         |job| {
-            let mut translation = Translation::Done;
             // SAFETY: The detached job retains its pipeline through finish.
             unsafe {
                 let node = job.as_ptr();
-                (jobs.lock_refs)((*node).pipeline, &mut translation);
+                let p = PipelineStorage::lock((*node).pipeline);
+                let translation = PipelineStorage::translation(p);
                 (jobs.status((*node).variant).0, translation)
             }
         },
@@ -819,18 +818,20 @@ unsafe fn cancel_background(ops: &Ops) -> u32 {
                 let pipeline = (*job).pipeline;
                 match action {
                     Action::Reset => {
-                        *(jobs.pipeline)(pipeline).translation = Translation::Pending as i32;
+                        (*pipeline.cast::<PipelineStorage>()).xlate = Translation::Pending as i32;
                     }
                     Action::Forget => {
                         let entry = (*job).variant;
-                        unlink((jobs.pipeline)(pipeline).variants, entry, |v| {
-                            (jobs.variant)(v).next
-                        });
+                        unlink(
+                            &raw mut (*pipeline.cast::<PipelineStorage>()).variants,
+                            entry,
+                            |v| (jobs.variant)(v).next,
+                        );
                         free(entry);
                     }
                     _ => {}
                 }
-                (jobs.unlock_refs)(pipeline);
+                PipelineStorage::unlock(pipeline);
                 ops.release(pipeline);
                 (jobs.free)(job);
                 NonNull::new(next)

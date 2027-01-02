@@ -3,10 +3,10 @@
 //! private pipeline layout synchronized with compiler_abi.c and mfcs_render.h.
 
 use super::{Descriptor, OwnedKey, PipelinePrefix, release_key};
-use crate::compiler_ffi::{calloc, free, snprintf};
+use crate::compiler_ffi::{calloc, free, snprintf, startup};
 use crate::nir_ffi::ralloc_free;
 use crate::render::{Blend, Color, ColorPlan, Constants, Samples, VertexLayout, templates::Names};
-use crate::schedule::{ReferenceEvent, References};
+use crate::schedule::{ReferenceEvent, References, Translation};
 use crate::specialization::{Fields, Wanted};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
@@ -65,20 +65,20 @@ pub(super) struct PipelineStorage {
     lock: [MaybeUninit<u64>; MUTEX_WORDS],
     cond: [MaybeUninit<u64>; 6],
     pub(super) variants: *mut c_void,
-    nvariants: u32,
+    pub(super) nvariants: u32,
     field: Fields,
     nfields: u32,
     nvalue_variants: u32,
     wanted: [Wanted; 8],
-    refs: References,
-    xlate: c_int,
+    pub(super) refs: References,
+    pub(super) xlate: c_int,
     runner: *mut c_void,
     pub(super) ddesc: *mut Descriptor,
     pub(super) dconst: [Constants; 2],
     pub(super) dname: Names,
-    xlate_err: [c_char; 256],
-    share_key: OwnedKey,
-    share_next: *mut c_void,
+    pub(super) xlate_err: [c_char; 256],
+    pub(super) share_key: OwnedKey,
+    pub(super) share_next: *mut c_void,
 }
 
 const _: () = {
@@ -136,10 +136,53 @@ unsafe extern "C" {
     fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
     fn pthread_cond_init(condition: *mut c_void, attributes: *const c_void) -> c_int;
     fn pthread_cond_destroy(condition: *mut c_void) -> c_int;
+    fn pthread_cond_broadcast(condition: *mut c_void) -> c_int;
     fn malloc(size: usize) -> *mut c_void;
 }
 
 impl PipelineStorage {
+    /// # Safety
+    /// Retain the pipeline or hold the registry lock. The calling thread
+    /// must not hold the pipeline lock and must release it exactly once.
+    pub(super) unsafe fn lock(pipeline: *mut c_void) -> *mut Self {
+        let p = pipeline.cast::<Self>();
+        // SAFETY: Pthreads initialized this mutex at its permanent address.
+        unsafe { startup::pthread_mutex_lock((&raw mut (*p).lock).cast()) };
+        p
+    }
+
+    /// # Safety
+    /// Hold the pipeline mutex. All access to protected fields and any
+    /// borrows into those fields must end before this thread releases it.
+    pub(super) unsafe fn unlock(pipeline: *mut c_void) {
+        let p = pipeline.cast::<Self>();
+        // SAFETY: The caller owns this live mutex and is done with its data.
+        unsafe { startup::pthread_mutex_unlock((&raw mut (*p).lock).cast()) };
+    }
+
+    /// # Safety
+    /// Hold the pipeline mutex over the update and this broadcast.
+    pub(super) unsafe fn notify(pipeline: *mut c_void) {
+        let p = pipeline.cast::<Self>();
+        // SAFETY: A retained pipeline owns its condition variable in place.
+        unsafe { pthread_cond_broadcast((&raw mut (*p).cond).cast()) };
+    }
+
+    /// # Safety
+    /// Hold the retained pipeline's mutex while reading the published state.
+    pub(super) unsafe fn translation(p: *const Self) -> Translation {
+        // SAFETY: The mutex protects all transitions between the five
+        // checked native integer states, including after a cancelled job.
+        match unsafe { (*p).xlate } {
+            0 => Translation::Done,
+            1 => Translation::Pending,
+            2 => Translation::Queued,
+            3 => Translation::Running,
+            4 => Translation::Failed,
+            _ => unreachable!("unknown pipeline translation state"),
+        }
+    }
+
     /// # Safety
     /// Keep the selected descriptor live and its active stage names
     /// terminated. Transfer any returned pipeline to the creator.

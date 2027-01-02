@@ -1017,21 +1017,6 @@ rp_now_us(void)
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
 
-static struct pectin_pipeline_refs *
-rp_lock_refs(struct mfrp_pipeline *p, uint8_t *translation)
-{
-   pthread_mutex_lock(&p->lock);
-   if (translation)
-      *translation = p->xlate;
-   return &p->refs;
-}
-
-static void
-rp_unlock_refs(struct mfrp_pipeline *p)
-{
-   pthread_mutex_unlock(&p->lock);
-}
-
 static const struct pectin_variant_ops rp_variant_ops;
 
 _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linked_function) &&
@@ -1093,19 +1078,6 @@ static bool
 rp_writes_memory(const nir_shader *shader)
 {
    return shader->info.writes_memory;
-}
-
-static struct mfrp_pipeline **
-rp_lock_registry(void)
-{
-   pthread_mutex_lock(&g_rp_share_lock);
-   return &g_rp_share;
-}
-
-static void
-rp_unlock_registry(void)
-{
-   pthread_mutex_unlock(&g_rp_share_lock);
 }
 
 struct rp_fragment {
@@ -1619,14 +1591,7 @@ const struct pectin_creation_ops pectin_render_creation = {
    .lifetime = &rp_lifetime_ops, .templates = &rp_template_ops,
 };
 
-static struct pectin_pipeline_fields
-rp_pipeline_fields(struct mfrp_pipeline *p)
-{
-   _Static_assert(sizeof(p->xlate_err) == 256, "pipeline error capacity");
-   return (struct pectin_pipeline_fields){
-      &p->share_next, &p->share_key, &p->xlate, &p->variants, &p->nvariants, p->name, p->xlate_err,
-   };
-}
+_Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline error capacity");
 
 static struct pectin_variant_fields
 rp_variant_fields(struct rp_variant *v)
@@ -1635,23 +1600,16 @@ rp_variant_fields(struct rp_variant *v)
    return (struct pectin_variant_fields){&v->next, &v->key, &v->state, &v->ok, &v->serial, v->err};
 }
 
-static void
-rp_notify_compiled(struct mfrp_pipeline *p)
-{
-   pthread_cond_broadcast(&p->cond);
-}
-
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .queue = &g_rpq, .threads = &g_rpq_threads, .lock = rp_lock_jobs, .unlock = rp_unlock_jobs,
    .active = rp_active_cpus, .start = rp_start_compile_worker,
-   .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant, .pipeline = rp_pipeline_fields,
+   .allocate = rp_allocate_job, .allocate_variant = rp_allocate_variant,
    .log = logf_, .free = rp_free_job,
-   .variant = rp_variant_fields, .notify = rp_notify_compiled,
-   .lock_refs = rp_lock_refs, .unlock_refs = rp_unlock_refs,
+   .variant = rp_variant_fields,
 };
 
 static const struct pectin_lifetime_ops rp_lifetime_ops = {
-   .jobs = &rp_pipeline_jobs, .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry,
+   .jobs = &rp_pipeline_jobs, .registry_lock = &g_rp_share_lock, .registry = &g_rp_share,
    .retire = rp_retire_variant,
 };
 

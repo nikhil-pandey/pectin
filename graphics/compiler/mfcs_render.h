@@ -145,15 +145,6 @@ _Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pecti
  * null. Cancellation detaches the whole queue before locking any pipeline.
  * The registry lock protects next and key. Read other published fields
  * under the corresponding pipeline lock. */
-struct pectin_pipeline_fields {
-   struct mfrp_pipeline **next;
-   struct pectin_pipeline_key *key;
-   int *translation;
-   struct rp_variant **variants;
-   uint32_t *count;
-   const char *name;
-   char *error;
-};
 struct pectin_variant_fields {
    struct rp_variant **next;
    const struct rp_key *key;
@@ -165,12 +156,6 @@ struct pectin_variant_fields {
 _Static_assert(sizeof(int) == 4 && _Alignof(int) == 4 &&
                sizeof(enum rp_variant_state) == 4 && _Alignof(enum rp_variant_state) == 4 &&
                RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2, "pipeline states");
-_Static_assert(sizeof(struct pectin_pipeline_fields) == 56 && _Alignof(struct pectin_pipeline_fields) == 8 &&
-               offsetof(struct pectin_pipeline_fields, next) == 0 && offsetof(struct pectin_pipeline_fields, key) == 8 &&
-               offsetof(struct pectin_pipeline_fields, translation) == 16 &&
-               offsetof(struct pectin_pipeline_fields, variants) == 24 &&
-               offsetof(struct pectin_pipeline_fields, count) == 32 && offsetof(struct pectin_pipeline_fields, name) == 40 &&
-               offsetof(struct pectin_pipeline_fields, error) == 48, "pipeline fields");
 _Static_assert(sizeof(struct pectin_variant_fields) == 48 && _Alignof(struct pectin_variant_fields) == 8 &&
                offsetof(struct pectin_variant_fields, next) == 0 && offsetof(struct pectin_variant_fields, key) == 8 &&
                offsetof(struct pectin_variant_fields, state) == 16 && offsetof(struct pectin_variant_fields, ok) == 24 &&
@@ -185,26 +170,19 @@ struct pectin_pipeline_jobs {
    bool (*start)(void);
    struct rp_job *(*allocate)(struct mfrp_pipeline *);
    struct rp_variant *(*allocate_variant)(const struct rp_key *, uint8_t);
-   struct pectin_pipeline_fields (*pipeline)(struct mfrp_pipeline *);
    void (*log)(const char *, ...);
    void (*free)(struct rp_job *);
    struct pectin_variant_fields (*variant)(struct rp_variant *);
-   void (*notify)(struct mfrp_pipeline *);
-   struct pectin_pipeline_refs *(*lock_refs)(struct mfrp_pipeline *, uint8_t *translation);
-   void (*unlock_refs)(struct mfrp_pipeline *);
 };
-_Static_assert(sizeof(struct pectin_pipeline_jobs) == 120 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
+_Static_assert(sizeof(struct pectin_pipeline_jobs) == 88 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
                offsetof(struct pectin_pipeline_jobs, queue) == 0 && offsetof(struct pectin_pipeline_jobs, threads) == 8 &&
                offsetof(struct pectin_pipeline_jobs, lock) == 16 && offsetof(struct pectin_pipeline_jobs, unlock) == 24 &&
                offsetof(struct pectin_pipeline_jobs, active) == 32 &&
                offsetof(struct pectin_pipeline_jobs, start) == 40 && offsetof(struct pectin_pipeline_jobs, allocate) == 48 &&
                offsetof(struct pectin_pipeline_jobs, allocate_variant) == 56 &&
-               offsetof(struct pectin_pipeline_jobs, pipeline) == 64 &&
-               offsetof(struct pectin_pipeline_jobs, log) == 72 && offsetof(struct pectin_pipeline_jobs, free) == 80 &&
-               offsetof(struct pectin_pipeline_jobs, variant) == 88 &&
-               offsetof(struct pectin_pipeline_jobs, notify) == 96 &&
-               offsetof(struct pectin_pipeline_jobs, lock_refs) == 104 &&
-               offsetof(struct pectin_pipeline_jobs, unlock_refs) == 112, "pectin_pipeline_jobs");
+               offsetof(struct pectin_pipeline_jobs, log) == 64 &&
+               offsetof(struct pectin_pipeline_jobs, free) == 72 &&
+               offsetof(struct pectin_pipeline_jobs, variant) == 80, "pectin_pipeline_jobs");
 
 /* The pipeline lock lends the reference counts exclusively through unlock.
  * The registry pins its list and immutable keys. Lock the device only after
@@ -220,14 +198,14 @@ _Static_assert(sizeof(struct pectin_retired_variant) == 24 && _Alignof(struct pe
                offsetof(struct pectin_retired_variant, pipeline) == 16, "retired variant");
 struct pectin_lifetime_ops {
    const struct pectin_pipeline_jobs *jobs;
-   struct mfrp_pipeline **(*lock_registry)(void);
-   void (*unlock_registry)(void);
+   void *registry_lock;
+   struct mfrp_pipeline **registry;
    struct pectin_retired_variant (*retire)(struct rp_variant *);
 };
 _Static_assert(sizeof(struct pectin_lifetime_ops) == 32 && _Alignof(struct pectin_lifetime_ops) == 8 &&
                offsetof(struct pectin_lifetime_ops, jobs) == 0 &&
-               offsetof(struct pectin_lifetime_ops, lock_registry) == 8 &&
-               offsetof(struct pectin_lifetime_ops, unlock_registry) == 16 &&
+               offsetof(struct pectin_lifetime_ops, registry_lock) == 8 &&
+               offsetof(struct pectin_lifetime_ops, registry) == 16 &&
                offsetof(struct pectin_lifetime_ops, retire) == 24, "pectin_lifetime_ops");
 
 _Static_assert(MFRP_MAX_ATTRS == 16 && MFRP_MAX_RTS == 8, "pipeline key limits");

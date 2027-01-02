@@ -208,7 +208,7 @@ impl Context<'_> {
                         VertexStep::DropVertex => vertex.stages.discard_vertex(),
                         VertexStep::ReportMismatch => (jobs.log)(
                             c"mfrp: %s variant #%u: FS inputs differ from the predicted ones, VS compiled again".as_ptr(),
-                            (jobs.pipeline)(self.pipeline).name,
+                            (*self.pipeline.cast::<super::PipelineStorage>()).prefix.name.as_ptr(),
                             *(jobs.variant)(entry).serial,
                         ),
                         VertexStep::DropCoordinate => vertex.stages.discard_coordinate(),
@@ -251,8 +251,15 @@ impl Context<'_> {
         // SAFETY: The retained pipeline's name and the entry's serial
         // stay immutable. Only this thread writes the 256-byte diagnostic
         // before publication. Lowering has already terminated any error.
-        let (name, fields) =
-            unsafe { ((jobs.pipeline)(self.pipeline).name, (jobs.variant)(entry)) };
+        let (name, fields) = unsafe {
+            (
+                (*self.pipeline.cast::<super::PipelineStorage>())
+                    .prefix
+                    .name
+                    .as_ptr(),
+                (jobs.variant)(entry),
+            )
+        };
         let error = fields.error;
         // SAFETY: Each message consumes terminated names. Counts are
         // unsigned int and millisecond values are unsigned long long.
