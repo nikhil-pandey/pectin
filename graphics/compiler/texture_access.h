@@ -17,7 +17,6 @@ _Static_assert(sizeof(struct pectin_texture_view) == 24 && _Alignof(struct pecti
 
 bool pectin_raster_reads(struct pectin_texture_view, const uint32_t *groups,
                          const uint32_t *local, const uint32_t *threads);
-struct compute_fetches pectin_record_fetch(struct compute_fetches, uint32_t slot, bool constant_zero);
 bool pectin_base_copy(struct compute_fetches, uint32_t slot, struct pectin_texture_view,
                       const uint32_t *textures, const uint32_t *buffers);
 
@@ -32,12 +31,6 @@ prefer_raster_reads(const struct mfcs_texture *src, const uint32_t groups[3],
                     const uint32_t local[3], const uint32_t *threads)
 {
    return pectin_raster_reads(texture_view(src), groups, local, threads);
-}
-
-static inline void
-record_fetch(struct compute_fetches *uses, unsigned slot, bool constant_zero)
-{
-   *uses = pectin_record_fetch(*uses, slot, constant_zero);
 }
 
 static inline bool

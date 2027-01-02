@@ -9,6 +9,9 @@ pub(crate) mod targets;
 #[cfg(not(feature = "comparison"))]
 pub(crate) mod window;
 
+pub(crate) use crate::texture::access::TEX_2D_MS;
+pub use crate::texture::access::Texture;
+use crate::texture::access::{MAX_LEVELS, TEX_3D};
 use crate::texture::format::{self, Native};
 use core::mem::offset_of;
 
@@ -17,7 +20,6 @@ const DEPTH32: u32 = 252;
 const STENCIL8: u32 = 253;
 const DEPTH32_STENCIL8: u32 = 260;
 const MAX_LAYERS: u32 = 256;
-const MAX_LEVELS: usize = 15;
 
 // The native comparison supplies synthetic dimensions. Production queries
 // the same V3D format and geometry code as the job encoder.
@@ -418,31 +420,6 @@ pub(crate) trait Formats {
 
 #[cfg(not(feature = "comparison"))]
 const TEX_2D: u8 = 0;
-const TEX_3D: u8 = 4;
-pub(crate) const TEX_2D_MS: u8 = 6;
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Texture {
-    pub(crate) handle: u32,
-    pub(crate) va: u32,
-    pub(crate) offset: u32,
-    pub(crate) width: u32,
-    pub(crate) height: u32,
-    pub(crate) pitch: u32,
-    pub(crate) pixel_format: u32,
-    pub(crate) swizzle: u32,
-    pub(crate) kind: u8,
-    pub(crate) layers: u32,
-    pub(crate) levels: u32,
-    pub(crate) level_offset: [u32; MAX_LEVELS],
-    pub(crate) level_pitch: [u32; MAX_LEVELS],
-    pub(crate) generation: u64,
-    pub(crate) gpu_clean: u8,
-    pub(crate) no_post_sync: u8,
-    pub(crate) owned_bo: u8,
-    pub(crate) surface_id: u32,
-}
 
 impl Texture {
     // rp_predict_key supplies a zeroed 2D binding. A single row also

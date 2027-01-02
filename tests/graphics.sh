@@ -24,6 +24,7 @@ done
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:comparison //crates/graphics-air:stitch_checker //crates/graphics-compiler:comparison \
+        //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:comparison //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
         //crates/graphics-v3d:prepared_test
@@ -49,9 +50,7 @@ xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_st
     "${metal_comparison[@]}" bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
     -o draw_grid_rust
 ./draw_grid_rust
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
-    -Wl,-dead_strip "$compiler_comparison" -o texture_access
-./texture_access
+bazel-bin/crates/graphics-compiler/texture_access
 ROOT="$root/graphics"
 OUT="$out"
 SDK="$(xcrun --sdk macosx --show-sdk-path)"

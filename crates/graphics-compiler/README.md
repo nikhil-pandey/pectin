@@ -42,6 +42,8 @@ The [resource scan](src/coarsen_ffi/analysis.rs) reads Mesa opcodes and intrinsi
 [classifier](src/compiler.rs) selects source one for an SSBO store and source zero for buffer reads,
 atomics and image stores. The [shared cursor](native/resource_pass.h) projects a constant only when requested.
 A dynamic buffer index marks every buffer. Only sampling instructions read the sampler index.
+The [texture access workload](src/texture/access/tests.rs) covers aliasing through active bindings, fetch
+order and sparse dispatch thresholds using the [same selection rules](src/texture/access.rs) as the compiler.
 A query-only texture contributes dimensions to the parameter block.
 Only storage textures need byte spans. Each [texture scan](src/tmu_ffi.rs) starts with a fresh copy of
 the read-only shader cursor. [Workgroup analysis](src/coarsen_ffi.rs) collects sites and use links before

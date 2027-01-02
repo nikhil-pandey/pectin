@@ -14,23 +14,6 @@ cc_library(
     visibility = ["//tests/graphics:__subpackages__"],
 )
 
-cc_test(
-    name = "texture_access",
-    size = "small",
-    srcs = [
-        "test_texture_access.c",
-        "//graphics/compiler:mfcs.h",
-        "//graphics/compiler:mfcs_dispatch.h",
-        "//graphics/compiler:texture_access.h",
-    ],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/graphics-compiler:__pkg__"],
-    deps = [
-        ":compiler_link",
-        "//crates/graphics-compiler:comparison",
-    ],
-)
-
 cc_library(
     name = "device_headers",
     testonly = True,

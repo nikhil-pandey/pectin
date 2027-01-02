@@ -9,6 +9,7 @@ use crate::pass::Texture;
 use crate::pass_ffi::Buffer;
 use crate::texture::{
     INLINE, Key, SLOTS,
+    access::selected_handles,
     tmu::{self, Binding, Stage, TextureFields, Unit, Usage},
 };
 use crate::texture_ffi::selected_texture;
@@ -177,17 +178,11 @@ impl ComputeResources {
             })
             .ok_or(unit.texture)?;
         let base_only = || {
-            let textures = core::array::from_fn(|i| {
-                if active & (1 << i) == 0 {
-                    return 0;
-                }
+            let textures = selected_handles(active, |i| {
                 // SAFETY: Only active texture handles are initialized.
                 unsafe { (*textures[i].as_ptr()).handle }
             });
-            let buffers = core::array::from_fn(|i| {
-                if self.written & (1 << i) == 0 {
-                    return 0;
-                }
+            let buffers = selected_handles(self.written, |i| {
                 // SAFETY: Only the handle of a written buffer is needed.
                 unsafe { (*(*self.buffers)[i].as_ptr()).handle }
             });
@@ -209,17 +204,6 @@ impl ComputeResources {
         let format = binding.format().ok_or(unit.texture)?;
         Ok((texture, binding, format))
     }
-}
-
-// SAFETY: Unique value-only implementation of pectin_record_fetch.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_record_fetch(
-    uses: tmu::Fetches,
-    slot: u32,
-    constant_zero: bool,
-) -> tmu::Fetches {
-    uses.record(slot, constant_zero)
 }
 
 /// # Safety

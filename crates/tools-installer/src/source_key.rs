@@ -131,6 +131,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-compiler/src/compiler_ffi/comparison.rs",
     "crates/graphics-compiler/src/pass_ffi/comparison.rs",
     "crates/graphics-compiler/src/shadow_ffi/comparison.rs",
+    "crates/graphics-compiler/src/texture/access/tests.rs",
     "crates/graphics-compositor/comparison/mod.rs",
     "crates/graphics-compositor/comparison/stage_ffi.rs",
     "crates/graphics-compositor/src/batch/tests.rs",

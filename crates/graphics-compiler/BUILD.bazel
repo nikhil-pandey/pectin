@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 config_setting(
     name = "metal",
@@ -87,6 +87,7 @@ COMPILER_SRCS = [
     "src/shadow_ffi/transfer.rs",
     "src/specialization.rs",
     "src/texture.rs",
+    "src/texture/access.rs",
     "src/texture/format.rs",
     "src/texture/format/read.rs",
     "src/texture/format/write.rs",
@@ -143,14 +144,25 @@ rust_static_library(
     ],
 )
 
+rust_test(
+    name = "texture_access",
+    size = "small",
+    srcs = [
+        "src/texture/access.rs",
+        "src/texture/access/tests.rs",
+    ],
+    crate_root = "src/texture/access.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":comparison"],
+    targets = [":graphics-compiler", ":comparison", ":texture_access"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":comparison"],
+    targets = [":graphics-compiler", ":comparison", ":texture_access"],
 )
 
 test_suite(
@@ -158,7 +170,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/graphics:texture_access",
+        ":texture_access",
         "//tests/graphics/dispatch:parity",
         "//tests/graphics/pass:parity",
         "//tests/graphics/render:parity",

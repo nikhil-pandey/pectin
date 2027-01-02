@@ -13,7 +13,8 @@ const ONE_D: u8 = 1;
 pub(crate) const THREE_D: u8 = 3;
 const CUBE: u8 = 4;
 
-pub const SLOTS: usize = 16;
+pub(crate) mod access;
+pub use access::SLOTS;
 pub(crate) const INLINE: usize = 8;
 const LOD_TOP: u16 = 0xfff;
 const IDENTITY: u32 = 0x0504_0302;
