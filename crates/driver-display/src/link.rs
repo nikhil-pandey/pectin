@@ -2,6 +2,7 @@
 //! BCM2712 modesetting calculations for both HDMI ports. The native driver stages
 //! the images together before changing any registers or shared clocks.
 
+pub mod apertures;
 pub mod clocks;
 pub mod completion;
 pub mod drive;

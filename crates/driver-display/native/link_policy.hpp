@@ -86,6 +86,23 @@ struct SinkState {
 };
 static_assert(sizeof(SinkState) == 3 && alignof(SinkState) == 1);
 static_assert(offsetof(SinkState, clear) == 1 && offsetof(SinkState, completed) == 2);
+struct Window {
+    void *region;
+    uint64_t base;
+    uint32_t bytes;
+};
+struct Apertures {
+    Window shared[3], ports[2][7];
+    bool (*valid)(const void *) noexcept;
+    bool (*map)(void *, const IoPages *, uint32_t) noexcept;
+    uint32_t (*chip_id)() noexcept;
+};
+static_assert(sizeof(Window) == 24 && alignof(Window) == 8);
+static_assert(offsetof(Window, region) == 0 && offsetof(Window, base) == 8 && offsetof(Window, bytes) == 16);
+static_assert(sizeof(Apertures) == 432 && alignof(Apertures) == 8);
+static_assert(offsetof(Apertures, shared) == 0 && offsetof(Apertures, ports) == 72);
+static_assert(offsetof(Apertures, valid) == 408 && offsetof(Apertures, map) == 416);
+static_assert(offsetof(Apertures, chip_id) == 424);
 struct Phy {
     const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs, *controller;
     bool (*valid)(const void *) noexcept;
@@ -110,6 +127,7 @@ struct Port {
 struct Engine {
     Port ports[2];
     uint8_t setup, chip;
+    bool ready[2];
 };
 struct Output {
     const Phy *io;
@@ -122,6 +140,7 @@ static_assert(sizeof(Port) == 8 && alignof(Port) == 4);
 static_assert(offsetof(Port, rate) == 0 && offsetof(Port, sink) == 4 && offsetof(Port, firmware) == 7);
 static_assert(sizeof(Engine) == 20 && alignof(Engine) == 4);
 static_assert(offsetof(Engine, ports) == 0 && offsetof(Engine, setup) == 16 && offsetof(Engine, chip) == 17);
+static_assert(offsetof(Engine, ready) == 18);
 static_assert(sizeof(Output) == 32 && alignof(Output) == 8);
 static_assert(offsetof(Output, io) == 0 && offsetof(Output, target) == 8);
 static_assert(offsetof(Output, values) == 16 && offsetof(Output, result) == 24);
@@ -157,6 +176,8 @@ bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noe
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
 // Borrow the initialized engine exclusively while holding the shared HDMI
 // lock. Both inactive HVS lists remain separate from every active list.
+// A null port requests just the silicon query and shared windows.
+bool pectin_display_acquire(display_link::Engine*, const display_link::Apertures*, const uint32_t *port) noexcept;
 bool pectin_display_stop(display_link::Engine*, const display_link::Phy*, uint32_t port) noexcept;
 bool pectin_display_drive(display_link::Engine*, uint32_t primary, const mbox::property::Channel*,
                           display_link::Rates, display_link::Output*, display_link::Output*) noexcept;

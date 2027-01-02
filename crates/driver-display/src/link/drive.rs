@@ -56,6 +56,7 @@ pub struct Engine {
     pub ports: [Port; 2],
     pub setup: Setup,
     pub chip: u8,
+    pub ready: [bool; 2],
 }
 
 #[repr(C)]

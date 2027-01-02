@@ -220,7 +220,6 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/board_timing.hpp",
     "//:drivers/display/bus_contract.hpp",
     "//:drivers/display/core_positions.hpp",
-    "//:drivers/display/display_apertures.hpp",
     "//:drivers/display/display_hotplug.hpp",
     "//:drivers/display/display_session.hpp",
     "//:drivers/display/hdmi_clock_bcm2712.hpp",

@@ -4,7 +4,7 @@
 #include "vma2_kpi.hpp"
 #include "hdmi_access.hpp"
 #include "io_sync.hpp"
-#include "display_apertures.hpp"
+#include "bcm2712_resources.hpp"
 #include "board_mode.hpp"
 #include "bus_contract.hpp"
 #include "hvs_plane.hpp"
@@ -16,10 +16,41 @@
 namespace pectin::hdmi_kms::native {
 
 // Both ports share a lock. A missing firmware rate does not mean the port is idle.
-static constinit DisplayApertures<MmioRegion> regions{};
+struct PortRegions {
+    MmioRegion pixelvalve, hdmi, dvp, phy, rm, packet, csc;
+};
+static constinit MmioRegion hvs{}, hd{}, controller{};
+static constinit PortRegions ports[2]{};
 static constinit display_link::Engine engine{};
 
 namespace device = bcm2712_resources;
+
+static constexpr display_link::Window window(MmioRegion& region, device::Interval range) noexcept {
+    return {&region, range.base, range.size};
+}
+
+static bool valid(const void *region) noexcept {
+    return static_cast<const MmioRegion *>(region)->valid();
+}
+
+static constexpr display_link::Apertures apertures{
+    {window(hvs, device::hvs), window(hd, device::hd), window(controller, device::dvp_controller)},
+    {
+        {window(ports[0].pixelvalve, device::pixelvalve0),
+         window(ports[0].hdmi, device::hdmi0.hdmi), window(ports[0].dvp, device::hdmi0.dvp),
+         window(ports[0].phy, device::hdmi0.phy), window(ports[0].rm, device::hdmi0.rm),
+         window(ports[0].packet, device::hdmi0.packet), window(ports[0].csc, device::hdmi0.csc)},
+        {window(ports[1].pixelvalve, device::pixelvalve1),
+         window(ports[1].hdmi, device::hdmi1.hdmi), window(ports[1].dvp, device::hdmi1.dvp),
+         window(ports[1].phy, device::hdmi1.phy), window(ports[1].rm, device::hdmi1.rm),
+         window(ports[1].packet, device::hdmi1.packet), window(ports[1].csc, device::hdmi1.csc)},
+    },
+    valid,
+    [](void *region, const IoPages *pages, uint32_t bytes) noexcept {
+        return static_cast<MmioRegion *>(region)->map_pages(*pages, bytes);
+    },
+    []() noexcept { return hvs.rd32(0); },
+};
 
 static_assert(device::hdmi0.reset_selector == 1 && device::hdmi1.reset_selector == 2);
 static_assert(device::dvp_controller.size == 0x10 && device::hvs.size == 0x1a000);
@@ -76,16 +107,12 @@ static void report(uint32_t port, const mbox::EdidTiming *timing, uint8_t chip,
 }
 
 static display_link::Phy port_io(uint32_t port, MmioRegion& ddc) noexcept {
-    const auto& local = regions.local(port);
-    const auto& shared = regions.shared();
+    const auto& local = ports[port];
     bus_contract::Resource bus{};
     (void)bus_contract::lookup(port, bus);
     return {
         &local.phy, &local.rm, &local.hdmi, &local.dvp, &local.pixelvalve, &local.csc,
-        &shared.hd, &local.packet, &shared.hvs, &shared.dvp_controller,
-        [](const void *region) noexcept {
-            return static_cast<const MmioRegion *>(region)->valid();
-        },
+        &hd, &local.packet, &hvs, &controller, valid,
         [](const void *region, uint32_t offset, uint32_t value) noexcept {
             static_cast<const MmioRegion *>(region)->wr32(offset, value);
         },

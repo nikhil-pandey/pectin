@@ -46,25 +46,15 @@ public:
     Session& bank() noexcept { return *this; }
 
     bool query(bool enable) const noexcept {
-        if (!lock || !enable) return false;
-        if (!engine.chip) {
-            auto& hvs = regions.shared().hvs;
-            constexpr auto range = bcm2712_resources::hvs;
-            if (!hvs.valid() && (!hvs.map(range.base, range.size) || !hvs.valid()))
-                return false;
-            engine.chip = static_cast<uint8_t>(hvs.rd32(0));
-        }
-        return (engine.chip == 0x53 || engine.chip == 0x54) &&
-               regions.acquire_shared(DisplaySilicon::bcm2712);
+        return lock && enable && pectin_display_acquire(&engine, &apertures, nullptr);
     }
 
     bool request(bool enable, uint32_t port) const noexcept {
-        return port < 2 && query(enable) &&
-               regions.acquire(DisplaySilicon::bcm2712, port);
+        return lock && enable && pectin_display_acquire(&engine, &apertures, &port);
     }
 
     bool stop(uint32_t port) const noexcept {
-        if (!regions.ready(port)) return false;
+        if (port >= 2 || !engine.ready[port]) return false;
         MmioRegion ddc{};
         const auto io = port_io(port, ddc);
         return pectin_display_stop(&engine, &io, port);
@@ -86,7 +76,7 @@ public:
 
         if (before_program) before_program();
         MmioRegion ddc{};
-        const bool ready = regions.ready(port);
+        const bool ready = engine.ready[port];
         const auto io = ready ? port_io(port, ddc) : display_link::Phy{};
         display_link::Output output{ready ? &io : nullptr, &target, &values, &out};
         return pectin_display_drive(&engine, port, mailbox, plan, &output, nullptr);

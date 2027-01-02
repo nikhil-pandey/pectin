@@ -159,7 +159,8 @@ int kpi_PE_parse_boot_argn(const char *key, void *out, int length) {
     return 1;
 }
 
-bool MmioRegion::map(uint64_t address, size_t length) noexcept {
+bool MmioRegion::map_pages(const IoPages& pages, size_t length) noexcept {
+    const uint64_t address = pages.start + pages.displacement;
     assert(engine.held && !trace.callbacks && !trace.accesses);
     if (address == deny) {
         ++trace.denials;

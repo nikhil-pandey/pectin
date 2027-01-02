@@ -13,7 +13,7 @@ struct MmioRegion {
     uint64_t base{};
     size_t bytes{};
     bool valid() const noexcept { return bytes != 0; }
-    bool map(uint64_t address, size_t length) noexcept;
+    bool map_pages(const IoPages& pages, size_t length) noexcept;
     uint32_t rd32(uint32_t offset) const noexcept;
     void wr32(uint32_t offset, uint32_t value) const noexcept;
 };

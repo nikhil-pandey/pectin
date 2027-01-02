@@ -85,6 +85,12 @@ the PHY and rate manager. Rust checks the register windows, calibration span, re
 destinations and 17,003 µs delay budget at compile time. The
 [mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
 
+[Register acquisition](src/link/apertures.rs) follows `drivers/display/display_apertures.hpp` and
+`display_session.hpp` at `8d93c49b`. It identifies the silicon from HVS before acquiring the three shared
+and seven per-port windows in order. Each successful map must expose a valid region. Failed requests keep
+previous mappings available for a retry. The adapter supplies the board's addresses and uses the shared
+[16 KiB page calculation](../kernel-io-pages/src/lib.rs) before the native mapping call.
+
 At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
 writes intact. On success Rust clears bit zero, waits 3 µs, then sets the bit using the same register snapshot.
 It opens the gates 17 ms apart. The adapter performs every volatile access, barrier and wait under the HDMI lock.

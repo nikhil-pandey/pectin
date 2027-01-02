@@ -24,6 +24,7 @@ DISPLAY_SRCS = [
     "src/hotplug/watch.rs",
     "src/lib.rs",
     "src/link.rs",
+    "src/link/apertures.rs",
     "src/link/clocks.rs",
     "src/link/completion.rs",
     "src/link/drive.rs",

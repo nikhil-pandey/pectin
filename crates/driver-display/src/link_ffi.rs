@@ -6,6 +6,7 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::ddc;
+use crate::link::apertures::Mapper;
 use crate::link::clocks::{self, Peer};
 use crate::link::completion::{self, ModeSetResult, Waits};
 use crate::link::drive::{Engine, Output, Port, Target, Values};
@@ -18,6 +19,51 @@ use crate::link::{phy, pipeline};
 use crate::modes::Timing;
 use pectin_kernel_io_pages::IoPages;
 use pectin_platform_mailbox_channel::Channel as Mailbox;
+
+#[repr(C)]
+pub struct Window {
+    region: *mut c_void,
+    base: u64,
+    bytes: u32,
+}
+
+#[repr(C)]
+pub struct Apertures {
+    shared: [Window; 3],
+    ports: [[Window; 7]; 2],
+    valid: unsafe extern "C" fn(*const c_void) -> bool,
+    map: unsafe extern "C" fn(*mut c_void, &IoPages, u32) -> bool,
+    chip_id: unsafe extern "C" fn() -> u32,
+}
+
+impl Mapper for Apertures {
+    type Window = Window;
+
+    fn shared(&self) -> &[Window; 3] {
+        &self.shared
+    }
+
+    fn ports(&self) -> &[[Window; 7]; 2] {
+        &self.ports
+    }
+
+    fn valid(&self, window: &Window) -> bool {
+        // SAFETY: The native adapter retains each mapping object for boot.
+        unsafe { (self.valid)(window.region) }
+    }
+
+    fn map(&self, window: &Window) -> bool {
+        let pages = IoPages::covering(window.base, window.bytes as usize, 16383);
+        // SAFETY: The lock protects the empty mapping. Each checked physical
+        // interval belongs to the corresponding native register bank.
+        unsafe { (self.map)(window.region, &pages, window.bytes) }
+    }
+
+    fn chip_id(&self) -> u32 {
+        // SAFETY: The caller just validated HVS before reading register zero.
+        unsafe { (self.chip_id)() }
+    }
+}
 
 #[repr(C)]
 pub struct Phy {
@@ -48,6 +94,17 @@ pub struct Phy {
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
+    assert!(size_of::<Window>() == 24 && align_of::<Window>() == 8);
+    assert!(
+        offset_of!(Window, region) == 0
+            && offset_of!(Window, base) == 8
+            && offset_of!(Window, bytes) == 16
+    );
+    assert!(size_of::<Apertures>() == 432 && align_of::<Apertures>() == 8);
+    assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
+    assert!(offset_of!(Apertures, valid) == 408 && offset_of!(Apertures, map) == 416);
+    assert!(offset_of!(Apertures, chip_id) == 424);
+    assert!(offset_of!(Engine, ready) == 18);
     assert!(size_of::<Phy>() == 176 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
     assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
@@ -321,6 +378,23 @@ impl completion::Bus for Phy {
         // SAFETY: The native logger reads these initialized snapshots
         // synchronously and retains neither pointer.
         unsafe { (self.report)(port, timing, chip, out, high, acknowledged) }
+    }
+}
+
+/// # Safety
+/// Supply the exclusive initialized engine and immutable register table for
+/// this boot. Hold the HDMI lock through all synchronous, non-throwing calls.
+/// Pass an immutable port number or null to acquire only shared windows.
+// SAFETY: The native adapter retains the region objects and all callbacks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_display_acquire(
+    engine: &mut Engine,
+    io: &Apertures,
+    port: Option<&u32>,
+) -> bool {
+    match port {
+        None => engine.supported(io),
+        Some(&port) => engine.request(io, port),
     }
 }
 
