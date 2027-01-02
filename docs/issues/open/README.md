@@ -15,6 +15,7 @@ establish or rule out the problem. The revision identifies where the behavior wa
 | P082 | [Rust warns that the x18 reservation flag will stop working](082-reserved-register.md) | Toolchain | `a3ce293` | Confirmed | Host only |
 | P132 | [Power-button mode can read the default before parsing](132-button-mode-order.md) | Power | `8b9bac3b` | Inspected | Pending |
 | P133 | [HDMI probe and mode change may share a DDC controller](133-hdmi-ddc-ownership.md) | Display | `ab472389` | Inspected | Pending |
+| P134 | [A hot-plug reset may overlap desktop placement](134-desktop-placement.md) | Display | `143a8a5f` | Inspected | Pending |
 
 ## Inherited from C
 
