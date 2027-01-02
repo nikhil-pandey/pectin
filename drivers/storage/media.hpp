@@ -1,8 +1,6 @@
 #pragma once
 #include "vma2_kpi.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-storage/native/storage.hpp"
-#endif
 
 namespace pectin::storage {
 
@@ -19,29 +17,19 @@ struct BlockService {
     static uint32_t capacities(void *self, uint64_t *sizes, uint32_t count) noexcept {
         if (!sizes || !count) return 0;
         const auto disk = Describe(self);
-#ifdef PECTIN_CPP_REFERENCE
-        if (!disk.attached) return 0;
-        sizes[0] = disk.blocks * disk.sector;
-#else
         const auto result = pectin_storage_geometry(disk.blocks, disk.sector, disk.attached, Query::Capacity);
         if (!result.valid) return 0;
         sizes[0] = result.value;
-#endif
         return 1;
     }
 
     static IOReturn geometry(void *self, uint64_t *out, bool last) noexcept {
         if (!out) return kIOReturnBadArgument;
         const auto disk = Describe(self);
-#ifdef PECTIN_CPP_REFERENCE
-        if (!disk.attached || (last && !disk.blocks)) return kIOReturnBadArgument;
-        *out = last ? disk.blocks - 1 : disk.sector;
-#else
         const auto query = last ? Query::LastBlock : Query::Sector;
         const auto result = pectin_storage_geometry(disk.blocks, disk.sector, disk.attached, query);
         if (!result.valid) return kIOReturnBadArgument;
         *out = result.value;
-#endif
         return kIOReturnSuccess;
     }
 

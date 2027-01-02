@@ -1,5 +1,5 @@
 #pragma once
-#include <stdint.h>
+#include "../../driver-storage/native/storage.hpp"
 
 namespace pectin::sdhci::bus {
 struct Card;
@@ -7,7 +7,20 @@ struct Card;
 
 namespace pectin::sdhci::card {
 
+constexpr unsigned sector = 512, prefixBlocks = 34, backupBlocks = 33;
+constexpr unsigned programmedBytes = 64 * 1024, dmaBytes = 512 * 1024;
 static_assert(sector == 512 && prefixBlocks == 34 && backupBlocks == 33);
+static_assert((prefixBlocks + backupBlocks) * sector <= programmedBytes);
+
+struct Capacity {
+    unsigned bytes;
+    constexpr unsigned blocks() const noexcept { return bytes / sector; }
+};
+
+// Keep the controller limits paired with the shared block transfer cases.
+static_assert(Capacity{dmaBytes}.blocks() == 1024 && Capacity{programmedBytes}.blocks() == 128);
+
+enum class Repair : uint32_t { None, Refused, Failed, Written };
 static_assert(sizeof(Repair) == 4 && alignof(Repair) == 4);
 static_assert(unsigned(Repair::None) == 0 && unsigned(Repair::Refused) == 1);
 static_assert(unsigned(Repair::Failed) == 2 && unsigned(Repair::Written) == 3);

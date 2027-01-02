@@ -75,7 +75,6 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
-        "//tests/drivers:partition_cpp",
         "//tests/drivers:sdhci_cpp",
         "//tests/drivers:sdhci_rust",
     ],

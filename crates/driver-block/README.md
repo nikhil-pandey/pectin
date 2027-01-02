@@ -11,12 +11,11 @@ The segment walker lends its 128 slots to ADMA2 only while a direct transfer is 
 returns before a failed transfer starts a buffered retry. The native adapter keeps the I/O mapping and
 slot lock through both attempts.
 
-The request alignment rules retain the Project Malum credit in [block.rs](src/block.rs). The original C++ paths
-remain in [drivers/storage](../../drivers/storage/) for upstream comparisons.
+The request alignment rules retain the Project Malum credit in [block.rs](src/block.rs).
 
-The [command, copy failure and transfer capacity cases](src/block/tests.rs) run directly against this library.
-The C++ workloads stay in [block_host_test.cpp](../../tests/drivers/block_host_test.cpp) and
-[partition_host_test.cpp](../../tests/drivers/partition_host_test.cpp).
+The [command, copy failure, transfer capacity, alignment and geometry cases](src/block/tests.rs) run directly
+against this library. The [GPT cases](src/gpt/tests.rs) use an independent bitwise CRC to prepare media and
+check repaired headers. See `tests/drivers/{block,partition}_host_test.cpp` at `3248f95e` for the original fixtures.
 
 Run `bazelisk test //crates/driver-storage:tests //crates/driver-sdhci:tests //crates/driver-nvme:tests`
 for the shared block cases, GPT checks and driver fixtures.

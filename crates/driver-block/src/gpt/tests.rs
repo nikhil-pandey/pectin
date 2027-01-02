@@ -1,7 +1,21 @@
-//! The SD media cases in tests/drivers/partition_host_test.cpp.
+//! The SD media cases in tests/drivers/partition_host_test.cpp at 3248f95e.
 
 use super::card::{self, Card, Repair, Transfer};
 use super::prefix;
+
+// Keep the fixture's GPT checksums independent of the driver's nibble table.
+// Advance the same reflected CRC-32 one bit at a time.
+fn fixture_checksum(data: &[u8]) -> u32 {
+    let mut crc = u32::MAX;
+    for &byte in data {
+        crc ^= u32::from(byte);
+        for _ in 0..8 {
+            let polynomial = if crc & 1 != 0 { 0xedb8_8320 } else { 0 };
+            crc = (crc >> 1) ^ polynomial;
+        }
+    }
+    !crc
+}
 
 fn header(header: &mut [u8], location: u64, other: u64, table: u64) {
     header[..8].copy_from_slice(b"EFI PART");
@@ -44,7 +58,8 @@ fn snapshot() {
 
 #[test]
 fn partition_checksum() {
-    assert_eq!(super::card::checksum(b"123456789"), 0xcbf4_3926);
+    assert_eq!(fixture_checksum(b"123456789"), 0xcbf4_3926);
+    assert_eq!(card::checksum(b"123456789"), 0xcbf4_3926);
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -123,7 +138,7 @@ fn repair_case(fault: Fault, requested: bool) {
     let disk = &mut medium.disk;
     let entries = &mut disk[95 * 512..127 * 512];
     partition(entries);
-    let checksum = card::checksum(entries);
+    let checksum = fixture_checksum(entries);
     disk.copy_within(95 * 512..127 * 512, 1024);
     let backup = &mut disk[127 * 512..];
     header(backup, 127, 1, 95);
@@ -131,7 +146,7 @@ fn repair_case(fault: Fault, requested: bool) {
         backup[48..56].copy_from_slice(&95u64.to_le_bytes());
     }
     backup[88..92].copy_from_slice(&checksum.to_le_bytes());
-    let crc = card::checksum(&backup[..92]);
+    let crc = fixture_checksum(&backup[..92]);
     backup[16..20].copy_from_slice(&crc.to_le_bytes());
     match fault {
         Fault::Header => backup[16] = backup[16].wrapping_add(1),
@@ -176,6 +191,7 @@ fn repair_case(fault: Fault, requested: bool) {
     assert_eq!(primary[72..80], 2u64.to_le_bytes());
     let crc = u32::from_le_bytes(primary[16..20].try_into().unwrap());
     primary[16..20].fill(0);
+    assert_eq!(fixture_checksum(&primary[..92]), crc);
     assert_eq!(card::checksum(&primary[..92]), crc);
 }
 

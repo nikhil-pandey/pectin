@@ -285,11 +285,7 @@ fn residency_text() {
 
     for cap in 1..40 {
         let mut small = [MaybeUninit::new(b'x'); 40];
-        // SAFETY: The complete table and counters are disjoint from the
-        // exclusive output array. Each cap leaves at least one guard byte.
-        let n =
-            unsafe { pectin_dvfs_format(&table, Some(&times), small.as_mut_ptr(), cap) } as usize;
-        let cap = cap as usize;
+        let n = table.format_time(&times, &mut small[..cap]) as usize;
         assert!(n < cap);
         // SAFETY: Every byte including the untouched guard starts initialized.
         let bytes = small.map(|slot| unsafe { slot.assume_init() });

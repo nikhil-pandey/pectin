@@ -1,5 +1,5 @@
-//! Existing command and partial-completion cases from tests/drivers/block_host_test.cpp.
-use super::{buffered, issue};
+//! Command and partial-completion cases from tests/drivers/block_host_test.cpp at 3248f95e.
+use super::{Query, buffered, direct, geometry, issue};
 use core::cell::Cell;
 
 #[test]
@@ -53,12 +53,16 @@ fn failure() {
                 chunk,
                 write,
                 |offset, bytes| {
+                    assert_eq!(offset, chunk.offset);
+                    assert_eq!(bytes, chunk.bytes);
                     let i = calls.get() / 2;
                     assert_eq!(offset, i * 4096);
                     assert_eq!(bytes, if i == 3 { 5 } else { 8 } * 512);
                     action(true)
                 },
-                |chunk| {
+                |device_chunk| {
+                    assert_eq!(device_chunk.lba, chunk.lba);
+                    assert_eq!(device_chunk.blocks, chunk.blocks);
                     let i = calls.get() / 2;
                     assert_eq!(chunk.lba, 3 + i * 8);
                     assert_eq!(chunk.blocks, if i == 3 { 5 } else { 8 });
@@ -89,5 +93,43 @@ fn transfer_capacities() {
         assert!(progress.complete);
         assert_eq!(next, 16384);
         assert_eq!(progress.bytes, 8 * 1024 * 1024);
+    }
+}
+
+// request_host_test.cpp::addresses. The native fixture still exercises
+// getPhysicalSegment on whole, split, clipped and nested descriptors.
+#[test]
+fn addresses() {
+    let base = 0x4000_0000;
+    for start in base..base + 4096 {
+        for bytes in [512, 4096, 512 * 1024] {
+            let shares_line = start % 64 != 0 || (start + bytes) % 64 != 0;
+            assert_eq!(direct(start, false), !shares_line);
+        }
+        assert_eq!(direct(start, true), start % 4 == 0);
+    }
+}
+
+// media_host_test.cpp::check also checks the adapter's output pointers,
+// flags and callbacks for each combination of attached, present and cache.
+#[test]
+fn media_geometry() {
+    let sector = 4096;
+    for attached in [false, true] {
+        for blocks in [0, 0x1_0000_0001] {
+            let capacity = geometry(blocks, sector, attached, Query::Capacity);
+            let size = geometry(blocks, sector, attached, Query::Sector);
+            let last = geometry(blocks, sector, attached, Query::LastBlock);
+            assert_eq!(capacity.valid, attached);
+            assert_eq!(size.valid, attached);
+            assert_eq!(last.valid, attached && blocks != 0);
+            if attached {
+                assert_eq!(capacity.value, blocks * u64::from(sector));
+                assert_eq!(size.value, u64::from(sector));
+                if blocks != 0 {
+                    assert_eq!(last.value, 0x1_0000_0000);
+                }
+            }
+        }
     }
 }

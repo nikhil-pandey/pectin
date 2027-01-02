@@ -10,13 +10,16 @@
 #include "header_config.hpp"
 #include "vma2_kpi.hpp"
 #ifndef PECTIN_CPP_REFERENCE
-#include "sdhci/card_layout.hpp"
+#include "../../crates/driver-sdhci/native/card_layout.hpp"
 #include "sdhci_fixture.hpp"
 #endif
 
 using namespace pectin;
 
 #ifndef PECTIN_CPP_REFERENCE
+template<class T>
+static void put(uint8_t *p, T value) { memcpy(p, &value, sizeof value); }
+
 // Supply the same 34-sector prefix through the production SDHCI inspector.
 // The script processes one disk at a time and the PIO callbacks run synchronously.
 static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {

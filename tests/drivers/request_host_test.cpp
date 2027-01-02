@@ -55,19 +55,7 @@ static void walk(Buffer &buffer, Buffer &original, uint64_t start) {
     assert(!storage::segment(&buffer, offset, &length) && !length);
 }
 
-// A read may own only whole cache lines. A write may start at any address that the controllers accept.
-static void addresses() {
-    for (uint64_t start = base; start < base + 4096; ++start) {
-        for (uint64_t bytes : {512, 4096, 512 * 1024}) {
-            const bool shares_a_line = start % 64 || (start + bytes) % 64;
-            assert(storage::direct(start, false) == !shares_a_line);
-        }
-        assert(storage::direct(start, true) == (start % 4 == 0));
-    }
-}
-
 int main() {
-    addresses();
     static void *general_methods[kpi::kSlotMdGetPhysicalSegment + 1], *sub_methods[kpi::kSlotMdGetPhysicalSegment + 1];
     general_methods[kpi::kSlotMdGetPhysicalSegment] = reinterpret_cast<void *>(general);
     sub_methods[kpi::kSlotMdGetPhysicalSegment] = reinterpret_cast<void *>(sub);
@@ -90,5 +78,5 @@ int main() {
         assert(wrapped);
         wrapped = 0;
     }
-    puts("PASS segments of whole, split and clipped request buffers, and addresses for direct transfers");
+    puts("PASS segments of whole, split and clipped request buffers");
 }

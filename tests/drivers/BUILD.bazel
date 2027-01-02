@@ -761,37 +761,33 @@ cc_test(
     ],
 )
 
-[
-    cc_test(
-        name = suite + "_" + implementation,
-        size = "small",
-        srcs = [suite + "_host_test.cpp"] + headers + adapters,
-        copts = _KPI_COPTS + ["-Idrivers/storage"],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        target_compatible_with = _APPLE_SILICON if suite in ["media", "request"] else [],
-        visibility = ["//crates/driver-storage:__pkg__"] + (["//crates/driver-sdhci:__pkg__"] if suite == "partition" else []),
-        deps = ["//crates/driver-storage"] if implementation == "rust" else [],
-    )
-    for suite, headers in [
-        ("block", ["//:drivers/storage/block_io.hpp"]),
-        ("media", ["//:drivers/storage/media.hpp"] + _KPI_HEADERS),
-        (
-            "partition",
-            [
-                "//:drivers/storage/block_io.hpp",
-                "//:drivers/storage/partition_map.hpp",
-                "//:drivers/storage/sdhci/card_layout.hpp",
-            ],
-        ),
-        ("request", ["//:drivers/storage/request.hpp"] + _KPI_HEADERS),
-    ]
-    for implementation, adapters in [
-        ("cpp", []),
-        ("rust", ["//crates/driver-storage:native/storage.hpp"]),
-    ]
-    # The Rust block and partition workloads call the shared library directly.
-    if suite not in ["block", "partition"] or implementation == "cpp"
-]
+# The two native workloads exercise real IOKit method slots. Chunking,
+# address alignment and partition inspection run in driver-block:unit.
+cc_test(
+    name = "media_rust",
+    size = "small",
+    srcs = [
+        "media_host_test.cpp",
+        "//:drivers/storage/media.hpp",
+        "//crates/driver-storage:native/storage.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS + ["-Idrivers/storage"],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/driver-storage:__pkg__"],
+    deps = ["//crates/driver-storage"],
+)
+
+cc_test(
+    name = "request_segments",
+    size = "small",
+    srcs = [
+        "request_host_test.cpp",
+        "//:drivers/storage/request.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS + ["-Idrivers/storage"],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/driver-storage:__pkg__"],
+)
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
@@ -839,8 +835,6 @@ cc_test(
         (
             "rust",
             _SDHCI_FIXTURE + _SDHCI_NATIVE + [
-                "//:drivers/storage/partition_map.hpp",
-                "//:drivers/storage/sdhci/card_layout.hpp",
                 "//crates/driver-hevc:native/identity.hpp",
                 "//crates/driver-sdhci:native/card_layout.hpp",
                 "//crates/driver-sensors:native/cooling_policy.hpp",

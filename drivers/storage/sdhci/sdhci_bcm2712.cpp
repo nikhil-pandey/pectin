@@ -15,7 +15,7 @@
 #include "transfer.hpp"
 #include "bus.hpp"
 #include "command.hpp"
-#include "card_layout.hpp"
+#include "../../../crates/driver-sdhci/native/card_layout.hpp"
 #include "../../../crates/driver-sdhci/native/io.hpp"
 #include "../../../crates/driver-sdhci/native/retry.hpp"
 #include "../../../crates/driver-sdhci/native/start.hpp"

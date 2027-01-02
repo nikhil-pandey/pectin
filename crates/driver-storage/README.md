@@ -6,6 +6,12 @@ into the bounce buffer before transfer. Reads copy out after a successful transf
 includes only chunks that finish both operations. The [NVMe driver](../driver-nvme/README.md) calls the chunk
 loop directly for buffered and raw I/O. Its native mapping check still uses `pectin_storage_direct`.
 
+The [portable block cases](../driver-block/src/block/tests.rs) verify alignment and geometry directly.
+The [media fixture](../../tests/drivers/media_host_test.cpp) also checks the installed IOBlockStorageDevice
+methods, return codes and output pointers. The [request fixture](../../tests/drivers/request_host_test.cpp)
+walks whole, split and clipped descriptors through their own `getPhysicalSegment` slots, including the
+`kIOMemoryMapperNone` requirement on wrapped descriptors.
+
 ## Inspecting SD startup media
 
 [Card inspection](../driver-block/src/gpt/card.rs) owns partition classification and the optional GPT header repair.

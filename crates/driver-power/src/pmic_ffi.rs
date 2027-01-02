@@ -41,7 +41,16 @@ pub unsafe extern "C" fn pectin_pmic_sample(
     start: u64,
     report: extern "C" fn(u64, u32),
 ) {
-    let text = pmic::query(channel, buffer, |status| report(start, status));
+    sample_rails(channel, buffer, out, |status| report(start, status));
+}
+
+fn sample_rails(
+    channel: &Channel,
+    buffer: &mut [u8; 1024],
+    out: &mut [MaybeUninit<Rail>; pmic::RAILS.len()],
+    report: impl FnOnce(u32),
+) {
+    let text = pmic::query(channel, buffer, report);
     for (slot, (name, reading)) in out.iter_mut().zip(pmic::sample(text)) {
         slot.write(Rail {
             name: name.map_or(ptr::null(), CStr::as_ptr),
@@ -57,13 +66,9 @@ pub unsafe extern "C" fn pectin_pmic_sample(
 
 #[cfg(test)]
 pub(crate) fn check_sample(channel: &Channel, index: usize, expected: pmic::Reading) {
-    extern "C" fn report(_: u64, _: u32) {}
-
     let mut text = [0; 1024];
     let mut samples = [const { MaybeUninit::<Rail>::zeroed() }; 14];
-    // SAFETY: The simulated channel lives through this call. Both arrays
-    // have exclusive storage and the diagnostic callback retains nothing.
-    unsafe { pectin_pmic_sample(channel, &mut text, &mut samples, 0, report) };
+    sample_rails(channel, &mut text, &mut samples, |_| {});
     // SAFETY: Zero is valid for every field, and sampling writes complete records.
     let sample = unsafe { samples[index].assume_init_ref() };
     assert_eq!(sample.uv, expected.uv);

@@ -808,7 +808,7 @@ storage::Progress mapped_io(NvmeDriver &d, IOMemoryDescriptor *md, const BufferM
     return protocol::pectin_nvme_request({&d, &io_operations}, &buffer, block, count, maximum, write);
 }
 
-// For buffers that the drive can't use directly (storage::direct) or the kernel can't map, such as those that
+// For buffers that the drive can't use directly or the kernel can't map, such as those that
 // IOKit assembles from parts. Returns the number of blocks moved.
 [[clang::noinline]] uint64_t copy_blocks(NvmeDriver &d, IOMemoryDescriptor *buffer, uint64_t block,
                                          uint64_t nblks, bool is_write) noexcept {
@@ -1233,7 +1233,7 @@ IOReturn blk_doAsyncReadWrite(void *, IOMemoryDescriptor *buffer, uint64_t block
     bool all_ok = true;
     {
         const BufferMapping mapping(buffer);
-        if (!mapping.va || !storage::direct(mapping.va, is_write)) {
+        if (!mapping.va || !storage::pectin_storage_direct(mapping.va, is_write)) {
             done_blks = copy_blocks(d, buffer, block, nblks, is_write);
             all_ok = done_blks == nblks;
         } else {
