@@ -6,10 +6,26 @@ use super::{
     Alu, Builder, Def, Pred, Ptr, lower::Inputs, primitives::pectin_sample_inline_intrinsic_access,
 };
 use crate::coarsen::hoist;
-use crate::coarsen_ffi::hoist::ScalarOps;
+use crate::coarsen_ffi::hoist::Scalar;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::offset_of;
 use core::ptr::null_mut;
+
+#[repr(C)]
+struct Barrier {
+    _reserved: i32,
+    execution: u32,
+    memory: u32,
+    semantics: u32,
+    modes: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Barrier>() == 20 && align_of::<Barrier>() == 4);
+    assert!(offset_of!(Barrier, _reserved) == 0 && offset_of!(Barrier, execution) == 4);
+    assert!(offset_of!(Barrier, memory) == 8 && offset_of!(Barrier, semantics) == 12);
+    assert!(offset_of!(Barrier, modes) == 16);
+};
 
 #[repr(C)]
 struct SharedIndices {
@@ -62,9 +78,74 @@ unsafe extern "C" {
         unsafe extern "C" fn(Ptr, Ptr) -> Option<core::ptr::NonNull<c_void>>;
     safe static pectin_store_shared:
         for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, Def<'a>, SharedStore) -> Ptr;
-    static pectin_ib_scalars: *const c_void;
+    safe static pectin_shared_barrier: unsafe extern "C" fn(Alu<'_>, Barrier) -> Ptr;
+    safe static pectin_sample_inline_intrinsic_set_access: unsafe extern "C" fn(Ptr, u32);
     safe static pectin_sample_inline_intrinsic_format: unsafe extern "C" fn(Ptr) -> u32;
     pub(crate) safe static pectin_ib_jump: unsafe extern "C" fn(Ptr, Jump);
+}
+
+impl Inputs<'_> {
+    pub(crate) fn subpass_format(&self) -> u32 {
+        assert!(self.is_flush());
+        // SAFETY: An image store owns a generated format index.
+        unsafe { pectin_sample_inline_intrinsic_format(self.raw()) }
+    }
+
+    /// # Safety
+    /// Hold this subpass store exclusively, after any guard removal.
+    pub(crate) unsafe fn mark_coherent(&self) {
+        assert!(self.is_flush());
+        // SAFETY: The original access bits remain valid for the same store.
+        unsafe {
+            let access = pectin_sample_inline_intrinsic_access(self.raw());
+            pectin_sample_inline_intrinsic_set_access(self.raw(), access | 1);
+        }
+    }
+}
+
+impl<'a> Alu<'a> {
+    /// # Safety
+    /// Borrow the active workgroup cursor for this shader. Finish emitting
+    /// all instructions before another operation changes its position.
+    pub(crate) unsafe fn workgroup(nir: Ptr) -> Self {
+        Self {
+            nir,
+            shader: core::marker::PhantomData,
+        }
+    }
+
+    pub(crate) fn nonzero(self, value: Def<'a>) -> Def<'a> {
+        Def(self.ine_imm(value, 0).0, core::marker::PhantomData)
+    }
+
+    pub(crate) fn imageblock_store(self, sources: [Def<'a>; 5], format: u32, coherent: bool) {
+        // SAFETY: The five inputs belong to this compute shader. Mesa
+        // treats the subpass store as an image with unsigned 32-bit sources.
+        unsafe {
+            pectin_graphics_air::compiler::image_store(
+                self.nir,
+                sources.map(|x| x.0.as_ptr()),
+                9,
+                false,
+                format,
+                36,
+                coherent,
+            );
+        }
+    }
+
+    pub(crate) fn shared_barrier(self, synchronize: bool) {
+        const WORKGROUP: u32 = 4;
+        let barrier = Barrier {
+            _reserved: 0,
+            execution: if synchronize { WORKGROUP } else { 0 },
+            memory: WORKGROUP,
+            semantics: 3,   // NIR_MEMORY_ACQ_REL
+            modes: 1 << 24, // nir_var_mem_shared
+        };
+        // SAFETY: The caller holds a live compute shader at this cursor.
+        unsafe { pectin_shared_barrier(self, barrier) };
+    }
 }
 
 // A writable uint local whose storage belongs to the active compute shader.
@@ -189,7 +270,6 @@ impl<'a> Alu<'a> {
 
 pub(crate) struct Input<'a> {
     alu: Alu<'a>,
-    scalars: &'a ScalarOps<Def<'a>>,
     pub(crate) dst_size: Def<'a>,
     pub(crate) member: Def<'a>,
     pub(crate) origin: Def<'a>,
@@ -241,12 +321,11 @@ impl<'a> Input<'a> {
             alu.before(instr);
             Self {
                 alu,
-                scalars: &*pectin_ib_scalars.cast::<ScalarOps<Def<'a>>>(),
                 dst_size: store.value(1),
                 member: store.value(2),
                 origin: store.value(3),
                 lod: store.value(4),
-                format: pectin_sample_inline_intrinsic_format(instr),
+                format: store.subpass_format(),
                 physical,
                 width,
                 base: info.imageblock_shared_base(),
@@ -282,7 +361,7 @@ impl<'a> Flush<'a> {
         hoist::constant(value, channel, 0, |def, channel| {
             // SAFETY: The shader and all mixed-width producers remain live
             // and unchanged through this read-only walk.
-            unsafe { self.scalars.step(def, channel) }
+            unsafe { Scalar::new(def, channel).step() }
         })
     }
 
@@ -364,6 +443,6 @@ impl<'a> Flush<'a> {
     pub(crate) fn reference_constant(&self, def: Def<'a>, channel: u32) -> Option<u32> {
         // SAFETY: The store and its producers stay linked and unchanged
         // throughout this read-only walk of the selected component.
-        unsafe { self.scalars.fixture_constant(def, channel, 0) }
+        unsafe { Scalar::new(def, channel).fixture_constant(0) }
     }
 }

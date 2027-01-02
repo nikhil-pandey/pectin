@@ -63,7 +63,6 @@ pub mod compiler {
     };
     #[cfg(native_mfcs_test)]
     pub use crate::offline_ffi::mfcs;
-    pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::builder::Builder;
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, ComputeStorage, Fragment, LenderInputs, VertexStages, VertexWork,
@@ -72,6 +71,7 @@ pub mod compiler {
     #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
     pub use crate::shader::serialization::serialize_nir;
     pub use crate::shader::serialization::{Blob, deserialize as deserialize_nir, shader_options};
+    pub use crate::shader::{Inputs as Prediction, NirAlu};
 }
 #[cfg(not(test))]
 pub mod compositor;

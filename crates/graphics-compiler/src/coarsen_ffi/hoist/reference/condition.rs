@@ -1,11 +1,9 @@
 //! Original scalar matcher for a condition that selects invocation zero.
 //! Follow Mesa swizzles directly, independently of the hoist planner.
-use super::super::{Def, ScalarOps};
-use core::{ffi::CStr, mem::MaybeUninit};
+use super::super::{Def, Scalar};
 
 #[derive(Clone, Copy)]
 struct Term<'a> {
-    ops: &'a ScalarOps<Def<'a>>,
     value: Def<'a>,
     channel: u32,
     depth: u8,
@@ -16,35 +14,23 @@ impl<'a> Term<'a> {
         if self.depth > 12 {
             return &[];
         }
-        // SAFETY: All terms are live during this read-only walk. Out-of-range
-        // channels return a null name, as do unsupported instruction types.
-        let fields = unsafe { (self.ops.inspect)(self.value, self.channel) };
-        if fields.ty != ty || fields.name.is_null() {
-            return &[];
-        }
-        // SAFETY: Mesa owns these static, terminated ALU and intrinsic names.
-        unsafe { CStr::from_ptr(fields.name) }.to_bytes()
+        // SAFETY: The shader is immutable for this read-only walk.
+        let fields = unsafe { Scalar::new(self.value, self.channel).inspect() };
+        if fields.ty == ty { fields.name } else { &[] }
     }
 
     fn source(self, index: u32, channel: u32) -> Self {
-        let mut swizzle = 0;
-        let mut source = MaybeUninit::uninit();
-        // SAFETY: Only a matching ALU opcode requests a source. The native
-        // reader checks both indices, then returns the selected component.
-        unsafe {
-            assert!((self.ops.input)(
-                self.value,
-                index,
-                channel,
-                &mut swizzle,
-                &mut source
-            ));
-            Self {
-                value: source.assume_init(),
-                channel: swizzle.into(),
-                depth: self.depth + 1,
-                ..self
-            }
+        // SAFETY: Only a matching ALU opcode requests a source. The
+        // borrowed producer remains linked through this read.
+        let (source, swizzle) = unsafe {
+            Scalar::new(self.value, self.channel)
+                .inspect()
+                .input(index, channel)
+        };
+        Self {
+            value: source.expect("condition operand"),
+            channel: swizzle.into(),
+            depth: self.depth + 1,
         }
     }
 
@@ -54,10 +40,7 @@ impl<'a> Term<'a> {
 
     fn literal(self) -> Option<u32> {
         // SAFETY: All producers remain attached until the matcher returns.
-        unsafe {
-            self.ops
-                .fixture_constant(self.value, self.channel, self.depth)
-        }
+        unsafe { Scalar::new(self.value, self.channel).fixture_constant(self.depth) }
     }
 
     fn leaf(self) -> Option<u32> {
@@ -156,16 +139,9 @@ impl<'a> Term<'a> {
 }
 
 /// # Safety
-/// Keep the condition and every producer attached to the same shader as
-/// the scalar operation table for the duration of this read-only walk.
-pub(super) unsafe fn matches<'a>(
-    ops: &'a ScalarOps<Def<'a>>,
-    value: Def<'a>,
-    truth: bool,
-    local: [u32; 3],
-) -> bool {
+/// Keep the condition and every producer attached during this read-only walk.
+pub(super) unsafe fn matches(value: Def<'_>, truth: bool, local: [u32; 3]) -> bool {
     Term {
-        ops,
         value,
         channel: 0,
         depth: 0,

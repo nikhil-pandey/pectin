@@ -14,6 +14,8 @@ mod mesa;
 #[cfg(not(test))]
 mod nir;
 #[cfg(not(test))]
+pub use nir::NirAlu;
+#[cfg(not(test))]
 pub(crate) mod serialization;
 #[cfg(not(test))]
 mod sys;

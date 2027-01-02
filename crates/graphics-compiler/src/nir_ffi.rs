@@ -84,8 +84,8 @@ unsafe extern "C" {
     safe static pectin_sample_inline_foreach_function_with_impl_next:
         unsafe extern "C" fn(&mut *mut Function) -> Ptr;
     safe static pectin_sample_inline_start_block: unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
-    safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
     fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
     pub(crate) safe static pectin_sample_inline_shader_get_entrypoint:
         unsafe extern "C" fn(Ptr) -> Ptr;

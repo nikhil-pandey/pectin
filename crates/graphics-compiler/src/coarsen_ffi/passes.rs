@@ -151,21 +151,15 @@ impl Store {
     }
 }
 
-#[repr(C)]
+#[repr(transparent)]
 pub(crate) struct Ops {
     workgroup: *const c_void,
-    hoisting: *const c_void,
 }
-
-const _: () = {
-    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, hoisting) == 8);
-};
 
 #[cfg(any(native_texture_test, native_coarsen_test))]
 impl Ops {
     pub(crate) fn fixture() -> &'static Self {
-        crate::compiler_ffi::fixture_operations().passes
+        &crate::compiler_ffi::fixture_operations().passes
     }
 
     /// # Safety
@@ -179,8 +173,8 @@ impl Ops {
 
 impl Ops {
     /// # Safety
-    /// Supply a private compute shader and the immutable native tables
-    /// from mfcs_coarsen.h and mfcs_hoist.h. All deferred stores must retain
+    /// Supply a private compute shader and the immutable workgroup table
+    /// from mfcs_coarsen.h. All deferred stores must retain
     /// the five live operands required by hoist::apply.
     pub(crate) unsafe fn hoist(
         &self,
@@ -189,13 +183,12 @@ impl Ops {
         shared: u32,
         mut cleanup: impl FnMut(CleanupPass) -> bool,
     ) {
-        // SAFETY: The stationary cursor and both native tables lend their
+        // SAFETY: The stationary cursor and workgroup table lend their
         // handles only for the duration of this synchronous edit.
         unsafe {
             let mut cursor = Cursor::edit(shader, true);
             let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            let extra = &*self.hoisting.cast::<hoist::HoistOps<'_>>();
-            let updated = hoist::apply(ops, extra, cursor.handle(), local, shared);
+            let updated = hoist::apply(ops, cursor.handle(), local, shared);
             cursor.finish_hoist(updated);
         }
         cleanup(CleanupPass::DeadCode);

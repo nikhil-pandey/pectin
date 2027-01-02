@@ -49,7 +49,6 @@ const COMPILER_HEADERS: &[&str] = &[
     "mfcs.h",
     "mfcs_coarsen.h",
     "mfcs_dispatch.h",
-    "mfcs_hoist.h",
     "mfcs_pass.h",
     "mfcs_render.h",
     "mfcs_texture.h",

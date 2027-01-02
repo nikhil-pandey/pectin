@@ -1,6 +1,6 @@
 //! Original imageblock hoist from mfcs.c. Reinspect live neighbors after
 //! each edit, independently of the production pass's immutable edit plan.
-use super::{Ctx, Emit, Flow, HoistOps, Instr, Message, Ops, Read, Site};
+use super::{Ctx, Emit, Flow, Instr, Message, Ops, Read, Site, edits};
 use crate::coarsen::uniform;
 use crate::coarsen_ffi::{Cursor, Fields};
 use core::{ffi::CStr, mem::MaybeUninit};
@@ -71,7 +71,6 @@ struct Branches<'a> {
 
 struct Reference<'a> {
     ops: &'a Ops<'a>,
-    extra: &'a HoistOps<'a>,
     ctx: Ctx<'a>,
     local: [u32; 3],
     shared: u32,
@@ -127,8 +126,8 @@ impl<'a> Reference<'a> {
                 return true;
             }
             // SAFETY: Pure instructions are attached to this unmodified
-            // branch. Mesa checks for uses outside it, including conditions.
-            item.kind == Pure && unsafe { (self.extra.block_local)(item.site.instr().unwrap()) }
+            // branch. Include uses by conditions outside it.
+            item.kind == Pure && unsafe { edits::block_local(self.ops, item.site.instr().unwrap()) }
         })
     }
 
@@ -151,7 +150,7 @@ impl<'a> Reference<'a> {
             if let Some(flush) = item.site.instr() {
                 // SAFETY: This is a live, previously unmarked subpass store.
                 // No other instruction is removed by an in-place promotion.
-                unsafe { (self.extra.promote)(flush, None, before, after) };
+                unsafe { edits::promote(flush, None, before, after) };
                 continue;
             }
 
@@ -176,12 +175,11 @@ impl<'a> Reference<'a> {
                 let truth = no.is_empty();
                 let branch = if truth { &yes } else { &no };
                 // SAFETY: No edits have intervened since reading the guard.
-                let zero =
-                    unsafe { condition::matches(self.extra.scalars, test, truth, self.local) };
+                let zero = unsafe { condition::matches(test, truth, self.local) };
                 if zero && self.pure_branch(branch, flush) {
                     // SAFETY: The guard has no merge phi, escaping values
                     // or second branch. The store is in its only flat block.
-                    unsafe { (self.extra.promote)(flush, Some(guard), before, after) };
+                    unsafe { edits::promote(flush, Some(guard), before, after) };
                     // The original Mesa safe iterator resumed on the now
                     // detached merge block, ending this list.
                     break;
@@ -207,11 +205,10 @@ impl<'a> Reference<'a> {
                 ops: self.ops,
                 builder,
             },
-            ops: self.extra,
         };
         // SAFETY: The sole deferred store has a constant slot. Each new
         // cursor below replaces the previous one only after its last use.
-        let desc = unsafe { (self.extra.descriptor)(flush) };
+        let desc = unsafe { edits::descriptor(flush) };
         {
             // SAFETY: Both guard and flush remain attached to this shader.
             let before = unsafe { (self.ops.at_site)(self.ctx, Site::control(guard)) }.unwrap();
@@ -241,7 +238,7 @@ impl<'a> Reference<'a> {
 
         // SAFETY: The payload is now stored. Remove the original store and
         // resume after the guard's merge phis. Reuse only format and slot.
-        let after = unsafe { (self.extra.after_guard)(self.ctx, guard, flush) }.unwrap();
+        let after = unsafe { edits::after_guard(self.ctx, guard, flush) };
         let msg = message(after);
         let b = &msg.b;
         msg.barrier();
@@ -264,18 +261,16 @@ impl<'a> Reference<'a> {
 }
 
 /// # Safety
-/// Use the two immutable Mesa tables and a fresh exclusive compute context
+/// Use the immutable workgroup table and a fresh exclusive compute context
 /// for the synthetic shader. Each subpass store retains five live inputs.
 pub(in crate::coarsen_ffi) unsafe fn run<'a>(
     ops: &'a Ops<'a>,
-    extra: &'a HoistOps<'a>,
     ctx: Ctx<'a>,
     local: [u32; 3],
     shared: u32,
 ) -> u32 {
     let mut pass = Reference {
         ops,
-        extra,
         ctx,
         local,
         shared,

@@ -99,7 +99,7 @@ unsafe extern "C" {
 
 // Borrowed views for one synchronous callback or conversion visit. Each
 // iterator keeps a separate source cursor to resume after recursive visits.
-struct Alu<'nir>(*const Operation, PhantomData<&'nir Nir>);
+pub struct Alu<'nir>(*const Operation, PhantomData<&'nir Nir>);
 
 impl Alu<'_> {
     /// # Safety
@@ -115,7 +115,31 @@ impl Alu<'_> {
         unsafe { &nir_op_infos[(*self.0).opcode as usize] }
     }
 
-    fn name(&self) -> &'static [u8] {
+    /// # Safety
+    /// Keep the linked instruction, its definition and all inputs of the
+    /// same shader unchanged for the lifetime of this view.
+    pub unsafe fn read(instruction: Raw) -> Option<Self> {
+        // SAFETY: The common tag is initialized for every live instruction.
+        unsafe { Self::from_instruction(instruction.cast()) }
+    }
+
+    pub fn input_count(&self) -> u8 {
+        self.info().inputs
+    }
+
+    /// # Safety
+    /// Select an active swizzle lane for this particular opcode and input.
+    /// The returned definition belongs to the same borrowed graph.
+    pub unsafe fn input(&self, index: u32, component: u32) -> (Raw, u8) {
+        let source = &self.sources()[index as usize];
+        assert!(component < u32::from(self.definition().components));
+        // SAFETY: The caller selected an initialized lane. Unused lanes
+        // of this and all other inputs remain opaque.
+        let swizzle = unsafe { source.swizzle[component as usize].assume_init() };
+        (source.def.cast(), swizzle)
+    }
+
+    pub fn name(&self) -> &'static [u8] {
         // SAFETY: The generated name is static and NUL terminated.
         unsafe { CStr::from_ptr(self.info().name) }.to_bytes()
     }

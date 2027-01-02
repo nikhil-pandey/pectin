@@ -32,13 +32,16 @@ enum Mode {
 pub(super) struct Cursor {
     shader: Context,
     implementation: Context,
-    _cursors: [MaybeUninit<u8>; 172],
+    _body_top: [MaybeUninit<u8>; 80],
+    pub(super) at: MaybeUninit<pectin_graphics_v3d::compiler::Builder>,
+    _extraction: [MaybeUninit<u8>; 52],
     mode: Mode,
 }
 
 const _: () = {
     assert!(size_of::<Cursor>() == 192 && align_of::<Cursor>() == 8);
     assert!(offset_of!(Cursor, shader) == 0 && offset_of!(Cursor, implementation) == 8);
+    assert!(offset_of!(Cursor, at) == 96);
     assert!(offset_of!(Cursor, mode) == 188 && size_of::<Mode>() == 4);
 };
 
@@ -90,7 +93,9 @@ impl Cursor {
         Self {
             shader: core::ptr::null_mut(),
             implementation,
-            _cursors: [MaybeUninit::new(0); 172],
+            _body_top: [MaybeUninit::new(0); 80],
+            at: MaybeUninit::zeroed(),
+            _extraction: [MaybeUninit::new(0); 52],
             mode,
         }
     }

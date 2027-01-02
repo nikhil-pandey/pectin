@@ -20,6 +20,12 @@ const _: () = {
 };
 
 impl Def<'_> {
+    /// # Safety
+    /// The operand must be null or a definition in the same retained shader.
+    pub(crate) unsafe fn from_raw(value: Ptr) -> Option<Self> {
+        NonNull::new(value).map(|value| Self(value, PhantomData))
+    }
+
     pub(crate) fn shape(self) -> (u8, u8) {
         let def = self.0.cast::<Definition>().as_ptr();
         // SAFETY: The shader keeps both fields initialized through emission.
@@ -163,6 +169,7 @@ inline! {
     imm_float(value: f32) -> Def;
     imm_int(value: i32) -> Def;
     imm_bool(value: bool) -> Pred;
+    ine_imm(x: Def<'a>, y: u64) -> Pred;
     imm_ivec2(x: i32, y: i32) -> Def;
     imm_ivec3(x: i32, y: i32, z: i32) -> Def;
     imm_ivec4(x: i32, y: i32, z: i32, w: i32) -> Def;
@@ -194,7 +201,6 @@ inline! {
 #[cfg(any(native_texture_test, native_coarsen_test, native_variant_test))]
 inline! {
     load_workgroup_id() -> Def;
-    ine_imm(x: Def<'a>, y: u64) -> Pred;
 }
 
 #[cfg(native_texture_test)]

@@ -132,8 +132,7 @@ pub(crate) unsafe fn hoist(shader: Job, actual: bool, shared: u32, local: &[u32;
         } else {
             let mut cursor = Cursor::edit(shader, true);
             let workgroup = &*ops.workgroup.cast::<super::super::Ops<'_>>();
-            let extra = &*ops.hoisting.cast::<hoist::HoistOps<'_>>();
-            let updated = hoist::reference::run(workgroup, extra, cursor.handle(), *local, shared);
+            let updated = hoist::reference::run(workgroup, cursor.handle(), *local, shared);
             cursor.finish_hoist(updated);
             Ops::cleanup(shader, CleanupPass::DeadCode);
         }

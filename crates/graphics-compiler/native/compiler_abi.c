@@ -116,16 +116,6 @@ _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg
                offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
                "argument buffer resource");
 
-static bool
-is_ib_flush(const nir_instr *instr)
-{
-   if (instr->type != nir_instr_type_intrinsic)
-      return false;
-   const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-   return in->intrinsic == nir_intrinsic_image_store &&
-          nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS;
-}
-
 #include "mfcs_coarsen.h"
 
 /* The resource scan borrows wg_ops only to walk control-flow nodes.
@@ -133,6 +123,7 @@ is_ib_flush(const nir_instr *instr)
 const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
 _Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
                offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
+               offsetof(struct wg_context, at) == 96 &&
                offsetof(struct wg_context, scan) == 188 && sizeof(((struct wg_context *)0)->scan) == 4 &&
                WG_FULL == 0 && WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "workgroup context");
 _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info) == 8 &&
@@ -261,6 +252,9 @@ SAMPLE_OP(flrp);
 SAMPLE_OP(vec4);
 #undef SAMPLE_OP
 #define SAMPLE_INLINE(name) __typeof__(&nir_##name) const pectin_sample_inline_##name = nir_##name
+_Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
+               offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "hoist scalar");
+SAMPLE_INLINE(scalar_as_uint);
 SAMPLE_INLINE(channel);
 SAMPLE_INLINE(trim_vector);
 SAMPLE_INLINE(u2u8);
@@ -293,6 +287,17 @@ SAMPLE_INLINE(ibitfield_extract_imm);
 SAMPLE_INLINE(ishr_imm);
 SAMPLE_INLINE(fsub_imm);
 SAMPLE_INLINE(before_instr);
+SAMPLE_INLINE(after_instr);
+SAMPLE_INLINE(before_cf_node);
+SAMPLE_INLINE(after_cf_node_and_phis);
+SAMPLE_INLINE(cf_node_remove);
+SAMPLE_INLINE(intrinsic_set_access);
+SAMPLE_INLINE(ine_imm);
+_Static_assert(offsetof(nir_instr, block) == 16 && offsetof(nir_block, cf_node) == 0 &&
+               sizeof(nir_cf_node) == 32 && _Alignof(nir_cf_node) == 8 &&
+               offsetof(nir_cf_node, type) == 16 && sizeof(nir_cf_node_type) == 4 &&
+               offsetof(nir_cf_node, parent) == 24, "workgroup block and guard");
+
 SAMPLE_INLINE(src_rewrite);
 SAMPLE_INLINE(imm_zero);
 SAMPLE_INLINE(resize_vector);
@@ -321,7 +326,6 @@ SAMPLE_INLINE(intrinsic_range_base);
 const uint32_t pectin_nir_control_flow = nir_metadata_control_flow;
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 SAMPLE_INLINE(load_workgroup_id);
-SAMPLE_INLINE(ine_imm);
 #endif
 SAMPLE_INLINE(shader_get_entrypoint);
 SAMPLE_INLINE(intrinsic_format);
@@ -515,26 +519,14 @@ __typeof__(&nir_undef) const pectin_fixture_undef = nir_undef;
  *      bitops for power-of-2 widths, and raw 64/128-bit shared->SSBO copies when
  *      imageblock and texture formats match bit-for-bit. */
 
-static void
-emit_wg_shared_barrier(nir_builder *b)
-{
-   nir_barrier(b, .execution_scope = SCOPE_WORKGROUP, .memory_scope = SCOPE_WORKGROUP,
-               .memory_semantics = NIR_MEMORY_ACQ_REL, .memory_modes = nir_var_mem_shared);
-}
-
-#include "mfcs_hoist.h"
-
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
-/* Generated Mesa operands for the independent compute probes. */
-typedef struct _nir_barrier_indices fixture_barrier;
-_Static_assert(sizeof(fixture_barrier) == 20 && _Alignof(fixture_barrier) == 4 &&
-               offsetof(fixture_barrier, _) == 0 && offsetof(fixture_barrier, execution_scope) == 4 &&
-               offsetof(fixture_barrier, memory_scope) == 8 && offsetof(fixture_barrier, memory_semantics) == 12 &&
-               offsetof(fixture_barrier, memory_modes) == 16, "workgroup barrier");
+typedef struct _nir_barrier_indices shared_barrier;
+_Static_assert(sizeof(shared_barrier) == 20 && _Alignof(shared_barrier) == 4 &&
+               offsetof(shared_barrier, _) == 0 && offsetof(shared_barrier, execution_scope) == 4 &&
+               offsetof(shared_barrier, memory_scope) == 8 && offsetof(shared_barrier, memory_semantics) == 12 &&
+               offsetof(shared_barrier, memory_modes) == 16, "workgroup barrier");
 _Static_assert(SCOPE_NONE == 0 && SCOPE_WORKGROUP == 4 && NIR_MEMORY_ACQ_REL == 3 &&
                nir_var_mem_shared == (1u << 24), "shared-memory scope and semantics");
-__typeof__(&_nir_build_barrier) const pectin_fixture_barrier = _nir_build_barrier;
-#endif
+__typeof__(&_nir_build_barrier) const pectin_shared_barrier = _nir_build_barrier;
 
 typedef struct _nir_store_shared_indices shared_store;
 _Static_assert(sizeof(shared_store) == 24 && _Alignof(shared_store) == 4 &&
@@ -618,7 +610,6 @@ _Static_assert(sizeof(struct variant_context) == 296 && _Alignof(struct variant_
                offsetof(struct variant_context, lc) == 152, "compute variant cursor");
 
 _Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
-const struct ib_scalar_ops *const pectin_ib_scalars = &ib_scalars;
 
 /* Mesa exposes these operations inline. The Rust flush builder owns the
  * widening decision, pixel loop and all control flow. */
@@ -644,19 +635,6 @@ IB_INLINE(jump);
 
 _Static_assert(CS_PARAM_TG == 4384 && MFCS_PARAM_UBO == 31 && MFCS_MAX_TG_BUFFERS == 31,
                "threadgroup parameter layout");
-
-struct pectin_cs_passes {
-   const struct wg_operations *workgroup;
-   const struct ib_hoist_ops *hoisting;
-};
-
-_Static_assert(sizeof(struct pectin_cs_passes) == 16 && _Alignof(struct pectin_cs_passes) == 8 &&
-               offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8,
-               "pectin_cs_passes");
-
-static const struct pectin_cs_passes cs_passes = {
-   .workgroup = &wg_ops, .hoisting = &hoist_ops,
-};
 
 /* Mesa's NIR_PASS macro owns validation, clone and debug hooks. */
 static bool
@@ -730,7 +708,7 @@ pectin_cs_validate_variant(nir_shader *s, uint32_t units)
 }
 
 const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
-   .cleanup = cs_cleanup_pass, .passes = &cs_passes, .open = cs_open_pass, .log = logf_,
+   .cleanup = cs_cleanup_pass, .passes = &wg_ops, .open = cs_open_pass, .log = logf_,
 };
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)

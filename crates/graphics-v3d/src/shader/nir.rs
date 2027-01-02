@@ -406,6 +406,7 @@ impl Nir {
 
 mod geometry;
 mod half;
+pub use half::Alu as NirAlu;
 mod intrinsics;
 
 #[cfg(native_prepared_test)]

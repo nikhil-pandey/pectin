@@ -55,13 +55,12 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
-/// Emit one fixture store without recording AIR translation metadata.
+/// Emit one compiler store without recording AIR translation metadata.
 ///
 /// # Safety
 /// Supply the live builder and five matching operands from its shader. The
 /// dimension, format, access mask and source type must be Mesa image tags.
-#[cfg(feature = "compiler-test")]
-pub unsafe fn fixture_image_store(
+pub unsafe fn image_store(
     builder: *mut c_void,
     sources: [*mut c_void; 5],
     dimension: u32,

@@ -125,7 +125,7 @@ pub(super) struct Request {
 #[repr(C)]
 pub(crate) struct Ops {
     pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
-    pub(crate) passes: &'static crate::coarsen_ffi::passes::Ops,
+    pub(crate) passes: crate::coarsen_ffi::passes::Ops,
     open: crate::nir_ffi::Open,
     log: unsafe extern "C" fn(*const c_char, ...),
 }

@@ -49,11 +49,11 @@ enum {
    CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC, CS_LOWER_RETURNS,
 };
 
-struct pectin_cs_passes;
+struct wg_operations;
 struct pectin_nir_pass;
 struct pectin_cs_cache_ops {
    bool (*cleanup)(void *, uint8_t pass);
-   const struct pectin_cs_passes *passes;
+   const struct wg_operations *passes;
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
    void (*log)(const char *, ...);
 };

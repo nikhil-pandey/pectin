@@ -114,8 +114,11 @@ original cleanup passes on separate shaders. The comparison includes the seriali
 The [workgroup classifier](src/coarsen.rs) uses Mesa instruction kinds, intrinsic names and the
 execution scope of each barrier. The [hoist planner](src/coarsen/hoist.rs) distinguishes deferred
 imageblock stores from stores already promoted for parallel execution. The guard matcher and flush
-lowering share a scalar reader. Vector constructors select the operand by channel. Other supported
-operations select the swizzle on each input. The
+lowering share a [scalar reader](src/coarsen_ffi/hoist.rs) and V3D's checked
+[ALU input view](../graphics-v3d/src/shader/nir/half.rs). Vector constructors select the operand by channel.
+Other supported operations select the swizzle on each input. The [guard edits](src/coarsen_ffi/hoist/edits.rs)
+verify that a branch's values stay in its block before unwrapping it. A guarded mailbox read starts after
+the merge block's phi instructions. The
 [pass driver](src/coarsen_ffi/passes.rs) visits the original stores in order and stops on the first missing
 format or unsupported slice. Only a completed, nonempty flush invalidates metadata and runs final cleanup.
 The [Rust imageblock builder](src/sampling_nir/imageblock.rs) emits the shared load, widens narrow lanes and

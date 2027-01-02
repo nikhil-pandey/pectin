@@ -17,7 +17,7 @@ use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Cursor([MaybeUninit<u64>; 2]);
+pub(crate) struct Cursor([MaybeUninit<u64>; 2]);
 
 #[repr(C)]
 struct Body([MaybeUninit<u64>; 5]);
@@ -45,10 +45,11 @@ unsafe extern "C" {
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
     safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;
-    safe static pectin_sample_inline_builder_at: unsafe extern "C" fn(Cursor) -> NirBuilder;
+    pub(crate) safe static pectin_sample_inline_builder_at:
+        unsafe extern "C" fn(Cursor) -> NirBuilder;
     fn nir_cf_extract(body: *mut Body, begin: Cursor, end: Cursor) -> Cursor;
     fn nir_cf_reinsert(body: *mut Body, position: Cursor) -> Cursor;
-    safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
+    pub(crate) safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(super) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
     safe static pectin_sample_inline_imm_zero:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
@@ -59,7 +60,7 @@ unsafe extern "C" {
     fn nir_tex_instr_add_src(tex: *mut TextureInstruction, kind: u32, def: Def<'_>);
     fn nir_get_texture_size<'a>(b: Alu<'a>, tex: Ptr) -> Option<Def<'a>>;
     fn nir_def_rewrite_uses(def: Ptr, value: Def<'_>);
-    fn nir_instr_remove_v(instr: Ptr);
+    pub(crate) fn nir_instr_remove_v(instr: Ptr);
 }
 
 /// # Safety
