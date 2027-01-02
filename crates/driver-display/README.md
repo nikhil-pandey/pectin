@@ -41,6 +41,12 @@ starting its timer. The [parser](src/modes/edid/blocks.rs) reads the first exten
 whether to fetch more. A failed mapping or cache allocation still permits completing the initial blocks.
 The mailbox keeps both the first two blocks and any partial extension reads in the per-port cache.
 
+The same adapter handles startup and hot-plug discovery from `display_bcm2712.cpp` and `vc_mailbox.cpp`
+at `e31de0ac`. Startup probes the known connector or both ports when the connector is unknown. A failed
+DDC read or parse triggers a firmware request for block zero. The adapter preserves the DDC length until
+the firmware block parses successfully. For an add-on display it borrows only the initialized 128-byte
+prefix of the two-block scratch buffer.
+
 The [hot-plug cases](src/tests/hotplug.rs) cover delayed detection, interrupted probes, monitor and port changes,
 failed first EDID reads, add-on displays, unplugging and framebuffer retries. They use the monitor's own poll
 interval and check the expected events and retry counts. Both connectors repeat the failed-read sequence.

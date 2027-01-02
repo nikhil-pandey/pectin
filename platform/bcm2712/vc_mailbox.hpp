@@ -103,20 +103,6 @@ uint32_t cached_board_revision() noexcept;
 [[nodiscard]] bool hevc_clocks_hold(uint32_t &version,volatile uint32_t *&mapping) noexcept;
 bool hevc_clocks_live() noexcept;
 bool hevc_clocks_owned() noexcept;  // the same without the momentary thermal limit
-bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port = nullptr,
-                   uint32_t *out_attempts = nullptr) noexcept;
-bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_len,
-                           uint32_t *out_attempts = nullptr) noexcept;
-
-/* One 32-byte DDC read of EDID offset 0 on HDMI port 0/1 (monitor presence probe, no retries).
- * kEdid: the EDID block-0 header answered; kNoAnswer: NAK/timeout (out_st = BSC IIC_EN status). */
-enum class DdcProbe : uint8_t { kNoAnswer, kEdid, kNotEdid, kUnavailable };
-DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st = nullptr) noexcept;
-
-/* With a DDC port, blocks after the first two are read from the display as well. */
-inline constexpr uint32_t kNoDdcPort = ~0u;
-bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out,
-                     uint32_t ddc_port = kNoDdcPort) noexcept;
 /* The whole record of a display with more than two blocks, as last read on this port. */
 const uint8_t *full_edid(uint32_t port) noexcept;
 

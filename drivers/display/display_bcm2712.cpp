@@ -2435,25 +2435,17 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     if (g_hvs.valid() || g_hvs.map(kHvs6PhysBase, kHvs6MmioSize)) setup_hvs_eof_irq();
     const auto connector = pectin_display_primary(mbox::board_channel());
     const bool firmware_port_known = connector.port >= 0;
-    uint32_t ddc_port = firmware_port_known ? static_cast<uint32_t>(connector.port) : 0u;
-    uint32_t ddc_attempts = 0u;
     if (firmware_port_known) {
-        klog("[pectin:disp] boot display index 0 ID=%u -> DDC%u\n", connector.id, ddc_port);
+        klog("[pectin:disp] boot display index 0 ID=%u -> DDC%u\n", connector.id, static_cast<uint32_t>(connector.port));
     }
-    const bool ddc_read = firmware_port_known
-        ? mbox::read_ddc_edid_on_port(ddc_port, g_primary.edid_raw, &g_primary.edid_len, &ddc_attempts)
-        : mbox::read_ddc_edid(g_primary.edid_raw, &g_primary.edid_len, &ddc_port, &ddc_attempts);
-    const char *edid_src = "none";
-    if (ddc_read &&
-        mbox::parse_edid_full(g_primary.edid_raw, g_primary.edid_len, g_primary.edid_mode, ddc_port)) {
-        g_primary.has_edid = true;
-        edid_src = (ddc_port == 0u) ? "ddc0" : "ddc1";
-    } else if (pectin_display_firmware_edid(mbox::board_channel(), g_primary.edid_raw) &&
-               mbox::parse_edid_full(g_primary.edid_raw, 128u, g_primary.edid_mode)) {
-        g_primary.edid_len = 128u;
-        g_primary.has_edid = true;
-        edid_src = "mbox";
-    }
+    const auto edid = mbox::pectin_display_boot_edid(&mbox::ddc, mbox::board_channel(), connector.port,
+                                                    g_primary.edid_raw, &g_primary.edid_len, &g_primary.edid_mode);
+    const uint32_t ddc_port = edid.port;
+    const uint32_t ddc_attempts = edid.attempts;
+    const bool from_ddc = edid.source == mbox::EdidSource::ddc;
+    const char *edid_src = from_ddc ? (ddc_port == 0u ? "ddc0" : "ddc1")
+                                    : (edid.source == mbox::EdidSource::mailbox ? "mbox" : "none");
+    if (edid.source != mbox::EdidSource::none) g_primary.has_edid = true;
     if (g_primary.has_edid) {
         klog("[pectin:disp] EDID (%s, %uB, attempts=%u): mfg=%s pid=0x%04x name='%s' native=%ux%u@%u.%03uHz (%ux%u cm) timings=%u displays=%u\n",
              edid_src, g_primary.edid_len, ddc_attempts, g_primary.edid_mode.manufacturer, g_primary.edid_mode.product_id,
@@ -2582,8 +2574,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         d.fixed_timing = true;
         d.fb = secondary.fb;
         d.fb_frame_bytes = d.fb.size;
-        d.has_edid = mbox::read_ddc_edid_on_port(d.port, d.edid_raw, &d.edid_len) &&
-                     mbox::parse_edid_full(d.edid_raw, d.edid_len, d.edid_mode, d.port);
+        d.has_edid = mbox::pectin_display_discover(&mbox::ddc, d.port, d.edid_raw, &d.edid_len, &d.edid_mode);
         g_secondary_prepared = d.has_edid;
     } else if (pectin_display_supported(&hdmi_kms::session)) {
         uint32_t dual_en = 1u;
@@ -2595,8 +2586,7 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
             d.firmware_index = 1u;
             d.secondary = true;
             d.fixed_timing = false;
-            if (mbox::read_ddc_edid_on_port(sec_port, d.edid_raw, &d.edid_len) &&
-                mbox::parse_edid_full(d.edid_raw, d.edid_len, d.edid_mode, sec_port) &&
+            if (mbox::pectin_display_discover(&mbox::ddc, sec_port, d.edid_raw, &d.edid_len, &d.edid_mode) &&
                 d.edid_mode.timing_count > 0u) {
                 d.has_edid = true;
                 d.digital_out_state = 1u;
@@ -2766,14 +2756,14 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
         }
     }
     /* Share the boot EDID before the hot-plug thread starts owning the DDC bus. */
-    if (!g_primary.blocked() && g_primary.fb_is_firmware && g_primary.has_edid && edid_src[0] == 'd' &&
+    if (!g_primary.blocked() && g_primary.fb_is_firmware && g_primary.has_edid && from_ddc &&
         g_hvs.valid() && hdmi_audio::enabled()) {
         hdmi_audio::capture_boot_sink(ddc_port, g_primary.edid_raw, g_primary.edid_len, g_hvs.rd32(0) & 0xff,
                                       g_primary.edid_mode.monitor_name);
     }
     /* From here on the display follows the monitor (HDMI hot-plug). */
     if (g_primary.mfb_instance) {
-        start_hotplug_monitor(hotplug_mode, g_primary.has_edid && edid_src[0] == 'd', ddc_port, firmware_port_known);
+        start_hotplug_monitor(hotplug_mode, g_primary.has_edid && from_ddc, ddc_port, firmware_port_known);
     }
     return g_primary.mfb_instance != nullptr || g_boot_fb != nullptr;
 }
@@ -3746,7 +3736,7 @@ bool hp_probe(hotplug::EdidId &id, uint32_t &port, uint32_t st_out[2]) noexcept 
         const uint32_t p = plan.ports[k];
         uint8_t head[32];
         uint32_t st = 0u;
-        const mbox::DdcProbe r = mbox::probe_ddc(p, head, &st);
+        const mbox::DdcProbe r = mbox::pectin_display_read_ddc(&mbox::ddc, p, head, &st);
         st_out[p] = st;
         if (r == mbox::DdcProbe::kEdid) {
             id = hotplug::edid_id_from(head, p);
@@ -3923,9 +3913,9 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     static mbox::EdidMode *workspace = nullptr;
     if (!workspace) workspace = static_cast<mbox::EdidMode *>(kpi_IOMallocData(sizeof(mbox::EdidMode)));
     if (!workspace) return false;
-    auto &mode = *workspace; // parse_edid_full clears its destination
+    auto &mode = *workspace; // Rust clears the mode before parsing
 
-    if (!mbox::read_ddc_edid_on_port(port, raw, &len) || !mbox::parse_edid_full(raw, len, mode, port)) {
+    if (!mbox::pectin_display_discover(&mbox::ddc, port, raw, &len, &mode)) {
         klog("[pectin:hotplug] DDC%u full EDID read failed: monitor not driven yet\n", port);
         out_id = hotplug::EdidId{};
         return false;
@@ -4079,7 +4069,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     DisplayChange admission(d);
     if (!admission.owned || d.blocked()) return;
     uint8_t head[32];
-    const bool present = mbox::probe_ddc(d.port, head) == mbox::DdcProbe::kEdid;
+    const bool present = mbox::pectin_display_read_ddc(&mbox::ddc, d.port, head, nullptr) == mbox::DdcProbe::kEdid;
     const uint8_t *addon = nullptr;
     hotplug::Mode desktop{};
     if (!present && !d.secondary && g_addon_edid && d.fb_dram && addon_watching() && pectin_display_supported(&hdmi_kms::session)) {
@@ -4100,8 +4090,7 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     mbox::EdidMode mode;
     const auto read = [&]() noexcept {
         if (stand_in) mem_copy(raw, g_addon_edid, len = 128u);
-        return (stand_in || mbox::read_ddc_edid_on_port(d.port, raw, &len)) &&
-               mbox::parse_edid_full(raw, len, mode, d.port);
+        return mbox::pectin_display_discover(&mbox::ddc, d.port, raw, &len, &mode, stand_in);
     };
     const auto failed = [&](const hotplug::EdidId &now_id) noexcept {
         monitor.scanout_failed(now_id);

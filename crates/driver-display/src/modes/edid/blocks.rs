@@ -73,7 +73,7 @@ fn descriptor_text(text: &mut [u8; 14], bytes: &[u8]) {
 
 impl EdidMode {
     // parse_edid_full in platform/bcm2712/vc_mailbox.cpp at 89c628d3.
-    // The native caller clears the entire mode before checking its inputs.
+    // The EDID adapter clears the entire mode before checking its inputs.
     pub fn parse(
         &mut self,
         base: &[u8; 128],

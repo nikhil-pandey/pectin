@@ -418,45 +418,7 @@ constinit const Ddc ddc{
     },
 };
 
-namespace {
-
-[[gnu::cold, clang::minsize]] bool read_ddc_edid_mask(uint32_t port_mask, uint8_t out_edid[256], uint32_t *out_len,
-                        uint32_t *out_port, uint32_t *out_attempts) noexcept {
-    if (!out_edid || !out_len) return false;
-    *out_len = 0u;
-    if (out_attempts) *out_attempts = 0u;
-    mem_zero(out_edid, 256u);
-
-    return pectin_display_discover(&ddc, port_mask, out_edid, out_len, out_port, out_attempts);
-}
-
-} // namespace
-
-bool read_ddc_edid(uint8_t out_edid[256], uint32_t *out_len, uint32_t *out_port,
-                   uint32_t *out_attempts) noexcept {
-    return read_ddc_edid_mask(3u, out_edid, out_len, out_port, out_attempts);
-}
-
-bool read_ddc_edid_on_port(uint32_t port, uint8_t out_edid[256], uint32_t *out_len,
-                           uint32_t *out_attempts) noexcept {
-    if (port >= 2u) return false;
-    return read_ddc_edid_mask(1u << port, out_edid, out_len, nullptr, out_attempts);
-}
-
-DdcProbe probe_ddc(uint32_t port, uint8_t out_head[32], uint32_t *out_st) noexcept {
-    if (out_st) *out_st = 0u;
-    if (!out_head) return DdcProbe::kUnavailable;
-    mem_zero(out_head, 32u);
-    return pectin_display_read_ddc(&ddc, port, out_head, out_st);
-}
-
 const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
-
-[[gnu::cold, clang::minsize]] bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out, uint32_t ddc_port) noexcept {
-    mem_zero(&out, sizeof(out));
-    if (!edid || edid_len < 128u) return false;
-    return pectin_display_parse_edid(&ddc, ddc_port, edid, edid_len >= 256u ? edid + 128u : nullptr, &out);
-}
 
 bool get_board_mac(uint8_t out_mac[6]) noexcept {
     return get_board_mac(out_mac, nullptr);

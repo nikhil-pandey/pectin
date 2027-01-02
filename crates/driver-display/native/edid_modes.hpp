@@ -35,6 +35,9 @@ static_assert(offsetof(EdidMode, scan) == 84 && offsetof(EdidMode, hdr) == 87);
 static_assert(offsetof(EdidMode, red_x) == 96 && offsetof(EdidMode, white_y) == 124);
 static_assert(offsetof(EdidMode, timing_count) == 128 && offsetof(EdidMode, timings) == 132);
 
+/* One 32-byte DDC read of EDID offset 0 on HDMI port 0/1 (monitor presence probe, no retries).
+ * kEdid: the EDID block-0 header answered; kNoAnswer: NAK/timeout (out_st = BSC IIC_EN status). */
+enum class DdcProbe : uint8_t { kNoAnswer, kEdid, kNotEdid, kUnavailable };
 static_assert(sizeof(DdcProbe) == 1 && alignof(DdcProbe) == 1);
 static_assert(uint8_t(DdcProbe::kNoAnswer) == 0 && uint8_t(DdcProbe::kEdid) == 1);
 static_assert(uint8_t(DdcProbe::kNotEdid) == 2 && uint8_t(DdcProbe::kUnavailable) == 3);
@@ -70,10 +73,19 @@ static_assert(offsetof(Ddc, unstable) == 32 && offsetof(Ddc, recovered) == 40);
 static_assert(offsetof(Ddc, failed) == 48 && offsetof(Ddc, cache) == 56);
 static_assert(offsetof(Ddc, report) == 64);
 
+enum class EdidSource : uint32_t { none = 0, ddc = 1, mailbox = 2 };
+struct BootEdid {
+    uint32_t port, attempts;
+    EdidSource source;
+};
+static_assert(sizeof(BootEdid) == 12 && alignof(BootEdid) == 4);
+static_assert(offsetof(BootEdid, port) == 0 && offsetof(BootEdid, attempts) == 4 && offsetof(BootEdid, source) == 8);
+
 extern "C" {
 DdcProbe pectin_display_read_ddc(const Ddc *, uint32_t port, uint8_t *, uint32_t *) noexcept;
-bool pectin_display_discover(const Ddc *, uint32_t mask, uint8_t *, uint32_t *, uint32_t *, uint32_t *) noexcept;
-bool pectin_display_parse_edid(const Ddc *, uint32_t port, const uint8_t *base,
-                               const uint8_t *extension, EdidMode *) noexcept;
+BootEdid pectin_display_boot_edid(const Ddc *, const property::Channel *, int32_t connector,
+                                  uint8_t raw[256], uint32_t *length, EdidMode *) noexcept;
+bool pectin_display_discover(const Ddc *, uint32_t port, uint8_t raw[256], uint32_t *length,
+                             EdidMode *, bool stand_in = false) noexcept;
 }
 } // namespace pectin::mbox

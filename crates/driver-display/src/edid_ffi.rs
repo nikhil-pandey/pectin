@@ -7,9 +7,11 @@ use crate::ddc::discovery::{self, Extensions, Failure, Record};
 use crate::ddc::{self, Bus, Reply};
 use crate::hdr::{self, Sink};
 use crate::modes::edid::EdidMode;
+use crate::modes::firmware;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use pectin_kernel_io_pages::IoPages;
 use pectin_kernel_iokit::Mapping;
+use pectin_platform_mailbox_channel::Channel;
 
 #[repr(C)]
 pub(crate) struct Ddc {
@@ -104,16 +106,23 @@ impl discovery::Effects for Ddc {
 }
 
 /// # Safety
-/// Supply the board's DDC table and disjoint pre-cleared reply and status
+/// Supply the board's DDC table and disjoint writable reply and status
 /// storage for one synchronous presence probe.
 // SAFETY: The mailbox retains the controller mapping throughout the probe.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_display_read_ddc(
     io: &Ddc,
     port: u32,
-    out: &mut [MaybeUninit<u8>; 32],
-    last: Option<&mut MaybeUninit<u32>>,
+    out: Option<&mut [MaybeUninit<u8>; 32]>,
+    mut last: Option<&mut MaybeUninit<u32>>,
 ) -> Reply {
+    if let Some(status) = last.as_deref_mut() {
+        status.write(0);
+    }
+    let Some(out) = out else {
+        return Reply::Unavailable;
+    };
+    out.fill(MaybeUninit::new(0));
     let Some(bus) = io.select(port) else {
         return Reply::Unavailable;
     };
@@ -126,50 +135,86 @@ pub extern "C" fn pectin_display_hdr_nits(code: u8) -> u32 {
     hdr::nits(code)
 }
 
-/// # Safety
-/// Lend the board's DDC table through all synchronous waits. Keep each
-/// output disjoint, writable and pre-cleared except the optional port,
-/// which is only initialized on agreement.
-// SAFETY: The display owner retains the selected mappings and outputs.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_display_discover(
+// Boot and hot-plug orchestration from vc_mailbox.cpp and
+// display_bcm2712.cpp at e31de0ac.
+#[repr(u32)]
+enum Source {
+    None = 0,
+    Ddc = 1,
+    Mailbox = 2,
+}
+
+#[repr(C)]
+struct BootEdid {
+    port: u32,
+    attempts: u32,
+    source: Source,
+}
+
+const _: () = {
+    assert!(size_of::<BootEdid>() == 12 && align_of::<BootEdid>() == 4);
+    assert!(offset_of!(BootEdid, port) == 0 && offset_of!(BootEdid, attempts) == 4);
+    assert!(offset_of!(BootEdid, source) == 8);
+};
+
+fn discover(
     io: &Ddc,
     mask: u32,
-    output: &mut Record,
+    output: &mut MaybeUninit<Record>,
     length: &mut u32,
-    port: Option<&mut MaybeUninit<u32>>,
+    port: &mut u32,
     attempts: Option<&mut u32>,
+    mode: &mut MaybeUninit<EdidMode>,
 ) -> bool {
+    *length = 0;
+    // SAFETY: Zero initializes all 256 bytes. Building the nested array
+    // separately emits a freestanding memcpy that clobbers XNU's x18.
+    let output = unsafe {
+        output.as_mut_ptr().write_bytes(0, 1);
+        output.assume_init_mut()
+    };
     // Select both requested controllers before starting the elapsed timer.
     let first = if mask & 1 != 0 { io.select(0) } else { None };
     let second = if mask & 2 != 0 { io.select(1) } else { None };
-    discovery::discover(
+    let found = discovery::discover(
         [first.as_ref(), second.as_ref()],
         io,
         output,
         attempts,
         |index, bytes| {
             *length = bytes;
-            if let Some(slot) = port {
-                slot.write(index);
-            }
+            *port = index;
         },
-    )
+    );
+    found
+        && parse(
+            io,
+            *port,
+            &output[0],
+            (*length >= 256).then_some(&output[1]),
+            *length,
+            mode,
+        )
 }
 
-/// # Safety
-/// Lend the board table, the complete initialized blocks and an exclusively
-/// writable, cleared mode. The display owner excludes other users of this
-/// port's full-record cache through the synchronous extension reads.
-// SAFETY: parse_edid_full supplies disjoint storage and checks both lengths.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_display_parse_edid(
+fn parse(
     io: &Ddc,
     port: u32,
     base: &[u8; 128],
     extension: Option<&[u8; 128]>,
-    mode: &mut EdidMode,
+    length: u32,
+    output: &mut MaybeUninit<EdidMode>,
 ) -> bool {
+    // SAFETY: The native caller provides a full exclusive mode record.
+    // All fields are integers, booleans or aggregates of them. Zero the
+    // padding too, just as the native parser did before checking length.
+    let mode = unsafe {
+        output.as_mut_ptr().write_bytes(0, 1);
+        output.assume_init_mut()
+    };
+    if length < 128 {
+        return false;
+    }
     mode.parse(base, extension, |mode, extension, count| {
         // An invalid port or unavailable controller skips just the extra
         // reads. The original parser still finishes the first two blocks.
@@ -184,4 +229,81 @@ unsafe extern "C" fn pectin_display_parse_edid(
             (io.report)(port, index, kind, status);
         });
     })
+}
+
+/// # Safety
+/// Supply the board DDC table, its unlocked mailbox channel and separate
+/// writable output records. The connector is -1 (unknown), 0 or 1.
+// SAFETY: Registration runs before the hot-plug worker and owns the caches.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_display_boot_edid(
+    io: &Ddc,
+    channel: &Channel,
+    connector: i32,
+    output: &mut MaybeUninit<Record>,
+    length: &mut u32,
+    mode: &mut MaybeUninit<EdidMode>,
+) -> BootEdid {
+    let mut result = BootEdid {
+        port: u32::from(connector == 1),
+        attempts: 0,
+        source: Source::None,
+    };
+    let mask = if connector < 0 { 3 } else { 1 << result.port };
+    if discover(
+        io,
+        mask,
+        output,
+        length,
+        &mut result.port,
+        Some(&mut result.attempts),
+        mode,
+    ) {
+        result.source = Source::Ddc;
+        return result;
+    }
+
+    // A failed EDID exchange leaves all bytes and the DDC length intact.
+    // SAFETY: The record starts with a 128-byte base block. The mailbox
+    // initializes that entire block on success and never touches the tail.
+    let block = unsafe { &mut *output.as_mut_ptr().cast::<[MaybeUninit<u8>; 128]>() };
+    if firmware::edid(channel, Some(block)) {
+        // SAFETY: The complete base was just published on success.
+        let base = unsafe { &*output.as_ptr().cast::<[u8; 128]>() };
+        if parse(io, u32::MAX, base, None, 128, mode) {
+            *length = 128;
+            result.source = Source::Mailbox;
+        }
+    }
+    result
+}
+
+/// # Safety
+/// Lend disjoint outputs and exclusive use of this port's full EDID cache.
+/// A stand-in supplies an already initialized first block and length 128.
+// SAFETY: Registration and the single hot-plug worker retain all records and
+// the native mapping cache through synchronous reads and waits.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_display_discover(
+    io: &Ddc,
+    port: u32,
+    output: Option<&mut MaybeUninit<Record>>,
+    length: Option<&mut u32>,
+    mode: &mut MaybeUninit<EdidMode>,
+    stand_in: bool,
+) -> bool {
+    let (Some(output), Some(length)) = (output, length) else {
+        return false;
+    };
+    if stand_in {
+        // SAFETY: The caller copied only the add-on's initialized first
+        // block. Never borrow the other 128 bytes of this stack record.
+        let base = unsafe { &*output.as_ptr().cast::<[u8; 128]>() };
+        return parse(io, port, base, None, *length, mode);
+    }
+    if port >= 2 {
+        return false;
+    }
+    let mut selected = port;
+    discover(io, 1 << port, output, length, &mut selected, None, mode)
 }
