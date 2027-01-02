@@ -12,6 +12,7 @@ pub(crate) fn draw_counts() -> (u64, u64) {
     (stats.draws, stats.tris)
 }
 
+#[cfg(native_compositor_unit)]
 pub(crate) fn clear_counts() -> (u64, u64) {
     let stats = super::statistics();
     (stats.draws, stats.hw_clears)

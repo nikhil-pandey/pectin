@@ -12,4 +12,4 @@ crate-type = ["rlib", "staticlib"]
 pectin-graphics-v3d = { path = "../graphics-v3d" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_color_test)', 'cfg(native_failure_test)', 'cfg(native_shared_jobs)', 'cfg(native_window_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_color_test)', 'cfg(native_compositor_unit)', 'cfg(native_failure_test)', 'cfg(native_shared_jobs)', 'cfg(native_window_test)'] }

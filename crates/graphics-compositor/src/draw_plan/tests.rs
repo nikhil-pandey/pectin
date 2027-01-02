@@ -17,6 +17,7 @@ impl Progress {
 }
 
 impl Room {
+    #[cfg(native_compositor_unit)]
     pub(crate) fn binding(
         active: bool,
         cache_used: bool,
@@ -42,6 +43,7 @@ impl Room {
 }
 
 impl Plan {
+    #[cfg(native_compositor_unit)]
     pub(crate) fn binding() -> Self {
         Self {
             picture_key: 0,

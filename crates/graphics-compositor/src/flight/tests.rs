@@ -14,6 +14,7 @@ impl Queue {
         }
     }
 
+    #[cfg(native_compositor_unit)]
     pub(crate) fn set_producer(&mut self, slot: usize, handle: u32) {
         self.jobs[slot].target.handle = handle;
     }

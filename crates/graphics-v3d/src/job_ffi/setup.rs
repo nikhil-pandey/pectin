@@ -4,13 +4,17 @@ use super::pack::encode;
 use super::render::add_buffer;
 use crate::abi::{Buffer, Device};
 use crate::device_ffi::{allocate_buffer, release_buffer};
-use crate::job::render::{ControlList, Job, Pool, Target};
+use crate::job::Surface;
+#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
+use crate::job::render::Target;
+use crate::job::render::{ControlList, Job, Pool};
 use crate::job::setup::{Storage, Tiles};
-use crate::job::{Surface, blends};
 use core::ffi::CStr;
 #[cfg(not(test))]
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
+#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
+use pectin_graphics_layout::image::blends;
 
 // SAFETY: Mesa 26.3.2 v3d_util.h. The checked device info is live until device teardown.
 unsafe extern "C" {
@@ -328,6 +332,7 @@ pub unsafe fn begin_compiler_job(
 /// # Safety
 /// Lend the same job and pool as begin_color and retain the validated
 /// target prefix with all attachments through completion.
+#[cfg(any(not(test), native_device_test, not(feature = "hosted")))]
 pub(crate) unsafe fn begin_targets(
     dev: *mut Device,
     raw: *mut Job,

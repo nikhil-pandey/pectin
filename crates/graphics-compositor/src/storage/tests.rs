@@ -346,6 +346,7 @@ impl Buffer {
 }
 
 impl super::UploadPool {
+    #[cfg(native_compositor_unit)]
     pub(crate) fn with_compact(buffer: Handle) -> Self {
         let mut compact = [None; 24];
         compact[0] = buffer;
@@ -366,6 +367,7 @@ impl super::UploadPool {
 }
 
 impl Foreign {
+    #[cfg(native_compositor_unit)]
     pub(crate) fn reset_count(&mut self) {
         self.count = 0;
     }

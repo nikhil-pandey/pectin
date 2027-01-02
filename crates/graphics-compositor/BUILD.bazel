@@ -257,6 +257,7 @@ rust_test(
         "src/validation/tests.rs",
     ],
     crate_root = "src/unit.rs",
+    rustc_flags = ["--cfg=native_compositor_unit"],
     edition = "2024",
     deps = ["//crates/graphics-v3d:pipeline_target"],
 )

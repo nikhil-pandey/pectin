@@ -38,7 +38,7 @@ pub(crate) fn scale_and_add(coordinate: f32, scale: f32, offset: f32) -> f32 {
 #[derive(Clone, Copy)]
 pub(crate) enum Transform {
     Metal,
-    #[cfg(test)]
+    #[cfg(native_compositor_unit)]
     Separate,
 }
 
@@ -46,7 +46,7 @@ impl Transform {
     pub(crate) fn apply(self, point: f32, scale: f32, offset: f32) -> f32 {
         match self {
             Self::Metal => scale_and_add(point, scale, offset),
-            #[cfg(test)]
+            #[cfg(native_compositor_unit)]
             Self::Separate => point * scale + offset,
         }
     }
