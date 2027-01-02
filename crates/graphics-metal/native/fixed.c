@@ -6,10 +6,6 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <math.h>
 
-extern __typeof__(IOConnectCallMethod) pectin_test_method;
-extern __typeof__(IOConnectMapMemory64) pectin_test_map;
-#define IOConnectCallMethod pectin_test_method
-#define IOConnectMapMemory64 pectin_test_map
 #include "desktop_gpu.h"
 #include "encoder/mesh.h"
 #include "renderer/texture.h"
@@ -46,7 +42,6 @@ ENCODER(pvrtc_texel, pvrtc_texel);
 
 /* Display maps reuse memory types across mode changes. Keep these three
  * methods separate from the resource client's buffer allocations. */
-#undef IOConnectMapMemory64
 extern __typeof__(IOConnectCallScalarMethod) pectin_test_display_query;
 extern __typeof__(IOConnectMapMemory64) pectin_test_display_acquire;
 extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
@@ -56,7 +51,7 @@ extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
 #include "renderer/display.h"
 #else
 #include "renderer/geometry.h"
-#include "renderer/pass.h"
+#include "fixed_pass.h"
 #include "renderer/texture.h"
 _Static_assert(PECTIN_GPU_INFO == 0 && PECTIN_SYNC_BUFFER == 7 && PECTIN_SUBMIT_TFU == 4, "scene methods");
 _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR == 3 && PECTIN_QUAD_MASK == 4,
@@ -94,9 +89,6 @@ FIELD(DesktopPass, elapsed, 16);
 LAYOUT(DesktopInput, 28, 4);
 FIELD(DesktopInput, alpha_offset, 4);
 FIELD(DesktopInput, constants, 8);
-LAYOUT(ClearState, 56, 8);
-FIELD(ClearState, tiles, 24);
-FIELD(ClearState, disabled, 48);
 LAYOUT(Display, 80, 8);
 FIELD(Display, index, 0);
 FIELD(Display, mode, 8);
@@ -121,20 +113,14 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
 ENTRY(draw);
 ENTRY(sampler);
-ENTRY(begin_pass);
-ENTRY(clip);
 ENTRY(draw_quad);
-#ifdef PECTIN_FIXED_SCENE
-ENTRY(end_pass);
-#else
+#ifdef PECTIN_FIXED_TEST
 ENTRY(shader_state);
-ENTRY(batch);
 ENTRY(mesh_input);
 ENTRY(stage_mesh);
 ENTRY(desktop_input);
 ENTRY(desktop_draw);
 ENTRY(desktop_flush);
-ENTRY(clear);
 ENTRY(refresh_display);
 ENTRY(display_back);
 

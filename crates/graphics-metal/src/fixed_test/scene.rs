@@ -40,7 +40,6 @@ unsafe extern "C" {
         output: &mut Info,
         bytes: &mut usize,
     ) -> i32;
-    safe static pectin_test_end_pass: unsafe extern "C" fn(&mut Renderer, *mut u64) -> i32;
 }
 
 struct Client(u32);
@@ -166,7 +165,7 @@ impl<'a> Scene<'a> {
             depth,
         };
         // SAFETY: All four mappings and command streams are live with no outstanding pass.
-        unsafe { pectin_test_begin_pass(&mut self.gpu, target) }
+        unsafe { pass::begin(&mut self.gpu, target) }
     }
 
     fn upload(&mut self, inputs: &mut Inputs) -> bool {
@@ -262,7 +261,7 @@ impl<'a> Scene<'a> {
         // synchronous end publishes the complete 64 by 64 BGRA mapping. The
         // exclusive scene borrow prevents another draw while bytes are read.
         unsafe {
-            if pectin_test_end_pass(&mut self.gpu, duration.map_or(null_mut(), |slot| slot)) == 0 {
+            if pass::end(&mut self.gpu, duration.map_or(null_mut(), |slot| slot)) == 0 {
                 return None;
             }
             Some(&*self.target.cpu.cast::<[u8; PIXELS * 4]>())
@@ -347,7 +346,7 @@ impl<'a> Scene<'a> {
         // SAFETY: The clip lies inside this active pass. The solid quad
         // uses the static uniform block and no other buffers.
         unsafe {
-            pectin_test_clip(&mut self.gpu, 7, 11, 19, 23);
+            pass::clip(&mut self.gpu, 7, 11, 19, 23);
             if !pectin_test_draw_quad(&mut self.gpu, SOLID, quad([1.0; 4]), inputs, 0, 0) {
                 return false;
             }

@@ -1,6 +1,6 @@
 #pragma once
 
-// Included after renderer/pass.h and the desktop pass and input declarations.
+// Included after fixed_pass.h and the desktop pass and input declarations.
 typedef struct {
     PectinRenderTarget target;
     uint32_t dependencies, draws;

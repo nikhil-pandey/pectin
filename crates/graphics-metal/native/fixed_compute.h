@@ -19,14 +19,17 @@ _Static_assert(PECTIN_CREATE_BUFFER == 2 && PECTIN_RELEASE_BUFFER == 3 && PECTIN
    _Static_assert(offsetof(Pectin##type, field) == offset, #type "." #field)
 
 LAYOUT(GpuBuffer, 24, 8);
+FIELD(GpuBuffer, handle, 0);
 FIELD(GpuBuffer, gpuVa, 4);
 FIELD(GpuBuffer, size, 8);
 FIELD(GpuBuffer, cpu, 16);
 LAYOUT(CommandStream, 24, 8);
+FIELD(CommandStream, base, 0);
 FIELD(CommandStream, cur, 8);
 FIELD(CommandStream, gpuBase, 16);
 FIELD(CommandStream, cap, 20);
 LAYOUT(RenderPass, 224, 8);
+FIELD(RenderPass, target, 0);
 FIELD(RenderPass, binning, 40);
 FIELD(RenderPass, rendering, 64);
 FIELD(RenderPass, indirect_bytes, 88);
@@ -36,6 +39,7 @@ FIELD(RenderPass, dependency_count, 208);
 FIELD(RenderPass, draws, 212);
 FIELD(RenderPass, active, 216);
 LAYOUT(Renderer, 432, 8);
+FIELD(Renderer, conn, 0);
 FIELD(Renderer, initialized, 4);
 FIELD(Renderer, draw_index_record, 5);
 FIELD(Renderer, programs, 8);
@@ -46,6 +50,8 @@ FIELD(Renderer, rendering, 104);
 FIELD(Renderer, indirect, 128);
 FIELD(Renderer, vertices, 152);
 FIELD(Renderer, pass, 176);
+FIELD(Renderer, stats.passes, 400);
+FIELD(Renderer, stats.draws, 408);
 FIELD(Renderer, stats.dispatches, 416);
 FIELD(Renderer, stats.microseconds, 424);
 LAYOUT(Bindings, 24, 8);

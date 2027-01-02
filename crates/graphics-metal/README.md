@@ -813,6 +813,13 @@ and [V3D jobs](../graphics-v3d/src/job/render.rs) call the shared [grid](../grap
 directly with respective limits of 256 and 255 supertiles. A 16×16 frame of tiles therefore uses 16 rows
 in the fixed-function pass and eight in a V3D job.
 
+The [pass recorder](src/fixed_pass_ffi.rs) builds the two command streams and submits the completed batch.
+Its [packet sequence](src/fixed_packets.rs) uses the initializers and packers from Mesa 26.3.2
+`src/broadcom/cle/{v3d_packet.xml,gen_pack_header.py}` through the [checked declarations](native/fixed_pass.h).
+The first 256 bytes of the render mapping hold the generic tile list. A standalone clear maps only the
+command buffer and keeps its tile pool GPU-only. Allocation failures allow retries. A failed clear submission
+disables subsequent standalone clears on that client.
+
 The [packet and image workload](src/fixed_test/encoders.rs) checks every inclusive 64-bit field, viewport
 and sampler bytes, and the Apple GPU fingerprints from the [original fixtures](https://github.com/nikhil-pandey/pectin/tree/b555f487/tests/graphics).
 It uses the actual inline packers and the same [BC6H and BC7](../../graphics/compiler/bc67.h) and

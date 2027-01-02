@@ -1,7 +1,7 @@
 //! Host and hardware-only fixed rendering workloads.
 #[cfg(feature = "fixed-test")]
 use super::Commands;
-use super::{Buffer, Info, Inputs, Pass, Renderer, Stream, client};
+use super::{Buffer, Info, Inputs, Pass, Renderer, Stream, client, pass};
 use crate::fixed_draw_ffi::{Layout, pectin_mesh};
 use crate::fixed_geometry::Quad;
 use crate::fixed_pass::Target;
@@ -68,8 +68,6 @@ unsafe extern "C" {
         &mut u32,
         &mut u32,
     ) -> bool;
-    safe static pectin_test_begin_pass: unsafe extern "C" fn(&mut Renderer, Target) -> bool;
-    safe static pectin_test_clip: unsafe extern "C" fn(&mut Renderer, u32, u32, u32, u32);
     safe static pectin_test_draw_quad:
         unsafe extern "C" fn(&mut Renderer, i32, Quad, Inputs, u32, i32) -> bool;
 }

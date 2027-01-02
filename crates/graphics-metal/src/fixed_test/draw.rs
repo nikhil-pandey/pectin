@@ -286,9 +286,9 @@ fn pass() {
     // SAFETY: The render and binning regions stay stationary and separate.
     // Their original capacities cover both passes and both clip packets.
     let clip = unsafe {
-        assert!(pectin_test_begin_pass(&mut ctx, target));
+        assert!(pass::begin(&mut ctx, target));
         let offset = ctx.pass.binning.cursor.addr() - ctx.pass.binning.base.addr();
-        pectin_test_clip(&mut ctx, 1021, 1022, u32::MAX, u32::MAX);
+        pass::clip(&mut ctx, 1021, 1022, u32::MAX, u32::MAX);
         offset
     };
     assert_eq!(
@@ -296,7 +296,7 @@ fn pass() {
         [0xfd, 3, 0xfe, 3, 3, 0, 2, 0]
     );
     // SAFETY: Only the active pass owns the live command mappings.
-    let clear = unsafe { pectin_test_batch(&mut ctx) };
+    let clear = unsafe { pass::batch(&mut ctx) };
     assert_eq!(
         (clear.cl.bcl_start, clear.cl.bcl_end, clear.post_sync_count),
         (0, 0, 0)
@@ -320,8 +320,8 @@ fn pass() {
     };
     // SAFETY: No GPU uses the prior lists. The second pass reuses their mappings.
     unsafe {
-        assert!(pectin_test_begin_pass(&mut ctx, next));
-        pectin_test_clip(&mut ctx, 1, 1, 1, 1);
+        assert!(pass::begin(&mut ctx, next));
+        pass::clip(&mut ctx, 1, 1, 1, 1);
     }
     ctx.pass.draws = 1;
     ctx.pass.vertex_bytes = 1;
@@ -329,7 +329,7 @@ fn pass() {
         ctx.pass.reference(handle);
     }
     // SAFETY: Both lists still belong to this active pass.
-    let draw = unsafe { pectin_test_batch(&mut ctx) };
+    let draw = unsafe { pass::batch(&mut ctx) };
     assert_eq!((draw.cl.bcl_start, draw.cl.bcl_end), (0x100000, 0x100053));
     assert_eq!((draw.cl.rcl_start, draw.cl.rcl_end), (0x200100, 0x20039d));
     assert_eq!((draw.pre_sync_count, draw.pre_sync_handles[31]), (32, 126));

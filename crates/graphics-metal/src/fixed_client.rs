@@ -11,10 +11,11 @@ use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr::{self, null, null_mut};
 
-const CREATE: u32 = 2;
+pub(super) const ANYWHERE: u32 = 1;
+pub(super) const CREATE: u32 = 2;
 const RELEASE: u32 = 3;
 const SUBMIT_CSD: u32 = 6;
-const SYNC: u32 = 7;
+pub(super) const SYNC: u32 = 7;
 const IMPORT: u32 = 8;
 
 #[repr(C)]
@@ -100,7 +101,7 @@ unsafe extern "C" {
 
 /// # Safety
 /// Use the owning resource client, supplying one create size or surface ID.
-unsafe fn buffer(connection: u32, selector: u32, value: u64) -> Option<Buffer> {
+pub(super) unsafe fn buffer(connection: u32, selector: u32, value: u64) -> Option<Buffer> {
     let mut info = [0; 3];
     let mut count = 3;
     // SAFETY: Both selectors accept one input and return at most three words.
@@ -128,7 +129,7 @@ pub(super) unsafe fn action(connection: u32, selector: u32, handle: u64) {
 /// every referenced mapping and provide one exclusive timing word.
 pub(super) unsafe fn submit<J>(connection: u32, selector: u32, job: &J, elapsed: &mut u64) -> bool {
     let mut count = 1;
-    // SAFETY: Both CSD and TFU requests take one fixed struct and no
+    // SAFETY: Each job selector takes one fixed struct and no
     // scalar inputs. The user client returns one elapsed-time value.
     unsafe {
         method(
@@ -171,6 +172,27 @@ pub(super) unsafe fn import(
 }
 
 /// # Safety
+/// Use a live handle belonging to this client. Keep the mapping live
+/// and exclusively writable by the renderer until the GPU consumes it.
+pub(super) unsafe fn map(connection: u32, handle: u32, flags: u32) -> Option<*mut u8> {
+    let mut address = 0;
+    let mut size = 0;
+    // SAFETY: MapMemory writes only the two local words and associates
+    // the new mapping with this task.
+    let status = unsafe {
+        map_memory(
+            connection,
+            handle,
+            mach_task_self_,
+            &mut address,
+            &mut size,
+            flags,
+        )
+    };
+    (status == 0).then_some(address as *mut u8)
+}
+
+/// # Safety
 /// Keep the client and any returned mapping live for the renderer's
 /// lifetime. A failed allocation leaves the destination unchanged.
 pub(super) unsafe fn allocate(connection: u32, output: &mut Buffer, bytes: u64) -> bool {
@@ -178,26 +200,15 @@ pub(super) unsafe fn allocate(connection: u32, output: &mut Buffer, bytes: u64) 
     let Some(mut allocated) = (unsafe { buffer(connection, CREATE, bytes) }) else {
         return false;
     };
-    let mut address = 0;
-    let mut size = 0;
-    const COPYBACK_ANYWHERE: u32 = (3 << 8) | 1;
-    // SAFETY: Only the newly allocated handle is mapped into this task.
-    // A mapping failure returns that handle before propagating the error.
-    unsafe {
-        if map_memory(
-            connection,
-            allocated.handle,
-            mach_task_self_,
-            &mut address,
-            &mut size,
-            COPYBACK_ANYWHERE,
-        ) != 0
-        {
-            action(connection, RELEASE, allocated.handle.into());
-            return false;
-        }
-    }
-    allocated.cpu = address as *mut u8;
+    const COPYBACK_ANYWHERE: u32 = (3 << 8) | ANYWHERE;
+    // SAFETY: A copyback mapping failure releases the new handle before
+    // propagating the error. The destination remains untouched.
+    let Some(cpu) = (unsafe { map(connection, allocated.handle, COPYBACK_ANYWHERE) }) else {
+        // SAFETY: The failed mapping left the created handle live.
+        unsafe { action(connection, RELEASE, allocated.handle.into()) };
+        return false;
+    };
+    allocated.cpu = cpu;
     *output = allocated;
     true
 }
@@ -346,34 +357,6 @@ pub(super) unsafe fn compute(
         }
     }
     true
-}
-
-/// # Safety
-/// The clear path supplies a create request and a writable output slot.
-// SAFETY: Sole clear allocation entry declared in fixed_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_buffer(
-    connection: u32,
-    selector: u32,
-    value: u64,
-    out: *mut Buffer,
-) -> bool {
-    // SAFETY: The renderer supplies the client and fixed scalar input.
-    let Some(allocated) = (unsafe { buffer(connection, selector, value) }) else {
-        return false;
-    };
-    // SAFETY: Only a successful request initializes the destination.
-    unsafe { out.write(allocated) };
-    true
-}
-
-/// # Safety
-/// The clear path retains the supplied resource handle.
-// SAFETY: Sole clear synchronization entry in fixed_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_buffer_action(connection: u32, selector: u32, handle: u64) {
-    // SAFETY: The caller supplies the matching sync selector and handle.
-    unsafe { action(connection, selector, handle) }
 }
 
 /// # Safety

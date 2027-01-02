@@ -1,16 +1,9 @@
 //! Simulated user client and resident program checks from test_resources.c.
+use super::pass::Clear;
 use super::*;
 use crate::fixed_pass::Job;
 use core::cell::Cell;
 use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
-
-#[repr(C)]
-#[derive(Default)]
-struct Clear {
-    commands: Buffer,
-    tiles: Buffer,
-    disabled: bool,
-}
 
 #[repr(C)]
 struct Upload {
@@ -18,14 +11,12 @@ struct Upload {
     count: u16,
 }
 
-layout!(Clear, 56, 8, tiles = 24, disabled = 48);
 layout!(Upload, 4, 2, count = 2);
 
 // SAFETY: The native adapter checks these SDK and generated table layouts.
 // All borrowed storage remains owned by this single-threaded workload.
 unsafe extern "C" {
     safe static pectin_test_desktop_flush: unsafe extern "C" fn(&mut DesktopPass);
-    safe static pectin_test_clear: unsafe extern "C" fn(&mut Clear, u32, Target, &mut f64) -> bool;
     safe static pectin_test_uploads: &'static [Upload; 29];
     safe static pectin_test_code: *const u8;
     safe static pectin_test_code_bytes: usize;
@@ -127,11 +118,9 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_scalar(
 }
 
 /// # Safety
-/// Lend a writable Mach address word. The native renderer may use the
+/// Lend a writable Mach address word. The renderer may use the
 /// selected mapping until the runner removes the simulated client.
-// SAFETY: This definition is private to the IOKit interposition in fixed.c.
-#[unsafe(no_mangle)]
-pub(in crate::fixed_draw_ffi::renderer) unsafe extern "C" fn pectin_test_map(
+pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_map(
     _: u32,
     handle: u32,
     _: u32,
@@ -153,9 +142,8 @@ pub(in crate::fixed_draw_ffi::renderer) unsafe extern "C" fn pectin_test_map(
 /// # Safety
 /// Supply the selector's initialized native record and separate time and
 /// count words. No renderer writes may overlap the borrowed input.
-// SAFETY: The native adapter uses the SDK's IOConnectCallMethod signature.
-#[unsafe(no_mangle)]
-pub(in crate::fixed_draw_ffi::renderer) unsafe extern "C" fn pectin_test_method(
+#[allow(clippy::too_many_arguments, reason = "Matches IOConnectCallMethod")]
+pub(in crate::fixed_draw_ffi::renderer) unsafe fn pectin_test_method(
     _: u32,
     selector: u32,
     _: *const u64,
@@ -307,7 +295,7 @@ fn pipelines(mut ctx: Renderer, shaders: &[u8; 65536]) {
         // SAFETY: Each pipeline owns a distinct aligned pair of 1 KiB
         // streams. The immutable input words span every generated program.
         unsafe {
-            assert!(pectin_test_begin_pass(&mut ctx, target));
+            assert!(pass::begin(&mut ctx, target));
             assert_ne!(pectin_test_draw(&mut ctx, draw), 0);
         }
     }
@@ -432,12 +420,12 @@ fn clear(client: &Client) {
     // SAFETY: The active client retains the command buffer between calls.
     // No GPU accesses these buffers and the timer word is independent.
     unsafe {
-        assert!(!pectin_test_clear(&mut state, 1, output, &mut seconds));
+        assert!(!pass::clear(&mut state, 1, output, &mut seconds));
         assert_eq!(
             (client.cleared.get(), client.syncs.get(), seconds),
             (0, 0, 1.0)
         );
-        assert!(pectin_test_clear(&mut state, 1, output, &mut seconds));
+        assert!(pass::clear(&mut state, 1, output, &mut seconds));
         assert_eq!(client.syncs.get(), 2);
         assert_eq!(client.synced.get()[..2], [1, 42]);
         assert_eq!(seconds, 1.25);
@@ -450,13 +438,13 @@ fn clear(client: &Client) {
             (3, 3, 1)
         );
         client.fail_dispatch.set(true);
-        assert!(!pectin_test_clear(&mut state, 1, output, &mut seconds));
+        assert!(!pass::clear(&mut state, 1, output, &mut seconds));
         assert!(state.disabled);
         assert_eq!(
             (seconds, client.syncs.get(), client.synced.get()[2]),
             (1.25, 3, 1)
         );
-        assert!(!pectin_test_clear(&mut state, 1, output, &mut seconds));
+        assert!(!pass::clear(&mut state, 1, output, &mut seconds));
     }
     assert_eq!(
         (

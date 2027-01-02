@@ -45,11 +45,3 @@ typedef struct {
         uint64_t passes, draws, dispatches, microseconds;
     } stats;
 } PectinRenderer;
-
-static inline float pectin_half_width(const PectinRenderer *ctx) {
-    return ctx->pass.target.width * .5f;
-}
-
-static inline float pectin_half_height(const PectinRenderer *ctx) {
-    return ctx->pass.target.height * .5f;
-}

@@ -39,6 +39,7 @@ DEVICE_SRCS = [
     "src/fixed_draw_ffi.rs",
     "src/fixed_geometry.rs",
     "src/fixed_geometry_ffi.rs",
+    "src/fixed_packets.rs",
     "src/fixed_pass.rs",
     "src/fixed_pass_ffi.rs",
     "src/fixed_renderer.rs",

@@ -82,12 +82,21 @@ macro_rules! layout {
     };
 }
 
-layout!(Buffer, 24, 8, address = 4, size = 8, cpu = 16);
-layout!(Commands, 24, 8, cursor = 8, address = 16, capacity = 20);
+layout!(Buffer, 24, 8, handle = 0, address = 4, size = 8, cpu = 16);
+layout!(
+    Commands,
+    24,
+    8,
+    base = 0,
+    cursor = 8,
+    address = 16,
+    capacity = 20
+);
 layout!(
     Pass,
     224,
     8,
+    target = 0,
     binning = 40,
     rendering = 64,
     indirect_bytes = 88,
@@ -101,6 +110,7 @@ layout!(
     Renderer,
     432,
     8,
+    connection = 0,
     initialized = 4,
     draw_index_record = 5,
     programs = 8,
@@ -111,6 +121,8 @@ layout!(
     indirect = 128,
     vertices = 152,
     pass = 176,
+    passes = 400,
+    draws = 408,
     dispatches = 416,
     microseconds = 424
 );
@@ -119,6 +131,10 @@ layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
 
 #[path = "fixed_client.rs"]
 mod client;
+#[path = "fixed_packets.rs"]
+mod packets;
+#[path = "fixed_pass_ffi.rs"]
+mod pass;
 
 #[cfg(any(feature = "fixed-test", feature = "fixed-scene"))]
 #[path = "fixed_test.rs"]

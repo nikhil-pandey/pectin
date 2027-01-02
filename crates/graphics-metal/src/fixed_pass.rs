@@ -18,7 +18,6 @@ pub(crate) struct Target {
     pub(crate) depth: bool,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Window {
     pub x: u32,
@@ -27,7 +26,6 @@ pub(crate) struct Window {
     pub height: u32,
 }
 
-#[repr(C)]
 pub(crate) struct Tiles {
     pub columns: u32,
     pub rows: u32,
@@ -83,8 +81,7 @@ impl Target {
     }
 }
 
-// Only the native packet writer needs the command buffer pointers.
-#[repr(C)]
+// Batch construction only needs handles, device addresses and lengths.
 pub(crate) struct Submission {
     pub binning: u32,
     pub rendering: u32,
