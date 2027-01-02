@@ -43,7 +43,11 @@ unsafe fn duplicate(
     // SAFETY: The native caller supplies the complete table including
     // its prefix. The new aligned allocation is disjoint and boot-owned.
     unsafe {
-        ptr::copy_nonoverlapping(original, copy, words);
+        // A variable-sized bulk copy pulls in a toolchain memcpy that
+        // clobbers XNU's reserved x18. Keep the table transfer word-wise.
+        for index in 0..words {
+            copy.add(index).write_volatile(original.add(index).read());
+        }
         copy.add(PREFIX)
     }
 }
