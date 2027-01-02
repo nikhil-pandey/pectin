@@ -228,7 +228,7 @@ unsupported revision, disabled mode setter, invalid port, notification order and
 from `tests/drivers/hdmi_kms_notify_test.cpp` at `2160ada4`. Each former process starts with a fresh board.
 The model uses the shared IOKit lock publication and guard, [mailbox transport](../platform-mailbox-channel/src/transport.rs)
 and SCDC writer. The native adapter checks the bank order and Rust checks both DDC addresses at compile time. The optional
-C++ lock guard check now runs in the [storage harness](../../tests/drivers/nvstore_host_test.cpp).
+C++ lock guard check now runs in the [storage harness](../kernel-keystore/src/nvstore_host/locks.rs).
 The [forced rejections](src/tests/kms/rejection.rs) preserve the missing AVI, empty plan and invalid profile
 cases from `hdmi_kms_notify_test.cpp` at `521ceb41` on both chips and ports. The
 [runner](../../tests/drivers/run_hdmi_kms_notify.sh) builds and runs the Rust display and IOKit cases.

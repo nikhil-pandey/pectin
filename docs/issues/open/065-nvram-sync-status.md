@@ -18,7 +18,7 @@ after slot 276. At `0xfffffe000a765d2c` and `0xfffffe000a769ffc`, the callers ac
 to macOS.
 
 On the same day, a temporary ASan/UBSan probe on Apple silicon running macOS 27.3 (26C62) called the
-`74ba3e3` controller's `write` and `sync` directly against the [file-backed store](../../../tests/drivers/nvstore_host_test.cpp).
+`74ba3e3` controller's `write` and `sync` directly against the [file-backed store](../../../crates/kernel-keystore/src/nvstore_host/disk.rs).
 It seeded a 16 KiB `NVRM` image filled with `0x41`, then tried to replace it with `0x42` on separate copies
 of the [GPT fixture](../../../tests/drivers/run_nvstore_tests.sh). Each run compared all 16 KiB through EAN
 immediately and again after reopening the file in a fresh process.

@@ -5,6 +5,14 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Darwin and radio fixtures](rust-migration.md#darwin-storage-startup-and-radio-fixtures).**
+At `764e1c99` the hosted and kernel archives shared 460 names with 501 in the kernel after
+`pectin_startup_zero_sites` joined the startup interface. Each synthetic configuration built 28
+native sources and selected 456 names at 1,020 branch sites. Nine of 67 literal callback roots
+still had paths to Rust through native services. Boot media calls the Rust SDHCI inspector directly.
+The EAN fixture uses the Rust simulator and shared board cache. Only the native service receives
+the C++ keystore reference. The startup slot and Wi-Fi class boundaries remain under review.
+
 **January 2, 2027 · [Board identity and networking](rust-migration.md#board-identity-networking-and-compositor-storage).**
 At `90a38f77` both synthetic links compiled 28 native sources and selected 455 names at
 1,019 branch sites. The hosted and kernel archives shared 459 names. Seven RP1 operations

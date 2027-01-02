@@ -46,6 +46,26 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Hosted driver workloads
+
+At `9e1c4629` [boot media](../crates/driver-sdhci/src/bootdev_host/disk.rs) and the SDHCI tests
+share the PIO model. Both paths call the same checked controller transfer logic. At `164adca9` the
+[slot fixture](../crates/kernel-runtime/src/startup_host/addon.rs) links the real root search in both
+layouts. The Rust startup adapter clears 16,384 FlagM words before the existing release store.
+
+At `6df2dc11` the [EAN fixture](../crates/kernel-keystore/src/nvstore_host.rs) began using the
+[mailbox simulator](../crates/platform-mailbox-channel/src/channel/simulation.rs) through the same
+Rust board acquisition and cache as the driver. A 64-byte constant copy drew in a compiler `memcpy`
+using XNU's reserved `x18`. At `34b48fb3` the [channel](../crates/platform-mailbox-channel/src/channel.rs)
+populates the same 16 words in place. The freestanding keystore passed import and instruction inspection.
+The hosted build keeps the constructor and destructor of the real optional IO lock available to the
+[Rust check](../crates/kernel-keystore/src/nvstore_host/locks.rs). Both return the object pointer on ARM64 Darwin.
+
+At `88951d6f` both [Wi-Fi profiles](../tests/wifi/BUILD.bazel) use the same virtual clock, radio,
+firmware and packet order. The remaining [C++ source](../tests/wifi/test_wifi_link.cpp) constructs
+and destroys the radio objects, accesses private DAT1 state and inline methods, and checks ABI constants.
+Both profiles linked on ARM64 Darwin and Linux, including sanitized native objects on Linux.
+
 ## Board identity and network registration
 
 At `89e2d63a` the [display reader](../crates/driver-display/src/edid_ffi.rs) combined DDC discovery and
@@ -145,7 +165,7 @@ At `2160ada4` the shared Rust lifetime mutex serializes both single and paired H
 The draft and image interfaces and guard export are gone. At `b9ab399f` the
 [admission workload](../crates/driver-display/src/tests/kms/admission.rs) owns the 40 bank-mapping retries,
 unsupported board and port cases, DVI reuse, caller updates, SCDC and strict mailbox replies. The optional
-lock check stayed with the [NVStore type checks](../tests/drivers/nvstore_host_test.cpp).
+lock check stayed with the [NVStore workload](../crates/kernel-keystore/src/nvstore_host/locks.rs).
 Both Darwin Rust links and both ARM64 NVStore builds passed.
 
 At `b0ef3e73` eight [WCL cases](../crates/driver-wifi/src/tests/wcl.rs) retain named scans, join candidates,
@@ -591,7 +611,7 @@ and [GPIO](../crates/driver-gpio/src/tests.rs) cases call Rust queue, admission 
   PMIC replies to the [power tests](../crates/driver-power/src/tests.rs). The [LED discovery cases](../crates/driver-power/src/led/tests.rs)
   and [HEVC identity cases](../crates/driver-hevc/src/identity/tests.rs) use local firmware outside Bazel.
   Both startup-disk workloads link the Rust discovery operations. The SDHCI fixture now lends the full
-  [scripted card](../tests/drivers/sdhci_fixture.hpp) required by the existing inspector.
+  [scripted card](../crates/driver-sdhci/src/pio_fixture.rs) required by the existing inspector.
 - [Block and GPT](../crates/driver-block/) checks include callback spans, the independent checksum and
   exact repair bytes. The native tests keep IOKit descriptor traversal and vtable coverage.
 - The [USB bridge](../crates/driver-usb/src/bridge.rs) owns both PCI configuration spaces and their
@@ -719,8 +739,8 @@ this audit. No test result or hardware milestone is implied.
 | `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
 | `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
 | `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
-| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
-| `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../tests/drivers/nvstore_host_test.cpp) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
+| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../crates/driver-sdhci/src/bootdev_host/driver.rs) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
+| `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../crates/kernel-keystore/src/nvstore_host.rs) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
 
 ## Next ports by subsystem
 

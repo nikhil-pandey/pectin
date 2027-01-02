@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `764e1c99` all 58 roots, 492 exclusions and 22 fixed inputs resolve. The 18 additional exclusions
+cover the startup, boot media, EAN and Wi-Fi fixtures and the shared SDHCI PIO model.
+
 At `90a38f77` all 58 roots, 474 exclusions and 22 fixed inputs resolve. The WPA2 and board-identity
 workloads are excluded individually. The compositor renderer key no longer lists its retired headers.
 

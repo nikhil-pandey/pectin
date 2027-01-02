@@ -30,6 +30,16 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## V3D lowering and decoding
+
+At `d0df7ac9` [Rust](../crates/graphics-v3d/src/shader/nir/optimization.rs) drives 14 Mesa lowering
+passes, retaining validation, pass order and the slot count and width callbacks. The [geometry
+builder](../crates/graphics-v3d/src/shader/nir/geometry.rs) supplies stream zero directly.
+At `ad388c55` the [QPU reader](../crates/graphics-v3d/src/qpu.rs) projects only the arm initialized by
+the Mesa unpacker. At `764e1c99` the immutable options pointer replaces `mf_nir_options`, eliminating
+unused device arguments across AIR, V3D, compiler, compositor and GPU workloads. Linux ARM64 Mesa
+comparisons and Intel and ARM64 Darwin cross-links covered these changes. GPU execution remains open.
+
 ## Compositor state and AIR instructions
 
 At `87efd6a6` [draw statistics](../crates/graphics-compositor/src/runtime/draws.rs) moved to Rust.

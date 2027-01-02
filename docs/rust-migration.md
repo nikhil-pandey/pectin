@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#board-identity-networking-and-compositor-storage)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#darwin-storage-startup-and-radio-fixtures)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `90a38f77`](#board-identity-networking-and-compositor-storage) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `764e1c99`](#darwin-storage-startup-and-radio-fixtures) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,327 Rust files, including tests |
-| Local builds | At `90a38f77` [Linux ARM64](#board-identity-networking-and-compositor-storage) built 339 targets per profile, 312 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
+| Rust workspace | 55 packages and 1,345 Rust files, including tests |
+| Local builds | At `764e1c99` [Linux ARM64](#darwin-storage-startup-and-radio-fixtures) built 346 targets per profile, 320 with nightly Rust ASan and 39 freestanding. Both synthetic driver configurations linked. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `90a38f77` the archives shared [459 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler, three Ethernet, seven RP1 and 27 Wi-Fi operations. Both synthetic links selected 455 names. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `764e1c99` the archives shared [460 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 logger, two HDMI audio operations, the process identity handler, three Ethernet, seven RP1 and 27 Wi-Fi operations. Both synthetic links selected 456 names. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -189,6 +189,14 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `90a38f77` · outside `tests/` | 12 | 32 | 233 | 1 | 1,327 |
 | `90a38f77` · under `tests/` | 0 | 4 | 17 | 71 | 0 |
 | `90a38f77` · all paths | 12 | 36 | 250 | 72 | 1,327 |
+| `764e1c99` · outside `tests/` | 12 | 32 | 233 | 1 | 1,345 |
+| `764e1c99` · under `tests/` | 0 | 1 | 16 | 71 | 0 |
+| `764e1c99` · all paths | 12 | 33 | 249 | 72 | 1,345 |
+
+Through `764e1c99` the tree lost 270 C and C++ files and 347 headers and fragments relative to `8b9bac3b`.
+The five extensions fell by 143,691 lines. The [Wi-Fi class fixture](../tests/wifi/test_wifi_link.cpp)
+is the last C++ translation unit under `tests/`. Its [seven scenarios](../crates/driver-wifi/src/link_host.rs)
+are in Rust.
 
 Through `90a38f77` the tree lost 267 C and C++ files and 346 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 142,237 lines. Four C++ fixtures remain under `tests/`.
@@ -379,6 +387,8 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move [radio image transfer, WCL selection and HVS publication](#firmware-joins-and-display-publication)
       into Rust. Share shader traversal and output damage across their callers.
 - [x] Port [WPA2, identity and en0 registration](#board-identity-networking-and-compositor-storage).
+- [x] Move [Darwin storage and startup fixtures and the Wi-Fi workload](#darwin-storage-startup-and-radio-fixtures) to Rust.
+- [ ] Replace the remaining Wi-Fi class boundary after the controller and its owners move.
       Remove the duplicate C++ journal branch, port RP1 registration and move compositor storage into Rust.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
@@ -859,7 +869,8 @@ flowchart TD
     DirectRegisters --> CardHost["22 · SDIO2, DAT1, DDC and HVS<br/>NIR variables, attributes and render operations"]
     CardHost --> RadioImage["22 · CYW43455 upload, WCL ranking and HVS publication<br/>AIR traversal, Metal damage and color probes"]
     RadioImage --> BoardCache["22 · Board identity, en0, RP1, WPA2 and EDID<br/>AIR operations and compositor storage"]
-    BoardCache --> Coverage["Remaining workloads and FFI review"]
+    BoardCache --> DarwinHost["22 · Boot media, startup slots, file-backed EAN and radio scripts<br/>V3D passes and QPU reads"]
+    DarwinHost --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -3948,7 +3959,7 @@ The 14 additional Rust tests bring the total to 85. Keep the native fixtures for
 
 | Existing workload | Direct Rust coverage | Retained boundary |
 | --- | --- | --- |
-| [Journal](../tests/drivers/nvstore_host_test.cpp) · `bdb1bb8` | [5 cases](../crates/kernel-keystore/src/journal/tests.rs) cover saves, reboot, successive power loss, interrupted writes, corruption and legacy metadata. | Both native paths passed 84 checks each. Provider, descriptors and board binding remain native. Erase lacks a tracked direct case. |
+| [Journal](../crates/kernel-keystore/src/nvstore_host.rs) · `bdb1bb8` | [5 cases](../crates/kernel-keystore/src/journal/tests.rs) cover saves, reboot, successive power loss, interrupted writes, corruption and legacy metadata. | Both native paths passed 84 checks each. Provider, descriptors and board binding remain native. Erase lacks a tracked direct case. |
 | [Header tree](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) · `99375ef` | [4 cases](../crates/platform-rp1/src/firmware/header/tests.rs) cover interrupt routes, default and enabled buses, console settings and conflicts. | The [property trait](../crates/platform-firmware/src/lib.rs) borrows values from either a fixture or the native lookup. Keep physical mappings and actual console routing native. |
 | [Boot device](../tests/drivers/run_bootdev_tests.sh) · `99375ef` | [1 case](../crates/driver-storage/src/firmware/tests.rs) checks collected I²C and SPI targets after releasing the source bytes. | Native node allocation, UUID parsing and boot selection integration |
 | [Hot-plug](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/hotplug_host_test.cpp) and [scanout](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) · `89722ee` | [EDID identity](../crates/driver-display/src/tests.rs) and [tint](../crates/driver-display/src/scanout/tests.rs) cover invalid headers, comparisons, stale frames, redraw timing and mirrored IDs. | Native display and swap callbacks |
@@ -5581,8 +5592,8 @@ and the pinned TF-A timebase build require no private inputs.
 
 The pinned LLVM 23.1.7 source passed its SHA-256 check. Its generated headers supported the C++ cleanup
 pass and three AIR adapters. Both AIR archives linked relocatably with those objects and the OpenCL fixture.
-The only remaining project import, `mf_nir_options`, is defined by the
-[V3D shader adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c).
+That link imported `mf_nir_options` from the [V3D adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c).
+At `764e1c99` the [builder](../crates/graphics-v3d/src/shader/builder.rs) uses an immutable pointer instead.
 Both [direct LLVM scans](rust-ffi.md#checking-direct-calls-in-llvm-ir) at `90ad1bd` found zero calls
 through Rust-defined C symbols. The [AIR allocation checks](issues/fixed/107-air-entry-allocation.md)
 protect non-null Rust values. Only `mfcs.c` had graphics callback candidates in the three units scanned. See
@@ -6862,7 +6873,7 @@ signed bundles, callback execution and final board verification remain open.
 | Original path at `52d928b2` | Rust owner and integration | Remaining boundary |
 | --- | --- | --- |
 | `drivers/sensors/fan_rp1.cpp` and fan policy headers | [RP1 worker](../crates/driver-sensors/src/fan_driver.rs) and [SMC](../crates/driver-sensors/src/smc_ffi.rs) at `909584ad` and `a6150c7b` | Native AppleSMC user clients, GPU statistics and board setup |
-| `tests/drivers/platform_host_test.cpp` | [Pin revision](../crates/platform-bcm2712/src/identity/tests.rs) and [deadline checks](../crates/kernel-iokit/src/mmio/tests.rs) at `44da3cb0` | The [lock](../tests/drivers/nvstore_host_test.cpp) and [DMA layout](../tests/drivers/nvstore_host_test.cpp) checks still compile against the native types |
+| `tests/drivers/platform_host_test.cpp` | [Pin revision](../crates/platform-bcm2712/src/identity/tests.rs) and [deadline checks](../crates/kernel-iokit/src/mmio/tests.rs) at `44da3cb0` | The [lock](../crates/kernel-keystore/src/nvstore_host/locks.rs) and [DMA layout](../crates/kernel-iokit/native/dma.hpp) checks still compile against the native types |
 | HDMI session, sink and format headers | [Diagnostics](../crates/driver-audio/src/link/diagnostics.rs), [notifications](../crates/driver-audio/src/link/notifications.rs) and [slot checks](../crates/driver-audio/src/link/tests/packet.rs) through `ebfacc23` | Native pinning, delivery, logging and storage |
 | `graphics/compositor/color_nir.h` and AIR arithmetic | [Color construction](../crates/graphics-compositor/src/color_nir.rs) and [AIR primitives](../crates/graphics-air/src/nir/primitives.rs) at `6f4d644b` and `c2840917` | Mesa inlines, packed fields and independent comparisons |
 | `graphics/compiler/air_imageblock.h` and render callbacks | [Image formats](../crates/graphics-air/src/nir/imageblock.rs) and [render completion](../crates/graphics-compiler/src/pass_ffi/finish.rs) at `f7c43834` and `88fbcc93` | Native pass fields and asynchronous command retention |
@@ -7046,6 +7057,25 @@ discovery, board requests, Ethernet classes and the radio supplicant. [Graphics 
 cover fixture ownership, shader operations and stationary compositor storage. The installer still
 excludes [all test-only sources](rust-host-tools.md#runtime-source-key). No workloads or hardware
 checks ran. The private 26B131 kernelcache, full macOS integration and signature checks remain open.
+
+### Darwin storage, startup and radio fixtures
+
+| Source at `51025ba4` | Current owner | Interface still exercised |
+| --- | --- | --- |
+| `bootdev_host_test.cpp` and `sdhci_fixture.hpp` | [Boot media](../crates/driver-sdhci/src/bootdev_host.rs) and [PIO card](../crates/driver-sdhci/src/pio_fixture.rs) | Real boot-device discovery and the same Rust GPT inspector as the controller |
+| `startup_host_test.cpp` | [Startup workload](../crates/kernel-runtime/src/startup_host.rs) and [slot](../crates/kernel-runtime/src/startup_host/addon.rs) | Five scenarios, four searches apiece, empty and populated add-on slots |
+| `nvstore_host_test.cpp` | [Disk](../crates/kernel-keystore/src/nvstore_host/disk.rs), [registry](../crates/kernel-keystore/src/nvstore_host/registry.rs) and [firmware](../crates/kernel-keystore/src/nvstore_host/firmware.rs) | EAN entry points, actual optional lock guard, incomplete writes, injected errors and provider selection |
+| `test_wifi_link.cpp` | [Radio](../crates/driver-wifi/src/link_host/radio.rs) and [firmware](../crates/driver-wifi/src/link_host/firmware.rs) | Both controller profiles, native object construction, inline methods and layout checks |
+
+At `764e1c99` the default, sanitizer and release profiles each built 346 targets, nightly Rust ASan
+built 320 and the freestanding configuration built 39. Both synthetic driver configurations linked.
+EL1 retained 388 bytes and EL2 used 8,721 resident bytes. TF-A linked. Stage 1 used 18,476, 19,492
+and 19,700 bytes in the plain, static and dynamic layouts. All four ARM64 Darwin executables linked
+with synthetic KPI slots. The startup comparison
+matched 52 externally visible function signatures and the disk fixture kept 60. Static inspection found
+the correct add-on branch and slot offsets. The [driver audit](rust-driver-audit.md#hosted-driver-workloads)
+records the reserved-register correction. The [graphics audit](rust-native-audit.md#v3d-lowering-and-decoding)
+covers the new shader and instruction paths. No executable or hardware workload ran.
 
 ### Remaining native work and hardware gates
 

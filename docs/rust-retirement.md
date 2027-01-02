@@ -54,6 +54,12 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
+**January 2, 2027 · [through `764e1c99`](rust-migration.md#darwin-storage-startup-and-radio-fixtures).**
+Removed the startup, EAN and boot media C++ workloads and the SDHCI host header. Their Rust archives
+link the corresponding live native service. Both Wi-Fi profiles now consume Rust scenarios. The class
+boundary stays until the production controller moves. Removed the Mesa lowering wrappers, QPU field
+projection and compiler options accessor. These changes do not close any hardware verification gates.
+
 **January 2, 2027 · [through `90a38f77`](rust-migration.md#board-identity-networking-and-compositor-storage).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
