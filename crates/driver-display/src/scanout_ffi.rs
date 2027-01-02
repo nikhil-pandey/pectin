@@ -6,6 +6,8 @@
     reason = "C linkage, console requests, IOSurface row access and cursor DMA stores"
 )]
 
+mod frame;
+
 use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
 use crate::scanout::stats::{
     ConversionEvent, ConversionState, CopyResult, CopyTiming, Counters, Presentation, Rejection,
@@ -34,7 +36,6 @@ const _: () = {
     assert!(offset_of!(ScanoutBuffer, colors) == 32);
     assert!(size_of::<Rect>() == 16 && align_of::<Rect>() == 4);
     assert!(size_of::<Raster>() == 12 && align_of::<Raster>() == 4);
-    assert!(size_of::<Samples>() == 20 && align_of::<Samples>() == 4);
     assert!(size_of::<Layer>() == 40 && align_of::<Layer>() == 4);
     assert!(size_of::<Plane>() == 80 && align_of::<Plane>() == 4);
     assert!(size_of::<Output>() == 16 && align_of::<Output>() == 4);
@@ -192,73 +193,6 @@ pub unsafe extern "C" fn pectin_scanout_direct_reply(
     buffer.reply(lost, address, handle, out);
 }
 
-// IOSurface mappings may also be accessible to other processes. Never
-// borrow their contents as Rust slices or dereference the pixel pointers.
-#[repr(C)]
-pub struct RowAccess {
-    read: unsafe extern "C" fn(*const u32, u32) -> u32,
-    write: unsafe extern "C" fn(*mut u32, u32, u32),
-    copy_opaque: unsafe extern "C" fn(*mut u32, *const u32, u32),
-}
-
-const _: () = {
-    assert!(size_of::<RowAccess>() == 24 && align_of::<RowAccess>() == 8);
-    assert!(offset_of!(RowAccess, write) == 8 && offset_of!(RowAccess, copy_opaque) == 16);
-};
-
-/// # Safety
-/// The native callbacks must be live, non-throwing and able to access the
-/// input and output rows for the indicated pixel counts until return.
-// SAFETY: Canvas::draw validates both rectangles and pitches. The native
-// caller keeps the firmware mapping or retained IOSurface and target live
-// through the synchronous draw, and publishes the frame only afterward.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_draw_row(
-    src: *const u32,
-    dst: *mut u32,
-    input: u32,
-    width: u32,
-    opaque: bool,
-    access: &RowAccess,
-) {
-    if src.is_null()
-        || dst.is_null()
-        || !src.is_aligned()
-        || !dst.is_aligned()
-        || input == 0
-        || input > i32::MAX as u32
-        || width > i32::MAX as u32
-    {
-        return;
-    }
-    scanout::draw_row(
-        input,
-        width,
-        opaque,
-        // SAFETY: The sampling quotient for x < width is below input.
-        |i| unsafe { (access.read)(src, i) },
-        // SAFETY: Only nontransparent blends read the current x < width.
-        |i| unsafe { (access.read)(dst, i) },
-        // SAFETY: Each destination index is below width.
-        |i, pixel| unsafe { (access.write)(dst, i, pixel) },
-        // SAFETY: Only same-size opaque rows use the native pair loop.
-        |count| unsafe { (access.copy_opaque)(dst, src, count) },
-    );
-}
-
-/// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: SoftwareFrame::paint supplies a local rectangle.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_extent(
-    area: Rect,
-    width: u32,
-    height: u32,
-    out: &mut MaybeUninit<Rect>,
-) {
-    out.write(area.extent(width, height));
-}
-
 /// # Safety
 /// Supply an exclusive, aligned output until return.
 // SAFETY: hvs::inset supplies a local rectangle.
@@ -297,44 +231,6 @@ pub extern "C" fn pectin_scanout_scaled(raster: Raster, output: Raster) -> bool 
     raster.scaled(output)
 }
 
-// SAFETY: Canvas passes geometry and capacity, without borrowing the mappings.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_drawable(
-    image: Raster,
-    bytes: u64,
-    target: Raster,
-    from: Rect,
-    to: Rect,
-) -> bool {
-    scanout::drawable(image, bytes, target, from, to)
-}
-
-/// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: The constructor lends its storage before initialization.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_samples(
-    input: u32,
-    output: u32,
-    out: &mut MaybeUninit<Samples>,
-) {
-    out.write(Samples::new(input, output));
-}
-
-/// # Safety
-/// Supply an initialized, exclusively borrowed state for the call.
-// SAFETY: The sampler is local to the calling loop.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_advance(samples: &mut Samples) {
-    samples.advance();
-}
-
-// SAFETY: The caller retains the volatile framebuffer.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_scanout_bgra(rgba: u32) -> u32 {
-    scanout::bgra(rgba)
-}
-
 /// # Safety
 /// Supply the initialized first 0x154 bytes and an exclusive disjoint output.
 // SAFETY: The desktop path passes a full 26B131 record and a local result.
@@ -345,18 +241,6 @@ pub unsafe extern "C" fn pectin_scanout_destination(
     out: &mut MaybeUninit<Rect>,
 ) {
     out.write(scanout::destination(record, layer));
-}
-
-/// # Safety
-/// Supply the initialized record prefix, three exclusive planes and a separate background word.
-// SAFETY: The constructor checks the record size and initializes all three planes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_software(
-    words: &[u32; 0x108 / 4],
-    planes: &mut [Layer; 3],
-    background: &mut u32,
-) -> u32 {
-    software_frame(words, planes, background)
 }
 
 /// # Safety

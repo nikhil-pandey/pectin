@@ -492,21 +492,6 @@ cc_test(
     deps = ["//crates/driver-display"],
 )
 
-cc_test(
-    name = "scanout_host_rust",
-    size = "small",
-    srcs = [
-        "scanout_host_test.cpp",
-        "//:drivers/display/scanout.hpp",
-        "//:drivers/display/software_frame.hpp",
-        "//:drivers/display/transfer.hpp",
-        _DISPLAY_SCANOUT,
-    ],
-    copts = _DISPLAY_HOST_COPTS,
-    visibility = ["//crates/driver-display:__pkg__"],
-    deps = ["//crates/driver-display"],
-)
-
 # The rejection cases include the mode setter to inject one failed stage.
 cc_library(
     name = "hdmi_kms_source",

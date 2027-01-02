@@ -34,8 +34,10 @@ DISPLAY_SRCS = [
     "src/monitor_ffi.rs",
     "src/scanout.rs",
     "src/scanout/direct.rs",
+    "src/scanout/frame.rs",
     "src/scanout/stats.rs",
     "src/scanout_ffi.rs",
+    "src/scanout_ffi/frame.rs",
     "src/storage.rs",
     "src/storage_ffi.rs",
 ]
@@ -53,6 +55,7 @@ rust_test(
     size = "small",
     srcs = DISPLAY_SRCS + [
         "src/scanout/tests.rs",
+        "src/scanout/tests/frame.rs",
         "src/scanout/tests/hdr.rs",
         "src/scanout/tests/planes.rs",
         "src/scanout/tests/stats.rs",
@@ -85,6 +88,5 @@ test_suite(
         ":unit",
         "//tests/drivers:hdmi_kms_notify_rust",
         "//tests/drivers:hotplug_host_rust",
-        "//tests/drivers:scanout_host_rust",
     ],
 )

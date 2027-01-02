@@ -9,14 +9,7 @@ namespace pectin::display {
 
 // Align pixel centers without scaling. DMA allocation has already cleared the margins.
 inline bool copy_boot_frame(scanout::Image source, scanout::Canvas target) noexcept {
-    const auto w = source.width < target.width ? source.width : target.width;
-    const auto h = source.height < target.height ? source.height : target.height;
-    const auto centered = [w, h](uint32_t width, uint32_t height) {
-        return scanout::Rect{int32_t(width / 2 - w / 2), int32_t(height / 2 - h / 2),
-                             int32_t(w), int32_t(h)};
-    };
-    return target.draw(source, centered(source.width, source.height),
-                       centered(target.width, target.height), true);
+    return pectin_scanout_boot_frame(&target, &source, &scanout::rows);
 }
 
 struct HvsPlane {

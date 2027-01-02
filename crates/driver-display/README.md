@@ -36,7 +36,14 @@ The [cursor cases](src/scanout/tests/planes.rs) and [color requests](src/scanout
 `tests/drivers/scanout_host_test.cpp` at `2b661174` check wire offsets, input lengths, null buffers, unchanged
 outputs on rejection, image reuse and volatile cursor uploads. The driver reads the shared IOSurface through a
 native callback. Rust compares it with the private 128-by-128 shadow and writes the selected DMA bank one word
-at a time. The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks framebuffer writes.
+at a time.
+
+The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas and legacy swap checks in
+`tests/drivers/scanout_host_test.cpp` at `bffb5666`. [Rust](src/scanout/frame.rs) selects aligned pixel spans,
+blends layers, clears odd-width frames and centers the boot image. The
+[native accessors](../../drivers/display/scanout.hpp) read and write shared mappings for each validated span.
+The [hot-plug fixture](../../tests/drivers/hotplug_host_test.cpp) checks their pitched boot copies and
+rejection of a short mapping.
 
 [Presentation history](src/scanout/stats.rs) keeps the damage flags under the presentation lock. The sensor
 thread reads the 19 independent counters with relaxed atomic loads. The [timing cases](src/scanout/tests/stats.rs)

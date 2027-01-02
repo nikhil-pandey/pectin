@@ -84,6 +84,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-camera/src/tests.rs",
     "crates/driver-camera/src/uvc/tests.rs",
     "crates/driver-display/src/scanout/tests.rs",
+    "crates/driver-display/src/scanout/tests/frame.rs",
     "crates/driver-display/src/scanout/tests/hdr.rs",
     "crates/driver-display/src/scanout/tests/planes.rs",
     "crates/driver-display/src/scanout/tests/stats.rs",

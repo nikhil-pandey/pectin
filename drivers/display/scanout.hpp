@@ -23,83 +23,49 @@ struct Image {
     uint64_t bytes;
 };
 
-// The source index for destination pixel i is floor(i * input / output).
-// Advance the quotient and carry the fractional part without dividing in
-// the pixel loop. Rect extents are positive signed 32-bit values.
-struct Samples {
-    uint32_t index, step, remainder, denominator, fraction;
-
-    Samples(uint32_t input, uint32_t output) noexcept {
-        pectin_scanout_samples(input, output, this);
-    }
-
-    void advance() noexcept { pectin_scanout_advance(this); }
-};
-
-inline void opaque_row(uint32_t *dst, const uint32_t *src, unsigned width) noexcept {
-    if (((uintptr_t(dst) | uintptr_t(src)) & 7) == 0) {
-        auto *out = reinterpret_cast<uint64_t *>(dst);
-        const auto *in = reinterpret_cast<const uint64_t *>(src);
-        for (unsigned i = 0; i < width / 2; i++)
-            out[i] = in[i] | 0xff000000ff000000ULL;
-        if (!(width & 1)) return;
-        src += width - 1;
-        dst += width - 1;
-        width = 1;
-    }
-    for (unsigned i = 0; i < width; i++) dst[i] = src[i] | 0xff000000;
-}
-
 struct Canvas {
     uint8_t *pixels;
     uint32_t width, height, pitch;
+};
 
-    uint8_t *row(uint32_t y) const noexcept { return pixels + uint64_t(y) * pitch; }
+struct SoftwarePlane {
+    uint32_t slot, surface;
+    Rect crop, destination;
+};
 
-    void clear(uint32_t rgba) const noexcept {
-        if (!pixels) return;
-        const uint32_t bgra = pectin_scanout_bgra(rgba);
-        const uint64_t pair = bgra * 0x100000001ULL;
-        // The display clear writes complete pairs only, leaving an odd last pixel alone.
-        for (unsigned y = 0; y < height; y++) {
-            if (uintptr_t(row(y)) & 7) {
-                auto *out = reinterpret_cast<volatile uint32_t *>(row(y));
-                for (unsigned i = 0; i < (width & ~1u); i++) out[i] = bgra;
-            } else {
-                auto *out = reinterpret_cast<volatile uint64_t *>(row(y));
-                for (unsigned i = 0; i < width / 2; i++) out[i] = pair;
-            }
-        }
-    }
-
-    bool draw(Image image, Rect from, Rect to, bool opaque,
-              const uint32_t *background = nullptr) const noexcept {
-        if (!pixels || !image.pixels || ((uintptr_t(pixels) | uintptr_t(image.pixels)) & 3) ||
-            !pectin_scanout_drawable({image.width, image.height, image.pitch}, image.bytes,
-                                     {width, height, pitch}, from, to)) return false;
-
-        if (background && (uint32_t(to.width) != width || uint32_t(to.height) != height))
-            clear(*background);
-
-        Samples vertical(from.height, to.height);
-        // The IOSurface may still be mapped by its owner. Rust controls
-        // sampling and blending without borrowing the shared pixels.
-        const RowAccess access{
-            [](const uint32_t *row, uint32_t x) noexcept { return row[x]; },
-            [](uint32_t *row, uint32_t x, uint32_t pixel) noexcept { row[x] = pixel; },
-            opaque_row,
-        };
-        for (int y = 0; y < to.height; ++y, vertical.advance()) {
-            const auto offset = uint64_t(from.y + vertical.index) * image.pitch;
-            const auto *input = reinterpret_cast<const uint32_t *>(image.pixels + offset) + from.x;
-            auto *output = reinterpret_cast<uint32_t *>(row(uint32_t(to.y) + y)) + to.x;
-            pectin_scanout_draw_row(input, output, from.width, to.width, opaque, &access);
-        }
-        return true;
-    }
+struct SoftwareFrame {
+    SoftwarePlane planes[3];
+    uint32_t count, background;
+    bool painted;
 };
 
 static_assert(alignof(Rect) == 4 && offsetof(Rect, width) == 8);
-static_assert(sizeof(Samples) == 20 && alignof(Samples) == 4 && offsetof(Samples, fraction) == 16);
+static_assert(sizeof(Image) == 32 && alignof(Image) == 8 && offsetof(Image, bytes) == 24);
+static_assert(offsetof(Image, width) == 8 && offsetof(Image, height) == 12 && offsetof(Image, pitch) == 16);
+static_assert(sizeof(Canvas) == 24 && alignof(Canvas) == 8 && offsetof(Canvas, width) == 8);
+static_assert(offsetof(Canvas, height) == 12 && offsetof(Canvas, pitch) == 16);
+static_assert(sizeof(SoftwarePlane) == 40 && alignof(SoftwarePlane) == 4);
+static_assert(offsetof(SoftwarePlane, crop) == 8 && offsetof(SoftwarePlane, destination) == 24);
+static_assert(sizeof(SoftwareFrame) == 132 && alignof(SoftwareFrame) == 4);
+static_assert(offsetof(SoftwareFrame, count) == 120 && offsetof(SoftwareFrame, background) == 124);
+static_assert(offsetof(SoftwareFrame, painted) == 128);
+
+// The IOSurface and framebuffer may still be mapped by their owners.
+// Rust selects bounded spans and the native access width for each row.
+template<class Word>
+inline void copy_opaque(Word *dst, const Word *src, uint32_t count, Word alpha) noexcept {
+    for (uint32_t i = 0; i < count; ++i) dst[i] = src[i] | alpha;
+}
+
+template<class Word>
+inline void clear_row(volatile Word *dst, uint32_t count, Word pixel) noexcept {
+    for (uint32_t i = 0; i < count; ++i) dst[i] = pixel;
+}
+
+inline constexpr RowAccess rows{
+    [](const uint32_t *word) noexcept { return *word; },
+    [](uint32_t *word, uint32_t pixel) noexcept { *word = pixel; },
+    copy_opaque<uint32_t>, copy_opaque<uint64_t>, clear_row<uint32_t>, clear_row<uint64_t>,
+};
 
 } // namespace pectin::display::scanout

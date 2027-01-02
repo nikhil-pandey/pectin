@@ -34,7 +34,9 @@ static_assert(sizeof(ScanoutOutput) == 16 && alignof(ScanoutOutput) == 4);
 
 namespace scanout {
 struct Rect;
-struct Samples;
+struct Canvas;
+struct Image;
+struct SoftwareFrame;
 struct SoftwarePlane;
 }
 namespace hvs { struct Plane; }
@@ -66,27 +68,28 @@ static_assert(offsetof(WaitCallbacks, sleep) == 32);
 }
 
 struct RowAccess {
-    uint32_t (*read)(const uint32_t *row, uint32_t x) noexcept;
-    void (*write)(uint32_t *row, uint32_t x, uint32_t pixel) noexcept;
-    void (*copy_opaque)(uint32_t *dst, const uint32_t *src, uint32_t width) noexcept;
+    uint32_t (*read)(const uint32_t *) noexcept;
+    void (*write)(uint32_t *, uint32_t) noexcept;
+    void (*copy32)(uint32_t *, const uint32_t *, uint32_t, uint32_t) noexcept;
+    void (*copy64)(uint64_t *, const uint64_t *, uint32_t, uint64_t) noexcept;
+    void (*clear32)(volatile uint32_t *, uint32_t, uint32_t) noexcept;
+    void (*clear64)(volatile uint64_t *, uint32_t, uint64_t) noexcept;
 };
-static_assert(sizeof(RowAccess) == 24 && alignof(RowAccess) == 8);
-static_assert(offsetof(RowAccess, write) == 8 && offsetof(RowAccess, copy_opaque) == 16);
+static_assert(sizeof(RowAccess) == 48 && alignof(RowAccess) == 8);
+static_assert(offsetof(RowAccess, read) == 0 && offsetof(RowAccess, write) == 8);
+static_assert(offsetof(RowAccess, copy32) == 16 && offsetof(RowAccess, copy64) == 24);
+static_assert(offsetof(RowAccess, clear32) == 32 && offsetof(RowAccess, clear64) == 40);
 
 extern "C" {
-void pectin_scanout_draw_row(const uint32_t *src, uint32_t *dst, uint32_t input, uint32_t width,
-                             bool opaque, const RowAccess *access) noexcept;
-void pectin_scanout_extent(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
+bool pectin_scanout_boot_frame(const scanout::Canvas *target, const scanout::Image *source,
+                               const RowAccess *access) noexcept;
+bool pectin_scanout_paint(const scanout::Canvas *target, const scanout::Image *source, const RowAccess *access,
+                          scanout::SoftwareFrame *frame, const scanout::SoftwarePlane *plane) noexcept;
+void pectin_scanout_software(const uint32_t *words, uint32_t bytes, scanout::SoftwareFrame *frame) noexcept;
 void pectin_scanout_inset(scanout::Rect area, uint32_t width, uint32_t height, scanout::Rect *out) noexcept;
 void pectin_scanout_layout(uint32_t w, uint32_t h, Raster output, uint32_t capacity, bool direct, Raster *out) noexcept;
 bool pectin_scanout_scaled(Raster raster, Raster output) noexcept;
-bool pectin_scanout_drawable(
-    Raster image, uint64_t bytes, Raster target, scanout::Rect from, scanout::Rect to) noexcept;
-void pectin_scanout_samples(uint32_t input, uint32_t output, scanout::Samples *out) noexcept;
-void pectin_scanout_advance(scanout::Samples *samples) noexcept;
-uint32_t pectin_scanout_bgra(uint32_t rgba) noexcept;
 void pectin_scanout_destination(const uint32_t *record, uint32_t layer, scanout::Rect *out) noexcept;
-uint32_t pectin_scanout_software(const uint32_t *words, scanout::SoftwarePlane *planes, uint32_t *background) noexcept;
 Latch pectin_scanout_latch(bool later, uint32_t channel, uint32_t list_base, uint64_t address,
                            uint32_t armed_frame, uint32_t (*read)(uint32_t) noexcept) noexcept;
 ScanoutArm pectin_scanout_arm(uint32_t index, uint64_t firmware, uint64_t second, uint32_t ptr0) noexcept;

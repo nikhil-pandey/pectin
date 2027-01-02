@@ -1,6 +1,7 @@
 //! Sampling and swap cases from tests/drivers/scanout_host_test.cpp.
 use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, woke};
 
+mod frame;
 mod hdr;
 mod planes;
 mod stats;

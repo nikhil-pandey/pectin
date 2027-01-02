@@ -9,7 +9,6 @@
 
 #include "display_bcm2712.hpp"
 #include "addon_slot.h"
-#include "software_frame.hpp"
 #include "swap.hpp"
 #include "cursor.hpp"
 #include "hvs_plane.hpp"
@@ -1580,7 +1579,7 @@ IOReturn mfb_uc_clientClose(void *self) noexcept {
 
 // Keep both retained objects alive for exactly one synchronous draw.
 static bool paint_surface(IOSurfaceRoot *root, task_t owner, scanout::Canvas target,
-                          scanout::SoftwareFrame &frame, const scanout::SoftwareFrame::Plane &plane) noexcept {
+                          scanout::SoftwareFrame &frame, const scanout::SoftwarePlane &plane) noexcept {
     auto *surface = kpi_IOSurfaceRoot_lookupSurface(root, plane.surface, owner);
     if (!surface) return false;
     auto *memory = kpi_IOSurface_getMemoryDescriptor(surface);
@@ -1590,7 +1589,7 @@ static bool paint_surface(IOSurfaceRoot *root, task_t owner, scanout::Canvas tar
         const auto *base = reinterpret_cast<const uint8_t *>(kpi_IOMemoryMap_getVirtualAddress(mapping));
         const scanout::Image image{base, kpi_IOSurface_getWidth(surface), kpi_IOSurface_getHeight(surface),
                                    kpi_IOSurface_getBytesPerRow(surface), kpi_IOMemoryDescriptor_getLength(memory)};
-        accepted = frame.paint(target, plane, image);
+        accepted = pectin_scanout_paint(&target, &image, &scanout::rows, &frame, &plane);
         kpi_OSObject_release(reinterpret_cast<const OSObject *>(mapping));
     }
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(surface));
@@ -1698,7 +1697,9 @@ IOReturn handle_swap_submit(MfbUcState *st, const uint32_t *in, uint32_t in_size
         return kIOReturnSuccess;
     }
 
-    scanout::SoftwareFrame frame(in, in_size, st->background);
+    scanout::SoftwareFrame frame{};
+    frame.background = st->background;
+    pectin_scanout_software(in, in_size, &frame);
     st->background = frame.background;
     if (!frame.count) return kIOReturnSuccess;
     auto *root = get_surface_root();
@@ -1710,7 +1711,7 @@ IOReturn handle_swap_submit(MfbUcState *st, const uint32_t *in, uint32_t in_size
         uint8_t *dst_fb = d.fb_pixels + static_cast<size_t>(target_idx) * d.fb_frame_bytes;
         const scanout::Canvas target{dst_fb, d.fb.width, d.fb.height, d.fb.stride};
         for (unsigned n = 0; n < frame.count; ++n) {
-            const auto &plane = frame.planes[n];
+            const auto plane = frame.planes[n];
             if (paint_surface(root, st->owner, target, frame, plane))
                 st->last_surface_id[plane.slot] = plane.surface;
         }

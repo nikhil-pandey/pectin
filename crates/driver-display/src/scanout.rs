@@ -8,6 +8,7 @@ use crate::{hdr, link};
 use core::sync::atomic::{AtomicBool, Ordering};
 
 pub mod direct;
+pub mod frame;
 pub mod stats;
 #[cfg(test)]
 mod tests;
@@ -129,8 +130,6 @@ pub fn drawable(image: Raster, bytes: u64, target: Raster, from: Rect, to: Rect)
         && target.valid_pitch()
 }
 
-#[repr(C)]
-#[derive(Clone, Copy)]
 pub struct Samples {
     index: u32,
     step: u32,
@@ -184,34 +183,8 @@ pub fn bgra(rgba: u32) -> u32 {
     (rgba & 0xff00_ff00) | ((rgba & 255) << 16) | ((rgba >> 16) & 255)
 }
 
-/// Rows may be device mappings. Access only the pixels used, in order, and
-/// leave transparent destinations (including their alpha) untouched.
-pub fn draw_row(
-    input: u32,
-    width: u32,
-    opaque: bool,
-    mut source: impl FnMut(u32) -> u32,
-    mut destination: impl FnMut(u32) -> u32,
-    mut write: impl FnMut(u32, u32),
-    copy_opaque: impl FnOnce(u32),
-) {
-    if opaque && input == width {
-        copy_opaque(width);
-        return;
-    }
-    let mut samples = Samples::new(input, width);
-    for x in 0..width {
-        let pixel = source(samples.index);
-        if opaque || pixel >> 24 == 255 {
-            write(x, pixel | 0xff00_0000);
-        } else if pixel >> 24 != 0 {
-            write(x, over(pixel, destination(x)));
-        }
-        samples.advance();
-    }
-}
-
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Layer {
     slot: u32,
     surface: u32,
