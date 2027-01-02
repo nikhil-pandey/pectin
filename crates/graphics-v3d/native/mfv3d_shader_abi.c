@@ -355,53 +355,47 @@ pectin_qpu_fields(const struct v3d_qpu_instr *op, struct pectin_qpu_fields *out)
    }
 }
 
-/* Accessors for NIR's tagged instruction structure, swizzles and use lists.
- * Use Mesa's generated opcode names rather than freezing enum indices. */
-struct pectin_scalar {
-   nir_def *def;
-   uint32_t component;
+_Static_assert(sizeof(nir_scalar) == 16 && _Alignof(nir_scalar) == 8 &&
+               offsetof(nir_scalar, def) == 0 && offsetof(nir_scalar, comp) == 8, "NIR scalar");
+_Static_assert(sizeof(nir_instr) == 32 && _Alignof(nir_instr) == 8 &&
+               offsetof(nir_instr, type) == 24 && sizeof(nir_instr_type) == 1 &&
+               nir_instr_type_alu == 0 && nir_instr_type_load_const == 5, "NIR instruction tag");
+_Static_assert(sizeof(nir_alu_instr) == 64 && _Alignof(nir_alu_instr) == 8 &&
+               offsetof(nir_alu_instr, instr) == 0 && offsetof(nir_alu_instr, def) == 32 &&
+               offsetof(nir_alu_instr, op) == 56 && sizeof(nir_op) == 4 &&
+               offsetof(nir_alu_instr, src) == 64, "NIR ALU header");
+_Static_assert(sizeof(nir_alu_src) == 48 && _Alignof(nir_alu_src) == 8 &&
+               offsetof(nir_alu_src, src.ssa) == 24 && offsetof(nir_alu_src, swizzle) == 32 &&
+               sizeof(((nir_alu_src *)0)->swizzle) == 16, "NIR ALU source");
+_Static_assert(sizeof(nir_op_info) == 56 && _Alignof(nir_op_info) == 8 &&
+               offsetof(nir_op_info, name) == 0 && offsetof(nir_op_info, num_inputs) == 8 &&
+               offsetof(nir_op_info, output_type) == 10 && offsetof(nir_op_info, input_types) == 27 &&
+               sizeof(nir_alu_type) == 1 && NIR_ALU_MAX_INPUTS == 16 && nir_num_opcodes == 452 &&
+               NIR_ALU_TYPE_BASE_TYPE_MASK == 0x86 && nir_type_float == 128, "NIR opcode metadata");
+
+/* Mesa's inline helpers handle conditional architectures, packed controls,
+ * scalar source resolution and the active constant union member. */
+const struct pectin_half_ops {
+   __typeof__(&nir_scalar_as_float) scalar_float;
+   __typeof__(&nir_scalar_chase_alu_src) source;
+   __typeof__(&_mesa_float_to_half) to_half;
+   __typeof__(&_mesa_half_to_float) from_half;
+   __typeof__(&nir_alu_instr_is_exact) exact;
+} pectin_half_ops = {
+   nir_scalar_as_float, nir_scalar_chase_alu_src, _mesa_float_to_half, _mesa_half_to_float,
+   nir_alu_instr_is_exact,
 };
-
-_Static_assert(sizeof(struct pectin_scalar) == 16 && _Alignof(struct pectin_scalar) == 8 &&
-               offsetof(struct pectin_scalar, def) == 0 && offsetof(struct pectin_scalar, component) == 8,
-               "pectin_scalar");
-
-struct pectin_scalar
-pectin_half_component(nir_alu_instr *alu, uint32_t component)
-{
-   return (struct pectin_scalar){ alu->src[0].src.ssa, alu->src[0].swizzle[component] };
-}
-
-struct pectin_scalar
-pectin_half_source(struct pectin_scalar value, uint32_t index)
-{
-   nir_scalar src = nir_scalar_chase_alu_src(nir_get_scalar(value.def, value.component), index);
-   return (struct pectin_scalar){ src.def, src.comp };
-}
-
-const char *
-pectin_half_info(struct pectin_scalar value, bool *constant, uint32_t *inputs, uint32_t *bits)
-{
-   nir_scalar s = nir_get_scalar(value.def, value.component);
-   if (nir_scalar_is_const(s)) {
-      float f = nir_scalar_as_float(s);
-      *constant = f != f || _mesa_half_to_float(_mesa_float_to_half(f)) == f;
-      return NULL;
-   }
-   if (!nir_scalar_is_alu(s))
-      return NULL;
-   nir_alu_instr *alu = nir_scalar_as_alu(s);
-   *inputs = nir_op_infos[alu->op].num_inputs;
-   *bits = *inputs ? alu->src[0].src.ssa->bit_size : 0;
-   return nir_op_infos[alu->op].name;
-}
+_Static_assert(sizeof(struct pectin_half_ops) == 40 && _Alignof(struct pectin_half_ops) == 8 &&
+               offsetof(struct pectin_half_ops, source) == 8 && offsetof(struct pectin_half_ops, to_half) == 16 &&
+               offsetof(struct pectin_half_ops, from_half) == 24 && offsetof(struct pectin_half_ops, exact) == 32,
+               "NIR half helpers");
 
 /* Resume nir_foreach_use after the previous source. Multiple sources of the
  * same instruction can use this definition. The pass keeps the list intact. */
 nir_alu_instr *
-pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
+pectin_half_next_use(const nir_alu_instr *alu, nir_src **previous)
 {
-   struct list_head *uses = &alu->def.uses;
+   const struct list_head *uses = &alu->def.uses;
    struct list_head *start = *previous ? (*previous)->use_link.next : uses->next;
    list_for_each_entry_from(nir_src, src, start, uses, use_link) {
       if (nir_src_is_if(src))
@@ -411,64 +405,15 @@ pectin_half_next_use(nir_alu_instr *alu, nir_src **previous, const char **name)
          continue;
       nir_alu_instr *user = nir_instr_as_alu(instruction);
       *previous = src;
-      *name = nir_op_infos[user->op].name;
       return user;
    }
    return NULL;
-}
-
-nir_alu_instr *
-pectin_half_conversion(nir_instr *instr, const char **name, uint32_t *components, uint32_t *bits, bool *exact)
-{
-   if (instr->type != nir_instr_type_alu)
-      return NULL;
-   nir_alu_instr *alu = nir_instr_as_alu(instr);
-   const nir_op_info *info = &nir_op_infos[alu->op];
-   *name = info->name;
-   *components = alu->def.num_components;
-   *bits = info->num_inputs ? alu->src[0].src.ssa->bit_size : 0;
-   *exact = nir_alu_instr_is_exact(alu);
-   return alu;
 }
 
 void
 pectin_half_set_exact(nir_alu_instr *alu)
 {
    alu->fp_math_ctrl |= nir_op_valid_fp_math_ctrl(alu->op, nir_fp_exact);
-}
-
-/* Rust selects one target width per opcode. nir_lower_bit_size requires
- * a callback and may rewrite operands before reaching later instructions.
- * Read current Mesa widths only when it asks about each instruction. */
-struct pectin_alu_widths {
-   uint8_t source, target[nir_num_opcodes];
-};
-
-_Static_assert(nir_num_opcodes == 452 && sizeof(struct pectin_alu_widths) == 453 &&
-               _Alignof(struct pectin_alu_widths) == 1 && offsetof(struct pectin_alu_widths, source) == 0 &&
-               offsetof(struct pectin_alu_widths, target) == 1, "Mesa floating point width table");
-
-void
-pectin_nir_op_names(const char *(*names)[nir_num_opcodes])
-{
-   for (unsigned op = 0; op < nir_num_opcodes; ++op)
-      (*names)[op] = nir_op_infos[op].name;
-}
-
-static unsigned
-pectin_alu_width(const nir_instr *instr, void *data)
-{
-   if (instr->type != nir_instr_type_alu)
-      return 0;
-   const struct pectin_alu_widths *widths = data;
-   const nir_alu_instr *alu = nir_instr_as_alu(instr);
-   const nir_op_info *info = &nir_op_infos[alu->op];
-   bool match = nir_alu_type_get_base_type(info->output_type) == nir_type_float &&
-                alu->def.bit_size == widths->source;
-   for (unsigned i = 0; i < info->num_inputs; i++)
-      match |= nir_alu_type_get_base_type(info->input_types[i]) == nir_type_float &&
-               alu->src[i].src.ssa->bit_size == widths->source;
-   return match ? widths->target[alu->op] : 0;
 }
 
 static unsigned
@@ -548,11 +493,26 @@ pectin_shader_pass_next(struct pectin_nir_cursor *pass, bool changed)
    return instr;
 }
 
-void
-pectin_nir_widen(nir_shader *s, const struct pectin_alu_widths *widths)
+/* The Rust caller runs nir_lower_bit_size directly, inside Mesa's normal
+ * validation and debug envelope. Skipping the pass opens no debug scope. */
+bool
+pectin_widen_begin(nir_shader *s, struct pectin_nir_cursor *pass)
 {
-   NIR_PASS(_, s, nir_lower_bit_size, pectin_alu_width, (void *)widths);
+   *pass = (struct pectin_nir_cursor){
+      .shader = s, .name = "nir_lower_bit_size",
+      .when = "after nir_lower_bit_size in " __FILE__ ":" NIR_STRINGIZE(__LINE__),
+   };
+   pectin_nir_setup(pass);
+   return !pass->skipped;
 }
+
+void
+pectin_widen_end(struct pectin_nir_cursor *pass, bool changed)
+{
+   pass->progress = changed;
+   pectin_nir_finish(pass);
+}
+
 PASS(shared_types, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_get_natural_size_align_bytes)
 PASS(shared_io, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset)
 #undef PASS

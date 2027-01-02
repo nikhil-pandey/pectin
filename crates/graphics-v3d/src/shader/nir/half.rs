@@ -1,0 +1,338 @@
+//! V3D half conversion and width selection from mfv3d_shader_abi.c at a8e4c407.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_defines.h}.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+use super::{Definition, Nir, PassCursor, Raw, visit};
+use core::ffi::{CStr, c_char};
+use core::marker::PhantomData;
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::null_mut;
+use core::slice;
+
+const ALU: u8 = 0;
+const LOAD_CONST: u8 = 5;
+const OPCODES: usize = 452;
+
+#[repr(C)]
+struct Instruction {
+    _links: [MaybeUninit<u64>; 3],
+    tag: u8,
+    _flags: [MaybeUninit<u8>; 7],
+}
+
+#[repr(C)]
+struct Operation {
+    instruction: Instruction,
+    def: Definition,
+    opcode: u32,
+    _control: [MaybeUninit<u8>; 4],
+}
+
+#[repr(C)]
+struct Source {
+    _links: [MaybeUninit<u64>; 3],
+    def: *mut Definition,
+    swizzle: [MaybeUninit<u8>; 16],
+}
+
+#[repr(C)]
+struct Opcode {
+    name: *const c_char,
+    inputs: u8,
+    _size: u8,
+    output_type: u8,
+    _sizes: [u8; 16],
+    input_types: [u8; 16],
+    _properties: [MaybeUninit<u8>; 13],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Scalar {
+    def: *mut Definition,
+    component: u32,
+}
+
+#[repr(C)]
+struct HalfOps {
+    scalar_float: unsafe extern "C" fn(Scalar) -> f64,
+    source: unsafe extern "C" fn(Scalar, u32) -> Scalar,
+    to_half: unsafe extern "C" fn(f32) -> u16,
+    from_half: unsafe extern "C" fn(u16) -> f32,
+    exact: unsafe extern "C" fn(*const Operation) -> bool,
+}
+
+const _: () = {
+    assert!(size_of::<Instruction>() == 32 && align_of::<Instruction>() == 8);
+    assert!(offset_of!(Instruction, tag) == 24);
+    assert!(size_of::<Operation>() == 64 && align_of::<Operation>() == 8);
+    assert!(offset_of!(Operation, def) == 32 && offset_of!(Operation, opcode) == 56);
+    assert!(size_of::<Source>() == 48 && align_of::<Source>() == 8);
+    assert!(offset_of!(Source, def) == 24 && offset_of!(Source, swizzle) == 32);
+    assert!(size_of::<Opcode>() == 56 && align_of::<Opcode>() == 8);
+    assert!(offset_of!(Opcode, inputs) == 8 && offset_of!(Opcode, output_type) == 10);
+    assert!(offset_of!(Opcode, input_types) == 27);
+    assert!(size_of::<Scalar>() == 16 && align_of::<Scalar>() == 8);
+    assert!(offset_of!(Scalar, def) == 0 && offset_of!(Scalar, component) == 8);
+    assert!(size_of::<HalfOps>() == 40 && align_of::<HalfOps>() == 8);
+    assert!(offset_of!(HalfOps, source) == 8 && offset_of!(HalfOps, to_half) == 16);
+    assert!(offset_of!(HalfOps, from_half) == 24 && offset_of!(HalfOps, exact) == 32);
+};
+
+// SAFETY: mfv3d_shader_abi.c checks the layouts against the same Mesa
+// headers that supply the immutable opcode table and inline helpers.
+// The bit-size pass calls its callback synchronously for each instruction.
+unsafe extern "C" {
+    static nir_op_infos: [Opcode; OPCODES];
+    safe static pectin_half_ops: HalfOps;
+    fn nir_def_instr_noninline(def: *const Definition) -> *const Instruction;
+    fn nir_lower_bit_size(
+        shader: Raw,
+        callback: unsafe extern "C" fn(*const Instruction, Raw) -> u32,
+        data: Raw,
+    ) -> bool;
+    fn pectin_half_next_use(alu: *const Operation, previous: *mut Raw) -> *const Operation;
+    fn pectin_half_set_exact(alu: *mut Operation);
+    fn pectin_widen_begin(shader: Raw, pass: *mut PassCursor) -> bool;
+    fn pectin_widen_end(pass: *mut PassCursor, changed: bool);
+}
+
+// Borrowed views for one synchronous callback or conversion visit. Each
+// iterator keeps a separate source cursor to resume after recursive visits.
+struct Alu<'nir>(*const Operation, PhantomData<&'nir Nir>);
+
+impl Alu<'_> {
+    /// # Safety
+    /// Supply a live instruction of the borrowed shader. Its definition,
+    /// operands and uses must remain unchanged for the borrow.
+    unsafe fn from_instruction(instruction: *const Instruction) -> Option<Self> {
+        // SAFETY: Inspect the common header before selecting the ALU layout.
+        (unsafe { (*instruction).tag } == ALU).then_some(Self(instruction.cast(), PhantomData))
+    }
+
+    fn info(&self) -> &'static Opcode {
+        // SAFETY: Each valid ALU stores an index into Mesa's static table.
+        unsafe { &nir_op_infos[(*self.0).opcode as usize] }
+    }
+
+    fn name(&self) -> &'static [u8] {
+        // SAFETY: The generated name is static and NUL terminated.
+        unsafe { CStr::from_ptr(self.info().name) }.to_bytes()
+    }
+
+    fn definition(&self) -> &Definition {
+        // SAFETY: Every ALU instruction owns an initialized definition.
+        unsafe { &(*self.0).def }
+    }
+
+    fn sources(&self) -> &[Source] {
+        // SAFETY: The checked header is followed by exactly num_inputs ALU
+        // sources. Unused swizzle lanes and the tagged links stay opaque.
+        unsafe { slice::from_raw_parts(self.0.add(1).cast(), self.info().inputs.into()) }
+    }
+
+    fn uses(&self) -> impl Iterator<Item = (Alu<'_>, &'static [u8])> {
+        let mut previous = null_mut();
+        core::iter::from_fn(move || {
+            // SAFETY: The shader is unchanged during the walk. The cursor is
+            // null or the previous source for the same live ALU instruction.
+            let user = unsafe { pectin_half_next_use(self.0, &mut previous) };
+            if user.is_null() {
+                return None;
+            }
+            let alu = Alu(user, PhantomData);
+            let name = alu.name();
+            Some((alu, name))
+        })
+    }
+
+    // QuartzCore compares the widened result directly or through up to
+    // three sign, saturate or move operations.
+    fn compared(&self, depth: u8) -> bool {
+        self.uses().any(|(user, op)| match op {
+            b"flt" | b"fge" | b"feq" | b"fneu" | b"flt32" | b"fge32" | b"feq32" | b"fneu32" => true,
+            b"fabs" | b"fneg" | b"fsat" | b"mov" if depth < 3 => user.compared(depth + 1),
+            _ => false,
+        })
+    }
+}
+
+impl Source {
+    fn bits(&self) -> u8 {
+        // SAFETY: Each live operand refers to an initialized SSA value.
+        unsafe { (*self.def).bits }
+    }
+}
+
+// Keep Apple half rounding visible when the compiler would otherwise
+// simplify f2f32(f2f16(x)) to x. An already representable half can fold.
+/// # Safety
+/// Supply a live scalar within the currently traversed NIR.
+unsafe fn already_half(value: Scalar, depth: u32) -> bool {
+    // SAFETY: Mesa resolves the owning instruction for this definition.
+    let instruction = unsafe { nir_def_instr_noninline(value.def) };
+    // SAFETY: The instruction is live and all instructions have a tag.
+    if unsafe { (*instruction).tag } == LOAD_CONST {
+        // SAFETY: Decode the active constant member and keep the original
+        // double-to-float narrowing before the Mesa half round trip.
+        let f = unsafe { (pectin_half_ops.scalar_float)(value) } as f32;
+        // SAFETY: Both helpers accept all floating-point bit patterns.
+        return f.is_nan()
+            || unsafe { (pectin_half_ops.from_half)((pectin_half_ops.to_half)(f)) == f };
+    }
+    // SAFETY: Recursive source walks are read-only and bounded.
+    let Some(alu) = (unsafe { Alu::from_instruction(instruction) }) else {
+        return false;
+    };
+    if depth > 6 {
+        return false;
+    }
+    let inputs = u32::from(alu.info().inputs);
+    let sources = match alu.name() {
+        b"f2f32" => return alu.sources()[0].bits() == 16,
+        b"unpack_half_2x16" => return true,
+        b"mov" | b"fneg" | b"fabs" | b"fsat" | b"ffloor" | b"fceil" | b"ftrunc"
+        | b"fround_even" | b"fmin" | b"fmax" => 0..inputs,
+        b"bcsel" | b"b32csel" => 1..inputs,
+        _ => return false,
+    };
+    for index in sources {
+        // SAFETY: These operations have component-wise inputs and the
+        // index is bounded by Mesa's input count. The helper chases moves.
+        if !unsafe { already_half((pectin_half_ops.source)(value, index), depth + 1) } {
+            return false;
+        }
+    }
+    true
+}
+
+/// # Safety
+/// The current instruction is exclusive. Its operands and use lists
+/// remain stable until this visit returns.
+unsafe fn mark_exact(instruction: Raw, compared: bool) -> bool {
+    // SAFETY: The caller supplies a live instruction. Read only until the
+    // last use of this view, then set the packed bits through the adapter.
+    let Some(alu) = (unsafe { Alu::from_instruction(instruction.cast()) }) else {
+        return false;
+    };
+    // SAFETY: The instruction tag selects the ALU control bits.
+    if unsafe { (pectin_half_ops.exact)(alu.0) } {
+        return false;
+    }
+    let op = alu.name();
+    if !matches!(op, b"f2f16" | b"f2f16_rtne") && (compared || op != b"f2f16_rtz") {
+        return false;
+    }
+    let source = &alu.sources()[0];
+    if source.bits() != 32 {
+        return false;
+    }
+    let convert = if compared {
+        alu.uses()
+            .any(|(user, op)| op == b"f2f32" && user.compared(0))
+    } else {
+        (0..alu.definition().components).any(|i| {
+            // SAFETY: These three conversions have one initialized scalar
+            // swizzle for each output component of their single source.
+            let component = unsafe { source.swizzle[usize::from(i)].assume_init() };
+            let scalar = Scalar {
+                def: source.def,
+                component: component.into(),
+            };
+            // SAFETY: The same exclusive shader retains the source definition.
+            !unsafe { already_half(scalar, 0) }
+        })
+    };
+    if convert {
+        // SAFETY: The read-only walk is complete. Update just the valid
+        // floating-point control bits of this live instruction.
+        unsafe { pectin_half_set_exact(instruction.cast()) };
+    }
+    convert
+}
+
+fn floating(ty: u8) -> bool {
+    ty & 0x86 == 128
+}
+
+/// # Safety
+/// Mesa supplies one live instruction for the duration of this callback.
+unsafe extern "C" fn width(instruction: *const Instruction, _data: Raw) -> u32 {
+    // SAFETY: Mesa can rewrite previous operands during lowering. Read
+    // this instruction's current widths only during the callback.
+    let Some(alu) = (unsafe { Alu::from_instruction(instruction) }) else {
+        return 0;
+    };
+    let info = alu.info();
+    let mut half = floating(info.output_type) && alu.definition().bits == 16;
+    for (source, &ty) in alu.sources().iter().zip(&info.input_types) {
+        half |= floating(ty) && source.bits() == 16;
+    }
+    if half { half_alu_width(alu.name()) } else { 0 }
+}
+
+/// # Safety
+/// Keep this shader valid and exclusive through all three passes.
+pub(super) unsafe fn lower(shader: Raw) {
+    let mut scope = MaybeUninit::<PassCursor>::uninit();
+    let pass = scope.as_mut_ptr();
+    // SAFETY: Visit in Mesa's original order. A skipped bit-size pass
+    // opens no debug scope. Otherwise close the same stationary scope once.
+    unsafe {
+        visit(shader, false, |_, instruction| {
+            mark_exact(instruction, false)
+        });
+        if pectin_widen_begin(shader, pass) {
+            let changed = nir_lower_bit_size(shader, width, null_mut());
+            pectin_widen_end(pass, changed);
+        }
+        visit(shader, false, |_, instruction| {
+            mark_exact(instruction, true)
+        });
+    }
+}
+
+// Keep V3D 7.1's seven native operations plus moves and conversions.
+fn half_alu_width(name: &[u8]) -> u32 {
+    match name {
+        b"fadd"
+        | b"fsub"
+        | b"fmul"
+        | b"fmin"
+        | b"fmax"
+        | b"fabs"
+        | b"fneg"
+        | b"mov"
+        | b"vec2"
+        | b"vec3"
+        | b"vec4"
+        | b"vec5"
+        | b"vec8"
+        | b"vec16"
+        | b"b2i8"
+        | b"b2f16"
+        | b"b2i16"
+        | b"b2f32"
+        | b"b2i32"
+        | b"f2f16"
+        | b"f2f16_rtne"
+        | b"f2f16_rtz"
+        | b"f2f32"
+        | b"f2i32"
+        | b"f2u32"
+        | b"i2i8"
+        | b"i2i16"
+        | b"i2f16"
+        | b"i2f32"
+        | b"i2i32"
+        | b"u2u8"
+        | b"u2u16"
+        | b"u2f16"
+        | b"u2f32"
+        | b"u2u32"
+        | b"pack_32_2x16_split"
+        | b"pack_32_4x8_split"
+        | b"pack_half_2x16_split" => 0,
+        _ => 32,
+    }
+}

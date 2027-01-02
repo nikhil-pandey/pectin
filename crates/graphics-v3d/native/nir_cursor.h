@@ -50,13 +50,9 @@ struct pectin_nir_cursor {
 };
 
 static void
-pectin_nir_start(struct pectin_nir_cursor *pass, nir_shader *s, bool intrinsics,
-                 nir_metadata preserved, const char *when)
+pectin_nir_setup(struct pectin_nir_cursor *pass)
 {
-   *pass = (struct pectin_nir_cursor){
-      .shader = s, .preserved = preserved, .intrinsics = intrinsics, .when = when,
-      .name = intrinsics ? "nir_shader_intrinsics_pass" : "nir_shader_instructions_pass",
-   };
+   nir_shader *s = pass->shader;
    if (should_skip_nir(pass->name)) {
       printf("skipping %s\n", pass->name);
       pass->skipped = true;
@@ -75,6 +71,17 @@ pectin_nir_start(struct pectin_nir_cursor *pass, nir_shader *s, bool intrinsics,
       printf("%s\n", pass->name);
    }
    pass->before = nir_validate_progress_setup(s);
+}
+
+static void
+pectin_nir_start(struct pectin_nir_cursor *pass, nir_shader *s, bool intrinsics,
+                 nir_metadata preserved, const char *when)
+{
+   *pass = (struct pectin_nir_cursor){
+      .shader = s, .preserved = preserved, .intrinsics = intrinsics, .when = when,
+      .name = intrinsics ? "nir_shader_intrinsics_pass" : "nir_shader_instructions_pass",
+   };
+   pectin_nir_setup(pass);
 }
 
 static nir_instr *

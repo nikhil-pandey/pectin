@@ -7,10 +7,9 @@ use super::mesa::{Compiler, digest, ralloc_free};
 use super::serialization;
 use super::sys::{Array, Bytes};
 use super::{FragmentKey, Inputs, Samples, Stage, Targets};
-use core::ffi::{CStr, c_char, c_void};
-use core::marker::PhantomData;
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
-use core::ptr::{NonNull, null, null_mut};
+use core::ptr::{NonNull, null_mut};
 use intrinsics::Pass;
 
 // Mesa 26.3.2 compiler/nir/nir.h and compiler/shader_info.h. Only read
@@ -32,13 +31,6 @@ const _: () = {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-struct Scalar {
-    def: *mut c_void,
-    component: u32,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
 struct Input {
     location: i32,
     driver: u32,
@@ -49,8 +41,6 @@ struct Input {
 }
 
 const _: () = {
-    assert!(size_of::<Scalar>() == 16 && align_of::<Scalar>() == 8);
-    assert!(offset_of!(Scalar, def) == 0 && offset_of!(Scalar, component) == 8);
     assert!(size_of::<Input>() == 24 && align_of::<Input>() == 4);
     assert!(offset_of!(Input, location) == 0 && offset_of!(Input, driver) == 4);
     assert!(offset_of!(Input, fraction) == 8 && offset_of!(Input, length) == 12);
@@ -120,22 +110,6 @@ struct PassCursor([u64; 18]);
 
 const _: () = assert!(size_of::<PassCursor>() == 144 && align_of::<PassCursor>() == 8);
 
-// Checked against the generated Mesa 26.3.2 nir_num_opcodes. A fresh
-// table belongs to one synchronous nir_lower_bit_size invocation.
-const OPCODES: usize = 452;
-type Names = [*const c_char; OPCODES];
-
-#[repr(C)]
-struct Widths {
-    source: u8,
-    target: [u8; OPCODES],
-}
-
-const _: () = {
-    assert!(size_of::<Widths>() == 453 && align_of::<Widths>() == 1);
-    assert!(offset_of!(Widths, source) == 0 && offset_of!(Widths, target) == 1);
-};
-
 // SAFETY: These declarations correspond to Mesa's nir.h, v3d_compiler.h
 // and the generated-builder accessors in mfv3d_shader_abi.c. Unless noted,
 // a pass borrows one valid exclusive shader and retains no caller storage.
@@ -165,16 +139,6 @@ unsafe extern "C" {
         intrinsics: bool,
     ) -> *mut Builder;
     fn pectin_shader_pass_next(cursor: *mut PassCursor, changed: bool) -> Option<NonNull<c_void>>;
-    fn pectin_nir_op_names(out: &mut MaybeUninit<Names>);
-    fn pectin_nir_widen(nir: *mut c_void, widths: &Widths);
-    fn pectin_half_conversion(
-        instruction: *mut c_void,
-        name: *mut *const c_char,
-        components: *mut u32,
-        bits: *mut u32,
-        exact: *mut bool,
-    ) -> *mut c_void;
-    fn pectin_half_set_exact(alu: *mut c_void);
     fn pectin_nir_gather(nir: *mut c_void);
     fn pectin_nir_explicit(nir: *mut c_void) -> bool;
     fn pectin_nir_shared_types(nir: *mut c_void);
@@ -187,125 +151,6 @@ unsafe extern "C" {
         previous: *mut c_void,
         input: *mut Input,
     ) -> *mut c_void;
-    fn pectin_half_info(
-        value: Scalar,
-        constant: *mut bool,
-        inputs: *mut u32,
-        bits: *mut u32,
-    ) -> *const c_char;
-    fn pectin_half_component(alu: *mut c_void, component: u32) -> Scalar;
-    fn pectin_half_source(value: Scalar, index: u32) -> Scalar;
-    fn pectin_half_next_use(
-        alu: *mut c_void,
-        previous: *mut *mut c_void,
-        name: *mut *const c_char,
-    ) -> *mut c_void;
-}
-
-// Keep Apple half rounding visible when the compiler would otherwise
-// simplify f2f32(f2f16(x)) to x. An already representable half can fold.
-/// # Safety
-/// value must be a live scalar within the currently traversed NIR.
-unsafe fn already_half(value: Scalar, depth: u32) -> bool {
-    let mut constant = false;
-    let mut inputs = 0;
-    let mut bits = 0;
-    // SAFETY: Scalar and all outputs are live. A non-null result is the
-    // static name of this ALU operation in Mesa's nir_op_infos.
-    let name = unsafe { pectin_half_info(value, &mut constant, &mut inputs, &mut bits) };
-    if name.is_null() || depth > 6 {
-        return constant;
-    }
-    // SAFETY: The C bridge returns a terminated opcode name for an ALU.
-    let sources = match unsafe { CStr::from_ptr(name) }.to_bytes() {
-        b"f2f32" => return bits == 16,
-        b"unpack_half_2x16" => return true,
-        b"mov" | b"fneg" | b"fabs" | b"fsat" | b"ffloor" | b"fceil" | b"ftrunc"
-        | b"fround_even" | b"fmin" | b"fmax" => 0..inputs,
-        b"bcsel" | b"b32csel" => 1..inputs,
-        _ => return false,
-    };
-    for index in sources {
-        // SAFETY: These operations have component-wise inputs and the
-        // index is bounded by Mesa's input count. Source traversal is read-only.
-        if !unsafe { already_half(pectin_half_source(value, index), depth + 1) } {
-            return false;
-        }
-    }
-    true
-}
-
-// Borrowed for the read-only portion of mark_exact. Each iterator keeps
-// its own opaque NIR source so recursion can resume at the next sibling.
-struct Alu<'nir>(*mut c_void, PhantomData<&'nir Nir>);
-
-impl Alu<'_> {
-    fn uses(&self) -> impl Iterator<Item = (Alu<'_>, &'static [u8])> {
-        let mut previous = null_mut();
-        core::iter::from_fn(move || {
-            let mut name = null();
-            // SAFETY: The shader is unchanged during the walk. The cursor is
-            // null or a source returned for this same live ALU instruction.
-            let user = unsafe { pectin_half_next_use(self.0, &mut previous, &mut name) };
-            if user.is_null() {
-                return None;
-            }
-            // SAFETY: Mesa stores terminated names in its static opcode table.
-            let op = unsafe { CStr::from_ptr(name) }.to_bytes();
-            Some((Alu(user, PhantomData), op))
-        })
-    }
-
-    // QuartzCore compares the widened result directly or through up to
-    // three sign, saturate or move operations.
-    fn compared(&self, depth: u8) -> bool {
-        self.uses().any(|(user, op)| match op {
-            b"flt" | b"fge" | b"feq" | b"fneu" | b"flt32" | b"fge32" | b"feq32" | b"fneu32" => true,
-            b"fabs" | b"fneg" | b"fsat" | b"mov" if depth < 3 => user.compared(depth + 1),
-            _ => false,
-        })
-    }
-}
-
-/// # Safety
-/// The current instruction is exclusive and its operands and use lists
-/// remain stable until this visit returns.
-unsafe fn mark_exact(instruction: *mut c_void, compared: bool) -> bool {
-    let (mut name, mut components, mut bits, mut exact) = (null(), 0, 0, false);
-    // SAFETY: The accessor checks the NIR tag before reading any ALU fields.
-    let alu = unsafe {
-        pectin_half_conversion(
-            instruction,
-            &mut name,
-            &mut components,
-            &mut bits,
-            &mut exact,
-        )
-    };
-    if alu.is_null() || exact || bits != 32 {
-        return false;
-    }
-    // SAFETY: Mesa's opcode table owns the immutable name.
-    let op = unsafe { CStr::from_ptr(name) }.to_bytes();
-    if !matches!(op, b"f2f16" | b"f2f16_rtne") && (compared || op != b"f2f16_rtz") {
-        return false;
-    }
-    let convert = if compared {
-        Alu(alu, PhantomData)
-            .uses()
-            .any(|(user, op)| op == b"f2f32" && user.compared(0))
-    } else {
-        (0..components).any(|i| {
-            // SAFETY: All three conversion ops have a scalar source per component.
-            !unsafe { already_half(pectin_half_component(alu, i), 0) }
-        })
-    };
-    if convert {
-        // SAFETY: The read-only walk is complete. Update just the valid
-        // floating-point control bits of this live instruction.
-        unsafe { pectin_half_set_exact(alu) };
-    }
-    convert
 }
 
 /// # Safety
@@ -324,71 +169,6 @@ unsafe fn visit(shader: Raw, intrinsics: bool, mut visitor: impl FnMut(&mut Buil
         while let Some(instruction) = pectin_shader_pass_next(cursor, changed) {
             changed = visitor(&mut *builder, instruction.as_ptr());
         }
-    }
-}
-
-// Mesa lowers instructions while traversing the graph. Decide widths by
-// immutable opcode name here, then let the native callback read each live
-// instruction's current floating-point widths in Mesa's original order.
-fn half_widths() -> Widths {
-    let mut names = MaybeUninit::<Names>::uninit();
-    // SAFETY: The adapter copies all entries from Mesa's static opcode table.
-    // No graph or shader-specific state is consulted or retained.
-    let names = unsafe {
-        pectin_nir_op_names(&mut names);
-        names.assume_init()
-    };
-    Widths {
-        source: 16,
-        target: names.map(|name| {
-            // SAFETY: Each copied pointer names a terminated static opcode string.
-            half_alu_width(unsafe { CStr::from_ptr(name) }.to_bytes())
-        }),
-    }
-}
-
-// Keep V3D 7.1's seven native operations plus moves and conversions.
-fn half_alu_width(name: &[u8]) -> u8 {
-    match name {
-        b"fadd"
-        | b"fsub"
-        | b"fmul"
-        | b"fmin"
-        | b"fmax"
-        | b"fabs"
-        | b"fneg"
-        | b"mov"
-        | b"vec2"
-        | b"vec3"
-        | b"vec4"
-        | b"vec5"
-        | b"vec8"
-        | b"vec16"
-        | b"b2i8"
-        | b"b2f16"
-        | b"b2i16"
-        | b"b2f32"
-        | b"b2i32"
-        | b"f2f16"
-        | b"f2f16_rtne"
-        | b"f2f16_rtz"
-        | b"f2f32"
-        | b"f2i32"
-        | b"f2u32"
-        | b"i2i8"
-        | b"i2i16"
-        | b"i2f16"
-        | b"i2f32"
-        | b"i2i32"
-        | b"u2u8"
-        | b"u2u16"
-        | b"u2f16"
-        | b"u2f32"
-        | b"u2u32"
-        | b"pack_32_2x16_split"
-        | b"pack_32_4x8_split"
-        | b"pack_half_2x16_split" => 0,
-        _ => 32,
     }
 }
 
@@ -508,9 +288,7 @@ impl Nir {
         // the next one starts. All operate on the same exclusive root.
         unsafe {
             pectin_nir_scalar(s);
-            visit(s, false, |_, instruction| mark_exact(instruction, false));
-            pectin_nir_widen(s, &half_widths());
-            visit(s, false, |_, instruction| mark_exact(instruction, true));
+            half::lower(s);
             v3d_optimize_nir(null_mut(), s);
             pectin_nir_gather(s);
         }
@@ -620,6 +398,7 @@ impl Nir {
 }
 
 mod geometry;
+mod half;
 mod intrinsics;
 
 #[cfg(native_prepared_test)]
