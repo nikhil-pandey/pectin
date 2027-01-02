@@ -1,5 +1,5 @@
 //! Serialized NIR and option restoration from tests/graphics/test_unroll_nir.c.
-use super::{Raw, Shader, pectin_test_compute, reference};
+use super::{Raw, Shader, ShaderPrefix, reference};
 use crate::air2nir::unroll;
 use crate::nir::fixture::{self, with_glsl};
 use crate::nir::{Builder, Def, LocalType};
@@ -20,9 +20,6 @@ unsafe extern "C" {
         zero: Def<'a>,
     );
     fn nir_push_else(builder: Builder<'_>, node: Raw) -> Raw;
-    fn pectin_test_clone(original: Raw, port: &mut Raw) -> Raw;
-    fn pectin_test_limit(builder: Raw, limit: u32);
-    fn pectin_test_v3d_options(builder: Raw) -> bool;
 }
 
 fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64, i: Def<'a>) {
@@ -69,37 +66,33 @@ fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64
 }
 
 fn compare(depth: u32, flags: u32, limit: u64) -> Option<usize> {
-    let mut reference_root = core::ptr::null_mut();
-    // SAFETY: The singleton is live, the name is static and the returned
-    // builder owns the compute entry point written to reference_root.
-    let mut original = unsafe {
-        fixture::Shader::from_raw(pectin_test_compute(
-            c"unroll".as_ptr(),
-            8,
-            &mut reference_root,
-        ))
-    };
+    let mut original = fixture::Shader::compute(c"unroll", 8);
     let b = original.builder();
     // SAFETY: This builder has an exclusive compute entry point.
     let array = unsafe { pectin_test_array(b) };
     body(b, array, depth, flags, limit, b.local_index());
-    let mut port_root = core::ptr::null_mut();
-    let raw = b.0;
-    // SAFETY: Emission has ended. The clone owns a separate Mesa allocation.
-    // Both roots remain live through all passes and serialization below.
-    let mut port = unsafe { fixture::Shader::from_raw(pectin_test_clone(raw, &mut port_root)) };
-    reference::run(&mut Shader(reference_root), |limit| {
-        // SAFETY: The reference owns the copied options, installs them only
-        // between passes and restores the original pointer before returning.
-        unsafe { pectin_test_limit(raw, limit.unwrap_or(0)) };
-    });
-    unroll::run(&mut Shader(port_root));
+    let mut port = original.clone_for_unroll();
+    let reference_root = original.shader();
+    let shader = reference_root.cast::<ShaderPrefix>();
+    // SAFETY: The original shader owns its options pointer. The reference
+    // borrows one independent copy across the entire cleanup sequence.
+    unsafe {
+        let saved = (*shader).options;
+        let mut more = *saved;
+        reference::run(&mut Shader(reference_root), |limit| {
+            if let Some(limit) = limit {
+                more.max_unroll_iterations = limit;
+                (*shader).options = &raw const more;
+            } else {
+                (*shader).options = saved;
+            }
+        });
+    }
+    unroll::run(&mut Shader(port.shader()));
     let expected = original.serialize(None)?;
-    let port_builder = port.builder().0;
     let actual = port.serialize(Some(c"after private array unrolling"))?;
-    // SAFETY: No pass may now mutate the cloned shader's options.
-    let restored = unsafe { pectin_test_v3d_options(port_builder) };
-    (restored && expected == actual).then_some(expected.len())
+    let matched = expected == actual;
+    (port.has_v3d_options() && matched).then_some(expected.len())
 }
 
 // SAFETY: The unroll archive provides the executable's only entry point.

@@ -1,6 +1,7 @@
 //! Translate the graphics runner's assembled AIR modules and inspect their Mesa instructions.
 use super::{
     Def,
+    builder::ralloc_free,
     instruction::{
         instructions,
         probe::{
@@ -26,7 +27,6 @@ type Raw = *mut c_void;
 
 // SAFETY: The Mesa passes operate on the exclusively owned shader.
 unsafe extern "C" {
-    fn ralloc_free(shader: Raw);
     fn nir_opt_constant_folding(shader: Raw) -> bool;
     fn nir_opt_algebraic(shader: Raw) -> bool;
     fn nir_opt_copy_prop(shader: Raw) -> bool;

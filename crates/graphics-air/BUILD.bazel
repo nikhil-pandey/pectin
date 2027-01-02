@@ -136,7 +136,7 @@ rust_static_library(
     for name, comparison in [("renderer", False), ("renderer_comparison", True)]
 ]
 
-# Mesa owns the private builder and serialized blob in each executable.
+# Each standalone comparison owns its Mesa builder and serialized bytes in Rust.
 rust_static_library(
     name = "bc_nir_test",
     testonly = True,

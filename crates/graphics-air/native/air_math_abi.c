@@ -107,7 +107,12 @@ _Static_assert(offsetof(nir_deref_instr, instr) == 0 && offsetof(nir_deref_instr
                sizeof(nir_deref_type) == 4 && nir_deref_type_array == 1 && nir_var_function_temp == (1 << 23) &&
                offsetof(nir_deref_instr, arr.index) == 104 && sizeof(nir_src) == 32 &&
                _Alignof(nir_src) == 8 && offsetof(nir_src, ssa) == 24, "AIR indirect array indices");
-_Static_assert(nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
+_Static_assert(offsetof(nir_shader, options) == 40 && sizeof(nir_shader_compiler_options) == 336 &&
+               _Alignof(nir_shader_compiler_options) == 8 &&
+               offsetof(nir_shader_compiler_options, max_unroll_iterations) == 176 &&
+               sizeof(((nir_shader_compiler_options *)0)->max_unroll_iterations) == 4,
+               "AIR loop options");
+_Static_assert(nir_fp_fast_math == 0 && nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
                nir_fp_preserve_sz_inf_nan == 7 && nir_fp_exact == 56, "AIR FP controls");
 _Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
                sizeof(((nir_shader *)0)->info.workgroup_size) == 6, "AIR workgroup dimensions");
@@ -561,20 +566,6 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
    return progress;
 }
 
-/* The cleanup and loop passes only inspect option values. Restore the
- * shader's borrowed options before this stack copy goes out of scope. */
-bool
-pectin_air_optimize_for_unroll(nir_shader *s, uint8_t pass, uint32_t limit)
-{
-   const nir_shader_compiler_options *own = s->options;
-   nir_shader_compiler_options more = *own;
-   more.max_unroll_iterations = limit;
-   s->options = &more;
-   const bool progress = pectin_air_optimize(s, pass);
-   s->options = own;
-   return progress;
-}
-
 /* Mesa inline builders for nir/memory.rs. The private array dereference
  * stays live for both halves of a narrow read-modify-write. */
 bool pectin_nir_compute(nir_builder *b) { return b->shader->info.stage == MESA_SHADER_COMPUTE; }
@@ -660,33 +651,17 @@ void pectin_nir_atomic_ssa(nir_builder *b)
 }
 
 #ifdef PECTIN_AIR_NIR_TEST
-/* Only the standalone NIR workloads need private builder and blob layouts. */
-#include "compiler/nir/nir_serialize.h"
 #include "nir_options.h"
 #include "util/blob.h"
-#include "util/ralloc.h"
-#include <stdlib.h>
 
-struct test_shader {
-   nir_builder builder;
-   struct blob bytes;
-   const nir_shader_compiler_options *saved;
-   nir_shader_compiler_options more;
-};
-
-nir_builder *
-pectin_test_simple(const char *name, bool fragment, bool unstructured)
-{
-   static const nir_shader_compiler_options options = {0};
-   struct test_shader *s = calloc(1, sizeof(*s));
-   if (!s)
-      return NULL;
-   mesa_shader_stage stage = fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE;
-   s->builder = nir_builder_init_simple_shader(stage, &options, "%s", name);
-   s->builder.impl->structured = !unstructured;
-   blob_init(&s->bytes);
-   return &s->builder;
-}
+/* Option identity and inline helpers for the standalone shader owners. */
+_Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8 &&
+               offsetof(struct blob, data) == 0 && offsetof(struct blob, allocated) == 8 &&
+               offsetof(struct blob, size) == 16 && offsetof(struct blob, fixed_allocation) == 24 &&
+               offsetof(struct blob, out_of_memory) == 25, "AIR serialized shader");
+const nir_shader_compiler_options *const pectin_air_test_options = &pectin_v3d71_options;
+__typeof__(&nir_builder_create) const pectin_air_inline_builder_create = nir_builder_create;
+__typeof__(&blob_finish) const pectin_air_inline_blob_finish = blob_finish;
 
 void
 pectin_test_image_store(nir_builder *b, value const *src, uint32_t slot, uint32_t dim,
@@ -725,28 +700,6 @@ pectin_test_color(nir_builder *b, nir_def *rgba)
    nir_store_var(b, color, rgba, 0xf);
 }
 
-nir_builder *
-pectin_test_compute(const char *name, uint32_t width, nir_shader **root)
-{
-   struct test_shader *s = calloc(1, sizeof(*s));
-   if (!s)
-      return NULL;
-   s->builder = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &pectin_v3d71_options, "%s", name);
-   *root = s->builder.shader;
-   if (width) {
-      (*root)->info.workgroup_size[0] = width;
-      (*root)->info.workgroup_size[1] = (*root)->info.workgroup_size[2] = 1;
-   }
-   blob_init(&s->bytes);
-   return &s->builder;
-}
-
-void
-pectin_test_dump(nir_shader *shader)
-{
-   nir_print_shader(shader, stderr);
-}
-
 nir_variable *
 pectin_test_array(nir_builder *b)
 {
@@ -762,77 +715,4 @@ pectin_test_store(nir_builder *b, nir_variable *array, value index, value tid, v
    nir_store_ssbo(b, loaded, zero, zero, .align_mul = 4);
 }
 
-nir_builder *
-pectin_test_clone(nir_builder *b, nir_shader **port)
-{
-   struct test_shader *s = calloc(1, sizeof(*s));
-   if (!s)
-      return NULL;
-   *port = nir_shader_clone(NULL, b->shader);
-   s->builder = nir_builder_create(nir_shader_get_entrypoint(*port));
-   blob_init(&s->bytes);
-   nir_validate_shader(b->shader, "before private array unrolling");
-   return &s->builder;
-}
-
-/* The reference borrows one option copy across every cleanup and unroll pass. */
-void
-pectin_test_limit(nir_builder *b, unsigned limit)
-{
-   struct test_shader *s = (struct test_shader *)b;
-   if (limit) {
-      s->saved = b->shader->options;
-      s->more = *s->saved;
-      s->more.max_unroll_iterations = limit;
-      b->shader->options = &s->more;
-   } else {
-      b->shader->options = s->saved;
-   }
-}
-
-bool
-pectin_test_v3d_options(nir_builder *b)
-{
-   return b->shader->options == &pectin_v3d71_options;
-}
-
-uint32_t
-pectin_test_set_flags(nir_builder *b, bool preserve)
-{
-   b->fp_math_ctrl = preserve ? nir_fp_preserve_nan | nir_fp_preserve_inf : nir_fp_fast_math;
-   return b->fp_math_ctrl;
-}
-
-uint32_t
-pectin_test_flags(nir_builder *b)
-{
-   return b->fp_math_ctrl;
-}
-
-const void *
-pectin_test_serialize(nir_builder *b, const char *op, bool lower_gotos, size_t *length)
-{
-   /* The standalone lowering tests follow the multi-block path. The AIR
-    * reflection comparison takes a snapshot before any lowering passes. */
-   if (lower_gotos && !b->impl->structured) {
-      nir_goto(b, b->impl->end_block);
-      nir_lower_goto_ifs(b->shader);
-      nir_lower_vars_to_ssa(b->shader);
-   }
-   if (op)
-      nir_validate_shader(b->shader, op);
-   struct blob *bytes = &((struct test_shader *)b)->bytes;
-   nir_serialize(bytes, b->shader, false);
-   *length = bytes->size;
-   return bytes->out_of_memory ? NULL : bytes->data;
-}
-
-void
-pectin_test_finish(nir_builder *b)
-{
-   struct test_shader *s = (struct test_shader *)b;
-   ralloc_free(b->shader);
-   blob_finish(&s->bytes);
-   free(s);
-}
 #endif

@@ -4,7 +4,7 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 use super::{
     Def, PhantomData,
-    builder::{Cursor, Node as Link, State, pectin_air_inline_start_block},
+    builder::{Cursor, Node as Link, ShaderPrefix, State, pectin_air_inline_start_block},
     c_void,
     instruction::{
         Header, Source, block_instructions, instructions, nir_instr_def,
@@ -46,8 +46,6 @@ type Raw = *mut c_void;
 // SAFETY: air_math_abi.c uses opaque Mesa pointers and fixed-width pass
 // identifiers. Each optimization is synchronous and borrows its options.
 unsafe extern "C" {
-    #[cfg(any(native_unordered_test, native_unroll_test))]
-    fn pectin_test_compute(name: *const core::ffi::c_char, width: u32, root: &mut Raw) -> Raw;
     safe static pectin_air_inline_cf_node_next: unsafe extern "C" fn(Raw) -> Raw;
     safe static pectin_air_inline_if_first_then_block: unsafe extern "C" fn(Raw) -> Raw;
     safe static pectin_air_inline_if_first_else_block: unsafe extern "C" fn(Raw) -> Raw;
@@ -57,7 +55,6 @@ unsafe extern "C" {
     safe static pectin_air_inline_builder_at: unsafe extern "C" fn(Cursor) -> State;
     safe static pectin_air_inline_def_replace: unsafe extern "C" fn(Def<'_>, Def<'_>);
     fn pectin_air_optimize(shader: Raw, pass: Pass) -> bool;
-    fn pectin_air_optimize_for_unroll(shader: Raw, pass: Pass, limit: u32) -> bool;
 }
 
 #[repr(u8)]
@@ -108,9 +105,19 @@ impl Shader {
     }
 
     pub(crate) fn optimize_for_unroll(&mut self, pass: Pass, limit: u32) -> bool {
-        // SAFETY: No node handles survive this exclusive borrow. The
-        // adapter restores the shader's original options before returning.
-        unsafe { pectin_air_optimize_for_unroll(self.0, pass, limit) }
+        // SAFETY: The shader is exclusive. Each cleanup or loop pass reads
+        // its options synchronously. Restore the original pointer before the
+        // temporary copy leaves the stack.
+        unsafe {
+            let shader = self.0.cast::<ShaderPrefix>();
+            let saved = (*shader).options;
+            let mut more = *saved;
+            more.max_unroll_iterations = limit;
+            (*shader).options = &raw const more;
+            let progress = self.optimize(pass);
+            (*shader).options = saved;
+            progress
+        }
     }
 
     pub(crate) fn zero_undef64(&mut self) {

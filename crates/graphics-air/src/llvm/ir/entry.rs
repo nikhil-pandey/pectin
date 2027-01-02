@@ -4,7 +4,14 @@
 use super::{Handle, Value, flow, interface::Signature};
 use crate::air2nir::interface::{COMPUTE, FRAGMENT, Interface, VERTEX, Varyings};
 use crate::llvm::graph::Cache;
-use crate::nir::{Builder, builder::State, calls::Calls, interface::Info, passes, values::Values};
+use crate::nir::{
+    Builder,
+    builder::{State, pectin_air_inline_validate_shader, print_shader, ralloc_free},
+    calls::Calls,
+    interface::Info,
+    passes,
+    values::Values,
+};
 use crate::storage::{Diagnostic, Storage};
 use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
@@ -17,12 +24,6 @@ unsafe extern "C" {
     fn LLVMCreateTargetData(layout: *const c_char) -> Handle;
     fn LLVMDisposeTargetData(layout: Handle);
     fn pectin_air_sample_shading(b: Builder<'_>, enabled: bool);
-    safe static pectin_air_inline_validate_shader: unsafe extern "C" fn(Handle, *const c_char);
-    fn nir_print_shader(shader: Handle, stream: Handle);
-    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
-    #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
-    static mut STDERR: Handle;
-    fn ralloc_free(shader: Handle);
     fn getenv(name: *const c_char) -> *mut c_char;
 }
 
@@ -148,7 +149,7 @@ impl<'a> Entry<'a> {
             // presence matters. Logging reads the shader before cleanup.
             unsafe {
                 if !getenv(c"MFCS_LOG_INT64".as_ptr()).is_null() {
-                    nir_print_shader(shader, STDERR);
+                    print_shader(shader);
                 }
             }
             values

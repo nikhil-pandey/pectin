@@ -108,9 +108,10 @@ of [pectin-gpu-test](../tools-gpu-test/README.md).
    in their adapters. The [lowering rules](src/air2nir.rs) forbid unsafe code.
 5. [Private array unrolling](src/air2nir/unroll.rs) runs the cleanup and unroll passes with a 64-iteration
    limit. The [structured walk](src/nir/passes.rs) checks indirect private array indices and sets loop hints.
-   The [Mesa adapter](native/air_math_abi.c) copies the compiler options on its stack for each pass and restores
-   the original pointer before returning. These passes read option values synchronously. Recheck that contract
-   if the pass list or Mesa version changes.
+   Rust lends each pass a stack copy of the compiler options and restores the original pointer before returning.
+   The [reference](src/nir/passes/workload.rs) keeps a single copy across the pass sequence and verifies option
+   restoration on the clone. These passes read option values synchronously. Recheck that contract if the pass
+   list or Mesa version changes.
 6. The [instruction iterator](src/nir/instruction.rs) visits implemented functions and their blocks in Mesa order.
    It saves each successor before the 64-bit cleanup replaces an undefined value. The module and unordered
    comparisons use the same iterator to inspect stores, texture operands and constants.

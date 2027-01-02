@@ -1,5 +1,5 @@
 //! AIR builder access from graphics/compiler/air2nir.c at 37a253b.
-//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}, compiler/shader_info.h.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h,nir_shader_compiler_options.h}, compiler/shader_info.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom, © 2016 Intel Corporation.
 //! Mesa src/compiler/list.h, Copyright © 2008, 2010 Intel Corporation.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
@@ -10,11 +10,23 @@ use core::mem::{MaybeUninit, offset_of};
 
 type Ptr = *mut c_void;
 
+// Loop passes read a temporary copy of the complete options record.
+// Preserve the untouched fields and any padding without interpreting them.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub(super) struct Options {
+    _features: [MaybeUninit<u64>; 22],
+    pub(super) max_unroll_iterations: u32,
+    _limits: [MaybeUninit<u8>; 156],
+}
+
 // Mesa returns the builder by value. Keep the cursor opaque, including its
 // padding, and access only the checked fields in its shader and function.
 #[repr(C, align(8))]
-struct ShaderPrefix {
-    _info: [MaybeUninit<u8>; 120],
+pub(super) struct ShaderPrefix {
+    _variables: [MaybeUninit<u64>; 5],
+    pub(super) options: *const Options,
+    _info: [MaybeUninit<u8>; 72],
     images: u8,
     _metadata: [MaybeUninit<u8>; 255],
     workgroup: [u16; 3],
@@ -36,7 +48,7 @@ pub(super) struct Implementation {
     body: [MaybeUninit<u64>; 4],
     end_block: Ptr,
     _metadata: [MaybeUninit<u8>; 64],
-    structured: bool,
+    pub(super) structured: bool,
 }
 
 #[repr(C)]
@@ -47,12 +59,15 @@ pub(super) struct Cursor([MaybeUninit<u64>; 2]);
 pub(crate) struct State {
     pub(super) cursor: Cursor,
     _fold_and_padding: [MaybeUninit<u8>; 4],
-    controls: u32,
+    pub(super) controls: u32,
     shader: *mut ShaderPrefix,
-    implementation: *mut Implementation,
+    pub(super) implementation: *mut Implementation,
 }
 
 const _: () = {
+    assert!(size_of::<Options>() == 336 && align_of::<Options>() == 8);
+    assert!(offset_of!(Options, max_unroll_iterations) == 176);
+    assert!(offset_of!(ShaderPrefix, options) == 40);
     assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
     assert!(offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
@@ -71,6 +86,13 @@ const _: () = {
 // SAFETY: air_math_abi.c checks the layouts and takes the addresses of
 // Mesa's inline helpers. A nop's instruction is its first member.
 unsafe extern "C" {
+    pub(crate) safe static pectin_air_inline_validate_shader:
+        unsafe extern "C" fn(Ptr, *const c_char);
+    fn nir_print_shader(shader: Ptr, stream: Ptr);
+    #[cfg_attr(target_os = "macos", link_name = "__stderrp")]
+    #[cfg_attr(not(target_os = "macos"), link_name = "stderr")]
+    static mut STDERR: Ptr;
+    pub(crate) fn ralloc_free(shader: Ptr);
     fn mf_nir_options(device: Ptr) -> *const c_void;
     fn nir_builder_init_simple_shader(
         stage: i32,
@@ -93,19 +115,35 @@ unsafe extern "C" {
     safe static pectin_air_inline_def_block: unsafe extern "C" fn(Ptr) -> Ptr;
 }
 
+/// # Safety
+/// Keep this shader live throughout Mesa's synchronous diagnostic.
+pub(crate) unsafe fn print_shader(shader: Ptr) {
+    // SAFETY: The host C runtime owns the process error stream.
+    unsafe { nir_print_shader(shader, STDERR) };
+}
+
 impl State {
     /// # Safety
     /// Supply a live device and checked stage. The shader is separately
     /// owned and must outlive all builder operations.
     pub(crate) unsafe fn new(device: Ptr, name: &CStr, stage: i32, workgroup_x: u16) -> Self {
+        // SAFETY: The device provides static compiler options for this stage.
+        unsafe { Self::with_options(mf_nir_options(device), name, stage, workgroup_x) }
+    }
+
+    /// # Safety
+    /// Keep the options live until the returned shader is destroyed.
+    /// Supply a valid Mesa stage and a width only for compute.
+    pub(super) unsafe fn with_options(
+        options: *const c_void,
+        name: &CStr,
+        stage: i32,
+        workgroup_x: u16,
+    ) -> Self {
         // SAFETY: Mesa copies the name. Only compute has a nonzero width.
         unsafe {
-            let state = nir_builder_init_simple_shader(
-                stage,
-                mf_nir_options(device),
-                c"%s".as_ptr(),
-                name.as_ptr(),
-            );
+            let state =
+                nir_builder_init_simple_shader(stage, options, c"%s".as_ptr(), name.as_ptr());
             if workgroup_x != 0 {
                 (*state.shader).workgroup = [workgroup_x, 1, 1];
             }
@@ -122,8 +160,8 @@ impl State {
     }
 }
 
-const PRESERVE_INF: u32 = 2;
-const PRESERVE_NAN: u32 = 4;
+pub(super) const PRESERVE_INF: u32 = 2;
+pub(super) const PRESERVE_NAN: u32 = 4;
 const PRESERVE_SZ_INF_NAN: u32 = 7;
 const EXACT: u32 = 56;
 

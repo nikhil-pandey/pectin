@@ -1,5 +1,5 @@
 //! Ordered and unordered comparisons after V3D optimization from test_unordered.c.
-use super::{Pass, Raw, Shader, pectin_test_compute};
+use super::{Pass, Raw, Shader};
 use crate::air2nir::fcmp;
 use crate::nir::fixture::{self, with_glsl};
 use crate::nir::{
@@ -22,7 +22,6 @@ const ORD: u32 = 7;
 unsafe extern "C" {
     fn v3d_optimize_nir(compiler: Raw, shader: Raw);
     fn nir_def_rewrite_uses(value: Raw, replacement: Def<'_>);
-    fn pectin_test_dump(shader: Raw);
 }
 
 fn replace_loads(builder: Builder<'_>, value: f32) {
@@ -59,16 +58,8 @@ fn stored_constant(shader: &Shader) -> Option<u64> {
 }
 
 fn check(predicate: u32, bits: u32, value: f32) -> bool {
-    let mut root = null_mut();
-    // SAFETY: The GLSL singleton is live. The name is static and root
-    // receives a shader owned by this builder through the final inspection.
-    let mut owner = unsafe {
-        fixture::Shader::from_raw(pectin_test_compute(
-            c"unordered comparison".as_ptr(),
-            0,
-            &mut root,
-        ))
-    };
+    let mut owner = fixture::Shader::compute(c"unordered comparison", 0);
+    let root = owner.shader();
     let b = owner.builder();
     let zero = b.imm_int(0);
     let x = b.load_ssbo(zero, zero, 1, 32, 4);
@@ -101,7 +92,7 @@ fn check(predicate: u32, bits: u32, value: f32) -> bool {
         u8::from(expected)
     );
     // SAFETY: The owner keeps the optimized shader live through the dump.
-    unsafe { pectin_test_dump(root) };
+    unsafe { crate::nir::builder::print_shader(root) };
     false
 }
 
