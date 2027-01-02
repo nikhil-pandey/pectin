@@ -50,11 +50,9 @@ set_programs(void)
    g_cprogs[1] = 15u | (1u << 5) | (17u << 10) | (20u << 15) | (1u << 20) | (16u << 25);
 }
 
-static nir_shader *
-build_reference(struct probe p)
+nir_shader *
+pectin_color_reference(struct probe p)
 {
-   if (p.operation == VERTEX)
-      return reference_build_vs();
    if (p.operation == FRAGMENT) {
       set_programs();
       return reference_build_fs(p.key);
@@ -148,16 +146,33 @@ build_reference(struct probe p)
 }
 
 struct pectin_color_builder
-pectin_begin_color_probe(void *storage, struct probe p, nir_shader **reference)
+pectin_begin_color_probe(void *storage, bool fragment, const char *name, nir_shader **root)
 {
-   *reference = build_reference(p);
-   if (p.operation == VERTEX || p.operation == FRAGMENT) {
-      nir_shader *root;
-      return begin_color_shader(storage, p.operation == FRAGMENT, &root);
-   }
+   if (!name)
+      return begin_color_shader(storage, fragment, root);
    nir_builder *b = storage;
-   *b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_color");
+   *b = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
+                                       mf_nir_options(&g_dev), "%s", name);
+   *root = b->shader;
    return color_builder(b);
+}
+
+/* Bind the reference's declared inputs and outputs directly to Mesa locations,
+ * independently of the production color_variable role and slot lookup. */
+nir_variable *
+pectin_reference_io(struct pectin_color_builder builder, unsigned binding, bool input,
+                    unsigned width, const char *name)
+{
+   static const unsigned locations[] = {
+      VERT_ATTRIB_GENERIC0, VERT_ATTRIB_GENERIC1, VERT_ATTRIB_GENERIC2, VARYING_SLOT_POS,
+      VARYING_SLOT_VAR0, VARYING_SLOT_VAR1,
+   };
+   if (binding >= sizeof(locations) / sizeof(locations[0]) || (width != 2 && width != 4))
+      abort();
+   nir_variable *v = nir_variable_create(builder.nir->shader, input ? nir_var_shader_in : nir_var_shader_out,
+                                         width == 2 ? glsl_vec_type(2) : glsl_vec4_type(), name);
+   v->data.location = locations[binding];
+   return v;
 }
 
 nir_def *
@@ -167,9 +182,8 @@ pectin_color_undef(struct pectin_color_builder builder, unsigned components)
 }
 
 bool
-pectin_compare_color_probe(struct pectin_color_builder builder, nir_shader *reference, bool complete)
+pectin_compare_color_probe(nir_shader *actual, nir_shader *reference, bool complete)
 {
-   nir_shader *actual = builder.nir->shader;
    nir_validate_shader(reference, complete ? "reference compositor shader" : "compositor color");
    nir_validate_shader(actual, complete ? "Rust compositor shader" : "compositor color");
    struct blob a, b;

@@ -1,29 +1,3 @@
-/* Original vertex shader from graphics/compositor/mfws.c at 63519a1. */
-/* VS: attr0 = NDC xy, attr1 = (u0 v0 u1 v1), attr2 = colour. */
-static nir_shader *
-reference_build_vs(void)
-{
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
-   nir_variable *ip = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec_type(2), "pos");
-   ip->data.location = VERT_ATTRIB_GENERIC0;
-   nir_variable *iu = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec4_type(), "uv");
-   iu->data.location = VERT_ATTRIB_GENERIC1;
-   nir_variable *ic = nir_variable_create(b.shader, nir_var_shader_in, glsl_vec4_type(), "col");
-   ic->data.location = VERT_ATTRIB_GENERIC2;
-   nir_variable *op = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "position");
-   op->data.location = VARYING_SLOT_POS;
-   nir_variable *ou = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "v_uv");
-   ou->data.location = VARYING_SLOT_VAR0;
-   nir_variable *oc = nir_variable_create(b.shader, nir_var_shader_out, glsl_vec4_type(), "v_col");
-   oc->data.location = VARYING_SLOT_VAR1;
-   nir_def *p = nir_load_var(&b, ip);
-   nir_store_var(&b, op, nir_vec4(&b, nir_channel(&b, p, 0), nir_channel(&b, p, 1), nir_imm_float(&b, 0.0f),
-                                  nir_imm_float(&b, 1.0f)), 0xf);
-   nir_store_var(&b, ou, nir_load_var(&b, iu), 0xf);
-   nir_store_var(&b, oc, nir_load_var(&b, ic), 0xf);
-   return b.shader;
-}
-
 /* Complete fragment shader from graphics/compositor/mfws.c and
  * mfws_hdr_backdrop.inc at ef59039. Use the original C color, texture and
  * stage builders for the comparisons, including the final shader blend. */

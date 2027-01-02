@@ -1,12 +1,13 @@
 //! Mesa boundary for the local shader comparison executable. The reference
 //! constructs its own NIR from the same probe, without borrowing Rust's IR.
-use super::{Builder, Def, Ptr, VariableKind};
+use super::{Builder, Def, Ptr, Variable, VariableKind};
 use crate::pipeline_ffi::MesaBuilder;
 use crate::runtime::report::Report;
-use core::ffi::c_char;
+use core::ffi::{CStr, c_char};
 use core::mem::{MaybeUninit, offset_of};
 
 mod cases;
+mod reference;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
@@ -55,11 +56,20 @@ unsafe extern "C" {
     fn glsl_type_singleton_decref();
     fn pectin_begin_color_probe(
         storage: &mut MaybeUninit<MesaBuilder>,
-        probe: Probe,
-        reference: *mut Ptr,
+        fragment: bool,
+        name: *const c_char,
+        root: *mut Ptr,
     ) -> Builder<'_>;
+    fn pectin_reference_io<'a>(
+        builder: Builder<'a>,
+        binding: u32,
+        input: bool,
+        width: u32,
+        name: *const c_char,
+    ) -> Variable<'a>;
+    fn pectin_color_reference(probe: Probe) -> Ptr;
     fn pectin_color_undef<'a>(builder: Builder<'a>, components: u32) -> Def<'a>;
-    fn pectin_compare_color_probe(builder: Builder<'_>, reference: Ptr, complete: bool) -> bool;
+    fn pectin_compare_color_probe(actual: Ptr, reference: Ptr, complete: bool) -> bool;
     fn pectin_color_message(error: bool, message: *const c_char);
 }
 
@@ -69,11 +79,62 @@ fn message(error: bool, args: core::fmt::Arguments<'_>) {
     unsafe { pectin_color_message(error, report.text().as_ptr()) };
 }
 
+// Mesa bindings in pectin_reference_io, independent of production VariableKind.
+#[repr(u32)]
+enum Binding {
+    Attribute0,
+    Attribute1,
+    Attribute2,
+    Position,
+    Varying0,
+    Varying1,
+}
+
 impl<'a> Builder<'a> {
+    fn reference_io(
+        self,
+        binding: Binding,
+        input: bool,
+        width: u32,
+        name: &'static CStr,
+    ) -> Variable<'a> {
+        // SAFETY: Mesa checks the field width and binding and borrows the
+        // terminated name only while creating the variable for this shader.
+        unsafe { pectin_reference_io(self, binding as u32, input, width, name.as_ptr()) }
+    }
+
     fn undef(self, components: u32) -> Def<'a> {
         assert!(matches!(components, 1 | 2 | 4));
         // SAFETY: This shader owns the fresh 32-bit value until comparison.
         unsafe { pectin_color_undef(self, components) }
+    }
+}
+
+impl Probe {
+    fn build(self, reference: bool) -> Ptr {
+        if reference && self.operation != Operation::Vertex {
+            // SAFETY: The native reference owns a distinct shader. The runner
+            // initializes Mesa before building either side of the comparison.
+            return unsafe { pectin_color_reference(self) };
+        }
+        let mut storage = MaybeUninit::uninit();
+        let mut root = core::ptr::null_mut();
+        let fragment = self.operation != Operation::Vertex;
+        let name = match (self.operation, reference) {
+            (Operation::Vertex, true) => c"mfws_vs".as_ptr(),
+            (Operation::Vertex | Operation::Fragment, false) => core::ptr::null(),
+            _ => c"mfws_color".as_ptr(),
+        };
+        // SAFETY: Mesa initialized the singleton before this exclusive stack
+        // slot was borrowed. A null name selects the production initializer.
+        let builder = unsafe { pectin_begin_color_probe(&mut storage, fragment, name, &mut root) };
+        if reference {
+            reference::vertex(builder);
+        } else {
+            self.emit(builder);
+        }
+        // The Mesa shader outlives the temporary builder and its stack slot.
+        root
     }
 }
 
@@ -91,17 +152,12 @@ impl Checks {
             stage,
             raw,
         };
-        let mut storage = MaybeUninit::uninit();
-        let mut reference = core::ptr::null_mut();
-        // SAFETY: The runner owns Mesa's initialized type singleton. The native
-        // fixture creates two disjoint shaders, lending the exclusive stack
-        // slot for the Rust builder and returning the opaque reference root.
-        let builder = unsafe { pectin_begin_color_probe(&mut storage, probe, &mut reference) };
-        probe.emit(builder);
+        let reference = probe.build(true);
+        let actual = probe.build(false);
         let complete = matches!(operation, Operation::Vertex | Operation::Fragment);
         // SAFETY: Both shader roots are live. Comparison consumes both and
         // frees their allocations. No definitions or builders escape emission.
-        if !unsafe { pectin_compare_color_probe(builder, reference, complete) } {
+        if !unsafe { pectin_compare_color_probe(actual, reference, complete) } {
             if complete {
                 message(
                     true,

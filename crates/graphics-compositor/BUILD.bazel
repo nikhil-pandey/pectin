@@ -161,6 +161,7 @@ rust_static_library(
     srcs = COMPOSITOR_SRCS + [
         "src/color_nir/test_ffi.rs",
         "src/color_nir/test_ffi/cases.rs",
+        "src/color_nir/test_ffi/reference.rs",
     ],
     crate_name = "pectin_graphics_compositor_color_test",
     edition = "2024",

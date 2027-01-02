@@ -277,8 +277,9 @@ The production library, shared-job and failure workloads use the same native sto
 archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the production builders directly
 for individual expressions, fragment stages and complete shaders. The [native fixture](../../tests/graphics/test_color_nir.c)
 uses the [Mesa adapter](../../graphics/compositor/color_nir.h) to initialize a fresh builder for each case.
-It validates both shaders and compares the unoptimized NIR bytes against the
-[independent C builders](../../tests/graphics/shader_reference.inc).
+It validates both shaders and compares the unoptimized NIR bytes against independent references.
+The [vertex reference](src/color_nir/test_ffi/reference.rs) supplies its own input widths and native
+binding locations. The [fragment references](../../tests/graphics/shader_reference.inc) still use C.
 The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
 Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.
