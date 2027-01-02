@@ -6,53 +6,19 @@
 #include "board_mode.hpp"
 #include "descriptor_setup.hpp"
 #include "level_cycle.hpp"
-#include "producer_stop.hpp"
 #include "word_access.hpp"
 
 namespace pectin::hdmi_kms::native {
 
-static void quiet_output(uint32_t port) noexcept {
-    const auto& shared = state.regions.shared();
-    const auto& local = state.regions.local(port);
-    const auto& valve = local.pixelvalve;
-    const auto& hvs = shared.hvs;
-    const auto control = scanout_image::channel(state.chip == 0x54, port).control0;
-
-    // Drain and blank even if the last valve request timed out.
-    kpi_IOSleep(20);
-    local.hdmi.wr32(0xc4, packet::configuration_only_bit);
-    constexpr uint32_t blank = video::clear_rgb | video::blank_pixels;
-    (void)operations::replace_word(shared.hd, 0x44 + 4 * port, blank, blank);
-    kpi_IOSleep(2);
-
-    (void)operations::replace_word(valve, 0, 1, 0);
-    (void)operations::replace_word(valve, 0, 2, 2);
-    constexpr uint32_t enabled = 1u << 31, reset = 1u << 30;
-    if (hvs.rd32(control) & enabled) {
-        (void)operations::replace_word(hvs, control, reset, reset);
-        (void)operations::replace_word(hvs, control, enabled, 0);
-    }
-    (void)run_phy(local, nullptr);
-    (void)operations::replace_word(local.hdmi, 0x1e4, 1, 0);
-    (void)state.sinks[port].retire(mbox::scdc_write, kpi_IOSleep);
-}
-
 [[nodiscard]] static bool stop_output(uint32_t port) noexcept {
     if (!state.regions.ready(port)) return false;
-    const auto& valve = state.regions.local(port).pixelvalve;
-    const auto stopped = producer_stop::stop(port, true, 6, bounded_sample::pause_policy::between_attempts,
-        [&]() noexcept { return operations::replace<0x100, 4, 1>(valve, 0); },
-        [&]() noexcept { return valve.rd32(4); },
-        [](uint32_t word) noexcept { return !(word & 1); },
-        []() noexcept { kpi_IOSleep(1); },
-        []() noexcept { return true; },
-        [port]() noexcept { quiet_output(port); },
-        [port]() noexcept {
-            state.rate[port] = 0;
-            state.firmware[port] = false;
-            return true;
-        });
-    return stopped.status == producer_stop::Status::retired;
+    const bool stopped = run_phy(port, nullptr);
+    (void)state.sinks[port].retire(mbox::scdc_write, kpi_IOSleep);
+    if (stopped) {
+        state.rate[port] = 0;
+        state.firmware[port] = false;
+    }
+    return stopped;
 }
 
 template<bool Later>
@@ -114,8 +80,8 @@ static void start_output(uint32_t port, const mbox::EdidTiming& t, bool hdmi,
     out.rm_offset = values.plan.count;
     const auto raster = calc::raster_input(t);
     display_link::Start start{&values.plan, &values.image, &values.frame, &out.waits,
-                              port, hdmi, raster.hpositive, raster.vpositive, t.hdr_peak};
-    if (!run_phy(local, &start)) return;
+                              hdmi, raster.hpositive, raster.vpositive, t.hdr_peak};
+    if (!run_phy(port, &start)) return;
 
     const auto after = state.sinks[port].live(mbox::scdc_write, kpi_IOSleep);
     const bool acknowledged = before.success || after.success;

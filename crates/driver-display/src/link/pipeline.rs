@@ -30,13 +30,17 @@ pub trait Region {
         const {
             assert!(MASK != 0 && OFFSET.is_multiple_of(4) && OFFSET <= Self::BYTES - 4);
         }
-        if bits & !MASK != 0 {
+        self.replace_word(OFFSET, MASK, bits)
+    }
+
+    fn replace_word(&self, offset: u32, mask: u32, bits: u32) -> bool {
+        if !offset.is_multiple_of(4) || offset >= Self::BYTES || mask == 0 || bits & !mask != 0 {
             return false;
         }
-        let Some(word) = self.read(OFFSET) else {
+        let Some(word) = self.read(offset) else {
             return false;
         };
-        self.write(OFFSET, (word & !MASK) | bits);
+        self.write(offset, (word & !mask) | bits);
         true
     }
 }

@@ -11,7 +11,6 @@
 #include "hdmi_clock_bcm2712.hpp"
 #include "output_signal.hpp"
 #include "paired_start.hpp"
-#include "producer_stop.hpp"
 #include "receiver_gate.hpp"
 #include "../../crates/driver-display/native/link_policy.hpp"
 #include "../../crates/driver-display/native/sink.hpp"
@@ -57,10 +56,12 @@ static_assert(offsetof(ModeWaits, checked) == 0 && offsetof(ModeWaits, expired) 
 static_assert(ModeWaits::valve_stop == 1 && ModeWaits::scheduler == 2 &&
               ModeWaits::avi_idle == 4 && ModeWaits::avi_active == 8 && ModeWaits::alignment == 16);
 
-static bool run_phy(const DisplayPort<MmioRegion>& local, display_link::Start *start) noexcept {
+static bool run_phy(uint32_t port, display_link::Start *start) noexcept {
+    const auto& local = state.regions.local(port);
+    const auto& shared = state.regions.shared();
     const display_link::Phy io{
         &local.phy, &local.rm, &local.hdmi, &local.dvp, &local.pixelvalve, &local.csc,
-        &state.regions.shared().hd, &local.packet,
+        &shared.hd, &local.packet, &shared.hvs,
         [](const void *region) noexcept {
             return static_cast<const MmioRegion *>(region)->valid();
         },
@@ -79,7 +80,7 @@ static bool run_phy(const DisplayPort<MmioRegion>& local, display_link::Start *s
             klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
         },
     };
-    return pectin_display_phy(&io, start);
+    return pectin_display_phy(&io, port, state.chip == 0x54, start);
 }
 
 } // namespace pectin::hdmi_kms::native

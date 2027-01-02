@@ -6,16 +6,6 @@
 
 // BCM2708 field positions. Access rules and sync polarity depend on the controller.
 namespace pectin {
-namespace video {
-inline constexpr uint32_t enable = uint32_t{1} << 31;
-inline constexpr uint32_t ufen = uint32_t{1} << 30;
-inline constexpr uint32_t frame_counter_reset = uint32_t{1} << 29;
-inline constexpr uint32_t v_polarity = uint32_t{1} << 28;
-inline constexpr uint32_t h_polarity = uint32_t{1} << 27;
-inline constexpr uint32_t clear_rgb = uint32_t{1} << 23;
-inline constexpr uint32_t blank_pixels = uint32_t{1} << 18;
-} // namespace video
-
 namespace fifo {
 inline constexpr uint32_t recenter_done = uint32_t{1} << 14;
 } // namespace fifo

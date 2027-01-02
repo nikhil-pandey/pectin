@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 //! Transmitter startup and confirmation from drivers/display/{output_completion,
 //! packet_transfer,ordered_ops,word_wait,startup_report}.hpp at 8e44528e.
+//! Shutdown follows output_engine.hpp, producer_stop.hpp and bounded_sample.hpp at 7f3b66e4.
 //! HDMI settings and register sequences retain Cam396's Project Malum credit.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 #![forbid(unsafe_code)]
 
 use super::pipeline::Region;
-use super::{AviImage, Plan, Raster, phy, pipeline, startup};
+use super::{AviImage, Plan, Raster, channel, phy, pipeline, startup};
 use crate::hdr;
+
+const BLANK_PIXELS: u32 = 1 << 18;
+const PACKET_ENABLE: u32 = 1 << 16;
 
 pub trait Bus: phy::Bus {
     fn hdmi(&self) -> impl Region;
@@ -15,6 +19,7 @@ pub trait Bus: phy::Bus {
     fn valve(&self) -> impl Region;
     fn csc(&self) -> impl Region;
     fn video(&self) -> impl Region;
+    fn hvs(&self) -> impl Region;
     fn packet(&self) -> impl Region;
     fn separate_packet_bank(&self) -> bool;
     fn unconfirmed_hdr(&self, port: u32);
@@ -26,7 +31,6 @@ pub struct Start<'a> {
     pub image: &'a Raster,
     pub frame: &'a AviImage,
     pub waits: &'a mut Waits,
-    pub port: u32,
     pub hdmi: bool,
     pub hpositive: bool,
     pub vpositive: bool,
@@ -117,9 +121,8 @@ fn publish<const OFFSET: u32, const MASK: u32>(
 ) -> bool {
     const CONFIG: u32 = 0xc4;
     const STATUS: u32 = 0xcc;
-    const ENABLE: u32 = 1 << 16;
     let packet = io.packet();
-    if !core.replace::<CONFIG, ENABLE>(ENABLE)
+    if !core.replace::<CONFIG, PACKET_ENABLE>(PACKET_ENABLE)
         || !io.separate_packet_bank()
         || !core.valid()
         || !packet.valid()
@@ -175,14 +178,44 @@ fn align_fifo(io: &impl Bus, core: &impl Region, waits: &mut Waits) -> bool {
     )
 }
 
-pub fn program(io: &impl Bus, start: Option<&mut Start<'_>>) -> bool {
+fn stop(io: &impl Bus, port: u32, later: bool) -> bool {
+    let valve = io.valve();
+    let stopped = valve.replace::<4, 1>(0) && poll(io, &valve, 4, 1, 0, 5, None);
+
+    // Always drain and blank, even after a failed request or six missed
+    // polls. The caller must retire the sink before dropping the clock demand.
+    let core = io.hdmi();
+    let hvs = io.hvs();
+    let control = channel(later, port).control0;
+    io.sleep_ms(20);
+    core.write(0xc4, PACKET_ENABLE);
+    const BLANK: u32 = (1 << 23) | BLANK_PIXELS;
+    io.video().replace_word(0x44 + 4 * port, BLANK, BLANK);
+    io.sleep_ms(2);
+
+    valve.replace::<0, 1>(0);
+    valve.replace::<0, 2>(2);
+    const ENABLED: u32 = 1 << 31;
+    const RESET: u32 = 1 << 30;
+    if hvs.read(control).is_some_and(|word| word & ENABLED != 0) {
+        hvs.replace_word(control, RESET, RESET);
+        hvs.replace_word(control, ENABLED, 0);
+    }
+    phy::disable(io);
+    core.replace::<0x1e4, 1>(0);
+    stopped
+}
+
+pub fn program(io: &impl Bus, port: u32, later: bool, start: Option<&mut Start<'_>>) -> bool {
+    if port >= 2 {
+        return false;
+    }
     let Some(start) = start else {
-        return phy::program(io, None);
+        return stop(io, port, later);
     };
     let core = io.hdmi();
     let valve = io.valve();
-    if start.port >= 2
-        || !phy::program(io, Some(start.plan))
+    if !phy::program(io, start.plan)
         || !pipeline::program(
             &core,
             &io.dvp(),
@@ -197,13 +230,13 @@ pub fn program(io: &impl Bus, start: Option<&mut Start<'_>>) -> bool {
     }
 
     let video = io.video();
-    let offset = 0x44 + 4 * start.port;
+    let offset = 0x44 + 4 * port;
     let Some(old) = video.read(offset) else {
         return false;
     };
     let word = startup(old, start.hpositive, start.vpositive);
     video.write(offset, word);
-    video.write(offset, word & !(1 << 18)); // Unblank the output.
+    video.write(offset, word & !BLANK_PIXELS);
     if !schedule(io, &core, start.hdmi, start.waits) {
         return false;
     }
@@ -214,7 +247,7 @@ pub fn program(io: &impl Bus, start: Option<&mut Start<'_>>) -> bool {
         let mut frame = [0; 9];
         hdr::infoframe(start.hdr_peak, &mut frame);
         if !publish::<{ 7 * 36 }, { 1 << 7 }>(io, &core, &frame, None) {
-            io.unconfirmed_hdr(start.port);
+            io.unconfirmed_hdr(port);
         }
     }
     if start.hdmi && !publish::<{ 2 * 36 }, { 1 << 2 }>(io, &core, start.frame, Some(start.waits)) {

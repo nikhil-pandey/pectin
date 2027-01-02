@@ -22,6 +22,7 @@ pub struct Phy {
     csc: *const c_void,
     video: *const c_void,
     packet: *const c_void,
+    hvs: *const c_void,
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     write: unsafe extern "C" fn(*const c_void, u32, u32),
     read: unsafe extern "C" fn(*const c_void, u32, &mut u32) -> bool,
@@ -33,23 +34,22 @@ pub struct Phy {
 const _: () = {
     assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
     assert!(link::Rate::High as u32 == 2);
-    assert!(size_of::<Phy>() == 112 && align_of::<Phy>() == 8);
+    assert!(size_of::<Phy>() == 120 && align_of::<Phy>() == 8);
     assert!(offset_of!(Phy, phy) == 0 && offset_of!(Phy, rate) == 8);
     assert!(offset_of!(Phy, hdmi) == 16 && offset_of!(Phy, dvp) == 24);
     assert!(offset_of!(Phy, valve) == 32 && offset_of!(Phy, csc) == 40);
     assert!(offset_of!(Phy, video) == 48 && offset_of!(Phy, packet) == 56);
-    assert!(offset_of!(Phy, valid) == 64);
-    assert!(offset_of!(Phy, write) == 72 && offset_of!(Phy, read) == 80);
-    assert!(offset_of!(Phy, delay_us) == 88 && offset_of!(Phy, sleep_ms) == 96);
-    assert!(offset_of!(Phy, unconfirmed_hdr) == 104);
+    assert!(offset_of!(Phy, hvs) == 64 && offset_of!(Phy, valid) == 72);
+    assert!(offset_of!(Phy, write) == 80 && offset_of!(Phy, read) == 88);
+    assert!(offset_of!(Phy, delay_us) == 96 && offset_of!(Phy, sleep_ms) == 104);
+    assert!(offset_of!(Phy, unconfirmed_hdr) == 112);
     assert!(size_of::<Waits>() == 2 && align_of::<Waits>() == 1);
     assert!(offset_of!(Waits, checked) == 0 && offset_of!(Waits, expired) == 1);
     assert!(size_of::<Start>() == 40 && align_of::<Start>() == 8);
     assert!(offset_of!(Start, plan) == 0 && offset_of!(Start, image) == 8);
     assert!(offset_of!(Start, frame) == 16 && offset_of!(Start, waits) == 24);
-    assert!(offset_of!(Start, port) == 32 && offset_of!(Start, hdmi) == 36);
-    assert!(offset_of!(Start, hpositive) == 37 && offset_of!(Start, vpositive) == 38);
-    assert!(offset_of!(Start, hdr_peak) == 39);
+    assert!(offset_of!(Start, hdmi) == 32 && offset_of!(Start, hpositive) == 33);
+    assert!(offset_of!(Start, vpositive) == 34 && offset_of!(Start, hdr_peak) == 35);
     assert!(Phase::Done as u8 == 0 && Phase::Prepare as u8 == 1);
     assert!(Phase::Live as u8 == 2 && Phase::Retire as u8 == 3 && Phase::Detach as u8 == 4);
     assert!(size_of::<State>() == 3 && align_of::<State>() == 1);
@@ -200,6 +200,13 @@ impl completion::Bus for Phy {
         }
     }
 
+    fn hvs(&self) -> impl pipeline::Region {
+        Region::<0x1a000> {
+            io: self,
+            bank: self.hvs,
+        }
+    }
+
     fn packet(&self) -> impl pipeline::Region {
         Region::<0x200> {
             io: self,
@@ -217,16 +224,21 @@ impl completion::Bus for Phy {
 }
 
 /// # Safety
-/// Hold the HDMI lock across this call. Supply the live PHY mapping and, for
-/// startup, all mapped regions with the lengths checked in the mode setter.
+/// Hold the HDMI lock across this call. Supply all mapped regions for the
+/// selected port with the lengths checked in the mode setter.
 /// Lend the plan, raster and packet immutably and the initialized wait record
 /// exclusively. Keep all those objects disjoint from mapped regions.
 /// All callbacks must be synchronous, non-reentrant and non-unwinding.
 // SAFETY: hdmi_kms_bcm2712.cpp owns the regions and lends the stack images
 // until return. The native callbacks never retain Rust storage.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_phy(io: &Phy, start: Option<&mut Start<'_>>) -> bool {
-    completion::program(io, start)
+pub unsafe extern "C" fn pectin_display_phy(
+    io: &Phy,
+    port: u32,
+    later: bool,
+    start: Option<&mut Start<'_>>,
+) -> bool {
+    completion::program(io, port, later, start)
 }
 
 /// # Safety

@@ -77,7 +77,7 @@ struct Rates {
     uint32_t first, second, third;
 };
 struct Phy {
-    const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet;
+    const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs;
     bool (*valid)(const void *) noexcept;
     void (*write)(const void *, uint32_t offset, uint32_t value) noexcept;
     bool (*read)(const void *, uint32_t offset, uint32_t *value) noexcept;
@@ -90,26 +90,24 @@ struct Start {
     const timing_program::Image *image;
     const avi_image::Image *frame;
     hdmi_kms::ModeWaits *waits;
-    uint32_t port;
     bool hdmi, hpositive, vpositive;
     uint8_t hdr_peak;
 };
 
-static_assert(sizeof(Phy) == 112 && alignof(Phy) == 8);
+static_assert(sizeof(Phy) == 120 && alignof(Phy) == 8);
 static_assert(offsetof(Phy, phy) == 0 && offsetof(Phy, rate) == 8);
 static_assert(offsetof(Phy, hdmi) == 16 && offsetof(Phy, dvp) == 24);
 static_assert(offsetof(Phy, valve) == 32 && offsetof(Phy, csc) == 40);
 static_assert(offsetof(Phy, video) == 48 && offsetof(Phy, packet) == 56);
-static_assert(offsetof(Phy, valid) == 64);
-static_assert(offsetof(Phy, write) == 72 && offsetof(Phy, read) == 80);
-static_assert(offsetof(Phy, delay_us) == 88 && offsetof(Phy, sleep_ms) == 96);
-static_assert(offsetof(Phy, unconfirmed_hdr) == 104);
+static_assert(offsetof(Phy, hvs) == 64 && offsetof(Phy, valid) == 72);
+static_assert(offsetof(Phy, write) == 80 && offsetof(Phy, read) == 88);
+static_assert(offsetof(Phy, delay_us) == 96 && offsetof(Phy, sleep_ms) == 104);
+static_assert(offsetof(Phy, unconfirmed_hdr) == 112);
 static_assert(sizeof(Start) == 40 && alignof(Start) == 8);
 static_assert(offsetof(Start, plan) == 0 && offsetof(Start, image) == 8);
 static_assert(offsetof(Start, frame) == 16 && offsetof(Start, waits) == 24);
-static_assert(offsetof(Start, port) == 32 && offsetof(Start, hdmi) == 36);
-static_assert(offsetof(Start, hpositive) == 37 && offsetof(Start, vpositive) == 38);
-static_assert(offsetof(Start, hdr_peak) == 39);
+static_assert(offsetof(Start, hdmi) == 32 && offsetof(Start, hpositive) == 33);
+static_assert(offsetof(Start, vpositive) == 34 && offsetof(Start, hdr_peak) == 35);
 static_assert(sizeof(PlaneRequest) == 32 && alignof(PlaneRequest) == 8);
 static_assert(offsetof(PlaneRequest, width) == 8 && offsetof(PlaneRequest, height) == 12);
 static_assert(offsetof(PlaneRequest, stride) == 16 && offsetof(PlaneRequest, context) == 20);
@@ -129,7 +127,7 @@ bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noe
 void pectin_display_make_plan(uint32_t hz, link_synthesis::Plan*) noexcept;
 // Under the HDMI lock, lend all three images and the exclusive wait record
 // for startup. Pass a null Start for shutdown.
-bool pectin_display_phy(const display_link::Phy*, display_link::Start*) noexcept;
+bool pectin_display_phy(const display_link::Phy*, uint32_t port, bool later, display_link::Start*) noexcept;
 bool pectin_display_raster(const timing_program::Request*, uint64_t address, uint32_t stride,
                            timing_program::Image*) noexcept;
 bool pectin_display_avi(uint16_t width, uint16_t height, uint8_t vic, bool hdr, avi_image::Image*) noexcept;

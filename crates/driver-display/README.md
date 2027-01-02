@@ -80,9 +80,8 @@ against the actual kernel declarations.
 and three lane profiles come from `phy_sequence.hpp` and `output_signal.hpp` at `852edf0a`.
 
 The [native adapter](native/link_policy.hpp) lends the plan, raster, AVI frame, wait record and region callbacks
-for one locked call. Shutdown passes no startup record and clears the gates at offsets `0x04` and `0x00`, in
-that order. Startup clears them before programming the PHY and rate manager.
-Rust checks the register windows, calibration span, repeated
+for one locked call. Startup clears the gates at offsets `0x04` and `0x00`, in that order, before programming
+the PHY and rate manager. Rust checks the register windows, calibration span, repeated
 destinations and 17,003 µs delay budget at compile time. The
 [mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) checks both ports' aperture sizes.
 
@@ -101,6 +100,11 @@ checks the scheduler up to 201 times and each packet state up to 51 times. An un
 a warning before AVI. A missed AVI check stops startup. The two FIFO pulses use a single initial snapshot
 and up to 11 subsequent samples. Only the sampled waits contribute to the report. A confirmed mode alone
 does not release either framebuffer.
+
+The [stop sequence](src/link/completion.rs) follows `drivers/display/output_engine.hpp` and its producer
+and wait helpers at `7f3b66e4`. A null startup record requests shutdown. Even if the valve stop fails or
+all six samples miss, the driver drains and blanks, resets the active scaler channel, closes both PHY
+gates and retires the receiver configuration. It drops the clock reservation only after a confirmed stop.
 
 The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
 60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.

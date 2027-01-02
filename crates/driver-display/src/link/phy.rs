@@ -139,13 +139,13 @@ const _: () = {
     assert!(hits[0] == 2 && hits[1] == 2 && rate_written && total_us == 17_003);
 };
 
-pub fn program(bus: &impl Bus, plan: Option<&Plan>) -> bool {
-    let Some(plan) = plan else {
-        for offset in DISABLE {
-            bus.write_phy(offset, 0);
-        }
-        return true;
-    };
+pub fn disable(bus: &impl Bus) {
+    for offset in DISABLE {
+        bus.write_phy(offset, 0);
+    }
+}
+
+pub fn program(bus: &impl Bus, plan: &Plan) -> bool {
     let Some(lane) = LANES.get(plan.profile as usize) else {
         return false;
     };
