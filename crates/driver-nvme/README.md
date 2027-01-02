@@ -68,6 +68,13 @@ A successful read synchronizes its bytes before advancing the request. The drive
 drops any lock before invoking the completion callback. [P073](../../docs/issues/open/073-nvme-polled-completions.md)
 tracks whether the interrupt consumer can run during polled I/O.
 
+## Host coverage
+
+The [Rust cases](src/tests.rs) cover command words, shutdown, host memory, physical page lists, completion
+status and retries. The [controller cases](src/tests/controller.rs) check startup failures, Identify and SMART
+reports, queue wrap and polled completions. The [native fixture](../../tests/drivers/nvme_host_test.cpp) checks
+the production IOKit argument handling, volatile DMA snapshots, returned structures, trim and queue callbacks.
+
 Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
 Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch
 with a nonzero result or copying a returned polled request can pull in a

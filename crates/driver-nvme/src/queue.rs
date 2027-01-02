@@ -8,7 +8,7 @@ pub struct Command {
 }
 
 impl Command {
-    fn new(opcode: u32, namespace: u32) -> Self {
+    const fn new(opcode: u32, namespace: u32) -> Self {
         let mut word = [0; 16];
         word[0] = opcode;
         word[1] = namespace;
@@ -66,14 +66,14 @@ impl Command {
         Self::new(0, 1)
     }
 
-    pub fn write_cache(enable: bool) -> Self {
+    pub const fn write_cache(enable: bool) -> Self {
         let mut cmd = Self::new(9, 0);
         cmd.word[10] = 6;
-        cmd.word[11] = u32::from(enable);
+        cmd.word[11] = enable as u32;
         cmd
     }
 
-    pub fn write_cache_state() -> Self {
+    pub const fn write_cache_state() -> Self {
         let mut cmd = Self::new(10, 0);
         cmd.word[10] = 6;
         cmd

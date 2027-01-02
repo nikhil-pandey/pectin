@@ -1,19 +1,10 @@
-#ifdef PECTIN_CPP_REFERENCE
-#include "controller.hpp"
-#include "host_memory.hpp"
-#include "identify.hpp"
-#include "smart.hpp"
-#define CHECK_FEATURE(...) static_assert(__VA_ARGS__)
-#else
+// Check the native argument layouts, DMA snapshots and queue callbacks against Rust.
 #include "../../crates/driver-nvme/native/nvme.hpp"
-#endif
 #include <cassert>
-#include <cstdio>
 #include <cstring>
 
 using namespace pectin::nvme::protocol;
 
-#ifndef PECTIN_CPP_REFERENCE
 // Both fixture queues complete synchronously with the original zero deadline.
 constexpr Clock fixture_clock{
     []() noexcept -> uint64_t { return 0; },
@@ -56,7 +47,6 @@ static Command deallocate(uint64_t page) {
     assert(ok);
     return capture.command;
 }
-#endif
 
 static void smart_requests() {
     using namespace pectin;
@@ -128,69 +118,31 @@ static void smart_sampling() {
 
 static void commands() {
     constexpr uint64_t page = 0x1122334455667000ULL;
-#ifdef PECTIN_CPP_REFERENCE
-    constexpr uint64_t list = 0x8910111213145000ULL;
-    const auto read = transfer(false, 0x0123456789abcdefULL, 65536, page, list);
-    constexpr uint32_t expected[] = {
-        2, 1, 0, 0, 0, 0, 0x55667000, 0x11223344, 0x13145000, 0x89101112,
-        0x89abcdef, 0x01234567, 65535, 0, 0, 0
-    };
-    assert(!memcmp(&read, expected, sizeof read));
-    const auto write = transfer(true, 7, 1, page, 0);
-    assert(write.word[0] == 1 && write.word[1] == 1 && write.word[12] == 0);
-    // driver-nvme/src/tests.rs checks these commands directly. Startup still checks submitted words.
-    const auto cq = create(Queue::completion, 64, page);
-    const auto sq = create(Queue::submission, 64, list);
-    assert(cq.word[0] == 5 && cq.word[10] == 0x3f0001 && cq.word[11] == 3);   // IEN on vector 0
-    assert(sq.word[0] == 1 && sq.word[10] == cq.word[10] && sq.word[11] == 0x10001);
-    assert(request_pair().word[10] == 7 && !request_pair().word[11]);
-    assert(doorbell(0, Queue::submission, 4) == 0x1000);
-    assert(doorbell(0, Queue::completion, 4) == 0x1004);
-    assert(doorbell(1, Queue::submission, 16) == 0x1020);
-    assert(doorbell(1, Queue::completion, 16) == 0x1030);
-    assert(health(page).word[1] == 0xffffffff && health(page).word[10] == 0x7f0002);
-    const auto ctrl = identify(Identify::controller, page);
-    const auto ns = identify(Identify::first_namespace, page);
-    assert(ctrl.word[1] == 0 && ctrl.word[10] == 1);
-    assert(ns.word[1] == 1 && ns.word[10] == 0);
-    assert(flush().word[0] == 0 && flush().word[1] == 1);
-#endif
     const auto trim = deallocate(page);
     assert(trim.word[0] == 9 && trim.word[10] == 0 && trim.word[11] == 4);
 }
 
 struct Device {
     unsigned depth, submitted = 0, acknowledged = 0, step = 0;
-    bool late = false, wrong_id = false, failed = false;
+    bool late = false, failed = false;
     Completion entry{};
 
     void store(unsigned slot, const Command &c) {
         assert(step++ == 0 && slot == submitted % depth);
         assert(c.word[0] == (((submitted % 65535) + 1) << 16 | 1));
-        entry.id = uint16_t(c.word[0] >> 16) + wrong_id;
+        entry.id = uint16_t(c.word[0] >> 16);
         entry.result = 0x12345678;
         entry.status = uint16_t(((acknowledged / depth) % 2 == 0) | (failed ? 2 : 0));
     }
-    void ring(Queue q, unsigned index) {
-        if (q == Queue::submission) {
+    void ring_at(uint32_t offset, uint16_t index) {
+        assert(offset == 0x1000 || offset == 0x1004);
+        if (offset == 0x1000) {
             assert(step++ == 1 && index == ++submitted % depth);
         } else {
             assert(step == 3 && index == ++acknowledged % depth);
             entry = {};  // the controller can immediately reclaim this slot
             step = 0;
         }
-    }
-#ifndef PECTIN_CPP_REFERENCE
-    void ring_at(uint32_t offset, uint16_t index) {
-        assert(offset == 0x1000 || offset == 0x1004);
-        ring(offset == 0x1000 ? Queue::submission : Queue::completion, index);
-    }
-    void record_error(bool) {}
-#endif
-    const Completion *wait(unsigned slot, bool phase) {
-        assert(step++ == 2 && slot == acknowledged % depth);
-        assert(phase == bool(entry.status & 1));
-        return late ? nullptr : &entry;
     }
     // The polled path looks without waiting; a late completion is simply not there yet.
     const Completion *peek(unsigned slot, bool phase) {
@@ -206,11 +158,6 @@ static void polled(unsigned depth) {
     Cursor cursor;
     cursor.reset();
     Device device{depth};
-#ifdef PECTIN_CPP_REFERENCE
-    const auto c = transfer(true, 5, 1, 0x1000, 0);
-    const auto issue = [&] { return cursor.issue(device, depth, c); };
-    const auto reap = [&](uint16_t &seen, Outcome &result) { return cursor.reap(device, depth, seen, result); };
-#else
     // The production poller issues one sector at LBA 5 and acknowledges
     // each completion before returning. Save the observed ID before reuse.
     uint64_t list[list_capacity]{};
@@ -239,7 +186,6 @@ static void polled(unsigned depth) {
         result = checked.outcome;
         return true;
     };
-#endif
     for (unsigned i = 0; i < 4 * depth + 3; ++i) {
         device.late = true;
         const auto id = issue();
@@ -255,34 +201,6 @@ static void polled(unsigned depth) {
     Outcome result{};
     assert(reap(seen, result) && seen == id && result == Outcome::device_error);
 }
-
-#ifdef PECTIN_CPP_REFERENCE
-// The driver no longer accepts raw admin words. Direct Rust queue calls cover this same workload.
-static void wrap(unsigned depth) {
-    Cursor cursor;
-    cursor.reset();
-    Device device{depth};
-    const auto c = transfer(true, 5, 1, 0x1000, 0);
-    const auto execute = [&](uint32_t *word) { return cursor.execute(device, depth, c, word); };
-    uint32_t result = 0;
-    for (unsigned i = 0; i < 131072; ++i) {
-        assert(execute(&result) == Outcome::success);
-        assert(result == 0x12345678);
-    }
-    device.failed = true;
-    assert(execute(nullptr) == Outcome::device_error);
-    device.wrong_id = true;
-    assert(execute(nullptr) == Outcome::out_of_sync);
-    device.late = true;
-    result = 0;
-    const auto before = cursor.head;
-    assert(execute(&result) == Outcome::timeout);
-    assert(!result && cursor.head == before);
-    assert(device.submitted == 131075 && device.acknowledged == 131074);
-    cursor.reset();
-    assert(!cursor.tail && !cursor.head && cursor.next == 1 && cursor.phase);
-}
-#endif
 
 static void reports() {
     uint8_t bytes[4096]{};
@@ -313,11 +231,7 @@ static void reports() {
         assert(info.max_transfer_bytes == bound);
     }
     for (unsigned min = 0; min < 16; ++min)
-#ifdef PECTIN_CPP_REFERENCE
-        assert(supports_pages(0xfff0ffffu | (min << 16)) == (min == 0));
-#else
         assert(Timing::decode(0, 0xfff0ffffu | (min << 16)).supports_pages == (min == 0));
-#endif
     memset(bytes, 0, sizeof bytes);
     bytes[26] = 0x1f;
     bytes[190] = 12;
@@ -343,45 +257,11 @@ static void reports() {
     assert(smart.power_cycles == 4 && smart.power_on_hours == 3 && smart.media_errors == 2);
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-// The same page-list cases call Pages::append directly in driver-nvme/src/tests.rs.
-static void mapping() {
-    uint64_t list[list_capacity]{};
-    constexpr uint64_t base = 0x1000000000;
-    for (unsigned offset = 0; offset < page_size; ++offset) {
-        Pages p{list};
-        assert(p.append(base + offset, page_size - offset, false));
-        assert(p.first == base + offset && !p.uses_list() && !p.second(0x7000));
-        assert(p.append(0x3000, page_size, false));
-        assert(!p.uses_list() && p.second(0x7000) == 0x3000);
-        assert(p.append(0x5000, 7, true));
-        assert(p.uses_list() && p.second(0x7000) == 0x7000);
-        assert(list[0] == 0x3000 && list[1] == 0x5000);
-    }
-    Pages invalid{list};
-    assert(!invalid.append(base, 0, true));
-    assert(!invalid.append(base, 3, false));
-    assert(invalid.append(base + 3, 4093, false));
-    assert(!invalid.append(0x3001, 4095, true));
-    Pages full{list};
-    assert(full.append(base + 7, max_bytes, true));
-    assert(full.count == 513 && list[511] == base + max_bytes);
-    Pages too_many{list};
-    assert(!too_many.append(base, max_bytes + 4097, true));
-}
-#endif
-
 static void startup() {
     for (unsigned value = 0; value < 4096; ++value) {
         const auto cap = Timing::decode((value << 24) | 0xffffff, value >> 8);
         assert(cap.stride == (4u << (value >> 8)));
         assert(cap.timeout_ms == ((value & 255) ? (value & 255) * 500 : 5000));
-#ifdef PECTIN_CPP_REFERENCE
-        // The Rust controller checks these same words in src/tests.rs.
-        assert(settled(value, false) == !(value & 1));
-        assert(settled(value, true) == ((value & 1) && !(value & 2)));
-        assert(fatal(value) == bool(value & 2));
-#endif
     }
 
     struct Registers {
@@ -423,27 +303,13 @@ static void startup() {
             }
             return ++steps != fail;
         };
-#ifdef PECTIN_CPP_REFERENCE
-        assert(start(regs, wait, prepare, barrier, submit) == !fail);
-#else
-        // A zero budget allows one status observation for each original wait.
-        struct Wait {
-            const Registers &regs;
+        struct Context {
+            Registers &registers;
             decltype(wait) &check;
-            uint32_t timeout_ms() const { return 0; }
-            uint64_t now_us() const { return 0; }
-            uint32_t status() const {
-                const bool enabled = regs.count == 7;
-                return check(enabled) ? enabled : !enabled;
-            }
-            void delay_us(uint32_t) const { assert(false); }
-        };
-        Cursor admin_cursor{};
-        auto reset = [&](unsigned id, Cursor initial) {
-            assert(!initial.tail && !initial.head && initial.next == 1 && initial.phase);
-            if (id == 0) admin_cursor = initial;
-            return prepare(id);
-        };
+            decltype(prepare) &allocate;
+            decltype(barrier) &publish;
+            Cursor admin{};
+        } context{regs, wait, prepare, barrier};
         struct AdminPort {
             decltype(submit) &check;
             Completion entry{};
@@ -461,115 +327,41 @@ static void startup() {
             const Completion *wait(uint16_t, bool, uint64_t) { return &entry; }
             void record_error(bool) {}
         } port{submit};
-        const auto admin = admin_port(port, admin_cursor, admin_depth, 0, 4, fixture_clock);
-        assert(start(regs, Wait{regs, wait}, reset, barrier, admin) == !fail);
-#endif
+        const Startup callbacks{
+            &context,
+            [](void *p, uint32_t offset, uint32_t word) noexcept {
+                static_cast<Context *>(p)->registers.wr32(offset, word);
+            },
+            // A zero budget allows one status observation for each wait.
+            [](void *) noexcept { return 0u; },
+            [](void *) noexcept { return uint64_t{0}; },
+            [](void *p) noexcept -> uint32_t {
+                auto &ctx = *static_cast<Context *>(p);
+                const bool enabled = ctx.registers.count == 7;
+                return ctx.check(enabled) ? enabled : !enabled;
+            },
+            [](void *, uint32_t) noexcept { assert(false); },
+            [](void *p, uint32_t id, Cursor initial) noexcept {
+                auto &ctx = *static_cast<Context *>(p);
+                assert(!initial.tail && !initial.head && initial.next == 1 && initial.phase);
+                if (id == 0) ctx.admin = initial;
+                return ctx.allocate(id);
+            },
+            [](void *p) noexcept { static_cast<Context *>(p)->publish(); },
+            admin_port(port, context.admin, admin_depth, 0, 4, fixture_clock),
+        };
+        assert(pectin_nvme_start(&callbacks) == !fail);
         assert(steps == (fail ? fail : 5));
         assert(allocations == (fail == 1 ? 0u : fail == 2 || fail == 3 ? 1u : 2u));
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-static void completion_policy() {
-    // The Rust status sweep calls queue::decode_status directly.
-    for (unsigned status = 0; status < 65536; ++status) {
-        const auto code = (status >> 1) & 255;
-        const auto type = (status >> 9) & 7;
-        auto expected = Outcome::success;
-        if (code || type) expected = (status >> 15) ? Outcome::no_retry : Outcome::device_error;
-        assert(decode_status(status) == expected);
-    }
-    const Command commands[] = {transfer(false, 0, 1, 4096, 0), transfer(true, 0, 1, 4096, 0),
-                                deallocate(4096), flush()};
-    const Outcome results[] = {Outcome::success, Outcome::no_retry, Outcome::timeout,
-                               Outcome::out_of_sync, Outcome::device_error};
-    for (const auto &cmd : commands) for (auto first : results) for (auto last : results)
-    for (int flags = 0; flags < 4; ++flags) {
-        const bool cfs = flags & 1;
-        const bool recovered = flags & 2;
-        unsigned sent = 0, resets = 0;
-        auto issue = [&](const Command &c) {
-            assert(!memcmp(&c, &cmd, sizeof cmd) && sent < 2);
-            return sent++ == 0 ? first : last;
-        };
-        bool ok = run_io(cmd, issue, [&] { return cfs; }, [&] { ++resets; return recovered; });
-        auto reset = [&](Outcome r) {
-            return r != Outcome::success && (cfs || r == Outcome::timeout || r == Outcome::out_of_sync);
-        };
-        bool again = &cmd == commands && first != Outcome::no_retry && first != Outcome::success &&
-                     (!reset(first) || recovered);
-        assert(sent == 1u + again);
-        assert(resets == unsigned(reset(first)) + (again && reset(last)));
-        assert(ok == (first == Outcome::success || (again && last == Outcome::success)));
-    }
-}
-#endif
-
-#ifdef PECTIN_CPP_REFERENCE
-static void host_memory_buffer() {
-    constexpr uint64_t mib = 1 << 20;
-    const auto enable = host_memory(host_memory_enable | host_memory_return, 32768,
-                                    0x1122334455667010ULL, 3);
-    constexpr uint32_t expected[] = {9, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x0d, 3, 32768,
-                                     0x55667010, 0x11223344, 3};
-    assert(!memcmp(&enable, expected, sizeof enable));
-
-    // Phison E13 (DRAM-less): HMPRE 69836 pages, capped like Linux at 128 MiB.
-    auto plan = plan_host_memory(69836, 0, 0, 0, host_memory_default_cap);
-    assert(plan.target == 128 * mib && plan.minimum == 0 && plan.entries == 256);
-    assert(plan.largest == 4 * mib && plan.smallest == 8192);
-    assert(host_memory_usable(4096, plan) && !host_memory_usable(0, plan));
-    // Below the cap the preferred size wins, and chunks shrink to fit it.
-    plan = plan_host_memory(512, 256, 0, 0, host_memory_default_cap);
-    assert(plan.target == 2 * mib && plan.minimum == mib && plan.largest == 2 * mib);
-    assert(!host_memory_usable(mib - 4096, plan) && host_memory_usable(mib, plan));
-    // HMMINDS raises the smallest chunk and HMMAXD limits the descriptors.
-    plan = plan_host_memory(16384, 0, 512, 8, host_memory_default_cap);
-    assert(plan.smallest == 2 * mib && plan.largest == 4 * mib && plan.entries == 8);
-    plan = plan_host_memory(16384, 0, 2048, 0, host_memory_default_cap);
-    assert(plan.smallest == 8 * mib && plan.largest == 8 * mib);
-    // Nothing to offer: no request, disabled by the cap, or HMMIN above the cap.
-    assert(!plan_host_memory(0, 0, 0, 0, host_memory_default_cap).target);
-    assert(!plan_host_memory(69836, 0, 0, 0, 0).target);
-    assert(!plan_host_memory(69836, 65536, 0, 0, host_memory_default_cap).target);
-    assert(!plan_host_memory(4, 0, 8, 0, host_memory_default_cap).target);
-    assert(plan_host_memory(69836, 0, 0, 0, 64 * mib + 100).target == 64 * mib);
-}
-
-static void features() {
-    CHECK_FEATURE(shutdown(0x00460001) == 0x00464001 && shutdown(0x0046c001) == 0x00464001);
-    CHECK_FEATURE(!shut_down(0x1) && !shut_down(0x5) && shut_down(0x9) && !shut_down(0xd));
-    CHECK_FEATURE(write_cache(true).word[0] == 9 && write_cache(true).word[10] == 6 && write_cache(true).word[11] == 1);
-    CHECK_FEATURE(!write_cache(false).word[11] && write_cache_state().word[0] == 10 && write_cache_state().word[10] == 6);
-    CHECK_FEATURE(shutdown_ms(0) == 5000 && shutdown_ms(8000001) == 8001 && shutdown_ms(90000000) == 60000);
-}
-#endif
-
 int main() {
-#ifdef PECTIN_CPP_REFERENCE
-    features();
-    // Direct Rust checks in driver-nvme/src/tests.rs cover the same feature words and plans.
-    host_memory_buffer();
-#endif
     smart_requests();
     smart_sampling();
-#ifdef PECTIN_CPP_REFERENCE
-    // driver-nvme/src/tests.rs checks the same outcome and retry matrix.
-    completion_policy();
-#endif
     startup();
     reports();
-#ifdef PECTIN_CPP_REFERENCE
-    mapping();
-#endif
     commands();
-#ifdef PECTIN_CPP_REFERENCE
-    wrap(32);
-#endif
     polled(16);
     polled(2);
-#ifdef PECTIN_CPP_REFERENCE
-    wrap(64);
-#endif
-    puts("PASS NVMe initialization, SMART requests and refresh, reports, physical pages, queue wrap, command IDs, DMA words, errors, late and mismatched completions");
 }

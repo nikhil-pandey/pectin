@@ -14,7 +14,6 @@ constexpr uint32_t max_bytes = page_size * list_capacity;
 constexpr uint32_t admin_depth = 32, io_depth = 64;
 
 enum Register : uint32_t { cap_low = 0, cap_high = 4, version = 8, config = 0x14, status = 0x1c };
-enum class Queue { submission, completion };
 enum class AdminRequest : uint32_t { controller, first_namespace, health, enable_cache, disable_cache, read_cache };
 static_assert(sizeof(AdminRequest) == 4 && alignof(AdminRequest) == 4);
 static_assert(uint32_t(AdminRequest::controller) == 0 && uint32_t(AdminRequest::first_namespace) == 1);
@@ -430,31 +429,6 @@ template<class Port>
 Admin admin_port(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_t stride, Clock clock) {
     return admin_port<[](void *p) -> Port & { return *static_cast<Port *>(p); }>(
         &port, cursor, depth, id, stride, clock);
-}
-
-template<class IO, class Wait, class Prepare, class Publish>
-bool start(IO &io, Wait wait, Prepare prepare, Publish publish, const Admin &admin) {
-    // These callbacks and the objects they borrow live only for this synchronous startup.
-    struct Context {
-        IO &io;
-        Wait &wait;
-        Prepare &prepare;
-        Publish &publish;
-    } context{io, wait, prepare, publish};
-    const Startup callbacks{
-        &context,
-        [](void *p, uint32_t offset, uint32_t value) noexcept { static_cast<Context *>(p)->io.wr32(offset, value); },
-        [](void *p) noexcept { return static_cast<Context *>(p)->wait.timeout_ms(); },
-        [](void *p) noexcept { return static_cast<Context *>(p)->wait.now_us(); },
-        [](void *p) noexcept { return static_cast<Context *>(p)->wait.status(); },
-        [](void *p, uint32_t us) noexcept { static_cast<Context *>(p)->wait.delay_us(us); },
-        [](void *p, uint32_t id, Cursor initial) noexcept {
-            return static_cast<Context *>(p)->prepare(id, initial);
-        },
-        [](void *p) noexcept { static_cast<Context *>(p)->publish(); },
-        admin,
-    };
-    return pectin_nvme_start(&callbacks);
 }
 
 } // namespace pectin::nvme::protocol

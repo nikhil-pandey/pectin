@@ -1,4 +1,8 @@
-//! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp.
+//! Command, completion and physical page cases from tests/drivers/nvme_host_test.cpp at 6c7d2658.
+#![forbid(unsafe_code)]
+
+mod controller;
+
 use crate::controller::{fatal, settled, shut_down, shutdown, shutdown_ms};
 use crate::host_memory::{plan, usable};
 use crate::io;
@@ -88,9 +92,22 @@ fn commands() {
             3,
         ]
     );
-    assert_eq!(shutdown(0x0046_0001), 0x0046_4001);
-    assert_eq!(shutdown(0x0046_c001), 0x0046_4001);
-    assert!(!shut_down(1) && !shut_down(5) && shut_down(9) && !shut_down(13));
+    // The comparison used static assertions. Keep the runtime workload too.
+    const fn features() {
+        assert!(shutdown(0x0046_0001) == 0x0046_4001);
+        assert!(shutdown(0x0046_c001) == 0x0046_4001);
+        assert!(!shut_down(1) && !shut_down(5) && shut_down(9) && !shut_down(13));
+        let cache = Command::write_cache(true);
+        assert!(cache.word[0] == 9 && cache.word[10] == 6 && cache.word[11] == 1);
+        assert!(Command::write_cache(false).word[11] == 0);
+        let get = Command::write_cache_state();
+        assert!(get.word[0] == 10 && get.word[10] == 6);
+        assert!(shutdown_ms(0) == 5000);
+        assert!(shutdown_ms(8_000_001) == 8001);
+        assert!(shutdown_ms(90_000_000) == 60000);
+    }
+    const { features() }
+    features();
     let enable = AdminRequest::EnableCache.command(0);
     assert_eq!(
         (enable.word[0], enable.word[10], enable.word[11]),
@@ -99,9 +116,6 @@ fn commands() {
     assert_eq!(AdminRequest::DisableCache.command(0).word[11], 0);
     let get = AdminRequest::ReadCache.command(0);
     assert_eq!((get.word[0], get.word[10]), (10, 6));
-    assert_eq!(shutdown_ms(0), 5000);
-    assert_eq!(shutdown_ms(8_000_001), 8001);
-    assert_eq!(shutdown_ms(90_000_000), 60000);
 }
 
 // Existing allocation limits from host_memory_buffer in nvme_host_test.cpp.
@@ -128,9 +142,13 @@ fn host_memory_buffer() {
 
 #[test]
 fn controller_and_completion_status() {
-    wrap(32);
-    wrap(64);
+    controller::wrap(32);
+    controller::wrap(64);
     for value in 0..4096 {
+        let cap = crate::controller::timing((value << 24) | 0x00ff_ffff, value >> 8);
+        assert_eq!(cap.stride, 4 << (value >> 8));
+        let ticks = value & 255;
+        assert_eq!(cap.timeout_ms, if ticks == 0 { 5000 } else { ticks * 500 });
         assert_eq!(fatal(value), value & 2 != 0);
         assert_eq!(settled(value, false), value & 1 == 0);
         assert_eq!(settled(value, true), value & 1 != 0 && value & 2 == 0);
@@ -262,126 +280,4 @@ fn completion_policy() {
             }
         }
     }
-}
-
-// Existing Device and wrap workload in tests/drivers/nvme_host_test.cpp.
-// Exercise the raw command directly now that native callers select an admin operation.
-fn wrap(depth: u32) {
-    use crate::queue::{AdminPort, AdminQueue, Cursor, Reply};
-    use core::cell::Cell;
-
-    struct Device {
-        depth: u32,
-        cursor: Cell<Cursor>,
-        submitted: Cell<u32>,
-        acknowledged: Cell<u32>,
-        step: Cell<u32>,
-        late: Cell<bool>,
-        wrong_id: Cell<bool>,
-        failed: Cell<bool>,
-        entry: Cell<Option<Reply>>,
-    }
-
-    impl AdminPort for Device {
-        fn store(&self, slot: u16, next: u16, c: &Command) {
-            let submitted = self.submitted.get();
-            assert_eq!(self.step.replace(1), 0);
-            assert_eq!(u32::from(slot), submitted % self.depth);
-            assert_eq!(c.word[0], ((submitted % 65535 + 1) << 16) | 1);
-            self.cursor.set(Cursor {
-                next,
-                ..self.cursor.get()
-            });
-            self.entry.set(Some(Reply {
-                id: (c.word[0] >> 16) as u16 + u16::from(self.wrong_id.get()),
-                value: 0x1234_5678,
-                status: u16::from((self.acknowledged.get() / self.depth) & 1 == 0)
-                    | if self.failed.get() { 2 } else { 0 },
-                present: !self.late.get(),
-            }));
-        }
-
-        fn submit(&self, offset: u32, tail: u16) {
-            assert_eq!(self.step.replace(2), 1);
-            assert_eq!(offset, 0x1000);
-            self.submitted.set(self.submitted.get() + 1);
-            assert_eq!(u32::from(tail), self.submitted.get() % self.depth);
-            self.cursor.set(Cursor {
-                tail,
-                ..self.cursor.get()
-            });
-        }
-
-        fn wait(&self, slot: u16, phase: bool) -> Reply {
-            assert_eq!(self.step.replace(3), 2);
-            assert_eq!(u32::from(slot), self.acknowledged.get() % self.depth);
-            let entry = self.entry.get().unwrap();
-            assert_eq!(phase, entry.status & 1 != 0);
-            entry
-        }
-
-        fn acknowledge(&self, offset: u32, head: u16, phase: Option<bool>) {
-            assert_eq!(self.step.replace(0), 3);
-            assert_eq!(offset, 0x1004);
-            self.acknowledged.set(self.acknowledged.get() + 1);
-            self.entry.set(None); // Immediate controller reuse of the acknowledged slot.
-            assert_eq!(u32::from(head), self.acknowledged.get() % self.depth);
-            let cursor = self.cursor.get();
-            self.cursor.set(Cursor {
-                head,
-                phase: phase.unwrap_or(cursor.phase),
-                ..cursor
-            });
-        }
-
-        fn failed(&self, _: bool) {}
-    }
-
-    let device = Device {
-        depth,
-        cursor: Cell::new(Cursor::reset()),
-        submitted: Cell::new(0),
-        acknowledged: Cell::new(0),
-        step: Cell::new(0),
-        late: Cell::new(false),
-        wrong_id: Cell::new(false),
-        failed: Cell::new(false),
-        entry: Cell::new(None),
-    };
-    let queue = AdminQueue {
-        depth,
-        id: 0,
-        stride: 4,
-    };
-    let execute = |output: Option<&mut u32>| {
-        queue.execute(
-            &device,
-            device.cursor.get(),
-            &mut Command::transfer(true, 5, 1, 0x1000, 0),
-            |value| {
-                if let Some(word) = output {
-                    *word = value;
-                }
-            },
-        )
-    };
-    let mut result = 0;
-    for _ in 0..131072 {
-        assert!(execute(Some(&mut result)) == Outcome::Success);
-        assert_eq!(result, 0x1234_5678);
-    }
-    device.failed.set(true);
-    assert!(execute(None) == Outcome::DeviceError);
-    device.wrong_id.set(true);
-    assert!(execute(None) == Outcome::OutOfSync);
-    device.late.set(true);
-    result = 0;
-    let before = device.cursor.get().head;
-    assert!(execute(Some(&mut result)) == Outcome::Timeout);
-    assert_eq!(result, 0);
-    assert_eq!(device.cursor.get().head, before);
-    assert_eq!(device.submitted.get(), 131075);
-    assert_eq!(device.acknowledged.get(), 131074);
-    let cursor = Cursor::reset();
-    assert!(cursor.tail == 0 && cursor.head == 0 && cursor.next == 1 && cursor.phase);
 }

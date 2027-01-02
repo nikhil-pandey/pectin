@@ -41,7 +41,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = NVME_SRCS + ["src/tests.rs"],
+    srcs = NVME_SRCS + [
+        "src/tests.rs",
+        "src/tests/controller.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
@@ -73,7 +76,6 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
-        "//tests/drivers:nvme_cpp",
-        "//tests/drivers:nvme_rust",
+        "//tests/drivers:nvme_native",
     ],
 )

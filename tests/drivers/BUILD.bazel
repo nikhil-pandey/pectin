@@ -362,41 +362,21 @@ cc_test(
     deps = ["//crates/driver-sdhci"],
 )
 
-[
-    cc_test(
-        name = "nvme_" + implementation,
-        size = "small",
-        srcs = [
-            "nvme_host_test.cpp",
-            "vma2_kpi_slots.hpp",
-            "//:drivers/storage/nvme/identify.hpp",
-            "//:kernel/runtime/darwin_abi.hpp",
-        ] + headers,
-        copts = _KPI_COPTS + ["-Idrivers/storage/nvme"],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/driver-nvme:__pkg__"],
-        deps = ["//crates/driver-nvme"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        (
-            "cpp",
-            [
-                "//:drivers/storage/nvme/controller.hpp",
-                "//:drivers/storage/nvme/host_memory.hpp",
-                "//:drivers/storage/nvme/pages.hpp",
-                "//:drivers/storage/nvme/queue.hpp",
-                "//:drivers/storage/nvme/smart.hpp",
-            ],
-        ),
-        (
-            "rust",
-            [
-                "//crates/driver-nvme:native/nvme.hpp",
-                "//crates/driver-storage:native/storage.hpp",
-            ],
-        ),
-    ]
-]
+cc_test(
+    name = "nvme_native",
+    size = "small",
+    srcs = [
+        "nvme_host_test.cpp",
+        "vma2_kpi_slots.hpp",
+        "//:drivers/storage/nvme/identify.hpp",
+        "//:kernel/runtime/darwin_abi.hpp",
+        "//crates/driver-nvme:native/nvme.hpp",
+        "//crates/driver-storage:native/storage.hpp",
+    ],
+    copts = _KPI_COPTS + ["-Idrivers/storage/nvme"],
+    visibility = ["//crates/driver-nvme:__pkg__"],
+    deps = ["//crates/driver-nvme"],
+)
 
 # The slot workload includes the driver and provides both log sinks. Extract
 # the production dispatch macro without pulling in the physical UART.

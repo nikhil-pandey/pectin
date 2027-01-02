@@ -34,16 +34,20 @@ pub fn settled(status: u32, enabled: bool) -> bool {
     }
 }
 
-pub fn shutdown(config: u32) -> u32 {
+pub const fn shutdown(config: u32) -> u32 {
     (config & !(3 << 14)) | (1 << 14)
 }
 
-pub fn shut_down(status: u32) -> bool {
+pub const fn shut_down(status: u32) -> bool {
     (status >> 2) & 3 == 2
 }
 
-pub fn shutdown_ms(rtd3e_us: u32) -> u32 {
-    rtd3e_us.div_ceil(1000).clamp(5000, 60000)
+pub const fn shutdown_ms(rtd3e_us: u32) -> u32 {
+    match rtd3e_us.div_ceil(1000) {
+        0..5000 => 5000,
+        60001.. => 60000,
+        ms => ms,
+    }
 }
 
 #[repr(C)]
