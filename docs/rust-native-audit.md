@@ -30,6 +30,21 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Compiler client and compositor interfaces
+
+At `b8243b0d` [the Rust client](../crates/graphics-compiler/src/mfcs_test.rs) took over the remaining
+QuartzCore comparisons and the compiler test archive lost its final C consumer. The production build
+no longer publishes six comparison-only names. Four links covered Intel and ARM64 Darwin with and
+without diagnostics. They used dynamic lookup for the external SDK and Mesa interfaces.
+
+The [geometry pass](../crates/graphics-v3d/src/shader/nir/geometry.rs) preserves the 64-entry limit,
+provoking vertex and forwarding order. Rust calls Mesa's bit-size pass with a private width callback
+in [half.rs](../crates/graphics-v3d/src/shader/nir/half.rs). The
+[compositor](../crates/graphics-compositor/src/flight_ffi.rs) uses the V3D wait and status interfaces
+directly. It retains the native mutex storage, first environment byte and per-read clock truncation.
+At `9325baf2` the switch path appeared only in diagnostic links on both Darwin architectures.
+The Darwin extended file-open symbol and variadic logger remain external interfaces.
+
 ## Window, compiler and decoder workloads
 
 At `b0d1f0e1` the [window workload](../crates/graphics-compositor/src/drawing_ffi/window.rs)

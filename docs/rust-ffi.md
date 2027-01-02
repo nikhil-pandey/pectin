@@ -5,6 +5,24 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Block services and compiler captures](rust-migration.md#block-services-and-compiler-captures).**
+At `b785e3d1` 26 hosted and kernel archive pairs shared 526 project names. Only the freestanding set
+adds the assembly logger. Both synthetic links selected 481 functions and one data symbol with 1,065
+branch sites, plus the two registration wrappers outside the prefix count. The seven literal returns
+from 58 callback roots all end at the logger, which calls XNU directly.
+
+All four additional optimized storage associations were false positives in both links. The
+[caller](../kernel/runtime/nvstore_ean.cpp) passes two generation numbers from offset 120 of its
+state. The aggregate scan also followed unrelated fields of the enclosing object. The
+[recovery entry](../crates/kernel-keystore/src/ffi.rs) accepts only metadata, generations and a
+floor. Its 264 linked bytes had eight local branches, one return and no calls or indirect branches.
+This resolves those candidates for the inspected images. Runtime callback coverage remains open.
+
+At `843bd325` six default and all-feature scans over 55 packages found zero direct Rust calls through
+C exports. Each covered 177 Linux ARM64, 177 Intel Darwin or 178 ARM64 Darwin units. The sole indirect
+candidate was the four-byte `mock::YES` flag. All four Darwin builds linked 74 executables each with
+no undefined symbols. Later changes have focused checks.
+
 **January 2, 2027 · [Driver interfaces and graphics workloads](rust-migration.md#driver-interfaces-and-graphics-workloads).**
 At `10c7539f` the 26 archive pairs shared 526 `pectin_*` or `hfe_*` definitions. Only the freestanding
 archive adds `pectin_darwin_iolog_tramp`. Both synthetic links selected 481 functions and one data symbol
@@ -324,7 +342,7 @@ public in each restricted renderer inspection link.
 | --- | --- |
 | [V3D](../crates/graphics-v3d/src/abi.rs) | The native objects dropped `pectin_v3d_{info_size,has_draw_index,cle_readahead,qpus,compute_info,draw_program,spill,local_size,xr_scale}`. The Rust clear operation uses a Rust function pointer. Mesa still supplies the inline RGB9E5 packer. |
 | [Compiler](../crates/graphics-compiler/src/compiler_ffi/metadata.rs) | Six production `mfcs_pipeline_*` operations now read AIR metadata directly. The old `pectin_cs_{properties,pipeline_layout,tile_plan}` entries are absent. The mutable sampling override and Mesa static shared size remain native. |
-| [Compiler comparisons](../tests/graphics/test_mfcs.c) | `mfcs_pipeline_{max_threads,most_threads,tg_buffer_mask,tg_buffer_size,imageblock_pixel_bytes,tile_rt_mask}` are confined to comparisons. Compiled reference device and compute objects together import all six. |
+| [Compiler comparisons](https://github.com/nikhil-pandey/pectin/blob/62521ff77bd96b33aedcd7d79df3092923829600/tests/graphics/test_mfcs.c) | `mfcs_pipeline_{max_threads,most_threads,tg_buffer_mask,tg_buffer_size,imageblock_pixel_bytes,tile_rt_mask}` are confined to comparisons. Compiled reference device and compute objects together import all six. |
 | [Metal](../crates/graphics-metal/src/recording_ffi/resources/mirrors.rs) | The device imports 134 `pectin_metal_*` names. Batch registration replaces the single mirror operation. Rust handles upload, writeback and fragment configuration. Native code owns mapping locks, waits and releases. |
 
 Six default and all-feature scans covered 127 units and 56 packages each on Linux ARM64, Darwin ARM64

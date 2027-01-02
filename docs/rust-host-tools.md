@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `9325baf2` all 58 roots, 22 fixed inputs and 452 exclusions exist. The compiler draws, comparisons
+and NVMe media fixture are excluded. The SD and NVMe service methods, NIR builder, shader passes,
+audio packet, DMA and session logic remain production inputs.
+
 At `10c7539f` all 58 trees, 22 fixed inputs and 446 exclusions resolve. The [IOKit segment cases](../crates/kernel-iokit/src/segment/tests.rs),
 window vectors and compiler captures are excluded. The production descriptor, QPU, Mesa stage and
 registration modules remain inputs.

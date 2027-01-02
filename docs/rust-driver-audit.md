@@ -46,6 +46,27 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Block services and audio
+
+The [NVMe table](../crates/driver-nvme/src/ffi/media.rs) takes its live controller from the native
+owner and sends synchronization directly to the Rust queue. The two hardware cache overrides follow
+the shared installation. The fixture uses Rust function pointers with checked types. A first build at
+`4f66e20c` linked `unwrap_failed`. The [installed service](../crates/driver-nvme/src/ffi/media.rs)
+at `843bd325` uses the controller source published before its methods. Both final links exclude the
+panic path. The import and register checks are unchanged.
+
+At `b785e3d1` both linked [SD ejection methods](../crates/driver-sdhci/src/ffi/media.rs) retained the
+lock call, two generation loads, both release stores and power off before unlock. The native owner
+updates registry properties after unlocking. The inactive instance cannot eject a replacement card.
+Identity strings remain at byte offset `0x1b6` and the generation stays at `0x1f0`.
+
+The [HDMI packet path](../crates/driver-audio/src/link/packet.rs) keeps the 100-sample wait and
+verifies register values before updating ownership. The [DMA path](../crates/driver-audio/src/link/dma.rs)
+retains the descriptor offset, two shutdown reads and bounded reset wait. One freestanding code generation
+unit avoids a compiler copy using XNU's reserved x18. The native IRQ handler and logging remain.
+The [session](../crates/driver-audio/src/link/session.rs) keeps the gate and generation checks through
+teardown. Its initial port kept 184 assertions in the native fixture.
+
 ## Registration and device access
 
 At `30146a4f` the [registration port](../crates/kernel-iokit/src/registration.rs) used the same six XNU
