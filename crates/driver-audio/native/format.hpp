@@ -10,6 +10,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin { struct IoMapping; }
+
 namespace pectin::platform {
 struct StorageOps;
 struct UncachedDmaRegion;
@@ -75,9 +77,9 @@ enum class LogShape : uint32_t {
 static_assert(sizeof(LogShape) == 4);
 
 struct LinkIo {
-    // The driver lends IoMapping records. The host fixture lends ScriptedMapping records.
-    const void *hdmi, *mai, *phy, *rate;
-    const void *packet, *dma, *clock;
+    // The host fixture appends its scripted read and write callbacks.
+    IoMapping *hdmi, *mai, *phy, *rate;
+    IoMapping *packet, *dma, *clock;
     // Aligned sink state, accessed atomically throughout each call.
     uint32_t *generation;
     void (*sleep_ms)(uint32_t) noexcept;
@@ -85,6 +87,7 @@ struct LinkIo {
     const uint32_t *port;
     void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
     void (*barrier)() noexcept;
+    uintptr_t (*map_pages)(uint64_t, uint64_t);
 };
 
 struct Running {
@@ -121,14 +124,14 @@ static_assert(sizeof(Deadline) == 8 && alignof(Deadline) == 4);
 static_assert(offsetof(Deadline, interval_ms) == 0 && offsetof(Deadline, present) == 4);
 
 static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
-static_assert(sizeof(LinkIo) == 104 && alignof(LinkIo) == 8);
+static_assert(sizeof(LinkIo) == 112 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
 static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
 static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 56);
 static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
 static_assert(offsetof(LinkIo, port) == 80 && offsetof(LinkIo, log) == 88);
-static_assert(offsetof(LinkIo, barrier) == 96);
+static_assert(offsetof(LinkIo, barrier) == 96 && offsetof(LinkIo, map_pages) == 104);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
 static_assert(offsetof(Running, vco) == 8 && offsetof(Running, gate_mask) == 12);
@@ -158,14 +161,16 @@ static_assert(offsetof(StartRequest, format) == 16 && offsetof(StartRequest, phy
 static_assert(offsetof(StartRequest, fifo) == 32 && offsetof(StartRequest, dreq) == 40);
 static_assert(offsetof(StartRequest, interrupt) == 44 && offsetof(StartRequest, ring_valid) == 45);
 
-struct DmaWindow {
-    uint64_t address;
-    uint32_t size, channel;
+struct PortRegisters {
+    uint64_t hdmi, mai, packet, clock, phy, rate, fifo;
+    uint32_t clock_gate;
 };
 
-static_assert(sizeof(DmaWindow) == 16 && alignof(DmaWindow) == 8);
-static_assert(offsetof(DmaWindow, address) == 0 && offsetof(DmaWindow, size) == 8);
-static_assert(offsetof(DmaWindow, channel) == 12);
+static_assert(sizeof(PortRegisters) == 64 && alignof(PortRegisters) == 8);
+static_assert(offsetof(PortRegisters, hdmi) == 0 && offsetof(PortRegisters, mai) == 8);
+static_assert(offsetof(PortRegisters, packet) == 16 && offsetof(PortRegisters, clock) == 24);
+static_assert(offsetof(PortRegisters, phy) == 32 && offsetof(PortRegisters, rate) == 40);
+static_assert(offsetof(PortRegisters, fifo) == 48 && offsetof(PortRegisters, clock_gate) == 56);
 
 struct DmaRoute {
     uint32_t dreq, config;
@@ -200,9 +205,9 @@ Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
-DmaWindow pectin_audio_window(uint32_t state) noexcept;
+uint32_t pectin_audio_channel(uint32_t state) noexcept;
 bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
-                          const platform::StorageOps *, uint32_t revision, uint64_t fifo,
+                          const platform::StorageOps *, uint32_t revision, const PortRegisters *,
                           uint32_t request, bool (*setup_irq)() noexcept) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;

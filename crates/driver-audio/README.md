@@ -49,12 +49,14 @@ The primary display admits one change at a time. The audio reader checks the gen
 reading the rates. As at `50e0de94`, a reconnect can run outside the HDMI guard, so exclusion between
 that nine-byte read and a rate replacement still needs verification.
 
-The [register interface](src/ffi/link.rs) borrows the seven mappings from
-`drivers/audio/hdmi_audio_bcm2712.cpp` at `52fa48da`. The freestanding driver calls
-[Mapping](../kernel-iokit/src/mmio.rs) directly for 32-bit accesses. Each load ends with `dmb ld` and
-each store runs between `dmb st` and `dsb sy`. Only the hosted slot fixture uses
-[scripted mappings](../../tests/drivers/hdmi_audio_mock/platform.hpp) to inject link changes and
-check the native lock and register trace.
+The [register interface](src/ffi/link.rs) borrows seven mapping records from
+[the native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp). Following `e6bd98c5`,
+[preparation](src/link.rs) maps HDMI, MAI, packet RAM, the DVP controller, DMA10, the PHY and
+the rate manager in order. The first failure stops preparation before preflight or allocation.
+Both builds call [Mapping](../kernel-iokit/src/mmio.rs) directly. The hosted slot fixture returns
+the page's physical address as the key for its [register script](../../tests/drivers/hdmi_audio_mock/platform.hpp).
+It injects link changes and checks the native lock and register trace. On hardware, each 32-bit
+load ends with `dmb ld` and each store runs between `dmb st` and `dsb sy`.
 
 The [timer probe](src/link/dma.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `5e5ade2b`.
 It checks presence against the current sink generation and checks the clock against the stream's
@@ -65,7 +67,7 @@ rearm delay and link status, then rearms the timer or stops the engine through I
 The [DMA10 window](src/link/dma.rs) replaces `drivers/audio/{dma_window,hdmi_dma_route}.hpp`
 at `ebfacc23`. Compile-time checks bound the channel slot within the controller and verify the
 original base and extent. Preparation checks the acquired sink state before returning the channel
-for the firmware mask check and the register window for mapping. The native slot fixture checks
+for the firmware mask check. Rust uses the same window for mapping. The native slot fixture checks
 both the selected channel and the mapping against its independent register trace.
 
 The [initial ring](src/link/dma.rs) follows `drivers/audio/hdmi_audio_bcm2712.cpp` at `98f2af4b`.

@@ -33,6 +33,7 @@ rust_library(
         "//crates/driver-sdhci:__pkg__",
         "//crates/driver-sensors:__pkg__",
     ],
+    deps = ["//crates/kernel-io-pages"],
 )
 
 IOKIT_SRCS = DMA_SRCS + [

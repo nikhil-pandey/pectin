@@ -19,9 +19,10 @@ const _: () = {
     );
 };
 
-#[cfg(feature = "native")]
 impl Mapping {
-    pub(super) fn map(
+    /// Map the complete 16 KiB pages covering a register window. Never
+    /// replace a previous mapping if the page request or callback fails.
+    pub fn map(
         &mut self,
         address: u64,
         bytes: usize,
@@ -34,9 +35,7 @@ impl Mapping {
         let mapped = map_pages(pages.start, pages.length);
         self.install(mapped, pages.displacement, bytes)
     }
-}
 
-impl Mapping {
     /// Install the result of ml_io_map for an already checked page plan.
     /// A failed map leaves the previous window intact. Register accesses
     /// still require the caller to validate the region and width.

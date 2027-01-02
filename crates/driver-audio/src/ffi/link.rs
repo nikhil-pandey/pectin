@@ -5,7 +5,7 @@ use crate::link::diagnostics::{self, Message, Shape};
 use crate::link::notifications::BootSink;
 use crate::link::packet::Slot;
 use crate::link::session::{self, Action, Report, Request, Session};
-use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
+use crate::link::{Bank, Link, Playback, Port, Probe, Register, Registers, Running};
 use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
 use crate::stream::Route;
@@ -20,19 +20,20 @@ use scripted::{Mapping, Operations, UncachedDmaRegion};
 
 #[repr(C)]
 struct LinkIo {
-    hdmi: *const Mapping,
-    mai: *const Mapping,
-    phy: *const Mapping,
-    rate: *const Mapping,
-    packet: *const Mapping,
-    dma: *const Mapping,
-    clock: *const Mapping,
+    hdmi: *mut Mapping,
+    mai: *mut Mapping,
+    phy: *mut Mapping,
+    rate: *mut Mapping,
+    packet: *mut Mapping,
+    dma: *mut Mapping,
+    clock: *mut Mapping,
     generation: *mut u32,
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     port: *const u32,
     log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
+    map_pages: unsafe extern "C" fn(u64, u64) -> usize,
 }
 
 #[repr(C)]
@@ -54,15 +55,17 @@ const _: () = {
     assert!(offset_of!(TimerTick, engine) == 16 && offset_of!(TimerTick, timestamp) == 24);
     assert!(size_of::<Deadline>() == 8 && align_of::<Deadline>() == 4);
     assert!(offset_of!(Deadline, interval_ms) == 0 && offset_of!(Deadline, present) == 4);
-    assert!(size_of::<dma::Window>() == 16 && align_of::<dma::Window>() == 8);
-    assert!(offset_of!(dma::Window, address) == 0 && offset_of!(dma::Window, size) == 8);
-    assert!(offset_of!(dma::Window, channel) == 12);
+    assert!(size_of::<Port>() == 64 && align_of::<Port>() == 8);
+    assert!(offset_of!(Port, hdmi) == 0 && offset_of!(Port, mai) == 8);
+    assert!(offset_of!(Port, packet) == 16 && offset_of!(Port, clock) == 24);
+    assert!(offset_of!(Port, phy) == 32 && offset_of!(Port, rate) == 40);
+    assert!(offset_of!(Port, fifo) == 48 && offset_of!(Port, clock_gate) == 56);
     assert!(size_of::<BootSink>() == 576 && align_of::<BootSink>() == 8);
     assert!(offset_of!(BootSink, edid) == 0 && offset_of!(BootSink, length) == 512);
     assert!(offset_of!(BootSink, port) == 520 && offset_of!(BootSink, revision) == 524);
     assert!(offset_of!(BootSink, name) == 528 && offset_of!(BootSink, rates) == 560);
     assert!(size_of::<AtomicU32>() == 4 && align_of::<AtomicU32>() == 4);
-    assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 112 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
@@ -70,7 +73,7 @@ const _: () = {
     assert!(offset_of!(LinkIo, sleep_ms) == 64 && offset_of!(LinkIo, delay_us) == 72);
     assert!(size_of::<Shape>() == 4);
     assert!(offset_of!(LinkIo, port) == 80 && offset_of!(LinkIo, log) == 88);
-    assert!(offset_of!(LinkIo, barrier) == 96);
+    assert!(offset_of!(LinkIo, barrier) == 96 && offset_of!(LinkIo, map_pages) == 104);
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
@@ -94,8 +97,8 @@ const _: () = {
 };
 
 impl LinkIo {
-    fn region(&self, bank: Bank) -> &Mapping {
-        let mapping = match bank {
+    fn mapping(&self, bank: Bank) -> *mut Mapping {
+        match bank {
             Bank::Hdmi => self.hdmi,
             Bank::Mai => self.mai,
             Bank::Phy => self.phy,
@@ -103,11 +106,14 @@ impl LinkIo {
             Bank::Packet => self.packet,
             Bank::Dma => self.dma,
             Bank::Clock => self.clock,
-        };
+        }
+    }
+
+    fn region(&self, bank: Bank) -> &Mapping {
         // SAFETY: LinkIo refers to seven static region descriptors. They
         // stay initialized even before mapping, and the driver excludes
         // replacement while any register operation is in progress.
-        unsafe { &*mapping }
+        unsafe { &*self.mapping(bank) }
     }
 
     fn state(&self) -> &AtomicU32 {
@@ -330,19 +336,21 @@ unsafe extern "C" fn pectin_audio_fault(io: &LinkIo, active: bool, state: *const
     diagnostics::fault(io, active, || unsafe { state.read() });
 }
 
-// SAFETY: The driver passes the acquired sink state by value. A zero-sized
-// window stops preparation before the firmware lookup or any mapping.
+// SAFETY: The driver passes the acquired sink state by value. UINT32_MAX
+// stops preparation before the firmware lookup or any mapping.
 #[unsafe(no_mangle)]
-extern "C" fn pectin_audio_window(state: u32) -> dma::Window {
-    dma::window(state)
+extern "C" fn pectin_audio_channel(state: u32) -> u32 {
+    dma::channel(state).unwrap_or(u32::MAX)
 }
 
 /// # Safety
-/// Lend the initialized boot route and sole owning, idle or empty region
-/// exclusively. Keep the register mappings and synchronous callbacks live.
+/// Lend seven distinct writable mapping records exclusively during startup.
+/// Use the selected BCM2712 port and map complete pages for the boot. Lend
+/// the initialized route and sole owning, idle or empty DMA region exclusively.
 /// The supplied operations must pin an aligned, writable mapping covering
 /// the requested length. IRQ registration must not touch this buffer.
-// SAFETY: The owner maps all seven regions before starting DMA preparation.
+// SAFETY: The owner supplies the static register bank and synchronous page
+// mapper before installing the interrupt or publishing a stream.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_prepare(
     io: &LinkIo,
@@ -350,13 +358,23 @@ unsafe extern "C" fn pectin_audio_prepare(
     region: &mut UncachedDmaRegion,
     ops: &Operations,
     revision: u32,
-    fifo: u64,
+    port: &Port,
     request: u32,
     setup_irq: extern "C" fn() -> bool,
 ) -> bool {
+    if !port.map(|bank, address, bytes| {
+        // SAFETY: Only boot preparation updates the seven static descriptors.
+        let mapping = unsafe { &mut *io.mapping(bank) };
+        // SAFETY: Mapping supplies an aligned base and complete 16 KiB pages.
+        mapping.map(address, bytes, |start, length| unsafe {
+            (io.map_pages)(start, length)
+        })
+    }) {
+        return false;
+    }
     let setup = dma::Setup {
         revision,
-        fifo,
+        fifo: port.fifo,
         request,
     };
     dma::prepare(
@@ -505,7 +523,6 @@ unsafe extern "C" fn pectin_audio_finish(
 // tests/drivers/hdmi_audio_mock/platform.hpp, with no device mappings.
 #[cfg(not(target_os = "none"))]
 mod scripted {
-    use core::ffi::c_void;
     use core::mem::offset_of;
 
     // The slot fixture lends its exact-size, page-aligned array. It has
@@ -560,32 +577,40 @@ mod scripted {
 
     #[repr(C)]
     pub(super) struct Mapping {
-        region: *const c_void,
-        valid: unsafe extern "C" fn(*const c_void) -> bool,
-        read: unsafe extern "C" fn(*const c_void, u32) -> u32,
-        write: unsafe extern "C" fn(*const c_void, u32, u32),
+        window: pectin_kernel_iokit::Mapping,
+        read: unsafe extern "C" fn(*const Mapping, u32) -> u32,
+        write: unsafe extern "C" fn(*const Mapping, u32, u32),
     }
 
     const _: () = {
         assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
-        assert!(offset_of!(Mapping, region) == 0 && offset_of!(Mapping, valid) == 8);
+        assert!(offset_of!(Mapping, window) == 0);
         assert!(offset_of!(Mapping, read) == 16 && offset_of!(Mapping, write) == 24);
     };
 
     impl Mapping {
+        pub(super) fn map(
+            &mut self,
+            address: u64,
+            bytes: usize,
+            map_pages: impl FnOnce(u64, u64) -> usize,
+        ) -> bool {
+            self.window.map(address, bytes, map_pages)
+        }
+
         pub(super) fn valid(&self) -> bool {
-            // SAFETY: The fixture embeds the table in its static region.
-            unsafe { (self.valid)(self.region) }
+            self.window.valid()
         }
 
         pub(super) unsafe fn read32(&self, offset: usize) -> u32 {
-            // SAFETY: The caller selects an aligned in-range u32 offset.
-            unsafe { (self.read)(self.region, offset as u32) }
+            // SAFETY: The fixture checks the offset, then reads its register
+            // script. The physical address is never dereferenced.
+            unsafe { (self.read)(self, offset as u32) }
         }
 
         pub(super) unsafe fn write32(&self, offset: usize, value: u32) {
-            // SAFETY: The caller holds the lock for the checked u32 store.
-            unsafe { (self.write)(self.region, offset as u32, value) }
+            // SAFETY: The fixture checks the lock and the offset before writing.
+            unsafe { (self.write)(self, offset as u32, value) }
         }
     }
 }

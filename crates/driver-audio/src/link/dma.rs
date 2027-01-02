@@ -11,9 +11,7 @@ use crate::transport::{self, Dma, MAX_BYTES, Progress, Ring};
 
 // DMA4 channel selection from drivers/audio/{hdmi_dma_route,dma_window}.hpp
 // at ebfacc23. The firmware mask and the mapping must use the same channel.
-#[derive(Default)]
-#[repr(C)]
-pub struct Window {
+pub(super) struct Window {
     pub address: u64,
     pub size: u32,
     pub channel: u32,
@@ -40,16 +38,12 @@ const fn channel_window(
     }
 }
 
-const DMA10: Window = channel_window(0x10_0001_0600, 0x600, 6, 0x100, 10, 0x7c0);
+pub(super) const DMA10: Window = channel_window(0x10_0001_0600, 0x600, 6, 0x100, 10, 0x7c0);
 // Original slot fixture and driver assertions.
 const _: () = assert!(DMA10.address == 0x10_0001_0a00 && DMA10.size == 0x100);
 
-pub fn window(state: u32) -> Window {
-    if super::notifications::ready(state) {
-        DMA10
-    } else {
-        Window::default()
-    }
+pub fn channel(state: u32) -> Option<u32> {
+    super::notifications::ready(state).then_some(DMA10.channel)
 }
 
 pub struct Setup {

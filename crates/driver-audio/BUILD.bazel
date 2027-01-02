@@ -36,10 +36,7 @@ rust_static_library(
         "//conditions:default": [],
     }),
     visibility = ["//tests/drivers:__pkg__"],
-    deps = select({
-        "@platforms//os:none": ["//crates/kernel-iokit:dma"],
-        "//conditions:default": [],
-    }),
+    deps = ["//crates/kernel-iokit:dma"],
 )
 
 rust_test(
@@ -57,6 +54,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/kernel-iokit:dma"],
 )
 
 rust_clippy_test(

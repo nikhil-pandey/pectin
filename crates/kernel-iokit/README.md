@@ -32,9 +32,10 @@ The system barrier precedes publication of the framebuffer address and size.
 
 Build or run `//crates/kernel-iokit:unit` for the [six DMA outcomes](src/dma/tests.rs) and existing
 [scanout cases](src/storage/tests.rs). The [mapping fixture](src/mmio/tests.rs) covers empty and overflowing
-requests, a page-crossing map, register widths and failed replacement. SDHCI uses the same
-[register accessors](src/mmio.rs) for both host controls. Native clients still using precomputed pages
-keep their mapping callbacks and other native devices retain their inline register accessors.
+requests, a page-crossing map, register widths and failed replacement. The shared library exposes
+[Mapping::map](src/mmio.rs) for HDMI audio and keeps `Mapping::install` for precomputed windows
+such as the fan controller's. SDHCI uses the same register accessors for both host controls.
+Native clients still using precomputed pages keep their mapping callbacks.
 Live device access and cache visibility await the final Pi pass.
 
 ## Class registration and logging

@@ -35,6 +35,7 @@ constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c;
 constexpr uint32_t kDmaActive = 1u, kDmaError = 1u << 10, kDmaOutstanding = 1u << 25;
 constexpr uint32_t kDmaReset = 1u << 23, kDmaProtection = 0x300;
 constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
+constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18, kAudioSlotOffset = 0x90;
 
 // Most cases are about the packet and the link, so they play 16-bit stereo.
 bool start(uint32_t hz) { return start(StreamFormat{hz, 2, 16}); }
@@ -69,7 +70,7 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     regs[h.hdmi.base + kHotplug] = 1;
     regs[h.hdmi.base + kScheduler] = pectin::scheduler::mode_active;
     regs[h.hdmi.base + kPacketConfig] = kPacketEnable | 4u | (armed ? kAudioSlotMask : 0u);
-    regs[kDvpClock + kDvpGateReg] = kPorts[port].clock_gate;
+    regs[banks::dvp_controller.base + kDvpGateReg] = 8u << port;
     regs[h.rm.base + kRmOffset] = 0x98100000;
     regs[h.phy.base + kPhyRef] = 0x2036;
     regs[h.phy.base + kPhyPost] = 9;
@@ -89,7 +90,7 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
 }
 }
 
-uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
+uint32_t IoMapping::rd32(uint32_t offset) const noexcept {
     assert(offset % 4 == 0 && offset + 4 <= bytes);
     if (trial.changed && this != &g_dma) ++trial.stale;
     uint32_t value = regs[base + offset];
@@ -111,7 +112,7 @@ uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
     return value;
 }
 
-void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
+void IoMapping::wr32(uint32_t offset, uint32_t value) const noexcept {
     assert(offset % 4 == 0 && offset + 4 <= bytes);
     if (trial.changed && this != &g_dma) ++trial.stale;
     assert(mock_lock.held);

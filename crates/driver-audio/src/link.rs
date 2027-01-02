@@ -26,21 +26,53 @@ pub enum Bank {
     Clock,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub struct Register(Bank, u32);
-
-impl Register {
-    const fn new(bank: Bank, offset: u32) -> Self {
-        let bytes = match bank {
+impl Bank {
+    const fn bytes(self) -> u32 {
+        match self {
             Bank::Hdmi => 0x200,
             Bank::Mai => 0x14,
             Bank::Phy => 0x30,
             Bank::Rate => 0x1c,
             Bank::Packet => 0xb4,
-            Bank::Dma => 0x100,
+            Bank::Dma => dma::DMA10.size,
             Bank::Clock => 0x0c,
-        };
-        assert!(offset.is_multiple_of(4) && offset <= bytes - 4);
+        }
+    }
+}
+
+// The native display resource table supplies the physical addresses.
+// Keep the original order and first-failure behavior of prepare at e6bd98c5.
+#[repr(C)]
+pub struct Port {
+    pub hdmi: u64,
+    pub mai: u64,
+    pub packet: u64,
+    pub clock: u64,
+    pub phy: u64,
+    pub rate: u64,
+    pub fifo: u64,
+    pub clock_gate: u32,
+}
+
+impl Port {
+    pub fn map(&self, mut install: impl FnMut(Bank, u64, usize) -> bool) -> bool {
+        let mut map = |bank: Bank, address| install(bank, address, bank.bytes() as usize);
+        map(Bank::Hdmi, self.hdmi)
+            && map(Bank::Mai, self.mai)
+            && map(Bank::Packet, self.packet)
+            && map(Bank::Clock, self.clock)
+            && map(Bank::Dma, dma::DMA10.address)
+            && map(Bank::Phy, self.phy)
+            && map(Bank::Rate, self.rate)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Register(Bank, u32);
+
+impl Register {
+    const fn new(bank: Bank, offset: u32) -> Self {
+        assert!(offset.is_multiple_of(4) && offset <= bank.bytes() - 4);
         Self(bank, offset)
     }
 

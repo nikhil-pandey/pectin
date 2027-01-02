@@ -15,46 +15,25 @@ inline void kpi_IOLockFree(IOLock *) { assert(false); }
 inline void kpi_IOLockLock(IOLock *lock) { assert(!lock->held); lock->held = true; }
 inline void kpi_IOLockUnlock(IOLock *lock) { assert(lock->held); lock->held = false; }
 inline constexpr uint32_t kHostPageSize = 16384;
-// The host maps register accesses to the scripted operations in
-// hdmi_audio_slot_test.cpp. The kernel uses the actual IoMapping.
-struct ScriptedMapping {
-    const void *region;
-    bool (*valid)(const void *) noexcept;
-    uint32_t (*read)(const void *, uint32_t) noexcept;
-    void (*write)(const void *, uint32_t, uint32_t) noexcept;
-};
+// Keep the physical addresses as keys for the register script.
+inline uintptr_t kpi_ml_io_map(uint64_t start, uint64_t) { return start; }
 
-static_assert(sizeof(ScriptedMapping) == 32 && alignof(ScriptedMapping) == 8);
-static_assert(offsetof(ScriptedMapping, region) == 0 && offsetof(ScriptedMapping, valid) == 8);
-static_assert(offsetof(ScriptedMapping, read) == 16 && offsetof(ScriptedMapping, write) == 24);
-
-struct MmioRegion {
-    uint64_t base{};
+struct IoMapping {
+    uintptr_t base{};
     size_t bytes{};
-    bool valid() const noexcept { return bytes != 0; }
-    bool map(uint64_t address, size_t length) noexcept {
-        base = address;
-        bytes = length;
-        return true;
-    }
     uint32_t rd32(uint32_t offset) const noexcept;
     void wr32(uint32_t offset, uint32_t value) const noexcept;
-    constexpr const ScriptedMapping &mapping() const noexcept { return mapping_; }
 
-private:
-    ScriptedMapping mapping_{
-        this,
-        [](const void *region) noexcept {
-            return static_cast<const MmioRegion *>(region)->valid();
-        },
-        [](const void *region, uint32_t offset) noexcept {
-            return static_cast<const MmioRegion *>(region)->rd32(offset);
-        },
-        [](const void *region, uint32_t offset, uint32_t value) noexcept {
-            static_cast<const MmioRegion *>(region)->wr32(offset, value);
-        },
-    };
+    uint32_t (*read)(const IoMapping *, uint32_t) noexcept =
+        [](const IoMapping *region, uint32_t offset) noexcept { return region->rd32(offset); };
+    void (*write)(const IoMapping *, uint32_t, uint32_t) noexcept =
+        [](const IoMapping *region, uint32_t offset, uint32_t value) noexcept {
+            region->wr32(offset, value);
+        };
 };
+static_assert(sizeof(IoMapping) == 32 && alignof(IoMapping) == 8);
+static_assert(offsetof(IoMapping, base) == 0 && offsetof(IoMapping, bytes) == 8);
+static_assert(offsetof(IoMapping, read) == 16 && offsetof(IoMapping, write) == 24);
 
 namespace platform {
 alignas(kHostPageSize) inline uint32_t ring[64 * 192 * 8 + 8]; // Eight channels and the DMA descriptor

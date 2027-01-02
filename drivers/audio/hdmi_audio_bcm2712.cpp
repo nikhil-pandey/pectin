@@ -15,31 +15,23 @@ namespace {
 namespace banks = bcm2712_resources;
 
 // MAI offsets and active-low gate bits are separate from DT clock selectors.
-struct PortRegisters {
-    uint64_t hdmi, phy, rate_manager, packets;
-    uint32_t mai_offset, clock_gate;
-};
 constexpr PortRegisters audio_port(const banks::HdmiResources &bank, uint32_t mai_offset,
                                    uint32_t gate) noexcept {
-    return {bank.hdmi.base, bank.phy.base, bank.rm.base, bank.packet.base, mai_offset, gate};
+    const uint64_t mai = bank.hd.base + mai_offset;
+    return {bank.hdmi.base, mai, bank.packet.base, banks::dvp_controller.base,
+            bank.phy.base, bank.rm.base, mai + 0x0c, gate};
 }
 constexpr PortRegisters kPorts[] = {
     audio_port(banks::hdmi0, 0x10, 1u << 3),
     audio_port(banks::hdmi1, 0x30, 1u << 4),
 };
-constexpr uint64_t kHdAudio = banks::hd.base;
-constexpr uint64_t kDvpClock = banks::dvp_controller.base;
-constexpr uint32_t kMaiData = 0x0c;
-constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18;
-constexpr uint32_t kMaiBytes = 0x14, kAudioCoreBytes = 0x200;
 static_assert(pectin::scheduler::mode_active == (1u << 1));
 
 using AudioLocation = pectin::packet::Slot<4, 4>;
 static_assert(pectin::packet::configuration_only_bit == (1u << 16) && AudioLocation::mask == (1u << 4));
-constexpr uint32_t kAudioSlotOffset = AudioLocation::byte_offset;
-static_assert(kAudioSlotOffset == 0x90 && pectin::packet::group_bytes == 36);
+static_assert(AudioLocation::byte_offset == 0x90 && pectin::packet::group_bytes == 36);
 
-MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
+IoMapping g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
 platform::UncachedDmaRegion g_buffer;
 BootSink g_boot{};
@@ -79,12 +71,11 @@ void log_message(bool uart, const char *format, LogShape shape, const uint32_t *
 }
 
 constexpr LinkIo link_io{
-    &g_hdmi.mapping(), &g_mai.mapping(), &g_phy.mapping(), &g_rm.mapping(),
-    &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), &g_sink_state,
+    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, &g_clock, &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
     &g_boot.port, log_message,
-    platform::dsb_sy,
+    platform::dsb_sy, kpi_ml_io_map,
 };
 
 } // namespace
@@ -184,32 +175,24 @@ void set_wrap_callback(void (*cb)(void *, uint64_t) noexcept, void *ctx) noexcep
 
 bool irq_active() noexcept { return g_dma_irq_enabled; }
 
-static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_boot.port].mai_offset + kMaiData; }
-
 bool prepare() noexcept {
-    const auto window = pectin_audio_window(current_generation());
-    if (!window.size) return false;
+    const auto channel = pectin_audio_channel(current_generation());
+    if (channel == UINT32_MAX) return false;
     uint32_t dma_request = 0;
-    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, window.channel, dma_request);
+    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, channel, dma_request);
     if (!g_controller_compatible) {
         klog("[pectin:audio] HDMI%u DMA40 route unavailable in firmware device tree\n", g_boot.port);
         return false;
     }
     const PortRegisters &port = kPorts[g_boot.port];
-    if (!g_hdmi.map(port.hdmi, kAudioCoreBytes) || !g_mai.map(kHdAudio + port.mai_offset, kMaiBytes) ||
-        !g_packet.map(port.packets, kAudioSlotOffset + pectin::packet::group_bytes) ||
-        !g_clock.map(kDvpClock, 0x0c) ||
-        !g_dma.map(window.address, window.size) ||
-        !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) ||
-        !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t))) return false;
     const auto setup_irq = []() noexcept {
         setup_dma10_irq();
         return g_dma_irq_enabled;
     };
     if (!pectin_audio_prepare(&link_io, &g_route, &g_buffer, &platform::kStorageOps,
-                              g_boot.revision, ring_fifo(), dma_request, setup_irq)) return false;
+                              g_boot.revision, &port, dma_request, setup_irq)) return false;
     klog("[pectin:audio] HDMI%u %s: DMA10 DREQ=%u FIFO=0x%llx\n",
-         g_boot.port, g_controller_compatible, g_route.dreq, static_cast<unsigned long long>(ring_fifo()));
+         g_boot.port, g_controller_compatible, g_route.dreq, static_cast<unsigned long long>(port.fifo));
     return true;
 }
 
@@ -223,8 +206,9 @@ bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = current_generation();
-    const StartRequest request{sink_state, g_boot.revision, kPorts[g_boot.port].clock_gate, g_route.config,
-                               format, g_buffer.phys, ring_fifo(), g_route.dreq, g_dma_irq_enabled, g_buffer.valid()};
+    const PortRegisters &port = kPorts[g_boot.port];
+    const StartRequest request{sink_state, g_boot.revision, port.clock_gate, g_route.config,
+                               format, g_buffer.phys, port.fifo, g_route.dreq, g_dma_irq_enabled, g_buffer.valid()};
     auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
     return pectin_audio_start(&link_io, &g_running, &g_session, &request, &g_boot.rates, ring);
 }
