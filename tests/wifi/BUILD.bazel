@@ -48,7 +48,7 @@ _STATION_ADAPTERS = [
         copts = _HOST_COPTS,
         local_defines = ["PECTIN_RUST_WIFI"] if implementation == "rust" else [],
         visibility = ["//crates/driver-wifi:__pkg__"],
-        deps = ["//crates/driver-wifi"] if implementation == "rust" else [],
+        deps = ["//crates/driver-wifi:link_fixture_" + implementation],
     )
     for implementation in [
         "cpp",

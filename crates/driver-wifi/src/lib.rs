@@ -20,6 +20,8 @@ mod control;
 mod dat1_ffi;
 mod ffi;
 mod firmware;
+#[cfg(native_wifi_link)]
+mod link_host;
 #[cfg(target_os = "none")]
 mod notifications;
 mod reports;

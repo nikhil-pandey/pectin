@@ -7,6 +7,14 @@ simulated registers, including voltage switching and restart. Both ports follow 
 in `drivers/wifi/sdio_bcm2712.cpp` and `tests/wifi/test_wifi_sdio_link.cpp` at `6a2d43a1`. The bus cases
 keep the previous output after a failed discovery.
 
+The [hosted link cases](src/link_host.rs) drive the production [ControlLink](../../drivers/wifi/cyw43455_link.cpp)
+against one [timed firmware model](src/link_host/firmware.rs). Both profiles exercise the same joins, hidden networks,
+scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM header
+packer. The Rust profile calls [control](src/control.rs) directly. The [native fixture](../../tests/wifi/test_wifi_link.cpp)
+constructs the controller objects in dependency order, retains the class references and exposes the private interrupt
+state for the [virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call
+the out-of-line driver methods through the Darwin and Linux C++ ABI.
+
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
 in place from initialization until interrupt teardown. A failed CMD11 forces a power cycle and suppresses

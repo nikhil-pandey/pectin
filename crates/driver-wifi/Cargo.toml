@@ -14,3 +14,6 @@ pectin-platform-firmware = { path = "../platform-firmware" }
 [target.'cfg(target_os = "none")'.dependencies]
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-firmware = { path = "../platform-firmware" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_wifi_cpp)', 'cfg(native_wifi_link)'] }
