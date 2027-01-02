@@ -77,7 +77,12 @@ unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool 
 /// # Safety
 /// As for mf_iokit_open, lend an exclusive unused client and null or a live
 /// writable FILE. Keep the environment stable during the probe.
-#[cfg(any(not(feature = "hosted"), native_mfcs_test, feature = "diagnostic"))]
+#[cfg(any(
+    not(feature = "hosted"),
+    native_mfcs_test,
+    native_window_test,
+    feature = "diagnostic"
+))]
 pub(crate) unsafe fn open(slot: *mut Client, log: *mut c_void) -> bool {
     // SAFETY: All client fields, including the atomic integers, accept zero.
     let client = unsafe {
