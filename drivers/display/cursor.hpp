@@ -21,6 +21,8 @@ constexpr unsigned banks = 3;
 inline unsigned row_bytes(unsigned width) noexcept {
     return pectin_scanout_row_bytes(width);
 }
+static_assert(banks * bank_bytes == 192 * 1024 && source_bytes == 65536);
+static_assert(0x9c + 4 * (layer + 1) == 0xac && 0x10c + 16 * (layer + 1) == 0x14c);
 static_assert(source_side * sizeof(uint32_t) % 64 == 0 && source_bytes <= bank_bytes);
 static_assert(hvs::desktop_lines + source_side * 4 * 4 / 128 <= hvs::port_lines);
 
@@ -47,53 +49,40 @@ struct Update {
 // offset applied by macOS. Transparent pixels count towards its bounds.
 // Compare in cached RAM. Position and image can change independently and
 // QuartzCore can reuse the same IOSurface for successive images.
-struct Snapshot {
-    uint32_t *pixels{};
+struct Shape {
     scanout::Rect rect{};
     int32_t width{}, height{};
+};
+static_assert(sizeof(Shape) == 24 && alignof(Shape) == 4);
+static_assert(offsetof(Shape, width) == 16 && offsetof(Shape, height) == 20);
+
+struct Snapshot {
+    uint32_t *pixels{};
+    Shape shape{};
 
     enum Change { unchanged, geometry, bitmap };
 
     Change refresh(const Update &update, const scanout::Image &image) noexcept {
-        const auto &source = update.source;
-        const auto &destination = update.destination;
-        const auto previous = rect;
-        const int32_t old_width = width, old_height = height;
-        bool changed = false;
-        width = source.width;
-        height = source.height;
-        rect = destination;
-        auto *dst = pixels;
-        for (int y = 0; y < height; ++y) {
-            const auto *row = reinterpret_cast<const uint32_t *>(
-                image.pixels + (uint64_t(source.y) + y) * image.pitch) + source.x;
-            for (int x = 0; x < width; ++x) {
-                const uint32_t pixel = row[x];
-                if (dst[x] != pixel) {
-                    dst[x] = pixel;
-                    changed = true;
-                }
-            }
-            dst += source_side;
-        }
-        return Change(pectin_scanout_change(&update, previous, old_width, old_height, changed));
+        // The submitting task may still map this IOSurface. Read only the
+        // accepted rectangle and keep the shared bytes out of Rust borrows.
+        return Change(pectin_scanout_cursor_refresh(&shape, pixels, &update, image.pixels, image.pitch,
+            [](const uint8_t *base, uint64_t offset) noexcept {
+                return *reinterpret_cast<const uint32_t *>(base + offset);
+            }));
     }
 
-    // `white`: nits of the desktop's white on an HDR output, 0 on an SDR one
-    void upload(volatile uint32_t *dst, uint32_t white, const tint::Light &tint = {}) const noexcept {
-        const unsigned stride = row_bytes(width) / sizeof(uint32_t);
-        for (int y = 0; y < height; ++y, dst += stride)
-            for (int x = 0; x < width; ++x) {
-                const uint32_t pixel = pixels[y * source_side + x];
-                dst[x] = pectin_scanout_cursor_pixel(pixel, white, &tint);
-            }
+    // White is the desktop white in nits, or zero for SDR.
+    void upload(volatile uint32_t *dst, uint32_t white, const tint::Light &tint) const noexcept {
+        pectin_scanout_cursor_upload(&shape, pixels, dst, white, &tint);
     }
 };
+static_assert(sizeof(Snapshot) == 32 && alignof(Snapshot) == 8 && offsetof(Snapshot, shape) == 8);
+static_assert(Snapshot::unchanged == 0 && Snapshot::geometry == 1 && Snapshot::bitmap == 2);
 
 struct Plane : hvs::Plane {
     Plane(const Snapshot &image, uint32_t width, uint32_t height, uint64_t address,
           uint32_t control, unsigned port, unsigned filter_address) noexcept {
-        pectin_scanout_cursor_plane(this, image.rect, {0, 0, image.width, image.height},
+        pectin_scanout_cursor_plane(this, image.shape.rect, {0, 0, image.shape.width, image.shape.height},
                                     {width, height, port, filter_address}, address, control);
     }
 };

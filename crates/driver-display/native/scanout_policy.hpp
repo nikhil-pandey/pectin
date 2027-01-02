@@ -34,10 +34,12 @@ struct Samples;
 struct SoftwarePlane;
 }
 namespace hvs { struct Plane; }
-namespace cursor { struct Update; }
+namespace cursor { struct Update; struct Shape; }
 namespace tint {
 struct Matrix;
-struct Filter;
+enum class Request : uint32_t { bad, zero, set };
+static_assert(sizeof(Request) == 4 && alignof(Request) == 4);
+static_assert(uint32_t(Request::bad) == 0 && uint32_t(Request::zero) == 1 && uint32_t(Request::set) == 2);
 struct Colors;
 struct Light;
 struct DisplayTint;
@@ -91,11 +93,13 @@ void pectin_scanout_cursor_plane(
     hvs::Plane *plane, scanout::Rect rect, scanout::Rect source, ScanoutOutput output,
     uint64_t address, uint32_t control) noexcept;
 uint32_t pectin_scanout_row_bytes(uint32_t width) noexcept;
-uint32_t pectin_scanout_cursor_pixel(uint32_t pixel, uint32_t white, const tint::Light *tint) noexcept;
+void pectin_scanout_cursor_upload(const cursor::Shape *shape, const uint32_t *shadow, volatile uint32_t *bank,
+                                  uint32_t white, const tint::Light *tint) noexcept;
 void pectin_scanout_cursor_read(const uint32_t *words, cursor::Update *out) noexcept;
 bool pectin_scanout_accepts(const cursor::Update *cursor, Raster image, uint64_t bytes, uint32_t format) noexcept;
-uint32_t pectin_scanout_change(
-    const cursor::Update *cursor, scanout::Rect previous, int32_t width, int32_t height, bool changed) noexcept;
+uint32_t pectin_scanout_cursor_refresh(cursor::Shape *shape, uint32_t *shadow, const cursor::Update *cursor,
+                                      const uint8_t *pixels, uint32_t pitch,
+                                      uint32_t (*read)(const uint8_t *, uint64_t) noexcept) noexcept;
 uint32_t pectin_scanout_available(const uint32_t *images, uint32_t live, uint32_t pending) noexcept;
 ConversionChange pectin_scanout_conversion(ConversionEvent event, bool invalid, bool early_swap) noexcept;
 bool pectin_scanout_draw_lost(bool current, uint32_t draw) noexcept;
@@ -116,9 +120,9 @@ uint32_t pectin_scanout_find(const SurfaceDisplays *known, uint32_t surface) noe
 void pectin_scanout_console(IOService *platform, PE_Video *video,
                             int32_t (*request)(IOService *, PE_Video *, uint32_t)) noexcept;
 void pectin_scanout_console_stop(void (*release)(uint32_t) noexcept) noexcept;
-uint32_t pectin_scanout_matrix(uint64_t location, const tint::Matrix *matrix) noexcept;
-uint32_t pectin_scanout_filter(tint::Filter *filter) noexcept;
-bool pectin_scanout_contrast(uint32_t bits, uint32_t *out) noexcept;
+tint::Request pectin_scanout_matrix(uint64_t location, const void *data, uint32_t bytes, tint::Matrix *out) noexcept;
+tint::Request pectin_scanout_filter(const void *data, uint32_t bytes, tint::Matrix *out) noexcept;
+bool pectin_scanout_contrast(const void *data, uint32_t bytes, uint32_t *out) noexcept;
 void pectin_scanout_light(const tint::Colors *colors, tint::Light *out) noexcept;
 bool pectin_scanout_give_matrix(
     tint::Displays *displays, uint32_t which, uint32_t source, const tint::Matrix *matrix,

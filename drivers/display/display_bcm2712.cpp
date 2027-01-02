@@ -1619,8 +1619,8 @@ static void submit_cursor(MfbUcState &client, const cursor::Update &update) noex
         const auto change = d.pointer.refresh(update, image);
         if (change != cursor::Snapshot::unchanged)
             commit_planes_locked(d, change == cursor::Snapshot::bitmap);
-    } else if (d.pointer.rect.width) {
-        d.pointer.rect = {};
+    } else if (d.pointer.shape.rect.width) {
+        d.pointer.shape.rect = {};
         commit_planes_locked(d);
     }
     kpi_IOLockUnlock(d.fb_lock);
@@ -1893,7 +1893,7 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
         case 84u: {  /* SetContrast */
             uint32_t level = 0u;
             ret = kIOReturnBadArgument;
-            if (tint::read_contrast(args->structureInput, args->structureInputSize, level)) {
+            if (pectin_scanout_contrast(args->structureInput, args->structureInputSize, &level)) {
                 set_tint(d, self, tint::Displays::contrast, nullptr, level);
                 ret = kIOReturnSuccess;
             }
@@ -2033,12 +2033,12 @@ IOReturn mfb_uc_externalMethod(void *self, uint32_t selector, IOExternalMethodAr
             break;
         }
         case 55u:    /* SetMatrix(place), nine 32.32 numbers */
-        case 69u: {  /* SwapSetColorMatrix, tint::Filter */
-            tint::Matrix matrix;
+        case 69u: {  /* SwapSetColorMatrix */
+            tint::Matrix matrix{};
             const auto request = selector == 69u
-                ? tint::read_filter(args->structureInput, args->structureInputSize, matrix)
+                ? pectin_scanout_filter(args->structureInput, args->structureInputSize, &matrix)
                 : args->scalarInput && args->scalarInputCount == 1u
-                ? tint::read(args->scalarInput[0], args->structureInput, args->structureInputSize, matrix)
+                ? pectin_scanout_matrix(args->scalarInput[0], args->structureInput, args->structureInputSize, &matrix)
                 : tint::Request::bad;
             ret = request == tint::Request::bad ? kIOReturnBadArgument : kIOReturnSuccess;
             if (request == tint::Request::set) {
@@ -3151,15 +3151,15 @@ void scanout_release(uintptr_t owner) noexcept {
     out.height = native ? d.fb.height : d.scan_layout.height;
     out.pitch = native ? d.fb.stride : d.scan_layout.pitch;
     out.flip = static_cast<uint32_t>(d.scan_stats.armed);
-    const auto &c = d.pointer.rect;
+    const auto &c = d.pointer.shape.rect;
     const bool shown = d.cursor_memory.valid() && c.width > 0 && c.height > 0;
     out.cursor = shown ? d.cursor_memory.phys + d.cursor_storage.current * cursor::bank_bytes : 0u;
     out.cursor_x = c.x;
     out.cursor_y = c.y;
     // The bitmap's size: the display controller may show it scaled to c.
-    out.cursor_w = uint32_t(d.pointer.width);
-    out.cursor_h = uint32_t(d.pointer.height);
-    out.cursor_pitch = cursor::row_bytes(uint32_t(d.pointer.width));
+    out.cursor_w = uint32_t(d.pointer.shape.width);
+    out.cursor_h = uint32_t(d.pointer.shape.height);
+    out.cursor_pitch = cursor::row_bytes(uint32_t(d.pointer.shape.width));
     out.swap = __atomic_load_n(&g_desktop_swap, __ATOMIC_ACQUIRE);
     kpi_IOLockUnlock(d.fb_lock);
     return true;

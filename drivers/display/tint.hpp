@@ -14,56 +14,7 @@ struct Matrix {
     int64_t m[9];
 
     static constexpr Matrix identity() noexcept { return {{one, 0, 0, 0, one, 0, 0, 0, one}}; }
-
-    constexpr bool operator==(const Matrix &other) const noexcept {
-        for (unsigned i = 0; i < 9; ++i)
-            if (m[i] != other.m[i]) return false;
-        return true;
-    }
 };
-
-// 26B131 names this place in the color pipeline for the matrix of the whole display.
-inline constexpr uint64_t location = 9;
-
-enum class Request { bad, zero, set };
-
-// IOMobileFramebufferSetMatrix, which carries Night Shift.
-inline Request read(uint64_t where, const void *data, uint32_t bytes, Matrix &out) noexcept {
-    if (where != location || !data || bytes != sizeof(out.m)) return Request::bad;
-    Matrix next;
-    __builtin_memcpy(next.m, data, sizeof(next.m));
-    const auto request = Request(pectin_scanout_matrix(where, &next));
-    if (request != Request::set) return request;
-    out = next;
-    return Request::set;
-}
-
-// IOMobileFramebufferSwapSetColorMatrix, which carries the Color Filters.
-struct Filter {
-    uint8_t none, unused[7];               // 1: no matrix
-    int64_t before[3];                     // added to the colors before and after the matrix, always zero in 26B131
-    int64_t m[9];
-    int64_t behind[3];
-    uint32_t where, option;                // 2 is the only location that 26B131 names
-};
-static_assert(sizeof(Filter) == 0x88 && __builtin_offsetof(Filter, m) == 0x20 && __builtin_offsetof(Filter, where) == 0x80);
-
-inline Request read_filter(const void *data, uint32_t bytes, Matrix &out) noexcept {
-    Filter filter;
-    if (!data || bytes != sizeof(filter)) return Request::bad;
-    __builtin_memcpy(&filter, data, sizeof(filter));
-    const auto request = Request(pectin_scanout_filter(&filter));
-    if (request == Request::set) __builtin_memcpy(out.m, filter.m, sizeof(out.m));
-    return request;
-}
-
-// IOMobileFramebufferSetContrast: a float from 0 to 1, here 16.16. The kernel has no floating point.
-inline bool read_contrast(const void *data, uint32_t bytes, uint32_t &out) noexcept {
-    uint32_t bits;
-    if (!data || bytes != sizeof(bits)) return false;
-    __builtin_memcpy(&bits, data, sizeof(bits));
-    return pectin_scanout_contrast(bits, &out);
-}
 
 // Everything that changes the picture of one display. Contrast and inversion work on the sRGB signal and come first.
 struct Colors {
@@ -141,7 +92,7 @@ struct Again {
     bool drawing = false;
     uint32_t swapped = 0;   // another surface's swap came meanwhile and is carried out afterwards
 
-    void begin(bool again) noexcept { *this = {again, 0}; }
+    constexpr void begin(bool again) noexcept { *this = {again, 0}; }
     // state 1: the driver is still at it. A swap now would write to the same buffer.
     bool waits(uint32_t state, uint64_t age_us) const noexcept {
         return pectin_scanout_waits(this, state, age_us);
@@ -150,7 +101,7 @@ struct Again {
     uint32_t end() noexcept { return pectin_scanout_end(this); }
 };
 
-static_assert(sizeof(Matrix) == 72 && alignof(Matrix) == 8 && alignof(Filter) == 8);
+static_assert(sizeof(Matrix) == 72 && alignof(Matrix) == 8);
 static_assert(sizeof(Colors) == 80 && alignof(Colors) == 8);
 static_assert(offsetof(Colors, contrast) == 72 && offsetof(Colors, inverted) == 76);
 static_assert(sizeof(Light) == 44 && alignof(Light) == 4);
@@ -160,5 +111,12 @@ static_assert(offsetof(DisplayTint, client) == 144 && offsetof(DisplayTint, colo
 static_assert(offsetof(DisplayTint, id) == 232 && offsetof(DisplayTint, since) == 248);
 static_assert(sizeof(Displays) == 520 && offsetof(Displays, issued) == 512);
 static_assert(sizeof(Again) == 8 && offsetof(Again, swapped) == 4);
+static_assert([] {
+    Again state{false, 5};
+    state.begin(true);
+    if (!state.drawing || state.swapped) return false;
+    state.begin(false);
+    return !state.drawing && !state.swapped;
+}());
 
 } // namespace pectin::display::tint

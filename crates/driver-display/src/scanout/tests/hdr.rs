@@ -11,7 +11,7 @@ const WARM: [[f64; 3]; 3] = [
     [-0.0138, 0.4278, 0.0033],
     [-0.0178, -0.0574, 0.1696],
 ];
-const UNTINTED: Light = Light {
+pub(super) const UNTINTED: Light = Light {
     m: [65536, 0, 0, 0, 65536, 0, 0, 0, 65536],
     contrast: 0,
     inverted: false,
@@ -66,6 +66,122 @@ fn near(actual: f64, expected: f64, tolerance: f64) {
 
 fn rgb(pixel: u32) -> [f64; 3] {
     [16, 8, 0].map(|shift| f64::from((pixel >> shift) & 255u32))
+}
+
+// The native color_buffers workload at 2b661174. Build the wire records
+// independently of the structs that the driver reads.
+#[test]
+fn color_buffers() {
+    use crate::scanout_ffi::ColorInput;
+    use Request::{Bad, Set, Zero};
+
+    fn write_matrix(bytes: &mut [u8], matrix: Matrix) {
+        for (i, word) in matrix.m.into_iter().enumerate() {
+            bytes[8 * i..8 * i + 8].copy_from_slice(&word.to_le_bytes());
+        }
+    }
+
+    let one = Matrix::IDENTITY;
+    let mut out = one;
+    let mut sent = [0; 144];
+    assert!(matches!(
+        ColorInput::fixture(Some(&sent), 72).matrix(9, &mut out),
+        Zero
+    ));
+    assert_eq!(out.m, one.m);
+    let warm = fixed(WARM);
+    write_matrix(&mut sent, warm);
+    for bytes in [0, 36, 71, 73, 144] {
+        assert!(matches!(
+            ColorInput::fixture(Some(&sent), bytes).matrix(9, &mut out),
+            Bad
+        ));
+    }
+    assert!(matches!(
+        ColorInput::fixture(Some(&sent), 72).matrix(8, &mut out),
+        Bad
+    ));
+    assert!(matches!(
+        ColorInput::fixture(None, 72).matrix(9, &mut out),
+        Bad
+    ));
+    assert_eq!(out.m, one.m);
+    assert!(matches!(
+        ColorInput::fixture(Some(&sent), 72).matrix(9, &mut out),
+        Set
+    ));
+    assert_eq!(out.m, warm.m);
+    assert!(out.m[3] < 0);
+    const LIMIT: i64 = 16 << 32;
+    for far in [i64::MAX, i64::MIN, LIMIT + 1, -LIMIT - 1] {
+        let mut bad = [0; 72];
+        bad[..8].copy_from_slice(&far.to_le_bytes());
+        assert!(matches!(
+            ColorInput::fixture(Some(&bad), 72).matrix(9, &mut out),
+            Bad
+        ));
+        assert_eq!(out.m, warm.m);
+    }
+    write_matrix(&mut sent, one);
+    assert!(matches!(
+        ColorInput::fixture(Some(&sent), 72).matrix(9, &mut out),
+        Set
+    ));
+    assert_eq!(out.m, one.m);
+    assert!(!tint(out, 0, false).on);
+
+    let grayscale = fixed([[0.3, 0.59, 0.11]; 3]);
+    let mut wire = [0; 0x88];
+    write_matrix(&mut wire[0x20..], grayscale);
+    wire[0x80] = 2;
+    assert_eq!(&wire[0x20..0x28], &grayscale.m[0].to_le_bytes());
+    assert_eq!(wire[0x80], 2);
+    assert!(matches!(
+        ColorInput::fixture(Some(&wire), 0x88).filter(&mut out),
+        Set
+    ));
+    assert_eq!(out.m, grayscale.m);
+    assert!(matches!(
+        ColorInput::fixture(None, 0x88).filter(&mut out),
+        Bad
+    ));
+    assert!(matches!(
+        ColorInput::fixture(Some(&wire), 0x87).filter(&mut out),
+        Bad
+    ));
+    let mut refused = |change: fn(&mut [u8; 0x88])| {
+        let mut bad = wire;
+        change(&mut bad);
+        assert!(matches!(
+            ColorInput::fixture(Some(&bad), 0x88).filter(&mut out),
+            Bad
+        ));
+        assert_eq!(out.m, grayscale.m);
+    };
+    refused(|f| f[0x80] = 9);
+    refused(|f| f[0x84] = 1);
+    refused(|f| f[0x18] = 1);
+    refused(|f| f[0x68] = 1);
+    refused(|f| f[0x40..0x48].copy_from_slice(&(LIMIT + 1).to_le_bytes()));
+    let mut off = [0; 0x88];
+    off[0] = 1;
+    off[0x80] = 2;
+    assert!(matches!(
+        ColorInput::fixture(Some(&off), 0x88).filter(&mut out),
+        Set
+    ));
+    assert_eq!(out.m, one.m);
+
+    let mut level = 7;
+    for bad in [-0.5, 1.0001, f32::INFINITY, f32::NAN, -f32::NAN] {
+        assert!(!ColorInput::fixture(Some(&bad.to_le_bytes()), 4).contrast(&mut level));
+        assert_eq!(level, 7);
+    }
+    let mut half = [0; 8];
+    half[..4].copy_from_slice(&0.5f32.to_le_bytes());
+    assert!(!ColorInput::fixture(Some(&half), 3).contrast(&mut level));
+    assert!(!ColorInput::fixture(Some(&half), 8).contrast(&mut level));
+    assert!(!ColorInput::fixture(None, 4).contrast(&mut level));
 }
 
 #[test]
@@ -300,6 +416,9 @@ fn hdr_infoframe() {
 
 #[test]
 fn cursor_upload() {
+    use crate::scanout::{CursorShape, Rect};
+    use crate::scanout_ffi::upload_to_array;
+
     let pixel = 0xffff_ffff;
     assert_eq!(cursor_pixel(pixel, 0, &UNTINTED), pixel);
     let shown = cursor_pixel(pixel, 200, &UNTINTED);
@@ -308,4 +427,23 @@ fn cursor_upload() {
     let mut half = Matrix::IDENTITY;
     half.m[8] /= 2;
     assert_eq!(cursor_pixel(pixel, 0, &tint(half, 0, false)), 0xffff_ffbc);
+    let cursor = CursorShape {
+        width: 1,
+        height: 1,
+        rect: Rect {
+            width: 1,
+            height: 1,
+            ..Rect::default()
+        },
+    };
+    let mut shadow = [0; 128 * 128];
+    shadow[0] = pixel;
+    let mut bank = [0; 128 * 128];
+    upload_to_array(&cursor, &shadow, &mut bank, 0, &UNTINTED);
+    assert_eq!(bank[0], 0xffff_ffff);
+    upload_to_array(&cursor, &shadow, &mut bank, 200, &UNTINTED);
+    // The 200-nit white falls in the PQ table interval centered at 196 nits.
+    assert_eq!(bank[0], 0xff93_9393);
+    upload_to_array(&cursor, &shadow, &mut bank, 0, &tint(half, 0, false));
+    assert_eq!(bank[0], 0xffff_ffbc);
 }

@@ -1,242 +1,14 @@
-// Native display ABI, wire records, pixel mappings, counters and callbacks.
+// Native framebuffer mappings, counters and callbacks.
 // The portable scanout cases live in crates/driver-display/src/scanout/tests.
 #include "software_frame.hpp"
-#include "cursor.hpp"
-#include "hvs_plane.hpp"
 #include "swap.hpp"
 #include "display_bcm2712.hpp"
 #include <cassert>
-#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
 
 using namespace pectin::display::scanout;
-
-static void underscan() {
-    using namespace pectin::display;
-    // Pass the centered inset through both the rectangle and plane interfaces.
-    const auto small = hvs::inset({96, 54, 1728, 972}, 1920, 1080);
-    assert(small.width == 1728);
-
-    const uint32_t base[] = {0x490cc007u, 0, 0xfff0u, (1079u << 16) | 1919u, 0, 0x1000801, 0xabc00000, 7680};
-    const hvs::Desktop native(base, {}, 1920, 1080, 0, 0x6c0, small);
-    assert(native.size == 18 && native.words[1] == (54u << 16 | 96));
-    assert(native.words[3] == (971u << 16 | 1727) && native.words[4] == base[3] && native.words[8] == 7680);
-}
-
-static void cursor_plane() {
-    using namespace pectin::display::cursor;
-    static_assert(banks * bank_bytes == 192 * 1024);
-    uint32_t record[0x6e0 / 4]{};
-    // The surface and rectangle arrays of a swap record end at the update mask.
-    static_assert(0x9c + 4 * (layer + 1) == 0xac && 0x10c + 16 * (layer + 1) == 0x14c);
-    record[0x14c / 4] = mask;
-    record[0xa8 / 4] = 37;
-    record[0xdc / 4] = 1;
-    record[0xe4 / 4] = 4;
-    record[0xe8 / 4] = 2;
-    record[0x13c / 4] = uint32_t(-2);
-    record[0x140 / 4] = 7;
-    record[0x144 / 4] = 4;
-    record[0x148 / 4] = 2;
-    const auto frame = Update::read(record);
-    assert(frame.surface == 37 && frame.destination.x == -2);
-    record[0x150 / 4] = mask;
-    assert(!Update::read(record).surface);
-
-    uint32_t raw[12] = {99, 0, 0, 0x80665544, 0xff446688, 0, 99, 0, 4, 5, 0xff000006, 0};
-    Image src{reinterpret_cast<uint8_t *>(raw), 5, 2, 24, sizeof(raw)};
-    constexpr uint32_t bgra = 0x42475241;
-    assert(frame.accepts(src, bgra) && !frame.accepts(src, 0));
-    static uint32_t pixels[bank_bytes / sizeof(uint32_t)]{};
-    uint32_t shadow[source_side * source_side]{};
-    Snapshot cache{shadow};
-    assert(cache.refresh(frame, src) == Snapshot::bitmap);
-    assert(cache.refresh(frame, src) == Snapshot::unchanged);
-    auto move = frame;
-    move.destination.x += 8;
-    assert(cache.refresh(move, src) == Snapshot::geometry);
-    cache.upload(pixels, 0);
-    assert(!pixels[0] && !pixels[1] && pixels[2] == 0x80332b22 && pixels[16+3] == 0xff000006);
-    raw[3] = 0xff000007; // same surface, new frame
-    assert(cache.refresh(move, src) == Snapshot::bitmap);
-    cache.upload(pixels, 0);
-    assert(pixels[2] == 0xff000007);
-    src.bytes = 43;
-    assert(!frame.accepts(src, bgra));
-    src.bytes = sizeof(raw);
-    src.pitch = 16;
-    assert(!frame.accepts(src, bgra));
-    const auto place = [](Rect r) {
-        return Plane({nullptr, r, r.width, r.height}, 10, 8, 0, 0x490cc007, 0, 0x690);
-    };
-    const auto pos = place(frame.destination);
-    assert(pos.size == 9 && pos.words[0] == 0x4900c007);
-    assert(pos.words[6] == 8 && pos.words[1] == (7u << 16) && pos.words[3] == 1);
-    for (int n : {64, 65, 128}) {
-        Update size{37, {0, 0, n, n}, {0, 0, n, n}};
-        Image all{reinterpret_cast<uint8_t *>(pixels), 128, 128, 512, source_bytes};
-        assert(size.accepts(all, bgra));
-        const auto end = (n-1) * 128 + n-1;
-        pixels[end] = 0xff3377aa;
-        assert(cache.refresh(size, all) == Snapshot::bitmap);
-        pixels[end] = 0;
-        cache.upload(pixels, 0);
-        assert(pixels[(n-1) * (row_bytes(n)/4) + n-1] == 0xff3377aa);
-    }
-    // Same 128px surface on a 1080p output with multiple logical modes.
-    uint32_t pattern[128 * 128]{};
-    for (unsigned y = 0; y < 128; ++y) for (unsigned x = 0; x < 128; ++x)
-        pattern[y * 128 + x] = 0xff000000u | (2 * y << 8) | (2 * x);
-    Image full{reinterpret_cast<uint8_t *>(pattern), 128, 128, 512, sizeof(pattern)};
-    Update oversized{37, {0, 0, 129, 128}, {0, 0, 128, 128}};
-    Image large{reinterpret_cast<uint8_t *>(pixels), 129, 128, 576, bank_bytes};
-    assert(!oversized.accepts(large, bgra));
-    bool first = true;
-    for (int n : {128, 192, 230, 256, 512, 64, 128}) {
-        Update size{37, {0, 0, 128, 128}, {-3, -7, n, n}};
-        assert(size.accepts(full, bgra));
-        const auto change = cache.refresh(size, full);
-        assert(change == (first ? Snapshot::bitmap : Snapshot::geometry));
-        if (first) cache.upload(pixels, 0);
-        first = false;
-        for (unsigned i = 0; i < 128 * 128; ++i) assert(pixels[i] == pattern[i]);
-        size.destination.x = 50;
-        assert(cache.refresh(size, full) == Snapshot::geometry);
-        assert(cache.refresh(size, full) == Snapshot::unchanged);
-        size.destination.width = 513;
-        assert(!size.accepts(full, bgra));
-        size.destination = {0, 0, 128, 513};
-        assert(!size.accepts(full, bgra));
-    }
-    puts("PASS native cursor swaps, alpha, image reuse, storage bounds and clipping");
-}
-
-static void receipts() {
-    using pectin::display::SwapReceipts;
-    SwapReceipts client{};
-    constexpr uint64_t poll = 0x80000001ULL;
-    assert(!client.ready(0, 1) && !client.ready(0, poll));
-    assert(client.begin() == 1 && !client.begin());
-    assert(!client.claim(0) && !client.claim(2) && !client.claim(0x100000001ULL));
-    assert(client.claim(1));
-    client.complete(1);
-    assert(client.ready(1, 1) && !client.ready(0x100000001ULL, poll));
-    assert(!client.ready(1, 0x100000001ULL));
-    assert(!client.claim(1));
-    assert(client.begin() == 2 && !client.claim(1) && client.claim(2)); // cancel
-    assert(!client.ready(2, poll) && client.ready(1, poll));
-    assert(client.begin() == 3 && client.claim(3));
-    client.complete(3);
-    assert(!client.ready(1, 1) && client.ready(1, 0x80000000ULL));
-    for (unsigned i = 4; i <= 18; ++i) {
-        assert(client.begin() == i);
-        client.cancel_all();
-        assert(!client.ready(i, poll));
-    }
-    assert(client.ready(3, poll) && !client.ready(1, poll));
-    assert(client.begin() == 19);
-    assert(!client.ready(3, poll) && client.ready(3, 1));
-}
-
-static void awaited_swaps() {
-    uint32_t swapped = 1;
-    // Each display's swap is remembered, and carried out for that display only.
-    pectin::display::AwaitedSwaps two{};
-    const auto one = two.open(3), other = two.open(4), mirrored = two.open(5);
-    assert(!two.displays(3) && two.defer(3) && two.defer(4, 1) && two.defer(5) && two.defer(5, 1));
-    assert(two.displays(3) == 1 && two.displays(4) == 2 && two.displays(5) == 3 && !two.displays(9));
-    const auto newer = two.open(3);
-    assert(two.displays(3) == 1 && !two.waiting(newer));   // the oldest picture is drawn first
-    assert(two.close(one, swapped) && swapped == 1 && !two.displays(3));
-    assert(two.close(other, swapped) && swapped == 2);
-    assert(two.close(mirrored, swapped) && swapped == 3);
-    assert(two.close(newer, swapped) && !swapped);
-}
-
-// The native adapter still copies the three IOMobileFramebuffer payloads and
-// writes the cursor through a volatile mapping. Rust tests the color arithmetic.
-static void color_buffers() {
-    using namespace pectin::display;
-    using namespace pectin::display::tint;
-    const Matrix one = Matrix::identity();
-    Matrix out = one;
-    int64_t sent[9]{};
-    assert(read(9, sent, sizeof(sent), out) == Request::zero && out == one);
-    constexpr double warm[] = {0.6756, 0.2876, 0.0368, -0.0138, 0.4278, 0.0033, -0.0178, -0.0574, 0.1696};
-    for (unsigned i = 0; i < 9; ++i) sent[i] = static_cast<int64_t>(warm[i] * 4294967296.0);
-    for (uint32_t bytes : {0u, 36u, 71u, 73u, 144u}) assert(read(9, sent, bytes, out) == Request::bad);
-    assert(read(8, sent, sizeof(sent), out) == Request::bad && read(9, nullptr, sizeof(sent), out) == Request::bad);
-    assert(out == one);
-    assert(read(9, sent, sizeof(sent), out) == Request::set && !std::memcmp(out.m, sent, sizeof(sent)) && out.m[3] < 0);
-    constexpr int64_t largest = int64_t{16} << 32;
-    for (int64_t far : {INT64_MAX, INT64_MIN, largest + 1, -largest - 1}) {
-        int64_t bad[9]{far};
-        assert(read(9, bad, sizeof(bad), out) == Request::bad && !std::memcmp(out.m, sent, sizeof(sent)));
-    }
-    assert(read(9, one.m, sizeof(one.m), out) == Request::set && out == one && !Light(out).on);
-
-    constexpr double gray[] = {0.3, 0.59, 0.11};
-    Matrix grayscale;
-    for (unsigned i = 0; i < 9; ++i) grayscale.m[i] = static_cast<int64_t>(gray[i % 3] * 4294967296.0);
-    Filter filter{};
-    std::memcpy(filter.m, grayscale.m, sizeof(filter.m));
-    filter.where = 2;
-    uint8_t wire[0x88];
-    std::memcpy(wire, &filter, sizeof(wire));
-    int64_t first;
-    std::memcpy(&first, wire + 0x20, sizeof(first));
-    assert(first == grayscale.m[0] && wire[0x80] == 2);
-    assert(read_filter(wire, sizeof(wire), out) == Request::set && out == grayscale);
-    assert(read_filter(nullptr, sizeof(filter), out) == Request::bad && read_filter(&filter, 0x87, out) == Request::bad);
-    const auto refused = [&](auto change) {
-        Filter bad = filter;
-        change(bad);
-        assert(read_filter(&bad, sizeof(bad), out) == Request::bad && out == grayscale);
-    };
-    refused([](Filter &f) { f.where = 9; });
-    refused([](Filter &f) { f.option = 1; });
-    refused([](Filter &f) { f.before[2] = 1; });
-    refused([](Filter &f) { f.behind[0] = 1; });
-    refused([](Filter &f) { f.m[4] = largest + 1; });
-    Filter off{};
-    off.none = 1;
-    off.where = 2;
-    assert(read_filter(&off, sizeof(off), out) == Request::set && out == one);
-
-    uint32_t level = 7;
-    for (float bad : {-0.5f, 1.0001f, float(INFINITY), float(NAN), -float(NAN)})
-        assert(!read_contrast(&bad, sizeof(bad), level) && level == 7);
-    float half = 0.5f;
-    assert(!read_contrast(&half, 3, level) && !read_contrast(&half, 8, level) && !read_contrast(nullptr, 4, level));
-
-    uint32_t pixel = 0xffffffff, shown = 0;
-    cursor::Snapshot pointer{&pixel, {0, 0, 1, 1}, 1, 1};
-    pointer.upload(&shown, 0);
-    assert(shown == 0xffffffff);
-    pointer.upload(&shown, 200);
-    // The 200-nit white falls in the PQ table interval centered at 196 nits.
-    assert(shown == 0xff939393);
-    Matrix blue = one;
-    blue.m[8] /= 2;
-    pointer.upload(&shown, 0, Light(blue));
-    assert(shown == 0xffffffbc);
-}
-
-static void pending_redraw_swap() {
-    using pectin::display::tint::Again;
-    // C++ initializes the state before Rust records and returns a pending swap.
-    Again again;
-    again.begin(true);
-    assert(again.drawing && again.waits(1, 0));
-    again.swap(4, 3);
-    again.swap(5, 3);
-    assert(again.end() == 5 && !again.drawing && again.end() == 0);
-    again.begin(false);
-    assert(!again.drawing && !again.waits(1, 0) && again.end() == 0);
-    puts("PASS pending swap while redrawing a picture");
-}
 
 static void conversion_history() {
     pectin::display::ConversionHistory history{};
@@ -386,17 +158,11 @@ static void observations() {
 }
 
 int main() {
-    underscan();
-    cursor_plane();
     redraw_gives_way();
     swap_timing();
     software_frame();
     observations();
     conversion_history();
-    color_buffers();
-    pending_redraw_swap();
-    receipts();
-    awaited_swaps();
     Framebuffer<16> framebuffer;
     const Canvas target{framebuffer.bytes, 5, 2, 32};
     target.clear(0xcc112233);

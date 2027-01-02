@@ -110,7 +110,8 @@ fn display_scaling() {
 
 #[test]
 fn underscan() {
-    let small = rect(96, 54, 1728, 972);
+    let small = rect(96, 54, 1728, 972).inset(1920, 1080);
+    assert_eq!(small.width, 1728);
     for area in [
         rect(0, 0, 1920, 1080),
         rect(0, 0, 1728, 972),
@@ -198,6 +199,66 @@ fn cursor_scaling() {
 
 #[test]
 fn cursor_plane() {
+    use super::super::{Cursor, CursorPixels, CursorShape, row_bytes};
+    use super::hdr::UNTINTED;
+    use crate::scanout_ffi::upload_to_array;
+
+    // The native swap record and upload cases at 2b661174. The update mask
+    // immediately follows the four destination rectangles.
+    let mut record = [0; 0x6e0 / 4];
+    record[0x14c / 4] = 8;
+    record[0xa8 / 4] = 37;
+    record[0xdc / 4] = 1;
+    record[0xe4 / 4] = 4;
+    record[0xe8 / 4] = 2;
+    record[0x13c / 4] = (-2i32) as u32;
+    record[0x140 / 4] = 7;
+    record[0x144 / 4] = 4;
+    record[0x148 / 4] = 2;
+    let frame = Cursor::read(record.first_chunk().unwrap());
+    assert_eq!((frame.surface, frame.destination.x), (37, -2));
+    record[0x150 / 4] = 8;
+    assert_eq!(Cursor::read(record.first_chunk().unwrap()).surface, 0);
+
+    let mut raw = [
+        99,
+        0,
+        0,
+        0x8066_5544,
+        0xff44_6688,
+        0,
+        99,
+        0,
+        4,
+        5,
+        0xff00_0006,
+        0,
+    ];
+    let source = raster(5, 2, 24);
+    let bgra = 0x4247_5241;
+    assert!(frame.accepts(source, 48, bgra) && !frame.accepts(source, 48, 0));
+    let mut pixels = [0; 128 * 128];
+    let mut shadow = [0; 128 * 128];
+    let mut cache = CursorShape::default();
+    let refresh =
+        |cache: &mut CursorShape, shadow: &mut CursorPixels, update: &Cursor, data: &[u32]| {
+            cache.refresh(shadow, update, 24, |offset| data[offset as usize / 4])
+        };
+    assert_eq!(refresh(&mut cache, &mut shadow, &frame, &raw), 2);
+    assert_eq!(refresh(&mut cache, &mut shadow, &frame, &raw), 0);
+    let mut moved = frame;
+    moved.destination.x += 8;
+    assert_eq!(refresh(&mut cache, &mut shadow, &moved, &raw), 1);
+    upload_to_array(&cache, &shadow, &mut pixels, 0, &UNTINTED);
+    assert_eq!(&pixels[..3], &[0, 0, 0x8033_2b22]);
+    assert_eq!(pixels[16 + 3], 0xff00_0006);
+    raw[3] = 0xff00_0007;
+    assert_eq!(refresh(&mut cache, &mut shadow, &moved, &raw), 2);
+    upload_to_array(&cache, &shadow, &mut pixels, 0, &UNTINTED);
+    assert_eq!(pixels[2], 0xff00_0007);
+    assert!(!frame.accepts(source, 43, bgra));
+    assert!(!frame.accepts(raster(5, 2, 16), 48, bgra));
+
     let place = |area: Rect| {
         let mut plane = empty();
         let output = Output {
@@ -215,7 +276,7 @@ fn cursor_plane() {
         );
         plane
     };
-    let pos = place(rect(-2, 7, 4, 2));
+    let pos = place(frame.destination);
     assert_eq!((pos.size, pos.words[0]), (9, 0x4900_c007));
     assert_eq!((pos.words[6], pos.words[1], pos.words[3]), (8, 7 << 16, 1));
     let edge = place(rect(9, -1, 128, 128));
@@ -224,6 +285,62 @@ fn cursor_plane() {
     assert_eq!(place(rect(i32::MIN, 0, 128, 128)).size, 0);
     assert_eq!(place(rect(0, i32::MAX, 128, 128)).size, 0);
     assert_eq!(place(Rect::default()).size, 0);
+
+    let full = raster(128, 128, 512);
+    for n in [64, 65, 128] {
+        let size = Cursor {
+            surface: 37,
+            source: rect(0, 0, n, n),
+            destination: rect(0, 0, n, n),
+        };
+        assert!(size.accepts(full, 65536, bgra));
+        let last = n as usize - 1;
+        let end = last * 128 + last;
+        pixels[end] = 0xff33_77aa;
+        assert_eq!(
+            cache.refresh(&mut shadow, &size, 512, |off| pixels[off as usize / 4]),
+            2
+        );
+        pixels[end] = 0;
+        upload_to_array(&cache, &shadow, &mut pixels, 0, &UNTINTED);
+        assert_eq!(
+            pixels[last * (row_bytes(n as u32) / 4) as usize + last],
+            0xff33_77aa
+        );
+    }
+    let pattern: CursorPixels = core::array::from_fn(|i| {
+        let x = (i % 128) as u32;
+        let y = (i / 128) as u32;
+        0xff00_0000 | ((2 * y) << 8) | (2 * x)
+    });
+    let oversized = Cursor {
+        surface: 37,
+        source: rect(0, 0, 129, 128),
+        destination: rect(0, 0, 128, 128),
+    };
+    assert!(!oversized.accepts(raster(129, 128, 576), 65536, bgra));
+    let read = |off: u64| pattern[off as usize / 4];
+    for (i, n) in [128, 192, 230, 256, 512, 64, 128].into_iter().enumerate() {
+        let mut size = Cursor {
+            surface: 37,
+            source: rect(0, 0, 128, 128),
+            destination: rect(-3, -7, n, n),
+        };
+        assert!(size.accepts(full, 65536, bgra));
+        let change = cache.refresh(&mut shadow, &size, 512, read);
+        assert_eq!(change, if i == 0 { 2 } else { 1 });
+        if i == 0 {
+            upload_to_array(&cache, &shadow, &mut pixels, 0, &UNTINTED);
+        }
+        assert_eq!(pixels, pattern);
+        size.destination.x = 50;
+        assert_eq!(cache.refresh(&mut shadow, &size, 512, read), 1);
+        assert_eq!(cache.refresh(&mut shadow, &size, 512, read), 0);
+        size.destination.width = 513;
+        assert!(!size.accepts(full, 65536, bgra));
+        size.destination = rect(0, 0, 128, 513);
+        assert!(!size.accepts(full, 65536, bgra));
+    }
 
     for a in 0..3 {
         for b in 0..3 {

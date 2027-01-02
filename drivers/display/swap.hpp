@@ -100,7 +100,7 @@ struct SwapReceipts {
         return pectin_scanout_claim(this, ticket);
     }
 
-    void cancel_all() noexcept { open = false; }
+    constexpr void cancel_all() noexcept { open = false; }
 
     // The client may begin another swap while this one is being presented.
     void complete(uint32_t ticket) noexcept {
@@ -163,6 +163,11 @@ struct SurfaceDisplays {
 };
 
 static_assert(sizeof(SwapReceipts) == 12 && alignof(SwapReceipts) == 4 && offsetof(SwapReceipts, open) == 10);
+static_assert([] {
+    SwapReceipts swaps{4, 3, 1, true};
+    swaps.cancel_all();
+    return !swaps.open && swaps.issued == 4 && swaps.accepted == 3 && swaps.history == 1;
+}());
 static_assert(sizeof(AwaitedSwaps) == 104 && alignof(AwaitedSwaps) == 4 && offsetof(AwaitedSwaps, count) == 96);
 static_assert(sizeof(SurfaceDisplays) == 260 && alignof(SurfaceDisplays) == 4 && offsetof(SurfaceDisplays, clock) == 256);
 

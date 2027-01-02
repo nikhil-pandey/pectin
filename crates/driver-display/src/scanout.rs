@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Display policy for the two BCM2712 ports. C++ owns the IOSurface mappings,
-//! volatile writes, presentation locks and the lifetime of the active list.
+//! presentation locks and the lifetime of the active list.
 
 #![forbid(unsafe_code)]
 
@@ -705,11 +705,80 @@ pub fn cursor_pixel(pixel: u32, white: u32, tint: &Light) -> u32 {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub struct Cursor {
     surface: u32,
     source: Rect,
     destination: Rect,
+}
+
+// The shadow always has the full source stride. An upload packs each
+// visible row to a 64-byte boundary in one of three 64 KiB DMA banks.
+const CURSOR_SIDE: usize = 128;
+pub type CursorPixels = [u32; CURSOR_SIDE * CURSOR_SIDE];
+
+#[repr(C)]
+#[derive(Default)]
+pub struct CursorShape {
+    pub rect: Rect,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl CursorShape {
+    // A surface may acquire new pixels without changing its identifier.
+    // Read its validated source rectangle while the owner still maps it.
+    pub fn refresh(
+        &mut self,
+        shadow: &mut CursorPixels,
+        cursor: &Cursor,
+        pitch: u32,
+        mut read: impl FnMut(u64) -> u32,
+    ) -> u32 {
+        let previous = self.rect;
+        let (width, height) = (self.width, self.height);
+        self.width = cursor.source.width;
+        self.height = cursor.source.height;
+        self.rect = cursor.destination;
+        let mut changed = false;
+        let first = cursor.source.y as u64 * u64::from(pitch) + cursor.source.x as u64 * 4;
+        let rows = shadow
+            .as_chunks_mut::<CURSOR_SIDE>()
+            .0
+            .iter_mut()
+            .take(self.height as usize);
+        for (y, row) in rows.enumerate() {
+            let start = first + y as u64 * u64::from(pitch);
+            for (x, pixel) in row.iter_mut().take(self.width as usize).enumerate() {
+                let new = read(start + x as u64 * 4);
+                if *pixel != new {
+                    *pixel = new;
+                    changed = true;
+                }
+            }
+        }
+        cursor.change(previous, width, height, changed)
+    }
+
+    pub fn upload(
+        &self,
+        shadow: &CursorPixels,
+        white: u32,
+        tint: &Light,
+        mut store: impl FnMut(usize, u32),
+    ) {
+        let stride = (row_bytes(self.width as u32) / 4) as usize;
+        let rows = shadow
+            .as_chunks::<CURSOR_SIDE>()
+            .0
+            .iter()
+            .take(self.height as usize);
+        for (y, row) in rows.enumerate() {
+            for (x, &pixel) in row.iter().take(self.width as usize).enumerate() {
+                store(y * stride + x, cursor_pixel(pixel, white, tint));
+            }
+        }
+    }
 }
 
 impl Cursor {
@@ -940,6 +1009,14 @@ impl Awaited {
             .is_some_and(|p| p.displays != 0)
     }
 
+    pub fn close_into(&mut self, ticket: u32, displays: &mut u32) -> bool {
+        let Some(mask) = self.close(ticket) else {
+            return false;
+        };
+        *displays = mask;
+        true
+    }
+
     pub fn close(&mut self, ticket: u32) -> Option<u32> {
         let mut pictures = self.pictures.iter_mut().take(self.count as usize);
         let mut slot = pictures.find(|p| p.ticket == ticket)?;
@@ -1132,6 +1209,28 @@ impl Matrix {
         }
     }
 
+    // Decode one coefficient at a time. The 26B131 structure input can
+    // start at any byte alignment and cannot use the kernel's memcpy.
+    fn read(&mut self, words: &[[u8; 8]]) {
+        #[inline(never)]
+        fn coefficient(word: &[u8; 8]) -> i64 {
+            i64::from_le_bytes(*word)
+        }
+        for (slot, word) in self.m.iter_mut().zip(words) {
+            *slot = coefficient(word);
+        }
+    }
+
+    pub fn receive(bytes: &[u8; 72], out: &mut Self) -> Request {
+        let mut matrix = Self { m: [0; 9] };
+        matrix.read(bytes.as_chunks::<8>().0);
+        let request = matrix.request(9);
+        if matches!(request, Request::Set) {
+            out.assign(&matrix);
+        }
+        request
+    }
+
     // Compare and assign each coefficient in place. Building a separate
     // 72-byte result here would introduce a freestanding memory call.
     pub fn after(&self, first: &Self, out: &mut Self) -> bool {
@@ -1180,6 +1279,34 @@ pub struct ColorFilter {
 }
 
 impl ColorFilter {
+    pub fn receive(bytes: &[u8; 136], out: &mut Matrix) -> Request {
+        let words = bytes.as_chunks::<8>().0;
+        let end = bytes.as_chunks::<4>().0;
+        let mut filter = Self {
+            none: bytes[0],
+            unused: [0; 7],
+            before: [
+                i64::from_le_bytes(words[1]),
+                i64::from_le_bytes(words[2]),
+                i64::from_le_bytes(words[3]),
+            ],
+            matrix: Matrix { m: [0; 9] },
+            behind: [
+                i64::from_le_bytes(words[13]),
+                i64::from_le_bytes(words[14]),
+                i64::from_le_bytes(words[15]),
+            ],
+            location: u32::from_le_bytes(end[32]),
+            option: u32::from_le_bytes(end[33]),
+        };
+        filter.matrix.read(&words[4..13]);
+        let request = filter.request();
+        if matches!(request, Request::Set) {
+            out.assign(&filter.matrix);
+        }
+        request
+    }
+
     pub fn request(&mut self) -> Request {
         if self.location != 2 || self.option != 0 {
             return Request::Bad;

@@ -32,8 +32,12 @@ redraws and per-client color changes. They preserve the portable cases from `tes
 at `11621787`. The [Rust sampler](src/scanout.rs) replaces the HVS grids in `drivers/display/inverse_grid.hpp`
 and `drivers/display/sampling_grid.hpp` at that revision.
 
-The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks wire offsets, input lengths, null buffers,
-unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, atomic counters and wait callbacks.
+The [cursor cases](src/scanout/tests/planes.rs) and [color requests](src/scanout/tests/hdr.rs) from
+`tests/drivers/scanout_host_test.cpp` at `2b661174` check wire offsets, input lengths, null buffers, unchanged
+outputs on rejection, image reuse and volatile cursor uploads. The driver reads the shared IOSurface through a
+native callback. Rust compares it with the private 128-by-128 shadow and writes the selected DMA bank one word
+at a time. The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks framebuffer writes and atomic
+counters.
 
 The [redraw cases](src/scanout/tests.rs) from `tests/drivers/scanout_host_test.cpp` at `3a0fe65a` check the
 10 ms grace period, mirrored display selection, a six-wake redraw, client closure and interrupted sleep.

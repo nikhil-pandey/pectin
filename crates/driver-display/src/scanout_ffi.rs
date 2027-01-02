@@ -3,11 +3,11 @@
 //! locks. No mapping or shared state borrow survives a sleep or return.
 #![allow(
     unsafe_code,
-    reason = "C linkage, console requests and scoped IOSurface row access"
+    reason = "C linkage, console requests, IOSurface row access and cursor DMA stores"
 )]
 
 use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
-use crate::scanout::{self, *};
+use crate::scanout::{self, Request as TintRequest, *};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
@@ -40,6 +40,9 @@ const _: () = {
         Latch::Pending as u8 == 0 && Latch::Uncertain as u8 == 1 && Latch::Confirmed as u8 == 2
     );
     assert!(size_of::<Cursor>() == 36 && align_of::<Cursor>() == 4);
+    assert!(size_of::<CursorShape>() == 24 && align_of::<CursorShape>() == 4);
+    assert!(offset_of!(CursorShape, width) == 16 && offset_of!(CursorShape, height) == 20);
+    assert!(size_of::<CursorPixels>() == 65536);
     use ConversionEvent::*;
     assert!(size_of::<ConversionEvent>() == 4);
     assert!(Rejected as u32 == 0 && Copied as u32 == 1 && Failed as u32 == 2);
@@ -49,6 +52,12 @@ const _: () = {
     assert!(size_of::<Receipts>() == 12 && align_of::<Receipts>() == 4);
     assert!(size_of::<Awaited>() == 104 && align_of::<Awaited>() == 4);
     assert!(size_of::<SurfaceDisplays>() == 260 && align_of::<SurfaceDisplays>() == 4);
+    assert!(size_of::<TintRequest>() == 4 && align_of::<TintRequest>() == 4);
+    assert!(
+        TintRequest::Bad as u32 == 0
+            && TintRequest::Zero as u32 == 1
+            && TintRequest::Set as u32 == 2
+    );
     assert!(size_of::<Matrix>() == 72 && align_of::<Matrix>() == 8);
     assert!(size_of::<ColorFilter>() == 136 && align_of::<ColorFilter>() == 8);
     assert!(offset_of!(ColorFilter, matrix) == 32 && offset_of!(ColorFilter, location) == 128);
@@ -399,14 +408,6 @@ pub extern "C" fn pectin_scanout_row_bytes(width: u32) -> u32 {
 }
 
 /// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: Snapshot::upload retains the volatile store and lends only the tint.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_cursor_pixel(pixel: u32, white: u32, tint: &Light) -> u32 {
-    scanout::cursor_pixel(pixel, white, tint)
-}
-
-/// # Safety
 /// Supply the initialized first 0x154 bytes and a disjoint exclusive result.
 // SAFETY: Only the full 26B131 request path calls Update::read.
 #[unsafe(no_mangle)]
@@ -431,17 +432,73 @@ pub unsafe extern "C" fn pectin_scanout_accepts(
 }
 
 /// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: Snapshot::refresh lends the update and copies the prior geometry.
+/// Lend a distinct, private initialized shadow and geometry under fb_lock.
+/// The update must have passed accepts() for this pitch and live IOSurface.
+/// The callback reads a single aligned pixel at the given byte offset.
+// SAFETY: submit_cursor keeps the surface mapped and the lock held until return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_change(
+pub unsafe extern "C" fn pectin_scanout_cursor_refresh(
+    shape: &mut CursorShape,
+    shadow: &mut CursorPixels,
     cursor: &Cursor,
-    previous: Rect,
-    width: i32,
-    height: i32,
-    changed: bool,
+    pixels: *const u8,
+    pitch: u32,
+    read: unsafe extern "C" fn(*const u8, u64) -> u32,
 ) -> u32 {
-    cursor.change(previous, width, height, changed)
+    // SAFETY: Only offsets in the accepted rectangle reach the callback.
+    // The shared IOSurface is never borrowed or dereferenced by Rust.
+    shape.refresh(shadow, cursor, pitch, |offset| unsafe {
+        read(pixels, offset)
+    })
+}
+
+/// # Safety
+/// Supply a full, word-aligned cursor DMA bank available for writes, disjoint
+/// from the private shadow, geometry and tint for the duration of this call.
+unsafe fn upload_cursor(
+    shape: &CursorShape,
+    shadow: &CursorPixels,
+    bank: *mut u32,
+    white: u32,
+    tint: &Light,
+) {
+    if !(1..=128).contains(&shape.width) || !(1..=128).contains(&shape.height) {
+        return;
+    }
+    shape.upload(shadow, white, tint, |index, pixel| {
+        // SAFETY: At most 128 rows with an aligned stride of at most 128
+        // words fit this bank. The caller orders stores before publication.
+        unsafe { bank.add(index).write_volatile(pixel) }
+    });
+}
+
+/// # Safety
+/// Keep the initialized shadow, geometry and tint stable under fb_lock.
+/// Provide an aligned, disjoint 64 KiB cursor bank and publish it only after
+/// all stores complete.
+// SAFETY: upload_pointer passes the selected bank within cursor_memory.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_cursor_upload(
+    shape: &CursorShape,
+    shadow: &CursorPixels,
+    bank: *mut u32,
+    white: u32,
+    tint: &Light,
+) {
+    // SAFETY: The selected bank and cached shadow obey the contract above.
+    unsafe { upload_cursor(shape, shadow, bank, white, tint) }
+}
+
+#[cfg(test)]
+pub(crate) fn upload_to_array(
+    shape: &CursorShape,
+    shadow: &CursorPixels,
+    bank: &mut CursorPixels,
+    white: u32,
+    tint: &Light,
+) {
+    // SAFETY: The exclusive array has the same alignment and size as one bank.
+    unsafe { upload_cursor(shape, shadow, bank.as_mut_ptr(), white, tint) }
 }
 
 /// # Safety
@@ -560,19 +617,15 @@ pub unsafe extern "C" fn pectin_scanout_waiting(swaps: &Awaited, ticket: u32) ->
 }
 
 /// # Safety
-/// Supply exclusive initialized state and separate writable mask storage.
+/// Supply exclusive initialized state and a separate initialized output mask.
 // SAFETY: The caller holds the swap lock and provides an independent mask.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_scanout_close(
     swaps: &mut Awaited,
     ticket: u32,
-    displays: &mut MaybeUninit<u32>,
+    displays: &mut u32,
 ) -> bool {
-    let Some(mask) = swaps.close(ticket) else {
-        return false;
-    };
-    displays.write(mask);
-    true
+    swaps.close_into(ticket, displays)
 }
 
 /// # Safety
@@ -625,32 +678,108 @@ pub unsafe extern "C" fn pectin_scanout_console_stop(release: unsafe extern "C" 
     });
 }
 
-/// # Safety
-/// Supply initialized immutable state for the call.
-// SAFETY: tint::read copies the exact payload to an aligned local matrix.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_matrix(location: u64, matrix: &Matrix) -> u32 {
-    matrix.request(location) as u32
+// The 26B131 color requests carry unaligned, inline IOKit payloads. Copy
+// only the expected size, then validate the copy before changing the output.
+pub(crate) struct ColorInput<'a> {
+    data: *const c_void,
+    bytes: u32,
+    borrowed: core::marker::PhantomData<&'a [u8]>,
+}
+
+impl<'a> ColorInput<'a> {
+    #[cfg(test)]
+    pub(crate) fn fixture(data: Option<&'a [u8]>, bytes: u32) -> Self {
+        if let Some(buffer) = data {
+            assert!(buffer.len() >= bytes as usize);
+        }
+        let ptr = data.map_or(core::ptr::null(), |buffer| buffer.as_ptr().cast());
+        // SAFETY: The slice covers the supplied count, or this is a null request.
+        unsafe { Self::new(ptr, bytes) }
+    }
+
+    /// # Safety
+    /// For a matching payload size, a non-null input must point to that many
+    /// initialized bytes readable for the lifetime of this request.
+    unsafe fn new(data: *const c_void, bytes: u32) -> Self {
+        Self {
+            data,
+            bytes,
+            borrowed: core::marker::PhantomData,
+        }
+    }
+
+    fn payload<const N: usize>(&self) -> Option<&[u8; N]> {
+        if self.data.is_null() || self.bytes as usize != N {
+            return None;
+        }
+        // SAFETY: IOKit owns the initialized inline bytes until the request
+        // returns. The checked array needs only byte alignment.
+        Some(unsafe { &*self.data.cast::<[u8; N]>() })
+    }
+
+    pub(crate) fn matrix(&self, location: u64, out: &mut Matrix) -> TintRequest {
+        if location != 9 {
+            return TintRequest::Bad;
+        }
+        self.payload()
+            .map_or(TintRequest::Bad, |bytes| Matrix::receive(bytes, out))
+    }
+
+    pub(crate) fn filter(&self, out: &mut Matrix) -> TintRequest {
+        self.payload()
+            .map_or(TintRequest::Bad, |bytes| ColorFilter::receive(bytes, out))
+    }
+
+    pub(crate) fn contrast(&self, out: &mut u32) -> bool {
+        let Some(value) = self
+            .payload()
+            .and_then(|bytes| scanout::contrast(u32::from_le_bytes(*bytes)))
+        else {
+            return false;
+        };
+        *out = value;
+        true
+    }
 }
 
 /// # Safety
-/// Supply an initialized, exclusively borrowed state for the call.
-// SAFETY: read_filter owns a complete aligned copy of the wire payload.
+/// Supply a distinct initialized output and a null or readable inline payload.
+// SAFETY: The native SetMatrix case owns both buffers until return.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_filter(filter: &mut ColorFilter) -> u32 {
-    filter.request() as u32
+pub unsafe extern "C" fn pectin_scanout_matrix(
+    location: u64,
+    data: *const c_void,
+    bytes: u32,
+    out: &mut Matrix,
+) -> TintRequest {
+    // SAFETY: The input is live for this synchronous copy.
+    unsafe { ColorInput::new(data, bytes) }.matrix(location, out)
 }
 
 /// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: The caller copies the unaligned bits before lending the result.
+/// Supply a distinct initialized output and a null or readable inline payload.
+// SAFETY: The native SwapSetColorMatrix case keeps the request live.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_contrast(bits: u32, out: &mut MaybeUninit<u32>) -> bool {
-    let Some(value) = scanout::contrast(bits) else {
-        return false;
-    };
-    out.write(value);
-    true
+pub unsafe extern "C" fn pectin_scanout_filter(
+    data: *const c_void,
+    bytes: u32,
+    out: &mut Matrix,
+) -> TintRequest {
+    // SAFETY: The input is live for this synchronous copy.
+    unsafe { ColorInput::new(data, bytes) }.filter(out)
+}
+
+/// # Safety
+/// Supply a distinct initialized output and a null or readable inline payload.
+// SAFETY: The native SetContrast case supplies a private initialized level.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_contrast(
+    data: *const c_void,
+    bytes: u32,
+    out: &mut u32,
+) -> bool {
+    // SAFETY: The input is live for this synchronous copy.
+    unsafe { ColorInput::new(data, bytes) }.contrast(out)
 }
 
 /// # Safety

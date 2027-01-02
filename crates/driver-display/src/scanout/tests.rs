@@ -257,11 +257,12 @@ fn awaited_swaps() {
     let newer = two.open(3);
     assert_eq!(two.displays(3), Some(1));
     assert!(!two.waiting(newer));
-    assert_eq!(two.close(one), Some(1));
+    let mut swapped = 1;
+    assert!(two.close_into(one, &mut swapped) && swapped == 1);
     assert_eq!(two.displays(3), Some(0));
-    assert_eq!(two.close(other), Some(2));
-    assert_eq!(two.close(mirrored), Some(3));
-    assert_eq!(two.close(newer), Some(0));
+    assert!(two.close_into(other, &mut swapped) && swapped == 2);
+    assert!(two.close_into(mirrored, &mut swapped) && swapped == 3);
+    assert!(two.close_into(newer, &mut swapped) && swapped == 0);
 }
 
 #[test]
