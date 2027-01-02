@@ -44,6 +44,10 @@ enum Event {
     Delay,
     Setup,
     Fault,
+    Descriptor,
+    Activate,
+    Confirmation,
+    Pause,
 }
 
 #[derive(Default)]
@@ -60,9 +64,11 @@ struct Trial {
     busy: u32,
     polls: u32,
     dma_reads: u32,
+    pauses: u32,
     resets: u32,
     shutdown_writes: u32,
     stuck: bool,
+    after_reset_busy: bool,
     fail_dma: bool,
     busy_on_dma_error: u32,
     change_clock_on_acquire: bool,
@@ -88,6 +94,11 @@ struct Board {
 }
 
 impl Board {
+    fn reconnect(&mut self) {
+        // Reconnecting the same EDID sets ready in the next generation.
+        self.state = (self.state & !3).wrapping_add(4) | 1;
+    }
+
     fn signal(&mut self, event: Event) {
         if self.trial.event != event {
             return;
@@ -97,11 +108,9 @@ impl Board {
             return;
         }
         self.trial.changed = true;
-        // The injected notification invalidates the link. Reconnecting
-        // the same EDID sets ready in the next generation.
         self.state |= 2;
         if self.trial.reconnect {
-            self.state = (self.state & !3).wrapping_add(4) | 1;
+            self.reconnect();
         }
         assert_ne!(self.state, self.running);
     }
@@ -169,13 +178,16 @@ impl Registers for RefCell<Board> {
         }
         let mut value = *board.word(bank, offset);
         match (bank, offset) {
-            (Bank::Dma, 0) if board.trial.fail_dma && value & 1 != 0 => {
-                board.trial.dma_reads += 1;
-                value = if board.trial.dma_reads <= 100 {
-                    1 << 10
-                } else {
-                    1
-                };
+            (Bank::Dma, 0) if value & 1 != 0 => {
+                if board.trial.fail_dma {
+                    board.trial.dma_reads += 1;
+                    value = if board.trial.dma_reads <= 100 {
+                        1 << 10
+                    } else {
+                        1
+                    };
+                }
+                board.signal(Event::Confirmation);
             }
             (Bank::Hdmi, STATUS) => {
                 if board.trial.change_clock_on_acquire && board.trial.polls == 0 {
@@ -253,10 +265,14 @@ impl Registers for RefCell<Board> {
         }
         if matches!(bank, Bank::Dma) {
             match offset {
-                4 => assert!(!board.trial.changed),
+                4 => {
+                    assert!(!board.trial.changed);
+                    board.signal(Event::Descriptor);
+                }
                 0 if value & 1 != 0 => {
                     assert!(!board.trial.changed);
                     board.trial.starts += 1;
+                    board.signal(Event::Activate);
                 }
                 0 => {
                     assert_eq!(value, 0x300);
@@ -275,6 +291,9 @@ impl Registers for RefCell<Board> {
                     if !board.trial.stuck {
                         *board.word(Bank::Dma, 4) = 0;
                     }
+                    if board.trial.after_reset_busy {
+                        *board.word(Bank::Dma, 0) |= 1 << 25;
+                    }
                 }
             }
         }
@@ -289,6 +308,9 @@ impl Registers for RefCell<Board> {
 
     fn delay_us(&self, us: u32) {
         assert_eq!(us, 10);
+        let mut board = self.borrow_mut();
+        board.trial.pauses += 1;
+        board.signal(Event::Pause);
     }
 
     // The native fixture inspects both diagnostic outputs.

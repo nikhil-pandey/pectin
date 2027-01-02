@@ -43,7 +43,7 @@ bool pending() { return g_session.slot.loan.state != 0; }
 constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};
 constexpr uint64_t expected_dma_base = 0x1000010a00ULL;
 static_assert(hdmi_dma::registers.address == expected_dma_base);
-enum class Event { none, descriptor, activate, confirmation, pause, fault };
+enum class Event { none, activate, fault };
 std::map<uint64_t, uint32_t> regs;
 struct Trial {
     Event change;
@@ -53,7 +53,6 @@ struct Trial {
     bool changed{}, transient{}, fail_dma{};
     unsigned dma_reads{}, pauses{}, resets{}, shutdown_writes{};
     bool stuck{}, after_reset_busy{};
-    unsigned other_writes{};
 } trial{};
 
 void signal(Event event) {
@@ -99,8 +98,6 @@ uint32_t MmioRegion::rd32(uint32_t offset) const noexcept {
     }
     if (this == &g_dma && offset == kDmaCs && trial.fail_dma && (value & kDmaActive))
         value = ++trial.dma_reads <= 100 ? kDmaError : kDmaActive;
-    if (this == &g_dma && offset == kDmaCs && (regs[base + offset] & kDmaActive))
-        signal(Event::confirmation);
     if (this == &g_hdmi && offset == kPacketStatus) {
         ++trial.polls;
         value = regs[base + kPacketConfig] & 0xffff;
@@ -117,7 +114,6 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     assert(offset % 4 == 0 && offset + 4 <= bytes);
     if (trial.changed && this != &g_dma) ++trial.stale;
     assert(mock_lock.held);
-    if (this != &g_dma) ++trial.other_writes;
     if (this == &g_packet) {
         assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
         assert(regs[g_hdmi.base + kPacketConfig] & kPacketEnable);
@@ -127,7 +123,6 @@ void MmioRegion::wr32(uint32_t offset, uint32_t value) const noexcept {
     if (this != &g_dma) return;
     if (offset == kDmaCb) {
         assert(!trial.changed);
-        signal(Event::descriptor);
     } else if (offset == kDmaCs && (value & kDmaActive)) {
         assert(!trial.changed);
         ++trial.starts;
@@ -151,7 +146,6 @@ void pectin::kpi_IOSleep(uint32_t ms) {
 void pectin::kpi_IODelay(uint32_t us) {
     assert(us == 10);
     ++trial.pauses;
-    signal(Event::pause);
 }
 
 namespace {
@@ -305,19 +299,17 @@ int main() {
         if (scenario++ % shards != shard) continue;
         const auto init = [&] { prepare_case(port, chip, armed); };
         for (bool reconnect : {false, true}) {
-            // The portable read, write and sleep cancellations live in link/tests/events.rs.
-            // Keep the native DMA cleanup and pinned-buffer checks on this path.
-            for (auto event : {Event::descriptor, Event::activate, Event::confirmation, Event::pause})
+            // Keep the native pinned-buffer and restart guards at activation.
+            // link/tests/events.rs injects all four DMA interruptions.
             for (unsigned failure : {0, 1, 2}) {
                 init();
-                trial = {event, 1, reconnect};
-                trial.fail_dma = event == Event::pause;
+                trial = {Event::activate, 1, reconnect};
                 trial.stuck = failure == 1;
                 trial.after_reset_busy = failure == 2;
                 assert(!start(hz) && trial.changed && !trial.stale);
-                assert(trial.starts == unsigned(event != Event::descriptor));
+                assert(trial.starts == 1);
                 assert(trial.resets == 1 && trial.shutdown_writes == 2);
-                assert(trial.pauses == unsigned(event == Event::pause) + (trial.stuck ? 100u : 0u));
+                assert(trial.pauses == (trial.stuck ? 100u : 0u));
                 assert(!g_session.owned && g_session.dma_stuck == bool(failure) && g_buffer.valid());
                 assert(bool(regs[expected_dma_base + kDmaCb]) == trial.stuck);
                 // A failed DMA cleanup blocks retry even if MAI has since become idle.
@@ -386,38 +378,8 @@ int main() {
         original_packet();
         ++cases;
 
-        // Dropped writes and retries run directly against Rust in link/tests/packet.rs.
-        // Keep the link replacement and lock checks on the native notification path.
-        for (unsigned word = 1; word <= 9; ++word) {
-            // Interference before the first return must not even clear the flag.
-            init();
-            assert(start(hz));
-            regs[g_packet.base + kAudioSlotOffset + (word - 1) * 4] ^= 1;
-            trial = {};
-            assert(!stop_transport() && !trial.other_writes && trial.resets == 1);
-            assert(!stop() && !start(hz) && !trial.other_writes);
-            invalidate_link();
-            reconnect_sink(port, g_boot_edid, g_boot_edid_length);
-            assert(stop() && !trial.other_writes && !pending());
-            ++cases;
-        }
-
-        // The same EDID on a fresh connection is still a different owner.
-        for (bool reconnect : {false, true}) {
-            init();
-            assert(start(hz));
-            trial = {};
-            trial.busy = 100;
-            assert(!stop() && pending());
-            invalidate_link();
-            if (reconnect) reconnect_sink(port, g_boot_edid, g_boot_edid_length);
-            const auto snapshot = regs;
-            trial = {};
-            trial.changed = true;
-            assert(stop() && !pending());
-            assert(!trial.stale && !trial.words && !trial.polls && regs == snapshot);
-            ++cases;
-        }
+        // link/tests/packet.rs checks changed owners and the full retry
+        // sequence. Keep the native delay callbacks and both log outputs.
         for (unsigned busy : {0, 99, 100, 101, 102}) {
             init();
             assert(start(hz));
@@ -430,26 +392,10 @@ int main() {
             assert(trial.sleeps == (busy < 100 ? busy : 100));
             if (busy < 100) {
                 assert(trial.words == 9);
-                for (unsigned i = 0; i < 9; ++i)
-                    assert(regs[g_packet.base + kAudioSlotOffset + 4*i] == 123 + i);
-                assert(bool(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask) == armed);
+                original_packet();
             } else {
                 assert(!trial.words);
                 assert(log_line[0].find("restore timed out, status=0x00000014") != std::string::npos);
-                trial = {};
-                trial.busy = 200;
-                assert(!stop() && !start(hz));
-                assert(!trial.words && !trial.starts && !trial.resets && trial.polls == 200);
-                assert(pending() && !g_session.owned);
-                trial = {};
-                assert(stop() && !pending());
-                assert(trial.words == 9 && !trial.resets && !trial.starts);
-                for (unsigned i = 0; i < 9; ++i)
-                    assert(regs[g_packet.base + kAudioSlotOffset + 4*i] == 123 + i);
-                assert(bool(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask) == armed);
-                assert(stop() && trial.words == 9);
-                trial = {};
-                assert(start(hz) && stop());
             }
             ++cases;
         }

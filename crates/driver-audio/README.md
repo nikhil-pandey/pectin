@@ -96,8 +96,11 @@ portable failure cases from `tests/drivers/hdmi_audio_slot_test.cpp` at `2dd9500
 revisions, both original enable states and all seven rates exercise dropped words, changed clocks,
 interference, timeouts and retries. The [cancellation cases](src/link/tests/events.rs) at `2f070245`
 measure the full read and write trace for each configuration, then interrupt each occurrence during
-startup or restoration. They also interrupt the first, fiftieth and final packet sleeps. The native slot
-fixture keeps startup silence, ring boundaries, descriptor retention, DMA cleanup notifications,
-lock checks and both diagnostic outputs.
+startup or restoration. They also interrupt the first, fiftieth and final packet sleeps.
+The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
+the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
+reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and
+restart polls before one successful return. The native slot fixture keeps startup silence, ring boundaries,
+descriptor retention, pinned-buffer and restart checks at activation, locking and both diagnostic outputs.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

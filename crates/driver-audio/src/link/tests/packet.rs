@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Packet loss and retry matrix from tests/drivers/hdmi_audio_slot_test.cpp
-//! at 2dd95007. The native harness retains the paired log and reconnect checks.
+//! at 2dd95007 and b836665d. The native harness retains paired log and reconnect checks.
 use super::{AUDIO, Bank, CONFIG, Case, ENABLE, HPD, RATE, SCHEDULER, SLOT, VCO};
 
 fn dropped_words(case: &mut Case) {
@@ -257,6 +257,76 @@ fn pending_packet(case: &mut Case) {
     case.original();
 }
 
+fn replaced_packet(case: &mut Case) {
+    // Interference before the first return must not even clear the flag.
+    for word in 0..9 {
+        case.reset();
+        assert!(case.start());
+        *case.word(Bank::Packet, AUDIO + 4 * word) ^= 1;
+        case.clear();
+        assert!(
+            !case.stop_transport() && case.trial().other_writes == 0 && case.trial().resets == 1
+        );
+        assert!(!case.stop() && !case.start() && case.trial().other_writes == 0);
+        case.invalidate();
+        case.io.get_mut().reconnect();
+        assert!(case.stop() && case.trial().other_writes == 0 && !case.pending());
+    }
+
+    // The same EDID on a fresh connection is still a different owner.
+    for reconnect in [false, true] {
+        case.reset();
+        assert!(case.start());
+        case.clear();
+        case.trial().busy = 100;
+        assert!(!case.stop() && case.pending());
+        case.invalidate();
+        if reconnect {
+            case.io.get_mut().reconnect();
+        }
+        let snapshot = case.snapshot();
+        case.clear();
+        case.trial().changed = true;
+        assert!(case.stop() && !case.pending());
+        let trial = case.trial();
+        assert!(trial.stale == 0 && trial.words == 0 && trial.polls == 0);
+        assert_eq!(case.snapshot(), snapshot);
+    }
+}
+
+fn restore_timeout(case: &mut Case) {
+    for busy in [0, 99, 100, 101, 102] {
+        case.reset();
+        assert!(case.start());
+        case.clear();
+        case.trial().busy = busy;
+        assert_eq!(case.stop(), busy < 100);
+        assert_eq!(case.pending(), busy >= 100);
+        assert_eq!(case.trial().polls, (busy + 1).min(100));
+        assert_eq!(case.trial().sleeps, busy.min(100));
+        if busy < 100 {
+            assert_eq!(case.trial().words, 9);
+            case.original();
+            continue;
+        }
+        assert_eq!(case.trial().words, 0);
+        case.clear();
+        case.trial().busy = 200;
+        assert!(!case.stop() && !case.start());
+        let trial = case.trial();
+        assert!(trial.words == 0 && trial.starts == 0 && trial.resets == 0 && trial.polls == 200);
+        assert!(case.pending() && !case.session.owned);
+        case.clear();
+        assert!(case.stop() && !case.pending());
+        let trial = case.trial();
+        assert!(trial.words == 9 && trial.resets == 0 && trial.starts == 0);
+        case.original();
+        assert!(case.stop() && case.trial().words == 9);
+        case.clear();
+        assert!(case.start() && case.stop());
+    }
+}
+
 #[test]
 fn packet_retries() {
     super::each_configuration(|case| {
@@ -266,5 +336,7 @@ fn packet_retries() {
         busy_slot(case);
         link_loss(case);
         pending_packet(case);
+        replaced_packet(case);
+        restore_timeout(case);
     });
 }

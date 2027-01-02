@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 //! Cancellation rows from tests/drivers/hdmi_audio_slot_test.cpp at 2f070245.
+//! DMA notification and reset cases at b836665d.
 use super::{Bank, Case, Event, Trial, each_configuration};
 
 impl Case {
@@ -102,11 +103,61 @@ fn cancel_start_or_stop(case: &mut Case, reconnect: bool) {
     }
 }
 
+fn cancel_dma(case: &mut Case, reconnect: bool) {
+    for event in [
+        Event::Descriptor,
+        Event::Activate,
+        Event::Confirmation,
+        Event::Pause,
+    ] {
+        // The reset can succeed, leave the descriptor installed or return a busy channel.
+        for failure in 0..3 {
+            case.reset();
+            let pinned = case.buffer.as_ptr();
+            case.inject(event, 1, reconnect, 0);
+            case.trial().fail_dma = event == Event::Pause;
+            case.trial().stuck = failure == 1;
+            case.trial().after_reset_busy = failure == 2;
+            assert!(!case.start());
+            let trial = case.trial();
+            assert!(trial.changed && trial.stale == 0);
+            assert_eq!(trial.starts, u32::from(event != Event::Descriptor));
+            assert!(trial.resets == 1 && trial.shutdown_writes == 2);
+            let reset_pauses = if trial.stuck { 100 } else { 0 };
+            assert_eq!(
+                trial.pauses,
+                u32::from(event == Event::Pause) + reset_pauses
+            );
+            assert!(!case.session.owned && case.session.dma_stuck == (failure != 0));
+            assert!(!case.buffer.is_empty() && case.buffer.as_ptr() == pinned);
+            assert_eq!(*case.word(Bank::Dma, 4) != 0, failure == 1);
+
+            // An outstanding reset blocks restart even after MAI is idle.
+            // A healthy channel must also wait for the old MAI enable to drop.
+            if !reconnect {
+                case.io.get_mut().reconnect();
+            }
+            if failure != 0 {
+                *case.word(Bank::Mai, 0) = 0;
+            }
+            case.clear();
+            assert!(!case.start());
+            let trial = case.trial();
+            assert!(trial.starts == 0 && trial.resets == 0 && trial.words == 0);
+            if failure == 0 {
+                *case.word(Bank::Mai, 0) = 0;
+                assert!(case.start() && case.trial().starts == 1 && case.stop());
+            }
+        }
+    }
+}
+
 #[test]
 fn notifications() {
     each_configuration(|case| {
         for reconnect in [false, true] {
             cancel_start_or_stop(case, reconnect);
+            cancel_dma(case, reconnect);
         }
         // A notification during any delayed read cancels the retry.
         for word in 1..=9 {
