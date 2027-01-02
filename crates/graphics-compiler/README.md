@@ -148,6 +148,9 @@ resolve named and indexed constants directly against the AIR module for each sta
 The [CoreImage replay](src/mfcs_test/kernels/replay.rs) reads the captured dispatches in order, creates
 each requested pipeline once and keeps upload slots across pipeline changes. It selects the first matching
 `pNNN_*.bc` in filename byte order and compares the captured destination bytes on hardware.
+The [application capture reader](src/mfcs_test/application.rs) accepts up to 256 descriptors with eight
+linked functions each. `--rp` requests a draw immediately after each creation. `--rp-all` requests all draws
+after the final creation. `RP_NO_LINKED` suppresses the linked function count in either mode.
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.

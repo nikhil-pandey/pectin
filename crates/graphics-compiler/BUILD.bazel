@@ -190,6 +190,7 @@ COMPARISON_BACKENDS = {
         ], ["--cfg=native_depth_stencil"]),
         ("mfcs_test", [
             "src/mfcs_test.rs",
+            "src/mfcs_test/application.rs",
             "src/mfcs_test/blit.rs",
             "src/mfcs_test/compute.rs",
             "src/mfcs_test/constants.rs",
@@ -208,6 +209,7 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/render.rs",
             "src/mfcs_test/threadgroup.rs",
             "src/mfcs_test/tile.rs",
+            "src/pass/creation/mfcs.rs",
             "src/pass_ffi/draw/state/mfcs.rs",
         ], ["--cfg=native_mfcs_test"]),
         ("mip_cache", [

@@ -6,11 +6,14 @@ use core::mem::offset_of;
 
 #[cfg(native_depth_stencil)]
 pub(crate) mod depth_stencil;
+#[cfg(native_mfcs_test)]
+mod mfcs;
 #[cfg(test)]
 pub(super) mod parity;
 
 #[repr(C)]
-#[cfg_attr(any(test, native_depth_stencil), derive(Clone, Copy, Default))]
+#[cfg_attr(any(test, native_depth_stencil), derive(Clone, Copy))]
+#[cfg_attr(any(test, native_depth_stencil, native_mfcs_test), derive(Default))]
 pub(crate) struct Descriptor {
     color: [Attachment; 8],
     depth: Attachment,

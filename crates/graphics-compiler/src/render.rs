@@ -500,6 +500,27 @@ impl Blend {
 }
 
 impl Color {
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn capture(
+        pixel_format: u32,
+        [blend, src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a]: [u8; 7],
+        write_mask: u8,
+    ) -> Self {
+        Self {
+            pixel_format,
+            blend,
+            factors: Blend {
+                src_rgb,
+                dst_rgb,
+                op_rgb,
+                src_a,
+                dst_a,
+                op_a,
+            },
+            write_mask,
+        }
+    }
+
     pub fn mode(
         &self,
         format: u32,
@@ -991,6 +1012,12 @@ impl PipelineState {
         self.depth_format = depth_format;
         self.sample_count = samples;
         self.color[0].blend = u8::from(blend);
+    }
+
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn depth_stencil(&mut self, depth: u32, stencil: u32) {
+        self.depth_format = depth;
+        self.stencil_format = stencil;
     }
 
     pub(crate) fn set_target(&mut self, pixel_format: u32, factors: Option<[u8; 3]>) {

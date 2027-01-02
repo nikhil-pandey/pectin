@@ -70,6 +70,12 @@ impl Descriptor {
         self.fs_constants = fragment;
     }
 
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn fragment_links(&mut self, linked: *const c_void, count: u32) {
+        self.linked.write([core::ptr::null(), linked]);
+        self.fs_linked_count = count;
+    }
+
     pub(crate) fn target_fixture(
         module: &[u8],
         vertex: &CStr,

@@ -14,6 +14,7 @@ macro_rules! check {
     };
 }
 
+mod application;
 mod blit;
 mod compute;
 mod constants;
@@ -124,7 +125,6 @@ fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
 // points. Only the main thread calls them. They borrow the directory
 // for the invocation and report their combined totals once.
 unsafe extern "C" {
-    fn test_rp(dir: *const c_char, all: c_int) -> c_int;
     fn test_ws_storm(directory: *const c_char);
     fn pectin_mfcs_render_cases(directory: *const c_char);
     fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
@@ -152,15 +152,12 @@ fn main(args: &[&CStr]) -> c_int {
     let Some(mut run) = Run::open(hardware, cache) else {
         return 1;
     };
-    // SAFETY: Native readers retain no path and the device is initialized.
-    unsafe {
-        match directory.to_bytes() {
-            b"--rg16" => return render::rg16(&run),
-            b"--ci-replay" => return extra.map_or(2, |dir| kernels::replay(&run, dir)),
-            b"--rp-all" => return test_rp(extra.unwrap_or(c".").as_ptr(), 1),
-            b"--rp" => return extra.map_or(2, |dir| test_rp(dir.as_ptr(), 0)),
-            _ => {}
-        }
+    match directory.to_bytes() {
+        b"--rg16" => return render::rg16(&run),
+        b"--ci-replay" => return extra.map_or(2, |dir| kernels::replay(&run, dir)),
+        b"--rp-all" => return application::run(extra.unwrap_or(c"."), true),
+        b"--rp" => return extra.map_or(2, |dir| application::run(dir, false)),
+        _ => {}
     }
     let filename = path::<1024>(directory, b"mfcs_kernels.air");
     let Some(air) = read(&filename) else {

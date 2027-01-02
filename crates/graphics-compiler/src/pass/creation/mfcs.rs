@@ -1,0 +1,45 @@
+//! Standalone AIR captures construct the complete native pass descriptor.
+use super::{Attachment, Descriptor};
+
+impl Descriptor {
+    pub(crate) fn capture(width: u32, height: u32) -> Self {
+        Self {
+            width,
+            height,
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn color_target(
+        &mut self,
+        slot: usize,
+        pixel_format: u32,
+        (handle, va): (u32, u32),
+        pitch: u32,
+        load: u8,
+        store: u8,
+    ) {
+        self.color[slot] = Attachment {
+            pixel_format,
+            handle,
+            va,
+            pitch,
+            width: self.width,
+            height: self.height,
+            load,
+            store,
+            ..Attachment::default()
+        };
+    }
+
+    pub(crate) fn transient_depth_stencil(&mut self, depth: u32, stencil: u32) {
+        if depth != 0 {
+            self.depth.pixel_format = depth;
+            self.depth.load = 2;
+        }
+        if stencil != 0 {
+            self.stencil.pixel_format = stencil;
+            self.stencil.load = 2;
+        }
+    }
+}

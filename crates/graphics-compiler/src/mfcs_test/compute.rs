@@ -11,10 +11,10 @@ use pectin_graphics_air::compiler::Info;
 type Dimensions = [u32; 3];
 
 #[repr(C)]
-struct Linked {
-    name: *const c_char,
-    bitcode: *const u8,
-    size: usize,
+pub(super) struct Linked {
+    pub(super) name: *const c_char,
+    pub(super) bitcode: *const u8,
+    pub(super) size: usize,
 }
 
 // compiler_abi.c checks the same descriptor against mf_air_linked_function.
