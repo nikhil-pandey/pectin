@@ -49,12 +49,28 @@ struct Input {
 type Raw = *mut c_void;
 
 // Mesa 26.3.2 compiler/nir/nir.h. Read only the initialized channel
-// count and width. All definition use lists remain owned by Mesa.
+// count and width. The definition starts with a circular list of uses.
 #[repr(C, align(8))]
 struct Definition {
-    _state: [MaybeUninit<u8>; 20],
+    uses: Link,
+    _index: MaybeUninit<u32>,
     components: u8,
     bits: u8,
+}
+
+// Mesa 26.3.2 src/util/list.h. Copyright 2006 VMware, Inc., Bismarck, ND. USA.
+// All Rights Reserved. SPDX-License-Identifier: MIT. See third_party/licenses/mesa-runtime.txt.
+#[repr(C)]
+struct Link {
+    _previous: MaybeUninit<*const Link>,
+    next: *const Link,
+}
+
+#[repr(C)]
+struct Operand {
+    _parent: MaybeUninit<usize>,
+    link: Link,
+    def: *mut Definition,
 }
 
 #[repr(C)]
@@ -87,6 +103,10 @@ struct Ops {
 }
 
 const _: () = {
+    assert!(size_of::<Link>() == 16 && align_of::<Link>() == 8 && offset_of!(Link, next) == 8);
+    assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
+    assert!(offset_of!(Operand, link) == 8 && offset_of!(Operand, def) == 24);
+    assert!(offset_of!(Definition, uses) == 0);
     assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
     assert!(offset_of!(Definition, components) == 20 && offset_of!(Definition, bits) == 21);
     assert!(size_of::<Ops>() == 192 && align_of::<Ops>() == 8);

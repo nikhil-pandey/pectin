@@ -10,13 +10,19 @@ use core::mem::{MaybeUninit, offset_of};
 // Mesa returns the builder by value. Only Mesa reads the cursor
 // and flags. Keep padding opaque through every move.
 #[repr(C)]
+struct Cursor([MaybeUninit<u64>; 2]);
+
+#[repr(C)]
 pub struct Builder {
-    state: [MaybeUninit<u64>; 3],
+    cursor: Cursor,
+    _flags: MaybeUninit<u64>,
     shader: *mut c_void,
     implementation: *mut c_void,
 }
 
 const _: () = {
+    assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
+    assert!(offset_of!(Builder, cursor) == 0);
     assert!(size_of::<Builder>() == 40 && align_of::<Builder>() == 8);
     assert!(offset_of!(Builder, shader) == 24 && offset_of!(Builder, implementation) == 32);
 };
@@ -31,6 +37,8 @@ unsafe extern "C" {
         format: *const c_char,
         ...
     ) -> Builder;
+    safe static pectin_pass_nir_before_instr: unsafe extern "C" fn(*mut c_void) -> Cursor;
+    safe static pectin_pass_nir_after_instr: unsafe extern "C" fn(*mut c_void) -> Cursor;
     pub(crate) static glsl_type_builtin_uint: u8;
     pub(crate) fn glsl_array_type(
         element: *const c_void,
@@ -61,6 +69,20 @@ impl Builder {
                 name.as_ptr(),
             )
         }
+    }
+
+    /// # Safety
+    /// Supply a live instruction in this builder's implementation.
+    pub(super) unsafe fn before(&mut self, instruction: *mut c_void) {
+        // SAFETY: Mesa returns a cursor for the same linked instruction.
+        self.cursor = unsafe { pectin_pass_nir_before_instr(instruction) };
+    }
+
+    /// # Safety
+    /// Supply a live instruction that permits insertion after it.
+    pub(super) unsafe fn after(&mut self, instruction: *mut c_void) {
+        // SAFETY: The instruction belongs to the active implementation.
+        self.cursor = unsafe { pectin_pass_nir_after_instr(instruction) };
     }
 
     pub fn shader(&self) -> *mut c_void {

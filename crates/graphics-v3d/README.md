@@ -169,6 +169,11 @@ The [variable walk](src/shader/nir/variables.rs) shares Mesa's declaration order
 layer forwarding and the compiler's output passes. The [native adapter](native/mfv3d_shader_abi.c) checks variable
 offsets and exposes Mesa's inline GLSL accessors, builders and stream macros.
 
+The [half conversion pass](src/shader/nir/half.rs) follows each use in Mesa list order, including repeated
+operands of the same instruction. It skips branch conditions and filters exactness flags through the opcode table.
+The [output rewrites](src/shader/nir/intrinsics.rs) read the first source and use Mesa's generated accessors for
+its target, component and mask. Both passes preserve the [original traversal and builder order](https://github.com/nikhil-pandey/pectin/blob/ad9fce62/crates/graphics-v3d/native/mfv3d_shader_abi.c).
+
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](https://github.com/nikhil-pandey/pectin/blob/fb070438/crates/graphics-v3d/native/mfv3d_job_abi.c)
 at `fb070438`. ARM64 uses one fused multiply-add

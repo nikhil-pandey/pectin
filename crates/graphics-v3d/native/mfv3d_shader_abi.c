@@ -59,6 +59,7 @@ _Static_assert(V3D_MAX_DRAW_BUFFERS == 8 && V3D_MAX_SAMPLES == 4 &&
                FRAG_RESULT_DATA0 == 4 && FRAG_RESULT_SAMPLE_MASK == 3,
                "fragment output masks");
 _Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
+               sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 && offsetof(nir_builder, cursor) == 0 &&
                offsetof(nir_builder, shader) == 24 && offsetof(nir_builder, impl) == 32, "NIR builder");
 _Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_in == (1 << 2) &&
                nir_var_shader_out == (1 << 3), "shader variables");
@@ -356,7 +357,12 @@ _Static_assert(sizeof(nir_instr) == 32 && _Alignof(nir_instr) == 8 &&
 _Static_assert(sizeof(nir_alu_instr) == 64 && _Alignof(nir_alu_instr) == 8 &&
                offsetof(nir_alu_instr, instr) == 0 && offsetof(nir_alu_instr, def) == 32 &&
                offsetof(nir_alu_instr, op) == 56 && sizeof(nir_op) == 4 &&
-               offsetof(nir_alu_instr, src) == 64, "NIR ALU header");
+               offsetof(nir_alu_instr, src) == 64 && NIR_FP_MATH_CONTROL_BIT_COUNT == 6 &&
+               nir_fp_exact == 56, "NIR ALU header");
+_Static_assert(sizeof(nir_src) == 32 && _Alignof(nir_src) == 8 && offsetof(nir_src, use_link) == 8 &&
+               offsetof(nir_src, ssa) == 24 && offsetof(nir_def, uses) == 0 &&
+               sizeof(struct list_head) == 16 && _Alignof(struct list_head) == 8 &&
+               offsetof(struct list_head, next) == 8, "NIR source use links");
 _Static_assert(sizeof(nir_alu_src) == 48 && _Alignof(nir_alu_src) == 8 &&
                offsetof(nir_alu_src, src) == 0 && offsetof(nir_alu_src, src.ssa) == 24 && offsetof(nir_alu_src, swizzle) == 32 &&
                sizeof(((nir_alu_src *)0)->swizzle) == 16, "NIR ALU source");
@@ -364,51 +370,24 @@ _Static_assert(sizeof(nir_op_info) == 56 && _Alignof(nir_op_info) == 8 &&
                offsetof(nir_op_info, name) == 0 && offsetof(nir_op_info, num_inputs) == 8 &&
                offsetof(nir_op_info, output_size) == 9 && NIR_ALU_TYPE_SIZE_MASK == 0x79 &&
                offsetof(nir_op_info, output_type) == 10 && offsetof(nir_op_info, input_types) == 27 &&
+               offsetof(nir_op_info, valid_fp_math_ctrl) == 49 && sizeof(((nir_op_info *)0)->valid_fp_math_ctrl) == 1 &&
                sizeof(nir_alu_type) == 1 && NIR_ALU_MAX_INPUTS == 16 && nir_num_opcodes == 452 &&
                NIR_ALU_TYPE_BASE_TYPE_MASK == 0x86 && nir_type_float == 128, "NIR opcode metadata");
 
-/* Mesa's inline helpers handle conditional architectures, packed controls,
+/* Mesa's inline helpers handle conditional architectures,
  * scalar source resolution and the active constant union member. */
 const struct pectin_half_ops {
    __typeof__(&nir_scalar_as_float) scalar_float;
    __typeof__(&nir_scalar_chase_alu_src) source;
    __typeof__(&_mesa_float_to_half) to_half;
    __typeof__(&_mesa_half_to_float) from_half;
-   __typeof__(&nir_alu_instr_is_exact) exact;
 } pectin_half_ops = {
    nir_scalar_as_float, nir_scalar_chase_alu_src, _mesa_float_to_half, _mesa_half_to_float,
-   nir_alu_instr_is_exact,
 };
-_Static_assert(sizeof(struct pectin_half_ops) == 40 && _Alignof(struct pectin_half_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_half_ops) == 32 && _Alignof(struct pectin_half_ops) == 8 &&
                offsetof(struct pectin_half_ops, source) == 8 && offsetof(struct pectin_half_ops, to_half) == 16 &&
-               offsetof(struct pectin_half_ops, from_half) == 24 && offsetof(struct pectin_half_ops, exact) == 32,
+               offsetof(struct pectin_half_ops, from_half) == 24,
                "NIR half helpers");
-
-/* Resume nir_foreach_use after the previous source. Multiple sources of the
- * same instruction can use this definition. The pass keeps the list intact. */
-nir_alu_instr *
-pectin_half_next_use(const nir_alu_instr *alu, nir_src **previous)
-{
-   const struct list_head *uses = &alu->def.uses;
-   struct list_head *start = *previous ? (*previous)->use_link.next : uses->next;
-   list_for_each_entry_from(nir_src, src, start, uses, use_link) {
-      if (nir_src_is_if(src))
-         continue;
-      nir_instr *instruction = nir_src_use_instr(src);
-      if (instruction->type != nir_instr_type_alu)
-         continue;
-      nir_alu_instr *user = nir_instr_as_alu(instruction);
-      *previous = src;
-      return user;
-   }
-   return NULL;
-}
-
-void
-pectin_half_set_exact(nir_alu_instr *alu)
-{
-   alu->fp_math_ctrl |= nir_op_valid_fp_math_ctrl(alu->op, nir_fp_exact);
-}
 
 static unsigned
 type_size_vec4(const struct glsl_type *type, bool bindless)
@@ -418,36 +397,11 @@ type_size_vec4(const struct glsl_type *type, bool bindless)
 
 _Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_instr) == 8 &&
                offsetof(nir_intrinsic_instr, instr) == 0 && offsetof(nir_intrinsic_instr, def) == 32 &&
-               offsetof(nir_intrinsic_instr, intrinsic) == 56 &&
+               offsetof(nir_intrinsic_instr, intrinsic) == 56 && offsetof(nir_intrinsic_instr, src) == 112 &&
                sizeof(((nir_intrinsic_instr *)0)->intrinsic) == 4, "NIR intrinsic header");
 
-/* Project store_output's generated indices, packed location and the
- * first source in its trailing array. */
-struct pectin_store_fields {
-   nir_src *source;
-   nir_def *value;
-   uint32_t location, first, mask;
-};
-_Static_assert(sizeof(struct pectin_store_fields) == 32 && _Alignof(struct pectin_store_fields) == 8 &&
-               offsetof(struct pectin_store_fields, value) == 8 &&
-               offsetof(struct pectin_store_fields, location) == 16 &&
-               offsetof(struct pectin_store_fields, first) == 20 &&
-               offsetof(struct pectin_store_fields, mask) == 24, "NIR output store fields");
-
-struct pectin_store_fields
-pectin_nir_output_store(nir_intrinsic_instr *in)
-{
-   assert(in->intrinsic == nir_intrinsic_store_output);
-   return (struct pectin_store_fields){&in->src[0], in->src[0].ssa,
-                                        nir_intrinsic_io_semantics(in).location,
-                                        nir_intrinsic_component(in), nir_intrinsic_write_mask(in)};
-}
-
-void
-pectin_shader_position(nir_builder *b, nir_instr *instr, bool after)
-{
-   b->cursor = after ? nir_after_instr(instr) : nir_before_instr(instr);
-}
+_Static_assert(sizeof(nir_io_semantics) == 8 && _Alignof(nir_io_semantics) == 4,
+               "NIR output semantics");
 
 /* One NIR_PASS per entry point. The Rust pipeline orders these calls. */
 #define PASS(name, ...) \
@@ -484,6 +438,13 @@ PASS_INLINE(nir_start_block);
 PASS_INLINE(nir_block_first_instr);
 PASS_INLINE(nir_instr_next);
 PASS_INLINE(nir_builder_create);
+PASS_INLINE(nir_before_instr);
+PASS_INLINE(nir_after_instr);
+PASS_INLINE(nir_src_is_if);
+PASS_INLINE(nir_src_use_instr);
+PASS_INLINE(nir_intrinsic_component);
+PASS_INLINE(nir_intrinsic_write_mask);
+PASS_INLINE(nir_intrinsic_io_semantics);
 PASS_INLINE(should_skip_nir);
 PASS_INLINE(should_print_nir);
 PASS_INLINE(simple_mtx_lock);

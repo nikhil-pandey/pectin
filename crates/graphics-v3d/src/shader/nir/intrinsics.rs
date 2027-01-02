@@ -2,7 +2,7 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Builder, Definition, Nir, NirPass, Raw, pectin_shader_ops};
+use super::{Builder, Definition, Nir, NirPass, Operand, Raw, pectin_shader_ops};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::null_mut;
 
@@ -20,7 +20,7 @@ pub(super) enum Pass {
 }
 
 // Read only the opcode and, for loads, the definition. Mesa's generated
-// accessors decode store indices and the trailing array of sources.
+// accessors decode the store indices. Its sources follow this header.
 #[repr(C)]
 struct Intrinsic {
     _instruction: [MaybeUninit<u64>; 4],
@@ -29,7 +29,14 @@ struct Intrinsic {
     _indices: [MaybeUninit<u8>; 52],
 }
 
+// Mesa stores the seven-bit output location at the start of this record.
+// All remaining flags are opaque, including any unused padding.
 #[repr(C)]
+struct Semantics {
+    fields: u32,
+    _flags: MaybeUninit<u32>,
+}
+
 struct Store {
     source: Raw,
     value: *mut Definition,
@@ -41,16 +48,36 @@ struct Store {
 const _: () = {
     assert!(size_of::<Intrinsic>() == 112 && align_of::<Intrinsic>() == 8);
     assert!(offset_of!(Intrinsic, definition) == 32 && offset_of!(Intrinsic, opcode) == 56);
-    assert!(size_of::<Store>() == 32 && align_of::<Store>() == 8);
-    assert!(offset_of!(Store, value) == 8 && offset_of!(Store, location) == 16);
-    assert!(offset_of!(Store, first) == 20 && offset_of!(Store, mask) == 24);
+    assert!(size_of::<Semantics>() == 8 && align_of::<Semantics>() == 4);
 };
 
-// SAFETY: mfv3d_shader_abi.c checks the intrinsic prefix and store record.
-// The returned source and value are borrowed from the current instruction.
+// SAFETY: mfv3d_shader_abi.c provides the Mesa inline addresses and
+// checks the intrinsic header, source array offset and IO semantics.
 unsafe extern "C" {
-    fn pectin_nir_output_store(instruction: Raw) -> Store;
-    fn pectin_shader_position(builder: &mut Builder, instruction: Raw, after: bool);
+    safe static pectin_pass_nir_intrinsic_io_semantics: unsafe extern "C" fn(Raw) -> Semantics;
+    safe static pectin_pass_nir_intrinsic_component: unsafe extern "C" fn(Raw) -> u32;
+    safe static pectin_pass_nir_intrinsic_write_mask: unsafe extern "C" fn(Raw) -> u32;
+}
+
+impl Store {
+    /// # Safety
+    /// Supply a live store_output instruction. Keep its first source
+    /// and value intact until the replacement is ready.
+    unsafe fn read(instruction: *mut Intrinsic) -> Self {
+        // SAFETY: The opcode selects the generated indices and guarantees
+        // at least one initialized source in the trailing array.
+        unsafe {
+            debug_assert_eq!((*instruction).opcode, pectin_shader_ops.store_output);
+            let source = instruction.add(1).cast::<Operand>();
+            Self {
+                source: source.cast(),
+                value: (*source).def,
+                location: pectin_pass_nir_intrinsic_io_semantics(instruction.cast()).fields & 0x7f,
+                first: pectin_pass_nir_intrinsic_component(instruction.cast()),
+                mask: pectin_pass_nir_intrinsic_write_mask(instruction.cast()),
+            }
+        }
+    }
 }
 
 impl Nir {
@@ -82,20 +109,20 @@ impl Pass {
         unsafe {
             match self {
                 Self::Samples(msaa) if opcode == ops.raster_samples => {
-                    pectin_shader_position(builder, instruction, false);
+                    builder.before(instruction);
                     let count = (ops.integer)(builder, if msaa { MAX_SAMPLES } else { 1 });
                     (ops.replace)(def.cast(), count);
                 }
                 Self::GroupBase if opcode == ops.workgroup_id => {
                     // Hardware group IDs restart at zero in each 16-bit slice.
                     // Add the uniform slice origin to obtain Metal's 32-bit ID.
-                    pectin_shader_position(builder, instruction, true);
+                    builder.after(instruction);
                     let base = (ops.group_base)(builder, u32::from((*def).bits));
                     let sum = (ops.add)(builder, def.cast(), base);
                     (ops.rewrite_after)(def.cast(), sum);
                 }
                 Self::SampleMask | Self::Alpha | Self::Clamp(_) if opcode == ops.store_output => {
-                    let store = pectin_nir_output_store(instruction);
+                    let store = Store::read(intrinsic);
                     return self.store(builder, instruction, store);
                 }
                 _ => return false,
@@ -119,7 +146,7 @@ impl Pass {
                 // applies every bit to the coverage mask. Replicate bit zero.
                 // SAFETY: The mask is scalar. Keep the original builder order.
                 unsafe {
-                    pectin_shader_position(builder, instruction, false);
+                    builder.before(instruction);
                     let low = (ops.and_imm)(builder, value, 1);
                     let keep = (ops.to_bool)(builder, low);
                     let all = (ops.integer)(builder, -1);
@@ -146,7 +173,7 @@ impl Pass {
         // SAFETY: This output has at most four channels. Mesa consumes the
         // initialized prefix synchronously before we replace the store source.
         unsafe {
-            pectin_shader_position(builder, instruction, false);
+            builder.before(instruction);
             for (index, channel) in channels[..count as usize].iter_mut().enumerate() {
                 let component = first + index as u32;
                 *channel = match self {

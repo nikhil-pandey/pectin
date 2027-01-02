@@ -2,29 +2,30 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_defines.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Definition, Nir, NirMetadata, NirPass, Raw, traversal::Instruction};
+use super::{Definition, Nir, NirMetadata, NirPass, Operand, Raw, traversal::Instruction};
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
-use core::ptr::null_mut;
 use core::slice;
 
 const ALU: u8 = 0;
 const LOAD_CONST: u8 = 5;
 const OPCODES: usize = 452;
+const EXACT: u8 = 56; // nir_fp_exact
+// The two integer wrap flags precede Mesa's six floating-point controls.
+const FP_SHIFT: u32 = 2;
 
 #[repr(C)]
 struct Operation {
     instruction: Instruction,
     def: Definition,
     opcode: u32,
-    _control: [MaybeUninit<u8>; 4],
+    control: u8,
 }
 
 #[repr(C)]
 struct Source {
-    _links: [MaybeUninit<u64>; 3],
-    def: *mut Definition,
+    operand: Operand,
     swizzle: [MaybeUninit<u8>; 16],
 }
 
@@ -36,7 +37,8 @@ struct Opcode {
     output_type: u8,
     _sizes: [u8; 16],
     input_types: [u8; 16],
-    _properties: [MaybeUninit<u8>; 13],
+    _properties: [MaybeUninit<u8>; 6],
+    valid_controls: u8,
 }
 
 #[repr(C)]
@@ -52,22 +54,23 @@ struct HalfOps {
     source: unsafe extern "C" fn(Scalar, u32) -> Scalar,
     to_half: unsafe extern "C" fn(f32) -> u16,
     from_half: unsafe extern "C" fn(u16) -> f32,
-    exact: unsafe extern "C" fn(*const Operation) -> bool,
 }
 
 const _: () = {
     assert!(size_of::<Operation>() == 64 && align_of::<Operation>() == 8);
     assert!(offset_of!(Operation, def) == 32 && offset_of!(Operation, opcode) == 56);
+    assert!(offset_of!(Operation, control) == 60);
     assert!(size_of::<Source>() == 48 && align_of::<Source>() == 8);
-    assert!(offset_of!(Source, def) == 24 && offset_of!(Source, swizzle) == 32);
+    assert!(offset_of!(Source, operand) == 0 && offset_of!(Source, swizzle) == 32);
     assert!(size_of::<Opcode>() == 56 && align_of::<Opcode>() == 8);
     assert!(offset_of!(Opcode, inputs) == 8 && offset_of!(Opcode, output_type) == 10);
     assert!(offset_of!(Opcode, output_size) == 9 && offset_of!(Opcode, input_types) == 27);
+    assert!(offset_of!(Opcode, valid_controls) == 49);
     assert!(size_of::<Scalar>() == 16 && align_of::<Scalar>() == 8);
     assert!(offset_of!(Scalar, def) == 0 && offset_of!(Scalar, component) == 8);
-    assert!(size_of::<HalfOps>() == 40 && align_of::<HalfOps>() == 8);
+    assert!(size_of::<HalfOps>() == 32 && align_of::<HalfOps>() == 8);
     assert!(offset_of!(HalfOps, source) == 8 && offset_of!(HalfOps, to_half) == 16);
-    assert!(offset_of!(HalfOps, from_half) == 24 && offset_of!(HalfOps, exact) == 32);
+    assert!(offset_of!(HalfOps, from_half) == 24);
 };
 
 // SAFETY: mfv3d_shader_abi.c checks the layouts against the same Mesa
@@ -81,8 +84,9 @@ unsafe extern "C" {
         shader: Raw,
         callback: unsafe extern "C" fn(*const Instruction, Raw) -> u32,
     );
-    fn pectin_half_next_use(alu: *const Operation, previous: *mut Raw) -> *const Operation;
-    fn pectin_half_set_exact(alu: *mut Operation);
+    safe static pectin_pass_nir_src_is_if: unsafe extern "C" fn(*const Operand) -> bool;
+    safe static pectin_pass_nir_src_use_instr:
+        unsafe extern "C" fn(*const Operand) -> *const Instruction;
 }
 
 // Borrowed views for one synchronous callback or conversion visit. Each
@@ -134,7 +138,7 @@ impl Alu<'_> {
         // SAFETY: The caller selected an initialized lane. Unused lanes
         // of this and all other inputs remain opaque.
         let swizzle = unsafe { source.swizzle[component as usize].assume_init() };
-        (source.def.cast(), swizzle)
+        (source.operand.def.cast(), swizzle)
     }
 
     pub fn name(&self) -> &'static [u8] {
@@ -154,17 +158,30 @@ impl Alu<'_> {
     }
 
     fn uses(&self) -> impl Iterator<Item = (Alu<'_>, &'static [u8])> {
-        let mut previous = null_mut();
+        let head = &raw const self.definition().uses;
+        let mut previous = head;
         core::iter::from_fn(move || {
-            // SAFETY: The shader is unchanged during the walk. The cursor is
-            // null or the previous source for the same live ALU instruction.
-            let user = unsafe { pectin_half_next_use(self.0, &mut previous) };
-            if user.is_null() {
-                return None;
+            // SAFETY: These links are stable throughout each recursive walk.
+            // Stop at the sentinel before recovering the enclosing operand.
+            // Duplicate uses by the same instruction remain distinct.
+            unsafe {
+                loop {
+                    let link = (*previous).next;
+                    if link == head {
+                        return None;
+                    }
+                    previous = link;
+                    let src = link.byte_sub(offset_of!(Operand, link)).cast::<Operand>();
+                    if pectin_pass_nir_src_is_if(src) {
+                        continue;
+                    }
+                    let user = pectin_pass_nir_src_use_instr(src);
+                    if let Some(alu) = Alu::from_instruction(user) {
+                        let name = alu.name();
+                        return Some((alu, name));
+                    }
+                }
             }
-            let alu = Alu(user, PhantomData);
-            let name = alu.name();
-            Some((alu, name))
         })
     }
 
@@ -217,14 +234,14 @@ impl Alu<'_> {
             // SAFETY: Only the first count selectors are read.
             *lane = unsafe { value.assume_init() };
         }
-        (source.def.cast(), swizzle, count)
+        (source.operand.def.cast(), swizzle, count)
     }
 }
 
 impl Source {
     fn bits(&self) -> u8 {
         // SAFETY: Each live operand refers to an initialized SSA value.
-        unsafe { (*self.def).bits }
+        unsafe { (*self.operand.def).bits }
     }
 }
 
@@ -275,12 +292,12 @@ unsafe fn already_half(value: Scalar, depth: u32) -> bool {
 /// remain stable until this visit returns.
 unsafe fn mark_exact(instruction: Raw, compared: bool) -> bool {
     // SAFETY: The caller supplies a live instruction. Read only until the
-    // last use of this view, then set the packed bits through the adapter.
+    // last use of this view, then update only the packed control bits.
     let Some(alu) = (unsafe { Alu::from_instruction(instruction.cast()) }) else {
         return false;
     };
     // SAFETY: The instruction tag selects the ALU control bits.
-    if unsafe { (pectin_half_ops.exact)(alu.0) } {
+    if unsafe { (*alu.0).control } & (EXACT << FP_SHIFT) != 0 {
         return false;
     }
     let op = alu.name();
@@ -300,7 +317,7 @@ unsafe fn mark_exact(instruction: Raw, compared: bool) -> bool {
             // swizzle for each output component of their single source.
             let component = unsafe { source.swizzle[usize::from(i)].assume_init() };
             let scalar = Scalar {
-                def: source.def,
+                def: source.operand.def,
                 component: component.into(),
             };
             // SAFETY: The same exclusive shader retains the source definition.
@@ -308,9 +325,10 @@ unsafe fn mark_exact(instruction: Raw, compared: bool) -> bool {
         })
     };
     if convert {
+        let flags = (alu.info().valid_controls & EXACT) << FP_SHIFT;
         // SAFETY: The read-only walk is complete. Update just the valid
         // floating-point control bits of this live instruction.
-        unsafe { pectin_half_set_exact(instruction.cast()) };
+        unsafe { (*instruction.cast::<Operation>()).control |= flags };
     }
     convert
 }
