@@ -40,6 +40,11 @@ The preflight check, interrupt acknowledgement and fault snapshot follow
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `946fdc6f`. After confirming the active link, preflight checks
 the descriptor, channel and packet enable in order. Diagnostics collect eight channel words even when
 the sink changes. Only a matching generation permits the five stream words and their log entry.
+The [fault reports](src/link/diagnostics.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp` and
+`platform/bcm2712/uart_log.hpp` at `e2cc3ae1`. They send the channel snapshot to the kernel and then
+the UART before checking the running generation again. The same delivery order applies to a failed
+packet restoration and a busy MAI. The native callback selects the original template arguments for
+each fixed format, borrowing the words only through the call.
 
 The interrupt handler acknowledges DMA10 before taking a timestamp. It can access the channel control
 register independently of the display lock. As at `946fdc6f`, the device barriers order the individual
@@ -87,7 +92,7 @@ It keeps both nine-word snapshots under the display lock and updates the [loan](
 only after reading back each word on the same link generation. On teardown a changed packet blocks
 restoration. If suspension failed without a usable snapshot, a retry waits for the previous owner to
 rearm its own packet. A new sink generation retires the loan without rewriting the new owner's bytes.
-The native callbacks supply one-millisecond sleeps and the existing restore timeout message.
+The native driver supplies the one-millisecond sleep and the two output templates.
 
 Run `bazelisk test //crates/driver-audio:tests` for [format negotiation](src/format/tests.rs),
 [restoration](src/loan/tests.rs), the simulated hardware slot and the
@@ -108,6 +113,9 @@ revisions, both original enable states and all seven rates exercise dropped word
 interference, timeouts and retries. The [cancellation cases](src/link/tests/events.rs) at `2f070245`
 measure the full read and write trace for each configuration, then interrupt each occurrence during
 startup or restoration. They also interrupt the first, fiftieth and final packet sleeps.
+The diagnostic rows from `e2cc3ae1` interrupt all fifteen DMA, presence and stream reads with and
+without reconnection, check both output records and cover transient DMA status and activation timeout.
+The native fixture checks the formatted kernel and UART output for both completed snapshots.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and

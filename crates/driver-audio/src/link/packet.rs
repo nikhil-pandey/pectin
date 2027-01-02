@@ -170,7 +170,7 @@ impl<R: Registers> Playback<'_, R> {
             }
             match self.link.wait_packet(false) {
                 Poll::Exhausted(sample) => {
-                    self.link.io.restore_timeout(sample);
+                    super::diagnostics::restore_timeout(self.link.io, sample);
                     return false;
                 }
                 Poll::Cancelled => return false,

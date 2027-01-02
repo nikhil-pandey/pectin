@@ -19,6 +19,9 @@ static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignm
 static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
 static_assert(offsetof(AudioFormat, driver_tag) == 20);
 
+enum class LogShape : uint32_t { word = 1, pair = 2, stream = 6, channel = 8 };
+static_assert(sizeof(LogShape) == 4);
+
 struct LinkIo {
     // The driver lends IoMapping records. The host fixture lends ScriptedMapping records.
     const void *hdmi, *mai, *phy, *rate;
@@ -27,8 +30,8 @@ struct LinkIo {
     uint32_t *generation;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
-    void (*restore_timeout)(uint32_t) noexcept;
-    void (*mai_busy)(uint32_t) noexcept;
+    const uint32_t *port;
+    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words) noexcept;
     void (*barrier)() noexcept;
 };
 
@@ -43,7 +46,7 @@ static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
 static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 56);
 static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
-static_assert(offsetof(LinkIo, restore_timeout) == 80 && offsetof(LinkIo, mai_busy) == 88);
+static_assert(offsetof(LinkIo, port) == 80 && offsetof(LinkIo, log) == 88);
 static_assert(offsetof(LinkIo, barrier) == 96);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
@@ -112,8 +115,7 @@ StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
 bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
 bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
-bool pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state,
-                        uint32_t channel[8], uint32_t stream[5]) noexcept;
+void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 bool pectin_audio_preflight(const LinkIo *) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;

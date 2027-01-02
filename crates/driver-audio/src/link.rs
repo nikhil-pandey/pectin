@@ -6,6 +6,7 @@
 use crate::sink::LpcmRates;
 use crate::stream::{Mode, Plan};
 
+pub mod diagnostics;
 pub mod dma;
 pub mod packet;
 pub mod session;
@@ -81,8 +82,8 @@ pub trait Registers {
     fn write(&self, register: Register, value: u32);
     fn sleep_ms(&self, ms: u32);
     fn delay_us(&self, us: u32);
-    fn restore_timeout(&self, sample: u32);
-    fn mai_busy(&self, control: u32);
+    fn port(&self) -> u32;
+    fn log(&self, uart: bool, message: diagnostics::Message<'_>);
 }
 
 enum Poll {

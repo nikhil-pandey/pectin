@@ -1,9 +1,28 @@
 // SPDX-License-Identifier: MIT
 //! Cancellation rows from tests/drivers/hdmi_audio_slot_test.cpp at 2f070245.
-//! DMA notification and reset cases at b836665d.
-use super::{Bank, Case, Event, Trial, each_configuration};
+//! DMA notification and reset cases at b836665d. Fault reports at e2cc3ae1.
+use super::{Bank, Case, Event, Report, Trial, each_configuration};
+use crate::link::diagnostics::{self, Shape};
 
 impl Case {
+    fn fault(&mut self, active: bool) -> bool {
+        diagnostics::fault(&self.io, active, || self.running.state);
+        let line = self.paired_line();
+        match line.shape {
+            Shape::Channel => {
+                assert_eq!(line.format, c"[pectin:audio] DMA10 fault CS=%08x CB=%08x DEBUG=%08x TI=%08x SRC=%08x SRCI=%08x LEN=%08x NEXT=%08x\n");
+                assert_eq!(line.words.len(), 8);
+                false
+            }
+            Shape::Stream => {
+                assert_eq!(line.format, c"[pectin:audio] HDMI%u fault MAI_CTL=%08x THR=%08x FMT=%08x SMP=%08x PACKET_STATUS=%08x\n");
+                assert_eq!(line.words.len(), 6);
+                true
+            }
+            _ => panic!("wrong transport diagnostic"),
+        }
+    }
+
     fn inject(&mut self, event: Event, occurrence: u32, reconnect: bool, busy: u32) {
         *self.trial() = Trial {
             event,
@@ -152,13 +171,61 @@ fn cancel_dma(case: &mut Case, reconnect: bool) {
     }
 }
 
+fn interrupted_fault(case: &mut Case, reconnect: bool) {
+    // The eight DMA words must be captured even when the link changes.
+    // The following two presence and five stream reads each require a guard.
+    for step in 1..=15 {
+        case.reset();
+        assert!(case.start());
+        case.inject(Event::Fault, step, reconnect, 0);
+        assert!(!case.fault(true));
+        let trial = case.trial();
+        assert!(trial.changed && trial.stale == 0 && trial.hits == step.max(8));
+        assert!(case.stop() && case.trial().stale == 0);
+    }
+}
+
+fn transport_report(case: &mut Case) {
+    for active in [false, true] {
+        case.reset();
+        assert!(case.start());
+        case.inject(Event::Fault, 16, false, 0);
+        assert_eq!(case.fault(active), active);
+        let trial = case.trial();
+        assert!(!trial.changed && trial.hits == if active { 15 } else { 8 });
+        case.clear();
+        assert!(case.stop());
+    }
+    for offset in [4, 0] {
+        case.reset();
+        *case.word(Bank::Dma, offset) = 1;
+        case.trial().transient = true;
+        let mut report = Report::default();
+        assert!(!case.start_report(&mut report));
+        let trial = case.trial();
+        assert!(trial.starts == 0 && trial.words == 0 && trial.dma_reads == 3);
+        assert_eq!(report.fault.cb, u32::from(offset == 4));
+        assert_eq!(report.fault.cs, u32::from(offset == 0));
+    }
+    case.reset();
+    case.trial().fail_dma = true;
+    let mut report = Report::default();
+    assert!(!case.start_report(&mut report) && case.trial().starts == 1);
+    assert!(!case.session.owned && !case.session.dma_stuck);
+    let trial = case.trial();
+    assert!(trial.dma_reads == 100 && trial.pauses == 100);
+    assert_eq!(report.fault.cs, 0x400);
+}
+
 #[test]
 fn notifications() {
     each_configuration(|case| {
         for reconnect in [false, true] {
             cancel_start_or_stop(case, reconnect);
             cancel_dma(case, reconnect);
+            interrupted_fault(case, reconnect);
         }
+        transport_report(case);
         // A notification during any delayed read cancels the retry.
         for word in 1..=9 {
             case.reset();

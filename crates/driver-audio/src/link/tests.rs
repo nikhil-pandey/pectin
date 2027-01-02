@@ -7,6 +7,7 @@ mod events;
 mod packet;
 mod ring;
 
+use super::diagnostics::{Message, Shape};
 use super::dma::Start;
 use super::packet::Slot;
 use super::session::{Action, Finish, Report, Request, Session};
@@ -18,6 +19,7 @@ use crate::sink::LpcmRates;
 use crate::stream::{Route, dma_route};
 use crate::transport::{Dma, Ring};
 use core::cell::RefCell;
+use core::ffi::CStr;
 use std::collections::BTreeMap;
 
 // Independent byte offsets, lengths and values from the native register trace.
@@ -65,6 +67,7 @@ struct Trial {
     busy: u32,
     polls: u32,
     dma_reads: u32,
+    transient: bool,
     pauses: u32,
     resets: u32,
     shutdown_writes: u32,
@@ -85,12 +88,20 @@ struct Trial {
     refuse_active: bool,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+struct Line {
+    format: &'static CStr,
+    shape: Shape,
+    words: std::vec::Vec<u32>,
+}
+
 struct Board {
     port: u32,
     state: u32,
     running: u32,
     locked: bool,
     regs: BTreeMap<u64, u32>,
+    lines: [Option<Line>; 2],
     trial: Trial,
 }
 
@@ -143,6 +154,7 @@ impl Board {
             running: 0,
             locked: false,
             regs: BTreeMap::new(),
+            lines: [None, None],
             trial: Trial::default(),
         };
         *board.word(Bank::Hdmi, HPD) = 1;
@@ -178,6 +190,10 @@ impl Registers for RefCell<Board> {
             board.trial.stale += 1;
         }
         let mut value = *board.word(bank, offset);
+        if bank == Bank::Dma && board.trial.transient {
+            board.trial.dma_reads += 1;
+            *board.word(bank, offset) = 0;
+        }
         match (bank, offset) {
             (Bank::Dma, 0) if value & 1 != 0 => {
                 if board.trial.fail_dma {
@@ -314,9 +330,18 @@ impl Registers for RefCell<Board> {
         board.signal(Event::Pause);
     }
 
-    // The native fixture inspects both diagnostic outputs.
-    fn restore_timeout(&self, _: u32) {}
-    fn mai_busy(&self, _: u32) {}
+    fn port(&self) -> u32 {
+        self.borrow().port
+    }
+
+    fn log(&self, uart: bool, message: Message<'_>) {
+        let (format, shape, words) = message.parts();
+        self.borrow_mut().lines[usize::from(uart)] = Some(Line {
+            format,
+            shape,
+            words: words.to_vec(),
+        });
+    }
 }
 
 fn empty_session() -> Session {
@@ -403,6 +428,12 @@ impl Case {
         assert!(describe(&mut self.ring, &mut self.buffer, dma));
     }
 
+    fn paired_line(&mut self) -> &Line {
+        let lines = &self.io.get_mut().lines;
+        assert_eq!(lines[0], lines[1]);
+        lines[0].as_ref().unwrap()
+    }
+
     fn trial(&mut self) -> &mut Trial {
         &mut self.io.get_mut().trial
     }
@@ -450,14 +481,12 @@ impl Case {
     }
 
     fn start(&mut self) -> bool {
-        assert!(!self.io.get_mut().locked);
-        self.io.get_mut().locked = true;
-        let active = self.start_locked();
-        self.io.get_mut().locked = false;
-        active
+        self.start_report(&mut Report::default())
     }
 
-    fn start_locked(&mut self) -> bool {
+    fn start_report(&mut self, report: &mut Report) -> bool {
+        assert!(!self.io.get_mut().locked);
+        self.io.get_mut().locked = true;
         let request = self.request();
         let result = Playback::new(&self.io, self.running).launch(
             &mut self.session,
@@ -471,14 +500,15 @@ impl Case {
                 let dma = request.configure(&self.ring, plan);
                 describe(&mut self.ring, &mut self.buffer, dma)
             },
-            &mut Report::default(),
+            report,
         );
-        let action = match result {
-            Start::Blocked => return false,
-            Start::Active => Action::Confirm,
-            _ => Action::Rollback,
+        let active = match result {
+            Start::Blocked => false,
+            Start::Active => self.finish_locked(Action::Confirm),
+            _ => self.finish_locked(Action::Rollback),
         };
-        self.finish_locked(action)
+        self.io.get_mut().locked = false;
+        active
     }
 
     fn finish_locked(&mut self, action: Action) -> bool {

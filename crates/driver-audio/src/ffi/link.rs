@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: MIT
 //! Native register mappings from hdmi_audio_bcm2712.cpp.
 
+use crate::link::diagnostics::{self, Message, Shape};
 use crate::link::dma::{self, Fault, Start};
 use crate::link::packet::Slot;
 use crate::link::session::{Action, Finish, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
+use core::ffi::c_char;
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, Ordering};
 #[cfg(target_os = "none")]
@@ -25,8 +27,8 @@ struct LinkIo {
     generation: *mut u32,
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
-    restore_timeout: extern "C" fn(u32),
-    mai_busy: extern "C" fn(u32),
+    port: *const u32,
+    log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32),
     barrier: extern "C" fn(),
 }
 
@@ -38,7 +40,8 @@ const _: () = {
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
     assert!(offset_of!(LinkIo, clock) == 48 && offset_of!(LinkIo, generation) == 56);
     assert!(offset_of!(LinkIo, sleep_ms) == 64 && offset_of!(LinkIo, delay_us) == 72);
-    assert!(offset_of!(LinkIo, restore_timeout) == 80 && offset_of!(LinkIo, mai_busy) == 88);
+    assert!(size_of::<Shape>() == 4);
+    assert!(offset_of!(LinkIo, port) == 80 && offset_of!(LinkIo, log) == 88);
     assert!(offset_of!(LinkIo, barrier) == 96);
     assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
     assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
@@ -127,12 +130,18 @@ impl Registers for LinkIo {
         (self.delay_us)(us)
     }
 
-    fn restore_timeout(&self, sample: u32) {
-        (self.restore_timeout)(sample)
+    fn port(&self) -> u32 {
+        // SAFETY: The native owner sets the static port once at boot, before
+        // publishing the sink. Reconnection cannot change this port.
+        unsafe { self.port.read() }
     }
 
-    fn mai_busy(&self, control: u32) {
-        (self.mai_busy)(control)
+    fn log(&self, uart: bool, message: Message<'_>) {
+        let (format, shape, words) = message.parts();
+        // SAFETY: Only diagnostics constructs messages. Each shape identifies
+        // a fixed format and the exact words the native template consumes.
+        // Both loggers borrow these arguments synchronously.
+        unsafe { (self.log)(uart, format.as_ptr(), shape, words.as_ptr()) };
     }
 }
 
@@ -179,28 +188,14 @@ unsafe extern "C" fn pectin_audio_offered_rates(
 }
 
 /// # Safety
-/// Keep DMA, MAI and HDMI mapped. Lend the readable running generation,
-/// eight initialized channel words and separate space for five stream
-/// words. Only success initializes the stream output.
-// SAFETY: Transport diagnostics use a private snapshot of the active link.
+/// Keep DMA, MAI and HDMI mapped. Supply the running generation and
+/// synchronous log sinks throughout the snapshot and publication.
+// SAFETY: Transport diagnostics borrow the active work loop's state.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_fault(
-    io: &LinkIo,
-    active: bool,
-    state: *const u32,
-    channel: &mut [u32; 8],
-    out: &mut MaybeUninit<[u32; 5]>,
-) -> bool {
-    // SAFETY: The work loop keeps the running snapshot live. Read its
-    // generation separately after the channel and presence checks.
-    let running = || unsafe { state.read() };
-    let Some([control, thresholds, format, divider, status]) =
-        dma::diagnostics(io, active, running, channel)
-    else {
-        return false;
-    };
-    out.write([control, thresholds, format, divider, status]);
-    true
+unsafe extern "C" fn pectin_audio_fault(io: &LinkIo, active: bool, state: *const u32) {
+    // SAFETY: Reload the running word independently for each presence
+    // and generation check, including after the first pair of log calls.
+    diagnostics::fault(io, active, || unsafe { state.read() });
 }
 
 /// # Safety

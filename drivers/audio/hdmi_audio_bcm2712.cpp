@@ -68,8 +68,20 @@ uint32_t current_generation() noexcept {
     return __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
 }
 
-bool same_stream_link() noexcept {
-    return current_generation() == g_running.state;
+// Keep the native IOLog and UART templates at their original argument types.
+void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words) noexcept {
+    const auto emit = [=](auto... args) noexcept {
+        if (uart) uartlog::log(format, args...);
+        else klog(format, args...);
+    };
+    switch (shape) {
+    case LogShape::word: emit(words[0]); break;
+    case LogShape::pair: emit(words[0], words[1]); break;
+    case LogShape::stream: emit(words[0], words[1], words[2], words[3], words[4], words[5]); break;
+    case LogShape::channel:
+        emit(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
+        break;
+    }
 }
 
 constexpr LinkIo link_io{
@@ -77,12 +89,7 @@ constexpr LinkIo link_io{
     &g_packet.mapping(), &g_dma.mapping(), &g_clock.mapping(), &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
-    [](uint32_t status) noexcept {
-        vlog("[pectin:audio] firmware audio InfoFrame restore timed out, status=0x%08x\n", status);
-    },
-    [](uint32_t control) noexcept {
-        vlog("[pectin:audio] start rejected: HDMI%u MAI already enabled, CTL=0x%08x\n", g_sink_port, control);
-    },
+    &g_sink_port, log_message,
     platform::dsb_sy,
 };
 
@@ -355,16 +362,7 @@ bool dma_frame(uint32_t &frame) noexcept {
 }
 
 void log_transport_state(bool hdmi_active) noexcept {
-    uint32_t channel[8]{};
-    uint32_t stream[5];
-    const bool read_mai = pectin_audio_fault(&link_io, hdmi_active, &g_running.state, channel, stream);
-    const auto &[cs, cb, debug, ti, src, srci, length, next] = channel;
-    vlog("[pectin:audio] DMA10 fault CS=%08x CB=%08x DEBUG=%08x TI=%08x SRC=%08x SRCI=%08x LEN=%08x NEXT=%08x\n",
-         cs, cb, debug, ti, src, srci, length, next);
-    if (!read_mai || !same_stream_link()) return;
-    const auto &[ctl, threshold, format, divider, packets] = stream;
-    vlog("[pectin:audio] HDMI%u fault MAI_CTL=%08x THR=%08x FMT=%08x SMP=%08x PACKET_STATUS=%08x\n", g_sink_port,
-         ctl, threshold, format, divider, packets);
+    pectin_audio_fault(&link_io, hdmi_active, &g_running.state);
 }
 
 void clip_frames(const void *mix, void *pcm, uint32_t first, uint32_t count, const AudioFormat &format,

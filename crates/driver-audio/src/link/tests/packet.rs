@@ -310,6 +310,12 @@ fn restore_timeout(case: &mut Case) {
             continue;
         }
         assert_eq!(case.trial().words, 0);
+        let line = case.paired_line();
+        assert_eq!(
+            line.format,
+            c"[pectin:audio] firmware audio InfoFrame restore timed out, status=0x%08x\n"
+        );
+        assert_eq!(line.words, [0x14]);
         case.clear();
         case.trial().busy = 200;
         assert!(!case.stop() && !case.start());

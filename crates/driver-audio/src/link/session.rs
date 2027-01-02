@@ -130,7 +130,7 @@ impl<R: Registers> Playback<'_, R> {
         }
         let control = self.link.io.read(CONTROL);
         if control & MAI_ENABLE != 0 {
-            self.link.io.mai_busy(control);
+            super::diagnostics::mai_busy(self.link.io, control);
             self.restore_clock(session);
             return Err(Start::Cancelled);
         }

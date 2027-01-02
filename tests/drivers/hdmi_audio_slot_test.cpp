@@ -59,7 +59,7 @@ void signal(Event event) {
     trial.changed = true;
     invalidate_link();
     if (trial.reconnect) reconnect_sink(g_sink_port, g_boot_edid, g_boot_edid_length);
-    assert(!same_stream_link());
+    assert(current_generation() != g_running.state);
 }
 
 void prepare_case(unsigned port, unsigned chip, bool armed) {
@@ -242,18 +242,9 @@ int main() {
                 }
                 ++cases;
             }
-            // Eight DMA reads, two presence reads and five MAI/packet reads.
-            for (unsigned step = 1; step <= 15; ++step) {
-                init();
-                assert(start(hz));
-                trial = {Event::fault, step, reconnect};
-                log_transport_state(true);
-                assert(trial.changed && !trial.stale && trial.hits == (step < 8 ? 8 : step));
-                assert(log_line[0] == log_line[1] && log_line[0].find("DMA10 fault") != std::string::npos);
-                assert(stop() && !trial.stale);
-                ++cases;
-            }
         }
+        // link/tests/events.rs interrupts all fifteen reads. Keep both
+        // completed log shapes at the native printf boundary.
         for (bool active : {false, true}) {
             init();
             assert(start(hz));
