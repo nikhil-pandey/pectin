@@ -7,7 +7,7 @@ exports_files(
 )
 
 WIFI_SRCS = glob(
-    ["src/*.rs", "src/link_ffi/*.rs"],
+    ["src/*.rs", "src/link_ffi/**/*.rs"],
     exclude = ["src/link_host.rs", "src/tests.rs"],
 )
 

@@ -51,25 +51,6 @@ impl From<&[u8]> for ByteView {
 }
 
 #[repr(C)]
-pub struct BdcFrame {
-    pub(crate) ethernet: ByteView,
-    pub(crate) interface: u8,
-    pub(crate) priority: u8,
-}
-
-#[repr(C)]
-pub struct FirmwareEvent {
-    kind: u32,
-    status: u32,
-    reason: u32,
-    flags: u16,
-    interface: u8,
-    bsscfg: u8,
-    peer: *const u8,
-    payload: ByteView,
-}
-
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct EscanTarget {
     pub active: bool,
@@ -121,14 +102,6 @@ impl ScanBss {
 const _: () = {
     assert!(size_of::<ByteView>() == 16 && align_of::<ByteView>() == 8);
     assert!(offset_of!(ByteView, bytes) == 0 && offset_of!(ByteView, count) == 8);
-    assert!(size_of::<BdcFrame>() == 24 && align_of::<BdcFrame>() == 8);
-    assert!(offset_of!(BdcFrame, ethernet) == 0 && offset_of!(BdcFrame, interface) == 16);
-    assert!(offset_of!(BdcFrame, priority) == 17);
-    assert!(size_of::<FirmwareEvent>() == 40 && align_of::<FirmwareEvent>() == 8);
-    assert!(offset_of!(FirmwareEvent, kind) == 0 && offset_of!(FirmwareEvent, status) == 4);
-    assert!(offset_of!(FirmwareEvent, reason) == 8 && offset_of!(FirmwareEvent, flags) == 12);
-    assert!(offset_of!(FirmwareEvent, interface) == 14 && offset_of!(FirmwareEvent, bsscfg) == 15);
-    assert!(offset_of!(FirmwareEvent, peer) == 16 && offset_of!(FirmwareEvent, payload) == 24);
     assert!(size_of::<EscanTarget>() == 40 && align_of::<EscanTarget>() == 8);
     assert!(offset_of!(EscanTarget, active) == 0 && offset_of!(EscanTarget, channels) == 8);
     assert!(offset_of!(EscanTarget, channel_count) == 16 && offset_of!(EscanTarget, ssids) == 24);
@@ -150,85 +123,46 @@ const _: () = {
     assert!(offset_of!(StationBss, rsn) == 32);
 };
 
-/// # Safety
-/// Supply a readable frame and a disjoint, aligned output slot. Consume the
-/// Ethernet view before releasing or reusing the input frame.
-// SAFETY: ControlLink decodes one received frame into a local BdcFrame.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_bdc(
-    frame: ByteView,
-    out: &mut MaybeUninit<BdcFrame>,
-) -> bool {
-    // SAFETY: The worker holds this frame through parsing and delivery.
-    let Some(bdc) = (unsafe { frame.as_slice() }).and_then(station::parse_bdc) else {
-        return false;
-    };
-    out.write(BdcFrame {
-        ethernet: bdc.ethernet.into(),
-        interface: bdc.interface,
-        priority: bdc.priority,
-    });
-    true
-}
-
-/// # Safety
-/// Supply a readable Ethernet frame and a separate aligned output. Both
-/// successful pointer results borrow that frame until the next receive.
-// SAFETY: ControlLink dispatches the event synchronously from its receive buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_firmware_event(
-    frame: ByteView,
-    out: &mut MaybeUninit<FirmwareEvent>,
-) -> bool {
-    // SAFETY: The data is the worker's immutable BDC payload for this call.
-    let Some(event) = (unsafe { frame.as_slice() }).and_then(station::parse_firmware_event) else {
-        return false;
-    };
-    out.write(FirmwareEvent {
-        kind: event.kind,
-        status: event.status,
-        reason: event.reason,
-        flags: event.flags,
-        interface: event.interface,
-        bsscfg: event.bsscfg,
-        peer: event.peer.as_ptr(),
-        payload: event.payload.into(),
-    });
-    true
+impl ScanBss {
+    // Write the result in place. Returning the record by value can emit
+    // a freestanding memcpy that clobbers the kernel's reserved x18.
+    #[inline(always)]
+    pub(crate) fn write<'a>(out: &'a mut MaybeUninit<Self>, bss: station::ScanBss<'_>) -> &'a Self {
+        let result = out.write(Self {
+            bssid: [0; 6],
+            chanspec: bss.chanspec,
+            control_channel: bss.control_channel,
+            rssi: bss.rssi,
+            phy_noise: bss.phy_noise,
+            snr: bss.snr,
+            firmware_flags: bss.firmware_flags,
+            beacon_interval: bss.beacon_interval,
+            capability: bss.capability,
+            ssid: bss.ssid.into(),
+            information_elements: bss.information_elements.into(),
+        });
+        station::write_field(&mut result.bssid, bss.bssid);
+        result
+    }
 }
 
 /// # Safety
 /// Supply a readable record and a separate aligned output. Keep the record
 /// alive while using its SSID and information element views.
-// SAFETY: The caller finishes the report before reusing the firmware buffer.
+// SAFETY: The caller retains its roam query response throughout delivery.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_bss(
+pub unsafe extern "C" fn pectin_wifi_parse_bss_info(
     record: ByteView,
-    escan: bool,
-    sync_id: u16,
     out: &mut MaybeUninit<ScanBss>,
 ) -> bool {
-    // SAFETY: Both the scan callback and the roam query lend initialized data.
+    // SAFETY: The query supplies the initialized extent of its BSS record.
     let Some(data) = (unsafe { record.as_slice() }) else {
         return false;
     };
-    let Some(bss) = station::parse_bss(data, escan.then_some(sync_id)) else {
+    let Some(bss) = station::parse_bss(data, None) else {
         return false;
     };
-    let out = out.write(ScanBss {
-        bssid: [0; 6],
-        chanspec: bss.chanspec,
-        control_channel: bss.control_channel,
-        rssi: bss.rssi,
-        phy_noise: bss.phy_noise,
-        snr: bss.snr,
-        firmware_flags: bss.firmware_flags,
-        beacon_interval: bss.beacon_interval,
-        capability: bss.capability,
-        ssid: bss.ssid.into(),
-        information_elements: bss.information_elements.into(),
-    });
-    station::write_field(&mut out.bssid, bss.bssid);
+    ScanBss::write(out, bss);
     true
 }
 
@@ -309,23 +243,6 @@ pub unsafe extern "C" fn pectin_wifi_pack_sae_events(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_mac_number(mac: &[u8; 6]) -> u64 {
     station::mac_number(mac)
-}
-
-/// # Safety
-/// Supply immutable initialized payload, SSID and six-byte BSSID for this call.
-// SAFETY: ControlLink holds both the received frame and its station information.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_sae_request(
-    payload: ByteView,
-    ssid: ByteView,
-    bssid: &[u8; 6],
-) -> u32 {
-    // SAFETY: The payload and SSID remain live through the request check.
-    let (Some(payload), Some(ssid)) = (unsafe { payload.as_slice() }, unsafe { ssid.as_slice() })
-    else {
-        return station::SaeRequest::Invalid as u32;
-    };
-    station::parse_sae_request(payload, ssid, bssid) as u32
 }
 
 /// # Safety
@@ -469,17 +386,6 @@ pub unsafe extern "C" fn pectin_wifi_pack_station_join(
     if let Some(name) = unsafe { ssid.as_slice() } {
         station::pack_station_join(join, name, bssid, chanspec, channel);
     }
-}
-
-/// # Safety
-/// Supply an immutable event. Its storage must outlive use of the returned body.
-// SAFETY: The caller dispatches the body before releasing the event.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_sae_event_body(payload: ByteView) -> ByteView {
-    // SAFETY: The payload is held throughout event processing.
-    unsafe { payload.as_slice() }
-        .and_then(station::sae_event_body)
-        .map_or(ByteView::EMPTY, ByteView::from)
 }
 
 /// # Safety

@@ -21,14 +21,13 @@ struct Handles {
     Session *owner;
     ControlLink *link;
     StationBss *selected;
-    LinkTransport *transport;
-    ControlLink::Events *events;
+    LinkWorker worker;
 };
 
 static_assert(sizeof(Handles) == 40 && alignof(Handles) == 8);
 static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, link) == 8 &&
               offsetof(Handles, selected) == 16);
-static_assert(offsetof(Handles, transport) == 24 && offsetof(Handles, events) == 32);
+static_assert(offsetof(Handles, worker) == 24);
 using Target = ControlLink::JoinTarget;
 static_assert(sizeof(Target) == 40 && alignof(Target) == 8);
 static_assert(offsetof(Target, channels) == 0 && offsetof(Target, channel_count) == 8 &&
@@ -50,12 +49,10 @@ static_assert(kEscanV2Bytes == 80 && kEscanEvent == 69 && kSetSsidEvent == 0 &&
 
 extern "C" Handles pectin_link_open() noexcept {
     auto *session = new Session;
-    return {session, &session->link, &session->selected, &session->link.transport, &session->link.state};
+    return {session, &session->link, &session->selected, session->link.worker()};
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 
-// The worker accessor is inline in the native class.
-extern "C" LinkWorker pectin_link_worker(ControlLink *link) noexcept { return link->worker(); }
 #ifndef PECTIN_RUST_WIFI
 // The reference profile binds the original constexpr functions directly.
 static_assert(sizeof(BdcFrame) == 24 && alignof(BdcFrame) == 8);
@@ -65,6 +62,25 @@ static_assert(offsetof(EscanTarget, active) == 0 && offsetof(EscanTarget, channe
 static_assert(offsetof(EscanTarget, channel_count) == 16 && offsetof(EscanTarget, ssids) == 24);
 static_assert(offsetof(EscanTarget, ssid_count) == 32);
 extern "C" decltype(&targeted_escan) const pectin_link_escan = targeted_escan;
+static_assert(static_cast<unsigned>(SaeRequest::Invalid) == 0 && static_cast<unsigned>(SaeRequest::Start) == 1 &&
+              static_cast<unsigned>(SaeRequest::Abort) == 2);
+static_assert(sizeof(FirmwareEvent) == 40 && alignof(FirmwareEvent) == 8);
+static_assert(offsetof(FirmwareEvent, type) == 0 && offsetof(FirmwareEvent, status) == 4);
+static_assert(offsetof(FirmwareEvent, reason) == 8 && offsetof(FirmwareEvent, flags) == 12);
+static_assert(offsetof(FirmwareEvent, interface) == 14 && offsetof(FirmwareEvent, bsscfg) == 15);
+static_assert(offsetof(FirmwareEvent, peer) == 16 && offsetof(FirmwareEvent, payload) == 24);
+static_assert(offsetof(ScanBss, bssid) == 0 && offsetof(ScanBss, chanspec) == 6);
+static_assert(offsetof(ScanBss, control_channel) == 8 && offsetof(ScanBss, rssi) == 10);
+static_assert(offsetof(ScanBss, phy_noise) == 12 && offsetof(ScanBss, snr) == 14);
+static_assert(offsetof(ScanBss, firmware_flags) == 16 && offsetof(ScanBss, beacon_interval) == 18);
+static_assert(offsetof(ScanBss, capability) == 20 && offsetof(ScanBss, ssid) == 24);
+static_assert(offsetof(ScanBss, information_elements) == 40);
+
+extern "C" decltype(&parse_firmware_event) const pectin_link_event = parse_firmware_event;
+extern "C" decltype(&parse_scan_bss) const pectin_link_scan_bss = parse_scan_bss;
+extern "C" decltype(&unicast_bssid) const pectin_link_unicast = unicast_bssid;
+extern "C" decltype(&parse_sae_request) const pectin_link_auth = parse_sae_request;
+extern "C" decltype(&sae_event_body) const pectin_link_auth_body = sae_event_body;
 extern "C" decltype(&parse_bdc) const pectin_link_bdc = parse_bdc;
 static_assert(sizeof(SdpcmHeader) == 8 && alignof(SdpcmHeader) == 2);
 static_assert(offsetof(SdpcmHeader, size) == 0 && offsetof(SdpcmHeader, channel) == 2);

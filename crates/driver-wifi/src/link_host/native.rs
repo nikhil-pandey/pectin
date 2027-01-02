@@ -24,8 +24,7 @@ struct Handles {
     owner: Ptr,
     link: Ptr,
     selected: *mut StationBss,
-    transport: *mut crate::link_ffi::Transport,
-    events: *mut Events,
+    worker: crate::link_ffi::Worker,
 }
 
 #[repr(C)]
@@ -41,7 +40,7 @@ const _: () = {
     assert!(size_of::<Handles>() == 40 && align_of::<Handles>() == 8);
     assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, link) == 8);
     assert!(offset_of!(Handles, selected) == 16);
-    assert!(offset_of!(Handles, transport) == 24 && offset_of!(Handles, events) == 32);
+    assert!(offset_of!(Handles, worker) == 24);
     assert!(size_of::<Target>() == 40 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, channels) == 0 && offset_of!(Target, count) == 8);
     assert!(offset_of!(Target, rank) == 16 && offset_of!(Target, report) == 24);
@@ -54,7 +53,6 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_link_open() -> Handles;
     fn pectin_link_close(session: Ptr);
-    fn pectin_link_worker(link: Ptr) -> crate::link_ffi::Worker;
     #[link_name = "_ZN6pectin4wifi11ControlLink10read_noiseERs"]
     fn read_noise(link: Ptr, value: *mut i16) -> bool;
     #[link_name = "_ZN6pectin4wifi11ControlLink9read_rssiERs"]
@@ -201,10 +199,10 @@ impl Link {
         let handles = unsafe { pectin_link_open() };
         radio::renew();
         // SAFETY: The new link owns its bus and host through destruction.
-        unsafe { (*handles.transport).ready(0) };
+        unsafe { (*handles.worker.transport).ready(0) };
         let traffic = Box::new(Traffic {
-            events: handles.events,
-            transport: handles.transport,
+            events: handles.worker.events,
+            transport: handles.worker.transport,
             queued: Cell::new(0),
             sent: Cell::new(0),
             received: Cell::new(0),
@@ -275,25 +273,24 @@ impl Link {
 
     pub fn connect(&self, queued: u32) {
         self.traffic.queued.set(queued);
-        let link = self.handles.link;
         // SAFETY: The callbacks use only this session's pinned heap record.
         // It outlives the C++ destructor. The empty receiver needs no context.
         unsafe {
             if queued != 0 {
                 let context = core::ptr::from_ref(self.traffic.as_ref()).cast_mut().cast();
-                assert!(pectin_link_worker(link).prepare(context));
+                assert!(self.handles.worker.prepare(context));
             } else {
-                assert!(pectin_link_worker(link).prepare(null_mut()));
+                assert!(self.handles.worker.prepare(null_mut()));
             }
         }
         assert!(self.join(None));
         // SAFETY: Same live link, queried synchronously after service.
-        assert!(self.service() && unsafe { (*self.handles.events).phase } == 3);
+        assert!(self.service() && unsafe { (*self.handles.worker.events).phase } == 3);
     }
 
     pub fn service(&self) -> bool {
         // SAFETY: The native session retains the link for this call.
-        unsafe { pectin_link_worker(self.handles.link).service() }
+        unsafe { self.handles.worker.service() }
     }
 
     pub fn start(&self) -> bool {
@@ -303,7 +300,7 @@ impl Link {
     pub fn scan(&self) -> bool {
         // SAFETY: The session owns its interrupt state and its live worker
         // through the synchronous passive scan.
-        unsafe { pectin_link_worker(self.handles.link).passive_scan(&self.irq) }
+        unsafe { self.handles.worker.passive_scan(&self.irq) }
     }
 
     pub fn read_noise(&self) -> bool {
@@ -319,14 +316,14 @@ impl Link {
     pub fn send(&self, packet: &[u8], category: u8) -> u8 {
         // SAFETY: The link copies the whole borrowed packet before return.
         unsafe {
-            let station = (*self.handles.events).phase;
-            (*self.handles.transport).send(station, packet, category) as u8
+            let station = (*self.handles.worker.events).phase;
+            (*self.handles.worker.transport).send(station, packet, category) as u8
         }
     }
 
     pub fn blocked(&self, category: u8) -> bool {
         // SAFETY: The live link reads only its current flow-control state.
-        unsafe { (*self.handles.transport).blocked(category) }
+        unsafe { (*self.handles.worker.transport).blocked(category) }
     }
 }
 

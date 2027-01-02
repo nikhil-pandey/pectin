@@ -15,7 +15,6 @@ use crate::station_ffi::ByteView;
 use core::ffi::c_void as Card;
 #[cfg(native_wifi_link)]
 use core::ffi::c_void as Radio;
-use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
 mod command;
@@ -234,20 +233,16 @@ extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> b
     transport.blocked(category)
 }
 
-/// Passed by value to a synchronous worker operation. The station still
-/// owns event delivery until its station transitions move into this crate.
+/// Passed by value to a synchronous operation on the station worker.
 #[repr(C)]
 pub(crate) struct Worker {
-    transport: *mut Transport,
-    owner: *mut c_void,
-    receive_event: unsafe extern "C" fn(*mut c_void, ByteView),
-    events: *mut Events,
+    pub(crate) transport: *mut Transport,
+    pub(crate) events: *mut Events,
 }
 
 const _: () = {
-    assert!(size_of::<Worker>() == 32 && align_of::<Worker>() == 8);
-    assert!(offset_of!(Worker, transport) == 0 && offset_of!(Worker, owner) == 8);
-    assert!(offset_of!(Worker, receive_event) == 16 && offset_of!(Worker, events) == 24);
+    assert!(size_of::<Worker>() == 16 && align_of::<Worker>() == 8);
+    assert!(offset_of!(Worker, transport) == 0 && offset_of!(Worker, events) == 8);
 };
 
 /// The worker has exclusive use of its controller except while dispatching
@@ -292,14 +287,14 @@ impl Active<'_> {
 impl Worker {
     /// # Safety
     /// Borrow the active controller and both stable SDIO records exclusively.
-    /// Its class method must return synchronously without replacing the link
+    /// Its callbacks must return synchronously without replacing the link
     /// or either receive buffer.
     pub(crate) unsafe fn service(&self) -> bool {
         Active(self).service()
     }
 }
 
-// SAFETY: The worker supplies a fresh borrow of its class and method for
+// SAFETY: The worker supplies a fresh borrow of its station and bus for
 // this bounded service pass. No references escape the call.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_service(worker: Worker) -> bool {

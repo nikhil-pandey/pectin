@@ -30,6 +30,7 @@ struct ByteView {
     size_t count;
 };
 
+#ifndef PECTIN_RUST_WIFI
 struct BdcFrame {
     ByteView ethernet;
     uint8_t interface;
@@ -46,6 +47,7 @@ struct FirmwareEvent {
     const uint8_t *peer;
     ByteView payload;
 };
+#endif
 
 inline constexpr unsigned kEscanMaxChannels = 400;
 inline constexpr unsigned kEscanMaxSsids = 10;

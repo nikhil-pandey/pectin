@@ -5,12 +5,15 @@
 
 use core::mem::MaybeUninit;
 
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub struct BdcFrame<'a> {
     pub ethernet: &'a [u8],
     pub interface: u8,
+    #[cfg(test)]
     pub priority: u8,
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn parse_bdc(frame: &[u8]) -> Option<BdcFrame<'_>> {
     let header = frame.first_chunk::<4>()?;
     let ethernet = frame.get(4 + 4 * usize::from(header[3])..)?;
@@ -20,10 +23,19 @@ pub fn parse_bdc(frame: &[u8]) -> Option<BdcFrame<'_>> {
     Some(BdcFrame {
         ethernet,
         interface: header[2] & 15,
+        #[cfg(test)]
         priority: header[1] & 7,
     })
 }
 
+#[cfg(any(test, target_os = "none", native_wifi_link))]
+#[cfg_attr(
+    test,
+    expect(
+        dead_code,
+        reason = "The frame fixture decodes complete events but inspects only scan fields"
+    )
+)]
 pub struct FirmwareEvent<'a> {
     pub kind: u32,
     pub status: u32,
@@ -35,6 +47,7 @@ pub struct FirmwareEvent<'a> {
     pub payload: &'a [u8],
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn parse_firmware_event(frame: &[u8]) -> Option<FirmwareEvent<'_>> {
     let (vendor, rest) = frame.split_first_chunk::<24>()?;
     if vendor[12..16] != [0x88, 0x6c, 0x80, 1] || vendor[19..24] != [0, 0x10, 0x18, 0, 1] {
@@ -235,6 +248,7 @@ pub fn pack_sae_events(request: &mut [u8; 29], legacy: &[u8; 16]) {
     request[4 + 23] = 0x38; // Extended authentication events 187, 188 and 189.
 }
 
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 #[repr(u32)]
 pub enum SaeRequest {
     Invalid,
@@ -242,6 +256,7 @@ pub enum SaeRequest {
     Abort,
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn parse_sae_request(payload: &[u8], ssid: &[u8], bssid: &[u8; 6]) -> SaeRequest {
     let Some(auth) = payload.first_chunk::<60>() else {
         return SaeRequest::Invalid;
@@ -477,6 +492,7 @@ pub fn pack_station_join<'a>(
     join
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
     let (frame, body) = payload.split_first_chunk::<40>()?; // 16-byte metadata, 24-byte management frame
     if !(6..=512).contains(&body.len()) || frame[16] & 0xfc != 0xb0 || !body.starts_with(&[3, 0]) {

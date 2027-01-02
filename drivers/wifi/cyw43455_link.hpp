@@ -97,6 +97,14 @@ public:
         int16_t strongest_rssi = -128;
         uint16_t strongest_chanspec{};
     };
+    struct Association {
+        uint8_t bssid[6]{}, roam_peer[6]{};
+        unsigned generation{};
+        bool sae_started{}, open{}, fw_supplicant{}, deauth = true;
+        uint16_t reason{};
+        uint8_t ssid[32];
+        unsigned ssid_bytes{}, mgmt_id{};
+    };
     struct Events {
 #if defined(PECTIN_WIFI_NATIVE_RUNTIME)
         ReceiveData input{};
@@ -112,6 +120,7 @@ public:
         bool sae{};
         unsigned sae_logs{};
         ScanState scan{};
+        Association association;
     };
     Events state{};
     ByteView read_chanspecs(uint8_t *data, uint32_t capacity) noexcept;
@@ -130,14 +139,16 @@ public:
     bool clear_keys() noexcept;
     bool authorize() noexcept;
     bool confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept;
-    const uint8_t *eapol_peer() const noexcept { return state.phase == Station::Roaming ? roam_peer_ : bssid_; }
-    const uint8_t *bssid() const noexcept { return bssid_; }
-    unsigned association_generation() const noexcept { return association_generation_; }
-    bool fw_supplicant() const noexcept { return fw_supplicant_; }
+    const uint8_t *eapol_peer() const noexcept {
+        return state.phase == Station::Roaming ? state.association.roam_peer : state.association.bssid;
+    }
+    const uint8_t *bssid() const noexcept { return state.association.bssid; }
+    unsigned association_generation() const noexcept { return state.association.generation; }
+    bool fw_supplicant() const noexcept { return state.association.fw_supplicant; }
     ByteView last_assoc_rsn() const noexcept { return {assoc_rsn_, assoc_rsn_len_}; }
     uint32_t last_join_fail_step() const noexcept { return last_join_fail_step_; }
-    uint16_t last_disconnect_reason() const noexcept { return last_disconnect_reason_; }
-    bool last_disconnect_deauth() const noexcept { return last_disconnect_deauth_; }
+    uint16_t last_disconnect_reason() const noexcept { return state.association.reason; }
+    bool last_disconnect_deauth() const noexcept { return state.association.deauth; }
     bool read_rssi(int16_t &dbm) noexcept;
     // The firmware still holds the association, so it received a beacon within its beacon timeout.
     bool confirms_peer() noexcept;
@@ -159,25 +170,13 @@ public:
 private:
     bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                   uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
-    static void receive_event(ControlLink *, ByteView body) noexcept;
     bool enable_sae_events() noexcept;
     void log_sae_configuration() noexcept;
     bool station_iovar(const char *name, uint32_t value) noexcept;
     bool read_bssid(uint8_t *current) noexcept;
-    void station_event(const FirmwareEvent &event) noexcept;
-    uint8_t bssid_[6]{};
-    uint8_t roam_peer_[6]{};
-    unsigned association_generation_ = 0;
-    bool sae_started_ = false;
-    bool open_ = false, fw_supplicant_ = false;
     uint8_t assoc_rsn_[kRsnIeMax]{};
     size_t assoc_rsn_len_ = 0;
     uint32_t last_join_fail_step_ = 0;
-    uint16_t last_disconnect_reason_ = 0;
-    bool last_disconnect_deauth_ = true;
-    uint8_t station_ssid_[32];
-    unsigned station_ssid_bytes_ = 0;
-    uint32_t mgmt_id_ = 0;
     bool pairwise_key_ = false;
     bool nrate_refused_ = false;
     uint8_t group_keys_ = 0;
@@ -185,22 +184,27 @@ private:
 
 struct LinkWorker {
     LinkTransport *transport;
-    ControlLink *owner;
-    void (*receive_event)(ControlLink *, ByteView) noexcept;
     ControlLink::Events *events;
 };
 
-inline LinkWorker ControlLink::worker() noexcept { return {&transport, this, receive_event, &state}; }
+inline LinkWorker ControlLink::worker() noexcept { return {&transport, &state}; }
 
-static_assert(sizeof(LinkWorker) == 32 && alignof(LinkWorker) == 8);
-static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, owner) == 8);
-static_assert(offsetof(LinkWorker, receive_event) == 16 && offsetof(LinkWorker, events) == 24);
-static_assert(sizeof(ControlLink::Events) == 88 && alignof(ControlLink::Events) == 8);
+static_assert(sizeof(LinkWorker) == 16 && alignof(LinkWorker) == 8);
+static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, events) == 8);
+static_assert(sizeof(ControlLink::Events) == 152 && alignof(ControlLink::Events) == 8);
 static_assert(offsetof(ControlLink::Events, input) == 0 && offsetof(ControlLink::Events, auth) == 8);
 static_assert(offsetof(ControlLink::Events, roam) == 16 && offsetof(ControlLink::Events, service) == 24);
 static_assert(offsetof(ControlLink::Events, context) == 32 && offsetof(ControlLink::Events, phase) == 40);
 static_assert(offsetof(ControlLink::Events, sae) == 41 && offsetof(ControlLink::Events, sae_logs) == 44);
-static_assert(offsetof(ControlLink::Events, scan) == 48);
+static_assert(offsetof(ControlLink::Events, scan) == 48 && offsetof(ControlLink::Events, association) == 88);
+static_assert(sizeof(ControlLink::Association) == 64 && alignof(ControlLink::Association) == 4);
+static_assert(offsetof(ControlLink::Association, bssid) == 0 && offsetof(ControlLink::Association, roam_peer) == 6);
+static_assert(offsetof(ControlLink::Association, generation) == 12 && offsetof(ControlLink::Association, sae_started) == 16);
+static_assert(offsetof(ControlLink::Association, open) == 17 && offsetof(ControlLink::Association, fw_supplicant) == 18);
+static_assert(offsetof(ControlLink::Association, deauth) == 19 && offsetof(ControlLink::Association, reason) == 20);
+static_assert(offsetof(ControlLink::Association, ssid) == 22 && offsetof(ControlLink::Association, ssid_bytes) == 56);
+static_assert(offsetof(ControlLink::Association, mgmt_id) == 60);
+static_assert(kSupKeyedStatus == 6 && kEventPartial == 8 && unsigned(ControlLink::Station::Roaming) == 4);
 static_assert(sizeof(ControlLink::ScanState) == 40 && alignof(ControlLink::ScanState) == 8);
 static_assert(offsetof(ControlLink::ScanState, report) == 0 && offsetof(ControlLink::ScanState, context) == 8);
 static_assert(offsetof(ControlLink::ScanState, id) == 16 && offsetof(ControlLink::ScanState, pending) == 18);

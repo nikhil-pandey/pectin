@@ -3,7 +3,9 @@
 use super::{Active, ByteView, Worker};
 use crate::station_ffi::ScanBss;
 use core::ffi::c_void;
-use core::mem::offset_of;
+use core::mem::{MaybeUninit, offset_of};
+
+mod events;
 
 type Context = *mut c_void;
 #[cfg(target_os = "none")]
@@ -27,6 +29,21 @@ pub(super) struct Scan {
 }
 
 #[repr(C)]
+struct Association {
+    bssid: [u8; 6],
+    roam_peer: [u8; 6],
+    generation: u32,
+    sae_started: bool,
+    open: bool,
+    fw_supplicant: bool,
+    deauth: bool,
+    reason: u16,
+    ssid: [MaybeUninit<u8>; 32],
+    ssid_bytes: u32,
+    mgmt_id: u32,
+}
+
+#[repr(C)]
 pub(crate) struct Events {
     #[cfg(target_os = "none")]
     input: Option<Receive>,
@@ -40,15 +57,25 @@ pub(crate) struct Events {
     sae: bool,
     sae_logs: u32,
     pub(super) scan: Scan,
+    association: Association,
 }
 
 const _: () = {
-    assert!(size_of::<Events>() == 88 && align_of::<Events>() == 8);
+    assert!(size_of::<Events>() == 152 && align_of::<Events>() == 8);
     assert!(offset_of!(Events, input) == 0 && offset_of!(Events, auth) == 8);
     assert!(offset_of!(Events, roam) == 16 && offset_of!(Events, service) == 24);
     assert!(offset_of!(Events, context) == 32 && offset_of!(Events, phase) == 40);
     assert!(offset_of!(Events, sae) == 41 && offset_of!(Events, sae_logs) == 44);
-    assert!(offset_of!(Events, scan) == 48);
+    assert!(offset_of!(Events, scan) == 48 && offset_of!(Events, association) == 88);
+    assert!(size_of::<Association>() == 64 && align_of::<Association>() == 4);
+    assert!(offset_of!(Association, bssid) == 0 && offset_of!(Association, roam_peer) == 6);
+    assert!(
+        offset_of!(Association, generation) == 12 && offset_of!(Association, sae_started) == 16
+    );
+    assert!(offset_of!(Association, open) == 17 && offset_of!(Association, fw_supplicant) == 18);
+    assert!(offset_of!(Association, deauth) == 19 && offset_of!(Association, reason) == 20);
+    assert!(offset_of!(Association, ssid) == 22 && offset_of!(Association, ssid_bytes) == 56);
+    assert!(offset_of!(Association, mgmt_id) == 60);
     assert!(size_of::<Scan>() == 40 && align_of::<Scan>() == 8);
     assert!(offset_of!(Scan, report) == 0 && offset_of!(Scan, context) == 8);
     assert!(offset_of!(Scan, id) == 16 && offset_of!(Scan, pending) == 18);
@@ -76,9 +103,7 @@ impl Active<'_> {
         if !self.set(2, None, &[0; 4]) || !self.get(c"event_msgs", &mut events) {
             return false;
         }
-        // SET_SSID, DEAUTH, DEAUTH_IND, DISASSOC_IND, LINK, ROAM and PSK_SUP.
-        let selected: u64 = 1 | (1 << 5) | (1 << 6) | (1 << 12) | (1 << 16) | (1 << 19) | (1 << 46);
-        for (byte, mask) in events.iter_mut().zip(selected.to_le_bytes()) {
+        for (byte, mask) in events.iter_mut().zip(events::STATION_MASK.to_le_bytes()) {
             *byte |= mask;
         }
         if !self.iovar(c"event_msgs", &events)
@@ -160,9 +185,7 @@ impl Active<'_> {
         #[cfg(not(native_wifi_cpp))]
         use crate::station::{eapol_frame, parse_bdc};
         if channel == 1 {
-            // SAFETY: The class method uses its own live controller and
-            // borrows the frame only until event delivery returns.
-            unsafe { (self.0.receive_event)(self.0.owner, body.into()) };
+            self.receive_event(body);
             return;
         }
         let events = self.events();

@@ -34,7 +34,9 @@ inline constexpr uint8_t kAnyBssid[6]{};
 
 constexpr uint8_t kExtendedEventBytes = (197 + 7) / 8;
 
+#ifndef PECTIN_RUST_WIFI
 enum class SaeRequest : unsigned { Invalid, Start, Abort };
+#endif
 
 struct StationBss {
     uint8_t bssid[6]{};

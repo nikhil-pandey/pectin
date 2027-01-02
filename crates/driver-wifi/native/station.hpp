@@ -4,8 +4,6 @@ namespace pectin::wifi {
 
 static_assert(kStationFrameHead == 16 && kWsecKeyBytes == 164 && kSaeFrameMax == 512);
 static_assert(kExtendedEventBytes == 25 && kExtAuthRequest == 187 && kExtAuthFrame == 188 && kExtAuthTxStatus == 189);
-static_assert(static_cast<unsigned>(SaeRequest::Invalid) == 0 && static_cast<unsigned>(SaeRequest::Start) == 1 &&
-              static_cast<unsigned>(SaeRequest::Abort) == 2);
 static_assert(static_cast<unsigned>(AccessCategory::BestEffort) == 0 &&
               static_cast<unsigned>(AccessCategory::Background) == 1 &&
               static_cast<unsigned>(AccessCategory::Video) == 2 && static_cast<unsigned>(AccessCategory::Voice) == 3);
@@ -23,7 +21,6 @@ extern "C" {
 bool pectin_wifi_matches_bssid(const uint8_t *, const uint8_t *) noexcept;
 void pectin_wifi_pack_sae_events(uint8_t *, const uint8_t *) noexcept;
 uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
-unsigned pectin_wifi_parse_sae_request(ByteView, ByteView, const uint8_t *) noexcept;
 bool pectin_wifi_eapol_frame(ByteView) noexcept;
 ByteView pectin_wifi_find_ie(ByteView, uint8_t) noexcept;
 bool pectin_wifi_router_country(ByteView, char *) noexcept;
@@ -36,7 +33,6 @@ bool pectin_wifi_select_personal_bss(const ScanBss *, uint32_t rank, bool found,
                                      bool open, bool sae, StationBss *) noexcept;
 uint16_t pectin_wifi_station_join_chanspec(uint16_t, uint8_t) noexcept;
 void pectin_wifi_pack_station_join(uint8_t *, ByteView, const uint8_t *, uint16_t, uint8_t) noexcept;
-ByteView pectin_wifi_sae_event_body(ByteView) noexcept;
 void pectin_wifi_pack_sae_tx(uint8_t *, ByteView, const uint8_t *, uint8_t, uint32_t) noexcept;
 void pectin_wifi_pack_sae_result(uint8_t *, ByteView, const uint8_t *, const uint8_t *) noexcept;
 void pectin_wifi_pack_ccmp_key(uint8_t *, const uint8_t *, unsigned, const uint8_t *, const uint8_t *) noexcept;
@@ -56,10 +52,6 @@ inline void pack_sae_events(uint8_t (&request)[4 + kExtendedEventBytes], const u
 
 inline uint64_t mac_number(const uint8_t *mac) noexcept {
     return pectin_wifi_mac_number(mac);
-}
-
-inline SaeRequest parse_sae_request(ByteView payload, ByteView ssid, const uint8_t *bssid) noexcept {
-    return static_cast<SaeRequest>(pectin_wifi_parse_sae_request(payload, ssid, bssid));
 }
 
 inline bool eapol_frame(ByteView frame) noexcept {
@@ -102,10 +94,6 @@ inline uint16_t station_join_chanspec(const StationBss &bss) noexcept {
 
 inline void pack_station_join(uint8_t (&join)[70], ByteView ssid, const StationBss &bss) noexcept {
     pectin_wifi_pack_station_join(join, ssid, bss.bssid, bss.chanspec, bss.channel);
-}
-
-inline ByteView sae_event_body(ByteView payload) noexcept {
-    return pectin_wifi_sae_event_body(payload);
 }
 
 inline void pack_sae_tx(uint8_t *command, ByteView body, const StationBss &bss, uint32_t id) noexcept {

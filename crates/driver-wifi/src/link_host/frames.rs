@@ -5,10 +5,39 @@
 )]
 
 use crate::control::{Glom, Header};
-use crate::station_ffi::{BdcFrame, ByteView, EscanTarget};
+use crate::station::{self, SaeRequest};
+use crate::station_ffi::{ByteView, EscanTarget, ScanBss};
 use core::mem::{MaybeUninit, offset_of};
 
+#[repr(C)]
+struct BdcFrame {
+    ethernet: ByteView,
+    interface: u8,
+    priority: u8,
+}
+
+#[repr(C)]
+struct FirmwareEvent {
+    kind: u32,
+    status: u32,
+    reason: u32,
+    flags: u16,
+    interface: u8,
+    bsscfg: u8,
+    peer: *const u8,
+    payload: ByteView,
+}
+
 const _: () = {
+    assert!(size_of::<BdcFrame>() == 24 && align_of::<BdcFrame>() == 8);
+    assert!(offset_of!(BdcFrame, ethernet) == 0 && offset_of!(BdcFrame, interface) == 16);
+    assert!(offset_of!(BdcFrame, priority) == 17);
+    assert!(size_of::<FirmwareEvent>() == 40 && align_of::<FirmwareEvent>() == 8);
+    assert!(offset_of!(FirmwareEvent, kind) == 0 && offset_of!(FirmwareEvent, status) == 4);
+    assert!(offset_of!(FirmwareEvent, reason) == 8 && offset_of!(FirmwareEvent, flags) == 12);
+    assert!(offset_of!(FirmwareEvent, interface) == 14 && offset_of!(FirmwareEvent, bsscfg) == 15);
+    assert!(offset_of!(FirmwareEvent, peer) == 16 && offset_of!(FirmwareEvent, payload) == 24);
+
     assert!(size_of::<Header>() == 8 && align_of::<Header>() == 2);
     assert!(offset_of!(Header, size) == 0 && offset_of!(Header, channel) == 2);
     assert!(offset_of!(Header, offset) == 3 && offset_of!(Header, credit) == 4);
@@ -21,6 +50,13 @@ const _: () = {
 // SAFETY: test_wifi_link.cpp binds these exact function addresses and
 // checks both output layouts. A C++ reference is passed by address.
 unsafe extern "C" {
+    static pectin_link_event:
+        unsafe extern "C" fn(ByteView, &mut MaybeUninit<FirmwareEvent>) -> bool;
+    static pectin_link_scan_bss:
+        unsafe extern "C" fn(ByteView, u16, &mut MaybeUninit<ScanBss>) -> bool;
+    static pectin_link_unicast: unsafe extern "C" fn(&[u8; 6]) -> bool;
+    static pectin_link_auth: unsafe extern "C" fn(ByteView, ByteView, &[u8; 6]) -> u32;
+    static pectin_link_auth_body: unsafe extern "C" fn(ByteView) -> ByteView;
     static pectin_link_escan:
         unsafe extern "C" fn(*mut MaybeUninit<u8>, bool, u16, &EscanTarget) -> u32;
     static pectin_link_bdc: unsafe extern "C" fn(ByteView, &mut MaybeUninit<BdcFrame>) -> bool;
@@ -126,7 +162,6 @@ pub(crate) fn parse_bdc(bytes: &[u8]) -> Option<crate::station::BdcFrame<'_>> {
     Some(crate::station::BdcFrame {
         ethernet,
         interface: bdc.interface,
-        priority: bdc.priority,
     })
 }
 
@@ -142,4 +177,65 @@ pub(crate) unsafe fn pack_escan(
     // SAFETY: The C++ target is passed by reference and the checked record
     // layout matches the view of the caller's arrays.
     unsafe { pectin_link_escan(request, version2, id, target) }
+}
+
+pub(crate) fn parse_firmware_event(frame: &[u8]) -> Option<station::FirmwareEvent<'_>> {
+    let mut output = MaybeUninit::uninit();
+    // SAFETY: The reference checks the frame length and initializes every
+    // field on success. Neither returned view outlives the frame.
+    if !unsafe { pectin_link_event(frame.into(), &mut output) } {
+        return None;
+    }
+    // SAFETY: The parse succeeded and initialized the output record.
+    let event = unsafe { output.assume_init() };
+    let peer = frame.get(48..)?.first_chunk::<6>()?;
+    let payload = frame.get(72..)?.get(..event.payload.count)?;
+    if event.peer != peer.as_ptr() || event.payload.bytes != payload.as_ptr() {
+        return None;
+    }
+    Some(station::FirmwareEvent {
+        kind: event.kind,
+        status: event.status,
+        reason: event.reason,
+        flags: event.flags,
+        interface: event.interface,
+        bsscfg: event.bsscfg,
+        peer,
+        payload,
+    })
+}
+
+pub(crate) fn parse_scan_bss<'a>(
+    payload: &[u8],
+    id: u16,
+    output: &'a mut MaybeUninit<ScanBss>,
+) -> Option<&'a ScanBss> {
+    // SAFETY: The reference checks the full payload before filling the
+    // result. Its two views borrow this payload until synchronous delivery.
+    if !unsafe { pectin_link_scan_bss(payload.into(), id, output) } {
+        return None;
+    }
+    // SAFETY: The parser initialized every field.
+    Some(unsafe { output.assume_init_ref() })
+}
+
+pub(crate) fn unicast_bssid(peer: &[u8; 6]) -> bool {
+    // SAFETY: The function reads exactly six address bytes.
+    unsafe { pectin_link_unicast(peer) }
+}
+
+pub(crate) fn parse_sae_request(payload: &[u8], ssid: &[u8], peer: &[u8; 6]) -> SaeRequest {
+    // SAFETY: The native parser bounds both views and reads six peer bytes.
+    match unsafe { pectin_link_auth(payload.into(), ssid.into(), peer) } {
+        1 => SaeRequest::Start,
+        2 => SaeRequest::Abort,
+        _ => SaeRequest::Invalid,
+    }
+}
+
+pub(crate) fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
+    // SAFETY: The reference checks the payload and returns its body suffix.
+    let body = unsafe { pectin_link_auth_body(payload.into()) };
+    let suffix = payload.get(40..)?;
+    (body.bytes == suffix.as_ptr() && body.count == suffix.len()).then_some(suffix)
 }
