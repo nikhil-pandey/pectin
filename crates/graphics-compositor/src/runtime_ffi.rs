@@ -9,12 +9,21 @@ use crate::runtime::report::Report;
 use crate::runtime::{self, Path, Startup};
 use crate::submission::{Recovery, Slots};
 use core::ffi::{CStr, c_char, c_int, c_void};
-use core::sync::atomic::{AtomicBool, Ordering};
+use core::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 
-// SAFETY: The adapter owns the native mutex and variadic logger. Keep
+#[cfg(all(target_vendor = "apple", not(test)))]
+mod draws;
+
+// Setup publishes a process-lifetime stream. The encoder can report its
+// draw counts without the compositor lock, including during first setup.
+static LOG: AtomicPtr<c_void> = AtomicPtr::new(core::ptr::null_mut());
+
+// SAFETY: The adapter owns the native mutex. Keep
 // pthread_mutex_t and FILE opaque and pass stdio.h its original handles.
 unsafe extern "C" {
-    fn mfws_log(format: *const c_char, ...);
+    fn fprintf(file: *mut c_void, format: *const c_char, ...) -> c_int;
+    fn fputc(byte: c_int, file: *mut c_void) -> c_int;
+    fn fflush(file: *mut c_void) -> c_int;
     // Darwin's _stdio.h selects the extension entry in the native renderer.
     #[cfg_attr(target_os = "macos", link_name = "fopen$DARWIN_EXTSN")]
     fn fopen(path: *const c_char, mode: *const c_char) -> *mut c_void;
@@ -56,8 +65,29 @@ pub(crate) unsafe fn log(message: Report) {
 /// # Safety
 /// Hold g_lock for the duration of the write to the current log.
 pub(crate) unsafe fn log_line(message: &CStr) {
-    // SAFETY: The sole %s argument is terminated and lives through the call.
-    unsafe { mfws_log(c"%s".as_ptr(), message.as_ptr()) };
+    if let Some(file) = log_file() {
+        // SAFETY: The stream remains open for the process lifetime. The sole
+        // %s argument is terminated and lives through the call.
+        unsafe {
+            fprintf(file, c"%s".as_ptr(), message.as_ptr());
+            finish_line(file);
+        }
+    }
+}
+
+fn log_file() -> Option<*mut c_void> {
+    let file = LOG.load(Ordering::Acquire);
+    (!file.is_null()).then_some(file)
+}
+
+/// # Safety
+/// Supply an open, writable FILE returned by log_file.
+unsafe fn finish_line(file: *mut c_void) {
+    // SAFETY: The logger keeps the same open FILE for the entire line.
+    unsafe {
+        fputc(i32::from(b'\n'), file);
+        fflush(file);
+    }
 }
 
 /// # Safety
@@ -148,7 +178,6 @@ pub(crate) struct Setup {
     client: *mut c_void,
     initialized: &'static AtomicBool,
     slots: *mut Slots,
-    log: *mut *mut c_void,
     streams: *const crate::storage_ffi::StreamStorage,
 }
 
@@ -161,8 +190,8 @@ const _: () = {
     assert!(align_of::<Setup>() == 8);
     assert!(offset_of!(Setup, device) == 0 && offset_of!(Setup, client) == 8);
     assert!(offset_of!(Setup, initialized) == 16 && offset_of!(Setup, slots) == 24);
-    assert!(offset_of!(Setup, log) == 32 && offset_of!(Setup, streams) == 40);
-    assert!(size_of::<Setup>() == 48);
+    assert!(offset_of!(Setup, streams) == 32);
+    assert!(size_of::<Setup>() == 40);
 };
 
 impl Setup {
@@ -218,10 +247,10 @@ impl Setup {
         // Publish the first attempt before opening the log, even on failure.
         self.mark_started();
         // SAFETY: Publish the optional file under g_lock before logging.
-        // Both the variadic logger and IOKit retain it for process life.
+        // Both the diagnostic writer and IOKit retain it for process life.
         let file = unsafe {
             let file = fopen(c"/private/tmp/mfws.log".as_ptr(), c"a".as_ptr());
-            self.log.write(file);
+            LOG.store(file, Ordering::Release);
             log(Report::new(format_args!(
                 "mfws: init (conn 0x{connection:x})"
             )));
@@ -268,11 +297,14 @@ pub(crate) unsafe fn install_backend(
     // SAFETY: The fixture supplies an optional terminated path and owns the
     // logger exclusively. As in production the file outlives device setup.
     unsafe {
-        setup.log.write(if log.is_null() {
-            core::ptr::null_mut()
-        } else {
-            fopen(log, c"w".as_ptr())
-        });
+        LOG.store(
+            if log.is_null() {
+                core::ptr::null_mut()
+            } else {
+                fopen(log, c"w".as_ptr())
+            },
+            Ordering::Release,
+        );
     }
     runtime::initialize(
         // SAFETY: No backend callback accesses the queue's slot indices.
@@ -292,19 +324,7 @@ pub(crate) unsafe fn install_backend(
     )
 }
 
-/// # Safety
-/// Serialize calls and finish reading the returned string before the next
-/// report. The WindowServer diagnostic consumes it in the same log call.
-// SAFETY: The mfws.h entry returns a pointer to process-lifetime storage.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_stats() -> *const c_char {
-    static mut TEXT: core::mem::MaybeUninit<Report> = core::mem::MaybeUninit::uninit();
-    let output = (&raw mut TEXT).cast::<Report>();
-    // SAFETY: The caller has finished consuming the previous report.
-    unsafe { output.write(statistics()) };
-    output.cast()
-}
-
+#[cfg(any(native_window_test, all(target_vendor = "apple", not(test))))]
 pub(crate) fn statistics() -> Report {
     let statistics = runtime::statistics();
     statistics.report(runtime::dead())

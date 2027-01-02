@@ -93,10 +93,14 @@ Rust selects the startup, cache, pipeline, allocation and recovery diagnostics. 
 or submission before releasing receipts. Synchronous failures read the original IOKit client. Asynchronous
 failures and waits read the active backend. [Display completion](src/entry_ffi.rs) waits without the
 compositor lock and reports the fault returned by that wait, even if another job updates the shared status.
-[Statistics](src/runtime/report.rs) sample the counters before checking availability. Rust retains the static
-result buffer and 255-byte text limit. Rust opens the log, reads diagnostic switches and formats the decline
-and blur messages. The adapter keeps the variadic logger, native storage and pthread initializer. Rust
-locks that same mutex and reads `CLOCK_MONOTONIC` for
+[Statistics](src/runtime/report.rs) sample the counters before checking availability and retain the 255-byte text
+limit. The [encoder counters](src/runtime/draws.rs) record both accepted and declined draws outside the compositor
+mutex. The former unsynchronized arrays could be updated by concurrent encoders. Relaxed atomics keep each
+individual access valid in Rust without changing the GPU lock order. A report still samples counters and detail
+keys independently and can include overlapping updates. The reporting interval remains 270 million Mach ticks.
+The [writer](src/runtime_ffi/draws.rs) preserves the diagnostic labels, field widths and 160-byte detail buffer.
+Rust publishes the optional log once opened and flushes each line. It reads diagnostic switches and formats
+the decline and blur messages. The adapter retains the pthread initializer. Rust reads `CLOCK_MONOTONIC` for
 microsecond timings. V3D's nanosecond performance clock uses `CLOCK_UPTIME_RAW` on macOS.
 
 The [surface adapter](src/drawing_ffi/surface.rs) reads both complete layouts only after

@@ -10,10 +10,8 @@
 #include "scanout.h"
 
 #include <pthread.h>
-#include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -188,7 +186,6 @@ static _Atomic bool g_inited;
 
 static struct pectin_recovery g_recovery = {.next_pause = 1000000000ull};
 static struct pectin_held_clear g_pclear;
-static FILE *g_log;
 static struct mf_iokit g_kio;
 
 struct batch {
@@ -234,27 +231,13 @@ static struct {
    bool used_in_batch;
 } g_big_cache;
 
-void mfws_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-void
-mfws_log(const char *fmt, ...)
-{
-   if (!g_log)
-      return;
-   va_list ap;
-   va_start(ap, fmt);
-   vfprintf(g_log, fmt, ap);
-   va_end(ap);
-   fputc('\n', g_log);
-   fflush(g_log);
-}
-
 static const struct pectin_session g_session = {
    .lock = &g_lock, .recovery = &g_recovery,
 };
 
 static const struct pectin_setup g_setup = {
    .device = &g_dev, .client = &g_kio, .initialized = &g_inited, .slots = &g_queue.slots,
-   .log = &g_log, .streams = &g_streams,
+   .streams = &g_streams,
 };
 
 static struct pectin_switches g_switches;

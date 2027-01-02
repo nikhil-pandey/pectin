@@ -45,8 +45,6 @@ static uint32_t rv_cprog_pack(const uint8_t op[6]) {
     return 0;
 }
 
-void mfws_log(const char *fmt, ...);
-
 /* Describe a stand-in texture for mfws; 0 if the GPU cannot use it as is.
  * For source textures (!isDst), buffer-backed BOs bind zero-copy via bo_offset
  * and CPU-only textures pass cpu != NULL for staging by the compositor. */
@@ -159,51 +157,6 @@ enum {
     RVG_QCIN, RVG_WMASK0, RVG_PRIM, RVG_BLEND, RVG_DST_FMT, RVG_DST_OTHER, RVG_TEX_FMT, RVG_TEX_OTHER,
     RVG_DECLINED, RVG_NREASONS
 };
-static const char *const kRvgName[RVG_NREASONS] = {
-    "gpu", "gpu-off", "cpu-only:blend-fn", "cpu-only:tex-fn", "cpu-only:dst-read", "plus-darker", "fs-kind",
-    "qc-op", "qc-input", "wmask0", "prim", "blend-state", "dst-format", "dst-other", "tex-format", "tex-other",
-    "mfws-declined"
-};
-static uint64_t gRvgDraws[RVG_NREASONS], gRvgPx[RVG_NREASONS];
-static uint64_t gRvgDetailPx[RVG_NREASONS][8];   /* by detail value (format / kind), top 8 slots */
-static uint32_t gRvgDetailKey[RVG_NREASONS][8];
-static uint64_t gRvgLastLog = 0, gRvgTotalDraws = 0;
-
-static void rv_gpu_note(int reason, uint32_t detail, uint64_t px) {
-    gRvgDraws[reason]++;
-    gRvgPx[reason] += px;
-    for (int i = 0; i < 8; ++i) {
-        if (gRvgDetailPx[reason][i] == 0u || gRvgDetailKey[reason][i] == detail) {
-            gRvgDetailKey[reason][i] = detail;
-            gRvgDetailPx[reason][i] += px ? px : 1u;
-            break;
-        }
-    }
-    ++gRvgTotalDraws;
-    uint64_t now = mach_absolute_time();
-    if (gRvgLastLog == 0u) gRvgLastLog = now;
-    /* ~5 s at the Pi's 54 MHz timebase */
-    if (now - gRvgLastLog < 270000000ull) return;
-    gRvgLastLog = now;
-    uint64_t allPx = 0, allDr = 0;
-    for (int r = 0; r < RVG_NREASONS; ++r) { allPx += gRvgPx[r]; allDr += gRvgDraws[r]; }
-    if (!allPx) allPx = 1;
-    mfws_log("ws: %llu draws, GPU %llu draws %.1f%% of %llu px; %s", (unsigned long long)allDr,
-             (unsigned long long)gRvgDraws[RVG_OK], 100.0 * (double)gRvgPx[RVG_OK] / (double)allPx,
-             (unsigned long long)allPx, mfws_stats());
-    for (int r = 1; r < RVG_NREASONS; ++r) {
-        if (!gRvgDraws[r]) continue;
-        char det[160]; int o = 0; det[0] = 0;
-        for (int i = 0; i < 8 && gRvgDetailPx[r][i] && o < (int)sizeof(det) - 24; ++i)
-            o += snprintf(det + o, sizeof(det) - (size_t)o, " %x:%llu", gRvgDetailKey[r][i],
-                          (unsigned long long)gRvgDetailPx[r][i]);
-        mfws_log("  cpu %-18s %6llu draws %5.1f%% px  [detail:px%s]", kRvgName[r], (unsigned long long)gRvgDraws[r],
-                 100.0 * (double)gRvgPx[r] / (double)allPx, det);
-    }
-    memset(gRvgDraws, 0, sizeof(gRvgDraws));
-    memset(gRvgPx, 0, sizeof(gRvgPx));
-    memset(gRvgDetailPx, 0, sizeof(gRvgDetailPx));
-}
 
 /* Pixels a draw can touch: vertex bounding box within clip and target. */
 static uint64_t rv_gpu_area(const RvRaster *R, const RvVert *verts, const uint8_t *vok, NSUInteger cnt) {
@@ -266,7 +219,8 @@ _Static_assert(MFWS_FMT_BGRA8 == 0 && MFWS_FMT_RGBA8 == 1 && MFWS_FMT_R8 == 2 &&
 _Static_assert(RVG_OK == 0 && RVG_OFF == 1 && RVG_CPUONLY_BLENDFN == 2 && RVG_CPUONLY_TEXFN == 3 &&
                RVG_CPUONLY_DST == 4 && RVG_PLUSD == 5 && RVG_FS == 6 && RVG_QCOP == 7 && RVG_QCIN == 8 &&
                RVG_WMASK0 == 9 && RVG_PRIM == 10 && RVG_BLEND == 11 &&
-               RVG_DST_FMT == 12 && RVG_DST_OTHER == 13 && RVG_TEX_FMT == 14 && RVG_TEX_OTHER == 15,
+               RVG_DST_FMT == 12 && RVG_DST_OTHER == 13 && RVG_TEX_FMT == 14 && RVG_TEX_OTHER == 15 &&
+               RVG_DECLINED == 16 && RVG_NREASONS == 17,
                "WindowServer RVG codes");
 
 /* RvRaster starts zeroed. Only the selected uniform blocks are copied to

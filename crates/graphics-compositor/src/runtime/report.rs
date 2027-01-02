@@ -2,7 +2,7 @@
 //! prefixes, timing units and buffer limits as the original snprintf calls.
 #![forbid(unsafe_code)]
 
-use super::{Failure, Statistics};
+use super::Failure;
 use core::ffi::CStr;
 use core::fmt::{self, Write};
 
@@ -39,7 +39,8 @@ impl<const N: usize> Report<N> {
     }
 }
 
-impl Statistics {
+#[cfg(any(test, target_vendor = "apple", native_window_test))]
+impl super::Statistics {
     pub(crate) fn report(&self, dead: bool) -> Report {
         let status = if dead { "OFF" } else { "on" };
         let timing = &self.timing;

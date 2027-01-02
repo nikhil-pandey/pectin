@@ -306,8 +306,8 @@ void mfws_wrote(uint32_t handle, uint64_t gen);
  * target is none of 'handles': the caller runs GPU work that uses exactly these BOs. */
 void mfws_flush_for(const uint32_t *handles, unsigned n);
 
-/* One-line statistics (static buffer). */
-const char *mfws_stats(void);
+/* The Metal encoder reports the RVG result after each accepted or declined draw. */
+void rv_gpu_note(int reason, uint32_t detail, uint64_t pixels);
 
 #ifdef __cplusplus
 }

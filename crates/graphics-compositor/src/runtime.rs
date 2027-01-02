@@ -4,6 +4,8 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
+#[cfg(all(target_vendor = "apple", not(test)))]
+pub(crate) mod draws;
 pub(crate) mod report;
 
 use crate::flight::Timing;
@@ -159,7 +161,7 @@ impl Switches {
     }
 }
 
-// All writes run under g_lock. mfws_stats can sample the counters without
+// All writes run under g_lock. WindowServer samples the counters without
 // taking that lock, so a snapshot need not describe a single instant.
 static DRAWS: AtomicU64 = AtomicU64::new(0);
 static TRIANGLES: AtomicU64 = AtomicU64::new(0);
@@ -238,6 +240,7 @@ pub struct Statistics {
     timing: Timing,
 }
 
+#[cfg(any(test, target_vendor = "apple", native_window_test))]
 pub fn statistics() -> Statistics {
     Statistics {
         draws: DRAWS.load(Relaxed),

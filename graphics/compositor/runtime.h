@@ -5,7 +5,6 @@
 #include "flight.h"
 #include "schedule.h"
 #include <pthread.h>
-#include <stdio.h>
 
 struct pectin_switches { uint64_t next; uint8_t bytes[256]; };
 
@@ -24,7 +23,6 @@ struct pectin_setup {
    struct mf_iokit *client;
    _Atomic bool *initialized;
    struct pectin_slots *slots;
-   FILE **log;
    const struct pectin_stream_storage *streams;
 };
 /* The immutable table and nested operation tables live for the process.
@@ -53,13 +51,12 @@ CHECK_FIELD(pectin_context, draw, 0);
 CHECK_FIELD(pectin_context, pool, 8);
 CHECK_FIELD(pectin_context, scanout, 16);
 _Static_assert(sizeof(_Atomic bool) == 1 && _Alignof(_Atomic bool) == 1, "Rust AtomicBool");
-CHECK_LAYOUT(pectin_setup, 48, 8);
-CHECK_FIELD(pectin_setup, streams, 40);
+CHECK_LAYOUT(pectin_setup, 40, 8);
+CHECK_FIELD(pectin_setup, streams, 32);
 CHECK_FIELD(pectin_setup, device, 0);
 CHECK_FIELD(pectin_setup, client, 8);
 CHECK_FIELD(pectin_setup, initialized, 16);
 CHECK_FIELD(pectin_setup, slots, 24);
-CHECK_FIELD(pectin_setup, log, 32);
 CHECK_LAYOUT(pectin_switches, 264, 8);
 CHECK_FIELD(pectin_switches, next, 0);
 CHECK_FIELD(pectin_switches, bytes, 8);
