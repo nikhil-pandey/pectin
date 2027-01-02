@@ -5,7 +5,7 @@
 mod stages;
 
 use super::device::Handle;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use core::marker::PhantomData;
 use core::ptr::NonNull;
 pub(crate) use stages::{GROUP_SIZE, Kernel, Shader};
@@ -24,6 +24,7 @@ enum Slot {
 
 type Scope<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 
+#[repr(transparent)]
 #[derive(Clone, Copy)]
 struct Builder<'a>(NonNull<Storage>, Scope<'a>);
 
@@ -37,7 +38,7 @@ macro_rules! handles {
     };
 }
 
-handles!(Def, Variable, Shared, Base);
+handles!(Def, Variable, Shared, Base, Element);
 
 const _: () = {
     assert!(size_of::<Storage>() == 40 && align_of::<Storage>() == 8);
@@ -46,23 +47,14 @@ const _: () = {
 // SAFETY: fixture_abi.c borrows the initialized slot and each name.
 // Each operation uses the builder of the supplied shader.
 unsafe extern "C" {
-    fn pectin_fixture_variable<'a>(
-        shader: Handle,
-        name: *const c_char,
-        input: bool,
-        width: u32,
-        slot: u32,
-        interpolation: u32,
-    ) -> Option<Variable<'a>>;
     fn pectin_gpu_write<'a>(b: NonNull<Storage>, var: Variable<'a>, value: Def<'a>);
     fn pectin_fixture_workgroup(b: NonNull<Storage>, size: &[u32; 3]);
     fn pectin_gpu_store<'a>(b: NonNull<Storage>, slot: u32, offset: Def<'a>, value: Def<'a>);
-    fn pectin_gpu_store_shared<'a>(
-        b: NonNull<Storage>,
-        base: Base<'a>,
-        index: Def<'a>,
-        value: Def<'a>,
-    );
+    fn pectin_gpu_channels(v: Def<'_>) -> u32;
+    fn pectin_gpu_load<'a>(b: Builder<'a>, slot: u32, offset: Def<'a>) -> Option<Def<'a>>;
+    fn pectin_gpu_uniform<'a>(b: Builder<'a>, slot: u32) -> Option<Def<'a>>;
+    safe static pectin_fixture_store_deref:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Element<'a>, Def<'a>, u32);
     fn pectin_gpu_barrier(b: NonNull<Storage>);
 }
 
@@ -72,14 +64,14 @@ unsafe extern "C" {
 macro_rules! operations {
     ($($name:ident($($arg:ident: $ty:ty),*) -> $out:ident = $native:ident;)*) => {
         unsafe extern "C" {
-            $(fn $native<'a>(b: NonNull<Storage>, $($arg: $ty),*) -> Option<$out<'a>>;)*
+            $(safe static $native: for<'a> unsafe extern "C" fn(Builder<'a>, $($ty),*) -> Option<$out<'a>>;)*
         }
         impl<'a> Builder<'a> {
             $(
                 fn $name(self, $($arg: $ty),*) -> $out<'a> {
-                    // SAFETY: Operands come from this builder's scope. The
-                    // adapter checks channel bounds before accessing Mesa.
-                    unsafe { $native(self.0, $($arg),*) }.expect(stringify!($native))
+                    // SAFETY: Operands belong to this builder's scope and
+                    // each address names the corresponding Mesa inline.
+                    unsafe { $native(self, $($arg),*) }.expect(stringify!($native))
                 }
             )*
         }
@@ -87,56 +79,105 @@ macro_rules! operations {
 }
 
 operations! {
-    read(var: Variable<'a>) -> Def = pectin_gpu_read;
-    sample(uv: Def<'a>) -> Def = pectin_fixture_sample;
-    vec2(x: f32, y: f32) -> Def = pectin_gpu_vec2;
-    float(x: f32) -> Def = pectin_gpu_float;
-    channel(v: Def<'a>, i: u32) -> Def = pectin_gpu_channel;
-    vec4(r: Def<'a>, g: Def<'a>, blue: Def<'a>, a: Def<'a>) -> Def = pectin_gpu_rgba;
-    color(r: f32, g: f32, blue: f32, a: f32) -> Def = pectin_gpu_color;
-    gid() -> Def = pectin_gpu_gid;
-    lid() -> Def = pectin_gpu_lid;
-    byte_offset(index: Def<'a>) -> Def = pectin_gpu_byte_offset;
-    load(slot: u32, offset: Def<'a>) -> Def = pectin_gpu_load;
-    uniform(slot: u32) -> Def = pectin_gpu_uniform;
-    shared(size: u32) -> Shared = pectin_gpu_shared;
-    base(var: Shared<'a>) -> Base = pectin_gpu_base;
-    fmul(x: Def<'a>, y: Def<'a>) -> Def = pectin_gpu_fmul;
-    fadd(x: Def<'a>, y: Def<'a>) -> Def = pectin_gpu_fadd;
-    iadd(x: Def<'a>, y: Def<'a>) -> Def = pectin_gpu_iadd;
-    increment(x: Def<'a>) -> Def = pectin_gpu_increment;
-    mask(x: Def<'a>, mask: u32) -> Def = pectin_gpu_mask;
-    subtract(x: u32, y: Def<'a>) -> Def = pectin_gpu_subtract;
-    load_shared(base: Base<'a>, i: Def<'a>) -> Def = pectin_gpu_load_shared;
+    read(var: Variable<'a>) -> Def = pectin_fixture_load_var;
+    vec2(x: f32, y: f32) -> Def = pectin_fixture_imm_vec2;
+    float(x: f32) -> Def = pectin_fixture_imm_float;
+    component(v: Def<'a>, i: u32) -> Def = pectin_fixture_channel;
+    vec4(r: Def<'a>, g: Def<'a>, blue: Def<'a>, a: Def<'a>) -> Def = pectin_fixture_vec4;
+    color(r: f32, g: f32, blue: f32, a: f32) -> Def = pectin_fixture_imm_vec4;
+    global_id(bits: u32) -> Def = pectin_fixture_load_global_invocation_id;
+    local_id() -> Def = pectin_fixture_load_local_invocation_id;
+    base(var: Shared<'a>) -> Base = pectin_fixture_build_deref_var;
+    element(base: Base<'a>, index: Def<'a>) -> Element = pectin_fixture_build_deref_array;
+    read_element(element: Element<'a>) -> Def = pectin_fixture_load_deref;
+    fmul(x: Def<'a>, y: Def<'a>) -> Def = pectin_fixture_fmul;
+    fadd(x: Def<'a>, y: Def<'a>) -> Def = pectin_fixture_fadd;
+    iadd(x: Def<'a>, y: Def<'a>) -> Def = pectin_fixture_iadd;
+    add_constant(x: Def<'a>, value: u64) -> Def = pectin_fixture_iadd_imm;
+    shift(x: Def<'a>, count: u32) -> Def = pectin_fixture_ishl_imm;
+    bit_and(x: Def<'a>, value: u64) -> Def = pectin_fixture_iand_imm;
+    integer(value: i32) -> Def = pectin_fixture_imm_int;
+    isub(x: Def<'a>, y: Def<'a>) -> Def = pectin_fixture_isub;
 }
 
 impl<'a> Builder<'a> {
+    fn channel(self, vector: Def<'a>, index: u32) -> Def<'a> {
+        // SAFETY: The definition stays live for this whole builder scope.
+        assert!(index < unsafe { pectin_gpu_channels(vector) });
+        self.component(vector, index)
+    }
+
+    fn gid(self) -> Def<'a> {
+        self.channel(self.global_id(32), 0)
+    }
+
+    fn lid(self) -> Def<'a> {
+        self.channel(self.local_id(), 0)
+    }
+
+    fn byte_offset(self, index: Def<'a>) -> Def<'a> {
+        self.shift(index, 2)
+    }
+
+    fn increment(self, value: Def<'a>) -> Def<'a> {
+        self.add_constant(value, 1)
+    }
+
+    fn mask(self, value: Def<'a>, mask: u32) -> Def<'a> {
+        self.bit_and(value, mask.into())
+    }
+
+    fn subtract(self, value: u32, other: Def<'a>) -> Def<'a> {
+        self.isub(self.integer(value as i32), other)
+    }
+
+    fn load(self, slot: u32, offset: Def<'a>) -> Def<'a> {
+        // SAFETY: This shader binds 32-bit words at the selected SSBO slot.
+        unsafe { pectin_gpu_load(self, slot, offset) }.expect("SSBO load")
+    }
+
+    fn uniform(self, slot: u32) -> Def<'a> {
+        // SAFETY: The bound UBO has a complete four-word range.
+        unsafe { pectin_gpu_uniform(self, slot) }.expect("UBO load")
+    }
+
+    fn load_shared(self, base: Base<'a>, index: Def<'a>) -> Def<'a> {
+        self.read_element(self.element(base, index))
+    }
+
     fn variable(self, slot: Slot, width: u8, name: &'static CStr) -> Variable<'a> {
         assert!((2..=4).contains(&width));
         // Mesa's attributes, varyings and fragment results use distinct
         // location spaces. Only the fragment input overrides Mesa's defaults.
-        // UINT32_MAX preserves the interpolation set by nir_variable_create.
         let (input, slot, interpolation) = match slot {
-            Slot::Position => (true, 15, u32::MAX),
-            Slot::Attribute => (true, 16, u32::MAX),
-            Slot::Clip => (false, 0, u32::MAX),
-            Slot::VaryingOut => (false, 32, u32::MAX),
-            Slot::VaryingIn => (true, 32, 1),
-            Slot::Color => (false, 4, u32::MAX),
+            Slot::Position => (true, 15, None),
+            Slot::Attribute => (true, 16, None),
+            Slot::Clip => (false, 0, None),
+            Slot::VaryingOut => (false, 32, None),
+            Slot::VaryingIn => (true, 32, Some(1)),
+            Slot::Color => (false, 4, None),
         };
-        // SAFETY: The builder owns this shader. Mesa accepts these widths
-        // and fixture_abi.c checks the location and interpolation constants.
-        unsafe {
-            pectin_fixture_variable(
-                self.0.as_ref().shader(),
-                name.as_ptr(),
-                input,
-                width.into(),
-                slot,
-                interpolation,
-            )
-        }
-        .expect("variable")
+        // SAFETY: The scoped builder owns the shader. The adapter checks
+        // Mesa's location and interpolation constants at compile time.
+        let var = unsafe {
+            self.0
+                .as_ref()
+                .variable(name, input, width.into(), slot, interpolation)
+        };
+        Variable(NonNull::new(var).expect("variable"), PhantomData)
+    }
+
+    fn shared(self, count: u32) -> Shared<'a> {
+        // SAFETY: All users index this array within the fixed workgroup.
+        let var = unsafe { self.0.as_ref().shared(count) };
+        Shared(NonNull::new(var).expect("shared array"), PhantomData)
+    }
+
+    fn sample(mut self, uv: Def<'a>) -> Def<'a> {
+        // SAFETY: Each fragment recipe supplies its own float2 coordinate
+        // and holds the only active builder borrow for this operation.
+        let def = unsafe { self.0.as_mut().sample(uv.0.as_ptr()) };
+        Def(NonNull::new(def).expect("sample"), PhantomData)
     }
 
     fn write(self, var: Variable<'a>, value: Def<'a>) {
@@ -156,8 +197,9 @@ impl<'a> Builder<'a> {
     }
 
     fn store_shared(self, base: Base<'a>, index: Def<'a>, value: Def<'a>) {
-        // SAFETY: The base dereferences a shared array of 32-bit elements.
-        unsafe { pectin_gpu_store_shared(self.0, base, index, value) }
+        let element = self.element(base, index);
+        // SAFETY: This dereference selects one 32-bit shared element.
+        unsafe { pectin_fixture_store_deref(self, element, value, 1) }
     }
 
     fn barrier(self) {

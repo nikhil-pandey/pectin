@@ -7,22 +7,12 @@ use crate::abi::Device;
 use crate::command_list::{Output, check};
 use crate::job::format::RGBA8_UNORM;
 use crate::nir_builder::{Builder, Stage};
-use core::ffi::c_char;
 use core::ptr::null_mut;
 
 // SAFETY: The command-list fixture in fixture_abi.c checks the builder layout.
 // Each variable, instruction and definition stays inside a single live NIR root.
 unsafe extern "C" {
     fn pectin_cl_append(b: &mut Builder, shader: Ptr);
-    fn pectin_fixture_variable(
-        shader: Ptr,
-        name: *const c_char,
-        input: bool,
-        width: u32,
-        slot: u32,
-        interpolation: u32,
-    ) -> Ptr;
-    fn pectin_fixture_sample(b: &mut Builder, uv: Ptr) -> Ptr;
     fn nir_tex_instr_create(shader: Ptr, sources: u32) -> Ptr;
     fn pectin_cl_source(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool;
     fn pectin_cl_lod(tex: Ptr, shape: &mut [u32; 2]) -> Ptr;
@@ -39,13 +29,14 @@ unsafe extern "C" {
     safe static pectin_cl_flat: u32;
     safe static pectin_fixture_load_var: unsafe extern "C" fn(&mut Builder, Ptr) -> Ptr;
     safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, u32);
-    safe static pectin_cl_load_instance_id: unsafe extern "C" fn(&mut Builder) -> Ptr;
-    safe static pectin_cl_load_local_invocation_index: unsafe extern "C" fn(&mut Builder) -> Ptr;
-    safe static pectin_cl_imm_float: unsafe extern "C" fn(&mut Builder, f32) -> Ptr;
-    safe static pectin_cl_imm_int: unsafe extern "C" fn(&mut Builder, i32) -> Ptr;
-    safe static pectin_cl_imm_ivec2: unsafe extern "C" fn(&mut Builder, i32, i32) -> Ptr;
-    safe static pectin_cl_channel: unsafe extern "C" fn(&mut Builder, Ptr, u32) -> Ptr;
-    safe static pectin_cl_vec4: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, Ptr, Ptr) -> Ptr;
+    safe static pectin_fixture_load_instance_id: unsafe extern "C" fn(&mut Builder) -> Ptr;
+    safe static pectin_fixture_load_local_invocation_index:
+        unsafe extern "C" fn(&mut Builder) -> Ptr;
+    safe static pectin_fixture_imm_float: unsafe extern "C" fn(&mut Builder, f32) -> Ptr;
+    safe static pectin_fixture_imm_int: unsafe extern "C" fn(&mut Builder, i32) -> Ptr;
+    safe static pectin_fixture_imm_ivec2: unsafe extern "C" fn(&mut Builder, i32, i32) -> Ptr;
+    safe static pectin_fixture_channel: unsafe extern "C" fn(&mut Builder, Ptr, u32) -> Ptr;
+    safe static pectin_fixture_vec4: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, Ptr, Ptr) -> Ptr;
 }
 
 // A sampler can select other levels even when its explicit input is zero.
@@ -80,14 +71,14 @@ pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
         let root = b.shader();
         let _shader = Nir::take(root).unwrap();
         let tex = nir_tex_instr_create(root, 1);
-        let coords = pectin_cl_imm_ivec2(b, 0, 0);
+        let coords = pectin_fixture_imm_ivec2(b, 0, 0);
         check!(!base_level(tex, true, false, coords), "missing level");
-        let zero = pectin_cl_imm_int(b, 0);
+        let zero = pectin_fixture_imm_int(b, 0);
         check!(base_level(tex, true, true, zero), "constant base");
         check!(!base_level(tex, false, true, zero), "sampled texture");
-        let two = pectin_cl_imm_int(b, 2);
+        let two = pectin_fixture_imm_int(b, 2);
         check!(!base_level(tex, true, true, two), "constant higher level");
-        let dynamic = pectin_cl_load_local_invocation_index(b);
+        let dynamic = pectin_fixture_load_local_invocation_index(b);
         check!(!base_level(tex, true, true, dynamic), "dynamic level");
     }
 }
@@ -101,39 +92,29 @@ unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
     unsafe {
         let b = &mut Builder::new(dev.cast(), Stage::Vertex, c"quad_vs");
         let vs = b.shader();
-        let pos = pectin_fixture_variable(vs, c"pos".as_ptr(), true, 2, pectin_cl_pos, mode);
-        let uv = pectin_fixture_variable(vs, c"uv".as_ptr(), true, 2, pectin_cl_uv, mode);
-        let position =
-            pectin_fixture_variable(vs, c"position".as_ptr(), false, 4, pectin_cl_position, mode);
-        let varying =
-            pectin_fixture_variable(vs, c"v_uv".as_ptr(), false, 2, pectin_cl_varying, mode);
+        let pos = b.variable(c"pos", true, 2, pectin_cl_pos, Some(mode));
+        let uv = b.variable(c"uv", true, 2, pectin_cl_uv, Some(mode));
+        let position = b.variable(c"position", false, 4, pectin_cl_position, Some(mode));
+        let varying = b.variable(c"v_uv", false, 2, pectin_cl_varying, Some(mode));
         let input = pectin_fixture_load_var(b, pos);
-        let x = pectin_cl_channel(b, input, 0);
-        let y = pectin_cl_channel(b, input, 1);
-        let z = pectin_cl_imm_float(b, 0.0);
-        let w = pectin_cl_imm_float(b, 1.0);
-        let value = pectin_cl_vec4(b, x, y, z, w);
+        let x = pectin_fixture_channel(b, input, 0);
+        let y = pectin_fixture_channel(b, input, 1);
+        let z = pectin_fixture_imm_float(b, 0.0);
+        let w = pectin_fixture_imm_float(b, 1.0);
+        let value = pectin_fixture_vec4(b, x, y, z, w);
         pectin_fixture_store_var(b, position, value, 15);
         let value = pectin_fixture_load_var(b, uv);
         pectin_fixture_store_var(b, varying, value, 3);
         if layered {
             pectin_cl_append(b, vs);
-            let layer = pectin_fixture_variable(
-                vs,
-                c"layer".as_ptr(),
-                false,
-                0,
-                pectin_cl_layer,
-                pectin_cl_flat,
-            );
-            let instance = pectin_cl_load_instance_id(b);
+            let layer = b.variable(c"layer", false, 0, pectin_cl_layer, Some(pectin_cl_flat));
+            let instance = pectin_fixture_load_instance_id(b);
             pectin_fixture_store_var(b, layer, instance, 1);
         }
         if points {
             pectin_cl_append(b, vs);
-            let size =
-                pectin_fixture_variable(vs, c"point_size".as_ptr(), false, 1, pectin_cl_size, mode);
-            let seven = pectin_cl_imm_float(b, 7.0);
+            let size = b.variable(c"point_size", false, 1, pectin_cl_size, Some(mode));
+            let seven = pectin_fixture_imm_float(b, 7.0);
             pectin_fixture_store_var(b, size, seven, 1);
         }
         vs
@@ -147,24 +128,10 @@ unsafe fn fragment(dev: *mut Device) -> Ptr {
     unsafe {
         let b = &mut Builder::new(dev.cast(), Stage::Fragment, c"quad_fs");
         let fs = b.shader();
-        let uv = pectin_fixture_variable(
-            fs,
-            c"v_uv".as_ptr(),
-            true,
-            2,
-            pectin_cl_varying,
-            pectin_cl_smooth,
-        );
-        let out = pectin_fixture_variable(
-            fs,
-            c"color".as_ptr(),
-            false,
-            4,
-            pectin_cl_color,
-            pectin_cl_default,
-        );
+        let uv = b.variable(c"v_uv", true, 2, pectin_cl_varying, Some(pectin_cl_smooth));
+        let out = b.variable(c"color", false, 4, pectin_cl_color, Some(pectin_cl_default));
         let coord = pectin_fixture_load_var(b, uv);
-        let color = pectin_fixture_sample(b, coord);
+        let color = b.sample(coord);
         pectin_fixture_store_var(b, out, color, 15);
         fs
     }

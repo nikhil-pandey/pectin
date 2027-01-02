@@ -70,6 +70,95 @@ impl Builder {
     }
 }
 
+#[cfg(any(feature = "diagnostic", native_command_list, native_prepared_test))]
+mod variables {
+    use super::*;
+
+    // SAFETY: compiler/glsl_types.h and compiler/nir/nir.h. The two GLSL
+    // singleton symbols are opaque here. Only their addresses are passed to
+    // Mesa. The native fixture checks the mode IDs and projects bitfields.
+    unsafe extern "C" {
+        static glsl_type_builtin_uint: u8;
+        static glsl_type_builtin_float: u8;
+        fn glsl_vec_type(components: u32) -> *const c_void;
+        #[cfg(feature = "diagnostic")]
+        fn glsl_array_type(element: *const c_void, elements: u32, stride: u32) -> *const c_void;
+        fn nir_variable_create(
+            shader: *mut c_void,
+            mode: u32,
+            ty: *const c_void,
+            name: *const c_char,
+        ) -> *mut c_void;
+        fn pectin_fixture_location(var: *mut c_void, slot: u32, interpolation: u32);
+    }
+
+    impl Builder {
+        /// Create a scalar uint (width zero) or a float scalar or vector.
+        ///
+        /// # Safety
+        /// Retain the shader, use a valid slot and interpolation for its
+        /// stage, and finish using the variable before releasing its root.
+        pub unsafe fn variable(
+            &self,
+            name: &CStr,
+            input: bool,
+            width: u32,
+            slot: u32,
+            interpolation: Option<u32>,
+        ) -> *mut c_void {
+            let mode = if input { 1 << 2 } else { 1 << 3 };
+            // SAFETY: The shader and type table are live. Mesa owns the
+            // variable. UINT32_MAX leaves the stage's original default intact.
+            unsafe {
+                let ty = match width {
+                    0 => (&raw const glsl_type_builtin_uint).cast(),
+                    1 => (&raw const glsl_type_builtin_float).cast(),
+                    _ => glsl_vec_type(width),
+                };
+                let var = nir_variable_create(self.shader, mode, ty, name.as_ptr());
+                pectin_fixture_location(var, slot, interpolation.unwrap_or(u32::MAX));
+                var
+            }
+        }
+
+        /// # Safety
+        /// Retain the compute shader and its type table. Access the
+        /// returned variable only as an array of this many uints.
+        #[cfg(feature = "diagnostic")]
+        pub unsafe fn shared(&self, count: u32) -> *mut c_void {
+            // SAFETY: Mesa owns the array type and copies the static name.
+            unsafe {
+                let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), count, 4);
+                nir_variable_create(self.shader, 1 << 24, ty, c"tile".as_ptr())
+            }
+        }
+    }
+}
+
+#[cfg(any(feature = "diagnostic", native_command_list))]
+impl Builder {
+    /// # Safety
+    /// Retain this builder's shader and pass a live float2 definition
+    /// from it. The resulting float4 belongs to the same shader.
+    pub unsafe fn sample(&mut self, uv: *mut c_void) -> *mut c_void {
+        // SAFETY: nir_tex_instr starts with nir_instr. The native projection
+        // checks this offset and initializes the sole source and definition.
+        unsafe extern "C" {
+            fn nir_tex_instr_create(shader: *mut c_void, count: u32) -> *mut c_void;
+            fn pectin_fixture_sample(tex: *mut c_void, uv: *mut c_void) -> *mut c_void;
+            fn nir_builder_instr_insert(builder: &mut Builder, instr: *mut c_void);
+        }
+        // SAFETY: The newly created instruction is unlinked and owned by
+        // this shader. Insert it exactly once after initialization.
+        unsafe {
+            let tex = nir_tex_instr_create(self.shader, 1);
+            let def = pectin_fixture_sample(tex, uv);
+            nir_builder_instr_insert(self, tex);
+            def
+        }
+    }
+}
+
 #[cfg(feature = "diagnostic")]
 impl crate::diagnostic::Context {
     /// # Safety

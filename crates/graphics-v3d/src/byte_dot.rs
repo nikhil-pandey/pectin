@@ -32,22 +32,23 @@ unsafe extern "C" {
     fn pectin_dot_load(b: &mut Builder, slot: Raw, offset: Raw) -> Raw;
     fn pectin_dot_store(b: &mut Builder, value: Raw, slot: Raw, offset: Raw);
     fn pectin_dot_unpack(info: *const DeviceInfo, word: u64, add: &mut u32, mul: &mut u32) -> bool;
-    safe static pectin_dot_load_local_invocation_index: unsafe extern "C" fn(&mut Builder) -> Raw;
-    safe static pectin_dot_load_subgroup_invocation: unsafe extern "C" fn(&mut Builder) -> Raw;
-    safe static pectin_dot_imm_int: unsafe extern "C" fn(&mut Builder, i32) -> Raw;
-    safe static pectin_dot_iadd_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw;
-    safe static pectin_dot_iand_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw;
-    safe static pectin_dot_ishl_imm: Shift;
-    safe static pectin_dot_ishr_imm: Shift;
-    safe static pectin_dot_ushr_imm: Shift;
-    safe static pectin_dot_channel: Shift;
-    safe static pectin_dot_imul: Pair;
-    safe static pectin_dot_umul24: Pair;
-    safe static pectin_dot_iadd: Pair;
-    safe static pectin_dot_udot_4x8_uadd: Dot;
-    safe static pectin_dot_sdot_4x8_iadd: Dot;
-    safe static pectin_dot_sudot_4x8_iadd: Dot;
-    safe static pectin_dot_vec4: unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw, Raw) -> Raw;
+    safe static pectin_fixture_load_local_invocation_index:
+        unsafe extern "C" fn(&mut Builder) -> Raw;
+    safe static pectin_fixture_load_subgroup_invocation: unsafe extern "C" fn(&mut Builder) -> Raw;
+    safe static pectin_fixture_imm_int: unsafe extern "C" fn(&mut Builder, i32) -> Raw;
+    safe static pectin_fixture_iadd_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw;
+    safe static pectin_fixture_iand_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw;
+    safe static pectin_fixture_ishl_imm: Shift;
+    safe static pectin_fixture_ishr_imm: Shift;
+    safe static pectin_fixture_ushr_imm: Shift;
+    safe static pectin_fixture_channel: Shift;
+    safe static pectin_fixture_imul: Pair;
+    safe static pectin_fixture_umul24: Pair;
+    safe static pectin_fixture_iadd: Pair;
+    safe static pectin_fixture_udot_4x8_uadd: Dot;
+    safe static pectin_fixture_sdot_4x8_iadd: Dot;
+    safe static pectin_fixture_sudot_4x8_iadd: Dot;
+    safe static pectin_fixture_vec4: unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw, Raw) -> Raw;
     safe static pectin_dot_unsigned: u32;
     safe static pectin_dot_signed: u32;
     safe static pectin_dot_mixed: u32;
@@ -75,17 +76,17 @@ unsafe fn byte(b: &mut Builder, mut word: Raw, lane: u32, signed: bool) -> Raw {
     unsafe {
         if signed {
             if lane < 3 {
-                word = pectin_dot_ishl_imm(b, word, 24 - 8 * lane);
+                word = pectin_fixture_ishl_imm(b, word, 24 - 8 * lane);
             }
-            return pectin_dot_ishr_imm(b, word, 24);
+            return pectin_fixture_ishr_imm(b, word, 24);
         }
         if lane != 0 {
-            word = pectin_dot_ushr_imm(b, word, 8 * lane);
+            word = pectin_fixture_ushr_imm(b, word, 8 * lane);
         }
         if lane == 3 {
             word
         } else {
-            pectin_dot_iand_imm(b, word, 255)
+            pectin_fixture_iand_imm(b, word, 255)
         }
     }
 }
@@ -98,9 +99,9 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
     unsafe {
         let b = &mut Builder::new(null_mut(), Stage::Compute, c"byte_dot");
         let shader = b.shader();
-        let x = pectin_dot_load_local_invocation_index(b);
-        let y = pectin_dot_load_subgroup_invocation(b);
-        let other = pectin_dot_iadd_imm(b, x, 23);
+        let x = pectin_fixture_load_local_invocation_index(b);
+        let y = pectin_fixture_load_subgroup_invocation(b);
+        let other = pectin_fixture_iadd_imm(b, x, 23);
         let mut sum = null_mut();
         for i in 0..if case == Partial { 3 } else { 4 } {
             let lane = if case == Repeated && i == 3 { 0 } else { i };
@@ -113,19 +114,19 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
             let other_lane = if case == WrongLane && i == 2 { 3 } else { lane };
             let c = byte(b, y, other_lane, right);
             let product = if case == Truncated {
-                pectin_dot_umul24(b, a, c)
+                pectin_fixture_umul24(b, a, c)
             } else if i & 1 != 0 {
-                pectin_dot_imul(b, c, a)
+                pectin_fixture_imul(b, c, a)
             } else {
-                pectin_dot_imul(b, a, c)
+                pectin_fixture_imul(b, a, c)
             };
             sum = if i == 0 {
                 product
             } else {
-                pectin_dot_iadd(b, sum, product)
+                pectin_fixture_iadd(b, sum, product)
             };
         }
-        let user = pectin_dot_iadd_imm(b, sum, 1);
+        let user = pectin_fixture_iadd_imm(b, sum, 1);
         let changed = pectin_dot_fold(shader);
         let mut ok = changed == (case == Exact || (case == Truncated && !left && !right));
         if ok && changed {
@@ -152,18 +153,18 @@ fn scheduled_shader() -> Raw {
         let b = &mut Builder::new(null_mut(), Stage::Compute, c"signedness");
         pectin_fixture_workgroup(b, &[16, 1, 1]);
         let shader = b.shader();
-        let index = pectin_dot_load_local_invocation_index(b);
-        let zero = pectin_dot_imm_int(b, 0);
-        let offset = pectin_dot_ishl_imm(b, index, 3);
+        let index = pectin_fixture_load_local_invocation_index(b);
+        let zero = pectin_fixture_imm_int(b, 0);
+        let offset = pectin_fixture_ishl_imm(b, index, 3);
         let words = pectin_dot_load(b, zero, offset);
-        let x = pectin_dot_channel(b, words, 0);
-        let y = pectin_dot_channel(b, words, 1);
-        let u = pectin_dot_udot_4x8_uadd(b, x, y, zero);
-        let s = pectin_dot_sdot_4x8_iadd(b, x, y, zero);
-        let mixed = pectin_dot_sudot_4x8_iadd(b, x, y, zero);
-        let value = pectin_dot_vec4(b, u, s, mixed, index);
-        let slot = pectin_dot_imm_int(b, 1);
-        let offset = pectin_dot_ishl_imm(b, index, 4);
+        let x = pectin_fixture_channel(b, words, 0);
+        let y = pectin_fixture_channel(b, words, 1);
+        let u = pectin_fixture_udot_4x8_uadd(b, x, y, zero);
+        let s = pectin_fixture_sdot_4x8_iadd(b, x, y, zero);
+        let mixed = pectin_fixture_sudot_4x8_iadd(b, x, y, zero);
+        let value = pectin_fixture_vec4(b, u, s, mixed, index);
+        let slot = pectin_fixture_imm_int(b, 1);
+        let offset = pectin_fixture_ishl_imm(b, index, 4);
         pectin_dot_store(b, value, slot, offset);
         shader
     }

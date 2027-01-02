@@ -9,7 +9,7 @@ use crate::abi::Device;
 use crate::nir_builder::{Builder, Stage};
 use crate::shader::{cache, ffi, mesa::Compiler, sys::Bytes};
 use crate::{device_ffi, offline_ffi};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use std::boxed::Box;
@@ -24,20 +24,12 @@ type Immediate = unsafe extern "C" fn(&mut Builder, Raw, f64) -> Raw;
 // SAFETY: fixture_abi.c checks the pinned builder size and binds the actual
 // inline helpers. All definitions and variables belong to one live NIR root.
 unsafe extern "C" {
-    fn pectin_fixture_variable(
-        shader: Raw,
-        name: *const c_char,
-        input: bool,
-        width: u32,
-        slot: u32,
-        interpolation: u32,
-    ) -> Raw;
     fn pectin_prepared_validate(shader: Raw);
     safe static pectin_fixture_load_var: unsafe extern "C" fn(&mut Builder, Raw) -> Raw;
     safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32);
-    safe static pectin_prepared_fmul_imm: Immediate;
-    safe static pectin_prepared_fadd_imm: Immediate;
-    safe static pectin_prepared_fadd: unsafe extern "C" fn(&mut Builder, Raw, Raw) -> Raw;
+    safe static pectin_fixture_fmul_imm: Immediate;
+    safe static pectin_fixture_fadd_imm: Immediate;
+    safe static pectin_fixture_fadd: unsafe extern "C" fn(&mut Builder, Raw, Raw) -> Raw;
 }
 
 fn fragment(compiler: &Compiler<'_>, scale: f32, prepared: &mut usize) -> Bytes {
@@ -48,13 +40,13 @@ fn fragment(compiler: &Compiler<'_>, scale: f32, prepared: &mut usize) -> Bytes 
         let raw = b.shader();
         let owner = Nir::take(raw).unwrap();
         // VARYING_SLOT_VAR0 and FRAG_RESULT_DATA0 with default interpolation.
-        let uv = pectin_fixture_variable(raw, c"uv".as_ptr(), true, 4, 32, u32::MAX);
-        let color = pectin_fixture_variable(raw, c"color".as_ptr(), false, 4, 4, u32::MAX);
+        let uv = b.variable(c"uv", true, 4, 32, None);
+        let color = b.variable(c"color", false, 4, 4, None);
         let input = pectin_fixture_load_var(b, uv);
-        let scaled = pectin_prepared_fmul_imm(b, input, scale.into());
-        let identity = pectin_prepared_fmul_imm(b, input, 1.0);
-        let sum = pectin_prepared_fadd(b, scaled, identity);
-        let result = pectin_prepared_fadd_imm(b, sum, 0.0);
+        let scaled = pectin_fixture_fmul_imm(b, input, scale.into());
+        let identity = pectin_fixture_fmul_imm(b, input, 1.0);
+        let sum = pectin_fixture_fadd(b, scaled, identity);
+        let result = pectin_fixture_fadd_imm(b, sum, 0.0);
         pectin_fixture_store_var(b, color, result, 0xf);
         owner
     };
