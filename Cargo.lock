@@ -467,6 +467,7 @@ dependencies = [
  "pectin-driver-sensors",
  "pectin-driver-serial",
  "pectin-driver-storage",
+ "pectin-driver-wifi",
  "pectin-kernel-iokit",
  "pectin-kernel-keystore",
  "pectin-platform-bcm2712",

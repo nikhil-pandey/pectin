@@ -27,6 +27,8 @@ mod link;
 mod link_command;
 #[cfg(any(target_os = "none", native_wifi_link))]
 mod link_ffi;
+#[cfg(target_os = "none")]
+pub use link_ffi::probe::probe;
 #[cfg(native_wifi_link)]
 mod link_host;
 #[cfg(native_wifi_link)]

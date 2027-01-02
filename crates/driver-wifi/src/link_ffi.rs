@@ -20,6 +20,8 @@ use core::mem::{MaybeUninit, offset_of};
 mod command;
 #[cfg(target_os = "none")]
 mod firmware;
+#[cfg(target_os = "none")]
+pub(crate) mod probe;
 mod receive;
 mod scan;
 mod station;
@@ -130,12 +132,12 @@ impl Drop for Transport {
 }
 
 impl Transport {
-    #[cfg(native_wifi_link)]
-    pub(crate) fn hosted() -> Self {
+    #[inline(always)]
+    fn new(host: *mut Radio, card: *mut Card) -> Self {
         use core::ptr::null_mut;
-        let mut transport = Self {
-            host: null_mut(),
-            card: null_mut(),
+        Self {
+            host,
+            card,
             tx: null_mut(),
             rx: null_mut(),
             glom: null_mut(),
@@ -153,7 +155,13 @@ impl Transport {
             request: 0,
             firmware_status: 0,
             nrate_refused: false,
-        };
+        }
+    }
+
+    #[cfg(native_wifi_link)]
+    pub(crate) fn hosted() -> Self {
+        use core::ptr::null_mut;
+        let mut transport = Self::new(null_mut(), null_mut());
         // SAFETY: The scripted host supplies its bus directly. No card
         // pointer is dereferenced. As in the original fixture, the ready
         // handshake allocates the buffers but receives no ready mailbox.
@@ -163,7 +171,7 @@ impl Transport {
 
     #[cfg(target_os = "none")]
     fn split(&mut self) -> (&mut Mailbox, Backplane<'_>) {
-        // SAFETY: Only ControlLink constructs this transport. Its owner
+        // SAFETY: The station or synchronous diagnostic owner
         // pins both records for the session. No FIFO or interrupt callback
         // borrows the worker's host or card across mailbox polling.
         let bus = unsafe {

@@ -12,7 +12,7 @@ pub(super) use pectin_driver_storage::startup::{
     initialize as boot, publish_boot_uuid as uuid, root_resolved as resolved,
 };
 use pectin_kernel_iokit::Mapping;
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply, readings};
 
 pub(super) use pectin_kernel_iokit::log_words as log;
 
@@ -40,8 +40,8 @@ unsafe extern "C" {
     pub(super) fn display() -> bool;
     #[link_name = "_ZN6pectin3eth17register_ethernetEv"]
     pub(super) fn ethernet() -> bool;
-    #[link_name = "_ZN6pectin4wifi5probeEv"]
-    pub(super) fn wifi();
+    #[link_name = "_ZN6pectin8platform11kStorageOpsE"]
+    static WIFI_STORAGE: pectin_kernel_iokit::Operations;
     #[link_name = "_ZN6pectin6pwrbtn5startEv"]
     pub(super) fn button() -> bool;
     #[link_name = "_ZN6pectin3smc5startEv"]
@@ -241,6 +241,40 @@ pub(super) unsafe fn fan() -> bool {
     // The cooling configuration and both mappings are permanent.
     unsafe {
         pectin_driver_sensors::start_fan(cooling(), channel(), avs(), pectin_platform_rp1::base())
+    }
+}
+
+pub(super) unsafe fn wifi() {
+    let mut enabled = 1i32;
+    // SAFETY: The parser can write at most the size of this local integer.
+    unsafe {
+        parse(
+            c"pi5_wifi".as_ptr(),
+            (&raw mut enabled).cast(),
+            size_of::<i32>() as i32,
+        )
+    };
+    if enabled == 0 {
+        return;
+    }
+
+    // SAFETY: Root discovery has initialized the permanent board channel.
+    let channel = unsafe { channel() };
+    let ready = channel.ready();
+    let revision = revision();
+    // query_telemetry sampled all six properties before checking the model.
+    readings(
+        |words| matches!(channel.exchange(words), Reply::Received),
+        ready,
+    );
+    // SAFETY: This is the sole startup probe. Both native station profiles
+    // supply the same permanent DMA operations for the boot reservation.
+    unsafe {
+        pectin_driver_wifi::probe(
+            revision,
+            pectin_platform_bcm2712::is_d0(revision),
+            &WIFI_STORAGE,
+        )
     }
 }
 

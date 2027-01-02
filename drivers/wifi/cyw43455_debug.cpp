@@ -1,4 +1,3 @@
-#include "cyw43455_debug.hpp"
 #include "cyw43455_debug_ioctl.h"
 #include "cyw43455_link.hpp"
 
@@ -588,7 +587,10 @@ bool attach(DebugStation &station, const uint8_t (&mac)[6]) noexcept {
 
 } // namespace
 
-bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor) noexcept {
+extern "C" const bool pectin_wifi_native_station = false;
+
+extern "C" bool pectin_wifi_start_station(bool is_d0, const IoMapping *firmware,
+                                          const FirmwareDescriptor *descriptor) noexcept {
     void *memory = kpi_IOMallocData(sizeof(DebugStation));
     if (!memory) return false;
     auto *station = new (memory) DebugStation;
@@ -597,7 +599,7 @@ bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareD
     if (station->request_lock && station->lock && station->host.initialize(is_d0) &&
         pectin_wifi_identify(&station->link.transport, true)) {
         station->host.begin_firmware_probe();
-        if (pectin_wifi_start_radio(station->link.worker(), &firmware.mapping(), &descriptor, station->mac) &&
+        if (pectin_wifi_start_radio(station->link.worker(), firmware, descriptor, station->mac) &&
             pectin_wifi_link_prepare(station->link.worker(), input, input_sae, roam_started, station) &&
             attach(*station, station->mac)) {
             klog("[pectin:wifi] wifi-debug ready (BSD interface " WIFI_DEBUG_IFNAME ")\n");

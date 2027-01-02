@@ -1,6 +1,6 @@
 #pragma once
 
-#include "vma2_kpi.hpp"
+#include "../../crates/kernel-iokit/native/dma.hpp"
 
 namespace pectin::wifi { class ControlLink; }
 
@@ -14,6 +14,9 @@ struct alignas(8) HostStorage {
 static_assert(sizeof(HostStorage) == 176 && alignof(HostStorage) == 8);
 
 extern "C" {
+bool pectin_wifi_host_init(HostStorage *, IoMapping *, const platform::StorageOps *, bool) noexcept;
+void pectin_wifi_host_release(HostStorage *) noexcept;
+void pectin_wifi_host_probe(HostStorage *) noexcept;
 bool pectin_wifi_host_restart(HostStorage *) noexcept;
 }
 
@@ -22,10 +25,12 @@ public:
     Bcm2712Host() = default;
     Bcm2712Host(const Bcm2712Host &) = delete;
     Bcm2712Host &operator=(const Bcm2712Host &) = delete;
-    ~Bcm2712Host();
+    ~Bcm2712Host() { pectin_wifi_host_release(&state_); }
 
-    bool initialize(bool is_d0) noexcept;
-    void begin_firmware_probe() noexcept;
+    bool initialize(bool is_d0) noexcept {
+        return pectin_wifi_host_init(&state_, &controller_, &platform::kStorageOps, is_d0);
+    }
+    void begin_firmware_probe() noexcept { pectin_wifi_host_probe(&state_); }
     // DAT1 must be paused while the card loses power and its firmware.
     bool restart() noexcept { return pectin_wifi_host_restart(&state_); }
 

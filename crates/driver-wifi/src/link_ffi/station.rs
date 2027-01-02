@@ -100,11 +100,14 @@ const _: () = {
 };
 
 impl Events {
-    #[cfg(native_wifi_link)]
-    pub(crate) fn hosted() -> Self {
+    #[inline(always)]
+    pub(crate) fn new() -> Self {
         use core::ptr::null_mut;
         Self {
+            #[cfg(native_wifi_link)]
             input: false,
+            #[cfg(target_os = "none")]
+            input: None,
             auth: None,
             roam: None,
             service: None,

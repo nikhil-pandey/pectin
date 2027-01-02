@@ -1,12 +1,24 @@
 #pragma once
 
-#include "firmware.hpp"
 #include "cyw43455_scan.hpp"
 #include "cyw43455_station.hpp"
 #include "sdio_bcm2712_dat1.hpp"
 
 namespace pectin::wifi {
 namespace native { struct WclJoinPlan; struct FirmwareScanChannels; }
+
+struct FirmwareDescriptor {
+    uint32_t bytes;
+    uint32_t binary_bytes;
+    uint32_t nvram_bytes;
+    uint32_t clm_bytes;
+    uint32_t crc32;
+};
+
+static_assert(sizeof(FirmwareDescriptor) == 20 && alignof(FirmwareDescriptor) == 4);
+static_assert(offsetof(FirmwareDescriptor, bytes) == 0 && offsetof(FirmwareDescriptor, binary_bytes) == 4);
+static_assert(offsetof(FirmwareDescriptor, nvram_bytes) == 8 && offsetof(FirmwareDescriptor, clm_bytes) == 12);
+static_assert(offsetof(FirmwareDescriptor, crc32) == 16);
 
 // The Rust card carries the window and discovered cores. Reconstruction
 // after a radio reset invalidates both before the next identification.
@@ -185,8 +197,6 @@ extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::S
 extern "C" bool pectin_wifi_link_join(LinkWorker, ByteView ssid, ByteView rsn, const uint8_t *bssid,
                                       StationBss *, bool sae, bool open, bool has_pmk, native::WclJoinPlan *) noexcept;
 extern "C" bool pectin_wifi_start_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *, uint8_t *mac) noexcept;
-extern "C" bool pectin_wifi_probe_radio(LinkWorker, const IoMapping *, const FirmwareDescriptor *,
-                                        bool scan, bool irq) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigned index,
                                               const uint8_t *key, const uint8_t *rsc) noexcept;

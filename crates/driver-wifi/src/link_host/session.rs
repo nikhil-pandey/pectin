@@ -114,7 +114,7 @@ impl Link {
         radio::renew();
         Self {
             transport: Transport::hosted(),
-            events: Events::hosted(),
+            events: Events::new(),
             selected: StationBss {
                 bssid: [0; 6],
                 chanspec: 0,

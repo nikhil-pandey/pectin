@@ -78,6 +78,5 @@ bool start_mac80211_service(StationEndpoint &station) noexcept;
 bool publish_mac80211_availability(bool available) noexcept;
 void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1 = nullptr) noexcept;
 void stop_mac80211_requests(StationEndpoint &station) noexcept;
-bool start_native_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor) noexcept;
 
 } // namespace pectin::wifi::native

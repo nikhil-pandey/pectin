@@ -100,12 +100,18 @@ association request's RSN element before sending message 2. The [three original 
 cover both arrival orders, replacement of a pending message and a fresh join.
 [P057](../../docs/issues/open/057-wifi-association-read.md) tracks missing firmware association data.
 
+[Root discovery](../kernel-runtime/src/services.rs) checks `pi5_wifi`, samples the cached revision and issues
+the six telemetry requests in their original order when the mailbox is ready. It calls the [Rust probe](src/link_ffi/probe.rs)
+directly. The probe follows `drivers/wifi/wifi_cyw43455.cpp` at `0ef5b667`. Each build links exactly one station
+provider. That provider supplies its native or debug identity and owns the long-lived macOS interface. The optional
+diagnostic path instead pins the controller and card locally and releases its buffers before shutting down the host.
+
 The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until its descriptor has been decoded.
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff, four for time and sleep, and twelve for interrupts, locks and waits.
-The native station adds fifteen Skywalk and two WCL imports.
+imports for this handoff, four for time and sleep, twelve for interrupts, locks and waits, and one boot parser.
+The two station symbols bring the common total to 29. The native station adds fifteen Skywalk and two WCL imports.
 
 [DAT1](src/dat1_ffi.rs) follows `drivers/wifi/sdio_bcm2712_dat1.cpp` at `db5d1616`. The interrupt latches
 a pending event under the simple lock. The worker checks that event and registers the deadline under

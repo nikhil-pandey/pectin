@@ -192,10 +192,10 @@ unsafe extern "C" fn pectin_wifi_start_radio(
     unsafe { Active::new(&worker).start_radio(image, descriptor, mac) }
 }
 
-// SAFETY: The diagnostic owner pins the host and card until the probe
-// returns. The original mapping and validated descriptor remain live.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_probe_radio(
+/// # Safety
+/// The diagnostic owner pins the host and card until the probe
+/// returns. The original mapping and validated descriptor remain live.
+pub(super) unsafe fn probe_radio(
     worker: Worker,
     image: &Mapping,
     descriptor: &Descriptor,

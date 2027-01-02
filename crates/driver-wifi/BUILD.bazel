@@ -7,18 +7,30 @@ WIFI_SRCS = glob(
     exclude = ["src/link_host.rs", "src/tests.rs"],
 )
 
-rust_static_library(
-    name = "driver-wifi",
+WIFI_DEPS = select({
+    "@platforms//os:none": [
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-firmware",
+    ],
+    "//conditions:default": [],
+})
+
+rust_library(
+    name = "startup",
     srcs = WIFI_SRCS,
     crate_name = "pectin_driver_wifi",
     edition = "2024",
-    deps = select({
-        "@platforms//os:none": [
-            "//crates/kernel-iokit:registration",
-            "//crates/platform-firmware",
-        ],
-        "//conditions:default": [],
-    }),
+    visibility = ["//crates/kernel-runtime:__pkg__"],
+    deps = WIFI_DEPS,
+)
+
+rust_static_library(
+    name = "driver-wifi",
+    srcs = WIFI_SRCS,
+    crate_features = ["native"],
+    crate_name = "pectin_driver_wifi",
+    edition = "2024",
+    deps = WIFI_DEPS,
 )
 
 # The shared host worker runs either the independent reference or the

@@ -59,12 +59,7 @@ fn chosen<T>(name: &CStr, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> 
 /// # Safety
 /// Exclusively lend the probe's initialized mapping and separate writable
 /// descriptor. The boot reservation must remain readable, including padding.
-// SAFETY: The single probe thread hands the mapping to upload only on success.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_map_firmware(
-    image: &mut Mapping,
-    out: &mut MaybeUninit<Descriptor>,
-) -> bool {
+pub(super) unsafe fn map_firmware(image: &mut Mapping, out: &mut MaybeUninit<Descriptor>) -> bool {
     let decoded = chosen(c"pi5-wifi-firmware", |bytes| {
         decode_descriptor(Some(bytes), out).then_some(())
     });

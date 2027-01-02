@@ -53,17 +53,21 @@ static_assert(offsetof(Dat1View, filter) == 0 && offsetof(Dat1View, registration
 class Dat1Interrupt {
 public:
     explicit Dat1Interrupt(Bcm2712Host &host) noexcept : host_(host) {}
-    ~Dat1Interrupt();
+    ~Dat1Interrupt() { pectin_wifi_dat1_release(&filter_, &registration_, &host_.state_); }
     Dat1Interrupt(const Dat1Interrupt &) = delete;
     Dat1Interrupt &operator=(const Dat1Interrupt &) = delete;
 
     Dat1View view() noexcept { return {&filter_, &registration_}; }
-    bool start() noexcept;
-    bool rearm_after_drain() noexcept;
+    bool start() noexcept {
+        return pectin_wifi_dat1_start(&filter_, &registration_, &host_.state_, &host_.controller_);
+    }
+    bool rearm_after_drain() noexcept {
+        return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, false);
+    }
     void pause() noexcept { pectin_wifi_dat1_pause(&filter_); }
     bool resume() noexcept { return pectin_wifi_dat1_rearm(&filter_, &registration_, &host_.state_, true); }
     void note_progress() noexcept { registration_.busy = 0; }
-    bool wait(uint64_t deadline_abs) noexcept;
+    bool wait(uint64_t deadline_abs) noexcept { return pectin_wifi_dat1_wait(&filter_, deadline_abs); }
     void wake() noexcept { pectin_wifi_dat1_wake(&filter_); }
     unsigned count() const noexcept { return __atomic_load_n(&filter_.count, __ATOMIC_RELAXED); }
 

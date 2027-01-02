@@ -931,16 +931,18 @@ void stop_mac80211_requests(StationEndpoint &station) noexcept {
     }
 }
 
-bool start_native_station(bool is_d0, const MmioRegion &firmware,
-                          const FirmwareDescriptor &descriptor) noexcept {
+extern "C" const bool pectin_wifi_native_station = true;
+
+extern "C" bool pectin_wifi_start_station(bool is_d0, const IoMapping *firmware,
+                                          const FirmwareDescriptor *descriptor) noexcept {
     void *memory = kpi_IOMallocData(sizeof(NativeStation));
     if (!memory) return false;
     auto *station = new (memory) NativeStation;
     mem_zero(&station->endpoint, sizeof(station->endpoint));
     station->endpoint.radio = &station->radio;
     station->endpoint.lock = kpi_IOLockAlloc();
-    station->firmware = firmware;
-    station->descriptor = descriptor;
+    station->firmware.mapping() = *firmware;
+    station->descriptor = *descriptor;
     if (station->endpoint.lock && station->host.initialize(is_d0) && start_firmware(*station)) {
         int16_t noise = 0;
         if (pectin_wifi_link_read_noise(station->radio.worker(), &noise)) station->endpoint.cached_noise = noise;

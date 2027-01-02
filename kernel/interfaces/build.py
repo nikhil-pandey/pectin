@@ -71,7 +71,6 @@ SOURCES = [
     "smc_pi5.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
-    "wifi_cyw43455.cpp",
     "cyw43455_debug.cpp",
     "aes_accel.cpp",
 ]
@@ -679,6 +678,9 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
 })
 # The diagnostic and native stations share the /chosen handoff and SDIO2 controller.
 WIFI_BOOT_IMPORTS = frozenset({
+    "kpi_PE_parse_boot_argn",
+    "pectin_wifi_native_station",
+    "pectin_wifi_start_station",
     "kpi_IOBSDRegistryEntryForDeviceTree",
     "kpi_IOFreeData",
     "kpi_IOLog",
@@ -882,11 +884,13 @@ KERNEL_IMPORTS = {
 # their Rust APIs, while native callers can still select their other methods.
 STARTUP_OWNERS = (
     "driver-bluetooth", "driver-ethernet", "driver-gpio", "driver-nvram", "driver-power",
-    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "kernel-keystore", "platform-bcm2712", "platform-rp1",
+    "driver-rtc", "driver-sensors", "driver-serial", "driver-storage", "driver-wifi", "kernel-keystore", "platform-bcm2712", "platform-rp1",
 )
 
 
-def check_startup_owners(archive: Path, exports: list[str], build: Path, callers: list[Path]) -> frozenset[str]:
+def check_startup_owners(
+    archive: Path, exports: list[str], build: Path, callers: list[Path], *, synthetic: bool, native_wifi: bool
+) -> frozenset[str]:
     """Check each owner in isolation using the actual startup and native references."""
     symbols = subprocess.check_output(["llvm-nm", "-g", "--format=posix", archive], text=True)
     definitions = {name: set() for name in STARTUP_OWNERS}
@@ -921,8 +925,19 @@ def check_startup_owners(archive: Path, exports: list[str], build: Path, callers
             raise ValueError(f"No direct Rust startup caller for {name}")
         inspection = build / f"{name.replace('-', '_')}_startup.o"
         link_rust_object(archive, sorted(roots | defined.intersection(exports)), inspection)
-        check_rust_object(inspection, KERNEL_IMPORTS[name])
-        expected |= KERNEL_IMPORTS[name]
+        owner_imports = KERNEL_IMPORTS[name]
+        if name == "driver-wifi":
+            if native_wifi:
+                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS
+            if synthetic:
+                # Synthetic KPIs omit native Wi-Fi callers. Verify all of this
+                # owner's exports without adding unused symbols to the driver.
+                wifi_exports = {symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)}
+                all_wifi = build / "driver_wifi_abi.o"
+                link_rust_object(archive, sorted(roots | wifi_exports), all_wifi)
+                check_rust_object(all_wifi, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS | WCL_IMPORTS)
+        check_rust_object(inspection, owner_imports)
+        expected |= owner_imports
     return expected
 
 
@@ -933,7 +948,7 @@ def build_rust_objects(
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpu",
         "driver-nvme", "driver-sdhci",
-        "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
+        "driver-usb", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.
     # Keep host-only exports out of both. Never select a compiler helper as a root.
@@ -971,19 +986,9 @@ def build_rust_objects(
         ], check=True)
         expected = KERNEL_IMPORTS.get(crate, frozenset())
         if crate == "kernel-runtime":
-            expected = check_startup_owners(archive, exports, build, callers)
-        if crate == "driver-wifi" and native_wifi:
-            expected |= SKYWALK_IMPORTS | WCL_IMPORTS
+            expected = check_startup_owners(archive, exports, build, callers, synthetic=synthetic, native_wifi=native_wifi)
         check_rust_object(obj, expected)
         objects.append(obj)
-        if synthetic and crate == "driver-wifi":
-            # Synthetic KPIs omit native Wi-Fi callers. Check their Rust code
-            # separately without adding unreferenced exports to the driver.
-            # llvm-nm also prints archive member headings beginning with pectin_.
-            wifi_exports = sorted({symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)})
-            inspection = build / "driver_wifi_abi.o"
-            link_rust_object(archive, wifi_exports, inspection)
-            check_rust_object(inspection, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS | WCL_IMPORTS)
     return objects
 
 

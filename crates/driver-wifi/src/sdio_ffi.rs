@@ -35,6 +35,25 @@ const _: () = {
     assert!(size_of::<Radio>() == 176 && align_of::<Radio>() == 8);
 };
 
+impl Default for Kernel {
+    fn default() -> Self {
+        let empty = || UncachedDmaRegion {
+            descriptor: None,
+            physical: 0,
+            address: 0,
+            size: 0,
+        };
+        Self {
+            controller: core::ptr::null_mut(),
+            pins: Mapping::default(),
+            gpio: Mapping::default(),
+            buffer: empty(),
+            descriptor: empty(),
+            ops: core::ptr::null(),
+        }
+    }
+}
+
 impl Kernel {
     // DAT1 shares the separate mapping until its interrupt is unregistered.
     pub(super) fn controller(&self) -> *const Mapping {
@@ -287,9 +306,8 @@ pub unsafe extern "C" fn pectin_wifi_host_init(
     ops: *const Operations,
     d0: bool,
 ) -> bool {
-    host.bus.controller = controller;
-    host.bus.ops = ops;
-    host.initialize(d0).is_some()
+    // SAFETY: The station pins its controller and uses the static DMA table.
+    unsafe { host.setup(controller, ops, d0) }
 }
 
 // SAFETY: Destruction follows DAT1 unregistration and exclusive worker shutdown.
@@ -312,6 +330,20 @@ pub unsafe extern "C" fn pectin_wifi_host_probe(host: &mut Radio) {
 }
 
 impl Radio {
+    /// # Safety
+    /// The controller must be a separate writable mapping slot pinned
+    /// through shutdown. The operations must refer to the native DMA table.
+    pub(super) unsafe fn setup(
+        &mut self,
+        controller: *mut Mapping,
+        ops: *const Operations,
+        d0: bool,
+    ) -> bool {
+        self.bus.controller = controller;
+        self.bus.ops = ops;
+        self.initialize(d0).is_some()
+    }
+
     pub(crate) fn word(&mut self, plan: &Transfer) -> Option<[u8; 4]> {
         let mut bytes = [MaybeUninit::new(0); 4];
         self.execute(plan, Payload::Read(&mut bytes))?;

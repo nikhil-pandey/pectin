@@ -53,7 +53,7 @@ pub(crate) unsafe fn copied_board_mac(copy: ByteView) -> Option<[u8; 6]> {
     firmware::board_mac(unsafe { copy.as_slice() }?)
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The freestanding kernel cannot unwind. Trap again if resumed.
