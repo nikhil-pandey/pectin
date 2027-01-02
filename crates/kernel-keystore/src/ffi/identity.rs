@@ -59,20 +59,6 @@ pub unsafe fn init(
     unsafe { initialize(collect, |format, words| report(format, words)) }
 }
 
-#[cfg(target_os = "none")]
-// SAFETY: Native AES and Rust EAN callers share the same permanent board cache.
-// The caller supplies the permanent channel, revision location and Ethernet getter.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_init(
-    channel: &Channel,
-    revision: *mut u32,
-    ethernet: unsafe extern "C" fn(*mut u8) -> bool,
-) -> *const BoardKeys {
-    // SAFETY: Startup serializes acquisition. The logger borrows only the
-    // matching static format and initialized words for this synchronous call.
-    unsafe { init(channel, revision, ethernet, pectin_kernel_iokit::log_words) }
-}
-
 /// # Safety
 /// Serialize initial acquisition without reentry. The first caller publishes
 /// the permanent record before later users can acquire a shared reference.

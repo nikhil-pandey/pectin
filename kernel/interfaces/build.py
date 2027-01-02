@@ -54,7 +54,6 @@ def empty_addon_slot() -> bytes:
 
 
 SOURCES = [
-    "vc_mailbox.cpp",
     "hevc_engine.cpp",
     "hevc_service.cpp",
     "sdhci_bcm2712.cpp",
@@ -1283,7 +1282,6 @@ def main() -> None:
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
         "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
-        "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "smc_pi5.cpp",
     }

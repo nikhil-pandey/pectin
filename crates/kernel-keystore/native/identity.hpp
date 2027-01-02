@@ -19,8 +19,6 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace pectin::mbox::property { struct Channel; }
-
 namespace pectin::keystore {
 
 enum class UidSource : uint8_t {
@@ -48,7 +46,7 @@ inline const char *uid_source_name(UidSource s) noexcept {
 }
 
 // The serial startup path initializes the cache before publishing the AES service.
-const BoardKeys &init() noexcept;
+extern "C" const BoardKeys *pectin_keystore_init() noexcept;
 
 static_assert(sizeof(BoardKeys) == 92 && alignof(BoardKeys) == 4);
 static_assert(offsetof(BoardKeys, source) == 0 && offsetof(BoardKeys, board_rev) == 4);
@@ -57,8 +55,5 @@ static_assert(offsetof(BoardKeys, key_check) == 41 && offsetof(BoardKeys, uid_ke
 static_assert(static_cast<uint8_t>(UidSource::Unavailable) == 0);
 static_assert(static_cast<uint8_t>(UidSource::BoardIdentity) == 1);
 static_assert(static_cast<uint8_t>(UidSource::BoardOtp) == 2);
-
-extern "C" const BoardKeys *pectin_keystore_init(const mbox::property::Channel *, uint32_t *revision,
-                                                  bool (*ethernet)(uint8_t *) noexcept) noexcept;
 
 } // namespace pectin::keystore

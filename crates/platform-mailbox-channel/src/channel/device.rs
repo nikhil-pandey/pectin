@@ -39,7 +39,7 @@ unsafe extern "C" {
     fn kpi_IOLog(format: *const core::ffi::c_char, ...);
 }
 
-/// The boot thread initializes the record declared in native/channel.hpp.
+/// The boot thread initializes this record. Native clients hold opaque pointers.
 /// Clients may already hold the channel while the mappings or interrupt
 /// lock are being installed. Only read them after their release stores.
 #[repr(C)]

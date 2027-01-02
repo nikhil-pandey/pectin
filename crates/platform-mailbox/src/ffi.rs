@@ -22,7 +22,7 @@ struct Shared(Channel);
 unsafe impl Sync for Shared {}
 
 // SAFETY: The startup archive owns this sole boot-lifetime record. Native
-// clients use the checked layout in platform-mailbox-channel/native/channel.hpp.
+// clients pass only an opaque pointer declared in vc_mailbox.hpp.
 #[unsafe(no_mangle)]
 static pectin_mailbox_channel: Shared = Shared(Channel::unprepared());
 

@@ -4,11 +4,12 @@ The [mailbox](../platform-mailbox/README.md), [RTC](../driver-rtc/README.md),
 [System Information](../platform-bcm2712/README.md), [display](../driver-display/README.md) and
 [power](../driver-power/README.md) drivers link
 this Rust library into their kernel archives. The shared startup archive and the other drivers all borrow
-one [channel record](native/channel.hpp), lock, DMA arena and late-reply counter from
+one [channel record](src/channel/device.rs), lock, DMA arena and late-reply counter from
 [the mailbox owner](../platform-mailbox/src/ffi.rs). The [physical interface](src/channel/device.rs)
 replaces the callback table and mailbox wait routine from
 `platform/bcm2712/vc_mailbox.cpp` at `cea01a68`. The 72-byte record uses spare
-bytes at offsets 3 and 68 for the atomic thermal flag and board revision. Boot discovery writes the
+bytes at offsets 3 and 68 for the atomic thermal flag and board revision. Native clients pass its
+address as an opaque pointer. Boot discovery writes the
 revision before concurrent readers start. The watchdog changes the thermal flag under the mailbox lock.
 
 The mailbox and display drivers share the [single-tag encoder and indexed display ID request](src/property.rs) and

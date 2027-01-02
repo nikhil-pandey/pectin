@@ -154,12 +154,24 @@ pub(super) unsafe fn sync() -> bool {
     }
 }
 
+unsafe fn acquire_keys() -> *const pectin_kernel_keystore::BoardKeys {
+    let channel = channel();
+    // SAFETY: Only serialized discovery initializes the revision slot.
+    // Later callers observe the permanent cache without filling it again.
+    unsafe { pectin_kernel_keystore::init(channel, channel.revision_slot(), address, log) }
+}
+
 pub(super) unsafe fn keys() {
-    // SAFETY: This is the initial, serialized acquisition. AES and journal
-    // readers reach the same cache only after this operation has returned.
-    unsafe {
-        pectin_kernel_keystore::init(channel(), channel().revision_slot(), address, log);
-    }
+    // SAFETY: This is the initial, serialized acquisition before publication.
+    unsafe { acquire_keys() };
+}
+
+// SAFETY: Native AES registration and its readers run after keys(). They
+// borrow the same immutable boot record declared in native/identity.hpp.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_keystore_init() -> *const pectin_kernel_keystore::BoardKeys {
+    // SAFETY: Discovery completed the initial acquisition before AES startup.
+    unsafe { acquire_keys() }
 }
 
 pub(super) use pectin_kernel_keystore::verify_root as verify;

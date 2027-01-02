@@ -236,7 +236,7 @@ IOReturn setup_stream(void *cmd, Stream &st) noexcept {
         if (!aes_init_key(st, kd + 4, bits)) return kRetBadArgument;
     } else if (handle == kHandleUid0) {
         if (g_uid_disabled) return kRetNotPermitted;
-        const auto &keys = keystore::init();
+        const auto &keys = *keystore::pectin_keystore_init();
         if (keys.source == keystore::UidSource::Unavailable) {
             log_unsupported("UID0 key (board identity unavailable)", handle, op);
             return kRetUnsupported;
@@ -384,7 +384,7 @@ bool register_service() noexcept {
     field<uint32_t>(obj, kIvAlignment) = 1u;
     field<uint64_t>(obj, kIvMaxQuantum) = 0x200000ULL;
 
-    const auto &keys = keystore::init();
+    const auto &keys = *keystore::pectin_keystore_init();
     kpi_IORegistryEntry_setName(svc, "aes", nullptr);
     kpi_IORegistryEntry_setPropStr(svc, "IOClass", "PectinPi5AESAccelerator");
     kpi_IORegistryEntry_setPropStr(svc, "PectinUidSource", keystore::uid_source_name(keys.source));
