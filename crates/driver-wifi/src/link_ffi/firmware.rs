@@ -117,7 +117,7 @@ impl Active<'_> {
     /// # Safety
     /// The worker owns this new controller and its identified host. The
     /// mapping covers the entire descriptor and the final aligned word.
-    unsafe fn start_radio(
+    pub(super) unsafe fn start_radio(
         &mut self,
         image: &Mapping,
         descriptor: &Descriptor,

@@ -27,11 +27,11 @@ type Handler = unsafe extern "C" fn(Object, Object, Object, i32);
 
 // SAFETY: These calls match kernel/runtime/darwin_abi.hpp on 26B131.
 unsafe extern "C" {
-    fn kpi_IOSimpleLockAlloc() -> Object;
-    fn kpi_IOSimpleLockFree(lock: Object);
-    fn kpi_IOSimpleLockLock(lock: Object);
-    fn kpi_IOSimpleLockUnlock(lock: Object);
-    fn kpi_ml_set_interrupts_enabled(enable: bool) -> bool;
+    pub(super) fn kpi_IOSimpleLockAlloc() -> Object;
+    pub(super) fn kpi_IOSimpleLockFree(lock: Object);
+    pub(super) fn kpi_IOSimpleLockLock(lock: Object);
+    pub(super) fn kpi_IOSimpleLockUnlock(lock: Object);
+    pub(super) fn kpi_ml_set_interrupts_enabled(enable: bool) -> bool;
     fn kpi_IOService_registerInterrupt(
         service: Object,
         source: i32,

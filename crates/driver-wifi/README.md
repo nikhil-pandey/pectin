@@ -102,16 +102,17 @@ cover both arrival orders, replacement of a pending message and a fresh join.
 
 [Root discovery](../kernel-runtime/src/services.rs) checks `pi5_wifi`, samples the cached revision and issues
 the six telemetry requests in their original order when the mailbox is ready. It calls the [Rust probe](src/link_ffi/probe.rs)
-directly. The probe follows `drivers/wifi/wifi_cyw43455.cpp` at `0ef5b667`. Each build links exactly one station
-provider. That provider supplies its native or debug identity and owns the long-lived macOS interface. The optional
-diagnostic path instead pins the controller and card locally and releases its buffers before shutting down the host.
+directly. The probe follows `drivers/wifi/wifi_cyw43455.cpp` at `0ef5b667`. The existing
+`PECTIN_WIFI_NATIVE_RUNTIME` setting selects one long-lived station at build time. The optional diagnostic probe
+pins the controller and card locally and releases its buffers before shutting down the host.
 
 The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until its descriptor has been decoded.
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
 imports for this handoff, four for time and sleep, twelve for interrupts, locks and waits, and one boot parser.
-The two station symbols bring the common total to 29. The native station adds fifteen Skywalk and two WCL imports.
+The native station adds its C++ constructor, fifteen Skywalk and two WCL imports. The debug station adds 37 BSD,
+thread and locking imports. The build checks both groups independently of the full synthetic ABI inspection.
 
 [DAT1](src/dat1_ffi.rs) follows `drivers/wifi/sdio_bcm2712_dat1.cpp` at `db5d1616`. The interrupt latches
 a pending event under the simple lock. The worker checks that event and registers the deadline under
@@ -163,3 +164,16 @@ and the once-only completion flag. The station posts that prefix under the stock
 The remaining [native workloads](../../tests/wifi/) cover the transport and supplicant.
 The synthetic driver omits the native Wi-Fi worker. Build the complete 26B131 image before checking scans,
 first association, retry, reconnect and roaming in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+
+## Debug station
+
+The [BSD station](src/link_ffi/station/debug.rs) follows `drivers/wifi/cyw43455_debug.cpp` at `a5fffc73`.
+The worker owns SDIO and receives firmware events synchronously. The interrupt-safe packet lock protects the output
+queue and link state. The sleepable request lock protects one pending ioctl and the wakeup address. Neither lock
+spans firmware commands. An attachment failure waits for worker cancellation before freeing the station.
+
+Build `//crates/driver-wifi:debug_ioctl_header` to produce `bazel-bin/crates/driver-wifi/cyw43455_debug_ioctl.h`.
+The [generator](tools/debug_header.rs) reads the same [layout](src/link_ffi/station/debug/layout.rs) as the driver.
+The generated file matches `drivers/wifi/cyw43455_debug_ioctl.h` at `a5fffc73` byte for byte. Clients can keep
+including `cyw43455_debug_ioctl.h` with the generated directory on the include path. Version 6 retains the 1,624-byte
+request, operation and status codes, and the association generation at offset 1,620.

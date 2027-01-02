@@ -91,7 +91,6 @@ public:
     // Sends queued packets. A scan holds the radio worker for seconds and calls this in between.
     using ServiceTxRing = TxRing (*)(void *) noexcept;
     using ReceiveData = void (*)(void *, ByteView);
-    using ExternalAuth = void (*)(void *, unsigned, ByteView);
     using RoamStarted = void (*)(void *);
     // Called on the radio worker. ScanBss views borrow the receive buffer until callback return.
     using ScanReport = void (*)(void *, const ScanBss &);
@@ -120,7 +119,6 @@ public:
     };
     struct Events {
         ReceiveData input{};
-        ExternalAuth auth{};
         RoamStarted roam{};
         ServiceTxRing service{};
         void *context{};
@@ -135,11 +133,7 @@ public:
     };
     Events state{};
     void send_during_scans(ServiceTxRing service) noexcept { state.service = service; }
-    const uint8_t *eapol_peer() const noexcept {
-        return state.phase == Station::Roaming ? state.association.roam_peer : state.association.bssid;
-    }
     const uint8_t *bssid() const noexcept { return state.association.bssid; }
-    unsigned association_generation() const noexcept { return state.association.generation; }
     bool fw_supplicant() const noexcept { return state.association.fw_supplicant; }
     ByteView last_assoc_rsn() const noexcept { return {state.rsn, state.rsn_len}; }
     uint32_t last_join_fail_step() const noexcept { return state.failure; }
@@ -159,14 +153,14 @@ inline LinkWorker ControlLink::worker() noexcept { return {&transport, &state}; 
 
 static_assert(sizeof(LinkWorker) == 16 && alignof(LinkWorker) == 8);
 static_assert(offsetof(LinkWorker, transport) == 0 && offsetof(LinkWorker, events) == 8);
-static_assert(sizeof(ControlLink::Events) == 432 && alignof(ControlLink::Events) == 8);
-static_assert(offsetof(ControlLink::Events, rsn) == 152 && offsetof(ControlLink::Events, rsn_len) == 416);
-static_assert(offsetof(ControlLink::Events, failure) == 424);
-static_assert(offsetof(ControlLink::Events, input) == 0 && offsetof(ControlLink::Events, auth) == 8);
-static_assert(offsetof(ControlLink::Events, roam) == 16 && offsetof(ControlLink::Events, service) == 24);
-static_assert(offsetof(ControlLink::Events, context) == 32 && offsetof(ControlLink::Events, phase) == 40);
-static_assert(offsetof(ControlLink::Events, sae) == 41 && offsetof(ControlLink::Events, sae_logs) == 44);
-static_assert(offsetof(ControlLink::Events, scan) == 48 && offsetof(ControlLink::Events, association) == 88);
+static_assert(sizeof(ControlLink::Events) == 424 && alignof(ControlLink::Events) == 8);
+static_assert(offsetof(ControlLink::Events, rsn) == 144 && offsetof(ControlLink::Events, rsn_len) == 408);
+static_assert(offsetof(ControlLink::Events, failure) == 416);
+static_assert(offsetof(ControlLink::Events, input) == 0);
+static_assert(offsetof(ControlLink::Events, roam) == 8 && offsetof(ControlLink::Events, service) == 16);
+static_assert(offsetof(ControlLink::Events, context) == 24 && offsetof(ControlLink::Events, phase) == 32);
+static_assert(offsetof(ControlLink::Events, sae) == 33 && offsetof(ControlLink::Events, sae_logs) == 36);
+static_assert(offsetof(ControlLink::Events, scan) == 40 && offsetof(ControlLink::Events, association) == 80);
 static_assert(sizeof(ControlLink::Association) == 64 && alignof(ControlLink::Association) == 4);
 static_assert(offsetof(ControlLink::Association, bssid) == 0 && offsetof(ControlLink::Association, roam_peer) == 6);
 static_assert(offsetof(ControlLink::Association, generation) == 12 && offsetof(ControlLink::Association, sae_started) == 16);
@@ -203,8 +197,6 @@ extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigne
 extern "C" bool pectin_wifi_link_clear_keys(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_authorize(ControlLink::Events *) noexcept;
 extern "C" bool pectin_wifi_link_disconnect(LinkWorker) noexcept;
-extern "C" bool pectin_wifi_link_send_sae(LinkWorker, ByteView, const StationBss *) noexcept;
-extern "C" bool pectin_wifi_link_finish_sae(LinkWorker, const uint8_t *pmkid) noexcept;
 extern "C" bool pectin_wifi_link_read_rssi(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_noise(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_rate(LinkWorker, uint32_t *mbps) noexcept;
@@ -214,12 +206,11 @@ extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint
 extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
 // The firmware still holds the association, so it received a beacon within its beacon timeout.
 extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
-extern "C" void pectin_wifi_link_log_current_peer(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_set_country(LinkWorker, const char *country) noexcept;
 extern "C" bool pectin_wifi_link_set_cur_etheraddr(LinkWorker, const uint8_t *mac) noexcept;
 extern "C" bool pectin_wifi_link_set_radio_power(LinkWorker, bool on) noexcept;
 extern "C" void pectin_wifi_link_channels(LinkWorker, native::FirmwareScanChannels *) noexcept;
-extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData, ControlLink::ExternalAuth,
+extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData,
                                          ControlLink::RoamStarted, void *) noexcept;
 
 static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&

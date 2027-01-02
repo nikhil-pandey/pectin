@@ -1,12 +1,16 @@
 //! Radio worker callbacks and station setup from cyw43455_link.cpp at 1924529e.
 
-use super::{Active, ByteView, Worker};
+use super::{Active, Worker};
+#[cfg(target_os = "none")]
+use crate::station_ffi::ByteView;
 use crate::station_ffi::ScanBss;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
 #[cfg(target_os = "none")]
 mod association;
+#[cfg(all(target_os = "none", feature = "debug-station"))]
+pub(super) mod debug;
 mod events;
 pub(super) mod join;
 mod keys;
@@ -17,7 +21,6 @@ mod settings;
 type Context = *mut c_void;
 #[cfg(target_os = "none")]
 type Receive = unsafe extern "C" fn(Context, ByteView);
-type Authenticate = unsafe extern "C" fn(Context, u32, ByteView);
 type Roam = unsafe extern "C" fn(Context);
 type Service = unsafe extern "C" fn(Context) -> u8;
 pub(super) type Report = unsafe extern "C" fn(Context, &ScanBss);
@@ -58,7 +61,6 @@ pub(crate) struct Events {
     input: Option<Receive>,
     #[cfg(native_wifi_link)]
     input: bool,
-    auth: Option<Authenticate>,
     roam: Option<Roam>,
     pub(crate) service: Option<Service>,
     pub(super) context: Context,
@@ -73,14 +75,14 @@ pub(crate) struct Events {
 }
 
 const _: () = {
-    assert!(size_of::<Events>() == 432 && align_of::<Events>() == 8);
-    assert!(offset_of!(Events, rsn) == 152 && offset_of!(Events, rsn_len) == 416);
-    assert!(offset_of!(Events, failure) == 424);
-    assert!(offset_of!(Events, input) == 0 && offset_of!(Events, auth) == 8);
-    assert!(offset_of!(Events, roam) == 16 && offset_of!(Events, service) == 24);
-    assert!(offset_of!(Events, context) == 32 && offset_of!(Events, phase) == 40);
-    assert!(offset_of!(Events, sae) == 41 && offset_of!(Events, sae_logs) == 44);
-    assert!(offset_of!(Events, scan) == 48 && offset_of!(Events, association) == 88);
+    assert!(size_of::<Events>() == 424 && align_of::<Events>() == 8);
+    assert!(offset_of!(Events, rsn) == 144 && offset_of!(Events, rsn_len) == 408);
+    assert!(offset_of!(Events, failure) == 416);
+    assert!(offset_of!(Events, input) == 0);
+    assert!(offset_of!(Events, roam) == 8 && offset_of!(Events, service) == 16);
+    assert!(offset_of!(Events, context) == 24 && offset_of!(Events, phase) == 32);
+    assert!(offset_of!(Events, sae) == 33 && offset_of!(Events, sae_logs) == 36);
+    assert!(offset_of!(Events, scan) == 40 && offset_of!(Events, association) == 80);
     assert!(size_of::<Association>() == 64 && align_of::<Association>() == 4);
     assert!(offset_of!(Association, bssid) == 0 && offset_of!(Association, roam_peer) == 6);
     assert!(
@@ -108,7 +110,6 @@ impl Events {
             input: false,
             #[cfg(target_os = "none")]
             input: None,
-            auth: None,
             roam: None,
             service: None,
             context: null_mut(),
@@ -147,10 +148,21 @@ impl Events {
         }
     }
 
+    fn debug_receiver(&self) -> bool {
+        #[cfg(all(target_os = "none", feature = "debug-station"))]
+        {
+            self.input.is_none() && !self.context.is_null()
+        }
+        #[cfg(not(all(target_os = "none", feature = "debug-station")))]
+        {
+            false
+        }
+    }
+
     pub(super) fn receiving(&self) -> bool {
         #[cfg(target_os = "none")]
         {
-            self.input.is_some()
+            self.input.is_some() || self.debug_receiver()
         }
         #[cfg(native_wifi_link)]
         {
@@ -200,7 +212,6 @@ impl Worker {
     pub(crate) unsafe fn prepare(
         &self,
         #[cfg(target_os = "none")] input: Receive,
-        #[cfg(target_os = "none")] auth: Option<Authenticate>,
         #[cfg(target_os = "none")] roam: Option<Roam>,
         context: Context,
     ) -> bool {
@@ -213,7 +224,6 @@ impl Worker {
         #[cfg(target_os = "none")]
         {
             events.input = Some(input);
-            events.auth = auth;
             events.roam = roam;
         }
         #[cfg(native_wifi_link)]
@@ -225,19 +235,18 @@ impl Worker {
     }
 }
 
-// SAFETY: Both native station workers retain their callback records
+// SAFETY: The native station retains its callback records
 // until shutdown, including after a failed station preparation.
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_prepare(
     worker: Worker,
     input: Receive,
-    auth: Option<Authenticate>,
     roam: Option<Roam>,
     context: Context,
 ) -> bool {
     // SAFETY: The caller owns the controller and the callbacks as a unit.
-    unsafe { worker.prepare(input, auth, roam, context) }
+    unsafe { worker.prepare(input, roam, context) }
 }
 
 impl Active<'_> {
@@ -251,10 +260,7 @@ impl Active<'_> {
             return;
         }
         let events = self.events();
-        #[cfg(target_os = "none")]
-        let Some(input) = events.input else { return };
-        #[cfg(native_wifi_link)]
-        if !events.input {
+        if !events.receiving() {
             return;
         }
         if channel != 2 || matches!(events.phase, 0 | 5) {
@@ -284,7 +290,18 @@ impl Active<'_> {
             // The native input borrows the Ethernet frame synchronously.
             unsafe {
                 #[cfg(target_os = "none")]
-                input(context, data.ethernet.into());
+                if let Some(input) = events.input {
+                    input(context, data.ethernet.into());
+                }
+                #[cfg(all(target_os = "none", feature = "debug-station"))]
+                if events.debug_receiver() {
+                    let expected = if events.phase == 4 {
+                        &events.association.roam_peer
+                    } else {
+                        &events.association.bssid
+                    };
+                    debug::inbox(&mut events.context).input(data.ethernet, expected);
+                }
                 #[cfg(native_wifi_link)]
                 crate::link_host::session::receive(context);
             }

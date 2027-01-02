@@ -13,7 +13,7 @@ use pectin_kernel_iokit::{Mapping, Operations, log_words};
 // beyond startup and retains no pointers into this stack.
 unsafe extern "C" {
     fn kpi_PE_parse_boot_argn(name: *const c_char, output: *mut c_void, length: i32) -> i32;
-    static pectin_wifi_native_station: bool;
+    #[cfg(not(feature = "debug-station"))]
     fn pectin_wifi_start_station(d0: bool, image: &Mapping, descriptor: &Descriptor) -> bool;
 }
 
@@ -64,8 +64,7 @@ pub unsafe fn probe(revision: u32, d0: bool, operations: &'static Operations) {
     let descriptor = unsafe { descriptor.assume_init_ref() };
     let firmware = option(c"pi5_wifi_fw", 1) != 0;
     let debug = option(c"pi5_wifi_debug", 0) == 1;
-    // SAFETY: The linked provider exports a constant for its station kind.
-    let native = unsafe { pectin_wifi_native_station };
+    let native = !cfg!(feature = "debug-station");
     let start = if native {
         let enabled = option(c"pi5_wifi_native", 1) != 0;
         if enabled && debug {
@@ -83,9 +82,20 @@ pub unsafe fn probe(revision: u32, d0: bool, operations: &'static Operations) {
         debug
     };
     if start {
-        // SAFETY: The original image and descriptor remain live during
-        // construction. The station copies them before returning.
-        if !firmware || !unsafe { pectin_wifi_start_station(d0, &image, descriptor) } {
+        if !firmware
+            // SAFETY: Startup owns the verified firmware reservation
+            // and the exclusive controller during station construction.
+            || !unsafe {
+                #[cfg(not(feature = "debug-station"))]
+                {
+                    pectin_wifi_start_station(d0, &image, descriptor)
+                }
+                #[cfg(feature = "debug-station")]
+                {
+                    super::station::debug::start(d0, &image, descriptor, operations)
+                }
+            }
+        {
             let message = if native {
                 c"[pectin:wifi] native station initialization failed before IOKit start\n"
             } else {

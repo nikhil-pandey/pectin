@@ -331,6 +331,7 @@ pub fn router_country(ies: &[u8]) -> Option<[u8; 3]> {
     Some([first, second, 0])
 }
 
+#[cfg(any(test, all(target_os = "none", feature = "debug-station")))]
 pub fn dhcp_frame(frame: &[u8]) -> bool {
     let Some((ethernet, ip)) = frame.split_first_chunk::<14>() else {
         return false;
@@ -575,7 +576,7 @@ pub fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
     Some(body)
 }
 
-#[cfg(any(test, target_os = "none"))]
+#[cfg(any(test, all(target_os = "none", feature = "debug-station")))]
 pub fn pack_sae_tx(
     command: &mut [MaybeUninit<u8>],
     body: &[u8],

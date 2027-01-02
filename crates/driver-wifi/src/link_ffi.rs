@@ -10,7 +10,6 @@ use crate::backplane::{Backplane, Card};
 use crate::link::{Flow, MAX_FRAME, Mailbox, Port, Tx};
 #[cfg(target_os = "none")]
 use crate::sdio_ffi::Radio;
-use crate::station_ffi::ByteView;
 #[cfg(native_wifi_link)]
 use core::ffi::c_void as Card;
 #[cfg(native_wifi_link)]

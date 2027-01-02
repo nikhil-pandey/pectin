@@ -114,6 +114,19 @@ struct ifnet_init_params {
     const void *broadcast_addr;
     uint32_t broadcast_len;
 };
+// The diagnostic Wi-Fi station uses the original BSD allocation API.
+static_assert(sizeof(sockaddr_dl) == 20 && __builtin_offsetof(sockaddr_dl, sdl_data) == 8);
+static_assert(sizeof(ifnet_stat_increment_param) == 32 && __builtin_offsetof(ifnet_stat_increment_param, bytes_in) == 4);
+static_assert(sizeof(ifnet_init_params) == 144 && alignof(ifnet_init_params) == 8);
+static_assert(__builtin_offsetof(ifnet_init_params, name) == 16);
+static_assert(__builtin_offsetof(ifnet_init_params, family) == 28);
+static_assert(__builtin_offsetof(ifnet_init_params, output) == 40);
+static_assert(__builtin_offsetof(ifnet_init_params, framer) == 80);
+static_assert(__builtin_offsetof(ifnet_init_params, softc) == 88);
+static_assert(__builtin_offsetof(ifnet_init_params, ioctl) == 96);
+static_assert(__builtin_offsetof(ifnet_init_params, broadcast_addr) == 128);
+static_assert(__builtin_offsetof(ifnet_init_params, broadcast_len) == 136);
+
 // XNU's version 2 ifnet_init_eparams (bsd/net/kpi_interface.h). The offsets
 // are the ones ifnet_allocate_extended reads in the 26B131 kernel.
 struct ifnet_init_eparams {

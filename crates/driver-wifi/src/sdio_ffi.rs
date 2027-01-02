@@ -15,7 +15,7 @@ unsafe extern "C" {
     pub(super) fn kpi_IOSleep(ms: u32);
     pub(super) fn kpi_clock_get_uptime(time: &mut u64);
     pub(super) fn kpi_nanoseconds_to_absolutetime(ns: u64, absolute: &mut u64);
-    fn kpi_absolutetime_to_nanoseconds(time: u64, ns: &mut u64);
+    pub(super) fn kpi_absolutetime_to_nanoseconds(time: u64, ns: &mut u64);
 }
 
 // The owner keeps the controller mapping separate so the DAT1 handler

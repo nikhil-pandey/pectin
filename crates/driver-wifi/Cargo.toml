@@ -11,6 +11,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = ["native"]
 native = []
+debug-station = []
 
 [dev-dependencies]
 pectin-platform-firmware = { path = "../platform-firmware" }

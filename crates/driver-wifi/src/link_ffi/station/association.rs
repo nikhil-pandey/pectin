@@ -46,8 +46,21 @@ unsafe extern "C" fn pectin_wifi_link_association_rsn(
     rsnxe: *mut [MaybeUninit<u8>; 17],
     rsnxe_bytes: *mut u32,
 ) -> u32 {
+    // SAFETY: The native worker and output slots satisfy the same exclusive borrow.
+    unsafe { association_rsn(&worker, out, rsnxe, rsnxe_bytes) }
+}
+
+/// # Safety
+/// The active worker owns its radio exclusively. The writable outputs must
+/// be disjoint from each other and from the event dispatch context.
+pub(super) unsafe fn association_rsn(
+    worker: &Worker,
+    out: *mut [MaybeUninit<u8>; 257],
+    rsnxe: *mut [MaybeUninit<u8>; 17],
+    rsnxe_bytes: *mut u32,
+) -> u32 {
     let mut ies = [0; 512];
-    let Some((rsn, extension)) = Active::new(&worker).association(&mut ies) else {
+    let Some((rsn, extension)) = Active::new(worker).association(&mut ies) else {
         return 0;
     };
     // SAFETY: A complete IE is at most 257 bytes. The extension was bounded
@@ -70,7 +83,20 @@ unsafe extern "C" fn pectin_wifi_link_confirm_roam(
     out: *mut [MaybeUninit<u8>; 257],
     length: *mut u32,
 ) -> bool {
-    let mut active = Active::new(&worker);
+    // SAFETY: The native worker and output slots satisfy the same exclusive borrow.
+    unsafe { confirm_roam(&worker, selected, out, length) }
+}
+
+/// # Safety
+/// Supply a live worker, a constructed BSS and disjoint output slots.
+/// The synchronous event handlers must not borrow these outputs.
+pub(super) unsafe fn confirm_roam(
+    worker: &Worker,
+    selected: *mut StationBss,
+    out: *mut [MaybeUninit<u8>; 257],
+    length: *mut u32,
+) -> bool {
+    let mut active = Active::new(worker);
     if active.events().phase != 4 || active.events().sae {
         return false;
     }

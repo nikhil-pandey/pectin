@@ -71,7 +71,6 @@ SOURCES = [
     "smc_pi5.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
-    "cyw43455_debug.cpp",
     "aes_accel.cpp",
 ]
 
@@ -679,8 +678,6 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
 # The diagnostic and native stations share the /chosen handoff and SDIO2 controller.
 WIFI_BOOT_IMPORTS = frozenset({
     "kpi_PE_parse_boot_argn",
-    "pectin_wifi_native_station",
-    "pectin_wifi_start_station",
     "kpi_IOBSDRegistryEntryForDeviceTree",
     "kpi_IOFreeData",
     "kpi_IOLog",
@@ -707,6 +704,46 @@ WIFI_BOOT_IMPORTS = frozenset({
     "kpi_nanoseconds_to_absolutetime",
     "kpi_thread_block",
     "kpi_thread_wakeup_prim",
+})
+# Diagnostic BSD interface and request handling, in addition to the boot imports.
+WIFI_DEBUG_IMPORTS = frozenset({
+    "kpi_IOCreateThread",
+    "kpi_IOExitThread",
+    "kpi_IOLockAlloc",
+    "kpi_IOLockFree",
+    "kpi_IOLockLock",
+    "kpi_IOLockSleepDeadline",
+    "kpi_IOLockUnlock",
+    "kpi_IOLockWakeup",
+    "kpi_bpfattach",
+    "kpi_ether_add_proto",
+    "kpi_ether_check_multi",
+    "kpi_ether_del_proto",
+    "kpi_ether_demux",
+    "kpi_ether_frameout",
+    "kpi_ether_ioctl",
+    "kpi_ifnet_allocate",
+    "kpi_ifnet_attach",
+    "kpi_ifnet_event",
+    "kpi_ifnet_flags",
+    "kpi_ifnet_input_extended",
+    "kpi_ifnet_release",
+    "kpi_ifnet_set_addrlen",
+    "kpi_ifnet_set_flags",
+    "kpi_ifnet_set_hdrlen",
+    "kpi_ifnet_set_mtu",
+    "kpi_ifnet_softc",
+    "kpi_ifnet_stat_increment_out",
+    "kpi_kauth_getuid",
+    "kpi_mbuf_allocpacket",
+    "kpi_mbuf_copydata",
+    "kpi_mbuf_data",
+    "kpi_mbuf_freem",
+    "kpi_mbuf_pkthdr_len",
+    "kpi_mbuf_pkthdr_setheader",
+    "kpi_mbuf_pkthdr_setlen",
+    "kpi_mbuf_pkthdr_setrcvif",
+    "kpi_mbuf_setdata",
 })
 # Native 26B131 Wi-Fi uses the stock WCL work-loop gate to post messages.
 WCL_IMPORTS = frozenset({
@@ -943,14 +980,16 @@ def check_startup_owners(
         owner_imports = KERNEL_IMPORTS[name]
         if name == "driver-wifi":
             if native_wifi:
-                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS
+                owner_imports |= SKYWALK_IMPORTS | WCL_IMPORTS | {"pectin_wifi_start_station"}
+            else:
+                owner_imports |= WIFI_DEBUG_IMPORTS
             if synthetic:
                 # Synthetic KPIs omit native Wi-Fi callers. Verify all of this
                 # owner's exports without adding unused symbols to the driver.
                 wifi_exports = {symbol for symbol in defined if re.fullmatch(r"pectin_[A-Za-z0-9_]+", symbol)}
                 all_wifi = build / "driver_wifi_abi.o"
                 link_rust_object(archive, sorted(roots | wifi_exports), all_wifi)
-                check_rust_object(all_wifi, WIFI_BOOT_IMPORTS | SKYWALK_IMPORTS | WCL_IMPORTS)
+                check_rust_object(all_wifi, owner_imports | SKYWALK_IMPORTS | WCL_IMPORTS)
         check_rust_object(inspection, owner_imports)
         expected |= owner_imports
     return expected
@@ -982,6 +1021,7 @@ def build_rust_objects(
         "--@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-feature=+reserve-x18",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Copt-level=s",
         "--@rules_rust//rust/settings:extra_rustc_flag=-Cpanic=abort",
+        f"--define=pectin_wifi_debug_station={int(not native_wifi)}",
         *(f"//crates/{crate}" for crate in crates),
     ], cwd=root, check=True)
     objects = []
@@ -1105,7 +1145,6 @@ def main() -> None:
         "-mcpu=cortex-a76",
         "-mgeneral-regs-only",
         f"-I{root}/crates/driver-wifi/native",
-        f"-DPECTIN_WIFI_NATIVE_RUNTIME={int(native_wifi)}",
         # XNU reserves x18 and does not preserve it across exceptions.
         "-ffixed-x18",
         "-fno-pic",
@@ -1135,7 +1174,7 @@ def main() -> None:
         "wifi_native_registry.cpp",
         "hevc_engine.cpp", "hevc_service.cpp",
     }
-    active_sources = [s for s in SOURCES if not (native_wifi and s == "cyw43455_debug.cpp")]
+    active_sources = list(SOURCES)
     for src_name in (*active_sources, *(NATIVE_WIFI_SOURCES if native_wifi else ())):
         obj = build / (Path(src_name).stem + ".o")
         opt = ["-Oz"] if src_name in compact else ["-Os"] if src_name in size_opt_sources else []

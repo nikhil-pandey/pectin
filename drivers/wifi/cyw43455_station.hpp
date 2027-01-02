@@ -18,7 +18,6 @@ inline constexpr uint32_t kSupKeyedStatus = 6;
 inline constexpr uint32_t kExtAuthRequest = 187;
 inline constexpr uint32_t kExtAuthFrame = 188;
 inline constexpr uint32_t kExtAuthTxStatus = 189;
-inline constexpr unsigned kSaeFrameMax = 512;
 
 inline void erase_secret(void *bytes, size_t count) noexcept {
     auto *p = static_cast<volatile uint8_t *>(bytes);
@@ -54,7 +53,7 @@ inline constexpr unsigned kAccessCategories = 4;
 inline constexpr AccessCategory kTransmitOrder[kAccessCategories]{
     AccessCategory::Voice, AccessCategory::Video, AccessCategory::BestEffort, AccessCategory::Background};
 
-static_assert(kStationFrameHead == 16 && kWsecKeyBytes == 164 && kSaeFrameMax == 512);
+static_assert(kStationFrameHead == 16 && kWsecKeyBytes == 164);
 static_assert(kExtendedEventBytes == 25 && kExtAuthRequest == 187 && kExtAuthFrame == 188 && kExtAuthTxStatus == 189);
 static_assert(static_cast<unsigned>(AccessCategory::BestEffort) == 0 &&
               static_cast<unsigned>(AccessCategory::Background) == 1 &&
@@ -73,7 +72,6 @@ bool pectin_wifi_unicast_bssid(const uint8_t *) noexcept;
 uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
 bool pectin_wifi_eapol_frame(ByteView) noexcept;
 bool pectin_wifi_router_country(ByteView, char *) noexcept;
-bool pectin_wifi_dhcp_frame(ByteView) noexcept;
 }
 
 } // namespace pectin::wifi

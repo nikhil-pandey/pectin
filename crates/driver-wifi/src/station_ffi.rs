@@ -237,12 +237,3 @@ pub unsafe extern "C" fn pectin_wifi_router_country(
     code.write(country);
     true
 }
-
-/// # Safety
-/// Supply an initialized, immutable packet for this call.
-// SAFETY: Debug input and output retain the packet during classification.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_dhcp_frame(frame: ByteView) -> bool {
-    // SAFETY: The caller lends the live Ethernet packet.
-    unsafe { frame.as_slice() }.is_some_and(station::dhcp_frame)
-}

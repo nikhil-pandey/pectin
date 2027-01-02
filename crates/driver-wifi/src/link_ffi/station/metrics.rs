@@ -141,12 +141,10 @@ unsafe extern "C" fn pectin_wifi_link_confirms_peer(worker: Worker) -> bool {
         && current == active.events().association.bssid
 }
 
-// SAFETY: The diagnostic worker borrows the station through both queries.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_log_current_peer(worker: Worker) {
+#[cfg(all(target_os = "none", feature = "debug-station"))]
+pub(super) fn log_current_peer(worker: &Worker) {
     use crate::station::mac_number;
-    let mut active = Active::new(&worker);
+    let mut active = Active::new(worker);
     let mut current = [0; 6];
     let mut roam = [0; 4];
     let valid = active.read_bssid(&mut current);

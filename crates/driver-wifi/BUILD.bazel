@@ -1,6 +1,25 @@
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
+
+rust_binary(
+    name = "debug_header",
+    srcs = [
+        "src/link_ffi/station/debug/layout.rs",
+        "tools/debug_header.rs",
+    ],
+    crate_root = "tools/debug_header.rs",
+    edition = "2024",
+)
+
+genrule(
+    name = "debug_ioctl_header",
+    outs = ["cyw43455_debug_ioctl.h"],
+    cmd = "$(location :debug_header) > $@",
+    tools = [":debug_header"],
+    visibility = ["//visibility:public"],
+)
 
 WIFI_SRCS = glob(
     ["src/*.rs", "src/link_ffi/**/*.rs"],
@@ -15,9 +34,18 @@ WIFI_DEPS = select({
     "//conditions:default": [],
 })
 
+config_setting(
+    name = "debug_station",
+    define_values = {"pectin_wifi_debug_station": "1"},
+)
+
 rust_library(
     name = "startup",
     srcs = WIFI_SRCS,
+    crate_features = select({
+        ":debug_station": ["debug-station"],
+        "//conditions:default": [],
+    }),
     crate_name = "pectin_driver_wifi",
     edition = "2024",
     visibility = ["//crates/kernel-runtime:__pkg__"],

@@ -6,12 +6,12 @@ use super::{Events, Worker};
 use crate::link_host::reference as profile;
 #[cfg(not(native_wifi_reference))]
 use crate::station as profile;
-#[cfg(target_os = "none")]
-use crate::{station::StationBss, station_ffi::ByteView};
+#[cfg(all(target_os = "none", feature = "debug-station"))]
+use crate::station::StationBss;
 use core::mem::MaybeUninit;
 
 impl Active<'_> {
-    fn install_key(
+    pub(super) fn install_key(
         &mut self,
         pairwise: bool,
         index: u32,
@@ -60,7 +60,7 @@ impl Active<'_> {
         cleared
     }
 
-    fn finish_sae(&mut self, id: Option<&[u8; 16]>) -> bool {
+    pub(super) fn finish_sae(&mut self, id: Option<&[u8; 16]>) -> bool {
         let current = &mut self.events().association;
         if !current.sae_started {
             return false;
@@ -118,6 +118,11 @@ unsafe extern "C" fn pectin_wifi_link_clear_keys(worker: Worker) -> bool {
 #[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_wifi_link_authorize(events: &mut Events) -> bool {
+    authorize(events)
+}
+
+#[cfg(target_os = "none")]
+pub(super) fn authorize(events: &mut Events) -> bool {
     let current = &events.association;
     if !matches!(events.phase, 1..=3)
         || !current.pairwise
@@ -138,24 +143,13 @@ unsafe extern "C" fn pectin_wifi_link_disconnect(worker: Worker) -> bool {
     Active::new(&worker).disconnect()
 }
 
-// SAFETY: The diagnostic worker lends its initialized station, current BSS
-// and frame through command submission. No frame view escapes.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_send_sae(
-    worker: Worker,
-    frame: ByteView,
-    bss: &StationBss,
-) -> bool {
-    let mut active = Active::new(&worker);
+#[cfg(all(target_os = "none", feature = "debug-station"))]
+pub(super) fn send_sae(worker: &Worker, body: &[u8], bss: &StationBss) -> bool {
+    let mut active = Active::new(worker);
     let events = active.events();
-    if !events.association.sae_started || events.phase != 1 || !(6..=512).contains(&frame.count) {
+    if !events.association.sae_started || events.phase != 1 || !(6..=512).contains(&body.len()) {
         return false;
     }
-    // SAFETY: The caller owns the checked frame prefix until submission.
-    let Some(body) = (unsafe { frame.as_slice() }) else {
-        return false;
-    };
     let Some(header) = body.first_chunk::<6>() else {
         return false;
     };
@@ -183,11 +177,4 @@ unsafe extern "C" fn pectin_wifi_link_send_sae(
         )
     }
     accepted
-}
-
-// SAFETY: The worker owns the station and lends an optional complete ID.
-#[cfg(target_os = "none")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_finish_sae(worker: Worker, id: Option<&[u8; 16]>) -> bool {
-    Active::new(&worker).finish_sae(id)
 }

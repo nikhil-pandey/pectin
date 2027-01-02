@@ -1,5 +1,5 @@
 //! Firmware event delivery, association and roaming from cyw43455_link.cpp at 0b6a3ac8.
-use super::{Active, Association, ByteView, Events};
+use super::{Active, Association, Events};
 #[cfg(native_wifi_reference)]
 use crate::link_host::reference::scan as profile;
 #[cfg(not(native_wifi_reference))]
@@ -53,6 +53,15 @@ impl Association {
 }
 
 impl Events {
+    fn authenticate(&mut self, _operation: u8, _packet: &[u8]) {
+        #[cfg(all(target_os = "none", feature = "debug-station"))]
+        // SAFETY: external_auth established that the worker installed its
+        // pinned inbox. It copies the supplied packet before returning.
+        unsafe {
+            super::debug::inbox(&mut self.context).authenticate(_operation, _packet);
+        }
+    }
+
     fn note_sae_event(&mut self) -> bool {
         if self.sae && self.phase == JOINING && self.sae_logs < 16 {
             self.sae_logs += 1;
@@ -207,6 +216,7 @@ impl Active<'_> {
 
     fn roam(&mut self, event: &FirmwareEvent<'_>) {
         let state = self.events();
+        let debug = state.debug_receiver();
         let current = &mut state.association;
         #[cfg(target_os = "none")]
         // SAFETY: Two unsigned words followed by two 64-bit peer addresses.
@@ -225,15 +235,21 @@ impl Active<'_> {
         if state.phase == CONNECTED
             && !state.sae
             && profile::unicast_bssid(event.peer)
-            && let Some(roam) = state.roam
+            && (state.roam.is_some() || debug)
         {
             crate::station::write_field(&mut current.roam_peer, event.peer);
             current.generation = current.generation.wrapping_add(1);
             state.phase = ROAMING;
             let context = state.context;
-            // SAFETY: Both registered native callbacks only mark the roam
-            // pending or reset their station's queues on this worker.
-            unsafe { roam(context) };
+            if let Some(roam) = state.roam {
+                // SAFETY: The native station only marks a pending roam.
+                unsafe { roam(context) }
+            }
+            #[cfg(all(target_os = "none", feature = "debug-station"))]
+            if debug {
+                // SAFETY: This worker lent its inbox exclusively during dispatch.
+                unsafe { super::debug::inbox(&mut state.context).roam() }
+            }
         } else if matches!(state.phase, CONNECTED | ASSOCIATED | ROAMING) {
             #[cfg(target_os = "none")]
             // SAFETY: This static format consumes no additional words.
@@ -249,8 +265,9 @@ impl Active<'_> {
 
     fn external_auth(&mut self, event: &FirmwareEvent<'_>) {
         let state = self.events();
-        let Some(auth) = state.auth else { return };
-        let context = state.context;
+        if !state.debug_receiver() {
+            return;
+        }
         let current = &mut state.association;
         match event.kind {
             AUTH_REQUEST => {
@@ -269,9 +286,7 @@ impl Active<'_> {
                 }
                 current.sae_started = matches!(request, SaeRequest::Start);
                 let operation = if current.sae_started { 1 } else { 3 };
-                // SAFETY: The diagnostic callback queues the operation with
-                // the station's live context. This event carries no frame.
-                unsafe { auth(context, operation, ByteView::new(core::ptr::null(), 0)) };
+                state.authenticate(operation, &[]);
                 #[cfg(target_os = "none")]
                 if let Some(&flags) = event.payload.first_chunk() {
                     // SAFETY: One unsigned word from the accepted payload.
@@ -285,9 +300,7 @@ impl Active<'_> {
             }
             AUTH_FRAME if current.sae_started && current.bssid == *event.peer => {
                 if let Some(frame) = profile::sae_event_body(event.payload) {
-                    // SAFETY: The native queue copies the borrowed frame
-                    // into its own storage before returning.
-                    unsafe { auth(context, 2, frame.into()) }
+                    state.authenticate(2, frame);
                 }
             }
             AUTH_TX_STATUS
