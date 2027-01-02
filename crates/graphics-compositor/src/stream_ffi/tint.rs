@@ -1,34 +1,9 @@
-//! A separate IOKit connection waits for display color changes. Holding the
-//! drawing connection through this wait would block WindowServer mappings.
-
-use core::mem::offset_of;
+//! Darwin IOKit and the Metal device's autoreleased tint conversion callback.
+use crate::tint::Connection;
+use core::ffi::c_void;
 use core::ptr::null_mut;
 
-const DIRECT_SCANOUT: u32 = 21; // drivers/gpu/jobs.h
-const ABORTED: u32 = 0xe000_02eb;
-const OPEN: i32 = -1; // mfws.h
-const DONE: u32 = 0;
-const LATER: u32 = 1;
-const FAILED: u32 = 2;
-
-#[repr(C)]
-struct Wait {
-    failed: [u64; 2],
-    change: u64,
-    display: u32,
-    surface: u32,
-    status: i32,
-}
-
-const _: () = {
-    assert!(size_of::<Wait>() == 40 && align_of::<Wait>() == 8);
-    assert!(offset_of!(Wait, failed) == 0 && offset_of!(Wait, change) == 16);
-    assert!(offset_of!(Wait, display) == 24 && offset_of!(Wait, surface) == 28);
-    assert!(offset_of!(Wait, status) == 32);
-};
-
-// SAFETY: IOKitLib.h and unistd.h on Darwin. The fixture supplies the
-// identical scalar method signature with a simulated connection.
+// SAFETY: IOKitLib.h and unistd.h on Darwin. No buffer escapes the call.
 unsafe extern "C" {
     fn IOConnectCallScalarMethod(
         connection: u32,
@@ -41,68 +16,48 @@ unsafe extern "C" {
     safe fn usleep(microseconds: u32) -> i32;
 }
 
-impl Wait {
-    fn next(&mut self, waiting: u32, previous: u32) -> bool {
-        if previous == LATER {
-            usleep(2_000);
-        } else if previous == FAILED {
-            self.failed[self.display as usize] = self.change;
+struct Port(u32);
+
+impl Connection for Port {
+    fn scalar(&self, selector: u32, input: &[u64], output: &mut [u64]) -> i32 {
+        let mut count = output.len() as u32;
+        let (words, length) = if output.is_empty() {
+            (null_mut(), null_mut())
+        } else {
+            (output.as_mut_ptr(), &raw mut count)
+        };
+        // SAFETY: Direct scanout borrows four or five inputs and at most
+        // three output words. A handoff requires both output pointers null.
+        unsafe {
+            IOConnectCallScalarMethod(
+                self.0,
+                selector,
+                input.as_ptr(),
+                input.len() as u32,
+                words,
+                length,
+            )
         }
-        let input = [8, 0, self.failed[0], self.failed[1]];
-        loop {
-            let mut out = [0_u64; 3];
-            let mut count = 3;
-            // SAFETY: Direct scanout action 8 receives four scalars and
-            // returns up to three words before releasing both buffers.
-            self.status = unsafe {
-                IOConnectCallScalarMethod(
-                    waiting,
-                    DIRECT_SCANOUT,
-                    input.as_ptr(),
-                    4,
-                    out.as_mut_ptr(),
-                    &mut count,
-                )
-            };
-            if self.status as u32 == ABORTED {
-                continue;
-            }
-            if self.status != 0 || out[0] > 1 {
-                return false;
-            }
-            self.display = out[0] as u32;
-            self.surface = out[1] as u32;
-            self.change = out[2];
-            return true;
-        }
+    }
+
+    fn pause(&self, microseconds: u32) {
+        usleep(microseconds);
     }
 }
 
-/// # Safety
-/// Supply exclusive, aligned state for the lifetime of one native loop.
-// SAFETY: Sole initializer for the tint.h wait record.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_tint_begin(wait: *mut Wait) {
-    // SAFETY: The caller lends one uninitialized record. No display change
-    // uses UINT32_MAX, so the first wait accepts both current matrices.
-    unsafe {
-        wait.write(Wait {
-            failed: [u32::MAX.into(); 2],
-            change: 0,
-            display: 0,
-            surface: 0,
-            status: 0,
-        });
-    }
-}
+type Draw = unsafe extern "C" fn(*mut c_void, u32, u32) -> u32;
 
 /// # Safety
-/// Pass the same initialized record, unmodified between calls, and the
-/// previous native draw result. Use DONE on the first request.
-// SAFETY: Unique tint.h wait entry. Each draw runs outside this borrow.
+/// The worker keeps the wait connection and retained device live until the
+/// loop ends. The callback must accept the supplied device and never unwind.
+// SAFETY: tint.h declares this entry for rv_tint_main on its own thread.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_tint_next(waiting: u32, wait: &mut Wait, previous: u32) -> bool {
-    wait.next(waiting, previous)
+unsafe extern "C" fn pectin_follow_tints(waiting: u32, draw: Draw, device: *mut c_void) -> i32 {
+    Port(waiting).follow(|display, surface| {
+        // SAFETY: rv_tint_draw uses the retained device synchronously,
+        // creating and draining one autorelease pool per conversion.
+        unsafe { draw(device, display, surface) }
+    })
 }
 
 /// # Safety
@@ -119,36 +74,5 @@ unsafe extern "C" fn pectin_end_tint(
     display: u32,
     holds: &mut u32,
 ) -> u32 {
-    let untouched = drawn == OPEN;
-    if !untouched {
-        *holds = 0;
-    }
-    let input = [
-        if drawn == 1 { 1 } else { 2 },
-        surface.into(),
-        buffer.into(),
-        if drawn == 1 { job } else { untouched.into() },
-        display.into(),
-    ];
-    // SAFETY: Direct scanout present and return operations both take
-    // five scalars and no output. The kernel borrows only the input.
-    let status = unsafe {
-        IOConnectCallScalarMethod(
-            connection,
-            DIRECT_SCANOUT,
-            input.as_ptr(),
-            5,
-            null_mut(),
-            null_mut(),
-        )
-    };
-    if untouched {
-        LATER
-    } else if drawn != 1 {
-        FAILED
-    } else if status == 0 {
-        DONE
-    } else {
-        LATER
-    }
+    Port(connection).handoff(drawn, surface, buffer, job, display, holds)
 }

@@ -25,12 +25,19 @@ round-robin priority and adjusts each new thread after disabling timesharing. Th
 keeps the wake semaphore for the life of the process. The [native adapter](native/stream_abi.c) initializes the
 locks and condition variable, checks SDK layouts and provides the Linux fixture’s inline operations.
 
-The [display tint wait](src/stream_ffi/tint.rs) keeps a separate connection so a sleeping thread cannot
+The [display tint wait](src/tint.rs) keeps a separate connection so a sleeping thread cannot
 block memory mapping on the drawing connection. The [native pthread entry](../../graphics/metal/device.m)
 takes its retained device, draws each requested update inside an autorelease pool and closes the waiting
 connection when the kernel ends the loop. Rust retries interrupted waits, tracks failed changes separately
 for each display and returns the buffer under the scanout lock. An open compositor job leaves its
-conversion history intact. The retained native comparison uses [the same fixture](../../tests/graphics/test_tint_wait.c).
+conversion history intact. The [native boundary](src/stream_ffi/tint.rs) issues the scalar method and
+calls the Objective-C draw function synchronously. Keeping the loop in Rust removes the shared wait record.
+
+The [two-connection workload](src/tint_test.rs) checks both the Rust implementation and the independent
+[reference](https://github.com/nikhil-pandey/pectin/blob/d1d7cff2/graphics/metal/renderer/tint.h).
+Each simulated connection holds a shared lock across the wait. Mapping a new buffer requires exclusive
+access. A dedicated test process preserves the interrupted waits, retries, failure tracking and 200
+handoffs from the [original workload](https://github.com/nikhil-pandey/pectin/blob/d1d7cff2/tests/graphics/test_tint_wait.c).
 
 The [WindowServer command worker](src/stream_ffi/replay.rs) uses the same [ring](src/stream_ffi.rs) as the
 standalone stream workload. At a held commit it scans published commands for the next encoder or commit on

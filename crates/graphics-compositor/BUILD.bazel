@@ -93,6 +93,7 @@ COMPOSITOR_SRCS = DAMAGE_SRCS + STREAM_SRCS + [
     "src/stream_ffi/tint.rs",
     "src/texture.rs",
     "src/texture/ycc.rs",
+    "src/tint.rs",
     "src/submission.rs",
     "src/upload_ffi.rs",
     "src/upload_ffi/planes.rs",
@@ -268,14 +269,26 @@ rust_test(
     deps = ["//tests/graphics/stream:stream_abi"],
 )
 
+# The simulated connections and the waiting thread share a private process.
+rust_test(
+    name = "tint_test",
+    size = "small",
+    srcs = [
+        "src/tint.rs",
+        "src/tint_test.rs",
+    ],
+    crate_root = "src/tint_test.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":unit"],
+    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_comparison", ":stream_test", ":tint_test", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":color_test", ":failure_test", ":graphics-compositor", ":stream_test", ":unit"],
+    targets = [":color_test", ":failure_test", ":graphics-compositor", ":stream_test", ":tint_test", ":unit"],
 )
 
 test_suite(
@@ -284,6 +297,7 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":stream_test",
+        ":tint_test",
         ":unit",
     ],
 )

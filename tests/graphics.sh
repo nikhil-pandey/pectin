@@ -96,7 +96,8 @@ done
 (
     cd "$root"
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
-        //crates/graphics-compositor:stream_test //crates/graphics-v3d:iokit_test
+        //crates/graphics-compositor:stream_test //crates/graphics-compositor:tint_test \
+        //crates/graphics-v3d:iokit_test
 )
 
 # The failure workload uses the production compositor storage and one offline
@@ -193,25 +194,19 @@ xcrun clang $CFLAGS -UNDEBUG -I"$root" -I"$llvm_inc" -mmacosx-version-min="$(sw_
         rust_flags=(
             -Copt-level=1 -g -Zsanitizer="${check%%,*}" -Zexternal-clangrt
             -Clinker="$(xcrun --find clang)" -Cdefault-linker-libraries=yes
-            -Clink-arg=-fsanitize="$check" -Clink-arg="$stream_build/locks.o"
+            -Clink-arg=-fsanitize="$check"
         )
         # Preserve spaces in the SDK and workspace paths.
         IFS=$'\x1f'
-        CARGO_ENCODED_RUSTFLAGS="${rust_flags[*]}" TSAN_OPTIONS=halt_on_error=1 \
-            cargo +"$nightly" test -Zscript -Zbuild-std --target "$host" \
-                --manifest-path "$stream_root/src/stream_test.rs" --target-dir "$stream_build/$check"
+        for workload in stream tint; do
+            flags=("${rust_flags[@]}")
+            if [[ $workload == stream ]]; then flags+=("-Clink-arg=$stream_build/locks.o"); fi
+            CARGO_ENCODED_RUSTFLAGS="${flags[*]}" TSAN_OPTIONS=halt_on_error=1 \
+                cargo +"$nightly" test -Zscript -Zbuild-std --target "$host" \
+                    --manifest-path "$stream_root/src/${workload}_test.rs" --target-dir "$stream_build/$check"
+        done
     done
 )
-for check in thread address,undefined; do
-    xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
-        -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" -o tint_wait
-    TSAN_OPTIONS=halt_on_error=1 ./tint_wait
-done
-xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wl,-dead_strip -DPECTIN_TINT_COMPARISON \
-    -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a -o tint_wait_rust
-./tint_wait_rust
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \
     -fno-sanitize-recover=all "$root/tests/graphics/test_shared_jobs.c" \

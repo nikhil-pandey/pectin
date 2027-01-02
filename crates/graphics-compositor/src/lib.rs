@@ -67,6 +67,8 @@ mod stream;
 mod stream_ffi;
 mod submission;
 mod texture;
+#[cfg(not(test))]
+mod tint;
 mod upload_ffi;
 mod validation;
 mod vertex;
