@@ -2,6 +2,7 @@
 //! Synchronous link synthesis ABI declared by native/link_policy.hpp.
 #![allow(unsafe_code, reason = "C linkage and borrowed native images")]
 
+#[cfg(not(target_os = "none"))]
 use core::ffi::c_char;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicU32;
@@ -59,6 +60,9 @@ impl Device {
 struct Invalidation {
     state: *mut u32,
     port: *const u32,
+    #[cfg(target_os = "none")]
+    console: &'static pectin_driver_gpio::Console,
+    #[cfg(not(target_os = "none"))]
     log: unsafe extern "C" fn(bool, *const c_char, u32),
 }
 
@@ -73,6 +77,9 @@ pub struct Notification {
 const _: () = {
     assert!(size_of::<Invalidation>() == 24 && align_of::<Invalidation>() == 8);
     assert!(offset_of!(Invalidation, state) == 0 && offset_of!(Invalidation, port) == 8);
+    #[cfg(target_os = "none")]
+    assert!(offset_of!(Invalidation, console) == 16);
+    #[cfg(not(target_os = "none"))]
     assert!(offset_of!(Invalidation, log) == 16);
     assert!(size_of::<Notification>() == 32 && align_of::<Notification>() == 8);
     assert!(offset_of!(Notification, audio) == 0 && offset_of!(Notification, storage) == 8);
@@ -97,7 +104,16 @@ impl Notification {
                 || unsafe { audio.port.read() },
                 // SAFETY: Both log sinks accept this static, NUL-terminated
                 // format and exactly one 32-bit port. Neither retains it.
-                |uart, format, port| unsafe { (audio.log)(uart, format.as_ptr(), port) },
+                |uart, format, port| unsafe {
+                    #[cfg(target_os = "none")]
+                    if uart {
+                        audio.console.log_words(format, &[port.into()]);
+                    } else {
+                        pectin_kernel_iokit::log_words(format, &[port.into()]);
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    (audio.log)(uart, format.as_ptr(), port);
+                },
             );
         }
         // The original notification reads the clear count after audio logging.

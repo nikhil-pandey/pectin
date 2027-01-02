@@ -11,7 +11,7 @@ crate-type = ["staticlib"]
 [target.'cfg(target_os = "none")'.dependencies]
 pectin-driver-bluetooth = { path = "../driver-bluetooth", default-features = false }
 pectin-driver-ethernet = { path = "../driver-ethernet", default-features = false }
-pectin-driver-gpio = { path = "../driver-gpio", default-features = false }
+pectin-driver-gpio = { path = "../driver-gpio", default-features = false, features = ["header"] }
 pectin-driver-nvram = { path = "../driver-nvram", default-features = false }
 pectin-driver-power = { path = "../driver-power", default-features = false }
 pectin-driver-rtc = { path = "../driver-rtc", default-features = false }

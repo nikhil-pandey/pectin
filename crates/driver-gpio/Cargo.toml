@@ -10,10 +10,11 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["native"]
-native = []
+native = ["header"]
+header = ["dep:pectin-driver-i2c", "dep:pectin-driver-spi", "dep:pectin-platform-rp1"]
 
 [target.'cfg(target_os = "none")'.dependencies]
-pectin-driver-i2c = { path = "../driver-i2c" }
-pectin-driver-spi = { path = "../driver-spi" }
+pectin-driver-i2c = { path = "../driver-i2c", optional = true }
+pectin-driver-spi = { path = "../driver-spi", optional = true }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
-pectin-platform-rp1 = { path = "../platform-rp1", default-features = false }
+pectin-platform-rp1 = { path = "../platform-rp1", default-features = false, optional = true }

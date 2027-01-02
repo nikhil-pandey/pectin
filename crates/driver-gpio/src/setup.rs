@@ -158,7 +158,7 @@ unsafe fn configure(
     board: &mut Controller,
     base: u64,
     plan: &rp1::Header,
-    console: *const Console,
+    console: &Console,
 ) -> bool {
     let bank = &mut board.edges.bank;
     // SAFETY: The startup thread still owns the complete allocation,
@@ -195,7 +195,7 @@ unsafe fn configure(
             };
             if pin.available(&&*bank)
                 || (number < 2 && config.uarts & 2 == 0)
-                || (rp1::uart_pins(0, false) & pin.bit() != 0 && (*console).physical == HEADER)
+                || (rp1::uart_pins(0, false) & pin.bit() != 0 && console.physical() == HEADER)
             {
                 continue;
             }
@@ -239,7 +239,7 @@ unsafe fn configure(
 /// Run on the startup thread with the initialized diagnostics state and
 /// bootdev's resolved plan. Retain its immutable firmware target list,
 /// including terminated names and verified chip selects, for this boot.
-pub unsafe fn setup(plan: &rp1::Header, console: *const Console) -> Option<Startup> {
+pub unsafe fn setup(plan: &rp1::Header, console: &Console) -> Option<Startup> {
     if !plan.config.valid || !BOARD.load(Ordering::Acquire).is_null() {
         return None;
     }

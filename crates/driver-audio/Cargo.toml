@@ -10,7 +10,10 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["native"]
-native = ["dep:pectin-kernel-iokit"]
+native = ["dep:pectin-driver-gpio", "dep:pectin-kernel-iokit"]
+
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-driver-gpio = { path = "../driver-gpio", default-features = false, optional = true }
 
 [dependencies]
-pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, optional = true }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, optional = true, features = ["registration"] }

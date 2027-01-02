@@ -4,7 +4,8 @@
     reason = "Native providers, startup lifetimes and XNU calls"
 )]
 
-use core::ffi::{c_char, c_void};
+use core::ffi::{CStr, c_char, c_void};
+use pectin_driver_gpio::Console;
 
 use pectin_driver_power::{LedHardware, LedStartup};
 use pectin_driver_storage::startup::{activity_led, charge, cooling, ports};
@@ -20,8 +21,6 @@ pub(super) use pectin_kernel_iokit::log_words as log;
 // borrowed arguments called by kernel/runtime/root_search.cpp at 164adca9.
 // All providers are built without exceptions and keep boot-owned data live.
 unsafe extern "C" {
-    #[link_name = "_ZN6pectin7uartlog6g_uartE"]
-    static mut CONSOLE: pectin_driver_gpio::Console;
     #[link_name = "_ZN6pectin3eth16prepare_boot_macEv"]
     pub(super) fn mac();
     #[link_name = "_ZN6pectin3aes16register_serviceEv"]
@@ -82,10 +81,36 @@ unsafe extern "C" {
     static pectin_startup_user_client: [u32; 6];
 }
 
+// SAFETY: Native audio and display retain this opaque address for the
+// boot. All users share the same transmitter and nonblocking lock.
+#[unsafe(export_name = "pectin_uart_console")]
+static CONSOLE: Console = Console::unmapped();
+
+// SAFETY: The IOAudioFamily startup diagnostic has no arguments.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_uart_ready() -> bool {
+    CONSOLE.ready()
+}
+
+// SAFETY: uart_log.hpp lends a terminated format and matching Darwin
+// argument words, including the pointees of all non-null string arguments.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_uart_log(format: *const c_char, words: *const u64, count: usize) {
+    // SAFETY: The template keeps the initialized array and strings alive
+    // until this call returns. Only the zero-argument form passes null.
+    unsafe {
+        let words = if count == 0 {
+            &[]
+        } else {
+            core::slice::from_raw_parts(words, count)
+        };
+        CONSOLE.log_words(CStr::from_ptr(format), words);
+    }
+}
+
 pub(super) unsafe fn prepare() {
-    // SAFETY: Bootstrap exclusively owns uartlog::g_uart before native
-    // drivers can use its mapped port, physical address and private lock.
-    unsafe { pectin_driver_gpio::prepare_console(&raw mut CONSOLE) };
+    // SAFETY: Bootstrap runs the sole probe before service publication.
+    unsafe { pectin_driver_gpio::prepare_console(&CONSOLE) };
 }
 
 pub(super) unsafe fn pins() {
@@ -93,7 +118,7 @@ pub(super) unsafe fn pins() {
     // Initialize the header only after the UART probe and RP1 startup.
     // The linker checked the three release-specific method lists.
     unsafe {
-        if let Some(mut header) = pectin_driver_gpio::setup(ports(), &raw const CONSOLE) {
+        if let Some(mut header) = pectin_driver_gpio::setup(ports(), &CONSOLE) {
             // Borrow the UART window in place. A freestanding memcpy
             // of the full record would use XNU's reserved x18.
             if let Some(serial) = header.serial().as_mut() {

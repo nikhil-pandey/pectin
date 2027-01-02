@@ -7,29 +7,29 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod bus;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod client;
 #[cfg(target_os = "none")]
 mod console;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod controller;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod edges;
 pub mod events;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 pub mod interrupts;
 pub mod pins;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod publication;
 pub mod requests;
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 mod setup;
 
 #[cfg(target_os = "none")]
 pub use console::{Console, prepare_console};
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "header"))]
 pub use setup::{Serial, Startup, setup};
 
 #[cfg(test)]

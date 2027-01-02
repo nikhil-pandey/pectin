@@ -565,7 +565,7 @@ void register_device() noexcept {
     kpi_IORegistryEntry_setName(service, "PectinBCM2712HDMIAudio", nullptr);
     kpi_IORegistryEntry_setPropStr(service, "compatible", hardware);
     kpi_IORegistryEntry_setPropStr(service, "PectinHDMIAudioPlaybackTrace", "direct-uart");
-    const bool uart_ready = uartlog::ready();
+    const bool uart_ready = uartlog::pectin_uart_ready();
     vlog("[pectin:audio] playback tracing: direct UART=%u\n", uart_ready ? 1u : 0u);
     g_device = device;
     if (!kpi_IOAudioDevice_start(device, resources)) {

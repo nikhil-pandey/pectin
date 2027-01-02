@@ -33,33 +33,11 @@ const char *g_controller_compatible;
 Running g_running{};
 Session g_session{};
 
-// Keep the native IOLog and UART templates at their original argument types.
-void log_message(bool uart, const char *format, LogShape shape, const uint32_t *words,
-                 const char *text) noexcept {
-    const auto emit = [=](auto... args) noexcept {
-        if (uart) uartlog::log(format, args...);
-        else klog(format, args...);
-    };
-    switch (shape) {
-    case LogShape::plain: emit(); break;
-    case LogShape::word: emit(words[0]); break;
-    case LogShape::pair: emit(words[0], words[1]); break;
-    case LogShape::triple: emit(words[0], words[1], words[2]); break;
-    case LogShape::pcm: emit(words[0], uint8_t(words[1]), uint8_t(words[2])); break;
-    case LogShape::started: emit(words[0], words[1], uint8_t(words[2]), uint8_t(words[3]), words[4]); break;
-    case LogShape::text: emit(words[0], text); break;
-    case LogShape::stream: emit(words[0], words[1], words[2], words[3], words[4], words[5]); break;
-    case LogShape::channel:
-        emit(words[0], words[1], words[2], words[3], words[4], words[5], words[6], words[7]);
-        break;
-    }
-}
-
 constexpr LinkIo link_io{
     &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, &g_clock, &g_sink_state,
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
-    &g_boot, log_message,
+    &g_boot, &uartlog::pectin_uart_console,
     platform::dsb_sy, kpi_ml_io_map, &hdmi_access::mutex,
 };
 
@@ -83,10 +61,7 @@ const char *sink_name() noexcept { return g_boot.name[0] ? g_boot.name : "HDMI";
 const char *controller_compatible() noexcept { return g_controller_compatible; }
 
 constinit const Invalidation invalidation{
-    &g_sink_state, &g_boot.port,
-    [](bool uart, const char *format, uint32_t port) noexcept {
-        log_message(uart, format, LogShape::word, &port, nullptr);
-    },
+    &g_sink_state, &g_boot.port, &uartlog::pectin_uart_console,
 };
 
 void invalidate_link() noexcept {

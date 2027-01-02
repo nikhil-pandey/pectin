@@ -987,6 +987,7 @@ KERNEL_IMPORTS = {
         "kpi_uuid_parse",
     }),
     "platform-mailbox": MAILBOX_IO_IMPORTS | MAILBOX_PREPARE_IMPORTS,
+    "driver-audio": frozenset({"kpi_IOLog"}),
     "driver-display": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
         "kpi_IOMallocData",

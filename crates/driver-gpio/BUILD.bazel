@@ -2,18 +2,22 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-GPIO_SRCS = [
-    "src/bus.rs",
-    "src/client.rs",
+SHARED_SRCS = [
     "src/console.rs",
-    "src/controller.rs",
-    "src/edges.rs",
+    "src/console/format.rs",
     "src/events.rs",
-    "src/interrupts.rs",
     "src/lib.rs",
     "src/pins.rs",
-    "src/publication.rs",
     "src/requests.rs",
+]
+
+GPIO_SRCS = SHARED_SRCS + [
+    "src/bus.rs",
+    "src/client.rs",
+    "src/controller.rs",
+    "src/edges.rs",
+    "src/interrupts.rs",
+    "src/publication.rs",
     "src/setup.rs",
 ]
 
@@ -27,9 +31,27 @@ GPIO_DEPS = select({
     "//conditions:default": [],
 })
 
+# The standalone display and audio archives borrow the startup console.
+# Do not link RP1 exports or a second copy of its controller state.
+rust_library(
+    name = "console",
+    srcs = SHARED_SRCS,
+    crate_name = "pectin_driver_gpio",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-audio:__pkg__",
+        "//crates/driver-display:__pkg__",
+    ],
+    deps = select({
+        "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+        "//conditions:default": [],
+    }),
+)
+
 rust_library(
     name = "startup",
     srcs = GPIO_SRCS,
+    crate_features = ["header"],
     crate_name = "pectin_driver_gpio",
     edition = "2024",
     visibility = [
@@ -42,7 +64,7 @@ rust_library(
 rust_static_library(
     name = "driver-gpio",
     srcs = GPIO_SRCS,
-    crate_features = ["native"],
+    crate_features = ["header", "native"],
     crate_name = "pectin_driver_gpio",
     edition = "2024",
     deps = GPIO_DEPS,
@@ -59,12 +81,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-gpio", ":startup", ":unit"],
+    targets = [":console", ":driver-gpio", ":startup", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-gpio", ":startup", ":unit"],
+    targets = [":console", ":driver-gpio", ":startup", ":unit"],
 )
 
 test_suite(

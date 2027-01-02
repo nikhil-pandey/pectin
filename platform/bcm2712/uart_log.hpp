@@ -4,131 +4,19 @@
 #include "vma2_kpi.hpp"
 
 namespace pectin::uartlog {
-inline constexpr uint32_t kUartDr=0, kUartFr=0x18, kUartFrTxff=1u<<5;
-
-struct State {
-    MmioRegion port;
-    uint64_t physical;
-    volatile uint32_t lock;
-};
-inline State g_uart{};
-// driver-gpio/src/console.rs initializes this record before diagnostics.
-static_assert(sizeof(State) == 32 && alignof(State) == 8);
-static_assert(offsetof(State, port) == 0 && offsetof(State, physical) == 16 && offsetof(State, lock) == 24);
-inline bool ready() { return g_uart.physical != 0; }
-
-inline bool transmit(MmioRegion &reg, char c) noexcept {
-    if (reg.rd32(kUartFr) & kUartFrTxff) {
-        uint64_t start, now, freq;
-        __asm__ volatile("mrs %0, cntfrq_el0" : "=r"(freq));
-        __asm__ volatile("isb\nmrs %0, cntvct_el0" : "=r"(start));
-        while (reg.rd32(kUartFr) & kUartFrTxff) {
-            __asm__ volatile("mrs %0, cntvct_el0" : "=r"(now));
-            if (now - start >= (freq >> 9)) return false;
-        }
-    }
-    reg.wr32(kUartDr, static_cast<unsigned char>(c));
-    return true;
-}
-
-inline size_t fmt_num(char *out, uint64_t v, unsigned base, bool upper, bool neg,
-                      unsigned width, bool zero) noexcept {
-    char tmp[24];
-    size_t n = 0;
-    do {
-        const unsigned d = static_cast<unsigned>(v % base);
-        tmp[n++] = static_cast<char>(d < 10u ? '0' + d : (upper ? 'A' : 'a') + d - 10u);
-        v /= base;
-    } while (v && n < sizeof(tmp));
-    size_t len = 0;
-    const size_t digits = n + (neg ? 1u : 0u);
-    if (neg && zero) out[len++] = '-';
-    for (size_t p = digits; p < width && len < 22u; ++p) out[len++] = zero ? '0' : ' ';
-    if (neg && !zero) out[len++] = '-';
-    while (n) out[len++] = tmp[--n];
-    return len;
-}
-
-/* Format fmt with args[] into buf (always NUL-terminated); returns the length. */
-inline size_t vformat(char *buf, size_t cap, const char *fmt, const uint64_t *args,
-                      size_t nargs) noexcept {
-    size_t o = 0, ai = 0;
-    auto put = [&](char c) noexcept { if (o + 1u < cap) buf[o++] = c; };
-    for (const char *f = fmt; *f; ++f) {
-        if (*f != '%') { put(*f); continue; }
-        ++f;
-        if (*f == '%') { put('%'); continue; }
-        bool zero = false;
-        unsigned width = 0, lcount = 0;
-        if (*f == '0') { zero = true; ++f; }
-        while (*f >= '0' && *f <= '9') width = width * 10u + static_cast<unsigned>(*f++ - '0');
-        while (*f == 'l') { ++lcount; ++f; }
-        const uint64_t a = ai < nargs ? args[ai++] : 0ULL;
-        char num[48];
-        size_t nl = 0;
-        switch (*f) {
-            case 'd': case 'i': {
-                const int64_t sv = lcount ? static_cast<int64_t>(a)
-                                          : static_cast<int64_t>(static_cast<int32_t>(a));
-                nl = fmt_num(num, sv < 0 ? static_cast<uint64_t>(-sv) : static_cast<uint64_t>(sv),
-                             10u, false, sv < 0, width, zero);
-                break;
-            }
-            case 'u':
-                nl = fmt_num(num, lcount ? a : (a & 0xffffffffULL), 10u, false, false, width, zero);
-                break;
-            case 'x': case 'X':
-                nl = fmt_num(num, lcount ? a : (a & 0xffffffffULL), 16u, *f == 'X', false, width, zero);
-                break;
-            case 'p':
-                put('0'); put('x');
-                nl = fmt_num(num, a, 16u, false, false, 0u, false);
-                break;
-            case 'c':
-                num[0] = static_cast<char>(a);
-                nl = 1;
-                break;
-            case 's': {
-                const char *str = reinterpret_cast<const char *>(a);
-                if (!str) str = "(null)";
-                for (; *str; ++str) put(*str);
-                break;
-            }
-            case 0:
-                --f;   /* trailing '%': stop at the NUL */
-                break;
-            default:
-                put('%'); put(*f);
-                break;
-        }
-        for (size_t i = 0; i < nl; ++i) put(num[i]);
-    }
-    buf[o] = 0;
-    return o;
-}
-
-inline void write_line(const char *line, size_t len) noexcept {
-    if (!ready()) return;
-    auto &s=g_uart;
-    if (__atomic_exchange_n(&s.lock,1u,__ATOMIC_ACQUIRE)) return;
-    for (size_t i=0;i<len;++i) {
-        if (line[i]=='\n' && !transmit(s.port,'\r')) break;
-        if (!transmit(s.port,line[i])) break;
-    }
-    __atomic_store_n(&s.lock,0u,__ATOMIC_RELEASE);
-}
+struct Console;
+extern "C" const Console pectin_uart_console;
+extern "C" bool pectin_uart_ready() noexcept;
+extern "C" void pectin_uart_log(const char *format, const uint64_t *words, size_t count) noexcept;
 
 template <typename... Args>
 inline void log(const char *fmt, Args... args) noexcept {
-    char buf[256];
-    size_t len;
     if constexpr (sizeof...(Args) == 0) {
-        len = vformat(buf, sizeof(buf), fmt, nullptr, 0u);
+        pectin_uart_log(fmt, nullptr, 0u);
     } else {
         const uint64_t packed[sizeof...(Args)] = {to_darwin_vararg(args)...};
-        len = vformat(buf, sizeof(buf), fmt, packed, sizeof...(Args));
+        pectin_uart_log(fmt, packed, sizeof...(Args));
     }
-    write_line(buf, len);
 }
 
 }  // namespace pectin::uartlog

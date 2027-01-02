@@ -46,7 +46,10 @@ rust_static_library(
         "@platforms//os:none": ["-Ccodegen-units=1"],
         "//conditions:default": [],
     }),
-    deps = ["//crates/kernel-iokit:dma"],
+    deps = select({
+        "@platforms//os:none": ["//crates/driver-gpio:console"],
+        "//conditions:default": [],
+    }) + ["//crates/kernel-iokit:registration"],
 )
 
 rust_test(
@@ -65,7 +68,7 @@ rust_test(
     crate_features = ["native"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/kernel-iokit:dma"],
+    deps = ["//crates/kernel-iokit:registration"],
 )
 
 rust_clippy_test(

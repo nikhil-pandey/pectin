@@ -64,7 +64,10 @@ rust_static_library(
     crate_features = ["native"],
     crate_name = "pectin_driver_display",
     edition = "2024",
-    deps = [
+    deps = select({
+        "@platforms//os:none": ["//crates/driver-gpio:console"],
+        "//conditions:default": [],
+    }) + [
         "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
         "//crates/kernel-iokit:registration",

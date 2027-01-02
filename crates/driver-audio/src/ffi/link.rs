@@ -3,7 +3,9 @@
 
 use super::callback::Callback;
 use crate::format::StreamFormat;
-use crate::link::diagnostics::{self, Message, Shape};
+#[cfg(not(target_os = "none"))]
+use crate::link::diagnostics::Shape;
+use crate::link::diagnostics::{self, Message};
 use crate::link::notifications::BootSink;
 use crate::link::packet::Slot;
 use crate::link::session::{self, Action, Report, Request, Session};
@@ -37,6 +39,9 @@ struct LinkIo {
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     boot: *mut BootSink,
+    #[cfg(target_os = "none")]
+    console: &'static pectin_driver_gpio::Console,
+    #[cfg(not(target_os = "none"))]
     log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
     map_pages: unsafe extern "C" fn(u64, u64) -> usize,
@@ -78,8 +83,11 @@ const _: () = {
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
     assert!(offset_of!(LinkIo, clock) == 48 && offset_of!(LinkIo, generation) == 56);
     assert!(offset_of!(LinkIo, sleep_ms) == 64 && offset_of!(LinkIo, delay_us) == 72);
-    assert!(size_of::<Shape>() == 4);
-    assert!(offset_of!(LinkIo, boot) == 80 && offset_of!(LinkIo, log) == 88);
+    assert!(offset_of!(LinkIo, boot) == 80);
+    #[cfg(target_os = "none")]
+    assert!(offset_of!(LinkIo, console) == 88);
+    #[cfg(not(target_os = "none"))]
+    assert!(size_of::<Shape>() == 4 && offset_of!(LinkIo, log) == 88);
     assert!(offset_of!(LinkIo, barrier) == 96 && offset_of!(LinkIo, map_pages) == 104);
     assert!(offset_of!(LinkIo, mutex) == 112);
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
@@ -185,6 +193,22 @@ impl Registers for LinkIo {
         unsafe { (&raw const (*self.boot).port).read() }
     }
 
+    #[cfg(target_os = "none")]
+    fn log(&self, uart: bool, message: Message<'_>) {
+        message.emit(|format, words| {
+            // SAFETY: Each fixed message packs its matching arguments.
+            // Both sinks consume them synchronously, including static text.
+            unsafe {
+                if uart {
+                    self.console.log_words(format, words);
+                } else {
+                    pectin_kernel_iokit::log_words(format, words);
+                }
+            }
+        });
+    }
+
+    #[cfg(not(target_os = "none"))]
     fn log(&self, uart: bool, message: Message<'_>) {
         let (format, shape, words) = message.parts();
         let text = message

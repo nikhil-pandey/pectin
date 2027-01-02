@@ -8,7 +8,8 @@ use super::session::{Finish, Report, Request, Session};
 use super::{Registers, dma};
 use core::ffi::CStr;
 
-/// Each shape selects the original arguments to the native logger templates.
+/// Keep the original argument types visible to the hosted diagnostic checks.
+#[cfg(not(target_os = "none"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 pub enum Shape {
@@ -23,8 +24,7 @@ pub enum Shape {
     Channel = 8,
 }
 
-// The native callback receives a pointer without a length. Constrain the
-// number of initialized words for each template at the construction site.
+// Constrain each fixed format to the original number and width of arguments.
 #[derive(Clone, Copy)]
 enum Arguments<'a> {
     Plain,
@@ -45,6 +45,53 @@ pub struct Message<'a> {
     arguments: Arguments<'a>,
 }
 
+#[cfg(target_os = "none")]
+impl Message<'_> {
+    /// Pack the Darwin variadic words as in hdmi_audio_bcm2712.cpp at
+    /// 6be6e51c, including the explicit channel and depth byte casts.
+    pub fn emit(self, log: impl FnOnce(&CStr, &[u64])) {
+        let send = |words: &[u64]| log(self.format, words);
+        match self.arguments {
+            Arguments::Plain => send(&[]),
+            Arguments::Word(values) => send(&values.map(u64::from)),
+            Arguments::Pair(values) => send(&values.map(u64::from)),
+            Arguments::Triple(values) => send(&values.map(u64::from)),
+            Arguments::Pcm(&[hz, channels, depth]) => {
+                send(&[hz.into(), (channels as u8).into(), (depth as u8).into()])
+            }
+            Arguments::Started(&[port, hz, channels, depth, tmds]) => send(&[
+                port.into(),
+                hz.into(),
+                (channels as u8).into(),
+                (depth as u8).into(),
+                tmds.into(),
+            ]),
+            Arguments::Text(&[port], text) => send(&[port.into(), text.as_ptr() as u64]),
+            // Widen directly on the stack. Mapping either array by value
+            // pulls in a freestanding memcpy that clobbers XNU's x18.
+            Arguments::Stream(&[port, control, threshold, format, divider, packets]) => send(&[
+                port.into(),
+                control.into(),
+                threshold.into(),
+                format.into(),
+                divider.into(),
+                packets.into(),
+            ]),
+            Arguments::Channel(&[cs, cb, debug, ti, source, source_info, length, next]) => send(&[
+                cs.into(),
+                cb.into(),
+                debug.into(),
+                ti.into(),
+                source.into(),
+                source_info.into(),
+                length.into(),
+                next.into(),
+            ]),
+        }
+    }
+}
+
+#[cfg(not(target_os = "none"))]
 impl<'a> Message<'a> {
     pub fn parts(self) -> (&'static CStr, Shape, &'a [u32]) {
         match self.arguments {

@@ -12,10 +12,14 @@ crate-type = ["rlib", "staticlib"]
 default = ["native"]
 native = [
     "dep:pectin-driver-audio",
+    "dep:pectin-driver-gpio",
     "dep:pectin-kernel-io-pages",
     "dep:pectin-kernel-iokit",
     "dep:pectin-platform-mailbox-channel",
 ]
+
+[target.'cfg(target_os = "none")'.dependencies]
+pectin-driver-gpio = { path = "../driver-gpio", default-features = false, optional = true }
 
 [dependencies]
 pectin-driver-audio = { path = "../driver-audio", optional = true, default-features = false }

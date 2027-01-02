@@ -16,6 +16,6 @@ native = []
 pectin-driver-serial-stream = { path = "../driver-serial-stream" }
 
 [target.'cfg(target_os = "none")'.dependencies]
-pectin-driver-gpio = { path = "../driver-gpio", default-features = false }
+pectin-driver-gpio = { path = "../driver-gpio", default-features = false, features = ["header"] }
 pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-rp1 = { path = "../platform-rp1", default-features = false }

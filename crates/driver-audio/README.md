@@ -116,8 +116,9 @@ the sink changes. Only a matching generation permits the five stream words and t
 The [fault reports](src/link/diagnostics.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp` and
 `platform/bcm2712/uart_log.hpp` at `e2cc3ae1`. They send the channel snapshot to the kernel and then
 the UART before checking the running generation again. The same delivery order applies to a failed
-packet restoration and a busy MAI. The native callback selects the original template arguments for
-each fixed format, borrowing the words only through the call. The start and finish reports at
+packet restoration and a busy MAI. The driver packs the Darwin argument words for each fixed format
+and calls [IOLog](../kernel-iokit/src/registration.rs) and the [boot console](../driver-gpio/src/console.rs)
+directly. The start and finish reports at
 `1a768668` preserve the 8-bit channel count and bit depth and the string arguments for the two
 startup stages. Only the success flag returns to the C++ caller.
 

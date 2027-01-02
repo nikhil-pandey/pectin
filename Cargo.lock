@@ -171,6 +171,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 name = "pectin-driver-audio"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-gpio",
  "pectin-kernel-iokit",
 ]
 
@@ -202,6 +203,7 @@ name = "pectin-driver-display"
 version = "0.1.0"
 dependencies = [
  "pectin-driver-audio",
+ "pectin-driver-gpio",
  "pectin-kernel-io-pages",
  "pectin-kernel-iokit",
  "pectin-platform-mailbox-channel",

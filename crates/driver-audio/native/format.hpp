@@ -72,11 +72,6 @@ static_assert(offsetof(AudioFormat, width) == 13 && offsetof(AudioFormat, alignm
 static_assert(offsetof(AudioFormat, byte_order) == 15 && offsetof(AudioFormat, mixable) == 16);
 static_assert(offsetof(AudioFormat, driver_tag) == 20);
 
-enum class LogShape : uint32_t {
-    plain = 0, word = 1, pair = 2, triple = 3, pcm = 4, started = 5, stream = 6, text = 7, channel = 8,
-};
-static_assert(sizeof(LogShape) == 4);
-
 struct LinkIo {
     IoMapping *hdmi, *mai, *phy, *rate;
     IoMapping *packet, *dma, *clock;
@@ -85,7 +80,7 @@ struct LinkIo {
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
     BootSink *boot;
-    void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
+    const uartlog::Console *console;
     void (*barrier)() noexcept;
     uintptr_t (*map_pages)(uint64_t, uint64_t);
     const hdmi_access::Mutex *mutex;
@@ -131,7 +126,7 @@ static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
 static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 56);
 static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
-static_assert(offsetof(LinkIo, boot) == 80 && offsetof(LinkIo, log) == 88);
+static_assert(offsetof(LinkIo, boot) == 80 && offsetof(LinkIo, console) == 88);
 static_assert(offsetof(LinkIo, barrier) == 96 && offsetof(LinkIo, map_pages) == 104);
 static_assert(offsetof(LinkIo, mutex) == 112);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);

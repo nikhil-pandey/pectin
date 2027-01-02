@@ -3,6 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+namespace pectin::uartlog { struct Console; }
 namespace pectin::hdmi_packets { struct LpcmRates; }
 
 namespace pectin::hdmi_audio {
@@ -23,11 +24,11 @@ bool offered_rates(LpcmRates &out) noexcept;
 struct Invalidation {
     uint32_t *state;
     const uint32_t *port;
-    void (*log)(bool uart, const char *format, uint32_t port) noexcept;
+    const uartlog::Console *console;
 };
 static_assert(sizeof(Invalidation) == 24 && alignof(Invalidation) == 8);
 static_assert(offsetof(Invalidation, state) == 0 && offsetof(Invalidation, port) == 8);
-static_assert(offsetof(Invalidation, log) == 16);
+static_assert(offsetof(Invalidation, console) == 16);
 extern const Invalidation invalidation;
 void invalidate_link() noexcept;
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept;

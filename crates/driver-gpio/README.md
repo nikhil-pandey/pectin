@@ -6,8 +6,10 @@ saves a fresh register sample before changing the mux. It gates the pad during c
 on release. RIO set and clear aliases preserve unrelated pins.
 
 The [early console probe](src/console.rs) reads the Apple tree's UART range. It accepts only the debug or header
-UART with the expected register span and enabled transmitter. It records the mapping and physical address in the
-[native diagnostics state](../../platform/bcm2712/uart_log.hpp) before the first driver can log through it.
+UART with the expected register span and enabled transmitter. Startup publishes the mapping once with the physical
+address. Acquire and release ordering keeps concurrent diagnostics from observing a partial mapping. As in
+[the native entry](../../platform/bcm2712/uart_log.hpp), each caller [formats the line](src/console/format.rs)
+before trying the shared lock. Contention drops that line and a full FIFO can time out during any byte.
 
 [Setup](src/setup.rs) checks the retained boot plan, maps Bank 0, reserves pins already in use and configures the
 requested buses. It lends the serial driver its pin and interrupt resources before [publishing services](src/publication.rs).
