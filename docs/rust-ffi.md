@@ -5,6 +5,32 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Device and reflection workloads](rust-migration.md#device-and-reflection-workloads).**
+At `11621787`, six LLVM scans covered 55 packages with default and all features, including the V3D device,
+Metal device and combined AIR fixtures. Each configuration covered 138 units on Linux ARM64 and Intel Darwin,
+139 on ARM64 Darwin. No direct Rust calls used C exports. Each indirect scan identified the same four-byte
+`mock::YES` data item in `software_ffi::give`. Stored callbacks remain open. Each Darwin configuration linked
+74 executables with no undefined symbols. The separate Pi probes were compiled to IR only.
+
+The same checkpoint linked the renderer for ARM64 and Intel Darwin in both diagnostics modes.
+The archive and loose-object links agreed on their external names. Dynamic lookup still supplied platform,
+LLVM and Mesa dependencies. Native clients referenced 299 of 321 Rust exports with diagnostics off and
+301 with diagnostics on. The ten native graphics units had five direct candidate paths via the replay
+and tint threads. Including function addresses in tables identified 31 paths in each mode, ten to compiler
+workers, two through replay and 19 through tint. Inspect actual registrations before retiring any of them.
+
+The [HEVC provider](../crates/hevc-videotoolbox/src/provider_test.rs) checks addresses before using typed
+calls. The [AIR fixture](../crates/graphics-air/src/reflect/reference/inspection.rs) retains one native entry
+for assembled shaders. The [Metal diagnostic interface](../crates/graphics-metal/native/diagnostics.h) adds
+seven direct calls from Objective-C. Drawing dropped 11 comparison exports and the standalone V3D backend
+dropped `mf_perf_set_tracing` and `mf_perf_trace_take`. All 26 hosted V3D definitions were preserved.
+
+Subsequent focused builds removed `pectin_record_fetch` at `b19981a9`. NIR and texture comparisons retain
+`pectin_base_copy` and `pectin_raster_reads`. At `4ccae234` the [failure workload](../crates/graphics-compositor/src/drawing_ffi/failure_test.rs)
+calls Rust directly. At `820cc334` the fragment key workload dropped `pectin_test_fragment_key`.
+At `3d3f516f` the prepared and compiler archives dropped `mf_pipeline_compile_fs_targets` and
+`mf_shader_cache_write_behind` respectively. Their production interfaces stayed unchanged.
+
 **January 2, 2027 · [CPU probes and graphics comparisons](rust-migration.md#cpu-probes-and-graphics-comparisons).**
 At `7fe014b1` all six LLVM scans covered 55 packages. Both default and all-feature scans checked 135 units on
 Linux ARM64 and Intel Darwin and 136 on ARM64 Darwin. The extra units include the BC recorder, provider,
@@ -1745,7 +1771,7 @@ The unoptimized scan and the separate scan of 35 address loads in the linked ima
 
 At the baseline each of the three [host profiles](rust-migration.md#validation-at-f9007ad) passed 271 targets.
 The **164 external targets** comprised 58 matched native and Rust pairs, 46 parity targets and two single
-checks. The release [`texture_access`](../tests/graphics/test_texture_access.c) binary contains
+checks. The release [`texture_access`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/test_texture_access.c) binary contains
 `pectin_base_copy`, `pectin_raster_reads` and `pectin_record_fetch`. [`gpu_service`](../tests/drivers/gpu_service_test.cpp)
 checks a native class. The other targets were 44 Clippy, 44 rustfmt and 19 unit targets containing 95 Rust tests.
 Sanitizers covered native callers. Rust instrumentation remained open.

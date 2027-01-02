@@ -54,21 +54,25 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `8d8e538c`](rust-migration.md#cpu-probes-and-graphics-comparisons).**
-Of the 38 original files, 30 are gone and eight are comparison inputs. Use `8b9bac3b`
+**January 2, 2027 · [through `820cc334`](rust-migration.md#device-and-reflection-workloads).**
+Of the 38 original files, 33 are gone and five are comparison inputs. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
 
 | Group | Removed originals | Remaining comparisons | Next consumers |
 | --- | ---: | ---: | --- |
 | HEVC | 16 | 0 | Native SPI, layout and framework probes |
-| Graphics and diagnostics | 7 | 8 | Mesa, compiler, compositor, device and GPU diagnostic fixtures |
+| Graphics and diagnostics | 10 | 5 | V3D jobs, AIR math, compiler, compositor and GPU diagnostic fixtures |
 | CPU and Rosetta | 7 | 0 | Native instruction probes and assembly checks remain outside the original C map |
 
 The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records the unused production branches.
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+Through `820cc334`, [AIR reflection, V3D device and shader keys](rust-migration.md#device-and-reflection-workloads)
+have left the C source list. The framework, drawing, diagnostics, texture and failure workloads also moved.
+The native driver and renderer interfaces still have consumers. Keep SDK, Mesa and hardware checks open.
 
 The [PCIe](../crates/platform-pcie/src/tests.rs) and [scanout](../crates/graphics-compositor/src/scanout/tests.rs)
 workloads through `8d8e538c` retired the unused arithmetic wrappers, scanout inclusion fixture, reference
@@ -554,14 +558,14 @@ checks the command digest and the Rust SAND workload. Each Pi check below needs 
 | `media/hevc/src/software.c` | Removed · `hevc-videotoolbox` | [Software sessions](../crates/hevc-videotoolbox/src/software_test.rs) keep native symbol lookup, asynchronous callbacks and layout checks. | Exercise software decoding, callback timing and release. |
 | `media/hevc/src/kern_v3d.c` | Removed · `hevc-videotoolbox` | [Rust replies](../crates/hevc-videotoolbox/src/kernel_test/iokit.rs) cover the kernel client. Keep native UAPI layout assertions. | Verify map, sync, submit, wait and close. |
 | `media/hevc/src/engine.c` | Removed · `hevc-videotoolbox` | [Scripted session traces](../crates/hevc-videotoolbox/src/engine/tests.rs) check mapping counts, waits, submissions, releases and command bytes. | Exercise queue pressure and [format reentry](issues/open/050-hevc-format-reentry.md). |
-| `media/hevc/src/provider.c` | Removed · `hevc-videotoolbox` | [Provider expectations](../crates/hevc-videotoolbox/src/provider_test.rs) and [framework probe](../tests/hevc/provider_framework.c) retain allocation, class and output checks. | Verify framework discovery, session creation and invalidation. |
+| `media/hevc/src/provider.c` | Removed · `hevc-videotoolbox` | [Provider expectations](../crates/hevc-videotoolbox/src/provider_test.rs) and [framework probe](../crates/hevc-videotoolbox/src/provider_test/framework.rs) retain allocation, class and output checks. | Verify framework discovery, session creation and invalidation. |
 | `media/hevc/plugin/hook.c` | Removed · `hevc-videotoolbox` | Keep independent registration names, pinned [SPI headers](../media/hevc/spi/HEADERS.sha), class records and logging adapter. | Check installation and first playback in a fresh process. |
 
 ## Graphics and diagnostics
 
 At `750e2e9` the [graphics build](../graphics/build.sh) uses the crate adapters for all three former mixed files.
-Nine of the 15 original graphics and diagnostic files still have comparison callers.
-Six were removed through `e74cdd40`. Check [Bazel](../tests/graphics/BUILD.bazel), the
+Five of the 15 original graphics and diagnostic files still have comparison callers.
+Ten were removed through `820cc334`. Check [Bazel](../tests/graphics/BUILD.bazel), the
 [offline suite](../tests/graphics.sh) and the [signed plug-in](../tests/metal.sh). The shell suite compiles
 some private implementations directly. A copied fragment in `tests/graphics/*reference.inc` is an independent
 test input. Changing the original file alone cannot update it.
@@ -569,13 +573,13 @@ test input. Changing the original file alone cannot update it.
 | Original source | Role and Rust owner | Remaining dependencies and comparison | Pi check |
 | --- | --- | --- | --- |
 | `graphics/v3d/mfv3d_offline.c` | Removed · `graphics-v3d` | [Direct workload](../crates/graphics-v3d/src/offline_ffi/tests.rs) checks table registration, mappings, counters and full job bytes. The native backend layout is still checked. | Host simulation only. Keep the live tool’s hardware checks separate. |
-| `graphics/v3d/mfv3d_device.c` | Comparison · `graphics-v3d` | `device_reference.c` includes it. Keep Mesa device records, counters and allocation checks in the native ABI. | Open the device and exercise allocation and recovery. |
+| `graphics/v3d/mfv3d_device.c` | Removed · `graphics-v3d` | [Rust workload](../crates/graphics-v3d/src/device_test.rs) retains the pinned Mesa probe, device layout, frame bytes and allocation checks. | Open the device and exercise allocation and recovery. |
 | `graphics/v3d/mfv3d_job.c` | Comparison · `graphics-v3d` | `draw_parity.c` includes it. Check job and compute fragments, `mfv3d_cl.h`, Mesa packers, per-architecture rounding and both grid budgets. | Compare rendering, compute and GPU readback. |
-| `graphics/v3d/mfv3d_shader.c` | Comparison · `graphics-v3d` | [Bazel extracts](../graphics/v3d/BUILD.bazel) formats and key fragments from the original and its ABI file. Keep private Mesa records and compare cache entries. | Compare cold and warm shader runs. |
+| `graphics/v3d/mfv3d_shader.c` | Removed · `graphics-v3d` | [Fragment key expectations](../crates/graphics-v3d/src/shader/tests.rs) use independent byte offsets checked against Mesa. | Compare cold and warm shader runs. |
 | `graphics/v3d/mfv3d_iokit.c` | Removed · `graphics-v3d` | [Scripted IOKit replies](../crates/graphics-v3d/src/iokit/sys/tests.rs) cover ordering, writers and failure handling. Native adapters retain clocks, locks and layout assertions. | Run concurrent queues, waits, errors and teardown. |
 | `graphics/compiler/air_bc.c` | Removed · `graphics-air` | [Expression graphs](../crates/graphics-air/src/bc_test.rs) and [Mesa serialization](../tests/graphics/test_bc_nir.c) use the Rust reference. | Check block-compressed texture output. |
 | `graphics/compiler/air_math.c` | Comparison · `graphics-air` | `test_math_nir.c` includes it. Match instruction order and precision through `air_math_abi.c`. | Compare shader arithmetic results. |
-| `graphics/compiler/air_reflect.c` | Comparison · `graphics-air` | Reflection parity includes the source with `air_metadata.h`. Compare assembled LLVM modules through the plug-in’s LLVM version. | Verify application argument bindings. |
+| `graphics/compiler/air_reflect.c` | Removed · `graphics-air` | [Rust inspection](../crates/graphics-air/src/reflect/reference/inspection.rs) checks diagnostics and trees. Keep the assembled modules on the plug-in’s LLVM version. | Verify application argument bindings. |
 | `graphics/compiler/air_stitch.c` | Removed · `graphics-air` | [Metadata and replies](../crates/graphics-air/src/stitch/ffi/tests.rs) use independent words and offsets. The [Apple capture reader](../crates/graphics-air/src/test_air_stitch.rs) is Rust. Keep the LLVM mock and Objective-C capture tool. | Run linked and specialized functions. |
 | `graphics/compiler/air2nir.c` | Removed · `graphics-air` | The [translator](../crates/graphics-air/src/air2nir.rs) owns both paths. The [entry adapter](../crates/graphics-air/native/air_entry_abi.c) still handles LLVM and Mesa records. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Removed · `graphics-air` | [Direct checks](../crates/graphics-air/src/zstd_stubs/tests.rs) cover failure returns, unmodified data and wraparound. Static LLVM imports all eight native names. | Check shader compilation and cache reload. |

@@ -46,6 +46,25 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Controller and hot-plug checks
+
+At `938813d3` [Rust](../crates/platform-rp1/src/msi.rs) took over NVMe's firmware BAR7 check.
+Only the MIP1 caller checks the firmware window when strict programming fails. Keep both reads at offset
+`0x4124`, first comparing the page with `0x131000`, then checking the enable bit. The RP1 caller still
+requires successful programming. Both synthetic driver builds preserved the MMIO order and read barriers.
+
+At `11621787` the [monitor workloads](../crates/driver-display/src/tests/hotplug.rs) replaced the alternate
+C++ hot-plug target, monitor state machine and firmware descriptor selection. The [native cases](../tests/drivers/hotplug_host_test.cpp)
+still check boot pixels, descriptors, swap rectangles, EDID pointers, notification rights, mode output and a
+two-port probe through the ABI. The display driver object matched byte for byte with both EL2 configurations.
+
+The two synthetic links occupied 534,692 and 534,852 executable bytes, 73,896 and 73,912 read-only bytes,
+and 24,849 and 24,857 writable bytes. Each still used 453 symbols and 646 branches. Eight ARM64 Darwin
+executables for GPU host and service, platform, NVMe, Ethernet, boot device and both startup configurations
+linked against generated KPI slots without undefined symbols. The existing `reserve-x18` compiler warning
+remained. Static checks of the display code found no prohibited register use. The native Wi-Fi and final
+kernel links still need the private 26B131 image.
+
 ## CPU and driver workloads through 7fe014b1
 
 The `3f5d1430` follow-up moves PCIe link speed and DMA boundary cases into [Rust](../crates/platform-pcie/src/tests.rs).

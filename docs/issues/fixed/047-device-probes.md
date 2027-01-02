@@ -21,4 +21,4 @@ the intended backend and neither caller observes a stale device.
 
 - [`device_ffi.rs`](../../../crates/graphics-v3d/src/device_ffi.rs)
 - [`mfv3d_device_abi.c`](../../../crates/graphics-v3d/native/mfv3d_device_abi.c)
-- [`device_parity.c`](../../../tests/graphics/device_parity.c)
+- [`device_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/device_parity.c)

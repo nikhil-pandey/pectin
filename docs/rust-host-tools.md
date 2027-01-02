@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `820cc334` the 58 roots, 22 fixed entries and 201 exact exclusions resolve. Only four original C fixtures
+lie within those roots. The GPU diagnostic is outside them. [Diagnostics](../crates/graphics-metal/src/diagnostics.rs),
+[texture access](../crates/graphics-compiler/src/texture/access.rs) and [blur allocation](../crates/graphics-compositor/src/drawing_ffi/blur.rs)
+remain runtime inputs. Their tests and the two failure injection modules are excluded.
+
 At `8d8e538c` the [scanout workload](../crates/graphics-compositor/src/scanout/tests.rs) brings exact exclusions
 to 194. All resolve. [Draw job projection](../crates/graphics-compositor/src/draw_plan_ffi/job.rs) stays in the
 runtime key.

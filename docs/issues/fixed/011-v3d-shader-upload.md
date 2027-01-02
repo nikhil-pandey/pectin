@@ -19,6 +19,6 @@ normal shader uploads, synchronization and cleanup still succeed under memory pr
 
 ## Code and checks
 
-- [`mfv3d_shader.c`](../../../graphics/v3d/mfv3d_shader.c)
+- [`mfv3d_shader.c`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/graphics/v3d/mfv3d_shader.c)
 - [`mesa.rs`](../../../crates/graphics-v3d/src/shader/mesa.rs)
-- [`shader_parity.c`](../../../tests/graphics/shader_parity.c)
+- [`shader_parity.c`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/shader_parity.c)

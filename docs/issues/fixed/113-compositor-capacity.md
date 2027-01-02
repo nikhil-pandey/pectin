@@ -15,6 +15,6 @@ The [comparison backend](../../../crates/graphics-v3d/BUILD.bazel) now supplies 
 transfer encoder together. The separate prepared shader fixture needs only the transfer encoder.
 
 On December 29, 2026, the Linux ARM64 link failed before the change and succeeded for
-[`compositor_failures`](../../../tests/graphics/test_compositor_failures.c) and
+[`compositor_failures`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/test_compositor_failures.c) and
 [`color_nir`](../../../tests/graphics/test_color_nir.c) with the corrected archive. Symbol inspection
 confirmed the query stays out of production. The fixtures were linked without running their assertions.
