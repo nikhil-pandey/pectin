@@ -93,15 +93,10 @@ for name in mip_cache depth_stencil open_passes sampling_nir \
     if [[ $name == sampling_nir ]]; then
         target=texture_nir
     fi
-    if [[ $name == coarsen_nir ]]; then
-        input=("-D$fixture" "$root/tests/graphics/test_coarsen_nir.c")
-    else
-        input=("-D$fixture" -DPECTIN_COMPILER_COMPARISON
-            "$root/crates/graphics-compiler/native/compiler_abi.c")
-    fi
     archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$target.a"
     xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "${input[@]}" -o "$name" "$out/lib/libair2nir.a" \
+        "-D$fixture" -DPECTIN_COMPILER_COMPARISON "$root/crates/graphics-compiler/native/compiler_abi.c" \
+        -o "$name" "$out/lib/libair2nir.a" \
         "$archive" "${renderer_native[@]}" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"

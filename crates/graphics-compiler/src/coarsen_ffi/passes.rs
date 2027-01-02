@@ -148,6 +148,25 @@ impl Ops {
         }
     }
 
+    #[cfg(native_coarsen_test)]
+    /// # Safety
+    /// Use a private shader and the same native operations and cleanup
+    /// contract as coarsen_graph. The reference edits this graph in place.
+    pub(super) unsafe fn reference_coarsen(
+        &self,
+        job: Job,
+        local: [u32; 3],
+        cleanup: impl FnMut(CleanupPass) -> bool,
+    ) -> bool {
+        // SAFETY: This fresh context exclusively borrows the original
+        // shader until the reference releases its final cursor.
+        unsafe {
+            let ctx = Ctx((self.context)(job, false), PhantomData);
+            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
+            super::reference::transform::run(ops, ctx, local, cleanup)
+        }
+    }
+
     #[cfg(native_variant_test)]
     /// # Safety
     /// As for guard, retain the compute entry point while the native

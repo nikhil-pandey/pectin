@@ -10,10 +10,9 @@ use pectin_graphics_v3d::compiler::OfflineDevice;
 
 type Ptr = *mut c_void;
 
-// SAFETY: Each original reference routine takes an idle private Mesa
-// shader. The native pass storage borrows the clone only until job_free.
+// SAFETY: Native pass storage borrows its private Mesa shader only until
+// job_free. The fixture owns the shader throughout both comparisons.
 unsafe extern "C" {
-    fn pectin_reference_coarsen(shader: Ptr, size: &[u32; 3]) -> bool;
     fn pectin_fixture_job(shader: Ptr) -> Ptr;
     fn pectin_fixture_job_free(job: Ptr);
 }
@@ -44,7 +43,10 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     // disjoint shaders, even on rejection. Drop the cursor before copying
     // both serialized graphs, including any edits made before a failure.
     let (before, after) = unsafe {
-        let before = pectin_reference_coarsen(a, &size);
+        let reference = pectin_fixture_job(a);
+        let before =
+            Ops::fixture().reference_coarsen(reference, size, |pass| Ops::cleanup(a, pass));
+        pectin_fixture_job_free(reference);
         let job = pectin_fixture_job(b);
         let after = Ops::fixture().coarsen_graph(job, &size, |pass| Ops::cleanup(b, pass));
         pectin_fixture_job_free(job);

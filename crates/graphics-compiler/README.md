@@ -96,6 +96,11 @@ with explicit expectations for barriers, jumps and divergent loop exits.
 The [reference scan](src/coarsen_ffi/analysis/reference.rs) reads raw bindings and repeats the original cleanup
 on a separate clone. Its [control-flow walk](src/coarsen_ffi/reference/flow.rs) checks both arms of each
 conditional and inspects the final Mesa block directly for jumps.
+The [reference transformation](src/coarsen_ffi/reference/transform.rs) follows the
+[original workgroup pass](https://github.com/nikhil-pandey/pectin/blob/b2dfc3e7/tests/graphics/coarsen_reference.inc).
+It walks Mesa's live lists after each structural edit, assigns barrier-free segments and carries values
+between rounds independently of the production planner. Both sides use the same Mesa builders and run the
+original cleanup passes on separate shaders. The comparison includes the serialized graph on rejection.
 
 The [workgroup classifier](src/coarsen.rs) uses Mesa instruction kinds, intrinsic names and the
 execution scope of each barrier. The [hoist planner](src/coarsen/hoist.rs) distinguishes deferred

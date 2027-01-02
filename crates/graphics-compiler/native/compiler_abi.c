@@ -44,7 +44,6 @@
 #include "compiler/nir/nir_format_convert.h"
 #include "util/blend.h"
 #include "util/box.h"
-#include "util/hash_table.h"
 #include "util/mesa-blake3.h"
 #include "util/half_float.h"
 
@@ -220,18 +219,6 @@ is_parallel_ib_flush(const nir_instr *instr)
       return false;
    return (nir_intrinsic_access(nir_instr_as_intrinsic(instr)) & ACCESS_COHERENT) != 0;
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool
-is_wg_barrier(const nir_instr *instr)
-{
-   if (instr->type != nir_instr_type_intrinsic)
-      return false;
-   const nir_intrinsic_instr *in = nir_instr_as_intrinsic(instr);
-   return in->intrinsic == nir_intrinsic_barrier &&
-          nir_intrinsic_execution_scope(in) != SCOPE_NONE;
-}
-#endif
 
 #include "mfcs_coarsen.h"
 
@@ -1148,6 +1135,9 @@ pectin_fixture_memory_barrier(nir_builder *b)
 #endif
 
 #ifdef PECTIN_COARSEN_TEST
+_Static_assert(offsetof(nir_if, cf_node) == 0 && offsetof(nir_loop, cf_node) == 0,
+               "coarsening reference reopens the guarded or unguarded loop body");
+
 bool
 pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
 {
