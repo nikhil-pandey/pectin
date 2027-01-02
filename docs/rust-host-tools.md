@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `f44f76ea` all 58 roots, 464 exclusions and 22 fixed inputs resolve. Exclude the
+[Skywalk packet fixture](../crates/driver-wifi/src/tests/skywalk.rs) while retaining the packet path,
+Bluetooth service, HDMI register windows and renderer storage in the source key.
+
 At `7b7c7614` all 58 roots, 463 exclusions and 22 fixed inputs resolve. The
 [UART model](../crates/driver-bluetooth/src/tests/worker.rs) is excluded. Its production worker,
 shared timer, HVS plane selection and HDMI completion logic remain runtime inputs.

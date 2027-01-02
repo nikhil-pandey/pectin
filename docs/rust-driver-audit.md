@@ -46,6 +46,26 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Bluetooth registration and network queues
+
+At `e10fc28b` one [Bluetooth entry](../crates/driver-bluetooth/src/ffi/register.rs) replaced 18 exports.
+The startup path lends 15 checked IOSerialFamily method slots and the table length. The six mailbox
+reads, C0/D0 pin layout, two attempts, interrupt relay and worker-before-publication order remain.
+Both modes matched all 49 XNU imports including shared registration and all 27 log strings at `7b7c7614`.
+The [runtime crate](../crates/kernel-runtime/src/ffi.rs) supplies the four-argument sysctl entry from
+`559993aa`. The kernel linker retains it explicitly because XNU calls it directly.
+
+At `f44f76ea` the [Skywalk packet path](../crates/driver-wifi/src/skywalk_packet.rs) validates up to eight
+fragments. The [native station](../drivers/wifi/wifi_native_boot.cpp) sends the assembled bytes between
+the Rust assembly and completion calls. A blocked send leaves the ring untouched. The Rust inspection
+object matched the previous 15 Skywalk imports in both modes. Both station objects compiled. Compiling
+the full registry still requires `wifi_native_boot_slots.hpp` generated from the private kernelcache.
+
+Through `521ceb41` Rust requests [firmware clocks](../crates/platform-mailbox-channel/src/clock.rs),
+[acquires register windows](../crates/driver-display/src/link/apertures.rs) and
+[drives both outputs](../crates/driver-display/src/link/drive.rs). The native display lock still
+protects the notification. Keep [DDC serialization](issues/open/133-hdmi-ddc-ownership.md) open.
+
 ## UART and HDMI
 
 At `fc0a0f46` both ARM64 builds checked the 1,048-byte service layout. The
@@ -527,7 +547,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | Directory | Files scanned | Selected sites | Comparison sites | Outside the build lists |
 | --- | ---: | ---: | ---: | ---: |
 | [Audio](../drivers/audio/) | 19 | 148 | 28 | 0 |
-| [Bluetooth](../drivers/bluetooth/) | 3 | 41 | 8 | 0 |
+| [Bluetooth](https://github.com/nikhil-pandey/pectin/tree/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth) | 3 | 41 | 8 | 0 |
 | [Camera](../drivers/camera/) | 6 | 118 | 62 | 0 |
 | [Display](../drivers/display/) | 75 | 569 | 26 | 0 |
 | [Ethernet](../drivers/ethernet/) | 7 | 82 | 12 | 0 |
@@ -567,9 +587,9 @@ this audit. No test result or hardware milestone is implied.
 
 | Rust owner and source | Function-level change | Existing check and boundary |
 | --- | --- | --- |
-| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](../platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](../tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](../drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
+| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](../platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](../tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
 | `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](../drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
-| `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](../tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](../drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
+| `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
 | `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../tests/drivers/bootdev_host_test.cpp) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
 | `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../tests/drivers/nvstore_host_test.cpp) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
 
@@ -713,7 +733,7 @@ The table already counts these functions.
   independent color calculations. Keep [scanout](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) for the native
   buffer checks and volatile cursor stores.
 - **HDMI connection.** At `7c9ef907`, [Rust](../crates/driver-display/src/link/sink.rs) selects the next
-  write and delay. The [native adapter](../crates/driver-display/native/sink.hpp) holds the HDMI lock
+  write and delay. The [native adapter](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/crates/driver-display/native/sink.hpp) holds the HDMI lock
   and retries mapping for each attempt after Rust returns. At `eb1befc6`, [connector polling](../crates/driver-display/src/hotplug/watch.rs)
   shares the existing monitor state machine and checks the first detailed timing in an add-on record.
   Keep mode programming and display change ownership in the driver. Check both sides of a cable change.
@@ -729,7 +749,7 @@ The table already counts these functions.
   displays in the final Pi pass.
 - **Register sequences.** The plans in [`Setup::apply_checked`](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/descriptor_setup.hpp),
   [`preflight` and `execute`](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/ordered_ops.hpp), [`valid` and `run`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/static_program.hpp)
-  and [`start_output` and `stop_output`](../drivers/display/output_engine.hpp) depend on compile-time tables,
+  and [`start_output` and `stop_output`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/display/output_engine.hpp) depend on compile-time tables,
   device lifetime and ordered callbacks. First compare validation, first-failure results and the exact write
   trace with the [KMS workload](../tests/drivers/hdmi_kms_notify_test.cpp). Keep register access, waits, fences
   and the shared clock lock native. [`make_plan`](../drivers/display/board_clock.hpp) already calls Rust at
@@ -906,7 +926,7 @@ The table already counts these functions.
   on the reference board.
 - **Bluetooth.** At `9929916` the [cold boot exchange](../crates/driver-bluetooth/src/boot.rs) uses
   [aligned reads](../crates/platform-firmware/src/radio.rs), [HCD headers](../crates/driver-bluetooth/src/hcd.rs)
-  and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](../drivers/bluetooth/bluetooth_cyw43455.cpp)
+  and [H4 replies](../crates/driver-bluetooth/src/h4.rs) directly. The [driver](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp)
   supplies register access, clock and sleep operations, board address lookup, power and logging. Review
   [command deadlines](issues/open/125-bluetooth-deadline.md) and [port logs](issues/open/127-bluetooth-session-log.md). The
   [port model](../crates/driver-bluetooth/src/tests/worker.rs) now reaches the [Rust worker](../crates/driver-bluetooth/src/port.rs)

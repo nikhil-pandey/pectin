@@ -6,7 +6,7 @@
 | --- | --- |
 | Inspected | Pending |
 
-The [cold boot command loop](../../../drivers/bluetooth/bluetooth_cyw43455.cpp) reads the clock twice.
+The [cold boot command loop](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) reads the clock twice.
 The first reading controls the loop. The second computes the remaining time for the packet type byte.
 If the deadline falls between those readings, unsigned subtraction can wrap. With no incoming data,
 the poll can then wait for its full 500,000 µs cap. For example, with a deadline of 350,000 µs, the

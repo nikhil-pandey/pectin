@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Bluetooth registration and Skywalk](rust-migration.md#bluetooth-registration-skywalk-and-compiler-ownership).**
+At `f44f76ea` both synthetic configurations built 34 native sources. The 26 archive pairs share 500
+names. The kernel adds the Darwin logger, two audio interrupt operations, `pectin_hv_vmm_present_hook`
+and the receive, assemble and finish entries for Skywalk. Synthetic links omit the native Wi-Fi worker.
+A separate full Wi-Fi object checks all 15 Skywalk imports. Both modes select 461 functions, no data
+and two registration wrappers, with 1,055 branch sites. Eight of 71 literal callback roots reach
+only the logger.
+
+At `ab472389` default and all-feature LLVM scans found zero direct calls through C exports across
+55 packages. Each configuration covered 177 Linux ARM64, 177 Intel Darwin and 178 ARM64 Darwin units.
+The indirect candidate was the four-byte `mock::YES` value. Each of the four Darwin configurations
+linked 74 executables without undefined symbols. Dynamic callback checks remain open.
+
 **January 2, 2027 · [UART, HDMI and Mesa passes](rust-migration.md#uart-hdmi-and-mesa-passes).**
 At `7b7c7614` the 26 archive pairs share 523 names. The three kernel additions remain the Darwin
 logger and the two HDMI audio interrupt entries. Both modes built 36 native sources, selecting 481
