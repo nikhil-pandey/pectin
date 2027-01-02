@@ -20,7 +20,6 @@ struct pectin_recording {
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-void pectin_begin_recording(struct pectin_recording *, struct pectin_target_key, uint32_t surface_id, uint64_t generation);
 void pectin_record_write(struct pectin_recording *, uint32_t handle, uint64_t generation);
 #endif
 

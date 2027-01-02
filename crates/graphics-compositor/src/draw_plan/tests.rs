@@ -17,6 +17,22 @@ impl Progress {
 }
 
 impl Room {
+    pub(crate) fn binding(
+        active: bool,
+        cache_used: bool,
+        copy: bool,
+        streams: StreamBuffers,
+    ) -> Self {
+        Self {
+            active,
+            cache_used,
+            copy,
+            streams,
+            commands_fit: true,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn with_usage(usage: Usage) -> Self {
         Self {
             usage,
@@ -26,6 +42,17 @@ impl Room {
 }
 
 impl Plan {
+    pub(crate) fn binding() -> Self {
+        Self {
+            picture_key: 0,
+            pipeline_key: 0,
+            vertex_bytes: 240,
+            param_bytes: 1024,
+            tiled: false,
+            opaque: false,
+        }
+    }
+
     pub(crate) fn picture_key(&self) -> u64 {
         self.picture_key
     }

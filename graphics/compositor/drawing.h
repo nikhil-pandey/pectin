@@ -42,7 +42,6 @@ struct pectin_texture_ops {
    void (*wait)(int slot);
 #endif
 };
-struct pectin_binding_status { const char *reason; bool ready; };
 struct blur_region { uint32_t x, y, w, h, size; };
 struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 
@@ -60,16 +59,6 @@ struct pectin_draw_ops {
 };
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-/* Supply normalized stages, two initialized read references, and disjoint
- * zeroed output records. Binding may replace the current job, invalidating
- * the previous room, buffer list and per-job upload snapshots. */
-const char *pectin_prepare_textures(const struct pectin_texture_ops *, const void *, const struct stage_draw *,
-                                    uint32_t target, struct pectin_prepared *);
-struct pectin_binding_status pectin_bind_textures(const struct pectin_texture_ops *, const void *,
-   const struct stage_draw *, uint32_t target, const struct mfws_ref reads[2], const struct pectin_prepared *,
-   const struct pectin_draw_plan *, const struct pectin_draw_room *, struct mf_bo *const *, struct pectin_bound *);
-struct pectin_blur_copy pectin_prepare_blur(const struct pectin_texture_ops *, const struct pectin_bound *,
-                                            struct blur_region, uint32_t capacity);
 /* A standalone draw lends an exclusive sequence output. Ordinary draws pass NULL. */
 int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *,
                        void *frame, uint64_t *sequence);
@@ -211,9 +200,6 @@ CHECK_FIELD(pectin_texture_ops, wait, 104);
 CHECK_LAYOUT(pectin_texture_ops, 56, 8);
 CHECK_FIELD(pectin_texture_ops, allocator, 48);
 #endif
-CHECK_LAYOUT(pectin_binding_status, 16, 8);
-CHECK_FIELD(pectin_binding_status, reason, 0);
-CHECK_FIELD(pectin_binding_status, ready, 8);
 CHECK_LAYOUT(pectin_blur_copy, 8, 4);
 CHECK_FIELD(pectin_blur_copy, offset, 0);
 CHECK_FIELD(pectin_blur_copy, ready, 4);

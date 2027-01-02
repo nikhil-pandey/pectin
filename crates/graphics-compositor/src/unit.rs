@@ -11,6 +11,10 @@ mod v3d {
     pub(crate) use pectin_graphics_pipeline_target::PipelineTarget;
 }
 
+mod upload_ffi {
+    pub(crate) use crate::planes::Upload;
+}
+
 mod drawing_ffi {
     pub(crate) use crate::inputs;
 }
@@ -18,6 +22,15 @@ mod drawing_ffi {
 #[path = "order_ffi/access.rs"]
 mod access;
 mod batch;
+#[path = "drawing_ffi/blur.rs"]
+mod blur;
+#[allow(
+    unsafe_code,
+    dead_code,
+    reason = "project native texture descriptors without linking device transfers"
+)]
+#[path = "drawing_ffi/client.rs"]
+mod client;
 #[allow(
     dead_code,
     reason = "the renderer consumes the remaining format constants and mapped upload checks"
@@ -40,6 +53,13 @@ mod draw_job;
     reason = "remaining entry points are used by the native renderer"
 )]
 mod draw_plan;
+#[allow(
+    dead_code,
+    reason = "the native backend owns draw submission and logging"
+)]
+mod drawing;
+#[path = "drawing/tests.rs"]
+mod drawing_test;
 #[allow(
     dead_code,
     reason = "device submission and waits require the native backend"

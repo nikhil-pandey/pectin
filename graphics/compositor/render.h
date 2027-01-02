@@ -53,14 +53,6 @@ struct pectin_render_ops {
 #endif
 };
 
-/* The draw and target are validated before entry. The job supplies the
- * initialized BO prefix. Emit consumes the selected slot's reservation.
- * The frame owns any tiled surface through the encode operation. */
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-struct pectin_binding_status pectin_render_draw(const struct pectin_render_ops *, void *frame,
-   const struct mfws_draw *, const struct stage_draw *, struct pectin_target_key);
-#endif
-
 /* The outer clear runs unlocked. Its hardware attempt and fallback draw
  * each acquire and release g_lock. The inner clear runs under that lock
  * and switches targets before recording. Colors and vertices are borrowed. */

@@ -30,6 +30,20 @@ use core::ptr::NonNull;
 #[cfg(feature = "comparison")]
 use core::ptr::null_mut;
 
+#[cfg(not(feature = "comparison"))]
+impl Bound {
+    fn blur_raster(&self, crop: crate::geometry::Crop, offset: u32) -> Option<crate::v3d::Surface> {
+        Some(crate::v3d::raster(
+            self.buffers[0]?.as_ptr(),
+            offset,
+            crop.width,
+            crop.height,
+            self.pitch[0],
+            crate::v3d::RGBA16F,
+        ))
+    }
+}
+
 #[cfg(feature = "comparison")]
 type Frame = *mut c_void;
 type Device = *mut c_void;
@@ -79,18 +93,15 @@ impl Blur {
     /// Hold the device live and retain the new allocation until the last
     /// GPU use. Only the GPU writes this UIF buffer, so it needs no pre-sync.
     unsafe fn allocate(&self, bytes: u32) -> Option<NonNull<Buffer>> {
-        let name = c"mfws_blur";
-        #[cfg(feature = "comparison")]
-        // SAFETY: The fixture supplies its own device and allocation pair.
-        let bo = unsafe { (self.create)(self.device, bytes, name.as_ptr(), false) }?;
-        #[cfg(not(feature = "comparison"))]
-        // SAFETY: The device owns the backend and allocates an unmapped BO.
-        let bo = NonNull::new(unsafe {
-            crate::v3d::create_buffer(self.device, bytes, name, false).cast::<Buffer>()
-        })?;
-        // SAFETY: Allocation transfers exclusive ownership to this slot.
-        unsafe { (*bo.as_ptr()).no_sync = true };
-        Some(bo)
+        // SAFETY: The device and fixture both return an exclusively owned BO.
+        unsafe {
+            super::blur::allocate(bytes, |bytes, name, map| {
+                #[cfg(feature = "comparison")]
+                return (self.create)(self.device, bytes, name.as_ptr(), map);
+                #[cfg(not(feature = "comparison"))]
+                NonNull::new(crate::v3d::create_buffer(self.device, bytes, name, map).cast())
+            })
+        }
     }
 
     /// # Safety
@@ -563,22 +574,6 @@ pub(super) unsafe fn record(
         uif: uif.as_mut_ptr(),
     };
     render::record(&mut jobs, &mut textures, &mut renderer, stages, &target)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked draw, stages, frame and operations required by record.
-// SAFETY: Unique definition matching render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_draw(
-    ops: &Commands<'_>,
-    frame: Frame,
-    draw: Draw,
-    stages: &Stages,
-    target: Target,
-) -> super::Status {
-    // SAFETY: The fixture lends the frame and validated draw for this call.
-    unsafe { record(ops, frame, draw, stages, target) }.into()
 }
 
 #[cfg(not(feature = "comparison"))]

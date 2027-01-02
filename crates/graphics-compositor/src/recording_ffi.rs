@@ -10,25 +10,11 @@ use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::receipt_ffi::deliver;
 use crate::recording;
+#[cfg(feature = "comparison")]
+use crate::recording::Recording;
 use crate::runtime::Failure;
 use crate::storage::Foreign;
 use crate::submission::Recovery;
-#[cfg(feature = "comparison")]
-use crate::{display::Target, recording::Recording};
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the initialized recording exclusively after the native job opens.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_begin_recording(
-    state: &mut Recording,
-    target: Target,
-    surface: u32,
-    generation: u64,
-) {
-    state.begin(target, surface, generation);
-}
 
 #[cfg(feature = "comparison")]
 /// # Safety

@@ -398,13 +398,6 @@ extern "C" fn pectin_ws_dead() -> bool {
 }
 
 #[cfg(feature = "comparison")]
-// SAFETY: Unique runtime.h definition taking the vertex count by value.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_ws_drawn(vertices: u32, clear: bool) {
-    runtime::drawn(vertices, clear)
-}
-
-#[cfg(feature = "comparison")]
 // SAFETY: Unique runtime.h definition returning a snapshot by value.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_statistics() -> Statistics {

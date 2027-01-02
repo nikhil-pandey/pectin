@@ -5,6 +5,7 @@
     reason = "Native texture storage and synchronous compositor operations"
 )]
 
+mod blur;
 mod client;
 mod descriptor;
 #[cfg(not(feature = "comparison"))]
@@ -22,27 +23,17 @@ mod surface;
 pub(crate) use surface::attach_scanout;
 
 use crate::batch::SyncHistory;
+#[cfg(feature = "comparison")]
+use crate::drawing::Stages;
 use crate::drawing::{self, Fields, ResultCode, Tables, Texture, Textures};
 use crate::order_ffi::Native;
 use crate::recording::MAX_UPLOADS;
 use crate::storage::{Binding, Client, Foreign, Handle, Snapshot, Storage, UploadPool, UploadSlot};
 use crate::storage_ffi::UploadOps;
-#[cfg(feature = "comparison")]
-use crate::{
-    batch::SurfaceRef,
-    draw_plan::{Action, Inputs, Plan, Room},
-    drawing::{BlurCopy, Bound, Failure, Prepared, Stages},
-    geometry::Crop,
-    order::Jobs,
-    schedule::Pending,
-};
 use core::ffi::c_char;
-use core::ptr::NonNull;
 #[cfg(feature = "comparison")]
-use core::{
-    ffi::{CStr, c_void},
-    ptr::null,
-};
+use core::ffi::c_void;
+use core::ptr::NonNull;
 #[cfg(not(feature = "comparison"))]
 pub(crate) use descriptor::Source;
 use descriptor::{ClientDraw, Draw};
@@ -218,138 +209,6 @@ impl Textures for SourceDraw<'_> {
     }
 }
 
-#[cfg(feature = "comparison")]
-#[repr(C)]
-struct Status {
-    reason: *const c_char,
-    ready: bool,
-}
-
-#[cfg(feature = "comparison")]
-impl From<Result<bool, Failure>> for Status {
-    fn from(result: Result<bool, Failure>) -> Self {
-        match result {
-            Ok(ready) => Self {
-                ready,
-                reason: null(),
-            },
-            Err(Failure::Stopped) => Self {
-                ready: false,
-                reason: null(),
-            },
-            Err(Failure::Declined(reason)) => Self {
-                ready: false,
-                reason: reason.as_ptr(),
-            },
-        }
-    }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the initialized prefix of room.count BO pointers from this same
-/// active job. Hold g_lock until the query returns.
-unsafe fn admission(
-    plan: &Plan,
-    inputs: &Inputs,
-    room: &Room,
-    buffers: *const Handle,
-    readers: &Pending,
-) -> Action {
-    let list = if room.active && room.count != 0 {
-        // SAFETY: Inspect only the active prefix, before any submission.
-        unsafe { core::slice::from_raw_parts(buffers, room.count as usize) }
-    } else {
-        &[]
-    };
-    plan.action(inputs, room, readers, list)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply drawing.h storage, callbacks and a live draw under g_lock. Lend
-/// zeroed metadata exclusively and normalized stage data for this draw.
-// SAFETY: Unique drawing.h definition returning null or a static diagnostic.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_prepare_textures(
-    ops: &Operations<'_>,
-    draw: Draw,
-    stages: &Stages,
-    target: u32,
-    prepared: &mut Prepared,
-) -> *const c_char {
-    // SAFETY: The native compositor lock grants unique access per order.h.
-    let mut jobs = unsafe { ops.order.driver() };
-    let mut source = SourceDraw { ops, draw };
-    prepared
-        .prepare(&mut jobs, &mut source, stages, target)
-        .err()
-        .map_or(null(), CStr::as_ptr)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the same validated draw, plan, normalized stages and two initialized
-/// read references. The active job supplies room.count BO pointers. Lend a
-/// disjoint zeroed output. Keep drawing.h storage live and locked throughout.
-// SAFETY: Unique drawing.h definition.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bind_textures(
-    ops: &Operations<'_>,
-    draw: Draw,
-    stages: &Stages,
-    target: u32,
-    reads: &[SurfaceRef; 2],
-    prepared: &Prepared,
-    plan: &Plan,
-    room: &Room,
-    buffers: *const Handle,
-    bound: &mut Bound,
-) -> Status {
-    // SAFETY: The caller grants unique access per order.h, including any
-    // submission or clear replay before texture binding.
-    let mut jobs = unsafe { ops.order.driver() };
-    // SAFETY: The supplied job snapshot and BO list remain live until bind.
-    let action = unsafe {
-        admission(
-            plan,
-            &prepared.inputs,
-            room,
-            buffers,
-            &jobs.state().queue.cache_readers,
-        )
-    };
-    let mut source = SourceDraw { ops, draw };
-    prepared
-        .bind(&mut jobs, &mut source, stages, target, reads, action)
-        .map(|data| {
-            *bound = data;
-            true
-        })
-        .into()
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Provide drawing.h operations under g_lock and a bound first texture
-/// selected for a tiled RGBA16F crop. Capacity is the slot's UIF size in bytes.
-// SAFETY: Unique drawing.h definition.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_prepare_blur(
-    ops: &Operations<'_>,
-    textures: &Bound,
-    crop: Crop,
-    capacity: u32,
-) -> BlurCopy {
-    // SAFETY: The caller grants exclusive access to the locked queue.
-    let mut jobs = unsafe { ops.order.driver() };
-    textures.blur(&mut jobs, crop, capacity, |slot| {
-        // SAFETY: Each index is a pending producer and the temporary queue
-        // borrow has ended before the native wait mutates that slot.
-        unsafe { ops.wait_slot(slot) }
-    })
-}
-
 #[repr(C)]
 pub(crate) struct DrawOps<'a> {
     pub(crate) setup: &'a crate::runtime_ffi::Setup,
@@ -489,10 +348,5 @@ const _: () = {
     #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, allocator) == 48 && size_of::<Ops>() == 56);
-    }
-    #[cfg(feature = "comparison")]
-    {
-        assert!(size_of::<Status>() == 16 && align_of::<Status>() == 8);
-        assert!(offset_of!(Status, reason) == 0 && offset_of!(Status, ready) == 8);
     }
 };

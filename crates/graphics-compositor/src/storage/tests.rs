@@ -345,7 +345,31 @@ impl Buffer {
     }
 }
 
+impl super::UploadPool {
+    pub(crate) fn with_compact(buffer: Handle) -> Self {
+        let mut compact = [None; 24];
+        compact[0] = buffer;
+        Self {
+            large: LargePool {
+                buffers: [None; 8],
+                owners: [0; 8],
+                slots: [None; 24],
+                next: 0,
+            },
+            small: [None; 24],
+            attempted: [false; 24],
+            cache: None,
+            capacity: 0,
+            compact,
+        }
+    }
+}
+
 impl Foreign {
+    pub(crate) fn reset_count(&mut self) {
+        self.count = 0;
+    }
+
     pub(crate) fn flight_sources(count: u32) -> Self {
         Self {
             buffers: core::array::from_fn(|i| Buffer {

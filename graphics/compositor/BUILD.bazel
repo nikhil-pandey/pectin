@@ -2,29 +2,3 @@ exports_files(
     ["stream.h"],
     visibility = ["//tests/graphics/stream:__pkg__"],
 )
-
-exports_files(
-    [
-        "batch.h",
-        "display.h",
-        "draw_plan.h",
-        "drawing.h",
-        "flight.h",
-        "mfws.h",
-        "order.h",
-        "params.h",
-        "picture.h",
-        "pipeline.h",
-        "recording.h",
-        "render.h",
-        "rings.h",
-        "runtime.h",
-        "schedule.h",
-        "stage.h",
-        "storage.h",
-        "submission.h",
-        "upload.h",
-        "validation.h",
-    ],
-    visibility = ["//tests/graphics:__pkg__"],
-)

@@ -73,7 +73,6 @@ struct drawn;
 struct pectin_ws_failure pectin_ws_failed_job(const struct pectin_order *, struct drawn *, struct pectin_recovery *);
 bool pectin_ws_off(struct pectin_switches *, uint64_t now, const char *word, void (*read)(uint8_t *, size_t));
 
-void pectin_ws_drawn(uint32_t vertices, bool clear);
 struct pectin_ws_statistics pectin_ws_statistics(void);
 #else
 /* The immutable table and nested operation tables live for the process.

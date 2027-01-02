@@ -14,7 +14,7 @@ use crate::records_test::scanout_bytes;
 use crate::rings::Usage;
 use crate::runtime::{
     self,
-    tests::{BACKEND, draw_counts, scanout_state},
+    tests::{BACKEND, draw_counts, save_counters},
 };
 use crate::scanout::{self, Request};
 use crate::schedule::HeldClear;
@@ -551,7 +551,7 @@ fn run(
 #[test]
 fn scanout_sequences() {
     let _lock = BACKEND.lock().unwrap();
-    let _saved = scanout_state();
+    let _saved = save_counters();
     let mut objects = [0_u8; 4];
     let handles = objects.each_mut().map(|p| Some(NonNull::from(p).cast()));
     for op in [

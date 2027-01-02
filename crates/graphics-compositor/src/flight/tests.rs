@@ -14,6 +14,10 @@ impl Queue {
         }
     }
 
+    pub(crate) fn set_producer(&mut self, slot: usize, handle: u32) {
+        self.jobs[slot].target.handle = handle;
+    }
+
     pub(crate) fn sequence(&mut self, index: usize) -> &mut u64 {
         &mut self.jobs[index].sequence
     }

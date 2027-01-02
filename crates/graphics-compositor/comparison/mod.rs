@@ -1,5 +1,3 @@
-//! Entry points used exclusively by the native compositor parity workloads.
+//! Native raster planning for the compositor failure and shader fixtures.
 
-mod batch_ffi;
 mod stage_ffi;
-mod validation_ffi;

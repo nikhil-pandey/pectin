@@ -12,11 +12,17 @@ pub(crate) fn draw_counts() -> (u64, u64) {
     (stats.draws, stats.tris)
 }
 
-pub(crate) fn scanout_state() -> impl Drop {
+pub(crate) fn clear_counts() -> (u64, u64) {
+    let stats = super::statistics();
+    (stats.draws, stats.hw_clears)
+}
+
+pub(crate) fn save_counters() -> impl Drop {
     struct Saved(super::Statistics);
     impl Drop for Saved {
         fn drop(&mut self) {
             super::backend_ready(true);
+            super::CLEARS.store(self.0.hw_clears, super::Relaxed);
             super::DRAWS.store(self.0.draws, super::Relaxed);
             super::TRIANGLES.store(self.0.tris, super::Relaxed);
             super::FAILURES.store(self.0.failures, super::Relaxed);

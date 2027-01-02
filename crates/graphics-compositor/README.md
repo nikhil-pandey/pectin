@@ -234,8 +234,13 @@ V3D draw, including the unused 3D tail, then checks picture hashes and stream ac
 The [scanout workload](src/scanout/tests.rs) compares standalone tile copies, in-job copies, conversions
 and detach across 288 sequences. It changes the damage list during submission and encoding, so the check
 covers when each path reads the list. The [job projection](src/draw_plan_ffi/job.rs) supplies the same
-command limits and buffer prefix as the renderer. The drawing comparison still uses the native raster
-and clear interfaces.
+command limits and buffer prefix as the renderer.
+
+The [drawing workload](src/drawing/tests.rs) checks cache hits and evictions, failed uploads, generation
+tracking and producer waits that also retire a later slot. Its [render cases](src/drawing/render_test.rs)
+compare 64 clear combinations with the original selection rules and check eight blur draw outcomes, including
+the second draw after a successful transfer. The workload exercises the same [blur allocation](src/drawing_ffi/blur.rs),
+raster and pipeline settings as the renderer.
 
 The [key workload](src/drawing_ffi/keys_test.rs) projects real [draw descriptors](src/drawing_ffi/descriptor.rs)
 and checks the bit fields, program IDs and block counts against the original key layout. The
@@ -274,15 +279,8 @@ fixtures still include the original [`mfws.c`](../../graphics/compositor/mfws.c)
 `PECTIN_COMPOSITOR_COMPARISON`. The Metal freshness check and installer source key follow the production
 adapter.
 
-The Metal freshness check tracks every Rust file under `src/`. Adapters used only by the C comparisons moved
-to [`comparison/`](comparison/mod.rs). In files shared with production, only the individual comparison entries
-are feature gated.
-
-| Former path | Current path |
-| --- | --- |
-| `src/batch_ffi.rs` | [`comparison/batch_ffi.rs`](comparison/batch_ffi.rs) |
-| `src/stage_ffi.rs` | [`comparison/stage_ffi.rs`](comparison/stage_ffi.rs) |
-| `src/validation_ffi.rs` | [`comparison/validation_ffi.rs`](comparison/validation_ffi.rs) |
+The native raster callback lives in [comparison/stage_ffi.rs](comparison/stage_ffi.rs). In files shared
+with production, the comparison entries are feature gated.
 
 The remaining native comparisons cover the fixtures listed above. Device waits, scanout and rendering
 still need final Pi verification before hardware-dependent retirement.

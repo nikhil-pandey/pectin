@@ -10,8 +10,6 @@ mod access;
 use crate::batch::{Batch, SurfaceRef};
 use crate::display::Target;
 use crate::flight::Queue;
-#[cfg(feature = "comparison")]
-use crate::order::Clear;
 use crate::order::{self, Jobs, Raster, State};
 use crate::recording::Recording;
 use crate::runtime_ffi::Session;
@@ -582,15 +580,6 @@ unsafe fn flush_for(native: &Native, handles: *const u32, count: u32) -> bool {
         };
         held.needed(0, true, reads)
     })
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply locked native storage per order.h and a separate target key.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_clear(native: &Native, dst: Target) -> Clear {
-    order::clear(&mut Driver(native), &dst)
 }
 
 #[cfg(feature = "comparison")]

@@ -286,8 +286,8 @@ pub enum Failure {
 #[repr(C)]
 #[derive(Default)]
 pub struct Bound {
-    buffers: [Handle; 2],
-    offsets: [u32; 2],
+    pub(crate) buffers: [Handle; 2],
+    pub(crate) offsets: [u32; 2],
     pub(crate) pitch: [u32; 2],
     pub(crate) alpha_offset: [u32; 2],
     pub(crate) alpha_pitch: [u32; 2],
@@ -297,27 +297,11 @@ pub struct Bound {
 #[repr(C)]
 pub struct BlurCopy {
     pub(crate) offset: u32,
-    ready: bool,
+    pub(crate) ready: bool,
     pub(crate) allocate: bool,
 }
 
 impl Bound {
-    #[cfg(not(feature = "comparison"))]
-    pub(crate) fn blur_raster(
-        &self,
-        crop: crate::geometry::Crop,
-        offset: u32,
-    ) -> Option<crate::v3d::Surface> {
-        Some(crate::v3d::raster(
-            self.buffers[0]?.as_ptr(),
-            offset,
-            crop.width,
-            crop.height,
-            self.pitch[0],
-            crate::v3d::RGBA16F,
-        ))
-    }
-
     // The synchronous TFU runs outside the asynchronous CL queue. Recheck
     // pending producers after every native wait, including failed waits.
     pub fn blur(

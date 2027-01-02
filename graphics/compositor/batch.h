@@ -12,11 +12,6 @@ struct pectin_batch {
 struct pectin_content { uint32_t handle, va; uint64_t generation; };
 struct pectin_history { struct pectin_content entries[64]; uint32_t next; };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-bool pectin_synced_at(const struct pectin_history *, struct pectin_content);
-void pectin_synced_record(struct pectin_history *, struct pectin_content, bool no_sync, uint32_t dst);
-#endif
-
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)

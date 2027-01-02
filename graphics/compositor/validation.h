@@ -73,7 +73,6 @@ surface_fields(const struct mfws_surface *s, int fmt)
 struct pectin_color { float rgba[4]; };
 struct pectin_clear { struct pectin_color color; uint32_t action; };
 struct pectin_quad { struct mfws_vertex vertices[6]; };
-enum { PECTIN_CLEAR_REJECT, PECTIN_CLEAR_DRAW, PECTIN_CLEAR_HW };
 _Static_assert(sizeof(struct pectin_color) == 16 && _Alignof(struct pectin_color) == 4 &&
                offsetof(struct pectin_color, rgba) == 0, "clear color");
 _Static_assert(sizeof(struct pectin_clear) == 20 && _Alignof(struct pectin_clear) == 4 &&
@@ -85,9 +84,6 @@ _Static_assert(sizeof(struct pectin_quad) == 240 && _Alignof(struct pectin_quad)
                offsetof(struct mfws_vertex, b) == 32 && offsetof(struct mfws_vertex, a) == 36, "full quad");
 
 #ifdef PECTIN_COMPOSITOR_COMPARISON
-struct pectin_clear pectin_plan_clear(struct pectin_surface dst, struct pectin_color input);
-struct pectin_quad pectin_full_quad(uint32_t width, uint32_t height, struct pectin_color color, bool copy);
-
 static inline struct pectin_surface
 display_fields(const struct mfws_surface *s)
 {
@@ -114,12 +110,6 @@ clear_fields(const struct mfws_surface *s)
    if (s->handle)
       dst.va = s->va;
    return dst;
-}
-
-static inline struct pectin_clear
-plan_clear(const struct mfws_surface *s, const float rgba[4])
-{
-   return pectin_plan_clear(clear_fields(s), (struct pectin_color){{rgba[0], rgba[1], rgba[2], rgba[3]}});
 }
 #endif
 #endif
