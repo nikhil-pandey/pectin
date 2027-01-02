@@ -2,7 +2,7 @@ load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(["native/provider_spi.c"], visibility = ["//media/hevc/src:__pkg__"])
+exports_files(["native/provider_spi.c"], visibility = ["//tests/hevc:__pkg__"])
 
 config_setting(
     name = "metal",
@@ -201,14 +201,14 @@ test_suite(
         ":kernel_test",
         ":sand_test",
         ":software_test",
-        "//tests/hevc:provider_parity",
+        ":provider_test",
     ],
 )
 
 # Test the provider against scripted sessions without linking the real engine.
-rust_static_library(
+rust_test(
     name = "provider_test",
-    testonly = True,
+    size = "small",
     srcs = [
         "src/comparison/client.rs",
         "src/engine_client.rs",
@@ -223,5 +223,13 @@ rust_static_library(
     crate_name = "pectin_hevc_provider_test",
     crate_root = "src/provider_test.rs",
     edition = "2024",
-    visibility = ["//tests/hevc:__pkg__"],
+    rustc_flags = select({
+        "@platforms//os:macos": ["-Clink-arg=-Wl,-export_dynamic"],
+        "//conditions:default": ["-Clink-arg=-rdynamic"],
+    }) + select({
+        # Let the C compiler driver link the instrumented framework's sanitizer runtimes.
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = ["//tests/hevc:provider_framework"],
 )

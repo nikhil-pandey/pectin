@@ -47,8 +47,10 @@ On Apple silicon, `bazel run --config=release //crates/hevc-videotoolbox:sand --
 pass. Omit `check` to also [time conversions](src/sand_test/timing.rs) into eight rotating CoreVideo buffers
 at 1080p and 2160p, with full frames and 64-row bands.
 
-The [provider fixture](../../tests/hevc/provider_parity.c) checks the native constructor, class records and
-[callback table](src/comparison/client.rs) using its own scripted engine and software decoder.
+The [provider workload](src/provider_test.rs) checks all session counters, the output format and every byte of
+both cropped planes against fixed expectations. The [native fixture](../../tests/hevc/provider_framework.c)
+exercises the constructor, class records and [callback table](src/comparison/client.rs) with a scripted engine
+and software decoder. See `4aab686b` for the C provider and plug-in hook used in the earlier comparison.
 For upstream comparisons, see `media/hevc/src/engine.c` and `media/hevc/src/kept.c` at `8b9bac3b`.
 The last versions of `media/hevc/src/kern_v3d.c`, `media/hevc/src/software.c`, `tests/hevc/kern_parity.c`
 and `tests/hevc/software_parity.c` are at `93653ac9`.

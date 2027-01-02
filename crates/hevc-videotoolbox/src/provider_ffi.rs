@@ -82,7 +82,7 @@ unsafe extern "C" {
     static kCFTypeDictionaryValueCallBacks: u8;
 }
 
-// VideoToolbox, CoreMedia and CoreVideo entry points used by provider.c.
+// VideoToolbox, CoreMedia and CoreVideo entry points used by the provider.
 // The registration SPI takes the factory as an untyped pointer.
 framework! {
     VTVideoDecoderGetClassID() -> Context;
@@ -123,7 +123,7 @@ framework! {
         using: *const Object = symbol(c"kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder")?.cast();
         register: unsafe extern "C" fn(u32, Object, Factory) -> i32 = {
             let address = symbol(c"VTRegisterVideoDecoderWithInfo")?;
-            // SAFETY: provider.c registers one of two C factory functions with this SPI.
+            // SAFETY: The registration SPI takes a codec, a dictionary and a C ABI factory.
             unsafe { core::mem::transmute::<Context, unsafe extern "C" fn(u32, Object, Factory) -> i32>(address) }
         };
     }

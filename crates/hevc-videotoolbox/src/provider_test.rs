@@ -1,5 +1,5 @@
 //! Build the provider against the scripted engine, software decoder and
-//! VideoToolbox in tests/hevc/provider_parity.c, sharing all native layouts.
+//! VideoToolbox in tests/hevc/provider_framework.c, sharing all native layouts.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
@@ -22,11 +22,104 @@ mod sample_abi;
 )]
 mod software;
 
+#[repr(C)]
+#[derive(Debug, PartialEq, Eq)]
+struct Report {
+    registered: u32,
+    notes: u32,
+    created: u32,
+    destroyed: u32,
+    finished: u32,
+    offers: u32,
+    copies: u32,
+    parameters: u32,
+    submissions: u32,
+    emissions: u32,
+    removed: u32,
+    locks: u32,
+    unlocks: u32,
+    gives: u32,
+    closes: u32,
+    shown: i64,
+    flags: u32,
+    status: i32,
+    info: u32,
+    format: u32,
+    width: u32,
+    height: u32,
+    planes: [[u8; 96]; 2],
+}
+
+const _: () = {
+    assert!(size_of::<Report>() == 288 && align_of::<Report>() == 8);
+    assert!(core::mem::offset_of!(Report, shown) == 64);
+    assert!(core::mem::offset_of!(Report, flags) == 72);
+    assert!(core::mem::offset_of!(Report, planes) == 96);
+};
+
+#[allow(unsafe_code, reason = "one call into the native VideoToolbox fixture")]
+fn exercise_provider() -> Report {
+    use core::mem::MaybeUninit;
+
+    // SAFETY: The fixture fills the whole report synchronously and retains no pointer.
+    unsafe extern "C" {
+        fn provider_exercise(out: *mut Report);
+    }
+    let mut out = MaybeUninit::uninit();
+    // SAFETY: This executable has one test. Its process-wide fixture runs once
+    // and supplies every field of the checked C layout before returning.
+    unsafe {
+        provider_exercise(out.as_mut_ptr());
+        out.assume_init()
+    }
+}
+
+#[test]
+fn registration_sessions_and_cropped_frames() {
+    // The source is a continuous byte ramp with 96 bytes per plane. Cropping
+    // starts four bytes into luma row two and interleaved chroma row one.
+    let mut planes = [[0; 96]; 2];
+    for (plane, rows, first) in [(0, 4, 36), (1, 2, 116)] {
+        for row in 0..rows {
+            for column in 0..8 {
+                let offset = row * 16 + column;
+                planes[plane][offset] = first + offset as u8;
+            }
+        }
+    }
+    let expected = Report {
+        registered: 5,
+        notes: 10, // Five registrations, two factory refusals and three starts.
+        created: 3,
+        destroyed: 3,
+        finished: 1,
+        offers: 4,
+        copies: 2,
+        parameters: 2,
+        submissions: 2,
+        emissions: 11, // One hardware frame, eight statuses and two software frames.
+        removed: 1,
+        locks: 3,
+        unlocks: 3,
+        gives: 1,
+        closes: 3,
+        shown: i64::MIN,
+        flags: 0,
+        status: 0,
+        info: 0,
+        format: u32::from_be_bytes(*b"xf20"),
+        width: 4,
+        height: 4,
+        planes,
+    };
+    assert_eq!(exercise_provider(), expected);
+}
+
 // Only this target binds the provider's session operations to the scripts in
-// provider_parity.c. Only these scripted calls need the engine.h table.
+// provider_framework.c. Only these scripted calls need the engine.h table.
 #[allow(
     unsafe_code,
-    reason = "scripted engine.h symbols from provider_parity.c"
+    reason = "scripted engine.h symbols from provider_framework.c"
 )]
 mod engine {
     use crate::engine_client::{Info, Sand, Status};
@@ -190,7 +283,7 @@ mod engine {
 
 #[allow(
     unsafe_code,
-    reason = "scripted software.h symbols from provider_parity.c"
+    reason = "scripted software.h symbols from provider_framework.c"
 )]
 mod software_session {
     use crate::sample_abi::Kept;
@@ -232,7 +325,7 @@ mod software_session {
 
 #[allow(
     unsafe_code,
-    reason = "scripted sand.h conversion from provider_parity.c"
+    reason = "scripted sand.h conversion from provider_framework.c"
 )]
 mod sand_ffi {
     use crate::engine_client::{Planes, Sand};

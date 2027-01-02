@@ -1,4 +1,4 @@
-// Minimal stand-in for the SPI slots called by provider.c. The native build
+// Minimal stand-in for the SPI slots used by the provider. The native build
 // continues to use the separately pinned WebKit headers.
 #pragma once
 #include <VideoToolbox/VideoToolbox.h>

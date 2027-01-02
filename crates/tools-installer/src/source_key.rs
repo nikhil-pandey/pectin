@@ -229,12 +229,9 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "kernel/translation/saved_state.h",
     "kernel/translation/x86_float.h",
     "media/hevc/lib/hevcfe.h",
-    "media/hevc/plugin/hook.c",
     "media/hevc/src/engine.h",
     "media/hevc/src/hevc_uapi.h",
     "media/hevc/src/kept.h",
-    "media/hevc/src/provider.c",
-    "media/hevc/src/provider.h",
     "media/hevc/src/sand.h",
     "media/hevc/src/software.h",
 ];

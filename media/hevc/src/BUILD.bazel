@@ -29,17 +29,9 @@ cc_library(
 )
 
 cc_library(
-    name = "provider_reference",
+    name = "software_header",
     testonly = True,
-    hdrs = [
-        "provider.h",
-        "software.h",
-    ],
-    textual_hdrs = [
-        "provider.c",
-        "//crates/hevc-videotoolbox:native/provider_spi.c",
-        "//media/hevc/plugin:hook.c",
-    ],
+    hdrs = ["software.h"],
     visibility = ["//tests/hevc:__pkg__"],
-    deps = [":engine_header"],
+    deps = [":kept_header"],
 )

@@ -1,5 +1,4 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 # Shared LP64 declarations for GPU queue tests on Linux.
 cc_library(
@@ -87,27 +86,27 @@ cc_library(
     deps = [":software_headers"],
 )
 
-cc_test(
-    name = "provider_parity",
-    size = "small",
+cc_library(
+    name = "provider_framework",
+    testonly = True,
     srcs = [
-        "provider_parity.c",
-        "provider_reference.c",
+        "provider_framework.c",
         "video_layout.c",
     ],
     copts = [
         "-UNDEBUG",
-        "-Wno-multichar",  # The SDK and provider.c use FourCharCode literals.
+        "-Wno-multichar",  # The SDK and the SPI adapter use FourCharCode literals.
     ],
     linkopts = select({
-        "@platforms//os:macos": ["-Wl,-export_dynamic"],
-        "//conditions:default": ["-rdynamic", "-ldl", "-pthread"],
+        "@platforms//os:macos": [],
+        "//conditions:default": ["-ldl", "-pthread"],
     }),
     local_defines = ["_GNU_SOURCE"],
+    textual_hdrs = ["//crates/hevc-videotoolbox:native/provider_spi.c"],
     visibility = ["//crates/hevc-videotoolbox:__pkg__"],
     deps = [
         ":provider_headers",
-        "//crates/hevc-videotoolbox:provider_test",
-        "//media/hevc/src:provider_reference",
+        "//media/hevc/src:engine_header",
+        "//media/hevc/src:software_header",
     ],
 )

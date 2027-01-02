@@ -1,11 +1,10 @@
-// Both implementations register with this same fake VideoToolbox. Invoke
-// only their published callbacks and compare the session and worker events.
+// Exercise the provider through the published class tables and the native
+// VideoToolbox, engine and software decoder callbacks.
 #include "../../media/hevc/src/engine.h"
 #include "../../media/hevc/src/software.h"
 #include "../../crates/hevc-videotoolbox/native/provider_spi.c"
 #include <mach-o/dyld.h>
 #include <assert.h>
-#include <stdio.h>
 #include <string.h>
 
 _Static_assert(sizeof(struct mhe_client) == 64 && _Alignof(struct mhe_client) == 8, "callback table");
@@ -25,7 +24,6 @@ OFFSET(note, 56);
 
 #undef OFFSET
 
-extern void reference_start(void);
 typedef OSStatus (*Factory)(FourCharCode, CFAllocatorRef, VTVideoDecoderRef *);
 static Factory factories[5];
 static const CMBaseClass *base_class;
@@ -47,6 +45,9 @@ struct report {
     uint32_t format, width, height;
     uint8_t planes[2][96];
 };
+_Static_assert(sizeof(struct report) == 288 && _Alignof(struct report) == 8 &&
+    offsetof(struct report, shown) == 64 && offsetof(struct report, flags) == 72 &&
+    offsetof(struct report, planes) == 96, "provider_test.rs report");
 static struct report report;
 
 static const char *program = "WindowServer";
@@ -174,10 +175,17 @@ OSStatus VTRegisterVideoDecoderWithInfo(FourCharCode type, CFDictionaryRef info,
     // The service becomes available only on the second notification.
     const unsigned order[] = {3, 4, 0, 1, 2};
     const unsigned types[] = {'hvc1', 'hev1', 'dvhe', 'hev1', 'dvhe'};
+    const char *names[] = {
+        "io.github.cosmo.pectin.hevc.hvc1",
+        "io.github.cosmo.pectin.hevc.hev1",
+        "io.github.cosmo.pectin.hevc.hev1.pq",
+        "io.github.cosmo.pectin.hevc.hev1.software",
+        "io.github.cosmo.pectin.hevc.hev1.software.pq",
+    };
     assert(report.registered < 5);
     unsigned i = order[report.registered++];
     const struct object *d = info;
-    assert(type == types[i] && !strcmp(d->name, mhp_names[i]));
+    assert(type == types[i] && !strcmp(d->name, names[i]));
     assert(d->hardware == (i < 3) && d->number == (i < 3 ? 1000 : 100));
     factories[i] = (Factory)factory;
     return 0;
@@ -476,16 +484,12 @@ static void exercise_session(void *object) {
     assert(!original.refs && report.destroyed == 3);
 }
 
-static struct report run(void (*start)(void)) {
-    memset(&report, 0, sizeof report);
-    memset(factories, 0, sizeof factories);
-    available = resolved = false;
-    added = NULL;
-    program = "WindowServer";
-    start();
+static void exercise_provider(void) {
+    assert(!added); // The constructor saw WindowServer before the test began.
+    install();
     assert(!added);
     program = "QuickTime Player";
-    start();
+    install();
     assert(added);
     added(NULL, 0);
     added(&(struct mach_header){NULL}, 0);
@@ -513,11 +517,9 @@ static struct report run(void (*start)(void)) {
     exercise_session(object);
     assert(!yes.refs && !no.refs && !data.refs && !source.refs && !output.refs);
     for (unsigned i = 0; i < sizeof temporaries / sizeof temporaries[0]; ++i) assert(!temporaries[i].refs);
-    return report;
 }
 
-// Only the Rust boundary handles null Create results. The C implementation
-// would pass them to CoreFoundation, so keep this outside the comparison.
+// Check failed CoreFoundation allocations after recording the session.
 static void allocation_failures(void) {
     void *object = NULL;
     assert(!factories[0]('hvc1', NULL, &object));
@@ -534,13 +536,8 @@ static void allocation_failures(void) {
     for (unsigned i = 0; i < sizeof temporaries / sizeof temporaries[0]; ++i) assert(!temporaries[i].refs);
 }
 
-int main(void) {
-    assert(!added); // Both constructors saw WindowServer before main.
-    struct report native = run(reference_start);
-    struct report rust = run(install);
-    assert(!memcmp(&native, &rust, sizeof native));
+void provider_exercise(struct report *out) {
+    exercise_provider();
+    *out = report;
     allocation_failures();
-    printf("Matched %u registrations, %u engines, %u submissions, %u emissions and cropped planes.\n",
-           rust.registered, rust.created, rust.submissions, rust.emissions);
-    return 0;
 }
