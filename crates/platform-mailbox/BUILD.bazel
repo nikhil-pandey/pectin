@@ -11,17 +11,15 @@ SRCS = [
     "src/telemetry.rs",
 ]
 
-DEPS = [
-    "//crates/platform-firmware",
-    "//crates/platform-mailbox-channel",
-]
-
 rust_static_library(
     name = "platform-mailbox",
     srcs = SRCS,
     crate_name = "pectin_platform_mailbox",
     edition = "2024",
-    deps = DEPS,
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel",
+    ],
 )
 
 rust_test(
@@ -30,7 +28,10 @@ rust_test(
     srcs = SRCS + ["src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = DEPS,
+    deps = [
+        "//crates/platform-firmware",
+        "//crates/platform-mailbox-channel:for_tests",
+    ],
 )
 
 rust_clippy_test(

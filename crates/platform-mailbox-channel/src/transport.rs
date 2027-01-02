@@ -2,7 +2,24 @@
 //! owns the shared DMA arena, barriers and interrupt wait protocol.
 #![forbid(unsafe_code)]
 
-use crate::channel::Transfer;
+use core::ffi::CStr;
+
+/// One locked transfer. Publishing and collecting use the same bounded
+/// frame, with a separate DMA buffer owned by the device in between.
+pub(crate) trait Transfer {
+    fn now(&self) -> u64;
+    fn status(&self) -> u32;
+    fn read(&self) -> u32;
+    fn write(&mut self, message: u32);
+    fn delay(&self);
+    fn wait(&self, deadline: u64);
+    fn barrier(&self);
+    fn owed(&self) -> u32;
+    fn set_owed(&self, count: u32);
+    fn publish(&mut self) -> u32;
+    fn collect(&mut self) -> &[u32];
+    fn failure(&self, reason: &CStr, tag: u32, status: u32);
+}
 
 const TIMEOUT_US: u64 = 200_000;
 const EMPTY: u32 = 0x4000_0000;
@@ -14,7 +31,7 @@ pub fn changes_decoder_clock(words: &[u32]) -> bool {
     matches!(words, [_, _, 0x38001 | 0x38002, _, _, 7 | 11, _, _, ..])
 }
 
-pub fn exchange(io: &mut Transfer<'_>, tag: u32) -> bool {
+pub fn exchange(io: &mut impl Transfer, tag: u32) -> bool {
     drain(io, io.owed());
     io.set_owed(0);
     let address = io.publish();
@@ -44,7 +61,7 @@ pub fn exchange(io: &mut Transfer<'_>, tag: u32) -> bool {
 
 // A late reply uses the same address as our next request. Wait for owed
 // replies first, then discard any remaining FIFO data before reusing DMA.
-fn drain(fifo: &Transfer<'_>, mut owed: u32) {
+fn drain(fifo: &impl Transfer, mut owed: u32) {
     let start = fifo.now();
     while owed != 0 && fifo.now().wrapping_sub(start) < TIMEOUT_US {
         if fifo.status() & EMPTY != 0 {
@@ -67,7 +84,7 @@ enum Reply {
     Timeout,
 }
 
-fn send(fifo: &Transfer<'_>, address: u32) -> Reply {
+fn send(fifo: &mut impl Transfer, address: u32) -> Reply {
     let start = fifo.now();
     loop {
         if fifo.now().wrapping_sub(start) >= TIMEOUT_US {

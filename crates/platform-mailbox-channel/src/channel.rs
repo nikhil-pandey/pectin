@@ -6,7 +6,7 @@ use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
 #[cfg(all(feature = "simulation", not(target_os = "none")))]
-mod simulation;
+pub(crate) mod simulation;
 
 pub enum Reply {
     Unavailable,
@@ -65,13 +65,17 @@ impl Sender<'_> {
     }
 }
 
-impl Channel {
+/// Synchronous property requests. Native and simulated channels share the
+/// command encoding, reply checks and FIFO sequencing through static dispatch.
+pub trait Mailbox {
+    fn exchange(&self, words: &mut [u32]) -> Reply;
+
     /// Send an unlocked VideoCore text command. Return the firmware status
     /// and the number of bytes written before the trailing NUL.
     // Unlike decoder clock measurement, the general VideoCore command advertises
     // only the text capacity and accepts an answered tag regardless of its length.
     #[inline(never)]
-    pub fn command(&self, input: &[u8], output: &mut [u8]) -> Option<(u32, usize)> {
+    fn command(&self, input: &[u8], output: &mut [u8]) -> Option<(u32, usize)> {
         const CAPACITY: usize = 1024;
         const WORDS: usize = 7 + CAPACITY / 4;
         const _: () = assert!(WORDS * 4 <= 4096);
@@ -104,10 +108,12 @@ impl Channel {
         }
         Some((words[5], length))
     }
+}
 
+impl Mailbox for Channel {
     /// Acquire the mailbox for one request. The decoder owns both clocks
     /// after its claim, so reject external writes while under the same lock.
-    pub fn exchange(&self, words: &mut [u32]) -> Reply {
+    fn exchange(&self, words: &mut [u32]) -> Reply {
         if !(self.ready)() {
             return Reply::Unavailable;
         }
@@ -124,7 +130,9 @@ impl Channel {
             Reply::Failed
         }
     }
+}
 
+impl Channel {
     /// Vote for one HEVC or ISP clock after the native owner has claimed
     /// both. Only the rate request must recheck the thermal limit. The
     /// predicate runs under the mailbox lock and must never reenter it.
@@ -163,71 +171,69 @@ impl Channel {
 
 // Only exchange_locked can construct this borrow. Neither the channel nor
 // the length of the bounded local frame can change during a transfer.
-pub(crate) struct Transfer<'a> {
+struct Transfer<'a> {
     channel: &'a Channel,
     words: &'a mut [u32],
-}
-
-impl Transfer<'_> {
-    pub(crate) fn now(&self) -> u64 {
-        (self.channel.now)()
-    }
-
-    pub(crate) fn status(&self) -> u32 {
-        (self.channel.status)()
-    }
-
-    pub(crate) fn read(&self) -> u32 {
-        (self.channel.read)()
-    }
-
-    pub(crate) fn write(&self, message: u32) {
-        (self.channel.write)(message)
-    }
-
-    pub(crate) fn delay(&self) {
-        (self.channel.delay)()
-    }
-
-    pub(crate) fn wait(&self, deadline: u64) {
-        (self.channel.wait)(deadline)
-    }
-
-    pub(crate) fn barrier(&self) {
-        (self.channel.barrier)()
-    }
 }
 
 #[allow(
     unsafe_code,
     reason = "native/channel.hpp borrows the local frame and the locked reply counter"
 )]
-impl Transfer<'_> {
-    pub(crate) fn owed(&self) -> u32 {
+impl transport::Transfer for Transfer<'_> {
+    fn now(&self) -> u64 {
+        (self.channel.now)()
+    }
+
+    fn status(&self) -> u32 {
+        (self.channel.status)()
+    }
+
+    fn read(&self) -> u32 {
+        (self.channel.read)()
+    }
+
+    fn write(&mut self, message: u32) {
+        (self.channel.write)(message)
+    }
+
+    fn delay(&self) {
+        (self.channel.delay)()
+    }
+
+    fn wait(&self, deadline: u64) {
+        (self.channel.wait)(deadline)
+    }
+
+    fn barrier(&self) {
+        (self.channel.barrier)()
+    }
+
+    fn owed(&self) -> u32 {
         // SAFETY: Both entry paths hold the native lock. The aligned counter
         // is live for that entire interval and is never borrowed across a call.
         unsafe { self.channel.owed.read() }
     }
 
-    pub(crate) fn set_owed(&self, count: u32) {
+    fn set_owed(&self, count: u32) {
         // SAFETY: The same lock protects the counter from concurrent access.
         unsafe { self.channel.owed.write(count) }
     }
 
-    pub(crate) fn publish(&self) -> u32 {
+    fn publish(&mut self) -> u32 {
         // SAFETY: Native code copies the initialized frame into its separate
         // 4 KiB arena, issues the publication barrier and returns its bus address.
         unsafe { (self.channel.publish)(self.words.as_ptr(), self.words.len() as u32) }
     }
 
-    pub(crate) fn collect(&mut self) -> &[u32] {
+    fn collect(&mut self) -> &[u32] {
         // SAFETY: The completion barrier precedes copying the entire reply
         // into the same exclusive frame, including partial firmware failures.
         unsafe { (self.channel.collect)(self.words.as_mut_ptr(), self.words.len() as u32) };
         self.words
     }
 
-    pub(crate) fn failure(&self, reason: &CStr, tag: u32, status: u32) {
+    fn failure(&self, reason: &CStr, tag: u32, status: u32) {
         // SAFETY: The logger reads the counter while the lock is held and
         // borrows this terminated string only until it returns.
         unsafe { (self.channel.failure)(reason.as_ptr(), tag, status) }

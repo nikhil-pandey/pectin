@@ -4,7 +4,7 @@
 use core::ffi::{CStr, c_char};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr;
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::{Channel, Mailbox};
 
 use crate::pmic;
 
@@ -45,7 +45,7 @@ pub unsafe extern "C" fn pectin_pmic_sample(
 }
 
 fn sample_rails(
-    channel: &Channel,
+    channel: &impl Mailbox,
     buffer: &mut [u8; 1024],
     out: &mut [MaybeUninit<Rail>; pmic::RAILS.len()],
     report: impl FnOnce(u32),
@@ -65,7 +65,7 @@ fn sample_rails(
 }
 
 #[cfg(test)]
-pub(crate) fn check_sample(channel: &Channel, index: usize, expected: pmic::Reading) {
+pub(crate) fn check_sample(channel: &impl Mailbox, index: usize, expected: pmic::Reading) {
     let mut text = [0; 1024];
     let mut samples = [const { MaybeUninit::<Rail>::zeroed() }; 14];
     sample_rails(channel, &mut text, &mut samples, |_| {});

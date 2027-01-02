@@ -1,105 +1,99 @@
-//! Synchronous FIFO and DMA storage from tests/drivers/mailbox_fixture.hpp at 93653ac9.
+//! Synchronous FIFO and DMA storage from tests/drivers/mailbox_fixture.hpp at 7c4949aa.
+//! Each fixture owns its reply function and each request owns its DMA buffer.
+#![forbid(unsafe_code)]
 
 extern crate std;
 
-use super::Channel;
-use core::cell::RefCell;
-use core::ffi::c_char;
+use super::{Mailbox, Reply};
+use crate::transport;
+use core::cell::{Cell, RefCell};
+use core::ffi::CStr;
 use std::vec::Vec;
 
-#[derive(Default)]
-struct Device {
-    frame: Vec<u32>,
-    reply: Vec<u32>,
-    message: u32,
-}
+pub struct Simulated<F>(RefCell<F>);
 
-// The callback table has no context argument. Each test thread gets a
-// separate DMA buffer, canned reply and single-entry FIFO.
-std::thread_local! {
-    static DEVICE: RefCell<Device> = RefCell::default();
-}
+impl<F: FnMut(&mut [u32]) -> bool> Simulated<F> {
+    pub fn new(respond: F) -> Self {
+        Self(RefCell::new(respond))
+    }
 
-impl Channel {
-    /// Supply a reply for a frame of the same length. An empty reply leaves
-    /// the request unanswered. All transfers finish on this thread.
-    pub fn with_reply(reply: &[u32], run: impl FnOnce(&Self)) {
-        let previous = DEVICE.replace(Device {
-            reply: reply.to_vec(),
-            ..Device::default()
-        });
-        let mut owed = 0;
-        run(&Self {
-            ready,
-            lock,
-            unlock: noop,
-            now,
-            status,
-            read,
-            write,
-            delay: noop,
-            wait,
-            owed: &mut owed,
-            publish,
-            barrier: noop,
-            collect,
-            failure,
-        });
-        DEVICE.replace(previous);
+    pub fn send(&self, words: &mut [u32]) -> bool {
+        matches!(self.exchange(words), Reply::Received)
     }
 }
 
-extern "C" fn ready() -> bool {
-    true
-}
-
-extern "C" fn lock() -> bool {
-    false
-}
-
-extern "C" fn noop() {}
-extern "C" fn wait(_: u64) {}
-extern "C" fn failure(_: *const c_char, _: u32, _: u32) {}
-
-extern "C" fn now() -> u64 {
-    0
-}
-
-extern "C" fn status() -> u32 {
-    DEVICE.with_borrow(|device| if device.message == 0 { 0x4000_0000 } else { 0 })
-}
-
-extern "C" fn read() -> u32 {
-    DEVICE.with_borrow_mut(|device| core::mem::take(&mut device.message))
-}
-
-extern "C" fn write(request: u32) {
-    DEVICE.with_borrow_mut(|device| {
-        if device.reply.len() == device.frame.len() {
-            device.frame.copy_from_slice(&device.reply);
+impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
+    fn exchange(&self, words: &mut [u32]) -> Reply {
+        if !(4..=1024).contains(&words.len()) {
+            return Reply::Failed;
         }
-        device.message = request;
-    });
+        let tag = words[2];
+        let mut device = Device {
+            respond: &mut *self.0.borrow_mut(),
+            words,
+            dma: Vec::new(),
+            message: Cell::new(0),
+        };
+        if transport::exchange(&mut device, tag) {
+            Reply::Received
+        } else {
+            Reply::Failed
+        }
+    }
 }
 
-#[allow(
-    unsafe_code,
-    reason = "Copy the channel's borrowed request into simulated DMA storage"
-)]
-unsafe extern "C" fn publish(frame: *const u32, count: u32) -> u32 {
-    // SAFETY: Transfer::publish lends exactly count initialized words until return.
-    let request = unsafe { core::slice::from_raw_parts(frame, count as usize) };
-    DEVICE.with_borrow_mut(|device| device.frame = request.to_vec());
-    0x0600_0000
+struct Device<'a, F> {
+    respond: &'a mut F,
+    words: &'a mut [u32],
+    dma: Vec<u32>,
+    message: Cell<u32>,
 }
 
-#[allow(
-    unsafe_code,
-    reason = "Return the simulated DMA contents to the channel"
-)]
-unsafe extern "C" fn collect(frame: *mut u32, count: u32) {
-    // SAFETY: Transfer::collect exclusively lends the same count words
-    // after the barrier. The simulated DMA allocation is separate.
-    let output = unsafe { core::slice::from_raw_parts_mut(frame, count as usize) };
-    DEVICE.with_borrow(|device| output.copy_from_slice(&device.frame));
+impl<F: FnMut(&mut [u32]) -> bool> transport::Transfer for Device<'_, F> {
+    fn now(&self) -> u64 {
+        0
+    }
+
+    fn status(&self) -> u32 {
+        if self.message.get() == 0 {
+            0x4000_0000
+        } else {
+            0
+        }
+    }
+
+    fn read(&self) -> u32 {
+        self.message.take()
+    }
+
+    fn write(&mut self, request: u32) {
+        // Fill an omitted message status while preserving explicit errors.
+        let ok = (self.respond)(&mut self.dma);
+        if ok && self.dma[1] == 0 {
+            self.dma[1] = 0x8000_0000;
+        } else if !ok && self.dma[1] == 0x8000_0000 {
+            self.dma[1] = 0x8000_0001;
+        }
+        self.message.set(request);
+    }
+
+    fn publish(&mut self) -> u32 {
+        self.dma.extend_from_slice(self.words);
+        0x0600_0000
+    }
+
+    fn collect(&mut self) -> &[u32] {
+        self.words.copy_from_slice(&self.dma);
+        self.words
+    }
+
+    // The simulated write always supplies an immediate matching reply.
+    fn owed(&self) -> u32 {
+        0
+    }
+    fn set_owed(&self, _: u32) {}
+    fn delay(&self) {}
+    fn wait(&self, _: u64) {}
+    fn barrier(&self) {}
+    fn failure(&self, _: &CStr, _: u32, _: u32) {}
 }

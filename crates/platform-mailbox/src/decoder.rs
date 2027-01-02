@@ -3,7 +3,7 @@
 #![forbid(unsafe_code)]
 
 use core::sync::atomic::{AtomicBool, Ordering::Acquire};
-use pectin_platform_mailbox_channel::{Channel, Reply};
+use pectin_platform_mailbox_channel::{Channel, Mailbox, Reply};
 
 const ISP: u32 = 7;
 const HEVC: u32 = 11;

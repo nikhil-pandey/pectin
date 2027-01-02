@@ -8,7 +8,7 @@ use crate::dvfs::{
 use crate::pmic::{self, Reading};
 use crate::pmic_ffi;
 use core::mem::{align_of, offset_of, size_of};
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::Simulated;
 
 // Match the original per-channel record even though the mailbox now
 // transfers a whole array of rails through the native boundary.
@@ -336,9 +336,14 @@ fn read_rail(text: Option<&[u8]>, label: &[u8]) -> Reading {
     } else {
         &[]
     };
-    Channel::with_reply(words, |channel| {
-        pmic_ffi::check_sample(channel, index, expected)
+    let channel = Simulated::new(|frame| {
+        if frame.len() != words.len() {
+            return false;
+        }
+        frame.copy_from_slice(words);
+        true
     });
+    pmic_ffi::check_sample(&channel, index, expected);
     expected
 }
 

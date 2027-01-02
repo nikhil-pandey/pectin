@@ -27,8 +27,9 @@ leaves the request unsent. A timeout after a write requires the completion barri
 drain next time. A matching reply requires the same barrier before copying back the entire frame, including
 partial firmware errors. The frame and the native DMA arena are distinct throughout.
 
-The [power workload](../driver-power/src/tests.rs) uses the [Rust simulation](src/channel/simulation.rs)
-to exercise the channel with a separate DMA buffer and a single reply queued on write. Only the host
-test target enables the `simulation` feature. The [native FIFO](../../tests/drivers/mailbox_fixture.hpp)
-still serves the display and mailbox comparisons. Verifying real interrupt, DMA and timeout behavior
-remains part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+The [power](../driver-power/src/tests.rs) and [mailbox](../platform-mailbox/src/tests.rs) workloads share
+a [Rust simulation](src/channel/simulation.rs) with one DMA buffer per request and a single FIFO reply on write.
+The `Mailbox` and `Transfer` traits use static dispatch. Only hardware access uses the native callback table.
+The host targets enable `simulation` through a test dependency. The [native fixture at 7c4949aa](https://github.com/nikhil-pandey/pectin/blob/7c4949aa/tests/drivers/mailbox_fixture.hpp)
+defined the reply conventions, including missing success codes and explicit failures. Real interrupts, DMA and
+timeout behavior remain part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

@@ -3,7 +3,7 @@
 
 use core::ffi::CStr;
 use core::mem::MaybeUninit;
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::{Channel, Mailbox};
 
 pub(crate) enum ReadError {
     Unavailable,

@@ -6,6 +6,14 @@ use crate::clock::{self, Range, Rates};
 use crate::{display, ffi, property, telemetry};
 use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicBool;
+use pectin_platform_mailbox_channel::Simulated;
+
+// Each fixture checks the outbound words in the simulated DMA buffer and
+// supplies its own firmware response before the matching FIFO completion.
+fn scripted(respond: impl FnMut(&mut [u32]) -> bool) -> impl FnMut(&mut [u32]) -> bool {
+    let channel = Simulated::new(respond);
+    move |words| channel.send(words)
+}
 
 const REPLY: u32 = 0x8000_0000;
 const SENTINEL: u32 = 0xcccc_cccc;
@@ -19,30 +27,48 @@ fn queries() {
         true
     };
     let mut revision = [0; 7];
-    assert!(property::single(&mut revision, 0x10002, 0, false, firmware));
+    assert!(property::single(
+        &mut revision,
+        0x10002,
+        0,
+        false,
+        scripted(firmware)
+    ));
     assert_eq!((revision[4], revision[5]), (REPLY | 4, 0xc04171));
     assert_eq!(
-        property::request(0x10002, 0, 0, firmware),
+        property::request(0x10002, 0, 0, scripted(firmware)),
         Some([0xc04171, 0])
     );
 
     let mut rate = [0, 0, 0, 0, 0, 3, 2_400_000_000, 0, 0];
-    assert!(property::single(&mut rate, 0x38002, 12, false, |words| {
-        assert_eq!(words, [36, 0, 0x38002, 12, 12, 3, 2_400_000_000, 0, 0]);
-        words[6] = 2_300_000_000;
-        true
-    }));
+    assert!(property::single(
+        &mut rate,
+        0x38002,
+        12,
+        false,
+        scripted(|words| {
+            assert_eq!(words, [36, 0, 0x38002, 12, 12, 3, 2_400_000_000, 0, 0]);
+            words[6] = 2_300_000_000;
+            true
+        })
+    ));
     assert_eq!(rate[6], 2_300_000_000);
 
     let mut edid = [0; 40];
     edid[5] = 1;
-    assert!(property::single(&mut edid, 0x30020, 4, false, |words| {
-        assert_eq!(words.len(), 40);
-        assert_eq!(words[..6], [160, 0, 0x30020, 136, 4, 1]);
-        assert_eq!(words[6..], [0; 34]);
-        words[38] = 0x1234_5678;
-        true
-    }));
+    assert!(property::single(
+        &mut edid,
+        0x30020,
+        4,
+        false,
+        scripted(|words| {
+            assert_eq!(words.len(), 40);
+            assert_eq!(words[..6], [160, 0, 0x30020, 136, 4, 1]);
+            assert_eq!(words[6..], [0; 34]);
+            words[38] = 0x1234_5678;
+            true
+        })
+    ));
     assert_eq!(edid[38], 0x1234_5678);
 }
 
@@ -83,7 +109,7 @@ fn framebuffers() {
             }
             true
         };
-        let fb = display::framebuffer(1920, 1080, 32, true, firmware, |report| {
+        let fb = display::framebuffer(1920, 1080, 32, true, scripted(firmware), |report| {
             diagnostic = Some(report)
         })
         .unwrap();
@@ -106,13 +132,13 @@ fn framebuffers() {
             1080,
             32,
             false,
-            |words| {
+            scripted(|words| {
                 words[20] = depth;
                 words[28] = 0x3f80_0000;
                 words[29] = bytes;
                 words[33] = pitch;
                 true
-            },
+            }),
             |_| {},
         );
         let published = ffi::publish(result, Some(&mut screen));
@@ -135,11 +161,11 @@ fn framebuffers() {
         480,
         32,
         false,
-        |words| {
+        scripted(|words| {
             count += 1;
             words[1] = REPLY | 1;
             false
-        },
+        }),
         |report| diagnostic = Some(report),
     );
     assert!(!ffi::publish(failed, Some(&mut screen)));
@@ -155,19 +181,23 @@ fn selection() {
     for bad in 0..4 {
         let mut calls = 0;
         let mut restored = false;
-        let ok = display::blank_selected(1, true, |words| {
-            calls += 1;
-            assert_eq!((words.len(), words[3], words[4]), (7, 4, 4));
-            if calls == 1 {
-                assert_eq!((words[2], words[5]), (0x48013, 1));
-            } else if words[2] == 0x48013 {
-                restored = words[5] == 0;
-            } else {
-                assert_eq!((words[2], words[5]), (0x40002, 1));
-            }
-            words[4] = if calls == bad { 4 } else { REPLY | 4 };
-            true
-        });
+        let ok = display::blank_selected(
+            1,
+            true,
+            scripted(|words| {
+                calls += 1;
+                assert_eq!((words.len(), words[3], words[4]), (7, 4, 4));
+                if calls == 1 {
+                    assert_eq!((words[2], words[5]), (0x48013, 1));
+                } else if words[2] == 0x48013 {
+                    restored = words[5] == 0;
+                } else {
+                    assert_eq!((words[2], words[5]), (0x40002, 1));
+                }
+                words[4] = if calls == bad { 4 } else { REPLY | 4 };
+                true
+            }),
+        );
         assert_eq!(ok, bad == 0);
         assert!(restored);
         assert_eq!(calls, if bad == 1 { 2 } else { 3 });
@@ -175,13 +205,17 @@ fn selection() {
 }
 
 fn throttled(hot: bool, milli_c: u32) -> bool {
-    let change = telemetry::transition(0, &AtomicBool::new(hot), |words| {
-        assert_eq!((words.len(), words[2], words[5]), (8, 0x30006, 0));
-        words[1] = REPLY;
-        words[4] = REPLY | 8;
-        words[6] = milli_c;
-        true
-    });
+    let change = telemetry::transition(
+        0,
+        &AtomicBool::new(hot),
+        scripted(|words| {
+            assert_eq!((words.len(), words[2], words[5]), (8, 0x30006, 0));
+            words[1] = REPLY;
+            words[4] = REPLY | 8;
+            words[6] = milli_c;
+            true
+        }),
+    );
     if let Some((sample, next)) = change {
         assert_eq!(sample, milli_c);
         assert_ne!(next, hot);
@@ -256,13 +290,19 @@ fn acknowledged(result: Option<u32>, state: bool) -> (bool, u32) {
 #[test]
 fn display_clocks() {
     for id in 0..32 {
-        let result = clock::request(0x30002, id, 0, 0, |words| {
-            assert_eq!((words.len(), words[2], words[5]), (8, 0x30002, id));
-            words[1] = REPLY;
-            words[4] = 0;
-            words[6] = 648_000_000;
-            true
-        });
+        let result = clock::request(
+            0x30002,
+            id,
+            0,
+            0,
+            scripted(|words| {
+                assert_eq!((words.len(), words[2], words[5]), (8, 0x30002, id));
+                words[1] = REPLY;
+                words[4] = 0;
+                words[6] = 648_000_000;
+                true
+            }),
+        );
         let display = matches!(id, 13 | 14 | 16);
         assert_eq!(display::clock(id), display);
         assert_eq!(
@@ -278,52 +318,58 @@ fn display_clocks() {
             let requested = if rate { 148_500_000 } else { u32::from(state) };
             for fault in 0..=14 {
                 let mut calls = 0;
-                let result = clock::request(tag, id, requested, 1, |w| {
-                    calls += 1;
-                    let end = w.len() - 1;
-                    assert_eq!(w.len(), if rate { 9 } else { 8 });
-                    assert_eq!(w[..3], [4 * w.len() as u32, 0, tag]);
-                    assert_eq!(w[3], if rate { 12 } else { 8 });
-                    assert_eq!(
-                        w[4],
+                let result = clock::request(
+                    tag,
+                    id,
+                    requested,
+                    1,
+                    scripted(|w| {
+                        calls += 1;
+                        let end = w.len() - 1;
+                        assert_eq!(w.len(), if rate { 9 } else { 8 });
+                        assert_eq!(w[..3], [4 * w.len() as u32, 0, tag]);
+                        assert_eq!(w[3], if rate { 12 } else { 8 });
+                        assert_eq!(
+                            w[4],
+                            if rate {
+                                12
+                            } else if state {
+                                8
+                            } else {
+                                4
+                            }
+                        );
+                        assert_eq!((w[5], w[6], w[end]), (id, requested, 0));
                         if rate {
-                            12
-                        } else if state {
-                            8
-                        } else {
-                            4
+                            assert_eq!(w[7], 1);
                         }
-                    );
-                    assert_eq!((w[5], w[6], w[end]), (id, requested, 0));
-                    if rate {
-                        assert_eq!(w[7], 1);
-                    }
-                    w[1] = REPLY;
-                    w[4] = REPLY | 8;
-                    w[6] = if rate || state {
-                        requested
-                    } else {
-                        648_000_000
-                    };
-                    match fault {
-                        1 => return false,
-                        2 => w[0] -= 4,
-                        3 => w[1] |= 1,
-                        4 => w[2] += 1,
-                        5 => w[3] -= 1,
-                        6 => w[4] = 8,
-                        7 => w[4] -= 1,
-                        8 => w[5] = 0,
-                        9 => w[5] += 1,
-                        10 => w[end] = 1,
-                        11 => w[6] = 0,
-                        12 => w[6] = if state { 3 } else { 148_499_999 },
-                        13 => w[4] = REPLY | 20,
-                        14 => w[6] = if state { 0x8000_0001 } else { 120_000_000 },
-                        _ => {}
-                    }
-                    true
-                });
+                        w[1] = REPLY;
+                        w[4] = REPLY | 8;
+                        w[6] = if rate || state {
+                            requested
+                        } else {
+                            648_000_000
+                        };
+                        match fault {
+                            1 => return false,
+                            2 => w[0] -= 4,
+                            3 => w[1] |= 1,
+                            4 => w[2] += 1,
+                            5 => w[3] -= 1,
+                            6 => w[4] = 8,
+                            7 => w[4] -= 1,
+                            8 => w[5] = 0,
+                            9 => w[5] += 1,
+                            10 => w[end] = 1,
+                            11 => w[6] = 0,
+                            12 => w[6] = if state { 3 } else { 148_499_999 },
+                            13 => w[4] = REPLY | 20,
+                            14 => w[6] = if state { 0x8000_0001 } else { 120_000_000 },
+                            _ => {}
+                        }
+                        true
+                    }),
+                );
                 let (ok, actual) = acknowledged(result, state);
                 assert_eq!(calls, 1);
                 assert_eq!(ok, fault == 0 || fault > 12 || (fault == 12 && !state));
@@ -339,12 +385,18 @@ fn display_clocks() {
         }
     }
     assert!(
-        clock::request(0x38001, 13, 0, 0, |w| {
-            assert_eq!((w.len(), w[6]), (8, 0));
-            w[1] = REPLY;
-            w[4] = REPLY | 8;
-            true
-        })
+        clock::request(
+            0x38001,
+            13,
+            0,
+            0,
+            scripted(|w| {
+                assert_eq!((w.len(), w[6]), (8, 0));
+                w[1] = REPLY;
+                w[4] = REPLY | 8;
+                true
+            })
+        )
         .is_some()
     );
 }
@@ -384,9 +436,9 @@ fn edid() {
                     }
                     true
                 };
-                assert!(!display::edid(block, None, firmware));
+                assert!(!display::edid(block, None, scripted(firmware)));
                 assert_eq!(calls.get(), 0);
-                let ok = display::edid(block, Some(&mut bytes), firmware);
+                let ok = display::edid(block, Some(&mut bytes), scripted(firmware));
                 assert_eq!(calls.get(), 1);
                 assert_eq!(ok, fault == 0 && length >= 136);
                 // SAFETY: edid either leaves the sentinel or writes a complete array.

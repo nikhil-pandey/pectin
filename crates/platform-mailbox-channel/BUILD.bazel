@@ -32,15 +32,24 @@ rust_library(
     crate_features = ["simulation"],
     crate_name = "pectin_platform_mailbox_channel",
     edition = "2024",
-    visibility = ["//crates/driver-power:__pkg__"],
+    visibility = [
+        "//crates/driver-power:__pkg__",
+        "//crates/platform-mailbox:__pkg__",
+    ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":for_tests", ":platform-mailbox-channel"],
+    targets = [
+        ":for_tests",
+        ":platform-mailbox-channel",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":for_tests", ":platform-mailbox-channel"],
+    targets = [
+        ":for_tests",
+        ":platform-mailbox-channel",
+    ],
 )

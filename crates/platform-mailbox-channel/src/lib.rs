@@ -7,4 +7,7 @@
 mod channel;
 mod transport;
 
-pub use channel::{Channel, Reply, Sender};
+pub use channel::{Channel, Mailbox, Reply, Sender};
+
+#[cfg(all(feature = "simulation", not(target_os = "none")))]
+pub use channel::simulation::Simulated;

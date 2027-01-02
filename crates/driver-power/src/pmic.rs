@@ -3,12 +3,12 @@
 #![forbid(unsafe_code)]
 
 use core::ffi::CStr;
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::Mailbox;
 
 /// The native diagnostic times the exchange only. Leave all rails absent
 /// on firmware errors, even if an earlier reply filled the same buffer.
 pub(crate) fn query<'a>(
-    channel: &Channel,
+    channel: &impl Mailbox,
     buffer: &'a mut [u8; 1024],
     report: impl FnOnce(u32),
 ) -> &'a [u8] {

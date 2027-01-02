@@ -11,7 +11,7 @@ use crate::clock::{
     Adjustment, Calendar, Change, Clock, Origin, Sample, Snapshot, StoreResult, WriteLimiter,
 };
 use crate::mailbox::{Frame, Reply, Transport};
-use pectin_platform_mailbox_channel::Channel;
+use pectin_platform_mailbox_channel::{Channel, Mailbox as _};
 
 // Each RTC request acquires the native mailbox lock through the shared
 // Rust channel. The diagnostic runs after the channel releases that lock.
