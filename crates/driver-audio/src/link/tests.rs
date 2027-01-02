@@ -19,8 +19,10 @@ use crate::sink::LpcmRates;
 use crate::stream::Route;
 use crate::transport::Ring;
 use core::cell::RefCell;
-use core::ffi::CStr;
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::ffi::{CStr, c_void};
+use core::ptr;
+use core::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
+use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
 use std::collections::BTreeMap;
 
 // Independent byte offsets, lengths and values from the native register trace.
@@ -374,6 +376,43 @@ fn empty_session() -> Session {
     }
 }
 
+// IOLock allocation and ownership from hdmi_audio_mock/platform.hpp at
+// 99165f7d. Only the kernel operations are scripted. The slot publication,
+// failed allocation reread and guard drop are shared with the driver.
+struct MockLock {
+    slot: AtomicPtr<c_void>,
+    available: bool,
+}
+
+impl MockLock {
+    fn acquire<'a>(&'a self, io: &'a RefCell<Board>) -> Option<impl Drop + 'a> {
+        let handle = LifetimeMutex::published(
+            &self.slot,
+            || {
+                if self.available {
+                    ptr::from_ref(self).cast_mut().cast()
+                } else {
+                    ptr::null_mut()
+                }
+            },
+            |_| panic!("single-threaded allocation cannot lose publication"),
+        );
+        LockGuard::enter(
+            handle,
+            |_| {
+                let mut board = io.borrow_mut();
+                assert!(!board.locked);
+                board.locked = true;
+            },
+            move |_| {
+                let mut board = io.borrow_mut();
+                assert!(board.locked);
+                board.locked = false;
+            },
+        )
+    }
+}
+
 struct Case {
     port: u32,
     chip: u32,
@@ -381,6 +420,7 @@ struct Case {
     format: StreamFormat,
     rates: [[u8; 3]; 3],
     io: RefCell<Board>,
+    lock: MockLock,
     session: Session,
     running: Running,
     route: Route,
@@ -402,6 +442,10 @@ impl Case {
             },
             rates: [[0x7f; 3]; 3],
             io: RefCell::new(Board::new(port, armed)),
+            lock: MockLock {
+                slot: AtomicPtr::new(ptr::null_mut()),
+                available: true,
+            },
             session: empty_session(),
             route: Route { dreq: 0, config: 0 },
             running: Running {
@@ -520,8 +564,9 @@ impl Case {
     }
 
     fn start_report(&mut self, report: &mut Report) -> bool {
-        assert!(!self.io.get_mut().locked);
-        self.io.get_mut().locked = true;
+        let Some(_guard) = self.lock.acquire(&self.io) else {
+            return false;
+        };
         let request = self.request();
         let result = Playback::new(&self.io, self.running).launch(
             &mut self.session,
@@ -537,20 +582,14 @@ impl Case {
             },
             report,
         );
-        let active = session::finish_launch(
+        session::finish_launch(
             &self.io,
             &mut self.session,
             &request,
             result,
             report,
             || self.running,
-        );
-        self.io.get_mut().locked = false;
-        active
-    }
-
-    fn finish_locked(&mut self, action: Action) -> bool {
-        Playback::new(&self.io, self.running).finish(&mut self.session, self.route.config, action)
+        )
     }
 
     fn stop(&mut self) -> bool {
@@ -562,11 +601,10 @@ impl Case {
     }
 
     fn shutdown(&mut self, action: Action) -> bool {
-        assert!(!self.io.get_mut().locked);
-        self.io.get_mut().locked = true;
-        let result = self.finish_locked(action);
-        self.io.get_mut().locked = false;
-        result
+        let Some(_guard) = self.lock.acquire(&self.io) else {
+            return false;
+        };
+        Playback::new(&self.io, self.running).finish(&mut self.session, self.route.config, action)
     }
 }
 

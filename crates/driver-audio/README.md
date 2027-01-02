@@ -131,7 +131,9 @@ keeps the ring pinned and blocks restart, even after a later packet retry succee
 The native owner lends 88 bytes of aligned, initially zeroed storage under the display lock.
 Rust keeps the layout checks from `native/record_loan.hpp` at `5f8d7918` and owns all fields.
 The [transport stop cases](src/link/tests/packet.rs) check the original nine packet words,
-enable bit and loan state. The native probe checks release of the actual display guard.
+enable bit and loan state. The [register fixture](src/link/tests.rs) uses the driver's lock
+publication and guard with scripted operations. It covers allocation failure at start and
+both stops, verifies each write under the guard and checks release after transport stop.
 
 At startup Rust [builds the stream request](src/ffi/link.rs) from the borrowed port table,
 DMA route and pinned buffer. As in `drivers/audio/hdmi_audio_bcm2712.cpp` at `47c71a1b`, the
@@ -204,16 +206,13 @@ startup or restoration. They also interrupt the first, fiftieth and final packet
 The diagnostic rows from `e2cc3ae1` interrupt all fifteen DMA, presence and stream reads with and
 without reconnection, check both output records and cover transient DMA status and activation timeout.
 The native fixture checks the formatted kernel and UART output for both completed snapshots.
-On DMA activation it injects the invalid and reconnected states directly into the script. The Rust
-event matrix uses the real atomic transitions. A separate native call checks the callback after
-reconnecting the saved EDID without reentering Rust through a register callback.
+The Rust event matrix uses the real atomic generation transitions at DMA activation.
 The DMA and restoration rows at `b836665d` interrupt descriptor publication, activation, confirmation and
 the first DMA delay. Each event covers a successful reset, a retained descriptor and a busy channel after
 reset. The retry cases change each of the nine words, replace the link owner and exhaust the stop and
 restart polls before one successful return. The [activation cases](src/link/tests/events.rs)
 at `4c99a0bf` retain the scripted pin's physical address and buffer identity, reconnect the
 saved EDID after cancellation and verify the restart guards. The [sink cases](src/link/tests/ring.rs)
-check short blanking, hot-plug and callback counts before and after invalidation. The native slot
-fixture keeps locking and both formatted diagnostic outputs.
+check short blanking, hot-plug and callback counts before and after invalidation.
 Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

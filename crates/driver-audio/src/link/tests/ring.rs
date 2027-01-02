@@ -19,9 +19,12 @@ impl Case {
     }
 
     fn offered(&self) -> Option<[[u8; 3]; 3]> {
+        let lock = self.lock.acquire(&self.io);
+        let state = self.io.generation();
+        let _guard = lock?;
         Link {
             io: &self.io,
-            state: self.io.generation(),
+            state,
         }
         .offered_rates(|| LpcmRates { rates: self.rates })
         .map(|sink| sink.rates)

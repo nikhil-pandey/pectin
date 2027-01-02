@@ -153,14 +153,6 @@ int main() {
         std::fputs("Invalid Bazel shard parameters or unwritable shard status file\n", stderr);
         return 1;
     }
-    if (shard == 0) {
-        lock_available = false;
-        prepare_case(0, 0x53, true);
-        const auto untouched = regs;
-        assert(!start(48000) && !stop() && !stop_transport());
-        assert(regs == untouched && !mock_lock.held);
-        lock_available = true;
-    }
     unsigned scenario = 0, cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})
     for (bool armed : {false, true}) for (uint32_t hz : {48000u, 44100u, 32000u, 96000u, 88200u, 192000u, 176400u}) {
@@ -203,13 +195,6 @@ int main() {
                 assert(regs[g_packet.base + kAudioSlotOffset + 4*i] == 123 + i);
             assert(bool(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask) == armed);
         };
-        init();
-        // The direct Rust rows inspect the private loan and DMA flags.
-        assert(start(hz));
-        assert(stop_transport() && !mock_lock.held);
-        original_packet();
-        ++cases;
-
         // link/tests/packet.rs checks changed owners and the full retry
         // sequence. Keep the native delay callbacks and both log outputs.
         for (unsigned busy : {0, 99, 100, 101, 102}) {

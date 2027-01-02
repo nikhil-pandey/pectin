@@ -343,6 +343,15 @@ fn restore_timeout(case: &mut Case) {
 
 #[test]
 fn packet_retries() {
+    // The first slot case at 99165f7d fails all three lock allocations.
+    let mut case = Case::new(0, 0x53, true, 48_000);
+    case.lock.available = false;
+    case.reset();
+    let untouched = case.snapshot();
+    assert!(!case.start() && !case.stop() && !case.stop_transport());
+    assert_eq!(case.snapshot(), untouched);
+    assert!(!case.io.get_mut().locked);
+
     super::each_configuration(|case| {
         dropped_words(case);
         changed_owner(case);

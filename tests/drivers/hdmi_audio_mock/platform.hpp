@@ -8,8 +8,7 @@
 namespace pectin {
 struct IOLock { bool held; };
 inline IOLock mock_lock{};
-inline bool lock_available = true;
-inline IOLock *kpi_IOLockAlloc() { return lock_available ? &mock_lock : nullptr; }
+inline IOLock *kpi_IOLockAlloc() { return &mock_lock; }
 inline void kpi_IOLockFree(IOLock *) { assert(false); }
 inline void kpi_IOLockLock(IOLock *lock) { assert(!lock->held); lock->held = true; }
 inline void kpi_IOLockUnlock(IOLock *lock) { assert(lock->held); lock->held = false; }

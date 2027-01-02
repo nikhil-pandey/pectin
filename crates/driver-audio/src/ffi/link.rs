@@ -15,7 +15,7 @@ use crate::transport::{Deadline, Watchdog};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
-use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
+use pectin_kernel_iokit::LifetimeMutex;
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion};
 #[cfg(not(target_os = "none"))]
@@ -103,7 +103,7 @@ const _: () = {
 };
 
 impl LinkIo {
-    fn lock(&self) -> Option<LockGuard<'_>> {
+    fn lock(&self) -> Option<impl Drop + '_> {
         // SAFETY: Only ordinary, non-recursive stream operations acquire the
         // shared display lock. The native slot and IOLock live for the boot.
         unsafe { self.mutex.acquire() }
