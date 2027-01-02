@@ -224,5 +224,5 @@ cc_test(
             ["//graphics/v3d:offline_headers"] if component in ["display", "draw_plan", "drawing", "flight", "order", "pool", "recording", "runtime", "scanout", "storage"] else []
         ),
     )
-    for component in ["batch", "display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "picture", "pipeline", "pool", "recording", "rings", "runtime", "scanout", "schedule", "stage", "storage", "submission", "upload", "validation"]
+    for component in ["batch", "display", "draw_plan", "drawing", "flight", "geometry", "order", "params", "pipeline", "pool", "recording", "runtime", "scanout", "stage", "storage", "upload", "validation"]
 ]

@@ -71,7 +71,7 @@ The [damage tracker](src/damage.rs) records 128 × 64 cells and coalesces matchi
 Untracked writes, a new IOSurface seed or a change in dimensions force a full conversion. The
 [scanout fixture](src/damage_ffi/tests.rs) uses a private table and the same strided triangle reader as
 the plug-in. It checks edge clipping, combined draw and store damage, reset between conversions and
-invalidation. The [unit target](src/damage_test.rs) shares [rectangle and triangle types](src/geometry/primitives.rs)
+invalidation. The [unit target](src/unit.rs) shares [rectangle and triangle types](src/geometry/primitives.rs)
 with the renderer and builds independently of V3D.
 
 The [WindowServer AIR encoder](../graphics-compiler/src/pass_ffi/window.rs) enters the compositor before drawing,
@@ -204,7 +204,13 @@ Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and
 workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
 operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
 native and Rust layouts. The geometry fixture uses the comparison archive to inspect rectangles before V3D
-consumes them. Run `bazel test //crates/graphics-compositor:unit` for the scanout damage sequence alone.
+consumes them.
+
+Run `bazel test //crates/graphics-compositor:unit` for the portable Rust workloads. Alongside scanout damage,
+they check [picture history](src/picture/tests.rs) across colliding handles, [ring reservations](src/rings/tests.rs)
+and cache boundaries, [target switches and held clears](src/schedule/tests.rs), and
+[submission order and failure recovery](src/submission/tests.rs). The pool, display, draw plan and storage
+comparisons still call individual scheduling, submission and ring operations through the comparison archive.
 
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
@@ -220,7 +226,7 @@ The production library and shared-job workload compile [`compositor_abi.c`](nati
 The [failure](../../tests/graphics/test_compositor_failures.c) and [shader](../../tests/graphics/test_color_nir.c)
 fixtures still include the original [`mfws.c`](../../graphics/compositor/mfws.c) with
 `PECTIN_COMPOSITOR_COMPARISON`. The Metal freshness check and installer source key follow the production
-adapter. The original WindowServer declarations and implementations remain at their upstream paths.
+adapter.
 
 The Metal freshness check tracks every Rust file under `src/`. Adapters used only by the C comparisons moved
 to [`comparison/`](comparison/mod.rs). In files shared with production, only the individual comparison entries
@@ -229,7 +235,6 @@ are feature gated.
 | Former path | Current path |
 | --- | --- |
 | `src/batch_ffi.rs` | [`comparison/batch_ffi.rs`](comparison/batch_ffi.rs) |
-| `src/picture_ffi.rs` | [`comparison/picture_ffi.rs`](comparison/picture_ffi.rs) |
 | `src/rings_ffi.rs` | [`comparison/rings_ffi.rs`](comparison/rings_ffi.rs) |
 | `src/schedule_ffi.rs` | [`comparison/schedule_ffi.rs`](comparison/schedule_ffi.rs) |
 | `src/stage_ffi.rs` | [`comparison/stage_ffi.rs`](comparison/stage_ffi.rs) |

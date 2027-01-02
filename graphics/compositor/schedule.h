@@ -12,11 +12,6 @@ struct pectin_held_clear {
    float color[4];
 };
 struct pectin_clear_start { uint64_t generation; bool fold, submit; };
-enum { PECTIN_TAKE_NONE, PECTIN_TAKE_HELD, PECTIN_TAKE_OPEN };
-struct pectin_target { bool parked, active, same_parked, same_open, passes, before; };
-struct pectin_switch { bool restore, submit, try_park; };
-struct pectin_clear_pass { bool submit, replace, begin; };
-
 enum pectin_send {
    PECTIN_QUEUE,       /* target change, a clear can be held */
    PECTIN_DRAIN,       /* submit and wait for all work */
@@ -24,18 +19,13 @@ enum pectin_send {
    PECTIN_SUBMIT,      /* all work, asynchronous on v2 */
    PECTIN_SUBMIT_OPEN, /* independent work may leave the desktop parked */
 };
-struct pectin_flush { bool restore, force, wait; };
 struct pectin_status { bool work, fused, pending, nowait; };
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_clear_start pectin_begin_clear(struct pectin_held_clear *, uint32_t handle, uint64_t generation,
-                                     bool same, bool load);
-bool pectin_needs_clear(const struct pectin_held_clear *, uint32_t handle, bool same,
-                        const uint32_t *reads, uint32_t count);
-uint32_t pectin_take_clear(struct pectin_held_clear *, bool dead, bool same, const float *open);
-struct pectin_switch pectin_switch_target(struct pectin_target);
-struct pectin_clear_pass pectin_clear_pass(bool active, uint32_t draws, bool same);
-struct pectin_flush pectin_flush_plan(uint32_t request, bool asynchronous);
+                                            bool same, bool load);
 struct pectin_status pectin_schedule_status(const bool slots[24], bool active, bool parked, bool held, bool dead);
+#endif
 
 #define LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
@@ -49,25 +39,6 @@ LAYOUT(pectin_clear_start, 16, 8);
 FIELD(pectin_clear_start, generation, 0);
 FIELD(pectin_clear_start, fold, 8);
 FIELD(pectin_clear_start, submit, 9);
-LAYOUT(pectin_target, 6, 1);
-FIELD(pectin_target, parked, 0);
-FIELD(pectin_target, active, 1);
-FIELD(pectin_target, same_parked, 2);
-FIELD(pectin_target, same_open, 3);
-FIELD(pectin_target, passes, 4);
-FIELD(pectin_target, before, 5);
-LAYOUT(pectin_switch, 3, 1);
-FIELD(pectin_switch, restore, 0);
-FIELD(pectin_switch, submit, 1);
-FIELD(pectin_switch, try_park, 2);
-LAYOUT(pectin_clear_pass, 3, 1);
-FIELD(pectin_clear_pass, submit, 0);
-FIELD(pectin_clear_pass, replace, 1);
-FIELD(pectin_clear_pass, begin, 2);
-LAYOUT(pectin_flush, 3, 1);
-FIELD(pectin_flush, restore, 0);
-FIELD(pectin_flush, force, 1);
-FIELD(pectin_flush, wait, 2);
 LAYOUT(pectin_status, 4, 1);
 FIELD(pectin_status, work, 0);
 FIELD(pectin_status, fused, 1);

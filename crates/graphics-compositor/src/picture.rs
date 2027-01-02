@@ -1,6 +1,9 @@
 //! Skip repeated draws only when both the picture and its destination generation match.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
 pub struct Drawn {

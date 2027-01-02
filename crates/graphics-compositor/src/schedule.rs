@@ -2,6 +2,9 @@
 //! during submission, so a decision only describes the next operation.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::submission::SLOTS;
 
 #[repr(C)]

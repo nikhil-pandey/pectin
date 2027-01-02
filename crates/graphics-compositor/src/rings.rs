@@ -1,7 +1,10 @@
 //! Compositor upload reservations and the shared first page of each draw slot.
 #![forbid(unsafe_code)]
 
-use crate::compositor::BIG_CACHE_MAX;
+#[cfg(test)]
+mod tests;
+
+pub(crate) const BIG_CACHE_MAX: u32 = 64 << 20;
 
 pub(crate) const VERTEX_CAPACITY: u32 = 512 << 10;
 pub(crate) const PARAM_CAPACITY: u32 = 148 << 10;

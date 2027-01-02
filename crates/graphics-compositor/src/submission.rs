@@ -1,6 +1,9 @@
 //! Submission slot rotation, queue waits and the existing GPU reset policy.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 pub(crate) const SLOTS: i32 = 24;
 
 #[repr(C)]

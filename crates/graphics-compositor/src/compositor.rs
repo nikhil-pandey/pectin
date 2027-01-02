@@ -1,6 +1,8 @@
 //! Surface formats and CPU uploads for WindowServer. Format values come from mfws.h.
 #![forbid(unsafe_code)]
 
+use crate::rings::BIG_CACHE_MAX;
+
 pub const BGRA8: i32 = 0;
 pub const RGBA8: i32 = 1;
 pub const R8: i32 = 2;
@@ -18,7 +20,6 @@ pub const YCC422_YF: i32 = 13;
 pub const YCC_2P: i32 = 14;
 pub const X420: i32 = 15;
 pub const RG16U: i32 = 16;
-pub const BIG_CACHE_MAX: u32 = 64 << 20;
 
 pub fn bytes_per_pixel(fmt: i32) -> u32 {
     match fmt {

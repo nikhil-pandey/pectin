@@ -29,12 +29,12 @@ _Static_assert(offsetof(struct pectin_reservation, small) == 0, "reservation.sma
 _Static_assert(offsetof(struct pectin_reservation, large) == 4, "reservation.large");
 _Static_assert(offsetof(struct pectin_reservation, total) == 8, "reservation.total");
 
+#ifdef PECTIN_COMPOSITOR_COMPARISON
 struct pectin_streams pectin_draw_streams(struct pectin_usage, uint32_t vertices, uint32_t params);
-uint32_t pectin_compact_used(struct pectin_usage);
 struct pectin_placement pectin_upload_placement(struct pectin_usage, uint32_t bytes, bool pack_small);
 struct pectin_reservation pectin_reserve(struct pectin_reservation, uint32_t bytes, bool hit);
 bool pectin_ring_fits(struct pectin_reservation);
-bool pectin_pack_small(struct pectin_reservation, uint32_t small_used);
 bool pectin_rings_full(struct pectin_usage, struct pectin_reservation, uint32_t vertices, uint32_t params, uint32_t foreign);
 uint32_t pectin_cache_capacity(uint64_t bytes);
+#endif
 #endif
