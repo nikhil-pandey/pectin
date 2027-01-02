@@ -1,7 +1,6 @@
 //! Metal render pipeline state shared by compilation and draw encoding.
 #![forbid(unsafe_code)]
 
-
 pub(crate) mod attributes;
 pub(crate) mod draw;
 pub(crate) mod raster;

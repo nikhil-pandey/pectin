@@ -1,7 +1,6 @@
 //! C exports for graphics/compiler/mfcs_render.h.
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
-
 mod lifetime;
 mod translation;
 pub(crate) mod variants;
