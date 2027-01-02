@@ -6,7 +6,8 @@ use crate::float::Vector;
 use std::ffi::{c_char, c_int, c_void};
 use std::mem::offset_of;
 use std::ptr::null_mut;
-use std::sync::Mutex;
+
+mod probe;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,7 +42,7 @@ const _: () = {
 };
 
 // SAFETY: mac_instructions.S checks the lengths and uses the offsets above.
-// The other declarations match complex_probe.c, the EL1 assembly and sys/sysctl.h.
+// The other declarations match the EL1 assembly and sys/sysctl.h.
 unsafe extern "C" {
     static arithmetic_entries: [[u32; 2]; 1050];
     static x86_entries: [[u32; 2]; 36];
@@ -49,7 +50,6 @@ unsafe extern "C" {
     fn arithmetic_execute(code: *const u32, state: &mut ArithmeticState);
     fn x86_execute(code: *const u32, state: &mut FloatState<2>);
     fn complex_execute(code: *const u32, state: &mut FloatState<3>);
-    fn complex_runs(code: *const u32) -> c_int;
     fn x86_run(operation: u32, wide: u32, values: &mut Vector, fpcr: u32) -> u32;
     fn vector_run(
         operation: u32,
@@ -87,15 +87,7 @@ impl<S> Entry<S> {
 
 impl Entry<FloatState<3>> {
     pub fn runs(&self) -> bool {
-        static PROBE: Mutex<()> = Mutex::new(());
-        let _guard = PROBE.lock().unwrap();
-        // SAFETY: Only one native probe owns the signal disposition and jump
-        // buffer. Both the trap and the landing point are below this call.
-        match unsafe { complex_runs(self.code.as_ptr()) } {
-            0 => false,
-            1 => true,
-            _ => panic!("could not install SIGILL handler"),
-        }
+        probe::runs(self)
     }
 }
 

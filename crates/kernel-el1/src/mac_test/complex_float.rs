@@ -1,9 +1,9 @@
 use crate::Random;
-use crate::complex::{self, Operation};
+use crate::complex::{self, Operation, VectorOperation};
 use crate::float::{Operands, Vector};
 use crate::native::{self, FloatState};
 
-// Match the discriminants checked against complex_float.h in complex_probe.c.
+// Match the original complex_float.h discriminants and complex_float.S table.
 const _: () = {
     assert!(size_of::<Operation>() == 4);
     assert!(Operation::None as u32 == 0);
@@ -12,6 +12,9 @@ const _: () = {
     assert!(Operation::Add as u32 == 3);
     assert!(Operation::WidenMultiply as u32 == 4);
     assert!(Operation::WidenMultiplyElement as u32 == 5);
+    assert!(size_of::<VectorOperation>() == 4);
+    assert!(VectorOperation::MultiplyAdd as u32 == 0);
+    assert!(VectorOperation::Add as u32 == 1);
 };
 
 // Mostly near one so that sums cancel and round, plus infinities, NaNs, zeros,

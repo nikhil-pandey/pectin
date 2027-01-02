@@ -20,6 +20,13 @@ pub enum Operation {
     WidenMultiplyElement,
 }
 
+// Positions of the FMLA and FADD groups in complex_float.S.
+#[repr(u32)]
+pub enum VectorOperation {
+    MultiplyAdd,
+    Add,
+}
+
 pub fn operation(word: u32) -> Operation {
     let q = word & (1 << 30) != 0;
     let size = (word >> 22) & 3;
@@ -160,8 +167,13 @@ pub fn registers(
     if q == 0 {
         operands.vd[1] = 0;
     }
+    let vector = if kind == Operation::Add {
+        VectorOperation::Add
+    } else {
+        VectorOperation::MultiplyAdd
+    };
     let flags = run(
-        u32::from(kind == Operation::Add),
+        vector as u32,
         size,
         &mut operands.vd,
         &n,

@@ -18,9 +18,13 @@ sequence and compares the emulated registers and flags with instructions execute
 
 On Apple Silicon, `bazelisk test //crates/kernel-el1:mac_test` runs these three cases serially. The
 [instruction tables](../../tests/cpu/mac_instructions.S) provide the hardware results. The
-[native probe](../../tests/cpu/complex_probe.c) handles SIGILL only at the instruction under test with its own
-register snapshot. Both the trap and the jump target stay inside the native call. It restores the prior signal
-disposition, mask and floating-point state before returning to Rust.
+[Rust probe](src/mac_test/probe.rs) replaces
+[`complex_probe.c` at f49c352f](https://github.com/nikhil-pandey/pectin/blob/f49c352f/tests/cpu/complex_probe.c).
+Only a hardware SIGILL at the active instruction with the probing thread's snapshot address in X10 is recoverable.
+The handler advances the saved PC to the entry's `RET`. Darwin restores the signal mask on normal signal return,
+and the assembly runner completes its register cleanup. The probe restores the prior SIGILL disposition, FPCR
+and FPSR on both paths. The saved PC and X10 offsets follow the arm64 Darwin SDK's `sys/ucontext.h` and
+`mach/arm/_structs.h`.
 
 The [Rosetta hook workload](../rosetta-hook/src/probe.rs) calls the same Rust flag, instruction decoding and
 register functions through the test-only `//crates/kernel-el1:for_tests` library.

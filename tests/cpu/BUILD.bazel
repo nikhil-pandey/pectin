@@ -10,22 +10,7 @@ config_setting(
 cc_library(
     name = "mac_instructions",
     testonly = True,
-    srcs = [
-        "complex_probe.c",
-        "mac_instructions.S",
-    ],
-    conlyopts = ["-std=c11"],
-    copts = [
-        "-O2",
-        "-UNDEBUG",
-        "-Wall",
-        "-Wextra",
-        "-Werror",
-    ],
-    features = select({
-        ":sanitize": ["asan"],
-        "//conditions:default": [],
-    }),
+    srcs = ["mac_instructions.S"],
     target_compatible_with = [
         "@platforms//cpu:aarch64",
         "@platforms//os:macos",

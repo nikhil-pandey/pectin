@@ -147,11 +147,6 @@ config_setting(
     ],
 )
 
-config_setting(
-    name = "native_sanitize",
-    values = {"copt": "-fsanitize=address,undefined"},
-)
-
 rust_test(
     name = "mac_test",
     size = "medium",
@@ -163,6 +158,7 @@ rust_test(
         "src/mac_test/arithmetic.rs",
         "src/mac_test/complex_float.rs",
         "src/mac_test/native.rs",
+        "src/mac_test/probe.rs",
         "src/mac_test/x86_float.rs",
     ],
     # The complex instruction probe temporarily changes the SIGILL disposition.
@@ -172,11 +168,7 @@ rust_test(
     ],
     crate_root = "src/mac_test.rs",
     edition = "2024",
-    rustc_flags = ["-Copt-level=2"] + select({
-        # Let the C driver link the instrumented native probe's sanitizer runtimes.
-        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
-        "//conditions:default": [],
-    }),
+    rustc_flags = ["-Copt-level=2"],
     target_compatible_with = [
         "@platforms//cpu:aarch64",
         "@platforms//os:macos",

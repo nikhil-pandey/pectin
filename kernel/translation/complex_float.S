@@ -1,5 +1,5 @@
 // uint32_t vector_run(operation, size, uint64_t d[2], const uint64_t n[2], const uint64_t m[2], fpcr), see
-// complex_float.h.
+// crates/kernel-el1/src/complex.rs.
 .arch armv8.2-a+fp16
 
 .macro table_entry instruction
