@@ -33,9 +33,6 @@ bool pectin_wifi_select_personal_bss(const ScanBss *, uint32_t rank, bool found,
                                      bool open, bool sae, StationBss *) noexcept;
 uint16_t pectin_wifi_station_join_chanspec(uint16_t, uint8_t) noexcept;
 void pectin_wifi_pack_station_join(uint8_t *, ByteView, const uint8_t *, uint16_t, uint8_t) noexcept;
-void pectin_wifi_pack_sae_tx(uint8_t *, ByteView, const uint8_t *, uint8_t, uint32_t) noexcept;
-void pectin_wifi_pack_sae_result(uint8_t *, ByteView, const uint8_t *, const uint8_t *) noexcept;
-void pectin_wifi_pack_ccmp_key(uint8_t *, const uint8_t *, unsigned, const uint8_t *, const uint8_t *) noexcept;
 }
 
 inline bool unicast_bssid(const uint8_t *bssid) noexcept {
@@ -94,20 +91,6 @@ inline uint16_t station_join_chanspec(const StationBss &bss) noexcept {
 
 inline void pack_station_join(uint8_t (&join)[70], ByteView ssid, const StationBss &bss) noexcept {
     pectin_wifi_pack_station_join(join, ssid, bss.bssid, bss.chanspec, bss.channel);
-}
-
-inline void pack_sae_tx(uint8_t *command, ByteView body, const StationBss &bss, uint32_t id) noexcept {
-    pectin_wifi_pack_sae_tx(command, body, bss.bssid, bss.channel, id);
-}
-
-inline void pack_sae_result(uint8_t (&command)[60], ByteView ssid, const uint8_t *bssid,
-                            const uint8_t *pmkid) noexcept {
-    pectin_wifi_pack_sae_result(command, ssid, bssid, pmkid);
-}
-
-inline void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid, unsigned index,
-                          const uint8_t *key, const uint8_t *rsc) noexcept {
-    pectin_wifi_pack_ccmp_key(out, bssid, index, key, rsc);
 }
 
 } // namespace pectin::wifi

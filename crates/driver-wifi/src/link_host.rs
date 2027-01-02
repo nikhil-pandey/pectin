@@ -6,6 +6,8 @@ mod firmware;
 pub(crate) mod frames;
 pub(crate) mod native;
 pub(crate) mod radio;
+#[cfg(native_wifi_cpp)]
+pub(crate) mod reference;
 
 use firmware::{ALL_CHANNELS, Firmware};
 use native::{BACKGROUND, BEST_EFFORT, BLOCKED, Link, SENT, VIDEO, VOICE, header};

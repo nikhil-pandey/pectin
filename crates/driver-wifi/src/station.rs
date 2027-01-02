@@ -501,6 +501,7 @@ pub fn sae_event_body(payload: &[u8]) -> Option<&[u8]> {
     Some(body)
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub fn pack_sae_tx(
     command: &mut [MaybeUninit<u8>],
     body: &[u8],
@@ -522,6 +523,7 @@ pub fn pack_sae_tx(
     copy_field(data, body);
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_sae_result<'a>(
     output: &'a mut MaybeUninit<[u8; 60]>,
     ssid: &[u8],
@@ -540,6 +542,7 @@ pub fn pack_sae_result<'a>(
     command
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_ccmp_key<'a>(
     output: &'a mut MaybeUninit<[u8; 164]>,
     bssid: Option<&[u8; 6]>,

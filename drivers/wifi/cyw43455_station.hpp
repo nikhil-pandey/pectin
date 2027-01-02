@@ -235,45 +235,6 @@ constexpr ByteView sae_event_body(ByteView payload) noexcept {
     return {frame + management, payload.count - metadata - management};
 }
 
-constexpr void pack_sae_tx(uint8_t *command, ByteView body, const StationBss &bss, uint32_t id) noexcept {
-    for (unsigned i = 0; i < 32; ++i) command[i] = 0;
-    store_le32(command + 4, 4000); // MGMT_AUTH_FRAME_DWELL_TIME, milliseconds.
-    store_le16(command + 8, static_cast<uint16_t>(body.count));
-    store_le16(command + 10, 0x00b0);
-    store_le16(command + 12, bss.channel);
-    for (unsigned i = 0; i < 6; ++i) command[14 + i] = command[20 + i] = bss.bssid[i];
-    store_le32(command + 28, id);
-    for (unsigned i = 0; i < body.count; ++i) command[32 + i] = body.bytes[i];
-}
-
-constexpr void pack_sae_result(uint8_t (&command)[60], ByteView ssid, const uint8_t *bssid,
-                               const uint8_t *pmkid) noexcept {
-    for (auto &byte : command) byte = 0;
-    store_le16(command, pmkid ? 4 : 3); // BRCMF_EXTAUTH_SUCCESS / BRCMF_EXTAUTH_FAIL.
-    for (unsigned i = 0; i < 6; ++i) command[2 + i] = bssid[i];
-    store_le32(command + 8, static_cast<uint32_t>(ssid.count));
-    for (unsigned i = 0; i < ssid.count && i < 32; ++i) command[12 + i] = ssid.bytes[i];
-    if (pmkid) for (unsigned i = 0; i < 16; ++i) command[44 + i] = pmkid[i];
-}
-
-constexpr void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid, unsigned index,
-                             const uint8_t *key, const uint8_t *rsc) noexcept {
-    for (auto &byte : out) byte = 0;
-    store_le32(out, index);
-    if (!bssid) store_le32(out + 116, 1u << 1); // BRCMF_PRIMARY_KEY for default/group slots.
-    if (key) {
-        store_le32(out + 4, 16);
-        for (unsigned i = 0; i < 16; ++i) out[8 + i] = key[i];
-        store_le32(out + 112, 4); // CRYPTO_ALGO_AES_CCM.
-    }
-    if (rsc) {
-        store_le32(out + 132, 1);
-        store_le32(out + 140, load_le32(rsc + 2));
-        store_le16(out + 144, load_le16(rsc));
-    }
-    if (bssid) for (unsigned i = 0; i < 6; ++i) out[156 + i] = bssid[i];
-}
-
 // The 802.1D priority tells the firmware which category a frame belongs to.
 constexpr uint8_t user_priority(AccessCategory category) noexcept {
     constexpr uint8_t priorities[kAccessCategories]{0, 1, 5, 6};

@@ -6,6 +6,7 @@ use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
 mod events;
+mod keys;
 mod metrics;
 #[cfg(target_os = "none")]
 mod settings;
@@ -42,6 +43,8 @@ struct Association {
     deauth: bool,
     reason: u16,
     ssid: [MaybeUninit<u8>; 32],
+    pairwise: bool,
+    groups: u8,
     ssid_bytes: u32,
     mgmt_id: u32,
 }
@@ -79,6 +82,7 @@ const _: () = {
     assert!(offset_of!(Association, deauth) == 19 && offset_of!(Association, reason) == 20);
     assert!(offset_of!(Association, ssid) == 22 && offset_of!(Association, ssid_bytes) == 56);
     assert!(offset_of!(Association, mgmt_id) == 60);
+    assert!(offset_of!(Association, pairwise) == 54 && offset_of!(Association, groups) == 55);
     assert!(size_of::<Scan>() == 40 && align_of::<Scan>() == 8);
     assert!(offset_of!(Scan, report) == 0 && offset_of!(Scan, context) == 8);
     assert!(offset_of!(Scan, id) == 16 && offset_of!(Scan, pending) == 18);

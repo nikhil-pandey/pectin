@@ -54,6 +54,11 @@ units. The worker skips further nrate queries only after the firmware explicitly
 firmware channel before publication and clear the entire inventory if an individual query fails. The
 endpoint lock still protects publication of the completed records.
 
+The [key commands](src/link_ffi/station/keys.rs) track installed slots only after successful writes. A disconnect
+ends pending external authentication before disassociating, then attempts to clear every installed slot even
+if an earlier command failed. The [hosted reference](src/link_host/reference.rs) independently packs the original
+firmware command records.
+
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
 in place from initialization until interrupt teardown. A failed CMD11 forces a power cycle and suppresses

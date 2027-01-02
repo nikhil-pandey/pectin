@@ -152,20 +152,6 @@ void ControlLink::log_sae_configuration() noexcept {
          read, external_sae, read_fields, values[0], values[1], values[2]);
 }
 
-bool ControlLink::set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noexcept {
-    constexpr uint32_t kWlcSetWsecPmk = 268;
-    constexpr unsigned kMaxPmkBytes = 64;
-    if (!pmk || !len || len > kMaxPmkBytes) return false;
-    uint8_t payload[4 + kMaxPmkBytes]{};
-    store_le16(payload + 0, static_cast<uint16_t>(len));
-    store_le16(payload + 2, passphrase ? 1u : 0u);
-    mem_copy(payload + 4, pmk, len);
-    const bool ok = exchange(kWlcSetWsecPmk, true, nullptr, payload, sizeof(payload), false);
-    erase_secret(payload, sizeof(payload));
-    klog("[pectin:wifi] WLC_SET_WSEC_PMK len=%u pass=%u ok=%u\n", len, passphrase, ok);
-    return ok;
-}
-
 bool ControlLink::join_personal(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid,
                                 StationBss &bss, bool sae) noexcept {
     return join_native(ssid, rsn, wanted_bssid, bss, sae, false, nullptr, 0, false);
@@ -181,7 +167,7 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     };
     if (!open && !sae && !rsn.count) rsn = {kDefaultWpa2Rsn, sizeof(kDefaultWpa2Rsn)};
     if (!open && (!rsn_personal(rsn, sae) || rsn.count > kRsnIeMax)) { last_join_fail_step_ = 2; return false; }
-    if (state.phase != Station::Idle) (void)disconnect();
+    if (state.phase != Station::Idle) (void)pectin_wifi_link_disconnect(worker());
     state.sae = !open && sae;
     state.association.open = open;
     state.association.fw_supplicant = !open && !sae && pmk && pmk_len > 0;
@@ -275,28 +261,6 @@ unsigned ControlLink::association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rs
     return static_cast<unsigned>(rsn.count);
 }
 
-bool ControlLink::set_ccmp_key(bool pairwise, unsigned index, const uint8_t *key, const uint8_t *rsc) noexcept {
-    if ((pairwise && index != 0) || (!pairwise && index > (state.sae ? 5u : 3u))) return false;
-    uint8_t data[kWsecKeyBytes];
-    pack_ccmp_key(data, pairwise ? state.association.bssid : nullptr, index, key, rsc);
-    const bool written = iovar(kSetIovar, "wsec_key", data, sizeof(data));
-    erase_secret(data, sizeof(data));
-    if (written) {
-        if (pairwise) pairwise_key_ = key != nullptr;
-        else if (key) group_keys_ |= 1u << index;
-        else group_keys_ &= ~(1u << index);
-    }
-    return written;
-}
-
-bool ControlLink::authorize() noexcept {
-    if ((state.phase != Station::Joining && state.phase != Station::Associated && state.phase != Station::Connected) ||
-        !pairwise_key_ || !(group_keys_ & 0x0fu) || (state.sae && !(group_keys_ & 0x30u)))
-        return false;
-    state.phase = Station::Connected;
-    return true;
-}
-
 bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept {
     if (state.phase != Station::Roaming || state.sae) return false;
     uint8_t peer[6]{};
@@ -322,7 +286,7 @@ bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsig
     uint8_t request_rsnxe[kRsnxeMax];
     unsigned request_rsnxe_bytes = 0;
     request_bytes = association_rsn(request_rsn, request_rsnxe, request_rsnxe_bytes);
-    if (!request_bytes || state.phase != Station::Roaming || !clear_keys() ||
+    if (!request_bytes || state.phase != Station::Roaming || !pectin_wifi_link_clear_keys(worker()) ||
         !pectin_wifi_link_read_bssid(worker(), peer) || !same_bytes(peer, state.association.roam_peer, 6) ||
         state.phase != Station::Roaming) {
         klog("[pectin:wifi] WPA2 roam security handoff failed (request_rsn=%u)\n", request_bytes);
@@ -334,44 +298,6 @@ bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsig
     klog("[pectin:wifi] WPA2 roam verified (bssid=%012llx channel=%u chanspec=%04x generation=%u)\n",
          static_cast<unsigned long long>(mac_number(peer)), bss.channel, bss.chanspec, state.association.generation);
     return true;
-}
-
-bool ControlLink::clear_keys() noexcept {
-    bool cleared = !pairwise_key_ || set_ccmp_key(true, 0, nullptr, nullptr);
-    for (unsigned i = 0; i < 6; ++i)
-        if ((group_keys_ & (1u << i)) && !set_ccmp_key(false, i, nullptr, nullptr)) cleared = false;
-    return cleared;
-}
-
-bool ControlLink::disconnect() noexcept {
-    constexpr uint32_t disassoc = 52;
-    const bool started = state.phase != Station::Idle;
-    if (state.association.sae_started) finish_sae(nullptr);
-    state.phase = Station::Idle;
-    const bool down = !started || exchange(disassoc, true, nullptr, nullptr, 0, false);
-    const bool keys_cleared = clear_keys();
-    return down && keys_cleared;
-}
-
-bool ControlLink::send_sae(ByteView frame, const StationBss &bss) noexcept {
-    if (!state.association.sae_started || state.phase != Station::Joining || frame.count < 6 || frame.count > kSaeFrameMax ||
-        load_le16(frame.bytes) != 3) return false;
-    uint8_t payload[32 + kSaeFrameMax];
-    pack_sae_tx(payload, frame, bss, ++state.association.mgmt_id);
-    const bool accepted = iovar(kSetIovar, "mgmt_frame", payload, static_cast<uint32_t>(32 + frame.count));
-    klog("[pectin:wifi] SAE TX (transaction=%u status=%u submitted=%u)\n",
-         load_le16(frame.bytes + 2), load_le16(frame.bytes + 4), accepted);
-    return accepted;
-}
-
-bool ControlLink::finish_sae(const uint8_t *pmkid) noexcept {
-    if (!state.association.sae_started) return false;
-    state.association.sae_started = false;
-    uint8_t payload[60];
-    pack_sae_result(payload, {state.association.ssid, state.association.ssid_bytes}, state.association.bssid, pmkid);
-    const bool accepted = iovar(kSetIovar, "auth_status", payload, sizeof(payload));
-    klog("[pectin:wifi] SAE auth_status (success=%u accepted=%u)\n", pmkid != nullptr, accepted);
-    return accepted;
 }
 
 } // namespace pectin::wifi

@@ -42,7 +42,7 @@ pub(super) const STATION_MASK: u64 = (1 << SET_SSID)
     | (1 << PSK_SUP);
 
 impl Association {
-    fn ssid(&self) -> &[u8] {
+    pub(super) fn ssid(&self) -> &[u8] {
         let bytes = self
             .ssid
             .get(..self.ssid_bytes as usize)

@@ -105,6 +105,8 @@ public:
         bool sae_started{}, open{}, fw_supplicant{}, deauth = true;
         uint16_t reason{};
         uint8_t ssid[32];
+        bool pairwise{};
+        uint8_t groups{};
         unsigned ssid_bytes{}, mgmt_id{};
     };
     struct Events {
@@ -130,13 +132,7 @@ public:
     bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
                      bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
                      JoinTarget *target = nullptr) noexcept;
-    bool set_pmk(const uint8_t *pmk, unsigned len, bool passphrase) noexcept;
-    bool send_sae(ByteView frame, const StationBss &bss) noexcept;
-    bool finish_sae(const uint8_t *pmkid) noexcept;
     unsigned association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rsnxe_bytes) noexcept;
-    bool set_ccmp_key(bool pairwise, unsigned index, const uint8_t *key, const uint8_t *rsc) noexcept;
-    bool clear_keys() noexcept;
-    bool authorize() noexcept;
     bool confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept;
     const uint8_t *eapol_peer() const noexcept {
         return state.phase == Station::Roaming ? state.association.roam_peer : state.association.bssid;
@@ -148,7 +144,6 @@ public:
     uint32_t last_join_fail_step() const noexcept { return last_join_fail_step_; }
     uint16_t last_disconnect_reason() const noexcept { return state.association.reason; }
     bool last_disconnect_deauth() const noexcept { return state.association.deauth; }
-    bool disconnect() noexcept;
     LinkWorker worker() noexcept;
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
     Station station() const noexcept { return state.phase; }
@@ -165,8 +160,6 @@ private:
     uint8_t assoc_rsn_[kRsnIeMax]{};
     size_t assoc_rsn_len_ = 0;
     uint32_t last_join_fail_step_ = 0;
-    bool pairwise_key_ = false;
-    uint8_t group_keys_ = 0;
 };
 
 struct LinkWorker {
@@ -190,6 +183,7 @@ static_assert(offsetof(ControlLink::Association, generation) == 12 && offsetof(C
 static_assert(offsetof(ControlLink::Association, open) == 17 && offsetof(ControlLink::Association, fw_supplicant) == 18);
 static_assert(offsetof(ControlLink::Association, deauth) == 19 && offsetof(ControlLink::Association, reason) == 20);
 static_assert(offsetof(ControlLink::Association, ssid) == 22 && offsetof(ControlLink::Association, ssid_bytes) == 56);
+static_assert(offsetof(ControlLink::Association, pairwise) == 54 && offsetof(ControlLink::Association, groups) == 55);
 static_assert(offsetof(ControlLink::Association, mgmt_id) == 60);
 static_assert(kSupKeyedStatus == 6 && kEventPartial == 8 && unsigned(ControlLink::Station::Roaming) == 4);
 static_assert(sizeof(ControlLink::ScanState) == 40 && alignof(ControlLink::ScanState) == 8);
@@ -211,6 +205,13 @@ static_assert(offsetof(ControlLink::ScanCompletion, firmware_status) == 4);
 extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::ScanReport, void *,
                                       ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_set_ccmp_key(LinkWorker, bool pairwise, unsigned index,
+                                              const uint8_t *key, const uint8_t *rsc) noexcept;
+extern "C" bool pectin_wifi_link_clear_keys(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_authorize(ControlLink::Events *) noexcept;
+extern "C" bool pectin_wifi_link_disconnect(LinkWorker) noexcept;
+extern "C" bool pectin_wifi_link_send_sae(LinkWorker, ByteView, const StationBss *) noexcept;
+extern "C" bool pectin_wifi_link_finish_sae(LinkWorker, const uint8_t *pmkid) noexcept;
 extern "C" bool pectin_wifi_link_read_rssi(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_noise(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_rate(LinkWorker, uint32_t *mbps) noexcept;

@@ -148,6 +148,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-wifi/src/link_host/frames.rs",
     "crates/driver-wifi/src/link_host/native.rs",
     "crates/driver-wifi/src/link_host/radio.rs",
+    "crates/driver-wifi/src/link_host/reference.rs",
     "crates/driver-wifi/src/tests.rs",
     "crates/driver-wifi/src/tests/board.rs",
     "crates/driver-wifi/src/tests/controller.rs",

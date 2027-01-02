@@ -287,7 +287,7 @@ bool disconnect(DebugStation &station) noexcept {
     station.peer_check_pending = false;
     station.eapol_head = station.eapol_queued = 0;
     station.sae_head = station.sae_queued = 0;
-    const bool down = station.link.disconnect();
+    const bool down = pectin_wifi_link_disconnect(station.link.worker());
     publish(station, down ? WIFI_DEBUG_IDLE : WIFI_DEBUG_FAILED);
     drain_output(station, false);
     return down;
@@ -377,10 +377,12 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
                 return 0;
             }
             case WIFI_DEBUG_TX_SAE:
-                return station.link.send_sae({request.data, request.data_bytes}, station.bss) ? 0 : 5;
+                return pectin_wifi_link_send_sae(station.link.worker(), {request.data, request.data_bytes},
+                                                 &station.bss) ? 0 : 5;
             case WIFI_DEBUG_FINISH_SAE:
                 if (request.data_bytes && request.data_bytes != 16) return 22;
-                return station.link.finish_sae(request.data_bytes ? request.data : nullptr) ? 0 : 5;
+                return pectin_wifi_link_finish_sae(station.link.worker(),
+                                                   request.data_bytes ? request.data : nullptr) ? 0 : 5;
             default:
                 return 22;
         }
@@ -422,8 +424,9 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
         case WIFI_DEBUG_SET_CCMP: {
             if (request.pairwise > 1 || request.has_rsc > 1 || request.data_bytes != 16 ||
                 (request.pairwise ? request.key_index != 0 : request.key_index > (station.sae ? 5 : 3))) return 22;
-            const bool installed = station.link.set_ccmp_key(request.pairwise != 0, request.key_index,
-                                  request.data, request.has_rsc ? request.rsc : nullptr);
+            const bool installed = pectin_wifi_link_set_ccmp_key(
+                station.link.worker(), request.pairwise != 0, request.key_index,
+                request.data, request.has_rsc ? request.rsc : nullptr);
             erase_secret(request.data, request.data_bytes);
             if (request.association_generation != station.link.association_generation()) return kStaleAssociation;
             klog("[pectin:wifi] CCMP %s key index=%u (result=%s)\n",
@@ -431,7 +434,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
             return installed ? 0 : 5;
         }
         case WIFI_DEBUG_AUTHORIZE:
-            if (!station.link.authorize()) return 22;
+            if (!pectin_wifi_link_authorize(&station.link.state)) return 22;
             publish(station, WIFI_DEBUG_CONNECTED);
             return 0;
         default:

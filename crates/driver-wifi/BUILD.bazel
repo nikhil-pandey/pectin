@@ -37,6 +37,7 @@ rust_static_library(
             "src/link_host/frames.rs",
             "src/link_host/native.rs",
             "src/link_host/radio.rs",
+            "src/link_host/reference.rs",
         ],
         crate_name = "pectin_link_" + implementation,
         crate_root = "src/lib.rs",
