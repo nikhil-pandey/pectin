@@ -7,6 +7,24 @@ APPLE_SILICON = [
 ]
 
 rust_binary(
+    name = "instructions",
+    srcs = [
+        "src/instructions.rs",
+        "src/instructions/atomics.rs",
+        "src/instructions/blas.rs",
+        "src/instructions/memory.rs",
+        "src/instructions/process.rs",
+    ],
+    crate_root = "src/instructions.rs",
+    edition = "2024",
+    rustc_flags = [
+        "-Copt-level=2",
+        "-Ctarget-cpu=apple-m1",
+    ],
+    target_compatible_with = APPLE_SILICON,
+)
+
+rust_binary(
     name = "raw-read",
     srcs = [
         "src/raw_read.rs",
@@ -49,6 +67,7 @@ rust_binary(
 
 PROBES = [
     ":header-io",
+    ":instructions",
     ":nvme-smart",
     ":raw-read",
 ]

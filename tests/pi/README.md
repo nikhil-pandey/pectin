@@ -54,7 +54,8 @@ at its input directory instead. Replace `<Pi-address>` with the Pi's Ethernet ad
 make gpu-test PECTIN_INPUTS="$PWD/build/prepare/26B131/inputs"
 bash tests/pi/build-fixed.sh
 probes=$(mktemp -d "build/tests/pi-$(git rev-parse --short HEAD).XXXXXX")
-xcrun clang -O2 -mcpu=apple-m1 tests/pi/instructions.c -framework Accelerate -o "$probes/instructions"
+bazelisk build -c opt //crates/tools-pi:instructions
+cp bazel-bin/crates/tools-pi/instructions "$probes/"
 xcrun clang -O2 -fobjc-arc tests/pi/capabilities.m -framework Metal -framework Foundation -o "$probes/capabilities"
 xcrun clang -O2 -fobjc-arc tests/pi/queue.m -framework Metal -framework Foundation -framework IOKit -o "$probes/queue"
 cp build/tests/fixed/probe "$probes/fixed"
@@ -77,8 +78,8 @@ All should exit zero. Run each [capability group](capabilities.m) in its own pro
 ./pectin-gpu-test
 ```
 
-- [Instructions](instructions.c) should report `All checks passed`. Two child processes deliberately trigger
-  `SIGBUS` to test fault handling. Use the parent’s verdict.
+- [Instructions](../../crates/tools-pi/README.md#instructions) should report `All checks passed`. Two child processes deliberately
+  trigger `SIGBUS` to test fault handling. Use the parent’s verdict.
 - The capability checks should each print `PASS`. The [fixed scene probe](fixed.c) writes binary frames to
   stdout and reports pixel checks on stderr. Look for each pipeline and the clipped draw to pass.
 - [Queue](queue.m) should identify V3D and report zero mismatches. Run the [GPU diagnostic](../../crates/tools-gpu-test/README.md)

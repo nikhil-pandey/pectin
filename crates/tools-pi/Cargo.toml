@@ -6,6 +6,12 @@ license.workspace = true
 publish.workspace = true
 
 [[bin]]
+name = "instructions"
+path = "src/instructions.rs"
+test = false
+bench = false
+
+[[bin]]
 name = "raw-read"
 path = "src/raw_read.rs"
 test = false

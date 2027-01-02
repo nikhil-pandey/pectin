@@ -1,15 +1,29 @@
-# Pectin storage and expansion header diagnostics
+# Pectin instruction, storage and expansion header diagnostics
 
 Build these commands on an Apple silicon Mac with Xcode and Bazel. Copy the executables from
 `bazel-bin/crates/tools-pi/` to the Pi for the [final hardware checks](../../tests/pi/README.md).
 Defer execution until the full migration and host checks are complete.
 
 ```sh
-bazelisk build -c opt //crates/tools-pi:raw-read //crates/tools-pi:nvme-smart //crates/tools-pi:header-io
+bazelisk build -c opt //crates/tools-pi:instructions //crates/tools-pi:raw-read \
+  //crates/tools-pi:nvme-smart //crates/tools-pi:header-io
 ```
 
-The commands replace [the three C probes at `0b0f89f6`](https://github.com/nikhil-pandey/pectin/tree/0b0f89f6/tests/pi).
-They remain separate executables so each keeps its own arguments, privileges and exit status.
+The storage and expansion header commands replace [the C probes at `0b0f89f6`](https://github.com/nikhil-pandey/pectin/tree/0b0f89f6/tests/pi).
+Each executable keeps its own arguments, privileges and exit status.
+
+## Instructions
+
+Run `./instructions` without special privileges. The [ARM64 workload](src/instructions.rs) replaces
+[`instructions.c` at `f90425c6`](https://github.com/nikhil-pandey/pectin/blob/f90425c6/tests/pi/instructions.c).
+The parent forks nine child processes. It checks unaligned operations at seven offsets, four threads adding
+200,000 times each and copy-on-write isolation. Each of the two deliberate faults must terminate its child with
+`SIGBUS`. One addition crosses a 16-byte boundary and the other targets a read-only mapping.
+
+The [Accelerate checks](src/instructions/blas.rs) compare complex scaling and two unconjugated rank-one updates
+against independently computed values. The last two children report timing for aligned and unaligned additions
+and 200 calls to `cblas_zscal` on 256 values. Use the parent's verdict. Expect `All checks passed` and exit 0.
+A failed check returns 1. Cargo builds outside ARM64 macOS report the platform requirement and exit 2.
 
 ## Raw disk reads
 
