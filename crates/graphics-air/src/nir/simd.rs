@@ -65,8 +65,6 @@ type Cursor = MaybeUninit<[u64; 2]>;
 // shader and the caller's cursor storage. None retains a Rust pointer.
 unsafe extern "C" {
     fn pectin_nir_barrier(b: Builder<'_>, workgroup: bool, ssbo: bool);
-    fn pectin_nir_shared_size(b: Builder<'_>) -> u32;
-    fn pectin_nir_set_shared_size(b: Builder<'_>, size: u32);
     fn pectin_nir_in_entry<'a>(b: Builder<'a>, x: Def<'a>) -> bool;
     fn pectin_nir_after_def<'a>(b: Builder<'a>, x: Def<'a>, saved: *mut Cursor);
     fn pectin_nir_restore_cursor(b: Builder<'_>, saved: *const Cursor);
@@ -87,12 +85,12 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn shared_size(self) -> u32 {
         // SAFETY: The builder owns the shader's mutable info record.
-        unsafe { pectin_nir_shared_size(self) }
+        unsafe { (*self.shader_ptr().cast::<super::builder::ShaderPrefix>()).shared_size }
     }
 
     pub(crate) fn set_shared_size(self, size: u32) {
         // SAFETY: As above. This sets only a byte count, not a host allocation.
-        unsafe { pectin_nir_set_shared_size(self, size) }
+        unsafe { (*self.shader_ptr().cast::<super::builder::ShaderPrefix>()).shared_size = size }
     }
 
     pub(crate) fn in_entry(self, value: Def<'a>) -> bool {

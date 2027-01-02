@@ -5,6 +5,7 @@
 
 use super::{
     Builder, Def,
+    builder::ShaderPrefix,
     interface::{Instruction, pectin_air_inline_build_deref_var, pectin_air_inline_store_deref},
     math::pectin_air_inline_component_mask,
 };
@@ -12,7 +13,6 @@ use crate::air2nir::pointer::{lower::Address, memory::Memory};
 use crate::llvm::pointer::PrivateVariable;
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::offset_of;
 
 #[repr(transparent)]
 #[derive(Clone, Copy)]
@@ -26,15 +26,6 @@ fn valid(width: u32, bits: u32, align: u32) -> bool {
     matches!(width, 1..=5 | 8 | 16) && matches!(bits, 8 | 16 | 32 | 64) && align.is_power_of_two()
 }
 
-builders! {
-    "pectin_nir_math_";
-    load_ubo(index: Def<'a>, off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
-    load_ssbo(index: Def<'a>, off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
-    load_shared(off: Def<'a>, n: u32, bits: u32, align: u32) -> Def if valid(n, bits, align);
-    load_global(addr: Def<'a>, n: u32, bits: u32, align: u32) -> Def if
-        valid(n, bits, align) || (bits == 1 && valid(n, 8, align));
-}
-
 inline! {
     load_word => load_deref(word: Word<'a>) -> Def;
 }
@@ -43,30 +34,30 @@ alu! { nir_build_alu2,
     pack_64_2x32_split(x: Def<'a>, y: Def<'a>) -> Def where assert!(x.bits() == 32 && y.bits() == 32);
 }
 
-#[derive(Default)]
-#[repr(C)]
-struct SsboStore {
-    _reserved: i32,
-    write_mask: u32,
-    access: u32,
-    align_mul: u32,
-    align_offset: u32,
-    offset_shift: u32,
-}
-
-const _: () = {
-    assert!(size_of::<SsboStore>() == 24 && align_of::<SsboStore>() == 4);
-    assert!(offset_of!(SsboStore, _reserved) == 0 && offset_of!(SsboStore, write_mask) == 4);
-    assert!(offset_of!(SsboStore, access) == 8 && offset_of!(SsboStore, align_mul) == 12);
-    assert!(offset_of!(SsboStore, align_offset) == 16 && offset_of!(SsboStore, offset_shift) == 20);
-};
+indices!(UboLoad, 24, access: u32 => 4, align_mul: u32 => 8, align_offset: u32 => 12,
+    range_base: u32 => 16, range: u32 => 20);
+indices!(SsboLoad, 20, access: u32 => 4, align_mul: u32 => 8, align_offset: u32 => 12, offset_shift: u32 => 16);
+indices!(SharedLoad, 20, base: i32 => 4, access: u32 => 8, align_mul: u32 => 12, align_offset: u32 => 16);
+indices!(GlobalLoad, 16, access: u32 => 4, align_mul: u32 => 8, align_offset: u32 => 12);
+indices!(SsboStore, 24, write_mask: u32 => 4, access: u32 => 8, align_mul: u32 => 12,
+    align_offset: u32 => 16, offset_shift: u32 => 20);
+indices!(SharedStore, 24, base: i32 => 4, access: u32 => 8, write_mask: u32 => 12,
+    align_mul: u32 => 16, align_offset: u32 => 20);
+indices!(GlobalStore, 20, write_mask: u32 => 4, access: u32 => 8, align_mul: u32 => 12, align_offset: u32 => 16);
 
 // SAFETY: Matches air_math_abi.c. Definitions and dereferences are borrowed
 // synchronously, and each store appends an instruction in the same shader.
 unsafe extern "C" {
     safe static pectin_air_inline_channels:
         for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, u16) -> Def<'a>;
-    fn pectin_nir_compute(b: Builder<'_>) -> bool;
+    safe static pectin_air_build_load_ubo:
+        for<'a> unsafe extern "C" fn(Builder<'a>, u32, u32, Def<'a>, Def<'a>, UboLoad) -> Def<'a>;
+    safe static pectin_air_build_load_ssbo:
+        for<'a> unsafe extern "C" fn(Builder<'a>, u32, u32, Def<'a>, Def<'a>, SsboLoad) -> Def<'a>;
+    safe static pectin_air_build_load_shared:
+        for<'a> unsafe extern "C" fn(Builder<'a>, u32, u32, Def<'a>, SharedLoad) -> Def<'a>;
+    safe static pectin_air_build_load_global_2x32:
+        for<'a> unsafe extern "C" fn(Builder<'a>, u32, u32, Def<'a>, GlobalLoad) -> Def<'a>;
     safe static pectin_air_inline_build_deref_array:
         for<'a> unsafe extern "C" fn(Builder<'a>, *mut Instruction, Def<'a>) -> Word<'a>;
     safe static pectin_air_build_store_ssbo: for<'a> unsafe extern "C" fn(
@@ -76,8 +67,10 @@ unsafe extern "C" {
         Def<'a>,
         SsboStore,
     ) -> *mut c_void;
-    fn pectin_nir_store_shared<'a>(b: Builder<'a>, value: Def<'a>, off: Def<'a>, align: u32);
-    fn pectin_nir_store_global<'a>(b: Builder<'a>, value: Def<'a>, addr: Def<'a>, align: u32);
+    safe static pectin_air_build_store_shared:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, Def<'a>, SharedStore) -> *mut c_void;
+    safe static pectin_air_build_store_global_2x32:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, Def<'a>, GlobalStore) -> *mut c_void;
 }
 
 impl<'a> Builder<'a> {
@@ -91,7 +84,71 @@ impl<'a> Builder<'a> {
 
     pub(crate) fn compute(self) -> bool {
         // SAFETY: The builder keeps its shader and stage live.
-        unsafe { pectin_nir_compute(self) }
+        unsafe { (*self.shader_ptr().cast::<ShaderPrefix>()).stage == 5 }
+    }
+
+    pub(crate) fn load_ubo(
+        self,
+        index: Def<'a>,
+        off: Def<'a>,
+        n: u32,
+        bits: u32,
+        align: u32,
+    ) -> Def<'a> {
+        assert!(valid(n, bits, align));
+        let indices = UboLoad {
+            align_mul: align,
+            range: u32::MAX,
+            ..UboLoad::default()
+        };
+        // SAFETY: Both sources use this shader. The range starts at zero.
+        let value = unsafe { pectin_air_build_load_ubo(self, n, bits, index, off, indices) };
+        assert!(!value.0.is_null());
+        value
+    }
+
+    pub(crate) fn load_ssbo(
+        self,
+        index: Def<'a>,
+        off: Def<'a>,
+        n: u32,
+        bits: u32,
+        align: u32,
+    ) -> Def<'a> {
+        assert!(valid(n, bits, align));
+        let indices = SsboLoad {
+            align_mul: align,
+            ..SsboLoad::default()
+        };
+        // SAFETY: Mesa borrows two live sources and copies the alignment.
+        let value = unsafe { pectin_air_build_load_ssbo(self, n, bits, index, off, indices) };
+        assert!(!value.0.is_null());
+        value
+    }
+
+    pub(crate) fn load_shared(self, off: Def<'a>, n: u32, bits: u32, align: u32) -> Def<'a> {
+        assert!(valid(n, bits, align));
+        let indices = SharedLoad {
+            align_mul: align,
+            ..SharedLoad::default()
+        };
+        // SAFETY: The current shader owns the offset and destination.
+        let value = unsafe { pectin_air_build_load_shared(self, n, bits, off, indices) };
+        assert!(!value.0.is_null());
+        value
+    }
+
+    pub(crate) fn load_global(self, addr: Def<'a>, n: u32, bits: u32, align: u32) -> Def<'a> {
+        assert!(valid(n, bits, align) || (bits == 1 && valid(n, 8, align)));
+        let indices = GlobalLoad {
+            align_mul: align,
+            ..GlobalLoad::default()
+        };
+        // SAFETY: The address belongs to this shader. Global loads also
+        // admit a one-bit destination with byte alignment.
+        let value = unsafe { pectin_air_build_load_global_2x32(self, n, bits, addr, indices) };
+        assert!(!value.0.is_null());
+        value
     }
 
     pub(crate) fn private_word(self, array: PrivateArray<'a>, offset: Def<'a>) -> Word<'a> {
@@ -143,13 +200,28 @@ impl<'a> Builder<'a> {
     pub(crate) fn store_shared(self, value: Def<'a>, off: Def<'a>, align: u32) {
         assert!(valid(value.components(), value.bits(), align));
         // SAFETY: Same-shader operands, supported write mask and alignment.
-        unsafe { pectin_nir_store_shared(self, value, off, align) }
+        unsafe {
+            let indices = SharedStore {
+                align_mul: align,
+                write_mask: u32::from(pectin_air_inline_component_mask(value.components())),
+                ..SharedStore::default()
+            };
+            pectin_air_build_store_shared(self, value, off, indices);
+        }
     }
 
     pub(crate) fn store_global(self, value: Def<'a>, addr: Def<'a>, align: u32) {
         assert!(valid(value.components(), value.bits(), align));
         // SAFETY: Same-shader operands, supported write mask and alignment.
-        unsafe { pectin_nir_store_global(self, value, addr, align) }
+        unsafe {
+            let indices = GlobalStore {
+                align_mul: align,
+                write_mask: u32::from(pectin_air_inline_component_mask(value.components())),
+                ..GlobalStore::default()
+            };
+            pectin_air_build_store_global_2x32(self, value, addr, indices);
+        }
+        self.writes_memory();
     }
 }
 

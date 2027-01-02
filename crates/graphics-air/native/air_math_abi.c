@@ -114,6 +114,10 @@ _Static_assert(offsetof(nir_shader, options) == 40 && sizeof(nir_shader_compiler
                "AIR loop options");
 _Static_assert(nir_fp_fast_math == 0 && nir_fp_preserve_inf == 2 && nir_fp_preserve_nan == 4 &&
                nir_fp_preserve_sz_inf_nan == 7 && nir_fp_exact == 56, "AIR FP controls");
+_Static_assert(offsetof(nir_shader, info.spec) == 104 && sizeof(((nir_shader *)0)->info.spec) == 8 &&
+               offsetof(nir_shader, info.prev_stage_has_xfb) == 115 &&
+               offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4,
+               "AIR stage bytes and shared storage");
 _Static_assert(_Alignof(nir_shader) == 8 && offsetof(nir_shader, info.workgroup_size) == 376 &&
                sizeof(((nir_shader *)0)->info.workgroup_size) == 6, "AIR workgroup dimensions");
 _Static_assert(sizeof(struct hash_entry) == 24 && _Alignof(struct hash_entry) == 8 &&
@@ -323,6 +327,7 @@ BUILDER(ine_imm);
 BUILDER(ior_imm);
 BUILDER(ishr_imm);
 BUILDER(load_deref);
+BUILDER(load_global_invocation_id);
 BUILDER(load_local_invocation_id);
 BUILDER(load_local_invocation_index);
 BUILDER(load_num_subgroups);
@@ -510,8 +515,6 @@ void pectin_nir_barrier(nir_builder *b, bool workgroup, bool ssbo)
                .memory_semantics = NIR_MEMORY_ACQ_REL,
                .memory_modes = nir_var_mem_shared | (ssbo ? nir_var_mem_ssbo : 0));
 }
-uint32_t pectin_nir_shared_size(nir_builder *b) { return b->shader->info.shared_size; }
-void pectin_nir_set_shared_size(nir_builder *b, uint32_t size) { b->shader->info.shared_size = size; }
 bool pectin_nir_in_entry(nir_builder *b, value x) { return nir_def_instr(x)->block == nir_start_block(b->impl); }
 
 _Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8, "opaque cursor storage");
@@ -521,20 +524,6 @@ void pectin_nir_after_def(nir_builder *b, value x, nir_cursor *saved)
    b->cursor = nir_after_instr_and_phis(nir_def_instr(x));
 }
 void pectin_nir_restore_cursor(nir_builder *b, const nir_cursor *saved) { b->cursor = *saved; }
-
-/* OpenCL queries in nir/opencl.rs. */
-OP(global_invocation_id)(nir_builder *b) { return nir_load_global_invocation_id(b, 32); }
-/* Keep Mesa's own dimension handling, including the clamp before extraction. */
-OP(opencl_component)(nir_builder *b, value v, value d, bool size)
-{
-   return nir_bcsel(b, nir_ult_imm(b, d, 3), nir_vector_extract(b, v, nir_umin(b, d, nir_imm_int(b, 2))),
-                    nir_imm_int(b, size));
-}
-OP(load_ubo32)(nir_builder *b, uint32_t width, value slot, value offset, uint32_t alignment)
-{
-   return nir_load_ubo(b, width, 32, slot, offset, .align_mul = alignment, .align_offset = 0,
-                       .range_base = 0, .range = ~0u);
-}
 
 /* Pass numbers match Pass in nir/passes.rs. */
 bool
@@ -573,45 +562,41 @@ pectin_air_optimize(nir_shader *s, uint8_t pass)
    return progress;
 }
 
-/* Checked Mesa builders for nir/memory.rs. */
-typedef struct _nir_store_ssbo_indices ssbo_indices;
-_Static_assert(sizeof(ssbo_indices) == 24 && _Alignof(ssbo_indices) == 4 &&
-               offsetof(ssbo_indices, _) == 0 && offsetof(ssbo_indices, write_mask) == 4 &&
-               offsetof(ssbo_indices, access) == 8 && offsetof(ssbo_indices, align_mul) == 12 &&
-               offsetof(ssbo_indices, align_offset) == 16 && offsetof(ssbo_indices, offset_shift) == 20,
-               "AIR SSBO store indices");
-__typeof__(&_nir_build_store_ssbo) const pectin_air_build_store_ssbo = _nir_build_store_ssbo;
-bool pectin_nir_compute(nir_builder *b) { return b->shader->info.stage == MESA_SHADER_COMPUTE; }
-
-OP(load_ubo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)
-{
-   return nir_load_ubo(b, n, bits, index, off, .align_mul = align, .align_offset = 0,
-                       .range_base = 0, .range = ~0u);
-}
-OP(load_ssbo)(nir_builder *b, value index, value off, uint32_t n, uint32_t bits, uint32_t align)
-{
-   return nir_load_ssbo(b, n, bits, index, off, .align_mul = align, .align_offset = 0);
-}
-OP(load_shared)(nir_builder *b, value off, uint32_t n, uint32_t bits, uint32_t align)
-{
-   return nir_load_shared(b, n, bits, off, .align_mul = align, .align_offset = 0);
-}
-OP(load_global)(nir_builder *b, value addr, uint32_t n, uint32_t bits, uint32_t align)
-{
-   return nir_load_global_2x32(b, n, bits, addr, .align_mul = align, .align_offset = 0);
-}
-
-void pectin_nir_store_shared(nir_builder *b, value v, value off, uint32_t align)
-{
-   nir_store_shared(b, v, off, .write_mask = nir_component_mask(v->num_components),
-                    .align_mul = align, .align_offset = 0);
-}
-void pectin_nir_store_global(nir_builder *b, value v, value addr, uint32_t align)
-{
-   nir_store_global_2x32(b, v, addr, .write_mask = nir_component_mask(v->num_components),
-                         .align_mul = align, .align_offset = 0);
-   b->shader->info.writes_memory = true;
-}
+/* The generated builders take their indices by value. Keep argument
+ * order, masks and alignment decisions in nir/memory.rs. */
+#define AIR_INTRINSIC(name) __typeof__(&_nir_build_##name) const pectin_air_build_##name = _nir_build_##name
+#define AIR_RECORD(name, bytes) \
+   (sizeof(struct _nir_##name##_indices) == (bytes) && _Alignof(struct _nir_##name##_indices) == 4 && \
+    offsetof(struct _nir_##name##_indices, _) == 0)
+#define AIR_FIELD(name, field, byte) (offsetof(struct _nir_##name##_indices, field) == (byte))
+#define AIR_ALIGNED(name, byte) (AIR_FIELD(name, align_mul, byte) && AIR_FIELD(name, align_offset, (byte) + 4))
+_Static_assert(sizeof(enum gl_access_qualifier) == 4 &&
+               AIR_RECORD(load_ubo, 24) && AIR_FIELD(load_ubo, access, 4) && AIR_ALIGNED(load_ubo, 8) &&
+               AIR_FIELD(load_ubo, range_base, 16) && AIR_FIELD(load_ubo, range, 20) &&
+               AIR_RECORD(load_ssbo, 20) && AIR_FIELD(load_ssbo, access, 4) && AIR_ALIGNED(load_ssbo, 8) &&
+               AIR_FIELD(load_ssbo, offset_shift, 16), "AIR buffer loads");
+_Static_assert(AIR_RECORD(load_shared, 20) && AIR_FIELD(load_shared, base, 4) &&
+               AIR_FIELD(load_shared, access, 8) && AIR_ALIGNED(load_shared, 12) &&
+               AIR_RECORD(load_global_2x32, 16) && AIR_FIELD(load_global_2x32, access, 4) &&
+               AIR_ALIGNED(load_global_2x32, 8), "AIR shared and global loads");
+_Static_assert(AIR_RECORD(store_ssbo, 24) && AIR_FIELD(store_ssbo, write_mask, 4) &&
+               AIR_FIELD(store_ssbo, access, 8) && AIR_ALIGNED(store_ssbo, 12) && AIR_FIELD(store_ssbo, offset_shift, 20) &&
+               AIR_RECORD(store_shared, 24) && AIR_FIELD(store_shared, base, 4) &&
+               AIR_FIELD(store_shared, access, 8) && AIR_FIELD(store_shared, write_mask, 12) &&
+               AIR_ALIGNED(store_shared, 16) && AIR_RECORD(store_global_2x32, 20) &&
+               AIR_FIELD(store_global_2x32, write_mask, 4) && AIR_FIELD(store_global_2x32, access, 8) &&
+               AIR_ALIGNED(store_global_2x32, 12), "AIR memory stores");
+AIR_INTRINSIC(load_ubo);
+AIR_INTRINSIC(load_ssbo);
+AIR_INTRINSIC(load_shared);
+AIR_INTRINSIC(load_global_2x32);
+AIR_INTRINSIC(store_ssbo);
+AIR_INTRINSIC(store_shared);
+AIR_INTRINSIC(store_global_2x32);
+#undef AIR_ALIGNED
+#undef AIR_FIELD
+#undef AIR_RECORD
+#undef AIR_INTRINSIC
 
 /* Generated Mesa builders used by nir/atomic.rs. */
 _Static_assert(nir_atomic_op_iadd == 0 && nir_atomic_op_imin == 2 && nir_atomic_op_umin == 3 &&

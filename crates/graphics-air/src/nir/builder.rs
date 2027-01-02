@@ -26,9 +26,15 @@ pub(super) struct Options {
 pub(super) struct ShaderPrefix {
     _variables: [MaybeUninit<u64>; 5],
     pub(super) options: *const Options,
-    _info: [MaybeUninit<u8>; 72],
+    _info: [MaybeUninit<u8>; 64],
+    // The three consecutive eight-bit stages follow the specialization
+    // string and precede the previous stage's transform-feedback flag.
+    pub(super) stage: u8,
+    _stages_and_counts: [MaybeUninit<u8>; 7],
     pub(super) images: u8,
-    _metadata: [MaybeUninit<u8>; 255],
+    _metadata: [MaybeUninit<u8>; 243],
+    pub(super) shared_size: u32,
+    _sizes: [MaybeUninit<u8>; 8],
     workgroup: [u16; 3],
 }
 
@@ -69,6 +75,8 @@ const _: () = {
     assert!(offset_of!(Options, max_unroll_iterations) == 176);
     assert!(offset_of!(ShaderPrefix, options) == 40);
     assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
+    assert!(offset_of!(ShaderPrefix, stage) == 112);
+    assert!(offset_of!(ShaderPrefix, shared_size) == 364);
     assert!(offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
     assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);

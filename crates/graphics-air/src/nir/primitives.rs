@@ -120,6 +120,26 @@ alu! { nir_build_alu4,
     vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
 }
 
+// Generated intrinsic index records start with Mesa's reserved int.
+// Check the offsets against the corresponding assertions in air_math_abi.c.
+#[cfg(not(test))]
+macro_rules! indices {
+    ($name:ident, $bytes:literal, $($field:ident: $ty:ty => $offset:literal),+ $(,)?) => {
+        #[derive(Default)]
+        #[repr(C)]
+        struct $name {
+            _reserved: i32,
+            $($field: $ty,)+
+        }
+
+        const _: () = {
+            assert!(size_of::<$name>() == $bytes && align_of::<$name>() == 4);
+            assert!(core::mem::offset_of!($name, _reserved) == 0);
+            $(assert!(core::mem::offset_of!($name, $field) == $offset);)+
+        };
+    };
+}
+
 macro_rules! inline {
     ($($name:ident$(=> $symbol:ident)?($($arg:ident: $ty:ty),*) -> $out:ident $(where $check:expr)?;)*) => {
         impl<'a> Builder<'a> {
