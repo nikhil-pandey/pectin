@@ -96,8 +96,8 @@ mod variables {
         /// Create a scalar uint (width zero) or a float scalar or vector.
         ///
         /// # Safety
-        /// Retain the shader, use a valid slot and interpolation for its
-        /// stage, and finish using the variable before releasing its root.
+        /// Retain the shader and use a valid GLSL width, slot and interpolation
+        /// for its stage. Finish using the variable before releasing its root.
         pub unsafe fn variable(
             &self,
             name: &CStr,

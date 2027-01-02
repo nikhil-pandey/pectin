@@ -208,9 +208,9 @@ done
 # The standalone survey accepts an extracted directory. Its air2nir_fc
 # entry checks the assembled fragment with the table absent and present.
 xcrun clang $CFLAGS -I"$llvm_inc" -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
-    -DPECTIN_AIR_SURVEY_TEST "$root/crates/graphics-air/native/air_entry_abi.c" -o test_air2nir \
+    -DPECTIN_AIR_SURVEY_TEST "$root/crates/graphics-v3d/native/fixture_abi.c" -o test_air2nir \
     bazel-bin/crates/graphics-air/libpectin_graphics_air_survey_test.a \
-    "$out"/obj/{air_math_abi,air_nir_abi,air2nir_passes}.o "${v3d_native[@]}" \
+    "$out"/obj/{air_entry_abi,air_math_abi,air_nir_abi,air2nir_passes}.o "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" \
     -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ln -sf test_air2nir air2nir_fc

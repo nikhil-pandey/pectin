@@ -33,7 +33,8 @@ _Static_assert(sizeof(mesa_shader_stage) == 4 && MESA_SHADER_VERTEX == 0 &&
                MESA_SHADER_FRAGMENT == 4 && MESA_SHADER_COMPUTE == 5, "shader stages");
 #define ENTRY(name) __typeof__(&nir_##name) const pectin_fixture_##name = nir_##name
 
-#if defined(PECTIN_GPU_TEST) || defined(PECTIN_PREPARED_TEST) || defined(PECTIN_COMMAND_LIST_TEST)
+#if defined(PECTIN_GPU_TEST) || defined(PECTIN_PREPARED_TEST) || defined(PECTIN_COMMAND_LIST_TEST) || \
+    defined(PECTIN_AIR_SURVEY_TEST)
 _Static_assert(VERT_ATTRIB_GENERIC0 == 15 && VERT_ATTRIB_GENERIC1 == 16 &&
                VARYING_SLOT_POS == 0 && VARYING_SLOT_VAR0 == 32 && FRAG_RESULT_DATA0 == 4 &&
                INTERP_MODE_NONE == 0 && INTERP_MODE_SMOOTH == 1, "shader variable locations");
@@ -47,10 +48,11 @@ void pectin_fixture_location(nir_variable *v, uint32_t slot, uint32_t interpolat
     if (interpolation != UINT32_MAX)
         v->data.interpolation = interpolation;
 }
+ENTRY(store_var);
 #endif
 
-#if defined(PECTIN_COMMAND_LIST_TEST) || defined(PECTIN_PREPARED_TEST)
-ENTRY(store_var);
+#if defined(PECTIN_GPU_TEST) || defined(PECTIN_AIR_SURVEY_TEST)
+ENTRY(imm_vec4);
 #endif
 
 #if defined(PECTIN_GPU_TEST) || defined(PECTIN_PREPARED_TEST) || defined(PECTIN_COMMAND_LIST_TEST)
@@ -195,7 +197,7 @@ void pectin_dot_store(nir_builder *b, nir_def *value, nir_def *slot, nir_def *of
 
 #elif defined(PECTIN_GPU_TEST)
 ENTRY(imm_vec2);
-ENTRY(imm_vec4);
+ENTRY(component_mask);
 ENTRY(load_global_invocation_id);
 ENTRY(load_local_invocation_id);
 ENTRY(build_deref_var);
@@ -205,13 +207,9 @@ ENTRY(store_deref);
 ENTRY(fmul);
 ENTRY(isub);
 
-unsigned pectin_gpu_channels(const nir_def *v) { return v->num_components; }
-
-void
-pectin_gpu_write(nir_builder *b, nir_variable *var, nir_def *value)
-{
-   nir_store_var(b, var, value, nir_component_mask(value->num_components));
-}
+_Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
+               offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
+               sizeof(nir_component_mask_t) == 2, "SSA vector width and mask");
 
 nir_def *
 pectin_gpu_load(nir_builder *b, uint32_t slot, nir_def *offset)

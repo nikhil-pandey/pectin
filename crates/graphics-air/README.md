@@ -63,7 +63,9 @@ expects render target mask `0x1` and buffer mask `0x5`. With the constant enable
 
 For an extracted directory of trusted modules, run `build/tests/graphics/test_air2nir AIRDIR [outdir]`.
 The [survey](src/survey.rs) sorts up to 512 bitcode entries and reports translation and QPU compilation for
-each with constants unset and with every constant set to one. The [quad](src/survey/quad.rs) links
+each with constants unset and with every constant set to one. Its [companion shaders](src/survey/abi.rs)
+use the [V3D builder](../graphics-v3d/src/nir_builder.rs) to write a fixed position or color when the
+survey compiles one stage at a time. The [quad](src/survey/quad.rs) links
 `SimpleVertex` and `SimpleTextureFragment` by varying name, checks the bindings and validates the encoded
 draw offline. The output directory defaults to `out/test`. It receives the survey, compiler log, shader
 listing, validation log, CLIF dump and `air_pipeline.bin`. Use that MFAP file only with the same Mesa build

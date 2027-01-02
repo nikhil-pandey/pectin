@@ -7,6 +7,7 @@ mod stages;
 use super::device::Handle;
 use core::ffi::{CStr, c_void};
 use core::marker::PhantomData;
+use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 pub(crate) use stages::{GROUP_SIZE, Kernel, Shader};
 
@@ -40,17 +41,29 @@ macro_rules! handles {
 
 handles!(Def, Variable, Shared, Base, Element);
 
+// Mesa 26.3.2 compiler/nir/nir.h. Keep every other SSA field opaque.
+#[repr(C, align(8))]
+struct Definition {
+    _uses_and_index: [MaybeUninit<u8>; 20],
+    components: u8,
+}
+
 const _: () = {
+    assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
+    assert!(offset_of!(Definition, components) == 20);
     assert!(size_of::<Storage>() == 40 && align_of::<Storage>() == 8);
 };
 
 // SAFETY: fixture_abi.c borrows the initialized slot and each name.
 // Each operation uses the builder of the supplied shader.
 unsafe extern "C" {
-    fn pectin_gpu_write<'a>(b: NonNull<Storage>, var: Variable<'a>, value: Def<'a>);
+    safe static pectin_fixture_store_var:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Variable<'a>, Def<'a>, u32);
+    safe static pectin_fixture_component_mask: unsafe extern "C" fn(u32) -> u16;
+    safe static pectin_fixture_channel:
+        for<'a> unsafe extern "C" fn(Builder<'a>, Def<'a>, u32) -> Option<Def<'a>>;
     fn pectin_fixture_workgroup(b: NonNull<Storage>, size: &[u32; 3]);
     fn pectin_gpu_store<'a>(b: NonNull<Storage>, slot: u32, offset: Def<'a>, value: Def<'a>);
-    fn pectin_gpu_channels(v: Def<'_>) -> u32;
     fn pectin_gpu_load<'a>(b: Builder<'a>, slot: u32, offset: Def<'a>) -> Option<Def<'a>>;
     fn pectin_gpu_uniform<'a>(b: Builder<'a>, slot: u32) -> Option<Def<'a>>;
     safe static pectin_fixture_store_deref:
@@ -82,7 +95,6 @@ operations! {
     read(var: Variable<'a>) -> Def = pectin_fixture_load_var;
     vec2(x: f32, y: f32) -> Def = pectin_fixture_imm_vec2;
     float(x: f32) -> Def = pectin_fixture_imm_float;
-    component(v: Def<'a>, i: u32) -> Def = pectin_fixture_channel;
     vec4(r: Def<'a>, g: Def<'a>, blue: Def<'a>, a: Def<'a>) -> Def = pectin_fixture_vec4;
     color(r: f32, g: f32, blue: f32, a: f32) -> Def = pectin_fixture_imm_vec4;
     global_id(bits: u32) -> Def = pectin_fixture_load_global_invocation_id;
@@ -100,11 +112,19 @@ operations! {
     isub(x: Def<'a>, y: Def<'a>) -> Def = pectin_fixture_isub;
 }
 
+impl Def<'_> {
+    fn components(self) -> u32 {
+        // SAFETY: The scoped definition remains initialized and belongs to
+        // this builder. fixture_abi.c verifies its width field and layout.
+        u32::from(unsafe { (*self.0.cast::<Definition>().as_ptr()).components })
+    }
+}
+
 impl<'a> Builder<'a> {
     fn channel(self, vector: Def<'a>, index: u32) -> Def<'a> {
-        // SAFETY: The definition stays live for this whole builder scope.
-        assert!(index < unsafe { pectin_gpu_channels(vector) });
-        self.component(vector, index)
+        assert!(index < vector.components());
+        // SAFETY: The channel lies within the live SSA vector.
+        unsafe { pectin_fixture_channel(self, vector, index) }.expect("pectin_fixture_channel")
     }
 
     fn gid(self) -> Def<'a> {
@@ -181,9 +201,12 @@ impl<'a> Builder<'a> {
     }
 
     fn write(self, var: Variable<'a>, value: Def<'a>) {
-        // SAFETY: Both handles are live in this shader. The adapter derives
-        // the write mask from the actual number of vector components.
-        unsafe { pectin_gpu_write(self.0, var, value) }
+        // SAFETY: Both handles belong to this shader. Mesa computes the
+        // mask from the definition's actual component count.
+        unsafe {
+            let mask = pectin_fixture_component_mask(value.components());
+            pectin_fixture_store_var(self, var, value, mask.into());
+        }
     }
 
     fn workgroup(self, size: [u32; 3]) {

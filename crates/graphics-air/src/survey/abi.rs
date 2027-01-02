@@ -8,7 +8,9 @@ use super::{COMPUTE, Constants, Info, VERTEX, Varyings};
 use crate::compiler::Stage;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::ptr::NonNull;
-use pectin_graphics_v3d::diagnostic::{Context, Draw, Job, Pipeline, Surface};
+use pectin_graphics_v3d::diagnostic::{
+    Context, Draw, Job, NirBuilder, NirStage, Pipeline, Surface,
+};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
@@ -24,14 +26,10 @@ unsafe extern "C" {
     fn fclose(stream: Raw) -> c_int;
     fn ralloc_free(shader: Raw);
     fn nir_print_shader(shader: Raw, stream: Raw);
-    fn pectin_air_survey_output(
-        dev: Raw,
-        stage: i32,
-        name: *const c_char,
-        output: *const c_char,
-        location: u32,
-        value: &[f32; 4],
-    ) -> Raw;
+    // fixture_abi.c lends immutable addresses of Mesa's inline operations.
+    safe static pectin_fixture_imm_vec4:
+        unsafe extern "C" fn(&mut NirBuilder, f32, f32, f32, f32) -> Raw;
+    safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut NirBuilder, Raw, Raw, u32);
 }
 
 pub(super) struct Log(NonNull<c_void>);
@@ -127,24 +125,32 @@ impl<'a> Shader<'a> {
     }
 
     fn companion(device: &'a Context, fragment: bool) -> Self {
-        // MESA_SHADER_FRAGMENT / FRAG_RESULT_DATA0 and MESA_SHADER_VERTEX /
-        // VARYING_SLOT_POS are checked against Mesa in air_entry_abi.c.
-        let (stage, name, output, slot, value) = if fragment {
-            (4, c"trivial_fs", c"color", 4, [1., 0., 1., 1.])
-        } else {
-            (0, c"trivial_vs", c"position", 0, [0., 0., 0., 1.])
-        };
-        // SAFETY: The adapter copies one vec4 and creates an independent
-        // NIR root using the current device's compiler options.
-        let raw = unsafe {
-            pectin_air_survey_output(
-                device.as_ptr(),
-                stage,
-                name.as_ptr(),
-                output.as_ptr(),
-                slot,
-                &value,
+        // FRAG_RESULT_DATA0 and VARYING_SLOT_POS, checked in fixture_abi.c.
+        let (stage, name, output, slot, [x, y, z, w]) = if fragment {
+            (
+                NirStage::Fragment,
+                c"trivial_fs",
+                c"color",
+                4,
+                [1., 0., 1., 1.],
             )
+        } else {
+            (
+                NirStage::Vertex,
+                c"trivial_vs",
+                c"position",
+                0,
+                [0., 0., 0., 1.],
+            )
+        };
+        // SAFETY: The device retains the type table and compiler options.
+        // Both the output and the float4 belong to this new shader root.
+        let raw = unsafe {
+            let mut builder = NirBuilder::new(device.as_ptr(), stage, name);
+            let var = builder.variable(output, false, 4, slot, None);
+            let value = pectin_fixture_imm_vec4(&mut builder, x, y, z, w);
+            pectin_fixture_store_var(&mut builder, var, value, 0xf);
+            builder.shader()
         };
         Self {
             device,
