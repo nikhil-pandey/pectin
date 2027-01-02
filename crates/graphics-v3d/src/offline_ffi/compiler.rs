@@ -8,6 +8,24 @@ use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use std::boxed::Box;
 
+fn backend() -> Box<MaybeUninit<Offline>> {
+    let mut state = Box::<Offline>::new_uninit();
+    // SAFETY: The command log is exclusively owned and initialized in place.
+    unsafe { initialize(state.as_mut_ptr()) };
+    state
+}
+
+/// The compiler keeps the supplied backend in its process-global device.
+/// Each standalone workload initializes that device once, for the lifetime
+/// of the process, as with the original static mf_offline.
+pub fn offline_backend() -> (*const c_void, *mut c_void) {
+    let state = Box::leak(backend());
+    (
+        (&raw const mf_offline_ops).cast(),
+        state.as_mut_ptr().cast(),
+    )
+}
+
 pub struct OfflineDevice {
     device: NonNull<Device>,
     _backend: Box<MaybeUninit<Offline>>,
@@ -20,11 +38,10 @@ impl OfflineDevice {
     /// device, its backend or its buffers after dropping the owner.
     pub unsafe fn open(storage: *mut c_void) -> Option<Self> {
         let device = NonNull::new(storage.cast::<Device>())?;
-        let mut backend = Box::<Offline>::new_uninit();
+        let mut backend = backend();
         // SAFETY: The box is exclusive, initialized before dispatch and
         // remains stationary through device teardown.
         unsafe {
-            initialize(backend.as_mut_ptr());
             if !device_ffi::initialize(
                 device.as_ptr(),
                 &mf_offline_ops,

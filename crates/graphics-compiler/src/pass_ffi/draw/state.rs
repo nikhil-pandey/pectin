@@ -61,6 +61,40 @@ pub(super) struct Draw {
     pub(super) base_vertex: i32,
 }
 
+/// # Safety
+/// Supply a live matching pass, pipeline and texture for this one draw.
+#[cfg(native_pipeline_test)]
+pub(crate) unsafe fn texture_draw(
+    pass: *mut c_void,
+    pipeline: *mut c_void,
+    texture: crate::pass::Texture,
+    viewport: [f64; 6],
+    error: &mut [u8],
+) -> bool {
+    // SAFETY: mfcs.h borrows the descriptors only through the call.
+    unsafe extern "C" {
+        fn mfrp_draw(
+            pass: *mut c_void,
+            state: &State,
+            draw: &Draw,
+            error: *mut u8,
+            capacity: usize,
+        ) -> core::ffi::c_int;
+    }
+    // SAFETY: Both C records contain numbers, raw pointers and optional
+    // slots. Their zero state disables all unbound inputs and raster flags.
+    let (mut state, mut draw): (State, Draw) = unsafe { core::mem::zeroed() };
+    state.pipeline = pipeline;
+    state.viewport = viewport;
+    state.depth_compare = 7;
+    state.fs.textures[0].write(texture);
+    draw.primitive = 3;
+    draw.vertex_count = 3;
+    draw.instance_count = 1;
+    // SAFETY: The pass owns the draw and the caller retains the bindings.
+    unsafe { mfrp_draw(pass, &state, &draw, error.as_mut_ptr(), error.len()) != 0 }
+}
+
 #[repr(C)]
 pub(super) struct Inputs {
     pub(super) state: *const State,

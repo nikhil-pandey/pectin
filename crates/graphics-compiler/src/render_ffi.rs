@@ -78,6 +78,7 @@ extern "C" fn pectin_render_shader_blend(color: Color) -> Blend {
 }
 
 // SAFETY: Unique value-only implementation of the existing native blend-factor helper.
+#[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 extern "C" fn rp_target_blend_factor(format: u32, factor: u8) -> u8 {
     render::target_factor(format, factor)
@@ -304,7 +305,7 @@ fn integer_setting(name: &CStr) -> Option<i32> {
 }
 
 #[repr(C)]
-struct Descriptor {
+pub(crate) struct Descriptor {
     vs_bitcode: *const c_void,
     vs_size: usize,
     vs_name: *const c_char,
@@ -320,6 +321,29 @@ struct Descriptor {
     fs_config: u8,
     topology_class: u8,
     defer_translation: u8,
+}
+
+#[cfg(native_pipeline_test)]
+impl Descriptor {
+    pub(crate) fn target_fixture(
+        module: &[u8],
+        vertex: &CStr,
+        fragment: &CStr,
+        pixel_format: u32,
+        factors: [u8; 3],
+    ) -> Self {
+        // SAFETY: The descriptor stores raw pointers, numbers and a pair of
+        // optional linked arrays. Zero selects no links, constants or flags.
+        let mut descriptor: Self = unsafe { core::mem::zeroed() };
+        descriptor.vs_bitcode = module.as_ptr().cast();
+        descriptor.vs_size = module.len();
+        descriptor.vs_name = vertex.as_ptr();
+        descriptor.fs_bitcode = module.as_ptr().cast();
+        descriptor.fs_size = module.len();
+        descriptor.fs_name = fragment.as_ptr();
+        descriptor.state.set_blended_target(pixel_format, factors);
+        descriptor
+    }
 }
 
 /// # Safety

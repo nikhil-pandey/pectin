@@ -11,7 +11,7 @@ pub(crate) const TEX_2D_MS: u8 = 6;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-#[cfg_attr(test, derive(Default))]
+#[cfg_attr(any(test, native_pipeline_test), derive(Default))]
 pub struct Texture {
     pub(crate) handle: u32,
     pub(crate) va: u32,

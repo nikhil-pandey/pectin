@@ -918,6 +918,26 @@ pub(crate) struct PipelineState {
     pub(crate) layout: [VertexLayout; 31],
 }
 
+#[cfg(native_pipeline_test)]
+impl PipelineState {
+    pub(crate) fn set_blended_target(&mut self, pixel_format: u32, factors: [u8; 3]) {
+        let [src_rgb, dst_rgb, src_a] = factors;
+        self.color[0] = Color {
+            pixel_format,
+            blend: 1,
+            factors: Blend {
+                src_rgb,
+                dst_rgb,
+                src_a,
+                ..Blend::default()
+            },
+            write_mask: 15,
+        };
+        self.rasterization_enabled = 1;
+        self.sample_count = 1;
+    }
+}
+
 pub(crate) struct KeyStage<'a> {
     pub address: usize,
     pub size: usize,

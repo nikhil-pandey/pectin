@@ -5,8 +5,12 @@ The Rust compiler plans dispatches, prepares render passes and manages texture r
 diagnostic sinks. These operations share one translation unit and device. The production build links the
 adapter from `libair2nir.a`. Tests that inspect private state include the adapter directly. They used to
 include another copy in `graphics/compiler/mfcs.c` at `0666e381`. The independent shader references,
-capture hooks and private state queries stay under `PECTIN_COMPILER_COMPARISON`. Tests for the grid,
-address spaces and render targets use the production selection.
+capture hooks and comparison queries stay under `PECTIN_COMPILER_COMPARISON`.
+
+The [offline pipeline workloads](src/pipeline_test.rs) each start with a fresh device and one assembled
+AIR module. Their adapter uses `PECTIN_PIPELINE_TEST` to expose the private templates, scratch words and
+Mesa inline accessors while preserving the production compiler and queue paths. Rust checks the grid
+loads and dispatch results, inferred address spaces, vertex amplification and RG11B10Float drawing.
 
 [Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
 backend. A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the

@@ -15,6 +15,8 @@ mod compiler_ffi;
 mod nir_ffi;
 mod pass;
 mod pass_ffi;
+#[cfg(native_pipeline_test)]
+mod pipeline_test;
 mod render;
 mod render_ffi;
 mod resources;

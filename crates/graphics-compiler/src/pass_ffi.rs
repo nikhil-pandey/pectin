@@ -9,6 +9,8 @@ mod bounds;
 mod comparison;
 mod counters;
 mod draw;
+#[cfg(native_pipeline_test)]
+pub(crate) use draw::state::texture_draw;
 mod finish;
 #[cfg(native_open_passes)]
 mod open_passes;

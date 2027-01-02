@@ -20,7 +20,7 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-pub(super) struct Bindings {
+pub(crate) struct Bindings {
     buffers: [MaybeUninit<Descriptor>; BUFFERS],
     pub(super) textures: [MaybeUninit<Texture>; SLOTS],
     pub(super) samplers: [MaybeUninit<Sampler>; SLOTS],
@@ -40,6 +40,19 @@ const _: () = {
 };
 
 impl Bindings {
+    #[cfg(native_pipeline_test)]
+    pub(crate) fn output(handle: u32, va: u32, size: u32) -> Self {
+        // SAFETY: The C descriptor contains only raw pointers, numbers and
+        // optional slots. Zero initializes all slots to unbound values.
+        let mut bindings: Self = unsafe { core::mem::zeroed() };
+        // SAFETY: A zeroed buffer record contains only integers and nulls.
+        let buffer = unsafe { bindings.buffers[0].assume_init_mut() };
+        buffer.handle = handle;
+        buffer.va = va;
+        buffer.size = size;
+        bindings
+    }
+
     /// # Safety
     /// The pipeline declares exactly the initialized imageblock and
     /// threadgroup inputs. Each active slot has an AIR minimum length.

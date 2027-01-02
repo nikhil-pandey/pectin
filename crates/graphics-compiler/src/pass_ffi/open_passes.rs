@@ -14,7 +14,7 @@ struct OpenPass(NonNull<c_void>);
 // SAFETY: compiler_abi.c supplies its private globals and the public Metal
 // calls from mfcs.h. Only the main thread of this fixture accesses them.
 unsafe extern "C" {
-    fn pectin_open_pass_device() -> *mut c_void;
+    fn pectin_fixture_device() -> *mut c_void;
     fn pectin_open_pass_pools() -> *const Pools;
     fn mfrp_pass_begin(desc: &Descriptor, error: &mut Message, capacity: usize) -> *mut c_void;
     fn mfrp_pass_end(
@@ -96,7 +96,7 @@ impl Fixture {
 extern "C" fn run() -> c_int {
     // SAFETY: The private storage has no prior users. All native calls finish
     // before the color buffer and then the offline device drop at exit.
-    let device = unsafe { OfflineDevice::open(pectin_open_pass_device()) }.expect("offline device");
+    let device = unsafe { OfflineDevice::open(pectin_fixture_device()) }.expect("offline device");
     // SAFETY: Publish readiness after initialization. The result is either
     // the stable pool array or null for WindowServer, which this test rejects.
     let pools = NonNull::new(unsafe { pectin_open_pass_pools() }.cast_mut())
@@ -105,7 +105,7 @@ extern "C" fn run() -> c_int {
     let (handle, offset) = color.binding();
     Fixture {
         pools,
-        desc: Descriptor::pool_fixture(handle, offset),
+        desc: Descriptor::color_fixture(handle, offset, 80, 16, 64, 1),
         error: [0; 256],
     }
     .run();

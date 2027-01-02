@@ -2,7 +2,7 @@
 //! Rust updates the retained draw tables with the BO and offset of a newly
 //! mapped upload before the next binding can reuse the arena.
 
-mod state;
+pub(super) mod state;
 
 use super::{
     BUFFERS, Buffer, Textures, VertexLayout, VertexSlots, bind_vertices, bindings,

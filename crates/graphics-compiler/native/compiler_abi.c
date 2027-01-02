@@ -2553,19 +2553,132 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#ifdef PECTIN_OPEN_PASSES_TEST
+#if defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
-pectin_open_pass_device(void)
+pectin_fixture_device(void)
 {
    return &g_dev;
 }
+#endif
 
+#ifdef PECTIN_OPEN_PASSES_TEST
 struct mf_job_pool *const *
 pectin_open_pass_pools(void)
 {
    g_ok = true;
    return rp_window_server() ? NULL : g_rp_pools;
+}
+#endif
+
+#ifdef PECTIN_PIPELINE_TEST
+/* Access to private compiler storage and Mesa's inline NIR operations.
+ * Keep the same production shader compilation and queue hooks. */
+_Static_assert(MFCS_PARAM_UBO == 31 && PARAM_GRID == 0, "grid parameter layout");
+_Static_assert(MF_FORMAT_RG11B10F == 22 && MF_FORMAT_RGBA16F == 3, "blend formats");
+_Static_assert(sizeof(struct shader_scan) == 32 && offsetof(struct shader_scan, shader) == 0 &&
+               offsetof(struct shader_scan, function) == 8 && offsetof(struct shader_scan, block) == 16 &&
+               offsetof(struct shader_scan, instruction) == 24, "read-only NIR cursor");
+_Static_assert(sizeof(nir_scalar) == 16 && offsetof(nir_scalar, def) == 0 &&
+               offsetof(nir_scalar, comp) == 8 && sizeof(((nir_scalar *)0)->comp) == 4, "NIR scalar");
+
+nir_shader *
+pectin_fixture_compute_template(const struct mfcs_pipeline *pipeline)
+{
+   return pipeline->tmpl;
+}
+
+nir_shader *
+pectin_fixture_clone_vertex(const struct mfrp_pipeline *pipeline)
+{
+   return rp_clone_template(&pipeline->vs);
+}
+
+const uint32_t *
+pectin_fixture_grid(void)
+{
+   return (const uint32_t *)((const uint8_t *)g_scratch->map + PARAM_GRID);
+}
+
+/* Return the tags of pipeline_test::nir::Kind in shader order. */
+uint8_t
+pectin_fixture_next(struct shader_scan *scan, const nir_intrinsic_instr **out)
+{
+   do {
+      nir_instr *instr;
+      while ((instr = scan_next_instruction(scan))) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         *out = nir_instr_as_intrinsic(instr);
+         switch ((*out)->intrinsic) {
+         case nir_intrinsic_load_ubo: return 1;
+         case nir_intrinsic_store_ssbo: return 2;
+         case nir_intrinsic_store_shared: return 3;
+         case nir_intrinsic_store_deref: return 4;
+         default: break;
+         }
+      }
+   } while (scan_next_function(scan));
+   return 0;
+}
+
+bool
+pectin_fixture_ubo_index(const nir_intrinsic_instr *in, uint64_t *index)
+{
+   if (!nir_src_is_const(in->src[0]))
+      return false;
+   *index = nir_src_as_uint(in->src[0]);
+   return true;
+}
+
+unsigned
+pectin_fixture_components(const nir_intrinsic_instr *in)
+{
+   return in->src[0].ssa->num_components;
+}
+
+nir_scalar
+pectin_fixture_resolve(const nir_intrinsic_instr *in, unsigned src, unsigned channel)
+{
+   return nir_scalar_resolved(in->src[src].ssa, channel);
+}
+
+bool
+pectin_fixture_u2u16(nir_scalar scalar)
+{
+   return nir_scalar_is_alu(scalar) && nir_scalar_alu_op(scalar) == nir_op_u2u16;
+}
+
+nir_scalar
+pectin_fixture_alu_input(nir_scalar scalar)
+{
+   return nir_scalar_chase_alu_src(scalar, 0);
+}
+
+bool
+pectin_fixture_load(nir_scalar scalar, uint64_t *index, uint64_t *offset)
+{
+   if (!nir_scalar_is_intrinsic(scalar) || nir_scalar_intrinsic_op(scalar) != nir_intrinsic_load_ubo)
+      return false;
+   const nir_intrinsic_instr *load = nir_def_as_intrinsic(scalar.def);
+   *index = nir_src_as_uint(load->src[0]);
+   *offset = nir_src_as_uint(load->src[1]);
+   return true;
+}
+
+bool
+pectin_fixture_position(const nir_intrinsic_instr *in)
+{
+   return nir_intrinsic_get_var(in, 0)->data.location == VARYING_SLOT_POS;
+}
+
+bool
+pectin_fixture_constant(nir_scalar scalar, double *value)
+{
+   if (!nir_scalar_is_const(scalar))
+      return false;
+   *value = nir_scalar_as_float(scalar);
+   return true;
 }
 #endif
 

@@ -5,6 +5,8 @@
 )]
 
 mod bindings;
+#[cfg(native_pipeline_test)]
+pub(crate) use bindings::Bindings;
 mod cache;
 #[cfg(feature = "comparison")]
 mod comparison;
