@@ -37,7 +37,10 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = KEYSTORE_SRCS + ["src/journal/tests.rs"],
+    srcs = KEYSTORE_SRCS + [
+        "src/identity/tests.rs",
+        "src/journal/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
@@ -58,9 +61,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:keystore_identity_cpp",
-        "//tests/drivers:keystore_identity_rust",
-        "//tests/drivers:nvstore_cpp",
         "//tests/drivers:nvstore_rust",
     ],
 )

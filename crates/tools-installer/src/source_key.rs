@@ -521,6 +521,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-iokit/src/mmio/tests.rs",
     "crates/kernel-iokit/src/segment/tests.rs",
     "crates/kernel-iokit/src/storage/tests.rs",
+    "crates/kernel-keystore/src/identity/tests.rs",
     "crates/kernel-keystore/src/journal/tests.rs",
     "crates/kernel-runtime/src/tests.rs",
     "crates/platform-bcm2712/src/identity/tests.rs",

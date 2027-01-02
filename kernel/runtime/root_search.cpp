@@ -1,7 +1,7 @@
 #include "../translation/kept_sites.h"
 #include "addon_slot.h"
 #include "aes_accel.hpp"
-#include "keystore_identity.hpp"
+#include "../../crates/kernel-keystore/native/identity.hpp"
 #include "boot_device.hpp"
 #include "cam_rp1_csi.hpp"
 #include "display_bcm2712.hpp"

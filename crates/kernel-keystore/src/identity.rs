@@ -1,8 +1,12 @@
-//! Board identity, metadata check and UID0 derivation from kernel/runtime/keystore_identity.hpp.
+//! Board identity, metadata check and UID0 derivation from kernel/runtime/keystore_identity.hpp at f64185cc.
 #![forbid(unsafe_code)]
 
 use crate::erase;
 use crate::sha256::Sha256;
+use core::mem::MaybeUninit;
+
+#[cfg(test)]
+mod tests;
 
 const IDENTITY_TAG: &[u8] = b"pectin-nv-identity-v1";
 const KEY_CHECK_TAG: &[u8] = b"pectin-nv-keycheck-v1";
@@ -12,6 +16,7 @@ const BOARD_IDENTITY: u8 = 1;
 const BOARD_OTP: u8 = 2;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct HardwareInputs {
     pub has_mac: bool,
     pub mac: [u8; 6],
@@ -22,14 +27,19 @@ pub struct HardwareInputs {
     pub otp_key: [u8; 32],
 }
 
+// Keep the two padding ranges explicit. The original fixture compares
+// the complete 92-byte output, including the bytes cleared around fields.
 #[repr(C)]
+#[cfg_attr(test, derive(PartialEq))]
 pub struct BoardKeys {
     pub source: u8,
+    before_revision: [u8; 3],
     pub board_rev: u32,
     pub has_serial: bool,
     pub identity: [u8; 32],
     pub key_check: [u8; 16],
     pub uid_key: [u8; 32],
+    trailing: [u8; 3],
 }
 
 fn all_zero(bytes: &[u8]) -> bool {
@@ -46,12 +56,17 @@ fn copy_field(destination: &mut [u8], source: &[u8]) {
     }
 }
 
-/// The native adapter has already cleared the output, including its padding.
-pub fn derive_keys(input: &HardwareInputs, out: &mut BoardKeys) -> bool {
+/// Initialize the complete cache before checking the inputs, including on
+/// failure. Return a borrow so the caller never needs a second key copy.
+pub fn derive_keys<'out>(
+    input: &HardwareInputs,
+    storage: &'out mut MaybeUninit<BoardKeys>,
+) -> (bool, &'out BoardKeys) {
+    let out = erase::initialize_keys(storage);
     let mac_ok = input.has_mac && !all_zero(&input.mac);
     let serial_ok = input.has_serial && input.serial != 0;
     if !mac_ok && !serial_ok {
-        return false;
+        return (false, out);
     }
 
     let mut id_input = [0; 18];
@@ -94,5 +109,5 @@ pub fn derive_keys(input: &HardwareInputs, out: &mut BoardKeys) -> bool {
 
     erase::bytes(&mut check);
     erase::bytes(&mut id_input);
-    true
+    (true, out)
 }

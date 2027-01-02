@@ -6,6 +6,7 @@
 
 use core::{mem, ptr};
 
+use crate::identity::BoardKeys;
 use crate::sha256::Sha256;
 
 /// # Safety
@@ -33,4 +34,14 @@ pub fn schedule(words: &mut [u32; 64]) {
 pub fn state(state: &mut Sha256) {
     // SAFETY: The C-compatible state contains only integers, arrays and padding.
     unsafe { wipe(state) }
+}
+
+pub fn initialize_keys(storage: &mut mem::MaybeUninit<BoardKeys>) -> &mut BoardKeys {
+    // SAFETY: BoardKeys contains only integer fields, byte arrays and a
+    // boolean. The volatile stores initialize every byte without reading
+    // the previous contents. All-zero represents unavailable with no serial.
+    unsafe {
+        wipe(storage);
+        storage.assume_init_mut()
+    }
 }

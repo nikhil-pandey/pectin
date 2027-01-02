@@ -20,7 +20,6 @@ exports_files(
         "kernel/interfaces/bindings.py",
         "kernel/runtime/darwin_abi.hpp",
         "kernel/runtime/keystore_identity.cpp",
-        "kernel/runtime/keystore_identity.hpp",
         "kernel/runtime/nvstore_ean.cpp",
         "kernel/runtime/root_search.cpp",
         "kernel/runtime/vma2_kpi.hpp",
@@ -31,12 +30,6 @@ exports_files(
         "platform/bcm2712/rp1_targets.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
-)
-
-exports_files(
-    [
-    ],
-    visibility = ["//tests/drivers:__pkg__", "//tests/wifi:__pkg__"],
 )
 
 exports_files(
@@ -66,7 +59,6 @@ filegroup(
         "drivers/storage/nvme/nvme_bcm2712.hpp",
         "drivers/storage/raw_disk.hpp",
         "drivers/storage/sdhci/sdhci_bcm2712.hpp",
-        "kernel/runtime/keystore_identity.hpp",
         "kernel/runtime/nvstore_ean.hpp",
         "platform/bcm2712/vc_mailbox.hpp",
         "//crates/kernel-keystore:native/identity.hpp",

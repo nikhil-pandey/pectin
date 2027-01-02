@@ -1,6 +1,5 @@
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 # The host workloads need the release's slot constants, never its kernel
@@ -111,47 +110,41 @@ sh_test(
     visibility = ["//crates/kernel-runtime:__pkg__"],
 )
 
-[
-    cc_binary(
-        name = "nvstore_host_" + implementation,
-        testonly = True,
-        srcs = [
-            "nvstore_host_test.cpp",
-            "//:kernel/runtime/keystore_identity.cpp",
-            "//:kernel/runtime/nvstore_ean.cpp",
-            "//:nvstore_headers",
-            "//crates/kernel-iokit:native/dma.hpp",
-            "//crates/platform-rp1:native/registers.hpp",
-        ] + _KPI_HEADERS + headers,
-        copts = _STORAGE_COPTS,
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        target_compatible_with = _APPLE_SILICON,
-        deps = ["//crates/kernel-iokit"] + (["//crates/kernel-keystore"] if implementation == "rust" else []),
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/kernel-keystore:native/nvstore.hpp"]),
-    ]
-]
+cc_binary(
+    name = "nvstore_host_rust",
+    testonly = True,
+    srcs = [
+        "nvstore_host_test.cpp",
+        "//:kernel/runtime/keystore_identity.cpp",
+        "//:kernel/runtime/nvstore_ean.cpp",
+        "//:nvstore_headers",
+        "//crates/kernel-iokit:native/dma.hpp",
+        "//crates/kernel-keystore:native/nvstore.hpp",
+        "//crates/platform-rp1:native/registers.hpp",
+    ] + _KPI_HEADERS,
+    copts = _STORAGE_COPTS,
+    target_compatible_with = _APPLE_SILICON,
+    deps = [
+        "//crates/kernel-iokit",
+        "//crates/kernel-keystore",
+    ],
+)
 
-[
-    sh_test(
-        name = "nvstore_" + implementation,
-        size = "small",
-        srcs = ["run_nvstore_tests.sh"],
-        args = [
-            "--binary",
-            "$(rootpath :nvstore_host_" + implementation + ")",
-        ],
-        data = [
-            "gpt_fixture.py",
-            ":nvstore_host_" + implementation,
-        ],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/kernel-keystore:__pkg__"],
-    )
-    for implementation in ["cpp", "rust"]
-]
+sh_test(
+    name = "nvstore_rust",
+    size = "small",
+    srcs = ["run_nvstore_tests.sh"],
+    args = [
+        "--binary",
+        "$(rootpath :nvstore_host_rust)",
+    ],
+    data = [
+        "gpt_fixture.py",
+        ":nvstore_host_rust",
+    ],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/kernel-keystore:__pkg__"],
+)
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
@@ -202,28 +195,3 @@ cc_binary(
         "//crates/platform-rp1",
     ],
 )
-
-[
-    cc_test(
-        name = "keystore_identity_" + implementation,
-        size = "small",
-        srcs = [
-            "keystore_identity_test.cpp",
-            "//:kernel/runtime/keystore_identity.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Ikernel/runtime",
-            "-Wconversion",
-            "-Wsign-conversion",
-        ],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/kernel-keystore:__pkg__"],
-        deps = ["//crates/kernel-keystore"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/kernel-keystore:native/identity.hpp"]),
-    ]
-]

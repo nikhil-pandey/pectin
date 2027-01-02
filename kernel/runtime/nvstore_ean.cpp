@@ -17,10 +17,8 @@
  */
 
 #include "nvstore_ean.hpp"
-#include "keystore_identity.hpp"
-#ifndef PECTIN_CPP_REFERENCE
+#include "../../crates/kernel-keystore/native/identity.hpp"
 #include "../../crates/kernel-keystore/native/nvstore.hpp"
-#endif
 
 #include "boot_device.hpp"
 #include "platform.hpp"
@@ -62,15 +60,6 @@ inline constexpr uint64_t kEntryWaitUs = 30ULL * 1000000ULL;
 inline constexpr uint32_t kDefaultStoreWaitSec = 45u;
 inline constexpr uint32_t kPollMs = 20u;
 
-#ifdef PECTIN_CPP_REFERENCE
-/* GPT partition type of the keystore partition, F89ABB7A-0FAE-4FDF-8BE8-25943763B01B, in on-disk
- * (mixed-endian) byte order. */
-inline constexpr uint8_t kNvTypeGuid[16] = {0x7au, 0xbbu, 0x9au, 0xf8u, 0xaeu, 0x0fu, 0xdfu, 0x4fu,
-                                            0x8bu, 0xe8u, 0x25u, 0x94u, 0x37u, 0x63u, 0xb0u, 0x1bu};
-/* Apple APFS partition type, in GPT byte order. */
-inline constexpr uint8_t kApfsTypeGuid[16] = {0xefu, 0x57u, 0x34u, 0x7cu, 0x00u, 0x00u, 0xaau, 0x11u,
-                                              0xaau, 0x11u, 0x00u, 0x30u, 0x65u, 0x43u, 0xecu, 0xacu};
-#endif
 inline constexpr auto &kMagic = pectin::keystore::kStoreMagic;
 
 struct MetaEntry {
@@ -114,7 +103,6 @@ struct ImageSet {
     Image img[kMaxImages];
 };
 
-#ifndef PECTIN_CPP_REFERENCE
 // kernel-keystore/src/ffi.rs checks these layouts on the Rust side.
 static_assert(kPageSize == 4096 && kSlotPages == 36 && kSlotCount == 6 && kMinPartPages == 218);
 static_assert(kMaxImages == 8 && kFormatVersion == 1 && sizeof(kMagic) == 8);
@@ -133,7 +121,6 @@ static_assert(offsetof(MetaPage, image_count) == 32 && offsetof(MetaPage, flags)
 static_assert(offsetof(MetaPage, key_check) == 40 && offsetof(MetaPage, reserved0) == 56);
 static_assert(offsetof(MetaPage, entries) == 72 && offsetof(MetaPage, reserved1) == 328);
 static_assert(offsetof(MetaPage, crc) == 4092);
-#endif
 
 enum class Mode : uint32_t { Undecided = 0, Persistent = 1, Volatile = 2 };
 
@@ -169,16 +156,7 @@ bool g_probe_started = false;
 /* Small helpers: CRC32 (IEEE 802.3, as used by GPT) and byte comparisons.                   */
 
 uint32_t crc32_update(uint32_t crc, const uint8_t *p, size_t len) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    crc = ~crc;
-    for (size_t i = 0; i < len; ++i) {
-        crc ^= p[i];
-        for (uint32_t b = 0; b < 8u; ++b) crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    }
-    return ~crc;
-#else
     return pectin_keystore_crc32(crc, p, len);
-#endif
 }
 inline uint32_t crc32(const void *p, size_t len) noexcept {
     return crc32_update(0u, static_cast<const uint8_t *>(p), len);
@@ -199,16 +177,6 @@ inline bool all_zero(const void *a, size_t len) noexcept {
     }
     return true;
 }
-
-#ifdef PECTIN_CPP_REFERENCE
-inline uint32_t rd32(const uint8_t *p) noexcept {
-    return static_cast<uint32_t>(p[0]) | (static_cast<uint32_t>(p[1]) << 8) | (static_cast<uint32_t>(p[2]) << 16) |
-           (static_cast<uint32_t>(p[3]) << 24);
-}
-inline uint64_t rd64(const uint8_t *p) noexcept {
-    return static_cast<uint64_t>(rd32(p)) | (static_cast<uint64_t>(rd32(p + 4)) << 32);
-}
-#endif
 
 /* Four-character EAN keys ('xrtC') for log lines. */
 struct KeyName {
@@ -271,14 +239,7 @@ void free_images(ImageSet &set) noexcept {
 inline void copy_set(ImageSet &dst, const ImageSet &src) noexcept { mem_copy(&dst, &src, sizeof(ImageSet)); }
 
 int find_image(const ImageSet &set, uint32_t key) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    for (uint32_t i = 0; i < set.count; ++i) {
-        if (set.img[i].key == key) return static_cast<int>(i);
-    }
-    return -1;
-#else
     return pectin_keystore_find_image(set.img, set.count, key);
-#endif
 }
 
 /* ---------------------------------------------------------------------------------------- */
@@ -298,61 +259,12 @@ inline uint32_t slot_first_page(uint32_t slot) noexcept { return kMetaPages + sl
 
 void build_meta(MetaPage &m, uint64_t generation, const ImageSet &set) noexcept {
     mem_zero(&m, sizeof(m));
-#ifdef PECTIN_CPP_REFERENCE
-    mem_copy(m.magic, kMagic, sizeof(kMagic));
-    m.version = kFormatVersion;
-    m.page_size = kPageSize;
-    m.generation = generation;
-    m.slot_pages = kSlotPages;
-    m.slot_count = kSlotCount;
-    m.image_count = set.count;
-    mem_copy(m.key_check, g_st.key_check, sizeof(m.key_check));
-    for (uint32_t i = 0; i < set.count; ++i) {
-        m.entries[i].key = set.img[i].key;
-        m.entries[i].slot = set.img[i].slot;
-        m.entries[i].length = set.img[i].length;
-        m.entries[i].update_count = set.img[i].update_count;
-        m.entries[i].data_crc = set.img[i].data_crc;
-    }
-    m.crc = crc32(&m, sizeof(m) - sizeof(uint32_t));
-#else
     mem_copy(m.key_check, g_st.key_check, sizeof(m.key_check));
     pectin_keystore_build_meta(&m, kMagic, generation, set.img, set.count);
-#endif
 }
-
-#ifdef PECTIN_CPP_REFERENCE
-uint32_t slot_mask(const ImageSet &set) noexcept {
-    uint32_t mask = 0u;
-    for (uint32_t i = 0; i < set.count; ++i) mask |= 1u << set.img[i].slot;
-    return mask;
-}
-#endif
 
 bool meta_valid(const MetaPage &m) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (!bytes_equal(m.magic, kMagic, sizeof(kMagic)) || m.version != kFormatVersion || m.page_size != kPageSize ||
-        m.slot_pages != kSlotPages || m.slot_count != kSlotCount || m.image_count > kMaxImages ||
-        m.generation == 0u) {
-        return false;
-    }
-    if (crc32(&m, sizeof(m) - sizeof(uint32_t)) != m.crc) return false;
-    uint32_t slots = 0u;
-    for (uint32_t i = 0; i < m.image_count; ++i) {
-        const MetaEntry &e = m.entries[i];
-        if (e.slot >= kSlotCount || (slots & (1u << e.slot)) || e.length == 0u || e.length > kImageMaxBytes ||
-            (e.length % kPageSize) != 0u) {
-            return false;
-        }
-        slots |= 1u << e.slot;
-        for (uint32_t j = 0; j < i; ++j) {
-            if (m.entries[j].key == e.key) return false;
-        }
-    }
-    return true;
-#else
     return pectin_keystore_meta_valid(&m, kMagic);
-#endif
 }
 
 /* Persistent-mode commit of a complete new image set. `new_data_index` >= 0 names the image whose
@@ -374,17 +286,9 @@ IOReturn commit_locked(const ImageSet &next, int new_data_index) noexcept {
 
     auto *meta = static_cast<MetaPage *>(kpi_IOMallocData(sizeof(MetaPage)));
     if (!meta) return kIOReturnNoMemory;
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t target = (g_st.page_gen[0] <= g_st.page_gen[1]) ? 0u : 1u;
-    /* Generations only ever grow, also across copies that were found corrupt. */
-    uint64_t newest = g_st.page_gen[0] > g_st.page_gen[1] ? g_st.page_gen[0] : g_st.page_gen[1];
-    if (g_st.gen_floor > newest) newest = g_st.gen_floor;
-    const uint64_t generation = newest + 1u;
-#else
     const auto plan = pectin_keystore_commit(next.img, next.count, g_st.page_gen, g_st.gen_floor);
     const uint32_t target = plan.target;
     const uint64_t generation = plan.generation;
-#endif
     build_meta(*meta, generation, next);
     const bool ok = write_pages(target, 1u, meta) && g_st.disk.sync(g_st.disk);
     kpi_IOFreeData(meta, sizeof(MetaPage));
@@ -396,11 +300,7 @@ IOReturn commit_locked(const ImageSet &next, int new_data_index) noexcept {
     }
     g_st.page_gen[target] = generation;
     g_st.gen_floor = generation;
-#ifdef PECTIN_CPP_REFERENCE
-    g_st.page_slots[target] = slot_mask(next);
-#else
     g_st.page_slots[target] = plan.slots;
-#endif
     g_st.bound = true;
     return kIOReturnSuccess;
 }
@@ -457,12 +357,6 @@ const char *open_store_locked(bool &persistent) noexcept {
         for (uint32_t c = 0; c < 2u; ++c) {
             valid[c] = meta_valid(meta[c]);
             g_st.page_gen[c] = valid[c] ? meta[c].generation : 0u;
-#ifdef PECTIN_CPP_REFERENCE
-            g_st.page_slots[c] = 0u;
-            if (!valid[c]) continue;
-            if (meta[c].generation > g_st.gen_floor) g_st.gen_floor = meta[c].generation;
-            for (uint32_t i = 0; i < meta[c].image_count; ++i) g_st.page_slots[c] |= 1u << meta[c].entries[i].slot;
-#endif
         }
     }
     int used = -1;
@@ -482,19 +376,6 @@ const char *open_store_locked(bool &persistent) noexcept {
                      meta[c].generation);
             }
         };
-#ifdef PECTIN_CPP_REFERENCE
-        uint32_t order[2] = {0u, 1u};
-        if (g_st.page_gen[1] > g_st.page_gen[0]) {
-            order[0] = 1u;
-            order[1] = 0u;
-        }
-        for (uint32_t pass = 0; pass < 2u && used < 0 && !why; ++pass) {
-            const bool partial = (pass == 1u);
-            for (uint32_t k = 0; k < 2u && used < 0 && !why; ++k) {
-                try_copy(order[k], partial);
-            }
-        }
-#else
         const auto plan = pectin_keystore_recovery(meta, g_st.page_gen, g_st.gen_floor);
         g_st.gen_floor = plan.floor;
         g_st.page_slots[0] = plan.slots[0];
@@ -507,15 +388,9 @@ const char *open_store_locked(bool &persistent) noexcept {
                 break;
             }
         }
-#endif
     }
     if (!why && used >= 0) {
         const MetaPage &m = meta[used];
-#ifdef PECTIN_CPP_REFERENCE
-        /* The next commit overwrites the copy that was not used, never the one in use. */
-        const uint32_t other = static_cast<uint32_t>(used) ^ 1u;
-        if (g_st.page_gen[other] > g_st.page_gen[used]) g_st.page_gen[other] = 0u;
-#endif
         g_st.bound = !all_zero(m.key_check, sizeof(m.key_check));
         if (g_st.bound && !bytes_equal(m.key_check, g_st.key_check, sizeof(g_st.key_check))) {
             free_images(g_st.images);
@@ -689,94 +564,19 @@ const char *resolve_root_disk(StartupDisk &ref, uint8_t (&uuid)[16]) noexcept {
 const char *find_store_partition(const StartupDisk &ref, const uint8_t (&root_uuid)[16],
                                  uint64_t &nv_first, uint64_t &nv_last) noexcept {
     const uint32_t bs = ref.block_size;
-#ifdef PECTIN_CPP_REFERENCE
-    if ((bs != 512u && bs != kPageSize) || ref.total_blocks < 3u) return "unsupported startup disk geometry";
-#else
     if (!pectin_keystore_geometry(bs, ref.total_blocks)) return "unsupported startup disk geometry";
-#endif
     auto *hdr = static_cast<uint8_t *>(kpi_IOMallocData(bs));
     if (!hdr) return "out of memory reading startup GPT";
     const char *failure = "startup disk GPT is unreadable or invalid";
     uint8_t *ents = nullptr;
     size_t ents_alloc = 0u;
     do {
-#ifdef PECTIN_CPP_REFERENCE
-        if (!ref.read(ref, 1u, 1u, hdr) || !bytes_equal(hdr, "EFI PART", 8u)) break;
-        const uint32_t hsize = rd32(hdr + 12);
-        if (hsize < 92u || hsize > bs) break;
-        const uint32_t hcrc = rd32(hdr + 16);
-        mem_zero(hdr + 16u, 4u);
-        if (crc32(hdr, hsize) != hcrc || rd64(hdr + 24u) != 1u) break;
-        const uint64_t usable_first = rd64(hdr + 40u);
-        const uint64_t usable_last = rd64(hdr + 48u);
-        const uint64_t ent_lba = rd64(hdr + 72u);
-        const uint32_t nents = rd32(hdr + 80u);
-        const uint32_t esize = rd32(hdr + 84u);
-        if (nents == 0u || nents > 1024u || esize < 128u || esize > 1024u || (esize % 8u) != 0u) break;
-        const size_t ents_bytes = static_cast<size_t>(nents) * esize;
-        const uint32_t eblks = static_cast<uint32_t>((ents_bytes + bs - 1u) / bs);
-        if (usable_last < usable_first || usable_last >= ref.total_blocks - 1u ||
-            ent_lba < 2u || ent_lba >= usable_first || eblks > usable_first - ent_lba) break;
-        ents_alloc = static_cast<size_t>(eblks) * bs;
-        ents = static_cast<uint8_t *>(kpi_IOMallocData(ents_alloc));
-        if (!ents || !ref.read(ref, ent_lba, eblks, ents) ||
-            crc32(ents, ents_bytes) != rd32(hdr + 88u)) break;
-
-        const uint8_t *root = nullptr;
-        const uint8_t *nv = nullptr;
-        failure = nullptr;
-        for (uint32_t i = 0; i < nents; ++i) {
-            const uint8_t *e = ents + static_cast<size_t>(i) * esize;
-            if (all_zero(e, 16u)) continue;
-            const uint64_t first = rd64(e + 32u);
-            const uint64_t last = rd64(e + 40u);
-            if (first < usable_first || last < first || last > usable_last) {
-                failure = "startup GPT contains an invalid partition extent";
-                break;
-            }
-            if (bytes_equal(e + 16u, root_uuid, sizeof(root_uuid))) {
-                if (root || !bytes_equal(e, kApfsTypeGuid, 16u)) {
-                    failure = "startup media UUID does not identify a unique APFS GPT entry";
-                    break;
-                }
-                root = e;
-            }
-            if (bytes_equal(e, kNvTypeGuid, 16u)) {
-                if (nv || all_zero(e + 16u, 16u)) {
-                    failure = "startup GPT does not contain a unique valid keystore partition";
-                    break;
-                }
-                nv = e;
-                nv_first = first;
-                nv_last = last;
-            }
-        }
-        if (failure) break;
-        if (!root || !nv) {
-            failure = !root ? "startup media UUID is missing from its GPT" : "startup disk has no keystore partition";
-            break;
-        }
-        const uint32_t bpp = kPageSize / bs;
-        if (nv_first % bpp != 0u || (nv_last - nv_first + 1u) / bpp < kMinPartPages) {
-            failure = "keystore partition is misaligned or too small";
-            break;
-        }
-        for (uint32_t i = 0; i < nents; ++i) {
-            const uint8_t *e = ents + static_cast<size_t>(i) * esize;
-            if (e == nv || all_zero(e, 16u)) continue;
-            if (bytes_equal(e + 16u, nv + 16u, 16u) || (rd64(e + 32u) <= nv_last && rd64(e + 40u) >= nv_first)) {
-                failure = "keystore GPT entry overlaps another partition or shares its UUID";
-                break;
-            }
-        }
-#else
         GptTable table;
         if (!ref.read(ref, 1u, 1u, hdr) || !pectin_keystore_gpt_header(hdr, bs, ref.total_blocks, &table)) break;
         ents_alloc = static_cast<size_t>(table.blocks) * bs;
         ents = static_cast<uint8_t *>(kpi_IOMallocData(ents_alloc));
         if (!ents || !ref.read(ref, table.lba, table.blocks, ents)) break;
         failure = pectin_keystore_gpt_partition(&table, ents, bs, root_uuid, &nv_first, &nv_last);
-#endif
     } while (false);
     if (ents) kpi_IOFreeData(ents, ents_alloc);
     kpi_IOFreeData(hdr, bs);
@@ -922,37 +722,18 @@ bool register_ean_service() noexcept {
 /* EAN operations (all under the store lock).                                                 */
 
 IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *md, uint32_t len) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (len == 0u || (len % kPageSize) != 0u) return kIOReturnBadArgument;
-    if (len > kImageMaxBytes) {
-#else
     const auto plan = pectin_keystore_plan_write(g_st.images.img, g_st.images.count, key, len,
                                                  g_st.page_slots[0] | g_st.page_slots[1]);
     if (plan.status == WriteStatus::BadLength) return kIOReturnBadArgument;
     if (plan.status == WriteStatus::TooLarge) {
-#endif
         klog("[pectin:nv] eanWrite '%s' %u bytes exceeds the %u byte slot\n", KeyName(key).s, len, kImageMaxBytes);
         return kIOReturnNoResources;
     }
     ImageSet next; /* shallow copy: data pointers are shared until commit */
     copy_set(next, g_st.images);
-#ifdef PECTIN_CPP_REFERENCE
-    const int idx = find_image(next, key);
-    if (idx < 0 && next.count >= kMaxImages) return kIOReturnNoResources;
-    const uint32_t busy = g_st.page_slots[0] | g_st.page_slots[1] | slot_mask(g_st.images);
-    uint32_t slot = kSlotCount;
-    for (uint32_t s = 0; s < kSlotCount; ++s) {
-        if (!(busy & (1u << s))) {
-            slot = s;
-            break;
-        }
-    }
-    if (slot == kSlotCount) return kIOReturnNoResources;
-#else
     if (plan.status == WriteStatus::NoSpace) return kIOReturnNoResources;
     const uint32_t slot = plan.slot;
     const int idx = plan.position < next.count ? static_cast<int>(plan.position) : -1;
-#endif
     auto *data = static_cast<uint8_t *>(kpi_IOMallocData(len));
     if (!data) return kIOReturnNoMemory;
     if (src) {
@@ -961,14 +742,9 @@ IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *
         kpi_IOFreeData(data, len);
         return kIOReturnBadArgument;
     }
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t pos = idx >= 0 ? static_cast<uint32_t>(idx) : next.count++;
-    const uint32_t updates = idx >= 0 ? next.img[pos].update_count + 1u : 1u;
-#else
     const uint32_t pos = plan.position;
     if (idx < 0) ++next.count;
     const uint32_t updates = plan.updates;
-#endif
     Image &im = next.img[pos];
     im.key = key;
     im.slot = slot;
@@ -987,26 +763,14 @@ IOReturn ean_write_locked(uint32_t key, const uint8_t *src, IOMemoryDescriptor *
 }
 
 IOReturn ean_read_locked(uint32_t key, uint8_t *dst, IOMemoryDescriptor *md, uint32_t len) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (len == 0u || (len % kPageSize) != 0u) return kIOReturnBadArgument;
-    const int idx = find_image(g_st.images, key);
-    if (idx < 0) return kIOReturnNotFound;
-    const Image &im = g_st.images.img[idx];
-    const uint32_t n = len < im.length ? len : im.length;
-#else
     const auto plan = pectin_keystore_plan_read(g_st.images.img, g_st.images.count, key, len, dst != nullptr);
     if (plan.status == ReadStatus::BadLength) return kIOReturnBadArgument;
     if (plan.status == ReadStatus::NotFound) return kIOReturnNotFound;
     const Image &im = g_st.images.img[plan.position];
     const uint32_t n = plan.bytes;
-#endif
     if (dst) {
         mem_copy(dst, im.data, n);
-#ifdef PECTIN_CPP_REFERENCE
-        if (len > n) mem_zero(dst + n, len - n);
-#else
         if (plan.padding) mem_zero(dst + n, plan.padding);
-#endif
         return kIOReturnSuccess;
     }
     if (kpi_IOMemoryDescriptor_writeBytes(md, 0u, im.data, n) != n) return kIOReturnBadArgument;
@@ -1014,26 +778,14 @@ IOReturn ean_read_locked(uint32_t key, uint8_t *dst, IOMemoryDescriptor *md, uin
 }
 
 IOReturn ean_swap_locked(uint32_t a, uint32_t b) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (a == b) return kIOReturnSuccess;
-#else
     const auto plan = pectin_keystore_plan_swap(g_st.images.img, g_st.images.count, a, b);
     if (plan.status == SwapStatus::Unchanged) return kIOReturnSuccess;
-#endif
     ImageSet next;
     copy_set(next, g_st.images);
-#ifdef PECTIN_CPP_REFERENCE
-    const int ia = find_image(next, a);
-    const int ib = find_image(next, b);
-    if (ia < 0 && ib < 0) return kIOReturnNotFound;
-    if (ia >= 0) next.img[ia].key = b;
-    if (ib >= 0) next.img[ib].key = a;
-#else
     if (plan.status == SwapStatus::NotFound) return kIOReturnNotFound;
     for (const auto &change : plan.changes) {
         if (change.position >= 0) next.img[change.position].key = change.key;
     }
-#endif
     const IOReturn rc = commit_locked(next, -1);
     if (rc == kIOReturnSuccess) copy_set(g_st.images, next);
     return rc;
@@ -1042,23 +794,13 @@ IOReturn ean_swap_locked(uint32_t a, uint32_t b) noexcept {
 IOReturn ean_erase_locked(uint32_t key) noexcept {
     ImageSet next;
     copy_set(next, g_st.images);
-#ifdef PECTIN_CPP_REFERENCE
-    const int idx = find_image(next, key);
-    if (idx < 0) return kIOReturnSuccess;
-#else
     const auto plan = pectin_keystore_plan_erase(next.img, next.count, key);
     if (!plan.remove) return kIOReturnSuccess;
     const uint32_t idx = plan.position;
-#endif
     uint8_t *old = next.img[idx].data;
     const uint32_t old_len = next.img[idx].length;
-#ifdef PECTIN_CPP_REFERENCE
-    next.img[idx] = next.img[next.count - 1u];
-    --next.count;
-#else
     next.img[idx] = next.img[plan.remaining];
     next.count = plan.remaining;
-#endif
     const IOReturn rc = commit_locked(next, -1);
     if (rc != kIOReturnSuccess) return rc;
     kpi_IOFreeData(old, old_len);

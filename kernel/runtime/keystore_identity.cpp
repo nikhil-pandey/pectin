@@ -1,6 +1,6 @@
-/* Runtime board identity & UID0 key initialization (see keystore_identity.hpp). */
+/* Runtime board identity & UID0 key initialization. */
 
-#include "keystore_identity.hpp"
+#include "../../crates/kernel-keystore/native/identity.hpp"
 
 #include "eth_rp1_macb.hpp"
 #include "vc_mailbox.hpp"
@@ -30,7 +30,7 @@ const BoardKeys &init() noexcept {
         in.has_mac = eth::get_mac_address(in.mac);
     }
 
-    const bool ok = derive_keys(in, g_keys);
+    const bool ok = pectin_keystore_derive_keys(&in, &g_keys);
     wipe_bytes(&in, sizeof(in));
     g_initialized = true;
 

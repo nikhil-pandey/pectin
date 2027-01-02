@@ -12,7 +12,7 @@
 
 #include "raw_disk.hpp"
 #include "boot_device.hpp"
-#include "keystore_identity.hpp"
+#include "../../crates/kernel-keystore/native/identity.hpp"
 #include "nvstore_ean.hpp"
 #include "nvme_bcm2712.hpp"
 #include "sdhci_bcm2712.hpp"

@@ -1,6 +1,6 @@
 //! Synchronous, non-owning identity calls declared in native/identity.hpp.
 
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 use crate::identity::{self, BoardKeys, HardwareInputs};
 
@@ -20,14 +20,14 @@ const _: () = {
 };
 
 /// # Safety
-/// Lend initialized, aligned hardware inputs immutably and a separate zeroed,
+/// Lend initialized, aligned hardware inputs immutably and a separate writable,
 /// aligned key cache exclusively for this call. The caller owns and erases the inputs.
 // SAFETY: keystore_identity.cpp keeps its stack inputs separate from the static
-// cache. The adapter clears the cache before lending it, even for missing inputs.
+// cache. Rust initializes the whole cache even when no identity is available.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_keystore_derive_keys(
     input: &HardwareInputs,
-    out: &mut BoardKeys,
+    out: &mut MaybeUninit<BoardKeys>,
 ) -> bool {
-    identity::derive_keys(input, out)
+    identity::derive_keys(input, out).0
 }
