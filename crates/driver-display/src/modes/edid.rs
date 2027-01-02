@@ -83,6 +83,7 @@ struct Range {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Timings {
     pub count: u32,
     pub entries: [Timing; 32],

@@ -1,7 +1,6 @@
 //! Firmware clock operations use Hz. The ARM and V3D policy accepts configuration in MHz.
 
 use crate::{display, property};
-use pectin_platform_mailbox_channel::Sender;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -41,6 +40,13 @@ impl Range {
 }
 
 impl Rates {
+    pub(crate) fn requested(self, arm: Range, v3d: Range, mhz: Self, boot: bool) -> Self {
+        Self {
+            arm: arm.requested(mhz.arm, self.arm, boot),
+            v3d: v3d.requested(mhz.v3d, self.v3d, boot),
+        }
+    }
+
     // A zero result means read only. The governor owns ARM through thermal transitions.
     pub fn writes(self, hot: bool, governed: bool, arm: bool, v3d: bool) -> Self {
         let mut rates = self;
@@ -67,17 +73,16 @@ const SET_RATE: u32 = 0x38002;
 /// Only display clock configuration requests select the stricter reply
 /// checks. Measured rates follow the same rules for every clock.
 pub(crate) fn request(
-    sender: &Sender<'_>,
     tag: u32,
     id: u32,
     value: u32,
     skip_turbo: u32,
+    send: impl FnMut(&mut [u32]) -> bool,
 ) -> Option<u32> {
     let checked = display::clock(id);
-    let send = |w: &mut [u32]| sender.send(w);
     match tag {
-        RATE | MAX_RATE => property::query(sender, tag, id, checked),
-        MEASURED => property::query(sender, tag, id, false),
+        RATE | MAX_RATE => property::query(tag, id, checked, send),
+        MEASURED => property::query(tag, id, false, send),
         SET_STATE => {
             let mut words = [0, 0, 0, 0, 0, id, value, 0];
             property::single(&mut words, tag, 8, checked, send).then_some(words[6])

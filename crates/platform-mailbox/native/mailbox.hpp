@@ -11,7 +11,6 @@ namespace pectin::mbox::property {
 struct Sender {
     const Channel *channel;
     bool locked;
-    bool operator()(uint32_t *words, uint32_t count) const noexcept;
 };
 
 static_assert(sizeof(Sender) == 16 && alignof(Sender) == 8);
@@ -72,41 +71,15 @@ bool pectin_mailbox_thermal_transition(Sender, uint32_t avs, bool *thermal,
 bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
                                    void (*log)(const DecoderClocks *) noexcept) noexcept;
 bool pectin_mailbox_exchange(Sender, uint32_t *words, uint32_t count) noexcept;
-bool pectin_mailbox_single(Sender, uint32_t *words, uint32_t count, uint32_t tag,
-                           uint32_t request_bytes, bool checked) noexcept;
+bool pectin_mailbox_property(Sender, uint32_t tag, uint32_t x, uint32_t y,
+                             uint32_t *first = nullptr, uint32_t *second = nullptr) noexcept;
+bool pectin_mailbox_edid(Sender, uint32_t block, uint8_t output[128]) noexcept;
 bool pectin_mailbox_display_settings(Sender, uint32_t index, DisplaySettings *) noexcept;
 bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
 uint64_t pectin_mailbox_board_serial(Sender) noexcept;
 bool pectin_mailbox_framebuffer(Sender, uint32_t width, uint32_t height, uint32_t depth,
                                 bool double_buffer, FramebufferInfo *, FbAllocDiag *) noexcept;
 bool pectin_mailbox_blank(Sender, uint32_t index, bool blank) noexcept;
-}
-
-inline bool Sender::operator()(uint32_t *words, uint32_t count) const noexcept {
-    return pectin_mailbox_exchange(*this, words, count);
-}
-
-template<unsigned N> struct Tag;
-
-template<unsigned N>
-bool single(Sender send, Tag<N> &tag, bool checked = false) noexcept {
-    static_assert(N + 6 <= 1024, "mailbox arena exceeded");
-    uint32_t words[N + 6]{};
-    for (unsigned i = 0; i < N; ++i) words[5 + i] = tag.data[i];
-    const bool ok = pectin_mailbox_single(send, words, N + 6, tag.id, tag.status, checked);
-    // Firmware can return partial data on failure. Keep it for diagnostics.
-    tag.status = words[4];
-    for (unsigned i = 0; i < N; ++i) tag.data[i] = words[5 + i];
-    return ok;
-}
-
-inline bool framebuffer(Sender send, uint32_t width, uint32_t height, uint32_t depth,
-                        bool double_buffer, FramebufferInfo &out, FbAllocDiag &diag) noexcept {
-    return pectin_mailbox_framebuffer(send, width, height, depth, double_buffer, &out, &diag);
-}
-
-inline bool blank_selected(Sender send_locked, uint32_t index, bool blank) noexcept {
-    return pectin_mailbox_blank(send_locked, index, blank);
 }
 
 } // namespace pectin::mbox::property

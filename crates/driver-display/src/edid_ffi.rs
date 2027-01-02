@@ -52,7 +52,7 @@ impl Bus for Callbacks {
 /// Supply live, non-throwing callbacks for the DDC block and monotonic clock.
 /// Lend a preselected clock or pass null for a hardware probe. The reply and
 /// optional status must be writable and disjoint from each other and the inputs.
-// SAFETY: monitor_controller.hpp borrows the mapping and output for one read.
+// SAFETY: The mailbox borrows the mapping and output for one read.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_display_read_ddc(
     bus: &Callbacks,
@@ -61,7 +61,7 @@ pub unsafe extern "C" fn pectin_display_read_ddc(
     out: &mut [MaybeUninit<u8>; 32],
     last: Option<&mut MaybeUninit<u32>>,
 ) -> Reply {
-    ddc::probe(bus, offset, clock.copied(), out, last)
+    ddc::probe(bus, offset, clock.copied(), Some(out), last)
 }
 
 /// # Safety

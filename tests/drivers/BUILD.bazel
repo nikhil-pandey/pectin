@@ -504,56 +504,6 @@ cc_test(
     visibility = ["//crates/driver-gpu:__pkg__"],
 )
 
-_MAILBOX_ADAPTERS = [
-    "mailbox_fixture.hpp",
-    "//crates/platform-mailbox:native/mailbox.hpp",
-    "//crates/platform-mailbox-channel:native/channel.hpp",
-]
-
-_MAILBOX_HEADERS = [
-    "//:drivers/display/avi_image.hpp",
-    "//:drivers/display/hdr.hpp",
-    "//:drivers/display/overscan.hpp",
-    "//:drivers/display/tint.hpp",
-    "//:platform/bcm2712/properties.hpp",
-    "//:platform/bcm2712/vc_mailbox.hpp",
-]
-
-[
-    cc_test(
-        name = suite + "_" + implementation,
-        size = "small",
-        srcs = [workload] + _MAILBOX_HEADERS + headers + (adapters if implementation == "rust" else []),
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/display",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
-        visibility = ["//crates/platform-mailbox:__pkg__"],
-        deps = ["//crates/platform-mailbox"] if implementation == "rust" else [],
-    )
-    for implementation in ["cpp", "rust"]
-    for suite, workload, headers, adapters in [
-        (
-            "mailbox",
-            "mailbox_host_test.cpp",
-            ["//:platform/bcm2712/clock_policy.hpp"],
-            _MAILBOX_ADAPTERS + ["//crates/platform-mailbox:native/clock_policy.hpp"],
-        ),
-        (
-            "display_properties",
-            "display_properties_test.cpp",
-            [
-                "//:platform/bcm2712/display_properties.hpp",
-                "//:platform/bcm2712/property_pair.hpp",
-            ],
-            _MAILBOX_ADAPTERS,
-        ),
-    ]
-]
-
 _SDHCI_FIXTURE = [
     "sdhci_fixture.hpp",
     "//:drivers/storage/sdhci/bus.hpp",
@@ -819,13 +769,6 @@ _DISPLAY_CURSOR_HEADERS = _DISPLAY_COLOR_HEADERS + [
 _DISPLAY_EDID = "//crates/driver-display:native/edid.hpp"
 _DISPLAY_LINK = "//crates/driver-display:native/link_policy.hpp"
 _DISPLAY_SCANOUT = "//crates/driver-display:native/scanout_policy.hpp"
-_DISPLAY_EXTENSION = [
-    "edid_rust.hpp",
-    "//:platform/bcm2712/vc_mailbox.hpp",
-    "//crates/driver-display:native/edid_modes.hpp",
-    _DISPLAY_EDID,
-    _DISPLAY_SCANOUT,
-]
 
 [
     cc_test(
@@ -845,20 +788,6 @@ _DISPLAY_EXTENSION = [
     for implementation in ["cpp", "rust"]
     for suite, headers, adapters in [
         (
-            "edid_extension",
-            ["//:drivers/display/edid_extension.hpp"],
-            _DISPLAY_EXTENSION + _DISPLAY_COLOR_HEADERS + ["//:drivers/display/overscan.hpp"],
-        ),
-        (
-            "monitor_controller",
-            ["//:drivers/display/monitor_controller.hpp"] + ([
-                "//:drivers/display/ddc_wire.hpp",
-                "//:drivers/display/tmds_link.hpp",
-            ] if implementation == "cpp" else []),
-            [_DISPLAY_EDID],
-        ),
-        ("hdr", _DISPLAY_CURSOR_HEADERS, _DISPLAY_EXTENSION + ["//:drivers/display/overscan.hpp"]),
-        (
             "hotplug_host",
             _DISPLAY_COLOR_HEADERS + _DISPLAY_FRAME_HEADERS + [
                 "//:drivers/display/display_firmware_scanout.hpp",
@@ -866,18 +795,22 @@ _DISPLAY_EXTENSION = [
                 "//:drivers/display/scanout.hpp",
                 "//:platform/bcm2712/vc_mailbox.hpp",
             ],
-            [_DISPLAY_EDID, _DISPLAY_SCANOUT, "//crates/driver-display:native/monitor.hpp"],
+            [
+                _DISPLAY_EDID,
+                _DISPLAY_SCANOUT,
+                "//crates/driver-display:native/edid_modes.hpp",
+                "//crates/driver-display:native/monitor.hpp",
+            ],
         ),
         (
             "scanout_host",
             _DISPLAY_CURSOR_HEADERS + [
                 "//:drivers/display/display_bcm2712.hpp",
-                "//:drivers/display/overscan.hpp",
                 "//:drivers/display/software_frame.hpp",
                 "//:drivers/display/swap.hpp",
                 "//:drivers/display/text_console.hpp",
             ],
-            _DISPLAY_EXTENSION + ["//crates/driver-display:native/monitor.hpp"],
+            [_DISPLAY_EDID, _DISPLAY_SCANOUT],
         ),
     ]
 ]

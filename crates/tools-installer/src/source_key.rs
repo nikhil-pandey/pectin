@@ -82,6 +82,8 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/driver-display/src/scanout/tests.rs",
     "crates/driver-display/src/scanout/tests/hdr.rs",
     "crates/driver-display/src/tests.rs",
+    "crates/driver-display/src/tests/ddc.rs",
+    "crates/driver-display/src/tests/edid.rs",
     "crates/driver-ethernet/src/gem/tests.rs",
     "crates/driver-ethernet/src/ring/tests.rs",
     "crates/driver-gpu/src/tests.rs",
@@ -176,6 +178,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-keystore/src/journal/tests.rs",
     "crates/platform-bcm2712/src/identity/tests.rs",
     "crates/platform-mailbox-channel/src/channel/simulation.rs",
+    "crates/platform-mailbox/src/tests.rs",
     "crates/platform-rp1/src/firmware/header/tests.rs",
     "crates/rosetta-hook/src/tests.rs",
     "crates/tools-device-tree/src/tree/tests.rs",
@@ -183,7 +186,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/tools-image-builder/src/logo.rs",
     "crates/tools-image-builder/src/tests.rs",
     "drivers/bluetooth/h4.hpp",
-    "drivers/display/ddc_wire.hpp",
     "drivers/display/record_pair.hpp",
     "drivers/display/sink_caps.hpp",
     "drivers/display/sink_handshake.hpp",
@@ -232,7 +234,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "media/hevc/src/provider.h",
     "media/hevc/src/sand.h",
     "media/hevc/src/software.h",
-    "platform/bcm2712/property_frame.hpp",
 ];
 
 fn walk(out: &mut impl Write, root: &Path, directory: &Path) -> io::Result<()> {

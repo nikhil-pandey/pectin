@@ -2,14 +2,10 @@
 #include "cursor.hpp"
 #include "hvs_plane.hpp"
 #include "swap.hpp"
-#include "overscan.hpp"
 #include "display_bcm2712.hpp"
 #include "text_console.hpp"
-#ifdef PECTIN_RUST_DISPLAY
-#include "edid_rust.hpp"
-#include "../../crates/driver-display/native/monitor.hpp"
-#endif
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -105,7 +101,6 @@ static void display_scaling() {
 
 static void underscan() {
     using namespace pectin::display;
-    using overscan::Scan;
     // The slider at 90%, a 4:3 mode, and rectangles that are not an inset.
     constexpr Rect small{96, 54, 1728, 972};
     static_assert(hvs::inset(small, 1920, 1080).width == 1728);
@@ -129,45 +124,6 @@ static void underscan() {
     const hvs::Desktop same(base, {1024, 768, 4096}, 1920, 1080, 0, 0x6c0, {240, 0, 1440, 1080});
     assert(bars.size == same.size);
     for (unsigned i = 0; i < bars.size; ++i) assert(bars.words[i] == same.words[i]);
-
-    static_assert(overscan::plain.timing(true, 16) == Scan::underscan);
-    uint8_t cta[128] = {2, 3, 4, 0};
-    const auto scan = [&] {
-#ifdef PECTIN_RUST_DISPLAY
-        struct Published {
-            overscan::Sink sink;
-            Scan timing(bool preferred, uint8_t vic) const {
-                DisplayModeEntry entry{};
-                entry.flags = preferred ? pectin::mbox::kEdidFlagPreferred : 0u;
-                entry.vic = vic;
-                uint32_t words[20]{};
-                pectin_display_ioav_timing(&entry, &sink, words);
-                return Scan(words[19]);
-            }
-        };
-        return Published{read_extension(cta, true).scan};
-#else
-        return overscan::read(cta);
-#endif
-    };
-    assert(scan().timing(true, 16) == Scan::overscan);
-    assert(scan().timing(false, 0) == Scan::overscan);
-    cta[3] = 0x80;   // computer formats are underscanned
-    assert(scan().timing(false, 16) == Scan::overscan);
-    assert(scan().timing(false, 0) == Scan::underscan && scan().timing(false, 1) == Scan::underscan);
-    // A video block, then capabilities: preferred none, computer selectable, television underscanned.
-    const uint8_t blocks[] = {0x41, 16, 0xe2, 0, 0x0e};
-    for (unsigned i = 0; i < sizeof blocks; ++i) cta[4 + i] = blocks[i];
-    cta[2] = 4 + sizeof blocks;
-    cta[3] = 0;
-    assert(scan().timing(true, 16) == Scan::underscan);
-    assert(scan().timing(true, 0) == Scan::selectable);
-    cta[8] |= 0x10;   // the preferred timing has a rule of its own
-    assert(scan().timing(true, 16) == Scan::overscan && scan().timing(false, 16) == Scan::underscan);
-    cta[2] = 8;       // the block no longer fits
-    assert(scan().timing(false, 16) == Scan::overscan);
-    cta[2] = 255;
-    assert(scan().timing(false, 16) == Scan::overscan);
 }
 
 static void cursor_scaling() {
@@ -464,6 +420,76 @@ static void surface_displays() {
     }
 }
 
+
+#ifdef PECTIN_RUST_DISPLAY
+// The native adapter still copies the three IOMobileFramebuffer payloads and
+// writes the cursor through a volatile mapping. Rust tests the color arithmetic.
+static void color_buffers() {
+    using namespace pectin::display;
+    using namespace pectin::display::tint;
+    const Matrix one = Matrix::identity();
+    Matrix out = one;
+    int64_t sent[9]{};
+    assert(read(9, sent, sizeof(sent), out) == Request::zero && out == one);
+    constexpr double warm[] = {0.6756, 0.2876, 0.0368, -0.0138, 0.4278, 0.0033, -0.0178, -0.0574, 0.1696};
+    for (unsigned i = 0; i < 9; ++i) sent[i] = static_cast<int64_t>(warm[i] * 4294967296.0);
+    for (uint32_t bytes : {0u, 36u, 71u, 73u, 144u}) assert(read(9, sent, bytes, out) == Request::bad);
+    assert(read(8, sent, sizeof(sent), out) == Request::bad && read(9, nullptr, sizeof(sent), out) == Request::bad);
+    assert(out == one);
+    assert(read(9, sent, sizeof(sent), out) == Request::set && !std::memcmp(out.m, sent, sizeof(sent)) && out.m[3] < 0);
+    for (int64_t far : {INT64_MAX, INT64_MIN, Matrix::largest + 1, -Matrix::largest - 1}) {
+        int64_t bad[9]{far};
+        assert(read(9, bad, sizeof(bad), out) == Request::bad && !std::memcmp(out.m, sent, sizeof(sent)));
+    }
+    assert(read(9, one.m, sizeof(one.m), out) == Request::set && out == one && !Light(out).on);
+
+    constexpr double gray[] = {0.3, 0.59, 0.11};
+    Matrix grayscale;
+    for (unsigned i = 0; i < 9; ++i) grayscale.m[i] = static_cast<int64_t>(gray[i % 3] * 4294967296.0);
+    Filter filter{};
+    std::memcpy(filter.m, grayscale.m, sizeof(filter.m));
+    filter.where = 2;
+    uint8_t wire[0x88];
+    std::memcpy(wire, &filter, sizeof(wire));
+    int64_t first;
+    std::memcpy(&first, wire + 0x20, sizeof(first));
+    assert(first == grayscale.m[0] && wire[0x80] == 2);
+    assert(read_filter(wire, sizeof(wire), out) == Request::set && out == grayscale);
+    assert(read_filter(nullptr, sizeof(filter), out) == Request::bad && read_filter(&filter, 0x87, out) == Request::bad);
+    const auto refused = [&](auto change) {
+        Filter bad = filter;
+        change(bad);
+        assert(read_filter(&bad, sizeof(bad), out) == Request::bad && out == grayscale);
+    };
+    refused([](Filter &f) { f.where = 9; });
+    refused([](Filter &f) { f.option = 1; });
+    refused([](Filter &f) { f.before[2] = 1; });
+    refused([](Filter &f) { f.behind[0] = 1; });
+    refused([](Filter &f) { f.m[4] = Matrix::largest + 1; });
+    Filter off{};
+    off.none = 1;
+    off.where = 2;
+    assert(read_filter(&off, sizeof(off), out) == Request::set && out == one);
+
+    uint32_t level = 7;
+    for (float bad : {-0.5f, 1.0001f, float(INFINITY), float(NAN), -float(NAN)})
+        assert(!read_contrast(&bad, sizeof(bad), level) && level == 7);
+    float half = 0.5f;
+    assert(!read_contrast(&half, 3, level) && !read_contrast(&half, 8, level) && !read_contrast(nullptr, 4, level));
+
+    uint32_t pixel = 0xffffffff, shown = 0;
+    cursor::Snapshot pointer{&pixel, {0, 0, 1, 1}, 1, 1};
+    pointer.upload(&shown, 0);
+    assert(shown == 0xffffffff);
+    pointer.upload(&shown, 200);
+    // The 200-nit white falls in the PQ table interval centered at 196 nits.
+    assert(shown == 0xff939393);
+    Matrix blue = one;
+    blue.m[8] /= 2;
+    pointer.upload(&shown, 0, Light(blue));
+    assert(shown == 0xffffffbc);
+}
+#endif
 
 static void display_tints() {
     using namespace pectin::display::tint;
@@ -802,6 +828,9 @@ int main() {
     software_frame();
     observations();
     conversion_history();
+#ifdef PECTIN_RUST_DISPLAY
+    color_buffers();
+#endif
     display_tints();
     receipts();
     awaited_swaps();

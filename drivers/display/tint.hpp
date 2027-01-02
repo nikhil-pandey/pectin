@@ -35,6 +35,7 @@ struct Matrix {
     }
 };
 
+#ifdef PECTIN_RUST_DISPLAY
 // 26B131 names this place in the color pipeline for the matrix of the whole display.
 inline constexpr uint64_t location = 9;
 
@@ -45,17 +46,8 @@ inline Request read(uint64_t where, const void *data, uint32_t bytes, Matrix &ou
     if (where != location || !data || bytes != sizeof(out.m)) return Request::bad;
     Matrix next;
     __builtin_memcpy(next.m, data, sizeof(next.m));
-#ifdef PECTIN_RUST_DISPLAY
     const auto request = Request(pectin_scanout_matrix(where, &next));
     if (request != Request::set) return request;
-#else
-    bool zero = true;
-    for (int64_t v : next.m) {
-        if (v > Matrix::largest || v < -Matrix::largest) return Request::bad;
-        zero = zero && !v;
-    }
-    if (zero) return Request::zero;
-#endif
     out = next;
     return Request::set;
 }
@@ -75,20 +67,9 @@ inline Request read_filter(const void *data, uint32_t bytes, Matrix &out) noexce
     Filter filter;
     if (!data || bytes != sizeof(filter)) return Request::bad;
     __builtin_memcpy(&filter, data, sizeof(filter));
-#ifdef PECTIN_RUST_DISPLAY
     const auto request = Request(pectin_scanout_filter(&filter));
     if (request == Request::set) __builtin_memcpy(out.m, filter.m, sizeof(out.m));
     return request;
-#else
-    if (filter.where != Filter::place || filter.option) return Request::bad;
-    if (filter.none) {
-        out = Matrix::identity();
-        return Request::set;
-    }
-    for (unsigned i = 0; i < 3; ++i)
-        if (filter.before[i] || filter.behind[i]) return Request::bad;
-    return read(location, filter.m, sizeof(filter.m), out);
-#endif
 }
 
 // IOMobileFramebufferSetContrast: a float from 0 to 1, here 16.16. The kernel has no floating point.
@@ -96,16 +77,9 @@ inline bool read_contrast(const void *data, uint32_t bytes, uint32_t &out) noexc
     uint32_t bits;
     if (!data || bytes != sizeof(bits)) return false;
     __builtin_memcpy(&bits, data, sizeof(bits));
-#ifdef PECTIN_RUST_DISPLAY
     return pectin_scanout_contrast(bits, &out);
-#else
-    if (bits == 1u << 31) bits = 0;       // -0
-    if (bits > 0x3f800000u) return false;   // above 1, negative or not a number
-    const uint32_t down = 134u - (bits >> 23);
-    out = down < 32 ? ((bits & 0x7fffffu) | 0x800000u) >> down : 0;
-    return true;
-#endif
 }
+#endif
 
 // Everything that changes the picture of one display. Contrast and inversion work on the sRGB signal and come first.
 struct Colors {

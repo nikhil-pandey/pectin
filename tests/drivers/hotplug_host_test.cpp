@@ -6,6 +6,10 @@
 
 #include "display_hotplug.hpp"
 #include "display_firmware_scanout.hpp"
+#ifdef PECTIN_RUST_DISPLAY
+// Check the monitor record and DDC callback layouts against vc_mailbox.hpp.
+#include "../../crates/driver-display/native/edid_modes.hpp"
+#endif
 
 using namespace pectin::display::hotplug;
 

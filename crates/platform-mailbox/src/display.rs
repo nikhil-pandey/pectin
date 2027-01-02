@@ -3,6 +3,7 @@
 //! Framebuffer negotiation and display selection follow properties.hpp.
 
 use crate::property;
+use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::Sender;
 
 pub fn clock(id: u32) -> bool {
@@ -70,6 +71,27 @@ pub fn checked(words: &[u32], tag: u32, capacity: u32, [id, requested]: [u32; 2]
         0x30002 | 0x30004 => *value != 0,
         _ => false,
     }
+}
+
+// Keep the caller's 128 bytes untouched until the entire reply is valid.
+// A missing destination must not send a request.
+pub(crate) fn edid(
+    block: u32,
+    output: Option<&mut MaybeUninit<[u8; 128]>>,
+    send: impl FnMut(&mut [u32]) -> bool,
+) -> bool {
+    let Some(output) = output else { return false };
+    let mut words = [0; 40];
+    words[5] = block;
+    if !property::single(&mut words, 0x30020, 4, true, send) {
+        return false;
+    }
+    let mut bytes = [0; 128];
+    for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&words[7..39]) {
+        *chunk = word.to_le_bytes();
+    }
+    output.write(bytes);
+    true
 }
 
 pub fn blank_selected(index: u32, blank: bool, mut send: impl FnMut(&mut [u32]) -> bool) -> bool {

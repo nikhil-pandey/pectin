@@ -4,6 +4,9 @@
 #include <stdint.h>
 
 namespace edid {
+inline constexpr unsigned block_size = 128;
+inline constexpr unsigned max_blocks = 4;
+
 extern "C" uint32_t pectin_display_block_count(uint8_t, const uint8_t *) noexcept;
 }
 
@@ -15,6 +18,11 @@ void pectin_display_hdr_infoframe(uint8_t, uint32_t *) noexcept;
 }
 
 namespace pectin::monitor_controller {
+// The controller sets both bits on a rejected transfer.
+inline constexpr uint32_t done = 1u << 1;
+inline constexpr uint32_t rejected = 1u << 2;
+inline constexpr uint32_t format = 0x50;
+
 struct Callbacks {
     void *context;
     uint32_t (*read)(void *, uint32_t) noexcept;

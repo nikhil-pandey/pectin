@@ -16,30 +16,6 @@ namespace pectin::display::hdr {
 struct Sink {
     bool pq, metadata, ten_bits, wide;
     uint8_t peak, average, darkest;
-
-    constexpr bool ready() const noexcept { return pq && metadata && ten_bits && wide; }
-
-    // The caller verifies the tag and checksum of the 128-byte CTA extension.
-    void read(const uint8_t *cta) noexcept {
-        const unsigned end = cta[1] >= 3 && cta[2] <= 127 ? cta[2] : 0;
-        for (unsigned at = 4; at < end;) {
-            const unsigned size = cta[at] & 31, tag = cta[at] >> 5;
-            const uint8_t *data = cta + at + 1;
-            if (at + size >= end) return;
-            at += size + 1;
-            if (tag == 3 && size >= 6 && data[0] == 0x03 && data[1] == 0x0c && data[2] == 0x00) {
-                ten_bits = data[5] & 0x10;
-            } else if (tag == 7 && size >= 2 && data[0] == 5) {
-                wide = data[1] & 0x80;
-            } else if (tag == 7 && size >= 3 && data[0] == 6) {
-                pq = data[1] & 4;
-                metadata = data[2] & 1;
-                peak = size >= 4 ? data[3] : 0;
-                average = size >= 5 ? data[4] : 0;
-                darkest = size >= 6 ? data[5] : 0;
-            }
-        }
-    }
 };
 
 // 50 * 2^(code / 32) nits, within a third of a percent.
@@ -51,9 +27,6 @@ inline uint32_t nits(uint8_t code) noexcept {
     return (50u * (4096u + 84u * part + 11u * part * part / 8u) << (code >> 5)) >> 12;
 #endif
 }
-
-// For a display that does not give its peak: 1000 nits.
-inline constexpr uint8_t usual_peak = 138;
 
 // The Dynamic Range and Mastering InfoFrame as it lies in packet RAM, seven bytes in two words.
 inline avi_image::Image infoframe(uint8_t peak) noexcept {
@@ -89,8 +62,8 @@ inline avi_image::Image infoframe(uint8_t peak) noexcept {
 // The desktop's white until macOS sets the brightness of SDR content.
 inline constexpr uint32_t usual_white = 200;
 
-// Hosted uploads compare the driver's cursor conversion with the original arithmetic.
-#if !defined(PECTIN_RUST_DISPLAY) || __STDC_HOSTED__
+// The native scanout workload still calls Snapshot::upload.
+#ifndef PECTIN_RUST_DISPLAY
 namespace detail {
 
 constexpr double exponential(double x) noexcept {

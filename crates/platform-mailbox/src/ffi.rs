@@ -91,7 +91,7 @@ pub unsafe extern "C" fn pectin_mailbox_telemetry(
     ));
 }
 
-fn publish(result: Option<u32>, out: Option<&mut MaybeUninit<u32>>) -> bool {
+pub(crate) fn publish<T>(result: Option<T>, out: Option<&mut MaybeUninit<T>>) -> bool {
     let Some(value) = result else { return false };
     if let Some(out) = out {
         out.write(value);
@@ -112,7 +112,10 @@ pub unsafe extern "C" fn pectin_mailbox_clock(
     skip_turbo: u32,
     out: Option<&mut MaybeUninit<u32>>,
 ) -> bool {
-    publish(clock::request(&sender, tag, id, value, skip_turbo), out)
+    publish(
+        clock::request(tag, id, value, skip_turbo, |w| sender.send(w)),
+        out,
+    )
 }
 
 /// # Safety
@@ -124,7 +127,7 @@ pub unsafe extern "C" fn pectin_mailbox_temperature(
     avs: u32,
     out: Option<&mut MaybeUninit<u32>>,
 ) -> bool {
-    publish(telemetry::temperature(&sender, avs), out)
+    publish(telemetry::temperature(avs, |w| sender.send(w)), out)
 }
 
 /// # Safety
@@ -141,7 +144,7 @@ pub unsafe extern "C" fn pectin_mailbox_thermal_transition(
 ) -> bool {
     // SAFETY: The watchdog publishes this same byte with release stores.
     let current = unsafe { AtomicBool::from_ptr(thermal) };
-    let Some((temp, next)) = telemetry::transition(&sender, avs, current) else {
+    let Some((temp, next)) = telemetry::transition(avs, current, |w| sender.send(w)) else {
         return false;
     };
     temperature.write(temp);
@@ -185,25 +188,42 @@ pub unsafe extern "C" fn pectin_mailbox_exchange(
 }
 
 /// # Safety
-/// Supply a synchronous channel under the same lock and lifetime conditions
-/// as exchange. The aligned, initialized frame must be exclusively writable
-/// for count words within one allocation.
-// SAFETY: mailbox.hpp lends the sender and a separate local frame for one exchange.
+/// Supply an unlocked sender and optional writable words. The native
+/// width and height pointers may alias, so store them in order.
+// SAFETY: The caller lends writable storage disjoint from the sender.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_single(
+pub unsafe extern "C" fn pectin_mailbox_property(
     sender: Sender<'_>,
-    words: *mut u32,
-    count: u32,
     tag: u32,
-    request_bytes: u32,
-    checked: bool,
+    x: u32,
+    y: u32,
+    first: *mut u32,
+    second: *mut u32,
 ) -> bool {
-    if words.is_null() || !(7..=1024).contains(&count) {
+    let Some([a, b]) = property::request(tag, x, y, |w| sender.send(w)) else {
         return false;
+    };
+    if !first.is_null() {
+        // SAFETY: The first output is writable when supplied.
+        unsafe { first.write(a) };
     }
-    // SAFETY: The caller guarantees initialized local storage with the checked length.
-    let words = unsafe { core::slice::from_raw_parts_mut(words, count as usize) };
-    property::single(words, tag, request_bytes, checked, |w| sender.send(w))
+    if !second.is_null() {
+        // SAFETY: The second output is writable after the first store.
+        unsafe { second.write(b) };
+    }
+    true
+}
+
+/// # Safety
+/// Supply an unlocked sender and a null or separate writable EDID block.
+// SAFETY: The native output is exclusive and need not be initialized.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_mailbox_edid(
+    sender: Sender<'_>,
+    block: u32,
+    output: Option<&mut MaybeUninit<[u8; 128]>>,
+) -> bool {
+    display::edid(block, output, |w| sender.send(w))
 }
 
 /// # Safety
@@ -253,7 +273,7 @@ pub unsafe extern "C" fn pectin_mailbox_board_serial(sender: Sender<'_>) -> u64 
 }
 
 /// # Safety
-/// Supply a sender under the same conditions as single. The aligned
+/// Supply a sender under the same conditions as exchange. The aligned
 /// output records must be exclusively writable and disjoint from each other
 /// and the sender. Neither record needs to contain initialized data.
 // SAFETY: mailbox.hpp lends the native output and diagnostics for the negotiation.
@@ -264,8 +284,8 @@ pub unsafe extern "C" fn pectin_mailbox_framebuffer(
     height: u32,
     depth: u32,
     double_buffer: bool,
-    output: *mut Framebuffer,
-    diagnostic: *mut Diagnostic,
+    output: &mut MaybeUninit<Framebuffer>,
+    diagnostic: &mut MaybeUninit<Diagnostic>,
 ) -> bool {
     let result = display::framebuffer(
         width,
@@ -274,20 +294,14 @@ pub unsafe extern "C" fn pectin_mailbox_framebuffer(
         double_buffer,
         |w| sender.send(w),
         |report| {
-            // SAFETY: The caller provides writable storage for every attempt.
-            unsafe { diagnostic.write(report) };
+            diagnostic.write(report);
         },
     );
-    let Some(framebuffer) = result else {
-        return false;
-    };
-    // SAFETY: Write the separate output only after the entire reply checks out.
-    unsafe { output.write(framebuffer) };
-    true
+    publish(result, Some(output))
 }
 
 /// # Safety
-/// Supply a live synchronous sender as for single and hold the native lock
+/// Supply a live synchronous sender as for exchange and hold the native lock
 /// for the entire selection, blank and restore sequence.
 // SAFETY: vc_mailbox.cpp uses the locked sender for all three calls.
 #[unsafe(no_mangle)]
@@ -304,10 +318,7 @@ pub extern "C" fn pectin_mailbox_requested(
     mhz: Rates,
     boot: bool,
 ) -> Rates {
-    Rates {
-        arm: arm.requested(mhz.arm, current.arm, boot),
-        v3d: v3d.requested(mhz.v3d, current.v3d, boot),
-    }
+    current.requested(arm, v3d, mhz, boot)
 }
 
 // SAFETY: Rates and the four flags cross by value.

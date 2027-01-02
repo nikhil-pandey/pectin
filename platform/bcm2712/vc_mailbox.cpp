@@ -2,11 +2,9 @@
 
 #include "vc_mailbox.hpp"
 #include "../../crates/driver-display/native/edid_modes.hpp"
-#include "edid_extension.hpp"
 #include "bus_contract.hpp"
-#include "monitor_controller.hpp"
-#include "display_properties.hpp"
-#include "clock_policy.hpp"
+#include "../../crates/platform-mailbox/native/mailbox.hpp"
+#include "../../crates/platform-mailbox/native/clock_policy.hpp"
 #include "platform.hpp"
 #include "identity_guard.hpp"
 #include "../../crates/driver-power/native/dvfs_policy.hpp"
@@ -201,15 +199,6 @@ constexpr property::Channel kChannel{
 constexpr property::Sender call_property{&kChannel, false};
 constexpr property::Sender call_property_locked{&kChannel, true};
 
-
-
-bool query_no_id(uint32_t tag, uint32_t *out) noexcept {
-    property::Tag<1> request(tag);
-    if (!property::single(call_property, request)) return false;
-    if (out) *out = request.data[0];
-    return true;
-}
-
 using clock_policy::Rates;
 
 // Only ARM and V3D participate. These fixed-size property messages run
@@ -390,11 +379,7 @@ bool get_temperature(uint32_t *out_millic) noexcept {
 }
 
 bool get_physical_wh(uint32_t *out_w, uint32_t *out_h) noexcept {
-    property::Tag<2> size(0x40003);
-    if (!property::single(call_property, size) || !size.data[0] || !size.data[1]) return false;
-    if (out_w) *out_w = size.data[0];
-    if (out_h) *out_h = size.data[1];
-    return true;
+    return property::pectin_mailbox_property(call_property, 0x40003, 0, 0, out_w, out_h);
 }
 
 namespace {
@@ -406,28 +391,25 @@ const FbAllocDiag &last_fb_alloc_diag() noexcept { return g_fb_diag; }
 bool alloc_framebuffer(uint32_t width, uint32_t height, uint32_t depth,
                        FramebufferInfo &out, bool double_buffer) noexcept {
     if (!g.ready) return false;
-    return property::framebuffer(call_property, width, height, depth, double_buffer, out, g_fb_diag);
+    return property::pectin_mailbox_framebuffer(call_property, width, height, depth, double_buffer, &out, &g_fb_diag);
 }
 
 bool set_virtual_offset(uint32_t x, uint32_t y) noexcept {
-    property::Tag<2> request(0x48009, x, y);
-    return property::single(call_property, request);
+    return property::pectin_mailbox_property(call_property, 0x48009, x, y);
 }
 
 bool wait_vsync() noexcept {
-    property::Tag<1> request(0x4800e, 0);
-    return property::single(call_property, request);
+    return property::pectin_mailbox_property(call_property, 0x4800e, 0, 0);
 }
 
 bool blank_screen(bool blank) noexcept {
-    property::Tag<1> request(0x40002, blank);
-    return property::single(call_property, request);
+    return property::pectin_mailbox_property(call_property, 0x40002, blank, 0);
 }
 
 bool blank_screen_on_display(uint32_t index, bool blank) noexcept {
     if (!g.ready || index > 1) return false;
     platform::ScopedIoLock selection(g.lock);
-    return property::blank_selected(call_property_locked, index, blank);
+    return property::pectin_mailbox_blank(call_property_locked, index, blank);
 }
 
 uint32_t get_num_displays() noexcept {
@@ -436,20 +418,12 @@ uint32_t get_num_displays() noexcept {
     return query_display_count(count) && count != 0u ? count : 1u;
 }
 
-// Restrict this check to fixed single-tag display reads. The shared
-// decoder also serves requests that intentionally retain partial data.
-static bool display_word(property::Tag<1> tag, uint32_t &out) noexcept {
-    if (!property::single(call_property, tag, true)) return false;
-    out = tag.data[0];
-    return true;
-}
-
 bool query_display_count(uint32_t &count) noexcept {
-    return display_word(property::Tag<1>(0x40013), count);
+    return property::pectin_mailbox_property(call_property, 0x40013, 0, 0, &count);
 }
 
 bool get_display_id(uint32_t index, uint32_t &id) noexcept {
-    return display_word(property::Tag<1>(0x40016, index), id);
+    return property::pectin_mailbox_property(call_property, 0x40016, index, 0, &id);
 }
 
 bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept {
@@ -457,12 +431,11 @@ bool get_display_settings(uint32_t index, DisplaySettings &settings) noexcept {
 }
 
 bool set_display_num(uint32_t display_id) noexcept {
-    property::Tag<1> request(0x48013, display_id);
-    return property::single(call_property, request);
+    return property::pectin_mailbox_property(call_property, 0x48013, display_id, 0);
 }
 
 bool get_edid_block(uint32_t block_num, uint8_t out_block[128]) noexcept {
-    return display_properties::edid(call_property, block_num, out_block);
+    return property::pectin_mailbox_edid(call_property, block_num, out_block);
 }
 
 namespace {
@@ -602,7 +575,8 @@ const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
     if (!edid || edid_len < 128u || !pectin_display_edid_base(edid, &out, &preference)) return false;
     if (edid_len >= 256u) {
         pectin_display_edid_extension(edid + 128u, &out, true);
-        edid_read_more(edid, ddc_port, ::edid::block_count(edid, edid + 128u), out);
+        const auto blocks = ::edid::pectin_display_block_count(edid[126], edid + 128u);
+        edid_read_more(edid, ddc_port, blocks, out);
     }
     return pectin_display_edid_finish(edid, &out, &preference);
 }
@@ -654,7 +628,7 @@ bool get_board_rev(uint32_t *out_rev) noexcept {
         return true;
     }
     uint32_t rev = 0u;
-    if (!query_no_id(kTagGetBoardRev, &rev) || rev == 0u) return false;
+    if (!property::pectin_mailbox_property(call_property, kTagGetBoardRev, 0, 0, &rev) || rev == 0u) return false;
     g.board_rev = rev;
     *out_rev = rev;
     return true;
@@ -682,7 +656,7 @@ bool get_otp_private_key(uint8_t out_key[32]) noexcept {
     bool ok = false;
     if (g.lock) {
         kpi_IOLockLock(g.lock);
-        ok = call_property_locked(req, 16u);
+        ok = property::pectin_mailbox_exchange(call_property_locked, req, 16u);
         auto *dma = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
         for (uint32_t i = 0; i < 16u; ++i) dma[i] = 0u;
         __asm__ volatile("dsb sy" ::: "memory");

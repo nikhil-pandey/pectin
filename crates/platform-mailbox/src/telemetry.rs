@@ -56,7 +56,7 @@ pub(crate) fn probe(
     if property::single(&mut words, BOARD_REV, 0, false, |w| sender.send(w)) {
         *revision = words[5];
     }
-    let read = |tag, id| property::query(sender, tag, id, false);
+    let read = |tag, id| property::query(tag, id, false, |w| sender.send(w));
     let update = |slot: &mut u32, tag, id| {
         if let Some(value) = read(tag, id) {
             *slot = value;
@@ -92,7 +92,7 @@ pub(crate) fn snapshot(
 ) -> Telemetry {
     let read = |tag, id| {
         if ready {
-            property::query(sender, tag, id, false).unwrap_or_default()
+            property::query(tag, id, false, |w| sender.send(w)).unwrap_or_default()
         } else {
             0
         }
@@ -112,24 +112,24 @@ pub(crate) fn snapshot(
 
 /// Sensors and the watchdog prefer a valid AVS sample. The startup and
 /// telemetry records above always use the firmware temperature instead.
-pub(crate) fn temperature(sender: &Sender<'_>, avs: u32) -> Option<u32> {
+pub(crate) fn temperature(avs: u32, send: impl FnMut(&mut [u32]) -> bool) -> Option<u32> {
     if avs & 0x400 != 0 {
         let milli_c = 450_000 - 550 * (avs & 0x3ff) as i32;
         if (1..150_000).contains(&milli_c) {
             return Some(milli_c as u32);
         }
     }
-    property::query(sender, TEMPERATURE, 0, false)
+    property::query(TEMPERATURE, 0, false, send)
 }
 
 /// The watchdog alone changes the thermal flag. Read it after sampling
 /// temperature, then recheck before asking the caller to take the lock.
 pub(crate) fn transition(
-    sender: &Sender<'_>,
     avs: u32,
     current: &AtomicBool,
+    send: impl FnMut(&mut [u32]) -> bool,
 ) -> Option<(u32, bool)> {
-    let temp = temperature(sender, avs)?;
+    let temp = temperature(avs, send)?;
     let hot = pectin_platform_firmware::clock_throttled(current.load(Acquire), temp);
     (hot != current.load(Acquire)).then_some((temp, hot))
 }

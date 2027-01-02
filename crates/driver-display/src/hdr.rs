@@ -2,6 +2,7 @@
 use crate::scanout::Light;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Sink {
     pub pq: bool,
     pub metadata: bool,
@@ -18,7 +19,7 @@ impl Sink {
     }
 
     pub fn peak_code(&self) -> u8 {
-        // hdr.hpp uses the code for 1000 nits when no peak was reported.
+        // Use the code for 1000 nits when no peak was reported.
         if self.peak == 0 { 138 } else { self.peak }
     }
 

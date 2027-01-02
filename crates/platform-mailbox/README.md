@@ -29,8 +29,9 @@ Each clock must report an enabled state and a nonzero measured frequency before 
 thermal checks. The native logger receives partial observations even on failure. The claim remains in
 place for this boot. Clock changes and thermal transitions still need verification on the Pi.
 
-The original [property encoder](../../platform/bcm2712/properties.hpp) and mailbox transport remain available
-when building the native comparison without `PECTIN_RUST_BOARD`. The
-[mailbox](../../tests/drivers/mailbox_host_test.cpp) and
-[display](../../tests/drivers/display_properties_test.cpp) workloads build against both paths. Firmware and
-hardware behavior remain open for the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+The [Rust workloads](src/tests.rs) exercise the same fixed encoders, firmware reply checks, clock requests and
+temperature transitions used by the driver. They replace the [mailbox and display property fixtures at
+7c4949aa](https://github.com/nikhil-pandey/pectin/tree/7c4949aa/tests/drivers). Scripted replies enter through
+Rust closures. The production channel still owns DMA synchronization, interrupts and timeouts. The driver supplies
+the output addresses and the channel lock state. Firmware behavior remains open for the
+[final Pi pass](../../docs/rust-migration.md#final-pi-verification).

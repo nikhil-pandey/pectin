@@ -4,6 +4,21 @@ This crate supplies monitor discovery, timing selection, HDMI link programming a
 [display driver](../../drivers/display/). The native owners retain the display and HDMI locks, mappings, barriers,
 framebuffer storage and IOKit lifetimes.
 
+## Monitor and color workloads
+
+The [DDC fixture](src/tests/ddc.rs) preserves the scripted reads, SCDC writes, register traces, byte guards,
+rejected transfers and independent poll and time limits from `tests/drivers/monitor_controller_test.cpp` at
+`064a5345`. The [EDID fixture](src/tests/edid.rs) carries over `edid_extension_test.cpp`, including both
+DisplayID versions, all 2,048 malformed length, tag and version combinations, and the HDMI Forum count override.
+It also checks the CTA metadata and the scan setting in IOAV word 19 from the HDR and scanout workloads.
+
+The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
+from `tests/drivers/hdr_test.cpp` at the same revision. The [scanout fixture](../../tests/drivers/scanout_host_test.cpp)
+still checks native input lengths, null buffers, wire offsets, unchanged outputs on rejection and volatile uploads
+against the Rust driver. The [hot-plug fixture](../../tests/drivers/hotplug_host_test.cpp) compiles the
+[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The native scanout and KMS
+comparisons still use the cursor conversion and packet builder in [hdr.hpp](../../drivers/display/hdr.hpp).
+
 ## HDMI transmitter
 
 [Link synthesis](src/link.rs) chooses the divider, rate-manager count, word mode and drive profile.

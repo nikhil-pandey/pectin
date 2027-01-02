@@ -1,4 +1,8 @@
-//! Display fixtures from tests/drivers, including raw DisplayID descriptors.
+//! Display fixtures from tests/drivers.
+
+mod ddc;
+mod edid;
+
 use crate::hotplug::{Identity, candidates, frame_ticks};
 use crate::link::{Axis, Request, Storage, raster};
 use crate::modes::{Mode, Plane, Settings, disjoint, firmware_size};
@@ -218,76 +222,4 @@ fn edid_id() {
     let size = crate::hotplug::watch::desktop_size(&addon);
     assert_eq!(size.width, 2560);
     assert_eq!(size.height, 1440);
-
-    display_id();
-}
-
-// display_id() in edid_extension_test.cpp checks raw timings. The mailbox
-// uses the preferred bit to infer a missing panel size, then drops the bit.
-fn display_id() {
-    use crate::edid::{self, Descriptor, ExtensionTiming};
-    use std::vec::Vec;
-
-    fn read(version: u8, sections: &[(u8, &[u8])]) -> ((u16, u16), Vec<ExtensionTiming>) {
-        let mut block = [0; 128];
-        block[..2].copy_from_slice(&[0x70, version]);
-        let mut at = 5;
-        for &(tag, bytes) in sections {
-            block[at] = tag;
-            block[at + 2] = bytes.len() as u8;
-            at += 3;
-            block[at..at + bytes.len()].copy_from_slice(bytes);
-            at += bytes.len();
-        }
-        block[2] = (at - 5) as u8;
-        let mut native = (0, 0);
-        let mut timings = Vec::new();
-        edid::display_id(&block, |entry| match entry {
-            Descriptor::Native(size) => native = (size.width, size.height),
-            Descriptor::Timing(timing) => timings.push(timing),
-        });
-        (native, timings)
-    }
-
-    let timing = |clock: u32, options| {
-        let [a, b, c, _] = (clock - 1).to_le_bytes();
-        [
-            a, b, c, options, 0x6f, 0x0d, 0x9f, 0, 0x2f, 0x80, 0x1f, 0, 0x9f, 5, 0x28, 0, 2, 0, 9,
-            0,
-        ]
-    };
-    let size = [0x4a, 0x24, 0x50, 0x0f, 0, 0x14, 0x70, 8, 0, 0, 0, 0];
-    for (version, clock, size_tag, tag, other) in
-        [(0x13, 31975, 1, 3, 0x22), (0x20, 319750, 0x21, 0x22, 3)]
-    {
-        let descriptor = timing(clock, 0x80);
-        let (native, timings) = read(
-            version,
-            &[
-                (size_tag, &size),
-                (0x7f, &[1, 2, 3]),
-                (tag, &descriptor),
-                (other, &descriptor),
-            ],
-        );
-        assert_eq!(native, (5120, 2160));
-        assert_eq!(timings.len(), 1);
-        let t = &timings[0];
-        assert!(t.clock_khz == 319750 && t.preferred && t.h_positive && !t.v_positive);
-        assert_eq!(
-            (t.width, t.h_blank, t.h_front, t.h_sync),
-            (3440, 160, 48, 32)
-        );
-        assert_eq!(
-            (t.height, t.v_blank, t.v_front, t.v_sync),
-            (1440, 41, 3, 10)
-        );
-    }
-
-    let mut two = timing(31975, 0).to_vec();
-    two.extend(timing(31975, 0x10));
-    two.push(9);
-    let (native, timings) = read(0x13, &[(3, &two)]);
-    assert_eq!(timings.len(), 1);
-    assert!(!timings[0].preferred && native.0 == 0);
 }

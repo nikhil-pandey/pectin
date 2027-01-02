@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT
-//! Color and pointer calculations from tests/drivers/hdr_test.cpp.
-use crate::hdr::{pointer, sdr_pointer};
-use crate::scanout::{Colors, Light, Matrix};
+//! Color, packet and pointer checks from tests/drivers/hdr_test.cpp at 064a5345.
+use crate::hdr::{infoframe, nits, pointer, sdr_pointer};
+use crate::scanout::{
+    ColorFilter, Colors, Light, Matrix, Request, contrast as decode_contrast, cursor_pixel,
+};
 
 // Night Shift at 2700 K on macOS 26.
 const WARM: [[f64; 3]; 3] = [
@@ -67,6 +69,28 @@ fn rgb(pixel: u32) -> [f64; 3] {
 }
 
 #[test]
+fn tint_request() {
+    let zero = Matrix { m: [0; 9] };
+    assert!(matches!(zero.request(9), Request::Zero));
+    let night = fixed(WARM);
+    assert!(matches!(night.request(8), Request::Bad));
+    assert!(matches!(night.request(9), Request::Set));
+    assert!(night.m[3] < 0);
+    for value in [
+        i64::MAX,
+        i64::MIN,
+        Matrix::LARGEST + 1,
+        -Matrix::LARGEST - 1,
+    ] {
+        let mut bad = zero;
+        bad.m[0] = value;
+        assert!(matches!(bad.request(9), Request::Bad));
+    }
+    assert!(matches!(Matrix::IDENTITY.request(9), Request::Set));
+    assert!(!tint(Matrix::IDENTITY, 0, false).on);
+}
+
+#[test]
 fn color_filter() {
     let after = |matrix: Matrix, first: Matrix| {
         let mut out = Matrix { m: [0; 9] };
@@ -77,6 +101,35 @@ fn color_filter() {
     let grayscale = fixed([gray; 3]);
     let night = fixed(WARM);
     let one = Matrix::IDENTITY;
+    let filter = || ColorFilter {
+        none: 0,
+        unused: [0; 7],
+        before: [0; 3],
+        matrix: grayscale,
+        behind: [0; 3],
+        location: 2,
+        option: 0,
+    };
+    let mut sent = filter();
+    assert!(matches!(sent.request(), Request::Set));
+    assert_eq!(sent.matrix.m, grayscale.m);
+    let refused = |change: fn(&mut ColorFilter)| {
+        let mut bad = filter();
+        change(&mut bad);
+        assert!(matches!(bad.request(), Request::Bad));
+    };
+    refused(|f| f.location = 9);
+    refused(|f| f.option = 1);
+    refused(|f| f.before[2] = 1);
+    refused(|f| f.behind[0] = 1);
+    refused(|f| f.matrix.m[4] = Matrix::LARGEST + 1);
+    let mut off = ColorFilter {
+        none: 1,
+        matrix: Matrix { m: [0; 9] },
+        ..filter()
+    };
+    assert!(matches!(off.request(), Request::Set));
+    assert_eq!(off.matrix.m, one.m);
     assert_eq!(after(one, one).m, one.m);
     assert_eq!(after(night, one).m, night.m);
     assert_eq!(after(one, grayscale).m, grayscale.m);
@@ -145,6 +198,20 @@ fn contrast_table(level: f64, at: u32) -> f64 {
 
 #[test]
 fn contrast() {
+    for bad in [-0.5, 1.0001, f32::INFINITY, f32::NAN, -f32::NAN] {
+        assert_eq!(decode_contrast(bad.to_bits()), None);
+    }
+    for i in 0..=1000 {
+        let value = i as f32 / 1000.0;
+        assert_eq!(
+            decode_contrast(value.to_bits()),
+            Some((value * 65536.0) as u32)
+        );
+    }
+    for value in [-0.0f32, 1e-30, 1e-42] {
+        assert_eq!(decode_contrast(value.to_bits()), Some(0));
+    }
+    assert_eq!(decode_contrast(1.0f32.to_bits()), Some(65536));
     for step in 0..=20 {
         let c = f64::from(step) / 20.0;
         let level = (c * 65536.0) as u32;
@@ -204,4 +271,41 @@ fn hdr_pointer() {
     for (code, fraction) in rgb(red).into_iter().zip([0.6274, 0.0691, 0.0164]) {
         near(code, pq(fraction * 200.0), 1.5);
     }
+}
+
+#[test]
+fn hdr_infoframe() {
+    for code in 0..=255 {
+        let expected = 50.0 * 2.0f64.powf(f64::from(code) / 32.0);
+        near(f64::from(nits(code)), expected, 1.0 + expected / 300.0);
+    }
+
+    // Unpack alternating three- and four-byte register writes.
+    let mut image = [0; 9];
+    infoframe(0x62, &mut image);
+    let mut bytes = [0u8; 36];
+    for (i, word) in image.into_iter().enumerate() {
+        let start = i / 2 * 7 + (i % 2) * 3;
+        let count = 3 + i % 2;
+        bytes[start..start + count].copy_from_slice(&word.to_le_bytes()[..count]);
+    }
+    assert_eq!(bytes.into_iter().fold(0, u8::wrapping_add), 0);
+    assert_eq!(&bytes[..3], &[0x87, 1, 26]);
+    assert_eq!(&bytes[4..6], &[2, 0]);
+    assert_eq!(
+        u32::from(bytes[22]) + 256 * u32::from(bytes[23]),
+        nits(0x62)
+    );
+}
+
+#[test]
+fn cursor_upload() {
+    let pixel = 0xffff_ffff;
+    assert_eq!(cursor_pixel(pixel, 0, &UNTINTED), pixel);
+    let shown = cursor_pixel(pixel, 200, &UNTINTED);
+    assert_eq!(shown, pointer(pixel, 200, &UNTINTED));
+    assert_ne!(shown, pixel);
+    let mut half = Matrix::IDENTITY;
+    half.m[8] /= 2;
+    assert_eq!(cursor_pixel(pixel, 0, &tint(half, 0, false)), 0xffff_ffbc);
 }

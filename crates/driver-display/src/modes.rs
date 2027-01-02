@@ -156,6 +156,7 @@ impl Timing {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Entry {
     pub id: u32,
     pub mode: Mode,

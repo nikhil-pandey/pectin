@@ -16,6 +16,8 @@ pub trait Bus {
 
 const CONTROL: u32 = 0x28;
 const COMMAND: u32 = 0x2c;
+const REPLY_BYTES: usize = 0x50 - 0x30;
+const _: () = assert!(REPLY_BYTES == 32 && REPLY_BYTES.is_multiple_of(size_of::<u32>()));
 const RESTART: u32 = 1 << 6;
 const HOLD: u32 = 1 << 4;
 const DONE: u32 = 2;
@@ -119,9 +121,12 @@ pub fn probe(
     bus: &impl Bus,
     offset: u32,
     selected: Option<u32>,
-    out: &mut [MaybeUninit<u8>; 32],
+    out: Option<&mut [MaybeUninit<u8>; REPLY_BYTES]>,
     last: Option<&mut MaybeUninit<u32>>,
 ) -> Reply {
+    let Some(out) = out else {
+        return Reply::Unavailable;
+    };
     let clock = selected.unwrap_or_else(|| transfer_clock(bus.read(CONTROL)));
     let mut header = [0; 8];
     let mut prefix = header.iter_mut();

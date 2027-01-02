@@ -6,4 +6,4 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
     //tests/drivers:platform_cpp //tests/drivers:platform_rust \
     //crates/platform-bcm2712:unit \
-    //tests/drivers:mailbox_cpp //tests/drivers:mailbox_rust
+    //crates/platform-mailbox:unit

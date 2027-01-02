@@ -1,42 +1,52 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    [
-        "native/clock_policy.hpp",
-        "native/mailbox.hpp",
-    ],
-    visibility = ["//tests/drivers:__pkg__"],
-)
+SRCS = [
+    "src/clock.rs",
+    "src/decoder.rs",
+    "src/display.rs",
+    "src/ffi.rs",
+    "src/lib.rs",
+    "src/property.rs",
+    "src/telemetry.rs",
+]
+
+DEPS = [
+    "//crates/platform-firmware",
+    "//crates/platform-mailbox-channel",
+]
 
 rust_static_library(
     name = "platform-mailbox",
-    srcs = [
-        "src/clock.rs",
-        "src/decoder.rs",
-        "src/display.rs",
-        "src/ffi.rs",
-        "src/lib.rs",
-        "src/property.rs",
-        "src/telemetry.rs",
-    ],
+    srcs = SRCS,
     crate_name = "pectin_platform_mailbox",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
-    deps = [
-        "//crates/platform-firmware",
-        "//crates/platform-mailbox-channel",
-    ],
+    deps = DEPS,
+)
+
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = SRCS + ["src/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = DEPS,
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-mailbox"],
+    targets = [
+        ":platform-mailbox",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-mailbox"],
+    targets = [
+        ":platform-mailbox",
+        ":unit",
+    ],
 )
 
 test_suite(
@@ -44,9 +54,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/drivers:display_properties_cpp",
-        "//tests/drivers:display_properties_rust",
-        "//tests/drivers:mailbox_cpp",
-        "//tests/drivers:mailbox_rust",
+        ":unit",
     ],
 )

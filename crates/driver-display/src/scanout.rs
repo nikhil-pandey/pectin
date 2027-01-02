@@ -1012,6 +1012,7 @@ impl SurfaceDisplays {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 pub struct Overscan {
     pub preferred: u8,
     pub computer: u8,

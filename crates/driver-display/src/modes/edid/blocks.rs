@@ -7,6 +7,7 @@ use crate::hdr;
 use crate::scanout::Overscan;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct EdidMode {
     pub valid: bool,
     pub manufacturer: [u8; 4],

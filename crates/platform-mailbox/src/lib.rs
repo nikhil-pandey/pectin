@@ -13,3 +13,6 @@ mod display;
 mod ffi;
 mod property;
 mod telemetry;
+
+#[cfg(test)]
+mod tests;
