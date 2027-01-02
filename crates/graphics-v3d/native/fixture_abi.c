@@ -1,6 +1,6 @@
 /* Native Mesa fixture operations. The Rust launchers own stage selection,
  * builder creation, every shader recipe and validation. Keep inline builders,
- * private allocator functions and instruction bitfields in this translation unit. */
+ * private allocator functions and ABI checks in this translation unit. */
 #ifdef PECTIN_INTERVAL_TEST
 /* The patched allocator has two file-local helpers and private graph fields.
  * Compile the exact sources in this workload only, outside the driver. */
@@ -9,18 +9,22 @@
 
 __typeof__(&ra_test_adjacency_bit) const pectin_test_adjacent = ra_test_adjacency_bit;
 
-bool pectin_test_dense(struct ra_graph *g) { return g->adjacency != NULL; }
-unsigned pectin_test_neighbors(struct ra_graph *g, unsigned node) { return g->nodes[node].adjacency.size; }
+__typeof__(&add_live_edges) const pectin_test_add_live_edges = add_live_edges;
 
-void pectin_test_live_edges(struct ra_graph *g, unsigned count, int *start, int *end)
-{
-   struct v3d_device_info device = { .ver = 71 };
-   struct v3d_compile compiler = {
-      .devinfo = &device, .g = g, .num_temps = count,
-      .temp_start = start, .temp_end = end,
-   };
-   add_live_edges(&compiler);
-}
+_Static_assert(_Alignof(struct ra_graph) == 8 && offsetof(struct ra_graph, nodes) == 8 &&
+               offsetof(struct ra_graph, adjacency) == 24, "interference graph");
+_Static_assert(sizeof(struct ra_node) == 32 && _Alignof(struct ra_node) == 8 &&
+               offsetof(struct ra_node, adjacency.size) == 8 &&
+               sizeof(((struct ra_node *)0)->adjacency.size) == 4, "node adjacency");
+_Static_assert(sizeof(struct v3d_device_info) == 36 && _Alignof(struct v3d_device_info) == 4 &&
+               offsetof(struct v3d_device_info, ver) == 0 && sizeof(((struct v3d_device_info *)0)->ver) == 1 &&
+               offsetof(struct v3d_device_info, has_accumulators) == 12 && IMPLICIT_RF_COUNT == 1,
+               "V3D 7.1 register mapping");
+_Static_assert(sizeof(struct v3d_compile) == 3056 && _Alignof(struct v3d_compile) == 8 &&
+               offsetof(struct v3d_compile, devinfo) == 0 && offsetof(struct v3d_compile, g) == 2648 &&
+               offsetof(struct v3d_compile, temp_start) == 2768 && offsetof(struct v3d_compile, temp_end) == 2776 &&
+               offsetof(struct v3d_compile, num_temps) == 2900 && sizeof(((struct v3d_compile *)0)->num_temps) == 4,
+               "compiler live intervals");
 #else
 #include "mfv3d.h"
 #include "compiler/glsl_types.h"
@@ -69,19 +73,22 @@ ENTRY(vec4);
 
 #if defined(PECTIN_GPU_TEST) || defined(PECTIN_COMMAND_LIST_TEST)
 ENTRY(imm_float);
-_Static_assert(offsetof(nir_tex_instr, instr) == 0, "texture instruction");
-
-nir_def *pectin_fixture_sample(nir_tex_instr *tex, nir_def *uv)
-{
-    tex->sampler_dim = GLSL_SAMPLER_DIM_2D;
-    tex->op = nir_texop_tex;
-    tex->dest_type = nir_type_float32;
-    tex->coord_components = 2;
-    tex->texture_index = tex->sampler_index = 0;
-    tex->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, uv);
-    nir_def_init(&tex->instr, &tex->def, 4, 32);
-    return &tex->def;
-}
+ENTRY(tex_src_for_ssa);
+_Static_assert(GLSL_SAMPLER_DIM_2D == 1 && nir_type_float32 == 160 && nir_texop_tex == 0 &&
+               nir_texop_txl == 2 && nir_texop_txf == 4 && nir_tex_src_coord == 0 && nir_tex_src_lod == 5,
+               "texture operations and sources");
+_Static_assert(sizeof(nir_src) == 32 && _Alignof(nir_src) == 8 &&
+               sizeof(nir_tex_src) == 40 && _Alignof(nir_tex_src) == 8 && sizeof(nir_tex_src_type) == 4 &&
+               offsetof(nir_tex_src, src) == 0 && offsetof(nir_tex_src, src_type) == 32,
+               "texture source");
+_Static_assert(sizeof(nir_tex_instr) == 136 && _Alignof(nir_tex_instr) == 8 &&
+               offsetof(nir_tex_instr, instr) == 0 && offsetof(nir_tex_instr, def) == 32 &&
+               offsetof(nir_tex_instr, sampler_dim) == 56 && sizeof(enum glsl_sampler_dim) == 4 &&
+               offsetof(nir_tex_instr, dest_type) == 60 && sizeof(nir_alu_type) == 1 &&
+               offsetof(nir_tex_instr, op) == 64 && sizeof(nir_texop) == 4 &&
+               offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, coord_components) == 84 &&
+               offsetof(nir_tex_instr, texture_index) == 112 && offsetof(nir_tex_instr, sampler_index) == 120,
+               "texture instruction");
 #endif
 
 #if defined(PECTIN_GPU_TEST) || defined(PECTIN_BYTE_DOT_TEST)
@@ -123,31 +130,11 @@ const uint32_t pectin_cl_flat = INTERP_MODE_FLAT, pectin_cl_smooth = INTERP_MODE
 ENTRY(builder_at);
 ENTRY(after_impl);
 
-bool pectin_cl_source(nir_tex_instr *tex, bool fetch, bool lod, nir_def *source)
-{
-    tex->op = fetch ? nir_texop_txf : nir_texop_txl;
-    tex->src[0] = nir_tex_src_for_ssa(lod ? nir_tex_src_lod : nir_tex_src_coord, source);
-    return tex->op == nir_texop_txf;
-}
-
-const nir_src *pectin_cl_lod(const nir_tex_instr *tex, uint32_t shape[2])
-{
-    int i = nir_tex_instr_src_index(tex, nir_tex_src_lod);
-    if (i < 0)
-        return NULL;
-    const nir_src *src = &tex->src[i].src;
-    shape[0] = src->ssa->num_components;
-    shape[1] = src->ssa->bit_size;
-    return src;
-}
-
-bool pectin_cl_constant(const nir_src *src, uint32_t *value)
-{
-    if (!nir_src_is_const(*src))
-        return false;
-    *value = nir_src_as_uint(*src);
-    return true;
-}
+ENTRY(tex_instr_src_index);
+ENTRY(src_num_components);
+ENTRY(src_bit_size);
+ENTRY(src_is_const);
+ENTRY(src_as_uint);
 
 #elif defined(PECTIN_PREPARED_TEST)
 ENTRY(fmul_imm);

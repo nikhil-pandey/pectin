@@ -95,26 +95,152 @@ mod variables {
     }
 }
 
+// Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
+// Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 #[cfg(any(feature = "diagnostic", native_command_list))]
-impl Builder {
-    /// # Safety
-    /// Retain this builder's shader and pass a live float2 definition
-    /// from it. The resulting float4 belongs to the same shader.
-    pub unsafe fn sample(&mut self, uv: *mut c_void) -> *mut c_void {
-        // SAFETY: nir_tex_instr starts with nir_instr. The native projection
-        // checks this offset and initializes the sole source and definition.
-        unsafe extern "C" {
-            fn nir_tex_instr_create(shader: *mut c_void, count: u32) -> *mut c_void;
-            fn pectin_fixture_sample(tex: *mut c_void, uv: *mut c_void) -> *mut c_void;
-            fn nir_builder_instr_insert(builder: &mut Builder, instr: *mut c_void);
+mod texture {
+    use super::Builder;
+    use core::ffi::c_void;
+    use core::mem::{MaybeUninit, offset_of};
+
+    type Raw = *mut c_void;
+    const COORDINATE: u32 = 0;
+
+    // Only Mesa reads the SSA pointer, parent and use links. Keep the
+    // complete operand opaque on both sides of the by-value inline calls.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Operand([MaybeUninit<Raw>; 4]);
+
+    #[repr(C)]
+    struct Source {
+        operand: Operand,
+        kind: u32,
+    }
+
+    #[repr(C)]
+    struct Texture {
+        _instruction: [MaybeUninit<u64>; 4],
+        definition: [MaybeUninit<u64>; 3],
+        dimension: u32,
+        destination: u8,
+        opcode: u32,
+        sources: *mut Source,
+        _count: MaybeUninit<u32>,
+        coordinates: u32,
+        _flags: [MaybeUninit<u8>; 24],
+        texture: u32,
+        _array_size: MaybeUninit<u32>,
+        sampler: u32,
+        _backend: [MaybeUninit<u8>; 12],
+    }
+
+    const _: () = {
+        assert!(size_of::<Operand>() == 32 && align_of::<Operand>() == 8);
+        assert!(size_of::<Source>() == 40 && align_of::<Source>() == 8);
+        assert!(offset_of!(Source, operand) == 0 && offset_of!(Source, kind) == 32);
+        assert!(size_of::<Texture>() == 136 && align_of::<Texture>() == 8);
+        assert!(offset_of!(Texture, _instruction) == 0 && offset_of!(Texture, definition) == 32);
+        assert!(offset_of!(Texture, dimension) == 56 && offset_of!(Texture, destination) == 60);
+        assert!(offset_of!(Texture, opcode) == 64 && offset_of!(Texture, sources) == 72);
+        assert!(offset_of!(Texture, coordinates) == 84);
+        assert!(offset_of!(Texture, texture) == 112 && offset_of!(Texture, sampler) == 120);
+    };
+
+    // SAFETY: fixture_abi.c checks the instruction and by-value source
+    // layouts against the headers providing these inline operations.
+    unsafe extern "C" {
+        fn nir_tex_instr_create(shader: Raw, count: u32) -> *mut Texture;
+        safe static pectin_fixture_tex_src_for_ssa: unsafe extern "C" fn(u32, Raw) -> Source;
+        fn nir_def_init(instr: Raw, def: Raw, components: u32, bits: u32);
+        fn nir_builder_instr_insert(builder: &mut Builder, instr: Raw);
+    }
+
+    impl Builder {
+        /// # Safety
+        /// Retain this builder's shader and pass a live float2 definition
+        /// from it. The resulting float4 belongs to the same shader.
+        pub unsafe fn sample(&mut self, uv: Raw) -> Raw {
+            const DIMENSION_2D: u32 = 1;
+            const SAMPLE: u32 = 0;
+            const FLOAT32: u8 = 160;
+            // SAFETY: The shader owns the detached instruction and its one
+            // source. Insert it only after initializing the float4 result.
+            unsafe {
+                let tex = nir_tex_instr_create(self.shader(), 1);
+                (*tex).dimension = DIMENSION_2D;
+                (*tex).opcode = SAMPLE;
+                (*tex).destination = FLOAT32;
+                (*tex).coordinates = 2;
+                (*tex).sampler = 0;
+                (*tex).texture = 0;
+                (*tex)
+                    .sources
+                    .write(pectin_fixture_tex_src_for_ssa(COORDINATE, uv));
+                let def = (&raw mut (*tex).definition).cast();
+                nir_def_init(tex.cast(), def, 4, 32);
+                nir_builder_instr_insert(self, tex.cast());
+                def
+            }
         }
-        // SAFETY: The newly created instruction is unlinked and owned by
-        // this shader. Insert it exactly once after initialization.
-        unsafe {
-            let tex = nir_tex_instr_create(self.shader(), 1);
-            let def = pectin_fixture_sample(tex, uv);
-            nir_builder_instr_insert(self, tex);
-            def
+    }
+
+    #[cfg(native_command_list)]
+    pub(crate) struct Fetch(*mut Texture);
+
+    #[cfg(native_command_list)]
+    impl Builder {
+        /// # Safety
+        /// Keep the compute shader alive until the final level check.
+        pub(crate) unsafe fn fetch(&self) -> Fetch {
+            // SAFETY: This single-source instruction stays detached.
+            unsafe { Fetch(nir_tex_instr_create(self.shader(), 1)) }
+        }
+    }
+
+    #[cfg(native_command_list)]
+    impl Fetch {
+        /// The original texel_fetch.h check stays independent of lowering.
+        /// A sampler can select other levels even if its explicit LOD is zero.
+        ///
+        /// # Safety
+        /// Keep the shader alive and supply one of its definitions.
+        pub(crate) unsafe fn base_level(&mut self, fetch: bool, lod: bool, value: Raw) -> bool {
+            const FETCH: u32 = 4;
+            const SAMPLE_LEVEL: u32 = 2;
+            const LOD: u32 = 5;
+            // SAFETY: The native fixture exposes Mesa's inline operand readers.
+            unsafe extern "C" {
+                safe static pectin_fixture_tex_instr_src_index:
+                    unsafe extern "C" fn(*const Texture, u32) -> i32;
+                safe static pectin_fixture_src_num_components: unsafe extern "C" fn(Operand) -> u32;
+                safe static pectin_fixture_src_bit_size: unsafe extern "C" fn(Operand) -> u32;
+                safe static pectin_fixture_src_is_const: unsafe extern "C" fn(Operand) -> bool;
+                safe static pectin_fixture_src_as_uint: unsafe extern "C" fn(Operand) -> u64;
+            }
+            let tex = self.0;
+            let kind = if lod { LOD } else { COORDINATE };
+            // SAFETY: Mesa finds the source by its actual kind. Decode
+            // only a scalar 32-bit constant from the matching instruction.
+            unsafe {
+                (*tex).opcode = if fetch { FETCH } else { SAMPLE_LEVEL };
+                (*tex)
+                    .sources
+                    .write(pectin_fixture_tex_src_for_ssa(kind, value));
+                if (*tex).opcode != FETCH {
+                    return false;
+                }
+                let index = pectin_fixture_tex_instr_src_index(tex, LOD);
+                if index < 0 {
+                    return false;
+                }
+                let src = (*(*tex).sources.add(index as usize)).operand;
+                pectin_fixture_src_num_components(src) == 1
+                    && pectin_fixture_src_bit_size(src) == 32
+                    && pectin_fixture_src_is_const(src)
+                    && pectin_fixture_src_as_uint(src) as u32 == 0
+            }
         }
     }
 }

@@ -16,13 +16,71 @@ const TEMPS: usize = 128;
 mod mesa {
     use super::TEMPS;
     use core::ffi::c_void;
+    use core::mem::{MaybeUninit, offset_of};
     use core::ptr::{NonNull, null_mut};
 
     type Handle = NonNull<c_void>;
 
+    // LP64 field projections for the original fixture at 2d04d93a.
+    // Mesa 26.3.2 src/util/register_allocate_internal.h, © 2010 Intel
+    // Corporation, Eric Anholt. src/broadcom/{common/v3d_device_info.h,
+    // compiler/v3d_compiler.h}, © 2016 Broadcom.
+    // SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+    #[repr(C)]
+    struct GraphPrefix {
+        _registers: MaybeUninit<usize>,
+        nodes: *const Node,
+        _extra: MaybeUninit<usize>,
+        adjacency: *const c_void,
+    }
+
+    #[repr(C)]
+    struct Node {
+        _elements: MaybeUninit<usize>,
+        neighbors: u32,
+        _allocator: [MaybeUninit<u32>; 5],
+    }
+
+    // The patched helper borrows five fields from a zero-initialized
+    // compiler. Mirror the full native size without interpreting its
+    // remaining fields, including pointers that stay null in this workload.
+    #[repr(C, align(4))]
+    struct Device {
+        version: u8,
+        _revision_and_limits: [u8; 11],
+        has_accumulators: bool,
+        _features: [u8; 23],
+    }
+
+    #[repr(C)]
+    struct Compiler<'a> {
+        device: &'a Device,
+        _shader: [u8; 2640],
+        graph: Handle,
+        _allocation: [u8; 112],
+        start: &'a [i32; TEMPS],
+        end: &'a [i32; TEMPS],
+        _analysis: [u8; 116],
+        count: u32,
+        _state: [u8; 152],
+    }
+
+    const _: () = {
+        assert!(align_of::<GraphPrefix>() == 8 && offset_of!(GraphPrefix, nodes) == 8);
+        assert!(offset_of!(GraphPrefix, adjacency) == 24);
+        assert!(size_of::<Node>() == 32 && align_of::<Node>() == 8);
+        assert!(offset_of!(Node, neighbors) == 8);
+        assert!(size_of::<Device>() == 36 && align_of::<Device>() == 4);
+        assert!(offset_of!(Device, version) == 0 && offset_of!(Device, has_accumulators) == 12);
+        assert!(size_of::<Compiler>() == 3056 && align_of::<Compiler>() == 8);
+        assert!(offset_of!(Compiler, device) == 0 && offset_of!(Compiler, graph) == 2648);
+        assert!(offset_of!(Compiler, start) == 2768 && offset_of!(Compiler, end) == 2776);
+        assert!(offset_of!(Compiler, count) == 2900);
+    };
+
     // SAFETY: util/register_allocate.h and util/ralloc.h supply the public
     // calls. The fixture also builds both patched sources for file-local
-    // helpers and private layout access. No graph internals cross the ABI.
+    // helpers and checks the private layouts against those definitions.
     unsafe extern "C" {
         fn ra_alloc_reg_set(context: *mut c_void, count: u32, lists: bool) -> Option<Handle>;
         fn ra_alloc_reg_class(regs: Handle) -> Option<Handle>;
@@ -36,14 +94,7 @@ mod mesa {
         fn ra_allocate(graph: Handle) -> bool;
         fn ra_get_node_reg(graph: Handle, node: u32) -> u32;
         fn ralloc_free(object: Handle);
-        fn pectin_test_live_edges(
-            graph: Handle,
-            count: u32,
-            start: &[i32; TEMPS],
-            end: &[i32; TEMPS],
-        );
-        fn pectin_test_dense(graph: Handle) -> bool;
-        fn pectin_test_neighbors(graph: Handle, node: u32) -> u32;
+        safe static pectin_test_add_live_edges: unsafe extern "C" fn(&mut Compiler<'_>);
         safe static pectin_test_adjacent: unsafe extern "C" fn(Handle, u32, u32) -> bool;
     }
 
@@ -100,9 +151,26 @@ mod mesa {
     impl Graph<'_> {
         pub fn intervals(&mut self, start: &[i32; TEMPS], end: &[i32; TEMPS]) {
             assert!(self.nodes > TEMPS as u32);
+            let device = Device {
+                version: 71,
+                _revision_and_limits: [0; 11],
+                has_accumulators: false,
+                _features: [0; 23],
+            };
+            let mut compiler = Compiler {
+                device: &device,
+                _shader: [0; 2640],
+                graph: self.graph,
+                _allocation: [0; 112],
+                start,
+                end,
+                _analysis: [0; 116],
+                count: TEMPS as u32,
+                _state: [0; 152],
+            };
             // SAFETY: V3D 7.1 reserves node zero for RF0. Both complete arrays
             // are read synchronously, and only the graph is modified.
-            unsafe { pectin_test_live_edges(self.graph, TEMPS as u32, start, end) };
+            unsafe { pectin_test_add_live_edges(&mut compiler) };
         }
 
         pub fn allocate(&mut self) {
@@ -117,14 +185,22 @@ mod mesa {
         }
 
         pub fn dense(&self) -> bool {
-            // SAFETY: The getter only observes the live graph's table pointer.
-            unsafe { pectin_test_dense(self.graph) }
+            // SAFETY: The graph owns the optional dense adjacency table.
+            unsafe {
+                !(*self.graph.cast::<GraphPrefix>().as_ptr())
+                    .adjacency
+                    .is_null()
+            }
         }
 
         pub fn neighbors(&self, node: u32) -> u32 {
             assert!(node < self.nodes);
-            // SAFETY: This node has a live adjacency list.
-            unsafe { pectin_test_neighbors(self.graph, node) }
+            // SAFETY: Resolve the current node array after any earlier
+            // growth. This in-range node owns an initialized list size.
+            unsafe {
+                let nodes = (*self.graph.cast::<GraphPrefix>().as_ptr()).nodes;
+                (*nodes.add(node as usize)).neighbors
+            }
         }
 
         pub fn adjacent(&self, a: u32, b: u32) -> bool {

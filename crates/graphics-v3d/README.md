@@ -232,6 +232,8 @@ used that record for every device.
 The compute case clones its NIR before either copy is prepared. The [shared builder](src/nir_builder.rs)
 creates Mesa shader roots directly for this workload, the offline command lists, byte-dot selection and
 the GPU diagnostic. Rust selects each workgroup size, varying location and interpolation mode.
+The diagnostic and command lists share the float4 sampler. The command-list workload checks the
+explicit level on a detached texture instruction before any lowering.
 The [native fixture](native/fixture_abi.c) checks the returned builder and the index records passed by
 value to Mesa's generated buffer and barrier operations. Shader validation uses the same flags as the driver.
 
@@ -239,10 +241,11 @@ The [packed byte-dot workload](src/byte_dot.rs) builds the 28 selection cases an
 scheduled signedness modes against the uploaded instructions. The [instruction walk](src/shader/nir/traversal.rs)
 calls the [patched fold](../../third_party/mesa/compat/include/pectin_packed_dot.h) on each ALU instruction
 and preserves control flow, as in the [original fixture](https://github.com/nikhil-pandey/pectin/blob/764e1c99/crates/graphics-v3d/native/fixture_abi.c).
-The [interval workload](src/register_intervals.rs) compares the patched register
-allocator with an independent pairwise overlap check. Both use separate configurations of the
-[Mesa fixture](native/fixture_abi.c) for inline builders, private records and file-local
-allocator functions. Neither configuration is linked into the driver.
+The [interval workload](src/register_intervals.rs) compares the patched register allocator with
+an independent pairwise overlap check. Rust supplies the live ranges, reads the graph's dense table
+pointer and counts neighbors after each resize. The [Mesa fixture](native/fixture_abi.c) checks those
+private layouts and includes Mesa's patched allocator sources to expose two file-local functions.
+Neither workload is linked into the driver.
 
 The renderer, GPU diagnostic and comparison workloads call the Rust device, queue and job operations
 directly. The [native device adapter](native/mfv3d_device_abi.c) checks the shared layouts and formats
