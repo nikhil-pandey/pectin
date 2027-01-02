@@ -13,8 +13,8 @@ in that review was verified on a Raspberry Pi with the migrated build.
 
 | Index | Records | Pi check pending |
 | --- | ---: | ---: |
-| [Open](open/README.md) | 45 | 34 |
-| [Fixed and improved](fixed/README.md) | 89 | 33 |
+| [Open](open/README.md) | 44 | 33 |
+| [Fixed and improved](fixed/README.md) | 90 | 34 |
 
 ## Apple silicon findings
 
@@ -123,7 +123,7 @@ Record each result separately, including passes that leave a suspected failure u
 | WindowServer diagnostic capture with simultaneous commits | [P110](open/110-frame-report-order.md) |
 | Concurrent first lookup of QuartzCore and SkyLight shaders | [P114](fixed/114-library-publication.md) |
 | Concurrent compute pipeline descriptor failures | [P131](open/131-metal-compute-diagnostics.md) |
-| Power-button boot mode selection | [P132](open/132-button-mode-order.md) |
+| Power-button boot mode selection | [P132](fixed/132-button-mode-order.md) |
 | HDMI probe and mode change on the same port | [P133](open/133-hdmi-ddc-ownership.md) |
 | Desktop placement during a hot-plug framebuffer switch | [P134](open/134-desktop-placement.md) |
 | Metal event delivery and parked queue wakeup after allocation failure | [P115](open/115-metal-event-delivery.md) |

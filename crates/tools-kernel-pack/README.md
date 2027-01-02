@@ -8,7 +8,7 @@ host. An installation using a prebuilt runtime never needs it.
 
 The [generator](src/power_button.rs) translates [gen_pwrbtn_kpi.py](../../kernel/interfaces/gen_pwrbtn_kpi.py)
 at `17b1f41` for macOS 27.2.1 (26B131). It resolves the IOHIDEventService symbols and checks the five override
-slots used by the [power button driver](../../drivers/power/pwrbtn_bcm2712.cpp). Each AppleVirtualPlatformButtons
+slots used by the [power button driver](../driver-power/src/button_service.rs). Each AppleVirtualPlatformButtons
 override must appear at exactly one slot that also holds its base implementation in the base table.
 The two tables must be equally long. When present, the usual destructor and metaclass symbols must occupy
 their standard slots.

@@ -51,6 +51,14 @@ re-enable a retired path as a production fallback.
 
 ## Dependency changes
 
+**January 2, 2027 · [through `7b1258d1`](rust-migration.md#usb-hid-radio-and-render-passes).**
+Removed both USB units, both USB headers, the USB static library target, its Rust adapter and the obsolete
+RP1 DMA export. The diagnostic station now builds from Rust, including its public ioctl generator.
+The HID service replaced six C entry points with direct Rust calls. SMC still uses the HID slot header.
+PMIC consumers read the three published values directly. Removed the Skywalk ring header and the Metal
+resource, compute, pass, draw, texture, geometry and mesh headers after moving all clients and fixtures.
+The Mesa-generated packet layouts and the native Wi-Fi registry still have consumers. Hardware checks remain open.
+
 **January 2, 2027 · [through `a5fffc73`](rust-migration.md#startup-storage-radio-and-rendering).**
 Removed the native EAN service, boot media owner, expansion header controller, Wi-Fi link, firmware and probe
 translation units, and the final C++ test translation unit. Boot media, EAN and both Wi-Fi profiles link Rust
@@ -371,7 +379,7 @@ Hardware-dependent retirement remains open.
   Rust exchange against the simulated controller. All original controller headers still compile in the
   C++ comparison. The [audio adapter](../crates/driver-audio/native/format.hpp) consumes a single stream plan.
   The [driver inventory](rust-ffi.md#current-interfaces) separates retired names from comparison consumers.
-- Keep both native [HEVC session](../drivers/video/hevc_service.cpp) and [USB DMA](../drivers/usb/apple_usb_dma.cpp)
+- Keep both native [HEVC session](../drivers/video/hevc_service.cpp) and [USB DMA](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_dma.cpp)
   references. Both synthetic driver variants select the eight new entry points. Rebuild both sides
   of the HEVC admission interface together. Check waits, cancellation and failed references during
   decoding, then USB mapping at page boundaries on the reference board.
@@ -789,7 +797,7 @@ constant evaluation separately. Tests can use a different source list from the i
 | [Mailbox](../platform/bcm2712/vc_mailbox.cpp), `platform-mailbox` | Separate fixed property requests from generic multi-tag scans. Trace display, clock and HEVC users. Keep mailbox lock, read order and mapped buffers. | Mailbox and display property cases, raw versions and memory replies. | Capture complete firmware replies and compare published values. |
 | [Root search and KPI](../kernel/runtime/), `kernel-runtime` and `kernel-iokit` | Check root discovery, process matching and add-on dispatch. Preserve object lifetimes, virtual methods, page mapping and native accelerator callbacks. | Startup with both slot states, identity and KPI workloads. Keep [slot metadata](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/translation/kept_sites.h) shared with EL1. | Confirm selected root, mapped device access and add-on scanout where available. |
 | [NVRAM](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/nvram) and [journal](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp), `driver-nvram` and `kernel-keystore` | Verify the initial bank, board identity, partition selection and journal edits together. The native caller owns disk I/O, locks and publication after commit. | Compare bank bounds, keystore identity, corrupt copies, interrupted updates and reload. | Check registration, reads, persistence and [failed sync](issues/open/065-nvram-sync-status.md). |
-| [USB](../drivers/usb/), `driver-usb` | Check bridge reads, writes and BAR routing with both Stage 1 and the Apple driver. Keep atomic byte access, interrupt routing, cache maintenance and DMA maps. | USB controller and bridge pairs, startup and Apple import tests. | Verify both handoffs, input and storage across cold boot and restart. |
+| [USB](https://github.com/nikhil-pandey/pectin/tree/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb), `driver-usb` | Check bridge reads, writes and BAR routing with both Stage 1 and the Apple driver. Keep atomic byte access, interrupt routing, cache maintenance and DMA maps. | USB controller and bridge pairs, startup and Apple import tests. | Verify both handoffs, input and storage across cold boot and restart. |
 | [Boot and block I/O](../drivers/storage/), `driver-storage` | Trace `boot_device.cpp` through UUID parsing, header targets, GPT selection and raw block requests. Preserve tree borrows, list allocation and IOKit completion. | Boot device, header tree, partition, media, block and request workloads. Compare installer GPT separately. | Boot USB, SD and NVMe. Confirm root, raw reads and sustained transfers. |
 | [NVMe](../drivers/storage/nvme/), `driver-nvme` | Compare discard chunking, retries and queue advancement. The native owner reads volatile completions and handles DMA, reset and doorbells. | NVMe command, queue, page and SMART cases. | Check health, I/O and [completion ownership](issues/open/073-nvme-polled-completions.md). |
 | [SDHCI](../drivers/storage/sdhci/), `driver-sdhci` | Compare attempts, retuning and card transitions. Keep rail changes, ADMA, interrupts and the native 512-byte reconstruction copy until register checks pass. | SDHCI bus, command and layout cases. | Check boot, sustained reads and card removal on a non-root card. |
@@ -799,7 +807,7 @@ constant evaluation separately. Tests can use a different source list from the i
 | Active caller and Rust owner | Next dependency to resolve and required adapter | Host comparison | Pi check |
 | --- | --- | --- | --- |
 | [Fan and SMC](../drivers/sensors/), `driver-sensors` and `platform-firmware` | Rust owns [fan startup and reporting](../crates/driver-sensors/README.md) and shares page and clock logic directly. Rust also owns the SMC key directory and thermal reply encoding. Keep tachometer reads, PWM writes, SMC publication and update serialization. | Fan policy and tree cases, including invalid temperatures. | Compare firmware curve, actual duty, RPM and manual release. |
-| [Power](../drivers/power/), `driver-power` | Trace LED and button timing, clock residency and rail sampling through the mailbox. Preserve timers, HID events and clock requests. | Governor, PMIC, button and LED tree cases. | Check load and cooldown, 14 rails, LED and button events. |
+| [Power](https://github.com/nikhil-pandey/pectin/tree/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power), `driver-power` | Trace LED and button timing, clock residency and rail sampling through the mailbox. Preserve timers, HID events and clock requests. | Governor, PMIC, button and LED tree cases. | Check load and cooldown, 14 rails, LED and button events. |
 | [Clock](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc), `driver-rtc` | Compare write limiting and calendar conversion. Preserve mailbox serialization, IORTC callbacks and history updates after accepted writes. | RTC pair and direct cases, including null arguments through the ABI. | Check correction, alarms and persistence with and without a backup cell. |
 | [GPIO and bus handlers](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/gpio/header.cpp), `driver-gpio`, `driver-i2c`, `driver-spi` | Separate edge counts and request decisions from locks, wakeups and interrupt acknowledgement. `transaction.hpp` and `ssi.hpp` are comparisons. Controller callbacks remain live in the header driver. | Header, RP1 and tree cases. Trace shared I²C timing into camera setup. | Check GPIO17 edges and timeout, I²C1 NACK and SPI0 exchange. |
 | [UART](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp), `driver-serial` | Check queue wrap, flow control and event delivery. Keep FIFO access, masking and locks native. | Header and direct queue cases. | Run UART0 loopback and check interrupts. |

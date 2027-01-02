@@ -57,5 +57,5 @@ checks on the 8 GB reference board with the same image.
 
 ## Code and checks
 
-- [Controller handoff](../../../drivers/usb/apple_usb.cpp) and [PCI configuration](../../../drivers/usb/apple_usb_bridge.hpp)
+- [Controller handoff](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb.cpp) and [PCI configuration](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_bridge.hpp)
 - [Device tree ranges](../../../platform/device-tree/usb_bridge.py) and [Pi bring-up](../../../tests/pi/README.md)

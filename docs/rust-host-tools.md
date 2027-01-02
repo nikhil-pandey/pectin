@@ -13,6 +13,10 @@ under `crates/`. Create packages only as their first implementation lands. A ref
 comparison, production switch, 8 GB Pi 5 check and [final retirement](rust-retirement.md#verification-and-sign-off)
 are separate events. Record original paths and revisions when removing superseded C and C++.
 
+At `7b1258d1` all 58 roots, 497 exclusions and 22 fixed inputs resolve. The
+[diagnostic header generator](../crates/driver-wifi/tools/debug_header.rs) is excluded from runtime inputs.
+The driver and the version 6 ABI definitions remain included.
+
 At `a5fffc73` all 58 source roots, 496 exclusions and 22 fixed inputs resolve. The
 [installer key](../crates/tools-installer/src/source_key.rs) excludes the moved Darwin startup workload,
 the shared hosted log formatter, the SD card fixture and both Wi-Fi station models. Production startup

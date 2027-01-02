@@ -1,5 +1,12 @@
 # Native driver, board and kernel functions
 
+At `7b1258d1` the [USB and HID services](rust-migration.md#usb-hid-radio-and-render-passes) use the runtime
+archive. USB is reachable from XNU before startup. The [import audit](../kernel/interfaces/build.py) checks
+the complete USB entry set independently, including the descriptor slots and MSI frame. The work loop alone
+owns the button history. The interrupt handler acknowledges only GPIO 20 and arms the one-millisecond timer.
+Rust reads the reported level atomically. The [Skywalk adapter](../crates/driver-wifi/src/skywalk_ffi.rs)
+uses the existing endpoint lock and preserves independent transmit counter snapshots.
+
 At `a5fffc73` [startup storage, EAN, GPIO and radio](rust-migration.md#startup-storage-radio-and-rendering)
 build into the runtime. The boot-media workload and Wi-Fi profiles no longer need native classes.
 The [firmware mapping](../crates/driver-storage/src/startup/tree.rs) reads aligned words before the load
@@ -654,7 +661,7 @@ and [GPIO](../crates/driver-gpio/src/tests.rs) cases call Rust queue, admission 
   exact repair bytes. The native tests keep IOKit descriptor traversal and vtable coverage.
 - The [USB bridge](../crates/driver-usb/src/bridge.rs) owns both PCI configuration spaces and their
   immutable write mask. A byte comparison matched 512 initial bytes, 256 mask bytes and the complete
-  Stage 1 USB object. The kernel-facing hooks kept their signatures. The [shared offsets](../drivers/usb/apple_usb_bridge.hpp)
+  Stage 1 USB object. The kernel-facing hooks kept their signatures. The [shared offsets](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_bridge.hpp)
   and device mappings remain native. Hardware verification is pending.
 
 ## Driver branches after 8b9bac3b
@@ -679,7 +686,7 @@ The [board identity](../crates/platform-bcm2712/src/identity/tests.rs),
 [button](../crates/driver-power/src/button/tests.rs), [fan](../crates/driver-sensors/src/fan/tests.rs),
 [volume](../crates/driver-audio/src/volume/tests.rs) and [RTC](../crates/driver-rtc/src/tests.rs)
 workloads moved to their owning crates by `7dae6379`. The native drivers still call their production adapters.
-The [button argument evaluation order](issues/open/132-button-mode-order.md) remains a separate issue.
+The [button argument order](issues/fixed/132-button-mode-order.md) was made explicit at `ca819eae`.
 
 ## Driver operations after 0eccb923
 
@@ -689,7 +696,7 @@ both synthetic links. The two native Wi-Fi workers require separate compilation 
 | Native caller | Rust operation | Native work left |
 | --- | --- | --- |
 | [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial](../crates/kernel-keystore/src/board.rs), [MAC](../crates/platform-mailbox-channel/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
-| [System information](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
+| [System information](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
 | [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
 | [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
 | [NVMe](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Admin and I/O waits](../crates/driver-nvme/src/queue.rs) check completion before the deadline | Preserve interrupt locking, dequeue, clock reads and waits |
@@ -708,7 +715,7 @@ and NVMe matched their previous builds byte for byte. Full 26B131 integration an
 | [V3D service](../drivers/gpu/v3d_service.cpp) | [Client lifetimes and time accounting](../crates/driver-gpu/src/performance.rs), [queue status and waits](../crates/driver-gpu/src/queue.rs) | Clock reads, client lock, retain and release, IORegistry objects and waits |
 | [Display adapter](../crates/driver-display/native/direct.hpp) | [Framebuffer and scanout requests, tint and acquisition replies](../crates/driver-display/src/scanout/direct.rs) | Task references, presentation locks, mapping, failure rollback and method dispatch |
 | [HEVC service](../drivers/video/hevc_service.cpp) | [Request shapes, accepted and completed picture state and serial history](../crates/driver-hevc/src/session.rs) | Session lock, descriptor mapping, queue publication, memory barriers, waits and cancellation order |
-| [USB DMA](../drivers/usb/apple_usb_dma.cpp) | [Transfer clipping, physical page spans and buffer capacity](../crates/driver-usb/src/dma.rs) | Descriptor calls, physical translation, cache operations and native entry points |
+| [USB DMA](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_dma.cpp) | [Transfer clipping, physical page spans and buffer capacity](../crates/driver-usb/src/dma.rs) | Descriptor calls, physical translation, cache operations and native entry points |
 
 The legacy flip accepts an absent output. An acquisition caps the wait at 200,000 µs and exposes the
 handle only if the caller supplied a fifth word. The framebuffer query reports a generation and optionally
@@ -742,7 +749,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [GPU](../drivers/gpu/) | 16 | 171 | 23 | 0 |
 | [I²C](https://github.com/nikhil-pandey/pectin/tree/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c) | 2 | 1 | 3 | 0 |
 | [NVRAM](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/nvram) | 2 | 8 | 0 | 0 |
-| [Power](../drivers/power/) | 8 | 28 | 33 | 0 |
+| [Power](https://github.com/nikhil-pandey/pectin/tree/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power) | 8 | 28 | 33 | 0 |
 | [RTC](https://github.com/nikhil-pandey/pectin/tree/d222ae2891e86ef7a13910bee47f2d0695843040/drivers/rtc) | 3 | 19 | 31 | 0 |
 | [Sensors](../drivers/sensors/) | 6 | 36 | 21 | 0 |
 | [Serial](https://github.com/nikhil-pandey/pectin/tree/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial) | 4 | 37 | 6 | 0 |
@@ -750,7 +757,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [Storage, top level](../drivers/storage/) | 10 | 68 | 8 | 0 |
 | [NVMe](../drivers/storage/nvme/) | 8 | 88 | 44 | 0 |
 | [SDHCI](../drivers/storage/sdhci/) | 6 | 96 | 23 | 0 |
-| [USB](../drivers/usb/) | 5 | 29 | 6 | 0 |
+| [USB](https://github.com/nikhil-pandey/pectin/tree/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb) | 5 | 29 | 6 | 0 |
 | [HEVC](../drivers/video/) | 16 | 71 | 12 | 0 |
 | [Wi-Fi](../drivers/wifi/) | 41 | 311 | 81 | 1 |
 | [Kernel runtime](../kernel/runtime/) | 15 | 118 | 12 | 5 |
@@ -776,7 +783,7 @@ this audit. No test result or hardware milestone is implied.
 | --- | --- | --- |
 | `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
 | `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
-| `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
+| `driver-wifi` · [wifi_native_skywalk.hpp](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
 | `driver-storage` · [boot_device.cpp](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/driver-sdhci/src/bootdev_host/driver.rs) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
 | `kernel-keystore` · [nvstore_ean.cpp](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../crates/kernel-keystore/src/nvstore_host.rs) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
 
@@ -841,7 +848,7 @@ The table already counts these functions.
 - **ACT LED.** At `572f1ee`, [startup and blinking](../crates/driver-power/src/led.rs) moved to Rust.
   The [SD callback](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp) uses two precomputed GPIO levels. The native driver
   retains the release and acquire operations, thread creation, load sampling, sleep and register access.
-- **Power button.** At `0d3b850`, the [driver](../drivers/power/pwrbtn_bcm2712.cpp) began calling
+- **Power button.** At `0d3b850`, the [driver](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power/pwrbtn_bcm2712.cpp) began calling
   [one poll operation](../crates/driver-power/src/button.rs) for arming, debounce, counters and HID
   reporting. The native work loop publishes a separate atomic snapshot for concurrent event queries.
   Keep interrupt acknowledgement, timer scheduling and HID dispatch on the IOKit side.
@@ -851,7 +858,7 @@ The table already counts these functions.
   failed bank. Check interrupt routing and repeated setup on the reference board.
 - **Existing Rust callers.** [`heartbeat_timing`](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp),
   [`acknowledged`](../crates/driver-power/src/cpu_report.rs),
-  [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
+  [`poll_tick`](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
   and [`read` and `write`](../crates/driver-nvram/src/controller.rs)
   already use Rust policy. Keep timers, HID dispatch, native result translation, sysctl registration,
   locking and bank copies beside the IOKit callers. Review only residual value decisions with their owning port.
@@ -1145,8 +1152,8 @@ The table already counts these functions.
   feed the [pre-MMU helpers](../crates/platform-rp1/src/stage1.rs). The assembly caller receives the UART
   route and flags in X0 and X1. USB uses four-byte-aligned window stores. Volatile PCIe loads and stores keep
   the original barriers. Check serial and quiet boots, both USB controllers and a USB root device. The later
-  [USB driver](../drivers/usb/apple_usb.cpp) calls Rust through [the PCI bridge](../drivers/usb/apple_usb_bridge.hpp).
-  Its [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
+  [USB driver](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb.cpp) calls Rust through [the PCI bridge](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_bridge.hpp).
+  Its [DMA callbacks](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
 - **Shared C headers.** [Rust arithmetic](../crates/kernel-el1/src/arithmetic.rs) handles FlagM results,
   translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
   handles ownership. [Scalar](../crates/kernel-el1/src/float.rs) and [complex](../crates/kernel-el1/src/complex.rs)
@@ -1194,7 +1201,7 @@ git ls-tree -r --name-only 78de17a -- drivers platform kernel |
    flags, include paths and `PECTIN_RUST_{BOARD,DISPLAY,IOKIT,RP1,WIFI}` defines. With
    `PECTIN_WIFI_NATIVE_RUNTIME=1` and `PECTIN_EL2_DIAGNOSTICS=0`, omit `cyw43455_debug.cpp` and include
    `NATIVE_WIFI_SOURCES`. This gives 56 units and 2,272 sites. With those values reversed, use `SOURCES`
-   alone. Its 47 units give 2,129 sites, adding 17 in [the debug station](../drivers/wifi/cyw43455_debug.cpp)
+   alone. Its 47 units give 2,129 sites, adding 17 in [the debug station](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/wifi/cyw43455_debug.cpp)
    and `publish_entry_classes` in [v3d_service.cpp](../drivers/gpu/v3d_service.cpp).
 2. Parse both [Stage 1 helpers](../kernel/pack.py) without the driver defines. Their 41 sites add 21.
    Parse the EL1 and host bindings above as C with their respective include paths and targets. Their 36

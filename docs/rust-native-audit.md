@@ -1,5 +1,11 @@
 # Native code in graphics, media, tools and crate adapters
 
+From `5c3e0bb2` through `7b1258d1` the [fixed renderer](../crates/graphics-metal/src/fixed_renderer.rs)
+moved stage configuration, buffer submission, passes, textures, geometry and mesh handling into Rust.
+The [fixture](../crates/graphics-metal/src/fixed_test/resources.rs) now supplies Rust functions directly.
+The [desktop batch](../crates/graphics-metal/src/fixed_desktop.rs) followed at `f481b7f9`. The host builds
+retain checked Mesa writers. Darwin device links still require IOKit for actual GPU access.
+
 Through `a5fffc73` the [compiler](../crates/graphics-compiler/README.md) owns draw encoding, the stride
 observation in the comparison fixture, pending queues, worker lifetime and diagnostics. Clang still checks
 shared layouts and supplies Mesa inline addresses. Both Darwin architectures linked the production and
@@ -1345,7 +1351,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 | --- | --- |
 | [Camera](../crates/driver-camera/native/rp1.hpp), [audio](https://github.com/nikhil-pandey/pectin/blob/52d928b246d40f49f6d92a7e8b60c626a6ea7a7b/crates/driver-audio/native/record_loan.hpp), [RTC](https://github.com/nikhil-pandey/pectin/blob/d222ae2891e86ef7a13910bee47f2d0695843040/crates/driver-rtc/native/rtc_policy.hpp) | At `ccd8cfe`, [direct Rust tests](../crates/driver-camera/src/tests.rs) replaced the migration-only register wrappers. The [original master](../drivers/camera/cam_rp1_regs.hpp) retains both byte orders. `RecordLoan::capture` copies fixed native arrays under the display lock. `MailboxClock` retains write history and passes it to [Rust](../crates/driver-rtc/src/clock.rs) for updates. |
 | [NVMe](../crates/driver-nvme/native/nvme.hpp), [SDHCI](../crates/driver-sdhci/native/card_layout.hpp) | Inspect `run_io` reset and retry order, `Cursor::reap` and `Cursor::execute`. Preserve volatile completion reads before the doorbell. The [SD inspector](../crates/driver-block/src/gpt/card.rs) leaves the 512-byte verified header copy in the native transfer callback while the freestanding helper uses reserved x18. |
-| [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](../crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
+| [GPU](../crates/driver-gpu/native/memory.hpp), [mailbox](../crates/platform-mailbox/native/mailbox.hpp), [USB](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-usb/native/usb.hpp) | Check `PageTable::populate` callbacks and `single` against mapping and lock lifetimes. At the baseline, `config_read` and `config_write` still walk shared configuration bytes in C++. Preserve byte order and mask semantics through any port. |
 
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
 `append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the

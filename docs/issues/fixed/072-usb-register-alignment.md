@@ -9,12 +9,12 @@
 The [xHCI probe](../../../crates/driver-usb/src/handoff.rs) accepts a capability length from `0x20` through
 `0x80`. The controller uses that length as the byte offset of `USBCMD`, with `USBSTS` four bytes later.
 Both registers require aligned 32-bit accesses through [MmioRegion](../../../kernel/runtime/vma2_kpi.hpp).
-The original [bring_up](../../../drivers/usb/apple_usb.cpp) passed the offset to the handoff without
+The original [bring_up](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/drivers/usb/apple_usb.cpp) passed the offset to the handoff without
 checking its alignment.
 
 The native driver now skips a controller if either of the low two offset bits is set. It checks immediately
 before constructing the controller, preserving the probe result and DWC3 settings. This also satisfies the
-[Rust handoff’s register access contract](../../../crates/driver-usb/src/ffi.rs). There is no evidence that
+[Rust handoff’s register access contract](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/crates/driver-usb/src/ffi.rs). There is no evidence that
 RP1 reports a malformed length. [P059](059-usb-capability-read.md) concerned the physical window used by
 Apple’s PCI driver.
 

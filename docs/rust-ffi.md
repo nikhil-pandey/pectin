@@ -5,6 +5,15 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [USB and HID](rust-migration.md#usb-hid-radio-and-render-passes).**
+At `7b1258d1` eight archives exposed 232 hosted and 429 freestanding names. Both synthetic profiles
+selected 352 names and retained 349 functions at 773 branch sites. Five of 53 callback roots had potential
+native paths back into Rust. Those paths require runtime verification.
+
+The six LLVM scans at `81345eac` exposed two direct calls to C exports in the fixed Metal fixture,
+`pectin_test_method` and `pectin_test_map`. At `be735a47` both became ordinary Rust functions in the
+[resource fixture](../crates/graphics-metal/src/fixed_test/resources.rs).
+
 **January 2, 2027 · [Startup and radio](rust-migration.md#startup-storage-radio-and-rendering).**
 At `a5fffc73` the ten archives selected by the driver build exposed 252 hosted and 430 freestanding names.
 Both synthetic links selected 373 names and retained 372 functions at 842 branch sites. The static callback
@@ -504,7 +513,7 @@ archive imports a project symbol from the other. Each restricted inspection link
 | [Pixel access](../crates/graphics-metal/native/pixels.h) and [bitmaps](../crates/graphics-metal/native/bitmap.h) | Single rows and borrowed mappings | Texture choice and desktop composition share bounds, coverage, decoding and filtering. The sampling call no longer takes a C-computed texel width. |
 | [Compact triangles](../crates/graphics-metal/native/raster.h) | Color and depth capacities, input ranges and clear components | Per-triangle projection, lighting, interpolation and writes stay inside the device. |
 | [Draws](../crates/graphics-metal/native/fixed_draw.h), [geometry](../crates/graphics-metal/native/fixed_geometry.h), [compute](../crates/graphics-metal/native/fixed_compute.h) and [textures](../crates/graphics-metal/native/fixed_texture.h) | Mesa packing, resident tables, buffer mappings and IOKit | Geometry and sampling share the stream allocator. Draws and compute share the uniform writer. |
-| [Desktop](../crates/graphics-metal/native/desktop_pass.h) and [fixed passes](../crates/graphics-metal/native/fixed_pass.h) | Live pass state, command streams and batch submission | Desktop checks target identity in Rust. Metal and V3D both call [Grid::new](../crates/graphics-layout/src/lib.rs) directly. |
+| [Desktop](https://github.com/nikhil-pandey/pectin/blob/7b1258d1c8cbdf720d1805259dc0bf467732acce/crates/graphics-metal/native/desktop_pass.h) and [fixed passes](../crates/graphics-metal/native/fixed_pass.h) | Live pass state, command streams and batch submission | Desktop checks target identity in Rust. Metal and V3D both call [Grid::new](../crates/graphics-layout/src/lib.rs) directly. |
 
 The [device comparison archive](../crates/graphics-metal/BUILD.bazel) supplies three additional names,
 `pectin_metal_fixed_vertices`, `pectin_metal_fixed_uniforms` and `pectin_same_storage`. The other 15
