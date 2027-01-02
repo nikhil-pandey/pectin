@@ -221,7 +221,7 @@ pub extern "C" fn pectin_wifi_decode_nrate(word: u32) -> Rate {
 // SAFETY: The registry adapter supplies the caller buffer and its local rate.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_mcs(out: &mut MaybeUninit<[u8; 8]>, rate: &Rate) {
-    reports::mcs(zero(out), rate);
+    reports::mcs(out, rate);
 }
 
 /// # Safety
@@ -229,7 +229,7 @@ pub unsafe extern "C" fn pectin_wifi_mcs(out: &mut MaybeUninit<[u8; 8]>, rate: &
 // SAFETY: The registry adapter supplies the caller buffer and its local rate.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_vht_mcs(out: &mut MaybeUninit<[u8; 20]>, rate: &Rate) {
-    reports::vht_mcs(zero(out), rate);
+    reports::vht_mcs(out, rate);
 }
 
 /// # Safety

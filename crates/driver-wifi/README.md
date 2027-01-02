@@ -45,7 +45,10 @@ The station sends the populated prefix through the radio, then hands the result 
 A blocked send leaves the packet in its ring. Native Wi-Fi imports 15 Skywalk methods from XNU.
 
 The [packet fixture](src/tests/skywalk.rs) checks RX transfers and cleanup, fragment offsets, retry and completion.
-The [queue fixture](src/tests.rs) checks priority and ring limits. The remaining [native workloads](../../tests/wifi/)
-cover the transport, WCL records and supplicant.
+The [queue fixture](src/tests.rs) checks priority and ring limits. The [WCL fixture](src/tests/wcl.rs)
+checks the channel and rate replies, scan and join requests, and synchronous beacon delivery from
+`tests/wifi/test_wifi_native_wcl.cpp` at `873a302e`. Rust owns event identifiers, the published prefix
+and the once-only completion flag. The station posts that prefix under the stock command gate.
+The remaining [native workloads](../../tests/wifi/) cover the transport and supplicant.
 The synthetic driver omits the native Wi-Fi worker. Build the complete 26B131 image before checking scans,
 first association, retry, reconnect and roaming in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

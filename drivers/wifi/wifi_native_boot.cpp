@@ -2,10 +2,8 @@
 #include "wifi_native_registry.hpp"
 
 #include "aes_accel.hpp"
-#include "wifi_io80211_26b131.hpp"
-#include "wifi_native_scan_worker.hpp"
+#include "reports.hpp"
 #include "wifi_native_skywalk.hpp"
-#include "wifi_native_wcl_join.hpp"
 #include "wifi_native_wpa2.hpp"
 #include "apple_wcl.hpp"
 #include "worker.hpp"
@@ -56,8 +54,15 @@ struct NativeStation {
     StationEndpoint endpoint;
 };
 
+// The stock gate copies each event before the next use of station.scan_event.
+void post_scan(StationEndpoint &station, bool &completed, const ScanBss *bss, uint32_t status) noexcept {
+    const auto event = pectin_wifi_scan_event(&completed, bss, status, station.scan_event);
+    if (event.bytes) post_stock_scan_event(&station.wcl, event.kind, {station.scan_event, event.bytes});
+}
+
 struct ScanDelivery {
-    ScanEvents &events;
+    StationEndpoint &station;
+    bool &completed;
     const WclScanRequest &request;
     const EscanTarget &target;
     int16_t fallback_noise;
@@ -537,8 +542,10 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     if (!submitted) {
         WclJoinRequest parsed{};
         WclJoinCandidate cand{};
-        const uint8_t *fail_bssid = (read_wcl_join_request({request, sizeof(request)}, parsed) == JoinRequestResult::Valid &&
-                                     parsed.candidate_at(0, cand)) ? cand.bssid : kAnyBssid;
+        const auto result = pectin_wifi_read_wcl_join_request({request, sizeof(request)}, &parsed);
+        const bool found = result == JoinRequestResult::Valid && parsed.candidate_count &&
+                           pectin_wifi_wcl_candidate(parsed.candidates, 0, &cand);
+        const uint8_t *fail_bssid = found ? cand.bssid : kAnyBssid;
         klog("[pectin:wifi] native WCL join submit failed\n");
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
         station.have_last_join = false;
@@ -956,13 +963,13 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
     kpi_IOLockUnlock(station.lock);
     if (!pending) return;
 
-    ScanEvents events(post_stock_scan_event, &station.wcl, station.scan_event);
+    bool completed = false;
     WclScanRequest request{};
     uint16_t channels[kFirmwareScanChannelMax];
     ByteView ssids[kEscanMaxSsids];
     EscanTarget target{};
-    if (read_wcl_scan_request({station.scan_request, sizeof(station.scan_request)}, request) &&
-        build_scan_target(request, station.channels, target, channels, ssids)) {
+    if (pectin_wifi_read_wcl_scan_request({station.scan_request, sizeof(station.scan_request)}, &request) &&
+        pectin_wifi_build_scan_target(&request, &station.channels, &target, channels, ssids)) {
         klog("[pectin:wifi] native WCL scan requested type=%u private=%u active=%u channels=%u ssids=%u\n",
              request.scan_type, request.private_address, target.active, target.channel_count, target.ssid_count);
         int16_t live_noise = 0;
@@ -974,7 +981,7 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
         kpi_IOLockLock(station.lock);
         const int16_t fallback_noise = station.cached_noise;
         kpi_IOLockUnlock(station.lock);
-        ScanDelivery delivery{events, request, target, fallback_noise, 0, 0};
+        ScanDelivery delivery{station, completed, request, target, fallback_noise, 0, 0};
         const auto report = [](void *context, const ScanBss &bss) {
             auto &state = *static_cast<ScanDelivery *>(context);
             ++state.seen;
@@ -984,9 +991,9 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
                     ScanBss copy = bss;
                     copy.phy_noise = state.fallback_noise;
                     copy.snr = static_cast<int16_t>(copy.rssi > copy.phy_noise ? copy.rssi - copy.phy_noise : 0);
-                    state.events.report(copy);
+                    post_scan(state.station, state.completed, &copy, 0);
                 } else {
-                    state.events.report(bss);
+                    post_scan(state.station, state.completed, &bss, 0);
                 }
             }
         };
@@ -998,14 +1005,14 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
             kpi_IOLockUnlock(station.lock);
         }
         const auto status = ok ? 0u : (completion.received && completion.firmware_status
-            ? wcl_scan_status(completion.firmware_status) : static_cast<uint32_t>(kIOReturnError));
-        events.complete(status);
+            ? pectin_wifi_wcl_scan_status(completion.firmware_status) : static_cast<uint32_t>(kIOReturnError));
+        post_scan(station, completed, nullptr, status);
         klog("[pectin:wifi] native WCL scan complete status=0x%x seen=%u reported=%u\n",
              status, delivery.seen, delivery.reported);
     } else {
         klog("[pectin:wifi] native WCL scan has no eligible channels (requested=%u active=%u)\n",
              request.channel_count, request.scan_type == 1);
-        events.complete(static_cast<uint32_t>(kIOReturnBadArgument));
+        post_scan(station, completed, nullptr, static_cast<uint32_t>(kIOReturnBadArgument));
     }
     kpi_IOLockLock(station.lock);
     station.scan_running = false;
@@ -1019,8 +1026,8 @@ void stop_mac80211_requests(StationEndpoint &station) noexcept {
     station.scan_pending = false;
     kpi_IOLockUnlock(station.lock);
     if (queued) {
-        ScanEvents events(post_stock_scan_event, &station.wcl, station.scan_event);
-        events.complete(static_cast<uint32_t>(kIOReturnOffline));
+        bool completed = false;
+        post_scan(station, completed, nullptr, static_cast<uint32_t>(kIOReturnOffline));
     }
 }
 

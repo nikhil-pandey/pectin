@@ -145,14 +145,17 @@ pub fn decode(word: u32) -> Rate {
     rate
 }
 
-pub fn mcs(data: &mut [u8; 8], rate: &Rate) {
+pub fn mcs<'a>(out: &'a mut MaybeUninit<[u8; 8]>, rate: &Rate) -> &'a [u8; 8] {
+    let data = out.write([0; 8]);
     if rate.kind != LEGACY {
         data[0] = 1;
         data[4] = rate.mcs;
     }
+    data
 }
 
-pub fn vht_mcs(data: &mut [u8; 20], rate: &Rate) {
+pub fn vht_mcs<'a>(out: &'a mut MaybeUninit<[u8; 20]>, rate: &Rate) -> &'a [u8; 20] {
+    let data = out.write([0; 20]);
     if rate.kind == VHT {
         data[0] = 1;
         data[4] = rate.mcs;
@@ -160,6 +163,7 @@ pub fn vht_mcs(data: &mut [u8; 20], rate: &Rate) {
         data[12..14].copy_from_slice(&rate.width_mhz.to_le_bytes());
         data[16..18].copy_from_slice(&rate.guard_ns.to_le_bytes());
     }
+    data
 }
 
 pub fn availability(out: &mut MaybeUninit<[u8; 248]>, available: bool, reason: u32) {

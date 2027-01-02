@@ -1,6 +1,6 @@
 #pragma once
 
-#include "wifi_native_scan_worker.hpp"
+#include "apple_wcl.hpp"
 
 struct IO80211CommandGate;
 

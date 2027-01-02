@@ -244,6 +244,20 @@ pub unsafe extern "C" fn pectin_wifi_pack_escan(
     sync_id: u16,
     target: Option<&EscanTarget>,
 ) -> u32 {
+    // SAFETY: Native callers lend the fixed buffer and any target views.
+    unsafe { pack_escan(request, version2, sync_id, target) }
+}
+
+/// # Safety
+/// Lend PASSIVE_BYTES output slots without a target, or TARGETED_BYTES otherwise.
+/// For counts within the protocol limits, non-null arrays and names must be
+/// readable through the call and disjoint from the output.
+pub(super) unsafe fn pack_escan(
+    request: *mut MaybeUninit<u8>,
+    version2: bool,
+    sync_id: u16,
+    target: Option<&EscanTarget>,
+) -> u32 {
     let Some(target) = target else {
         // SAFETY: passive_escan always passes the whole v2-sized array.
         let out = unsafe { slice::from_raw_parts_mut(request, station::PASSIVE_BYTES) };

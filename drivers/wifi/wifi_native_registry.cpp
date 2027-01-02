@@ -2,7 +2,7 @@
 
 #include "wifi_native_boot_slots.hpp"
 #include "wifi_native_skywalk.hpp"
-#include "wifi_io80211_26b131.hpp"
+#include "reports.hpp"
 
 struct IOSkywalkPacket;
 struct IOSkywalkPacketQueue;
@@ -519,7 +519,7 @@ IOReturn queue_scan(void *, void *data) noexcept {
     if (!data) return kIOReturnBadArgument;
     auto &station = *registry.endpoint;
     WclScanRequest request{};
-    if (!read_wcl_scan_request({static_cast<const uint8_t *>(data), kWclScanRequestBytes}, request))
+    if (!pectin_wifi_read_wcl_scan_request({static_cast<const uint8_t *>(data), kWclScanRequestBytes}, &request))
         return kIOReturnBadArgument;
     if (request.scan_type != 1 && request.scan_type != 2 && request.scan_type != 3) {
         klog("[pectin:wifi] native WCL scan unsupported type=%u private=%u\n",
@@ -589,7 +589,7 @@ IOReturn queue_associate(void *, const void *data) noexcept {
     if (!data) return kIOReturnBadArgument;
     const auto *bytes = static_cast<const uint8_t *>(data);
     WclJoinRequest request{};
-    const auto parsed = read_wcl_join_request({bytes, kWclAssociateBytes}, request);
+    const auto parsed = pectin_wifi_read_wcl_join_request({bytes, kWclAssociateBytes}, &request);
     const uint32_t auth_val = load_le32(bytes + 0x14);
     const uint32_t emb_len = load_le32(bytes + 0x44);
     const uint32_t emb_cipher = load_le32(bytes + 0x48);

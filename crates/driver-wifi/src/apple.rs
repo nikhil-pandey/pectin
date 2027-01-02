@@ -177,8 +177,8 @@ pub fn firmware_country(data: &[u8]) -> Option<[u8; 4]> {
     (valid(a) && valid(b) && (c == 0 || valid(c)) && end == 0).then_some([a, b, c, end])
 }
 
-pub fn country_matches(country: &[u8; 4], requested: &[u8; 3]) -> bool {
-    country[0] != 0 && country[..3] == *requested
+pub fn country_matches(country: &[u8; 4], requested: Option<&[u8; 3]>) -> bool {
+    requested.is_none_or(|code| country[0] != 0 && country[..3] == *code)
 }
 
 pub fn supported_channels(
@@ -228,8 +228,8 @@ pub fn supported_channels(
     count
 }
 
-#[repr(C)]
 pub struct Channel {
+    #[cfg(test)]
     pub version: u32,
     pub number: u32,
     pub flags: u32,
@@ -241,6 +241,7 @@ pub fn channel_at(records: &[u8], index: u32) -> Option<Channel> {
         .0
         .get(index as usize)?;
     Some(Channel {
+        #[cfg(test)]
         version: le32(record)?,
         number: le32(&record[4..])?,
         flags: le32(&record[8..])?,
@@ -264,7 +265,8 @@ pub struct ScanRequest<'a> {
     pub ssids: &'a [u8],
 }
 
-pub fn scan_request(wire: &[u8; SCAN_BYTES]) -> Option<ScanRequest<'_>> {
+pub fn scan_request(wire: &[u8]) -> Option<ScanRequest<'_>> {
+    let wire: &[u8; SCAN_BYTES] = wire.try_into().ok()?;
     let channel_count = le32(&wire[0x54..])?;
     let ssid_count = le32(&wire[0x1318..])?;
     let name_length = le32(&wire[0x1c..])?;
@@ -291,6 +293,33 @@ pub struct Target {
     pub active: bool,
     pub single: bool,
     pub channel_count: u32,
+}
+
+impl Target {
+    // An explicit list takes precedence over the optional directed name.
+    // Empty records in that list are wildcard entries.
+    pub fn names<'a>(
+        &self,
+        name: &'a [u8],
+        records: &'a [u8],
+        count: u32,
+        mut emit: impl FnMut(usize, &'a [u8]),
+    ) -> bool {
+        if self.channel_count == 0 {
+            return false;
+        }
+        if self.single {
+            emit(0, name);
+        } else {
+            for index in 0..count {
+                let Some(ssid) = ssid_at(records, index) else {
+                    return false;
+                };
+                emit(index as usize, ssid);
+            }
+        }
+        true
+    }
 }
 
 pub fn scan_target(
@@ -398,13 +427,37 @@ pub fn scan_status(status: u32) -> u32 {
     }
 }
 
-pub fn complete(completed: &mut bool, status: u32, payload: &mut MaybeUninit<[u8; 4]>) -> bool {
+// A zero byte count suppresses the post. The worker lends one buffer for
+// the entire scan and WCL copies each published prefix synchronously.
+#[repr(C)]
+#[derive(Default)]
+pub struct ScanEvent {
+    pub kind: u32,
+    pub bytes: u32,
+}
+
+pub fn scan_event(
+    completed: &mut bool,
+    bss: Option<&ScanBss<'_>>,
+    status: u32,
+    storage: &mut [MaybeUninit<u8>; BEACON_HEADER + BEACON_IE_MAX],
+) -> ScanEvent {
     if *completed {
-        return false;
+        return ScanEvent::default();
     }
-    *completed = true;
-    payload.write(status.to_le_bytes());
-    true
+    if let Some(bss) = bss {
+        ScanEvent {
+            kind: 0xc9,
+            bytes: write_beacon(bss, storage) as u32,
+        }
+    } else {
+        *completed = true;
+        put(storage, &status.to_le_bytes());
+        ScanEvent {
+            kind: 0xed,
+            bytes: 4,
+        }
+    }
 }
 
 #[repr(C)]
@@ -492,8 +545,9 @@ pub struct JoinRequest<'a> {
     pub association_ies: &'a [u8],
 }
 
-pub fn join_request(wire: &[u8; JOIN_BYTES]) -> Result<JoinRequest<'_>, JoinResult> {
+pub fn join_request(wire: &[u8]) -> Result<JoinRequest<'_>, JoinResult> {
     use JoinResult::Invalid;
+    let wire: &[u8; JOIN_BYTES] = wire.try_into().map_err(|_| Invalid)?;
     let ssid_bytes = le32(&wire[0x1c..]).ok_or(Invalid)?;
     let candidate_count = le32(&wire[0x214..]).ok_or(Invalid)?;
     let ie_bytes = u16::from_le_bytes([wire[0xd4], wire[0xd5]]);

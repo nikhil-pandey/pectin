@@ -73,24 +73,6 @@ _STATION_ADAPTERS = [
             _STATION_ADAPTERS,
         ),
         (
-            "native_wcl",
-            _STATION + [
-                "//:drivers/wifi/wifi_io80211_26b131.hpp",
-                "//:drivers/wifi/wifi_native_channels.hpp",
-                "//:drivers/wifi/wifi_native_scan_events.cpp",
-                "//:drivers/wifi/wifi_native_scan_worker.hpp",
-                "//:drivers/wifi/wifi_native_wcl_join.cpp",
-                "//:drivers/wifi/wifi_native_wcl_join.hpp",
-                "//:drivers/wifi/wifi_native_wcl_scan.cpp",
-                "//:drivers/wifi/wifi_native_wcl_scan.hpp",
-            ],
-            _STATION_ADAPTERS + [
-                "apple_channels.hpp",
-                "apple_wcl.hpp",
-                "reports.hpp",
-            ],
-        ),
-        (
             "native_wpa2",
             _STATION + [
                 "//:drivers/wifi/wifi_native_wpa2.cpp",

@@ -8,8 +8,8 @@ use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
 use crate::apple::{
-    self, Authentication, Candidate, Channel, FIRMWARE_CHANNELS, FirmwareChannel, Inventory,
-    JoinResult, SUPPORTED_BYTES,
+    self, Authentication, Candidate, FIRMWARE_CHANNELS, FirmwareChannel, Inventory, JoinResult,
+    SUPPORTED_BYTES, ScanEvent,
 };
 use crate::skywalk::{self, Cursor};
 use crate::station::{MAX_SSIDS, copy_field};
@@ -60,9 +60,8 @@ const _: () = {
     assert!(size_of::<Inventory>() == 1072 && align_of::<Inventory>() == 4);
     assert!(offset_of!(Inventory, count) == 0 && offset_of!(Inventory, country) == 4);
     assert!(offset_of!(Inventory, entries) == 8);
-    assert!(size_of::<Channel>() == 12 && align_of::<Channel>() == 4);
-    assert!(offset_of!(Channel, version) == 0 && offset_of!(Channel, number) == 4);
-    assert!(offset_of!(Channel, flags) == 8);
+    assert!(size_of::<ScanEvent>() == 8 && align_of::<ScanEvent>() == 4);
+    assert!(offset_of!(ScanEvent, kind) == 0 && offset_of!(ScanEvent, bytes) == 4);
     assert!(size_of::<ScanRequest>() == 72 && align_of::<ScanRequest>() == 8);
     assert!(
         offset_of!(ScanRequest, private_address) == 0 && offset_of!(ScanRequest, scan_type) == 4
@@ -86,12 +85,6 @@ const _: () = {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_wifi_wcl_primary_channel(chanspec: u16) -> u32 {
     apple::primary_channel(chanspec)
-}
-
-// SAFETY: The channel number and flags arrive by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_primary_scan_chanspec(number: u32, flags: u32) -> u16 {
-    apple::primary_scan_chanspec(number, flags)
 }
 
 /// # Safety
@@ -133,12 +126,12 @@ pub unsafe extern "C" fn pectin_wifi_read_firmware_country(
 }
 
 /// # Safety
-/// Supply the immutable four-byte firmware code and three requested bytes.
+/// Supply the immutable four-byte firmware code and three requested bytes or null.
 // SAFETY: The station lock protects the country while the ioctl is handled.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_channel_country_matches(
     country: &[u8; 4],
-    requested: &[u8; 3],
+    requested: Option<&[u8; 3]>,
 ) -> bool {
     apple::country_matches(country, requested)
 }
@@ -158,55 +151,6 @@ pub unsafe extern "C" fn pectin_wifi_write_supported_channels(
 }
 
 /// # Safety
-/// Lend immutable channel records and a separate aligned output slot exclusively.
-// SAFETY: WclScanRequest::channel_at retains the request through this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_wcl_channel(
-    records: ByteView,
-    index: u32,
-    out: &mut MaybeUninit<Channel>,
-) -> bool {
-    // SAFETY: The records are a borrowed range of the initialized scan request.
-    let Some(channel) =
-        unsafe { records.as_slice() }.and_then(|data| apple::channel_at(data, index))
-    else {
-        return false;
-    };
-    out.write(channel);
-    true
-}
-
-/// # Safety
-/// Lend immutable SSID records and a separate aligned output slot exclusively.
-/// Retain the request until the returned view is no longer needed.
-// SAFETY: WclScanRequest owns only views into the worker's message.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_wcl_ssid(
-    records: ByteView,
-    index: u32,
-    out: &mut MaybeUninit<ByteView>,
-) -> bool {
-    // SAFETY: The SSID records are a subrange of the live scan request.
-    let Some(ssid) = unsafe { records.as_slice() }.and_then(|data| apple::ssid_at(data, index))
-    else {
-        return false;
-    };
-    out.write(ssid.into());
-    true
-}
-
-/// # Safety
-/// An exact-length, non-null message must hold N initialized bytes in one
-/// allocation that stays immutable while the returned array is borrowed.
-unsafe fn message<const N: usize>(wire: &ByteView) -> Option<&[u8; N]> {
-    if wire.count != N {
-        return None;
-    }
-    // SAFETY: The length matches the fixed WCL message supplied by the caller.
-    unsafe { wire.as_slice() }?.first_chunk()
-}
-
-/// # Safety
 /// Supply a stable initialized message and distinct, exclusively writable
 /// aligned result. Retain the message while using any returned view.
 // SAFETY: The native scan worker and registry retain each borrowed request.
@@ -215,8 +159,11 @@ pub unsafe extern "C" fn pectin_wifi_read_wcl_scan_request(
     wire: ByteView,
     out: &mut MaybeUninit<ScanRequest>,
 ) -> bool {
+    if wire.count != apple::SCAN_BYTES {
+        return false;
+    }
     // SAFETY: The complete WCL message is held by the native caller.
-    let Some(request) = unsafe { message(&wire) }.and_then(apple::scan_request) else {
+    let Some(request) = unsafe { wire.as_slice() }.and_then(apple::scan_request) else {
         return false;
     };
     let out = out.write(ScanRequest {
@@ -261,24 +208,19 @@ pub unsafe extern "C" fn pectin_wifi_build_scan_target(
     ) else {
         return false;
     };
-    let mut success = plan.channel_count != 0;
-    if success && plan.single {
-        ssids[0].write(request.name);
-    } else if success {
-        // SAFETY: The SSID records are held by the worker along with the channel list.
-        let records = unsafe { request.ssids.as_slice() }.unwrap_or_default();
-        for (index, slot) in ssids
-            .iter_mut()
-            .take(request.ssid_count as usize)
-            .enumerate()
-        {
-            let Some(name) = apple::ssid_at(records, index as u32) else {
-                success = false;
-                break;
-            };
-            slot.write(name.into());
+    // SAFETY: The worker holds both views into the immutable request.
+    let (name, records) = unsafe {
+        (
+            request.name.as_slice().unwrap_or_default(),
+            request.ssids.as_slice().unwrap_or_default(),
+        )
+    };
+    let success = plan.names(name, records, request.ssid_count, |index, ssid| {
+        // scan_target already checked the protocol limit on the record count.
+        if let Some(slot) = ssids.get_mut(index) {
+            slot.write(ssid.into());
         }
-    }
+    });
     target.write(EscanTarget {
         active: plan.active,
         channels: channels.as_ptr().cast(),
@@ -357,15 +299,26 @@ pub extern "C" fn pectin_wifi_wcl_scan_status(status: u32) -> u32 {
 }
 
 /// # Safety
-/// Exclusively lend a live completion flag and four separate writable bytes.
-// SAFETY: ScanEvents::complete posts the payload only after both borrows end.
+/// Exclusively lend the scan flag and full event storage. Keep any BSS and its
+/// byte ranges immutable and disjoint from both until the worker posts the result.
+// SAFETY: The radio worker owns each scan and uses its buffer synchronously.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_scan_complete(
+pub unsafe extern "C" fn pectin_wifi_scan_event(
     completed: &mut bool,
+    bss: Option<&ScanBss>,
     status: u32,
-    payload: &mut MaybeUninit<[u8; 4]>,
-) -> bool {
-    apple::complete(completed, status, payload)
+    storage: &mut [MaybeUninit<u8>; apple::BEACON_HEADER + apple::BEACON_IE_MAX],
+) -> ScanEvent {
+    let record = if let Some(bss) = bss {
+        // SAFETY: The callback holds this BSS through event encoding.
+        let Some(record) = (unsafe { bss.as_bss() }) else {
+            return ScanEvent::default();
+        };
+        Some(record)
+    } else {
+        None
+    };
+    apple::scan_event(completed, record.as_ref(), status, storage)
 }
 
 /// # Safety
@@ -424,8 +377,11 @@ pub unsafe extern "C" fn pectin_wifi_read_wcl_join_request(
     wire: ByteView,
     out: &mut MaybeUninit<JoinRequest>,
 ) -> JoinResult {
+    if wire.count != apple::JOIN_BYTES {
+        return JoinResult::Invalid;
+    }
     // SAFETY: The caller holds all message bytes through this synchronous parse.
-    let Some(data) = (unsafe { message(&wire) }) else {
+    let Some(data) = (unsafe { wire.as_slice() }) else {
         return JoinResult::Invalid;
     };
     let request = match apple::join_request(data) {

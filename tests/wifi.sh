@@ -12,7 +12,7 @@ bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOO
 unit="$out/bazel-bin/crates/driver-wifi/unit"
 "$unit"
 binaries="$out/bazel-bin/tests/wifi"
-for suite in native_wcl native_wpa2 link; do
+for suite in native_wpa2 link; do
     "$binaries/${suite}_cpp"
     "$binaries/${suite}_rust"
 done

@@ -93,10 +93,7 @@ SOURCES = [
 NATIVE_WIFI_SOURCES = (
     "wifi_native_registry.cpp",
     "wifi_native_boot.cpp",
-    "wifi_native_wcl_scan.cpp",
-    "wifi_native_scan_events.cpp",
     "wifi_native_wcl_kernel.cpp",
-    "wifi_native_wcl_join.cpp",
     "wifi_native_join_worker.cpp",
     "wifi_native_wpa2.cpp",
 )

@@ -1,6 +1,48 @@
 #pragma once
 
+#include "cyw43455_control.hpp"
+
 namespace pectin::wifi::native {
+
+inline constexpr size_t kCardCapabilityBytes = 0x1c;
+inline constexpr uint32_t kMessageCountryChanged = 0x0b;
+inline constexpr uint32_t kMessageLinkQuality = 0x27;
+inline constexpr size_t kLinkQualityBytes = 0x250;
+inline constexpr uint32_t kMessageDriverAvailable = 0x37;
+inline constexpr size_t kDriverAvailabilityBytes = 0xf8;
+inline constexpr uint32_t kMessageDeauthDisassoc = 0xcb;
+inline constexpr size_t kDeauthDisassocBytes = 20;
+inline constexpr uint32_t kMessageAssocComplete = 0xd3;
+inline constexpr size_t kAssocEventBytes = 28;
+inline constexpr uint32_t kMessageSetSsidComplete = 0xd4;
+inline constexpr size_t kSetSsidEventBytes = 20;
+inline constexpr uint32_t kMessageConnectComplete = 0xd5;
+inline constexpr size_t kConnectCompleteBytes = 164;
+inline constexpr uint32_t kMessageLinkStatusInd = 0xd8;
+inline constexpr size_t kLinkStatusIndBytes = 16;
+inline constexpr size_t kChannelDataBytes = 16;
+inline constexpr size_t kRateDataBytes = 24;
+inline constexpr size_t kCipherKeyBytes = 148;
+
+// The firmware's nrate word, decoded like 26B131 AppleBCMWLANCore::getMCS_VHT, getMCS, getNSS and getGUARD_INTERVAL.
+struct RateDetails {
+    enum class Kind : uint8_t { Legacy, Ht, Vht } kind;
+    uint8_t mcs;
+    uint8_t streams;
+    uint16_t width_mhz;
+    uint16_t guard_ns;
+};
+
+// 26B131 AppleBCMWLANCore::getRSSI writes 52 bytes and reports version 1.
+// The single-measurement path returns the same dBm at offsets 0x0c and 0x1c.
+inline constexpr size_t kRssiBytes = 52;
+
+struct LinkQuality {
+    int16_t rssi;
+    int16_t noise;
+    uint32_t tx_packets; // Packets since the previous report.
+    uint32_t rx_packets;
+};
 
 static_assert(sizeof(RateDetails) == 8 && alignof(RateDetails) == 2);
 static_assert(offsetof(RateDetails, kind) == 0 && offsetof(RateDetails, mcs) == 1);

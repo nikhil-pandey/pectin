@@ -1,11 +1,8 @@
 #pragma once
 
 #include "cyw43455_link.hpp"
-#include "wifi_native_channels.hpp"
 #include "wifi_native_skywalk.hpp"
-#include "wifi_native_wcl_join.hpp"
 #include "wifi_native_wcl_kernel.hpp"
-#include "wifi_native_wcl_scan.hpp"
 
 namespace pectin::wifi::native {
 

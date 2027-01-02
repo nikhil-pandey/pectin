@@ -9,10 +9,11 @@ mod frames;
 mod protocol;
 mod sdio;
 mod skywalk;
+mod wcl;
 
 #[test]
 fn wide_channel_flags() {
-    // kChannelExtensionAbove and kChannel40Mhz from wifi_native_channels.hpp.
+    // kChannelExtensionAbove and kChannel40Mhz from wifi_native_channels.hpp at 873a302e.
     assert_eq!(wide_channel_flag(0xd826), 0x200);
     assert_eq!(wide_channel_flag(0xd926), 0x04);
     assert_eq!(wide_channel_flag(0xd068), 0);
