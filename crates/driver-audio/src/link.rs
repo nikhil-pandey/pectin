@@ -7,6 +7,7 @@ use crate::stream::{Mode, Plan};
 
 pub mod dma;
 pub mod packet;
+pub mod session;
 
 #[derive(Clone, Copy)]
 pub enum Bank {
@@ -16,6 +17,7 @@ pub enum Bank {
     Rate,
     Packet,
     Dma,
+    Clock,
 }
 
 #[derive(Clone, Copy)]
@@ -30,6 +32,7 @@ impl Register {
             Bank::Rate => 0x1c,
             Bank::Packet => 0xb4,
             Bank::Dma => 0x100,
+            Bank::Clock => 0x0c,
         };
         assert!(offset.is_multiple_of(4) && offset <= bytes - 4);
         Self(bank, offset)
@@ -75,6 +78,7 @@ pub trait Registers {
     fn sleep_ms(&self, ms: u32);
     fn delay_us(&self, us: u32);
     fn restore_timeout(&self, sample: u32);
+    fn mai_busy(&self, control: u32);
 }
 
 enum Poll {
@@ -128,12 +132,14 @@ pub struct Running {
     pub state: u32,
     pub rm: u32,
     pub vco: u32,
+    pub gate_mask: u32,
 }
 
 pub struct Playback<'a, R> {
     link: Link<'a, R>,
     rm: u32,
     vco: u32,
+    gate_mask: u32,
 }
 
 impl<'a, R: Registers> Playback<'a, R> {
@@ -145,6 +151,7 @@ impl<'a, R: Registers> Playback<'a, R> {
             },
             rm: running.rm,
             vco: running.vco,
+            gate_mask: running.gate_mask,
         }
     }
 

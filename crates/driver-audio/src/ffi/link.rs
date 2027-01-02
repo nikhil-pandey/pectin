@@ -3,6 +3,7 @@
 
 use crate::link::dma::{self, Fault, Start};
 use crate::link::packet::Slot;
+use crate::link::session::{Acquire, Session, Stop};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::sink::LpcmRates;
 use crate::stream::Plan;
@@ -17,6 +18,7 @@ struct LinkIo {
     rate: *const c_void,
     packet: *const c_void,
     dma: *const c_void,
+    clock: *const c_void,
     generation: extern "C" fn() -> u32,
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     read: unsafe extern "C" fn(*const c_void, u32) -> u32,
@@ -24,24 +26,30 @@ struct LinkIo {
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
     restore_timeout: extern "C" fn(u32),
+    mai_busy: extern "C" fn(u32),
 }
 
 const _: () = {
-    assert!(size_of::<LinkIo>() == 104 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 120 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
-    assert!(offset_of!(LinkIo, generation) == 48 && offset_of!(LinkIo, valid) == 56);
-    assert!(offset_of!(LinkIo, read) == 64 && offset_of!(LinkIo, write) == 72);
-    assert!(offset_of!(LinkIo, sleep_ms) == 80 && offset_of!(LinkIo, delay_us) == 88);
-    assert!(offset_of!(LinkIo, restore_timeout) == 96);
+    assert!(offset_of!(LinkIo, clock) == 48 && offset_of!(LinkIo, generation) == 56);
+    assert!(offset_of!(LinkIo, valid) == 64 && offset_of!(LinkIo, read) == 72);
+    assert!(offset_of!(LinkIo, write) == 80 && offset_of!(LinkIo, sleep_ms) == 88);
+    assert!(offset_of!(LinkIo, delay_us) == 96 && offset_of!(LinkIo, restore_timeout) == 104);
+    assert!(offset_of!(LinkIo, mai_busy) == 112);
     assert!(size_of::<Fault>() == 12 && align_of::<Fault>() == 4);
     assert!(offset_of!(Fault, cs) == 0 && offset_of!(Fault, cb) == 4);
     assert!(offset_of!(Fault, debug) == 8);
     assert!(size_of::<Start>() == 4);
-    assert!(size_of::<Running>() == 12 && align_of::<Running>() == 4);
+    assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
-    assert!(offset_of!(Running, vco) == 8);
+    assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
+    assert!(size_of::<Acquire>() == 4 && size_of::<Stop>() == 4);
+    assert!(size_of::<Session>() == 88 && align_of::<Session>() == 4);
+    assert!(offset_of!(Session, slot) == 0 && offset_of!(Session, owned) == 84);
+    assert!(offset_of!(Session, ungated) == 85 && offset_of!(Session, dma_stuck) == 86);
     assert!(size_of::<Slot>() == 84 && align_of::<Slot>() == 4);
     assert!(offset_of!(Slot, loan) == 0 && offset_of!(Slot, quiesced) == 80);
     assert!(offset_of!(Slot, enable_only) == 81 && offset_of!(Slot, armed) == 82);
@@ -59,6 +67,7 @@ impl LinkIo {
             Bank::Rate => self.rate,
             Bank::Packet => self.packet,
             Bank::Dma => self.dma,
+            Bank::Clock => self.clock,
         }
     }
 }
@@ -98,6 +107,10 @@ impl Registers for LinkIo {
 
     fn restore_timeout(&self, sample: u32) {
         (self.restore_timeout)(sample)
+    }
+
+    fn mai_busy(&self, control: u32) {
+        (self.mai_busy)(control)
     }
 }
 
@@ -186,15 +199,6 @@ unsafe extern "C" fn pectin_audio_dma_idle(io: &LinkIo, report: Option<&mut Faul
 }
 
 /// # Safety
-/// Keep DMA10 mapped and lend the initialized failure flag exclusively
-/// throughout the operation. The caller owns the channel under the lock.
-// SAFETY: The owner retains the pinned buffer even after a failed reset.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_stop_dma(io: &LinkIo, config: u32, stuck: &mut bool) {
-    dma::stop(io, config, stuck)
-}
-
-/// # Safety
 /// Keep the active channel mapped and supply its pinned physical base.
 // SAFETY: The timer reads DMA10 synchronously and treats UINT32_MAX as failure.
 #[unsafe(no_mangle)]
@@ -203,24 +207,29 @@ unsafe extern "C" fn pectin_audio_dma_frame(io: &LinkIo, base: u64) -> u32 {
 }
 
 /// # Safety
-/// Keep the initialized slot readable under the display lock.
-// SAFETY: The owner checks for an unsettled packet before changing streams.
+/// Exclusively lend the initialized session under the display lock. Keep all
+/// mappings live. No callback may access the session until this call returns.
+// SAFETY: The caller supplies the previous stream's clock and generation.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_pending(slot: &Slot) -> bool {
-    slot.loan.pending()
+unsafe extern "C" fn pectin_audio_begin(
+    io: &LinkIo,
+    previous: Running,
+    session: &mut Session,
+) -> bool {
+    Playback::new(io, previous).begin(session)
 }
 
 /// # Safety
-/// Lend the initialized slot exclusively under the display lock. Keep all
-/// mappings and callbacks live. No callback may access the borrowed slot.
-// SAFETY: The native owner has already resolved the previous loan.
+/// Exclusively lend the initialized session under the display lock, retaining
+/// all mappings and callbacks. Callbacks must leave the session untouched.
+// SAFETY: The owner has already resolved the previous loan.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_take_slot(
+unsafe extern "C" fn pectin_audio_acquire(
     io: &LinkIo,
     running: Running,
-    slot: &mut Slot,
-) -> bool {
-    Playback::new(io, running).take_slot(slot)
+    session: &mut Session,
+) -> Acquire {
+    Playback::new(io, running).acquire(session)
 }
 
 /// # Safety
@@ -242,15 +251,16 @@ unsafe extern "C" fn pectin_audio_start_dma(
 }
 
 /// # Safety
-/// Lend a pending slot exclusively under the display lock, retaining its
-/// mappings and callbacks. No callback may access the borrowed slot.
-// SAFETY: The owner reports DMA ownership before running any restoration.
+/// Exclusively lend the initialized session under the display lock. Keep all
+/// mappings live and exclude callback access to the borrowed session.
+// SAFETY: The owner retains the pinned buffer even after a failed reset.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_return_slot(
+unsafe extern "C" fn pectin_audio_stop(
     io: &LinkIo,
     running: Running,
-    slot: &mut Slot,
-    owned: bool,
-) -> bool {
-    Playback::new(io, running).return_slot(slot, owned)
+    session: &mut Session,
+    config: u32,
+    transport: bool,
+) -> Stop {
+    Playback::new(io, running).stop(session, config, transport)
 }

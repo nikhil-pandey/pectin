@@ -29,13 +29,11 @@ constexpr PortRegisters kPorts[] = {
 };
 constexpr uint64_t kHdAudio = banks::hd.base;
 constexpr uint64_t kDvpClock = banks::dvp_controller.base;
-constexpr uint32_t kDvpGateReg = 0x08;
-constexpr uint32_t kMaiCtl = 0x00, kMaiData = 0x0c;
+constexpr uint32_t kMaiData = 0x0c;
 constexpr uint32_t kPacketConfig = 0xc4;
 constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18;
 constexpr uint32_t kMaiBytes = 0x14, kAudioCoreBytes = 0x200;
 static_assert(pectin::scheduler::mode_active == (1u << 1));
-constexpr uint32_t kMaiEnable = 1u << 3;
 
 using AudioLocation = pectin::packet::Slot<4, 4>;
 constexpr uint32_t kPacketEnable = pectin::packet::configuration_only_bit;
@@ -62,13 +60,12 @@ char g_sink_name[32];
 LpcmRates g_sink_rates;
 Running g_running{};
 static_assert(pectin::packet::words_per_group == 9);
-Slot g_packet_return{};
+Session g_session{};
 
 constexpr uint32_t kSinkReady = 1u;
 constexpr uint32_t kSinkInvalidated = 2u;
 constexpr uint32_t kSinkFlags = kSinkReady | kSinkInvalidated;
 constexpr uint32_t kSinkGenerationStep = kSinkFlags + 1u;
-bool g_owned, g_ungated, g_dma_stuck;
 
 bool sink_ready(uint32_t state) noexcept { return (state & kSinkFlags) == kSinkReady; }
 
@@ -81,7 +78,7 @@ bool same_stream_link() noexcept {
 }
 
 constexpr LinkIo link_io{
-    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, current_generation,
+    &g_hdmi, &g_mai, &g_phy, &g_rm, &g_packet, &g_dma, &g_clock, current_generation,
     [](const void *region) noexcept {
         return static_cast<const MmioRegion *>(region)->valid();
     },
@@ -96,36 +93,13 @@ constexpr LinkIo link_io{
     [](uint32_t status) noexcept {
         vlog("[pectin:audio] firmware audio InfoFrame restore timed out, status=0x%08x\n", status);
     },
+    [](uint32_t control) noexcept {
+        vlog("[pectin:audio] start rejected: HDMI%u MAI already enabled, CTL=0x%08x\n", g_sink_port, control);
+    },
 };
 
 bool active_link(uint32_t state) noexcept {
     return sink_ready(state) && pectin_audio_active(&link_io, state);
-}
-
-bool enable_audio_clock() noexcept {
-    const uint32_t gate = g_clock.rd32(kDvpGateReg);
-    if (!same_stream_link()) return false;
-    const uint32_t mask = kPorts[g_sink_port].clock_gate;
-    g_ungated = (gate & mask) != 0; // Active low
-    if (g_ungated) g_clock.wr32(kDvpGateReg, gate & ~mask);
-    if (same_stream_link()) return true;
-    g_ungated = false;
-    return false;
-}
-
-void restore_audio_clock() noexcept {
-    if (g_ungated && active_link(g_running.state)) {
-        const auto gate = g_clock.rd32(kDvpGateReg);
-        if (same_stream_link()) g_clock.wr32(kDvpGateReg, gate | kPorts[g_sink_port].clock_gate);
-    }
-    g_ungated = false;
-}
-
-bool finish_packet_return() noexcept {
-    if (!pectin_audio_pending(&g_packet_return)) return true;
-    if (!pectin_audio_return_slot(&link_io, g_running, &g_packet_return, g_owned)) return false;
-    restore_audio_clock();
-    return true;
 }
 
 } // namespace
@@ -312,7 +286,12 @@ bool prepare() noexcept {
     return true;
 }
 
-static bool stop_locked() noexcept;
+static bool stop_locked(bool transport = false) noexcept {
+    const auto result = pectin_audio_stop(&link_io, g_running, &g_session, g_dma_config, transport);
+    if (result == Stop::pinned) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
+    if (result == Stop::pending) vlog("[pectin:audio] transport stopped, packet return pending\n");
+    return result == Stop::complete || result == Stop::pending;
+}
 
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
@@ -324,14 +303,13 @@ bool start(const StreamFormat &format) noexcept {
     hdmi_access::Guard lock;
     if (!lock) return false;
     const uint32_t sink_state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
-    if (g_owned || g_dma_stuck || !g_buffer.valid()) {
+    if (g_session.owned || g_session.dma_stuck || !g_buffer.valid()) {
         vlog("[pectin:audio] start rejected: owned=%u dma_stuck=%u ring=%u\n",
-             g_owned ? 1u : 0u, g_dma_stuck ? 1u : 0u, g_buffer.valid() ? 1u : 0u);
+             g_session.owned ? 1u : 0u, g_session.dma_stuck ? 1u : 0u, g_buffer.valid() ? 1u : 0u);
         return false;
     }
     // Resolve the previous loan before replacing its generation or saved bytes.
-    if (!finish_packet_return()) return false;
-    g_packet_return.enable_only = g_packet_return.quiesced = g_packet_return.armed = false;
+    if (!pectin_audio_begin(&link_io, g_running, &g_session)) return false;
     if (!sink_ready(sink_state)) {
         vlog("[pectin:audio] start rejected: HDMI%u sink state=0x%x\n", g_sink_port, sink_state);
         return false;
@@ -366,28 +344,17 @@ bool start(const StreamFormat &format) noexcept {
         vlog("[pectin:audio] start rejected: invalid HDMI%u clock for audio\n", g_sink_port);
         return false;
     }
-    g_running = {sink_state, mode.rm, mode.vco};
-    if (!active_link(g_running.state) || !link_clock_unchanged()) {
+    g_running = {sink_state, mode.rm, mode.vco, kPorts[g_sink_port].clock_gate};
+    const auto acquired = pectin_audio_acquire(&link_io, g_running, &g_session);
+    if (acquired == Acquire::link_changed) {
         vlog("[pectin:audio] start rejected: HDMI%u link or clock changed during probe\n", g_sink_port);
-        return false;
     }
-    if (!enable_audio_clock()) return false;
-    const uint32_t mai = g_mai.rd32(kMaiCtl);
-    if ((mai & kMaiEnable) != 0) {
-        vlog("[pectin:audio] start rejected: HDMI%u MAI already enabled, CTL=0x%08x\n", g_sink_port, mai);
-        restore_audio_clock();
-        return false;
-    }
-    if (!pectin_audio_take_slot(&link_io, g_running, &g_packet_return)) {
-        restore_audio_clock();
-        return false;
-    }
-    g_owned = true;
+    if (acquired != Acquire::ready) return false;
     if (!describe_ring(&plan, format.channels)) {
         (void)stop_locked();
         return false;
     }
-    const auto started = pectin_audio_start_dma(&link_io, g_running, &g_packet_return, &plan,
+    const auto started = pectin_audio_start_dma(&link_io, g_running, &g_session.slot, &plan,
                                                  g_buffer.phys, g_dma_config, &fault);
     switch (started) {
     case DmaStart::active:
@@ -411,15 +378,6 @@ bool start(const StreamFormat &format) noexcept {
     return false;
 }
 
-static bool stop_locked() noexcept {
-    if (!g_owned) return finish_packet_return() && !g_dma_stuck;
-    pectin_audio_stop_dma(&link_io, g_dma_config, &g_dma_stuck);
-    const bool returned = finish_packet_return();
-    g_owned = false;
-    if (g_dma_stuck) vlog("[pectin:audio] DMA stop failed, keeping ring pinned\n");
-    return returned && !g_dma_stuck;
-}
-
 bool stop() noexcept {
     hdmi_access::Guard lock;
     return lock && stop_locked();
@@ -427,14 +385,7 @@ bool stop() noexcept {
 
 bool stop_transport() noexcept {
     hdmi_access::Guard lock;
-    if (!lock) return false;
-    if (stop_locked()) return true;
-    // The timer is already cancelled. Let the engine leave its running state
-    // when the transport is down, even if a packet still needs a retry.
-    if (g_dma_stuck || g_owned || !pectin_audio_pending(&g_packet_return) ||
-        (!g_packet_return.enable_only && !g_packet_return.quiesced)) return false;
-    vlog("[pectin:audio] transport stopped, packet return pending\n");
-    return true;
+    return lock && stop_locked(/*transport=*/true);
 }
 
 bool dma_frame(uint32_t &frame) noexcept {

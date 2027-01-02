@@ -27,6 +27,11 @@ then resets the channel and checks the descriptor again, even when the sink has 
 allow 100 reads and pause ten microseconds after every mismatch. The native driver reports the captured
 status and rechecks the sink after logging a successful start.
 
+The [session](src/link/session.rs) owns the active-low clock gate, packet and DMA shutdown flags from
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `cec6be16`. It restores only a gate this stream opened.
+An engine stop may succeed with a pending packet once the transport is down. A failed channel reset
+keeps the ring pinned and blocks restart, even after a later packet retry succeeds.
+
 The freestanding build uses one code generation unit to keep record producers with their callers.
 Splitting them pulled in a compiler copy routine using XNU's reserved x18. Keep the ARM64 object check
 when changing the snapshot layouts or compiler.
