@@ -95,10 +95,14 @@ impl Def<'_> {
 mod air2nir;
 #[cfg(not(test))]
 pub(crate) mod atomic;
+#[cfg(native_bc_test)]
+mod bc_workload;
 #[cfg(all(not(test), feature = "comparison"))]
 mod call;
 #[cfg(not(test))]
 pub(crate) mod calls;
+#[cfg(any(native_math_test, native_bc_test))]
+mod fixture;
 #[cfg(not(test))]
 mod imageblock;
 #[cfg(not(test))]
@@ -137,7 +141,7 @@ pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
 /// As specified in air_bc.h, BC1/4 require two words and BC2/3/5 four.
 /// Both coordinate arguments must be scalar texel indices in 0..4.
 // SAFETY: Sole implementation of the mf_bc_texel declaration in air_bc.h.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(feature = "compiler-test")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_bc_texel(
     b: *mut c_void,
@@ -156,24 +160,6 @@ unsafe extern "C" fn mf_bc_texel(
         Def(y, PhantomData),
     )
     .0
-}
-
-/// # Safety
-/// The real Mesa comparison lends a live builder, a two- or four-word block
-/// and scalar coordinates with the same contract as `mf_bc_texel`.
-// SAFETY: Only tests/graphics/test_bc_nir.c imports this comparison entry.
-#[cfg(all(not(test), feature = "comparison"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_bc_reference(
-    b: *mut c_void,
-    kind: u32,
-    signed: bool,
-    block: *mut c_void,
-    x: *mut c_void,
-    y: *mut c_void,
-) -> *mut c_void {
-    let [block, x, y] = [block, x, y].map(|value| Def(value, PhantomData));
-    crate::bc_reference::reference(Builder(b, PhantomData), kind, signed, block, x, y).0
 }
 
 /// # Safety

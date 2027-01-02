@@ -615,41 +615,49 @@ void pectin_nir_atomic_ssa(nir_builder *b)
    NIR_PASS(_, b->shader, nir_lower_vars_to_ssa);
 }
 
-#ifdef PECTIN_AIR_MATH_TEST
+#ifdef PECTIN_AIR_NIR_TEST
 /* Only the serialized comparison needs the private builder and blob layouts. */
 #include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
 #include "util/ralloc.h"
 #include <stdlib.h>
 
-struct math_shader {
+struct test_shader {
    nir_builder builder;
    uint32_t flags;
    struct blob bytes;
 };
 
 nir_builder *
-pectin_math_shader(bool unstructured)
+pectin_test_fragment(const char *name, bool unstructured)
 {
    static const nir_shader_compiler_options options = {0};
-   struct math_shader *s = calloc(1, sizeof(*s));
+   struct test_shader *s = calloc(1, sizeof(*s));
    if (!s)
       return NULL;
-   s->builder = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, &options, "math");
+   s->builder = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, &options, "%s", name);
    s->builder.impl->structured = !unstructured;
    s->flags = s->builder.fp_math_ctrl;
    blob_init(&s->bytes);
    return &s->builder;
 }
 
+void
+pectin_test_color(nir_builder *b, nir_def *rgba)
+{
+   nir_variable *color = nir_variable_create(b->shader, nir_var_shader_out, glsl_vec4_type(), "color");
+   color->data.location = FRAG_RESULT_DATA0;
+   nir_store_var(b, color, rgba, 0xf);
+}
+
 bool
 pectin_math_flags_unchanged(nir_builder *b)
 {
-   return b->fp_math_ctrl == ((struct math_shader *)b)->flags;
+   return b->fp_math_ctrl == ((struct test_shader *)b)->flags;
 }
 
 const void *
-pectin_math_serialize(nir_builder *b, const char *op, size_t *length)
+pectin_test_serialize(nir_builder *b, const char *op, size_t *length)
 {
    /* Mesa cannot serialize gotos. Follow the translator's multi-block path. */
    if (!b->impl->structured) {
@@ -658,16 +666,16 @@ pectin_math_serialize(nir_builder *b, const char *op, size_t *length)
       nir_lower_vars_to_ssa(b->shader);
    }
    nir_validate_shader(b->shader, op);
-   struct blob *bytes = &((struct math_shader *)b)->bytes;
+   struct blob *bytes = &((struct test_shader *)b)->bytes;
    nir_serialize(bytes, b->shader, false);
    *length = bytes->size;
    return bytes->out_of_memory ? NULL : bytes->data;
 }
 
 void
-pectin_math_finish(nir_builder *b)
+pectin_test_finish(nir_builder *b)
 {
-   struct math_shader *s = (struct math_shader *)b;
+   struct test_shader *s = (struct test_shader *)b;
    ralloc_free(b->shader);
    blob_finish(&s->bytes);
    free(s);

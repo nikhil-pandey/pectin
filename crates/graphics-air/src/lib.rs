@@ -5,13 +5,20 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, native_math_test, feature = "hosted", panic = "unwind"))]
+#[cfg(any(
+    test,
+    native_bc_test,
+    native_math_test,
+    feature = "hosted",
+    panic = "unwind"
+))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
 #[cfg(all(
     not(test),
     not(native_math_test),
+    not(native_bc_test),
     not(feature = "hosted"),
     panic = "abort"
 ))]
@@ -30,11 +37,9 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[cfg(not(test))]
 mod air2nir;
-// The standalone BC recorder needs these modules under cfg(test). Cargo's
-// hosted harness has no decoder entry unless the compiler fixtures request it.
-#[cfg(any(not(test), not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(any(not(test), feature = "compiler-test"))]
 mod bc;
-#[cfg(all(not(test), feature = "comparison"))]
+#[cfg(native_bc_test)]
 mod bc_reference;
 #[cfg(not(test))]
 mod llvm;
@@ -42,7 +47,7 @@ mod llvm;
 mod math;
 #[cfg(not(test))]
 mod metadata;
-#[cfg(any(not(test), not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(any(not(test), feature = "compiler-test"))]
 mod nir;
 #[cfg(not(test))]
 mod reflect;

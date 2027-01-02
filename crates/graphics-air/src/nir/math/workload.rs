@@ -1,35 +1,14 @@
 //! Serialized comparison from tests/graphics/test_math_nir.c at 72311229.
-use super::{Builder, Def, PhantomData, control, reference};
+use super::{Builder, Def, control, reference};
 use crate::math;
-use core::ffi::{CStr, c_char, c_void};
-use core::ptr::NonNull;
-use core::slice;
+use crate::nir::fixture::{Shader, with_glsl};
+use core::ffi::{CStr, c_void};
 use std::vec::Vec;
 
 mod cases;
 
-// SAFETY: Mesa owns the singleton. The test section of air_math_abi.c owns
-// the builder and the serialized bytes until pectin_math_finish.
 unsafe extern "C" {
-    fn glsl_type_singleton_init_or_ref();
-    fn glsl_type_singleton_decref();
-    fn pectin_math_shader(unstructured: bool) -> *mut c_void;
     fn pectin_math_flags_unchanged(shader: *mut c_void) -> bool;
-    fn pectin_math_serialize(
-        shader: *mut c_void,
-        op: *const c_char,
-        length: &mut usize,
-    ) -> *const u8;
-    fn pectin_math_finish(shader: *mut c_void);
-}
-
-struct Shader(NonNull<c_void>);
-
-impl Drop for Shader {
-    fn drop(&mut self) {
-        // SAFETY: This is the only owner. All borrows have ended.
-        unsafe { pectin_math_finish(self.0.as_ptr()) };
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -121,15 +100,8 @@ impl Probe {
 }
 
 impl Shader {
-    fn new(probe: Probe) -> Self {
-        // SAFETY: The comparison holds the GLSL singleton throughout both builds.
-        let raw = unsafe { pectin_math_shader(probe.unstructured) };
-        Self(NonNull::new(raw).expect("Mesa math shader"))
-    }
-
     fn build(&mut self, probe: Probe, original: bool) -> &[u8] {
-        let raw = self.0.as_ptr();
-        let b = Builder(raw, PhantomData);
+        let b = self.builder();
         let args: Vec<_> = (0..probe.count)
             .map(|i| {
                 let exponent = i == 1 && matches!(probe.op.to_bytes(), b"rootn" | b"pown");
@@ -138,39 +110,33 @@ impl Shader {
             .collect();
         let (r, q) = probe.emit(b, &args, original);
         // SAFETY: The shader and saved initial flags both belong to this handle.
-        let restored = unsafe { pectin_math_flags_unchanged(raw) };
+        let restored = unsafe { pectin_math_flags_unchanged(b.0) };
         assert!(restored, "{probe:?} changed caller FP flags");
         // Preserve the result identities, including partial lookup failures.
         for value in [r, q].into_iter().flatten() {
             b.ineg(value);
         }
-        let mut len = 0;
-        // SAFETY: The op is static, len is exclusive and the builder is live.
-        let bytes = unsafe { pectin_math_serialize(raw, probe.op.as_ptr(), &mut len) };
-        assert!(
-            !bytes.is_null() && len != 0 && len <= isize::MAX as usize,
-            "{probe:?} failed to serialize"
-        );
-        // SAFETY: Mesa filled len bytes in its blob. The exclusive borrow of
-        // self prevents another serialization or destruction while borrowed.
-        unsafe { slice::from_raw_parts(bytes, len) }
+        self.serialize(probe.op)
+            .unwrap_or_else(|| panic!("{probe:?} failed to serialize"))
     }
 }
 
 // SAFETY: This archive provides the sole process entry in the math workload.
 #[unsafe(export_name = "main")]
 extern "C" fn run() -> i32 {
-    // SAFETY: Pair the singleton acquisition with a release after all builders drop.
-    unsafe { glsl_type_singleton_init_or_ref() };
+    with_glsl(compare)
+}
+
+fn compare() -> i32 {
     let mut count = 0;
     let mut failed = false;
     cases::visit(|probe| {
         if failed {
             return;
         }
-        let mut reference = Shader::new(probe);
+        let mut reference = Shader::fragment(c"math", probe.unstructured);
         let expected = reference.build(probe, true);
-        let mut shader = Shader::new(probe);
+        let mut shader = Shader::fragment(c"math", probe.unstructured);
         let actual = shader.build(probe, false);
         if expected != actual {
             std::eprintln!(
@@ -182,8 +148,6 @@ extern "C" fn run() -> i32 {
         }
         count += 1;
     });
-    // SAFETY: Neither the probe nor the visitor retains a shader or a blob.
-    unsafe { glsl_type_singleton_decref() };
     if failed {
         return 1;
     }

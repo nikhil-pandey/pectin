@@ -25,8 +25,8 @@ primitives independently of the [production arithmetic](src/math.rs). Rust compa
 streams, including the returned quotient, and checks that the caller's floating-point flags survive.
 
 The [graphics runner](../../tests/graphics.sh) links `//crates/graphics-air:math_test` with a private build of
-the [math adapter](native/air_math_abi.c) for Mesa builder and blob ownership. Keep `PECTIN_AIR_MATH_TEST`
-off for the shipping adapter. The standalone module and lowering checks still use selected native entries.
+the [math adapter](native/air_math_abi.c). The [fixture](src/nir/fixture.rs) keeps Mesa builders and serialized
+bytes alive through comparison. Only the standalone NIR workloads set `PECTIN_AIR_NIR_TEST`.
 
 ## Following a shader
 
@@ -111,9 +111,9 @@ workload. The checker uses real LLVM integer widths and the same zstd stubs as t
 
 The [BC1–5 recorder](src/bc_test.rs) compares the decoder with an [independent reference](src/bc_reference.rs)
 translated from `graphics/compiler/air_bc.c` at `ed9a47f7`. It checks expression structure, widths, immediates
-and node counts directly in Rust. The [Mesa fixture](../../tests/graphics/test_bc_nir.c) compares serialized
-shaders for all 112 format, sign and texel combinations. Only the comparison archive supplies its reference
-entry. Both implementations share the Mesa inline builder adapter.
+and node counts directly in Rust. The [Mesa workload](src/nir/bc_workload.rs) in `:bc_nir_test` compares
+serialized shaders for all 112 format, sign and texel combinations. It calls both decoders directly.
+Both implementations share the Mesa inline builder adapter.
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
