@@ -66,6 +66,12 @@ only a terminator when blanked. The [HVS adapter](src/scanout_ffi/publication.rs
 stores before the LPTRS write and reads latch status directly. With no active HDMI output an add-on can
 still receive an updated cursor in the current bank.
 
+The [cursor probe](src/modes/hvs.rs) replaces channel lookup and descriptor matching in
+`drivers/display/display_bcm2712.cpp` and `hvs_layout.hpp` at `01db47e5`. It reads status before the head
+and rejects out-of-range active heads. On a match with only the second scanout, the native owner restores
+the primary address using the high bits read after the waits. The native loop keeps its five attempts,
+20 ms pauses and first-pass channel logs. Each probe ends before the next sleep.
+
 The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas and legacy swap checks in
 `tests/drivers/scanout_host_test.cpp` at `bffb5666`. [Rust](src/scanout/frame.rs) selects aligned pixel spans,
 blends layers, clears odd-width frames and centers the boot image. The

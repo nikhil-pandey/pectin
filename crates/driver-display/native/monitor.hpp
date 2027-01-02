@@ -14,6 +14,17 @@ namespace pectin::display {
 struct FramebufferDesc;
 struct BootHdmiScanout;
 
+enum class HvsSample : uint32_t { control = 0, head = 1, active = 2, frame = 3 };
+
+struct CursorPrimary {
+    uint32_t words[8];
+    uint32_t head;
+    bool restore;
+};
+static_assert(sizeof(CursorPrimary) == 40 && alignof(CursorPrimary) == 4);
+static_assert(offsetof(CursorPrimary, words) == 0 && offsetof(CursorPrimary, head) == 32);
+static_assert(offsetof(CursorPrimary, restore) == 36);
+
 struct HvsChannelSnapshot {
     uint32_t control, head, status, list;
 };
@@ -213,6 +224,10 @@ extern "C" {
 BootReport pectin_display_boot_scanouts(const IoMapping *, const mbox::property::Channel *,
                                          uint32_t primary, const FramebufferDesc *, uint32_t page,
                                          BootHdmiScanout *outputs) noexcept;
+uint32_t pectin_display_hvs_sample(const IoMapping *, bool later, uint32_t index, HvsSample field) noexcept;
+HvsChannelSnapshot pectin_display_cursor_snapshot(const IoMapping *, bool later, uint32_t index) noexcept;
+bool pectin_display_cursor_primary(const IoMapping *, const HvsChannelSnapshot *, uint32_t framebuffer,
+                                    uint32_t second, uint32_t *last, CursorPrimary *primary) noexcept;
 HvsChannelSnapshot pectin_display_c0_snapshot(const IoMapping *, uint32_t port) noexcept;
 bool pectin_display_c0_plane(const IoMapping *, uint32_t port, const HvsChannelSnapshot *, HvsPlane *) noexcept;
 bool pectin_display_cursor_slots_free(const IoMapping *, bool secondary_dram, uint32_t secondary_port) noexcept;

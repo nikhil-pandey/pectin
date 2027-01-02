@@ -13,7 +13,12 @@ const LIST_MASK: u32 = 0xfff;
 const END: u32 = 1 << 31;
 const VALID: u32 = 1 << 30;
 const ENABLED: u32 = 1 << 31;
-const _: () = assert!(LIST_BASE + (LIST_MASK + 1) * 4 <= 0x1a000);
+const _: () = {
+    assert!(LIST_BASE + 32 * 4 == 0x4080);
+    // Firmware snapshots fit in list RAM. The cursor probe reads eight
+    // contiguous words even when the candidate begins at the final index.
+    assert!(LIST_BASE + (LIST_MASK + 8) * 4 <= 0x1a000);
+};
 
 #[repr(C)]
 pub struct Snapshot {
@@ -33,7 +38,82 @@ pub fn snapshot(read: &impl Fn(u32) -> u32, port: u32) -> Snapshot {
     }
 }
 
+// The cursor probe at 01db47e5 samples status before LPTRS. Unlike the
+// firmware path, it rejects an out-of-range active head instead of masking it.
+pub fn cursor_snapshot(read: &impl Fn(u32) -> u32, later: bool, index: u32) -> Snapshot {
+    let registers = channel(later, index);
+    let control = read(registers.control0);
+    let status = read(registers.status);
+    let head = read(registers.head) & LIST_MASK;
+    let list = read(registers.active);
+    Snapshot {
+        control,
+        head,
+        status,
+        list,
+    }
+}
+
+#[repr(C)]
+pub struct Primary {
+    pub words: [u32; 8],
+    pub head: u32,
+    pub restore: bool,
+}
+
+#[repr(u32)]
+pub enum Sample {
+    Control,
+    Head,
+    Active,
+    Frame,
+}
+
+pub fn sample(read: &impl Fn(u32) -> u32, later: bool, index: u32, field: Sample) -> u32 {
+    let registers = channel(later, index);
+    match field {
+        Sample::Control => read(registers.control0),
+        Sample::Head => read(registers.head),
+        Sample::Active => read(registers.active),
+        Sample::Frame => (read(registers.status) >> 16) & 0x3f,
+    }
+}
+
 impl Snapshot {
+    pub fn cursor_primary(
+        &self,
+        read: &impl Fn(u32) -> u32,
+        framebuffer: u32,
+        second: u32,
+        last: &mut u32,
+        primary: &mut Primary,
+    ) -> bool {
+        if self.control & ENABLED == 0 {
+            return false;
+        }
+        for (index, head) in [self.list, self.head].into_iter().enumerate() {
+            if head > LIST_MASK || (index == 1 && head == self.list) {
+                continue;
+            }
+            let base = LIST_BASE + 4 * head;
+            for (i, word) in primary.words.iter_mut().enumerate() {
+                *word = read(base + 4 * i as u32);
+            }
+            let low = primary.words[6];
+            *last = low;
+            // Firmware can use a VideoCore bus alias for the framebuffer.
+            // The second scanout must match all 32 low address bits.
+            let first = low == framebuffer || (low & 0x3fff_ffff) == (framebuffer & 0x3fff_ffff);
+            let alternate = second != 0 && low == second;
+            if primary.words[0] & VALID != 0 && (first || alternate) {
+                primary.head = head;
+                primary.restore = alternate && !first;
+                return true;
+            }
+        }
+        false
+    }
+
     // The firmware scanout must be linear, unscaled RGBA8888. Preserve the
     // first control word for diagnostics even if the subsequent reads fail.
     pub fn linear_plane(

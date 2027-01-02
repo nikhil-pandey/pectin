@@ -298,15 +298,3 @@ pub unsafe extern "C" fn pectin_display_program(
 pub extern "C" fn pectin_display_permits(hz: u32, limit_millions: u32, scdc: bool) -> bool {
     link::permits(hz, limit_millions, scdc)
 }
-
-/// # Safety
-/// Supply exclusive writable storage for one Channel for this call.
-// SAFETY: hvs_layout.hpp supplies a local output and passes scalar indices.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_display_channel(
-    later: bool,
-    index: u32,
-    out: &mut MaybeUninit<Channel>,
-) {
-    out.write(link::channel(later, index));
-}

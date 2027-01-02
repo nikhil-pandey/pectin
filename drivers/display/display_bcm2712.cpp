@@ -11,8 +11,8 @@
 #include "addon_slot.h"
 #include "swap.hpp"
 #include "cursor.hpp"
-#include "hvs_layout.hpp"
 #include "../../crates/driver-display/native/edid_modes.hpp"
+#include "../../crates/driver-display/native/link_policy.hpp"
 #include "../../crates/kernel-iokit/native/storage.hpp"
 #include "scanout.hpp"
 #include "bcm2712_resources.hpp"
@@ -293,7 +293,7 @@ DisplayState &mfb_display(const void *self) noexcept {
 // and can also reference a premultiplied BGRA cursor.
 inline constexpr uint64_t kHvs6PhysBase   = bcm2712_resources::hvs.base;
 inline constexpr uint32_t kHvs6MmioSize   = bcm2712_resources::hvs.size;
-inline constexpr uint32_t kHvs6DlistOff   = hvs_layout::list_base_bytes;
+inline constexpr uint32_t kHvs6DlistOff   = 0x4000; // post-vsync diagnostics
 
 MmioRegion g_hvs{};
 bool g_hvs_d0 = false;
@@ -425,17 +425,8 @@ ScanoutStorage g_kms_fb0_retired{};
 ScanoutStorage g_kms_fb1{};
 ScanoutStorage g_kms_fb1_retired{};
 
-inline uint32_t hvs_ctrl0_reg(uint32_t ch) noexcept {
-    return hvs_layout::channel(g_hvs_d0, ch).control0;
-}
-inline uint32_t hvs_lptrs_reg(uint32_t ch) noexcept {
-    return hvs_layout::channel(g_hvs_d0, ch).head;
-}
-inline uint32_t hvs_status_reg(uint32_t ch) noexcept {
-    return hvs_layout::channel(g_hvs_d0, ch).status;
-}
-inline uint32_t hvs_dl_reg(uint32_t ch) noexcept {
-    return hvs_layout::channel(g_hvs_d0, ch).active;
+inline uint32_t sample_hvs(uint32_t ch, HvsSample field) noexcept {
+    return pectin_display_hvs_sample(&g_hvs.mapping(), g_hvs_d0, ch, field);
 }
 
 void commit_planes_locked(DisplayState &d, bool upload = false) noexcept {
@@ -499,39 +490,25 @@ void commit_planes_locked(DisplayState &d, bool upload = false) noexcept {
     for (uint32_t attempt = 0; attempt < 5u && !found; ++attempt) {
         if (attempt > 0u) kpi_IOSleep(20u); /* wait for next VSYNC after mailbox FB switch */
         for (uint32_t ch = 0; ch < 3u && !found; ++ch) {
-            const uint32_t ctrl0 = g_hvs.rd32(hvs_ctrl0_reg(ch));
-            const uint32_t stat  = g_hvs.rd32(hvs_status_reg(ch));
-            const uint32_t lptrs = g_hvs.rd32(hvs_lptrs_reg(ch)) & 0xFFFu;
-            const uint32_t lact  = g_hvs.rd32(hvs_dl_reg(ch));
+            const auto snapshot = pectin_display_cursor_snapshot(&g_hvs.mapping(), g_hvs_d0, ch);
             if (attempt == 0u)
-                klog("[pectin:hvs] C0 ch%u: ctrl0=0x%08x stat=0x%08x dl=0x%08x lptrs=0x%x\n", ch, ctrl0, stat, lact, lptrs);
-            if ((ctrl0 & (1u << 31)) == 0u) continue;
-            const uint32_t heads[2]{lact, lptrs};
-            for (uint32_t h = 0; h < 2u && !found; ++h) {
-                const uint32_t dl = heads[h];
-                if (dl >= 0x1000u || (h == 1u && dl == lact)) continue;
-                uint32_t w[8];
-                for (uint32_t i = 0; i < 8u; ++i) {
-                    w[i] = g_hvs.rd32(kHvs6DlistOff + (dl + i) * 4u);
-                }
-                last_w6[ch] = w[6];
-                const bool match_fb = (w[6] == fb_lo || (w[6] & 0x3FFFFFFFu) == (fb_lo & 0x3FFFFFFFu));
-                const bool match_s1 = (scan1_lo != 0u) && (w[6] == scan1_lo);
-                if ((w[0] & (1u << 30)) != 0u && (match_fb || match_s1)) {
-                    d.hvs_ch = ch;
-                    d.hvs_orig_dl = dl;
-                    d.scan_layout = {};
-                    d.desktop_area = {};
-                    for (uint32_t i = 0; i < 8u; ++i) d.hvs_primary[i] = w[i];
-                    if (match_s1 && !match_fb) {
-                        /* HVS6 was still scanning our two-buffer scan1 after a no-op hotplug alloc:
-                         * restore primary plane address to buffer 0 (d.fb.phys_addr). */
-                        d.hvs_primary[5] = (d.hvs_primary[5] & ~0xffu) | static_cast<uint32_t>((d.fb.phys_addr >> 32) & 0xffu);
-                        d.hvs_primary[6] = fb_lo;
-                    }
-                    found = true;
-                }
+                klog("[pectin:hvs] C0 ch%u: ctrl0=0x%08x stat=0x%08x dl=0x%08x lptrs=0x%x\n",
+                     ch, snapshot.control, snapshot.status, snapshot.list, snapshot.head);
+            CursorPrimary primary{};
+            if (!pectin_display_cursor_primary(&g_hvs.mapping(), &snapshot, fb_lo, scan1_lo,
+                                               &last_w6[ch], &primary)) continue;
+            d.hvs_ch = ch;
+            d.hvs_orig_dl = primary.head;
+            d.scan_layout = {};
+            d.desktop_area = {};
+            for (uint32_t i = 0; i < 8u; ++i) d.hvs_primary[i] = primary.words[i];
+            if (primary.restore) {
+                // The HVS was still scanning scan1 after a no-op hot-plug allocation.
+                // Re-read the high address bits here, after the VSYNC waits.
+                d.hvs_primary[5] = (d.hvs_primary[5] & ~0xffu) | static_cast<uint32_t>((d.fb.phys_addr >> 32) & 0xffu);
+                d.hvs_primary[6] = fb_lo;
             }
+            found = true;
         }
     }
     if (!found) {
@@ -572,19 +549,19 @@ void commit_planes_locked(DisplayState &d, bool upload = false) noexcept {
         if (!d.secondary) {
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsFail", 0u, 32u);
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsCursorReady", 1u, 32u);
-            kpi_IORegistryEntry_setPropU64(prov, "PectinHvsCh0Ctrl", g_hvs.rd32(hvs_ctrl0_reg(d.hvs_ch)), 32u);
+            kpi_IORegistryEntry_setPropU64(prov, "PectinHvsCh0Ctrl", sample_hvs(d.hvs_ch, HvsSample::control), 32u);
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsPriW1", d.hvs_primary[1], 32u);
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsPriW3", d.hvs_primary[3], 32u);
         } else {
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsSecCursorReady", 1u, 32u);
             kpi_IORegistryEntry_setPropU64(prov, "PectinHvsSecFbPa", d.fb.phys_addr, 64u);
-            kpi_IORegistryEntry_setPropU64(prov, "PectinHvsSecCtrl", g_hvs.rd32(hvs_ctrl0_reg(d.hvs_ch)), 32u);
+            kpi_IORegistryEntry_setPropU64(prov, "PectinHvsSecCtrl", sample_hvs(d.hvs_ch, HvsSample::control), 32u);
         }
     }
 
     kpi_IOSleep(25u); /* Wait >1 VSYNC (16.7ms @ 60Hz) to verify HVS6 latched new dlist */
-    const uint32_t lptrs   = g_hvs.rd32(hvs_lptrs_reg(d.hvs_ch));
-    const uint32_t lact    = g_hvs.rd32(hvs_dl_reg(d.hvs_ch));
+    const uint32_t lptrs   = sample_hvs(d.hvs_ch, HvsSample::head);
+    const uint32_t lact    = sample_hvs(d.hvs_ch, HvsSample::active);
     const uint32_t w4_pri  = g_hvs.rd32(kHvs6DlistOff + (d.hvs_active_slot + 4u) * 4u);
     const uint32_t w13_cur = g_hvs.rd32(kHvs6DlistOff + (d.hvs_active_slot + 13u) * 4u);
     const uint32_t ubm_sz  = g_hvs.rd32(0x0cu);
@@ -2903,7 +2880,7 @@ namespace {
 uint64_t scan_phys(DisplayState &d, uint32_t idx) noexcept { return idx ? static_cast<uint64_t>(d.scan1.phys) : d.fb.phys_addr; }
 
 uint32_t hvs_frame_count(DisplayState &d) noexcept {
-    return (g_hvs.rd32(hvs_status_reg(d.hvs_ch)) >> 16) & 0x3fu; /* SCALER6_DISPX_STATUS_FRCNT */
+    return sample_hvs(d.hvs_ch, HvsSample::frame); /* SCALER6_DISPX_STATUS_FRCNT */
 }
 
 /* Has HVS6 taken over the last armed display list? Either the list it executes (DISPX_DL.LACT) is
@@ -3952,7 +3929,7 @@ bool hvs_output_running() noexcept {
     if (vid != 0x53u && vid != 0x54u) return true;
     g_hvs_d0 = (vid == 0x54u);
     for (uint32_t ch = 0; ch < 3u; ++ch) {
-        if ((g_hvs.rd32(hvs_ctrl0_reg(ch)) & (1u << 31)) != 0u) return true;
+        if ((sample_hvs(ch, HvsSample::control) & (1u << 31)) != 0u) return true;
     }
     return false;
 }

@@ -74,16 +74,6 @@ namespace mbox { struct Ddc; }
 namespace hdmi_access { struct Mutex; }
 namespace mbox::property { struct Channel; }
 
-namespace hvs_layout { struct Channel; }
-
-namespace plane_program {
-struct Image {
-    uint32_t words[10];
-    uint32_t control;
-};
-static_assert(sizeof(Image) == 44 && alignof(Image) == 4 && offsetof(Image, control) == 40);
-} // namespace plane_program
-
 namespace display_link {
 struct SinkState {
     bool pending, clear, completed;
@@ -148,7 +138,6 @@ static_assert(offsetof(Engine, ready) == 18);
 
 extern "C" {
 bool pectin_display_permits(uint32_t hz, uint32_t limit_millions, bool scdc) noexcept;
-void pectin_display_channel(bool later, uint32_t index, hvs_layout::Channel*) noexcept;
 // Each call enters the shared audio/display lock before accessing the engine.
 // Request storage and controller scratch stay live through the notification.
 bool pectin_display_supported(const display_link::Device*) noexcept;

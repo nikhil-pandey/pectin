@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 //! Native HVS window and boot scanout records from display_bcm2712.cpp.
 use crate::modes::Plane;
-use crate::modes::hvs::{self, BootScanout, Failure, Snapshot};
+use crate::modes::hvs::{self, BootScanout, Failure, Primary, Sample, Snapshot};
 use crate::scanout::direct::Framebuffer;
 use crate::scanout::publication;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -33,6 +33,11 @@ const _: () = {
     assert!(size_of::<Snapshot>() == 16 && align_of::<Snapshot>() == 4);
     assert!(offset_of!(Snapshot, control) == 0 && offset_of!(Snapshot, head) == 4);
     assert!(offset_of!(Snapshot, status) == 8 && offset_of!(Snapshot, list) == 12);
+    assert!(size_of::<Primary>() == 40 && align_of::<Primary>() == 4);
+    assert!(offset_of!(Primary, words) == 0 && offset_of!(Primary, head) == 32);
+    assert!(offset_of!(Primary, restore) == 36);
+    assert!(Sample::Control as u32 == 0 && Sample::Head as u32 == 1);
+    assert!(Sample::Active as u32 == 2 && Sample::Frame as u32 == 3);
     assert!(size_of::<Report>() == 16 && align_of::<Report>() == 4);
     assert!(offset_of!(Report, status) == 0 && offset_of!(Report, item) == 4);
     assert!(offset_of!(Report, detail) == 8 && offset_of!(Report, control) == 12);
@@ -40,8 +45,8 @@ const _: () = {
 
 fn registers(hvs: &Mapping) -> impl Fn(u32) -> u32 {
     // SAFETY: The native caller established a live 0x1a000-byte HVS bank.
-    // The reader is private to the firmware paths. They address only
-    // aligned channel registers 0..2 and the bounded 4096-word list RAM.
+    // Private callers access aligned channel registers 0..2 and list
+    // indices up to 4095, plus up to seven contiguous descriptor words.
     move |offset| unsafe { hvs.read32(offset as usize) }
 }
 
@@ -119,4 +124,45 @@ unsafe extern "C" fn pectin_display_cursor_slots_free(
         publication::first(true),
         publication::end(true),
     )
+}
+
+/// # Safety
+/// Supply the live HVS device, a channel in 0..3 and a valid register selector.
+// SAFETY: The native driver samples one register at each original call site.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_display_hvs_sample(
+    hvs: &Mapping,
+    later: bool,
+    index: u32,
+    field: Sample,
+) -> u32 {
+    hvs::sample(&registers(hvs), later, index, field)
+}
+
+/// # Safety
+/// Supply the live HVS mapping and one of the three channels.
+// SAFETY: The native retry loop owns its local snapshot through logging.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_display_cursor_snapshot(
+    hvs: &Mapping,
+    later: bool,
+    index: u32,
+) -> Snapshot {
+    hvs::cursor_snapshot(&registers(hvs), later, index)
+}
+
+/// # Safety
+/// Supply a mapped HVS bank, a snapshot and disjoint initialized outputs.
+// SAFETY: The probe lends only its stack locals. The last candidate address
+// survives failed attempts for IORegistry reporting.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_display_cursor_primary(
+    hvs: &Mapping,
+    snapshot: &Snapshot,
+    framebuffer: u32,
+    second: u32,
+    last: &mut u32,
+    primary: &mut Primary,
+) -> bool {
+    snapshot.cursor_primary(&registers(hvs), framebuffer, second, last, primary)
 }
