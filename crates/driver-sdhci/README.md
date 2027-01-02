@@ -11,6 +11,13 @@ It rechecks presence before each of two attempts. A card still present after the
 afterward. Each attempt clears the new card's speed limit and health counters. A [speed reduction](src/retry.rs)
 on the same card retains them.
 
+The [power sequence](src/ffi/start.rs) uses [always-on GPIO Bank 0](../platform-bcm2712/src/aon.rs).
+It configures pins 3 and 4 as outputs, then writes the 1.8 V and VCC levels. Each register update uses
+the same lock as the ACT LED. An initialization pass waits 25 ms after powering down and another 25 ms
+after restoring 3.3 V. CMD11 switches the I/O rail only after SDCLK stops and all four data lines fall.
+The native controller checks signaling and restores the clock. Eject, removal and failed initialization
+gate the clock and clear the host controls before powering down.
+
 See [startup media inspection](../driver-storage/README.md#inspecting-sd-startup-media) for GPT handling.
 The [host workloads](BUILD.bazel) cover SD commands and transfers. Check insertion, failed initialization,
 removal and reinsertion with a non-root card in the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

@@ -1,4 +1,19 @@
-# BCM2712 System Information
+# BCM2712 board services
+
+## Always-on GPIO
+
+The [ACT LED](../driver-power/src/led_ffi.rs) and [SD rails](../driver-sdhci/src/ffi/start.rs) use the
+[shared Bank 0 operations](src/aon.rs) from `platform/bcm2712/aon_gpio.cpp` at `594a223f`. Each driver links
+`//crates/platform-bcm2712:aon` directly. Only the board archive enables the `board` feature and exports the
+identity entry points.
+
+The [native interfaces](../../platform/bcm2712/aon_gpio.hpp) use two mappings at `0x107d517c00` and point
+to the same lock slot. Startup initializes that slot before either client can write. Without a configured
+LED or after an allocation failure, SD remains the sole writer and the slot stays null. Each masked update
+takes the available lock for one read and one write. The native 32-bit accessors issue `dmb ld` after the
+load, `dmb st` before the store and `dsb sy` before releasing the lock.
+
+## System Information
 
 The [board driver](../../platform/bcm2712/sysinfo_pi5.cpp) lends the [VideoCore channel](../platform-mailbox-channel/)
 to [Rust](src/firmware.rs) for each request. The channel takes and releases its own lock. Each reply is

@@ -3,6 +3,7 @@ use super::bus::{Card, Selection};
 use crate::start::{self, Identification, ModeRequest, Port, PowerReport};
 use core::ffi::{CStr, c_void};
 use core::mem::{align_of, offset_of, size_of};
+use pectin_platform_bcm2712::aon::Bank;
 
 #[repr(C)]
 pub struct Ops {
@@ -11,7 +12,7 @@ pub struct Ops {
     failed: unsafe extern "C" fn(u32),
     report: unsafe extern "C" fn(&PowerReport),
     high_capacity: unsafe extern "C" fn(bool),
-    switch_voltage: unsafe extern "C" fn() -> bool,
+    enable_voltage: unsafe extern "C" fn(u32) -> bool,
     voltage_ready: unsafe extern "C" fn(u32),
     cid: unsafe extern "C" fn(&[u32; 4]),
     rca: unsafe extern "C" fn(u32),
@@ -20,12 +21,15 @@ pub struct Ops {
     scr: unsafe extern "C" fn(&[u8; 8], bool),
     speed: unsafe extern "C" fn(u8),
     disable_uhs: unsafe extern "C" fn() -> bool,
-    begin_pass: unsafe extern "C" fn(bool) -> bool,
+    begin_pass: unsafe extern "C" fn(bool),
     mode_request: unsafe extern "C" fn(*mut c_void) -> ModeRequest,
     publish: unsafe extern "C" fn(*mut c_void, Identification, Selection),
     report_retry: unsafe extern "C" fn(bool),
-    power_off: unsafe extern "C" fn(),
+    disable_slot: unsafe extern "C" fn() -> bool,
     finish: unsafe extern "C" fn(bool, u64),
+    rails: unsafe extern "C" fn() -> *const Bank,
+    stop_clock: unsafe extern "C" fn(&mut u32) -> bool,
+    reset_slot: unsafe extern "C" fn() -> bool,
 }
 
 const _: () = {
@@ -43,18 +47,57 @@ const _: () = {
     assert!(size_of::<ModeRequest>() == 12 && align_of::<ModeRequest>() == 4);
     assert!(offset_of!(ModeRequest, requested) == 0 && offset_of!(ModeRequest, speed_limit) == 4);
     assert!(offset_of!(ModeRequest, low_voltage) == 8);
-    assert!(size_of::<Ops>() == 160 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 184 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, now) == 0 && offset_of!(Ops, delay) == 8);
     assert!(offset_of!(Ops, failed) == 16 && offset_of!(Ops, report) == 24);
-    assert!(offset_of!(Ops, high_capacity) == 32 && offset_of!(Ops, switch_voltage) == 40);
+    assert!(offset_of!(Ops, high_capacity) == 32 && offset_of!(Ops, enable_voltage) == 40);
     assert!(offset_of!(Ops, voltage_ready) == 48 && offset_of!(Ops, cid) == 56);
     assert!(offset_of!(Ops, rca) == 64 && offset_of!(Ops, capacity) == 72);
     assert!(offset_of!(Ops, wide) == 80 && offset_of!(Ops, scr) == 88);
     assert!(offset_of!(Ops, speed) == 96 && offset_of!(Ops, disable_uhs) == 104);
     assert!(offset_of!(Ops, begin_pass) == 112 && offset_of!(Ops, mode_request) == 120);
     assert!(offset_of!(Ops, publish) == 128 && offset_of!(Ops, report_retry) == 136);
-    assert!(offset_of!(Ops, power_off) == 144 && offset_of!(Ops, finish) == 152);
+    assert!(offset_of!(Ops, disable_slot) == 144 && offset_of!(Ops, finish) == 152);
+    assert!(offset_of!(Ops, rails) == 160 && offset_of!(Ops, stop_clock) == 168);
+    assert!(offset_of!(Ops, reset_slot) == 176);
 };
+
+impl Ops {
+    fn set_rails(&self, vcc: bool, low_voltage: bool) {
+        const IO_1V8: u32 = 1 << 3;
+        const VCC_ENABLE: u32 = 1 << 4;
+        const RAILS: u32 = IO_1V8 | VCC_ENABLE;
+        // SAFETY: The locked controller returns its static bank only while
+        // the 4 KiB AON window is mapped. Failure skips both register writes.
+        let Some(bank) = (unsafe { (self.rails)().as_ref() }) else {
+            return;
+        };
+        // SAFETY: The mapping and the shared lock slot outlive this operation.
+        let gpio = unsafe { bank.mapped() };
+        // Match gio_set_sd_rails. Take the lock separately for each register.
+        gpio.outputs(RAILS);
+        let io = if low_voltage { IO_1V8 } else { 0 };
+        let supply = if vcc { VCC_ENABLE } else { 0 };
+        gpio.write_data(RAILS, io | supply);
+    }
+
+    fn power_off(&self) {
+        // SAFETY: The slot owner gates the clock and clears both host controls
+        // before relinquishing the rails. An unmapped controller does neither.
+        if unsafe { (self.disable_slot)() } {
+            self.set_rails(false, false);
+        }
+    }
+}
+
+/// # Safety
+/// Call with exclusive slot ownership or before publication. Keep the host
+/// and AON mappings, lock slot and non-throwing callbacks live through return.
+// SAFETY: Native eject, initial discovery and removal use the same shutdown.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_sdhci_power_off(ops: &Ops) {
+    ops.power_off();
+}
 
 impl Port for Card<'_> {
     fn now(&self) -> u64 {
@@ -83,8 +126,15 @@ impl Port for Card<'_> {
     }
 
     fn switch_voltage(&self) -> bool {
-        // SAFETY: CMD11 succeeded. The locked controller owns rails and timing.
-        unsafe { (self.start.switch_voltage)() }
+        let mut clock = 0;
+        // SAFETY: After CMD11 the locked controller stops SDCLK, saves its
+        // original value and waits for all four data lines to go low.
+        if !unsafe { (self.start.stop_clock)(&mut clock) } {
+            return false;
+        }
+        self.start.set_rails(true, true);
+        // SAFETY: Use the same slot and saved clock to enable 1.8 V signaling.
+        unsafe { (self.start.enable_voltage)(clock) }
     }
 
     fn voltage_ready(&self, ocr: u32) {
@@ -128,8 +178,14 @@ impl Port for Card<'_> {
     }
 
     fn begin_pass(&self, allow_1v8: bool) -> bool {
-        // SAFETY: The serialized slot owns the rails, PHY and register mapping.
-        unsafe { (self.start.begin_pass)(allow_1v8) }
+        // SAFETY: The serialized slot initializes the PHY and clears host power.
+        unsafe { (self.start.begin_pass)(allow_1v8) };
+        self.start.set_rails(false, false);
+        self.delay(25_000);
+        self.start.set_rails(true, false);
+        self.delay(25_000);
+        // SAFETY: The same controller resets after both settling intervals.
+        unsafe { (self.start.reset_slot)() }
     }
 
     fn mode_request(&self) -> ModeRequest {
@@ -152,8 +208,7 @@ impl Port for Card<'_> {
     }
 
     fn power_off(&self) {
-        // SAFETY: All transfers have returned and the slot is still locked.
-        unsafe { (self.start.power_off)() }
+        self.start.power_off();
     }
 
     fn finish(&self, ok: bool, ms: u64) {

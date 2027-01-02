@@ -66,8 +66,6 @@ inline constexpr uint32_t kCfgMax50MhzMode   = kCfgBase + 0x1ACu;
  *   pin 4: sd_vcc_reg    (0 = OFF,  1 = 3.3V ON) */
 inline constexpr uint32_t kGioData  = aon_gpio::kData;
 inline constexpr uint32_t kGioIoDir = aon_gpio::kIoDir;
-inline constexpr uint32_t kPinIo1v8 = (1u << 3);
-inline constexpr uint32_t kPinVccEn = (1u << 4);
 /*   pin 5: SD_CDET_N (cd-gpios = <&gio_aon 5 GPIO_ACTIVE_LOW>): 0 = card inserted */
 inline constexpr uint32_t kPinCdetN = (1u << 5);
 
@@ -249,13 +247,7 @@ inline bool card_physically_absent_fast() noexcept {
 /* =========================================================================
  * Low-level BCM2712 GPIO / PHY / Clock / Command Helpers
  * ========================================================================= */
-void gio_set_sd_rails(bool vcc_on, bool io_1v8) noexcept {
-    if (!g_ctl.gio_aon.valid()) return;
-    /* Configure pins 3 and 4 as outputs (IODIR bit = 0 means output on brcmstb-gpio) */
-    constexpr uint32_t rails = kPinIo1v8 | kPinVccEn;
-    aon_gpio::modify(g_ctl.gio_aon, kGioIoDir, rails, 0u);
-    aon_gpio::modify(g_ctl.gio_aon, kGioData, rails, (io_1v8 ? kPinIo1v8 : 0u) | (vcc_on ? kPinVccEn : 0u));
-}
+constexpr auto kRailBank = aon_gpio::bank(g_ctl.gio_aon);
 
 void cfg_init_2712(uint32_t base_mhz) noexcept {
     /* Unlock BCM2712 Delay-Line PHY for clocks > 50 MHz (SDR50 / SDR104 200 MHz!) */
@@ -449,8 +441,7 @@ struct CardPort {
 
 
 /* SD 3.01 CMD11 3.3V -> 1.8V signaling switch (uses gio_aon pin 3 = 1) */
-bool switch_to_1v8_signaling() noexcept {
-
+bool stop_clock_for_1v8(uint32_t *saved_clock) noexcept {
     /* 1. Stop SDCLK and wait for DAT[3:0] (PSTATE bits [23:20]) to go LOW */
     uint32_t clk = g_ctl.mmio.rd32(kRegClockCtl);
     g_ctl.mmio.wr32(kRegClockCtl, clk & ~0x04u);
@@ -470,8 +461,12 @@ bool switch_to_1v8_signaling() noexcept {
         return false;
     }
 
-    /* 2. Switch hardware 1.8V I/O regulator + SDHCI 1.8V Signaling Enable */
-    gio_set_sd_rails(true, true);
+    *saved_clock = clk;
+    return true;
+}
+
+bool enable_1v8_signaling(uint32_t clk) noexcept {
+    /* 2. Rust has switched the I/O regulator. Enable 1.8V signaling. */
     uint16_t hc2 = g_ctl.mmio.rd16(kRegHostCtl2_16);
     hc2 |= kHc2Sig1v8;
     g_ctl.mmio.wr16(kRegHostCtl2_16, hc2);
@@ -608,19 +603,19 @@ constexpr RetryOps kRetryOps{
     [](const RetryRequest *request, uint32_t count) noexcept {
         return request->buffer != g_ctl.bounce || count <= g_ctl.capacity.blocks();
     },
-    led::sd_request,
+    led::sd_activity,
 };
 
 /* =========================================================================
  * Card Initialization: UHS-I SDR104 (200 MHz) + Tuning + Safe Fallback
  * ========================================================================= */
 
-void power_off_slot_locked() noexcept {
-    if (!g_ctl.mmio.valid()) return;
+bool disable_slot_locked() noexcept {
+    if (!g_ctl.mmio.valid()) return false;
     gate_clock();
     g_ctl.mmio.wr32(kRegHostCtl1, 0u);
     g_ctl.mmio.wr16(kRegHostCtl2_16, 0u);
-    gio_set_sd_rails(false, false);
+    return true;
 }
 
 uint64_t g_pass_start_us = 0;
@@ -767,7 +762,8 @@ struct CardBus : TuningPort {
 static_assert(kRespNone == 0 && kResp136 == 9 && kResp48 == 0x1a && kResp48NoCrc == 2 && kResp48Busy == 0x1b);
 static_assert(kAcmd41TimeoutUs == 1000000);
 
-bool begin_card_pass(bool allow_uhs_1v8) noexcept;
+void begin_card_pass(bool allow_uhs_1v8) noexcept;
+bool reset_slot() noexcept;
 void publish_card(void *, Identification card, bus::Selection selected) noexcept;
 
 constexpr StartOps kStartOps{
@@ -791,7 +787,7 @@ constexpr StartOps kStartOps{
         }
     },
     [](bool high_capacity) noexcept { g_ctl.sdhc = high_capacity; },
-    switch_to_1v8_signaling,
+    enable_1v8_signaling,
     [](uint32_t ocr) noexcept {
         g_ctl.uhs_1v8 = true;
         klog("[pectin:sd] CMD11 1.8V UHS-I signaling switch OK! (ocr=0x%08x)\n", ocr);
@@ -831,10 +827,13 @@ constexpr StartOps kStartOps{
         else
             klog("[pectin:sd] UHS-I init pass failed -> falling back to 3.3V High-Speed\n");
     },
-    power_off_slot_locked,
+    disable_slot_locked,
     [](bool ok, uint64_t ms) noexcept {
         klog("[pectin:sd] card init %s in %llu ms\n", ok ? "OK" : "FAILED", static_cast<unsigned long long>(ms));
     },
+    []() noexcept { return g_ctl.gio_aon.valid() ? &kRailBank : nullptr; },
+    stop_clock_for_1v8,
+    reset_slot,
 };
 
 // All invocation-specific state lives on the Rust stack. The slot lock
@@ -844,7 +843,7 @@ constexpr auto kCommands = command::callbacks(g_card_port);
 constexpr auto kTuner = bus::make_tuner(g_card_port, kCommands);
 constexpr auto kCard = bus::make_card(g_card_port, kTuner, kRetryOps, kStartOps);
 
-bool begin_card_pass(bool allow_uhs_1v8) noexcept {
+void begin_card_pass(bool allow_uhs_1v8) noexcept {
     g_pass_start_us = now_usec();
     const uint32_t cap0 = g_ctl.mmio.rd32(kRegCap0);
     const uint32_t cap1 = g_ctl.mmio.rd32(kRegCap1);
@@ -869,11 +868,9 @@ bool begin_card_pass(bool allow_uhs_1v8) noexcept {
     /* Clean hardware power-cycle of microSD VCC & 1.8V rail via gio_aon */
     g_ctl.mmio.wr32(kRegHostCtl1, 0u);
     g_ctl.mmio.wr16(kRegHostCtl2_16, 0u);
-    gio_set_sd_rails(false, false);
-    udelay(25000u);
-    gio_set_sd_rails(true, false);
-    udelay(25000u);
+}
 
+bool reset_slot() noexcept {
     if (!reset_lines(0x01u)) {
         klog("[pectin:sd] SW_RESET_ALL failed\n");
         return false;
@@ -936,7 +933,7 @@ IOReturn blk_doEjectMedia(void *self) noexcept {
     if (active) {
         __atomic_store_n(&g_ctl.ejected, true, __ATOMIC_RELEASE);
         __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
-        power_off_slot_locked();
+        pectin_sdhci_power_off(&kStartOps);
     }
     kpi_IOLockUnlock(g_ctl.lock);
     if (active) {
@@ -1514,7 +1511,7 @@ bool register_service() noexcept {
     reset_card_health_locked();
     const bool ok = detect_card() != CardDetect::Absent && pectin_sdhci_initialize(&kCard);
     if (!ok) {
-        power_off_slot_locked();
+        pectin_sdhci_power_off(&kStartOps);
         kpi_IOLockUnlock(g_ctl.lock);
         return false;
     }
@@ -1641,7 +1638,7 @@ static void unpublish_block_device(const char *reason) noexcept {
     if (old) {
         __atomic_store_n(instance_gen_ref(old), 0u, __ATOMIC_RELEASE);
     }
-    power_off_slot_locked();
+    pectin_sdhci_power_off(&kStartOps);
     g_ctl.block_count = 0ULL;
     g_ctl.capacity_bytes = 0ULL;
     g_ctl.rca = 0u;

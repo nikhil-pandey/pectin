@@ -1,16 +1,33 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-SRCS = [
+AON_SRCS = [
+    "src/aon.rs",
+    "src/lib.rs",
+]
+
+rust_library(
+    name = "aon",
+    srcs = AON_SRCS,
+    crate_name = "pectin_platform_bcm2712",
+    edition = "2024",
+    visibility = [
+        "//crates/driver-power:__pkg__",
+        "//crates/driver-sdhci:__pkg__",
+    ],
+)
+
+SRCS = AON_SRCS + [
     "src/ffi.rs",
     "src/firmware.rs",
     "src/identity.rs",
-    "src/lib.rs",
 ]
 
 rust_static_library(
     name = "platform-bcm2712",
     srcs = SRCS,
+    crate_features = ["board"],
     crate_name = "pectin_platform_bcm2712",
     edition = "2024",
     deps = ["//crates/platform-mailbox-channel"],
@@ -20,6 +37,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = SRCS + ["src/identity/tests.rs"],
+    crate_features = ["board"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = ["//crates/platform-mailbox-channel"],
@@ -27,12 +45,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-bcm2712", ":unit"],
+    targets = [":aon", ":platform-bcm2712", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-bcm2712", ":unit"],
+    targets = [":aon", ":platform-bcm2712", ":unit"],
 )
 
 test_suite(

@@ -3,21 +3,17 @@
 #include "boot_device.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
 
+namespace pectin::aon_gpio {
+IOSimpleLock *shared_lock;
+}
+
 namespace pectin::led {
 namespace {
 
 MmioRegion bank;
+constexpr auto gpio = aon_gpio::bank(bank);
 bool follows_sd;
-
 Program program;
-
-void write(uint32_t mask, uint32_t bits) noexcept {
-    aon_gpio::modify(bank, aon_gpio::kData, mask, bits);
-}
-
-void drive(bool lit) noexcept {
-    write(program.mask, program.levels[lit]);
-}
 
 Load read_load() noexcept {
     struct {
@@ -30,16 +26,16 @@ Load read_load() noexcept {
 }
 
 void blink(void *) noexcept {
-    pectin_led_blink(program, read_load, write, [](uint32_t ms) noexcept { kpi_IOSleep(ms); });
+    pectin_led_blink(program, &gpio, read_load, [](uint32_t ms) noexcept { kpi_IOSleep(ms); });
 }
 
 } // namespace
 
 bool start() noexcept {
     const auto &c = bootdev::activity_led();
-    if (!c.valid || !aon_gpio::init() || !bank.map(aon_gpio::kPhys, 0x40)) return false;
-    program = pectin_led_start(c, bank.rd32(aon_gpio::kIoDir),
-                               []() noexcept { return bank.rd32(aon_gpio::kData); }, write);
+    if (!pectin_led_start(c, &gpio, kpi_IOSimpleLockAlloc, aon_gpio::kPhys, kHostPageSize - 1,
+                          [](const IoPages *pages, size_t size) noexcept { return bank.map_pages(*pages, size); },
+                          &program)) return false;
     switch (program.action) {
     case Action::input:
         klog("[pectin:led] ACT pin %u is not an output, leaving it alone\n", c.pin);
@@ -59,8 +55,11 @@ bool start() noexcept {
     return true;
 }
 
-void sd_request(bool active) noexcept {
-    if (__atomic_load_n(&follows_sd, __ATOMIC_ACQUIRE)) drive(active);
+const aon_gpio::Bank *sd_activity(bool active, uint32_t *mask, uint32_t *bits) noexcept {
+    if (!__atomic_load_n(&follows_sd, __ATOMIC_ACQUIRE)) return nullptr;
+    *mask = program.mask;
+    *bits = program.levels[active];
+    return &gpio;
 }
 
 } // namespace pectin::led

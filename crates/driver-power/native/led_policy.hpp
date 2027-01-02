@@ -1,6 +1,12 @@
 #pragma once
 #include "../../platform-firmware/native/tree.hpp"
 
+namespace pectin {
+struct IoPages;
+struct IOSimpleLock;
+namespace aon_gpio { struct Bank; }
+}
+
 namespace pectin::led {
 
 // The firmware reflects act_led_trigger, act_led_activelow and act_led_gpio
@@ -28,8 +34,6 @@ struct Load {
     int64_t scale;
 };
 
-using Write = void (*)(uint32_t mask, uint32_t bits) noexcept;
-
 static_assert(sizeof(Config) == 5 && alignof(Config) == 1);
 static_assert(offsetof(Config, active_low) == 1 && offsetof(Config, pin) == 2);
 static_assert(offsetof(Config, trigger) == 3 && offsetof(Config, start) == 4);
@@ -45,10 +49,11 @@ static_assert(offsetof(Load, average) == 0 && offsetof(Load, scale) == 8);
 
 extern "C" {
 Config pectin_led_discover(firmware::Tree) noexcept;
-// The bank is mapped before startup and outlives the worker. Only write
-// takes the shared GPIO lock. Both entry points borrow callbacks on this thread.
-Program pectin_led_start(Config, uint32_t direction, uint32_t (*read_data)() noexcept, Write) noexcept;
-void pectin_led_blink(Program, Load (*load)() noexcept, Write, void (*sleep)(uint32_t) noexcept) noexcept;
+// Startup initializes the shared lock before mapping the bank. The bank
+// and program remain live through all SD requests and the worker lifetime.
+bool pectin_led_start(Config, const aon_gpio::Bank *, IOSimpleLock *(*)(), uint64_t physical, uint64_t page_mask,
+                      bool (*map)(const IoPages *, size_t) noexcept, Program *) noexcept;
+void pectin_led_blink(Program, const aon_gpio::Bank *, Load (*load)() noexcept, void (*sleep)(uint32_t) noexcept) noexcept;
 }
 
 } // namespace pectin::led

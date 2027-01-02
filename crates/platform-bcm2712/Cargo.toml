@@ -6,7 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["board"]
+board = ["dep:pectin-platform-mailbox-channel"]
 
 [dependencies]
-pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }

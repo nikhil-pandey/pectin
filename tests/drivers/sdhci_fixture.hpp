@@ -59,7 +59,7 @@ struct Card {
             [](bool) noexcept {},
             [](unsigned) noexcept {},
             [](const RetryRequest *, uint32_t) noexcept { return true; },
-            [](bool) noexcept {},
+            [](bool, uint32_t *, uint32_t *) noexcept -> const aon_gpio::Bank * { return nullptr; },
         };
         return ops;
     }
@@ -124,7 +124,7 @@ inline constexpr StartOps start{
     [](uint32_t) noexcept {},
     [](const PowerReport *) noexcept {},
     [](bool) noexcept {},
-    []() noexcept { return true; },
+    [](uint32_t) noexcept { return true; },
     [](uint32_t) noexcept {},
     [](const uint32_t *) noexcept {},
     [](uint32_t) noexcept {},
@@ -133,12 +133,15 @@ inline constexpr StartOps start{
     [](const uint8_t *, bool) noexcept {},
     [](uint8_t) noexcept {},
     []() noexcept { return true; },
-    [](bool) noexcept { return true; },
+    [](bool) noexcept {},
     [](void *p) noexcept { return static_cast<Card *>(p)->request; },
     [](void *p, Identification, bus::Selection selected) noexcept { static_cast<Card *>(p)->selected = selected; },
     [](bool) noexcept {},
-    []() noexcept {},
+    []() noexcept { return true; },
     [](bool, uint64_t) noexcept {},
+    []() noexcept -> const aon_gpio::Bank * { return nullptr; },
+    [](uint32_t *) noexcept { return true; },
+    []() noexcept { return true; },
 };
 
 } // namespace pectin::sdhci::fixture

@@ -5,7 +5,10 @@
 )]
 
 use crate::led::{self, Action, Config, Load, Program};
+use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
+use pectin_kernel_io_pages::IoPages;
+use pectin_platform_bcm2712::aon::Bank;
 use pectin_platform_firmware::Tree;
 
 const _: () = {
@@ -27,44 +30,62 @@ pub unsafe extern "C" fn pectin_led_discover(tree: Tree<'_>) -> Config {
     led::discover(tree)
 }
 
-type Write = extern "C" fn(u32, u32);
-
 /// # Safety
-/// Pass a valid configuration from discovery and the mapped bank direction.
-/// Callbacks must run synchronously without unwinding. The write callback
-/// serializes each masked update under the shared always-on GPIO lock.
-// SAFETY: Startup owns the mapped bank until activation is complete.
+/// Run once during serialized discovery with an initialized configuration
+/// and exclusive output. Lend the unique startup lock slot and non-throwing
+/// XNU allocator. Supply the AON physical address and host page mask. The
+/// synchronous mapping callback must not retain the page record. On success
+/// the mapped bank, lock and register callbacks must outlive all LED consumers.
+// SAFETY: Board startup calls this before publishing the LED or starting SD.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_led_start(
     config: Config,
-    direction: u32,
-    read_data: extern "C" fn() -> u32,
-    write: Write,
-) -> Program {
-    led::start(
+    bank: &Bank,
+    allocate: unsafe extern "C" fn() -> *mut c_void,
+    physical: u64,
+    page_mask: u64,
+    map: unsafe extern "C" fn(&IoPages, usize) -> bool,
+    program: &mut Program,
+) -> bool {
+    // SAFETY: The shared lock slot has a single owner at this point in discovery.
+    if !config.valid || !unsafe { bank.initialize(allocate) } {
+        return false;
+    }
+    const BYTES: usize = 0x40;
+    let pages = IoPages::covering(physical, BYTES, page_mask);
+    // SAFETY: The native callback borrows the planned pages only for mapping.
+    if !unsafe { map(&pages, BYTES) } {
+        return false;
+    }
+    // SAFETY: map installed the 64-byte window before any register access.
+    let gpio = unsafe { bank.mapped() };
+    *program = led::start(
         config,
-        direction,
-        || read_data(),
-        |mask, bits| write(mask, bits),
-    )
+        gpio.direction(),
+        || gpio.data(),
+        |mask, bits| gpio.write_data(mask, bits),
+    );
+    true
 }
 
 /// # Safety
 /// Invoke on the dedicated IOKit thread with the program returned by start.
-/// The mapped bank and all non-throwing callbacks must live for the thread's
-/// lifetime. Only the write callback holds the GPIO lock, never across sleep.
+/// The mapped bank, lock slot and all non-throwing callbacks must live for
+/// the thread's lifetime. No GPIO lock may be held on entry.
 // SAFETY: The worker passes a copy of the published program and static callbacks.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_led_blink(
     program: Program,
+    bank: &Bank,
     load: extern "C" fn() -> Load,
-    write: Write,
     sleep: extern "C" fn(u32),
 ) {
+    // SAFETY: Startup publishes the mapped bank before creating this worker.
+    let gpio = unsafe { bank.mapped() };
     led::blink(
         program,
         || load(),
-        |mask, bits| write(mask, bits),
+        |mask, bits| gpio.write_data(mask, bits),
         |ms| sleep(ms),
     );
 }

@@ -42,7 +42,10 @@ rust_static_library(
     crate_name = "pectin_driver_sdhci",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = ["//crates/driver-block"],
+    deps = [
+        "//crates/driver-block",
+        "//crates/platform-bcm2712:aon",
+    ],
 )
 
 rust_test(
@@ -56,7 +59,10 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/driver-block"],
+    deps = [
+        "//crates/driver-block",
+        "//crates/platform-bcm2712:aon",
+    ],
 )
 
 rust_clippy_test(

@@ -244,6 +244,8 @@ version = "0.1.0"
 name = "pectin-driver-power"
 version = "0.1.0"
 dependencies = [
+ "pectin-kernel-io-pages",
+ "pectin-platform-bcm2712",
  "pectin-platform-firmware",
  "pectin-platform-mailbox-channel",
 ]
@@ -260,6 +262,7 @@ name = "pectin-driver-sdhci"
 version = "0.1.0"
 dependencies = [
  "pectin-driver-block",
+ "pectin-platform-bcm2712",
 ]
 
 [[package]]

@@ -1,6 +1,8 @@
 #pragma once
 #include "bus.hpp"
 
+namespace pectin::aon_gpio { struct Bank; }
+
 namespace pectin::sdhci {
 
 struct PowerReport {
@@ -25,7 +27,7 @@ struct StartOps {
     void (*failed)(uint32_t) noexcept;
     void (*report)(const PowerReport *) noexcept;
     void (*high_capacity)(bool) noexcept;
-    bool (*switch_voltage)() noexcept;
+    bool (*enable_voltage)(uint32_t clock) noexcept;
     void (*voltage_ready)(uint32_t) noexcept;
     void (*cid)(const uint32_t *) noexcept;
     void (*rca)(uint32_t) noexcept;
@@ -34,12 +36,15 @@ struct StartOps {
     void (*scr)(const uint8_t *, bool) noexcept;
     void (*speed)(uint8_t) noexcept;
     bool (*disable_uhs)() noexcept;
-    bool (*begin_pass)(bool) noexcept;
+    void (*begin_pass)(bool) noexcept;
     ModeRequest (*mode_request)(void *) noexcept;
     void (*publish)(void *, Identification, bus::Selection) noexcept;
     void (*report_retry)(bool) noexcept;
-    void (*power_off)() noexcept;
+    bool (*disable_slot)() noexcept;
     void (*finish)(bool, uint64_t) noexcept;
+    const aon_gpio::Bank *(*rails)() noexcept;
+    bool (*stop_clock)(uint32_t *clock) noexcept;
+    bool (*reset_slot)() noexcept;
 };
 
 static_assert(sizeof(PowerReport) == 32 && alignof(PowerReport) == 8);
@@ -53,18 +58,22 @@ static_assert(offsetof(Identification, version) == 8);
 static_assert(sizeof(ModeRequest) == 12 && alignof(ModeRequest) == 4);
 static_assert(offsetof(ModeRequest, requested) == 0 && offsetof(ModeRequest, speed_limit) == 4);
 static_assert(offsetof(ModeRequest, low_voltage) == 8);
-static_assert(sizeof(StartOps) == 160 && alignof(StartOps) == 8);
+static_assert(sizeof(StartOps) == 184 && alignof(StartOps) == 8);
 static_assert(offsetof(StartOps, now) == 0 && offsetof(StartOps, delay) == 8);
 static_assert(offsetof(StartOps, failed) == 16 && offsetof(StartOps, report) == 24);
-static_assert(offsetof(StartOps, high_capacity) == 32 && offsetof(StartOps, switch_voltage) == 40);
+static_assert(offsetof(StartOps, high_capacity) == 32 && offsetof(StartOps, enable_voltage) == 40);
 static_assert(offsetof(StartOps, voltage_ready) == 48 && offsetof(StartOps, cid) == 56);
 static_assert(offsetof(StartOps, rca) == 64 && offsetof(StartOps, capacity) == 72);
 static_assert(offsetof(StartOps, wide) == 80 && offsetof(StartOps, scr) == 88);
 static_assert(offsetof(StartOps, speed) == 96 && offsetof(StartOps, disable_uhs) == 104);
 static_assert(offsetof(StartOps, begin_pass) == 112 && offsetof(StartOps, mode_request) == 120);
 static_assert(offsetof(StartOps, publish) == 128 && offsetof(StartOps, report_retry) == 136);
-static_assert(offsetof(StartOps, power_off) == 144 && offsetof(StartOps, finish) == 152);
+static_assert(offsetof(StartOps, disable_slot) == 144 && offsetof(StartOps, finish) == 152);
 
+static_assert(offsetof(StartOps, rails) == 160 && offsetof(StartOps, stop_clock) == 168);
+static_assert(offsetof(StartOps, reset_slot) == 176);
+
+extern "C" void pectin_sdhci_power_off(const StartOps *) noexcept;
 extern "C" bool pectin_sdhci_initialize(const bus::Card *) noexcept;
 
 } // namespace pectin::sdhci
