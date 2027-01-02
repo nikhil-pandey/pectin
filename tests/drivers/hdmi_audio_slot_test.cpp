@@ -40,7 +40,6 @@ constexpr uint32_t kPhyRef = 0x1c, kPhyPost = 0x28;
 bool start(uint32_t hz) { return start(StreamFormat{hz, 2, 16}); }
 constexpr LpcmRates kEverything{{{0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}, {0x7f, 0x7f, 0x7f}}};
 constexpr uint64_t expected_dma_base = 0x1000010a00ULL;
-static_assert(hdmi_dma::registers.address == expected_dma_base);
 enum class Event { none, activate, fault };
 std::map<uint64_t, uint32_t> regs;
 struct Trial {
@@ -86,6 +85,7 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     g_session = {};
     trial = {};
     assert(prepare());
+    assert(g_dma.base == expected_dma_base && g_dma.bytes == 0x100);
 }
 }
 

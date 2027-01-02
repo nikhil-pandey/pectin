@@ -51,7 +51,7 @@ const fan::Config &cooling() noexcept;
 const led::Config &activity_led() noexcept;
 
 /* Read an HDMI controller's compatible string and DMA40 request from the firmware FDT. */
-const char *hdmi_audio_route(uint32_t port, uint32_t &dma_request) noexcept;
+const char *hdmi_audio_route(uint32_t port, uint32_t channel, uint32_t &dma_request) noexcept;
 
 /* Read the factory Ethernet MAC patched by Pi 5 / CM5 EEPROM into firmware FDT ethernet@100000. */
 bool ethernet_mac(uint8_t out_mac[6]) noexcept;

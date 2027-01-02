@@ -34,6 +34,9 @@ struct LinkIo {
 }
 
 const _: () = {
+    assert!(size_of::<dma::Window>() == 16 && align_of::<dma::Window>() == 8);
+    assert!(offset_of!(dma::Window, address) == 0 && offset_of!(dma::Window, size) == 8);
+    assert!(offset_of!(dma::Window, channel) == 12);
     assert!(size_of::<BootSink>() == 576 && align_of::<BootSink>() == 8);
     assert!(offset_of!(BootSink, edid) == 0 && offset_of!(BootSink, length) == 512);
     assert!(offset_of!(BootSink, port) == 520 && offset_of!(BootSink, revision) == 524);
@@ -284,6 +287,13 @@ unsafe extern "C" fn pectin_audio_fault(io: &LinkIo, active: bool, state: *const
     // SAFETY: Reload the running word independently for each presence
     // and generation check, including after the first pair of log calls.
     diagnostics::fault(io, active, || unsafe { state.read() });
+}
+
+// SAFETY: The driver passes the acquired sink state by value. A zero-sized
+// window stops preparation before the firmware lookup or any mapping.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_audio_window(state: u32) -> dma::Window {
+    dma::window(state)
 }
 
 /// # Safety

@@ -1,7 +1,6 @@
 /* Startup drive selection for Raspberry Pi 5. See boot_device.hpp for the design. */
 
 #include "boot_device.hpp"
-#include "hdmi_dma_route.hpp"
 #include "../../crates/driver-storage/native/boot.hpp"
 #include "../../crates/driver-hevc/native/identity.hpp"
 #include "cooling.hpp"
@@ -187,9 +186,9 @@ bool install_root_matching() noexcept {
 
 }  // namespace
 
-const char *hdmi_audio_route(uint32_t port, uint32_t &dma_request) noexcept {
+const char *hdmi_audio_route(uint32_t port, uint32_t channel, uint32_t &dma_request) noexcept {
     if (port >= 2 || !g.fdt_ok) return nullptr;
-    const auto *node = pectin_storage_audio_route(&g, port, hdmi_dma::channel);
+    const auto *node = pectin_storage_audio_route(&g, port, channel);
     if (!node) return nullptr;
     dma_request = node->dma_request;
     return node->compatible;

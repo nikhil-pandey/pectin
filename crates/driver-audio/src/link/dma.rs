@@ -8,6 +8,49 @@ use super::{Bank, Link, Playback, Poll, Register, Registers, Wait};
 use crate::stream::Plan;
 use crate::transport::{MAX_BYTES, Ring};
 
+// DMA4 channel selection from drivers/audio/{hdmi_dma_route,dma_window}.hpp
+// at ebfacc23. The firmware mask and the mapping must use the same channel.
+#[derive(Default)]
+#[repr(C)]
+pub struct Window {
+    pub address: u64,
+    pub size: u32,
+    pub channel: u32,
+}
+
+const fn channel_window(
+    base: u64,
+    size: u64,
+    first: u32,
+    stride: u32,
+    channel: u32,
+    mask: u32,
+) -> Window {
+    // A complete slot and a checked controller end bound both the
+    // multiplication and the addition below.
+    assert!(channel < 32 && mask & (1 << channel) != 0 && channel >= first);
+    assert!(stride > 0 && size > 0 && base.checked_add(size).is_some());
+    let slot = (channel - first) as u64;
+    assert!(slot < size / stride as u64);
+    Window {
+        address: base + slot * stride as u64,
+        size: stride,
+        channel,
+    }
+}
+
+const DMA10: Window = channel_window(0x10_0001_0600, 0x600, 6, 0x100, 10, 0x7c0);
+// Original slot fixture and driver assertions.
+const _: () = assert!(DMA10.address == 0x10_0001_0a00 && DMA10.size == 0x100);
+
+pub fn window(state: u32) -> Window {
+    if super::notifications::ready(state) {
+        DMA10
+    } else {
+        Window::default()
+    }
+}
+
 pub(crate) const CS: Register = Register::new(Bank::Dma, 0);
 const CB: Register = Register::new(Bank::Dma, 0x04);
 const DEBUG: Register = Register::new(Bank::Dma, 0x0c);

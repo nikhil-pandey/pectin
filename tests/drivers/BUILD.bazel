@@ -214,8 +214,6 @@ _AUDIO_FORMAT_HEADERS = [
 _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/boot_device.hpp",
     "hdmi_audio_mock/platform.hpp",
-    "//:drivers/audio/dma_window.hpp",
-    "//:drivers/audio/hdmi_dma_route.hpp",
     "//:drivers/display/core_positions.hpp",
     "//:platform/bcm2712/hdmi_access.hpp",
     "//:platform/bcm2712/lifetime_mutex.hpp",
@@ -252,8 +250,6 @@ cc_binary(
     srcs = [
         "bootdev_host_test.cpp",
         "sdhci_fixture.hpp",
-        "//:drivers/audio/dma_window.hpp",
-        "//:drivers/audio/hdmi_dma_route.hpp",
         "//:drivers/storage/boot_device.cpp",
         "//:drivers/storage/boot_device.hpp",
         "//:platform/bcm2712/cooling.hpp",
@@ -279,7 +275,6 @@ cc_binary(
         "//crates/platform-rp1:native/registers.hpp",
     ] + _KPI_HEADERS,
     copts = _KPI_COPTS + [
-        "-Idrivers/audio",
         "-Idrivers/storage",
         "-Idrivers/usb",
         "-Iplatform/bcm2712",

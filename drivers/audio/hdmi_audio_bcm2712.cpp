@@ -3,7 +3,6 @@
 #include "core_positions.hpp"
 #include "bcm2712_resources.hpp"
 #include "boot_device.hpp"
-#include "hdmi_dma_route.hpp"
 #include "platform.hpp"
 #include "hdmi_access.hpp"
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
@@ -40,8 +39,6 @@ static_assert(pectin::packet::configuration_only_bit == (1u << 16) && AudioLocat
 constexpr uint32_t kAudioSlotOffset = AudioLocation::byte_offset;
 static_assert(kAudioSlotOffset == 0x90 && pectin::packet::group_bytes == 36);
 
-static_assert(hdmi_dma::registers.size == 0x100);
-
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
 // Pinned for the boot. In particular, a failed DMA reset can never release an active ring.
 platform::UncachedDmaRegion g_buffer;
@@ -54,10 +51,6 @@ static_assert(pectin::packet::words_per_group == 9);
 Session g_session{};
 
 constexpr uint32_t kSinkReady = 1u;
-constexpr uint32_t kSinkInvalidated = 2u;
-constexpr uint32_t kSinkFlags = kSinkReady | kSinkInvalidated;
-
-bool sink_ready(uint32_t state) noexcept { return (state & kSinkFlags) == kSinkReady; }
 
 uint32_t current_generation() noexcept {
     return __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
@@ -211,9 +204,10 @@ static bool describe_ring() noexcept {
 }
 
 bool prepare() noexcept {
-    if (!sink_ready(current_generation())) return false;
+    const auto window = pectin_audio_window(current_generation());
+    if (!window.size) return false;
     uint32_t dma_request = 0;
-    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, dma_request);
+    g_controller_compatible = bootdev::hdmi_audio_route(g_boot.port, window.channel, dma_request);
     if (!g_controller_compatible) {
         klog("[pectin:audio] HDMI%u DMA40 route unavailable in firmware device tree\n", g_boot.port);
         return false;
@@ -222,7 +216,7 @@ bool prepare() noexcept {
     if (!g_hdmi.map(port.hdmi, kAudioCoreBytes) || !g_mai.map(kHdAudio + port.mai_offset, kMaiBytes) ||
         !g_packet.map(port.packets, kAudioSlotOffset + pectin::packet::group_bytes) ||
         !g_clock.map(kDvpClock, 0x0c) ||
-        !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
+        !g_dma.map(window.address, window.size) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
         !pectin_audio_preflight(&link_io) ||
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;

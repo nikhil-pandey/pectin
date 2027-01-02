@@ -47,6 +47,12 @@ each store runs between `dmb st` and `dsb sy`. Only the hosted slot fixture uses
 [scripted mappings](../../tests/drivers/hdmi_audio_mock/platform.hpp) to inject link changes and
 check the native lock and register trace.
 
+The [DMA10 window](src/link/dma.rs) replaces `drivers/audio/{dma_window,hdmi_dma_route}.hpp`
+at `ebfacc23`. Compile-time checks bound the channel slot within the controller and verify the
+original base and extent. Preparation checks the acquired sink state before returning the channel
+for the firmware mask check and the register window for mapping. The native slot fixture checks
+both the selected channel and the mapping against its independent register trace.
+
 The [DMA10 transaction](src/link/dma.rs) translates `drivers/audio/stream_transaction.hpp` and the
 channel operations at `948ecf00`. Startup checks the generation between publishing the descriptor and
 enabling the channel. A link change cancels the activation poll. Shutdown waits for outstanding writes,

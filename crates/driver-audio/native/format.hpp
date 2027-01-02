@@ -127,6 +127,15 @@ static_assert(offsetof(StartRequest, format) == 16 && offsetof(StartRequest, phy
 static_assert(offsetof(StartRequest, fifo) == 32 && offsetof(StartRequest, dreq) == 40);
 static_assert(offsetof(StartRequest, interrupt) == 44 && offsetof(StartRequest, ring_valid) == 45);
 
+struct DmaWindow {
+    uint64_t address;
+    uint32_t size, channel;
+};
+
+static_assert(sizeof(DmaWindow) == 16 && alignof(DmaWindow) == 8);
+static_assert(offsetof(DmaWindow, address) == 0 && offsetof(DmaWindow, size) == 8);
+static_assert(offsetof(DmaWindow, channel) == 12);
+
 struct DmaRoute {
     uint32_t dreq, config;
 };
@@ -161,6 +170,7 @@ bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
 bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
+DmaWindow pectin_audio_window(uint32_t state) noexcept;
 bool pectin_audio_preflight(const LinkIo *) noexcept;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 bool pectin_audio_acknowledge(const LinkIo *) noexcept;
