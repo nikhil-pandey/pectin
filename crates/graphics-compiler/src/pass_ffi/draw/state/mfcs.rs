@@ -59,11 +59,10 @@ impl DrawState {
         } else {
             &mut self.state.fs
         };
-        stage.buffers[slot].write(Buffer {
-            bytes: bytes.as_ptr().cast(),
-            bytes_len: size_of_val(bytes) as u32,
-            ..Buffer::default()
-        });
+        stage.buffers[slot].write(Buffer::upload(
+            bytes.as_ptr().cast(),
+            size_of_val(bytes) as u32,
+        ));
     }
 
     /// # Safety

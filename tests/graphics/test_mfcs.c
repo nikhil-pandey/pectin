@@ -30,8 +30,6 @@
 #include "mfcs/qcbd_pattern.h"
 #include "mfcs_mip_air.h"
 #include "mfcs_mip3d_air.h"
-#include "mfcs_fill_buffer_air.h"
-#include "mfcs_copy_bytes_air.h"
 #include "mfv3d.h"
 
 static struct mf_device g_tdev;   /* allocates the test's own BOs (same backend as mfcs) */
@@ -1210,142 +1208,6 @@ test_generate_mip(const char *dir)
       mfcs_pipeline_destroy(p3);
    CHECK(!p || !p3 || (n >= 12 && n3 >= 12), "generateMipmapsForTexture: %d 2D and %d 3D cases in %s", n, n3, md);
    printf("  generateMipmapsForTexture: %d 2D and %d 3D cases run%s\n", n, n3, g_hw ? "" : " (their levels are compared with --hw)");
-}
-
-/* -[MTLBlitCommandEncoder fillBuffer:range:value:] as the Metal plug-in runs it: the built-in
- * kernel pectin_fill_buffer (graphics/compiler/mfcs_fill_buffer.metal, AIR in graphics/compiler/mfcs_fill_buffer_air.h; on
- * Apple's GPU it writes the same bytes as Apple's fillBuffer, tests/graphics/mfcs/fill_check.m). The
- * buffer is bound at the word holding the first byte, like the plug-in does; with --hw the
- * whole BO is compared with a memset of the range (the bytes around it must be untouched). */
-static void
-test_fill_buffer(void)
-{
-   char err[512];
-   struct mfcs_pipeline *p = mfcs_pipeline_create(kMfcsFillAir, sizeof(kMfcsFillAir), MFCS_FILL_KERNEL, NULL, err, sizeof(err));
-   CHECK(p, MFCS_FILL_KERNEL ": %s", err);
-   if (!p)
-      return;
-   static const uint32_t locs[] = { 0, 1, 2, 3, 4, 5, 7, 64, 4093 };
-   static const uint32_t lens[] = { 1, 2, 3, 4, 5, 7, 8, 9, 63, 64, 65, 1000, 4096, 100003 };
-   int cases = 0, bad_cases = 0;
-   for (unsigned li = 0; li < sizeof(locs) / sizeof(locs[0]); li++)
-      for (unsigned ni = 0; ni < sizeof(lens) / sizeof(lens[0]); ni++) {
-         const uint32_t loc = locs[li], len = lens[ni], size = loc + len + 64;
-         const uint8_t v = (uint8_t)(0xa5 ^ (li * 16 + ni));
-         struct mf_bo *bo = mf_bo_create(&g_tdev, size, "fill_buf");
-         uint8_t *ref = malloc(size);
-         for (uint32_t i = 0; i < size; i++)
-            ((uint8_t *)bo->map)[i] = ref[i] = (uint8_t)(i * 7 + 1);
-         memset(ref + loc, v, len);
-         const uint32_t prm[4] = { loc & 3u, len, v * 0x01010101u, 0 };
-         struct mfcs_bindings b;
-         memset(&b, 0, sizeof(b));
-         b.buffers[0] = (struct mfcs_buffer){ .handle = bo->handle, .va = bo->offset, .offset = loc & ~3u, .size = size - (loc & ~3u) };
-         b.buffers[1] = (struct mfcs_buffer){ .bytes = prm, .bytes_len = sizeof(prm) };
-         const uint32_t words = ((loc & 3u) + len + 3u) / 4u, tg[3] = { 64, 1, 1 }, grid[3] = { words, 1, 1 };
-         const uint32_t groups[3] = { (words + 63u) / 64u, 1, 1 };
-         const int ok = mfcs_dispatch(p, &b, groups, tg, grid, err, sizeof(err));
-         CHECK(ok, "fill %u+%u: %s", loc, len, err);
-         cases++;
-         if (ok && g_hw && memcmp(bo->map, ref, size)) {
-            uint32_t i = 0;
-            while (((uint8_t *)bo->map)[i] == ref[i])
-               i++;
-            CHECK(0, "fill %u+%u: byte %u is 0x%02x, expected 0x%02x", loc, len, i, ((uint8_t *)bo->map)[i], ref[i]);
-            bad_cases++;
-         }
-         free(ref);
-         mf_bo_destroy(&g_tdev, bo);   /* the kernel's BO table (2048) is shared with every GPU client */
-      }
-   mfcs_pipeline_destroy(p);
-   if (g_hw && !bad_cases) {
-      printf("  fillBuffer: %d ranges exact on V3D\n", cases);
-      g_pass++;
-   }
-}
-
-/* The Metal plug-in's blit copies (-copyFromBuffer:...toBuffer:, and texture to texture / buffer /
- * from buffer: its textures are raster memory) as it runs them: the built-in kernel
- * pectin_copy_bytes (graphics/compiler/mfcs_copy_bytes.metal, AIR in graphics/compiler/mfcs_copy_bytes_air.h; on Apple's GPU
- * it writes the same bytes as Apple's blits, tests/graphics/mfcs/copy_check.m) copying rows of bytes, each
- * side bound at the word of its first byte. With --hw the whole destination BO is compared with
- * the rows copied on the CPU (the bytes around them must be untouched). */
-static int
-copy_case(struct mfcs_pipeline *p, uint32_t d_off, uint32_t d_pitch, uint32_t s_off, uint32_t s_pitch,
-          uint32_t row_bytes, uint32_t rows, int *bad)
-{
-   char err[512];
-   const uint32_t dsize = d_off + (rows - 1) * d_pitch + row_bytes + 37, ssize = s_off + (rows - 1) * s_pitch + row_bytes + 29;
-   struct mf_bo *dbo = mf_bo_create(&g_tdev, dsize, "copy_dst"), *sbo = mf_bo_create(&g_tdev, ssize, "copy_src");
-   uint8_t *ref = malloc(dsize);
-   for (uint32_t i = 0; i < dsize; i++)
-      ((uint8_t *)dbo->map)[i] = ref[i] = (uint8_t)(i * 13 + 5);
-   for (uint32_t i = 0; i < ssize; i++)
-      ((uint8_t *)sbo->map)[i] = (uint8_t)(i * 7 + 1 + (i >> 8));
-   for (uint32_t r = 0; r < rows; r++)
-      memcpy(ref + d_off + r * d_pitch, (uint8_t *)sbo->map + s_off + r * s_pitch, row_bytes);
-   const uint32_t words = (3 + row_bytes + 3) / 4;
-   const uint32_t prm[8] = { d_off & 3u, s_off & 3u, row_bytes, rows, d_pitch, s_pitch, words, 0 };
-   struct mfcs_bindings b;
-   memset(&b, 0, sizeof(b));
-   b.buffers[0] = (struct mfcs_buffer){ .handle = dbo->handle, .va = dbo->offset, .offset = d_off & ~3u, .size = dsize - (d_off & ~3u) };
-   b.buffers[1] = (struct mfcs_buffer){ .handle = sbo->handle, .va = sbo->offset, .offset = s_off & ~3u, .size = ssize - (s_off & ~3u) };
-   b.buffers[2] = (struct mfcs_buffer){ .bytes = prm, .bytes_len = sizeof(prm) };
-   const uint32_t tg[3] = { 64, 1, 1 }, grid[3] = { words, rows, 1 }, groups[3] = { (words + 63u) / 64u, rows, 1 };
-   const int ok = mfcs_dispatch(p, &b, groups, tg, grid, err, sizeof(err));
-   CHECK(ok, "copy %u rows of %u bytes (%u/%u -> %u/%u): %s", rows, row_bytes, s_off, s_pitch, d_off, d_pitch, err);
-   if (ok && g_hw && memcmp(dbo->map, ref, dsize)) {
-      uint32_t i = 0;
-      while (((uint8_t *)dbo->map)[i] == ref[i])
-         i++;
-      CHECK(0, "copy %u rows of %u bytes (%u/%u -> %u/%u): byte %u is 0x%02x, expected 0x%02x", rows, row_bytes, s_off,
-            s_pitch, d_off, d_pitch, i, ((uint8_t *)dbo->map)[i], ref[i]);
-      /* Distinguish untouched bytes from bytes overwritten with zeros. */
-      uint32_t ndiff = 0, nuntouched = 0, nzero = 0;
-      for (uint32_t k = 0; k < dsize; k++) {
-         const uint8_t got = ((uint8_t *)dbo->map)[k];
-         if (got == ref[k])
-            continue;
-         ndiff++;
-         nuntouched += got == (uint8_t)(k * 13 + 5);
-         nzero += got == 0;
-      }
-      printf("  copy %u bytes: %u bytes differ, %u still hold the destination's old value, %u are 0\n", row_bytes, ndiff,
-             nuntouched, nzero);
-      ++*bad;
-   }
-   free(ref);
-   mf_bo_destroy(&g_tdev, dbo);   /* the kernel's BO table (2048) is shared with every GPU client */
-   mf_bo_destroy(&g_tdev, sbo);
-   return ok;
-}
-
-static void
-test_copy_bytes(void)
-{
-   char err[512];
-   struct mfcs_pipeline *p = mfcs_pipeline_create(kMfcsCopyAir, sizeof(kMfcsCopyAir), MFCS_COPY_KERNEL, NULL, err, sizeof(err));
-   CHECK(p, MFCS_COPY_KERNEL ": %s", err);
-   if (!p)
-      return;
-   static const uint32_t soffs[] = { 0, 1, 2, 3, 5 }, doffs[] = { 0, 1, 2, 3, 6 };
-   static const uint32_t sizes[] = { 1, 2, 3, 4, 5, 9, 65, 4097 };
-   int cases = 0, bad = 0;
-   for (unsigned si = 0; si < 5; si++)
-      for (unsigned di = 0; di < 5; di++)
-         for (unsigned zi = 0; zi < sizeof(sizes) / sizeof(sizes[0]); zi++)
-            cases += copy_case(p, doffs[di], 0, soffs[si], 0, sizes[zi], 1, &bad);
-   /* rows: a texture region (pitches 256 / 148), rows sharing words (3 bytes apart), odd pitches */
-   static const uint32_t rows2d[][6] = { /* d_off, d_pitch, s_off, s_pitch, row_bytes, rows */
-      { 20, 256, 0, 148, 148, 21 }, { 0, 3, 2, 3, 3, 40 }, { 3, 37, 1, 50, 33, 13 }, { 2, 7, 4, 64, 5, 9 },
-      { 1, 1, 0, 2, 1, 100 }, { 6, 4, 5, 6, 4, 31 } };
-   for (unsigned k = 0; k < sizeof(rows2d) / sizeof(rows2d[0]); k++)
-      cases += copy_case(p, rows2d[k][0], rows2d[k][1], rows2d[k][2], rows2d[k][3], rows2d[k][4], rows2d[k][5], &bad);
-   mfcs_pipeline_destroy(p);
-   if (g_hw && !bad) {
-      printf("  blit copies: %d copies exact on V3D\n", cases);
-      g_pass++;
-   }
 }
 
 /* QuartzCore's tile functions (tile_*: kernels on the render pass's tile memory, an implicit
@@ -4413,147 +4275,6 @@ test_barrier(const char *dir)
       printf("  render pass barriers: %d of %d match Metal's definition\n", same, ncases);
 }
 
-/* Compare quad lane order and both shuffle axes with the reference output. */
-static void
-test_quad_map(const char *dir)
-{
-   char path[1200], err[512];
-   static const unsigned sizes[3][2] = { { 4, 4 }, { 8, 8 }, { 16, 16 } };
-   int ran = 0, same = 0;
-   for (int kind = 0; kind < 3; kind++) {
-      const int tile = kind > 0;
-      const char kc = "kth"[kind];
-      size_t n = 0;
-      snprintf(path, sizeof(path), "%s/qmap/qmap_%c.bc", dir, kc);
-      void *bc = read_file(path, &n);
-      if (!bc) {
-         printf("  (skipping quad map: no %s)\n", path);
-         return;
-      }
-      const char fname[7] = { 'q', 'm', 'a', 'p', '_', kc, 0 };
-      struct mfcs_pipeline *p = mfcs_pipeline_create(bc, n, fname, NULL, err, sizeof(err));
-      free(bc);
-      CHECK(p, "qmap_%c: %s", kc, err);
-      if (!p)
-         continue;
-      for (unsigned s = 0; s < 3; s++) {
-         const unsigned w = sizes[s][0], h = sizes[s][1], nt = w * h;
-         struct mf_bo *ob = mf_bo_create(&g_tdev, nt * 16, "qmap_out");
-         struct mf_bo *att = mf_bo_create(&g_tdev, 32 * 32 * 8, "qmap_att");
-         memset(ob->map, 0xff, nt * 16);
-         memset(att->map, 0, 32 * 32 * 8);
-         struct mfcs_bindings b;
-         memset(&b, 0, sizeof(b));
-         b.buffers[0] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = nt * 16 };
-         if (tile) {
-            b.textures[MFCS_TILE_RT_SLOT(0)] = (struct mfcs_texture){ .handle = att->handle, .va = att->offset, .width = 32,
-                                                                      .height = 32, .pitch = 32 * 8, .pixel_format = 115 };
-            b.imageblock_width = b.imageblock_height = 32;
-         }
-         const uint32_t groups[3] = { 1, 1, 1 }, tg[3] = { w, h, 1 };
-         const int ok = mfcs_dispatch(p, &b, groups, tg, NULL, err, sizeof(err));
-         CHECK(ok, "qmap_%c %ux%u: %s", kc, w, h, err);
-         if (ok)
-            ran++;
-         if (ok && g_hw) {
-            size_t rl = 0;
-            snprintf(path, sizeof(path), "%s/qmap/qmap_%c_%ux%u.ref", dir, kc, w, h);
-            uint32_t *ref = read_file(path, &rl);
-            const uint32_t *g = ob->map;
-            unsigned bad = 0;
-            for (unsigned i = 0; ref && rl == nt * 16 && i < nt; i++)
-               if (memcmp(&g[4 * i], &ref[4 * i], 16) && bad++ < 4)
-                  printf("  qmap_%c %ux%u thread %u: V3D (%u,%u) q%u ^1 (%u,%u) ^2 (%u,%u), Apple (%u,%u) q%u ^1 (%u,%u) ^2 (%u,%u)\n",
-                         kc, w, h, i, g[4 * i] & 255, g[4 * i] >> 8, g[4 * i + 1], g[4 * i + 2] & 255,
-                         g[4 * i + 2] >> 8, g[4 * i + 3] & 255, g[4 * i + 3] >> 8, ref[4 * i] & 255, ref[4 * i] >> 8,
-                         ref[4 * i + 1], ref[4 * i + 2] & 255, ref[4 * i + 2] >> 8, ref[4 * i + 3] & 255,
-                         ref[4 * i + 3] >> 8);
-            CHECK(ref && rl == nt * 16 && !bad, "qmap_%c %ux%u: %u threads differ from Apple's GPU", kc, w, h, bad);
-            if (ref && rl == nt * 16 && !bad) {
-               same++;
-               g_pass++;
-            }
-            free(ref);
-         }
-         mf_bo_destroy(&g_tdev, ob);
-         mf_bo_destroy(&g_tdev, att);
-      }
-      mfcs_pipeline_destroy(p);
-   }
-   printf("  quad map: %d of 9 cases run%s\n", ran, g_hw ? "" : " (compared with --hw)");
-   if (g_hw)
-      printf("  quad map: %d of 9 match this Mac's GPU\n", same);
-}
-
-/* A kernel's statically linked visible functions (mfcs_pipeline_create_linked): lnk_capture's
- * lnk_k calls lnk_f (linkedFunctions.functions) and lnk_g (.privateFunctions). Without them the
- * kernel is refused, as Apple refuses it; with them it is made and run (256 threads, 64 per
- * threadgroup); with --hw the output must equal Apple's bit for bit (exact float arithmetic). */
-static void
-test_cs_linked(const char *dir)
-{
-   char path[1200], err[512];
-   size_t kn = 0, fn = 0, gn = 0, il = 0, rl = 0;
-   snprintf(path, sizeof(path), "%s/lnk/lnk_k.bc", dir);
-   void *kbc = read_file(path, &kn);
-   if (!kbc) {
-      printf("  (skipping linked functions: no %s)\n", path);
-      return;
-   }
-   snprintf(path, sizeof(path), "%s/lnk/lnk_f.bc", dir);
-   void *fbc = read_file(path, &fn);
-   snprintf(path, sizeof(path), "%s/lnk/lnk_g.bc", dir);
-   void *gbc = read_file(path, &gn);
-   snprintf(path, sizeof(path), "%s/lnk/lnk.in", dir);
-   uint8_t *in = read_file(path, &il);
-   snprintf(path, sizeof(path), "%s/lnk/lnk.ref", dir);
-   uint8_t *ref = read_file(path, &rl);
-   const unsigned N = 256;
-   CHECK(fbc && gbc && in && ref && il == N * 4 && rl == N * 4, "lnk: incomplete capture");
-   struct mfcs_pipeline *p0 = mfcs_pipeline_create(kbc, kn, "lnk_k", NULL, err, sizeof(err));
-   CHECK(!p0 && strstr(err, "lnk_f"), "lnk_k without its linked functions refused, naming lnk_f (%s)", p0 ? "made" : err);
-   if (p0)
-      mfcs_pipeline_destroy(p0);
-   const struct mfrp_linked_function lf[2] = { { "lnk_f", fbc, fn }, { "lnk_g", gbc, gn } };
-   struct mfcs_pipeline *p = fbc && gbc ? mfcs_pipeline_create_linked(kbc, kn, "lnk_k", NULL, lf, 2, err, sizeof(err)) : NULL;
-   CHECK(p, "lnk_k with lnk_f and lnk_g linked: %s", p ? "made" : err);
-   int ran = 0, same = 0;
-   if (p && in && ref && il == N * 4 && rl == N * 4) {
-      struct mf_bo *ib = mf_bo_create(&g_tdev, N * 4, "lnk_in"), *ob = mf_bo_create(&g_tdev, N * 4, "lnk_out");
-      memcpy(ib->map, in, N * 4);
-      memset(ob->map, 0xff, N * 4);
-      struct mfcs_bindings b;
-      memset(&b, 0, sizeof(b));
-      b.buffers[0] = (struct mfcs_buffer){ .handle = ib->handle, .va = ib->offset, .size = N * 4 };
-      b.buffers[1] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = N * 4 };
-      const uint32_t grid[3] = { N, 1, 1 };
-      if (run(p, "lnk_k", &b, N / 64, 1, 64, 1, grid)) {
-         ran = 1;
-         if (g_hw) {
-            unsigned bad = 0;
-            const float *gv = ob->map, *av = (const float *)ref;
-            for (unsigned i = 0; i < N; i++)
-               if (memcmp(&gv[i], &av[i], 4) && bad++ < 3)
-                  printf("  lnk o[%u]: V3D %g, Apple %g\n", i, gv[i], av[i]);
-            printf("  lnk: %u of %u values differ\n", bad, N);
-            CHECK(bad == 0, "lnk_k: differs from this Mac's GPU");
-            if (!bad) {
-               same = 1;
-               g_pass++;
-            }
-         }
-      }
-      mf_bo_destroy(&g_tdev, ib);
-      mf_bo_destroy(&g_tdev, ob);
-   }
-   if (p)
-      mfcs_pipeline_destroy(p);
-   free(kbc), free(fbc), free(gbc), free(in), free(ref);
-   printf("  linked functions: %d of 1 case run%s\n", ran, g_hw ? "" : " (its output is compared with --hw)");
-   if (g_hw)
-      printf("  linked functions: %d of 1 match this Mac's GPU\n", same);
-}
-
 /* --rp DIR: application render pipelines captured from a process (rbdump: pNNN.txt with the
  * descriptor, pNNN_vs_*.bc / pNNN_fs_*.bc with the specialised AIR). Each pipeline is
  * created, a variant compiled through one draw (every declared texture bound as RGBA16F, all
@@ -4897,8 +4618,12 @@ pectin_mfcs_cases(const char *dir, const void *bc, size_t n)
    test_vtmts(dir);
    test_qc_backdrop(dir);
    test_generate_mip(dir);
-   test_fill_buffer();
-   test_copy_bytes();
+   fflush(stdout);
+}
+
+void
+pectin_mfcs_captures(const char *dir, int *passed, int *failed)
+{
    test_tile_kernels(dir);
    test_rp_fc(dir);
    test_qc_render(dir);
@@ -4913,14 +4638,6 @@ pectin_mfcs_cases(const char *dir, const void *bc, size_t n)
    test_vertex_points(dir, "pa", "private arrays");
    test_vertex_points(dir, "fm", "fast math infinities and NaNs");
    test_barrier(dir);
-   fflush(stdout);
-}
-
-void
-pectin_mfcs_tail(const char *dir, int *passed, int *failed)
-{
-   test_cs_linked(dir);
-   test_quad_map(dir);
    *passed = g_pass;
    *failed = g_fail;
    fflush(stdout);

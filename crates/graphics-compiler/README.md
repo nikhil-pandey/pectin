@@ -139,6 +139,10 @@ The normal sequence starts with the WindowServer workload before other cases can
 The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
 The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
 packets offline, including the count and limits of bounded draws.
+The [blit workload](src/mfcs_test/blit.rs) checks 126 fill ranges and 206 copy layouts, including padding
+around the destination. The [embedded modules](src/mfcs_test/embedded.rs) read the plug-in's generated
+AIR headers at compile time. The [linked and quad cases](src/mfcs_test/linked.rs) check the missing
+function diagnostic, exact floating-point output, lane order and both shuffle axes.
 
 [Compute properties](src/compiler/pipeline.rs) preserve the separate C and Metal limits. The C API reports
 256 threads for a null pipeline. Metal's built-in kernels instead allow 1024 threads with execution width 32

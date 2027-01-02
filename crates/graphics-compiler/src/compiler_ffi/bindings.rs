@@ -39,6 +39,28 @@ const _: () = {
     assert!(offset_of!(Bindings, used) == 4888 && offset_of!(Bindings, used_count) == 4896);
 };
 
+#[cfg(native_mfcs_test)]
+impl Bindings {
+    pub(crate) fn empty() -> Self {
+        // SAFETY: A zeroed mfcs_bindings selects no buffers, textures,
+        // samplers, threadgroup memory or indirect argument resources.
+        unsafe { core::mem::zeroed() }
+    }
+
+    pub(crate) fn set_buffer(&mut self, slot: usize, value: Descriptor) {
+        self.buffers[slot].write(value);
+    }
+
+    pub(crate) fn set_texture(&mut self, slot: usize, value: Texture) {
+        self.textures[slot].write(value);
+    }
+
+    pub(crate) fn imageblock(&mut self, width: u32, height: u32) {
+        self.width.write(width);
+        self.height.write(height);
+    }
+}
+
 impl Bindings {
     #[cfg(all(native_pipeline_test, feature = "comparison"))]
     pub(crate) fn set_used(&mut self, buffers: &[Descriptor]) {

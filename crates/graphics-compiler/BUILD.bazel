@@ -146,6 +146,10 @@ COMPARISON_BACKENDS = {
         srcs = COMPILER_SRCS + sources + [
             "src/pass_ffi/comparison.rs",
         ],
+        compile_data = [
+            "//graphics/compiler:mfcs_copy_bytes_air.h",
+            "//graphics/compiler:mfcs_fill_buffer_air.h",
+        ] if name == "mfcs_test" else [],
         crate_features = ["comparison"],
         crate_name = "pectin_graphics_" + name,
         edition = "2024",
@@ -187,8 +191,12 @@ COMPARISON_BACKENDS = {
         ], ["--cfg=native_depth_stencil"]),
         ("mfcs_test", [
             "src/mfcs_test.rs",
-            "src/mfcs_test/device.rs",
+            "src/mfcs_test/blit.rs",
+            "src/mfcs_test/compute.rs",
             "src/mfcs_test/depth.rs",
+            "src/mfcs_test/device.rs",
+            "src/mfcs_test/embedded.rs",
+            "src/mfcs_test/linked.rs",
             "src/mfcs_test/render.rs",
             "src/pass_ffi/draw/state/mfcs.rs",
         ], ["--cfg=native_mfcs_test"]),

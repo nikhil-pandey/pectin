@@ -5,7 +5,7 @@
 )]
 
 mod bindings;
-#[cfg(native_pipeline_test)]
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
 pub(crate) use bindings::Bindings;
 mod cache;
 mod creation;

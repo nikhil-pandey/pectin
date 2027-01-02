@@ -14,8 +14,12 @@ macro_rules! check {
     };
 }
 
+mod blit;
+mod compute;
 mod depth;
 mod device;
+mod embedded;
+mod linked;
 mod render;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -62,7 +66,7 @@ unsafe extern "C" {
     fn test_ci_replay(dir: *const c_char) -> c_int;
     fn test_rp(dir: *const c_char, all: c_int) -> c_int;
     fn pectin_mfcs_cases(directory: *const c_char, air: *const u8, size: usize);
-    fn pectin_mfcs_tail(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
+    fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
 
 fn main(args: &[&CStr]) -> c_int {
@@ -107,10 +111,14 @@ fn main(args: &[&CStr]) -> c_int {
     // can start workers. The storm is the first case in the native group.
     // SAFETY: The main thread exclusively owns the initialized fixture.
     unsafe { pectin_mfcs_cases(directory.as_ptr(), air.as_ptr(), air.len()) };
-    depth::run(&mut run, directory);
+    blit::fill(&mut run);
+    blit::copy(&mut run);
     let (mut passed, mut failed) = (0, 0);
     // SAFETY: Both totals are disjoint and all directory bytes stay live.
-    unsafe { pectin_mfcs_tail(directory.as_ptr(), &mut passed, &mut failed) };
+    unsafe { pectin_mfcs_captures(directory.as_ptr(), &mut passed, &mut failed) };
+    depth::run(&mut run, directory);
+    linked::functions(&mut run, directory);
+    linked::quad_map(&mut run, directory);
     drop(air);
     run.passed += passed;
     run.failed += failed;

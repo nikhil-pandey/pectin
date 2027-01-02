@@ -1,0 +1,161 @@
+//! Synchronous AIR pipeline creation and dispatch for the capture workloads.
+use super::{Error, Ptr, Run, device::Buffer, message};
+use crate::compiler_ffi::Bindings;
+use crate::pass_ffi::Buffer as Binding;
+use core::ffi::{CStr, c_char, c_int, c_void};
+use core::mem::offset_of;
+use core::ptr::{NonNull, null};
+
+type Dimensions = [u32; 3];
+
+#[repr(C)]
+struct Linked {
+    name: *const c_char,
+    bitcode: *const u8,
+    size: usize,
+}
+
+// compiler_abi.c checks the same descriptor against mf_air_linked_function.
+const _: () = {
+    assert!(size_of::<Linked>() == 24 && align_of::<Linked>() == 8);
+    assert!(
+        offset_of!(Linked, name) == 0
+            && offset_of!(Linked, bitcode) == 8
+            && offset_of!(Linked, size) == 16
+    );
+};
+
+// SAFETY: The compiler borrows the supplied bitcode and descriptors only
+// during each call. A successful create transfers one owned pipeline.
+unsafe extern "C" {
+    fn mfcs_pipeline_create(
+        bitcode: *const u8,
+        size: usize,
+        name: *const c_char,
+        constants: *const c_void,
+        error: *mut u8,
+        capacity: usize,
+    ) -> Ptr;
+    fn mfcs_pipeline_create_linked(
+        bitcode: *const u8,
+        size: usize,
+        name: *const c_char,
+        constants: *const c_void,
+        linked: *const Linked,
+        count: u32,
+        error: *mut u8,
+        capacity: usize,
+    ) -> Ptr;
+    fn mfcs_pipeline_destroy(pipeline: Ptr);
+    fn mfcs_dispatch(
+        pipeline: Ptr,
+        bindings: &Bindings,
+        groups: &Dimensions,
+        local: &Dimensions,
+        grid: *const Dimensions,
+        error: *mut u8,
+        capacity: usize,
+    ) -> c_int;
+}
+
+pub(super) struct Compute(NonNull<c_void>);
+
+impl Compute {
+    pub(super) fn create(name: &CStr, code: &[u8], error: &mut Error) -> Option<Self> {
+        // SAFETY: Both inputs and the disjoint diagnostic buffer outlive creation.
+        let handle = unsafe {
+            mfcs_pipeline_create(
+                code.as_ptr(),
+                code.len(),
+                name.as_ptr(),
+                null(),
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        NonNull::new(handle).map(Self)
+    }
+
+    pub(super) fn make(run: &mut Run, (name, code): (&CStr, &[u8])) -> Option<Self> {
+        let mut error = [0; 512];
+        let pipeline = Self::create(name, code, &mut error);
+        check!(
+            run,
+            pipeline.is_some(),
+            "{}: {}",
+            name.to_string_lossy(),
+            message(&error)
+        );
+        pipeline
+    }
+
+    pub(super) fn linked(
+        name: &CStr,
+        code: &[u8],
+        functions: [(&CStr, &[u8]); 2],
+        error: &mut Error,
+    ) -> Option<Self> {
+        let linked = functions.map(|(name, code)| Linked {
+            name: name.as_ptr(),
+            bitcode: code.as_ptr(),
+            size: code.len(),
+        });
+        // SAFETY: The module, two function records, their names and AIR
+        // remain live through the synchronous linked translation.
+        let handle = unsafe {
+            mfcs_pipeline_create_linked(
+                code.as_ptr(),
+                code.len(),
+                name.as_ptr(),
+                null(),
+                linked.as_ptr(),
+                linked.len() as u32,
+                error.as_mut_ptr(),
+                error.len(),
+            )
+        };
+        NonNull::new(handle).map(Self)
+    }
+
+    /// # Safety
+    /// Keep all referenced BOs and upload bytes stationary and live
+    /// until this synchronous dispatch returns. Exclude CPU map users.
+    pub(super) unsafe fn dispatch(
+        &self,
+        bindings: &Bindings,
+        groups: Dimensions,
+        local: Dimensions,
+        grid: Option<Dimensions>,
+        error: &mut [u8],
+    ) -> bool {
+        // SAFETY: The caller retains the complete bindings. All dimensions
+        // and error bytes live in disjoint storage for this call.
+        unsafe {
+            mfcs_dispatch(
+                self.0.as_ptr(),
+                bindings,
+                &groups,
+                &local,
+                grid.as_ref().map_or(null(), core::ptr::from_ref),
+                error.as_mut_ptr(),
+                error.len(),
+            ) != 0
+        }
+    }
+}
+
+impl Drop for Compute {
+    fn drop(&mut self) {
+        // SAFETY: Every dispatch has returned and this owner is unique.
+        unsafe { mfcs_pipeline_destroy(self.0.as_ptr()) }
+    }
+}
+
+impl Buffer {
+    pub(super) fn binding(&self, offset: u32, size: u32) -> Binding {
+        let (handle, va) = self.address();
+        let mut binding = Binding::binding((handle, va, size));
+        binding.offset = offset;
+        binding
+    }
+}

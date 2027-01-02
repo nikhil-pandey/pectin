@@ -336,8 +336,17 @@ pub(crate) struct Buffer {
     contents: *const c_void,
 }
 
-#[cfg(native_pipeline_test)]
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
 impl Buffer {
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn upload(bytes: *const c_void, bytes_len: u32) -> Self {
+        Self {
+            bytes,
+            bytes_len,
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn binding((handle, va, size): (u32, u32, u32)) -> Self {
         Self {
             handle,

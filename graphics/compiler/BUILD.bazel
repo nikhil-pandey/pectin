@@ -6,3 +6,11 @@ exports_files(
     ],
     visibility = ["//tests/graphics/render:__pkg__"],
 )
+
+exports_files(
+    [
+        "mfcs_copy_bytes_air.h",
+        "mfcs_fill_buffer_air.h",
+    ],
+    visibility = ["//crates/graphics-compiler:__pkg__"],
+)
