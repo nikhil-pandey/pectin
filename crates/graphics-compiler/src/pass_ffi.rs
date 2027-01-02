@@ -11,6 +11,8 @@ pub(crate) use counters::{count_at, set_visibility};
 #[cfg(native_depth_stencil)]
 pub(crate) mod depth_stencil;
 mod draw;
+#[cfg(native_mfcs_test)]
+pub(crate) use draw::last_stride;
 #[cfg(native_config_test)]
 pub(crate) use draw::state::config::ConfigState;
 #[cfg(native_mfcs_test)]

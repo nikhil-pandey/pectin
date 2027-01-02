@@ -492,6 +492,16 @@ pub unsafe fn job_draw_count(job: *const c_void) -> u32 {
 }
 
 /// # Safety
+/// Supply the active recording under the compiler lock. Re-read its
+/// attachment state after a split replaces the job in place.
+#[cfg(not(test))]
+pub unsafe fn job_attachments(job: *const c_void) -> (u32, bool) {
+    let job = job.cast::<Job>();
+    // SAFETY: The encoder initializes both fields when opening the job.
+    unsafe { ((*job).nrt, (*job).has_zs) }
+}
+
+/// # Safety
 /// Retain the unsubmitted job with a stable bounding-box mode.
 #[cfg(not(test))]
 pub unsafe fn job_bbox_only(job: *const c_void) -> bool {

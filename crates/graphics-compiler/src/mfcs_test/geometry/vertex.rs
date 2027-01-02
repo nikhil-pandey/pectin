@@ -4,12 +4,6 @@
 use super::*;
 use std::ffi::CString;
 
-// SAFETY: The native renderer records the last attribute stride while
-// assembling the draw. Only the synchronous probe reads it here.
-unsafe extern "C" {
-    fn mfrp_debug_last_vb_stride() -> u32;
-}
-
 pub(super) fn strides(run: &mut Run, section: Section<'_>) {
     let label = "vertex strides";
     let Some(list) = section.list(label) else {
@@ -88,12 +82,12 @@ pub(super) fn strides(run: &mut Run, section: Section<'_>) {
             draw.vertex_buffer(0, buffer.binding(0, vertices.len() as u32), stride);
             draw.depth(0, 0);
             // SAFETY: The original descriptor and both buffers stay live.
-            // Query the native attribute record before ending the pass.
+            // Query the encoded attribute record before ending the pass.
             let result = unsafe {
                 render::encode(&pass, &mut error, |pass, error| {
                     let ok = draw.submit(pass, error);
                     let want = if layout == 0 { stride } else { layout };
-                    let used = mfrp_debug_last_vb_stride();
+                    let used = crate::pass_ffi::last_stride();
                     check!(
                         run,
                         !ok || used == want,

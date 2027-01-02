@@ -5,19 +5,21 @@
 pub(super) mod state;
 
 use super::{
-    BUFFERS, Buffer, Textures, VertexLayout, VertexSlots, bind_vertices, bindings,
-    render_param_bytes, upload_len, write_render_params,
+    BUFFERS, Buffer, Textures, VertexLayout, bind_vertices, bindings, render_param_bytes,
+    upload_len, write_render_params,
 };
 use super::{finish, wrappers::Wrappers};
+use crate::compiler_ffi::{calloc, free, startup};
 use crate::render::draw::{self, Batch, Budget, Error, Step};
-use crate::render::{DrawTarget, VertexStatus, raster};
-use crate::render_ffi::variants;
-use crate::resources::{self, FixedLayout};
+use crate::render::stage::{Samplers, VariantKey};
+use crate::render::{DrawTarget, Primitive, VertexStatus};
+use crate::render_ffi::{PipelineStorage, VariantStorage, variants};
+use crate::resources;
 use crate::shadow::JobView;
 use crate::shadow_ffi::{acquisition::Job, active};
-use crate::texture::tmu::{Binding, Stage, Unit};
-use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use crate::texture::tmu::Stage;
+use core::ffi::{CStr, c_char, c_int, c_void};
+use core::mem::MaybeUninit;
 use core::ptr::{self, NonNull};
 use pectin_graphics_layout::transfer::Buffer as Bo;
 use pectin_graphics_v3d::compiler as v3d;
@@ -26,84 +28,46 @@ use std::io::Write;
 
 type Buffers = [MaybeUninit<Buffer>; BUFFERS];
 
-#[repr(C)]
-struct Limits {
-    state: *const state::State,
-    units: *const Unit,
-    depth: *const Bo,
-    stencil: *const Bo,
-    draws: u32,
-    count: u32,
-    has_depth: bool,
-    has_stencil: bool,
+const UBO_COUNT: usize = 96;
+const PARAM_UBO: usize = 31;
+
+#[cfg(native_mfcs_test)]
+static LAST_STRIDE: core::sync::atomic::AtomicU32 = core::sync::atomic::AtomicU32::new(0);
+
+#[cfg(native_mfcs_test)]
+pub(crate) fn last_stride() -> u32 {
+    LAST_STRIDE.load(core::sync::atomic::Ordering::Relaxed)
 }
 
-#[repr(C)]
-struct Tables {
-    buffers: *mut [*mut Bo; 96],
-    offsets: *mut [u32; 96],
-    upload: *const *mut Bo,
-    upload_offset: *const u32,
-    zero: *mut *mut Bo,
-    zero_offset: *mut u32,
-    vertex: *mut v3d::VertexBuffer,
-    extra: *mut [v3d::VertexBuffer; 4],
-    last_stride: *mut u32,
+// One stack allocation per call. Variant preparation writes all three
+// outputs before selecting an entry. The locked subdraw then fills its
+// tables and releases them before preparing another stencil step.
+struct Scratch {
+    key: MaybeUninit<VariantKey>,
+    samplers: MaybeUninit<Samplers>,
+    primitive: MaybeUninit<Primitive>,
+    selected: *mut c_void,
+    ubos: *mut [*mut Bo; UBO_COUNT],
+    offsets: *mut [u32; UBO_COUNT],
+    used: *mut *mut Bo,
+    upload: *mut Bo,
+    upload_offset: u32,
+    targets: [DrawTarget; 8],
 }
-
-const _: () = {
-    assert!(size_of::<Limits>() == 48 && align_of::<Limits>() == 8);
-    assert!(offset_of!(Limits, state) == 0 && offset_of!(Limits, units) == 8);
-    assert!(offset_of!(Limits, depth) == 16 && offset_of!(Limits, stencil) == 24);
-    assert!(offset_of!(Limits, draws) == 32 && offset_of!(Limits, count) == 36);
-    assert!(offset_of!(Limits, has_depth) == 40 && offset_of!(Limits, has_stencil) == 41);
-    assert!(size_of::<Tables>() == 72 && align_of::<Tables>() == 8);
-    assert!(offset_of!(Tables, buffers) == 0 && offset_of!(Tables, offsets) == 8);
-    assert!(offset_of!(Tables, upload) == 16 && offset_of!(Tables, upload_offset) == 24);
-    assert!(offset_of!(Tables, zero) == 32 && offset_of!(Tables, zero_offset) == 40);
-    assert!(offset_of!(Tables, vertex) == 48 && offset_of!(Tables, extra) == 56);
-    assert!(offset_of!(Tables, last_stride) == 64);
-};
-
-#[repr(C)]
-struct Arena {
-    buffers: *mut [*mut Bo; 64],
-    count: *mut u32,
-    used: *mut u32,
-    upload: *mut *mut Bo,
-    offset: *mut u32,
-}
-
-const _: () = {
-    assert!(size_of::<Arena>() == 40 && align_of::<Arena>() == 8);
-    assert!(offset_of!(Arena, buffers) == 0 && offset_of!(Arena, count) == 8);
-    assert!(offset_of!(Arena, used) == 16 && offset_of!(Arena, upload) == 24);
-    assert!(offset_of!(Arena, offset) == 32);
-};
 
 // A split replaces the job in place. Retain its address, never a borrow,
 // between the initial preflight, texture copies and final admission.
-#[repr(C)]
 struct Recording {
     source: *const state::Draw,
-    draw: *mut c_void,
+    draw: *mut v3d::Draw,
     name: *const c_char,
     error: *mut c_char,
     size: usize,
     pipeline: *mut c_void,
-    state: *mut *const state::State,
+    state: *const state::State,
     stencil: *mut state::State,
     pass: *mut super::Record,
 }
-
-const _: () = {
-    assert!(size_of::<Recording>() == 72 && align_of::<Recording>() == 8);
-    assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, draw) == 8);
-    assert!(offset_of!(Recording, name) == 16 && offset_of!(Recording, error) == 24);
-    assert!(offset_of!(Recording, size) == 32 && offset_of!(Recording, pipeline) == 40);
-    assert!(offset_of!(Recording, state) == 48);
-    assert!(offset_of!(Recording, stencil) == 56 && offset_of!(Recording, pass) == 64);
-};
 
 impl Recording {
     /// # Safety
@@ -115,75 +79,37 @@ impl Recording {
     }
 }
 
-#[repr(C)]
-struct Ops {
-    batch: unsafe extern "C" fn(*const c_void) -> Batch,
-    perform: unsafe extern "C" fn(*mut c_void, Step, u32) -> u32,
-    limits: unsafe extern "C" fn(*mut c_void) -> Limits,
-    inputs: unsafe extern "C" fn(*mut c_void, bool) -> Inputs,
-    tables: unsafe extern "C" fn(*mut c_void) -> bool,
-    arena: unsafe extern "C" fn(*mut c_void) -> Arena,
-    attach: unsafe extern "C" fn(*mut c_void),
-    bindings: unsafe extern "C" fn(*mut c_void) -> Tables,
-    targets: unsafe extern "C" fn(*mut c_void, &[DrawTarget; 8], Option<&[u8; 256]>) -> u32,
-    viewport: unsafe extern "C" fn(
-        *mut c_void,
-        &raster::Viewport,
-        Option<&raster::DepthStencil>,
-        Option<&raster::StencilFaces>,
-    ),
-    raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
-    slots: unsafe extern "C" fn(*mut c_void, &VertexSlots),
-    fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
-    selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
-    log: unsafe extern "C" fn(*const c_char, ...),
-    bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
-    used: unsafe extern "C" fn(*mut c_void, u32) -> *mut *mut Bo,
-    release_tables: unsafe extern "C" fn(*mut c_void),
-}
-
-const _: () = {
-    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, batch) == 0 && offset_of!(Ops, perform) == 8);
-    assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
-    assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
-    assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
-    assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
-    assert!(offset_of!(Ops, raster) == 80 && offset_of!(Ops, slots) == 88);
-    assert!(offset_of!(Ops, fixed) == 96);
-    assert!(offset_of!(Ops, selection) == 104 && offset_of!(Ops, log) == 112);
-    assert!(offset_of!(Ops, bind_texture) == 120 && offset_of!(Ops, used) == 128);
-    assert!(offset_of!(Ops, release_tables) == 136);
-};
-
-// Constructed only by pectin_render_encode. No descriptor borrow crosses a
-// variant acquisition, subdraw boundary or call to finish.
-struct Native<'a> {
-    context: *mut c_void,
+// Constructed only by encode. No descriptor borrow crosses a variant
+// acquisition, subdraw boundary or call to finish.
+struct Encoder<'a> {
+    scratch: *mut Scratch,
     recording: Recording,
-    ops: &'a Ops,
     copies: Job<'a>,
 }
 
-impl Native<'_> {
+impl Encoder<'_> {
     fn buffers(&self) -> (u32, u32) {
         // SAFETY: Both preflights run under the lock after vertex binding,
         // with the pipeline and active buffers retained by this pass.
-        unsafe { v3d::draw_buffer_counts(self.recording.job(), self.recording.draw) }
+        unsafe { v3d::draw_buffer_counts(self.recording.job(), self.recording.draw.cast()) }
     }
 
-    fn perform(&self, step: Step, arg: u32) -> u32 {
-        // SAFETY: Native steps run serially with no outstanding borrows.
-        unsafe { (self.ops.perform)(self.context, step, arg) }
+    fn variant(&self) -> *const VariantStorage {
+        // SAFETY: The scratch record stays at its initial stack address.
+        // Only a successful selection permits dereferencing this pointer.
+        unsafe { (*self.scratch).selected.cast() }
     }
 
     fn budget(&self) -> Budget {
-        // SAFETY: Sample the locked pass and the selected draw variant.
-        let limits = unsafe { (self.ops.limits)(self.context) };
-        let mut budget = Budget {
-            draws: limits.draws,
-            units: limits.count,
-            ..Budget::default()
+        let variant = self.variant();
+        let pass = self.recording.pass;
+        // SAFETY: Both counts are sampled after selection under the lock.
+        let mut budget = unsafe {
+            Budget {
+                draws: v3d::job_draw_count(self.recording.job()),
+                units: (*variant).nunits,
+                ..Budget::default()
+            }
         };
         if budget.draws == 0 {
             return budget;
@@ -191,8 +117,12 @@ impl Native<'_> {
         let mut copies = [MaybeUninit::uninit(); 32];
         // SAFETY: No pass split can invalidate the retained prefix here.
         budget.shadows = unsafe { self.copies.views(&mut copies) };
-        budget.transient_depth = limits.has_depth && limits.depth.is_null();
-        budget.transient_stencil = limits.has_stencil && limits.stencil.is_null();
+        // SAFETY: The locked pass owns both attachment slots, including
+        // the null buffer of a transient depth or stencil aspect.
+        unsafe {
+            budget.transient_depth = (*pass).has_depth && (*pass).zs[0].surf.bo.is_null();
+            budget.transient_stencil = (*pass).has_stencil && (*pass).zs[1].surf.bo.is_null();
+        }
         (budget.buffers, budget.new_buffers) = self.buffers();
         budget.new_copies = if budget.shadows == 0 || budget.units == 0 {
             budget.units
@@ -203,8 +133,8 @@ impl Native<'_> {
                 // SAFETY: The active units reference initialized handles.
                 // Only nonzero handles supply complete texture descriptors.
                 unsafe {
-                    let slot = (*limits.units.add(i)).texture as usize;
-                    let texture = &(*limits.state).fs.textures[slot];
+                    let slot = (*variant).units[i].texture as usize;
+                    let texture = &(*self.recording.state).fs.textures[slot];
                     if (*texture.as_ptr()).handle != 0 {
                         *view = JobView::new(texture.assume_init_ref(), 0);
                     }
@@ -242,7 +172,7 @@ impl Native<'_> {
             // SAFETY: Log the selected descriptor before shadow acquisition.
             // Texture fields are unsigned ints and sampler fields are ints.
             unsafe {
-                (self.ops.log)(
+                (startup::state().log)(
                     c"mfrp:   unit %u: tex %u fmt %u %ux%u pitch %u off %u handle %u, smp %d min %d mag %d addr %d/%d norm %d".as_ptr(),
                     index, u32::from(unit.texture), texture.pixel_format, texture.width,
                     texture.height, texture.pitch, texture.offset, texture.handle,
@@ -252,11 +182,11 @@ impl Native<'_> {
         }
         let effective = binding.effective(texture);
         // SAFETY: This pass still holds the compiler lock. It retains the
-        // surface until completion and the callback copies only sampler
+        // surface until completion and V3D copies only sampler
         // state. Publish a null surface on failure as in the native path.
         unsafe {
             let surface = self.copies.render(&effective, format);
-            (self.ops.bind_texture)(self.context, index, &binding, surface);
+            (*self.recording.draw).bind_texture(index as usize, surface.cast(), &binding.state);
             !surface.is_null()
         }
     }
@@ -298,14 +228,15 @@ impl Native<'_> {
     }
 
     fn upload(&self, bytes: u32) -> Option<NonNull<c_void>> {
-        // SAFETY: The locked pass supplies disjoint fields and retains each
-        // mapped BO in the initialized arena prefix through GPU completion.
-        let (arena, cache) = unsafe { ((self.ops.arena)(self.context), self.copies.cache()) };
-        // SAFETY: The last retained buffer, when present, owns this prefix.
+        let pass = self.recording.pass;
+        // SAFETY: The active pass owns the arena and retains the initialized
+        // prefix of mapped BOs through GPU completion.
+        let cache = unsafe { self.copies.cache() };
+        // SAFETY: No other encoder changes the arena under the lock.
         let (count, used, current) = unsafe {
-            let count = *arena.count;
-            let current = count.checked_sub(1).map(|i| (*arena.buffers)[i as usize]);
-            (count, *arena.used, current)
+            let count = (*pass).narena;
+            let current = count.checked_sub(1).map(|i| (*pass).arena[i as usize]);
+            (count, (*pass).arena_used, current)
         };
         // SAFETY: A retained BO lives until this pass is destroyed.
         let capacity = current.map_or(0, |bo| unsafe { (*bo).size });
@@ -320,17 +251,17 @@ impl Native<'_> {
                 if (*bo).map.is_null() {
                     return None;
                 }
-                (*arena.buffers)[count as usize] = bo;
-                *arena.count = count + 1;
+                (*pass).arena[count as usize] = bo;
+                (*pass).narena = count + 1;
             }
             bo
         };
         // SAFETY: The plan fits in the exclusively writable mapping. Publish
         // only this upload prefix, preserving mf_bo_wrote's nonzero marker.
         unsafe {
-            *arena.upload = bo;
-            *arena.offset = plan.offset;
-            *arena.used = plan.end;
+            (*self.scratch).upload = bo;
+            (*self.scratch).upload_offset = plan.offset;
+            (*pass).arena_used = plan.end;
             (*bo).upload_bytes = plan.end.max(1);
             let dst = (*bo).map.cast::<u8>().add(plan.offset as usize);
             dst.write_bytes(0, (plan.end - plan.offset) as usize);
@@ -425,8 +356,15 @@ impl Native<'_> {
             self.trace(p);
         }
 
-        // SAFETY: Native code owns both allocations and frees each at Finish.
-        let tables = unsafe { (self.ops.tables)(self.context) };
+        let ctx = self.scratch;
+        // SAFETY: Both tables are LP64 arrays with zero as the unbound
+        // value. Finish frees both allocations, even on partial failure.
+        let tables = unsafe {
+            (*ctx).used = ptr::null_mut();
+            (*ctx).ubos = calloc(UBO_COUNT, size_of::<*mut Bo>()).cast();
+            (*ctx).offsets = calloc(UBO_COUNT, size_of::<u32>()).cast();
+            !(*ctx).ubos.is_null() && !(*ctx).offsets.is_null()
+        };
         // Attempt the upload even if either table allocation failed.
         let block = self.upload(render_param_bytes(p.mip_used));
         let Some(block) = block.filter(|_| tables) else {
@@ -443,7 +381,14 @@ impl Native<'_> {
                 &(*p.state).vs.textures,
                 &(*p.state).fs.textures,
             );
-            (self.ops.attach)(self.context);
+            (*(*ctx).ubos)[PARAM_UBO] = (*ctx).upload;
+            (*(*ctx).offsets)[PARAM_UBO] = (*ctx).upload_offset;
+            let draw = self.recording.draw;
+            draw.write(v3d::Draw::default());
+            (*draw).set_pipeline(&raw const (*self.variant()).program);
+            (*draw).ubos = (*ctx).ubos.cast();
+            (*draw).ubo_offsets = (*ctx).offsets.cast();
+            (*draw).ubo_count = UBO_COUNT as u32;
         }
         true
     }
@@ -457,7 +402,11 @@ impl Native<'_> {
             } else {
                 &(*p.state).fs
             };
-            (&stage.buffers, &stage.textures, !(*p.zero).is_null())
+            (
+                &stage.buffers,
+                &stage.textures,
+                !(*self.recording.pass).zero_bo.is_null(),
+            )
         };
         let stage = bindings::Stage {
             buffers: if vertex {
@@ -478,9 +427,8 @@ impl Native<'_> {
             },
             has_zero,
         };
-        // SAFETY: Parameter setup allocated both tables. The locked pass
-        // keeps their addresses stable through uploads for this stage.
-        let tables = unsafe { (self.ops.bindings)(self.context) };
+        let ctx = self.scratch;
+        let pass = self.recording.pass;
         let status = stage.bind(
             // SAFETY: Only selected buffers need the pointer and active length.
             |slot| unsafe { upload_len(&buffers[slot]) }.unwrap_or(0),
@@ -525,12 +473,12 @@ impl Native<'_> {
                     // which owns the exact requested prefix disjoint from
                     // the source. Publish a failed wrapper before returning.
                     unsafe {
-                        let target = &mut (*tables.buffers)[index];
-                        let offset = &mut (*tables.offsets)[index];
+                        let target = &mut (*(*ctx).ubos)[index];
+                        let offset = &mut (*(*ctx).offsets)[index];
                         match binding.source {
                             bindings::Source::Upload => {
-                                *target = *tables.upload;
-                                *offset = *tables.upload_offset;
+                                *target = (*ctx).upload;
+                                *offset = (*ctx).upload_offset;
                                 let b = buffers[slot].as_ptr();
                                 ptr::copy_nonoverlapping(
                                     (*b).bytes.cast::<MaybeUninit<u8>>(),
@@ -550,13 +498,13 @@ impl Native<'_> {
                             }
                             bindings::Source::AllocateZero | bindings::Source::Zero => {
                                 if matches!(binding.source, bindings::Source::AllocateZero) {
-                                    *tables.zero = *tables.upload;
-                                    *tables.zero_offset = *tables.upload_offset;
+                                    (*pass).zero_bo = (*ctx).upload;
+                                    (*pass).zero_off = (*ctx).upload_offset;
                                     dst.cast::<u8>()
                                         .write_bytes(0, bytes.expect("zero allocation") as usize);
                                 }
-                                *target = *tables.zero;
-                                *offset = *tables.zero_offset;
+                                *target = (*pass).zero_bo;
+                                *offset = (*pass).zero_off;
                             }
                         }
                     }
@@ -577,9 +525,13 @@ impl Native<'_> {
         if count == 0 {
             return true;
         }
-        // SAFETY: The native draw retains the allocation until Finish even
+        // SAFETY: The scratch record retains the allocation until Finish even
         // if only a prefix can be filled. The descriptor list is disjoint.
-        let slots = unsafe { (self.ops.used)(self.context, count) };
+        let slots = unsafe {
+            let slots = calloc(count as usize, size_of::<*mut Bo>()).cast::<*mut Bo>();
+            (*self.scratch).used = slots;
+            slots
+        };
         if slots.is_null() {
             return self.report(Error::Wrap);
         }
@@ -595,7 +547,12 @@ impl Native<'_> {
                 return self.report(Error::Wrap);
             }
         }
-        self.perform(Step::BindUsed, count) != 0
+        // SAFETY: All slots have been filled and remain live through Finish.
+        unsafe {
+            (*self.recording.draw).used = slots;
+            (*self.recording.draw).used_count = count;
+        }
+        true
     }
 
     fn vertices(&self, p: &Inputs, wrappers: &Wrappers) -> bool {
@@ -613,11 +570,28 @@ impl Native<'_> {
         } else {
             ptr::null_mut()
         };
-        // SAFETY: Publish the index and raster state in order before the
+        // Publish the index and raster state in order before the
         // first attribute binding, including on a later upload failure.
-        unsafe { (self.ops.raster)(self.context, p.raster(), index) };
-        // SAFETY: The active draw owns one primary and four extra slots.
-        let tables = unsafe { (self.ops.bindings)(self.context) };
+        let draw = self.recording.draw;
+        let ctx = self.scratch;
+        // SAFETY: The indexed path verified the buffer above. The primitive
+        // is private to this successfully prepared subdraw.
+        unsafe {
+            let raster = p.raster();
+            if (*p.draw).indexed != 0 {
+                let descriptor = (*p.draw).index.as_ptr();
+                (*draw).index_bo = index;
+                (*draw).index_offset = (*descriptor).offset;
+                (*draw).index_buffer_size = (*descriptor).size;
+                (*draw).primitive_restart = (*ctx).primitive.assume_init_ref().restart;
+            }
+            (*draw).cull_mode = raster.cull_mode;
+            (*draw).front_ccw = raster.front_ccw;
+            (*draw).provoking_first = raster.provoking_first;
+            (*draw).wireframe = raster.wireframe;
+            (*draw).wirepoints = raster.wirepoints;
+            (*draw).index_type = raster.index_type;
+        }
         let bind = |buffer, slot, stride, bytes: u32| {
             self.bind((bytes != 0).then_some(bytes), |dst| {
                 // SAFETY: Selected buffers supply either their upload bytes
@@ -633,14 +607,15 @@ impl Native<'_> {
                             dst.cast(),
                             bytes as usize,
                         );
-                        (*tables.upload, *tables.upload_offset)
+                        ((*ctx).upload, (*ctx).upload_offset)
                     };
                     let binding = v3d::VertexBuffer { bo, offset, stride };
                     if slot == 0 {
-                        tables.vertex.write(binding);
-                        tables.last_stride.write(stride);
+                        (*draw).vb = binding;
+                        #[cfg(native_mfcs_test)]
+                        LAST_STRIDE.store(stride, core::sync::atomic::Ordering::Relaxed);
                     } else {
-                        (*tables.extra)[slot as usize - 1] = binding;
+                        (*draw).extra_vbs[slot as usize - 1] = binding;
                     }
                 }
                 true
@@ -656,7 +631,13 @@ impl Native<'_> {
                 &(*p.state).vs.buffers,
                 bind,
             );
-            (self.ops.slots)(self.context, &slots);
+            let pipeline = self.recording.pipeline.cast::<PipelineStorage>();
+            for i in 0..usize::from(slots.count) {
+                (*draw).attr_vb[i] = slots.slots[i];
+                (*draw).attr_divisor[i] = slots.divisors[i];
+                (*draw).attr_offsets[i] = (*pipeline).attr_off[i];
+                (*draw).attr_type[i] = (*pipeline).attr_type[i];
+            }
             slots
         };
         match slots.status {
@@ -669,47 +650,99 @@ impl Native<'_> {
 }
 
 /// # Safety
-/// mfcs_render.h requires synchronous, non-unwinding callbacks and a live
-/// context across waits and splits. Between lock and finish keep all views
-/// valid and immutable, including selected stage and vertex descriptors and
-/// the parameter inputs required by write_render_params. Exclusive, aligned
-/// mappings must cover each successful plan and remain live through encoding.
-/// Retain the pass's shadow slots and wrapper list across each subdraw.
-/// Release all borrowed input pointers before returning.
-/// Keep the source draw readable and the recording addresses stationary.
-/// Under the lock, exclusively lend the job with CPU-owned command mappings,
-/// a disjoint draw and the initialized tables. Retain the NUL-terminated
-/// pipeline name and writable error buffer even before locking. Keep bound
-/// resources through GPU completion, including after a job split. Lend
-/// an uninitialized stencil copy separate
-/// from the client state. A null job or pipeline needs only the error span.
-// SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
+/// Supply a live pass and pipeline, immutable state and selected resource
+/// bindings through this synchronous draw. Keep buffers and vertex uploads
+/// live through completion, including across job splits. The source draw is
+/// needed only with a valid pass and pipeline. The error span is disjoint
+/// from all inputs and writable for size bytes.
+// SAFETY: Sole implementation of the Metal draw entry declared in mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_encode(
-    recording: Recording,
-    context: *mut c_void,
-    ops: &Ops,
+unsafe extern "C" fn mfrp_draw(
+    pass: *mut super::Record,
+    state: *const state::State,
+    source: *const state::Draw,
+    error: *mut c_char,
+    size: usize,
+) -> c_int {
+    // SAFETY: Metal retains the inputs and writable error span for the call.
+    unsafe { encode(pass, state, source, error.cast(), size) }.into()
+}
+
+/// # Safety
+/// Same lifetimes and initialization requirements as mfrp_draw. Every
+/// selected texture supplies a handle and, when bound, its full descriptor.
+/// Upload sources must not overlap the mapped destination in the arena.
+unsafe fn encode(
+    pass: *mut super::Record,
+    state: *const state::State,
+    source: *const state::Draw,
+    error: *mut u8,
+    size: usize,
 ) -> bool {
-    if recording.pass.is_null() || recording.pipeline.is_null() {
+    if size != 0 {
+        // SAFETY: The caller lends at least one byte in this case.
+        unsafe { *error = 0 };
+    }
+    // SAFETY: The pipeline slot is present even for incomplete draws.
+    let pipeline = unsafe { (*state).pipeline.cast_mut() };
+    if pass.is_null() || pipeline.is_null() {
         // SAFETY: Even an incomplete draw supplies a writable error span.
-        unsafe {
-            super::report(
-                recording.error.cast(),
-                recording.size,
-                format_args!("draw without a pass or pipeline"),
-            )
-        };
+        unsafe { super::report(error, size, format_args!("draw without a pass or pipeline")) };
         return false;
     }
     // SAFETY: The pipeline and diagnostic stay live until translation
     // and any prediction are complete. No stage fields are read before then.
-    if !unsafe { variants::ensure(recording.pipeline, recording.error, recording.size) } {
+    if !unsafe { variants::ensure(pipeline, error.cast(), size) } {
         return false;
     }
-    // SAFETY: The translated pipeline publishes both shader records.
-    // Only a shader with stencil output needs the client's stencil state.
-    let mut batch = unsafe { (ops.batch)(context) };
-    // SAFETY: The native state slot and stencil storage are private to this draw.
+    let p = pipeline.cast::<PipelineStorage>();
+    // SAFETY: The pass is retained and translation has published both
+    // stages. Sample the atomic flags in the original sequence.
+    let mut batch = unsafe {
+        use core::sync::atomic::Ordering;
+        let attached = (*pass).nrt != 0 && !(*pass).rts[0].surf.bo.is_null();
+        let prefix = &(*p).prefix;
+        Batch {
+            samples: (*p).samples,
+            pass_samples: (*pass).samples,
+            targets: (*p).nrt,
+            layers: (*pass).layers,
+            first_attached: attached,
+            pass_format: if attached {
+                (*pass).rts[0].surf.format
+            } else {
+                0
+            },
+            pipeline_format: (*p).rt_fmt[0],
+            reads_addresses: [
+                prefix.vs.info.reads_addresses(),
+                prefix.fs.info.reads_addresses(),
+            ],
+            vertex_read_only: prefix.vs.read_only.load(Ordering::SeqCst),
+            fragment_read_only: prefix.fs.read_only.load(Ordering::SeqCst),
+            fixed_position: prefix.fixed,
+            stencil: prefix.fs.info.writes_stencil(),
+            ..Batch::default()
+        }
+    };
+    // SAFETY: The scratch slots accept null pointers, zeroed targets and
+    // private uninitialized outputs. They remain stationary through Finish.
+    let mut scratch: Scratch = unsafe { core::mem::zeroed() };
+    let mut draw = v3d::Draw::default();
+    let mut stencil = MaybeUninit::<state::State>::uninit();
+    let mut recording = Recording {
+        source,
+        draw: &raw mut draw,
+        // SAFETY: The translated pipeline owns its terminated name.
+        name: unsafe { (*p).prefix.name.as_ptr() },
+        error: error.cast(),
+        size,
+        pipeline,
+        state,
+        stencil: stencil.as_mut_ptr(),
+        pass,
+    };
+    // SAFETY: The active state slot and stencil storage are private to this draw.
     unsafe { recording.prepare_stencil(&mut batch) };
     let copies = Job::recording(
         crate::compiler_ffi::startup::state().pending.queue,
@@ -717,22 +750,22 @@ unsafe extern "C" fn pectin_render_encode(
         recording.error.cast(),
         recording.size,
     );
-    let native = Native {
-        context,
+    let encoder = Encoder {
+        scratch: &raw mut scratch,
         recording,
-        ops,
         copies,
     };
+    let mut lock = None;
     let mut frame = None;
     let mut tables = false;
     let mut selection = None;
     batch.run(
         // SAFETY: Called only for active stencil output, before a subdraw.
-        |step| unsafe { native.recording.apply_stencil(step) },
+        |step| unsafe { encoder.recording.apply_stencil(step) },
         |step, arg| {
             match step {
                 Step::NonEmpty => {
-                    let draw = native.recording.source;
+                    let draw = encoder.recording.source;
                     // SAFETY: Read only the source counts, in draw order.
                     return unsafe { (*draw).vertex_count != 0 && (*draw).instance_count != 0 }
                         .into();
@@ -740,7 +773,7 @@ unsafe extern "C" fn pectin_render_encode(
                 Step::Prepare => {
                     // SAFETY: A nonempty subdraw owns this projection through
                     // variant selection, with no global lock held yet.
-                    let draw = unsafe { (ops.selection)(context) };
+                    let draw = unsafe { encoder.selection() };
                     // SAFETY: Both stage views stay live until selection ends.
                     let ok = unsafe { draw.prepare() };
                     selection = Some(draw);
@@ -756,14 +789,20 @@ unsafe extern "C" fn pectin_render_encode(
                         })
                         .into();
                 }
-                Step::Lock => selection = None,
+                Step::Lock => {
+                    selection = None;
+                    // SAFETY: Selection has released the pipeline mutex.
+                    // Every Lock has one Finish on the same thread.
+                    lock = Some(unsafe { startup::acquire() });
+                    return 1;
+                }
                 Step::SplitResources | Step::SplitList => {
                     let reason = if matches!(step, Step::SplitResources) {
                         finish::Reason::Resource
                     } else {
                         finish::Reason::List
                     };
-                    let r = &native.recording;
+                    let r = &encoder.recording;
                     // SAFETY: The draw owns the locked pass and diagnostic.
                     // No job or target borrows survive across the split.
                     return unsafe { finish::split(r.pass.cast(), reason, r.error, r.size) }.into();
@@ -771,7 +810,7 @@ unsafe extern "C" fn pectin_render_encode(
                 Step::Params => {
                     // Both allocation slots are initialized even on failure.
                     tables = true;
-                    frame = Frame::begin(&native);
+                    frame = Frame::begin(&encoder);
                     return frame.is_some().into();
                 }
                 Step::Finish => {
@@ -781,25 +820,33 @@ unsafe extern "C" fn pectin_render_encode(
                     // before recording failure and unlocking below.
                     unsafe {
                         if core::mem::take(&mut tables) {
-                            (ops.release_tables)(context);
+                            let ctx = encoder.scratch;
+                            free((*ctx).ubos.cast());
+                            free((*ctx).used.cast());
+                            free((*ctx).offsets.cast());
                         }
                         if arg == 0 {
-                            (*native.recording.pass).failed = true;
-                            (ops.log)(c"mfrp: draw failed: %s".as_ptr(), native.recording.error);
+                            (*encoder.recording.pass).failed = true;
+                            (startup::state().log)(
+                                c"mfrp: draw failed: %s".as_ptr(),
+                                encoder.recording.error,
+                            );
                         }
                     }
+                    drop(lock.take());
+                    return 1;
                 }
                 _ => {}
             }
             if let Some(active) = &mut frame {
-                active.step(&native, step, arg)
+                active.step(&encoder, step, arg)
             } else {
-                native.perform(step, arg)
+                0
             }
         },
-        || native.budget(),
+        || encoder.budget(),
         |error| {
-            native.report(error);
+            encoder.report(error);
         },
     )
 }

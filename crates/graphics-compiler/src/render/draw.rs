@@ -1,5 +1,5 @@
 //! Order a Metal draw, including the subdraws for a shader's stencil output.
-//! Native operations retain all shader, upload and job pointers.
+//! The encoder retains all shader, upload and job pointers.
 #[cfg(test)]
 pub(crate) mod parity;
 
@@ -92,19 +92,20 @@ pub(crate) fn texture_log(
 }
 
 #[repr(C)]
+#[derive(Default)]
 #[cfg_attr(test, derive(Clone, Copy))]
 pub(crate) struct Batch {
-    samples: u32,
-    pass_samples: u32,
-    targets: u32,
-    layers: u32,
-    pass_format: u32,
-    pipeline_format: u32,
-    first_attached: bool,
-    reads_addresses: [bool; 2],
-    vertex_read_only: bool,
-    fragment_read_only: bool,
-    fixed_position: bool,
+    pub(crate) samples: u32,
+    pub(crate) pass_samples: u32,
+    pub(crate) targets: u32,
+    pub(crate) layers: u32,
+    pub(crate) pass_format: u32,
+    pub(crate) pipeline_format: u32,
+    pub(crate) first_attached: bool,
+    pub(crate) reads_addresses: [bool; 2],
+    pub(crate) vertex_read_only: bool,
+    pub(crate) fragment_read_only: bool,
+    pub(crate) fixed_position: bool,
     pub(crate) stencil: bool,
     pub(crate) front_compare: u8,
     pub(crate) back_compare: u8,

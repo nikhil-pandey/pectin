@@ -42,10 +42,10 @@ pub mod compiler {
     pub use crate::device_ffi::monotonic;
     pub use crate::device_ffi::record_compute;
     pub use crate::device_ffi::{
-        append_trace, job_aspects, job_bbox_only, job_bounds, job_buffer_count, job_draw_count,
-        job_first_target, job_store_bounds, job_tiles, now_ns, record_render_pass, record_setup,
-        record_shadow_hit, record_shadow_miss, record_shadow_tfu, record_sync, set_job_tile_cover,
-        tracing,
+        append_trace, job_aspects, job_attachments, job_bbox_only, job_bounds, job_buffer_count,
+        job_draw_count, job_first_target, job_store_bounds, job_tiles, now_ns, record_render_pass,
+        record_setup, record_shadow_hit, record_shadow_miss, record_shadow_tfu, record_sync,
+        set_job_tile_cover, tracing,
     };
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::iokit::compiler::mip;
@@ -53,7 +53,7 @@ pub mod compiler {
     pub use crate::iokit::monotonic_us;
     #[cfg(native_shared_jobs)]
     pub use crate::iokit::shared;
-    pub use crate::job::draw::VertexBuffer;
+    pub use crate::job::draw::{Draw, StencilFace, Target as DrawTarget, VertexBuffer};
     pub use crate::job::texture::SamplerState;
     pub use crate::job_ffi::draw::{draw_buffer_counts, encode_compiler_draw, set_draw_counter};
     pub use crate::job_ffi::finish::RenderCommands;

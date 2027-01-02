@@ -19,17 +19,17 @@ type Rect = [i32; 4];
 #[repr(C)]
 #[cfg_attr(native_mip_cache, derive(Clone, Copy, Default))]
 pub(super) struct Draw {
-    vertex: *const Buffer,
-    matrix: *const Buffer,
-    index: *const Buffer,
-    voff: u32,
-    moff: u32,
-    ioff: u32,
-    count: u32,
-    index_bytes: u32,
-    vertex_bytes: u32,
-    clip: Rect,
-    strip: bool,
+    pub(super) vertex: *const Buffer,
+    pub(super) matrix: *const Buffer,
+    pub(super) index: *const Buffer,
+    pub(super) voff: u32,
+    pub(super) moff: u32,
+    pub(super) ioff: u32,
+    pub(super) count: u32,
+    pub(super) index_bytes: u32,
+    pub(super) vertex_bytes: u32,
+    pub(super) clip: Rect,
+    pub(super) strip: bool,
 }
 
 struct Bounds<L> {

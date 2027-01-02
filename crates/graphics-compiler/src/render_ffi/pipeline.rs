@@ -17,14 +17,14 @@ use pectin_graphics_v3d::compiler::RenderStorage;
 
 #[repr(C)]
 #[derive(Copy, Clone)]
-pub(super) struct Multisample {
+pub(crate) struct Multisample {
     msaa: bool,
     pub(super) alpha_to_coverage: bool,
     pub(super) alpha_to_one: bool,
     pub(super) points: bool,
     pub(super) clip_distances: u8,
     logic_op: u8,
-    software_blend: bool,
+    pub(crate) software_blend: bool,
     blend: [Blend; 8],
 }
 
@@ -52,14 +52,14 @@ pub(crate) type Runner = *mut c_void;
 // serial numbers are immutable after insertion. The compiling worker alone
 // can access outputs and the diagnostic until it publishes completion.
 #[repr(C)]
-pub(super) struct VariantStorage {
+pub(crate) struct VariantStorage {
     pub(super) key: VariantKey,
-    pub(super) program: RenderStorage,
-    pub(super) units: [Unit; DRAW_UNITS],
-    pub(super) nunits: u32,
+    pub(crate) program: RenderStorage,
+    pub(crate) units: [Unit; DRAW_UNITS],
+    pub(crate) nunits: u32,
     pub(super) tex32: u32,
-    pub(super) mip_used: u32,
-    pub(super) serial: u32,
+    pub(crate) mip_used: u32,
+    pub(crate) serial: u32,
     pub(super) state: u32,
     pub(super) runner: Runner,
     pub(super) ok: bool,
@@ -99,27 +99,27 @@ impl VariantStorage {
 // The registry protects share_next and the pipeline lock protects variants,
 // references, translation status and the translation diagnostic.
 #[repr(C)]
-pub(super) struct PipelineStorage {
-    pub(super) prefix: PipelinePrefix,
+pub(crate) struct PipelineStorage {
+    pub(crate) prefix: PipelinePrefix,
     pub(super) cacheable: bool,
     pub(super) digest: [u8; 32],
-    pub(super) color: [Color; 8],
-    pub(super) rt_fmt: [u32; 8],
-    pub(super) nrt: u32,
-    pub(super) samples: u32,
-    pub(super) ms: Multisample,
-    opengl: bool,
-    has_sample_mask: bool,
-    sample_mask: u8,
-    sample_coverage: f32,
+    pub(crate) color: [Color; 8],
+    pub(crate) rt_fmt: [u32; 8],
+    pub(crate) nrt: u32,
+    pub(crate) samples: u32,
+    pub(crate) ms: Multisample,
+    pub(crate) opengl: bool,
+    pub(crate) has_sample_mask: bool,
+    pub(crate) sample_mask: u8,
+    pub(crate) sample_coverage: f32,
     pub(super) topology_class: u8,
-    pub(super) nattrs: u32,
+    pub(crate) nattrs: u32,
     pub(super) attr_loc: [u8; 16],
-    pub(super) attr_type: [u8; 16],
-    pub(super) attr_comps: [u8; 16],
-    pub(super) attr_buf: [u8; 16],
-    pub(super) attr_off: [u32; 16],
-    layout: [VertexLayout; 31],
+    pub(crate) attr_type: [u8; 16],
+    pub(crate) attr_comps: [u8; 16],
+    pub(crate) attr_buf: [u8; 16],
+    pub(crate) attr_off: [u32; 16],
+    pub(crate) layout: [VertexLayout; 31],
     lock: Mutex,
     cond: [MaybeUninit<u64>; 6],
     pub(super) variants: *mut c_void,

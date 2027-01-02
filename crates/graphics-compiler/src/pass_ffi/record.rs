@@ -1,4 +1,4 @@
-//! Stationary storage shared by the render encoder and the native draw adapter.
+//! Stationary storage shared by the render encoder and the draw encoder.
 //! The compositor may publish the receipt on another thread. Borrow only
 //! individual fields and keep the recording at its allocated address.
 

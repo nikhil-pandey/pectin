@@ -32,15 +32,15 @@ pub struct VertexBuffer {
 }
 
 #[repr(C)]
-#[derive(Default)]
-struct StencilFace {
-    func: u8,
-    fail_op: u8,
-    depth_fail_op: u8,
-    pass_op: u8,
-    compare_mask: u8,
-    write_mask: u8,
-    reference: u8,
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct StencilFace {
+    pub func: u8,
+    pub fail_op: u8,
+    pub depth_fail_op: u8,
+    pub pass_op: u8,
+    pub compare_mask: u8,
+    pub write_mask: u8,
+    pub reference: u8,
 }
 
 #[repr(C)]
@@ -55,7 +55,7 @@ struct Blend {
 }
 
 #[repr(C)]
-pub(crate) struct Target {
+pub struct Target {
     blend: bool,
     factors: Blend,
     write_mask: u8,
@@ -63,79 +63,104 @@ pub(crate) struct Target {
 
 #[repr(C)]
 #[derive(Default)]
-pub(crate) struct Draw {
-    pub pipeline: *const RenderPipeline,
+pub struct Draw {
+    pub(crate) pipeline: *const RenderPipeline,
     pub vb: VertexBuffer,
-    attr_offsets: [u32; 16],
-    first_vertex: u32,
-    vertex_count: u32,
-    pub ubo_bo: [*mut Buffer; 8],
-    pub ubo_offset: [u32; 8],
-    pub textures: [TextureBinding; MAX_TEXTURES],
+    pub attr_offsets: [u32; 16],
+    pub first_vertex: u32,
+    pub vertex_count: u32,
+    pub(crate) ubo_bo: [*mut Buffer; 8],
+    pub(crate) ubo_offset: [u32; 8],
+    pub(crate) textures: [TextureBinding; MAX_TEXTURES],
     pub num_textures: u32,
-    vp_x: f32,
-    vp_y: f32,
-    vp_w: f32,
-    vp_h: f32,
-    has_scissor: bool,
-    sc_x0: u32,
-    sc_y0: u32,
-    sc_x1: u32,
-    sc_y1: u32,
+    pub vp_x: f32,
+    pub vp_y: f32,
+    pub vp_w: f32,
+    pub vp_h: f32,
+    pub has_scissor: bool,
+    pub sc_x0: u32,
+    pub sc_y0: u32,
+    pub sc_x1: u32,
+    pub sc_y1: u32,
     blend_custom: bool,
     factors: Blend,
     write_disable: u8,
-    depth_enable: bool,
-    depth_write: bool,
-    depth_func: u8,
-    depth_clamp: bool,
-    depth_bias_enable: bool,
-    depth_bias_factor: f32,
-    depth_bias_units: f32,
-    depth_bias_limit: f32,
-    depth_bounds_enable: bool,
-    depth_bounds_min: f32,
-    depth_bounds_max: f32,
-    vp_zmin: f32,
-    vp_zmax: f32,
-    stencil_enable: bool,
-    stencil_two_sided: bool,
-    stencil_front: StencilFace,
-    stencil_back: StencilFace,
-    cull_mode: u8,
-    front_ccw: bool,
-    prim_type: u8,
-    point_size: f32,
-    line_width: f32,
-    wireframe: bool,
-    wirepoints: bool,
-    opengl_depth: bool,
-    has_sample_mask: bool,
-    sample_mask: u8,
-    sample_coverage: f32,
+    pub depth_enable: bool,
+    pub depth_write: bool,
+    pub depth_func: u8,
+    pub depth_clamp: bool,
+    pub depth_bias_enable: bool,
+    pub depth_bias_factor: f32,
+    pub depth_bias_units: f32,
+    pub depth_bias_limit: f32,
+    pub depth_bounds_enable: bool,
+    pub depth_bounds_min: f32,
+    pub depth_bounds_max: f32,
+    pub vp_zmin: f32,
+    pub vp_zmax: f32,
+    pub stencil_enable: bool,
+    pub stencil_two_sided: bool,
+    pub stencil_front: StencilFace,
+    pub stencil_back: StencilFace,
+    pub cull_mode: u8,
+    pub front_ccw: bool,
+    pub prim_type: u8,
+    pub point_size: f32,
+    pub line_width: f32,
+    pub wireframe: bool,
+    pub wirepoints: bool,
+    pub opengl_depth: bool,
+    pub has_sample_mask: bool,
+    pub sample_mask: u8,
+    pub sample_coverage: f32,
     pub index_bo: *mut Buffer,
-    index_offset: u32,
-    index_buffer_size: u32,
-    index_type: u8,
-    primitive_restart: bool,
-    provoking_first: bool,
-    base_vertex: i32,
-    instance_count: u32,
-    first_instance: u32,
+    pub index_offset: u32,
+    pub index_buffer_size: u32,
+    pub index_type: u8,
+    pub primitive_restart: bool,
+    pub provoking_first: bool,
+    pub base_vertex: i32,
+    pub instance_count: u32,
+    pub first_instance: u32,
     pub extra_vbs: [VertexBuffer; 4],
-    attr_vb: [u8; 16],
-    attr_type: [u8; 16],
-    attr_divisor: [u32; 16],
+    pub attr_vb: [u8; 16],
+    pub attr_type: [u8; 16],
+    pub attr_divisor: [u32; 16],
     pub rt: *const Target,
     pub ubos: *const *mut Buffer,
     pub ubo_offsets: *const u32,
     pub ubo_count: u32,
-    has_blend_color: bool,
-    blend_color: [f32; 4],
+    pub has_blend_color: bool,
+    pub blend_color: [f32; 4],
     pub used: *const *mut Buffer,
     pub used_count: u32,
-    pub counter_bo: *mut Buffer,
+    pub(crate) counter_bo: *mut Buffer,
     pub(crate) counter_offset: u32,
+}
+
+#[cfg(not(test))]
+impl Draw {
+    /// The compiler keeps the selected program alive through encoding.
+    /// Setting this pointer does not borrow the rest of the variant.
+    pub fn set_pipeline(&mut self, pipeline: *const crate::shader::ffi::RenderStorage) {
+        self.pipeline = pipeline.cast();
+    }
+
+    /// A failed shadow acquisition clears just the surface. The remaining
+    /// binding fields are initialized only for a successful selection.
+    pub fn bind_texture(
+        &mut self,
+        slot: usize,
+        surface: *const Surface,
+        state: &super::texture::SamplerState,
+    ) {
+        let binding = &mut self.textures[slot];
+        if surface.is_null() {
+            binding.surface = surface;
+        } else {
+            binding.bind(surface, state);
+        }
+    }
 }
 
 #[cfg(all(feature = "diagnostic", not(test)))]

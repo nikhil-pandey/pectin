@@ -28,7 +28,7 @@ use crate::specialization::{Fields, Wanted};
 use crate::texture::{INLINE, SLOTS, Sampler};
 use crate::texture_ffi::{bound_sampler, bound_texture, inline_samplers};
 use core::ffi::{c_char, c_int, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::MaybeUninit;
 use core::ptr;
 
 /// # Safety
@@ -238,38 +238,21 @@ impl Values {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Draw {
-    pipeline: Pipeline,
-    state: State,
-    key: *mut MaybeUninit<VariantKey>,
-    original: *mut MaybeUninit<Samplers>,
-    selected: *mut Entry,
-    primitive: *mut Primitive,
-    error: *mut c_char,
-    size: usize,
+    pub(crate) pipeline: Pipeline,
+    pub(crate) state: State,
+    pub(crate) key: *mut MaybeUninit<VariantKey>,
+    pub(crate) original: *mut MaybeUninit<Samplers>,
+    pub(crate) selected: *mut Entry,
+    pub(crate) primitive: *mut Primitive,
+    pub(crate) error: *mut c_char,
+    pub(crate) size: usize,
 
-    metal: u8,
-    fill: u8,
-    flip: bool,
-    restart: u8,
+    pub(crate) metal: u8,
+    pub(crate) fill: u8,
+    pub(crate) flip: bool,
+    pub(crate) restart: u8,
 }
-
-const _: () = {
-    assert!(size_of::<Draw>() == 72 && align_of::<Draw>() == 8);
-    assert!(offset_of!(Draw, pipeline) == 0);
-    assert!(offset_of!(Draw, state) == 8);
-    assert!(offset_of!(Draw, key) == 16);
-    assert!(offset_of!(Draw, original) == 24);
-    assert!(offset_of!(Draw, selected) == 32);
-    assert!(offset_of!(Draw, primitive) == 40);
-    assert!(offset_of!(Draw, error) == 48);
-    assert!(offset_of!(Draw, size) == 56);
-    assert!(offset_of!(Draw, metal) == 64);
-    assert!(offset_of!(Draw, fill) == 65);
-    assert!(offset_of!(Draw, flip) == 66);
-    assert!(offset_of!(Draw, restart) == 67);
-};
 
 // Created only by entries that retain the pipeline and a disjoint error
 // buffer for the whole request. Workers never report to a draw buffer.
@@ -765,7 +748,7 @@ impl Draw {
             return false;
         }
         // SAFETY: The three outputs are disjoint scratch in the current
-        // native draw. Publish the primitive before computing the key.
+        // draw. Publish the primitive before computing the key.
         unsafe {
             self.primitive.write(primitive);
             context.build(

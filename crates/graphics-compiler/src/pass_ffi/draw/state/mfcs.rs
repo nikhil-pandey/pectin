@@ -2,16 +2,9 @@
 use super::{Draw, State};
 use crate::pass::Texture;
 use crate::pass_ffi::Buffer;
-use core::ffi::{c_int, c_void};
-use core::mem::offset_of;
+use core::ffi::c_void;
 
 type Ptr = *mut c_void;
-
-// SAFETY: The synchronous native entry borrows both records and their
-// live resource bindings. It writes only within the diagnostic capacity.
-unsafe extern "C" {
-    fn mfrp_draw(pass: Ptr, state: &State, draw: &Draw, error: *mut u8, capacity: usize) -> c_int;
-}
 
 pub(crate) struct DrawState {
     state: State,
@@ -121,10 +114,7 @@ impl DrawState {
     pub(crate) fn bias(&mut self, bias: f32, slope: f32, clamp: f32) {
         self.state.depth_bias = bias;
         self.state.depth_slope = slope;
-        // mfcs_render.h checks the bias clamp after the depth clamp
-        // selector and its padding in this opaque state projection.
-        let start = 9640 - offset_of!(State, clamp);
-        self.state.clamp[start..start + 4].write_copy_of_slice(&clamp.to_ne_bytes());
+        self.state.depth_bias_clamp = clamp;
     }
 
     pub(crate) fn texture(&mut self, slot: usize, texture: Texture) {
@@ -161,13 +151,13 @@ impl DrawState {
         // SAFETY: Both records and their borrowed data are live, the error
         // output is disjoint, and the pass remains open until return.
         unsafe {
-            mfrp_draw(
-                pass,
+            super::super::encode(
+                pass.cast(),
                 &self.state,
                 &self.draw,
                 error.as_mut_ptr(),
                 error.len(),
-            ) != 0
+            )
         }
     }
 }

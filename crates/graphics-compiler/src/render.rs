@@ -267,9 +267,9 @@ pub(crate) enum VertexStatus {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct VertexSlots {
-    divisors: [u32; 16],
-    slots: [u8; 16],
-    count: u8,
+    pub(crate) divisors: [u32; 16],
+    pub(crate) slots: [u8; 16],
+    pub(crate) count: u8,
     pub(crate) status: VertexStatus,
     pub(crate) buffer: u8,
 }
@@ -599,7 +599,7 @@ pub struct Primitive {
     pub(crate) kind: u8,
     pub(crate) layer_prim: u8,
     pub(crate) points: u8,
-    restart: bool,
+    pub(crate) restart: bool,
 }
 
 impl ShaderIo {
@@ -732,18 +732,7 @@ pub struct MetalStencil {
     pub(crate) write_mask: u8,
 }
 
-#[repr(C)]
-#[derive(PartialEq, Eq)]
-#[cfg_attr(test, derive(Debug))]
-pub struct Stencil {
-    func: u8,
-    fail_op: u8,
-    depth_fail_op: u8,
-    pass_op: u8,
-    compare_mask: u8,
-    write_mask: u8,
-    reference: u8,
-}
+pub use pectin_graphics_v3d::compiler::StencilFace as Stencil;
 
 impl MetalStencil {
     pub fn face(&self, reference: u32) -> Stencil {

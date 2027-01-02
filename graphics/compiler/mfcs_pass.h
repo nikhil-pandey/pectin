@@ -12,15 +12,6 @@ _Static_assert(MFCS_MAX_BUFFERS == 31 && sizeof(struct mfcs_buffer) == 48 && _Al
                offsetof(struct mfcs_buffer, bytes) == 16 && offsetof(struct mfcs_buffer, bytes_len) == 24 &&
                offsetof(struct mfcs_buffer, attr_stride) == 28 && offsetof(struct mfcs_buffer, contents) == 40,
                "render stage buffer");
-struct pectin_fixed_layout {
-   uint32_t vertex_bytes;
-   uint8_t index_bytes;
-   bool strip, valid;
-};
-_Static_assert(sizeof(struct pectin_fixed_layout) == 8 && _Alignof(struct pectin_fixed_layout) == 4 &&
-               offsetof(struct pectin_fixed_layout, vertex_bytes) == 0 && offsetof(struct pectin_fixed_layout, index_bytes) == 4 &&
-               offsetof(struct pectin_fixed_layout, strip) == 5 && offsetof(struct pectin_fixed_layout, valid) == 6,
-               "pectin_fixed_layout");
 #define RP_MAX_POOLS 16
 _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, handle) == 0 && offsetof(struct mf_bo, offset) == 4 &&

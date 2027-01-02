@@ -426,9 +426,9 @@ pub(crate) struct BoundDraw {
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct FixedLayout {
-    vertex_bytes: u32,
-    index_bytes: u8,
-    strip: bool,
+    pub(crate) vertex_bytes: u32,
+    pub(crate) index_bytes: u8,
+    pub(crate) strip: bool,
     pub(crate) valid: bool,
 }
 

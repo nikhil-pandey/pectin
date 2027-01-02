@@ -16,6 +16,7 @@ mod pipeline;
 pub(crate) use pipeline::check_joining;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use pipeline::translation_slots;
+pub(crate) use pipeline::{PipelineStorage, VariantStorage};
 #[cfg(native_config_test)]
 pub(crate) use pipeline::{Runner, pthread_self};
 mod thread;
@@ -333,13 +334,13 @@ const _: () = {
 // other stage fields only after publication or as the exclusive translator.
 // Never borrow the whole prefix across a concurrent translation.
 #[repr(C)]
-struct NativeStage {
-    read_only: AtomicBool,
+pub(crate) struct NativeStage {
+    pub(crate) read_only: AtomicBool,
     template: *mut c_void,
     packed: pectin_graphics_v3d::compiler::Blob,
     options: *const c_void,
-    info: pectin_graphics_air::compiler::Info,
-    tex_mask: u32,
+    pub(crate) info: pectin_graphics_air::compiler::Info,
+    pub(crate) tex_mask: u32,
     smp_mask: u32,
     tmu_tex_mask: u32,
     tmu_smp_mask: u32,
@@ -347,12 +348,12 @@ struct NativeStage {
 }
 
 #[repr(C)]
-struct PipelinePrefix {
-    name: [c_char; 160],
-    fixed: bool,
+pub(crate) struct PipelinePrefix {
+    pub(crate) name: [c_char; 160],
+    pub(crate) fixed: bool,
     vertex_only: bool,
-    vs: NativeStage,
-    fs: NativeStage,
+    pub(crate) vs: NativeStage,
+    pub(crate) fs: NativeStage,
 }
 
 const _: () = {

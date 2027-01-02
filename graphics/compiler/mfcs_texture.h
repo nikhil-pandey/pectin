@@ -26,11 +26,6 @@ struct sampler_key {
    uint16_t lod_min, lod_max_c;
 };
 
-struct pectin_sampler_state {
-   uint16_t min_lod, max_lod;
-   uint8_t min_linear, mag_linear, wrap_s, wrap_t, border, mip_filter, max_aniso, swizzle[4];
-};
-
 _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16, "fragment binding slots");
 _Static_assert(sizeof(struct fmt_desc) == 32 && _Alignof(struct fmt_desc) == 4 &&
                offsetof(struct fmt_desc, mtl) == 0 && offsetof(struct fmt_desc, id) == 4 &&
@@ -61,15 +56,5 @@ _Static_assert(sizeof(struct sampler_key) == 16 && _Alignof(struct sampler_key) 
                offsetof(struct sampler_key, aniso) == 10 && offsetof(struct sampler_key, pad_) == 11 &&
                offsetof(struct sampler_key, lod_min) == 12 && offsetof(struct sampler_key, lod_max_c) == 14,
                "sampler_key");
-_Static_assert(sizeof(struct pectin_sampler_state) == 16 && _Alignof(struct pectin_sampler_state) == 2 &&
-               offsetof(struct pectin_sampler_state, min_lod) == 0 && offsetof(struct pectin_sampler_state, max_lod) == 2 &&
-               offsetof(struct pectin_sampler_state, min_linear) == 4 &&
-               offsetof(struct pectin_sampler_state, mag_linear) == 5 &&
-               offsetof(struct pectin_sampler_state, wrap_s) == 6 && offsetof(struct pectin_sampler_state, wrap_t) == 7 &&
-               offsetof(struct pectin_sampler_state, border) == 8 &&
-               offsetof(struct pectin_sampler_state, mip_filter) == 9 &&
-               offsetof(struct pectin_sampler_state, max_aniso) == 10 &&
-               offsetof(struct pectin_sampler_state, swizzle) == 11,
-               "pectin_sampler_state");
 
 #endif

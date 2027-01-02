@@ -1,4 +1,4 @@
-//! Metal raster state for a V3D draw. Native code retains the draw and its buffers.
+//! Metal raster state for a V3D draw. The encoder retains the draw and its buffers.
 
 #[cfg(test)]
 pub(crate) mod parity;
@@ -33,10 +33,10 @@ pub(crate) fn viewport(viewport: [f64; 6], enabled: bool, scissor: [u32; 4]) -> 
 
 #[repr(C)]
 pub(crate) struct DepthStencil {
-    depth_enable: bool,
-    depth_write: bool,
-    depth_bias_enable: bool,
-    depth_bounds_enable: bool,
+    pub(crate) depth_enable: bool,
+    pub(crate) depth_write: bool,
+    pub(crate) depth_bias_enable: bool,
+    pub(crate) depth_bounds_enable: bool,
     pub(crate) stencil_enable: bool,
 }
 
@@ -63,9 +63,9 @@ pub(crate) fn depth_stencil(
 
 #[repr(C)]
 pub(crate) struct StencilFaces {
-    front: Stencil,
-    back: Stencil,
-    two_sided: bool,
+    pub(crate) front: Stencil,
+    pub(crate) back: Stencil,
+    pub(crate) two_sided: bool,
 }
 
 pub(crate) fn stencil_faces(
@@ -87,12 +87,12 @@ pub(crate) fn stencil_faces(
 
 #[repr(C)]
 pub(crate) struct Raster {
-    cull_mode: u8,
-    front_ccw: bool,
-    provoking_first: bool,
-    wireframe: bool,
-    wirepoints: bool,
-    index_type: u8,
+    pub(crate) cull_mode: u8,
+    pub(crate) front_ccw: bool,
+    pub(crate) provoking_first: bool,
+    pub(crate) wireframe: bool,
+    pub(crate) wirepoints: bool,
+    pub(crate) index_type: u8,
 }
 
 pub(crate) fn raster(cull: u8, winding: u8, last: bool, fill: u8, index_type: u8) -> Raster {

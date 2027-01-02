@@ -442,7 +442,7 @@ spans a device operation.
 
 [Pass creation](src/pass_ffi/start.rs) validates the descriptor and allocates the
 [recording](src/pass_ffi/record.rs) before taking the compiler lock. Rust and the
-[native draw adapter](native/compiler_abi.c) check every field offset. The recording stays at its
+[compiler layout checks](native/compiler_abi.c) agree on every field offset. The recording stays at its
 allocated address through cancellation, synchronous completion or queue retirement.
 Rust binds each color and its resolve before reserving a job pool.
 When the pool is full, Rust retires one pending pass and takes a fresh snapshot before trying again.
@@ -473,11 +473,13 @@ stencil output uses one private copy of the draw state, preserving inactive fiel
 Rust updates both faces for each subdraw and repeats the translation check during variant selection before
 taking the compiler lock. Parameter blocks, [stage bindings](src/pass/bindings.rs) and vertex data share the same
 [upload arena](src/resources.rs). Rust selects a mapped buffer from the pool only when the arena needs another one.
-Native code allocates both UBO tables. Rust attempts the parameter upload even if either allocation failed.
+The encoder allocates both UBO tables and attempts the parameter upload even if either allocation failed.
 It publishes the parameter binding after packing and uses the observed attachment and buffer counts in diagnostics.
 Each subdraw that reached parameter setup releases its tables before recording a failure and unlocking.
-The native draw receives the completed prefix of vertex bindings even on failure. Rust then reports the first
-missing buffer, upload failure or slot overflow. Client wrappers and GPU mappings stay with the pass.
+The encoder fills the [V3D draw](../graphics-v3d/src/job/draw.rs) directly, including each sampler, target and
+the completed prefix of vertex bindings even on failure. Rust reports the first missing buffer, upload failure
+or slot overflow. Client wrappers and GPU mappings stay with the pass. The Metal workload reads the last
+primary stride through a test-only Rust counter.
 
 [Draw state](src/pass_ffi/draw/state.rs) reads only the active fields of the locked subdraw. An empty scissor
 publishes the viewport and ends encoding before depth, stencil, visibility and vertex setup. Visibility queries
