@@ -1,5 +1,9 @@
 // QEMU virt test for the production entry, using a local return context.
-// Enter each slot with known values and verify the C handler's edits.
+// Enter each slot with known values and verify the Rust handler's edits.
+#include "frame.h"
+#if FRAME_PC != 248 || FRAME_PSTATE != 256 || FRAME_SIZE != 272
+#error "Frame offsets and stack allocation must match qemu_entry.rs"
+#endif
 .global el2_main, el2_secondary_main
 .global el2_handle_sync, el2_handle_unhandled
 .global test_entry

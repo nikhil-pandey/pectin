@@ -44,8 +44,8 @@ def run(image, machine, expected, seconds, *options):
 def entry(work):
     image = work / "entry.elf"
     build = [*compiler, "-Os", "-I", shim, "-T", shim / "resident.ld",
-             "-Wl,--defsym=resident_base=0x40080000,-e,test_entry",
-             shim / "cpu.S", tests / "entry.S", tests / "handlers.c", "-o", image]
+             "-Wl,--defsym=resident_base=0x40080000,-e,test_entry,--gc-sections",
+             shim / "cpu.S", tests / "entry.S", entry_archive.result(), "-o", image]
     small = subprocess.run([*build, "-Wl,--defsym=resident_bytes=2048"], capture_output=True)
     if not small.returncode or b"resident" not in small.stderr:
         raise RuntimeError("The linker did not reject an undersized reservation")
@@ -85,6 +85,7 @@ def device_memory(work):
 
 
 with tempfile.TemporaryDirectory() as directory, ThreadPoolExecutor() as pool:
+    entry_archive = pool.submit(build_archive, "kernel-el2", target="qemu_entry")
     el1_archive = pool.submit(build_archive, "kernel-el1")
     device_archive = pool.submit(build_archive, "kernel-el1", target="qemu_device_memory")
     for result in pool.map(lambda test: test(Path(directory)), (entry, fast_path, emulation, device_memory)):

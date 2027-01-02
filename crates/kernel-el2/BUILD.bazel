@@ -17,6 +17,19 @@ rust_static_library(
     edition = "2024",
 )
 
+rust_static_library(
+    name = "qemu_entry",
+    testonly = True,
+    srcs = ["src/qemu_entry.rs"],
+    crate_name = "qemu_entry",
+    crate_root = "src/qemu_entry.rs",
+    edition = "2024",
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:none",
+    ],
+)
+
 rust_test(
     name = "unit",
     size = "small",
@@ -27,12 +40,18 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-el2", ":unit"],
+    targets = [
+        ":kernel-el2",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-el2", ":unit"],
+    targets = [
+        ":kernel-el2",
+        ":unit",
+    ],
 )
 
 test_suite(

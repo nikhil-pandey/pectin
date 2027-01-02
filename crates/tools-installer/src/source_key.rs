@@ -195,6 +195,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/kernel-el1/src/scalar/tests.rs",
     "crates/kernel-el1/src/tests.rs",
     "crates/kernel-el2/src/firmware/tests.rs",
+    "crates/kernel-el2/src/qemu_entry.rs",
     "crates/kernel-keystore/src/journal/tests.rs",
     "crates/platform-bcm2712/src/identity/tests.rs",
     "crates/platform-mailbox-channel/src/channel/simulation.rs",
