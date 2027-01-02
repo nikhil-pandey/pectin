@@ -19,10 +19,17 @@
 #include "rp1.hpp"
 #include "rp1_msi.hpp"
 #include "platform.hpp"
+#include "power_plane.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 
 namespace pectin::eth {
+
+extern "C" bool pectin_ethernet_register(IOService *, const uint32_t (*)[12], decltype(&get_mac_address),
+                                         decltype(&power::join), void (*)(void *, uint32_t) noexcept,
+                                         void *(*)(const void *) noexcept) noexcept;
+extern "C" void pectin_ethernet_publish_mac(const uint8_t mac[6]) noexcept;
+extern "C" void pectin_ethernet_publish_link(bool up, uint32_t speed_mbps) noexcept;
 
 namespace {
 
@@ -343,7 +350,6 @@ void poll_phy_link(bool worker) noexcept {
             auto &d = static_cast<PhyPort *>(ctx)->driver;
             d.mmio.wr32(kRegNcfgr, config);
             if (d.ifp) kpi_ifnet_set_baudrate(d.ifp, baud);
-            update_timesync_link(d.link_up, d.speed_mbps);
         },
         [](void *ctx) noexcept {
             auto &d = static_cast<PhyPort *>(ctx)->driver;
@@ -876,8 +882,6 @@ void macb_start(ifnet_t ifp) noexcept {
     }
 }
 
-} // namespace
-
 // Stop both DMA engines before the system powers off or restarts, so the
 // controller writes no frame into memory that macOS has handed back.
 void shutdown() noexcept {
@@ -890,8 +894,6 @@ void shutdown() noexcept {
     d.mmio.wr32(kRegNcr, kNcrMpe);
     (void)d.mmio.rd32(kRegNcr);   // the write has reached RP1
 }
-
-namespace {
 
 void configure_interface(DriverState &d, ifnet_t interface) noexcept {
     const auto update = iface::pectin_ethernet_changes(d.running, d.promisc, kpi_ifnet_flags(interface));
@@ -1201,7 +1203,7 @@ bool register_ethernet() noexcept {
             klog("[pectin:ethernet] No valid hardware MAC; skipping BSD en0 attachment\n");
             return false;
         }
-        update_timesync_mac(g_boot_mac);
+        pectin_ethernet_publish_mac(g_boot_mac);
     }
     mem_copy(g_drv->mac, g_boot_mac, sizeof(g_drv->mac));
 
@@ -1291,7 +1293,7 @@ bool register_ethernet() noexcept {
     g_drv->mmio.wr32(kRegNcr, kNcrMpe | kNcrRe | kNcrTe);
     g_drv->online = true;
     g_drv->last_stats_us = now_usec();
-    update_timesync_link(g_drv->link_up, g_drv->speed_mbps);
+    pectin_ethernet_publish_link(g_drv->link_up, g_drv->speed_mbps);
     if (g_drv->link_up) post_link_event(true);
     if (!kpi_IOCreateThread(interrupt_worker_thread, nullptr)) {
         klog("[pectin:ethernet] worker thread failed to start\n");
@@ -1314,8 +1316,30 @@ bool get_mac_address(uint8_t out_mac[6]) noexcept {
     return true;
 }
 
-void *get_ifnet() noexcept {
-    return (g_drv && g_drv->online) ? static_cast<void *>(g_drv->ifp) : nullptr;
+bool register_timesync_stub() noexcept {
+    static_assert(kpi::kSlotMetaClassAlloc == 21 && kpi::kVtableSlotsOSMetaClass == 30);
+    static constexpr uint32_t slots[] = {
+        kpi::kVtableSlotsIOService, kpi::kVtableSlotsIOEthernetInterface,
+        kpi::kSlotDtorD1, kpi::kSlotDtorD0, kpi::kSlotGetMetaClass, kpi::kSlotSystemWillShutdown,
+        kpi::kSlotEthIsPrimary, kpi::kSlotEthIsRegistered, kpi::kSlotEthGetController,
+        kpi::kSlotEthGetNamePrefix, kpi::kSlotEthGetUnitNumber, kpi::kSlotEthGetIfnet,
+    };
+    static_assert([] {
+        for (unsigned i = 2; i < 12; ++i) {
+            if (i < 6 && slots[i] >= slots[0]) return false;
+            if (i != 5 && slots[i] >= slots[1]) return false;
+        }
+        return true;
+    }());
+    // These two methods need live MAC state. XNU calls them directly.
+    return pectin_ethernet_register(rp1::provider(), &slots, get_mac_address, power::join,
+        [](void *self, uint32_t specifier) noexcept {
+            if (power::stopping(specifier)) shutdown();
+            kpi_IOService_systemWillShutdown(static_cast<IOService *>(self), specifier);
+        },
+        [](const void *) noexcept -> void * {
+            return (g_drv && g_drv->online) ? static_cast<void *>(g_drv->ifp) : nullptr;
+        });
 }
 
 }  // namespace pectin::eth

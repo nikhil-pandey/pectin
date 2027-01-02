@@ -10,6 +10,8 @@ extern crate std;
 mod ffi;
 mod gem;
 mod interface;
+#[cfg(target_os = "none")]
+mod registry;
 mod ring;
 
 #[cfg(test)]

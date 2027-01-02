@@ -65,7 +65,6 @@ SOURCES = [
     "hdmi_audio_bcm2712.cpp",
     "hdmi_audio_iokit.cpp",
     "eth_rp1_macb.cpp",
-    "registry.cpp",
     "rp1.cpp",
     "cam_rp1_csi.cpp",
     "cam_uvc_bridge.cpp",
@@ -285,6 +284,34 @@ IOKIT_IMPORTS = frozenset({
     "kpi_OSKext_sKextLock",
     "kpi_OSMetaClass_preModLoad_raw",
     "kpi_OSMetaClass_postModLoad_raw",
+})
+# Early en0 registration and link properties from drivers/ethernet/registry.cpp.
+ETHERNET_IMPORTS = IOKIT_IMPORTS | frozenset({
+    "kpi_IOEthernetInterface_ctor",
+    "kpi_IOMallocData",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropObj",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_attach",
+    "kpi_IOService_ctor",
+    "kpi_IOService_init",
+    "kpi_IOService_registerService",
+    "kpi_IOService_start",
+    "kpi_OSData_withBytes",
+    "kpi_OSDictionary_setObject",
+    "kpi_OSDictionary_withCapacity",
+    "kpi_OSKextLoadKextWithIdentifier",
+    "kpi_OSMetaClass_ctor",
+    "kpi_OSMetaClass_instanceConstructed",
+    "kpi_OSNumber_withNumber",
+    "kpi_OSObject_release",
+    "kpi_gMetaClass_IOEthernetInterface",
+    "kpi_gMetaClass_IOService",
+    "kpi_vtable_IOEthernetInterface",
+    "kpi_vtable_IOService",
+    "kpi_vtable_OSMetaClass",
 })
 # These calls moved from v3d_service.cpp with client and service construction.
 GPU_IMPORTS = frozenset({
@@ -544,6 +571,7 @@ KERNEL_IMPORTS = {
         "kpi_sysctl_handle_int",
     }),
     "driver-bluetooth": BLUETOOTH_IMPORTS,
+    "driver-ethernet": ETHERNET_IMPORTS,
     "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
@@ -735,7 +763,7 @@ def main() -> None:
     # Fit the drivers in the fixed image budget. Header and discovery code
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
-        "header.cpp", "rp1.cpp", "registry.cpp", "pl011.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
+        "header.cpp", "rp1.cpp", "pl011.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp", "sysinfo_pi5.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",

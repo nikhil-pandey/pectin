@@ -1,5 +1,13 @@
 # RP1 Ethernet
 
+The [early en0 service](src/registry.rs) follows `drivers/ethernet/registry.cpp` at `f64185cc`.
+IOTimeSyncClockManager needs the hardware address before the rest of the board is ready. The driver
+registers the controller first, then publishes its interface using IOService initialization. The
+interface borrows IOService methods for every overlapping slot because its networking-family private
+fields are unset. XNU calls the [MAC driver's](../../drivers/ethernet/eth_rp1_macb.cpp) shutdown and
+`ifnet` methods directly. The shared power-plane join still runs between controller start and registration.
+After both services register, a MAC update attempts both properties even if the first write fails.
+
 Each [Clause 22 transaction](src/gem.rs) takes the native MDIO lock once, polls the GEM idle bit,
 writes the maintenance command and polls again before reading a result. Each wait allows 10,000
 attempts with a two-microsecond delay after every busy sample. Either timeout releases the lock and

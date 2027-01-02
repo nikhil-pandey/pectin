@@ -114,9 +114,14 @@ impl gem::Link for Link {
         unsafe { (self.promiscuous)(self.bus.context) }
     }
 
-    fn apply(&self, config: u32, baud: u64) {
+    fn apply(&self, config: u32, up: bool, speed_mbps: u32) {
+        let baud = gem::baud_rate(up, speed_mbps);
         // SAFETY: The MAC and attached XNU interface remain native-owned.
-        unsafe { (self.apply)(self.bus.context, config, baud) }
+        unsafe { (self.apply)(self.bus.context, config, baud) };
+        // Publish the same sample after setting the ifnet rate and before
+        // reserving a log or posting a carrier event.
+        #[cfg(target_os = "none")]
+        crate::registry::publish_link(up, baud);
     }
 
     fn reserve_log(&self) -> bool {

@@ -38,6 +38,8 @@ ETHERNET_SRCS = [
     "src/gem.rs",
     "src/interface.rs",
     "src/lib.rs",
+    "src/registry.rs",
+    "src/registry/kpi.rs",
     "src/ring.rs",
     "src/ring/queues.rs",
 ]
@@ -47,6 +49,10 @@ rust_static_library(
     srcs = ETHERNET_SRCS,
     crate_name = "pectin_driver_ethernet",
     edition = "2024",
+    deps = select({
+        "@platforms//os:none": ["//crates/kernel-iokit:registration"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_test(

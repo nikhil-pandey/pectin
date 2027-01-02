@@ -256,7 +256,7 @@ pub trait Link {
     fn response(&self, responding: bool, bmsr: u16);
     fn publish(&self, mode: Mode, up: bool);
     fn promiscuous(&self) -> bool;
-    fn apply(&self, config: u32, baud: u64);
+    fn apply(&self, config: u32, up: bool, speed_mbps: u32);
     fn reserve_log(&self) -> bool;
     fn log(&self, bmsr: u16, aux: u16, partner: u16, gigabit: u16);
     fn event(&self, up: bool);
@@ -277,12 +277,11 @@ pub fn poll(bus: &impl Mdio, link: &impl Link, address: u32, previous: State, wo
         let change = link_change(aux, previous.mode, previous.up, sample.up);
         link.publish(change.mode, sample.up);
         if change.changed {
-            let baud = if sample.up {
-                u64::from(change.mode.mbps) * 1_000_000
-            } else {
-                0
-            };
-            link.apply(configuration(change.mode, link.promiscuous()), baud);
+            link.apply(
+                configuration(change.mode, link.promiscuous()),
+                sample.up,
+                change.mode.mbps,
+            );
             if worker && link.reserve_log() {
                 link.log(
                     bmsr as u16,
@@ -299,6 +298,14 @@ pub fn poll(bus: &impl Mdio, link: &impl Link, address: u32, previous: State, wo
     if !worker {
         let status = read(BMSR);
         link.initial(status as u16, mdio_valid(status) && status & 0x20 != 0);
+    }
+}
+
+pub fn baud_rate(up: bool, speed_mbps: u32) -> u64 {
+    if up {
+        u64::from(speed_mbps) * 1_000_000
+    } else {
+        0
     }
 }
 

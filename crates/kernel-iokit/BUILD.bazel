@@ -53,6 +53,7 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-bluetooth:__pkg__",
+        "//crates/driver-ethernet:__pkg__",
         "//crates/driver-nvram:__pkg__",
         "//crates/driver-rtc:__pkg__",
         "//crates/driver-wifi:__pkg__",
