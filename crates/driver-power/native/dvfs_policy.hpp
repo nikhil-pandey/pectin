@@ -129,7 +129,6 @@ void pectin_dvfs_tick(Schedule *, uint64_t now_ns, bool enabled, uint32_t sample
 void pectin_dvfs_summary(const Table *, Load *, const uint64_t times[kMaxLevels], const Readings *,
                          char text[kMaxLevels * 14], void (*log)(const Summary *, const char *) noexcept) noexcept;
 Startup pectin_dvfs_start(Table *, Options) noexcept;
-uint32_t pectin_dvfs_nearest(const Table *, uint64_t hz) noexcept;
 ArmReply pectin_dvfs_arm_reply(const Table *, uint32_t request, uint32_t actual, uint32_t previous,
                                uint64_t failures, uint32_t consecutive) noexcept;
 V3dCheck pectin_dvfs_check_v3d(uint32_t target, uint32_t current) noexcept;
@@ -141,9 +140,6 @@ uint32_t pectin_dvfs_evaluate(const Table *, Params, State *, uint32_t busiest, 
 uint32_t pectin_dvfs_format(const Table *, const uint64_t *times, char *buf, uint32_t cap) noexcept;
 }
 
-inline uint32_t index_of_rate(const Table &table, uint32_t hz) noexcept {
-    return pectin_dvfs_nearest(&table, hz);
-}
 inline uint32_t evaluate(const Table &table, Params params, State &state, uint32_t busiest, uint32_t cap) noexcept {
     return pectin_dvfs_evaluate(&table, params, &state, busiest, cap);
 }
@@ -156,17 +152,9 @@ inline uint32_t format_time_in_state(const Table &table, const uint64_t times[kM
 
 namespace pectin::cpu_report {
 
-struct OperatingPoint {
-    uint32_t hz, sram_mv;
-};
-static_assert(sizeof(OperatingPoint) == 8 && alignof(OperatingPoint) == 4 && offsetof(OperatingPoint, sram_mv) == 4);
-
-extern "C" bool pectin_dvfs_encode(const dvfs::Table *, OperatingPoint *) noexcept;
-inline bool encode(const dvfs::Table &rates, OperatingPoint (&points)[dvfs::kMaxLevels]) noexcept {
-    return pectin_dvfs_encode(&rates, points);
-}
-
-bool start(const dvfs::Table &rates, uint32_t current_hz) noexcept;
-void acknowledged(uint32_t hz) noexcept;
+extern "C" bool pectin_cpu_report_start(const dvfs::Table *, uint32_t current_hz,
+                                        const void *service_meta, const uint64_t *vtable,
+                                        uint32_t methods, uint32_t configure, uint32_t update) noexcept;
+extern "C" void pectin_cpu_report_acknowledged(uint32_t hz) noexcept;
 
 } // namespace pectin::cpu_report

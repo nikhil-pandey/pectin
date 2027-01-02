@@ -12,7 +12,8 @@ const PREFIX: usize = 2;
 /// # Safety
 /// Supply two prefix words followed by `count` readable 64-bit entries.
 /// The allocator must return null or fresh, disjoint, 8-byte aligned storage
-/// for the requested byte count that remains live throughout this boot.
+/// for the requested byte count. Retain it while installed and until the last
+/// access. Published tables remain live throughout this boot.
 pub unsafe fn duplicate(
     original: *const u64,
     count: u32,

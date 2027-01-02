@@ -119,14 +119,6 @@ pub unsafe extern "C" fn pectin_dvfs_start(table: &mut Table, options: Options) 
 }
 
 /// # Safety
-/// Lend a fully initialized, immutable table for this call.
-// SAFETY: The adapter supplies the governor's complete rate table.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_nearest(table: &Table, hz: u64) -> u32 {
-    table.nearest_index(hz)
-}
-
-/// # Safety
 /// Lend the complete, immutable rate table for this call.
 // SAFETY: Only the fixed table is borrowed. The native thread owns publication.
 #[unsafe(no_mangle)]
@@ -190,17 +182,6 @@ pub unsafe extern "C" fn pectin_dvfs_evaluate(
     cap: u32,
 ) -> u32 {
     table.evaluate(params, state, busiest, cap)
-}
-
-/// # Safety
-/// Supply an immutable initialized table and exclusive disjoint storage for 32 points.
-// SAFETY: The native CPU reporter passes its full local array before constructing OSData.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_dvfs_encode(
-    table: &Table,
-    points: &mut [MaybeUninit<OperatingPoint>; MAX_LEVELS],
-) -> bool {
-    table.encode(points)
 }
 
 /// # Safety

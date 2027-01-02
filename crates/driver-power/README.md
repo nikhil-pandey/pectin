@@ -9,6 +9,12 @@ The [governor](src/dvfs.rs) builds the frequency table, bounds the boot settings
 level from the firmware reading. The boot switch takes precedence over an unusable clock range or tick rate.
 An unavailable CPU count means one CPU. A zero rail sampling period keeps rail queries disabled.
 
+The [clock reporter](src/cpu_report.rs) retains the original per-boot table even if a later governor
+check reduces its operating range. It allocates the clock and IOService dispatch table together, using
+the generated slot count and two report indices from the mailbox caller. Only the attached clock service
+receives those methods. It publishes the reporter with release ordering after the legend and operating
+points succeed. An unsuccessful registration restores the original methods before releasing the service.
+
 After each ARM request, the governor counts failed acknowledgements separately from transitions. A nonzero
 reply updates the level even when the rate was too high. A missing reply leaves the level unchanged.
 The native thread publishes the acknowledged rate with a release store. Under the mailbox lock it checks

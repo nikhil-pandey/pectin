@@ -9,6 +9,7 @@ extern crate std;
 
 mod button;
 mod button_ffi;
+mod cpu_report;
 mod dvfs;
 mod dvfs_ffi;
 mod led;

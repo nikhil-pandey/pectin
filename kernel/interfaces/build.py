@@ -55,7 +55,6 @@ def empty_addon_slot() -> bytes:
 
 SOURCES = [
     "vc_mailbox.cpp",
-    "cpu_report.cpp",
     "hevc_engine.cpp",
     "hevc_service.cpp",
     "rtc_bcm2712.cpp",
@@ -315,11 +314,31 @@ GPU_IMPORTS = frozenset({
     "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
 })
-# The ACT worker owns its thread, sleep and heartbeat samples.
+# ACT worker and the CPU clock service from cpu_report.cpp.
 POWER_IMPORTS = frozenset({
     "kpi_IOCreateThread",
+    "kpi_IOFreeData",
+    "kpi_IOMallocData",
+    "kpi_IORegistryEntry_fromPath",
+    "kpi_IORegistryEntry_getPlane",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropObj",
+    "kpi_IOReportLegend_addReporterLegend",
+    "kpi_IOReporter_addChannel",
+    "kpi_IOReporter_configureReport",
+    "kpi_IOReporter_updateReport",
+    "kpi_IOService_alloc",
+    "kpi_IOService_attach",
+    "kpi_IOService_detach",
+    "kpi_IOService_init",
+    "kpi_IOService_registerService",
+    "kpi_IOService_start",
     "kpi_IOSimpleLockAlloc",
     "kpi_IOSleep",
+    "kpi_IOStateReporter_setChannelState",
+    "kpi_IOStateReporter_with",
+    "kpi_OSData_withBytes",
+    "kpi_OSObject_release",
     "kpi_kernel_sysctlbyname",
 })
 # Fan worker and GPU reporting imports from fan_rp1.cpp and v3d_service.cpp.

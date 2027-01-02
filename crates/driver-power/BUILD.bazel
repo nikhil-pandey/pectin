@@ -12,6 +12,7 @@ exports_files(
 POWER_SRCS = [
     "src/button.rs",
     "src/button_ffi.rs",
+    "src/cpu_report.rs",
     "src/dvfs.rs",
     "src/dvfs/reporting.rs",
     "src/dvfs_ffi.rs",
@@ -30,6 +31,7 @@ rust_static_library(
     visibility = ["//tests/drivers:__pkg__"],
     deps = [
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
         "//crates/platform-mailbox-channel",
@@ -48,6 +50,7 @@ rust_test(
     edition = "2024",
     deps = [
         "//crates/kernel-io-pages",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-bcm2712:aon",
         "//crates/platform-firmware",
         "//crates/platform-mailbox-channel:for_tests",

@@ -210,7 +210,7 @@ uint32_t clock_locked(uint32_t hz, uint32_t turbo = 0) noexcept {
     const auto tag = hz ? kTagSetClockRate : kTagGetClockRate;
     if (!property::pectin_mailbox_clock(call_property_locked, tag, Id, hz, turbo, &actual)) return 0;
     if constexpr (Id == kClkArm) {
-        if (hz) cpu_report::acknowledged(actual);
+        if (hz) cpu_report::pectin_cpu_report_acknowledged(actual);
     }
     return actual;
 }
@@ -1059,7 +1059,13 @@ void cpu_dvfs_start() noexcept {
         case dv::Status::NoRange: why = "firmware reported no ARM clock range"; break;
         case dv::Status::NoTicks: why = "kernel hz unavailable"; break;
     }
-    if (gd.enabled && !cpu_report::start(gd.table, cur))
+    static_assert(kpi::kSlotConfigureReport < kpi::kVtableSlotsIOService &&
+                  kpi::kSlotUpdateReport < kpi::kVtableSlotsIOService &&
+                  kpi::kSlotConfigureReport != kpi::kSlotUpdateReport);
+    static_assert(uint32_t(kIOReturnUnsupported) == 0xe00002c7 && kIOReturnSuccess == 0);
+    if (gd.enabled && !cpu_report::pectin_cpu_report_start(
+            &gd.table, cur, &kpi_gMetaClass_IOService, kpi_vtable_IOService, kpi::kVtableSlotsIOService,
+            kpi::kSlotConfigureReport, kpi::kSlotUpdateReport))
         klog("[pectin:clock] CPU residency reporting unavailable\n");
     set_state_text(gd.enabled ? "starting (boot clock for 60 s)" : "off");
     klog("[pectin:clock] ARM %u..%u MHz, %u CPUs, hz=%d: governor %s%s%s\n",
