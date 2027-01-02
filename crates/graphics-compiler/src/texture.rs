@@ -40,6 +40,27 @@ pub struct Sampler {
     lod_max: f32,
 }
 
+#[cfg(native_mfcs_test)]
+impl Sampler {
+    pub(crate) fn fixture(
+        min: bool,
+        mag: bool,
+        [addr_s, addr_t, addr_r]: [u8; 3],
+        normalized: bool,
+    ) -> Self {
+        Self {
+            valid: 1,
+            min_linear: min.into(),
+            mag_linear: mag.into(),
+            addr_s,
+            addr_t,
+            addr_r,
+            normalized: normalized.into(),
+            ..Self::default()
+        }
+    }
+}
+
 #[cfg(not(feature = "comparison"))]
 impl Sampler {
     pub(crate) fn pixel_copy(&self) -> bool {

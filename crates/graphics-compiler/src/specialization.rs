@@ -1,11 +1,15 @@
 //! Fragment shader variants for draws that repeatedly supply the same zeros and ones.
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 pub(crate) const MAX_FIELDS: usize = 128;
 pub(crate) type Fields = [Field; MAX_FIELDS];
 pub(crate) type Key = [u8; MAX_FIELDS / 4];
 
 #[repr(C)]
 #[derive(Clone, Copy, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 pub(crate) struct Field {
     offset: u16,
     buffer: u8,
@@ -13,6 +17,7 @@ pub(crate) struct Field {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Debug, PartialEq, Clone, Copy))]
 pub(crate) struct Wanted {
     values: Key,
     draws: u32,
@@ -212,6 +217,7 @@ impl Load {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq, Clone, Copy))]
 pub(crate) enum Step {
     Read = 0,
     Clone = 1,

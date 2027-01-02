@@ -1,289 +1,14 @@
 //! C exports for graphics/compiler/mfcs_render.h.
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 mod lifetime;
 mod translation;
 pub(crate) mod variants;
 
 use crate::render;
-
-#[cfg(feature = "comparison")]
-use crate::render::{
-    Blend, BlendMode, Color, Primitive, ShaderIo, VertexBinding, VertexFormat, VertexLayout,
-};
-
-// SAFETY: Unique value-only implementation of pectin_render_vertex_format.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_vertex_format(metal: u8) -> VertexFormat {
-    render::vertex_format(metal)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_binding.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_binding(
-    previous: VertexBinding,
-    buffer: u8,
-    layout: VertexLayout,
-    dynamic_stride: u32,
-) -> VertexBinding {
-    previous.bind(buffer, layout, dynamic_stride)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_samples.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_samples(count: u32, coverage: bool, mask: bool) -> render::Samples {
-    render::samples(count, coverage, mask)
-}
-
-/// # Safety
-/// The eight initialized pipeline colors stay readable and immutable during
-/// this call. The native format query accepts every mapped render format.
-// SAFETY: Unique implementation of the private mfcs_render.h export.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_render_colors(
-    colors: *const [Color; 8],
-    fragment: bool,
-    msaa: bool,
-    alpha_to_one: bool,
-    blends: extern "C" fn(u32) -> bool,
-) -> render::ColorPlan {
-    // SAFETY: mfrp_pipeline_create borrows the descriptor for the whole call.
-    let colors = unsafe { &*colors };
-    render::color_plan(colors, fragment, msaa, alpha_to_one, |f| blends(f))
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_blend_mode.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_blend_mode(
-    color: Color,
-    format: u32,
-    index: u8,
-    msaa: bool,
-    alpha_to_one: bool,
-    blendable: bool,
-) -> BlendMode {
-    color.mode(format, index, msaa, alpha_to_one, blendable)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_shader_blend.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_shader_blend(color: Color) -> Blend {
-    color.shader()
-}
-
-// SAFETY: Unique value-only implementation of the existing native blend-factor helper.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn rp_target_blend_factor(format: u32, factor: u8) -> u8 {
-    render::target_factor(format, factor)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_predict.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_predict(io: ShaderIo, topology: u8) -> Primitive {
-    io.predict(topology)
-}
-
-// SAFETY: Unique value-only implementation of pectin_render_primitive.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_primitive(
-    io: ShaderIo,
-    metal: u8,
-    vertex_only: bool,
-    fill: u8,
-    flip: bool,
-    restart: u8,
-) -> Primitive {
-    io.primitive(metal, vertex_only, fill, flip, restart)
-}
-
-// SAFETY: Sole value-only implementation of pectin_render_stencil_draws.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_render_stencil_draws(
-    front: u8,
-    back: u8,
-    depth_write: bool,
-) -> render::StencilDraws {
-    render::stencil_draws(front, back, depth_write)
-}
-
-/// # Safety
-/// The caller must keep the uploaded buffers and context live during the call.
-/// The callback must accept indices below n and return initialized coordinates
-/// (w = 0 on failure) without unwinding or retaining the context.
-// SAFETY: Unique export matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_coverage(
-    matrix: render::Transform,
-    width: u32,
-    height: u32,
-    n: u32,
-    strip: bool,
-    context: *const core::ffi::c_void,
-    read: unsafe extern "C" fn(*const core::ffi::c_void, u32) -> render::Position,
-) -> render::Coverage {
-    render::coverage(matrix, width, height, n, strip, |i| {
-        // SAFETY: For i < n the stack context and retained uploads are live until read returns.
-        unsafe { read(context, i) }
-    })
-    .unwrap_or(render::Coverage {
-        rects: [[0; 4]; 64],
-        count: 0,
-    })
-}
-
-#[cfg(feature = "comparison")]
-use crate::specialization::{self, Fields, Key, MAX_FIELDS, Wanted};
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Pass an initialized 128-field array and a separate initialized count.
-/// The translator must have exclusive access to both until return.
-// SAFETY: The sole translator owns the zero-initialized pipeline arrays and count until publication.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_record(
-    fields: &mut Fields,
-    count: &mut u32,
-    buffer: u64,
-    base: u64,
-    bytes: u32,
-    components: u8,
-) {
-    specialization::record(fields, count, buffer, base, bytes, components)
-}
-
-/// # Safety
-/// Keep all 128 fields and the 32-byte key initialized, live and immutable until return.
-// SAFETY: Published fields and the compile key remain immutable during the call.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_known(
-    fields: &Fields,
-    count: u32,
-    key: &Key,
-    buffer: u64,
-    offset: u64,
-    bytes: u32,
-) -> u8 {
-    specialization::known(fields, count, key, buffer, offset, bytes)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend all 64 initialized configuration bytes and exclusive, disjoint
-/// storage for 16 eight-byte Mesa constants. Only read the output on success.
-// SAFETY: Sole implementation of pectin_fragment_config in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fragment_config(
-    load: specialization::Load,
-    config: &specialization::Config,
-    size: u8,
-    out: &mut MaybeUninit<specialization::Constants>,
-) -> bool {
-    let Some(constants) = load.config(config, size) else {
-        return false;
-    };
-    out.write(constants);
-    true
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Keep the initialized fields and key immutable and lend exclusive,
-/// disjoint storage for 16 lane tags. Only read the output on success.
-// SAFETY: Sole implementation of pectin_fragment_values in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fragment_values(
-    load: specialization::Load,
-    fields: &Fields,
-    count: u32,
-    key: &Key,
-    out: &mut MaybeUninit<specialization::Values>,
-) -> bool {
-    let Some(values) = load.values(fields, count, key) else {
-        return false;
-    };
-    out.write(values);
-    true
-}
-
-#[cfg(feature = "comparison")]
-type FragmentOp = unsafe extern "C" fn(*mut c_void, specialization::Step) -> bool;
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The callback must synchronously perform clone and folding steps on the
-/// caller's private shader, without retaining the context or unwinding.
-// SAFETY: Sole implementation of pectin_fragment_fields in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fragment_fields(
-    instructions: u32,
-    threshold: u32,
-    context: *mut c_void,
-    apply: FragmentOp,
-) -> bool {
-    // SAFETY: rp_find_fields keeps its translation context live until return.
-    specialization::find_fields(instructions, threshold, |step| unsafe {
-        apply(context, step)
-    })
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the initialized immutable key. The callback must perform each step
-/// synchronously on the caller's private shader without retaining the context
-/// or unwinding. It may only read the key.
-// SAFETY: Sole implementation of pectin_fragment_shader in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_fragment_shader(
-    cacheable: bool,
-    size: u8,
-    key: &Key,
-    context: *mut c_void,
-    apply: FragmentOp,
-) {
-    // SAFETY: The render comparison retains its private context and immutable key.
-    specialization::fragment(cacheable, size, key, |step| unsafe { apply(context, step) })
-}
-
-/// # Safety
-/// Keep the 128 fields and 128 words initialized and immutable. Provide exclusive
-/// access to a separate initialized 32-byte key until return.
-// SAFETY: The draw owns the key separately from the initialized scratch words and published fields.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_pack(
-    fields: &Fields,
-    count: u32,
-    words: &[u32; MAX_FIELDS],
-    key: &mut Key,
-) -> bool {
-    specialization::pack(fields, count, key, |i, _| Some(words[i]))
-}
-
-/// # Safety
-/// Hold the pipeline lock for exclusive access to the eight initialized entries
-/// and separate version count. Keep the disjoint 32-byte key initialized and immutable.
-// SAFETY: The pipeline lock protects the version count and history. The draw owns the key.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_want(
-    wanted: &mut [Wanted; 8],
-    versions: &mut u32,
-    key: &Key,
-) -> bool {
-    specialization::want(wanted, versions, key)
-}
 
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
@@ -361,49 +86,15 @@ impl Descriptor {
 }
 
 /// # Safety
-/// Only the translator may update stage and attribute fields until publication.
-/// Other threads may hold the pipeline or wait on its condition. Lend a live, aligned, immutable
-/// descriptor with fetched color formats and, when there are vertex inputs, the
-/// descriptor flag. Initialize each selected format, its buffer when supported,
-/// the step of each valid buffer and the offset of each accepted attribute.
-/// Callbacks must run synchronously without unwinding or retaining pointers.
-/// The queries inspect the live stage records and shader. The writer must
-/// append to the pipeline's initially empty 16-entry attribute arrays.
-// SAFETY: Sole implementation of pectin_render_inputs in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_inputs(
-    inputs: render::ShaderInputs,
-    d: *const Descriptor,
-    pipeline: *mut c_void,
-    indirect: unsafe extern "C" fn(*const c_void) -> bool,
-    float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
-    append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
-) -> render::InputStatus {
-    // SAFETY: The fixture supplies its own attribute sink and shader queries.
-    unsafe {
-        render_inputs(
-            inputs,
-            d,
-            pipeline,
-            || indirect(pipeline),
-            float_input,
-            append,
-        )
-    }
-}
-
-/// # Safety
 /// Retain the immutable descriptor and both live stages until return.
 /// Initialize selected attributes, layouts and color formats and append
 /// accepted attributes to the exclusive, empty 16-entry native arrays.
 unsafe fn render_inputs(
     inputs: render::ShaderInputs,
     d: *const Descriptor,
-    pipeline: *mut c_void,
     indirect: impl FnOnce() -> bool,
-    float_input: unsafe extern "C" fn(*const c_void, u8) -> bool,
-    append: unsafe extern "C" fn(*mut c_void, *const Descriptor, u8, u8, u8),
+    float_input: impl Fn(u8) -> bool,
+    append: impl FnMut(u8, u8, u8),
 ) -> render::InputStatus {
     if let Err(status) = inputs.validate(
         indirect,
@@ -421,10 +112,8 @@ unsafe fn render_inputs(
         |i| unsafe { (*d).state.attr[i].buffer },
         // SAFETY: The selected buffer has been checked against the 31-slot limit.
         |slot| unsafe { (*d).state.layout[slot].step_function },
-        // SAFETY: The shader is live and the selected location is below 16.
-        |i| unsafe { float_input(pipeline, i) },
-        // SAFETY: Each validated location appends once, at most 16 entries.
-        |i, kind, components| unsafe { append(pipeline, d, i, kind, components) },
+        float_input,
+        append,
     )
 }
 
@@ -439,18 +128,6 @@ const _: () = {
     assert!(size_of::<OwnedKey>() == 24 && align_of::<OwnedKey>() == 8);
     assert!(offset_of!(OwnedKey, len) == 8 && offset_of!(OwnedKey, capacity) == 16);
 };
-
-/// # Safety
-/// Keep the descriptor and any non-null constant tables and NUL-terminated
-/// names live and immutable until return. Transfer the result back to
-/// pectin_release_key exactly once when all readers have finished.
-// SAFETY: The only implementation of pectin_render_share_key in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_share_key(d: &Descriptor, disk: bool) -> OwnedKey {
-    // SAFETY: The native disk cache or comparison fixture retains the descriptor.
-    unsafe { share_key(d, disk) }
-}
 
 /// # Safety
 /// Lend live, immutable constants and terminated names for both stages.
@@ -499,7 +176,7 @@ unsafe fn deferred_names(d: &Descriptor, names: &mut templates::Names) -> bool {
 
 impl OwnedKey {
     /// # Safety
-    /// Lend a live successful serialization from pectin_render_share_key
+    /// Lend a live successful serialization from share_key
     /// with initialized mask-selected rows, immutable for this borrow.
     unsafe fn as_bytes(&self) -> &[u8] {
         // SAFETY: Serialization omits padding and every unselected row.
@@ -565,17 +242,6 @@ unsafe fn share_deferred(
 }
 
 /// # Safety
-/// Supply a zeroed record or the original, uniquely owned allocation from
-/// pectin_render_share_key. Its bytes, length and capacity must be unchanged.
-// SAFETY: Unique destructor for the private key record in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_release_key(key: OwnedKey) {
-    // SAFETY: The native caller transfers its uniquely owned Rust allocation.
-    unsafe { release_key(key) };
-}
-
-/// # Safety
 /// Transfer one unchanged key after its final reader, or a zeroed record.
 unsafe fn release_key(key: OwnedKey) {
     if !key.bytes.is_null() {
@@ -631,12 +297,6 @@ extern "C" fn pectin_render_can_join(
 }
 
 use crate::render::templates;
-#[cfg(feature = "comparison")]
-use crate::render::templates::Header;
-
-#[cfg(feature = "comparison")]
-type TemplateOp = unsafe extern "C" fn(*mut c_void, templates::Step) -> bool;
-
 impl Descriptor {
     fn stages(&self) -> templates::Stages {
         templates::Stages {
@@ -678,58 +338,4 @@ unsafe fn fixed_position(
     if let Some(matches) = result {
         *fixed = matches;
     }
-}
-
-/// # Safety
-/// Keep the validated header, payload and empty pipeline live through each
-/// synchronous Mesa operation. Reset can run after either partial operation.
-// SAFETY: Sole implementation of pectin_restore_templates in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_restore_templates(
-    header: Header,
-    payload: usize,
-    vertex: i32,
-    fragment: i32,
-    context: *mut c_void,
-    apply: TemplateOp,
-) -> bool {
-    // SAFETY: Native code owns both shaders and all backing storage.
-    header.restore(payload, vertex, fragment, |step| unsafe {
-        apply(context, step)
-    })
-}
-
-/// # Safety
-/// Supply the live pair of translated shaders exclusively through the
-/// synchronous callback. It must not unwind or retain the stack context.
-// SAFETY: Sole implementation of pectin_finish_templates in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_finish_templates(
-    hit: bool,
-    cacheable: bool,
-    context: *mut c_void,
-    apply: TemplateOp,
-) -> bool {
-    // SAFETY: Each shader is consumed at most once during the call.
-    templates::finish(hit, cacheable, |step| unsafe { apply(context, step) })
-}
-
-/// # Safety
-/// Lend aligned, writable storage for one cache header.
-// SAFETY: Sole implementation of pectin_template_header in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_template_header(
-    vertex: usize,
-    fragment: usize,
-    varyings: u32,
-    out: &mut MaybeUninit<Header>,
-) -> bool {
-    let Some(header) = Header::store(vertex, fragment, varyings) else {
-        return false;
-    };
-    out.write(header);
-    true
 }

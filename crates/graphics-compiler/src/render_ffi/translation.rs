@@ -313,10 +313,9 @@ impl Context {
                     let status = render_inputs(
                         inputs.stages.with_samples(inputs.samples),
                         d,
-                        self.pipeline,
                         || inputs.arguments != [0, 0] || inputs.addresses.contains(&true),
-                        ops.float_input,
-                        ops.append,
+                        |i| (ops.float_input)(self.pipeline, i),
+                        |i, kind, components| (ops.append)(self.pipeline, d, i, kind, components),
                     );
                     self.report_inputs(d, inputs.name, status)
                 }

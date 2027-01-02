@@ -143,6 +143,9 @@ The [blit workload](src/mfcs_test/blit.rs) checks 126 fill ranges and 206 copy l
 around the destination. The [embedded modules](src/mfcs_test/embedded.rs) read the plug-in's generated
 AIR headers at compile time. The [linked and quad cases](src/mfcs_test/linked.rs) check the missing
 function diagnostic, exact floating-point output, lane order and both shuffle axes.
+The [mip workload](src/mfcs_test/mip.rs) dispatches one level at a time, with an exact sampler on the
+2D kernel. It compares all channels and planes using the original per-format tolerances. The 2D cases
+retain their buffers until exit and can dump pitched output rows under `MFCS_DUMP_DIR`.
 
 [Compute properties](src/compiler/pipeline.rs) preserve the separate C and Metal limits. The C API reports
 256 threads for a null pipeline. Metal's built-in kernels instead allow 1024 threads with execution width 32
@@ -170,6 +173,15 @@ uses scratch without reading a client handle. Missing read slots share the first
 temporary `useResource` arrays stay live through the last slice and shadow release. Even a partial
 allocation follows the same cleanup order. The timing estimate uses a fused multiply-add on ARM64 and
 separate operations on Intel to match the native slice schedule.
+
+The [render workload](src/render/parity.rs) in `:compiler_test` preserves the
+[original inputs](https://github.com/nikhil-pandey/pectin/blob/6fd38cb8/tests/graphics/render/parity.c) and
+[independent calculations](https://github.com/nikhil-pandey/pectin/blob/6fd38cb8/tests/graphics/render/reference.inc).
+The [scheduler](src/schedule/parity.rs) checks compiler callbacks, queue ownership and failure order. The
+[key comparison](src/render_ffi/parity.rs) checks bytes and capacities for 512 local and disk key pairs.
+The [raster comparison](src/render/raster/parity.rs) compares complete zeroed draw records after applying the
+selected state. The [native Mesa fixture](../../tests/graphics/device_mesa.c) checks the draw offsets and
+the blend factor and operation numbers used by the [color comparison](src/render/parity/colors.rs).
 
 [Render creation](src/render_ffi/lifetime.rs) rejects an unavailable backend before borrowing the descriptor.
 With rasterization disabled, the [stage planner](src/render/templates.rs) removes the fragment stage from a
@@ -421,13 +433,11 @@ The recording pass retains its wrapper chunks through these waits. A chunk prese
 duplicate handles. Each required storage wait precedes its writer wait. A failed writer wait stops submission.
 Accepted asynchronous jobs publish writes to the backend's existing writer table, skipping only proven shared reads.
 
-Run `bazel test //crates/graphics-compiler:tests` for the host checks. The test-only `:comparison` archive exposes
-individual reference, queue and rendering decisions and synthetic geometry for the C comparisons. The offline
+Run `bazel test //crates/graphics-compiler:tests` for the host checks. The offline
 `:mip_cache`, `:depth_stencil` and `:open_passes` archives use the compiler's private storage through the
 native adapter. The [mip-cache cases](https://github.com/nikhil-pandey/pectin/blob/c908691f/tests/graphics/test_mip_cache.c)
 check packed sampling order, all 28 ASTC formats and ten ETC2 and EAC formats against independent data.
-The pass and render comparisons retain the individual capacity, binding, sampler, blend, scheduling and coverage
-queries. The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
+The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a variant by key. The separate
 `:config_test` archive also probes prediction, configuration bytes and fragment specialization. All three
 call the Rust variant selector directly with the native compiler's operation table. The grid, address-space

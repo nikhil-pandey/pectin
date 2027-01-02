@@ -29,9 +29,6 @@ struct pectin_pipeline_refs {
    uint32_t total, creators;
    bool destroyed;
 };
-/* The render comparison fixture also exercises individual transitions. */
-enum { RP_REF_CREATE = 0, RP_REF_SHARE = 1, RP_REF_QUEUE = 2, RP_REF_CLOSE = 3, RP_REF_RELEASE = 4 };
-struct pectin_pipeline_refs pectin_pipeline_refs(struct pectin_pipeline_refs refs, uint8_t event);
 _Static_assert(sizeof(struct pectin_pipeline_refs) == 12 && _Alignof(struct pectin_pipeline_refs) == 4 &&
                offsetof(struct pectin_pipeline_refs, total) == 0 && offsetof(struct pectin_pipeline_refs, creators) == 4 &&
                offsetof(struct pectin_pipeline_refs, destroyed) == 8, "pipeline references");
@@ -76,25 +73,7 @@ _Static_assert(sizeof(struct pectin_compile_stats) == 56 && _Alignof(struct pect
                offsetof(struct pectin_compile_stats, fs) == 40 && offsetof(struct pectin_compile_stats, spill) == 44 &&
                offsetof(struct pectin_compile_stats, units) == 48, "variant statistics");
 
-/* After joining both workers, consume each remaining compiler resource once. */
-enum {
-   RP_VS_INPUTS_MATCH = 0, RP_VS_DROP_VERTEX = 1, RP_VS_REPORT_MISMATCH = 2, RP_VS_DROP_COORDINATE = 3,
-   RP_VS_FREE_SOURCE = 4, RP_VS_DROP_PIPELINE = 5, RP_VS_FIND_LENDER = 6, RP_VS_START_TIMER = 7,
-   RP_VS_BORROW = 8, RP_VS_FINISH = 9, RP_VS_COMPILE = 10,
-};
-enum { RP_VS_FAILED = 0, RP_VS_BORROWED = 1, RP_VS_PARALLEL = 2, RP_VS_SERIAL = 3 };
-uint8_t pectin_finish_vertex(bool started, bool vertex, bool fragment, bool coordinate,
-                             void *context, bool (*perform)(void *, uint8_t));
-
 enum { RP_V_MISSING = 3 };
-enum { RP_POLL, RP_DRAW, RP_PREDICT, RP_WORKER, RP_CANCEL, RP_ENQUEUE };
-enum { RP_READY, RP_FAILED, RP_WAIT, RP_RUN, RP_QUEUE, RP_IGNORE, RP_RESET, RP_RELEASE, RP_FORGET, RP_CREATE };
-
-_Static_assert(RP_POLL == 0 && RP_DRAW == 1 && RP_PREDICT == 2 && RP_WORKER == 3 &&
-               RP_CANCEL == 4 && RP_ENQUEUE == 5, "schedule requests");
-_Static_assert(RP_READY == 0 && RP_FAILED == 1 && RP_WAIT == 2 && RP_RUN == 3 && RP_QUEUE == 4 &&
-               RP_IGNORE == 5 && RP_RESET == 6 && RP_RELEASE == 7 && RP_FORGET == 8 && RP_CREATE == 9,
-               "schedule actions");
 _Static_assert(sizeof(struct rp_job) == 24 && _Alignof(struct rp_job) == 8 &&
                offsetof(struct rp_job, next) == 0 && offsetof(struct rp_job, p) == 8 &&
                offsetof(struct rp_job, v) == 16, "rp_job");
@@ -105,9 +84,6 @@ _Static_assert(RP_X_DONE == 0 && RP_X_PENDING == 1 && RP_X_QUEUED == 2 && RP_X_R
                "translation states");
 _Static_assert(RP_V_QUEUED == 0 && RP_V_COMPILING == 1 && RP_V_DONE == 2 && RP_V_MISSING == 3, "variant states");
 
-/* The render comparison checks scheduling decisions separately. */
-uint8_t pectin_translation_action(uint8_t state, uint8_t request, bool destroyed);
-uint8_t pectin_variant_action(uint8_t state, uint8_t request, bool ok, bool destroyed);
 /* Under the queue or pipeline lock, respectively. The variant cursor
  * returns RP_V_MISSING at the end. The status output is optional. */
 uint32_t pectin_compile_pending(const struct pectin_compile_queue *);
@@ -115,46 +91,13 @@ uint32_t pectin_pipeline_status(uint8_t state, const void *cursor, uint8_t (*nex
 bool pectin_render_writes_memory(bool vertex_read_only, bool fragment_read_only);
 bool pectin_render_can_join(bool fixed, bool vertex_read_only, bool fragment_read_only,
                             uint32_t vertex, uint32_t fragment);
-uint32_t pectin_compile_threads(int setting, uint32_t configured, int (*active)(void));
 
-/* Each callback completes synchronously and keeps its context private to the
- * calling thread. The caller retains the pipeline across waits and compiles.
- * Advance handles RP_WAIT or RP_RUN, returning the new state under the lock. */
-bool pectin_ensure_translated(uint8_t state, void *context, uint8_t (*advance)(void *, uint8_t));
-
-enum {
-   RP_TRANSLATE = 0, RP_DISCARD_TEMPLATES = 1, RP_FIND_FIELDS = 2,
-   RP_PUBLISH_FAILURE = 3, RP_PUBLISH_SUCCESS = 4, RP_PREDICT_KEY = 5, RP_COMPILE_PREDICTION = 6,
-};
-void pectin_run_translation(bool configured, void *context, bool (*perform)(void *, uint8_t));
-
-/* Enter with the pipeline locked and leave it unlocked. The return value
- * reports whether a draw acquired a successfully compiled variant. */
-enum {
-   RP_CREATE_VARIANT = 0, RP_TAKE_VARIANT = 1, RP_RELEASE_VARIANT = 2,
-   RP_BEGIN_WAIT = 3, RP_WAIT_VARIANT = 4, RP_END_WAIT = 5, RP_UNLOCK_PIPELINE = 6,
-   RP_COMPILE_VARIANT = 7, RP_RELOCK_PIPELINE = 8, RP_CHECK_VARIANT = 9, RP_VARIANT_OOM = 10,
-};
-bool pectin_schedule_variant(uint8_t state, uint8_t request, bool destroyed, void *context,
-                             bool (*perform)(void *, uint8_t));
-
-enum { RP_QUEUE_TRANSLATION = 0, RP_STILL_MISSING = 1, RP_QUEUE_VARIANT = 2, RP_NO_WORKERS = 3 };
 struct rp_key;
 struct pectin_lifetime_ops;
 struct pectin_pipeline_jobs;
-/* The render comparison supplies synthetic queue callbacks. */
-int pectin_draw_ready(uint8_t translation, void *context, uint8_t (*lookup)(void *),
-                      bool (*perform)(void *, uint8_t));
 uint32_t pectin_cancel_background(const struct pectin_lifetime_ops *ops);
 void pectin_pipeline_release(const struct pectin_lifetime_ops *ops, struct mfrp_pipeline *pipeline,
                              bool shared);
-
-/* Standalone queue checks in the render comparison archive. */
-#ifdef PECTIN_COMPILER_COMPARISON
-void pectin_compile_push(struct pectin_compile_queue *, struct rp_job *);
-struct rp_job *pectin_compile_pop(struct pectin_compile_queue *);
-struct rp_job *pectin_compile_drain(struct pectin_compile_queue *);
-#endif
 
 /* What is known of a value that a fragment function reads from a buffer. */
 enum rp_value { RP_ANY, RP_ZERO, RP_ONE_FLOAT, RP_ONE_INT };
@@ -176,18 +119,6 @@ _Static_assert(sizeof(struct rp_field) == 4 && _Alignof(struct rp_field) == 2 &&
 _Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4 &&
                offsetof(struct rp_wanted, values) == 0 && offsetof(struct rp_wanted, draws) == 32, "rp_wanted");
 
-/* Pass complete, initialized arrays. Only the translator records fields. Hold the pipeline lock for want. */
-#ifdef PECTIN_COMPILER_COMPARISON
-void pectin_render_record(struct rp_field fields[RP_MAX_FIELDS], uint32_t *count, uint64_t buffer,
-                          uint64_t base, uint32_t bytes, uint8_t components);
-uint8_t pectin_render_known(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
-                            const uint8_t key[RP_MAX_FIELDS / 4], uint64_t buffer, uint64_t offset, uint32_t bytes);
-/* Comparison probes for the packing and demand policies. */
-bool pectin_render_pack(const struct rp_field fields[RP_MAX_FIELDS], uint32_t count,
-                        const uint32_t words[RP_MAX_FIELDS], uint8_t key[RP_MAX_FIELDS / 4]);
-bool pectin_render_want(struct rp_wanted wanted[8], uint32_t *versions, const uint8_t key[RP_MAX_FIELDS / 4]);
-#endif
-
 /* Constant UBO addresses extracted from the current Mesa instruction. */
 struct pectin_fragment_load {
    uint64_t buffer, offset;
@@ -200,15 +131,6 @@ _Static_assert(sizeof(struct pectin_fragment_load) == 24 && _Alignof(struct pect
 _Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
                "fragment specialization");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Supply separate output storage for 16 eight-byte constants or 16 value tags.
- * On false the instruction and the output stay untouched. */
-bool pectin_fragment_config(struct pectin_fragment_load, const uint8_t config[MFRP_MAX_CONFIG],
-                            uint8_t size, void *constants);
-bool pectin_fragment_values(struct pectin_fragment_load, const struct rp_field fields[RP_MAX_FIELDS],
-                            uint32_t count, const uint8_t key[RP_MAX_FIELDS / 4], uint8_t values[16]);
-#endif
-
 /* The caller owns the private shader and executes each step synchronously.
  * Read reports a cache hit, pack reports success and NIR passes report progress. */
 enum {
@@ -216,11 +138,6 @@ enum {
    RP_FS_DEAD_CF = 5, RP_FS_REMOVE_PHIS = 6, RP_FS_COPY_PROP = 7, RP_FS_DCE = 8, RP_FS_ALGEBRAIC = 9,
    RP_FS_CSE = 10, RP_FS_PACK = 11, RP_FS_STORE = 12, RP_FS_FINISH = 13,
 };
-#ifdef PECTIN_COMPILER_COMPARISON
-bool pectin_fragment_fields(uint32_t instructions, uint32_t threshold, void *context, bool (*apply)(void *, uint8_t));
-void pectin_fragment_shader(bool cacheable, uint8_t size, const uint8_t key[RP_MAX_FIELDS / 4],
-                            void *context, bool (*apply)(void *, uint8_t));
-#endif
 
 /* Serialized stage sizes precede the two native mf_air_info records.
  * Payload size excludes this header and both records. */
@@ -232,27 +149,8 @@ _Static_assert(sizeof(struct pectin_template_header) == 16 && _Alignof(struct pe
                offsetof(struct pectin_template_header, fs_size) == 4 &&
                offsetof(struct pectin_template_header, varying_count) == 8 &&
                offsetof(struct pectin_template_header, reserved) == 12, "template header");
-enum {
-   RP_TEMPLATE_COPY = 0, RP_TEMPLATE_CLONE = 1, RP_TEMPLATE_RESET = 2, RP_TEMPLATE_RELEASE = 3,
-   RP_TEMPLATE_PACK_VS = 4, RP_TEMPLATE_PACK_FS = 5, RP_TEMPLATE_STORE = 6,
-   RP_TEMPLATE_DISK_KEY = 7, RP_TEMPLATE_READ = 8, RP_TEMPLATE_HIT = 9,
-   RP_TEMPLATE_LOCK = 10, RP_TEMPLATE_VERTEX = 11, RP_TEMPLATE_FRAGMENT = 12, RP_TEMPLATE_NULL_FRAGMENT = 13,
-   RP_TEMPLATE_UNLOCK = 14, RP_TEMPLATE_STAGES_READY = 15, RP_TEMPLATE_VALIDATE = 16,
-   RP_TEMPLATE_VALIDATE_VERTEX_ONLY = 17, RP_TEMPLATE_INSPECT = 18, RP_TEMPLATE_PACK_FAILED = 19,
-};
-bool pectin_restore_templates(struct pectin_template_header header, size_t payload, int vertex, int fragment,
-                              void *context, bool (*apply)(void *, uint8_t));
-bool pectin_finish_templates(bool hit, bool cacheable, void *context, bool (*apply)(void *, uint8_t));
-bool pectin_template_header(size_t vertex, size_t fragment, uint32_t varyings, struct pectin_template_header *out);
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Supply a disjoint AIR table and four or sixteen initialized bytes per
- * selected word or raw row. An empty mask leaves the output untouched. */
-bool pectin_pack_constants(const uint64_t set[2], const void *values, bool raw, struct mf_air_constants *out);
-#endif
-
-/* The registry owns a read-only Rust allocation. Only the comparison
- * fixture requests and releases individual keys directly. */
+/* The registry owns a read-only Rust allocation. */
 struct pectin_pipeline_key {
    const uint8_t *b;
    size_t n, cap;
@@ -260,8 +158,6 @@ struct pectin_pipeline_key {
 _Static_assert(sizeof(struct pectin_pipeline_key) == 24 && _Alignof(struct pectin_pipeline_key) == 8 &&
                offsetof(struct pectin_pipeline_key, n) == 8 && offsetof(struct pectin_pipeline_key, cap) == 16,
                "pipeline key allocation");
-struct pectin_pipeline_key pectin_render_share_key(const struct mfrp_pipeline_desc *d, bool disk);
-void pectin_release_key(struct pectin_pipeline_key key);
 
 /* Compiler operations run synchronously. Queue lock protects the queue
  * and thread count through worker assignment. New workers acquire it
@@ -404,48 +300,14 @@ _Static_assert(sizeof(struct mfrp_pipeline_desc) == 720 && _Alignof(struct mfrp_
                offsetof(struct mfrp_pipeline_desc, topology_class) == 713 &&
                offsetof(struct mfrp_pipeline_desc, defer_translation) == 714, "mfrp_pipeline_desc");
 
-struct pectin_position { float v[4]; };
-struct pectin_transform { float m[16]; };
-struct pectin_coverage {
-   struct mf_rect rects[64];
-   uint32_t count; /* zero if the draw cannot be bounded */
-};
-
-/* Synthetic geometry source for the render comparison. */
-struct pectin_coverage pectin_render_coverage(struct pectin_transform matrix, uint32_t width, uint32_t height,
-                                             uint32_t n, bool strip, const void *context,
-                                             struct pectin_position (*read)(const void *, uint32_t));
-
-_Static_assert(sizeof(struct pectin_position) == 16 && _Alignof(struct pectin_position) == 4 &&
-               sizeof(struct pectin_transform) == 64 && _Alignof(struct pectin_transform) == 4,
-               "position and transform");
 _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12,
                "mf_rect");
-_Static_assert(sizeof(struct pectin_coverage) == 1028 && _Alignof(struct pectin_coverage) == 4 &&
-               offsetof(struct pectin_coverage, rects) == 0 && offsetof(struct pectin_coverage, count) == 1024,
-               "pectin_coverage");
 
 struct pectin_shader_inputs {
    uint32_t vertex_inputs, fetch, outputs;
    bool vertex, fragment, deferred, alpha_to_coverage, alpha_to_one, msaa;
-};
-
-enum {
-   PECTIN_INPUT_READY,
-   PECTIN_INPUT_WRONG_STAGES,
-   PECTIN_INPUT_INDIRECT_RESOURCES,
-   PECTIN_INPUT_MISSING_COLOR,
-   PECTIN_INPUT_ALPHA_OUTPUTS,
-   PECTIN_INPUT_MULTISAMPLE_FETCH,
-   PECTIN_INPUT_MISSING_DESCRIPTOR,
-   PECTIN_INPUT_UNSUPPORTED_FORMAT,
-   PECTIN_INPUT_CONSTANT_STEP,
-};
-
-struct pectin_input_status {
-   uint8_t error, index;
 };
 
 _Static_assert(sizeof(struct pectin_shader_inputs) == 20 && _Alignof(struct pectin_shader_inputs) == 4 &&
@@ -456,30 +318,6 @@ _Static_assert(sizeof(struct pectin_shader_inputs) == 20 && _Alignof(struct pect
                offsetof(struct pectin_shader_inputs, alpha_to_coverage) == 15 &&
                offsetof(struct pectin_shader_inputs, alpha_to_one) == 16 && offsetof(struct pectin_shader_inputs, msaa) == 17,
                "pectin_shader_inputs");
-_Static_assert(sizeof(struct pectin_input_status) == 2 && _Alignof(struct pectin_input_status) == 1 &&
-               offsetof(struct pectin_input_status, error) == 0 && offsetof(struct pectin_input_status, index) == 1,
-               "pectin_input_status");
-
-/* The translator has exclusive access to stage and attribute fields until publication.
- * Query only active inputs and append accepted attributes in location order, stopping
- * at the first diagnostic. Other threads may retain a deferred pipeline. */
-struct pectin_input_status pectin_render_inputs(
-   struct pectin_shader_inputs, const struct mfrp_pipeline_desc *, struct mfrp_pipeline *,
-   bool (*indirect)(const struct mfrp_pipeline *), bool (*float_input)(const struct mfrp_pipeline *, uint8_t),
-   void (*append)(struct mfrp_pipeline *, const struct mfrp_pipeline_desc *, uint8_t, uint8_t, uint8_t));
-
-struct pectin_vertex_format {
-   uint8_t kind, scaled, components;   /* zero components for unsupported formats */
-};
-
-struct pectin_vertex_binding {
-   uint32_t stride, divisor;
-   uint8_t buffers[5];   /* start each draw with all five entries zero */
-   uint8_t slot;         /* UINT8_MAX if full */
-   bool fresh;
-};
-
-enum { RP_VERTEX_READY, RP_VERTEX_FULL, RP_VERTEX_UNBOUND, RP_VERTEX_UPLOAD_FAILED };
 struct pectin_vertex_slots {
    uint32_t divisors[MFRP_MAX_ATTRS];
    uint8_t slots[MFRP_MAX_ATTRS];
@@ -489,30 +327,15 @@ _Static_assert(sizeof(struct pectin_vertex_slots) == 84 && _Alignof(struct pecti
                offsetof(struct pectin_vertex_slots, divisors) == 0 && offsetof(struct pectin_vertex_slots, slots) == 64 &&
                offsetof(struct pectin_vertex_slots, count) == 80 && offsetof(struct pectin_vertex_slots, status) == 81 &&
                offsetof(struct pectin_vertex_slots, buffer) == 82, "pectin_vertex_slots");
-/* Comparison only. Bind each new slot synchronously before visiting
- * the next attribute. Only selected layouts and buffers need to be initialized. */
-struct pectin_vertex_slots pectin_bind_vertices(uint32_t count, const uint8_t indices[MFRP_MAX_ATTRS],
-                                                const struct mfrp_vertex_layout layouts[MFCS_MAX_BUFFERS],
-                                                const struct mfcs_buffer buffers[MFCS_MAX_BUFFERS], void *context,
-                                                bool (*bind)(void *, uint8_t buffer, uint8_t slot,
-                                                             uint32_t stride, bool upload));
 
 struct pectin_shader_blend {
    uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
-};
-
-enum {
-   PECTIN_BLEND_HARDWARE,
-   PECTIN_BLEND_SOFTWARE,
-   PECTIN_BLEND_INVALID_XR,
-   PECTIN_BLEND_INVALID_FACTOR_OR_OP,
 };
 
 struct pectin_samples {
    uint8_t count;
    bool msaa, coverage, mask;
 };
-struct pectin_samples pectin_render_samples(uint32_t count, bool coverage, bool mask);
 
 /* Supply the initialized immutable descriptor. Each callback borrows its
  * inputs only until return. Allocate initializes the native synchronization
@@ -556,7 +379,6 @@ int pectin_render_arg_resource(const struct mf_air_info *vertex, const struct mf
 struct mfrp_pipeline *pectin_render_create(bool ready, const struct mfrp_pipeline_desc *, char *, size_t,
                                             const struct pectin_creation_ops *ops);
 
-enum { PECTIN_COLOR_OK, PECTIN_COLOR_FORMAT, PECTIN_COLOR_XR, PECTIN_COLOR_BLEND };
 struct pectin_color_plan {
    struct mfrp_color_desc colors[MFRP_MAX_RTS];
    enum mf_format formats[MFRP_MAX_RTS];
@@ -571,10 +393,6 @@ _Static_assert(MFRP_MAX_RTS == 8 && sizeof(enum mf_format) == 4 &&
                offsetof(struct pectin_color_plan, blends) == 128 &&
                offsetof(struct pectin_color_plan, software) == 176 &&
                offsetof(struct pectin_color_plan, failed) == 179, "pipeline colors");
-
-/* Supply all eight initialized colors. The format query runs synchronously. */
-struct pectin_color_plan pectin_test_render_colors(const struct mfrp_color_desc colors[MFRP_MAX_RTS], bool fragment,
-                                              bool msaa, bool alpha_to_one, bool (*blends)(enum mf_format));
 
 struct pectin_shader_io {
    bool writes_layer, writes_point_size, reads_point_coord;
@@ -821,36 +639,9 @@ _Noreturn void pectin_pipeline_worker(const struct pectin_variant_ops *, const s
 int pectin_pipeline_ready(const struct pectin_variant_lookup *, struct mfrp_pipeline *,
                           const struct mfrp_draw_state *, char *, size_t);
 
-/* Individual vertex and blend queries for the render comparison. */
-struct pectin_vertex_format pectin_render_vertex_format(uint8_t metal);
-struct pectin_vertex_binding pectin_render_binding(struct pectin_vertex_binding previous, uint8_t buffer,
-                                                     struct mfrp_vertex_layout layout, uint32_t dynamic_stride);
-uint8_t pectin_render_blend_mode(struct mfrp_color_desc color, uint32_t format, uint8_t index, bool msaa,
-                                  bool alpha_to_one, bool blendable);
-struct pectin_shader_blend pectin_render_shader_blend(struct mfrp_color_desc color);
-struct mf_draw_rt pectin_render_target(struct mfrp_color_desc color, uint32_t format, bool software);
-uint8_t rp_target_blend_factor(uint32_t format, uint8_t factor);
-/* Comparison probes for the two primitive selectors. */
-struct pectin_primitive pectin_render_predict(struct pectin_shader_io io, uint8_t topology);
-struct pectin_primitive pectin_render_primitive(struct pectin_shader_io io, uint8_t metal, bool vertex_only,
-                                                uint8_t fill, bool flip, uint8_t restart);
-
-struct pectin_stencil_step {
-   uint8_t number, reference, depth_write, front, back;
-};
-struct pectin_stencil_draws {
-   uint8_t count;
-   struct pectin_stencil_step steps[9];
-};
-_Static_assert(sizeof(struct pectin_stencil_step) == 5 && _Alignof(struct pectin_stencil_step) == 1 &&
-               sizeof(struct pectin_stencil_draws) == 46 && _Alignof(struct pectin_stencil_draws) == 1 &&
-               offsetof(struct pectin_stencil_draws, steps) == 1, "stencil draw sequence");
-struct pectin_stencil_draws pectin_render_stencil_draws(uint8_t front, uint8_t back, bool depth_write);
-
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses
- * a private state copy. Between LOCK and FINISH the compiler lock is held.
- * The budget callback samples the bound job before making texture copies. */
+ * a private state copy. Between LOCK and FINISH the compiler lock is held. */
 struct pectin_draw_batch {
    uint32_t samples, pass_samples, targets, layers;
    uint32_t pass_format, pipeline_format;
@@ -860,10 +651,6 @@ struct pectin_draw_batch {
    bool depth_bounds;
    uint8_t front_mask, back_mask;
    bool depth_write;
-};
-struct pectin_draw_budget {
-   uint32_t draws, units, buffers, new_buffers, new_copies, shadows;
-   bool transient_depth, transient_stencil;
 };
 _Static_assert(sizeof(struct pectin_draw_batch) == 40 && _Alignof(struct pectin_draw_batch) == 4 &&
                offsetof(struct pectin_draw_batch, samples) == 0 && offsetof(struct pectin_draw_batch, pass_samples) == 4 &&
@@ -878,12 +665,6 @@ _Static_assert(sizeof(struct pectin_draw_batch) == 40 && _Alignof(struct pectin_
                offsetof(struct pectin_draw_batch, depth_compare) == 35 && offsetof(struct pectin_draw_batch, depth_bounds) == 36 &&
                offsetof(struct pectin_draw_batch, front_mask) == 37 && offsetof(struct pectin_draw_batch, back_mask) == 38 &&
                offsetof(struct pectin_draw_batch, depth_write) == 39, "pectin_draw_batch");
-_Static_assert(sizeof(struct pectin_draw_budget) == 28 && _Alignof(struct pectin_draw_budget) == 4 &&
-               offsetof(struct pectin_draw_budget, draws) == 0 && offsetof(struct pectin_draw_budget, units) == 4 &&
-               offsetof(struct pectin_draw_budget, buffers) == 8 && offsetof(struct pectin_draw_budget, new_buffers) == 12 &&
-               offsetof(struct pectin_draw_budget, new_copies) == 16 && offsetof(struct pectin_draw_budget, shadows) == 20 &&
-               offsetof(struct pectin_draw_budget, transient_depth) == 24 &&
-               offsetof(struct pectin_draw_budget, transient_stencil) == 25, "pectin_draw_budget");
 
 /* Steps return success unless they query a count, visibility or bounds slot.
  * HAS_ROOM takes indirect bytes. FINISH receives the outcome and releases all
@@ -894,12 +675,7 @@ enum {
    RP_DRAW_TARGETS, RP_DRAW_VIEWPORT, RP_DRAW_VISIBILITY, RP_DRAW_COUNTER, RP_DRAW_VERTICES,
    RP_DRAW_HAS_ROOM, RP_DRAW_SPLIT_RESOURCES, RP_DRAW_SPLIT_LIST, RP_DRAW_BIND_TEXTURE,
    RP_DRAW_BUFFERS, RP_DRAW_ENCODE, RP_DRAW_MARK_WRITE, RP_DRAW_BOUNDS_SLOT, RP_DRAW_FIXED,
-   RP_DRAW_CLIP, RP_DRAW_REPORT, RP_DRAW_FINISH,
-};
-enum {
-   RP_DRAW_BAD_STENCIL, RP_DRAW_BAD_FORMAT, RP_DRAW_BAD_SAMPLES, RP_DRAW_BAD_TARGETS,
-   RP_DRAW_TOO_LARGE, RP_DRAW_TOO_MANY_BUFFERS, RP_DRAW_ENCODING_FAILED,
-   RP_DRAW_PARAMETERS_FAILED, RP_DRAW_UPLOAD_FAILED, RP_DRAW_WRAP_FAILED, RP_DRAW_MISSING_INDEX,
+   RP_DRAW_CLIP, RP_DRAW_FINISH = 25,
 };
 /* These views last from successful variant binding to FINISH. Only the
  * selected descriptors are read. Every texture header needs dimensions,
@@ -1139,12 +915,6 @@ bool pectin_render_encode(struct pectin_draw_recording recording,
                           void *context, const struct pectin_draw_ops *ops,
                           void *request, const struct pectin_shadow_ops *);
 
-/* Comparison archive only. The scripted fixture supplies every step. */
-bool pectin_render_draw_batch(struct pectin_draw_batch batch, void *context,
-                              void (*stencil)(void *, struct pectin_stencil_step),
-                              uint32_t (*perform)(void *, uint8_t, uint32_t),
-                              struct pectin_draw_budget (*budget)(void *));
-
 _Static_assert(sizeof(((struct mf_fs_ms *)0)->blend[0]) == sizeof(struct pectin_shader_blend) &&
                offsetof(struct mf_fs_ms, blend[0].src_rgb) == offsetof(struct mf_fs_ms, blend) &&
                offsetof(struct mf_fs_ms, blend[0].dst_rgb) == offsetof(struct mf_fs_ms, blend) + 1 &&
@@ -1153,19 +923,10 @@ _Static_assert(sizeof(((struct mf_fs_ms *)0)->blend[0]) == sizeof(struct pectin_
                offsetof(struct mf_fs_ms, blend[0].dst_a) == offsetof(struct mf_fs_ms, blend) + 4 &&
                offsetof(struct mf_fs_ms, blend[0].op_a) == offsetof(struct mf_fs_ms, blend) + 5,
                "mf_fs_ms.blend");
-_Static_assert(sizeof(struct pectin_vertex_format) == 3 && _Alignof(struct pectin_vertex_format) == 1 &&
-               offsetof(struct pectin_vertex_format, kind) == 0 && offsetof(struct pectin_vertex_format, scaled) == 1 &&
-               offsetof(struct pectin_vertex_format, components) == 2,
-               "pectin_vertex_format");
 _Static_assert(sizeof(struct mfrp_vertex_layout) == 12 && _Alignof(struct mfrp_vertex_layout) == 4 &&
                offsetof(struct mfrp_vertex_layout, stride) == 0 && offsetof(struct mfrp_vertex_layout, step_function) == 4 &&
                offsetof(struct mfrp_vertex_layout, step_rate) == 8,
                "mfrp_vertex_layout");
-_Static_assert(sizeof(struct pectin_vertex_binding) == 16 && _Alignof(struct pectin_vertex_binding) == 4 &&
-               offsetof(struct pectin_vertex_binding, stride) == 0 && offsetof(struct pectin_vertex_binding, divisor) == 4 &&
-               offsetof(struct pectin_vertex_binding, buffers) == 8 && offsetof(struct pectin_vertex_binding, slot) == 13 &&
-               offsetof(struct pectin_vertex_binding, fresh) == 14,
-               "pectin_vertex_binding");
 _Static_assert(sizeof(struct pectin_shader_blend) == 6 && _Alignof(struct pectin_shader_blend) == 1 &&
                offsetof(struct pectin_shader_blend, src_rgb) == 0 && offsetof(struct pectin_shader_blend, dst_rgb) == 1 &&
                offsetof(struct pectin_shader_blend, op_rgb) == 2 && offsetof(struct pectin_shader_blend, src_a) == 3 &&
@@ -1245,77 +1006,5 @@ _Static_assert(sizeof(struct pectin_metal_raster) == 6 && _Alignof(struct pectin
                "pectin_metal_raster");
 _Static_assert(MF_CULL_NONE == 0 && MF_CULL_FRONT == 1 && MF_CULL_BACK == 2 &&
                MF_INDEX_U16 == 0 && MF_INDEX_U32 == 1, "raster encodings");
-
-/* Raster comparisons use the individual calls and native setters below. */
-struct pectin_viewport pectin_render_viewport(const double viewport[6], bool enabled,
-                                               uint32_t x, uint32_t y, uint32_t width, uint32_t height);
-struct pectin_depth_stencil pectin_render_depth_stencil(bool has_depth, bool has_stencil, uint8_t compare,
-                                                         bool write, bool bounds, bool stencil, float bias, float slope);
-struct pectin_stencil_faces pectin_render_stencil_faces(struct mfrp_stencil_face front, struct mfrp_stencil_face back,
-                                                         uint32_t front_ref, uint32_t back_ref);
-struct pectin_metal_raster pectin_render_raster(uint8_t cull, uint8_t winding, bool last, uint8_t fill, uint8_t index_type);
-
-/* Only the viewport and the selected scissor fields need to be initialized.
- * An empty scissor ends the draw before depth, visibility and buffer setup. */
-static inline bool
-rp_set_viewport(struct mf_draw *d, const struct mfrp_draw_state *st)
-{
-   const uint32_t width = st->has_scissor ? st->scissor[2] : 0;
-   const uint32_t height = width ? st->scissor[3] : 0;
-   const struct pectin_viewport v = pectin_render_viewport(st->viewport, st->has_scissor,
-      height ? st->scissor[0] : 0, height ? st->scissor[1] : 0, width, height);
-   d->vp_x = v.viewport[0];
-   d->vp_y = v.viewport[1];
-   d->vp_w = v.viewport[2];
-   d->vp_h = v.viewport[3];
-   d->vp_zmin = v.viewport[4];
-   d->vp_zmax = v.viewport[5];
-   d->has_scissor = v.has_scissor;
-   d->sc_x0 = v.scissor[0];
-   d->sc_y0 = v.scissor[1];
-   d->sc_x1 = v.scissor[2];
-   d->sc_y1 = v.scissor[3];
-   return !v.empty;
-}
-
-static inline void
-rp_set_depth_stencil(struct mf_draw *d, const struct mfrp_draw_state *st, bool has_depth, bool has_stencil)
-{
-   const struct pectin_depth_stencil zs = pectin_render_depth_stencil(
-      has_depth, has_stencil, st->depth_compare, has_depth && st->depth_write, has_depth && st->depth_bounds,
-      has_stencil && st->stencil_enabled, st->depth_bias, st->depth_slope);
-   d->depth_enable = zs.depth_enable;
-   d->depth_write = zs.depth_write;
-   d->depth_func = st->depth_compare;
-   d->depth_clamp = st->depth_clamp;
-   d->depth_bias_enable = zs.depth_bias_enable;
-   d->depth_bias_units = st->depth_bias;
-   d->depth_bias_factor = st->depth_slope;
-   d->depth_bias_limit = st->depth_bias_clamp;
-   d->depth_bounds_enable = zs.depth_bounds_enable;
-   d->depth_bounds_min = st->depth_bounds_min;
-   d->depth_bounds_max = st->depth_bounds_max;
-   d->stencil_enable = zs.stencil_enable;
-   if (d->stencil_enable) {
-      const struct pectin_stencil_faces faces = pectin_render_stencil_faces(
-         st->stencil_front, st->stencil_back, st->stencil_ref_front, st->stencil_ref_back);
-      d->stencil_front = faces.front;
-      d->stencil_back = faces.back;
-      d->stencil_two_sided = faces.two_sided;
-   }
-}
-
-static inline void
-rp_set_raster(struct mf_draw *d, const struct mfrp_draw_state *st, const struct mfrp_draw *dr)
-{
-   const struct pectin_metal_raster r = pectin_render_raster(st->cull_mode, st->winding, st->provoking_last,
-                                                       st->fill_mode, dr->indexed ? dr->index_type : 0);
-   d->cull_mode = r.cull_mode;
-   d->front_ccw = r.front_ccw;
-   d->provoking_first = r.provoking_first;
-   d->wireframe = r.wireframe;
-   d->wirepoints = r.wirepoints;
-   d->index_type = r.index_type;
-}
 
 #endif

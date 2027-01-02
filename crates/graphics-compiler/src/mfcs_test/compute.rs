@@ -46,6 +46,7 @@ unsafe extern "C" {
         error: *mut u8,
         capacity: usize,
     ) -> Ptr;
+    fn mfcs_pipeline_set_exact_sampling(pipeline: Ptr, mask: u32);
     fn mfcs_pipeline_destroy(pipeline: Ptr);
     fn mfcs_dispatch(
         pipeline: Ptr,
@@ -61,6 +62,13 @@ unsafe extern "C" {
 pub(super) struct Compute(NonNull<c_void>);
 
 impl Compute {
+    pub(super) fn set_exact(pipeline: Option<&Self>, mask: u32) {
+        let ptr = pipeline.map_or(core::ptr::null_mut(), |p| p.0.as_ptr());
+        // SAFETY: The adapter accepts null. This pipeline is exclusively
+        // held by the fixture and has not dispatched any jobs yet.
+        unsafe { mfcs_pipeline_set_exact_sampling(ptr, mask) };
+    }
+
     pub(super) fn create(name: &CStr, code: &[u8], error: &mut Error) -> Option<Self> {
         // SAFETY: Both inputs and the disjoint diagnostic buffer outlive creation.
         let handle = unsafe {

@@ -89,13 +89,26 @@ impl Buffer {
         unsafe { self.mapping().write_bytes(byte, self.size as usize) };
     }
 
-    pub(super) fn write(&mut self, bytes: &[u8]) {
-        assert_eq!(bytes.len(), self.size as usize);
-        // SAFETY: The source and exclusive allocation are disjoint.
+    // Some workloads deliberately keep their mapped BOs until exit,
+    // including all 2D mip textures. Preserve that residency across cases.
+    pub(super) fn retain(self) {
+        core::mem::forget(self);
+    }
+
+    pub(super) fn write_at(&mut self, offset: usize, bytes: &[u8]) {
+        assert!(offset <= self.size as usize && bytes.len() <= self.size as usize - offset);
+        // SAFETY: The initialized source and this checked destination
+        // range are disjoint. The GPU has no outstanding writes.
         unsafe {
             self.mapping()
+                .add(offset)
                 .copy_from_nonoverlapping(bytes.as_ptr(), bytes.len())
         };
+    }
+
+    pub(super) fn write(&mut self, bytes: &[u8]) {
+        assert_eq!(bytes.len(), self.size as usize);
+        self.write_at(0, bytes);
     }
 
     /// # Safety

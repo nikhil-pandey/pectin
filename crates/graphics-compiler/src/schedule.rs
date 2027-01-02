@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod compile;
+#[cfg(test)]
+pub(crate) mod parity;
 
 #[repr(u8)]
 #[derive(Clone, Copy, PartialEq)]
@@ -16,6 +18,7 @@ pub(crate) enum Request {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum Action {
     Ready,
     Failed,
@@ -30,6 +33,7 @@ pub(crate) enum Action {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum Translation {
     Done,
     Pending,
@@ -39,6 +43,7 @@ pub(crate) enum Translation {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum Variant {
     Queued,
     Compiling,
@@ -101,6 +106,7 @@ pub(crate) fn ensure_translated(
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum TranslationStep {
     Translate = 0,
     Discard = 1,
@@ -131,6 +137,7 @@ pub(crate) fn run_translation(configured: bool, mut perform: impl FnMut(Translat
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum VariantStep {
     Create = 0,
     TakeOver = 1,
@@ -193,6 +200,7 @@ pub(crate) fn schedule_variant(
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum PollStep {
     QueueTranslation = 0,
     StillMissing = 1,
@@ -352,6 +360,7 @@ const _: () = {
 };
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum VertexStep {
     InputsMatch = 0,
     DropVertex = 1,
@@ -367,6 +376,7 @@ pub(crate) enum VertexStep {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum VertexResult {
     Failed = 0,
     Borrowed = 1,

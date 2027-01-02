@@ -20,6 +20,7 @@ mod depth;
 mod device;
 mod embedded;
 mod linked;
+mod mip;
 mod render;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -47,6 +48,20 @@ fn message(error: &Error) -> std::borrow::Cow<'_, str> {
 
 fn read(path: &CStr) -> Option<Vec<u8>> {
     std::fs::read(Path::new(OsStr::from_bytes(path.to_bytes()))).ok()
+}
+
+// MFCS_DUMP_DIR compares raw V3D output offline. Keep the original
+// pitched rows and ignore an unavailable diagnostic destination.
+fn dump(section: &[u8], name: &[u8], output: &[u8], bytes: &[u8]) {
+    let Some(dir) = std::env::var_os("MFCS_DUMP_DIR") else {
+        return;
+    };
+    if dir.is_empty() || bytes.is_empty() {
+        return;
+    }
+    let mut file = [dir.as_bytes(), b"/", section, b".", name, b".", output].concat();
+    file.truncate(1399);
+    let _ = std::fs::write(OsStr::from_bytes(&file), bytes);
 }
 
 // Match the fixed path buffers in the capture readers, including truncation
@@ -111,6 +126,7 @@ fn main(args: &[&CStr]) -> c_int {
     // can start workers. The storm is the first case in the native group.
     // SAFETY: The main thread exclusively owns the initialized fixture.
     unsafe { pectin_mfcs_cases(directory.as_ptr(), air.as_ptr(), air.len()) };
+    mip::generate(&mut run, directory);
     blit::fill(&mut run);
     blit::copy(&mut run);
     let (mut passed, mut failed) = (0, 0);

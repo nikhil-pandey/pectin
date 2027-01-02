@@ -3,6 +3,9 @@
 use super::{fopen, free, getenv, snprintf};
 use crate::compiler::Usage;
 use crate::compiler::pipeline::{self, Create};
+#[cfg(test)]
+pub(crate) mod parity;
+
 use crate::render::Constants;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::offset_of;
@@ -43,27 +46,6 @@ unsafe fn pack_constants(set: [u64; 2], values: *const u8, raw: bool) -> Option<
             unsafe { core::slice::from_raw_parts(values.add(index * width).cast(), width) };
         row[..width].copy_from_slice(source);
     })
-}
-
-/// # Safety
-/// Lend an initialized mask and disjoint output table. For each selected
-/// bit, values must contain the corresponding initialized 16-byte raw row
-/// or four-byte word. Neither input is retained after the call.
-// SAFETY: Unique implementation of pectin_pack_constants in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pack_constants(
-    set: &[u64; 2],
-    values: *const u8,
-    raw: bool,
-    out: &mut core::mem::MaybeUninit<Constants>,
-) -> bool {
-    // SAFETY: The fixture supplies the selected rows as for creation.
-    let Some(table) = (unsafe { pack_constants(*set, values, raw) }) else {
-        return false;
-    };
-    out.write(table);
-    true
 }
 
 #[derive(Default)]

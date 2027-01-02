@@ -8,6 +8,8 @@ mod bindings;
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
 pub(crate) use bindings::Bindings;
 mod cache;
+#[cfg(test)]
+pub(crate) use creation::parity;
 mod creation;
 mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]

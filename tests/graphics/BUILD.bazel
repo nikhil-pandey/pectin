@@ -1,18 +1,5 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
-# Standalone compiler fixtures link the reachable operations from the full
-# renderer. Unused Mesa and SDK entry points may share a debug codegen unit.
-cc_library(
-    name = "compiler_link",
-    testonly = True,
-    linkopts = select({
-        "@platforms//os:linux": ["-Wl,--gc-sections"],
-        "@platforms//os:macos": ["-Wl,-dead_strip"],
-        "//conditions:default": [],
-    }),
-    visibility = ["//tests/graphics:__subpackages__"],
-)
-
 cc_library(
     name = "device_headers",
     testonly = True,

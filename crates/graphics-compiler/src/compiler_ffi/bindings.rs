@@ -55,6 +55,10 @@ impl Bindings {
         self.textures[slot].write(value);
     }
 
+    pub(crate) fn set_sampler(&mut self, slot: usize, value: Sampler) {
+        self.samplers[slot].write(value);
+    }
+
     pub(crate) fn imageblock(&mut self, width: u32, height: u32) {
         self.width.write(width);
         self.height.write(height);

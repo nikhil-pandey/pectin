@@ -256,6 +256,69 @@ KEY_FIELD(logicop_func, 284);
 
 _Static_assert(MF_FORMAT_ASTC_12X12_SRGB == 96 && MF_FORMAT_RGB10A2_UINT == 42 && MF_FORMAT_RGB9E5 == 58,
                "fragment format range");
+/* The render fixture compares Metal and V3D draw records in Rust. Check
+ * its numeric mappings against the native headers used for this key. */
+_Static_assert(PIPE_BLENDFACTOR_ZERO == 17 && PIPE_BLENDFACTOR_ONE == 1 && PIPE_BLENDFACTOR_SRC_COLOR == 2 &&
+               PIPE_BLENDFACTOR_INV_SRC_COLOR == 18 && PIPE_BLENDFACTOR_SRC_ALPHA == 3 &&
+               PIPE_BLENDFACTOR_INV_SRC_ALPHA == 19 && PIPE_BLENDFACTOR_DST_COLOR == 5 &&
+               PIPE_BLENDFACTOR_INV_DST_COLOR == 21 && PIPE_BLENDFACTOR_DST_ALPHA == 4 &&
+               PIPE_BLENDFACTOR_INV_DST_ALPHA == 20 && PIPE_BLENDFACTOR_SRC_ALPHA_SATURATE == 6 &&
+               PIPE_BLENDFACTOR_CONST_COLOR == 7 && PIPE_BLENDFACTOR_INV_CONST_COLOR == 23 &&
+               PIPE_BLENDFACTOR_CONST_ALPHA == 8 && PIPE_BLENDFACTOR_INV_CONST_ALPHA == 24 &&
+               PIPE_BLENDFACTOR_SRC1_COLOR == 9 && PIPE_BLENDFACTOR_INV_SRC1_COLOR == 25 &&
+               PIPE_BLENDFACTOR_SRC1_ALPHA == 10 && PIPE_BLENDFACTOR_INV_SRC1_ALPHA == 26,
+               "pipe blend factors");
+_Static_assert(PIPE_BLEND_ADD == 0 && PIPE_BLEND_SUBTRACT == 1 && PIPE_BLEND_REVERSE_SUBTRACT == 2 &&
+               PIPE_BLEND_MIN == 3 && PIPE_BLEND_MAX == 4, "pipe blend operations");
+_Static_assert(MF_ATTR_FLOAT == 0 && MF_ATTR_HALF == 1 && MF_ATTR_UBYTE_NORM == 2 && MF_ATTR_BYTE_NORM == 3 &&
+               MF_ATTR_USHORT_NORM == 4 && MF_ATTR_SHORT_NORM == 5 && MF_ATTR_UINT == 6 && MF_ATTR_INT == 7 &&
+               MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10 && MF_ATTR_BYTE == 11 &&
+               MF_ATTR_BYTE_SCALED == 12 && MF_ATTR_USHORT_SCALED == 13 && MF_ATTR_SHORT == 14 &&
+               MF_ATTR_SHORT_SCALED == 15 && MF_ATTR_UINT_SCALED == 16 && MF_ATTR_INT_SCALED == 17 &&
+               MF_ATTR_UINT2101010_NORM == 18 && MF_ATTR_INT2101010_NORM == 19, "vertex attributes");
+_Static_assert(MF_PRIM_TRIANGLES == 0 && MF_PRIM_TRIANGLE_STRIP == 1 && MF_PRIM_LINES == 3 &&
+               MF_PRIM_LINE_STRIP == 4 && MF_PRIM_POINTS == 5, "draw primitives");
+_Static_assert(MF_GS_PRIM_POINTS == 0 && MF_GS_PRIM_LINES == 1 && MF_GS_PRIM_TRIANGLES == 2 &&
+               MF_GS_PRIM_TRIANGLE_STRIP == 3, "geometry primitives");
+_Static_assert(MF_STENCIL_KEEP == 1 && MF_STENCIL_ZERO == 0 && MF_CULL_FRONT == 1 && MF_CULL_BACK == 2 &&
+               MF_CULL_NONE == 0 && MF_INDEX_U32 == 1 && MF_INDEX_U16 == 0, "raster state");
+
+_Static_assert(sizeof(struct mf_draw) == 1360 && _Alignof(struct mf_draw) == 8, "render draw");
+#define DRAW_FIELD(field, offset) _Static_assert(offsetof(struct mf_draw, field) == (offset), #field)
+DRAW_FIELD(vp_x, 964);
+DRAW_FIELD(vp_y, 968);
+DRAW_FIELD(vp_w, 972);
+DRAW_FIELD(vp_h, 976);
+DRAW_FIELD(has_scissor, 980);
+DRAW_FIELD(sc_x0, 984);
+DRAW_FIELD(sc_y0, 988);
+DRAW_FIELD(sc_x1, 992);
+DRAW_FIELD(sc_y1, 996);
+DRAW_FIELD(depth_enable, 1008);
+DRAW_FIELD(depth_write, 1009);
+DRAW_FIELD(depth_func, 1010);
+DRAW_FIELD(depth_clamp, 1011);
+DRAW_FIELD(depth_bias_enable, 1012);
+DRAW_FIELD(depth_bias_factor, 1016);
+DRAW_FIELD(depth_bias_units, 1020);
+DRAW_FIELD(depth_bias_limit, 1024);
+DRAW_FIELD(depth_bounds_enable, 1028);
+DRAW_FIELD(depth_bounds_min, 1032);
+DRAW_FIELD(depth_bounds_max, 1036);
+DRAW_FIELD(vp_zmin, 1040);
+DRAW_FIELD(vp_zmax, 1044);
+DRAW_FIELD(stencil_enable, 1048);
+DRAW_FIELD(stencil_two_sided, 1049);
+DRAW_FIELD(stencil_front, 1050);
+DRAW_FIELD(stencil_back, 1057);
+DRAW_FIELD(cull_mode, 1064);
+DRAW_FIELD(front_ccw, 1065);
+DRAW_FIELD(wireframe, 1076);
+DRAW_FIELD(wirepoints, 1077);
+DRAW_FIELD(index_type, 1104);
+DRAW_FIELD(provoking_first, 1106);
+#undef DRAW_FIELD
+
 _Static_assert(PIPE_LOGICOP_CLEAR == 0 && PIPE_LOGICOP_NOR == 1 && PIPE_LOGICOP_AND_INVERTED == 2 &&
                PIPE_LOGICOP_COPY_INVERTED == 3 && PIPE_LOGICOP_AND_REVERSE == 4 && PIPE_LOGICOP_INVERT == 5 &&
                PIPE_LOGICOP_XOR == 6 && PIPE_LOGICOP_NAND == 7 && PIPE_LOGICOP_AND == 8 && PIPE_LOGICOP_EQUIV == 9 &&

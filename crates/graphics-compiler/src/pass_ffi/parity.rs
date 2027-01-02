@@ -152,3 +152,52 @@ pub(crate) fn counters() {
         assert_eq!(results, expected);
     }
 }
+
+pub(crate) fn vertices(
+    count: u32,
+    indices: &[u8; 16],
+    layouts: [super::VertexLayout; 31],
+    uploads: bool,
+    fail: bool,
+) -> (super::VertexSlots, Vec<(u8, u32)>) {
+    use super::Buffer;
+    let buffers = core::array::from_fn(|index| {
+        let mut source = Buffer::default();
+        if uploads {
+            if index == 0 {
+                source.handle = 42;
+                source.bytes_len = 99;
+            }
+            if index == 1 {
+                source.handle = 43;
+                source.bytes = indices.as_ptr().cast();
+                source.bytes_len = 16;
+            }
+        } else {
+            source.handle = 1;
+            source.bytes = indices.as_ptr().cast();
+            source.bytes_len = (index & 1) as u32;
+            source.attr_stride = 512 + index as u32;
+        }
+        MaybeUninit::new(source)
+    });
+    let mut calls = Vec::new();
+    // SAFETY: Layouts and all selected buffer fields are initialized. The
+    // trace borrows no upload storage and the index array remains live.
+    let slots = unsafe {
+        super::bind_vertices(
+            count,
+            indices,
+            &layouts.map(MaybeUninit::new),
+            &buffers,
+            |buffer, slot, stride, bytes| {
+                assert_eq!(slot as usize, calls.len());
+                assert!(slot < 5);
+                assert_eq!(bytes != 0, buffer & 1 != 0);
+                calls.push((buffer, stride));
+                bytes == 0 || !fail
+            },
+        )
+    };
+    (slots, calls)
+}

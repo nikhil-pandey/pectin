@@ -2,6 +2,9 @@
 //! together and release both scratch copies on any failed restoration.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Header {
@@ -12,6 +15,7 @@ pub(crate) struct Header {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq, Clone, Copy))]
 pub(crate) enum Step {
     Copy = 0,
     Clone = 1,

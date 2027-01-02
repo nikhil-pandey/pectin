@@ -4,125 +4,13 @@
     reason = "Call synchronous native compiler steps and borrow the locked job queue"
 )]
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 use crate::schedule::{self, Translation, Variant};
-#[cfg(feature = "comparison")]
-use crate::schedule::{Action, Request};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr::null_mut;
-
-// SAFETY: Unique by-value export. Native discriminants are checked in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_translation_action(
-    state: Translation,
-    request: Request,
-    destroyed: bool,
-) -> Action {
-    state.action(request, destroyed)
-}
-
-// SAFETY: Unique by-value export matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_variant_action(
-    state: Variant,
-    request: Request,
-    ok: bool,
-    destroyed: bool,
-) -> Action {
-    state.action(request, ok, destroyed)
-}
-
-/// # Safety
-/// Hold the pipeline lock and keep its reference and context live. The
-/// callback must wait or run synchronously without unwinding, returning a
-/// valid translation state with the lock held again in either case.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ensure_translated(
-    state: Translation,
-    context: *mut c_void,
-    advance: unsafe extern "C" fn(*mut c_void, Action) -> Translation,
-) -> bool {
-    // SAFETY: Only Wait and Run are requested. Rust never borrows the pipeline.
-    schedule::ensure_translated(state, |action| unsafe { advance(context, action) })
-}
-
-/// # Safety
-/// Own the running translation. Keep the pipeline, its deferred description
-/// and the private error and prediction storage live through the last step.
-/// The callback must complete each step synchronously without unwinding.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_run_translation(
-    configured: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, schedule::TranslationStep) -> bool,
-) {
-    // SAFETY: The context remains native and is never retained across calls.
-    schedule::run_translation(configured, |step| unsafe { perform(context, step) });
-}
-
-/// # Safety
-/// Hold the pipeline lock and supply a matching Draw, Predict or Worker
-/// request. Retain the pipeline and context until return, including the draw
-/// key and diagnostics when applicable. A worker must hold its queued job's
-/// reference. Steps run synchronously without unwinding. Rust requests one
-/// final unlock on every path and never borrows the variant across a wait.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_schedule_variant(
-    state: Variant,
-    request: Request,
-    destroyed: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, schedule::VariantStep) -> bool,
-) -> bool {
-    // SAFETY: The native callback owns all state, including runner and lock.
-    schedule::schedule_variant(state, request, destroyed, |step| unsafe {
-        perform(context, step)
-    })
-}
-
-/// # Safety
-/// Retain the pipeline, draw state, output and temporary key until return.
-/// Both callbacks must run synchronously without unwinding. Lookup must
-/// return a valid Action and must not retain an unclaimed variant pointer.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_ready(
-    translation: Translation,
-    context: *mut c_void,
-    lookup: unsafe extern "C" fn(*mut c_void) -> Action,
-    perform: unsafe extern "C" fn(*mut c_void, schedule::PollStep) -> bool,
-) -> i32 {
-    schedule::draw_ready(
-        translation,
-        // SAFETY: Lookup runs at most once after publication, before any key use.
-        || unsafe { lookup(context) },
-        // SAFETY: Calls are sequential. Rust never dereferences the shared context.
-        |step| unsafe { perform(context, step) },
-    )
-}
-
-/// # Safety
-/// Supply a non-unwinding callback returning the active CPU count or zero on failure.
-// SAFETY: Unique definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_threads(
-    setting: i32,
-    configured: u32,
-    active: unsafe extern "C" fn() -> i32,
-) -> u32 {
-    // SAFETY: The native query has no arguments and borrows no queue state.
-    schedule::thread_limit(setting, configured, || unsafe { active() })
-}
 
 // C allocates the job and retains its pipeline until the worker or cancelling
 // thread has processed it. Rust never dereferences the payload pointers.
@@ -189,18 +77,6 @@ unsafe extern "C" fn pectin_pipeline_status(
     completed
 }
 
-/// # Safety
-/// Exclusively own the initialized queue and all its live, disjoint nodes under
-/// the queue lock. The new job must be initialized, unlinked, disjoint from the
-/// list and kept alive and untouched until returned by pop or drain.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_push(queue: &mut Queue, job: *mut Job) {
-    // SAFETY: The fixture exclusively owns this queue and fresh node.
-    unsafe { queue.push(job) };
-}
-
 impl Queue {
     /// # Safety
     /// Exclusively own all linked jobs and the new zero-linked job under
@@ -233,56 +109,4 @@ impl Queue {
     pub(crate) fn drain(&mut self) -> *mut Job {
         core::mem::take(self).head
     }
-}
-
-/// # Safety
-/// Hold the queue lock and exclusively own the initialized queue and all
-/// linked jobs. Only the removed job transfers to the caller.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_pop(queue: &mut Queue) -> *mut Job {
-    // SAFETY: The fixture holds the queue lock over the complete list.
-    unsafe { queue.pop() }
-}
-
-/// # Safety
-/// Exclusively own the queue under its lock. The caller takes ownership of
-/// the complete detached list and must release every job and pipeline reference.
-// SAFETY: Sole definition matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_drain(queue: &mut Queue) -> *mut Job {
-    queue.drain()
-}
-
-/// # Safety
-/// Join both workers first and keep the variant, pipeline and job records
-/// live through the call. Each synchronous operation must consume only the
-/// indicated resources, without unwinding or retaining the stack context.
-// SAFETY: Unique export matching mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_finish_vertex(
-    started: bool,
-    vertex: bool,
-    fragment: bool,
-    coordinate: bool,
-    context: *mut c_void,
-    perform: unsafe extern "C" fn(*mut c_void, schedule::VertexStep) -> bool,
-) -> schedule::VertexResult {
-    // SAFETY: The joined native jobs are accessed only through this callback.
-    schedule::finish_vertex(started, vertex, fragment, coordinate, |step| unsafe {
-        perform(context, step)
-    })
-}
-
-// SAFETY: Unique by-value export matching the events and record in mfcs_render.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-extern "C" fn pectin_pipeline_refs(
-    refs: schedule::References,
-    event: schedule::ReferenceEvent,
-) -> schedule::References {
-    refs.update(event)
 }

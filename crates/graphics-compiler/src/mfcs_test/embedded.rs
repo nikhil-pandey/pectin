@@ -71,3 +71,5 @@ macro_rules! kernel {
 
 kernel!(fill, "mfcs_fill_buffer_air.h", c"pectin_fill_buffer");
 kernel!(copy, "mfcs_copy_bytes_air.h", c"pectin_copy_bytes");
+kernel!(mip, "mfcs_mip_air.h", c"pectin_generate_mip");
+kernel!(mip3d, "mfcs_mip3d_air.h", c"pectin_generate_mip3d");

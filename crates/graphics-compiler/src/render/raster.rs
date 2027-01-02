@@ -1,5 +1,8 @@
 //! Metal raster state for a V3D draw. Native code retains the draw and its buffers.
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 use super::{MetalStencil, Stencil};
 use core::mem::offset_of;
 

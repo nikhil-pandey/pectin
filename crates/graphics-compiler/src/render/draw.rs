@@ -1,5 +1,8 @@
 //! Order a Metal draw, including the subdraws for a shader's stencil output.
 //! Native operations retain all shader, upload and job pointers.
+#[cfg(test)]
+pub(crate) mod parity;
+
 use super::{StencilStep, stencil_draws};
 use crate::resources::Capacity;
 use crate::texture::{SLOTS, tmu};
@@ -89,6 +92,7 @@ pub(crate) fn texture_log(
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy))]
 pub(crate) struct Batch {
     samples: u32,
     pass_samples: u32,
@@ -128,6 +132,7 @@ pub(crate) struct Budget {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub(crate) enum Step {
     NonEmpty,
     Prepare,
@@ -153,8 +158,6 @@ pub(crate) enum Step {
     BoundsSlot,
     Fixed,
     Clip,
-    #[cfg(feature = "comparison")]
-    Report = 24,
     Finish = 25,
 }
 

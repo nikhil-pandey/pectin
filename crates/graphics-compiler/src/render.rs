@@ -1,6 +1,9 @@
 //! Metal render pipeline state shared by compilation and draw encoding.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+pub(crate) mod parity;
+
 pub(crate) mod attributes;
 pub(crate) mod draw;
 pub(crate) mod raster;
@@ -80,6 +83,7 @@ pub fn vertex_format(metal: u8) -> VertexFormat {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Default))]
 pub(crate) struct ShaderInputs {
     vertex_inputs: u32,
     fetch: u32,
@@ -93,6 +97,7 @@ pub(crate) struct ShaderInputs {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum InputError {
     Ready,
     WrongStages,
@@ -215,6 +220,7 @@ impl ShaderInputs {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Default))]
 pub struct VertexLayout {
     pub(crate) stride: u32,
     pub(crate) step_function: u8,
@@ -262,6 +268,7 @@ impl VertexBinding {
 
 #[repr(u8)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum VertexStatus {
     #[default]
     Ready,
@@ -339,6 +346,7 @@ pub(crate) fn bind_vertices(
 // factors are Gallium's pipe_blendfactor, hardware factors are V3D's.
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Blend {
     src_rgb: u8,
     dst_rgb: u8,
@@ -350,6 +358,7 @@ pub struct Blend {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Color {
     pub(crate) pixel_format: u32,
     blend: u8,
@@ -359,6 +368,7 @@ pub struct Color {
 
 #[repr(C)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct DrawTarget {
     blend: bool,
     factors: Blend,
@@ -366,6 +376,7 @@ pub struct DrawTarget {
 }
 
 #[repr(u8)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub enum BlendMode {
     Hardware,
     Software,
@@ -397,6 +408,7 @@ pub fn samples(requested: u32, coverage: bool, mask: bool) -> Samples {
 
 #[repr(u8)]
 #[derive(Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 enum ColorError {
     #[default]
     None,
@@ -586,6 +598,7 @@ pub struct ShaderIo {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub struct Primitive {
     pub(crate) kind: u8,
     pub(crate) layer_prim: u8,
@@ -646,6 +659,7 @@ impl ShaderIo {
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct StencilStep {
     pub(crate) number: u8,
     pub(crate) reference: u8,
@@ -655,6 +669,7 @@ pub(crate) struct StencilStep {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) struct StencilDraws {
     count: u8,
     steps: [StencilStep; 9],
@@ -711,6 +726,7 @@ impl MetalStencil {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 pub struct MetalStencil {
     pub(crate) compare: u8,
     fail: u8,
@@ -722,6 +738,7 @@ pub struct MetalStencil {
 
 #[repr(C)]
 #[derive(PartialEq, Eq)]
+#[cfg_attr(test, derive(Debug))]
 pub struct Stencil {
     func: u8,
     fail_op: u8,
