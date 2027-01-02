@@ -481,6 +481,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/hevc-videotoolbox/src/sand_test/timing.rs",
     "crates/hevc-videotoolbox/src/software_test.rs",
     "crates/hevc-videotoolbox/src/software_test/framework.rs",
+    "crates/hevc-videotoolbox/test_support/layout.rs",
     "crates/kernel-el1/src/gic/tests.rs",
     "crates/kernel-el1/src/mac_test.rs",
     "crates/kernel-el1/src/mac_test/arithmetic.rs",

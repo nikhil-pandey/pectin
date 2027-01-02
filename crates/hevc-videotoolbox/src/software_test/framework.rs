@@ -20,7 +20,7 @@ struct Initializer {
     length: usize,
 }
 
-// SAFETY: software_layout.c supplies static storage and sizeof(pthread_mutex_t).
+// SAFETY: the pthread header probe supplies static storage and sizeof(pthread_mutex_t).
 unsafe extern "C" {
     static software_mutex_initializer: Initializer;
 }

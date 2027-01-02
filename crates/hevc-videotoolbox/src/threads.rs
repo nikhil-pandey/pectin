@@ -2,7 +2,7 @@
 use core::ffi::c_void;
 
 // On Darwin, <sys/_pthread/_pthread_types.h> includes a long before the opaque
-// bytes. tests/hevc/software_layout.c checks storage and alignment on both OSes.
+// bytes. test_support/layout.rs checks storage and alignment on both OSes.
 pub(crate) type Mutex = [u64; 8];
 pub(crate) type Condition = [u64; 6];
 

@@ -184,8 +184,8 @@ struct Time {
     nanos: i64,
 }
 
-// SAFETY: LP64 pthread.h, unistd.h and time.h. The native layout checks in
-// software_layout.c cover these opaque storage bounds.
+// SAFETY: LP64 pthread.h, unistd.h and time.h. The SDK assertions from
+// test_support/layout.rs cover these opaque storage bounds.
 unsafe extern "C" {
     fn calloc(count: usize, bytes: usize) -> Object;
     fn free(p: Object);
@@ -392,7 +392,7 @@ impl Handle {
             return false;
         }
         // SAFETY: Attributes are initialized. Darwin's detached and user-initiated
-        // values and Linux's detached value are checked in tests/hevc/software_layout.c.
+        // values and Linux's detached value are checked in test_support/layout.rs.
         unsafe {
             #[cfg(target_vendor = "apple")]
             {

@@ -98,7 +98,7 @@ struct BlockSource {
     context: Context,
 }
 
-// Match the independent SDK checks in tests/hevc/software_layout.c.
+// Match the independent SDK checks in test_support/layout.rs.
 const _: () = {
     assert!(size_of::<Callback>() == 16 && align_of::<Callback>() == 4);
     assert!(offset_of!(Callback, finished) == 0 && offset_of!(Callback, context) == 8);

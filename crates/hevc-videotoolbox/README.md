@@ -31,8 +31,8 @@ Run `bazel test --config=ci //crates/hevc-videotoolbox:tests`. The `engine_test`
 The [kernel workload](src/kernel_test.rs) checks all ten client operations against an independent
 [IOKit script](src/kernel_test/iokit.rs). It checks the call order for partial mappings, the submitted bytes
 through 8,192 FIFO entries, and all 72 wait replies with and without a duration output.
-[Native assertions](../../tests/hevc/kern_layout.c) check the wire records and IOKit constants against the
-target SDK on macOS.
+[Build assertions](test_support/layout.rs) compare the Rust record sizes and offsets with the kernel header
+and check IOKit constants against the target SDK on macOS.
 
 The [software workload](src/software_test.rs) scripts 14 scenarios and checks session numbers, errors,
 callback timing and ownership. Its [Rust framework mock](src/software_test/framework.rs) replaces
@@ -40,7 +40,7 @@ callback timing and ownership. Its [Rust framework mock](src/software_test/frame
 The resolver compares all nine function addresses and three global addresses from `dlsym` with the test
 executable's exports. The test table and packed callback records hold Rust function pointers. Production
 retains the native framework ABI. The mock checks factory state on a separate thread and covers inline,
-deferred and background delivery. The [native layout check](../../tests/hevc/software_layout.c) uses the SDK
+deferred and background delivery. The [layout check](test_support/layout.rs) uses the SDK
 on macOS and provides each host's pthread mutex initializer for byte comparison with the Rust resolver.
 
 The ARM64 [SAND workload](src/sand_test.rs) runs two passes of 4,000 random pictures. It reads each 8-bit

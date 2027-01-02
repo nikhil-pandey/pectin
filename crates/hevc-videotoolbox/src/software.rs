@@ -19,9 +19,9 @@ pub(crate) struct Time {
 
 #[repr(C)]
 pub(crate) struct Timing {
-    duration: Time,
-    presentation: Time,
-    decode: Time,
+    pub(crate) duration: Time,
+    pub(crate) presentation: Time,
+    pub(crate) decode: Time,
 }
 
 impl Timing {
@@ -45,8 +45,8 @@ pub(crate) fn decode_flags(hidden: bool) -> u32 {
 
 #[repr(C)]
 pub(crate) struct Deadline {
-    seconds: i64,
-    nanos: i64,
+    pub(crate) seconds: i64,
+    pub(crate) nanos: i64,
 }
 
 impl Deadline {
@@ -60,7 +60,7 @@ impl Deadline {
     }
 }
 
-// Match the CoreMedia assertions in tests/hevc/software_layout.c.
+// Match the CoreMedia assertions in test_support/layout.rs.
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
     assert!(size_of::<Time>() == 24 && align_of::<Time>() == 4);

@@ -1,5 +1,5 @@
 // Linux layout assertions and shared types for the provider fixture.
-// On macOS software_layout.c checks these assumptions against the SDK.
+// On macOS the Rust layout generator checks these assumptions against the SDK.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

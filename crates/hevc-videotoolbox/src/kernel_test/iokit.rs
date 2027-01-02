@@ -1,5 +1,5 @@
 //! Script one synchronous IOKit call at a time. The native SDK values and
-//! wire layouts are checked independently in tests/hevc/kern_layout.c.
+//! wire layouts are checked independently in test_support/layout.rs.
 #![allow(
     non_snake_case,
     non_upper_case_globals,

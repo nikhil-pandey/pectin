@@ -26,6 +26,37 @@ config_setting(
     ],
 )
 
+# Compile the assertions with the target SDK, including for cross-builds.
+rust_binary(
+    name = "layout_checks",
+    testonly = True,
+    srcs = [
+        "src/kern_ffi/records.rs",
+        "src/software.rs",
+        "test_support/layout.rs",
+    ],
+    crate_root = "test_support/layout.rs",
+    edition = "2024",
+)
+
+genrule(
+    name = "kernel_assertions",
+    testonly = True,
+    outs = ["kernel_assertions.c"],
+    cmd = "$(location :layout_checks) kernel > $@",
+    tools = [":layout_checks"],
+    visibility = ["//tests/hevc:__pkg__"],
+)
+
+genrule(
+    name = "software_assertions",
+    testonly = True,
+    outs = ["software_assertions.c"],
+    cmd = "$(location :layout_checks) software > $@",
+    tools = [":layout_checks"],
+    visibility = ["//tests/hevc:__pkg__"],
+)
+
 ENGINE_SRCS = [
     "src/engine.rs",
     "src/engine_ffi.rs",
@@ -36,6 +67,7 @@ ENGINE_SRCS = [
 
 KERNEL_SRCS = [
     "src/kern_ffi.rs",
+    "src/kern_ffi/records.rs",
     "src/kern_v3d.rs",
 ]
 
