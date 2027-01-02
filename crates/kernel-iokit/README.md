@@ -5,6 +5,13 @@ The kernel links `//crates/kernel-iokit` for [page ranges](../kernel-io-pages/sr
 obtain a physical segment and access its CPU mapping. Each successful preparation requires one
 completion before release. A failed preparation only drops the descriptor.
 
+[Storage descriptor lookup](src/segment.rs) follows the actual IOMemoryDescriptor vtable for each SD or
+NVMe range, including polled NVMe. Both callers check slot 43 against the 26B131 bindings. The mapper
+option stays at `0x800` so that a subdescriptor can clip its parent's range. This preserves
+[Cam396's interface](https://github.com/Cam396/ProjectMalum/commit/0b2264c) from `drivers/storage/request.hpp`
+at `0022adac`. The [Rust fixture](src/segment/tests.rs) covers 2 MiB transfers starting at three offsets,
+512 KiB splits, clipped tails and nested descriptors, with an explicit end-of-buffer check.
+
 The [DMA paths](src/dma.rs) retain the lifetimes from `platform/bcm2712/dma.hpp` at `50c65be9`.
 Both release the old allocation before checking the next request.
 

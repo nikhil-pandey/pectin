@@ -2,6 +2,11 @@
 
 Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](https://github.com/nikhil-pandey/pectin/blob/e89d05e4c6fa3cd94a494e9d6d3b27eb4a7ee206/kernel/translation/complex_float.h) and [unaligned atomic](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
 
+[Storage descriptor dispatch](crates/kernel-iokit/src/segment.rs) preserves the mapper option and virtual
+method lookup from `drivers/storage/request.hpp` at `0022adac`, credited to
+[Cam396’s Project Malum](https://github.com/Cam396/ProjectMalum/commit/0b2264c)
+under the [MIT license](third_party/licenses/cam396.txt).
+
 The Rust ports retain that credit for the parts derived from Project Malum. Pectin's
 [EL1 controller](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/controller.c) and [exception shim](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/el1_shim.c)
 now live in [kernel-el1](crates/kernel-el1/src/), the [resident EL2 code](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/shim/el2.c) in

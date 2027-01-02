@@ -328,8 +328,8 @@ cc_test(
     ],
 )
 
-# The two native workloads exercise real IOKit method slots. Chunking,
-# address alignment and partition inspection run in driver-block:unit.
+# Media checks the installed IOBlockStorageDevice methods. Descriptor
+# dispatch lives in kernel-iokit:unit and chunking in driver-block:unit.
 cc_test(
     name = "media_rust",
     size = "small",
@@ -342,18 +342,6 @@ cc_test(
     target_compatible_with = _APPLE_SILICON,
     visibility = ["//crates/driver-storage:__pkg__"],
     deps = ["//crates/driver-storage"],
-)
-
-cc_test(
-    name = "request_segments",
-    size = "small",
-    srcs = [
-        "request_host_test.cpp",
-        "//:drivers/storage/request.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS + ["-Idrivers/storage"],
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/driver-storage:__pkg__"],
 )
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No

@@ -1,5 +1,5 @@
 //! Submit each SD chunk to the locked controller. The native driver owns
-//! descriptor access, mapping lifetime, liveness checks and byte copies.
+//! descriptor and mapping lifetimes, liveness checks and byte copies.
 
 use super::bus::Card;
 use super::retry::Transfer;
@@ -12,7 +12,7 @@ pub struct Io {
     context: *mut c_void,
     cache: *mut c_void,
     live: unsafe extern "C" fn(*mut c_void) -> bool,
-    segment: Option<unsafe extern "C" fn(*mut c_void, u64, &mut u64) -> u64>,
+    descriptor: *mut c_void,
     copy: unsafe extern "C" fn(*mut c_void, u64, u64) -> bool,
 }
 
@@ -21,7 +21,7 @@ const _: () = {
     assert!(offset_of!(Progress, bytes) == 0 && offset_of!(Progress, complete) == 8);
     assert!(size_of::<Io>() == 40 && align_of::<Io>() == 8);
     assert!(offset_of!(Io, context) == 0 && offset_of!(Io, cache) == 8);
-    assert!(offset_of!(Io, live) == 16 && offset_of!(Io, segment) == 24);
+    assert!(offset_of!(Io, live) == 16 && offset_of!(Io, descriptor) == 24);
     assert!(offset_of!(Io, copy) == 32);
 };
 
@@ -45,14 +45,12 @@ impl block::Scatter for Controller<'_> {
     }
 
     fn segment(&self, offset: u64) -> (u64, u64) {
-        let Some(segment) = self.io.segment else {
+        if self.io.descriptor.is_null() {
             return (0, 0);
-        };
-        let mut length = 0;
-        // SAFETY: Only a live mapped descriptor supplies this callback.
-        // It fills at most one length and retains no pointer.
-        let address = unsafe { segment(self.io.context, offset, &mut length) };
-        (address, length)
+        }
+        // SAFETY: The slot lock protects the mapped descriptor for the
+        // duration of this request, including nested subdescriptor calls.
+        unsafe { pectin_kernel_iokit::physical_segment(self.io.descriptor, offset) }
     }
 
     fn submit(&self, chunk: Chunk, segments: &[Segment]) -> bool {
@@ -79,7 +77,7 @@ impl block::Scatter for Controller<'_> {
 /// CPU access between the inhibit wait and cache clean. Keep the data
 /// mapped through DMA. PIO borrows one block at a time. Retain the I/O
 /// request and its mapping through all chunks and any recovery. A non-null
-/// cache base covers count sectors and requires a segment callback.
+/// cache base covers count sectors and requires its prepared IOMemoryDescriptor.
 /// Copy only within the current chunk and retain no borrowed data.
 /// The raw path instead supplies one disjoint source or destination.
 // SAFETY: sdhci_bcm2712.cpp releases its mapping and lock after the final chunk.

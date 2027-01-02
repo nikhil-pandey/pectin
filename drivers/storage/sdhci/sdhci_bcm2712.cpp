@@ -27,12 +27,14 @@
 #include "platform.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
-#include "request.hpp"
 #include "vc_mailbox.hpp"
 
 namespace pectin::sdhci {
 
 namespace {
+
+// kernel-iokit reads this slot directly from each descriptor.
+static_assert(kpi::kSlotMdGetPhysicalSegment == 43);
 
 inline constexpr uint64_t kSdhciPhys       = 0x1000fff000ULL;
 inline constexpr uint64_t kGioAonPhys      = aon_gpio::kPhys;
@@ -1086,9 +1088,8 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
     static_assert(kMaxAdmaDescs == 128);
     struct Mapping {
         void *instance;
-        IOMemoryDescriptor *buffer;
         decltype(copy) &copy_bytes;
-    } mapping{self, buffer, copy};
+    } mapping{self, copy};
     const Io io{
         &mapping, reinterpret_cast<void *>(buf_va),
         [](void *ctx) noexcept {
@@ -1096,9 +1097,7 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
             return is_active_instance(m.instance) && __atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) &&
                    !__atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE);
         },
-        [](void *ctx, uint64_t offset, uint64_t *length) noexcept {
-            return storage::segment(static_cast<Mapping *>(ctx)->buffer, offset, length);
-        },
+        buffer,
         [](void *ctx, uint64_t offset, uint64_t bytes) noexcept {
             return static_cast<Mapping *>(ctx)->copy_bytes(offset, bytes);
         },

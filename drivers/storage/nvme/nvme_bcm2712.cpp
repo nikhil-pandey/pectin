@@ -13,7 +13,6 @@
 #include "nvstore_ean.hpp"
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
-#include "request.hpp"
 #include "power_plane.hpp"
 #include "media.hpp"
 #include "rp1_msi.hpp"
@@ -21,6 +20,9 @@
 namespace pectin::nvme {
 
 namespace {
+
+// kernel-iokit reads this slot directly from each descriptor.
+static_assert(kpi::kSlotMdGetPhysicalSegment == 43);
 
 extern "C" uint32_t kpi_OSMetaClass_getClassSize(const OSMetaClass *);
 extern "C" void kpi_IOService_detach(IOService *, IOService *);
@@ -735,17 +737,12 @@ struct BufferMapping {
     }
 };
 
-uint64_t descriptor_segment(void *md, uint64_t offset, uint64_t *length) noexcept {
-    return storage::segment(static_cast<IOMemoryDescriptor *>(md), offset, length);
-}
-
 storage::Progress mapped_io(NvmeDriver &d, IOMemoryDescriptor *md, const BufferMapping &mapping,
                             uint64_t block, uint64_t count, uint32_t maximum, bool write,
                             const void *context = nullptr, protocol::Copy copy = nullptr) noexcept {
     const protocol::Buffer buffer{
         md, &mapping, d.prp_list_dma.as<volatile uint64_t>(), d.prp_list_dma.phys,
         d.info.total_blocks, d.info.sector_bytes, d.info.max_transfer_bytes,
-        descriptor_segment,
         [](const void *mapping, uint64_t offset, uint64_t bytes) noexcept {
             static_cast<const BufferMapping *>(mapping)->sync(offset, bytes);
         },
@@ -827,7 +824,6 @@ protocol::PollResult poll(NvmeDriver &d, bool start) noexcept {
     const protocol::Buffer buffer{
         g.buffer, &g.va, d.prp_list_dma.as<volatile uint64_t>(), d.prp_list_dma.phys,
         d.info.total_blocks, d.info.sector_bytes, d.info.max_transfer_bytes,
-        descriptor_segment,
         [](const void *mapping, uint64_t offset, uint64_t bytes) noexcept {
             const auto va = *static_cast<const uintptr_t *>(mapping);
             cpu_cache_clean_inv(reinterpret_cast<void *>(va + offset), size_t(bytes));

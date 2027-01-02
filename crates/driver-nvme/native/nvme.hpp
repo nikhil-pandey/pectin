@@ -272,20 +272,19 @@ struct Buffer {
     volatile uint64_t *list;
     uint64_t physical, total;
     uint32_t sector, limit;
-    uint64_t (*segment)(void *, uint64_t, uint64_t *) noexcept;
     void (*sync)(const void *, uint64_t, uint64_t) noexcept;
     void (*barrier)() noexcept;
     const void *context;
     Copy copy;
 };
 
-static_assert(sizeof(Buffer) == 88 && alignof(Buffer) == 8);
+static_assert(sizeof(Buffer) == 80 && alignof(Buffer) == 8);
 static_assert(offsetof(Buffer, descriptor) == 0 && offsetof(Buffer, mapping) == 8);
 static_assert(offsetof(Buffer, list) == 16 && offsetof(Buffer, physical) == 24);
 static_assert(offsetof(Buffer, total) == 32 && offsetof(Buffer, sector) == 40);
-static_assert(offsetof(Buffer, limit) == 44 && offsetof(Buffer, segment) == 48);
-static_assert(offsetof(Buffer, sync) == 56 && offsetof(Buffer, barrier) == 64);
-static_assert(offsetof(Buffer, context) == 72 && offsetof(Buffer, copy) == 80);
+static_assert(offsetof(Buffer, limit) == 44);
+static_assert(offsetof(Buffer, sync) == 48 && offsetof(Buffer, barrier) == 56);
+static_assert(offsetof(Buffer, context) == 64 && offsetof(Buffer, copy) == 72);
 
 extern "C" storage::Progress pectin_nvme_request(IoQueue, const Buffer *, uint64_t, uint64_t, uint32_t, bool) noexcept;
 extern "C" bool pectin_nvme_raw(IoQueue, uint64_t, uint32_t, uint32_t, uint32_t, bool, uint64_t, void *,

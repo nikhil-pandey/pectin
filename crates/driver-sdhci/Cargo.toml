@@ -10,4 +10,5 @@ crate-type = ["staticlib"]
 
 [dependencies]
 pectin-driver-block = { path = "../driver-block" }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
 pectin-platform-bcm2712 = { path = "../platform-bcm2712", default-features = false }

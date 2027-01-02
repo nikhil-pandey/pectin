@@ -53,7 +53,7 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
+        "//crates/kernel-iokit:unit",
         "//tests/drivers:media_rust",
-        "//tests/drivers:request_segments",
     ],
 )

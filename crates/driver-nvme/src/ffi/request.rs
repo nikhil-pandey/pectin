@@ -15,7 +15,6 @@ pub(super) struct Buffer {
     total: u64,
     pub(super) sector: u32,
     pub(super) limit: u32,
-    segment: unsafe extern "C" fn(*mut c_void, u64, &mut u64) -> u64,
     sync: unsafe extern "C" fn(*const c_void, u64, u64),
     barrier: unsafe extern "C" fn(),
     context: *const c_void,
@@ -23,24 +22,22 @@ pub(super) struct Buffer {
 }
 
 const _: () = {
-    assert!(size_of::<Buffer>() == 88 && align_of::<Buffer>() == 8);
+    assert!(size_of::<Buffer>() == 80 && align_of::<Buffer>() == 8);
     assert!(offset_of!(Buffer, descriptor) == 0 && offset_of!(Buffer, mapping) == 8);
     assert!(offset_of!(Buffer, list) == 16 && offset_of!(Buffer, physical) == 24);
     assert!(offset_of!(Buffer, total) == 32 && offset_of!(Buffer, sector) == 40);
-    assert!(offset_of!(Buffer, limit) == 44 && offset_of!(Buffer, segment) == 48);
-    assert!(offset_of!(Buffer, sync) == 56 && offset_of!(Buffer, barrier) == 64);
-    assert!(offset_of!(Buffer, context) == 72 && offset_of!(Buffer, copy) == 80);
+    assert!(offset_of!(Buffer, limit) == 44);
+    assert!(offset_of!(Buffer, sync) == 48 && offset_of!(Buffer, barrier) == 56);
+    assert!(offset_of!(Buffer, context) == 64 && offset_of!(Buffer, copy) == 72);
     assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
     assert!(offset_of!(Progress, bytes) == 0 && offset_of!(Progress, complete) == 8);
 };
 
 impl Mapping for Buffer {
     fn segment(&self, offset: u64) -> (u64, u64) {
-        let mut length = 0;
-        // SAFETY: The owner retains the descriptor, dispatches through its
-        // own getPhysicalSegment method and fills only the borrowed length.
-        let physical = unsafe { (self.segment)(self.descriptor, offset, &mut length) };
-        (physical, length)
+        // SAFETY: Both mapped and polled requests retain the prepared
+        // descriptor and its mapping through the final transfer.
+        unsafe { pectin_kernel_iokit::physical_segment(self.descriptor, offset) }
     }
 
     fn sync(&self, offset: u64, bytes: u64) {

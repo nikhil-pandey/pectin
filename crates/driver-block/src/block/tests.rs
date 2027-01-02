@@ -96,7 +96,7 @@ fn transfer_capacities() {
     }
 }
 
-// request_host_test.cpp::addresses. The native fixture still exercises
+// request_host_test.cpp::addresses. kernel-iokit exercises
 // getPhysicalSegment on whole, split, clipped and nested descriptors.
 #[test]
 fn addresses() {

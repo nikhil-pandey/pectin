@@ -44,6 +44,7 @@ rust_static_library(
     visibility = ["//tests/drivers:__pkg__"],
     deps = [
         "//crates/driver-block",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-bcm2712:aon",
     ],
 )
@@ -61,6 +62,7 @@ rust_test(
     edition = "2024",
     deps = [
         "//crates/driver-block",
+        "//crates/kernel-iokit:dma",
         "//crates/platform-bcm2712:aon",
     ],
 )
