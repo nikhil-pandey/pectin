@@ -8,10 +8,10 @@
 mod disk;
 mod firmware;
 mod locks;
-mod registry;
+pub(crate) mod registry;
 
+use crate::ffi::host_log::log;
 use core::ffi::{CStr, c_char, c_int, c_void};
-use core::fmt::Write;
 use core::ptr::null_mut;
 use std::{println, string::String, vec};
 
@@ -44,42 +44,6 @@ fn env(name: &CStr) -> Option<&'static CStr> {
     }
     // SAFETY: getenv returned a NUL-terminated process-owned string.
     Some(unsafe { CStr::from_ptr(value) })
-}
-
-// The service uses strings, unsigned and signed integers, and padded hex.
-// SAFETY: All %s arguments must address live NUL-terminated strings.
-unsafe fn log(format: &CStr, arguments: &[u64]) {
-    let mut output = String::new();
-    let mut args = arguments.iter().copied();
-    let mut bytes = format.to_bytes().iter().copied();
-    while let Some(byte) = bytes.next() {
-        if byte != b'%' {
-            output.push(char::from(byte));
-            continue;
-        }
-        let mut width = 0;
-        let value = args.next().unwrap_or(0);
-        for spec in bytes.by_ref() {
-            match spec {
-                b'0'..=b'9' => {
-                    width = width * 10 + usize::from(spec - b'0');
-                    continue;
-                }
-                b'l' => continue,
-                b's' => {
-                    // SAFETY: The producer supplies a string for each %s.
-                    let text = unsafe { CStr::from_ptr(value as *const c_char) };
-                    output.push_str(&text.to_string_lossy());
-                }
-                b'x' => write!(output, "{value:0width$x}").unwrap(),
-                b'u' => write!(output, "{value:0width$}").unwrap(),
-                b'd' => write!(output, "{:0width$}", value as i64).unwrap(),
-                other => output.push(char::from(other)),
-            }
-            break;
-        }
-    }
-    std::print!("{output}");
 }
 
 // SAFETY: klog passes its format and synchronous stack array of argument words.

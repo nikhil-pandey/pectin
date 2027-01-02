@@ -208,6 +208,10 @@ extern "C" fn entry_id(node: Object) -> u64 {
 // SAFETY: The C++ owner accepts a nullable allocation and frees with IOFreeData.
 #[unsafe(export_name = "kpi_IOMallocData")]
 extern "C" fn allocate(bytes: usize) -> Object {
+    buffer(bytes)
+}
+
+pub(crate) fn buffer(bytes: usize) -> Object {
     // SAFETY: Allocate a zeroed range with the requested byte count.
     unsafe { calloc(1, bytes) }
 }
@@ -215,6 +219,11 @@ extern "C" fn allocate(bytes: usize) -> Object {
 // SAFETY: The service relinquishes each live allocation once.
 #[unsafe(export_name = "kpi_IOFreeData")]
 unsafe extern "C" fn deallocate(data: Object, _: usize) {
+    // SAFETY: The service gives back an owned buffer.
+    unsafe { release(data) }
+}
+
+pub(crate) unsafe fn release(data: Object) {
     // SAFETY: Allocation came from calloc above.
     unsafe { free(data) }
 }

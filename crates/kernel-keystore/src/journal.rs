@@ -1,4 +1,4 @@
-//! The little-endian PECTNV01 journal. The native store owns both copies and the image data.
+//! The little-endian PECTNV01 journal. The locked Rust store owns both copies and the image data.
 #![forbid(unsafe_code)]
 
 #[cfg(test)]
@@ -8,7 +8,7 @@ mod tests;
 compile_error!("The native EAN journal requires little-endian storage");
 
 pub const PAGE_SIZE: u32 = 4096;
-const SLOT_PAGES: u32 = 36;
+pub(crate) const SLOT_PAGES: u32 = 36;
 const SLOT_COUNT: u32 = 6;
 pub const MIN_PART_PAGES: u64 = (2 + SLOT_PAGES * SLOT_COUNT) as u64;
 pub const MAX_IMAGES: usize = 8;
@@ -48,7 +48,7 @@ pub struct MetaPage {
     pub crc: u32,
 }
 
-/// Native code zeroes the allocation and places the board's opaque marker in key_check.
+/// The storage owner zeroes the allocation and places the board's opaque marker in key_check.
 pub fn build_meta(
     page: &mut MetaPage,
     magic: &[u8; 8],

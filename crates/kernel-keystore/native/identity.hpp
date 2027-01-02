@@ -23,9 +23,6 @@ namespace pectin::mbox::property { struct Channel; }
 
 namespace pectin::keystore {
 
-/* On-disk keystore partition format v1 magic. */
-inline constexpr char kStoreMagic[8]   = {'P', 'E', 'C', 'T', 'N', 'V', '0', '1'};
-
 enum class UidSource : uint8_t {
     Unavailable   = 0,
     BoardIdentity = 1,
