@@ -378,6 +378,16 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `8d8e538c` the [scanout workload](../crates/graphics-compositor/src/scanout/tests.rs) brings exact exclusions
+to 194. All resolve. [Draw job projection](../crates/graphics-compositor/src/draw_plan_ffi/job.rs) stays in the
+runtime key.
+
+At `7fe014b1` all 58 runtime trees, 22 fixed entries and 193 exclusions resolve. Seven of the eight remaining
+C originals are explicitly excluded. The generated [CABAC module](../crates/hevc-bitstream/src/cabac.rs)
+replaces the header in the key. All 462 initializers retain the same values, order and HM credit. The
+[generator](../crates/hevc-bitstream/src/generate_contexts.rs) now emits a Rust array directly. Byte-for-byte
+regeneration from HM-16.22 and a new runtime receipt remain open.
+
 At `df9f083f` all 58 runtime trees, 22 fixed entries and 192 exact exclusions resolve. Eight original C
 comparisons sit inside these trees and are excluded. The GPU diagnostic sits outside. Stage 1, the shared USB
 reader and receipt delivery are runtime inputs. The CPU workload files and compositor expectations are

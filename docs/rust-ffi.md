@@ -5,6 +5,24 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [CPU probes and graphics comparisons](rust-migration.md#cpu-probes-and-graphics-comparisons).**
+At `7fe014b1` all six LLVM scans covered 55 packages. Both default and all-feature scans checked 135 units on
+Linux ARM64 and Intel Darwin and 136 on ARM64 Darwin. The extra units include the BC recorder, provider,
+software framework, Rosetta probe, compositor and platform-specific workloads. Zero direct calls used a
+Rust C export. Each indirect scan found one named argument from `software_ffi::give`. Its target
+[`mock::YES`](../crates/hevc-videotoolbox/src/software_test/framework.rs) is four bytes of global data for a
+simulated CoreFoundation Boolean. No named function was passed there. Dynamic registration and calls through
+stored tables still need runtime tracing. Each Darwin configuration linked 74 executables without undefined
+symbols, with the IOKit probes compiled separately to IR.
+
+[Software decoder tests](../crates/hevc-videotoolbox/src/software_ffi.rs) preserve nine function and three
+global lookups. The mock checks the resulting addresses and uses Rust signatures for calls, completions and
+block disposal. Production retains the framework ABI. Rosetta dispatches from the Rust signal handler to the
+emulator without an exported callback. The BC reference is a comparison-only entry for the C Mesa harness.
+The [scanout port](../crates/graphics-compositor/src/scanout/tests.rs) at `8d8e538c` brought the compositor
+comparison archive to 93 exports, down from 131 at `df9f083f`. The two remaining standalone C comparisons
+are geometry and drawing. Both synthetic driver links at `7fe014b1` used 453 of the 499 shared names.
+
 **January 2, 2027 · [Stage 1 and native workloads](rust-migration.md#stage-1-and-native-workloads).**
 At `6c7d2658` both feature selections covered 55 packages and 133 LLVM units each on Linux ARM64 and Darwin
 Intel, 134 on Darwin ARM64. All six scans found zero direct Rust calls through Rust C exports and zero named

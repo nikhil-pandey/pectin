@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#stage-1-and-native-workloads)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#cpu-probes-and-graphics-comparisons)
 
 ## Non-negotiable rules
 
@@ -49,17 +49,17 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `df9f083f`](#stage-1-and-native-workloads) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `8d8e538c`](#cpu-probes-and-graphics-comparisons) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
 | Rust integration | [38/38 original C paths](#migration-order-and-file-map) have Rust implementations wired and host verified. |
-| Host deprecation | [38/38 original C files](#baseline-and-counting-rules) have no production source consumers. 29 have been deleted. Comparisons still use nine. |
+| Host deprecation | [38/38 original C files](#baseline-and-counting-rules) have no production source consumers. 30 have been deleted. Comparisons still use eight. |
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Eight still supply native interfaces. Rust and the CPU probes now cover the removed EL1 adapter. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 885 Rust files, including tests |
-| Local builds | [Linux ARM64](#stage-1-and-native-workloads) built 378 targets per profile, 323 with nightly Rust ASan and 39 freestanding at `6c7d2658`. Both synthetic drivers, EL1, EL2 and TF-A linked. Both Darwin architectures linked the renderer for inspection. |
+| Rust workspace | 55 packages and 902 Rust files, including tests |
+| Local builds | At `7fe014b1` [Linux ARM64](#cpu-probes-and-graphics-comparisons) built 363 targets per profile, 313 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked. EL1, EL2, TF-A and eight ARM64 Darwin driver executables linked at `8d8e538c`. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
 | Driver interfaces | [499 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 453. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
@@ -111,6 +111,18 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `df9f083f` · outside `tests/` | 24 | 60 | 408 | 1 | 885 |
 | `df9f083f` · under `tests/` | 82 | 29 | 85 | 71 | 0 |
 | `df9f083f` · all paths | 106 | 89 | 493 | 72 | 885 |
+| `7fe014b1` · outside `tests/` | 23 | 60 | 391 | 1 | 900 |
+| `7fe014b1` · under `tests/` | 72 | 29 | 80 | 71 | 0 |
+| `7fe014b1` · all paths | 95 | 89 | 471 | 72 | 900 |
+| `8d8e538c` · outside `tests/` | 23 | 60 | 391 | 1 | 902 |
+| `8d8e538c` · under `tests/` | 71 | 29 | 79 | 71 | 0 |
+| `8d8e538c` · all paths | 94 | 89 | 470 | 72 | 902 |
+
+Through `8d8e538c` the tree lost 132 C and C++ files, 126 headers and fragments and 56,758 lines across
+these five extensions since `8b9bac3b`. Of the remaining 183 C and C++ files, 100 live under `tests/`.
+
+At `7fe014b1` the tree had 131 fewer C and C++ files and 125 fewer headers and fragments than at `8b9bac3b`.
+These five extensions fell by 56,318 lines. Of the 184 remaining translation units, 101 live in `tests/`.
 
 From `8b9bac3b` through `df9f083f`, C and C++ fell from 315 to 195 files. Headers and fragments fell by 103.
 These five extensions account for a net reduction of 51,957 lines. Objective-C is counted separately.
@@ -164,7 +176,10 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Replace the HEVC provider and plug-in hook comparisons with independent expectations and native SPI probes.
 - [x] [Link the Stage 1 Rust helpers](#stage-1-and-native-workloads) and move the four freestanding CPU workloads.
 - [x] Move Bluetooth H4, Ethernet queue, RP1 endpoint, camera, SD bus and ten more compositor workloads into Rust.
-- [ ] Port the remaining native graphics, driver and CPU fixtures. Keep independent expected values, failure
+- [x] [Remove the final CPU C fixtures](#cpu-probes-and-graphics-comparisons) and port NVMe, SDIO and GPU comparisons.
+- [x] Remove duplicate HEVC layouts, generate the CABAC table in Rust and move the software framework mock.
+- [x] Port the BC1–5 expression recorder, draw records, compositor order, pool and scanout comparisons.
+- [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
 - [x] Map active native definitions, comparison copies, [assembly](rust-native-audit.md#assembly) and
@@ -429,9 +444,9 @@ mixed implementations that still call LLVM, Mesa or shared C headers.
 **Host deprecation** counts original files with no production consumers. The [graphics build](../graphics/build.sh)
 selects [AIR](../crates/graphics-air/native/air_entry_abi.c), [compiler](../crates/graphics-compiler/native/compiler_abi.c)
 and [compositor](../crates/graphics-compositor/native/compositor_abi.c) adapters. Of the 38 original C paths,
-29 have been removed. The [installer](../crates/tools-installer/src/source_key.rs) excludes the remaining
-eight in its source roots. The [standalone GPU diagnostic](../tools/graphics/gpu_test/gpu_test.c) sits outside
-those roots. The [dependency ledger](rust-retirement.md#dependency-changes) lists the nine comparison paths.
+30 have been removed. The [installer](../crates/tools-installer/src/source_key.rs) excludes the remaining
+seven in its source roots. The [standalone GPU diagnostic](../tools/graphics/gpu_test/gpu_test.c) sits outside
+those roots. The [dependency ledger](rust-retirement.md#dependency-changes) lists the eight comparison paths.
 
 **Two of 38 paths are retired.** [`host.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/host.c) converted a stream on the build host.
 [`mfv3d_offline.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/v3d/mfv3d_offline.c) recorded simulated jobs without using a GPU. Neither
@@ -466,7 +481,7 @@ flowchart TD
     Deprecate --> Inventory["22 · Check actual imports, tests and installer inputs"]
     Inventory --> Cleanup["Move test workloads to Rust<br/>Remove obsolete dependencies and code"]
     Pectin --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
-    Inventory --> HostReview["22 · 38 originals outside production<br/>29 originals removed and nine comparison files"]
+    Inventory --> HostReview["22 · 38 originals outside production<br/>30 originals removed and eight comparison files"]
     HostReview --> Workloads["Direct Rust workloads for HEVC, CPU, graphics and drivers"]
     Workloads --> Mixed["Reduce portable work in crate adapters<br/>Verify the signed Metal bundle"]
     Mixed --> Code
@@ -608,7 +623,10 @@ flowchart TD
     MailboxTests --> CompositorTests["22 · Metal and compositor checks<br/>18 comparison exports removed"]
     CompositorTests --> ProviderChecks["22 · All 16 HEVC originals removed<br/>Direct Rust CPU and compositor workloads"]
     ProviderChecks --> BootChecks["22 · Stage 1 Rust console and PCIe<br/>Shared DWC3 and board discovery"]
-    BootChecks --> Coverage["Remaining workloads and FFI review"]
+    BootChecks --> CpuChecks["22 · CPU fixtures use Rust and assembly<br/>NVMe, SDIO and GPU workloads"]
+    CpuChecks --> BcChecks["22 · HEVC layouts, CABAC and software mock<br/>BC1–5, draw records, order and pools"]
+    BcChecks --> ScanoutChecks["22 · PCIe limits and DMA<br/>Scanout recovery and damage"]
+    ScanoutChecks --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1622,7 +1640,7 @@ Document any boundary change before implementing it.
 | 5 | `graphics/v3d/mfv3d_job.c` | `graphics-v3d/src/job.rs`, `job_ffi/setup.rs`, `job_ffi/render.rs`, [program records](../crates/graphics-v3d/src/abi.rs), [XR clear math](../crates/graphics-v3d/src/job_ffi/finish.rs), `graphics-layout/src/lib.rs`, `image.rs` and `transfer.rs` | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_shader.c` | `graphics-v3d/src/shader.rs`, `shader/nir.rs`, [reports](../crates/graphics-v3d/src/shader/mesa/report.rs), [file policy](../crates/graphics-v3d/src/shader/files.rs), [synchronization](../crates/graphics-v3d/src/shader/sys.rs), [shared cursor](../crates/graphics-v3d/native/nir_cursor.h) and [Mesa adapter](../crates/graphics-v3d/native/mfv3d_shader_abi.c) | ✓ | ✓ | ✓ | — | — |
 | 5 | `graphics/v3d/mfv3d_iokit.c` · removed `3ed2fff8` | `graphics-v3d/src/iokit.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air_bc.c` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air_bc.c` · removed `bde966b2` | `graphics-air/src/bc.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_math.c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` · removed `e74cdd40` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
@@ -3293,7 +3311,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 18 | [HDMI session](../drivers/display/display_session.hpp) · board clocks, timing, plane geometry, HVS channel, output signal, TMDS link, AVI and storage checks | [driver-display link](../crates/driver-display/src/link.rs) | ✓ | ✓ | ✓ | — | — |
 | 18 | [Scanout](../drivers/display/scanout.hpp), software frames, cursor, HVS planes, latch and redraw checks, job matching, sample grids, swaps, overscan, text console, tint and transfer policy | [driver-display scanout](../crates/driver-display/src/scanout.rs) | ✓ | ✓ | ✓ | — | — |
 | 18 | [GPU](../drivers/gpu/) · page arena and tables, address index, buffer use, job queue, completion, recovery, conversion, display mapping and submission | [driver-gpu](../crates/driver-gpu/src/) · memory, queue, recovery, endpoint checks, implicit handles, [cache plans](../crates/driver-gpu/src/submission.rs) and [utilization](../crates/driver-gpu/src/performance.rs) | ✓ | ✓ | ✓ | — | — |
-| 19 | [SDIO](../drivers/wifi/sdio_protocol.hpp), `sdio_bcm2712.cpp`, backplane, firmware, board FDT, NVRAM, SDPCM, BCDC and link credit | [SDIO discovery](../crates/driver-wifi/src/sdio.rs) · [driver-wifi](../crates/driver-wifi/src/) firmware and control | ✓ | ✓ | ✓ | — | — |
+| 19 | [SDIO](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/drivers/wifi/sdio_protocol.hpp), `sdio_bcm2712.cpp`, backplane, firmware, board FDT, NVRAM, SDPCM, BCDC and link credit | [SDIO discovery](../crates/driver-wifi/src/sdio.rs) · [driver-wifi](../crates/driver-wifi/src/) firmware and control | ✓ | ✓ | ✓ | — | — |
 | 19 | [Scan](../drivers/wifi/cyw43455_scan.hpp), `cyw43455_station.hpp`, `wifi_io80211_26b131.hpp`, native channels, WCL scan and join, scan events and Skywalk bounds | [driver-wifi](../crates/driver-wifi/src/) · station, reports and Apple interfaces | ✓ | ✓ | ✓ | — | — |
 | 19 | [Personal network selection](../drivers/wifi/cyw43455_link.cpp) and [station records](../drivers/wifi/wifi_native_registry.cpp) | [Selection and copy](../crates/driver-wifi/src/station.rs) and [station reports](../crates/driver-wifi/src/reports.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 | [Fixed program compiler](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/shaders/compile.cpp) and `recipes.hpp` | [graphics-metal](../crates/graphics-metal/src/) · pipeline list, recipes, NIR requests and record encoding | ✓ | ✓ | ✓ | — | — |
@@ -3631,7 +3649,7 @@ comparisons remain available. The production column covers the named operations 
 
 | Phase and revision | Source operation | Rust owner | Reviewed | Host | Production | 8 GB Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 9 · `a3ce293` | [FlagM](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/kernel/translation/flagm.h), [rounding](../kernel/translation/rounding.h), [translated flags](../kernel/translation/x86_float.h), [scalar extension](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) and [interrupt ownership](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/gic.h) | [kernel-el1 arithmetic](../crates/kernel-el1/src/arithmetic.rs) and [IRQ policy](../crates/kernel-el1/src/irq.rs) | ✓ | ✓ | ✓ | — | — |
+| 9 · `a3ce293` | [FlagM](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/kernel/translation/flagm.h), [rounding](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/kernel/translation/rounding.h), [translated flags](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/kernel/translation/x86_float.h), [scalar extension](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) and [interrupt ownership](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/gic.h) | [kernel-el1 arithmetic](../crates/kernel-el1/src/arithmetic.rs) and [IRQ policy](../crates/kernel-el1/src/irq.rs) | ✓ | ✓ | ✓ | — | — |
 | 11 · `2630eb8` | [VideoCore mailbox](../platform/bcm2712/vc_mailbox.cpp) sample aggregation and frequency residency | [driver-power load](../crates/driver-power/src/dvfs.rs) and [rail snapshot](../crates/driver-power/src/pmic.rs) | ✓ | ✓ | ✓ | — | — |
 | 12 · `2630eb8` | [Firmware versions and mode registers](../platform/bcm2712/sysinfo_pi5.cpp) | [platform-bcm2712](../crates/platform-bcm2712/src/firmware.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 · `849e5f0`, `7298e20` | [Texture transfers](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/transfer.h) and [device blits](../graphics/metal/device.m) | [graphics-metal](../crates/graphics-metal/src/transfer.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3714,7 +3732,7 @@ QEMU, regular files and simulated driver inputs. No drive was installed and no P
 
 | Phase and change | Source operation | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 9 · `f9007ad` | [Scalar](../kernel/translation/x86_float.h) and [complex](../kernel/translation/complex_float.h) decode, operands and results | [float.rs](../crates/kernel-el1/src/float.rs) and [complex.rs](../crates/kernel-el1/src/complex.rs) | ✓ | ✓ | ✓ | — | — |
+| 9 · `f9007ad` | [Scalar](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/kernel/translation/x86_float.h) and [complex](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/kernel/translation/complex_float.h) decode, operands and results | [float.rs](../crates/kernel-el1/src/float.rs) and [complex.rs](../crates/kernel-el1/src/complex.rs) | ✓ | ✓ | ✓ | — | — |
 | 11 · `ec66bfa` | [Fan polling](../drivers/sensors/fan_rp1.cpp), invalid samples, feedback and duty application | [driver-sensors](../crates/driver-sensors/src/fan.rs) and [shared clock hysteresis](../crates/platform-firmware/src/lib.rs) | ✓ | ✓ | ✓ | — | — |
 | 13 · `6525808` | [GPIO interrupt](../drivers/gpio/edges.hpp) counters and [collection](../drivers/gpio/header.cpp) | [driver-gpio](../crates/driver-gpio/src/events.rs) | ✓ | ✓ | ✓ | — | — |
 | 20 · `b9e2384` | [Application render-pass setup](../graphics/metal/device.m) | [graphics-metal](../crates/graphics-metal/src/attachment.rs) | ✓ | ✓ | ✓ | — | — |
@@ -4135,8 +4153,8 @@ Neither the 36 hardware-dependent rows nor the two host-only retirements changed
   `mf_*` and `pectin_*` definitions. The comparison archive retained 78.
 - **Compositor.** Draws and scanout take the same capacity snapshot. After a successful blur copy, Rust
   updates the crop directly. The [parameter workload](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/graphics/params_parity.c) retains
-  `pectin_blur_crop`. All 27 targets passed per profile, including 288 [scanout](../tests/graphics/scanout_parity.c)
-  cases, 26,112 [planning, recording and hashing](../tests/graphics/draw_plan_parity.c) cases and 98,304
+  `pectin_blur_crop`. All 27 targets passed per profile, including 288 [scanout](https://github.com/nikhil-pandey/pectin/blob/7fe014b1685068568099d10036e2c1f8c0470377/tests/graphics/scanout_parity.c)
+  cases, 26,112 [planning, recording and hashing](https://github.com/nikhil-pandey/pectin/blob/df9f083f16d422a6e9317b9756ff7773773eb7fa/tests/graphics/draw_plan_parity.c) cases and 98,304
   parameter comparisons. Offline checks covered failure recovery, 131 shared jobs and 2,723 NIR comparisons.
   A separate [blur replay](../tests/graphics/test_mfws.c) matched all 1,056,864 bytes across 654 command
   list submissions, 218 TFU requests and 654 parameter blocks. The replay omitted hardware synchronization
@@ -6236,6 +6254,36 @@ comparison archive, seven other native clients and installer unit built through 
 image preserves the original 104 bytes of EL0 instruction programs and the 88-byte read and swap routines.
 The full 26B131 image still needs the private `apple/vma2_raw.img`. macOS integration, signature checks, live
 callbacks, workload execution and final Pi verification remain open.
+
+### CPU probes and graphics comparisons
+
+January 2, 2027. Builds, links and static inspection only. Source removal and runtime sign-off remain separate.
+
+| Revision | Moved or removed | Remaining work |
+| --- | --- | --- |
+| `a9192527` | [NVMe controller](../crates/driver-nvme/src/tests/controller.rs) covers startup, Identify, SMART, shutdown and queues. Removed five comparison headers. | DMA, trim, native structure returns and completion callbacks |
+| `9d60886b`, `d551d926` | [Complex probes](../crates/kernel-el1/src/mac_test/probe.rs) and [Rosetta](../crates/rosetta-hook/src/probe/native.rs) use Rust signal contexts. No CPU C workloads remain. | Native register runners, trap handling, real Mac and Pi checks |
+| `b3735588`, `55bfa30b` | [Decoder](../crates/hevc-bitstream/src/types.rs) and [register](../crates/hevc-registers/src/abi.rs) layout checks, names for 25 statuses and [CABAC values](../crates/hevc-bitstream/src/cabac.rs) live in Rust. | Real driver records and offline generation from the original HM header |
+| `fafb5ff3`, `288bced8` | [Compositor](../crates/graphics-compositor/src/unit.rs) takes display, draw plans, ordering and pools. Removed 25 comparison exports. | Drawing, geometry and scanout comparisons at this revision |
+| `ed9a47f7`, `b1e39a75` | [SDIO](../crates/driver-wifi/src/tests/sdio.rs) and [GPU](../crates/driver-gpu/src/tests/allocation.rs) retire six native headers. | Six link scenarios, device registration, completion and mapping probes |
+| `bde966b2` | [BC1–5](../crates/graphics-air/src/bc_test.rs) takes seven expression graphs. All 457 builder calls matched the C source in order, operands and immediates. | Serialized Mesa output across 112 cases |
+| `7fe014b1` | [Software framework](../crates/hevc-videotoolbox/src/software_test/framework.rs) takes 14 scenarios. Twelve dynamic lookups check addresses, then calls use Rust. | Native SDK declarations, mutex data and real asynchronous callbacks |
+| `3f5d1430`, `8d8e538c` | [Platform](../crates/platform-pcie/src/tests.rs) takes link speeds and DMA checks. [Scanout](../crates/graphics-compositor/src/scanout/tests.rs) takes 288 damage, failure and recovery cases. | Native platform callbacks, drawing and geometry |
+
+At `7fe014b1` the default, sanitizer and release builds each covered 363 targets, nightly Rust ASan 313 and
+freestanding ARM64 39. Both synthetic drivers selected 453 of the same 499 names. The [six LLVM scans](rust-ffi.md#current-interfaces)
+found no direct Rust calls through C exports. The one indirect candidate is a Boolean data object.
+The scanout unit, comparison archive, remaining two native clients and installer unit also built through
+`8d8e538c`. EL1 retained 388 bytes of headroom, EL2 retained 8,721 resident bytes and TF-A linked.
+All eight ARM64 Darwin driver executables linked again. The private 26B131 kernelcache, full macOS SDK,
+signature checks and execution remain outstanding.
+
+At `ed9a47f7` the three host profiles built 369 targets each. Nightly Rust ASan built 317 and freestanding ARM64
+built 39. Both synthetic drivers linked. EL1 left 388 bytes and EL2 occupied 8,721 bytes. TF-A linked. At
+`b1e39a75` eight ARM64 Darwin executables linked with synthetic KPI slots and no undefined symbols, including
+both startup configurations and the GPU service probe. The ARM64 and Intel Mesa comparison links used dynamic
+lookup for framework and Mesa dependencies. The [driver](rust-driver-audit.md#cpu-and-driver-workloads-through-7fe014b1)
+and [graphics](rust-native-audit.md#bc-and-decoder-workloads-through-7fe014b1) records describe remaining checks.
 
 ### Remaining native work and hardware gates
 

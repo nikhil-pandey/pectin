@@ -30,6 +30,30 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## BC and decoder workloads through 7fe014b1
+
+At `8d8e538c` the [scanout workload](../crates/graphics-compositor/src/scanout/tests.rs) preserves 288 cases
+including damage timing, absent damage on failure, full V3D records and recovery after a failed draw.
+The comparison archive dropped from 106 to 93 exports. Only drawing and geometry remain as native clients
+of the standalone comparison group.
+
+The [BC reference](../crates/graphics-air/src/bc_reference.rs) and [Rust recorder](../crates/graphics-air/src/bc_test.rs)
+replace `air_bc.c` and the C recorder. Specializing the original source and both Rust builders for each format
+and sign yielded 57, 56, 84, 43, 47, 81 and 89 calls. The normalized LLVM operands, immediate bits, dependencies
+and return nodes matched. [Real Mesa serialization](../tests/graphics/test_bc_nir.c) uses the same inline
+adapter for both builders. Its standalone inspection links resolved every project name on ARM64 and Intel Darwin.
+
+[Compositor draw records](../crates/graphics-compositor/src/draw_plan/records_test.rs) check all 1,360 bytes.
+The order and pool workloads retain 28,672 sequences, 1,024 pointer and overlap checks and 12,288 pool cases.
+The private comparison archive went from 131 to 106 exports. Production retained 91 project definitions and
+68 imports on both Mac architectures.
+
+The HEVC decoder and driver dropped the duplicate front-end and wire headers. The kernel's four shared records
+keep offset and size assertions on both sides. The [software mock](../crates/hevc-videotoolbox/src/software_test/framework.rs)
+retains factory thread keys, packed callbacks, timing bytes and ownership expectations. Static checks verified
+the twelve symbol lookups and comparisons. Cross-links used the repository's VideoToolbox declarations and
+real Darwin pthread and clock headers. Full SDK compilation and runtime results remain pending.
+
 ## HEVC and compositor workloads through df9f083f
 
 The [provider workload](../crates/hevc-videotoolbox/src/provider_test.rs) replaces the C provider and constructor
@@ -77,7 +101,7 @@ HM table. The native headers keep ABI layout checks. The [provider](https://gith
 compared the two remaining HEVC originals until `23f21195`.
 
 [VideoToolbox](../crates/hevc-videotoolbox/) now owns the V3D client, software and guarded SAND workloads.
-Keep the [native software mock](../tests/hevc/software_framework.c) for process symbol lookup and real
+Keep the [native software mock](https://github.com/nikhil-pandey/pectin/blob/b1e39a75bf783c7daffacfa4320c67d1e6a874fc/tests/hevc/software_framework.c) for process symbol lookup and real
 pthread callbacks. The macOS timing tool still needs the CoreVideo link. No timing or image comparison
 has run since the move.
 

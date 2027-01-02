@@ -54,21 +54,31 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `df9f083f`](rust-migration.md#stage-1-and-native-workloads).**
-Of the 38 original files, 29 are gone and nine are comparison inputs. Use `8b9bac3b`
+**January 2, 2027 · [through `8d8e538c`](rust-migration.md#cpu-probes-and-graphics-comparisons).**
+Of the 38 original files, 30 are gone and eight are comparison inputs. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
 
 | Group | Removed originals | Remaining comparisons | Next consumers |
 | --- | ---: | ---: | --- |
 | HEVC | 16 | 0 | Native SPI, layout and framework probes |
-| Graphics and diagnostics | 6 | 9 | Mesa, compiler, compositor, device and GPU diagnostic fixtures |
+| Graphics and diagnostics | 7 | 8 | Mesa, compiler, compositor, device and GPU diagnostic fixtures |
 | CPU and Rosetta | 7 | 0 | Native instruction probes and assembly checks remain outside the original C map |
 
 The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records the unused production branches.
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [PCIe](../crates/platform-pcie/src/tests.rs) and [scanout](../crates/graphics-compositor/src/scanout/tests.rs)
+workloads through `8d8e538c` retired the unused arithmetic wrappers, scanout inclusion fixture, reference
+fragment and 13 comparison exports. The production job projection remains part of the runtime.
+
+From `df9f083f` through `7fe014b1` the [CPU, driver, HEVC and graphics ports](rust-migration.md#cpu-probes-and-graphics-comparisons)
+removed 11 C files and a net 22 headers and fragments. The [software mock](../crates/hevc-videotoolbox/src/software_test/framework.rs)
+keeps the original symbol names for address checks and dispatches directly in Rust. The C expression recorder,
+BC implementation and two decoder layout fixtures have no build dependencies left. Keep the live records
+checked at the [driver boundary](../crates/driver-hevc/native/service.hpp).
 
 Through `df9f083f` the [Stage 1 and native workloads](rust-migration.md#stage-1-and-native-workloads)
 removed another 23 C and C++ files and 24 headers and fragments since `3af8a84c`. Rust now calls the hosted
@@ -563,7 +573,7 @@ test input. Changing the original file alone cannot update it.
 | `graphics/v3d/mfv3d_job.c` | Comparison · `graphics-v3d` | `draw_parity.c` includes it. Check job and compute fragments, `mfv3d_cl.h`, Mesa packers, per-architecture rounding and both grid budgets. | Compare rendering, compute and GPU readback. |
 | `graphics/v3d/mfv3d_shader.c` | Comparison · `graphics-v3d` | [Bazel extracts](../graphics/v3d/BUILD.bazel) formats and key fragments from the original and its ABI file. Keep private Mesa records and compare cache entries. | Compare cold and warm shader runs. |
 | `graphics/v3d/mfv3d_iokit.c` | Removed · `graphics-v3d` | [Scripted IOKit replies](../crates/graphics-v3d/src/iokit/sys/tests.rs) cover ordering, writers and failure handling. Native adapters retain clocks, locks and layout assertions. | Run concurrent queues, waits, errors and teardown. |
-| `graphics/compiler/air_bc.c` | Comparison · `graphics-air` | Both `bc/parity.c` and `test_bc_nir.c` include it. Compare pre-optimization NIR and keep Mesa builders. | Check block-compressed texture output. |
+| `graphics/compiler/air_bc.c` | Removed · `graphics-air` | [Expression graphs](../crates/graphics-air/src/bc_test.rs) and [Mesa serialization](../tests/graphics/test_bc_nir.c) use the Rust reference. | Check block-compressed texture output. |
 | `graphics/compiler/air_math.c` | Comparison · `graphics-air` | `test_math_nir.c` includes it. Match instruction order and precision through `air_math_abi.c`. | Compare shader arithmetic results. |
 | `graphics/compiler/air_reflect.c` | Comparison · `graphics-air` | Reflection parity includes the source with `air_metadata.h`. Compare assembled LLVM modules through the plug-in’s LLVM version. | Verify application argument bindings. |
 | `graphics/compiler/air_stitch.c` | Removed · `graphics-air` | [Metadata and replies](../crates/graphics-air/src/stitch/ffi/tests.rs) use independent words and offsets. The [Apple capture reader](../crates/graphics-air/src/test_air_stitch.rs) is Rust. Keep the LLVM mock and Objective-C capture tool. | Run linked and specialized functions. |

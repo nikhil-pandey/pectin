@@ -46,6 +46,27 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## CPU and driver workloads through 7fe014b1
+
+The `3f5d1430` follow-up moves PCIe link speed and DMA boundary cases into [Rust](../crates/platform-pcie/src/tests.rs).
+Pin control, timing, IOKit descriptor lifetime and locks stay in the [native fixture](../tests/drivers/platform_host_test.cpp).
+
+The [complex instruction probe](../crates/kernel-el1/src/mac_test/probe.rs) checks the interrupted PC and the
+probing thread's snapshot in X10. A reserved instruction resumes at the adjacent RET. Darwin signal return
+restores the mask. The caller restores FPCR, FPSR and the previous action. Inspection covered all 248 pairs.
+[Rosetta](../crates/rosetta-hook/src/probe/native.rs) keeps separate [Darwin](../crates/rosetta-hook/src/probe/darwin.rs)
+and [Linux](../crates/rosetta-hook/src/probe/linux.rs) contexts and calls the emulator directly.
+The context offsets matched the platform headers. Production EL1 and Rosetta objects and both hosts' assembly
+runners matched the preceding builds. Live exceptions and instruction results remain open.
+
+NVMe, SDIO and GPU production assembly matched the preceding builds. [NVMe](../crates/driver-nvme/src/tests/controller.rs)
+covers the controller lifecycle. [SDIO](../crates/driver-wifi/src/tests/sdio.rs) takes command encoding, clock
+selection, card tuples, DDR50 and backplane addresses. The [link fixture](../tests/wifi/test_wifi_sdio_link.cpp)
+retains the six simulated register sequences. [GPU allocation](../crates/driver-gpu/src/tests/allocation.rs)
+and [diagnostics](../crates/driver-gpu/src/tests/diagnostics.rs) cover the portable decisions. The native
+GPU probes keep pointer reuse, service publication and IOKit construction. They require Clang's KPI builtins.
+The eight Darwin driver links used the release profile's synthetic slot numbers and two-level resolution.
+
 ## Stage 1 and driver workloads through df9f083f
 
 [Stage 1](../crates/platform-rp1/src/stage1.rs) at `77c7f53b` closes the early boot dependency on the RP1
@@ -458,7 +479,7 @@ The table already counts these functions.
   Preserve the first sample, counter rollback and overlapping renderer and tiler time.
   [Rust cases](../crates/driver-gpu/src/tests.rs) cover wide addresses and lengths directly. The
   [GPU workload](../tests/drivers/gpu_host_test.cpp) now checks native index mutations through the production
-  endpoint callback after retiring `pectin_gpu_resolve`. It exercises [diagnostic helpers](../drivers/gpu/diagnostics.hpp)
+  endpoint callback after retiring `pectin_gpu_resolve`. It exercises [diagnostic helpers](https://github.com/nikhil-pandey/pectin/blob/ed9a47f7844120c812a41bc409fa73f5a01b4608/drivers/gpu/diagnostics.hpp)
   too. Confirm a production caller before scheduling a separate port of those benchmark functions.
 
 ### Storage and networking
