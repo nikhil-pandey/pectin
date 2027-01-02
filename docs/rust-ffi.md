@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Shared startup](rust-migration.md#shared-startup-and-storage).**
+At `5b434c1a` the 17 driver archives exposed 362 hosted and 470 freestanding names. Nine owners build
+into the freestanding runtime only. Each owner still has its imports checked independently. Both synthetic
+links compiled 26 native sources and selected 424 functions at 1,009 branch sites. Eight of 60 literal
+callback roots had a possible native path back into Rust. Live callback behavior remains unverified.
+
+At `7e46ede7` each default and all-feature LLVM scan covered 55 packages, with 179 units on Linux ARM64,
+179 on Intel Darwin and 184 on ARM64 Darwin. Each Darwin set linked 74 executables. Matching names across
+separate executables produced 9, 9 and 163 pairs respectively. All involved XNU imports sharing names with
+fixture doubles. Separating each fixture from the other link targets left no matching direct Rust call
+to a Rust C export. ARM64 disassembly of both startup fixtures, EAN and boot media also showed only
+native callers of the XNU doubles. The indirect scan still pairs the VideoToolbox mock with its `YES` data.
+This does not resolve dynamically installed function pointers.
+
 **January 2, 2027 · [Darwin and radio fixtures](rust-migration.md#darwin-storage-startup-and-radio-fixtures).**
 At `764e1c99` the hosted and kernel archives shared 460 names with 501 in the kernel after
 `pectin_startup_zero_sites` joined the startup interface. Each synthetic configuration built 28
@@ -651,7 +665,7 @@ the no-follow mode. Only the CLI links dropped `access`, as they omit cache dire
 
 On Darwin the [stream](../crates/graphics-compositor/src/stream_ffi.rs) calls the system directly for
 timing, priority, locks, condition waits and semaphore operations. Fifteen native wrappers left production.
-The [adapter](../crates/graphics-compositor/native/stream_abi.c) exports `pectin_stream_locks`, a 32-byte
+The [adapter](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-compositor/native/stream_abi.c) exports `pectin_stream_locks`, a 32-byte
 record of four borrowed addresses. Linux retains projections for its inline functions and macros.
 
 Default and all-feature LLVM scans on Linux ARM64 and both Darwin architectures each covered 125 units
@@ -1696,8 +1710,8 @@ decisions that can move together from native side effects the current caller mus
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
 | [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
 | [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](https://github.com/nikhil-pandey/pectin/tree/4c52276124de0854527a9916c30c45bd882a2e2b/tests/graphics/shadow) and [pass](https://github.com/nikhil-pandey/pectin/tree/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/pass) parity. |
-| [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep initialized lock storage in [the stream adapter](../crates/graphics-compositor/native/stream_abi.c). Rust manages the semaphore and launches the native worker. |
-| [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](../crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
+| [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep initialized lock storage in [the stream adapter](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-compositor/native/stream_abi.c). Rust manages the semaphore and launches the native worker. |
+| [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
 | [Metal texture pitch](rust-retirement.md#metal) | [Rust image layout](../crates/graphics-metal/src/texture.rs) → [device-selected](../graphics/metal/device.m) `mfrp_zs_pitch` or `mfrp_s8_pitch` → [`pectin_pass_pitch`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → [Rust stencil pitch](../crates/graphics-compiler/src/pass.rs) → V3D `mf_surface_uif_size_fmt` via `rp_formats` | Share the pitch calculation across Rust owners. Compare single and combined planes, tiny mips, 4× samples and both architectures. Keep selector dispatch and texture ownership in Objective-C. |
 | [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Rust harness](../crates/tools-gpu-test/src/ffi/device.rs) → [`pectin_gpu_begin`, `pectin_gpu_draw`](../crates/tools-gpu-test/native/gpu_test_abi.c) → Rust `mf_job_*` | Job validation is direct at `ddd41393`. Separate draw defaults from native record construction. Preserve signal recovery and the independent [command decoder](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/tests/graphics/command_decoder.c). |
 

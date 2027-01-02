@@ -46,6 +46,20 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Direct startup and journal ownership
+
+At `5b434c1a` [services](../crates/kernel-runtime/src/services.rs) call Bluetooth, Ethernet, NVRAM, power,
+RTC, sensors, the keystore, RP1 and BCM2712 publication through Rust. The two diagnostic links checked
+the native imports individually. The discovery port retained the 38 generated method-table words in each
+configuration and a single copy of each of ten reviewed shared states. FlagM clears 131,072 bytes before
+publishing with a release store. The board owner retains the ordered 32-bit register read and nine XNU imports.
+
+The [EAN journal](../crates/kernel-keystore/src/ffi/store/transaction.rs) synchronizes data before metadata
+and publishes after both writes succeed. The [recovery path](../crates/kernel-keystore/src/ffi/store/recovery.rs)
+checks both copies and their images. The native service supplies nine synchronous operations in a 72-byte record.
+The separate ARM64 [freeze diagnostic](../crates/kernel-runtime/src/freeze_probe.rs) passed Clippy and the
+kernel instruction and seven-import checks. It saves and restores DAIF and never acknowledges an interrupt.
+
 ## Hosted driver workloads
 
 At `9e1c4629` [boot media](../crates/driver-sdhci/src/bootdev_host/disk.rs) and the SDHCI tests
@@ -651,7 +665,7 @@ both synthetic links. The two native Wi-Fi workers require separate compilation 
 | Native caller | Rust operation | Native work left |
 | --- | --- | --- |
 | [Mailbox](../platform/bcm2712/vc_mailbox.cpp) | [Governor startup and clock acknowledgments](../crates/driver-power/src/dvfs.rs), [display replies](../crates/platform-mailbox-channel/src/display.rs), [serial](../crates/kernel-keystore/src/board.rs), [MAC](../crates/platform-mailbox-channel/src/property.rs) | Read boot arguments, map the channel, run the worker, publish properties and report failures |
-| [System information](../platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
+| [System information](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/platform/bcm2712/sysinfo_pi5.cpp) and [rail sampling](../crates/driver-power/native/pmic_policy.hpp) | [Board identity](../crates/platform-bcm2712/src/firmware.rs) and [PMIC readings](../crates/driver-power/src/pmic.rs) issue their own [firmware commands](../crates/platform-mailbox-channel/src/channel.rs) | Own mappings, timing diagnostics and registry writes |
 | [HDMI audio](../drivers/audio/hdmi_audio_iokit.cpp) | [Stream admission](../crates/driver-audio/src/format.rs), [ring positions, elapsed time and watchdog](../crates/driver-audio/src/transport.rs) | IOKit stream transitions, DMA, timer and clock access |
 | [SD host](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | [Stable insert and removal](../crates/driver-sdhci/src/card.rs) with two initialization attempts | Sample detect pins, lock the slot and announce changes |
 | [NVMe](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Admin and I/O waits](../crates/driver-nvme/src/queue.rs) check completion before the deadline | Preserve interrupt locking, dequeue, clock reads and waits |
@@ -759,7 +773,7 @@ The table already counts these functions.
   the final hardware pass.
 
 - **System information.** [Rust](../crates/platform-bcm2712/src/firmware.rs) now parses the last data field,
-  decimal and hex values, register limits and version lines from [sysinfo_pi5.cpp](../platform/bcm2712/sysinfo_pi5.cpp).
+  decimal and hex values, register limits and version lines from [sysinfo_pi5.cpp](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/platform/bcm2712/sysinfo_pi5.cpp).
   Collect raw replies for `readmr`, `version` and `bootloader_version` on the reference Pi. A processed
   IORegistry value cannot establish the firmware's original whitespace or line boundaries.
 - **Power and cooling.** [Load and residency](../crates/driver-power/src/dvfs.rs) and
@@ -1117,8 +1131,8 @@ The table already counts these functions.
   switched to Rust for [FlagM slot indexing](../crates/kernel-el1/src/kept_sites.rs) and
   [scalar transfers](../crates/kernel-el1/src/scalar.rs). A split transfer resolves both 4 KiB spans before
   touching either. Address translation and direct-map accesses still use assembly.
-  [Root search](../kernel/runtime/root_search.cpp) now checks the 16,384 slots in
-  [`kept_sites.h`](../kernel/translation/kept_sites.h) at the allocation site.
+  [Root search](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/runtime/root_search.cpp) now checks the 16,384 slots in
+  [`kept_sites.h`](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/translation/kept_sites.h) at the allocation site.
   The [fast path](../kernel/translation/fast_path.S) computes the same index.
 - **EL1 production link.** At `dcb8082b` the seven C calls had all retired. The
   [flag scan](../crates/kernel-el1/src/flag_sites.rs) preserves the separate site reads, 512-word window,
@@ -1139,7 +1153,7 @@ The table already counts these functions.
   own mappings and the native calling convention. Keep them with [IOKit registration](https://github.com/nikhil-pandey/pectin/blob/96b915a67d8af403fa5d9c61bbafd399ac787e1e/kernel/runtime/iokit.cpp),
   [accelerator callbacks](../kernel/runtime/aes_accel.cpp),
   [hardware identity acquisition](../crates/kernel-keystore/src/board.rs)
-  and [root discovery effects](../kernel/runtime/root_search.cpp). The Rust page bounds, process matching,
+  and [root discovery effects](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/runtime/root_search.cpp). The Rust page bounds, process matching,
   startup transitions and journal metadata are already [mapped separately](rust-migration.md#phase-14-nvram-and-kernel-runtime).
 
 ## Reproducing and updating the inventory
@@ -1160,7 +1174,7 @@ git ls-tree -r --name-only 78de17a -- drivers platform kernel |
    and `publish_entry_classes` in [v3d_service.cpp](../drivers/gpu/v3d_service.cpp).
 2. Parse both [Stage 1 helpers](../kernel/pack.py) without the driver defines. Their 41 sites add 21.
    Parse the EL1 and host bindings above as C with their respective include paths and targets. Their 36
-   header sites add 35 because [root_search.cpp](../kernel/runtime/root_search.cpp) also includes `kept_sites.h`.
+   header sites add 35 because [root_search.cpp](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/runtime/root_search.cpp) also includes `kept_sites.h`.
 3. For each pass walk libclang cursors recursively, including local classes. Use `clang_isCursorDefinition`
    for functions, methods, constructors, destructors, conversions and function templates. Exclude lambdas,
    defaulted methods, implicit bodies, declarations, macros and template instantiations. Deduplicate by
@@ -1170,7 +1184,7 @@ git ls-tree -r --name-only 78de17a -- drivers platform kernel |
 4. Define `PECTIN_CPP_REFERENCE`, remove the Rust defines and repeat. Include the debug unit, the nine legacy C
    sources with the Pi paths enabled, the two unlisted C++ units and standalone comparison headers. Parse
    include-only fragments through their owners. Subtract every selected site before classifying the remainder.
-   [freeze_probe.cpp](../kernel/runtime/freeze_probe.cpp) supplies `rd_isr`, `sample_this_cpu`, `log_event`,
+   [freeze_probe.cpp](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/runtime/freeze_probe.cpp) supplies `rd_isr`, `sample_this_cpu`, `log_event`,
    `probe_thread` and `start`. [wifi_native_scan_worker.cpp](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/drivers/wifi/wifi_native_scan_worker.cpp)
    supplies `run_passive_wcl_scan`. Neither file appears in the source lists. Keep both at their original paths
    for upstream changes. Confirm a consumer before porting either. The separate

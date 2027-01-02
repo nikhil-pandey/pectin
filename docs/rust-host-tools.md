@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `9c0f78a4` all 58 roots, 492 exclusions and 22 fixed inputs resolve. The separate freeze diagnostic
+replaces its C++ source and header in the exclusion list. The Wi-Fi frame workload is excluded individually.
+
 At `764e1c99` all 58 roots, 492 exclusions and 22 fixed inputs resolve. The 18 additional exclusions
 cover the startup, boot media, EAN and Wi-Fi fixtures and the shared SDHCI PIO model.
 
@@ -589,8 +592,8 @@ Only the [mailbox C++ reference](../platform/bcm2712/vc_mailbox.cpp) includes
 [video plan](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/video_plan.hpp).
 
 EL1 now uses [Rust scalar accesses](../crates/kernel-el1/src/scalar.rs), so the key skips the
-[C comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h). The [allocator](../kernel/runtime/root_search.cpp)
-checks the table size in [`kept_sites.h`](../kernel/translation/kept_sites.h), so the key includes both
+[C comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h). The [allocator](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/runtime/root_search.cpp)
+checks the table size in [`kept_sites.h`](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/kernel/translation/kept_sites.h), so the key includes both
 that header and the [Rust index calculation](../crates/kernel-el1/src/kept_sites.rs).
 Remove an exclusion in the same change that restores a production consumer.
 Check both Intel settings after changing the [dependency list](rust-retirement.md#dependency-changes).

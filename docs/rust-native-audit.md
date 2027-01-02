@@ -1,5 +1,13 @@
 # Native code in graphics, media, tools and crate adapters
 
+At `9c0f78a4` Rust owns the [V3D trace records](../crates/graphics-v3d/src/device_ffi.rs),
+[writer lifetime](../crates/graphics-v3d/src/shader/sys.rs) and
+[compositor locks](../crates/graphics-compositor/src/locks.rs). The V3D fixture ports at `2d04d93a`
+and `8a733429` construct instructions, textures and register allocation inputs directly. Mesa inline
+addresses and header layout assertions still require native compilation. Both Darwin object builds import
+three typed trace functions with diagnostics enabled and none with diagnostics disabled. The object checks
+omitted two unsupported selector-stub flags. Full Metal integration remains open.
+
 At `78de17a`, three mixed C files supply **464 definitions** to the graphics build.
 [air2nir.c](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c), [mfcs.c](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) and
 [mfws.c](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) all call Rust. They also implement parts of shader translation,
@@ -1173,7 +1181,7 @@ addresses stationary through retirement. The temporary UIF descriptor need only 
 At `cf01bba`, [setup](../crates/graphics-compositor/src/runtime_ffi.rs) began publishing the first attempt
 before attaching the client and allocating all three streams per slot. The user cache remains optional.
 An explicitly supplied cache must succeed. Native code owns the lock, log files and stable slot addresses.
-The [stream adapter](../crates/graphics-compositor/native/stream_abi.c) retains initialized lock storage.
+The [stream adapter](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-compositor/native/stream_abi.c) retains initialized lock storage.
 The native submit trace borrows the measurements. The scripted clock and finish callback remain in comparisons.
 
 At `9e941f7`, the [two built-in backends](../crates/graphics-v3d/src/abi.rs) gained direct Rust dispatch.
@@ -1182,7 +1190,7 @@ and the first failed operation, including the case where a caller overrides just
 
 Since `9054e2b`, [device operations](../crates/graphics-v3d/src/device_ffi.rs) format compute, shadow TFU
 and flush events through [Rust](../crates/graphics-v3d/src/device/report.rs). The
-[C formatter](../crates/graphics-v3d/native/mfv3d_device_abi.c) still accepts variadic calls from
+[C formatter](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-v3d/native/mfv3d_device_abi.c) still accepts variadic calls from
 [`mfcs.c`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) and [`mfws.c`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c). Keep
 `mf_perf_tracing` and `pectin_v3d_trace_append` for those callers. The
 [original device](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/graphics/v3d/mfv3d_device.c) and Rust matched on 24,008 trace and counter cases,
@@ -1309,7 +1317,7 @@ at the baseline included these distinct interfaces.
 | --- | ---: | --- |
 | [graphics-air](../crates/graphics-air/native/) | 242 | At the baseline `air_math_abi.c` (208) and `air_nir_abi.c` (34) exposed builders and opcodes. The latter left at `47f6b16a`. At `6d8e3a70` Rust owns child traversal and 64-bit definition checks. Review remaining optimization calls. Compare serialized NIR before optimization. |
 | [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Baseline device (5), job (8), shader (81) and IOKit (0, layout checks). The job adapter left at `25bb6a18`. At `f4190e5c` [Rust](../crates/graphics-v3d/src/job/draw/records.rs) replaced `pectin_v3d_draw_info`. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
-| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
+| [graphics-compositor](https://github.com/nikhil-pandey/pectin/blob/764e1c997472abf693404e168f17e7191d0c4ed4/crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
 | [kernel-el1](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
