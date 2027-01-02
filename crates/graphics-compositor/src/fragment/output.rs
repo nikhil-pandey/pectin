@@ -123,7 +123,7 @@ impl<'a> Builder<'a> {
     }
 }
 
-fn reads_destination(key: u64, op: i32) -> bool {
+pub(crate) fn reads_destination(key: u64, op: i32) -> bool {
     if matches!(op, stage::BDS | stage::VCM) {
         return true;
     }

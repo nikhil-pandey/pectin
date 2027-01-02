@@ -136,8 +136,8 @@ The [pipeline cache](src/pipeline.rs) assigns color program IDs before lookup. B
 the same locked cache, including cached compilation failures. The [Metal adapter](../../graphics/compositor/mfws_glue.inc)
 lends the six opcode bytes to [Rust](src/color.rs) for packing and validation. A wide opcode or an unsupported
 step returns `UINT32_MAX` so the adapter can still distinguish a valid empty program for logging.
-The [color fixture](../../tests/graphics/test_color_nir.c) calls `mfws_cprog_ok` from the compositor comparison
-archive to check the same validator as the production packing operation.
+The [shader workload](src/color_nir/test_ffi/cases.rs) calls the same validator directly and checks all
+32 opcodes in every slot against an independent list.
 
 The [display color planner](src/color/display.rs) decodes the direct scanout reply and builds the
 contrast, inversion, matrix and transfer steps for SDR or HDR10. It also builds the three Y′CbCr
@@ -159,8 +159,7 @@ slot of the stationary native pipeline array. The [Mesa adapter](../../graphics/
 initializes opaque stack storage and checks its size and alignment. Rust calls the [vertex](src/vertex.rs)
 and [fragment](src/fragment/output.rs) builders directly. The vertex borrow ends before the fragment stage
 reuses the slot and reads the program words selected by the key.
-[V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure. Only the comparison
-archive exports the two emitters by name.
+[V3D](../graphics-v3d/src/shader/ffi.rs) consumes both shader roots even on failure.
 
 Draws, hardware clears, deferred clear replay and standalone scanout share the
 [Rust pool](src/pool.rs) under the compositor lock. Rust copies the full surface descriptor between distinct
@@ -274,10 +273,12 @@ scripted clock and command-list failures.
 ## Comparison sources
 
 The production library, shared-job and failure workloads use the same native storage and operation tables in
-[`compositor_abi.c`](native/compositor_abi.c). The [shader fixture](../../tests/graphics/test_color_nir.c)
-includes the [Mesa builder adapter](../../graphics/compositor/color_nir.h) directly. It compares serialized
-NIR before optimization against the [independent builders](../../tests/graphics/shader_reference.inc).
-The test-only `//crates/graphics-compositor:comparison` archive adds the shader operations and color-program
-validator. The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
+[`compositor_abi.c`](native/compositor_abi.c). The test-only `//crates/graphics-compositor:color_test`
+archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the production builders directly
+for individual expressions, fragment stages and complete shaders. The [native fixture](../../tests/graphics/test_color_nir.c)
+uses the [Mesa adapter](../../graphics/compositor/color_nir.h) to initialize a fresh builder for each case.
+It validates both shaders and compares the unoptimized NIR bytes against the
+[independent C builders](../../tests/graphics/shader_reference.inc).
+The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
 Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.

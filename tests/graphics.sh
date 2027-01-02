@@ -26,7 +26,7 @@ done
         //crates/graphics-air:comparison //crates/graphics-air:math_test //crates/graphics-air:stitch_checker \
         //crates/graphics-compiler:comparison \
         //crates/graphics-compiler:texture_access \
-        //crates/graphics-compositor //crates/graphics-compositor:comparison \
+        //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
         //crates/graphics-v3d:prepared_test
@@ -118,7 +118,7 @@ xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-r
 xcrun clang $CFLAGS -Wl,-dead_strip \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     "$root/tests/graphics/test_color_nir.c" -o color_nir \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_color_test.a \
     "$out/obj/mfv3d_shader_abi.o" "$out/lib/libpectin_mesa.a" "${libs[@]}"
 ./color_nir
 
@@ -217,7 +217,7 @@ done
 xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -Wl,-dead_strip -DPECTIN_TINT_COMPARISON \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     -I"$ROOT/metal" "$root/tests/graphics/test_tint_wait.c" \
-    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a -o tint_wait_rust
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a -o tint_wait_rust
 ./tint_wait_rust
 # Both renderers against a simulated kernel.
 xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -fsanitize=address,undefined \

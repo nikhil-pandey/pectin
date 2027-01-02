@@ -6,7 +6,7 @@ mod blur;
 mod capture;
 mod glass;
 mod hdr;
-mod output;
+pub(crate) mod output;
 mod sdf;
 
 use crate::color_nir::{Builder, Def};

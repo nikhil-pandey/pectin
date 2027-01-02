@@ -10,13 +10,6 @@ use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value validator used by the native color shader fixture.
-#[unsafe(no_mangle)]
-extern "C" fn mfws_cprog_ok(program: u32) -> i32 {
-    i32::from(pipeline::program_supported(program))
-}
-
 /// # Safety
 /// Lend the six live opcode bytes without mutation until return.
 // SAFETY: Unique symbol declared in the Metal WindowServer adapter.
@@ -29,7 +22,7 @@ unsafe extern "C" fn pectin_ws_color_program(steps: &[u8; 6]) -> u32 {
 // Only the native initializer and Mesa operations access this storage.
 // color_nir.h checks the layout for both supported architectures.
 #[repr(C, align(8))]
-struct MesaBuilder([u8; 40]);
+pub(crate) struct MesaBuilder([u8; 40]);
 
 type BeginShader = for<'a> unsafe extern "C" fn(
     &'a mut MaybeUninit<MesaBuilder>,
