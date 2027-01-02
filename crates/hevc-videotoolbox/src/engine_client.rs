@@ -1,4 +1,4 @@
-//! Layout shared by the VideoToolbox provider and decoder in engine.h.
+//! Layout shared by the VideoToolbox provider and decoder.
 #![forbid(unsafe_code)]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -50,7 +50,11 @@ pub(crate) struct Planes {
 }
 
 const _: () = {
-    assert!(size_of::<Status>() == 4);
+    assert!(size_of::<Status>() == 4 && align_of::<Status>() == 4);
+    assert!(Status::Ok as u32 == 0 && Status::Skipped as u32 == 1);
+    assert!(Status::Leading as u32 == 2 && Status::Damaged as u32 == 3);
+    assert!(Status::NoReference as u32 == 4 && Status::Unsupported as u32 == 5);
+    assert!(Status::Dead as u32 == 6 && Status::TakenOver as u32 == 7);
     assert!(size_of::<Info>() == 16 && align_of::<Info>() == 4);
     assert!(offset_of!(Info, full_range) == 12);
     assert!(size_of::<Sand>() == 48 && align_of::<Sand>() == 8);

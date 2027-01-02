@@ -22,7 +22,31 @@ use core::sync::atomic::{AtomicBool, Ordering};
 type Object = *const c_void;
 type Context = *mut c_void;
 type Note = unsafe extern "C" fn(*const c_char, i32);
+#[cfg(not(test))]
 type Factory = unsafe extern "C" fn(u32, Object, *mut Context) -> i32;
+#[cfg(test)]
+type Factory = unsafe fn(u32, Object, *mut Context) -> i32;
+#[cfg(not(test))]
+type Register = unsafe extern "C" fn(u32, Object, Factory) -> i32;
+#[cfg(test)]
+type Register = unsafe fn(u32, Object, Factory) -> i32;
+
+#[cfg(test)]
+#[path = "provider_test/framework.rs"]
+pub(crate) mod mock;
+#[cfg(test)]
+use mock::{
+    _dyld_register_func_for_add_image, CFArrayGetCount, CFArrayGetTypeID, CFArrayGetValueAtIndex,
+    CFDataGetBytePtr, CFDataGetLength, CFDataGetTypeID, CFDictionaryContainsKey,
+    CFDictionaryCreate, CFDictionaryGetTypeID, CFDictionaryGetValue, CFEqual, CFGetTypeID,
+    CFNumberCreate, CFRelease, CFRetain, kCFBooleanFalse, kCFBooleanTrue,
+    kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks,
+};
+#[cfg(test)]
+#[path = "provider_test/workload.rs"]
+mod workload;
+#[cfg(test)]
+pub(crate) use workload::exercise_provider;
 
 #[repr(C)]
 pub(crate) struct Provider {
@@ -45,15 +69,23 @@ const _: () = {
 // whose first member is CMBaseVTable, and dyld's borrowed image path.
 // CoreFoundation and libSystem are already linked into the Metal bundle.
 unsafe extern "C" {
+    #[cfg(not(test))]
     static mhp_table: u8;
+    #[cfg(test)]
+    static mhp_table: mock::VTable;
     static mhp_hvcc: Object;
     static mhp_lhvc: Object;
     static mhp_info_keys: [Object; 3];
     static mhp_names: [Object; 5];
     fn mhp_image_name(header: Object) -> *const c_char;
-    fn _dyld_register_func_for_add_image(callback: unsafe extern "C" fn(Object, isize));
     fn malloc(size: usize) -> Context;
     fn free(data: Context);
+}
+
+// SAFETY: The Metal bundle links the system CoreFoundation and dyld entry points.
+#[cfg(not(test))]
+unsafe extern "C" {
+    fn _dyld_register_func_for_add_image(callback: unsafe extern "C" fn(Object, isize));
     fn CFGetTypeID(value: Object) -> usize;
     fn CFDictionaryGetTypeID() -> usize;
     fn CFDictionaryContainsKey(dict: Object, key: Object) -> u8;
@@ -121,10 +153,16 @@ framework! {
         alpha: *const Object = symbol(c"kCMFormatDescriptionExtension_ContainsAlphaChannel")?.cast();
         reset: *const Object = symbol(c"kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding")?.cast();
         using: *const Object = symbol(c"kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder")?.cast();
-        register: unsafe extern "C" fn(u32, Object, Factory) -> i32 = {
+        register: Register = {
             let address = symbol(c"VTRegisterVideoDecoderWithInfo")?;
+            #[cfg(test)]
+            {
+                assert_eq!(address, mock::VTRegisterVideoDecoderWithInfo as Context);
+                mock::VTRegisterVideoDecoderWithInfo
+            }
+            #[cfg(not(test))]
             // SAFETY: The registration SPI takes a codec, a dictionary and a C ABI factory.
-            unsafe { core::mem::transmute::<Context, unsafe extern "C" fn(u32, Object, Factory) -> i32>(address) }
+            unsafe { core::mem::transmute::<Context, Register>(address) }
         };
     }
 }
@@ -138,6 +176,8 @@ fn resolve() -> bool {
         return true;
     }
     let Some(api) = Api::load() else { return false };
+    #[cfg(test)]
+    mock::check_keys(&api);
     if !software_session::resolve() || INITIALIZING.swap(true, Ordering::AcqRel) {
         return READY.load(Ordering::Acquire);
     }
@@ -363,7 +403,7 @@ pub(crate) unsafe fn take(p: *mut Provider, picture: &Sand, full_range: u32) -> 
 }
 
 /// # Safety
-/// Lend a live retained kept.h sample or the constructor's probe header.
+/// Lend a live retained sample or the constructor's probe header.
 unsafe fn crop(k: *const Kept) -> Crop {
     // SAFETY: Only immutable geometry is read, never software callback fields.
     unsafe {
@@ -540,12 +580,32 @@ pub(crate) unsafe fn emit(
     }
 }
 
+// Keep the eight C entry points in the Clang class records. The workload
+// checks each slot against its native address and calls its Rust body.
+macro_rules! class_slot {
+    ($symbol:ident => $body:ident($($arg:ident: $ty:ty),*) $(-> $result:ty)?) => {
+        // SAFETY: Each symbol is declared once by provider_spi.c with this signature.
+        #[unsafe(no_mangle)]
+        unsafe extern "C" fn $symbol($($arg: $ty),*) $(-> $result)? {
+            // SAFETY: The SPI caller supplies the arguments required by the body.
+            unsafe { $body($($arg),*) }
+        }
+    };
+}
+
+class_slot!(mhp_start_session => start_session(object: Context, session: Context, format: Object) -> i32);
+class_slot!(mhp_invalidate => invalidate(object: Context) -> i32);
+class_slot!(mhp_finalize => finalize(object: Context));
+class_slot!(mhp_decode => decode(object: Context, frame: Context, sample: Object, flags: u32, info: *mut u32) -> i32);
+class_slot!(mhp_finish => finish(object: Context) -> i32);
+class_slot!(mhp_accepts => accepts(object: Context, format: Object) -> u8);
+class_slot!(mhp_copy_property => copy_property(object: Context, key: Object, allocator: Object, out: *mut Object) -> i32);
+class_slot!(mhp_copy_supported => copy_supported(object: Context, out: *mut Object) -> i32);
+
 /// # Safety
 /// The SPI passes a live initialized decoder, a session that remains valid
 /// through invalidate, and a borrowed format. Start is serialized per object.
-// SAFETY: This callback is installed in the version 2 class in provider_spi.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format: Object) -> i32 {
+unsafe fn start_session(object: Context, session: Context, format: Object) -> i32 {
     // SAFETY: CoreMedia owns the decoder and its derived storage.
     let vt = unsafe { vt() };
     // SAFETY: Start is the sole writer of the session and format.
@@ -612,7 +672,7 @@ unsafe extern "C" fn mhp_start_session(object: Context, session: Context, format
 
 /// # Safety
 /// CoreMedia serializes teardown and keeps the object's derived storage live.
-unsafe fn invalidate(object: Context) {
+unsafe fn teardown(object: Context) {
     // SAFETY: Detach the engine before draining callbacks. Destruction also
     // handles calls from emit itself. Release the retained format only once.
     unsafe {
@@ -629,21 +689,17 @@ unsafe fn invalidate(object: Context) {
 
 /// # Safety
 /// CoreMedia serializes teardown and keeps the object's derived storage live.
-// SAFETY: This is the CMBaseClass invalidate slot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_invalidate(object: Context) -> i32 {
+unsafe fn invalidate(object: Context) -> i32 {
     // SAFETY: The current decoder owns this storage throughout invalidation.
-    unsafe { invalidate(object) };
+    unsafe { teardown(object) };
     0
 }
 
 /// # Safety
 /// CoreMedia supplies the final live reference before freeing the storage.
-// SAFETY: This is the CMBaseClass finalize slot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_finalize(object: Context) {
+unsafe fn finalize(object: Context) {
     // SAFETY: Finalization also works after an earlier invalidate.
-    unsafe { invalidate(object) };
+    unsafe { teardown(object) };
 }
 
 /// # Safety
@@ -671,9 +727,7 @@ unsafe fn change_format(p: *mut Provider, format: Object) -> Result<(), i32> {
 /// # Safety
 /// The SPI lends a decoder, sample and optional writable info flags. The
 /// token stays valid through emit if accepted. One caller submits at a time.
-// SAFETY: This is the VTVideoDecoderClass decodeFrame slot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_decode(
+unsafe fn decode(
     object: Context,
     frame: Context,
     sample: Object,
@@ -754,9 +808,7 @@ unsafe extern "C" fn mhp_decode(
 
 /// # Safety
 /// VideoToolbox supplies a live decoder and serializes invalidation.
-// SAFETY: This is the finishDelayedFrames slot of the class.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_finish(object: Context) -> i32 {
+unsafe fn finish(object: Context) -> i32 {
     // SAFETY: The active engine drains all jobs before returning.
     unsafe {
         if let Some(engine) = (*(vt().CMBaseObjectGetDerivedStorage)(object)).engine {
@@ -768,9 +820,7 @@ unsafe extern "C" fn mhp_finish(object: Context) -> i32 {
 
 /// # Safety
 /// The active decoder and optional incoming format are borrowed for this call.
-// SAFETY: canAcceptFormatDescription uses CoreFoundation's one-byte Boolean.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_accepts(object: Context, format: Object) -> u8 {
+unsafe fn accepts(object: Context, format: Object) -> u8 {
     // SAFETY: The active engine retains the old format. Both configuration
     // objects stay retained through their probes. Compare all four fields.
     unsafe {
@@ -795,14 +845,7 @@ unsafe extern "C" fn mhp_accepts(object: Context, format: Object) -> u8 {
 
 /// # Safety
 /// Supply a live decoder, valid key and writable CFTypeRef result on success.
-// SAFETY: This matches the CMBaseClass copyProperty callback.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_copy_property(
-    object: Context,
-    key: Object,
-    _: Object,
-    out: *mut Object,
-) -> i32 {
+unsafe fn copy_property(object: Context, key: Object, _: Object, out: *mut Object) -> i32 {
     // SAFETY: The object owns its engine during this query. Transfer a +1
     // reference to the caller for the one supported property.
     unsafe {
@@ -823,9 +866,7 @@ unsafe extern "C" fn mhp_copy_property(
 
 /// # Safety
 /// The caller supplies a writable CFDictionaryRef result and takes ownership.
-// SAFETY: This matches the copySupportedPropertyDictionary class slot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mhp_copy_supported(_: Context, out: *mut Object) -> i32 {
+unsafe fn copy_supported(_: Context, out: *mut Object) -> i32 {
     // SAFETY: The dictionary copies the key and retains the empty attributes.
     unsafe {
         let Some(none) = dictionary(null(), null(), 0) else {
@@ -890,16 +931,31 @@ unsafe fn make(codec: u32, allocator: Object, out: *mut Context, software: bool)
     0
 }
 
+#[cfg(test)]
+use {make_hardware as factory, make_software as software_factory, on_image as image_added};
+
+#[cfg(not(test))]
+unsafe extern "C" fn factory(codec: u32, allocator: Object, out: *mut Context) -> i32 {
+    // SAFETY: The registered factory receives the allocator and output described by make.
+    unsafe { make_hardware(codec, allocator, out) }
+}
+
+#[cfg(not(test))]
+unsafe extern "C" fn software_factory(codec: u32, allocator: Object, out: *mut Context) -> i32 {
+    // SAFETY: The registered factory receives the allocator and output described by make.
+    unsafe { make_software(codec, allocator, out) }
+}
+
 /// # Safety
 /// Use the factory contract documented by make.
-unsafe extern "C" fn factory(codec: u32, allocator: Object, out: *mut Context) -> i32 {
+unsafe fn make_hardware(codec: u32, allocator: Object, out: *mut Context) -> i32 {
     // SAFETY: Forward the system allocator and output unchanged.
     unsafe { make(codec, allocator, out, false) }
 }
 
 /// # Safety
 /// Use the factory contract documented by make.
-unsafe extern "C" fn software_factory(codec: u32, allocator: Object, out: *mut Context) -> i32 {
+unsafe fn make_software(codec: u32, allocator: Object, out: *mut Context) -> i32 {
     // SAFETY: Forward the system allocator and output unchanged.
     unsafe { make(codec, allocator, out, true) }
 }
@@ -964,7 +1020,15 @@ fn enroll() {
 
 /// # Safety
 /// dyld supplies a live Mach header and keeps the image loaded for the call.
-unsafe extern "C" fn image_added(header: Object, _: isize) {
+#[cfg(not(test))]
+unsafe extern "C" fn image_added(header: Object, slide: isize) {
+    // SAFETY: Forward the header and slide during the dyld notification.
+    unsafe { on_image(header, slide) }
+}
+
+/// # Safety
+/// The header must remain valid throughout the image notification.
+unsafe fn on_image(header: Object, _: isize) {
     // SAFETY: dladdr returns a borrowed terminated path or null.
     let path = unsafe { mhp_image_name(header) };
     // SAFETY: The image name remains live through this callback.

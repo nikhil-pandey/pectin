@@ -1,4 +1,4 @@
-//! engine.h, the pinned worker mutex and the lifetime of a decode session.
+//! The pinned worker mutex and the lifetime of a decode session.
 #![allow(
     unsafe_code,
     reason = "Own native pthread storage, the engine handle and client callbacks"
@@ -392,7 +392,7 @@ impl Handle {
             return false;
         }
         // SAFETY: Attributes are initialized. Darwin's detached and user-initiated
-        // values and Linux's detached value are checked alongside engine.h.
+        // values and Linux's detached value are checked in tests/hevc/software_layout.c.
         unsafe {
             #[cfg(target_vendor = "apple")]
             {

@@ -2,7 +2,7 @@
 // continues to use the separately pinned WebKit headers.
 #pragma once
 #include <VideoToolbox/VideoToolbox.h>
-typedef void *CMBaseObjectRef, *CMBaseClassID, *VTVideoDecoderRef, *VTVideoDecoderSession, *VTVideoDecoderFrame;
+typedef void *CMBaseObjectRef, *VTVideoDecoderRef, *VTVideoDecoderSession, *VTVideoDecoderFrame;
 typedef OSStatus (*VTVideoDecoderFunction_TBD)(void);
 enum { kCMBaseObject_ClassVersion_1 = 1, kVTVideoDecoder_ClassVersion_2 = 2 };
 
@@ -29,10 +29,3 @@ typedef struct {
     CMBaseVTable base;
     const VTVideoDecoderClass *videoDecoderClass;
 } VTVideoDecoderVTable;
-
-OSStatus CMDerivedObjectCreate(CFAllocatorRef, const CMBaseVTable *, CMBaseClassID, CMBaseObjectRef *);
-void *CMBaseObjectGetDerivedStorage(CMBaseObjectRef);
-CMBaseClassID VTVideoDecoderGetClassID(void);
-CVPixelBufferPoolRef VTDecoderSessionGetPixelBufferPool(VTVideoDecoderSession);
-OSStatus VTDecoderSessionSetPixelBufferAttributes(VTVideoDecoderSession, CFDictionaryRef);
-OSStatus VTDecoderSessionEmitDecodedFrame(VTVideoDecoderSession, VTVideoDecoderFrame, OSStatus, VTDecodeInfoFlags, CVImageBufferRef);

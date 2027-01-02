@@ -1,4 +1,4 @@
-//! Flexible array headers shared by the engine and the provider (kept.h).
+//! Flexible array headers shared by the engine and the provider.
 #![forbid(unsafe_code)]
 
 use core::ffi::c_void;
@@ -46,8 +46,9 @@ pub(crate) struct Kept {
     pub(crate) data: [u8; 0],
 }
 
-// Match the C assertions in tests/hevc/video_layout.c.
 const _: () = {
+    assert!(MAX_SETS == 48);
+    assert!(size_of::<AtomicU32>() == 4 && align_of::<AtomicU32>() == 4);
     assert!(size_of::<Sets>() == 880 && align_of::<Sets>() == 8);
     assert!(offset_of!(Sets, refs) == 0);
     assert!(offset_of!(Sets, count) == 4);

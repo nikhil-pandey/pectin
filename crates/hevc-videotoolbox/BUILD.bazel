@@ -216,13 +216,15 @@ rust_test(
     name = "provider_test",
     size = "small",
     srcs = [
-        "src/comparison/client.rs",
         "src/engine_client.rs",
         "src/framework.rs",
         "src/hook.rs",
         "src/provider.rs",
         "src/provider_ffi.rs",
         "src/provider_test.rs",
+        "src/provider_test/framework.rs",
+        "src/provider_test/session.rs",
+        "src/provider_test/workload.rs",
         "src/sample_abi.rs",
         "src/software.rs",
     ],
@@ -233,9 +235,9 @@ rust_test(
         "@platforms//os:macos": ["-Clink-arg=-Wl,-export_dynamic"],
         "//conditions:default": ["-Clink-arg=-rdynamic"],
     }) + select({
-        # Let the C compiler driver link the instrumented framework's sanitizer runtimes.
+        # Let the C compiler driver link the instrumented SPI adapter's sanitizer runtimes.
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
         "//conditions:default": [],
     }),
-    deps = ["//tests/hevc:provider_framework"],
+    deps = ["//tests/hevc:provider_spi"],
 )

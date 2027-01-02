@@ -1,4 +1,4 @@
-//! Native surface borrows for media/hevc/src/sand.h.
+//! Native surface borrows for SAND conversion.
 #![allow(
     unsafe_code,
     reason = "Borrow completed decoder and locked CoreVideo buffers"

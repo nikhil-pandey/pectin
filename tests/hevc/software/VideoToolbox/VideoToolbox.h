@@ -1,16 +1,15 @@
 // Linux layout assertions and shared types for the provider fixture.
 // On macOS software_layout.c checks these assumptions against the SDK.
 #pragma once
-#include <CoreFoundation/CoreFoundation.h>
+#include <stddef.h>
 #include <stdint.h>
 
 typedef int32_t OSStatus;
 typedef uint32_t VTDecodeInfoFlags;
 typedef ptrdiff_t CMItemCount;
 typedef void *CVImageBufferRef;
-typedef CFTypeRef CMVideoFormatDescriptionRef;
-typedef CFTypeRef CMSampleBufferRef;
-typedef CFTypeRef CMBlockBufferRef;
+typedef const void *CFTypeRef;
+typedef CFTypeRef CFDictionaryRef, CFStringRef, CMVideoFormatDescriptionRef, CMSampleBufferRef;
 
 enum {
     kVTDecodeFrame_EnableAsynchronousDecompression = 1,
@@ -42,6 +41,3 @@ typedef struct {
     void *refCon;
 } CMBlockBufferCustomBlockSource;
 #pragma pack(pop)
-
-extern const CFStringRef kVTDecompressionPropertyKey_UsingHardwareAcceleratedVideoDecoder;
-extern const CFStringRef kCMSampleBufferAttachmentKey_ResetDecoderBeforeDecoding;

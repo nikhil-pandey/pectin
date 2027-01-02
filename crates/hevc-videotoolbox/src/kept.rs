@@ -13,6 +13,11 @@ pub(super) const RASL: u32 = 3;
 pub(super) const CRA: u32 = 4;
 pub(super) const START: u32 = 5;
 
+const _: () = {
+    assert!(NONE == 0 && TRAIL == 1 && RADL == 2);
+    assert!(RASL == 3 && CRA == 4 && START == 5);
+};
+
 #[derive(Default)]
 struct Bits<'a> {
     data: &'a [u8],

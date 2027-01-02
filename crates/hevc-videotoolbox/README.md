@@ -52,14 +52,20 @@ pass. Omit `check` to also [time conversions](src/sand_test/timing.rs) into eigh
 at 1080p and 2160p, with full frames and 64-row bands.
 
 The [provider workload](src/provider_test.rs) checks all session counters, the output format and every byte of
-both cropped planes against fixed expectations. The [native fixture](../../tests/hevc/provider_framework.c)
-exercises the constructor, class records and [callback table](src/comparison/client.rs) with a scripted engine
-and software decoder. See `4aab686b` for the C provider and plug-in hook used in the earlier comparison.
+both cropped planes against fixed expectations. The [registration and session script](src/provider_test/workload.rs)
+repeats the live SPI constructor with two process names. Its [framework mock](src/provider_test/framework.rs)
+checks all eight native class slots and compares 28 function and eight key addresses with the process's
+`dlsym` results. It calls the Rust implementations directly, including the [engine and software callbacks](src/provider_test/session.rs).
+The Metal build continues to check its SDK constants and pinned WebKit declarations in the native adapter.
+See [the C workload at `7fe014b1`](https://github.com/nikhil-pandey/pectin/blob/7fe014b1/tests/hevc/provider_framework.c)
+for the original script and `4aab686b` for the C provider and plug-in hook used in the earlier comparison.
 For upstream comparisons, see `media/hevc/src/engine.c` and `media/hevc/src/kept.c` at `8b9bac3b`.
 The last versions of `media/hevc/src/kern_v3d.c`, `media/hevc/src/software.c`, `tests/hevc/kern_parity.c`
 and `tests/hevc/software_parity.c` are at `93653ac9`.
 See `3248f95e` for `media/hevc/src/sand.c`, `tests/hevc/sand_check.c`, `tests/hevc/sand_check.h`
-and `tests/hevc/sand.m`. The provider fixture still checks [sand.h](../../media/hevc/src/sand.h).
+and `tests/hevc/sand.m`. The original layout checks and the engine, sample, SAND and software headers
+are at `7fe014b1`. The [engine](src/engine_client.rs) and [sample](src/sample_abi.rs) modules retain their
+size, alignment and field checks.
 
 These checks cover host behavior. Hardware submission, playback, callback timing and session teardown still
 need final Pi verification.

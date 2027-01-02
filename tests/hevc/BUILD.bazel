@@ -24,10 +24,7 @@ cc_library(
 cc_library(
     name = "software_headers",
     testonly = True,
-    hdrs = [
-        "software/CoreFoundation/CoreFoundation.h",
-        "software/VideoToolbox/VideoToolbox.h",
-    ],
+    hdrs = ["software/VideoToolbox/VideoToolbox.h"],
     strip_include_prefix = "software",
 )
 
@@ -48,7 +45,6 @@ cc_library(
     hdrs = [
         "provider/VTVideoDecoderSPI.h",
         "provider/VideoToolbox/VideoToolbox.h",
-        "provider/mach-o/dyld.h",
         "provider/os/log.h",
     ],
     strip_include_prefix = "provider",
@@ -56,16 +52,10 @@ cc_library(
 )
 
 cc_library(
-    name = "provider_framework",
+    name = "provider_spi",
     testonly = True,
-    srcs = [
-        "provider_framework.c",
-        "video_layout.c",
-    ],
-    copts = [
-        "-UNDEBUG",
-        "-Wno-multichar",  # The SDK and the SPI adapter use FourCharCode literals.
-    ],
+    srcs = ["//crates/hevc-videotoolbox:native/provider_spi.c"],
+    copts = ["-Wno-multichar"],  # The SDK and the SPI adapter use FourCharCode literals.
     linkopts = select({
         "@platforms//os:macos": [],
         "//conditions:default": [
@@ -73,12 +63,10 @@ cc_library(
             "-pthread",
         ],
     }),
-    local_defines = ["_GNU_SOURCE"],
-    textual_hdrs = ["//crates/hevc-videotoolbox:native/provider_spi.c"],
-    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
-    deps = [
-        ":provider_headers",
-        "//media/hevc/src:engine_header",
-        "//media/hevc/src:software_header",
+    local_defines = [
+        "PECTIN_PROVIDER_TEST",
+        "_GNU_SOURCE",
     ],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+    deps = [":provider_headers"],
 )

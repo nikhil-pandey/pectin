@@ -192,13 +192,15 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/hevc-bitstream/src/pace/tests.rs",
     "crates/hevc-layout/src/outputs.rs",
     "crates/hevc-layout/src/tests.rs",
-    "crates/hevc-videotoolbox/src/comparison/client.rs",
     "crates/hevc-videotoolbox/src/engine/tests.rs",
     "crates/hevc-videotoolbox/src/engine/tests/iokit.rs",
     "crates/hevc-videotoolbox/src/ffi/tests.rs",
     "crates/hevc-videotoolbox/src/kernel_test.rs",
     "crates/hevc-videotoolbox/src/kernel_test/iokit.rs",
     "crates/hevc-videotoolbox/src/provider_test.rs",
+    "crates/hevc-videotoolbox/src/provider_test/framework.rs",
+    "crates/hevc-videotoolbox/src/provider_test/session.rs",
+    "crates/hevc-videotoolbox/src/provider_test/workload.rs",
     "crates/hevc-videotoolbox/src/sand_test.rs",
     "crates/hevc-videotoolbox/src/sand_test/guarded.rs",
     "crates/hevc-videotoolbox/src/sand_test/timing.rs",
@@ -263,10 +265,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "kernel/interfaces/gen_pwrbtn_kpi.py",
     "kernel/runtime/freeze_probe.cpp",
     "kernel/runtime/freeze_probe.hpp",
-    "media/hevc/src/engine.h",
-    "media/hevc/src/kept.h",
-    "media/hevc/src/sand.h",
-    "media/hevc/src/software.h",
 ];
 
 fn walk(out: &mut impl Write, root: &Path, directory: &Path) -> io::Result<()> {

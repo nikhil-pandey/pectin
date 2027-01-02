@@ -80,3 +80,18 @@ extern void mhp_start(const char *, void (*)(const char *, int));
 __attribute__((constructor)) static void install(void) {
     mhp_start(getprogname(), log_note);
 }
+
+#ifdef PECTIN_PROVIDER_TEST
+// The host workload inspects the class records and repeats the constructor
+// with another process name. Keep this handle out of the Metal bundle.
+_Static_assert(sizeof(VTVideoDecoderVTable) == 24 && offsetof(CMBaseVTable, baseClass) == 8 &&
+               offsetof(VTVideoDecoderVTable, videoDecoderClass) == 16, "decoder vtable");
+_Static_assert(sizeof(CMBaseClass) == 56 && offsetof(CMBaseClass, version) == 0 &&
+               offsetof(CMBaseClass, finalize) == 32 && offsetof(CMBaseClass, copyProperty) == 48, "base slots");
+_Static_assert(sizeof(VTVideoDecoderClass) == 64 && offsetof(VTVideoDecoderClass, version) == 0 &&
+               offsetof(VTVideoDecoderClass, decodeFrame) == 16 &&
+               offsetof(VTVideoDecoderClass, copySupportedPropertyDictionary) == 24 &&
+               offsetof(VTVideoDecoderClass, canAcceptFormatDescription) == 48, "decoder slots");
+_Static_assert(offsetof(Dl_info, dli_fname) == 0, "image path");
+void (*const mhp_install)(void) = install;
+#endif

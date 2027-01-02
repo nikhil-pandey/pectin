@@ -1,4 +1,4 @@
-//! The session is opaque to software.h. One engine worker owns it until close.
+//! One engine worker owns the software session until close.
 //! VideoToolbox may run finished synchronously or from another thread.
 #![allow(
     unsafe_code,
@@ -393,7 +393,7 @@ pub(crate) unsafe fn open(first: *const Kept, attributes: Object) -> *mut Sessio
 
 /// # Safety
 /// The worker owns the session and lends a live sample once per session, in
-/// decode order (software.h). Any previous session using it must already be
+/// decode order. Any previous session using it must already be
 /// closed. Its bytes remain immutable through block disposal.
 pub(crate) unsafe fn give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bool) {
     // SAFETY: The previous session is quiescent. Any untaken image still owns

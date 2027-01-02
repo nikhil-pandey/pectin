@@ -2,7 +2,7 @@
 //! software decoder can retain the same allocation and update its result fields.
 #![allow(
     unsafe_code,
-    reason = "Share the intrusive, reference-counted kept.h allocations"
+    reason = "Share the intrusive, reference-counted sample allocations"
 )]
 
 use super::{Kept, List, Sample, Sets, add_set, release_sets};
