@@ -357,7 +357,7 @@ Rust checks the variable mode before reading its location and reads the tile com
 target of zero. The [attribute passes](src/render_ffi/variants/attributes.rs) check both point outputs before
 loading the size, then restore its width before storing it and reading the position. Stencil lowering visits
 each output in list order and preserves the sample mask in the shader's written-output bits. The
-[attribute adapter](native/attribute_pass.h) keeps the output nodes linked through the last mode change.
+[shader variable walk](../graphics-v3d/src/shader/nir/variables.rs) keeps each output linked through the last mode change.
 The [attribute workload](src/render_ffi/variants/attribute_test.rs) compares all 808
 [original shaders](https://github.com/nikhil-pandey/pectin/blob/1666b124/tests/graphics/test_attributes_nir.c)
 before optimization. Separate Rust references for [outputs](src/render_ffi/variants/attributes/reference.rs)

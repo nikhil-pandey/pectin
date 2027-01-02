@@ -83,12 +83,12 @@ impl Shader {
                 Kind::Base => {
                     instructions::expected(ops.open, graphs.original, kind, 0);
                     instructions::run(ops.open, graphs.clone, kind).unwrap();
-                    attributes::point(ops.attributes, graphs.original);
-                    ops.attributes.point(graphs.clone);
+                    attributes::reference::point(graphs.reference);
+                    attributes::point(graphs.lowered);
                 }
                 Kind::Point => {
-                    attributes::stencil(ops.attributes, graphs.original, step);
-                    ops.attributes.stencil(graphs.clone, step);
+                    attributes::reference::stencil(graphs.reference, step);
+                    attributes::stencil(graphs.lowered, step);
                     instructions::expected(ops.open, graphs.original, kind, 0);
                     instructions::run(ops.open, graphs.clone, kind).unwrap();
                 }

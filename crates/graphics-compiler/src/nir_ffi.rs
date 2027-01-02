@@ -37,17 +37,27 @@ pub(crate) struct ShaderPrefix {
     inline_and_clip: u8,
     _flags_and_sizes: [MaybeUninit<u8>; 4],
     memory: u8,
+    _remaining_flags: [MaybeUninit<u8>; 10],
+    pub(crate) fragment_flags: u8,
 }
 
 const _: () = {
-    assert!(size_of::<ShaderPrefix>() == 408 && align_of::<ShaderPrefix>() == 8);
+    assert!(size_of::<ShaderPrefix>() == 424 && align_of::<ShaderPrefix>() == 8);
     assert!(offset_of!(ShaderPrefix, textures) == 116 && offset_of!(ShaderPrefix, images) == 120);
     assert!(offset_of!(ShaderPrefix, outputs_written) == 144);
     assert!(offset_of!(ShaderPrefix, inline_and_clip) == 400);
     assert!(offset_of!(ShaderPrefix, memory) == 405);
+    assert!(offset_of!(ShaderPrefix, fragment_flags) == 416);
     assert!(offset_of!(ShaderPrefix, shared) == 364);
     assert!(offset_of!(ShaderPrefix, workgroup) == 376);
 };
+
+// SAFETY: compiler_abi.c exports the inline GLSL accessors. The shader
+// owns the interned type object through all uses of its layout.
+unsafe extern "C" {
+    pub(crate) safe static pectin_glsl_vector_elements: unsafe extern "C" fn(*const c_void) -> u32;
+    pub(crate) safe static pectin_glsl_bit_size: unsafe extern "C" fn(*const c_void) -> u32;
+}
 
 /// # Safety
 /// Lend the immutable GLSL type of a live shader input.

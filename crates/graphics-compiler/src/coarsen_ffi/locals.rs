@@ -12,7 +12,7 @@ use super::{
     nodes::{pectin_sample_inline_cf_node_next, pectin_sample_inline_loop_first_block},
     ranges::pectin_sample_inline_after_phis,
 };
-use crate::nir_ffi::first_instruction;
+use crate::nir_ffi::{first_instruction, pectin_glsl_bit_size, pectin_glsl_vector_elements};
 use crate::sampling_nir::{
     imageblock::{nir_local_variable_create, pectin_ib_load_var, pectin_ib_store_var},
     instruction::{self, pectin_sample_inline_builder_at},
@@ -80,8 +80,6 @@ const _: () = {
 // supplies the pinned inline helpers. Mesa owns the interned type objects.
 unsafe extern "C" {
     safe static pectin_glsl_vector_type: unsafe extern "C" fn(u32, u32) -> *const c_void;
-    safe static pectin_glsl_vector_elements: unsafe extern "C" fn(*const c_void) -> u32;
-    safe static pectin_glsl_bit_size: unsafe extern "C" fn(*const c_void) -> u32;
     fn glsl_type_is_vector_or_scalar(ty: *const c_void) -> bool;
     safe static pectin_sample_inline_variable_is_global: unsafe extern "C" fn(Ptr) -> bool;
     safe static pectin_sample_inline_after_block_before_jump:

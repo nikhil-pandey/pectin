@@ -221,15 +221,12 @@ _Static_assert(sizeof(struct pectin_variant_draw) == 80 && _Alignof(struct pecti
                offsetof(struct pectin_variant_draw, flip) == 74 &&
                offsetof(struct pectin_variant_draw, restart) == 75, "pectin_variant_draw");
 
-struct pectin_attribute_ops;
 struct pectin_nir_pass;
 struct pectin_variant_ops {
-   const struct pectin_attribute_ops *attributes;
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 16 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, attributes) == 0 &&
-               offsetof(struct pectin_variant_ops, open) == 8, "pectin_variant_ops");
+_Static_assert(sizeof(struct pectin_variant_ops) == 8 && _Alignof(struct pectin_variant_ops) == 8 &&
+               offsetof(struct pectin_variant_ops, open) == 0, "pectin_variant_ops");
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses

@@ -3,7 +3,7 @@
 //! compares the compiled V3D fragment programs after both workers finish.
 
 use super::{
-    CompileJob, Context, Entry, Ops, PipelineStorage, Runner, Scratch, VariantStorage,
+    CompileJob, Context, Entry, Ops, PipelineStorage, Runner, Scratch, VariantStorage, attributes,
     instructions, snprintf,
 };
 use crate::compiler_ffi::startup;
@@ -181,22 +181,25 @@ impl Context<'_> {
                             packed = output;
                         }
                         XrPacked => return packed,
-                        CleanXr => ops.attributes.clean_xr(job),
+                        CleanXr => {
+                            v3d::NirOptimization::EliminateDeadCode.run((*frame).fs);
+                            v3d::NirOptimization::RemoveDeadOutputs.run((*frame).fs);
+                        }
                         FlipPoints => return instructions::run(ops.open, job, Kind::Point).is_ok(),
                         FreeFragment => nir_ffi::ralloc_free((*frame).fs),
                         FreeVertex => nir_ffi::ralloc_free((*frame).vs),
                         CloneVertex => {
                             (*frame).vs = super::clone_vertex(self.pipeline);
-                            ops.attributes.lower_returns(job);
+                            v3d::NirOptimization::LowerReturns.run((*frame).vs);
                             return instructions::run(ops.open, job, Kind::Base).is_ok();
                         }
                         LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
                         LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),
                         LowerStencil => {
                             let key = &(*entry.cast::<VariantStorage>()).key;
-                            ops.attributes.stencil(job, u32::from(key.stencil_step));
+                            attributes::stencil((*frame).fs, u32::from(key.stencil_step));
                         }
-                        LowerPointSize => ops.attributes.point(job),
+                        LowerPointSize => attributes::point((*frame).vs),
                         ValidateFragment => nir_ffi::validate_render((*frame).fs, c"mfrp fs"),
                         PrepareVertex => {
                             nir_ffi::validate_render((*frame).vs, c"mfrp vs");

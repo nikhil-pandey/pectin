@@ -143,7 +143,7 @@ type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
-// Each compiler owns its private Mesa graphs and inline builder. The
+// Each compiler owns its private Mesa graphs. The
 // coordinate and predicted vertex workers receive independent clones.
 #[repr(C)]
 struct CompileJob {
@@ -153,15 +153,14 @@ struct CompileJob {
     variant: Entry,
     fs: Scratch,
     vs: Scratch,
-    attributes: pectin_graphics_v3d::compiler::Builder,
 }
 
 const _: () = {
-    assert!(size_of::<CompileJob>() == 232 && align_of::<CompileJob>() == 8);
+    assert!(size_of::<CompileJob>() == 192 && align_of::<CompileJob>() == 8);
     assert!(offset_of!(CompileJob, source) == 0);
     assert!(offset_of!(CompileJob, lower) == 16 && offset_of!(CompileJob, pipeline) == 160);
     assert!(offset_of!(CompileJob, variant) == 168 && offset_of!(CompileJob, fs) == 176);
-    assert!(offset_of!(CompileJob, vs) == 184 && offset_of!(CompileJob, attributes) == 192);
+    assert!(offset_of!(CompileJob, vs) == 184);
 };
 
 /// # Safety
@@ -293,14 +292,12 @@ const _: () = {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    attributes: &'static attributes::Ops,
     open: crate::nir_ffi::Open,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, attributes) == 0);
-    assert!(offset_of!(Ops, open) == 8);
+    assert!(size_of::<Ops>() == 8 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, open) == 0);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error

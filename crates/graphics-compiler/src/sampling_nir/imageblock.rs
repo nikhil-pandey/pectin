@@ -70,7 +70,8 @@ unsafe extern "C" {
         unsafe extern "C" fn(Ptr) -> Option<core::ptr::NonNull<c_void>>;
     safe static pectin_ib_load:
         for<'a> unsafe extern "C" fn(Ptr, u32, u32, Def<'a>, SharedIndices) -> Option<Def<'a>>;
-    safe static pectin_ib_f2f32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
+    pub(crate) safe static pectin_ib_f2f32:
+        for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
     safe static pectin_ib_u2u32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
     safe static pectin_ib_pad_vec4: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
     pub(crate) safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);

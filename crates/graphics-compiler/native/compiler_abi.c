@@ -129,6 +129,7 @@ _Static_assert(offsetof(nir_phi_instr, instr) == 0 && offsetof(nir_phi_instr, sr
                offsetof(nir_phi_instr, srcs.tail_sentinel) == 72 && sizeof(struct exec_node) == 16 &&
                offsetof(nir_phi_src, node.next) == 0 && offsetof(nir_phi_src, pred) == 16 &&
                offsetof(nir_phi_src, src.ssa) == 48, "workgroup phi sources");
+__typeof__(&glsl_type_is_scalar) const pectin_glsl_is_scalar = glsl_type_is_scalar;
 __typeof__(&glsl_vector_type) const pectin_glsl_vector_type = glsl_vector_type;
 __typeof__(&glsl_get_vector_elements) const pectin_glsl_vector_elements = glsl_get_vector_elements;
 __typeof__(&glsl_get_bit_size) const pectin_glsl_bit_size = glsl_get_bit_size;
@@ -522,7 +523,7 @@ const uint32_t pectin_store_shared_op = nir_intrinsic_store_shared;
 const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
 const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
-_Static_assert(sizeof(nir_shader) >= 408 && _Alignof(nir_shader) == 8 &&
+_Static_assert(sizeof(nir_shader) >= 424 && _Alignof(nir_shader) == 8 && offsetof(nir_shader, info.fs) == 416 &&
                offsetof(nir_shader, info.num_textures) == 116 && sizeof(((nir_shader *)0)->info.num_textures) == 1 &&
                offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1 &&
                offsetof(nir_shader, info.inlinable_uniform_dw_offsets) == 392 &&
@@ -657,6 +658,8 @@ __typeof__(&_nir_build_load_shared) const pectin_ib_load = _nir_build_load_share
 #define IB_INLINE(name) __typeof__(&nir_##name) const pectin_ib_##name = nir_##name
 IB_INLINE(load_local_invocation_index);
 IB_INLINE(f2f32);
+IB_INLINE(f2fN);
+IB_INLINE(demote_if);
 IB_INLINE(u2u32);
 IB_INLINE(pad_vec4);
 IB_INLINE(store_var);
@@ -1035,16 +1038,16 @@ struct rp_compile_job {
    struct mfrp_pipeline *p;
    struct rp_variant *v;
    nir_shader *fs, *vs;
-   nir_builder attributes;
 };
-_Static_assert(sizeof(struct rp_compile_job) == 232 && _Alignof(struct rp_compile_job) == 8 &&
+_Static_assert(sizeof(struct rp_compile_job) == 192 && _Alignof(struct rp_compile_job) == 8 &&
                offsetof(struct rp_compile_job, source) == 0 &&
                offsetof(struct rp_compile_job, lower) == 16 && offsetof(struct rp_compile_job, p) == 160 &&
                offsetof(struct rp_compile_job, v) == 168 && offsetof(struct rp_compile_job, fs) == 176 &&
-               offsetof(struct rp_compile_job, vs) == 184 && offsetof(struct rp_compile_job, attributes) == 192,
+               offsetof(struct rp_compile_job, vs) == 184,
                "render variant compilation frame");
 
-#include "attribute_pass.h"
+_Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_STENCIL == 1 &&
+               FRAG_RESULT_SAMPLE_MASK == 3, "Mesa output locations");
 
 /* The selected render stage lends its shader and original binding table.
  * Rust invokes Mesa's instruction or intrinsic pass on that shader. */
@@ -1128,7 +1131,7 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 
 static const struct pectin_variant_ops rp_variant_ops = {
-   .attributes = &rp_attribute_ops, .open = rp_open_pass,
+   .open = rp_open_pass,
 };
 
 /* ---- passes ---------------------------------------------------------------- */
@@ -1306,6 +1309,7 @@ _Static_assert(VARYING_SLOT_VAR0 == 32 && FRAG_RESULT_DATA1 == 5 && FRAG_RESULT_
                "attribute locations");
 
 struct pectin_attribute_pair {
+   nir_builder builder;
    struct rp_compile_job original, clone;
    struct mfrp_pipeline pipeline;
    struct rp_variant variant;
@@ -1324,7 +1328,7 @@ pectin_attribute_create(const char *name, bool fragment)
 {
    struct pectin_attribute_pair *pair = calloc(1, sizeof(*pair));
    if (!pair) abort();
-   pair->original.attributes = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
+   pair->builder = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
                                                              mf_nir_options(&g_dev), "%s", name);
    return pair;
 }
@@ -1332,13 +1336,13 @@ pectin_attribute_create(const char *name, bool fragment)
 nir_builder *
 pectin_attribute_builder(struct pectin_attribute_pair *pair)
 {
-   return &pair->original.attributes;
+   return &pair->builder;
 }
 
 struct pectin_attribute_graphs
 pectin_attribute_clone(struct pectin_attribute_pair *pair, uint32_t mask)
 {
-   nir_shader *shader = pair->original.attributes.shader;
+   nir_shader *shader = pair->builder.shader;
    nir_shader *clone = nir_shader_clone(NULL, shader);
    if (!clone) abort();
    pair->pipeline.color[0].write_mask = mask;
