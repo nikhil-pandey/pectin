@@ -1,15 +1,11 @@
 //! Serialized comparison from tests/graphics/test_math_nir.c at 72311229.
 use super::{Builder, Def, control, reference};
 use crate::math;
-use crate::nir::fixture::{Shader, with_glsl};
-use core::ffi::{CStr, c_void};
+use crate::nir::fixture::{Shader, flags, with_glsl};
+use core::ffi::CStr;
 use std::vec::Vec;
 
 mod cases;
-
-unsafe extern "C" {
-    fn pectin_math_flags_unchanged(shader: *mut c_void) -> bool;
-}
 
 #[derive(Clone, Copy, Debug)]
 struct Probe {
@@ -102,6 +98,7 @@ impl Probe {
 impl Shader {
     fn build(&mut self, probe: Probe, original: bool) -> &[u8] {
         let b = self.builder();
+        let saved = flags(b);
         let args: Vec<_> = (0..probe.count)
             .map(|i| {
                 let exponent = i == 1 && matches!(probe.op.to_bytes(), b"rootn" | b"pown");
@@ -109,9 +106,7 @@ impl Shader {
             })
             .collect();
         let (r, q) = probe.emit(b, &args, original);
-        // SAFETY: The shader and saved initial flags both belong to this handle.
-        let restored = unsafe { pectin_math_flags_unchanged(b.0) };
-        assert!(restored, "{probe:?} changed caller FP flags");
+        assert_eq!(flags(b), saved, "{probe:?} changed caller FP flags");
         // Preserve the result identities, including partial lookup failures.
         for value in [r, q].into_iter().flatten() {
             b.ineg(value);

@@ -23,7 +23,7 @@ done
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison \
+        //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:stitch_checker //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:texture_access \
@@ -45,7 +45,7 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 # parameter writes, geometry, display pairing, draw plans, submission order, pooled jobs,
 # recording ownership, queue completion, scanout and recovery.
 bazel-bin/crates/graphics-compositor/unit
-# The fixed renderer uses the resident program table and Mesa's inline packet writers.
+# Check fixed rendering and display mappings with the native packet writers and simulated IOKit clients.
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_FIXED_TEST "${metal_headers[@]}" "$root/crates/graphics-metal/native/fixed.c" \
     bazel-bin/crates/graphics-metal/libpectin_graphics_metal_fixed_test.a -o fixed_renderer
@@ -75,12 +75,7 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 )
 
 # Exercise the portable heap, layer, fragment, pixel, raster and transfer workloads.
-# The native display case checks IOKit mappings and mode changes.
 bazel-bin/crates/graphics-metal/device_unit
-xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    "${metal_headers[@]}" "$root/tests/graphics/test_display.c" \
-    "$out/lib/libpectin_graphics_metal_device.a" -o display_rust
-./display_rust
 
 # Exercise internal pass and cache operations with an offline GPU.
 # The comparison compiler enables the mip layout entry used by mip_cache.
@@ -128,16 +123,12 @@ xcrun clang $CFLAGS -Wl,-dead_strip \
 llvm_config="${LLVM_CONFIG:-/opt/homebrew/opt/llvm/bin/llvm-config}"
 llvm_inc="$("$llvm_config" --includedir)"
 for name in bc_nir math_nir air_lower unroll_nir; do
-    if [[ $name != air_lower ]]; then
-        archive="${name}_test"
-        if [[ $name == math_nir ]]; then archive=math_test; fi
-        sources=(-DPECTIN_AIR_NIR_TEST "$root/crates/graphics-air/native/air_math_abi.c"
-            "bazel-bin/crates/graphics-air/libpectin_graphics_air_$archive.a" "$out/obj/air_nir_abi.o")
-    else
-        sources=("$root/tests/graphics/test_$name.c" "${air_comparison[@]}")
-    fi
+    archive="${name#air_}_test"
+    if [[ $name == math_nir ]]; then archive=math_test; fi
     xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
-        "${sources[@]}" -o "$name" "$out/lib/libpectin_mesa.a" "${libs[@]}"
+        -DPECTIN_AIR_NIR_TEST "$root/crates/graphics-air/native/air_math_abi.c" \
+        "bazel-bin/crates/graphics-air/libpectin_graphics_air_$archive.a" "$out/obj/air_nir_abi.o" \
+        -o "$name" "$out/lib/libpectin_mesa.a" "${libs[@]}"
     "./$name"
 done
 

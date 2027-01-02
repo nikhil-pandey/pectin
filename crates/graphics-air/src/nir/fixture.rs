@@ -16,6 +16,10 @@ unsafe extern "C" {
         op: *const c_char,
         length: &mut usize,
     ) -> *const u8;
+    #[cfg(native_lower_test)]
+    fn pectin_test_set_flags(b: Builder<'_>, preserve: bool) -> u32;
+    #[cfg(any(native_lower_test, native_math_test))]
+    fn pectin_test_flags(b: Builder<'_>) -> u32;
     fn pectin_test_finish(shader: *mut c_void);
 }
 
@@ -26,6 +30,12 @@ pub(super) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
     // SAFETY: The comparison returns only an exit status after all shaders drop.
     unsafe { glsl_type_singleton_decref() };
     result
+}
+
+#[cfg(any(native_lower_test, native_math_test))]
+pub(super) fn flags(b: Builder<'_>) -> u32 {
+    // SAFETY: The adapter reads only this live builder's FP controls.
+    unsafe { pectin_test_flags(b) }
 }
 
 pub(super) struct Shader(NonNull<c_void>);
@@ -44,6 +54,12 @@ impl Shader {
         // is terminated. Only this owner releases the resulting allocation.
         let raw = unsafe { pectin_test_fragment(name.as_ptr(), unstructured) };
         Self(NonNull::new(raw).expect("Mesa fragment shader"))
+    }
+
+    #[cfg(native_lower_test)]
+    pub(super) fn set_flags(&mut self, preserve: bool) -> u32 {
+        // SAFETY: This live builder is the first field of a test_shader.
+        unsafe { pectin_test_set_flags(self.builder(), preserve) }
     }
 
     pub(super) fn builder(&mut self) -> Builder<'_> {

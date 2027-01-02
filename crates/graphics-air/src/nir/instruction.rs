@@ -1,11 +1,7 @@
-//! Mesa builder and native call boundaries for plain LLVM instructions.
+//! Mesa builders for plain LLVM instructions.
 
 use super::{Builder, Def, math::int_width};
-#[cfg(feature = "comparison")]
-use crate::air2nir::instruction::{self, Index};
 use core::ffi::c_void;
-#[cfg(feature = "comparison")]
-use core::{ptr::null_mut, slice};
 
 pub(crate) fn vector_width(width: u32) -> bool {
     matches!(width, 1..=5 | 8 | 16)
@@ -38,103 +34,4 @@ builders! {
         vector_width(v.components()) && x.components() == 1 && i.components() == 1;
     vector_insert_imm(v: Def<'a>, x: Def<'a>, i: u32) -> Def if
         vector_width(v.components()) && x.components() == 1 && i < v.components();
-}
-
-/// # Safety
-/// Supply a live builder and matching operands from the same shader for
-/// one of LLVMAdd through LLVMXor. The builder is exclusive for this call.
-// SAFETY: Sole definition of air_lower.h's mf_air_binary.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_binary<'a>(
-    b: Builder<'a>,
-    op: u32,
-    x: Def<'a>,
-    y: Def<'a>,
-) -> *mut c_void {
-    instruction::binary(b, op, x, y).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply a live operand from this exclusive builder's shader, its LLVM
-/// unary opcode and the destination bit width after AIR type lowering.
-// SAFETY: Sole definition of air_lower.h's mf_air_unary.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_unary<'a>(
-    b: Builder<'a>,
-    op: u32,
-    x: Def<'a>,
-    bits: u32,
-) -> *mut c_void {
-    if !int_width(bits) {
-        return null_mut();
-    }
-    instruction::unary(b, op, x, bits).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder, a live definition in its shader and the
-/// lowered result shape and original LLVM bit counts from emit_inst.
-// SAFETY: Sole definition of air_lower.h's mf_air_bitcast.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_bitcast<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    width: u32,
-    bits: u32,
-    source_size: u32,
-    dest_size: u32,
-) -> *mut c_void {
-    if !vector_width(width) || !int_width(bits) {
-        return null_mut();
-    }
-    instruction::bitcast(b, x, width, bits, source_size, dest_size).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder and a live vector in its shader. Non-null
-/// element and index handles must be scalar definitions from that shader.
-// SAFETY: Sole definition of air_lower.h's mf_air_element.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_element<'a>(
-    b: Builder<'a>,
-    vector: Def<'a>,
-    element: Def<'a>,
-    index: Def<'a>,
-    lane: u32,
-) -> *mut c_void {
-    let element = (!element.0.is_null()).then_some(element);
-    let index = if index.0.is_null() {
-        Index::Constant(lane)
-    } else {
-        Index::Dynamic(index)
-    };
-    instruction::element(b, vector, element, index).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder and matching live vector definitions in its
-/// shader. For a valid NIR width the mask must hold count initialized i32
-/// entries, readable and immutable for the call.
-// SAFETY: Sole definition of air_lower.h's mf_air_shuffle.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_shuffle<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    y: Def<'a>,
-    mask: *const i32,
-    count: u32,
-    undef: i32,
-) -> *mut c_void {
-    if !vector_width(count) || mask.is_null() {
-        return null_mut();
-    }
-    // SAFETY: The checked count is at most NIR_MAX_VEC_COMPONENTS and
-    // emit_inst fills that prefix before calling with its stack array.
-    let mask = unsafe { slice::from_raw_parts(mask, count as usize) };
-    instruction::shuffle(b, x, y, mask, undef).map_or(null_mut(), |v| v.0)
 }

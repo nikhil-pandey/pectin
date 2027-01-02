@@ -17,13 +17,6 @@ nir_def *mf_air_precise_math(nir_builder *b, const char *op, nir_def *const *a, 
 /* OpenCL's remainder(x, y), and its quotient's low bits with its sign (remquo) */
 nir_def *mf_air_remainder(nir_builder *b, nir_def *x, nir_def *y, nir_def **quotient);
 
-/* An integer converted to 'bits' bits, clamped to what they can hold. */
-nir_def *mf_air_int_sat(nir_builder *b, nir_def *x, bool from_signed, bool to_signed, unsigned bits);
-
-/* A 32-bit float converted to an integer: to nearest even ('e'), up ('p'), down ('n') or to zero ('z').
- * Values the type cannot hold are clamped, and NaN is 0. */
-nir_def *mf_air_float_to_int(nir_builder *b, nir_def *x, char round, bool to_signed, unsigned bits);
-
 /* The sign of the gamma function at x as an integer (lgamma_r). */
 nir_def *mf_air_gamma_sign(nir_builder *b, nir_def *x);
 

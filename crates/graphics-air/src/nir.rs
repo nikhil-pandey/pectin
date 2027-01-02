@@ -101,7 +101,12 @@ mod bc_workload;
 mod call;
 #[cfg(not(test))]
 pub(crate) mod calls;
-#[cfg(any(native_math_test, native_bc_test, native_unroll_test))]
+#[cfg(any(
+    native_lower_test,
+    native_math_test,
+    native_bc_test,
+    native_unroll_test
+))]
 mod fixture;
 #[cfg(not(test))]
 mod imageblock;
@@ -111,6 +116,8 @@ mod instruction;
 pub(crate) mod interface;
 #[cfg(not(test))]
 pub(crate) use instruction::vector_width;
+#[cfg(native_lower_test)]
+mod lower_workload;
 #[cfg(not(test))]
 mod math;
 #[cfg(not(test))]

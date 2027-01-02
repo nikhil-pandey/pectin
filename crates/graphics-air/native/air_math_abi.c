@@ -625,7 +625,6 @@ void pectin_nir_atomic_ssa(nir_builder *b)
 
 struct test_shader {
    nir_builder builder;
-   uint32_t flags;
    struct blob bytes;
    const nir_shader_compiler_options *saved;
    nir_shader_compiler_options more;
@@ -640,7 +639,6 @@ pectin_test_fragment(const char *name, bool unstructured)
       return NULL;
    s->builder = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, &options, "%s", name);
    s->builder.impl->structured = !unstructured;
-   s->flags = s->builder.fp_math_ctrl;
    blob_init(&s->bytes);
    return &s->builder;
 }
@@ -716,10 +714,17 @@ pectin_test_v3d_options(nir_builder *b)
    return b->shader->options == &pectin_v3d71_options;
 }
 
-bool
-pectin_math_flags_unchanged(nir_builder *b)
+uint32_t
+pectin_test_set_flags(nir_builder *b, bool preserve)
 {
-   return b->fp_math_ctrl == ((struct test_shader *)b)->flags;
+   b->fp_math_ctrl = preserve ? nir_fp_preserve_nan | nir_fp_preserve_inf : nir_fp_fast_math;
+   return b->fp_math_ctrl;
+}
+
+uint32_t
+pectin_test_flags(nir_builder *b)
+{
+   return b->fp_math_ctrl;
 }
 
 const void *

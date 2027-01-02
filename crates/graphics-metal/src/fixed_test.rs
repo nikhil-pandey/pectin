@@ -207,6 +207,8 @@ layout!(
     alpha_pitch = 24
 );
 
+#[path = "fixed_test/display.rs"]
+mod display;
 #[path = "fixed_test/resources.rs"]
 mod resources;
 
@@ -262,5 +264,6 @@ fn report(message: &CStr) {
 extern "C" fn fixed_renderer() -> i32 {
     draw::run();
     resources::run();
+    display::run();
     0
 }

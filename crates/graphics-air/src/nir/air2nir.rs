@@ -5,7 +5,7 @@ use super::{
     math::{int_width, pectin_nir_restore},
 };
 #[cfg(feature = "comparison")]
-use crate::air2nir::{self, BitOp, intrinsic};
+use crate::air2nir::{self, intrinsic};
 use core::ffi::c_void;
 #[cfg(feature = "comparison")]
 use core::{
@@ -90,22 +90,6 @@ builders! {
 }
 
 /// # Safety
-/// Supply an exclusive builder, a live input in its shader and the corresponding
-/// scalar kinds ('s', 'u', 'f') and destination bit size from emit_inst.
-// SAFETY: Sole definition of mf_air_convert in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_convert<'a>(
-    b: Builder<'a>,
-    x: Def<'a>,
-    from: c_char,
-    to: c_char,
-    bits: u32,
-) -> Def<'a> {
-    intrinsic::convert(b, x, from.to_ne_bytes()[0], to.to_ne_bytes()[0], bits)
-}
-
-/// # Safety
 /// Supply an exclusive builder, a NUL-terminated normalized name and a readable
 /// array holding the first min(count, 4) live operands from the same shader.
 /// The operands and result shape must match the indicated AIR or LLVM intrinsic.
@@ -166,54 +150,6 @@ impl Builder<'_> {
 }
 
 /// # Safety
-/// Supply an exclusive builder and an integer operand from its shader.
-// SAFETY: Sole definition of mf_air_shift_count in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_shift_count<'a>(b: Builder<'a>, n: Def<'a>) -> Def<'a> {
-    air2nir::shift_count(b, n)
-}
-
-/// # Safety
-/// Supply an exclusive builder and a live integer operand in its shader.
-// SAFETY: Sole definition of mf_air_bit_op in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_bit_op<'a>(b: Builder<'a>, x: Def<'a>, kind: u32) -> Def<'a> {
-    let op = match kind {
-        1 => BitOp::Clz,
-        2 => BitOp::Popcount,
-        _ => BitOp::Ctz,
-    };
-    air2nir::bit_op(b, x, op)
-}
-
-/// # Safety
-/// Supply an exclusive builder and a live half or float operand from its shader.
-// SAFETY: Sole definition of mf_air_hyperbolic in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_hyperbolic<'a>(b: Builder<'a>, x: Def<'a>, which: c_char) -> Def<'a> {
-    air2nir::hyperbolic(b, x, which.to_ne_bytes()[0])
-}
-
-/// # Safety
-/// Supply an exclusive builder, a NUL-terminated AIR intrinsic name and
-/// the corresponding pack or unpack operand from the builder's shader.
-// SAFETY: Sole definition of mf_air_pack in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_pack<'a>(
-    b: Builder<'a>,
-    name: *const c_char,
-    x: Def<'a>,
-) -> *mut c_void {
-    // SAFETY: The caller's NUL-terminated name remains readable during emission.
-    let name = unsafe { CStr::from_ptr(name) }.to_bytes();
-    air2nir::pack(b, name, x).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
 /// Supply an exclusive builder and matching half or float operands from its shader.
 // SAFETY: Sole definition of mf_air_fcmp in air_lower.h.
 #[cfg(feature = "comparison")]
@@ -225,18 +161,4 @@ unsafe extern "C" fn mf_air_fcmp<'a>(
     y: Def<'a>,
 ) -> *mut c_void {
     air2nir::fcmp(b, predicate, x, y).map_or(null_mut(), |v| v.0)
-}
-
-/// # Safety
-/// Supply an exclusive builder and matching integer operands from its shader.
-// SAFETY: Sole definition of mf_air_icmp in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_icmp<'a>(
-    b: Builder<'a>,
-    predicate: u32,
-    x: Def<'a>,
-    y: Def<'a>,
-) -> *mut c_void {
-    air2nir::icmp(b, predicate, x, y).map_or(null_mut(), |v| v.0)
 }

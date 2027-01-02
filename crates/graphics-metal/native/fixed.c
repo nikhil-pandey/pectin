@@ -16,6 +16,18 @@ extern __typeof__(IOConnectMapMemory64) pectin_test_map;
 #include "renderer/compute.h"
 #include "renderer/texture.h"
 
+/* Display maps reuse memory types across mode changes. Keep these three
+ * methods separate from the resource client's buffer allocations. */
+#undef IOConnectCallScalarMethod
+#undef IOConnectMapMemory64
+extern __typeof__(IOConnectCallScalarMethod) pectin_test_display_query;
+extern __typeof__(IOConnectMapMemory64) pectin_test_display_acquire;
+extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
+#define IOConnectCallScalarMethod pectin_test_display_query
+#define IOConnectMapMemory64 pectin_test_display_acquire
+#define IOConnectUnmapMemory64 pectin_test_display_release
+#include "renderer/display.h"
+
 #define LAYOUT(type, bytes, alignment) \
    _Static_assert(sizeof(Pectin##type) == bytes && _Alignof(Pectin##type) == alignment, #type)
 #define FIELD(type, field, offset) \
@@ -87,6 +99,20 @@ FIELD(ClearState, tiles, 24);
 FIELD(ClearState, disabled, 48);
 LAYOUT(Upload, 4, 2);
 FIELD(Upload, count, 2);
+LAYOUT(Display, 80, 8);
+FIELD(Display, index, 0);
+FIELD(Display, mode, 8);
+FIELD(Display, cpu, 40);
+FIELD(Display, handle, 56);
+FIELD(Display, gpuVa, 60);
+FIELD(Display, flipState, 64);
+FIELD(Display, nextCheck, 72);
+_Static_assert(PectinDisplayRetry == 0 && PectinDisplayCurrent == 1 && PectinDisplayReplaced == 2,
+               "display change");
+_Static_assert(PECTIN_FRAMEBUFFER_INFO == 9 && PECTIN_FRAMEBUFFER_VA == 10 &&
+               PECTIN_FB_PRIMARY == 0xfb00 && PECTIN_FB_BACK == PECTIN_FB_PRIMARY + 1 &&
+               PECTIN_FB_SECOND == PECTIN_FB_PRIMARY + 2 && PECTIN_FB_SECOND_BACK == PECTIN_FB_PRIMARY + 3,
+               "display memory types");
 _Static_assert(sizeof(pectin_uploads) / sizeof(*pectin_uploads) == 29, "resident programs");
 _Static_assert(sizeof(CC_LONG) == 4 && CC_SHA256_DIGEST_LENGTH == 32, "CommonCrypto SHA-256");
 _Static_assert(kIOMapAnywhere == 1 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_BATCH == 11, "user client");
@@ -112,6 +138,8 @@ ENTRY(upload_programs);
 ENTRY(import);
 ENTRY(compute);
 ENTRY(clear);
+ENTRY(refresh_display);
+ENTRY(display_back);
 
 const PectinUpload *const pectin_test_uploads = pectin_uploads;
 const uint8_t *const pectin_test_code = (const uint8_t *)pectin_code;

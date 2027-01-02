@@ -28,6 +28,14 @@ The [graphics runner](../../tests/graphics.sh) links `//crates/graphics-air:math
 the [math adapter](native/air_math_abi.c). The [fixture](src/nir/fixture.rs) keeps Mesa builders and serialized
 bytes alive through comparison. Only the standalone NIR workloads set `PECTIN_AIR_NIR_TEST`.
 
+The [lowering workload](src/nir/lower_workload.rs) in `:lower_test` builds the original
+[instruction, conversion and intrinsic cases](src/nir/lower_workload/cases.rs) and all 18-by-18 pointer pairs.
+It checks the serialized shader, diagnostic and pointer metadata separately with fast math and with NaN
+and infinity preservation. The [arithmetic](src/nir/lower_workload/reference.rs),
+[instruction](src/nir/lower_workload/instruction.rs), [intrinsic](src/nir/lower_workload/intrinsic.rs)
+and [pointer](src/nir/lower_workload/pointer.rs) references preserve the original emission order.
+Both paths call the same OpenCL math library as the native fixture did.
+
 The [private-array workload](src/nir/passes/workload.rs) compares 180 V3D compute shaders across three
 nesting depths, twelve branch and index combinations and five loop bounds. Its
 [independent reference](src/nir/passes/reference.rs) searches separately for loops and indexed arrays.

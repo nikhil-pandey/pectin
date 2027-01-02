@@ -11,6 +11,14 @@ use core::mem::{align_of, offset_of, size_of};
 #[repr(transparent)]
 pub(crate) struct PrivateVariable(Handle);
 
+#[cfg(native_lower_test)]
+impl PrivateVariable {
+    // The lowering fixture compares identities only. No memory access uses these slots.
+    pub(crate) fn identity(slot: &'static i32) -> Self {
+        Self(core::ptr::from_ref(slot).cast_mut().cast())
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 #[repr(C)]
 pub(crate) struct Pointer {

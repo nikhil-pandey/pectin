@@ -17,31 +17,7 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
                "LLVM real predicates");
 
 #ifdef PECTIN_AIR_POINTER_TEST
-enum air_bit_kind {
-   AIR_CTZ,
-   AIR_CLZ,
-   AIR_POPCOUNT,
-};
-
-nir_def *mf_air_shift_count(nir_builder *b, nir_def *n);
-nir_def *mf_air_bit_op(nir_builder *b, nir_def *x, uint32_t kind);
-nir_def *mf_air_hyperbolic(nir_builder *b, nir_def *v, char which);
-nir_def *mf_air_pack(nir_builder *b, const char *name, nir_def *v);
 nir_def *mf_air_fcmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
-nir_def *mf_air_icmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
-nir_def *mf_air_convert(nir_builder *b, nir_def *x, char from, char to, uint32_t bits);
-
-/* Plain LLVM instructions. The bitcast checks both the original LLVM
- * sizes and the possibly narrowed NIR shapes before repacking lanes. */
-nir_def *mf_air_binary(nir_builder *b, LLVMOpcode op, nir_def *x, nir_def *y);
-nir_def *mf_air_unary(nir_builder *b, LLVMOpcode op, nir_def *x, uint32_t bits);
-nir_def *mf_air_bitcast(nir_builder *b, nir_def *x, uint32_t width, uint32_t bits,
-                        uint32_t source_size, uint32_t dest_size);
-/* A NULL element extracts the lane. A NULL index uses the immediate lane.
- * The shuffle mask contains count signed indices with LLVM's undef marker. */
-nir_def *mf_air_element(nir_builder *b, nir_def *vector, nir_def *element, nir_def *index, uint32_t lane);
-nir_def *mf_air_shuffle(nir_builder *b, nir_def *x, nir_def *y, const int32_t *mask, uint32_t count, int32_t undef);
-
 #endif
 
 /* Pointer analysis identifies the buffer. Lowering also needs its live NIR
@@ -55,17 +31,6 @@ _Static_assert(sizeof(struct mf_air_address) == 56 && _Alignof(struct mf_air_add
                offsetof(struct mf_air_address, root) == 0 && offsetof(struct mf_air_address, offset) == 32 &&
                offsetof(struct mf_air_address, nn) == 40 && offsetof(struct mf_air_address, which) == 48,
                "AIR address layout");
-
-#ifdef PECTIN_AIR_POINTER_TEST
-/* Compare and store return a static diagnostic on failure, NULL on success.
- * Compare and select write the output only on success. */
-const char *mf_air_compare_pointer(nir_builder *b, uint32_t pred, struct mf_air_address x,
-                                   struct mf_air_address y, nir_def **out);
-bool mf_air_select_pointer(nir_builder *b, nir_def *cond, struct mf_air_address x, struct mf_air_address y,
-                           struct mf_air_address *out);
-const char *mf_air_store_pointer_phi(nir_builder *b, struct mf_air_pointer root, struct mf_air_address incoming,
-                                     nir_variable *offset, nir_variable *which, nir_variable *nn);
-#endif
 
 /* Only the comparison archive accepts scripted operand reads. Exactly
  * one memory output is non-null. False indicates a failed lookup. */

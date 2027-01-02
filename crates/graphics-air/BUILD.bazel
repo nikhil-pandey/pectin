@@ -147,6 +147,23 @@ rust_static_library(
 )
 
 rust_static_library(
+    name = "lower_test",
+    testonly = True,
+    srcs = AIR_SRCS + [
+        "src/nir/fixture.rs",
+        "src/nir/lower_workload.rs",
+        "src/nir/lower_workload/cases.rs",
+        "src/nir/lower_workload/instruction.rs",
+        "src/nir/lower_workload/intrinsic.rs",
+        "src/nir/lower_workload/pointer.rs",
+        "src/nir/lower_workload/reference.rs",
+    ],
+    crate_name = "pectin_graphics_air_lower_test",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_lower_test"],
+)
+
+rust_static_library(
     name = "math_test",
     testonly = True,
     srcs = AIR_SRCS + [

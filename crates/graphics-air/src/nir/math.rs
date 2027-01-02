@@ -359,7 +359,7 @@ unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
 // Direct probes of the arithmetic builders and balanced control-flow operations.
 #[cfg(feature = "comparison")]
 mod comparison {
-    use super::{Builder, Def, Pred, if_begin, if_end, int_width};
+    use super::{Builder, Def, Pred, if_begin, if_end};
     use crate::math;
     use core::ffi::{CStr, c_char, c_void};
     use core::ptr::null_mut;
@@ -424,36 +424,6 @@ mod comparison {
         // SAFETY: The caller supplies aligned, writable output storage.
         unsafe { quotient.write(q) };
         r
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder and live integer operand in its shader.
-    // SAFETY: Sole definition of air_math.h's mf_air_int_sat.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_int_sat<'a>(
-        b: Builder<'a>,
-        x: Def<'a>,
-        from_signed: bool,
-        to_signed: bool,
-        bits: u32,
-    ) -> Def<'a> {
-        assert!(int_width(bits));
-        math::int_sat(b, x, from_signed, to_signed, bits)
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder and live 32-bit float in its shader.
-    // SAFETY: Sole definition of air_math.h's mf_air_float_to_int.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_air_float_to_int<'a>(
-        b: Builder<'a>,
-        x: Def<'a>,
-        round: c_char,
-        signed: bool,
-        bits: u32,
-    ) -> Def<'a> {
-        assert!(int_width(bits));
-        math::float_to_int(b, x, round.to_ne_bytes()[0], signed, bits)
     }
 
     /// # Safety

@@ -134,6 +134,7 @@ rust_static_library(
     testonly = True,
     srcs = DEVICE_SRCS + [
         "src/fixed_test.rs",
+        "src/fixed_test/display.rs",
         "src/fixed_test/draw.rs",
         "src/fixed_test/resources.rs",
     ],

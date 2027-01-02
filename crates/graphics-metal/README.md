@@ -110,8 +110,10 @@ to the nearest pixel before clipping it to the display.
 The [native adapter](native/display.h) supplies synchronous IOKit callbacks by value. The [Rust boundary](src/display_ffi.rs)
 passes back the CPU pointer without accessing its contents. The kernel can reuse an existing mapping for the same
 memory type. Unmapping a rejected result could revoke a buffer another presenter still uses.
-The [display fixture](../../tests/graphics/test_display.c) supplies IOKit substitutes to check the device archive
-and the native publication of new mappings. Live changes on both displays remain open for Pi verification.
+The [display workload](src/fixed_test/display.rs) supplies IOKit substitutes for the
+[original mapping cases](https://github.com/nikhil-pandey/pectin/blob/56068412/tests/graphics/test_display.c).
+It checks native publication of mode and mapping changes, including short replies, a mode change during
+acquisition, retained buffers and the second display. Live changes remain open for Pi verification.
 
 ### Device capabilities and pipeline creation
 

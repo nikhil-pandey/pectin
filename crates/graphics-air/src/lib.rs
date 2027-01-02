@@ -8,6 +8,7 @@
 #[cfg(any(
     test,
     native_bc_test,
+    native_lower_test,
     native_math_test,
     native_unroll_test,
     feature = "hosted",
@@ -18,6 +19,7 @@ extern crate std;
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
 #[cfg(all(
     not(test),
+    not(native_lower_test),
     not(native_math_test),
     not(native_unroll_test),
     not(native_bc_test),
