@@ -7,9 +7,9 @@ use core::mem::offset_of;
 use pectin_graphics_air::compiler::Info;
 
 #[repr(C)]
-pub(super) struct Pipeline {
+pub(crate) struct Pipeline {
     template: *mut c_void,
-    pub(super) info: Info,
+    pub(crate) info: Info,
     name: [u8; 128],
     pub(super) usage: Usage,
 }
@@ -55,6 +55,13 @@ unsafe extern "C" fn mfcs_pipeline_properties(
     properties(p, requested, width, height)
 }
 
+#[cfg(native_mfcs_test)]
+impl Pipeline {
+    pub(crate) fn max_threads(&self) -> u32 {
+        properties(Some(self), 0, 0, 0).advertised
+    }
+}
+
 /// # Safety
 /// Supply a live immutable pipeline prefix or null.
 // SAFETY: Sole advertised thread limit declared in mfcs.h.
@@ -62,33 +69,6 @@ unsafe extern "C" fn mfcs_pipeline_properties(
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfcs_pipeline_max_threads(p: Option<&Pipeline>) -> u32 {
     properties(p, 0, 0, 0).advertised
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole threadgroup buffer mask query declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_tg_buffer_mask(p: Option<&Pipeline>) -> u32 {
-    p.map_or(0, |p| p.info.threadgroup_mask())
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole threadgroup buffer size query declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_tg_buffer_size(p: Option<&Pipeline>, index: u32) -> u32 {
-    p.map_or(0, |p| p.info.threadgroup_size(index))
-}
-
-/// # Safety
-/// Supply a live immutable pipeline prefix or null.
-// SAFETY: Sole tile target mask query declared in mfcs.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfcs_pipeline_tile_rt_mask(p: Option<&Pipeline>) -> u32 {
-    p.map_or(0, |p| p.info.tile_rt_mask())
 }
 
 /// # Safety

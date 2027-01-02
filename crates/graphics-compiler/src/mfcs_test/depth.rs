@@ -137,8 +137,7 @@ pub(super) fn run(run: &mut Run, directory: &CStr) {
         None
     };
     let (mut count, mut ran, mut same) = (0, 0, 0);
-    let names = list.split(|&byte| byte == 0).next().unwrap();
-    for raw in names.split(|&byte| byte == b'\n').filter(|s| !s.is_empty()) {
+    for raw in super::lines(&list) {
         let Some(pipeline) = &pipeline else { break };
         count += 1;
         let name = String::from_utf8_lossy(raw);

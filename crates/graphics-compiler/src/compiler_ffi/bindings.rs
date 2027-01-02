@@ -59,6 +59,10 @@ impl Bindings {
         self.samplers[slot].write(value);
     }
 
+    pub(crate) fn threadgroup(&mut self, slot: usize, length: u32) {
+        self.lengths[slot].write(length);
+    }
+
     pub(crate) fn imageblock(&mut self, width: u32, height: u32) {
         self.width.write(width);
         self.height.write(height);

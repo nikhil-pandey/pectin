@@ -129,9 +129,11 @@ static shared size and texture instructions. The sampling override and mutable v
 The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`. Link its archive
 with the [remaining native cases](../../tests/graphics/test_mfcs.c), the [compiler adapter](native/compiler_abi.c),
 the [packet decoder](../../tests/graphics/command_decoder.c) and the same renderer libraries as the other
-compiler fixtures. The native cases use the advertised thread count, threadgroup buffer mask and size,
-and tile render target mask individually. The [device](../../graphics/metal/device.m) reads the aggregate
-properties and layouts.
+compiler fixtures. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
+The [threadgroup workload](src/mfcs_test/threadgroup.rs) reads the advertised thread count and argument
+sizes directly and checks all four dispatches at the dynamic memory limits. The
+[tile workload](src/mfcs_test/tile.rs) checks render target zero for the 13 QuartzCore kernels and compares
+downsampled textures, blurred attachments and luminance sums against the Apple captures on hardware.
 
 `test_mfcs [--hw] [--cache directory] [air-directory]` uses `out/test/mfcs` when the directory is omitted.
 The other modes are `--rg16`, `--ci-replay directory`, `--rp directory` and `--rp-all [directory]`.

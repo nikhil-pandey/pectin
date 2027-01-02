@@ -1,10 +1,11 @@
 //! Synchronous AIR pipeline creation and dispatch for the capture workloads.
 use super::{Error, Ptr, Run, device::Buffer, message};
-use crate::compiler_ffi::Bindings;
+use crate::compiler_ffi::{Bindings, Pipeline};
 use crate::pass_ffi::Buffer as Binding;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::{NonNull, null};
+use pectin_graphics_air::compiler::Info;
 
 type Dimensions = [u32; 3];
 
@@ -48,6 +49,7 @@ unsafe extern "C" {
     ) -> Ptr;
     fn mfcs_pipeline_set_exact_sampling(pipeline: Ptr, mask: u32);
     fn mfcs_pipeline_destroy(pipeline: Ptr);
+    fn mfcs_pipeline_static_shared(pipeline: Ptr) -> u32;
     fn mfcs_dispatch(
         pipeline: Ptr,
         bindings: &Bindings,
@@ -62,6 +64,25 @@ unsafe extern "C" {
 pub(super) struct Compute(NonNull<c_void>);
 
 impl Compute {
+    fn metadata(&self) -> &Pipeline {
+        // SAFETY: The native allocation begins with the checked immutable
+        // pipeline prefix. The handle stays live until the owner is dropped.
+        unsafe { self.0.cast::<Pipeline>().as_ref() }
+    }
+
+    pub(super) fn info(&self) -> &Info {
+        &self.metadata().info
+    }
+
+    pub(super) fn max_threads(&self) -> u32 {
+        self.metadata().max_threads()
+    }
+
+    pub(super) fn static_shared(&self) -> u32 {
+        // SAFETY: The pipeline owns its live Mesa shader template.
+        unsafe { mfcs_pipeline_static_shared(self.0.as_ptr()) }
+    }
+
     pub(super) fn set_exact(pipeline: Option<&Self>, mask: u32) {
         let ptr = pipeline.map_or(core::ptr::null_mut(), |p| p.0.as_ptr());
         // SAFETY: The adapter accepts null. This pipeline is exclusively

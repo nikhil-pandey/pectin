@@ -159,15 +159,9 @@ struct mfcs_properties mfcs_pipeline_properties(const struct mfcs_pipeline *p, s
                                                 size_t width, size_t height);
 uint32_t mfcs_pipeline_max_threads(const struct mfcs_pipeline *p);
 uint32_t mfcs_pipeline_static_shared(const struct mfcs_pipeline *p);
-/* [[threadgroup(n)]] buffer arguments of the kernel (bit n), and the bytes argument n's type needs
- * (0: a pointer, any length) - the length bound with setThreadgroupMemoryLength:atIndex: is used,
- * at least that many bytes. */
-uint32_t mfcs_pipeline_tg_buffer_mask(const struct mfcs_pipeline *p);
-uint32_t mfcs_pipeline_tg_buffer_size(const struct mfcs_pipeline *p, unsigned n);
 /* A tile function (implicit imageblock): the render targets it reads and writes, bound as
  * texture slot MF_AIR_TILE_RT_SLOT(n) = 15 - n; bindings' imageblock_width/height = the tile size,
  * one threadgroup per tile (threadgroup_position_in_grid x tile size = the tile's origin). */
-uint32_t mfcs_pipeline_tile_rt_mask(const struct mfcs_pipeline *p);
 #define MFCS_TILE_RT_SLOT(n) (15u - (n))   /* = air2nir.h MF_AIR_TILE_RT_SLOT */
 uint32_t mfcs_pipeline_tex_write_mask(const struct mfcs_pipeline *p);
 /* the textures it reads in ways the texture unit does not take from compressed blocks (not 2D, offsets, gathers) */

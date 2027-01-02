@@ -14,6 +14,8 @@ mod creation;
 mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
 pub(crate) use metadata::Argument;
+#[cfg(native_mfcs_test)]
+pub(crate) use metadata::Pipeline;
 mod tile;
 #[cfg(native_variant_test)]
 mod variant_test;

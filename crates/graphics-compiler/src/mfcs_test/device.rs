@@ -85,8 +85,13 @@ impl Buffer {
     }
 
     pub(super) fn fill(&mut self, byte: u8) {
+        self.fill_prefix(self.size as usize, byte);
+    }
+
+    pub(super) fn fill_prefix(&mut self, size: usize, byte: u8) {
+        assert!(size <= self.size as usize);
         // SAFETY: The exclusive mapped allocation covers the requested size.
-        unsafe { self.mapping().write_bytes(byte, self.size as usize) };
+        unsafe { self.mapping().write_bytes(byte, size) };
     }
 
     // Some workloads deliberately keep their mapped BOs until exit,
@@ -115,8 +120,17 @@ impl Buffer {
     /// Initialize the complete requested range and finish all GPU writes.
     /// Do not submit another write until the byte borrow ends.
     pub(super) unsafe fn bytes(&self) -> &[u8] {
-        // SAFETY: The allocation retains this complete, idle mapping.
-        unsafe { core::slice::from_raw_parts(self.mapping(), self.size as usize) }
+        // SAFETY: The caller initialized the entire idle mapping.
+        unsafe { self.prefix(self.size as usize) }
+    }
+
+    /// # Safety
+    /// Initialize the requested prefix before reading and exclude GPU
+    /// writes until the byte borrow ends.
+    pub(super) unsafe fn prefix(&self, size: usize) -> &[u8] {
+        assert!(size <= self.size as usize);
+        // SAFETY: The checked prefix lies inside the idle mapping.
+        unsafe { core::slice::from_raw_parts(self.mapping(), size) }
     }
 }
 

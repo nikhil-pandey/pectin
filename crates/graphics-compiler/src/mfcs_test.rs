@@ -22,6 +22,8 @@ mod embedded;
 mod linked;
 mod mip;
 mod render;
+mod threadgroup;
+mod tile;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
 use pectin_graphics_v3d::compiler::mfcs;
@@ -48,6 +50,15 @@ fn message(error: &Error) -> std::borrow::Cow<'_, str> {
 
 fn read(path: &CStr) -> Option<Vec<u8>> {
     std::fs::read(Path::new(OsStr::from_bytes(path.to_bytes()))).ok()
+}
+
+// Capture lists are read as C strings and tokenized with strtok_r.
+fn lines(list: &[u8]) -> impl Iterator<Item = &[u8]> {
+    list.split(|&b| b == 0)
+        .next()
+        .unwrap()
+        .split(|&b| b == b'\n')
+        .filter(|line| !line.is_empty())
 }
 
 // MFCS_DUMP_DIR compares raw V3D output offline. Keep the original
@@ -81,6 +92,7 @@ unsafe extern "C" {
     fn test_ci_replay(dir: *const c_char) -> c_int;
     fn test_rp(dir: *const c_char, all: c_int) -> c_int;
     fn pectin_mfcs_cases(directory: *const c_char, air: *const u8, size: usize);
+    fn pectin_mfcs_render_cases(directory: *const c_char);
     fn pectin_mfcs_captures(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
 }
 
@@ -129,6 +141,10 @@ fn main(args: &[&CStr]) -> c_int {
     mip::generate(&mut run, directory);
     blit::fill(&mut run);
     blit::copy(&mut run);
+    tile::run(&mut run, directory);
+    // SAFETY: The directory and initialized fixture outlive this group.
+    unsafe { pectin_mfcs_render_cases(directory.as_ptr()) };
+    threadgroup::run(&mut run, directory);
     let (mut passed, mut failed) = (0, 0);
     // SAFETY: Both totals are disjoint and all directory bytes stay live.
     unsafe { pectin_mfcs_captures(directory.as_ptr(), &mut passed, &mut failed) };

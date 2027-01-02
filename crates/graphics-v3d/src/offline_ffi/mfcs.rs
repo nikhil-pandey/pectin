@@ -8,6 +8,11 @@ use core::ffi::c_void;
 use std::boxed::Box;
 use std::sync::Mutex;
 
+/// IEEE binary16 inputs for QuartzCore tile functions.
+pub fn half(value: f32) -> u16 {
+    crate::job::target::half(value)
+}
+
 /// # Safety
 /// Open the process-wide user client once with a stable environment.
 pub unsafe fn hardware_backend() -> Option<(*const c_void, *mut c_void)> {

@@ -11,7 +11,6 @@
  * against the host's GPU and CoreImage's software renderer). */
 #include <math.h>
 #include <mach/mach.h>
-#include "mfcs/tile_cases.h"
 #include "mfcs/qcrp_pattern.h"
 #include "mfcs/swz_cases.h"
 #include "mfcs/tt_cases.h"
@@ -915,137 +914,6 @@ test_qc_backdrop(const char *dir)
    }
    closedir(d);
    CHECK(n >= 4, "backdrop capture kernels: %d captures in %s", n, qd);
-}
-
-/* QuartzCore's tile functions (tile_*: kernels on the render pass's tile memory, an implicit
- * imageblock) as the Metal plug-in runs them for -dispatchThreadsPerTile:: render target 0 in memory
- * at texture slot MFCS_TILE_RT_SLOT(0) = 15, one threadgroup per 32x32 tile (imageblock size = the
- * tile), 32-wide SIMD-groups emulated (tile_simd_blur_*, tile_average_luma). DIR/tile/ holds
- * tests/graphics/mfcs/tile_capture.m's AIR of all 13 and Apple's GPU's output in the cases of
- * tests/graphics/mfcs/tile_cases.h; with --hw they are compared (within Apple's half-precision rounding).
- * Apple's thread order in a tile is tile_thread()'s (tests/graphics/mfcs/tile_simdmap.m). */
-static float
-tile_h2f(uint16_t h)
-{
-   _Float16 f;
-   memcpy(&f, &h, 2);
-   return (float)f;
-}
-
-static void
-test_tile_kernels(const char *dir)
-{
-   char path[1100], err[512];
-   int made = 0, same = 0;
-   uint16_t *att0 = malloc(TILE_W * TILE_H * 8), *src = malloc((TILE_W + 64) * (TILE_H + 64) * 8);
-   tile_pattern(att0, TILE_W, TILE_H, 0);
-   tile_pattern(src, TILE_W + 64, TILE_H + 64, 1);
-   for (unsigned k = 0; k < TILE_NCASES; k++) {
-      const struct tile_case *tc = &k_tile_cases[k];
-      size_t n = 0;
-      snprintf(path, sizeof(path), "%s/tile/%s.bc", dir, tc->name);
-      void *bc = read_file(path, &n);
-      if (!bc) {
-         printf("  (skipping tile functions: no %s)\n", path);
-         break;
-      }
-      struct mfcs_pipeline *p = mfcs_pipeline_create(bc, n, tc->name, NULL, err, sizeof(err));
-      CHECK(p && mfcs_pipeline_tile_rt_mask(p) == 1u, "%s: %s", tc->name, p ? "no tile render target" : err);
-      free(bc);
-      if (!p)
-         continue;
-      made++;
-      unsigned ow, oh;
-      tile_out_size(tc, &ow, &oh);
-      struct mf_bo *att = mf_bo_create(&g_tdev, TILE_W * TILE_H * 8, "tile_att");
-      struct mf_bo *out = mf_bo_create(&g_tdev, ow * oh * 8, "tile_out");
-      struct mf_bo *dst = mf_bo_create(&g_tdev, TILE_LUMA_SLOTS * 8, "tile_dst");
-      memcpy(att->map, att0, TILE_W * TILE_H * 8);
-      if (tc->kind == TILE_BLUR)
-         memcpy(out->map, src, ow * oh * 8);
-      else
-         memset(out->map, 0, ow * oh * 8);
-      for (unsigned i = 0; i < TILE_LUMA_SLOTS * 2; i++)
-         ((float *)dst->map)[i] = -1.0f;
-      struct mfcs_bindings b;
-      memset(&b, 0, sizeof(b));
-      b.textures[MFCS_TILE_RT_SLOT(0)] = (struct mfcs_texture){ .handle = att->handle, .va = att->offset, .width = TILE_W,
-                                                                .height = TILE_H, .pitch = TILE_W * 8, .pixel_format = 115 };
-      b.imageblock_width = b.imageblock_height = TILE_SIZE;
-      const _Float16 edr = (_Float16)1.5f;
-      const uint16_t off[2] = { 3, 5 };
-      uint8_t uni[12] = { 0 };
-      _Float16 w[32];
-      const uint16_t sz[4] = { TILE_W - 6, TILE_H - 4, 3, 0 };
-      if (tc->kind != TILE_LUMA)
-         b.textures[0] = (struct mfcs_texture){ .handle = out->handle, .va = out->offset, .width = ow, .height = oh,
-                                                .pitch = ow * 8, .pixel_format = 115 };
-      if (tc->kind == TILE_DOWNSAMPLE) {
-         b.buffers[9] = (struct mfcs_buffer){ .bytes = off, .bytes_len = 4 };
-         b.buffers[6] = (struct mfcs_buffer){ .bytes = &edr, .bytes_len = 2 };
-      } else if (tc->kind == TILE_BLUR) {
-         const uint16_t so[2] = { 2, 3 }, fo[2] = { tc->horizontal ? 32 : 0, tc->horizontal ? 0 : 32 };
-         const uint16_t hz = (uint16_t)tc->horizontal;
-         memcpy(uni, so, 4);
-         memcpy(uni + 4, fo, 4);
-         memcpy(uni + 8, &hz, 2);
-         memcpy(uni + 10, &edr, 2);
-         for (unsigned i = 0; i < tc->n; i++)
-            w[i] = tile_weight(i, tc->n);
-         b.buffers[0] = (struct mfcs_buffer){ .bytes = uni, .bytes_len = sizeof(uni) };
-         b.buffers[1] = (struct mfcs_buffer){ .bytes = w, .bytes_len = tc->n * 2 };
-      } else {
-         b.buffers[0] = (struct mfcs_buffer){ .bytes = sz, .bytes_len = 8 };
-         b.buffers[2] = (struct mfcs_buffer){ .handle = dst->handle, .va = dst->offset, .size = TILE_LUMA_SLOTS * 8 };
-      }
-      const uint32_t groups[3] = { TILE_W / TILE_SIZE, TILE_H / TILE_SIZE, 1 }, tg[3] = { tc->tx, tc->ty, 1 };
-      const int ok = mfcs_dispatch(p, &b, groups, tg, NULL, err, sizeof(err));
-      CHECK(ok, "%s: dispatch: %s", tc->name, err);
-      if (ok && g_hw) {
-         snprintf(path, sizeof(path), "%s/tile/%s.ref", dir, tc->name);
-         size_t rl = 0;
-         void *ref = read_file(path, &rl);
-         const void *got = tc->kind == TILE_DOWNSAMPLE ? out->map : tc->kind == TILE_BLUR ? att->map : dst->map;
-         const size_t want = tc->kind == TILE_DOWNSAMPLE ? (size_t)ow * oh * 8
-                             : tc->kind == TILE_BLUR      ? (size_t)TILE_W * TILE_H * 8
-                                                          : (size_t)TILE_LUMA_SLOTS * 8;
-         const unsigned nv = (unsigned)(want / (tc->kind == TILE_LUMA ? 4 : 2));
-         dump_v3d("tile", tc->name, "out", got, want);
-         /* Apple's GPU computes in half precision: each of a blur's taps rounds the sum (2^-11
-          * relative); the luminance sums are floats added in another order */
-#define tol(r) (tc->kind == TILE_LUMA ? 1e-3f + 1e-3f * fabsf(r) \
-                : tc->kind == TILE_BLUR ? 1e-3f + (float)(tc->n + 2) * 4.8828125e-4f * fmaxf(fabsf(r), 1.0f) \
-                                        : 1e-3f + 2e-3f * fabsf(r))
-         int bad = 0;
-         float worst = 0;
-         for (unsigned i = 0; ref && rl == want && i < nv; i++) {
-            const float a = tc->kind == TILE_LUMA ? ((const float *)got)[i] : tile_h2f(((const uint16_t *)got)[i]);
-            const float r = tc->kind == TILE_LUMA ? ((const float *)ref)[i] : tile_h2f(((const uint16_t *)ref)[i]);
-            const float e = fabsf(a - r);
-            if (e > worst)
-               worst = e;
-            if (e > tol(r) && bad++ < 4)
-               printf("  %s value %u: V3D %g, Apple %g\n", tc->name, i, a, r);
-         }
-#undef tol
-         CHECK(ref && rl == want && !bad, "%s: %d values differ from Apple's GPU", tc->name, bad);
-         if (ref && rl == want && !bad) {
-            printf("  %s: matches Apple's GPU (worst difference %g)\n", tc->name, worst);
-            same++;
-         }
-         free(ref);
-      }
-      mf_bo_destroy(&g_tdev, att);
-      mf_bo_destroy(&g_tdev, out);
-      mf_bo_destroy(&g_tdev, dst);
-      mfcs_pipeline_destroy(p);
-   }
-   free(att0);
-   free(src);
-   printf("  tile functions: %d of %u translated%s\n", made, (unsigned)TILE_NCASES,
-          g_hw ? "" : " (their output is compared with --hw)");
-   if (g_hw && same == (int)TILE_NCASES)
-      printf("  tile functions: all match Apple's GPU\n");
 }
 
 /* A render pipeline whose AIR is not specialised, with function constants - how WindowServer's
@@ -2792,156 +2660,6 @@ test_msaa(const char *dir)
       printf("  multisampling: %d of %d match Apple's GPU%s\n", same, ran, same == ran && ran == ncases ? ": all" : "");
 }
 
-/* Threadgroup buffer arguments ([[threadgroup(n)]]): their lengths come from
- * setThreadgroupMemoryLength:atIndex: (mfcs_bindings.threadgroup_length) and are placed after the
- * kernel's own threadgroup memory per dispatch (tg_capture: Apple's output for one buffer of 1 KB
- * up to the device's 32 KB, two pointers + a float4 reference + the kernel's own array, atomics).
- * A buffer without a length and more than maxThreadgroupMemoryLength in all are refused. With
- * --hw the output is compared with Apple's. */
-static void
-test_threadgroup_memory(const char *dir)
-{
-   char path[1200], err[512];
-   size_t listn = 0;
-   snprintf(path, sizeof(path), "%s/tg/cases.txt", dir);
-   char *list = read_file(path, &listn);
-   if (!list) {
-      printf("  (skipping threadgroup memory: no %s)\n", path);
-      return;
-   }
-   list = realloc(list, listn + 1);
-   list[listn] = 0;
-   static const char *fns[3] = { "tg_rev", "tg_mix", "tg_hist" };
-   struct mfcs_pipeline *P[3] = { NULL, NULL, NULL };
-   for (int i = 0; i < 3; i++) {
-      size_t n = 0;
-      snprintf(path, sizeof(path), "%s/tg/%s.bc", dir, fns[i]);
-      void *bc = read_file(path, &n);
-      CHECK(bc, "no %s", path);
-      P[i] = bc ? make(bc, n, fns[i]) : NULL;
-      free(bc);
-   }
-   if (P[0] && P[1] && P[2]) {
-      CHECK(mfcs_pipeline_tg_buffer_mask(P[0]) == 1u && mfcs_pipeline_tg_buffer_size(P[0], 0) == 0,
-            "tg_rev: one threadgroup buffer, a pointer (mask %x)", mfcs_pipeline_tg_buffer_mask(P[0]));
-      CHECK(mfcs_pipeline_tg_buffer_mask(P[1]) == 7u && mfcs_pipeline_tg_buffer_size(P[1], 2) == 16 &&
-            mfcs_pipeline_static_shared(P[1]) == 256,
-            "tg_mix: threadgroup buffers 0-2 (the float4 reference needs 16 bytes), 256 bytes of its own (%x, %u, %u)",
-            mfcs_pipeline_tg_buffer_mask(P[1]), mfcs_pipeline_tg_buffer_size(P[1], 2), mfcs_pipeline_static_shared(P[1]));
-      CHECK(mfcs_pipeline_max_threads(P[0]) == 1024 && mfcs_pipeline_max_threads(P[1]) == 1024,
-            "tg_rev, tg_mix: threadgroups of up to 1024 threads (coarsened onto 256-invocation workgroups) (%u, %u)",
-            mfcs_pipeline_max_threads(P[0]), mfcs_pipeline_max_threads(P[1]));
-      /* refusals: no length; more than the device has */
-      struct mf_bo *ob = mf_bo_create(&g_tdev, 65536, "tg_neg");
-      struct mfcs_bindings b;
-      memset(&b, 0, sizeof(b));
-      const uint32_t k = 4;
-      b.buffers[0] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = 32768 };
-      b.buffers[1] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset + 32768, .size = 32768 };
-      b.buffers[2] = (struct mfcs_buffer){ .bytes = &k, .bytes_len = 4 };
-      const uint32_t tgs[3] = { 1, 1, 1 }, tpg[3] = { 64, 1, 1 };
-      int ok = mfcs_dispatch(P[0], &b, tgs, tpg, NULL, err, sizeof(err));
-      CHECK(!ok && strstr(err, "has no length"), "tg_rev without setThreadgroupMemoryLength refused (%s)", err);
-      b.threadgroup_length[0] = 32769;
-      ok = mfcs_dispatch(P[0], &b, tgs, tpg, NULL, err, sizeof(err));
-      CHECK(!ok && strstr(err, "maxThreadgroupMemoryLength"), "tg_rev with 32769 bytes refused (%s)", err);
-      /* tg_mix writes one 32-bit word per thread in buffer 1. */
-      memset(&b, 0, sizeof(b));
-      b.buffers[0] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = 65536 };
-      b.threadgroup_length[0] = 32768 - 256 - 256;
-      b.threadgroup_length[1] = 256;
-      ok = mfcs_dispatch(P[1], &b, tgs, tpg, NULL, err, sizeof(err));
-      CHECK(!ok && strstr(err, "maxThreadgroupMemoryLength"),
-            "tg_mix: its own 256 bytes + 32256 + 256 + 16 refused (%s)", err);
-      b.threadgroup_length[0] = 32768 - 256 - 256 - 16;
-      ok = mfcs_dispatch(P[1], &b, tgs, tpg, NULL, err, sizeof(err));
-      CHECK(ok, "tg_mix: its own 256 bytes + 32240 + 256 + 16 (= 32768) runs (%s)", err);
-      mf_bo_destroy(&g_tdev, ob);
-   }
-   int ncases = 0, ran = 0, same = 0;
-   char *save = NULL;
-   for (char *cn = strtok_r(list, "\n", &save); cn; cn = strtok_r(NULL, "\n", &save)) {
-      if (!cn[0])
-         continue;
-      ncases++;
-      snprintf(path, sizeof(path), "%s/tg/%s.txt", dir, cn);
-      size_t dl = 0;
-      char *desc = read_file(path, &dl);
-      char fn[16] = { 0 };
-      unsigned n = 0, groups = 0, k = 0, len[3] = { 0 };
-      if (desc)
-         desc = realloc(desc, dl + 1), desc[dl] = 0;
-      const int got = desc ? sscanf(desc, "%15s %u %u %u %u %u %u", fn, &n, &groups, &k, &len[0], &len[1], &len[2]) : 0;
-      free(desc);
-      const int f = !strcmp(fn, "tg_rev") ? 0 : !strcmp(fn, "tg_mix") ? 1 : !strcmp(fn, "tg_hist") ? 2 : -1;
-      CHECK(got == 7 && f >= 0 && n && groups, "%s: bad description", cn);
-      if (got != 7 || f < 0 || !n || !groups || !P[f])
-         continue;
-      size_t il = 0, rl = 0;
-      snprintf(path, sizeof(path), "%s/tg/%s.in", dir, cn);
-      uint8_t *in = read_file(path, &il);
-      snprintf(path, sizeof(path), "%s/tg/%s.ref", dir, cn);
-      uint8_t *ref = read_file(path, &rl);
-      const size_t nout = f == 0 ? (size_t)n * groups * k : f == 1 ? (size_t)n * groups : 256u * groups;
-      CHECK(in && ref && rl == nout * 4, "%s: incomplete case", cn);
-      if (!in || !ref || rl != nout * 4) {
-         free(in);
-         free(ref);
-         continue;
-      }
-      struct mf_bo *ib = mf_bo_create(&g_tdev, (il + 255u) & ~255u, "tg_in");
-      struct mf_bo *ob = mf_bo_create(&g_tdev, (nout * 4 + 255u) & ~255u, "tg_out");
-      memcpy(ib->map, in, il);
-      memset(ob->map, 0xcd, nout * 4);
-      struct mfcs_bindings b;
-      memset(&b, 0, sizeof(b));
-      if (f == 1) {
-         b.buffers[0] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = (uint32_t)nout * 4 };
-      } else {
-         b.buffers[0] = (struct mfcs_buffer){ .handle = ib->handle, .va = ib->offset, .size = (uint32_t)il };
-         b.buffers[1] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = (uint32_t)nout * 4 };
-         b.buffers[2] = (struct mfcs_buffer){ .bytes = &k, .bytes_len = 4 };
-      }
-      for (unsigned t = 0; t < 3; t++)
-         b.threadgroup_length[t] = len[t];
-      const bool good = run(P[f], cn, &b, groups, 1, n, 1, NULL);
-      if (good)
-         ran++;
-      if (good && g_hw) {
-         int bad = 0;
-         for (size_t i = 0; i < nout; i++) {
-            bool eq;
-            if (f == 2) {
-               eq = ((const uint32_t *)ob->map)[i] == ((const uint32_t *)ref)[i];
-            } else {
-               const float g = ((const float *)ob->map)[i], r = ((const float *)ref)[i];
-               eq = fabsf(g - r) <= 1e-5f + 1e-6f * fabsf(r);
-            }
-            if (!eq && bad++ < 3)
-               printf("  %s word %zu: V3D %08x, Apple %08x\n", cn, i, ((const uint32_t *)ob->map)[i],
-                      ((const uint32_t *)ref)[i]);
-         }
-         CHECK(!bad, "%s: %d words differ from Apple's GPU", cn, bad);
-         if (!bad) {
-            same++;
-            g_pass++;
-         }
-      }
-      mf_bo_destroy(&g_tdev, ib);
-      mf_bo_destroy(&g_tdev, ob);
-      free(in);
-      free(ref);
-   }
-   free(list);
-   for (int i = 0; i < 3; i++)
-      if (P[i])
-         mfcs_pipeline_destroy(P[i]);
-   printf("  threadgroup memory: %d of %d cases run (setThreadgroupMemoryLength 16 bytes .. 32 KB)%s\n", ran, ncases,
-          g_hw ? "" : " (their output is compared with --hw)");
-   if (g_hw)
-      printf("  threadgroup memory: %d of %d match Apple's GPU%s\n", same, ran, same == ran && ran == ncases ? ": all" : "");
-}
-
 /* MPSImage's integral kernels (sum_rgba_columns / sum_rgba_rows, Apple's AIR from
  * MPSImage.framework's default.metallib, copied to DIR/mps/ by the test scripts): they read
  * their source with sample(s, coord, int2(0, k)) - Metal texel offsets - which WindowServer
@@ -4328,14 +4046,18 @@ pectin_mfcs_cases(const char *dir, const void *bc, size_t n)
 }
 
 void
-pectin_mfcs_captures(const char *dir, int *passed, int *failed)
+pectin_mfcs_render_cases(const char *dir)
 {
-   test_tile_kernels(dir);
    test_rp_fc(dir);
    test_qc_render(dir);
    test_swizzle(dir);
    test_texture_types(dir);
-   test_threadgroup_memory(dir);
+   fflush(stdout);
+}
+
+void
+pectin_mfcs_captures(const char *dir, int *passed, int *failed)
+{
    test_msaa(dir);
    test_layered(dir);
    test_points(dir);
