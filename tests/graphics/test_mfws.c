@@ -572,7 +572,7 @@ ref_texfn(const struct rdraw *r, const float c[4], float t, const float other[4]
 }
 
 /* fmt: 0 BGRA8, 1 RGBA8, 2 BGR10_XR */
-static void
+void
 ref_draw(uint32_t *img, int pitch_px, int fmt, const struct rdraw *r)
 {
    for (int y = r->y0; y < r->y1; y++)
@@ -826,49 +826,11 @@ ref_draw(uint32_t *img, int pitch_px, int fmt, const struct rdraw *r)
       }
 }
 
-static int
-gpu_rdraw(uint32_t conn, struct mfws_surface dst, const struct rdraw *r, const struct mfws_surface *ts)
-{
-   struct mfws_vertex v[4];
-   const float xs[4] = { r->x0, r->x1, r->x0, r->x1 }, ys[4] = { r->y0, r->y0, r->y1, r->y1 };
-   for (int i = 0; i < 4; i++) {
-      const int ix = (i & 1), iy = (i >> 1);
-      v[i] = (struct mfws_vertex){ xs[i], ys[i], r->uv[0][ix ? 2 : 0], r->uv[0][iy ? 3 : 1],
-                                   r->uv[1][ix ? 2 : 0], r->uv[1][iy ? 3 : 1],
-                                   r->col[0], r->col[1], r->col[2], r->col[3] };
-   }
-   struct mfws_draw d;
-   memset(&d, 0, sizeof(d));
-   d.dst = dst;
-   d.op = r->op; d.in[0] = r->in[0]; d.in[1] = r->in[1];
-   for (int s = 0; s < 2; s++)
-      if (r->t[s])
-         d.tex[s] = ts[s];
-   d.blend = r->blend;
-   memcpy(d.blend_state, r->bs, 6);
-   d.write_mask = r->wm;
-   d.texfn = r->texfn;
-   memcpy(d.tf, r->tf, sizeof(d.tf));
-   d.vcm_ok = r->vcm_ok; memcpy(d.vcm, r->vcm, sizeof(d.vcm)); memcpy(d.vcm_p, r->vcm_p, sizeof(d.vcm_p));
-   d.bvcm_ok = r->bvcm_ok; memcpy(d.bvcm, r->bvcm, sizeof(d.bvcm)); memcpy(d.bvcm_p, r->bvcm_p, sizeof(d.bvcm_p));
-   d.unbounded = r->unbounded;
-   memcpy(d.st, r->st, sizeof(d.st));
-   memcpy(d.glass, r->glass, sizeof(d.glass));
-   d.glass_ok = r->glass_ok;
-   memcpy(d.blur_off, r->blur_off, sizeof(d.blur_off));
-   memcpy(d.blur_w, r->blur_w, sizeof(d.blur_w));
-   d.blur_edr = r->blur_edr;
-   d.blur_taps = r->blur_taps;
-   d.blur_div_a = r->blur_div_a;
-   d.blur_sym = r->blur_sym;
-   memcpy(d.vb, r->vb, sizeof(d.vb));
-   d.vb_edr = r->vb_edr;
-   memcpy(d.hk, r->hk, sizeof(d.hk));
-   d.sdf_k = r->sdf_k;
-   d.clip_x1 = (int)dst.width; d.clip_y1 = (int)dst.height;
-   d.verts = v; d.count = 4; d.strip = 1;
-   return mfws_draw(conn, &d);
-}
+_Static_assert(sizeof(struct rtex) == 64 && __builtin_offsetof(struct rtex, ycc) == 48, "texture fixture");
+_Static_assert(sizeof(struct rdraw) == 752 && __builtin_offsetof(struct rdraw, t) == 80 &&
+               __builtin_offsetof(struct rdraw, blur_off) == 460 && __builtin_offsetof(struct rdraw, sdf_k) == 744,
+               "draw fixture");
+int gpu_rdraw(uint32_t conn, struct mfws_surface dst, const struct rdraw *r, const struct mfws_surface *ts);
 
 static int
 compare_region(const char *name, const uint32_t *fb, const uint32_t *ref, int pitch_px, int x0, int y0, int x1,
@@ -928,126 +890,6 @@ ref_pack_bgra(const float c[4])
    uint32_t b = (uint32_t)(ref_satf(c[2]) * 255.0f + 0.5f);
    uint32_t a = (uint32_t)(ref_satf(c[3]) * 255.0f + 0.5f);
    return (a << 24) | (r << 16) | (g << 8) | b;
-}
-
-/* 64x64 output on a subregion of a 1080p half-float composite.
- * Measure end-to-end including TFU, after warming the four slots. */
-int
-pectin_window_blur_bench(uint32_t conn)
-{
-   enum { sw = 1920, sh = 1080, n = 64 };
-   struct mf_bo *src = mf_bo_create(&g_dev, sw * sh * 8, "composite");
-   struct mf_bo *dst = mf_bo_create(&g_dev, n * n * 4, "blur_dst");
-   if (!src || !dst)
-      return 2;
-   __fp16 *pixels = src->map;
-   for (unsigned i = 0; i < sw * sh * 4; i++)
-      pixels[i] = (__fp16)(((i * 197u ^ (i >> 7)) & 255) / 255.0f);
-   if (!g_dev.ops->bo_sync(g_dev.backend, src))
-      return 2;
-   struct mfws_surface t = surf(src, sw, sh, sw*8, 8);
-   t.fmt = MFWS_FMT_RGBA16F_RAW;
-   t.normalized = t.linear = t.gpu_clean = 1;
-   struct mfws_surface target = surf(dst, n, n, n*4, 4);
-   const struct rtex rt = {src->map, sw, sh, sw*8, MFWS_FMT_RGBA16F_RAW, 1, 1};
-   struct rdraw d = { .x1 = n, .y1 = n, .col = {1,1,1,1}, .op = MFWS_OP_BLUR,
-      .in = {MFWS_IN_TEX}, .t = {&rt}, .blur_taps = 4, .blur_sym = 2, .blur_edr = 1 };
-   for (int i = 0; i < 4; i++) {
-      d.blur_off[2*i] = (i + 0.375f) / sw;
-      d.blur_off[2*i+1] = (3.125f - i) / sh;
-      d.blur_w[i] = 0.0625f;
-   }
-   int bad = 0;
-   for (int scale = 1; scale <= 4; scale *= 2)
-   for (int edge = 0; edge < 2; edge++) {
-      float u = edge ? -5 : 761, v = edge ? sh - n*scale + 8 : 523;
-      d.uv[0][0] = u/sw; d.uv[0][1] = v/sh;
-      d.uv[0][2] = (u+n*scale)/sw; d.uv[0][3] = (v+n*scale)/sh;
-      uint32_t ref[n*n] = {0};
-      ref_draw(ref, n, 0, &d);
-      uint64_t dt[101];
-      struct mf_perf_counters c;
-      for (int i = -8; i < 101; i++) {
-         if (!i) mf_perf_take_reset(NULL);
-         uint64_t a = mf_perf_now_ns();
-         if (!gpu_rdraw(conn, target, &d, &t))
-            return 2;
-         mfws_flush();
-         if (i >= 0) dt[i] = mf_perf_now_ns() - a;
-      }
-      mf_perf_take_reset(&c);
-      for (unsigned i = 1; i < 101; i++)
-         for (unsigned j = i; j && dt[j] < dt[j-1]; j--) {
-            uint64_t a = dt[j]; dt[j] = dt[j-1]; dt[j-1] = a;
-         }
-      printf("blur %dx %d: p50 %.1f us, p95 %.1f us, %u TFUs (avg %.1f us)\n", scale, edge, dt[50]/1e3, dt[95]/1e3, c.k_tfus, c.k_tfu_ns/101000.);
-      bad += compare_region("cropped half blur", dst->map, ref, n, 0, 0, n, n, 2);
-   }
-   return bad != 0;
-}
-
-// A white strip over transparent black has unit straight RGB for every
-// box with nonzero coverage. Moving the right edge must not tint the strip.
-static int
-coverage_grid(uint32_t conn, int hardware, unsigned width, unsigned height)
-{
-   enum { N = 64 };
-   const unsigned P = width + 1, Q = height + 1;
-   struct mf_bo *dst = mf_bo_create(&g_dev, N*N*4, "coverage");
-   if (!dst) return 2;
-   struct mfws_surface target = surf(dst, N, N, N*4, 4);
-   int failures = 0;
-   for (unsigned end = 57; end >= 33; end -= 12) {
-      float *sum = calloc(P*Q*4, sizeof(float));
-      if (!sum) return 2;
-      for (unsigned y = 0; y < Q; ++y) {
-         const unsigned rows = y < 19 ? 0 : (y > 46 ? 27 : y - 19);
-         for (unsigned x = 0; x < P; ++x) {
-            unsigned cols = x < 8 ? 0 : (x > end ? end : x) - 8;
-            for (int c = 0; c < 4; ++c) sum[4*(y*P+x)+c] = rows * cols;
-         }
-      }
-      const struct rtex table = { (const uint8_t *)sum, P, Q, P*16, MFWS_FMT_RGBA32F, 1, 0 };
-      struct mfws_surface src = { .width = P, .height = Q, .pitch = P*16, .len = P*Q*16,
-         .bpp = 16, .fmt = MFWS_FMT_RGBA32F, .normalized = 1, .cpu = sum };
-      struct rdraw d = { .x1 = N, .y1 = N, .uv = {{0,0,(float)N/width,(float)N/height}}, .col = {1,1,1,1},
-         .op = MFWS_OP_VBLUR, .in = {MFWS_IN_TEX, MFWS_IN_WHT}, .t = {&table},
-         .vb = {1.6f,1,1,0,1.f/width,1.f/height,1,2,12.8f,.4f,.6f,.25f}, .vb_edr = 1 };
-      const int trials = hardware && width != N ? 9 : 1;
-      uint64_t times[9];
-      struct mf_perf_counters metrics;
-      for (int i = 0; i < trials; ++i) {
-         if (hardware) mf_perf_take_reset(NULL);
-         const uint64_t before = mf_perf_now_ns();
-         if (!gpu_rdraw(conn, target, &d, &src)) return 2;
-         mfws_flush();
-         times[i] = mf_perf_now_ns() - before;
-         if (hardware) mf_perf_take_reset(&metrics);
-         for (int j = i; j > 0 && times[j] < times[j-1]; --j) {
-            uint64_t tmp = times[j]; times[j] = times[j-1]; times[j-1] = tmp;
-         }
-      }
-      if (trials > 1)
-         printf("coverage %ux%u median %.1f us sync %llu KiB\n", width, height,
-                times[trials/2] / 1000., (unsigned long long)(metrics.sync_bytes / 1024));
-      uint32_t ref[N*N] = {0};
-      ref_draw(ref, N, 0, &d);
-      const unsigned index = 32*N + 32;
-      uint32_t expected = ref[index];
-      uint32_t measured = hardware ? ((uint32_t *)dst->map)[index] : expected;
-      printf("coverage edge %u reference %08x %s %08x\n", end, expected,
-             hardware ? "GPU" : "offline", measured);
-      failures += expected != 0xffffffffu || measured != 0xffffffffu;
-      free(sum);
-   }
-   mf_bo_destroy(&g_dev, dst);
-   return failures;
-}
-
-int
-pectin_window_coverage_test(uint32_t conn, int hardware)
-{
-   return coverage_grid(conn, hardware, 64, 64) || coverage_grid(conn, hardware, 448, 128);
 }
 
 /* SwiftUI interpolates its gradients in a perceptual colour space. The colour program of the ramp turns them into the

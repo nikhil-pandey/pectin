@@ -1,6 +1,8 @@
 //! Standalone WindowServer workload. The offline device is shared between the
 //! driver's allocation calls and the compositor, just like the hardware client.
+mod blur;
 mod offline;
+mod picture;
 mod scanout;
 mod uploads;
 
@@ -18,8 +20,6 @@ use std::{eprintln, println, vec::Vec};
 unsafe extern "C" {
     fn pectin_window_device() -> *mut c_void;
     fn pectin_window_failures() -> i32;
-    fn pectin_window_blur_bench(conn: u32) -> i32;
-    fn pectin_window_coverage_test(conn: u32, hw: i32) -> i32;
     fn pectin_window_gradient_program(conn: u32, hw: i32) -> i32;
     fn pectin_window_hdr_window(conn: u32, hw: i32) -> i32;
     fn pectin_window_ten_bit_image(conn: u32, hw: i32) -> i32;
@@ -46,10 +46,11 @@ fn hardware(option: Option<&[u8]>) -> i32 {
             println!("FAIL setup");
             return 2;
         };
+        let gpu = offline::Gpu::hardware(pectin_window_device(), conn);
         match option {
-            Some(b"--blur") => pectin_window_blur_bench(conn),
-            Some(b"--coverage") => pectin_window_coverage_test(conn, 1),
-            Some(b"--short") => offline::Gpu::hardware(pectin_window_device(), conn).short_draws(),
+            Some(b"--blur") => gpu.blur_bench(),
+            Some(b"--coverage") => gpu.coverage_test(),
+            Some(b"--short") => gpu.short_draws(),
             Some(b"--gradient") => pectin_window_gradient_program(conn, 1),
             Some(b"--hdr") => hdr(conn, 1).into(),
             _ => pectin_window_draws(true, conn, ptr::null_mut(), &mut false),
@@ -86,10 +87,8 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
             println!("FAIL setup");
             return 2;
         }
-        if pectin_window_coverage_test(0, 0) != 0
-            || pectin_window_gradient_program(0, 0) != 0
-            || hdr(0, 0)
-        {
+        let gpu = offline::Gpu::new(pectin_window_device(), backend);
+        if gpu.coverage_test() != 0 || pectin_window_gradient_program(0, 0) != 0 || hdr(0, 0) {
             return 1;
         }
         let alone = v3d::window::submissions(backend);
@@ -106,7 +105,6 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
         if failed {
             println!("FAIL expected batched jobs across Wave 1-6 targets");
         }
-        let gpu = offline::Gpu::new(pectin_window_device(), backend);
         failed |= !gpu.clear_and_sync();
         failed |= !gpu.mip_levels();
         failed |= !gpu.scanout_copy();

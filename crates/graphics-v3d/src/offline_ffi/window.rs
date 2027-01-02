@@ -212,3 +212,21 @@ pub unsafe fn uploads(
     }
     Some((named, first_words))
 }
+
+pub fn half(value: f32) -> u16 {
+    crate::job::target::half(value)
+}
+
+/// # Safety
+/// Supply the workload's IOKit device and a mapped BO from the same
+/// connection. Finish all CPU writes before synchronizing it for GPU access.
+pub unsafe fn sync(device: *mut c_void, buffer: *const c_void) -> bool {
+    let device = device.cast::<crate::abi::Device>();
+    // SAFETY: Only the initialized IOKit backend and the retained allocation
+    // are lent to the built-in synchronous operation.
+    unsafe {
+        ffi::IOKIT
+            .sync
+            .is_some_and(|sync| sync((*device).backend, buffer.cast()))
+    }
+}
