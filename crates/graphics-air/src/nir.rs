@@ -105,6 +105,7 @@ pub(crate) mod calls;
     native_lower_test,
     native_math_test,
     native_bc_test,
+    native_unordered_test,
     native_unroll_test
 ))]
 mod fixture;

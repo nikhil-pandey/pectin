@@ -6,6 +6,8 @@ type Raw = *mut c_void;
 // SAFETY: air_math_abi.c uses opaque Mesa pointers and fixed-width pass
 // identifiers. Each optimization is synchronous and borrows its options.
 unsafe extern "C" {
+    #[cfg(any(native_unordered_test, native_unroll_test))]
+    fn pectin_test_compute(name: *const core::ffi::c_char, width: u32, root: &mut Raw) -> Raw;
     fn pectin_air_entry(shader: Raw) -> Raw;
     fn pectin_air_next(node: Raw) -> Raw;
     fn pectin_air_children(node: Raw, first: &mut Raw, second: &mut Raw) -> u8;
@@ -114,6 +116,8 @@ impl Loop<'_> {
 
 #[cfg(native_unroll_test)]
 mod reference;
+#[cfg(native_unordered_test)]
+mod unordered;
 #[cfg(native_unroll_test)]
 mod workload;
 

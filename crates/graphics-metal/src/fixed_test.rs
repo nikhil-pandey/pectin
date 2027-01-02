@@ -12,6 +12,8 @@ use core::ptr::{null, null_mut};
 
 #[path = "fixed_test/draw.rs"]
 mod draw;
+#[path = "fixed_test/encoders.rs"]
+mod encoders;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -262,6 +264,7 @@ fn report(message: &CStr) {
 // SAFETY: This archive supplies the only entry point in the host executable.
 #[unsafe(export_name = "main")]
 extern "C" fn fixed_renderer() -> i32 {
+    encoders::run();
     draw::run();
     resources::run();
     display::run();

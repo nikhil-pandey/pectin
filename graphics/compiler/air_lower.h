@@ -16,10 +16,6 @@ _Static_assert(LLVMRealPredicateFalse == 0 && LLVMRealOEQ == 1 && LLVMRealOGT ==
                LLVMRealULT == 12 && LLVMRealULE == 13 && LLVMRealUNE == 14 && LLVMRealPredicateTrue == 15,
                "LLVM real predicates");
 
-#ifdef PECTIN_AIR_POINTER_TEST
-nir_def *mf_air_fcmp(nir_builder *b, uint32_t predicate, nir_def *x, nir_def *y);
-#endif
-
 /* Pointer analysis identifies the buffer. Lowering also needs its live NIR
  * byte offset, optional non-null predicate and optional run-time buffer slot.
  * All definitions and phi variables belong to the builder's shader. */

@@ -1,7 +1,10 @@
-//! Mesa storage shared by the standalone serialized NIR comparisons.
+//! Mesa storage shared by the standalone NIR comparisons.
 use super::{Builder, PhantomData};
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
+#[cfg(not(native_unordered_test))]
+use core::ffi::{CStr, c_char};
 use core::ptr::NonNull;
+#[cfg(not(native_unordered_test))]
 use core::slice;
 
 // The test section of air_math_abi.c owns each shader and its serialized
@@ -9,8 +12,9 @@ use core::slice;
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
-    #[cfg(not(native_unroll_test))]
+    #[cfg(not(any(native_unordered_test, native_unroll_test)))]
     fn pectin_test_fragment(name: *const c_char, unstructured: bool) -> *mut c_void;
+    #[cfg(not(native_unordered_test))]
     fn pectin_test_serialize(
         shader: *mut c_void,
         op: *const c_char,
@@ -43,12 +47,12 @@ pub(super) struct Shader(NonNull<c_void>);
 impl Shader {
     /// # Safety
     /// Take sole ownership of a fresh test_shader allocation through its first field.
-    #[cfg(native_unroll_test)]
+    #[cfg(any(native_unordered_test, native_unroll_test))]
     pub(super) unsafe fn from_raw(raw: *mut c_void) -> Self {
         Self(NonNull::new(raw).expect("Mesa compute shader"))
     }
 
-    #[cfg(not(native_unroll_test))]
+    #[cfg(not(any(native_unordered_test, native_unroll_test)))]
     pub(super) fn fragment(name: &'static CStr, unstructured: bool) -> Self {
         // SAFETY: The comparison holds the GLSL singleton and the static name
         // is terminated. Only this owner releases the resulting allocation.
@@ -66,6 +70,7 @@ impl Shader {
         Builder(self.0.as_ptr(), PhantomData)
     }
 
+    #[cfg(not(native_unordered_test))]
     pub(super) fn serialize(&mut self, label: Option<&'static CStr>) -> Option<&[u8]> {
         let mut len = 0;
         let op = label.map_or(core::ptr::null(), CStr::as_ptr);

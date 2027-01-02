@@ -1,5 +1,5 @@
 //! Serialized NIR and option restoration from tests/graphics/test_unroll_nir.c.
-use super::{Raw, Shader, reference};
+use super::{Raw, Shader, pectin_test_compute, reference};
 use crate::air2nir::unroll;
 use crate::nir::fixture::{self, with_glsl};
 use crate::nir::{Builder, Def, LocalType};
@@ -10,7 +10,6 @@ use core::marker::PhantomData;
 struct Array<'a>(Raw, PhantomData<fn(&'a ()) -> &'a ()>);
 
 unsafe extern "C" {
-    fn pectin_test_unroll() -> Raw;
     fn pectin_test_array<'a>(builder: Builder<'a>) -> Array<'a>;
     fn pectin_test_store<'a>(
         builder: Builder<'a>,
@@ -21,7 +20,7 @@ unsafe extern "C" {
         zero: Def<'a>,
     );
     fn nir_push_else(builder: Builder<'_>, node: Raw) -> Raw;
-    fn pectin_test_clone(original: Raw, reference: &mut Raw, port: &mut Raw) -> Raw;
+    fn pectin_test_clone(original: Raw, port: &mut Raw) -> Raw;
     fn pectin_test_limit(builder: Raw, limit: u32);
     fn pectin_test_v3d_options(builder: Raw) -> bool;
 }
@@ -70,20 +69,25 @@ fn body<'a>(b: Builder<'a>, array: Array<'a>, depth: u32, flags: u32, limit: u64
 }
 
 fn compare(depth: u32, flags: u32, limit: u64) -> Option<usize> {
-    // SAFETY: The singleton is live and the fixture returns a fresh owner.
-    let mut original = unsafe { fixture::Shader::from_raw(pectin_test_unroll()) };
+    let mut reference_root = core::ptr::null_mut();
+    // SAFETY: The singleton is live, the name is static and the returned
+    // builder owns the compute entry point written to reference_root.
+    let mut original = unsafe {
+        fixture::Shader::from_raw(pectin_test_compute(
+            c"unroll".as_ptr(),
+            8,
+            &mut reference_root,
+        ))
+    };
     let b = original.builder();
     // SAFETY: This builder has an exclusive compute entry point.
     let array = unsafe { pectin_test_array(b) };
     body(b, array, depth, flags, limit, b.local_index());
-    let mut reference_root = core::ptr::null_mut();
     let mut port_root = core::ptr::null_mut();
     let raw = b.0;
     // SAFETY: Emission has ended. The clone owns a separate Mesa allocation.
     // Both roots remain live through all passes and serialization below.
-    let mut port = unsafe {
-        fixture::Shader::from_raw(pectin_test_clone(raw, &mut reference_root, &mut port_root))
-    };
+    let mut port = unsafe { fixture::Shader::from_raw(pectin_test_clone(raw, &mut port_root)) };
     reference::run(&mut Shader(reference_root), |limit| {
         // SAFETY: The reference owns the copied options, installs them only
         // between passes and restores the original pointer before returning.

@@ -183,6 +183,18 @@ rust_static_library(
 )
 
 rust_static_library(
+    name = "unordered_test",
+    testonly = True,
+    srcs = AIR_SRCS + [
+        "src/nir/fixture.rs",
+        "src/nir/passes/unordered.rs",
+    ],
+    crate_name = "pectin_graphics_air_unordered_test",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_unordered_test"],
+)
+
+rust_static_library(
     name = "unroll_nir_test",
     testonly = True,
     srcs = AIR_SRCS + [
@@ -195,7 +207,7 @@ rust_static_library(
     rustc_flags = ["--cfg=native_unroll_test"],
 )
 
-# Standalone reflection and lowering fixtures compare individual operations.
+# The reflection fixture compares individual LLVM queries and lowering operations.
 rust_static_library(
     name = "comparison",
     testonly = True,

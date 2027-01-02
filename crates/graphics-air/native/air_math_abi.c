@@ -616,7 +616,7 @@ void pectin_nir_atomic_ssa(nir_builder *b)
 }
 
 #ifdef PECTIN_AIR_NIR_TEST
-/* Only the serialized comparison needs the private builder and blob layouts. */
+/* Only the standalone NIR workloads need private builder and blob layouts. */
 #include "compiler/nir/nir_serialize.h"
 #include "nir_options.h"
 #include "util/blob.h"
@@ -652,16 +652,61 @@ pectin_test_color(nir_builder *b, nir_def *rgba)
 }
 
 nir_builder *
-pectin_test_unroll(void)
+pectin_test_compute(const char *name, uint32_t width, nir_shader **root)
 {
    struct test_shader *s = calloc(1, sizeof(*s));
    if (!s)
       return NULL;
-   s->builder = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &pectin_v3d71_options, "unroll");
-   s->builder.shader->info.workgroup_size[0] = 8;
-   s->builder.shader->info.workgroup_size[1] = s->builder.shader->info.workgroup_size[2] = 1;
+   s->builder = nir_builder_init_simple_shader(MESA_SHADER_COMPUTE, &pectin_v3d71_options, "%s", name);
+   *root = s->builder.shader;
+   if (width) {
+      (*root)->info.workgroup_size[0] = width;
+      (*root)->info.workgroup_size[1] = (*root)->info.workgroup_size[2] = 1;
+   }
    blob_init(&s->bytes);
    return &s->builder;
+}
+
+/* Mesa's traversal macros and cursor layout stay on the native side. */
+void
+pectin_test_replace_loads(nir_builder *b, float x)
+{
+   nir_foreach_block(block, nir_shader_get_entrypoint(b->shader)) {
+      nir_foreach_instr_safe(instr, block) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
+         if (op->intrinsic == nir_intrinsic_load_ssbo) {
+            b->cursor = nir_before_instr(instr);
+            nir_def_rewrite_uses(&op->def, nir_imm_float(b, x));
+         }
+      }
+   }
+}
+
+bool
+pectin_test_store_constant(nir_shader *shader, uint64_t *result)
+{
+   bool constant = false;
+   nir_foreach_block(block, nir_shader_get_entrypoint(shader)) {
+      nir_foreach_instr(instr, block) {
+         if (instr->type != nir_instr_type_intrinsic)
+            continue;
+         nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
+         if (op->intrinsic == nir_intrinsic_store_ssbo) {
+            constant = nir_src_is_const(op->src[0]);
+            if (constant)
+               *result = nir_src_as_uint(op->src[0]);
+         }
+      }
+   }
+   return constant;
+}
+
+void
+pectin_test_dump(nir_shader *shader)
+{
+   nir_print_shader(shader, stderr);
 }
 
 nir_variable *
@@ -680,12 +725,11 @@ pectin_test_store(nir_builder *b, nir_variable *array, value index, value tid, v
 }
 
 nir_builder *
-pectin_test_clone(nir_builder *b, nir_shader **reference, nir_shader **port)
+pectin_test_clone(nir_builder *b, nir_shader **port)
 {
    struct test_shader *s = calloc(1, sizeof(*s));
    if (!s)
       return NULL;
-   *reference = b->shader;
    *port = nir_shader_clone(NULL, b->shader);
    s->builder = nir_builder_create(nir_shader_get_entrypoint(*port));
    blob_init(&s->bytes);

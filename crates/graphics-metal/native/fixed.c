@@ -15,6 +15,36 @@ extern __typeof__(IOConnectMapMemory64) pectin_test_map;
 #include "encoder/mesh.h"
 #include "renderer/compute.h"
 #include "renderer/texture.h"
+#include "../../../graphics/compiler/bc67.h"
+#include "../../../graphics/compiler/pvrtc.h"
+
+/* The Metal kernels include these same decoders. The host records below
+ * are borrowed only while the Rust workload calls the inline functions. */
+_Static_assert(sizeof(BcBlock) == 132 && _Alignof(BcBlock) == 4 && offsetof(BcBlock, kind) == 128, "BC block");
+_Static_assert(sizeof(PvrtcImage) == 16 && _Alignof(PvrtcImage) == 4 && offsetof(PvrtcImage, rows) == 4 &&
+               offsetof(PvrtcImage, pitch) == 8 && offsetof(PvrtcImage, wide) == 12, "PVRTC image");
+typedef struct V3D71_VIEWPORT_OFFSET TestViewport;
+typedef struct V3D71_SAMPLER_STATE TestSampler;
+_Static_assert(V3D71_VIEWPORT_OFFSET_length == 9 && sizeof(TestViewport) == 20 && _Alignof(TestViewport) == 4 &&
+               offsetof(TestViewport, coarse_y) == 4 && offsetof(TestViewport, fine_y) == 8 &&
+               offsetof(TestViewport, coarse_x) == 12 && offsetof(TestViewport, fine_x) == 16, "viewport");
+_Static_assert(V3D71_SAMPLER_STATE_length == 24 && sizeof(TestSampler) == 64 && _Alignof(TestSampler) == 4 &&
+               offsetof(TestSampler, border_color_word_3) == 0 && offsetof(TestSampler, fixed_bias) == 40 &&
+               offsetof(TestSampler, max_level_of_detail) == 44 &&
+               offsetof(TestSampler, min_level_of_detail) == 48, "sampler");
+const TestViewport pectin_test_viewport_header = { V3D71_VIEWPORT_OFFSET_header };
+#define ENCODER(name, function) __typeof__(&function) const pectin_test_##name = function
+ENCODER(viewport_pack, V3D71_VIEWPORT_OFFSET_pack);
+ENCODER(sampler_pack, V3D71_SAMPLER_STATE_pack);
+ENCODER(fui, fui);
+ENCODER(uint, util_bitpack_uint);
+ENCODER(sint, util_bitpack_sint);
+ENCODER(ufixed, util_bitpack_ufixed);
+ENCODER(bc6_open, bc6_open);
+ENCODER(bc7_open, bc7_open);
+ENCODER(bc_texel, bc_texel);
+ENCODER(pvrtc_texel, pvrtc_texel);
+#undef ENCODER
 
 /* Display maps reuse memory types across mode changes. Keep these three
  * methods separate from the resource client's buffer allocations. */

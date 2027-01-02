@@ -17,4 +17,4 @@ comparison = []
 compiler-test = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_bc_test)', 'cfg(native_lower_test)', 'cfg(native_math_test)', 'cfg(native_unroll_test)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_bc_test)', 'cfg(native_lower_test)', 'cfg(native_math_test)', 'cfg(native_unordered_test)', 'cfg(native_unroll_test)'] }

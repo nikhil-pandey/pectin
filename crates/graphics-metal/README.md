@@ -810,6 +810,12 @@ and [V3D jobs](../graphics-v3d/src/job/render.rs) call the shared [grid](../grap
 directly with respective limits of 256 and 255 supertiles. A 16×16 frame of tiles therefore uses 16 rows
 in the fixed-function pass and eight in a V3D job.
 
+The [packet and image workload](src/fixed_test/encoders.rs) checks every inclusive 64-bit field, viewport
+and sampler bytes, and the Apple GPU fingerprints from the [original fixtures](https://github.com/nikhil-pandey/pectin/tree/b555f487/tests/graphics).
+It uses the actual inline packers and the same [BC6H and BC7](../../graphics/compiler/bc67.h) and
+[PVRTC](../../graphics/compiler/pvrtc.h) decoders that the Metal kernels include. The seeds, reserved-mode
+filter and expected hashes stay independent of the decoders.
+
 The [draw workload](src/fixed_test/draw.rs) in `//crates/graphics-metal:fixed_test` checks the
 [original cases](https://github.com/nikhil-pandey/pectin/blob/da5541d7/tests/graphics/test_draw.c).
 It calls the grid, uniform writer and storage comparison directly. The [native adapter](native/fixed.c)

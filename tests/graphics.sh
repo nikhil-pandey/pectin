@@ -11,11 +11,6 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets bc67 pvrtc; do
-    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
-        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
-    "./$name"
-done
 # The standalone compositor workloads keep their no_std archive. Compiler
 # workloads use the complete renderer and its single shared V3D backend.
 (
@@ -24,7 +19,8 @@ done
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
-        //crates/graphics-air:math_test //crates/graphics-air:stitch_checker //crates/graphics-air:unroll_nir_test \
+        //crates/graphics-air:math_test //crates/graphics-air:stitch_checker \
+        //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
@@ -132,9 +128,11 @@ for name in bc_nir math_nir air_lower unroll_nir; do
     "./$name"
 done
 
-# Test the translator's private comparison builder against the V3D optimizer.
-xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip "$root/tests/graphics/test_unordered.c" \
-    -o unordered "${air_comparison[@]}" "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+# Optimize the unknown SSBO load before substituting each floating-point value.
+xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -DPECTIN_AIR_NIR_TEST \
+    "$root/crates/graphics-air/native/air_math_abi.c" -o unordered \
+    bazel-bin/crates/graphics-air/libpectin_graphics_air_unordered_test.a "$out/obj/air_nir_abi.o" \
+    "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./unordered
 
 # Assemble synthetic AIR modules with the same LLVM used by the driver.

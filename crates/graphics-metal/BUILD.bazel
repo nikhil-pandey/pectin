@@ -136,6 +136,7 @@ rust_static_library(
         "src/fixed_test.rs",
         "src/fixed_test/display.rs",
         "src/fixed_test/draw.rs",
+        "src/fixed_test/encoders.rs",
         "src/fixed_test/resources.rs",
     ],
     crate_features = ["fixed-test"],

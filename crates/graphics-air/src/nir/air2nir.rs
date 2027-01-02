@@ -5,7 +5,7 @@ use super::{
     math::{int_width, pectin_nir_restore},
 };
 #[cfg(feature = "comparison")]
-use crate::air2nir::{self, intrinsic};
+use crate::air2nir::intrinsic;
 use core::ffi::c_void;
 #[cfg(feature = "comparison")]
 use core::{
@@ -147,18 +147,4 @@ impl Builder<'_> {
         unsafe { pectin_nir_restore(self, saved) };
         result
     }
-}
-
-/// # Safety
-/// Supply an exclusive builder and matching half or float operands from its shader.
-// SAFETY: Sole definition of mf_air_fcmp in air_lower.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_fcmp<'a>(
-    b: Builder<'a>,
-    predicate: u32,
-    x: Def<'a>,
-    y: Def<'a>,
-) -> *mut c_void {
-    air2nir::fcmp(b, predicate, x, y).map_or(null_mut(), |v| v.0)
 }

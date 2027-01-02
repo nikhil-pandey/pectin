@@ -43,6 +43,11 @@ It keeps the compiler option override in place across the full pass sequence. Th
 [translator](src/air2nir/unroll.rs) scopes the override to each pass. The workload checks the serialized
 shaders and verifies that the optimized clone still points to the original V3D compiler options.
 
+The [ordered and unordered comparison workload](src/nir/passes/unordered.rs) in `:unordered_test` keeps the
+SSBO input unknown while V3D optimizes the shader. It substitutes each value before constant folding, then
+compares the stored integer with the expected predicate for 64 cases. Both signs of zero, NaN and infinity
+are included at 16 and 32 bits.
+
 ## Following a shader
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate
