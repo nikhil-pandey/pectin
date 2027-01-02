@@ -4,15 +4,18 @@
 #![forbid(unsafe_code)]
 
 use super::packet::Slot;
-use super::{Bank, Playback, Poll, Register, Registers, Wait};
+use super::{Bank, Link, Playback, Poll, Register, Registers, Wait};
 use crate::stream::Plan;
 use crate::transport::{MAX_BYTES, Ring};
 
-const CS: Register = Register::new(Bank::Dma, 0);
+pub(crate) const CS: Register = Register::new(Bank::Dma, 0);
 const CB: Register = Register::new(Bank::Dma, 0x04);
 const DEBUG: Register = Register::new(Bank::Dma, 0x0c);
+const TRANSFER: Register = Register::new(Bank::Dma, 0x10);
 const SOURCE: Register = Register::new(Bank::Dma, 0x14);
 const SOURCE_INFO: Register = Register::new(Bank::Dma, 0x18);
+const LENGTH: Register = Register::new(Bank::Dma, 0x24);
+const NEXT: Register = Register::new(Bank::Dma, 0x28);
 const ACTIVE: u32 = 1;
 const ERROR: u32 = 1 << 10;
 const OUTSTANDING: u32 = 1 << 25;
@@ -137,4 +140,45 @@ pub fn frame(io: &impl Registers, ring: &Ring, base: u64) -> Option<u32> {
     let source = io.read(SOURCE);
     let info = io.read(SOURCE_INFO);
     ring.position(source, info, base)
+}
+
+// From dma10_irq_handler at 946fdc6f. Write one in the interrupt field and
+// zero in the error field. The native handler timestamps after the store.
+#[cfg(target_os = "none")]
+pub fn acknowledge(io: &impl Registers) -> bool {
+    const INTERRUPT: u32 = 1 << 2;
+    let cs = io.read(CS);
+    if cs & INTERRUPT == 0 {
+        return false;
+    }
+    io.write(CS, (cs & !ERROR) | INTERRUPT);
+    true
+}
+
+// log_transport_state at 946fdc6f always captures the whole DMA channel.
+// Only the subsequent MAI snapshot belongs to the running link.
+pub fn diagnostics(
+    io: &impl Registers,
+    active: bool,
+    running: impl Fn() -> u32,
+    channel: &mut [u32; 8],
+) -> Option<[u32; 5]> {
+    *channel = [
+        io.read(CS),
+        io.read(CB),
+        io.read(DEBUG),
+        io.read(TRANSFER),
+        io.read(SOURCE),
+        io.read(SOURCE_INFO),
+        io.read(LENGTH),
+        io.read(NEXT),
+    ];
+    let stream = || Link {
+        io,
+        state: running(),
+    };
+    if !active || !stream().active() {
+        return None;
+    }
+    stream().fault()
 }

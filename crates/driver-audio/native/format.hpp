@@ -95,8 +95,12 @@ StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
 bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
 bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
-bool pectin_audio_fault(const LinkIo *, uint32_t state, uint32_t *words) noexcept;
-bool pectin_audio_dma_idle(const LinkIo *) noexcept;
+bool pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state,
+                        uint32_t channel[8], uint32_t stream[5]) noexcept;
+bool pectin_audio_preflight(const LinkIo *) noexcept;
+#ifndef PECTIN_HDMI_AUDIO_HOST_TEST
+bool pectin_audio_acknowledge(const LinkIo *) noexcept;
+#endif
 Start pectin_audio_start(const LinkIo *, Running *, Session *, const StartRequest *, const LpcmRates *,
                          uint32_t *ring, StartReport *) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;

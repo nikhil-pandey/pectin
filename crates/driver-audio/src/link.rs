@@ -12,7 +12,7 @@ pub mod session;
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Bank {
     Hdmi,
     Mai,
@@ -23,7 +23,7 @@ pub enum Bank {
     Clock,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Register(Bank, u32);
 
 impl Register {
@@ -160,7 +160,7 @@ impl<'a, R: Registers> Playback<'a, R> {
     }
 
     fn connected(&self) -> bool {
-        self.link.state & 3 == 1 && self.link.active() && self.link.clock_matches(self.rm, self.vco)
+        self.link.active() && self.link.clock_matches(self.rm, self.vco)
     }
 }
 
@@ -184,11 +184,20 @@ impl<R: Registers> Link<'_, R> {
 
     // A failed predicate must suppress all subsequent reads and guards.
     pub fn active(&self) -> bool {
-        self.current()
+        self.state & 3 == 1
+            && self.current()
             && self.io.read(HOTPLUG) & 1 != 0
             && self.current()
             && self.io.read(SCHEDULER) & MODE_ACTIVE != 0
             && self.current()
+    }
+
+    // The initial channel and packet checks follow the link probe. Unlike
+    // the startup snapshot, they do not check generation between words.
+    pub fn prepare(&self) -> bool {
+        self.active()
+            && dma::idle(self.io, None)
+            && self.io.read(PACKET_CONFIG) & packet::ENABLE != 0
     }
 
     pub fn clock_matches(&self, rm: u32, vco: u32) -> bool {
@@ -210,7 +219,10 @@ impl<R: Registers> Link<'_, R> {
         self.current().then_some(words)
     }
 
-    pub fn mode(&self) -> Option<Mode> {
+    pub fn offered_mode(&self) -> Option<Mode> {
+        if !self.active() {
+            return None;
+        }
         let [rm, reference, post, vco, horizontal_a, horizontal_b, depth] = self.collect([
             RATE,
             REFERENCE,
@@ -278,7 +290,7 @@ impl<R: Registers> Link<'_, R> {
         })
     }
 
-    pub fn fault(&self) -> Option<[u32; 5]> {
+    fn fault(&self) -> Option<[u32; 5]> {
         self.collect([CONTROL, THRESHOLDS, FORMAT, DIVIDER, PACKET_STATUS])
     }
 

@@ -30,20 +30,15 @@ constexpr PortRegisters kPorts[] = {
 constexpr uint64_t kHdAudio = banks::hd.base;
 constexpr uint64_t kDvpClock = banks::dvp_controller.base;
 constexpr uint32_t kMaiData = 0x0c;
-constexpr uint32_t kPacketConfig = 0xc4;
 constexpr uint32_t kPhyVco = 0x2c, kRmOffset = 0x18;
 constexpr uint32_t kMaiBytes = 0x14, kAudioCoreBytes = 0x200;
 static_assert(pectin::scheduler::mode_active == (1u << 1));
 
 using AudioLocation = pectin::packet::Slot<4, 4>;
-constexpr uint32_t kPacketEnable = pectin::packet::configuration_only_bit;
-static_assert(kPacketEnable == (1u << 16) && AudioLocation::mask == (1u << 4));
+static_assert(pectin::packet::configuration_only_bit == (1u << 16) && AudioLocation::mask == (1u << 4));
 constexpr uint32_t kAudioSlotOffset = AudioLocation::byte_offset;
 static_assert(kAudioSlotOffset == 0x90 && pectin::packet::group_bytes == 36);
 
-// Byte offsets and status bits from dma4_channel.hpp (MIT).
-constexpr uint32_t kDmaCs = 0x00, kDmaCb = 0x04, kDmaDebug = 0x0c, kDmaTi = 0x10;
-constexpr uint32_t kDmaSrc = 0x14, kDmaSrcInfo = 0x18, kDmaLen = 0x24, kDmaNext = 0x28;
 static_assert(hdmi_dma::registers.size == 0x100);
 
 MmioRegion g_hdmi, g_mai, g_packet, g_clock, g_dma, g_phy, g_rm;
@@ -90,10 +85,6 @@ constexpr LinkIo link_io{
     },
     write_barrier,
 };
-
-bool active_link(uint32_t state) noexcept {
-    return sink_ready(state) && pectin_audio_active(&link_io, state);
-}
 
 } // namespace
 
@@ -169,7 +160,7 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
 }
 
 bool link_ok() noexcept {
-    return active_link(__atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE));
+    return pectin_audio_active(&link_io, current_generation());
 }
 
 bool link_clock_unchanged() noexcept {
@@ -182,7 +173,6 @@ static bool g_dma_irq_enabled = false;
 #ifndef PECTIN_HDMI_AUDIO_HOST_TEST
 static IOService *g_dma_irq_nub = nullptr;
 static constexpr unsigned kDma10IntId = 122u; /* BCM2712 DMA40 ch10 GIC SPI 90 */
-static constexpr uint32_t kDmaInt = 1u << 2, kDmaError = 1u << 10;
 
 static int64_t dma10_relay(bool enable) noexcept {
     register uint64_t x0 __asm__("x0") = 0x77770008ULL;
@@ -193,9 +183,7 @@ static int64_t dma10_relay(bool enable) noexcept {
 }
 
 static void dma10_irq_handler(OSObject *, void *, IOService *, int) noexcept {
-    const uint32_t cs = g_dma.rd32(kDmaCs);
-    if ((cs & kDmaInt) != 0u) {
-        g_dma.wr32(kDmaCs, (cs & ~kDmaError) | kDmaInt);
+    if (pectin_audio_acknowledge(&link_io)) {
         const uint64_t ts = kpi_mach_absolute_time();
         if (auto *cb = __atomic_load_n(&g_wrap_cb, __ATOMIC_ACQUIRE)) {
             cb(__atomic_load_n(&g_wrap_ctx, __ATOMIC_RELAXED), ts);
@@ -257,8 +245,7 @@ bool prepare() noexcept {
         !g_clock.map(kDvpClock, 0x0c) ||
         !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
-        !link_ok() || !pectin_audio_dma_idle(&link_io) ||
-        (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
+        !pectin_audio_preflight(&link_io) ||
         !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
     const uint32_t fdt_dreq = dma_request & 31u;
@@ -289,7 +276,7 @@ static bool stop_locked(bool transport = false) noexcept {
 bool offered_rates(LpcmRates &out) noexcept {
     hdmi_access::Guard lock;
     const uint32_t state = __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
-    return lock && active_link(state) && pectin_audio_offered_rates(&link_io, state, &g_sink_rates, &out);
+    return lock && pectin_audio_offered_rates(&link_io, state, &g_sink_rates, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
@@ -371,18 +358,10 @@ bool dma_frame(uint32_t &frame) noexcept {
 }
 
 void log_transport_state(bool hdmi_active) noexcept {
-    const uint32_t cs = g_dma.rd32(kDmaCs);
-    const uint32_t cb = g_dma.rd32(kDmaCb);
-    const uint32_t debug = g_dma.rd32(kDmaDebug);
-    const uint32_t ti = g_dma.rd32(kDmaTi);
-    const uint32_t src = g_dma.rd32(kDmaSrc);
-    const uint32_t srci = g_dma.rd32(kDmaSrcInfo);
-    const uint32_t length = g_dma.rd32(kDmaLen);
-    const uint32_t next = g_dma.rd32(kDmaNext);
-    // DMA belongs to the channel. The MAI snapshot belongs to this stream only.
+    uint32_t channel[8]{};
     uint32_t stream[5];
-    const bool read_mai = hdmi_active && active_link(g_running.state) &&
-        pectin_audio_fault(&link_io, g_running.state, stream);
+    const bool read_mai = pectin_audio_fault(&link_io, hdmi_active, &g_running.state, channel, stream);
+    const auto &[cs, cb, debug, ti, src, srci, length, next] = channel;
     vlog("[pectin:audio] DMA10 fault CS=%08x CB=%08x DEBUG=%08x TI=%08x SRC=%08x SRCI=%08x LEN=%08x NEXT=%08x\n",
          cs, cb, debug, ti, src, srci, length, next);
     if (!read_mai || !same_stream_link()) return;

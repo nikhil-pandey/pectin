@@ -6,7 +6,7 @@
 mod events;
 mod packet;
 
-use super::dma::{self, Start};
+use super::dma::Start;
 use super::packet::Slot;
 use super::session::{Report, Request, Session, Stop};
 use super::{Bank, Link, Playback, Register, Registers, Running};
@@ -359,9 +359,8 @@ impl Case {
                 io: &self.io,
                 state: 1
             })
-            .active()
+            .prepare()
         );
-        assert!(dma::idle(&self.io, None));
         assert_ne!(*self.word(Bank::Hdmi, CONFIG) & ENABLE, 0);
         let request = self.request();
         let dma = Dma {

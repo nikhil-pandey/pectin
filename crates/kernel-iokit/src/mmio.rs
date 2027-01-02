@@ -62,8 +62,8 @@ impl Mapping {
     }
 
     unsafe fn store<T>(&self, offset: usize, value: T) {
-        // SAFETY: The caller owns this register write and supplies the
-        // verified width. Order prior stores and complete this store before
+        // SAFETY: The caller establishes the register's access contract and
+        // width. Order prior stores and complete this store before
         // continuing, exactly as in the native device interface.
         unsafe {
             #[cfg(target_arch = "aarch64")]
@@ -102,6 +102,18 @@ impl Mapping {
     /// Hold exclusive access to this aligned, writable 32-bit register.
     pub unsafe fn write32(&self, offset: usize, value: u32) {
         // SAFETY: The caller establishes the store contract for u32.
+        unsafe { self.store(offset, value) }
+    }
+
+    /// Write a device register also used by its interrupt handler. The
+    /// barriers order this access without serializing a read-modify-write.
+    ///
+    /// # Safety
+    /// Keep the mapping live. Supply a writable, naturally aligned 32-bit
+    /// device register outside all Rust allocations. Its accesses must not
+    /// trap or change Rust memory. The driver owns the interrupt protocol.
+    pub unsafe fn write_irq32(&self, offset: usize, value: u32) {
+        // SAFETY: The caller establishes the MMIO-only contract above.
         unsafe { self.store(offset, value) }
     }
 }

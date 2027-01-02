@@ -34,6 +34,16 @@ then resets the channel and checks the descriptor again, even when the sink has 
 allow 100 reads and pause ten microseconds after every mismatch. The native driver reports the captured
 status and rechecks the sink after logging a successful start.
 
+The preflight check, interrupt acknowledgement and fault snapshot follow
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `946fdc6f`. After confirming the active link, preflight checks
+the descriptor, channel and packet enable in order. Diagnostics collect eight channel words even when
+the sink changes. Only a matching generation permits the five stream words and their log entry.
+
+The interrupt handler acknowledges DMA10 before taking a timestamp. It can access the channel control
+register independently of the display lock. As at `946fdc6f`, the device barriers order the individual
+accesses and the engine checks its running flag after acknowledgement. Whether a pending interrupt can
+overlap the stop or reset writes still needs verification on the Pi.
+
 The [session](src/link/session.rs) owns the active-low clock gate, packet and DMA shutdown flags from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `cec6be16`. It restores only a gate this stream opened.
 An engine stop may succeed with a pending packet once the transport is down. A failed channel reset

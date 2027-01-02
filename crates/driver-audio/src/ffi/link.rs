@@ -102,6 +102,14 @@ impl Registers for LinkIo {
 
     fn write(&self, register: Register, value: u32) {
         let (bank, offset) = register.address();
+        #[cfg(target_os = "none")]
+        if register == dma::CS {
+            // SAFETY: DMA10 CS is an aligned word in the pinned device
+            // mapping. The channel accesses only the native DMA buffer.
+            // An IRQ may acknowledge CS independently of the display lock.
+            unsafe { self.region(bank).write_irq32(offset as usize, value) };
+            return;
+        }
         // SAFETY: The display lock gives the stream exclusive access to this
         // aligned register in its live bank. write32 keeps DMB ST and DSB SY.
         unsafe { self.region(bank).write32(offset as usize, value) };
@@ -151,7 +159,7 @@ unsafe extern "C" fn pectin_audio_offered_rates(
     rates: *const LpcmRates,
     out: &mut MaybeUninit<LpcmRates>,
 ) -> bool {
-    let Some(mode) = (Link { io, state }).mode() else {
+    let Some(mode) = (Link { io, state }).offered_mode() else {
         return false;
     };
     // SAFETY: The locked owner retains the rates for the confirmed generation.
@@ -166,16 +174,24 @@ unsafe extern "C" fn pectin_audio_offered_rates(
 }
 
 /// # Safety
-/// Keep the active stream's MAI and HDMI regions mapped and lend five
-/// separate writable words. Only success initializes the output.
+/// Keep DMA, MAI and HDMI mapped. Lend the readable running generation,
+/// eight initialized channel words and separate space for five stream
+/// words. Only success initializes the stream output.
 // SAFETY: Transport diagnostics use a private snapshot of the active link.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_fault(
     io: &LinkIo,
-    state: u32,
+    active: bool,
+    state: *const u32,
+    channel: &mut [u32; 8],
     out: &mut MaybeUninit<[u32; 5]>,
 ) -> bool {
-    let Some([control, thresholds, format, divider, status]) = (Link { io, state }).fault() else {
+    // SAFETY: The work loop keeps the running snapshot live. Read its
+    // generation separately after the channel and presence checks.
+    let running = || unsafe { state.read() };
+    let Some([control, thresholds, format, divider, status]) =
+        dma::diagnostics(io, active, running, channel)
+    else {
         return false;
     };
     out.write([control, thresholds, format, divider, status]);
@@ -183,11 +199,24 @@ unsafe extern "C" fn pectin_audio_fault(
 }
 
 /// # Safety
-/// Retain the DMA10 mapping and callbacks for a quiet preflight probe.
-// SAFETY: prepare retains the channel until the read completes.
+/// Retain the HDMI and DMA10 mappings and callbacks for preflight.
+// SAFETY: prepare has mapped both regions before this probe.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_dma_idle(io: &LinkIo) -> bool {
-    dma::idle(io, None)
+unsafe extern "C" fn pectin_audio_preflight(io: &LinkIo) -> bool {
+    Link {
+        io,
+        state: io.generation(),
+    }
+    .prepare()
+}
+
+/// # Safety
+/// Keep the DMA10 device mapping live for the interrupt handler.
+// SAFETY: The handler is registered after mapping the channel for the boot.
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_audio_acknowledge(io: &LinkIo) -> bool {
+    dma::acknowledge(io)
 }
 
 /// # Safety

@@ -82,7 +82,7 @@ impl<R: Registers> Playback<'_, R> {
     }
 
     fn restore_clock(&self, session: &mut Session) {
-        if session.ungated && self.link.state & 3 == 1 && self.link.active() {
+        if session.ungated && self.link.active() {
             let gate = self.link.io.read(GATE);
             if self.link.current() {
                 self.link.io.write(GATE, gate | self.gate_mask);
