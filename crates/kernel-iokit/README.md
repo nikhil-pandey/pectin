@@ -8,6 +8,10 @@ completion before release. A failed preparation only drops the descriptor.
 The [DMA paths](src/dma.rs) retain the lifetimes from `platform/bcm2712/dma.hpp` at `50c65be9`.
 Both release the old allocation before checking the next request.
 
+The [NVMe host buffer](../driver-nvme/src/ffi/host_memory.rs) links `//crates/kernel-iokit:dma` directly.
+The Rust library shares descriptor operations without exporting native symbols. The default `native` feature
+adds the C entry points, scanout storage and kernel registration to the standalone IOKit build.
+
 * NVMe queues, the SDIO bus, camera capture, HDMI audio and the display cursor use write-combined
   storage. The 36 MiB limit applies before rounding to 4 KiB. A missing or short physical segment
   stops allocation before mapping. Rust records the zeroed buffer before the system barrier.

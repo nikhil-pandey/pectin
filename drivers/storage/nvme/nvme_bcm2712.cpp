@@ -110,24 +110,6 @@ struct QueuePair {
     }
 };
 
-// Host memory buffer chunks stay allocated for the life of the driver.
-// Free them only while the controller is not using them.
-struct HostMemory {
-    platform::UncachedDmaRegion list;
-    platform::DeviceDmaRegion chunks[protocol::host_memory_entries];
-    uint32_t count;
-    uint64_t bytes;
-    bool enabled;
-
-    void release() noexcept {
-        for (uint32_t i = 0; i < count; ++i) chunks[i].release();
-        list.release();
-        count = 0;
-        bytes = 0;
-        enabled = false;
-    }
-};
-
 struct NvmeDriver {
     static constexpr uint32_t kMaxIoSlots = 32u;
     struct IoSlot {
@@ -162,7 +144,7 @@ struct NvmeDriver {
     QueuePair io_q;
     platform::UncachedDmaRegion scratch_dma;
     platform::UncachedDmaRegion prp_list_dma;
-    HostMemory hmb;
+    protocol::HostBuffer hmb;
     ControllerInfo info;
     // Keep Identify responses from initial discovery. The DMA buffer is
     // subsequently reused for disk I/O and must never be exposed to a client.
@@ -309,7 +291,7 @@ void cleanup_driver(NvmeDriver *drv) noexcept {
     drv->prp_list_dma.release();
     drv->scratch_dma.release();
     // Callers clean up only before the buffer is offered to the controller.
-    if (!drv->hmb.enabled) drv->hmb.release();
+    if (!drv->hmb.enabled) protocol::pectin_nvme_release_hmb(&drv->hmb, &platform::kStorageOps);
     if (drv->lock) {
         kpi_IOLockFree(drv->lock);
         drv->lock = nullptr;
@@ -334,35 +316,7 @@ void setup_host_memory(NvmeDriver &d) noexcept {
     auto &hmb = d.hmb;
     QueuePort port{d, d.admin_q, 1000000};
     const auto admin = port.admin();
-    const protocol::Memory memory{
-        &hmb,
-        [](void *ctx) noexcept -> uint64_t {
-            auto &list = static_cast<HostMemory *>(ctx)->list;
-            return list.alloc(protocol::page_size, protocol::page_size) ? list.phys : 0;
-        },
-        [](void *ctx, uint64_t bytes) noexcept -> uint64_t {
-            auto &hmb = *static_cast<HostMemory *>(ctx);
-            auto &chunk = hmb.chunks[hmb.count];
-            return chunk.alloc(static_cast<size_t>(bytes), protocol::page_size) ? chunk.phys : 0;
-        },
-        [](void *ctx, uint64_t address, uint32_t pages) noexcept {
-            auto &hmb = *static_cast<HostMemory *>(ctx);
-            auto *entry = hmb.list.as<volatile protocol::HostMemoryEntry>() + hmb.count;
-            entry->address = address;
-            entry->pages = pages;
-            entry->reserved = 0;
-            hmb.bytes += uint64_t(pages) * protocol::page_size;
-            ++hmb.count;
-        },
-        [](void *ctx) noexcept {
-            auto &hmb = *static_cast<HostMemory *>(ctx);
-            for (uint32_t i = 0; i < hmb.count; ++i) hmb.chunks[i].release();
-            hmb.count = 0;
-            hmb.bytes = 0;
-        },
-        platform::dsb_st,
-        &admin,
-    };
+    protocol::Memory memory{&hmb, &platform::kStorageOps, cpu_cache_clean_inv, platform::dsb_st, &admin};
     uint64_t target = 0;
     const auto result = protocol::pectin_nvme_offer(&memory, info.hmpre_pages, info.hmmin_pages,
         info.hmminds_pages, info.hmmaxd, uint64_t(cap_mb) << 20, &target);
@@ -376,7 +330,7 @@ void setup_host_memory(NvmeDriver &d) noexcept {
     hmb.enabled = result == protocol::Offer::enabled;
     if (!hmb.enabled) {
         klog("[pectin:nvme] HMB unavailable (%llu of %llu MiB allocated)\n", hmb.bytes >> 20, target >> 20);
-        hmb.release();
+        protocol::pectin_nvme_release_hmb(&hmb, &platform::kStorageOps);
         return;
     }
     d.info.hmb_bytes = hmb.bytes;

@@ -22,8 +22,12 @@ rounded up to milliseconds, bounded to 5–60 seconds. Both check readiness befo
 
 [Host memory](src/host_memory.rs) limits the drive's preferred allocation to the configured cap and the
 descriptor count to one list page. A partial allocation that meets the reported minimum can be offered.
-Otherwise the native owner releases the chunks before the next attempt at half the chunk size. Rust issues
-Set Features only after the descriptor store barrier. Recovery reuses the allocation with the return bit set.
+Otherwise Rust releases the chunks before the next attempt at half the chunk size. The
+[buffer owner](src/ffi/host_memory.rs) translates `drivers/storage/nvme/nvme_bcm2712.cpp` at `30146a4f`.
+It uses the [IOKit DMA library](../kernel-iokit/src/storage_ffi.rs) directly for the write-combined list page
+and device-only chunks. It writes each descriptor as a 64-bit bus address, a 32-bit page count and a reserved
+zero word. Set Features follows the descriptor store barrier. Recovery reuses the allocation with the return
+bit set. Retirement releases the chunks in order before the list.
 
 ## Ordinary I/O
 

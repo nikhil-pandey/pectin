@@ -8,8 +8,13 @@
 extern crate std;
 
 mod dma;
+#[cfg(feature = "native")]
 mod ffi;
-#[cfg(all(target_arch = "aarch64", target_os = "none"))]
+#[cfg(all(feature = "native", target_arch = "aarch64", target_os = "none"))]
 mod registration;
 mod storage;
 mod storage_ffi;
+
+// Driver dependencies use only the Rust DMA interface. The kernel archive
+// alone supplies registration, native entry points and the panic handler.
+pub use storage_ffi::{DeviceDmaRegion, Operations, UncachedDmaRegion};

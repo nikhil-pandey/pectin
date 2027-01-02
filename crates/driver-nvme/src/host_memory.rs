@@ -53,10 +53,10 @@ pub fn usable(bytes: u64, minimum: u64) -> bool {
 }
 
 pub trait Allocator {
-    fn list(&self) -> u64;
-    fn chunk(&self, bytes: u64) -> u64;
-    fn record(&self, address: u64, pages: u32);
-    fn clear(&self);
+    fn list(&mut self) -> u64;
+    fn chunk(&mut self, bytes: u64) -> u64;
+    fn record(&mut self, address: u64, pages: u32);
+    fn clear(&mut self);
     fn publish(&self);
     fn submit(&self, command: &mut Command) -> bool;
 }
@@ -71,7 +71,7 @@ pub enum Offer {
 
 // The descriptor list survives smaller allocation attempts. Each attempt
 // starts with no chunks and keeps a partial allocation if it meets HMMIN.
-pub fn offer(plan: &Plan, allocator: &impl Allocator) -> Offer {
+pub fn offer(plan: &Plan, allocator: &mut impl Allocator) -> Offer {
     if plan.target == 0 {
         return Offer::Disabled;
     }

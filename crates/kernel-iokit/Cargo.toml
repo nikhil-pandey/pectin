@@ -6,7 +6,11 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["native"]
+native = ["dep:pectin-kernel-io-pages"]
 
 [dependencies]
-pectin-kernel-io-pages = { path = "../kernel-io-pages" }
+pectin-kernel-io-pages = { path = "../kernel-io-pages", optional = true }

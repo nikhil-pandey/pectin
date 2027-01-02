@@ -3,6 +3,7 @@
 #include "darwin_abi.hpp"
 #include "identify.hpp"
 #include "../../driver-storage/native/storage.hpp"
+#include "../../kernel-iokit/native/dma.hpp"
 #include <stddef.h>
 #include <stdint.h>
 
@@ -38,12 +39,6 @@ struct Extent {
     uint64_t blockStart, blockCount;
 };
 
-struct HostMemoryEntry {
-    uint64_t address;
-    uint32_t pages, reserved;
-};
-
-constexpr uint32_t host_memory_entries = page_size / sizeof(HostMemoryEntry);
 constexpr uint64_t host_memory_default_cap = uint64_t{128} << 20;
 
 struct Timing {
@@ -114,7 +109,7 @@ struct Trim {
 };
 
 static_assert(sizeof(Command) == 64 && alignof(Command) == 64 && offsetof(Command, word) == 0);
-static_assert(sizeof(Completion) == 16 && sizeof(Range) == 16 && sizeof(HostMemoryEntry) == 16);
+static_assert(sizeof(Completion) == 16 && sizeof(Range) == 16);
 static_assert(alignof(Range) == 8 && offsetof(Range, attributes) == 0);
 static_assert(offsetof(Range, blocks) == 4 && offsetof(Range, start) == 8);
 static_assert(sizeof(Extent) == 16 && alignof(Extent) == 8);
@@ -145,24 +140,36 @@ inline Timing Timing::decode(uint32_t low, uint32_t high) noexcept { return pect
 
 enum class Offer : uint32_t { disabled, no_list, unavailable, enabled };
 
+// The controller retains the list page and up to 256 device-only chunks.
+// Release the buffer only before publication or after the controller returns it.
+struct HostBuffer {
+    platform::UncachedDmaRegion list;
+    platform::DeviceDmaRegion chunks[256];
+    uint32_t count;
+    uint64_t bytes;
+    bool enabled;
+};
+static_assert(sizeof(HostBuffer) == 6200 && alignof(HostBuffer) == 8);
+static_assert(offsetof(HostBuffer, list) == 0 && offsetof(HostBuffer, chunks) == 32);
+static_assert(offsetof(HostBuffer, count) == 6176 && offsetof(HostBuffer, bytes) == 6184);
+static_assert(offsetof(HostBuffer, enabled) == 6192);
+
 struct Memory {
-    void *context;
-    uint64_t (*list)(void *) noexcept;
-    uint64_t (*chunk)(void *, uint64_t) noexcept;
-    void (*record)(void *, uint64_t, uint32_t) noexcept;
-    void (*clear)(void *) noexcept;
+    HostBuffer *buffer;
+    const platform::StorageOps *ops;
+    decltype(&cpu_cache_clean_inv) clean;
     void (*publish)() noexcept;
     const Admin *admin;
 };
-static_assert(sizeof(Memory) == 56 && alignof(Memory) == 8);
-static_assert(offsetof(Memory, context) == 0 && offsetof(Memory, list) == 8);
-static_assert(offsetof(Memory, chunk) == 16 && offsetof(Memory, record) == 24);
-static_assert(offsetof(Memory, clear) == 32 && offsetof(Memory, publish) == 40);
-static_assert(offsetof(Memory, admin) == 48);
+static_assert(sizeof(Memory) == 40 && alignof(Memory) == 8);
+static_assert(offsetof(Memory, buffer) == 0 && offsetof(Memory, ops) == 8);
+static_assert(offsetof(Memory, clean) == 16 && offsetof(Memory, publish) == 24);
+static_assert(offsetof(Memory, admin) == 32);
 static_assert(sizeof(Offer) == 4 && alignof(Offer) == 4);
 
-extern "C" Offer pectin_nvme_offer(const Memory *, uint32_t, uint32_t, uint32_t, uint16_t,
+extern "C" Offer pectin_nvme_offer(Memory *, uint32_t, uint32_t, uint32_t, uint16_t,
                                    uint64_t, uint64_t *) noexcept;
+extern "C" void pectin_nvme_release_hmb(HostBuffer *, const platform::StorageOps *) noexcept;
 
 struct Consumed {
     uint16_t head;

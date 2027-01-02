@@ -3,15 +3,18 @@
 #![allow(unsafe_code, reason = "Darwin IOKit calls and mapped DMA addresses")]
 
 use crate::dma::{Device, Uncached};
-use crate::storage::{Buffers, Storage};
+use crate::storage::Buffers;
+#[cfg(feature = "native")]
+use crate::storage::Storage;
 use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 use core::ptr::NonNull;
 
 type Descriptor = NonNull<c_void>;
+#[cfg(feature = "native")]
 type ScanoutStorage = Storage<Descriptor>;
-type UncachedDmaRegion = Uncached<Descriptor>;
-type DeviceDmaRegion = Device<Descriptor>;
+pub type UncachedDmaRegion = Uncached<Descriptor>;
+pub type DeviceDmaRegion = Device<Descriptor>;
 
 #[repr(C)]
 pub struct Operations {
@@ -25,6 +28,15 @@ pub struct Operations {
     release: unsafe extern "C" fn(*const c_void),
 }
 
+#[cfg(feature = "native")]
+const _: () = {
+    assert!(size_of::<ScanoutStorage>() == 32 && align_of::<ScanoutStorage>() == 8);
+    assert!(
+        offset_of!(ScanoutStorage, descriptor) == 0 && offset_of!(ScanoutStorage, physical) == 8
+    );
+    assert!(offset_of!(ScanoutStorage, pixels) == 16 && offset_of!(ScanoutStorage, size) == 24);
+};
+
 const _: () = {
     assert!(size_of::<UncachedDmaRegion>() == 32 && align_of::<UncachedDmaRegion>() == 8);
     assert!(offset_of!(UncachedDmaRegion, descriptor) == 0);
@@ -35,11 +47,6 @@ const _: () = {
     assert!(size_of::<DeviceDmaRegion>() == 24 && align_of::<DeviceDmaRegion>() == 8);
     assert!(offset_of!(DeviceDmaRegion, descriptor) == 0);
     assert!(offset_of!(DeviceDmaRegion, physical) == 8 && offset_of!(DeviceDmaRegion, size) == 16);
-    assert!(size_of::<ScanoutStorage>() == 32 && align_of::<ScanoutStorage>() == 8);
-    assert!(
-        offset_of!(ScanoutStorage, descriptor) == 0 && offset_of!(ScanoutStorage, physical) == 8
-    );
-    assert!(offset_of!(ScanoutStorage, pixels) == 16 && offset_of!(ScanoutStorage, size) == 24);
     assert!(size_of::<Operations>() == 64 && align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, allocate) == 0 && offset_of!(Operations, prepare) == 8);
     assert!(offset_of!(Operations, segment) == 16 && offset_of!(Operations, mapping) == 24);
@@ -47,7 +54,7 @@ const _: () = {
     assert!(offset_of!(Operations, complete) == 48 && offset_of!(Operations, release) == 56);
 };
 
-// Only the entry points below pair the native callbacks with a storage record.
+// Only this module pairs the native callbacks with a storage record.
 struct Native<'a>(&'a Operations);
 
 impl Buffers for Native<'_> {
@@ -98,6 +105,7 @@ impl Buffers for Native<'_> {
     }
 }
 
+#[cfg(feature = "native")]
 /// # Safety
 /// Lend exclusive initialized storage and synchronous, non-throwing IOKit
 /// operations. A successful mapping must cover the entire allocation.
@@ -112,6 +120,7 @@ pub unsafe extern "C" fn pectin_scanout_allocate(
     storage.allocate(&mut Native(ops), bytes, alignment)
 }
 
+#[cfg(feature = "native")]
 /// # Safety
 /// Stop scanout and lend the sole owner of the prepared descriptor, or empty
 /// storage, with the same synchronous, non-throwing operations used to allocate.
@@ -121,6 +130,7 @@ pub unsafe extern "C" fn pectin_scanout_release(storage: &mut ScanoutStorage, op
     storage.release(&mut Native(ops));
 }
 
+#[cfg(feature = "native")]
 // SAFETY: Some probes precede acquisition of the framebuffer lock. Check a
 // by-value snapshot without borrowing or dereferencing the live descriptor.
 #[unsafe(no_mangle)]
@@ -128,6 +138,7 @@ pub extern "C" fn pectin_scanout_fits(storage: ScanoutStorage, bytes: usize) -> 
     storage.fits(bytes)
 }
 
+#[cfg(feature = "native")]
 /// # Safety
 /// Supply the immutable record and synchronous, non-throwing operations.
 /// Keep any live mapping writable for its recorded capacity without CPU
@@ -142,6 +153,7 @@ pub unsafe extern "C" fn pectin_scanout_clear(
     storage.clear(&mut Native(ops), bytes);
 }
 
+#[cfg(feature = "native")]
 /// # Safety
 /// Lend an exclusive, initialized region with no active transfers and
 /// synchronous non-throwing IOKit operations. A prior descriptor, if any,
@@ -155,9 +167,11 @@ unsafe extern "C" fn pectin_iokit_uncached_alloc(
     bytes: usize,
     alignment: usize,
 ) -> bool {
-    region.allocate(&mut Native(ops), bytes, alignment)
+    // SAFETY: The native owner lends this idle region with its operations.
+    unsafe { ops.allocate_uncached(region, bytes, alignment) }
 }
 
+#[cfg(feature = "native")]
 /// # Safety
 /// Stop all transfers and lend the sole owning or empty region with the
 /// same synchronous operations used at allocation.
@@ -167,33 +181,52 @@ unsafe extern "C" fn pectin_iokit_uncached_release(
     region: &mut UncachedDmaRegion,
     ops: &Operations,
 ) {
-    region.release(&mut Native(ops));
+    // SAFETY: The region is idle and the operations match the allocation.
+    unsafe { ops.release_uncached(region) };
 }
 
-/// # Safety
-/// As for uncached allocation. Supply a non-throwing cache operation that
-/// cleans and invalidates the full mapped range before device ownership.
-// SAFETY: DeviceDmaRegion pairs its local mapping with cpu_cache_clean_inv.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_iokit_device_alloc(
-    region: &mut DeviceDmaRegion,
-    ops: &Operations,
-    bytes: usize,
-    alignment: usize,
-    clean: unsafe extern "C" fn(*mut c_void, usize),
-) -> bool {
-    region.allocate(&mut Native(ops), bytes, alignment, |address, length| {
-        // SAFETY: The prepared mapping spans the zeroed region. No device
-        // has received the physical address yet.
-        unsafe { clean(address as *mut c_void, length) }
-    })
-}
+impl Operations {
+    /// # Safety
+    /// Supply an empty or idle region and synchronous, non-throwing IOKit
+    /// operations. A previous descriptor must belong solely to this region.
+    /// A successful mapping must cover the rounded allocation.
+    pub unsafe fn allocate_uncached(
+        &self,
+        region: &mut UncachedDmaRegion,
+        bytes: usize,
+        alignment: usize,
+    ) -> bool {
+        region.allocate(&mut Native(self), bytes, alignment)
+    }
 
-/// # Safety
-/// Stop device access before lending the sole owning or empty region.
-/// Supply the same synchronous operations used at allocation.
-// SAFETY: The NVMe driver retains the descriptor until host memory retires.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_iokit_device_release(region: &mut DeviceDmaRegion, ops: &Operations) {
-    region.release(&mut Native(ops));
+    /// # Safety
+    /// Stop all transfers and pass the sole owning or empty region to the
+    /// same synchronous operations used at allocation.
+    pub unsafe fn release_uncached(&self, region: &mut UncachedDmaRegion) {
+        region.release(&mut Native(self));
+    }
+
+    /// # Safety
+    /// As for uncached allocation. Supply a non-throwing cache operation that
+    /// cleans and invalidates the full mapped range before device ownership.
+    pub unsafe fn allocate_device(
+        &self,
+        region: &mut DeviceDmaRegion,
+        bytes: usize,
+        alignment: usize,
+        clean: unsafe extern "C" fn(*mut c_void, usize),
+    ) -> bool {
+        region.allocate(&mut Native(self), bytes, alignment, |address, length| {
+            // SAFETY: The prepared mapping spans the zeroed region. No device
+            // has received the physical address yet.
+            unsafe { clean(address as *mut c_void, length) }
+        })
+    }
+
+    /// # Safety
+    /// Stop device access before lending the sole owning or empty region.
+    /// Supply the same synchronous operations used at allocation.
+    pub unsafe fn release_device(&self, region: &mut DeviceDmaRegion) {
+        region.release(&mut Native(self));
+    }
 }

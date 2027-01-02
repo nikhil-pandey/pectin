@@ -2,10 +2,11 @@
 //! Contiguous scanout storage from drivers/display/scanout_storage.hpp at e5c011b2.
 #![forbid(unsafe_code)]
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native"))]
 mod tests;
 
 pub(crate) const MAX_BYTES: usize = 36 * 1024 * 1024;
+#[cfg(feature = "native")]
 const PAGE_MASK: usize = 16384 - 1;
 const IN_OUT: u32 = 3;
 pub(crate) const CONTIGUOUS: u32 = 0x10;
@@ -50,6 +51,7 @@ pub trait Buffers {
 
 // The descriptor owns the CPU mapping. A mode change may blank the same
 // buffer while it is still being scanned, but must stop scanout before release.
+#[cfg(feature = "native")]
 #[repr(C)]
 pub struct Storage<D> {
     pub descriptor: Option<D>,
@@ -58,6 +60,7 @@ pub struct Storage<D> {
     pub size: usize,
 }
 
+#[cfg(feature = "native")]
 impl<D: Copy> Storage<D> {
     const EMPTY: Self = Self {
         descriptor: None,

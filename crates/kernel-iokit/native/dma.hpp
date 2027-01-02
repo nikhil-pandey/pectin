@@ -29,12 +29,8 @@ inline constexpr StorageOps kStorageOps{
 };
 
 struct UncachedDmaRegion;
-struct DeviceDmaRegion;
 extern "C" bool pectin_iokit_uncached_alloc(UncachedDmaRegion *, const StorageOps *, size_t, size_t) noexcept;
 extern "C" void pectin_iokit_uncached_release(UncachedDmaRegion *, const StorageOps *) noexcept;
-extern "C" bool pectin_iokit_device_alloc(DeviceDmaRegion *, const StorageOps *, size_t, size_t,
-                                           decltype(&cpu_cache_clean_inv)) noexcept;
-extern "C" void pectin_iokit_device_release(DeviceDmaRegion *, const StorageOps *) noexcept;
 
 // Descriptor ownership moves explicitly during a display mode change.
 // Callers release the retired region after the hardware stops using it.
@@ -70,11 +66,6 @@ struct DeviceDmaRegion {
     IOBufferMemoryDescriptor *desc{};
     uint64_t phys{};
     size_t size_bytes{};
-
-    void release() noexcept { pectin_iokit_device_release(this, &kStorageOps); }
-    bool alloc(size_t bytes, size_t alignment = 4096) noexcept {
-        return pectin_iokit_device_alloc(this, &kStorageOps, bytes, alignment, cpu_cache_clean_inv);
-    }
 };
 static_assert(sizeof(DeviceDmaRegion) == 24 && alignof(DeviceDmaRegion) == 8);
 static_assert(offsetof(DeviceDmaRegion, desc) == 0 && offsetof(DeviceDmaRegion, phys) == 8);
