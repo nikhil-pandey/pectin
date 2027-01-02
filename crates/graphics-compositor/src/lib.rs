@@ -13,28 +13,23 @@ use pectin_graphics_v3d::compositor as v3d;
 
 #[cfg(native_failure_test)]
 use drawing_ffi::failure_test::now_ns;
-#[cfg(all(not(native_failure_test), not(feature = "comparison")))]
+#[cfg(not(native_failure_test))]
 use v3d::now_ns;
 
 mod batch;
 mod color;
 mod color_ffi;
 mod color_nir;
-#[cfg(feature = "comparison")]
-#[path = "../comparison/mod.rs"]
-mod comparison;
 mod compositor;
 mod damage;
 mod damage_ffi;
 mod display;
-mod display_ffi;
 #[path = "draw_plan_ffi/job.rs"]
 mod draw_job;
 mod draw_plan;
 mod draw_plan_ffi;
 mod drawing;
 mod drawing_ffi;
-#[cfg(not(feature = "comparison"))]
 mod entry_ffi;
 mod flight;
 mod flight_ffi;
@@ -77,7 +72,6 @@ mod validation;
 mod vertex;
 
 /// Direct access for render passes in the shared renderer archive.
-#[cfg(not(feature = "comparison"))]
 pub mod compiler {
     pub use crate::batch::SurfaceRef;
     pub use crate::damage::Damage;

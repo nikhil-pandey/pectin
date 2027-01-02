@@ -73,15 +73,18 @@ IOKIT_SRCS = [
     "src/iokit/sys.rs",
 ]
 
-BACKEND_SRCS = DEVICE_SRCS + [
+COMPUTE_SRCS = [
     "src/compute.rs",
     "src/compute_ffi.rs",
+]
+
+BACKEND_SRCS = DEVICE_SRCS + [
     "src/lib.rs",
     "src/offline.rs",
     "src/offline_ffi.rs",
 ]
 
-V3D_SRCS = BACKEND_SRCS + IOKIT_SRCS + [
+V3D_SRCS = BACKEND_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/compositor.rs",
     "src/compositor/target.rs",
     "src/shader/cache.rs",
@@ -146,19 +149,6 @@ rust_library(
     visibility = ["//crates/graphics-compositor:__pkg__"],
 )
 
-# The retained compositor checks list space and encodes a blur transfer.
-rust_library(
-    name = "comparison_backend",
-    testonly = True,
-    srcs = V3D_SRCS,
-    crate_features = ["compositor-test"],
-    crate_name = "pectin_graphics_v3d",
-    edition = "2024",
-    deps = ["//crates/graphics-layout"],
-    rustc_flags = BACKEND_FLAGS,
-    visibility = ["//crates/graphics-compositor:__pkg__"],
-)
-
 # The failure executable substitutes one offline submission operation.
 rust_library(
     name = "failure_backend",
@@ -208,7 +198,7 @@ rust_library(
     visibility = ["//crates/tools-gpu-test:__pkg__"],
 )
 
-# tests/graphics.sh links the real Mesa adapters for cache, mip and TFU checks.
+# tests/graphics.sh checks the grid and links real Mesa adapters for cache, mip and TFU checks.
 rust_static_library(
     name = "prepared_test",
     testonly = True,
@@ -244,9 +234,12 @@ rust_static_library(
 rust_test(
     name = "device_test",
     size = "small",
-    srcs = BACKEND_SRCS + TEST_COMPILER + [
+    srcs = BACKEND_SRCS + COMPUTE_SRCS + TEST_COMPILER + [
         "src/device_test.rs",
+        "src/device_test/compute.rs",
+        "src/device_test/compute_packets.rs",
         "src/device_test/counters.rs",
+        "src/device_test/texture.rs",
         "src/shader/tests.rs",
     ],
     crate_root = "src/lib.rs",
@@ -287,7 +280,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":backend_test", ":comparison_backend", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
+    targets = [":backend", ":backend_test", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":pipeline_target", ":prepared_test", ":renderer", ":renderer_comparison"],
 )
 
 rustfmt_test(
@@ -303,7 +296,6 @@ test_suite(
         ":iokit_test",
         ":offline_unit",
         ":rustfmt",
-        "//tests/graphics:compute_parity",
         "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
     ],

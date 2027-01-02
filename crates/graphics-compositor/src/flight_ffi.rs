@@ -10,15 +10,10 @@ use crate::picture::Drawn;
 use crate::recording::Recording;
 use crate::recording_ffi;
 use crate::rings::Usage;
-#[cfg(feature = "comparison")]
-use crate::storage::StreamBuffers;
 use crate::storage::{Buffer, Foreign, UploadPool};
 use crate::v3d;
-#[cfg(feature = "comparison")]
-use core::ffi::c_char;
 use core::ffi::{CStr, c_void};
 
-#[cfg(not(feature = "comparison"))]
 // SAFETY: The adapter atomically snapshots the last IOKit diagnostic. A
 // display completion may change that field even while we hold g_lock.
 unsafe extern "C" {
@@ -35,14 +30,7 @@ pub(crate) struct Operations {
     order: *const Native,
     drawn: *mut [Drawn; 256],
     recovery: *mut crate::submission::Recovery,
-    #[cfg(not(feature = "comparison"))]
     client: *const c_void,
-    #[cfg(feature = "comparison")]
-    report: unsafe extern "C" fn(*const c_char, crate::runtime::Failure),
-    #[cfg(feature = "comparison")]
-    describe_wait: unsafe extern "C" fn(i32, *mut c_char, usize),
-    #[cfg(feature = "comparison")]
-    now_ns: unsafe extern "C" fn() -> u64,
 }
 
 // The command list is borrowed only for dependency checks. V3D retains
@@ -70,12 +58,6 @@ impl Device for Backend<'_> {
     }
 
     fn now_ns(&self) -> u64 {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The host clock is valid while running the comparison.
-        unsafe {
-            (self.ops.now_ns)()
-        }
-        #[cfg(not(feature = "comparison"))]
         crate::now_ns()
     }
 
@@ -109,13 +91,6 @@ impl Completions for Locked<'_> {
 
     fn failed(&mut self, index: i32) {
         assert!((0..crate::submission::SLOTS).contains(&index));
-        #[cfg(feature = "comparison")]
-        // SAFETY: The failed slot remains available for diagnostics. Queue
-        // and recording borrows have ended before releasing pending receipts.
-        unsafe {
-            self.0.ops.fail(index, self.0.ops.describe_wait)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The client and failed slot stay live through the snapshot.
         // End the queue borrow before recovery can release pending receipts.
         unsafe {
@@ -127,18 +102,6 @@ impl Completions for Locked<'_> {
 }
 
 impl Operations {
-    #[cfg(feature = "comparison")]
-    /// # Safety
-    /// Hold g_lock with no queue, history or recording loan. The formatter
-    /// writes a NUL-terminated diagnostic and retains no pointer to it.
-    unsafe fn fail<T>(&self, fault: T, describe: unsafe extern "C" fn(T, *mut c_char, usize)) {
-        let mut reason = [0; 96];
-        // SAFETY: Snapshot the kernel error and draw count before recovery.
-        unsafe { describe(fault, reason.as_mut_ptr(), reason.len()) };
-        // SAFETY: The formatter wrote a terminated message into local storage.
-        unsafe { self.recover(CStr::from_ptr(reason.as_ptr())) }
-    }
-
     /// # Safety
     /// Hold g_lock with no queue, history or recording loan. Supply a live
     /// NUL-terminated diagnostic for the duration of this call.
@@ -151,9 +114,6 @@ impl Operations {
         // SAFETY: The mutex remains held. Both loggers synchronously consume
         // the completed message after recovery has released all state borrows.
         unsafe {
-            #[cfg(feature = "comparison")]
-            (self.report)(reason.as_ptr(), failure);
-            #[cfg(not(feature = "comparison"))]
             crate::runtime_ffi::log(failure.report(reason));
         }
     }
@@ -187,39 +147,12 @@ impl Operations {
     }
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked flight.h operations, a slot in 0..NSUB and the
-/// compositor backend that owns any pending sequence in that slot.
-// SAFETY: Unique definition matching flight.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wait_slot(ops: &Operations, client: Client, index: i32) {
-    // SAFETY: The pooled job and blur callers release state before waiting.
-    unsafe { ops.wait_slot(client, index) }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked flight.h operations and the backend that owns all
-/// pending jobs. For tracing, the last-submitted index names the new job.
-// SAFETY: Unique definition matching flight.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wait_all(ops: &Operations, client: Client, traced: bool) {
-    // SAFETY: The caller supplies the locked queue and its live backend.
-    unsafe { ops.wait_all(client, traced) }
-}
-
 const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<Operations>() == 8);
     assert!(offset_of!(Operations, queue) == 0 && offset_of!(Operations, parts) == 8);
     assert!(offset_of!(Operations, now_us) == 16 && offset_of!(Operations, order) == 24);
     assert!(offset_of!(Operations, drawn) == 32 && offset_of!(Operations, recovery) == 40);
-    #[cfg(feature = "comparison")]
-    assert!(offset_of!(Operations, report) == 48 && offset_of!(Operations, describe_wait) == 56);
-    #[cfg(feature = "comparison")]
-    assert!(offset_of!(Operations, now_ns) == 64 && size_of::<Operations>() == 72);
-    #[cfg(not(feature = "comparison"))]
     assert!(offset_of!(Operations, client) == 48 && size_of::<Operations>() == 56);
 };
 
@@ -232,20 +165,11 @@ pub(crate) struct Finish<'a> {
     target: *const Buffer,
     twin: *const u32,
     pub(crate) mix: MappedMixer,
-    #[cfg(feature = "comparison")]
-    trace_picture: unsafe extern "C" fn(bool),
     uploads: *const UploadPool,
-    #[cfg(feature = "comparison")]
-    streams: unsafe extern "C" fn() -> StreamBuffers,
-    #[cfg(not(feature = "comparison"))]
     streams: &'a crate::storage_ffi::StreamStorage,
     pub(crate) job: *mut c_void,
     pub(crate) device: *mut c_void,
     job_failed: *const bool,
-    #[cfg(feature = "comparison")]
-    describe_submission: unsafe extern "C" fn(flight::Fault, *mut c_char, usize),
-    #[cfg(feature = "comparison")]
-    trace: unsafe extern "C" fn(i32, u64, i32, u64, bool),
 }
 
 // Only the encoded list and measurements survive recording destruction.
@@ -272,12 +196,6 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn trace_picture(&self, same: bool) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: No recording or history borrow survives the comparison.
-        unsafe {
-            (self.ops.trace_picture)(same)
-        }
-        #[cfg(not(feature = "comparison"))]
         if v3d::tracing() {
             let batch = self.order.open;
             // SAFETY: The closed batch retains its initialized destination
@@ -301,10 +219,6 @@ impl flight::Commands for Batch<'_> {
     fn encode(&self) -> Option<Encoded> {
         // SAFETY: The closed job remains stationary with its active slot.
         let (render_px, load) = unsafe { v3d::measure_job(self.ops.job) };
-        #[cfg(feature = "comparison")]
-        // SAFETY: The callback reads the current slot before command writes.
-        let streams = unsafe { (self.ops.streams)() };
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: No queue or upload-pool borrow is live at the query.
         let streams = unsafe { self.ops.streams.buffers() };
         // SAFETY: g_lock protects the initialized pool and disjoint state.
@@ -366,12 +280,6 @@ impl flight::Commands for Batch<'_> {
     }
 
     fn failed(&self, fault: flight::Fault) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: Diagnostics and recovery run with no outstanding state loan.
-        unsafe {
-            self.ops.waits.fail(fault, self.ops.describe_submission)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The closed recording still has its initialized destination
         // and draw count. Read the current backend only for an async failure.
         // Synchronous errors use the original IOKit client even if a test
@@ -444,12 +352,6 @@ impl flight::Commands for Batch<'_> {
 
     fn trace(&self, job: &Encoded, slot: i32, elapsed_us: u64, big: bool) {
         assert!((0..crate::submission::SLOTS).contains(&slot));
-        #[cfg(feature = "comparison")]
-        // SAFETY: The locked slot still contains the completed job's fields.
-        unsafe {
-            (self.ops.trace)(slot, elapsed_us, job.load, job.render_px, big)
-        }
-        #[cfg(not(feature = "comparison"))]
         if v3d::tracing() {
             // SAFETY: The traced wait left this slot's fields intact. The
             // locked batch's blur buffer starts empty and snprintf always
@@ -493,21 +395,6 @@ pub(crate) unsafe fn finish(order: &Native, ops: &Finish<'_>, discard: bool, big
     flight::finish(&mut jobs, &Batch { ops, order, client }, closed);
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the same locked recording and storage as finish.
-// SAFETY: The mfws.c fixtures install this operation in the scripted table.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_finish_batch(
-    order: &Native,
-    ops: &Finish<'_>,
-    discard: bool,
-    big: bool,
-) {
-    // SAFETY: The fixture invokes this callback only for a closed job.
-    unsafe { finish(order, ops, discard, big) }
-}
-
 const _: () = {
     use core::mem::offset_of;
     type Ops = Finish<'static>;
@@ -516,16 +403,6 @@ const _: () = {
     assert!(offset_of!(Ops, sources) == 16 && offset_of!(Ops, synced) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, twin) == 40);
     assert!(offset_of!(Ops, mix) == 48);
-    #[cfg(feature = "comparison")]
-    {
-        assert!(offset_of!(Ops, trace_picture) == 56);
-        assert!(offset_of!(Ops, uploads) == 64 && offset_of!(Ops, streams) == 72);
-        assert!(offset_of!(Ops, job) == 80 && offset_of!(Ops, device) == 88);
-        assert!(offset_of!(Ops, job_failed) == 96);
-        assert!(offset_of!(Ops, describe_submission) == 104 && offset_of!(Ops, trace) == 112);
-        assert!(size_of::<Ops>() == 120);
-    }
-    #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, uploads) == 56 && offset_of!(Ops, streams) == 64);
         assert!(offset_of!(Ops, job) == 72 && offset_of!(Ops, device) == 80);

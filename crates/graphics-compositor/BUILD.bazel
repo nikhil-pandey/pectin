@@ -40,7 +40,6 @@ COMPOSITOR_SRCS = DAMAGE_SRCS + STREAM_SRCS + [
     "src/color_nir.rs",
     "src/compositor.rs",
     "src/display.rs",
-    "src/display_ffi.rs",
     "src/draw_plan.rs",
     "src/draw_plan_ffi.rs",
     "src/draw_plan_ffi/job.rs",
@@ -158,14 +157,11 @@ rust_static_library(
 rust_static_library(
     name = "comparison",
     testonly = True,
-    srcs = COMPOSITOR_SRCS + [
-        "comparison/mod.rs",
-        "comparison/stage_ffi.rs",
-    ],
+    srcs = COMPOSITOR_SRCS,
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_compositor_comparison",
     edition = "2024",
-    deps = ["//crates/graphics-v3d:comparison_backend"],
+    deps = ["//crates/graphics-v3d:backend"],
     rustc_flags = COMPOSITOR_FLAGS,
     visibility = ["//tests/graphics:__pkg__"],
 )

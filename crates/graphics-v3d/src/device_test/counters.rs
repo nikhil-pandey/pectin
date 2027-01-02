@@ -171,7 +171,7 @@ fn expected_counters() -> [u8; 632] {
     expected
 }
 
-fn snapshot() -> [u8; 632] {
+pub(super) fn snapshot() -> [u8; 632] {
     // SAFETY: Counters has the checked LP64 layout and explicit byte arrays
     // for all gaps. take_counters copies the entire initialized frame to
     // this exclusive and correctly aligned slot before resetting it.

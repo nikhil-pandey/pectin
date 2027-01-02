@@ -43,6 +43,21 @@ and checks the RGB10A2 clamp mask separately. The disk cache hashes all 296 byte
 The [native checks](../../tests/graphics/device_mesa.c) verify the field offsets against Mesa 26.3.2
 and the [shader adapter](native/mfv3d_shader_abi.c) checks the format IDs against Mesa's generated enums.
 
+## Compute dispatch
+
+The [dispatch workload](src/device_test/compute.rs) follows the
+[original inputs](https://github.com/nikhil-pandey/pectin/blob/820cc334/tests/graphics/compute_parity.c)
+and [CSD reference](https://github.com/nikhil-pandey/pectin/blob/820cc334/tests/graphics/compute_reference.inc).
+Its 651 calls include 638 submissions. It checks both scratch buffers, every uniform page, queue registers,
+buffer order, synchronization masks and byte totals. Dispatches follow the device workload in
+`//crates/graphics-v3d:device_test` because both reset the same process-wide counters.
+
+The [expected texture and sampler records](src/device_test/compute_packets.rs) follow Mesa 26.3.2
+`src/broadcom/cle/v3d_packet.xml` and `src/broadcom/vulkan/v3dvx_device.c`.
+The [native adapter](../../tests/graphics/job_packets.c) checks their layouts and calls the generated
+V3D 7.1 packers. The reference also uses Mesa's workgroup selection and the existing UIF padding query.
+See the [Mesa license](../../third_party/licenses/mesa.txt).
+
 ## Queue ordering
 
 The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_test` ports the

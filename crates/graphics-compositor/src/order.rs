@@ -30,7 +30,6 @@ pub struct State<'a> {
 }
 
 impl Batch {
-    #[cfg(not(feature = "comparison"))]
     pub(crate) fn snapshot(
         state: &State<'_>,
         failed: bool,

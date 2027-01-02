@@ -19,10 +19,6 @@ struct pectin_recording {
    uint64_t *receipts[12];
 };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-void pectin_record_write(struct pectin_recording *, uint32_t handle, uint64_t generation);
-#endif
-
 _Static_assert(PECTIN_UPLOAD_SNAPSHOTS == 32, "recording.rs upload capacity");
 _Static_assert(MF_PART_FAILED == UINT64_MAX && _Alignof(uint64_t) == 8, "AIR receipt");
 _Static_assert(sizeof(struct pectin_recording) == 192 && _Alignof(struct pectin_recording) == 8, "recording");

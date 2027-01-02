@@ -62,7 +62,6 @@ pub enum Wait {
 }
 
 impl Queue {
-    #[cfg(not(feature = "comparison"))]
     pub(crate) fn submission_trace(
         &self,
         slot: usize,
@@ -90,7 +89,6 @@ impl Queue {
         ))
     }
 
-    #[cfg(not(feature = "comparison"))]
     pub(crate) fn wait_error(&self, index: i32, status: u32) -> runtime::report::Report<96> {
         let job = &self.jobs[index as usize];
         runtime::report::job_error("WAIT_SEQNO", status, job.draws, job.width, job.height)

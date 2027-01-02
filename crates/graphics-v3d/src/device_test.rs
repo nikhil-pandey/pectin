@@ -95,6 +95,25 @@ fn gpu() -> Box<Offline> {
     }
 }
 
+impl Offline {
+    pub(crate) fn allocation_state(&self) -> (u32, u32, u32) {
+        let buffers = &self.buffers;
+        (buffers.bo_count, buffers.last_handle, buffers.next_va)
+    }
+
+    pub(crate) fn compute_log(&self) -> &[MaybeUninit<crate::abi::SubmitCsd>] {
+        &self.csd[..self.csd_count as usize]
+    }
+
+    pub(crate) fn take_sync_bytes(&self) -> [u64; 2] {
+        let frame = counters::snapshot();
+        [
+            u64::from_ne_bytes(frame[296..304].try_into().unwrap()),
+            u64::from_ne_bytes(frame[304..312].try_into().unwrap()),
+        ]
+    }
+}
+
 fn probe_worker(ready: &AtomicU32) {
     let mut ops = mf_offline_ops;
     ops.get_param = Some(check_backend);
@@ -239,4 +258,7 @@ fn probes_buffers_counters_and_trace() {
     let now = device::now_ns();
     assert!(before <= now && now <= reference_clock());
     counters::run(&mut gpu);
+    // Run the dispatches in sequence with the frame workload. They both
+    // drain the same process-wide counters after each measurement.
+    crate::compute_ffi::tests::run(&mut self::gpu());
 }

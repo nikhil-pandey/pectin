@@ -8,7 +8,7 @@ use core::ptr::null_mut;
 
 // SAFETY: Only the job and fixed draw comparisons call graphics/v3d/grid.h.
 // Both production encoders use the layout crate directly.
-#[cfg(any(test, feature = "compositor-test"))]
+#[cfg(any(test, feature = "prepared-test"))]
 #[unsafe(no_mangle)]
 extern "C" fn pectin_grid(x: u32, y: u32, budget: u32) -> pectin_graphics_layout::Grid {
     pectin_graphics_layout::Grid::new(x, y, budget)
@@ -75,7 +75,7 @@ unsafe extern "C" fn mf_job_add_bo(job: *mut Job, bo: *mut Buffer) {
 /// # Safety
 /// Lend an initialized job and its two control lists for the call.
 // SAFETY: Unique mfv3d.h entry point, reading only control-list metadata.
-#[cfg(any(test, feature = "compositor-test"))]
+#[cfg(test)]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_job_has_room(job: *const Job, bcl: u32, indirect: u32) -> bool {
     // SAFETY: The job is shared and stable for this query.

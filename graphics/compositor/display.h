@@ -15,41 +15,6 @@ struct pectin_scanout {
 struct pectin_pair { struct pectin_target_key source; struct pectin_scanout scanout; };
 struct pectin_displays { struct pectin_pair pairs[12]; uint32_t next; };
 struct pectin_output { uint32_t handle, draws; bool second, stored, copy; };
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-bool pectin_same_target(struct pectin_target_key, struct pectin_target_key);
-/* Read the full layouts only after accepting the active display fields.
- * The projection runs synchronously under g_lock and cannot access the table. */
-void pectin_attach_scanout(struct pectin_displays *, struct pectin_surface source, struct pectin_surface display,
-                           const struct mfws_surface *src, const struct mfws_surface *bgra,
-                           struct pectin_pair (*layout)(const struct mfws_surface *, const struct mfws_surface *));
-/* Render targets from rv_gpu_describe have initialized layout fields,
- * including zero alpha offset and pitch for a single plane. The original
- * same_surface compared both fields regardless of format. */
-static inline struct pectin_target_key
-target_key(const struct mfws_surface *s)
-{
-   return (struct pectin_target_key){s->handle, s->va, s->bo_offset, s->width, s->height,
-                                 s->pitch, s->fmt, s->alpha_off, s->alpha_pitch};
-}
-
-static inline bool
-same_surface(const struct mfws_surface *a, const struct mfws_surface *b)
-{
-   return pectin_same_target(target_key(a), target_key(b));
-}
-
-static inline struct pectin_scanout
-scanout_storage(const struct mfws_surface *s)
-{
-   return (struct pectin_scanout){target_storage(s), s->bo_offset, s->width, s->height, s->pitch};
-}
-
-static inline struct pectin_pair
-pair_layout(const struct mfws_surface *src, const struct mfws_surface *bgra)
-{
-   return (struct pectin_pair){target_key(src), scanout_storage(bgra)};
-}
-#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)

@@ -20,7 +20,7 @@ struct pectin_flights {
 struct pectin_timing { uint64_t total, submission, wait, batches; };
 
 /* Synchronous operations under g_lock. Rust snapshots the failure before
- * releasing receipts. The comparison supplies its own description callbacks.
+ * releasing receipts.
  * BOs and the IOKit client stay live through completion and any post-sync.
  * No callback retains pointers. */
 struct mf_iokit;
@@ -34,19 +34,8 @@ struct pectin_wait_ops {
    const struct pectin_order *order;
    struct drawn *drawn;
    struct pectin_recovery *recovery;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   void (*report)(const char *, struct pectin_ws_failure);
-   void (*describe_wait)(int index, char *, size_t);
-   uint64_t (*now_ns)(void);
-#else
    const struct mf_iokit *client;
-#endif
 };
-
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-void pectin_wait_slot(const struct pectin_wait_ops *, struct mf_iokit *, int index);
-void pectin_wait_all(const struct pectin_wait_ops *, struct mf_iokit *, bool traced);
-#endif
 
 /* The closed recording retains its clear color until destruction. The
  * history and upload pool are disjoint from it. The mixer reads its
@@ -63,26 +52,12 @@ struct pectin_finish {
    const struct mf_bo *target;
    const uint32_t *twin;
    uint64_t (*mix)(uint64_t, const void *, size_t);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   void (*trace_picture)(bool same);
-#endif
    const struct pectin_upload_pool *uploads;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   struct pectin_stream_buffers (*streams)(void);
-#else
    const struct pectin_stream_storage *streams;
-#endif
    struct mf_job *job;
    struct mf_device *device;
    const bool *job_failed;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   void (*describe_submission)(uint32_t fault, char *, size_t);
-   void (*trace)(int slot, uint64_t elapsed_us, int load, uint64_t render_px, bool big);
-#endif
 };
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-void pectin_finish_batch(const struct pectin_order *, const struct pectin_finish *, bool discard, bool big);
-#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
@@ -117,15 +92,8 @@ CHECK_FIELD(pectin_wait_ops, now_us, 16);
 CHECK_FIELD(pectin_wait_ops, order, 24);
 CHECK_FIELD(pectin_wait_ops, drawn, 32);
 CHECK_FIELD(pectin_wait_ops, recovery, 40);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_FIELD(pectin_wait_ops, report, 48);
-CHECK_FIELD(pectin_wait_ops, describe_wait, 56);
-CHECK_LAYOUT(pectin_wait_ops, 72, 8);
-CHECK_FIELD(pectin_wait_ops, now_ns, 64);
-#else
 CHECK_LAYOUT(pectin_wait_ops, 56, 8);
 CHECK_FIELD(pectin_wait_ops, client, 48);
-#endif
 _Static_assert(MF_PART_DONE == 1, "synchronous receipt");
 CHECK_FIELD(pectin_finish, waits, 0);
 CHECK_FIELD(pectin_finish, client, 8);
@@ -134,24 +102,12 @@ CHECK_FIELD(pectin_finish, synced, 24);
 CHECK_FIELD(pectin_finish, target, 32);
 CHECK_FIELD(pectin_finish, twin, 40);
 CHECK_FIELD(pectin_finish, mix, 48);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_FIELD(pectin_finish, trace_picture, 56);
-CHECK_FIELD(pectin_finish, uploads, 64);
-CHECK_FIELD(pectin_finish, streams, 72);
-CHECK_FIELD(pectin_finish, job, 80);
-CHECK_FIELD(pectin_finish, device, 88);
-CHECK_FIELD(pectin_finish, job_failed, 96);
-CHECK_LAYOUT(pectin_finish, 120, 8);
-CHECK_FIELD(pectin_finish, describe_submission, 104);
-CHECK_FIELD(pectin_finish, trace, 112);
-#else
 CHECK_LAYOUT(pectin_finish, 96, 8);
 CHECK_FIELD(pectin_finish, uploads, 56);
 CHECK_FIELD(pectin_finish, streams, 64);
 CHECK_FIELD(pectin_finish, job, 72);
 CHECK_FIELD(pectin_finish, device, 80);
 CHECK_FIELD(pectin_finish, job_failed, 88);
-#endif
 #undef CHECK_FIELD
 #undef CHECK_LAYOUT
 #endif

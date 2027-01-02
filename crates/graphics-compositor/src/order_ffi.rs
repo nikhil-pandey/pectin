@@ -14,17 +14,12 @@ use crate::order::{self, Jobs, Raster, State};
 use crate::recording::Recording;
 use crate::runtime_ffi::Session;
 use crate::schedule::HeldClear;
-#[cfg(not(feature = "comparison"))]
 use crate::storage::Buffer;
 use access::{Buffers, Incoming};
 use core::ffi::{CStr, c_void};
 
-#[cfg(feature = "comparison")]
-type BatchStorage = Recording;
-
 // The parked batch is a byte copy of the open batch. Its embedded BO
 // addresses still refer to the original. Never borrow this whole record.
-#[cfg(not(feature = "comparison"))]
 #[repr(C)]
 pub(crate) struct BatchStorage {
     pub(crate) record: Recording,
@@ -37,7 +32,6 @@ pub(crate) struct BatchStorage {
     pub(crate) blur: [u8; 80],
 }
 
-#[cfg(not(feature = "comparison"))]
 const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<BatchStorage>() == 8272 && align_of::<BatchStorage>() == 8);
@@ -56,32 +50,10 @@ pub(crate) struct Native {
     cache: *mut bool,
     pub(crate) load: *const u32,
     pub(crate) color: *const [f32; 4],
-    #[cfg(feature = "comparison")]
-    asynchronous: unsafe extern "C" fn() -> bool,
-    #[cfg(feature = "comparison")]
-    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
-    #[cfg(not(feature = "comparison"))]
     switches: *mut crate::runtime::Switches,
-    #[cfg(not(feature = "comparison"))]
     read: Option<unsafe extern "C" fn(*mut u8, usize)>,
-    #[cfg(feature = "comparison")]
-    copy_job: unsafe extern "C" fn(bool),
-    #[cfg(feature = "comparison")]
-    save_clear: unsafe extern "C" fn(),
-    #[cfg(feature = "comparison")]
-    begin_clear: unsafe extern "C" fn() -> bool,
-    #[cfg(not(feature = "comparison"))]
     pool: *const crate::pool_ffi::Operations<'static>,
-    #[cfg(not(feature = "comparison"))]
     pub(crate) finish: *const crate::flight_ffi::Finish<'static>,
-    #[cfg(feature = "comparison")]
-    finish: unsafe extern "C" fn(bool, bool),
-    #[cfg(feature = "comparison")]
-    wait: unsafe extern "C" fn(),
-    #[cfg(feature = "comparison")]
-    clock: unsafe extern "C" fn() -> u64,
-    #[cfg(feature = "comparison")]
-    elapsed: Option<unsafe extern "C" fn(u64)>,
 }
 
 // The function table is immutable. Only state() borrows the globals, so a
@@ -89,7 +61,6 @@ pub(crate) struct Native {
 pub(crate) struct Driver<'a>(&'a Native);
 
 impl Native {
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock. Supply a live target and release any state borrows before
     /// the pool can replay a clear, rotate slots or start a new recording.
@@ -98,7 +69,6 @@ impl Native {
         unsafe { (*self.pool).begin(dst, clear) }
     }
 
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock with the held clear available for a read-only query.
     pub(crate) unsafe fn held_matches(&self, target: &Target) -> bool {
@@ -106,7 +76,6 @@ impl Native {
         unsafe { (*self.held).active && (*self.pool).held_matches(target) }
     }
 
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock and release all queue and recording borrows. The slot must
     /// be valid for the current backend, including after a replacement.
@@ -149,26 +118,12 @@ impl Jobs for Driver<'_> {
     }
 
     fn asynchronous(&self) -> bool {
-        #[cfg(feature = "comparison")]
-        // SAFETY: Synchronous backend query under the caller's lock.
-        unsafe {
-            (self.0.asynchronous)()
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The locked device storage is stationary before and after
         // initialization. Only the built-in IOKit backend provides a client.
-        unsafe {
-            crate::v3d::asynchronous((*self.0.finish).device)
-        }
+        unsafe { crate::v3d::asynchronous((*self.0.finish).device) }
     }
 
     fn off(&self, word: &CStr) -> bool {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The NUL-terminated switch name lives through the query.
-        unsafe {
-            (self.0.off)(word.as_ptr())
-        }
-        #[cfg(not(feature = "comparison"))]
         {
             let Some(read) = self.0.read else {
                 return false;
@@ -184,12 +139,6 @@ impl Jobs for Driver<'_> {
     }
 
     fn copy_job(&mut self, restoring: bool) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The fixture owns the storage copy and transfers its receipts.
-        unsafe {
-            (self.0.copy_job)(restoring)
-        }
-        #[cfg(not(feature = "comparison"))]
         {
             let (from, to) = if restoring {
                 (self.0.parked, self.0.open)
@@ -204,12 +153,6 @@ impl Jobs for Driver<'_> {
     }
 
     fn save_clear(&mut self) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The closed clear still owns its destination for replay.
-        unsafe {
-            (self.0.save_clear)()
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The closed job exclusively owns the saved client descriptor.
         // Copy all bytes into the separate held surface before releasing it.
         unsafe {
@@ -220,12 +163,6 @@ impl Jobs for Driver<'_> {
     }
 
     fn begin_clear(&mut self) -> bool {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted clear survives the displaced submission.
-        unsafe {
-            (self.0.begin_clear)()
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: Replay deactivated the held clear without replacing its
         // surface or color. Copy the color before the pool borrows state.
         unsafe {
@@ -236,25 +173,11 @@ impl Jobs for Driver<'_> {
     }
 
     fn finish(&mut self, discard: bool, used_cache: bool) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The script owns the closed recording during this callback.
-        unsafe {
-            (self.0.finish)(discard, used_cache)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The closed job is consumed once. No state borrow survives.
-        unsafe {
-            crate::flight_ffi::finish(self.0, &*self.0.finish, discard, used_cache)
-        }
+        unsafe { crate::flight_ffi::finish(self.0, &*self.0.finish, discard, used_cache) }
     }
 
     fn wait(&mut self) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The script lends a synchronous drain under the queue lock.
-        unsafe {
-            (self.0.wait)()
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: No state borrow survives this call. The backend remains
         // live across the drain and any associated recovery.
         unsafe {
@@ -264,52 +187,20 @@ impl Jobs for Driver<'_> {
     }
 
     fn clock(&self) -> u64 {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted clock has no access to the borrowed state.
-        unsafe {
-            (self.0.clock)()
-        }
-        #[cfg(not(feature = "comparison"))]
         crate::now_ns()
     }
 
     fn elapsed(&self, ns: u64) {
-        #[cfg(feature = "comparison")]
-        if let Some(elapsed) = self.0.elapsed {
-            // SAFETY: The scripted counter accepts a duration by value.
-            return unsafe { elapsed(ns) };
-        }
         crate::v3d::record_mfws(ns);
     }
 }
 
-#[cfg_attr(feature = "comparison", repr(C))]
 struct View {
     buffers: Buffers,
-    #[cfg(feature = "comparison")]
-    dst: SurfaceRef,
-    #[cfg(feature = "comparison")]
-    reads: *const SurfaceRef,
-    #[cfg(feature = "comparison")]
-    nreads: u32,
-    #[cfg(feature = "comparison")]
-    raster: Raster,
-    #[cfg(feature = "comparison")]
-    rect: *const c_void,
-    #[cfg(not(feature = "comparison"))]
     job: *const c_void,
-    #[cfg(not(feature = "comparison"))]
     failed: bool,
-    #[cfg(not(feature = "comparison"))]
     second_store: bool,
-    #[cfg(not(feature = "comparison"))]
     copy: bool,
-    #[cfg(feature = "comparison")]
-    touches: unsafe extern "C" fn(*const c_void, *const c_void) -> bool,
-    #[cfg(feature = "comparison")]
-    tracing: unsafe extern "C" fn() -> bool,
-    #[cfg(feature = "comparison")]
-    trace: unsafe extern "C" fn(u32, bool, bool, bool),
 }
 
 impl View {
@@ -318,23 +209,10 @@ impl View {
     /// Inline BO addresses are relative to home even when the job is parked.
     /// External BOs and the read list must remain live during these queries.
     unsafe fn passes(&self, target: Raster, incoming: &Incoming<'_>) -> bool {
-        #[cfg(feature = "comparison")]
-        let (touches, job) = (self.touches, self.buffers.batch.cast());
-        #[cfg(not(feature = "comparison"))]
         let (touches, job) = (crate::v3d::job_touches, self.job);
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted diagnostic is a synchronous read-only query.
-        let tracing = unsafe { (self.tracing)() };
-        #[cfg(not(feature = "comparison"))]
         let tracing = crate::v3d::tracing();
         let trace = tracing.then_some(|dst: u32, writes, samples, untouched| {
-            #[cfg(feature = "comparison")]
-            // SAFETY: The trace receives only scalar values.
-            unsafe {
-                (self.trace)(dst, writes, samples, untouched)
-            }
             // Preserve the formatter's second check after testing the read set.
-            #[cfg(not(feature = "comparison"))]
             if crate::v3d::tracing() {
                 let event = crate::runtime::report::Report::<160>::new(format_args!(
                     "B{}/w{}/r{}/a{}",
@@ -355,7 +233,6 @@ impl View {
     }
 }
 
-#[cfg(not(feature = "comparison"))]
 impl Native {
     /// # Safety
     /// Hold g_lock without outstanding job or recording borrows. Finish
@@ -427,7 +304,6 @@ impl Native {
     }
 }
 
-#[cfg(not(feature = "comparison"))]
 /// # Safety
 /// Supply locked order.h storage. The independent caller lends nreads
 /// initialized references through any read query. Null is valid at zero.
@@ -448,72 +324,16 @@ pub(crate) unsafe fn submit_before(
     unsafe { native.switch(None, pixels, incoming) }
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the locked native state and callbacks per order.h. The optional
-/// target key and the selected job view must remain valid through the read
-/// queries, which complete before any transfer or submission.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_switch(
-    native: &Native,
-    dst: Option<&Target>,
-    candidate: Batch,
-    pixels: u64,
-    view: &View,
-) {
-    let incoming = Incoming {
-        dst: view.dst,
-        reads: view.reads,
-        nreads: view.nreads,
-        area: (!view.rect.is_null()).then_some((&view.raster, view.rect)),
-    };
-    order::switch(&mut Driver(native), dst, candidate, pixels, |target| {
-        // SAFETY: The caller supplies the parked job when present, otherwise
-        // the open job. The read queries run before either can be replaced.
-        unsafe { view.passes(target, &incoming) }
-    });
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked native state and synchronous callbacks per order.h.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_submit(native: &Native, mode: u32) -> bool {
-    order::submit(&mut Driver(native), mode)
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the locked native state and synchronous callbacks per order.h.
-// SAFETY: Unique export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_nowait(native: &Native) -> u64 {
-    order::nowait(&mut Driver(native))
-}
-
 /// # Safety
 /// Enter without g_lock. Supply a synchronous, non-reentrant flush operation
-/// and a session with the compositor mutex and clock required by runtime.h.
+/// and a session with the compositor mutex required by runtime.h.
 unsafe fn timed_flush(session: &Session, caller: usize, work: impl FnOnce() -> bool) {
-    // SAFETY: Start before acquiring the mutex to include any contention.
-    let start = unsafe { session.now_ns() };
+    // Start before acquiring the mutex to include any contention.
+    let start = crate::now_ns();
     // SAFETY: The operation returns after releasing all job borrows.
     let had_work = unsafe { session.locked(work) };
-    // SAFETY: The native clock is valid on both sides of the lock.
-    let elapsed = unsafe { session.now_ns() }.wrapping_sub(start);
+    let elapsed = crate::now_ns().wrapping_sub(start);
     crate::v3d::record_flush(caller, elapsed, had_work);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture must satisfy the same lock and storage contract as flush.
-// SAFETY: Unique order.h export for a full flush.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_flush(session: &Session, native: &Native, caller: usize) {
-    // SAFETY: The fixture supplies the original inputs synchronously.
-    unsafe { flush(session, native, caller) }
 }
 
 /// # Safety
@@ -526,23 +346,6 @@ pub(crate) unsafe fn flush(session: &Session, native: &Native, caller: usize) {
             order::submit(&mut Driver(native), order::DRAIN)
         })
     };
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture must satisfy the same lock and storage contract as try_flush_for.
-// SAFETY: Unique order.h export for a selective flush.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_try_flush_for(
-    session: &Session,
-    native: &Native,
-    caller: usize,
-    handles: *const u32,
-    count: u32,
-    diagnostics: bool,
-) -> bool {
-    // SAFETY: The fixture supplies the original inputs synchronously.
-    unsafe { try_flush_for(session, native, caller, handles, count, diagnostics) }
 }
 
 /// # Safety
@@ -582,15 +385,6 @@ unsafe fn flush_for(native: &Native, handles: *const u32, count: u32) -> bool {
     })
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply locked native storage per order.h and a separate target key.
-// SAFETY: Unique scripted export matching order.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_order_take(native: &Native, dst: Target, held_matches: bool) -> bool {
-    order::take(&mut Driver(native), &dst, held_matches)
-}
-
 const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<Native>() == 8);
@@ -598,29 +392,9 @@ const _: () = {
     assert!(offset_of!(Native, queue) == 16 && offset_of!(Native, held) == 24);
     assert!(offset_of!(Native, cache) == 32 && offset_of!(Native, load) == 40);
     assert!(offset_of!(Native, color) == 48);
-    #[cfg(feature = "comparison")]
-    {
-        assert!(offset_of!(Native, copy_job) == 72 && offset_of!(Native, save_clear) == 80);
-        assert!(offset_of!(Native, finish) == 96);
-        assert!(offset_of!(Native, begin_clear) == 88);
-        assert!(offset_of!(Native, asynchronous) == 56 && offset_of!(Native, off) == 64);
-        assert!(offset_of!(Native, wait) == 104 && size_of::<Native>() == 128);
-        assert!(offset_of!(Native, clock) == 112 && offset_of!(Native, elapsed) == 120);
-    }
-    #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Native, pool) == 72 && offset_of!(Native, finish) == 80);
         assert!(offset_of!(Native, switches) == 56 && offset_of!(Native, read) == 64);
         assert!(size_of::<Native>() == 88);
-    }
-    #[cfg(feature = "comparison")]
-    {
-        assert!(align_of::<View>() == 8);
-        assert!(offset_of!(View, buffers) == 0);
-        assert!(offset_of!(View, dst) == 48 && offset_of!(View, reads) == 56);
-        assert!(offset_of!(View, nreads) == 64 && offset_of!(View, raster) == 68);
-        assert!(offset_of!(View, rect) == 96);
-        assert!(offset_of!(View, touches) == 104 && offset_of!(View, tracing) == 112);
-        assert!(offset_of!(View, trace) == 120 && size_of::<View>() == 128);
     }
 };

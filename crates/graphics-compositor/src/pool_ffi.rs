@@ -12,12 +12,8 @@ use crate::pool::{self, Pool, Source};
 use crate::recording::Receipt;
 use crate::runtime;
 use crate::storage::Raster;
-#[cfg(not(feature = "comparison"))]
 use crate::{drawing_ffi::Source as ClientSurface, storage::Buffer};
-#[cfg(feature = "comparison")]
-use core::ffi::c_char;
 use core::ffi::{CStr, c_void};
-#[cfg(not(feature = "comparison"))]
 use core::ptr::from_ref;
 use core::ptr::null;
 
@@ -27,38 +23,16 @@ type Surface = *const c_void;
 pub(crate) struct Operations<'a> {
     pub(crate) order: &'a Native,
     displays: *const Displays,
-    #[cfg(feature = "comparison")]
-    target: unsafe extern "C" fn(Surface) -> Target,
-    #[cfg(feature = "comparison")]
-    source: unsafe extern "C" fn(Surface) -> Source,
-    #[cfg(feature = "comparison")]
-    wait: unsafe extern "C" fn(i32),
-    #[cfg(feature = "comparison")]
-    create: unsafe extern "C" fn(Surface, Raster, Option<&Scanout>, *const f32) -> bool,
-    #[cfg(feature = "comparison")]
-    configure: unsafe extern "C" fn(bool, bool, bool),
-    #[cfg(feature = "comparison")]
-    destroy: unsafe extern "C" fn(*const c_char),
-    #[cfg(feature = "comparison")]
-    attach: unsafe extern "C" fn(*mut c_void, &mut u32) -> bool,
-    #[cfg(not(feature = "comparison"))]
     pub(crate) held: *mut ClientSurface,
-    #[cfg(not(feature = "comparison"))]
     pub(crate) saved: *mut ClientSurface,
-    #[cfg(not(feature = "comparison"))]
     streams: &'a crate::storage_ffi::StreamStorage,
-    #[cfg(not(feature = "comparison"))]
     dst: *mut Buffer,
-    #[cfg(not(feature = "comparison"))]
     twin: *mut Buffer,
-    #[cfg(not(feature = "comparison"))]
     foreign_count: *mut u32,
-    #[cfg(not(feature = "comparison"))]
     blur: *mut u8,
 }
 
 impl Operations<'_> {
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// The saved surface is active and belongs to this locked controller.
     pub(crate) unsafe fn held_matches(&self, target: &Target) -> bool {
@@ -87,25 +61,11 @@ struct Destination<'a> {
 
 impl Pool for Destination<'_> {
     fn target(&self) -> Target {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The caller supplies the script with a live native target.
-        unsafe {
-            (self.ops.target)(self.dst)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The active target's raster layout is initialized.
-        unsafe {
-            ClientSurface::target(self.dst.cast())
-        }
+        unsafe { ClientSurface::target(self.dst.cast()) }
     }
 
     fn source(&self, _target: &Target) -> Source {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The destination is live and the held surface is locked.
-        unsafe {
-            (self.ops.source)(self.dst)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The active destination supplies generation and surface ID.
         // No mutable state borrow survives into the held-clear query.
         unsafe {
@@ -116,34 +76,11 @@ impl Pool for Destination<'_> {
     }
 
     fn wait(&self, slot: i32) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted waiter borrows only the selected slot.
-        unsafe {
-            (self.ops.wait)(slot)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The order controller supplied the current slot. No state
         // borrow survives the sequence wait or cache synchronization.
-        unsafe {
-            self.ops.order.wait_slot(slot)
-        }
+        unsafe { self.ops.order.wait_slot(slot) }
     }
 
-    #[cfg(feature = "comparison")]
-    fn create(
-        &self,
-        _: &Target,
-        raster: Raster,
-        twin: Option<&Scanout>,
-        clear: Option<&[f32; 4]>,
-    ) -> bool {
-        let color = clear.map_or(null(), |rgba| rgba.as_ptr());
-        // SAFETY: The selected pool slot has retired. Native code copies
-        // surface and color data before returning and holds no Rust pointer.
-        unsafe { (self.ops.create)(self.dst, raster, twin, color) }
-    }
-
-    #[cfg(not(feature = "comparison"))]
     fn create(
         &self,
         target: &Target,
@@ -205,12 +142,6 @@ impl Pool for Destination<'_> {
     }
 
     fn configure(&self, paired: bool, bbox: bool, tile_cover: bool) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: A successful create initialized the native recording job.
-        unsafe {
-            (self.ops.configure)(paired, bbox, tile_cover)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The initialized recording and its metadata are exclusive
         // until the order controller marks the recording active.
         unsafe {
@@ -221,12 +152,6 @@ impl Pool for Destination<'_> {
     }
 
     fn destroy(&self, fault: Option<&CStr>) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted callback consumes the optional diagnostic.
-        unsafe {
-            (self.ops.destroy)(fault.map_or(null(), CStr::as_ptr))
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The failed recording is exclusive. Slot storage remains
         // owned by the pool. No state borrow survives into failure recovery.
         unsafe {
@@ -237,76 +162,6 @@ impl Pool for Destination<'_> {
             }
         }
     }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Hold g_lock and supply pool.h operations and a live destination with its
-/// active target fields initialized. A nonnull clear must point to four
-/// initialized floats, possibly in the order controller's held clear.
-// SAFETY: Unique definition matching pool.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_begin_pooled(
-    ops: &Operations<'_>,
-    dst: Surface,
-    clear: *const [f32; 4],
-) -> bool {
-    let color = if clear.is_null() {
-        None
-    } else {
-        // SAFETY: Copy before borrowing state. During replay this can be
-        // the same color storage the order driver is about to borrow.
-        Some(unsafe { clear.read() })
-    };
-    // SAFETY: The script grants locked access under the pool.h contract.
-    unsafe { ops.begin(dst, color) }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The native comparison supplies live, disjoint descriptors, an exclusive
-/// job and idle pool, and retains both targets' BOs through completion.
-// SAFETY: This workload excludes the separate V3D job comparison.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_begin_pooled_mrt(
-    device: *mut c_void,
-    job: *mut c_void,
-    pool: *mut c_void,
-    color: *const crate::v3d::Surface,
-    second: *const crate::v3d::Surface,
-    load: u32,
-    clear: *const [f32; 4],
-) -> bool {
-    // SAFETY: The fixture grants the native mfv3d.h borrows unchanged.
-    unsafe { crate::v3d::begin_pooled(device, job, pool, color, second, load, clear) }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply distinct, exclusive jobs and retain both sets of buffers and
-/// command lists through completion, as required by mfv3d.h.
-// SAFETY: The retained native attach_part uses the shared backend, which
-// excludes the separate V3D job comparison's definition of this symbol.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_job_call(job: *mut c_void, part: *mut c_void) -> bool {
-    // SAFETY: The comparison owns the jobs and their synchronization flags.
-    unsafe { crate::v3d::attach_job(job, part) }.is_some()
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture must satisfy the same lock and storage contract as join_part.
-// SAFETY: Unique definition matching pool.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_join_part(
-    ops: &Operations<'_>,
-    initialized: bool,
-    dst: Surface,
-    part: *mut c_void,
-    receipt: Option<Receipt>,
-) -> bool {
-    // SAFETY: The fixture supplies the original inputs synchronously.
-    unsafe { join_part(ops, initialized, dst, part, receipt) }
 }
 
 /// # Safety
@@ -327,29 +182,10 @@ pub(crate) unsafe fn join_part(
     // SAFETY: The pairing table remains read-only through any new pass.
     let displays = unsafe { &*ops.displays };
     pool::join(&mut jobs, &pool, displays, initialized, receipt, || {
-        #[cfg(feature = "comparison")]
-        {
-            let mut draws = 0;
-            // SAFETY: The script reports draws only after accepting the part.
-            unsafe { (ops.attach)(part, &mut draws) }.then_some(draws)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: Both jobs are live and exclusive. The caller retains the
         // part and all its command and BO storage through completion.
-        unsafe {
-            crate::v3d::attach_job((*ops.order.finish).job, part)
-        }
+        unsafe { crate::v3d::attach_job((*ops.order.finish).job, part) }
     })
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture must satisfy the same lock and storage contract as submit_others.
-// SAFETY: Unique definition matching pool.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_submit_others(ops: &Operations<'_>, dst: Surface) {
-    // SAFETY: The fixture supplies the original inputs synchronously.
-    unsafe { submit_others(ops, dst) }
 }
 
 /// # Safety
@@ -358,16 +194,6 @@ pub(crate) unsafe fn submit_others(ops: &Operations<'_>, dst: Surface) {
     // SAFETY: The caller grants order.h access between native callbacks.
     let mut jobs = unsafe { ops.order.driver() };
     pool::submit_others(&mut jobs, &Destination { ops, dst });
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The fixture must satisfy the same lock and storage contract as end_encoding.
-// SAFETY: Unique definition matching pool.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_end_encoding(order: &Native) -> bool {
-    // SAFETY: The fixture supplies the original inputs synchronously.
-    unsafe { end_encoding(order) }
 }
 
 /// # Safety
@@ -383,14 +209,6 @@ const _: () = {
     type Ops = Operations<'static>;
     assert!(align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, order) == 0 && offset_of!(Ops, displays) == 8);
-    #[cfg(feature = "comparison")]
-    {
-        assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, source) == 24);
-        assert!(offset_of!(Ops, wait) == 32 && offset_of!(Ops, create) == 40);
-        assert!(offset_of!(Ops, configure) == 48 && offset_of!(Ops, destroy) == 56);
-        assert!(offset_of!(Ops, attach) == 64 && size_of::<Ops>() == 72);
-    }
-    #[cfg(not(feature = "comparison"))]
     {
         assert!(offset_of!(Ops, held) == 16 && offset_of!(Ops, saved) == 24);
         assert!(offset_of!(Ops, streams) == 32 && offset_of!(Ops, dst) == 40);

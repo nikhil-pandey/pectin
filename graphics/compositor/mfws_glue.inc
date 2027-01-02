@@ -5,14 +5,14 @@
  *
  * rv_gpu_try() takes a draw _rvDraw has fully decoded (vertices in window
  * pixels, fragment kind / QuartzCore stage, textures, blend, clip) and queues it
- * on the V3D through mfws (graphics/compositor/mfws.c). Anything it cannot
+ * on the V3D through the Rust compositor. Anything it cannot
  * reproduce exactly goes back to the CPU rasteriser, after pending GPU work has
  * landed, so draw order is kept. The CPU implementation (rv_raster_tri,
  * rv_qc_input, rv_blend) is the spec; tests/graphics/test_mfws.c checks the
  * GPU against a float port of it on the Pi.
  *
  * Off switch: PECTIN_WS_GPU=0. Several failed or timed-out GPU jobs in a row
- * pause the GPU path (mfws.c go_dead).
+ * pause the GPU path until the compositor retries.
  *
  * Statistics: every few seconds of drawing, /private/tmp/mfws.log gets the
  * GPU/CPU split (draws and pixels) and the CPU fallback reasons by pixels. */
@@ -49,7 +49,7 @@ void mfws_log(const char *fmt, ...);
 
 /* Describe a stand-in texture for mfws; 0 if the GPU cannot use it as is.
  * For source textures (!isDst), buffer-backed BOs bind zero-copy via bo_offset
- * and CPU-only textures pass cpu != NULL for staging upload in mfws.c. */
+ * and CPU-only textures pass cpu != NULL for staging by the compositor. */
 static int rv_gpu_describe(struct mfws_surface *s, PectinV3DTexture *t, int isDst, uint32_t *why) {
     memset(s, 0, sizeof(*s));
     if (!t || !t->_contents) { if (why) *why = 1u; return 0; }

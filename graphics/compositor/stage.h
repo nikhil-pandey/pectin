@@ -34,50 +34,6 @@ _Static_assert(offsetof(struct pectin_raster, x1) == 56, "raster.x1");
 _Static_assert(offsetof(struct pectin_raster, y1) == 60, "raster.y1");
 _Static_assert(offsetof(struct pectin_raster, ntri) == 64, "raster.ntri");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-struct pectin_raster_fields {
-   int format, blend;
-   struct pectin_blend_state state;
-   uint8_t mask;
-   int clip[4];
-   uint32_t target[2], vertices;
-   bool strip;
-};
-_Static_assert(sizeof(struct pectin_raster_fields) == 48 && _Alignof(struct pectin_raster_fields) == 4,
-               "raster fields");
-#define CHECK_RASTER(field, offset) _Static_assert(offsetof(struct pectin_raster_fields, field) == offset, #field)
-CHECK_RASTER(format, 0);
-CHECK_RASTER(blend, 4);
-CHECK_RASTER(state, 8);
-CHECK_RASTER(mask, 14);
-CHECK_RASTER(clip, 16);
-CHECK_RASTER(target, 32);
-CHECK_RASTER(vertices, 40);
-CHECK_RASTER(strip, 44);
-#undef CHECK_RASTER
-
-static inline struct pectin_raster_fields
-raster_fields(const struct mfws_draw *d)
-{
-   struct pectin_blend_state state = {0};
-   if (d->blend == MFWS_BLEND_STATE)
-      for (int i = 0; i < 6; ++i)
-         state.bytes[i] = d->blend_state[i];
-   return (struct pectin_raster_fields){
-      d->dst.fmt, d->blend, state, d->write_mask, {d->clip_x0, d->clip_y0, d->clip_x1, d->clip_y1},
-      {d->dst.width, d->dst.height}, d->count, d->strip,
-   };
-}
-
-struct pectin_raster pectin_raster_plan(struct pectin_raster_fields, uint32_t triangle_limit);
-
-static inline struct pectin_raster
-raster_plan(const struct mfws_draw *d, uint32_t triangle_limit)
-{
-   return pectin_raster_plan(raster_fields(d), triangle_limit);
-}
-#endif
-
 /* Normalised draw: the stage model */
 struct stage_draw {
    int op, in[2];

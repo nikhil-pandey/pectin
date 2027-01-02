@@ -69,7 +69,7 @@ pub(super) unsafe fn same_rows(
     height: u32,
 ) -> bool {
     rows(stride, pitch, bytes, height).all(|(d, s, n)| {
-        // SAFETY: mfws.c owns the snapshot and holds the current source for this comparison.
+        // SAFETY: The renderer holds the snapshot and current source under g_lock.
         n == 0 || unsafe { memcmp(packed.add(d).cast(), source.add(s).cast(), n) == 0 }
     })
 }

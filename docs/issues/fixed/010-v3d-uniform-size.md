@@ -20,4 +20,4 @@ Confirm rejection before allocation and unchanged job descriptions for valid inp
 ## Code and checks
 
 - [`compute.rs`](../../../crates/graphics-v3d/src/compute.rs)
-- [`compute_parity.c`](../../../tests/graphics/compute_parity.c)
+- [Rust compute workload](../../../crates/graphics-v3d/src/device_test/compute.rs)

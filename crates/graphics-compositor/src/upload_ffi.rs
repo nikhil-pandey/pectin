@@ -94,28 +94,3 @@ pub(crate) unsafe fn copy_upload(
         crate::v3d::cache_sync(client, (*bo).handle, (*bo).size)
     }
 }
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Keep both validated client planes and the matched snapshot live under g_lock.
-// SAFETY: Unique storage.h export for the mfws.c comparison.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_same_upload(binding: Binding, source: Upload) -> bool {
-    // SAFETY: The native adapter retains the snapshot and current client.
-    unsafe { same_upload(binding, source) }
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the idle mapped staging range and validated sources as for copy_upload.
-// SAFETY: Unique storage.h export for the mfws.c comparison.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_copy_upload(
-    binding: Binding,
-    source: Upload,
-    cache: bool,
-    client: *mut c_void,
-) -> bool {
-    // SAFETY: The fixture supplies the owning client for a cached IOKit BO.
-    unsafe { copy_upload(binding, source, cache, client) }
-}

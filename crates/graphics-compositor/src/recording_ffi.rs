@@ -10,20 +10,9 @@ use crate::order_ffi::Native;
 use crate::picture::Drawn;
 use crate::receipt_ffi::deliver;
 use crate::recording;
-#[cfg(feature = "comparison")]
-use crate::recording::Recording;
 use crate::runtime::Failure;
 use crate::storage::Foreign;
 use crate::submission::Recovery;
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the current recording exclusively under the compositor lock.
-// SAFETY: Unique definition matching recording.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_record_write(state: &mut Recording, handle: u32, generation: u64) {
-    state.wrote(handle, generation);
-}
 
 /// # Safety
 /// Supply the order.h controller under g_lock after a successful submit.
@@ -43,21 +32,6 @@ pub(crate) unsafe fn publish_recording(
         // SAFETY: Each shared pass keeps its receipt live until this release.
         unsafe { deliver(address, receipt) }
     });
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Hold g_lock, lend the order.h state, recovery and history disjointly,
-/// and retain all pending AIR receipts until their final release stores.
-// SAFETY: Unique runtime.h definition. MF_PART_FAILED is UINT64_MAX.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_ws_failed_job(
-    order: &Native,
-    history: &mut [Drawn; 256],
-    recovery: &mut Recovery,
-) -> Failure {
-    // SAFETY: The native draw and pool failures release their storage loans.
-    unsafe { failed_job(order, history, recovery) }
 }
 
 /// # Safety

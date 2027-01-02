@@ -4,7 +4,6 @@ use crate::compositor::{BGRA8, X420, XR10_2P, YCC_2P};
 use crate::drawing::Stages;
 use crate::stage::{self, BLUR, COPY_CLAMP, CS_BLUR, CS_CAP_DS, HDR_BACKDROP_QUARTER};
 use crate::validation::Surface;
-#[cfg(not(feature = "comparison"))]
 use crate::{
     compositor::Image,
     drawing::{Fields, Texture},
@@ -72,7 +71,6 @@ impl ClientDraw {
         }
     }
 
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Supply a live client draw and one of its active texture slots.
     pub(super) unsafe fn texture(draw: Draw, slot: usize) -> *const Source {
@@ -133,7 +131,6 @@ impl Source {
     }
 }
 
-#[cfg(not(feature = "comparison"))]
 impl Source {
     /// # Safety
     /// Supply a CPU-backed image of the resolved format. Only two-plane

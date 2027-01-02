@@ -5,11 +5,7 @@
 )]
 
 use crate::geometry::{self, MAX_TRIANGLES, Point, Rect, Vertex};
-#[cfg(not(feature = "comparison"))]
 use crate::{batch::SurfaceRef, drawing_ffi::inputs::Inputs, order::Raster};
-#[cfg(feature = "comparison")]
-use core::mem::MaybeUninit;
-
 // SAFETY: math.h functions on both targets, defined for every float input.
 unsafe extern "C" {
     pub(super) safe fn floorf(x: f32) -> f32;
@@ -38,52 +34,24 @@ pub(crate) fn scale_and_add(coordinate: f32, scale: f32, offset: f32) -> f32 {
     coordinate * scale + offset
 }
 
-// Unoptimized C fixtures can round differently from the Metal build.
-// Production has only one variant and carries no callback.
+// The workload also checks the separate multiply and add of an unoptimized build.
 #[derive(Clone, Copy)]
 pub(crate) enum Transform {
-    #[cfg(not(feature = "comparison"))]
     Metal,
     #[cfg(test)]
     Separate,
-    #[cfg(feature = "comparison")]
-    Reference(extern "C" fn(f32, f32, f32) -> f32),
 }
 
 impl Transform {
     pub(crate) fn apply(self, point: f32, scale: f32, offset: f32) -> f32 {
         match self {
-            #[cfg(not(feature = "comparison"))]
             Self::Metal => scale_and_add(point, scale, offset),
             #[cfg(test)]
             Self::Separate => point * scale + offset,
-            #[cfg(feature = "comparison")]
-            Self::Reference(callback) => callback(point, scale, offset),
         }
     }
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Both fields must come from a live draw. A nonzero handle requires an
-/// initialized mip mix. A mix that is not positive also requires a count.
-// SAFETY: Unique definition matching geometry.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_tracks_read(
-    handle: u32,
-    next_mix: &MaybeUninit<f32>,
-    count: &MaybeUninit<u32>,
-) -> bool {
-    geometry::tracks_read(
-        handle,
-        // SAFETY: Only read the mix for a texture with a handle.
-        || unsafe { next_mix.assume_init() },
-        // SAFETY: Only a base-level read requests the vertex count.
-        || unsafe { count.assume_init() },
-    )
-}
-
-#[cfg(not(feature = "comparison"))]
 impl Inputs {
     /// # Safety
     /// Lend a live draw with initialized identities through the last
@@ -174,44 +142,6 @@ struct Footprint {
     normalized: bool,
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply count stable vertices and optionally count validity bytes. All
-/// selected UV pairs and taps offset pairs must be initialized. The output
-/// must be writable, disjoint and aligned. The optional callback is pure.
-// SAFETY: Unique geometry.h export.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_footprint(
-    vertices: *const Vertex,
-    valid: *const u8,
-    count: u32,
-    offsets: *const Point,
-    taps: u32,
-    width: u32,
-    height: u32,
-    normalized: bool,
-    pad: Option<extern "C" fn(f32, f32, f32) -> f32>,
-    output: *mut Rect,
-) -> bool {
-    let input = Footprint {
-        vertices,
-        valid,
-        count,
-        offsets,
-        taps,
-        width,
-        height,
-        normalized,
-    };
-    // SAFETY: The caller supplies stable geometry through this operation.
-    let Some(rect) = (unsafe { input.measure(pad.map(Transform::Reference)) }) else {
-        return false;
-    };
-    // SAFETY: The caller provides one independent output rectangle.
-    unsafe { output.write(rect) };
-    true
-}
-
 impl Footprint {
     /// # Safety
     /// Supply count stable vertices, optional validity bytes, initialized
@@ -274,36 +204,7 @@ const _: () = {
     assert!(offset_of!(CoverageInputs, strip) == 32 && MAX_TRIANGLES == 512);
 };
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply enough stable vertices and optional validity bytes for the strip
-/// or list. All referenced positions must be initialized for valid triangles.
-/// The two arrays must be initialized, exclusive and separate from inputs.
-// SAFETY: Unique geometry.h export. A negative count requests the original whole-draw coverage.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cover(
-    vertices: *const Vertex,
-    valid: *const u8,
-    strip: bool,
-    count: u32,
-    opaque: bool,
-    clip: Rect,
-    touch: *mut [Rect; MAX_TRIANGLES],
-    full: *mut [Rect; MAX_TRIANGLES / 2],
-) -> Coverage {
-    let inputs = CoverageInputs {
-        vertices,
-        valid,
-        touch,
-        full,
-        strip,
-    };
-    // SAFETY: The comparison supplies exclusive arrays for this draw.
-    unsafe { inputs.measure(count, opaque, clip) }
-}
-
 impl CoverageInputs {
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// The validated draw owns count vertices and optional validity bytes.
     /// The active slot reserves three output vertices per source triangle
@@ -335,7 +236,6 @@ impl CoverageInputs {
         }
     }
 
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Supply the exclusive job immediately after encoding these triangles.
     /// Hold g_lock across measurement and the V3D coverage update, retaining
@@ -408,43 +308,6 @@ struct VertexList {
     strip: bool,
 }
 
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The draw owns count vertices and optional validity bytes. Only valid
-/// vertices need initialized positions. The output is separate, writable
-/// storage for three vertices per source triangle. The clip is exclusive.
-/// The native comparison transform is pure.
-// SAFETY: Unique geometry.h export. Called after the vertex ring capacity check.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_vertices(
-    vertices: *const Vertex,
-    valid: *const u8,
-    count: u32,
-    strip: bool,
-    width: u32,
-    height: u32,
-    transform: extern "C" fn(f32, f32, f32) -> f32,
-    output: *mut Vertex,
-    clip: *mut Rect,
-) -> u32 {
-    let input = VertexList {
-        vertices,
-        valid,
-        count,
-        strip,
-    };
-    // SAFETY: The comparison lends the same disjoint input and output ranges.
-    unsafe {
-        emit(
-            input,
-            [width, height],
-            Transform::Reference(transform),
-            output,
-            clip,
-        )
-    }
-}
-
 /// # Safety
 /// Supply count live vertices and optional validity bytes. Only valid
 /// positions are read. The output has three slots per triangle, disjoint
@@ -502,32 +365,4 @@ unsafe fn emit(
     // SAFETY: The clip remains exclusively borrowed through return.
     unsafe { clip.write(rect) };
     written as u32
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// The synchronous, locked switch reader accepts a static C string.
-// SAFETY: Unique geometry.h export with a checked by-value source.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_blur_source(
-    source: geometry::BlurSource,
-    off: unsafe extern "C" fn(*const core::ffi::c_char) -> bool,
-) -> bool {
-    // SAFETY: The literal is NUL-terminated and valid throughout the call.
-    source.eligible(|name| unsafe { off(name.as_ptr()) })
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Exclusively lend the initialized crop. Supply a synchronous RGBA16F
-/// size query which cannot access the crop, reenter or unwind.
-// SAFETY: Unique definition matching geometry.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_measure_blur(
-    out: &mut geometry::Crop,
-    bounds: Rect,
-    size: unsafe extern "C" fn(u32, u32) -> u32,
-) -> bool {
-    // SAFETY: The caller's query accepts the clipped footprint dimensions.
-    out.measure(bounds, |w, h| unsafe { size(w, h) })
 }

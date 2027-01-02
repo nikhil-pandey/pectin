@@ -4,7 +4,6 @@
 #[cfg(test)]
 pub(crate) mod tests;
 
-#[cfg(not(feature = "comparison"))]
 pub(crate) mod report;
 
 use crate::flight::Timing;
@@ -31,12 +30,7 @@ pub fn dead() -> bool {
 }
 
 // A test backend bypasses PECTIN_WS_GPU from the start of device setup.
-#[cfg(any(
-    test,
-    feature = "standalone",
-    feature = "comparison",
-    feature = "compiler-test"
-))]
+#[cfg(any(test, feature = "standalone", feature = "compiler-test"))]
 pub fn force_backend() {
     ENVIRONMENT.store(1, Relaxed);
 }

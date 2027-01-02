@@ -7,6 +7,10 @@ use super::pack::Commands;
 use super::{Surface, UIF_NO_XOR, UIF_XOR, uif_pad};
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(native_device_test)]
+#[path = "../device_test/texture.rs"]
+mod fixture;
+
 #[repr(C)]
 #[derive(Default)]
 pub(crate) struct TextureBinding {

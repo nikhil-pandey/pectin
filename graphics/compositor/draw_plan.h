@@ -29,14 +29,7 @@ struct pectin_draw_job {
    struct mf_bo *const *buffers;
    const uint32_t *count, *foreign;
    const bool *second_store, *copy;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   struct pectin_stream_buffers (*streams)(void);
-#else
    const struct pectin_stream_storage *streams;
-#endif
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   bool (*has_room)(const struct mf_job *, uint32_t bcl_bytes, uint32_t indirect_bytes);
-#endif
 };
 struct pectin_draw_bindings {
    const struct mf_render_pipeline *pipeline;
@@ -56,23 +49,6 @@ struct pectin_pixels {
    const void *vertices, *params, *packed[2];
    struct pectin_sample sources[2];
 };
-
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-int pectin_blur_reach(const float *offsets, uint32_t taps, uint32_t width, uint32_t height);
-void pectin_draw_record(struct mf_draw *, const struct pectin_draw_bindings *, const struct pectin_raster *);
-uint64_t pectin_hash_draw(uint64_t initial, const struct pectin_draw_plan *, const struct mf_draw *,
-                          const struct pectin_raster *, const struct pectin_pixels *,
-                          uint64_t (*mix)(uint64_t, const void *, size_t));
-
-static inline void
-draw_record(struct mf_draw *out, struct pectin_draw_bindings bindings, const struct pectin_raster *raster)
-{
-   /* The Rust writer fills the prefix ending at write_disable. The remaining
-    * fields stay zero for the V3D encoder's legacy 2D path. */
-   memset(out, 0, sizeof(*out));
-   pectin_draw_record(out, &bindings, raster);
-}
-#endif
 
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
@@ -106,12 +82,7 @@ CHECK_FIELD(pectin_draw_job, foreign, 24);
 CHECK_FIELD(pectin_draw_job, second_store, 32);
 CHECK_FIELD(pectin_draw_job, copy, 40);
 CHECK_FIELD(pectin_draw_job, streams, 48);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_LAYOUT(pectin_draw_job, 64, 8);
-CHECK_FIELD(pectin_draw_job, has_room, 56);
-#else
 CHECK_LAYOUT(pectin_draw_job, 56, 8);
-#endif
 CHECK_LAYOUT(pectin_draw_bindings, 96, 8);
 CHECK_FIELD(pectin_draw_bindings, pipeline, 0);
 CHECK_FIELD(pectin_draw_bindings, vertex, 8);

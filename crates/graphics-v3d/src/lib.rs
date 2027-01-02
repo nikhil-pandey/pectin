@@ -52,7 +52,9 @@ pub mod compiler {
 }
 #[cfg(not(test))]
 pub mod compositor;
+#[cfg(any(not(test), native_device_test))]
 mod compute;
+#[cfg(any(not(test), native_device_test))]
 mod compute_ffi;
 mod device;
 mod device_ffi;

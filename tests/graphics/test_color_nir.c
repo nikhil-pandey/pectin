@@ -1,8 +1,65 @@
 /* Compare the compositor's shader builders before NIR optimization. */
-#include "mfws.c"
+#include "mfws.h"
+#include "mfv3d.h"
+#include "params.h"
+
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "compiler/nir/nir.h"
+#include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
 #include "util/ralloc.h"
+
+/* Shader construction from graphics/compositor/mfws.c at 4ccae234. These
+ * Mesa builders need only the device options and the program table. */
+static struct mf_device g_dev;
+static uint32_t g_cprogs[31];
+#define KEY_ONEPASS (1ull << 60)
+#include "color_nir.h"
+
+int mfws_cprog_ok(uint32_t program);
+nir_def *pectin_color_opcodes(struct pectin_color_builder, nir_def *rgb, uint32_t program, uint32_t block);
+nir_def *pectin_color_program(struct pectin_color_builder, nir_def *rgba, uint32_t program, uint32_t block,
+                              bool premultiplied, bool clamp);
+nir_def *pectin_color_vcm(struct pectin_color_builder, uint32_t offset, nir_def *rgba, nir_def *scale, bool clamp);
+nir_def *pectin_color_texfn(struct pectin_color_builder, unsigned tf, nir_def *rgba, nir_def *t, nir_def *other);
+nir_def *pectin_color_round(struct pectin_color_builder, nir_def *rgba);
+nir_def *pectin_color_blend(struct pectin_color_builder, unsigned sb, nir_def *src, nir_def *dst, bool raw);
+
+nir_def *pectin_texture_fetch(struct pectin_color_builder, unsigned slot, int format, nir_def *x, nir_def *y,
+                              nir_def *w, nir_def *h, nir_def *pitch, bool zero);
+nir_def *pectin_texture_bilinear(struct pectin_color_builder, unsigned slot, int format, nir_def *s, nir_def *t,
+                                 nir_def *w, nir_def *h, nir_def *pitch);
+nir_def *pectin_texture_sample(struct pectin_color_builder, unsigned slot, int format, nir_def *uv, bool linear,
+                               bool ycc_texels, bool next);
+nir_def *pectin_texture_blur(struct pectin_color_builder, nir_def *uv);
+nir_def *pectin_texture_dst(struct pectin_color_builder, bool xr, bool f16, bool xr2p, bool xr1p, bool raw);
+nir_def *pectin_texture_box(struct pectin_color_builder, nir_def *u, nir_def *v, nir_def *radius);
+
+void pectin_build_vertex(struct pectin_color_builder);
+void pectin_build_fragment(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
+nir_def *pectin_fragment_stages(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1,
+                                nir_def *color, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *alpha, nir_def *dst);
+
+static inline nir_shader *
+build_vs(void)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_VERTEX, mf_nir_options(&g_dev), "mfws_vs");
+   pectin_build_vertex(color_builder(&b));
+   return b.shader;
+}
+
+static inline nir_shader *
+build_fs(uint64_t key)
+{
+   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, mf_nir_options(&g_dev), "mfws_fs");
+   pectin_build_fragment(color_builder(&b), key, g_cprogs);
+   return b.shader;
+}
 
 #include "shader_reference.inc"
 

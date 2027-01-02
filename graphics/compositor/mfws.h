@@ -126,11 +126,6 @@ static inline int mfws_fmt_is_ycc(int fmt)
 {
    return fmt == MFWS_FMT_YCC422 || fmt == MFWS_FMT_YCC422_YF || mfws_fmt_ycc_planes(fmt);
 }
-/* formats with a second plane (struct mfws_surface alpha_off / alpha_pitch / alpha_cpu) */
-static inline int mfws_fmt_has_plane1(int fmt)
-{
-   return fmt == MFWS_FMT_XR10_2P || mfws_fmt_ycc_planes(fmt);
-}
 /* struct mfws_surface.ycc for an 8-bit Y'CbCr texture.
  * raw: the Metal 4:2:2 formats GBGR422 / BGRG422 (no conversion: R = Cr, G = Y', B = Cb).
  * Else the conversion Apple GPUs apply to the YCBCR8 formats: luma/chroma coefficients kr, kb
@@ -254,9 +249,6 @@ static inline void mfws_display_colors(struct mfws_surface *tex, float white, co
    tex->cprog = pectin_ws_display_colors(white, tint, params);
    tex->cparams = params;
 }
-/* Can mfws run this colour program? The opcodes that read curves or cubes from textures are not done. */
-int mfws_cprog_ok(uint32_t prog);
-
 /* Would a stage input read texture s? */
 static inline int mfws_in_textured(int in)
 {

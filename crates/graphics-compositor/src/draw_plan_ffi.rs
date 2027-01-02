@@ -6,8 +6,6 @@
 )]
 
 use crate::draw_job::ActiveJob;
-#[cfg(feature = "comparison")]
-use crate::draw_plan;
 use crate::draw_plan::{Bindings, Pixels, Plan, Record, Room, Sample};
 use crate::stage::Raster;
 use crate::storage::{Handle, StreamBuffers};
@@ -19,12 +17,7 @@ use core::mem::MaybeUninit;
 #[repr(C)]
 pub(crate) struct DrawJob {
     pub(crate) active: ActiveJob,
-    #[cfg(feature = "comparison")]
-    pub(crate) streams: unsafe extern "C" fn() -> StreamBuffers,
-    #[cfg(not(feature = "comparison"))]
     streams: *const crate::storage_ffi::StreamStorage,
-    #[cfg(feature = "comparison")]
-    has_room: unsafe extern "C" fn(*const c_void, u32, u32) -> bool,
 }
 
 impl DrawJob {
@@ -32,19 +25,10 @@ impl DrawJob {
     /// Supply the current initialized recording slot under g_lock.
     /// Release all queue and upload-pool borrows before the query.
     pub(crate) unsafe fn streams(&self) -> StreamBuffers {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The scripted job lends the three handles synchronously.
-        unsafe {
-            (self.streams)()
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: The immutable table belongs to the locked active job.
-        unsafe {
-            (*self.streams).buffers()
-        }
+        unsafe { (*self.streams).buffers() }
     }
 
-    #[cfg(not(feature = "comparison"))]
     /// # Safety
     /// Hold g_lock with no outstanding state loans. Lend this controller's
     /// exclusive recording and admitted bindings, retaining all shader and
@@ -84,9 +68,6 @@ impl DrawJob {
         room: Room,
         check: impl FnOnce(&Room, &[Handle]) -> T,
     ) -> T {
-        #[cfg(feature = "comparison")]
-        let has_room = self.has_room;
-        #[cfg(not(feature = "comparison"))]
         let has_room = crate::v3d::has_room;
         // SAFETY: The same locked job supplies both the streams and command
         // lists. Both queries are synchronous and run only for an active job.
@@ -106,43 +87,8 @@ const _: () = {
     assert!(align_of::<DrawJob>() == 8);
     assert!(offset_of!(DrawJob, active) == 0);
     assert!(offset_of!(DrawJob, streams) == 48);
-    #[cfg(feature = "comparison")]
-    assert!(size_of::<DrawJob>() == 64 && offset_of!(DrawJob, has_room) == 56);
-    #[cfg(not(feature = "comparison"))]
     assert!(size_of::<DrawJob>() == 56);
 };
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Lend the zeroed mf_draw exclusively and supply disjoint initialized
-/// bindings. A null raster selects the full-screen presentation copy. Keep
-/// the native objects named in the record alive for the V3D encoder.
-// SAFETY: draw_plan.h checks the complete prefix through write_disable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_draw_record(
-    out: &mut Record,
-    bindings: &Bindings,
-    raster: Option<&Raster>,
-) {
-    out.write(bindings, raster);
-}
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the first validated blur draw's initialized tap pairs.
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_blur_reach(
-    offsets: *const [f32; 2],
-    taps: u32,
-    width: u32,
-    height: u32,
-) -> i32 {
-    // SAFETY: stage validation limits blur_taps to 1..=8. Unwritten trailing
-    // entries of the fixed client array are outside this slice.
-    let offsets = unsafe { core::slice::from_raw_parts(offsets, taps.min(8) as usize) };
-    draw_plan::blur_reach(offsets, width, height)
-}
 
 // Uploaded texels, unused vertex attributes and program tails can be
 // unwritten. Keep their native byte reads behind this single callback.
@@ -156,7 +102,6 @@ pub(crate) struct NativePixels {
     sources: [Sample; 2],
 }
 
-#[cfg(not(feature = "comparison"))]
 impl NativePixels {
     /// # Safety
     /// Lend the emitted ranges and their live bindings for this draw.
@@ -194,23 +139,6 @@ const _: () = {
     assert!(offset_of!(NativePixels, vertices) == 0 && offset_of!(NativePixels, params) == 8);
     assert!(offset_of!(NativePixels, packed) == 16 && offset_of!(NativePixels, sources) == 32);
 };
-
-#[cfg(feature = "comparison")]
-/// # Safety
-/// Supply the same stable mapped ranges and synchronous mixer as hash_draw.
-// SAFETY: Unique definition matching draw_plan.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_hash_draw(
-    initial: u64,
-    plan: &Plan,
-    record: &Record,
-    raster: &Raster,
-    source: &NativePixels,
-    mix: MappedMixer,
-) -> u64 {
-    // SAFETY: The comparison lends the completed draw and mapped rows.
-    unsafe { hash_draw(initial, plan, record, raster, source, mix) }
-}
 
 /// # Safety
 /// Lend a completed record, its plans and the corresponding stable mapped

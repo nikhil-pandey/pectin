@@ -1,8 +1,15 @@
 /* Private Mesa adapter for the Rust compositor shaders. Included after
- * g_dev, draw_params and ubo_load. Supply the inline functions here so the
+ * g_dev and draw_params. Supply the inline functions here so the
  * standalone compositor archive has no link-time dependency on Mesa. */
 #ifndef PECTIN_COLOR_NIR_H
 #define PECTIN_COLOR_NIR_H
+
+static nir_def *
+ubo_load(nir_builder *b, unsigned ncomp, unsigned index, nir_def *off)
+{
+   return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, (int)index), off, .align_mul = 4, .align_offset = 0,
+                       .range_base = 0, .range = ~0u);
+}
 
 static nir_def *
 color_param(nir_builder *b, unsigned n, unsigned offset)
@@ -379,26 +386,8 @@ begin_color_shader(void *storage, bool fragment, nir_shader **root)
    return color_builder(b);
 }
 
-nir_def *pectin_color_opcodes(struct pectin_color_builder, nir_def *rgb, uint32_t program, uint32_t block);
-nir_def *pectin_color_program(struct pectin_color_builder, nir_def *rgba, uint32_t program, uint32_t block,
-                              bool premultiplied, bool clamp);
-nir_def *pectin_color_vcm(struct pectin_color_builder, uint32_t offset, nir_def *rgba, nir_def *scale, bool clamp);
-nir_def *pectin_color_texfn(struct pectin_color_builder, unsigned tf, nir_def *rgba, nir_def *t, nir_def *other);
-nir_def *pectin_color_round(struct pectin_color_builder, nir_def *rgba);
-nir_def *pectin_color_blend(struct pectin_color_builder, unsigned sb, nir_def *src, nir_def *dst, bool raw);
-
 _Static_assert(sizeof(struct tex_params) == 32 && offsetof(struct tex_params, w) == 16, "texture parameters");
 _Static_assert(sizeof(struct level_params) == 16, "mip parameters");
-nir_def *pectin_texture_fetch(struct pectin_color_builder, unsigned slot, int format, nir_def *x, nir_def *y,
-                              nir_def *w, nir_def *h, nir_def *pitch, bool zero);
-nir_def *pectin_texture_bilinear(struct pectin_color_builder, unsigned slot, int format, nir_def *s, nir_def *t,
-                                 nir_def *w, nir_def *h, nir_def *pitch);
-nir_def *pectin_texture_sample(struct pectin_color_builder, unsigned slot, int format, nir_def *uv, bool linear,
-                               bool ycc_texels, bool next);
-nir_def *pectin_texture_blur(struct pectin_color_builder, nir_def *uv);
-nir_def *pectin_texture_dst(struct pectin_color_builder, bool xr, bool f16, bool xr2p, bool xr1p, bool raw);
-nir_def *pectin_texture_box(struct pectin_color_builder, nir_def *u, nir_def *v, nir_def *radius);
-
 _Static_assert(sizeof(((struct draw_params *)0)->st[0]) == 48 && POFF(tex) == 0, "stage parameters");
 _Static_assert(MFWS_IN_TEX == 0 && MFWS_IN_XRG == 1 && MFWS_IN_AAAA == 2 && MFWS_IN_RRRR == 3 &&
                MFWS_IN_RRRG == 4 && MFWS_IN_BLK == 5 && MFWS_IN_WHT == 6 && MFWS_IN_ZERO == 7 &&
@@ -415,10 +404,4 @@ _Static_assert(MFWS_OP_COLOR == 0 && MFWS_OP_IMG == 1 && MFWS_OP_MUA == 2 && MFW
 _Static_assert(MFWS_OP_GLASS == 7 && MFWS_OP_BLUR == 14 && MFWS_OP_VBLUR == 15 && MFWS_OP_COPY_CLAMP == 19 &&
                MFWS_OP_GLASS_TEX == 20 && MFWS_OP_CS_CAP_DS == 21 && MFWS_OP_CS_BLUR == 22 &&
                MFWS_OP_HDR_BACKDROP_QUARTER == 23 && MFWS_OP_COUNT == 24, "fragment effects");
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-void pectin_build_vertex(struct pectin_color_builder);
-void pectin_build_fragment(struct pectin_color_builder, uint64_t key, const uint32_t programs[31]);
-#endif
-nir_def *pectin_fragment_stages(struct pectin_color_builder, uint64_t key, uint32_t program0, uint32_t program1,
-                                nir_def *color, nir_def *uv0, nir_def *uv1, nir_def *one, nir_def *alpha, nir_def *dst);
 #endif

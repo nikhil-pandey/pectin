@@ -1,6 +1,6 @@
 /* Native storage and platform calls for the Rust compositor. Adapted from
- * graphics/compositor/mfws.c at b2f5a42. The original remains the scripted
- * comparison entry point. All pointers in pectin_ws_context are stationary. */
+ * graphics/compositor/mfws.c at b2f5a42. All pointers in pectin_ws_context
+ * are stationary. */
 #include "mfws.h"
 #include "batch.h"
 #include "params.h"
@@ -175,13 +175,6 @@ static struct pectin_switches g_switches;
 static const struct pectin_order g_order;
 
 /* ---- shaders ---------------------------------------------------------------- */
-
-static nir_def *
-ubo_load(nir_builder *b, unsigned ncomp, unsigned index, nir_def *off)
-{
-   return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, (int)index), off, .align_mul = 4, .align_offset = 0,
-                       .range_base = 0, .range = ~0u);
-}
 
 static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 

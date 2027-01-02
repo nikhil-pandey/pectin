@@ -99,8 +99,7 @@ The [draw and surface layouts](src/drawing_ffi/descriptor.rs) match the checks i
 active fields through raw pointers because clients may leave unused fields uninitialized. Rust
 [resolves the texture slots](src/stage.rs) before reading the blend mode,
 [validates the destination](src/validation.rs), then reads the full target key. The Rust encoder
-keeps the normalized stages through recording. Only the comparison archive uses a native draw frame and
-exports the individual decisions.
+keeps the normalized stages through recording.
 
 Texture validation reads mip layout only for a GPU buffer with a positive mix. A CPU image supplies integer
 addresses for snapshot identity and the original pointers for pixel comparisons and uploads. The snapshot
@@ -172,11 +171,8 @@ inline BO wrappers, configures both render targets and attaches AIR passes throu
 descriptor and retains the BO address. A parked job must move back before it can use those addresses again.
 
 [Scanout](src/scanout_ffi.rs) reads the active output flags after restoring any parked job. It uses the same
-BGRA wrapper for a second target, an additional store or a standalone copy. Only the V3D job parity and
-compositor comparison builds expose `mf_job_begin_pooled_mrt`,
-`mf_job_copy`, `mf_job_copy_only` and `mf_job_call`. The compiler and compositor share the Rust
-[TFU encoder](../graphics-layout/src/transfer.rs). The compositor comparison backend also exposes
-`mf_tfu_raster_to_uif` to the retained native blur fixture.
+BGRA wrapper for a second target, an additional store or a standalone copy. The compiler and compositor
+share the Rust [TFU encoder](../graphics-layout/src/transfer.rs).
 
 The [encoder](src/drawing_ffi/render.rs) writes vertices and parameters to the slot selected after binding.
 An empty or fully clipped draw stops before Rust reads the parameter fields. The encoder borrows partially
@@ -208,11 +204,9 @@ times the full or selective flush from before lock acquisition through unlock. T
 diagnostic runs under a separate lock before timing begins. When selected, it still calls the ordinary
 native flush entry so the profiler attributes the wait to the same caller.
 
-Run `bazel test --config=ci //crates/graphics-compositor:tests` for the Rust and native host checks. The
-`testonly` target `//crates/graphics-compositor:comparison` enables the `comparison` feature for standalone C
-workloads that inspect intermediate results. Compile those callers with `PECTIN_COMPOSITOR_COMPARISON` so the
-operation tables include the scripted clocks, job capacity and allocator callbacks. Both variants check their
-native and Rust layouts. The native shader comparison still includes `mfws.c`.
+Run `bazel test --config=ci //crates/graphics-compositor:tests` for the portable workloads and native stream
+checks. The [graphics runner](../../tests/graphics.sh) links the shader, failure and end-to-end workloads
+against the local Mesa build.
 
 Run `bazel test //crates/graphics-compositor:unit` for the portable Rust workloads. Alongside scanout damage,
 they check [picture history](src/picture/tests.rs) across colliding handles, [ring reservations](src/rings/tests.rs)
@@ -279,13 +273,11 @@ scripted clock and command-list failures.
 
 ## Comparison sources
 
-The production library, shared-job and failure workloads compile [`compositor_abi.c`](native/compositor_abi.c).
-The [shader fixture](../../tests/graphics/test_color_nir.c) still includes the original
-[`mfws.c`](../../graphics/compositor/mfws.c) with `PECTIN_COMPOSITOR_COMPARISON`.
-The Metal freshness check and installer source key follow the production adapter.
+The production library, shared-job and failure workloads use the same native storage and operation tables in
+[`compositor_abi.c`](native/compositor_abi.c). The [shader fixture](../../tests/graphics/test_color_nir.c)
+includes the [Mesa builder adapter](../../graphics/compositor/color_nir.h) directly. It compares serialized
+NIR before optimization against the [independent builders](../../tests/graphics/shader_reference.inc).
+The test-only `//crates/graphics-compositor:comparison` archive adds the shader operations and color-program
+validator. The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
-The native raster callback lives in [comparison/stage_ffi.rs](comparison/stage_ffi.rs). In files shared
-with production, the comparison entries are feature gated.
-
-The remaining native comparisons cover the fixtures listed above. Device waits, scanout and rendering
-still need final Pi verification before hardware-dependent retirement.
+Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.

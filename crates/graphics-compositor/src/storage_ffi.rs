@@ -5,21 +5,14 @@
     reason = "Borrow native buffer wrappers and export the storage ABI"
 )]
 
-#[cfg(feature = "comparison")]
-use crate::storage::Client;
-#[cfg(not(feature = "comparison"))]
 use crate::storage::StreamBuffers;
 use crate::storage::{Buffer, Handle, Storage, UploadPool, UploadSlot};
-#[cfg(not(feature = "comparison"))]
 use crate::{runtime::report::Report, runtime_ffi::log};
 use core::ffi::CStr;
-#[cfg(feature = "comparison")]
-use core::ffi::c_char;
 use core::ptr::NonNull;
 
 // Native sub_slot owns its pool and mapped buffers through GPU completion.
 // The first member has the exact layout of V3D's private mf_job_pool.
-#[cfg(not(feature = "comparison"))]
 #[repr(C)]
 pub(crate) struct SubmissionSlot {
     pub(crate) pool: crate::v3d::PoolStorage,
@@ -28,7 +21,6 @@ pub(crate) struct SubmissionSlot {
     pub(crate) params: Handle,
 }
 
-#[cfg(not(feature = "comparison"))]
 const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<SubmissionSlot>() == 80 && align_of::<SubmissionSlot>() == 8);
@@ -38,7 +30,6 @@ const _: () = {
 
 /// Stable native addresses. The active slot may change across a wait,
 /// replay or submission. Each consumer selects it again at the point of use.
-#[cfg(not(feature = "comparison"))]
 #[repr(C)]
 pub(crate) struct StreamStorage {
     current: *const i32,
@@ -46,7 +37,6 @@ pub(crate) struct StreamStorage {
     compact: *mut Handle,
 }
 
-#[cfg(not(feature = "comparison"))]
 const _: () = {
     use core::mem::offset_of;
     assert!(size_of::<StreamStorage>() == 24 && align_of::<StreamStorage>() == 8);
@@ -54,7 +44,6 @@ const _: () = {
     assert!(offset_of!(StreamStorage, compact) == 16);
 };
 
-#[cfg(not(feature = "comparison"))]
 impl StreamStorage {
     /// # Safety
     /// Supply a live slot index under g_lock. The submission slots and
@@ -92,7 +81,6 @@ impl StreamStorage {
     }
 }
 
-#[cfg(not(feature = "comparison"))]
 /// # Safety
 /// Supply an admitted mapped stream or packed upload with a validated
 /// offset. The caller keeps the BO and mapping live through its last
@@ -106,31 +94,14 @@ pub(crate) unsafe fn mapped(buffer: Handle, offset: u32) -> *mut u8 {
     unsafe { base.cast::<u8>().as_ptr().add(offset as usize) }
 }
 
-#[cfg(feature = "comparison")]
-// SAFETY: Unique by-value export matching storage.h and the mfv3d.h BO layout.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_wrap_target(client: Client, twin: bool) -> Buffer {
-    client.target(twin)
-}
-
 #[repr(C)]
 pub(crate) struct UploadOps {
-    #[cfg(not(feature = "comparison"))]
     pub(crate) device: *mut core::ffi::c_void,
-    #[cfg(feature = "comparison")]
-    create: unsafe extern "C" fn(u32, *const c_char, *const c_char, bool) -> Handle,
-    #[cfg(feature = "comparison")]
-    destroy: unsafe extern "C" fn(NonNull<Buffer>),
 }
 
 const _: () = {
     use core::mem::offset_of;
     assert!(align_of::<UploadOps>() == 8);
-    #[cfg(feature = "comparison")]
-    assert!(size_of::<UploadOps>() == 16);
-    #[cfg(feature = "comparison")]
-    assert!(offset_of!(UploadOps, create) == 0 && offset_of!(UploadOps, destroy) == 8);
-    #[cfg(not(feature = "comparison"))]
     assert!(offset_of!(UploadOps, device) == 0 && size_of::<UploadOps>() == 8);
 };
 
@@ -139,12 +110,6 @@ impl UploadOps {
     /// Keep the locked device live and retain the new upload BO through
     /// retirement. The diagnostic callback may not reenter this pool.
     unsafe fn allocate(&self, bytes: u32, name: &CStr, label: &CStr, cache: bool) -> Handle {
-        #[cfg(feature = "comparison")]
-        // SAFETY: The script borrows the static names during allocation.
-        unsafe {
-            (self.create)(bytes, name.as_ptr(), label.as_ptr(), cache)
-        }
-        #[cfg(not(feature = "comparison"))]
         {
             let failed = || {
                 let label = label.to_str().expect("internal ASCII upload label");
@@ -184,16 +149,8 @@ impl UploadOps {
     /// # Safety
     /// Return an idle, exclusively owned BO to the matching allocator.
     unsafe fn release(&self, old: NonNull<Buffer>) {
-        #[cfg(feature = "comparison")]
-        // SAFETY: This script owns the previous cache allocation.
-        unsafe {
-            (self.destroy)(old)
-        }
-        #[cfg(not(feature = "comparison"))]
         // SAFETY: No reader can access a retired cache BO.
-        unsafe {
-            crate::v3d::destroy_buffer(self.device, old.as_ptr().cast())
-        }
+        unsafe { crate::v3d::destroy_buffer(self.device, old.as_ptr().cast()) }
     }
 
     /// # Safety

@@ -29,47 +29,26 @@ struct pectin_texture_ops {
    const struct pectin_history *synced;
    struct pectin_snapshot *uploads, *cache;
    struct pectin_upload_pool *pool;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   struct pectin_texture_fields (*fields)(const void *, uint32_t slot, int format);
-   struct pectin_client_texture (*texture)(const void *, uint32_t slot);
-   bool (*matches)(const void *, uint32_t slot, int format, struct pectin_binding);
-#endif
    const struct pectin_upload_ops *allocator;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   bool (*copy)(const void *, uint32_t slot, int format, struct pectin_binding, bool cache);
-   bool (*held_matches)(const void *);
-   bool (*begin)(const void *);
-   void (*wait)(int slot);
-#endif
 };
 struct blur_region { uint32_t x, y, w, h, size; };
 struct pectin_blur_copy { uint32_t offset; bool ready, allocate; };
 
-/* Enter unlocked. The draw stays live until submission returns. Only the
- * comparison copies its normalized stages into a separate native frame.
+/* Enter unlocked. The draw stays live until submission returns.
  * No callback retains a borrowed pointer. */
 struct pectin_draw_ops {
    const struct pectin_setup *setup;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   struct pectin_target_key (*prepare)(void *frame, const struct stage_draw *);
-#endif
    const struct pectin_render_ops *render;
    void (*log)(uint32_t number, const char *reason, const struct mfws_draw *);
    const struct pectin_session *session;
 };
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-/* A standalone draw lends an exclusive sequence output. Ordinary draws pass NULL. */
-int pectin_submit_draw(const struct pectin_draw_ops *, uint32_t conn, const struct mfws_draw *,
-                       void *frame, uint64_t *sequence);
-#endif
-
 _Static_assert(MFWS_OPEN == -1, "open drawing status");
 #define CHECK_LAYOUT(type, size, alignment) \
    _Static_assert(sizeof(struct type) == size && _Alignof(struct type) == alignment, #type)
 #define CHECK_FIELD(type, field, offset) _Static_assert(offsetof(struct type, field) == offset, #type "." #field)
-/* Rust reads selected fields only. Both the original public descriptor and
- * the fixture's draw must match the records in drawing_ffi/client.rs. */
+/* Rust reads selected fields only. The public descriptors must match
+ * the records in drawing_ffi/descriptor.rs. */
 CHECK_LAYOUT(mfws_surface, 184, 8);
 CHECK_FIELD(mfws_surface, handle, 0);
 CHECK_FIELD(mfws_surface, surface_id, 4);
@@ -149,18 +128,10 @@ CHECK_FIELD(mfws_draw, strip, 1340);
 _Static_assert(MFWS_OP_COLOR == 0 && MFWS_BLEND_NONE == 0 && MFWS_BLEND_STATE == 2 && MF_LOAD_CLEAR == 2,
                "draw and clear state");
 CHECK_FIELD(pectin_draw_ops, setup, 0);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_LAYOUT(pectin_draw_ops, 40, 8);
-CHECK_FIELD(pectin_draw_ops, prepare, 8);
-CHECK_FIELD(pectin_draw_ops, render, 16);
-CHECK_FIELD(pectin_draw_ops, log, 24);
-CHECK_FIELD(pectin_draw_ops, session, 32);
-#else
 CHECK_LAYOUT(pectin_draw_ops, 32, 8);
 CHECK_FIELD(pectin_draw_ops, render, 8);
 CHECK_FIELD(pectin_draw_ops, log, 16);
 CHECK_FIELD(pectin_draw_ops, session, 24);
-#endif
 CHECK_LAYOUT(pectin_texture_fields, 136, 8);
 CHECK_FIELD(pectin_texture_fields, surface, 0);
 CHECK_FIELD(pectin_texture_fields, source, 88);
@@ -186,20 +157,8 @@ CHECK_FIELD(pectin_texture_ops, synced, 16);
 CHECK_FIELD(pectin_texture_ops, uploads, 24);
 CHECK_FIELD(pectin_texture_ops, cache, 32);
 CHECK_FIELD(pectin_texture_ops, pool, 40);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_FIELD(pectin_texture_ops, fields, 48);
-CHECK_FIELD(pectin_texture_ops, texture, 56);
-CHECK_FIELD(pectin_texture_ops, allocator, 72);
-CHECK_FIELD(pectin_texture_ops, matches, 64);
-CHECK_FIELD(pectin_texture_ops, copy, 80);
-CHECK_FIELD(pectin_texture_ops, held_matches, 88);
-CHECK_FIELD(pectin_texture_ops, begin, 96);
-CHECK_LAYOUT(pectin_texture_ops, 112, 8);
-CHECK_FIELD(pectin_texture_ops, wait, 104);
-#else
 CHECK_LAYOUT(pectin_texture_ops, 56, 8);
 CHECK_FIELD(pectin_texture_ops, allocator, 48);
-#endif
 CHECK_LAYOUT(pectin_blur_copy, 8, 4);
 CHECK_FIELD(pectin_blur_copy, offset, 0);
 CHECK_FIELD(pectin_blur_copy, ready, 4);

@@ -36,40 +36,6 @@ _Static_assert(offsetof(struct pectin_surface, next_height) == 76, "surface.next
 _Static_assert(offsetof(struct pectin_surface, next_pitch) == 80, "surface.next_pitch");
 _Static_assert(offsetof(struct pectin_surface, next_offset) == 84, "surface.next_offset");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-static inline struct pectin_surface
-surface_fields(const struct mfws_surface *s, int fmt)
-{
-   struct pectin_surface value = {
-      .handle = s->handle, .va = s->handle ? s->va : 0, .offset = s->handle ? s->bo_offset : 0,
-      .width = s->width, .height = s->height, .pitch = s->pitch, .len = s->len,
-      .fmt = fmt,
-   };
-   if (fmt == MFWS_FMT_XR10_2P || mfws_fmt_ycc_planes(fmt)) {
-      value.alpha_pitch = s->alpha_pitch;
-      if (s->handle)
-         value.alpha_offset = s->alpha_off;
-      else
-         value.alpha_cpu = s->alpha_cpu != NULL;
-      if (mfws_fmt_ycc_planes(fmt)) {
-         value.chroma_width = s->c_width;
-         value.chroma_height = s->c_height;
-      }
-   }
-   value.cpu = !s->handle && s->cpu;
-   value.mip = s->next_mix > 0.0f;
-   if (s->handle && value.mip) {
-      value.normalized = !!s->normalized;
-      value.linear = !!s->linear;
-      value.next_width = s->next_width;
-      value.next_height = s->next_height;
-      value.next_pitch = s->next_pitch;
-      value.next_offset = s->next_offset;
-   }
-   return value;
-}
-#endif
-
 struct pectin_color { float rgba[4]; };
 struct pectin_clear { struct pectin_color color; uint32_t action; };
 struct pectin_quad { struct mfws_vertex vertices[6]; };
@@ -83,33 +49,4 @@ _Static_assert(sizeof(struct pectin_quad) == 240 && _Alignof(struct pectin_quad)
                offsetof(struct mfws_vertex, r) == 24 && offsetof(struct mfws_vertex, g) == 28 &&
                offsetof(struct mfws_vertex, b) == 32 && offsetof(struct mfws_vertex, a) == 36, "full quad");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-static inline struct pectin_surface
-display_fields(const struct mfws_surface *s)
-{
-   return (struct pectin_surface){.handle = s->handle, .width = s->width, .height = s->height, .fmt = s->fmt};
-}
-
-static inline struct pectin_surface
-display_storage(const struct mfws_surface *s)
-{
-   struct pectin_surface result = display_fields(s);
-   if (s->handle) {
-      result.offset = s->bo_offset;
-      result.pitch = s->pitch;
-      result.len = s->len;
-      result.bpp = s->bpp;
-   }
-   return result;
-}
-
-static inline struct pectin_surface
-clear_fields(const struct mfws_surface *s)
-{
-   struct pectin_surface dst = display_storage(s);
-   if (s->handle)
-      dst.va = s->va;
-   return dst;
-}
-#endif
 #endif

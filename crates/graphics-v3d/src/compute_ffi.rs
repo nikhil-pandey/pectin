@@ -17,6 +17,10 @@ use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 
+#[cfg(native_device_test)]
+#[path = "device_test/compute.rs"]
+pub(crate) mod tests;
+
 #[repr(C)]
 pub struct Dispatch {
     pipeline: *const ComputePipeline,
@@ -428,7 +432,7 @@ unsafe fn run(dev: *mut Device, raw: *const Dispatch) -> Result<(), Error> {
 /// mappings alive through GPU completion. Serialize compute dispatch, scratch
 /// reuse and device destruction as graphics/compiler/mfcs.c does.
 // SAFETY: Unique mfv3d.h entry point for V3D 7.1 CSD jobs.
-#[cfg(any(test, not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(all(not(test), any(not(feature = "hosted"), feature = "compiler-test")))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_compute_run(dev: *mut Device, dispatch: *const Dispatch) -> bool {
     // SAFETY: Forward exactly the caller's lifetime and ownership contract.

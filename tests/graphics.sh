@@ -44,11 +44,11 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 # recording ownership, queue completion, scanout and recovery.
 bazel-bin/crates/graphics-compositor/unit
 # The fixed renderer and its native workload use the same Metal archive
-# for both grid variants. Only the V3D comparison backend exports pectin_grid.
+# for both grid variants. The prepared V3D archive supplies the Rust grid.
 metal_comparison=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
     -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
-    "${metal_comparison[@]}" bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+    "${metal_comparison[@]}" bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a \
     -o draw_grid_rust
 ./draw_grid_rust
 bazel-bin/crates/graphics-compiler/texture_access
@@ -114,12 +114,11 @@ xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-r
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./compositor_failures
 
-xcrun clang $CFLAGS -DPECTIN_COMPOSITOR_COMPARISON -Wl,-dead_strip \
+xcrun clang $CFLAGS -Wl,-dead_strip \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
     "$root/tests/graphics/test_color_nir.c" -o color_nir \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
-    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
-    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+    "$out/obj/mfv3d_shader_abi.o" "$out/lib/libpectin_mesa.a" "${libs[@]}"
 ./color_nir
 
 # Compare serialized NIR before optimization can erase differences.

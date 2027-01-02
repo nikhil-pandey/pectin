@@ -16,9 +16,6 @@ _Static_assert(sizeof(struct pectin_pipeline_slot) == 16 && _Alignof(struct pect
 
 struct pectin_pipelines;
 struct mf_render_pipeline;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-const struct mf_render_pipeline *pectin_pipeline_lookup(const struct pectin_pipelines *, uint64_t key);
-#endif
 
 /* The cache owns one native output per metadata slot under g_lock.
  * begin initializes a builder in Rust's stack slot. Each shader root
@@ -34,21 +31,13 @@ struct pectin_pipelines {
    struct mf_render_pipeline *pipelines;
    struct pectin_color_builder (*begin)(void *storage, bool fragment, struct nir_shader **root);
    uint64_t (*now_us)(void);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   void (*report)(uint64_t key, bool ok, uint64_t elapsed_us, uint32_t instructions);
-#endif
 };
 _Static_assert(_Alignof(struct pectin_pipelines) == 8 &&
                offsetof(struct pectin_pipelines, programs) == 0 && offsetof(struct pectin_pipelines, slots) == 8 &&
                offsetof(struct pectin_pipelines, device) == 16 && offsetof(struct pectin_pipelines, pipelines) == 24 &&
                offsetof(struct pectin_pipelines, begin) == 32 && offsetof(struct pectin_pipelines, now_us) == 40,
                "pipeline operations");
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-_Static_assert(sizeof(struct pectin_pipelines) == 56 && offsetof(struct pectin_pipelines, report) == 48,
-               "comparison log");
-#else
 _Static_assert(sizeof(struct pectin_pipelines) == 48, "production pipeline operations");
-#endif
 
 struct pectin_pipeline {
    int op;
@@ -84,76 +73,4 @@ _Static_assert(offsetof(struct pectin_pipeline, size) == 96, "pipeline.size");
 _Static_assert(offsetof(struct pectin_pipeline, glass_matrix) == 104, "pipeline.glass_matrix");
 _Static_assert(offsetof(struct pectin_pipeline, glass_complement) == 108, "pipeline.glass_complement");
 
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-struct pectin_key_texture {
-   uint32_t program;
-   float next_mix;
-   bool clamp, texels;
-};
-_Static_assert(sizeof(struct pectin_key_texture) == 12 && _Alignof(struct pectin_key_texture) == 4 &&
-               offsetof(struct pectin_key_texture, program) == 0 && offsetof(struct pectin_key_texture, next_mix) == 4 &&
-               offsetof(struct pectin_key_texture, clamp) == 8 && offsetof(struct pectin_key_texture, texels) == 9,
-               "pipeline texture");
-
-bool pectin_copy_trim(int op, uint32_t edge, int format, bool (*off)(const char *));
-bool pectin_video_texels(uint32_t width, uint32_t height, uint32_t chroma_width, uint32_t chroma_height,
-                          uint32_t pitch, const float matrix[12], bool (*off)(const char *));
-uint64_t pectin_texture_keys(uint32_t table[31], const struct stage_draw *, const void *draw,
-                              struct pectin_key_texture (*texture)(const void *, uint32_t, int), uint32_t *blocks);
-
-static inline struct pectin_pipeline
-pipeline_settings(const struct mfws_draw *d, const struct stage_draw *n, int hw, int sb)
-{
-   struct pectin_pipeline p = {
-      .op = n->op, .inputs = {n->in[0], n->in[1]}, .formats = {n->fmt[0], n->fmt[1]},
-      .linear = {n->used[0] && d->tex[0].linear, n->used[1] && d->tex[1].linear},
-      .target = d->dst.fmt, .hardware_blend = hw, .shader_blend = sb, .texture_fn = d->texfn,
-   };
-   switch (n->op) {
-   case MFWS_OP_BLUR:
-   case MFWS_OP_CS_BLUR:
-      p.divide_alpha = !!d->blur_div_a;
-      p.taps = d->blur_taps;
-      if (n->op == MFWS_OP_BLUR) p.symmetry = d->blur_sym;
-      break;
-   case MFWS_OP_VBLUR:
-      p.variable[0] = d->vb[2];
-      for (int i = 0; i < 3; ++i) p.variable[i + 1] = d->vb[i + 9];
-      break;
-   case MFWS_OP_COPY_CLAMP:
-   case MFWS_OP_CS_CAP_DS:
-   case MFWS_OP_HDR_BACKDROP_QUARTER:
-      p.edge = d->copy_edge;
-      if (pectin_copy_trim(n->op, p.edge, n->fmt[0], mfws_off)) {
-         p.trim = 1;
-         for (int i = 0; i < 4; ++i) p.copy[i] = d->copy_rc[i];
-         p.size[0] = d->tex[0].width;
-         p.size[1] = d->tex[0].height;
-      }
-      break;
-   case MFWS_OP_GLASS_TEX:
-      p.glass_matrix = !!d->glass_cm_ok;
-      if (p.glass_matrix) p.glass_complement = d->glass_mlc;
-      break;
-   }
-   return p;
-}
-
-static inline struct pectin_key_texture
-key_texture(const void *draw, uint32_t slot, int fmt)
-{
-   const struct mfws_draw *d = draw;
-   const struct mfws_surface *s = &d->tex[slot];
-   const uint32_t program = s->cparams && mfws_cprog_ok(s->cprog) ? s->cprog : 0;
-   const bool texels = s->linear && mfws_fmt_ycc_planes(fmt) &&
-      pectin_video_texels(s->width, s->height, s->c_width, s->c_height, s->pitch, s->ycc, mfws_off);
-   return (struct pectin_key_texture){program, s->next_mix, program && s->cclamp, texels};
-}
-
-static inline uint64_t
-texture_keys(uint32_t table[31], const struct mfws_draw *d, const struct stage_draw *n, uint32_t *blocks)
-{
-   return pectin_texture_keys(table, n, d, key_texture, blocks);
-}
-#endif
 #endif

@@ -50,12 +50,7 @@ struct pectin_upload_pool {
    struct mf_bo *compact[24];
 };
 struct pectin_upload_ops {
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-   struct mf_bo *(*create)(uint32_t bytes, const char *name, const char *label, bool cache);
-   void (*destroy)(struct mf_bo *);
-#else
    struct mf_device *device;
-#endif
 };
 
 /* Pointers from the current draw only. Cached source addresses are identity
@@ -66,13 +61,7 @@ struct pectin_upload_data {
    const void *pixels, *second;
 };
 struct mf_iokit;
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-bool pectin_same_upload(struct pectin_binding, struct pectin_upload_data);
-/* Supply the owning IOKit client for cache synchronization, NULL for other backends. */
-bool pectin_copy_upload(struct pectin_binding, struct pectin_upload_data, bool cache, struct mf_iokit *);
-#endif
 
-#ifndef PECTIN_COMPOSITOR_COMPARISON
 /* The slot and compact banks each have NSUB entries. Rust reads the
  * active index at each use, including after replay or a resource wait. */
 struct sub_slot;
@@ -84,43 +73,12 @@ struct pectin_stream_storage {
 _Static_assert(sizeof(struct pectin_stream_storage) == 24 && _Alignof(struct pectin_stream_storage) == 8 &&
                offsetof(struct pectin_stream_storage, current) == 0 && offsetof(struct pectin_stream_storage, slots) == 8 &&
                offsetof(struct pectin_stream_storage, compact) == 16, "stream storage");
-#endif
 struct pectin_stream_buffers { struct mf_bo *compact, *vertex, *params; };
 struct pectin_selected { struct mf_bo *vertex, *params; uint32_t param_offset; };
 _Static_assert(sizeof(struct pectin_selected) == 24 && _Alignof(struct pectin_selected) == 8 &&
                offsetof(struct pectin_selected, vertex) == 0 && offsetof(struct pectin_selected, params) == 8 &&
                offsetof(struct pectin_selected, param_offset) == 16, "selected streams");
 _Static_assert(MF_MAX_JOB_BOS == 64, "job BO capacity");
-
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-struct mf_bo pectin_wrap_target(struct pectin_client, bool twin);
-
-static inline struct pectin_client
-target_storage(const struct mfws_surface *s)
-{
-   return (struct pectin_client){
-      .handle = s->handle, .va = s->va, .size = s->len,
-      .clean = s->gpu_clean != 0, .no_post_sync = s->no_post_sync != 0,
-   };
-}
-#endif
-
-static inline struct pectin_upload_data
-upload_data(const struct mfws_surface *s, int fmt)
-{
-   const void *second = mfws_fmt_has_plane1(fmt) ? s->alpha_cpu : NULL;
-   return (struct pectin_upload_data){upload_image(s, fmt), s->pitch, second ? s->alpha_pitch : 0, s->cpu, second};
-}
-
-static inline struct pectin_source
-upload_source(const struct mfws_surface *s, int fmt)
-{
-   const bool second = mfws_fmt_has_plane1(fmt);
-   return (struct pectin_source){
-      .image = upload_image(s, fmt), .pitch = s->pitch, .cpu = (uintptr_t)s->cpu,
-      .alpha_pitch = second ? s->alpha_pitch : 0, .alpha_cpu = second ? (uintptr_t)s->alpha_cpu : 0,
-   };
-}
 
 _Static_assert(MF_FORMAT_BGRA8_UNORM == 0 && MF_FORMAT_RGBA8_UNORM == 1 && MF_FORMAT_R32_UINT == 2 &&
                MF_FORMAT_RGBA16F == 3 && MF_FORMAT_BGR10A2_UNORM == 20, "raster formats");
@@ -190,14 +148,8 @@ CHECK_FIELD(pectin_upload_pool, attempted, 488);
 CHECK_FIELD(pectin_upload_pool, cache, 512);
 CHECK_FIELD(pectin_upload_pool, capacity, 520);
 CHECK_FIELD(pectin_upload_pool, compact, 528);
-#ifdef PECTIN_COMPOSITOR_COMPARISON
-CHECK_LAYOUT(pectin_upload_ops, 16, 8);
-CHECK_FIELD(pectin_upload_ops, create, 0);
-CHECK_FIELD(pectin_upload_ops, destroy, 8);
-#else
 CHECK_LAYOUT(pectin_upload_ops, 8, 8);
 CHECK_FIELD(pectin_upload_ops, device, 0);
-#endif
 CHECK_LAYOUT(pectin_upload_data, 48, 8);
 CHECK_FIELD(pectin_upload_data, image, 0);
 CHECK_FIELD(pectin_upload_data, pitch, 20);

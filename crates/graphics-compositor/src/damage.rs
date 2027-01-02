@@ -139,7 +139,6 @@ impl Damage {
     }
 
     // The linked render compiler reports stores directly through this method.
-    #[cfg(any(test, not(feature = "comparison")))]
     pub fn region(&mut self, id: u32, size: [u32; 2], [x0, y0, x1, y1]: [u32; 4]) {
         let Some(surface) = self.writable(id, size) else {
             return;

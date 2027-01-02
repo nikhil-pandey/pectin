@@ -268,7 +268,7 @@ unsafe extern "C" fn mf_iokit_wait_seqno(client: &Client, seqno: u64) -> bool {
 /// # Safety
 /// As for mf_iokit_wait_seqno. If supplied, fault points to an exclusive
 /// writable u32 separate from the client and all other active waits.
-// SAFETY: Private compositor entry point declared by mfws_wait_job in mfws.c.
+// SAFETY: Private compositor entry point declared by mfws_wait_job in compositor_abi.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_v3d_wait_job(client: &Client, seqno: u64, fault: *mut u32) -> bool {
     let result = client.wait_seqno(seqno);
