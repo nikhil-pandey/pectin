@@ -49,6 +49,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = SDHCI_SRCS + [
+        "src/bus/tests.rs",
         "src/command/tests.rs",
         "src/tests.rs",
         "src/transfer/tests.rs",
@@ -75,7 +76,6 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
-        "//tests/drivers:sdhci_cpp",
-        "//tests/drivers:sdhci_rust",
+        "//tests/drivers:sdhci_native",
     ],
 )

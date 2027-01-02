@@ -344,12 +344,6 @@ cc_test(
 
 _SDHCI_FIXTURE = [
     "sdhci_fixture.hpp",
-    "//:drivers/storage/sdhci/bus.hpp",
-    "//:drivers/storage/sdhci/command.hpp",
-    "//:drivers/storage/sdhci/transfer.hpp",
-]
-
-_SDHCI_NATIVE = [
     "//crates/driver-sdhci:native/bus.hpp",
     "//crates/driver-sdhci:native/card.hpp",
     "//crates/driver-sdhci:native/command.hpp",
@@ -359,25 +353,14 @@ _SDHCI_NATIVE = [
     "//crates/driver-sdhci:native/transfer.hpp",
 ]
 
-[
-    cc_test(
-        name = "sdhci_" + implementation,
-        size = "small",
-        srcs = ["sdhci_host_test.cpp"] + _SDHCI_FIXTURE + adapters,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/storage/sdhci",
-        ],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/driver-sdhci:__pkg__"],
-        deps = ["//crates/driver-sdhci"] if implementation == "rust" else [],
-    )
-    for implementation, adapters in [
-        ("cpp", []),
-        ("rust", _SDHCI_NATIVE),
-    ]
-]
+cc_test(
+    name = "sdhci_native",
+    size = "small",
+    srcs = ["sdhci_host_test.cpp"] + _SDHCI_FIXTURE,
+    copts = ["-std=c++20", "-UNDEBUG"],
+    visibility = ["//crates/driver-sdhci:__pkg__"],
+    deps = ["//crates/driver-sdhci"],
+)
 
 [
     cc_test(
@@ -543,7 +526,7 @@ cc_binary(
         "//crates/platform-firmware:native/tree.hpp",
         "//crates/platform-rp1:native/firmware.hpp",
         "//crates/platform-rp1:native/registers.hpp",
-    ] + _KPI_HEADERS + _SDHCI_FIXTURE + _SDHCI_NATIVE,
+    ] + _KPI_HEADERS + _SDHCI_FIXTURE,
     copts = _KPI_COPTS + [
         "-Icrates/driver-wifi/native",
         "-Idrivers/audio",

@@ -1,13 +1,8 @@
 #pragma once
 
 // Shared SD card and synchronous callbacks for the speed and startup disk workloads.
-#include "../../drivers/storage/sdhci/transfer.hpp"
-#include "../../drivers/storage/sdhci/bus.hpp"
-#include "../../drivers/storage/sdhci/command.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-sdhci/native/retry.hpp"
 #include "../../crates/driver-sdhci/native/start.hpp"
-#endif
 #include <cstring>
 #include <cassert>
 
@@ -17,33 +12,21 @@ struct Card {
     bus::Capabilities caps{31, 15};
     unsigned switched = 0, clocks = 0, tuning = 0, checks = 0;
     bool time = true, tuned = true, readable = true, selectable = true;
-    bus::Capabilities capabilities() { return caps; }
-#ifdef PECTIN_CPP_REFERENCE
-    bool time_left(const char *) { return time; }
-#else
     bool time_left(const char *stage) {
         return !strcmp(stage, "CMD2") || !strcmp(stage, "bus speed switch") || time;
     }
-#endif
     bool select(bus::Mode m, unsigned limit) {
-#ifdef PECTIN_CPP_REFERENCE
-        assert(limit == (m == bus::high_speed ? 0 : caps.limit()));
-#else
         // Check the callback independently of the Rust calculation that supplied it.
         const unsigned current = caps.current;
         const unsigned expected = current & 8 ? 3 : current & 4 ? 2 : current & 2 ? 1 : 0;
         assert(limit == (m == bus::high_speed ? 0 : expected));
-#endif
         switched = switched * 10 + m;
         return selectable;
     }
     void control(bus::Mode m) { assert(switched % 10 == m); }
     bool clock(unsigned mhz) { ++clocks; return mhz > 0 && mhz <= 200; }
-#ifdef PECTIN_CPP_REFERENCE
-    void high_speed() {}
-#else
-    // Both prefix reads complete via PIO. The comparison supplies the
-    // fixture's verification result once per mode, as in the reference.
+    // Both prefix reads complete via PIO. The SD startup fixture overrides
+    // the block callback to supply the GPT image and track each transfer.
     const RetryOps &retry_ops() const {
         static constexpr EngineOps engine{
             [](uint32_t, uint32_t) noexcept { return true; },
@@ -84,7 +67,7 @@ struct Card {
     alignas(4) uint8_t scratch[4096 + 2048]{};
     uint8_t *bounce() { return scratch; }
     const uint8_t *snapshot(uint32_t) { return scratch + 4096; }
-    bool matches(const uint8_t *, uint32_t) { return verify(); }
+    bool matches(const uint8_t *, uint32_t) { ++checks; return readable; }
     uint16_t hc2 = 0xffff, mode_control = 0;
     uint32_t hc1 = 0, argument = 0, index = 0;
     void wr32(unsigned offset, uint32_t value) {
@@ -133,12 +116,8 @@ struct Card {
     bool start_clock(uint32_t hz, uint32_t) { return hz == 400000 || clock(hz / 1000000); }
     ModeRequest request{};
     bus::Selection selected{};
-#endif
-    bool verify() { ++checks; return readable; }
-    bool tune_and_verify(bus::Mode, unsigned) { ++tuning; return tuned && verify(); }
 };
 
-#ifndef PECTIN_CPP_REFERENCE
 inline constexpr StartOps start{
     []() noexcept { return uint64_t{0}; },
     [](uint32_t) noexcept {},
@@ -161,6 +140,5 @@ inline constexpr StartOps start{
     []() noexcept {},
     [](bool, uint64_t) noexcept {},
 };
-#endif
 
 } // namespace pectin::sdhci::fixture

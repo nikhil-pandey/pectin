@@ -45,11 +45,13 @@ fn descriptors() {
 
 #[test]
 fn clock_control() {
-    assert_eq!(internal_clock(200_000_000, 0), 0);
-    assert_eq!(internal_clock(200_000_000, 200_000_000), 1);
-    assert_eq!(internal_clock(200_000_000, 400_000), 0xfa01);
-    assert_eq!(internal_clock(250_000_000, 400_000), 0x3941);
-    assert_eq!(internal_clock(250_000_000, 1), 0xffc1);
+    const {
+        assert!(internal_clock(200_000_000, 0) == 0);
+        assert!(internal_clock(200_000_000, 200_000_000) == 1);
+        assert!(internal_clock(200_000_000, 400_000) == 0xfa01);
+        assert!(internal_clock(250_000_000, 400_000) == 0x3941);
+        assert!(internal_clock(250_000_000, 1) == 0xffc1);
+    }
 
     const BASE: u32 = 250_000_000;
     for hz in (125_000..BASE).step_by(173) {

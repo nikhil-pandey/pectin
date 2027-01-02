@@ -128,12 +128,14 @@ pub fn capacity(word1: u32, word2: u32, word3: u32) -> u64 {
     (u64::from(size) + 1) << (multiplier + 2 + read_block_length)
 }
 
-pub fn internal_clock(source: u32, target: u32) -> u32 {
+pub const fn internal_clock(source: u32, target: u32) -> u32 {
     if target == 0 {
         return 0;
     }
     let divisor = if source > target {
-        (1 + (source - 1) / target / 2).min(1023)
+        let requested = 1 + (source - 1) / target / 2;
+        // The divider spans ten bits. Keep the clamp usable in constant expressions.
+        if requested > 1023 { 1023 } else { requested }
     } else {
         0
     };

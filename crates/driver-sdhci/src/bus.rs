@@ -2,6 +2,9 @@
 //! CMD6/CMD19 from drivers/storage/sdhci/sdhci_bcm2712.cpp at 7891679.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use core::ffi::CStr;
 
 use crate::{
@@ -53,7 +56,7 @@ impl Health {
     }
 }
 
-pub fn slower(mhz: u32) -> u32 {
+pub const fn slower(mhz: u32) -> u32 {
     match mhz {
         101.. => 100,
         51.. => 50,
@@ -195,12 +198,16 @@ fn tune_and_verify(card: &impl Port, mode: u8, limit: u32) -> bool {
     ready
 }
 
-fn control(card: &impl Port, mode: u8) {
+const fn host_control(old: u16, mode: u8) -> u16 {
     // Keep the tuned clock on the first SDR104 attempt.
     let clear = if mode == SDR104 { 7 } else { 0x87 };
+    (old & !clear) | mode as u16
+}
+
+fn control(card: &impl Port, mode: u8) {
     let tuner = card.tuner();
     let old = tuner.read_control2();
-    tuner.write_control2((old & !clear) | u16::from(mode));
+    tuner.write_control2(host_control(old, mode));
 }
 
 fn high_speed(card: &impl Port) {

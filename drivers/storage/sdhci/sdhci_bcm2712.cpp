@@ -12,9 +12,9 @@
  */
 
 #include "sdhci_bcm2712.hpp"
-#include "transfer.hpp"
-#include "bus.hpp"
-#include "command.hpp"
+#include "../../../crates/driver-sdhci/native/transfer.hpp"
+#include "../../../crates/driver-sdhci/native/bus.hpp"
+#include "../../../crates/driver-sdhci/native/command.hpp"
 #include "../../../crates/driver-sdhci/native/card_layout.hpp"
 #include "../../../crates/driver-sdhci/native/io.hpp"
 #include "../../../crates/driver-sdhci/native/retry.hpp"

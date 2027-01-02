@@ -33,25 +33,34 @@ fn step_down() {
     }
     assert!(health.failures > health.commands / 16 && health.too_fast());
 
-    assert_eq!(bus::slower(200), 100);
-    assert_eq!(bus::slower(100), 50);
-    assert_eq!(bus::slower(50), 25);
-    assert_eq!(bus::slower(25), 0);
-    assert_eq!(bus::slower(0), 0);
+    const {
+        assert!(bus::slower(200) == 100);
+        assert!(bus::slower(100) == 50);
+        assert!(bus::slower(50) == 25);
+        assert!(bus::slower(25) == 0);
+        assert!(bus::slower(0) == 0);
+    }
+}
+
+pub(crate) fn expected_limit(current: u8) -> u32 {
+    if current & 8 != 0 {
+        3
+    } else if current & 4 != 0 {
+        2
+    } else if current & 2 != 0 {
+        1
+    } else {
+        0
+    }
 }
 
 #[test]
 fn current_limits() {
     for current in 0..=u8::MAX {
-        let expected = if current & 8 != 0 {
-            3
-        } else if current & 4 != 0 {
-            2
-        } else if current & 2 != 0 {
-            1
-        } else {
-            0
-        };
-        assert_eq!(bus::limit(current), expected, "CMD6 group 4 {current:#04x}");
+        assert_eq!(
+            bus::limit(current),
+            expected_limit(current),
+            "CMD6 group 4 {current:#04x}"
+        );
     }
 }
