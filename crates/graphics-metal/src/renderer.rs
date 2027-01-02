@@ -30,7 +30,6 @@ const COMPOSITOR_HEADERS: &[&str] = &[
     "draw_plan.h",
     "drawing.h",
     "flight.h",
-    "geometry.h",
     "order.h",
     "params.h",
     "picture.h",
@@ -38,15 +37,12 @@ const COMPOSITOR_HEADERS: &[&str] = &[
     "pool.h",
     "recording.h",
     "render.h",
-    "rings.h",
     "runtime.h",
     "scanout.h",
     "schedule.h",
-    "stage.h",
     "storage.h",
     "submission.h",
     "upload.h",
-    "validation.h",
     "stream.h",
 ];
 
