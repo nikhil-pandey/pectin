@@ -17,10 +17,11 @@ rust_library(
     crate_name = "pectin_driver_usb",
     edition = "2024",
     visibility = ["//crates/kernel-runtime:__pkg__"],
-    deps = ["//crates/platform-firmware"] + select({
+    deps = select({
         "@platforms//os:none": [
             "//crates/driver-storage",
             "//crates/kernel-iokit:registration",
+            "//crates/platform-firmware",
             "//crates/platform-pcie",
             "//crates/platform-rp1:startup",
         ],
