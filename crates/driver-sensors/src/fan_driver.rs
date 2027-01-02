@@ -214,9 +214,8 @@ pub(crate) fn request(client: usize, mode: bool, value: u32) -> RequestResult {
         .unwrap_or(RequestResult::Unavailable)
 }
 
-// SAFETY: The SMC client address is only an opaque identity for comparison.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_fan_release(client: usize) {
+// The SMC client address is only an opaque identity for comparison.
+pub(crate) fn release(client: usize) {
     if let Some(fan) = service() {
         fan.locked(|state| state.control.release(client));
     }

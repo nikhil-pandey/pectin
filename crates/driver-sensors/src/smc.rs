@@ -1,4 +1,4 @@
-//! AppleSMC selector 2 and HID thermal events. The native service owns
+//! AppleSMC selector 2 and HID thermal events. The IOKit service owns
 //! user buffers and live reads from the mailbox and NVMe drivers.
 #![forbid(unsafe_code)]
 
@@ -174,6 +174,7 @@ fn hid_temperature(millic: u32) -> i32 {
 
 // The unused version and power limit records have no fields read by this driver.
 #[repr(C)]
+#[derive(Default)]
 pub(crate) struct Data {
     pub(crate) key: u32,
     header: [u8; 24],

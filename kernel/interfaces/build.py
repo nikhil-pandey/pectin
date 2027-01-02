@@ -66,7 +66,6 @@ SOURCES = [
     "eth_rp1_macb.cpp",
     "cam_rp1_csi.cpp",
     "cam_uvc_bridge.cpp",
-    "smc_pi5.cpp",
     "aes_accel.cpp",
 ]
 
@@ -243,21 +242,23 @@ def gen_pwrbtn_kpi(build: Path, kc_ref: Path, synthetic: bool) -> dict[str, int]
         if message == "list index out of range":
             raise IndexError(message)
         raise SystemExit(message or result.returncode)
-    progress, addresses, header = result.stdout.split(b"\0")
+    progress, addresses, rows = result.stdout.split(b"\0")
     if progress:
         print(progress.decode())
     (build / "pwrbtn_kpi_addrs.ld").write_bytes(addresses)
-    (build / "pwrbtn_kpi_slots.hpp").write_bytes(header)
-    # SMC still consumes this header. Both services use the same five
-    # overrides checked against AppleVirtualPlatformButtons.
-    return {key: int(slot) for key, slot in re.findall(r"inline constexpr uint32_t (\w+) = (\d+)u;", header.decode())}
+    return {key: int(slot) for key, slot in (line.split() for line in rows.decode().splitlines())}
 
 
 # Preserve the method order consumed by each startup owner. Use exactly
 # the profile checked by bindings.py for both synthetic and device links.
 STARTUP_TABLES = {
     "clock": ("kVtableSlotsIOService", "kSlotConfigureReport", "kSlotUpdateReport"),
-    "button": (
+    "smc": (
+        "kVtableSlotsIOService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
+        "kSlotMatchPropertyTableScore", "kSlotMatchPropertyTable", "kSlotNewUserClient5", "kSlotNewUserClient4",
+    ),
+    "apple_smc": ("kVtableSlotsAppleSMC",),
+    "hid": (
         "kVtableSlotsIOHIDEventService", "kSlotDtorD1", "kSlotDtorD0", "kSlotGetMetaClass",
         "kSlotPwrGetWorkLoop", "kSlotPwrHandleStart", "kSlotPwrGetPrimaryUsagePage",
         "kSlotPwrGetPrimaryUsage", "kSlotPwrCopyEvent",
@@ -287,15 +288,15 @@ STARTUP_TABLES = {
     "header": (
         "kVtableSlotsIOService", "kSlotGetMetaClass", "kSlotNewUserClient5", "kSlotNewUserClient4",
     ),
-    "header_client": (
+    "user_client": (
         "kVtableSlotsIOUserClient", "kSlotDtorD0", "kSlotDtorD1", "kSlotGetMetaClass",
         "kSlotUCClientClose", "kSlotUCExternalMethod",
     ),
 }
 
 
-def startup_tables(button_slots: dict[str, int]) -> str:
-    values = bindings.constants(bindings.PROFILE["tables"]) | button_slots
+def startup_tables(hid_slots: dict[str, int]) -> str:
+    values = bindings.constants(bindings.PROFILE["tables"]) | hid_slots
     if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
         raise ValueError("Unexpected startup OSMetaClass layout")
     if values["kSlotMdGetLength"] != 62 or values["kSlotMdGetPhysicalSegment"] != 43:
@@ -303,7 +304,10 @@ def startup_tables(button_slots: dict[str, int]) -> str:
     lines = [". = ALIGN(4);"]
     if values["kSlotConfigureReport"] == values["kSlotUpdateReport"]:
         raise ValueError("CPU report slots must be distinct")
-    lengths = {"clock": 3, "button": 9, "ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
+    lengths = {
+        "clock": 3, "hid": 9, "smc": 8, "apple_smc": 1, "ean": 5, "pci": 6,
+        "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "user_client": 6,
+    }
     for name, fields in STARTUP_TABLES.items():
         slots = [values[field] for field in fields]
         if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
@@ -400,6 +404,46 @@ GPU_IMPORTS = frozenset({
     "kpi_IOUserClient_initWithTask4",
     "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
+})
+SMC_IMPORTS = IOKIT_IMPORTS | frozenset({
+    "kpi_IOFreeData",
+    "kpi_IOMallocData",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_attach",
+    "kpi_IOService_ctor",
+    "kpi_IOService_getResourceService",
+    "kpi_IOService_init",
+    "kpi_IOService_registerService",
+    "kpi_IOService_start",
+    "kpi_IOService_terminate",
+    "kpi_IOUserClient_ctor",
+    "kpi_IOUserClient_initWithTask4",
+    "kpi_OSDictionary_getObject",
+    "kpi_OSKextLoadKextWithIdentifier",
+    "kpi_OSMetaClass_ctor",
+    "kpi_OSMetaClass_getClassSize",
+    "kpi_OSMetaClass_instanceConstructed",
+    "kpi_OSObject_release",
+    "kpi_gMetaClass_AppleSMC",
+    "kpi_gMetaClass_IOService",
+    "kpi_gMetaClass_IOUserClient",
+    "kpi_mach_absolute_time",
+    "kpi_pwrbtn_IOHIDEventService_ctor",
+    "kpi_pwrbtn_IOHIDEventService_handleStart",
+    "kpi_pwrbtn_IOHIDEventService_init",
+    "kpi_pwrbtn_IOHIDEventService_start",
+    "kpi_pwrbtn_IOHIDEvent_temperatureEvent",
+    "kpi_pwrbtn_IOWorkLoop_workLoop",
+    "kpi_pwrbtn_gMetaClass_IOHIDEventService",
+    "kpi_pwrbtn_vtable_IOHIDEventService",
+    "kpi_vtable_IOService",
+    "kpi_vtable_IOUserClient",
+    "kpi_vtable_OSMetaClass",
+    "_ZN6pectin4nvme9is_onlineEv",
+    "_ZN6pectin4nvme23read_temperature_millicEPj",
 })
 BUTTON_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_IOBSDRegistryEntryForDeviceTree",
@@ -1022,7 +1066,7 @@ KERNEL_IMPORTS = {
     "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": MAILBOX_IO_IMPORTS | RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
-    "driver-sensors": MAILBOX_IO_IMPORTS | SENSOR_IMPORTS,
+    "driver-sensors": MAILBOX_IO_IMPORTS | SENSOR_IMPORTS | SMC_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
     "platform-bcm2712": MAILBOX_IO_IMPORTS | frozenset({
         "kpi_IOLog",
@@ -1229,7 +1273,7 @@ def main() -> None:
     )
 
     gen_aes_kpi(build, args.kc_ref, args.synthetic_kpi)
-    button_slots = gen_pwrbtn_kpi(build, args.kc_ref, args.synthetic_kpi)
+    hid_slots = gen_pwrbtn_kpi(build, args.kc_ref, args.synthetic_kpi)
     if native_wifi:
         subprocess.run(["python3", str(here / "gen_wifi_native_boot.py"),
                         "--kc", str(args.kc_ref), "--out-dir", str(build),
@@ -1283,7 +1327,6 @@ def main() -> None:
     compact = {
         "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
-        "smc_pi5.cpp",
     }
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",
@@ -1324,7 +1367,7 @@ SECTIONS {{
   .rodata : ALIGN(16) {{
     KEEP(*(.rodata.apple_usb_msi_frame))
     *(.rodata*)
-    {startup_tables(button_slots)}
+    {startup_tables(hid_slots)}
   }}
   _ro_end = .;
 

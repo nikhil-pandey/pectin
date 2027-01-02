@@ -10,7 +10,11 @@ SENSOR_SRCS = [
     "src/ffi.rs",
     "src/lib.rs",
     "src/smc.rs",
-    "src/smc_ffi.rs",
+    "src/smc_requests.rs",
+    "src/smc_service.rs",
+    "src/smc_service/client.rs",
+    "src/smc_service/sys.rs",
+    "src/smc_service/thermal.rs",
 ]
 
 SENSOR_DEPS = [
@@ -40,7 +44,7 @@ rust_static_library(
     crate_name = "pectin_driver_sensors",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
-    deps = SENSOR_DEPS + ["//crates/kernel-iokit:dma"],
+    deps = SENSOR_DEPS + ["//crates/kernel-iokit:registration"],
 )
 
 rust_test(
@@ -49,7 +53,7 @@ rust_test(
     srcs = SENSOR_SRCS + ["src/fan/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = SENSOR_DEPS + ["//crates/kernel-iokit:dma"],
+    deps = SENSOR_DEPS + ["//crates/kernel-iokit:registration"],
 )
 
 rust_clippy_test(

@@ -40,8 +40,6 @@ unsafe extern "C" {
     pub(super) fn ethernet() -> bool;
     #[link_name = "_ZN6pectin8platform11kStorageOpsE"]
     static WIFI_STORAGE: pectin_kernel_iokit::Operations;
-    #[link_name = "_ZN6pectin3smc5startEv"]
-    pub(super) fn smc() -> bool;
     #[link_name = "_ZN6pectin5sdhci20root_device_resolvedEv"]
     pub(super) fn release();
     #[link_name = "_ZN6pectin10hdmi_audio15register_deviceEv"]
@@ -73,13 +71,15 @@ unsafe extern "C" {
     static mut pectin_kept_sites: *mut u64;
     static pectin_startup_pci: [u32; 6];
     static pectin_startup_clock: [u32; 3];
-    static pectin_startup_button: [u32; 9];
+    static pectin_startup_hid: [u32; 9];
+    static pectin_startup_smc: [u32; 8];
+    static pectin_startup_apple_smc: [u32; 1];
     static pectin_startup_rtc: [u32; 9];
     static pectin_startup_ean: [u32; 5];
     static pectin_startup_nvram: [u32; 7];
     static pectin_startup_serial: [u32; 16];
     static pectin_startup_header: [u32; 4];
-    static pectin_startup_header_client: [u32; 6];
+    static pectin_startup_user_client: [u32; 6];
 }
 
 pub(super) unsafe fn prepare() {
@@ -99,7 +99,7 @@ pub(super) unsafe fn pins() {
             if let Some(serial) = header.serial().as_mut() {
                 pectin_driver_serial::publish(serial, &pectin_startup_serial);
             }
-            header.publish(&pectin_startup_header, &pectin_startup_header_client);
+            header.publish(&pectin_startup_header, &pectin_startup_user_client);
         }
     }
 }
@@ -190,10 +190,23 @@ pub(super) unsafe fn mailbox() -> bool {
     unsafe { pectin_driver_power::start_clocks(&pectin_startup_clock) }
 }
 
+pub(super) unsafe fn smc() -> bool {
+    // SAFETY: Discovery supplies the checked class and user-client indices
+    // from this release. Both thermal sensors use the button's HID layout.
+    unsafe {
+        pectin_driver_sensors::start_smc(
+            &pectin_startup_smc,
+            &pectin_startup_user_client,
+            pectin_startup_apple_smc[0],
+            &pectin_startup_hid,
+        )
+    }
+}
+
 pub(super) unsafe fn button() -> bool {
     // SAFETY: The startup thread owns registration. The linker supplies
     // the five verified HID overrides and four common table fields.
-    unsafe { pectin_driver_power::start_button(channel(), &pectin_startup_button) }
+    unsafe { pectin_driver_power::start_button(channel(), &pectin_startup_hid) }
 }
 
 pub(super) unsafe fn board() {

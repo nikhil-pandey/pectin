@@ -324,18 +324,6 @@ unsafe extern "C" fn pectin_set_target_clocks(
     }
 }
 
-// SAFETY: AppleSMC lends one writable word or null for the synchronous result.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_soc_temperature(out: Option<&mut MaybeUninit<u32>>) -> bool {
-    let Some(temp) = soc_temperature() else {
-        return false;
-    };
-    if let Some(out) = out {
-        out.write(temp);
-    }
-    true
-}
-
 // SAFETY: Native callers lend one exclusive Telemetry record whose size
 // and field offsets are checked in both interface definitions.
 #[unsafe(no_mangle)]

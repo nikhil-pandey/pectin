@@ -18,15 +18,20 @@ for full cooling recovery. If the lock allocation fails, the startup snapshot re
 search without board discovery leaves the SMC service with zeroed fan readings.
 
 The [key directory](src/smc.rs) preserves the 13 AppleSMC keys and their order from
-`drivers/sensors/smc_keys.hpp` at `d5f88acc`. The [Rust SMC interface](src/smc_ffi.rs)
+`drivers/sensors/smc_keys.hpp` at `d5f88acc`. The [Rust SMC interface](src/smc_requests.rs)
 takes a locked fan snapshot for key lookup. A SoC temperature request takes a second snapshot, just as
 the native implementation does. AppleSMC reads [published rail samples](../driver-power/src/pmic_ffi.rs)
 directly from the power driver.
 
-Live mailbox and NVMe reads enter their own Rust drivers. The [sensor interface](src/smc_ffi.rs) returns a
-request before either read starts, then finishes the reply from its result. AppleSMC reports zero for an
-unavailable temperature. HID suppresses the event. The [native service](../../drivers/sensors/smc_pi5.cpp) owns IOKit buffers and
-client lifetime. The fan client identity is opaque to Rust. Closing or destroying a client releases its manual control.
+The [SMC service](src/smc_service.rs) and [thermal HID services](src/smc_service/thermal.rs) register
+independently. The power driver supplies live SoC temperature. The NVMe controller supplies its online flag
+and SMART temperature. Both reads start after the fan lock is released. An unavailable temperature yields
+zero for AppleSMC and suppresses the HID event.
+
+The [client](src/smc_service/client.rs) shares the checked [IOKit argument layout](../kernel-iokit/src/arguments.rs)
+with GPIO. It snapshots the complete 80-byte selector 2 request before writing a reply, including for overlapping
+buffers. Both transfers use byte accesses because the buffers may be unaligned and the freestanding bulk copy
+can clobber XNU's reserved register x18. Closing or destroying a client releases its manual fan control.
 
 The [Rust tests](src/fan/tests.rs) check the stock curve, PWM rounding, controller behavior and SMC directory
 without firmware. The [local runner](../../tests/drivers/run_fan_tests.sh) also runs the controller checks on

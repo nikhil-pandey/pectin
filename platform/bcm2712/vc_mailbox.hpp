@@ -107,7 +107,6 @@ bool pectin_mailbox_set_state(uint32_t id, uint32_t state) noexcept;
 [[nodiscard]] bool pectin_mailbox_hevc_hold(uint32_t &version, volatile uint32_t *&mapping) noexcept;
 bool pectin_mailbox_hevc_live() noexcept;
 bool pectin_mailbox_hevc_owned() noexcept;
-bool pectin_soc_temperature(uint32_t *out_millic) noexcept;
 uint32_t pectin_restore_v3d_clock() noexcept;
 void pectin_query_telemetry(Telemetry &out) noexcept;
 void pectin_set_target_clocks(uint32_t arm_mhz, uint32_t v3d_mhz,

@@ -16,6 +16,7 @@ use crate::requests::{
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use pectin_kernel_iokit::ExternalMethodArguments as Arguments;
 
 const NO_MEMORY: i32 = 0xe000_02bdu32 as i32;
 const NOT_PRIVILEGED: i32 = 0xe000_02c1u32 as i32;
@@ -49,27 +50,6 @@ unsafe extern "C" {
     fn kpi_kauth_getuid() -> u32;
 }
 
-// The 26B131 IOExternalMethodArguments layout in kernel/runtime/darwin_abi.hpp.
-#[repr(C)]
-pub(super) struct Arguments {
-    version: u32,
-    selector: u32,
-    async_wake_port: u32,
-    async_reference: *mut u64,
-    async_reference_count: u32,
-    scalar_input: *const u64,
-    scalar_input_count: u32,
-    input: *const u8,
-    input_size: u32,
-    input_descriptor: Object,
-    scalar_output: *mut u64,
-    scalar_output_count: u32,
-    output: *mut u8,
-    output_size: u32,
-    output_descriptor: Object,
-    maximum_size: u32,
-}
-
 #[repr(C)]
 struct Connection {
     port: u8,
@@ -80,18 +60,6 @@ struct Connection {
 const _: () = {
     assert!(size_of::<Connection>() == 3 && align_of::<Connection>() == 1);
     assert!(offset_of!(Connection, closed) == 1 && offset_of!(Connection, local_user) == 2);
-    assert!(size_of::<Arguments>() == 120 && align_of::<Arguments>() == 8);
-    assert!(
-        offset_of!(Arguments, async_wake_port) == 8
-            && offset_of!(Arguments, scalar_input_count) == 40
-    );
-    assert!(offset_of!(Arguments, input) == 48 && offset_of!(Arguments, input_size) == 56);
-    assert!(
-        offset_of!(Arguments, input_descriptor) == 64
-            && offset_of!(Arguments, scalar_output_count) == 80
-    );
-    assert!(offset_of!(Arguments, output) == 88 && offset_of!(Arguments, output_size) == 96);
-    assert!(offset_of!(Arguments, output_descriptor) == 104);
 };
 
 struct Client {

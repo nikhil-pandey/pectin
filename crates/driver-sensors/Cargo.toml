@@ -16,6 +16,6 @@ native = []
 pectin-driver-gpu = { path = "../driver-gpu", default-features = false, features = ["report"] }
 pectin-driver-power = { path = "../driver-power", default-features = false }
 pectin-kernel-io-pages = { path = "../kernel-io-pages" }
-pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-firmware = { path = "../platform-firmware" }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }

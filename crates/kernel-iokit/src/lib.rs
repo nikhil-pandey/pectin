@@ -7,6 +7,10 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(feature = "registration")]
+mod arguments;
+#[cfg(feature = "registration")]
+pub use arguments::ExternalMethodArguments;
 #[cfg(any(feature = "native", feature = "registration"))]
 pub mod class;
 mod dma;
