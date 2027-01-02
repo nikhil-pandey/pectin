@@ -10,6 +10,20 @@
 use crate::{LAST_UNPADDED_ROW, PAGE_BYTES, align, blocks, padding};
 use core::mem::offset_of;
 
+/// Expand a binary16 texel or sampler field exactly, including signed
+/// zeros, subnormals and NaN payloads. Shared by the graphics comparisons.
+pub fn decode_half(bits: u16) -> f32 {
+    let sign = u32::from(bits & 0x8000) << 16;
+    let exponent = u32::from(bits >> 10) & 31;
+    let fraction = bits & 1023;
+    let magnitude = match exponent {
+        0 => (f32::from(fraction) / 16_777_216.0).to_bits(),
+        31 => 0x7f80_0000 | (u32::from(fraction) << 13),
+        _ => ((exponent + 112) << 23) | (u32::from(fraction) << 13),
+    };
+    f32::from_bits(sign | magnitude)
+}
+
 // mfv3d.h accepts arithmetic on format identifiers (including the intermediate
 // ASTC sizes). Preserve the native default case for unrecognized values.
 pub mod format {

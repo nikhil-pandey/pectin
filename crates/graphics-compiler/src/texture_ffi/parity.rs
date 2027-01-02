@@ -6,19 +6,7 @@ use crate::pass::Texture;
 use crate::texture::{INLINE, Key, SLOTS, Sampler, StageKey};
 use core::mem::MaybeUninit;
 
-// Both sides used the same _Float16 to float conversion. Expand binary16
-// exactly, including signed zeros, subnormal values and NaNs.
-pub(crate) fn half(bits: u16) -> f32 {
-    let sign = u32::from(bits & 0x8000) << 16;
-    let exponent = u32::from(bits >> 10) & 31;
-    let fraction = bits & 1023;
-    let magnitude = match exponent {
-        0 => (f32::from(fraction) / 16_777_216.0).to_bits(),
-        31 => 0x7f80_0000 | (u32::from(fraction) << 13),
-        _ => ((exponent + 112) << 23) | (u32::from(fraction) << 13),
-    };
-    f32::from_bits(sign | magnitude)
-}
+pub(crate) use pectin_graphics_layout::image::decode_half as half;
 
 pub(crate) fn inline(bits: u64) -> Key {
     inline_key(bits, half)

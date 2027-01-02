@@ -16,7 +16,7 @@ fn reference(picture: &Picture) -> [u32; SIDE * SIDE] {
     result
 }
 
-fn compare_blur(output: &[u32], expected: &[u32]) -> bool {
+pub(super) fn compare(name: &str, output: &[u32], expected: &[u32]) -> bool {
     let mut failures = 0;
     let mut first = None;
     for (i, (&got, &want)) in output.iter().zip(expected).enumerate() {
@@ -30,11 +30,7 @@ fn compare_blur(output: &[u32], expected: &[u32]) -> bool {
             failures += 1;
         }
     }
-    print!(
-        "  {:<22} {failures:5} of {:5} wrong",
-        "cropped half blur",
-        expected.len()
-    );
+    print!("  {:<22} {failures:5} of {:5} wrong", name, expected.len());
     if let Some((x, y, got, want)) = first {
         print!(" (first ({x},{y}): got 0x{got:08x} want 0x{want:08x})");
     }
@@ -142,7 +138,7 @@ impl Gpu {
                         SIDE * SIDE,
                     )
                 };
-                passed &= compare_blur(output, &expected);
+                passed &= compare("cropped half blur", output, &expected);
             }
         }
         (!passed).into()

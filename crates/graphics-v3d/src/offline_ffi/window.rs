@@ -6,6 +6,7 @@ use crate::device_ffi;
 use crate::iokit::{Client, ffi};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
+pub use pectin_graphics_layout::image::decode_half;
 use std::boxed::Box;
 
 // SAFETY: The platform C library keeps stdout open throughout the workload.

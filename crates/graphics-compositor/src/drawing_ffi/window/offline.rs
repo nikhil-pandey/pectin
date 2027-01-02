@@ -97,7 +97,14 @@ impl Gpu {
     pub(super) fn clear(&self, target: &Source, color: [f32; 4]) -> bool {
         // SAFETY: The target BO remains live through completion. The locked
         // clear copies all four values before returning.
-        unsafe { submit_clear(entry_ffi::draw_ops(), 0, target, &color) }
+        unsafe {
+            submit_clear(
+                entry_ffi::draw_ops(),
+                self.connection.unwrap_or(0),
+                target,
+                &color,
+            )
+        }
     }
 
     fn take(&self, target: &Source) -> bool {

@@ -1,6 +1,8 @@
 //! Standalone WindowServer workload. The offline device is shared between the
 //! driver's allocation calls and the compositor, just like the hardware client.
 mod blur;
+mod colors;
+mod hdr;
 mod offline;
 mod picture;
 mod scanout;
@@ -20,22 +22,7 @@ use std::{eprintln, println, vec::Vec};
 unsafe extern "C" {
     fn pectin_window_device() -> *mut c_void;
     fn pectin_window_failures() -> i32;
-    fn pectin_window_gradient_program(conn: u32, hw: i32) -> i32;
-    fn pectin_window_hdr_window(conn: u32, hw: i32) -> i32;
-    fn pectin_window_ten_bit_image(conn: u32, hw: i32) -> i32;
-    fn pectin_window_hdr10_display(conn: u32, hw: i32) -> i32;
-    fn pectin_window_tinted_display(conn: u32, hw: i32) -> i32;
     fn pectin_window_draws(hw: bool, conn: u32, off: *mut c_void, complete: *mut bool) -> i32;
-}
-
-fn hdr(conn: u32, hw: i32) -> bool {
-    // SAFETY: The allocation device and matching backend remain live throughout.
-    unsafe {
-        pectin_window_hdr_window(conn, hw) != 0
-            || pectin_window_ten_bit_image(conn, hw) != 0
-            || pectin_window_hdr10_display(conn, hw) != 0
-            || pectin_window_tinted_display(conn, hw) != 0
-    }
 }
 
 fn hardware(option: Option<&[u8]>) -> i32 {
@@ -51,8 +38,8 @@ fn hardware(option: Option<&[u8]>) -> i32 {
             Some(b"--blur") => gpu.blur_bench(),
             Some(b"--coverage") => gpu.coverage_test(),
             Some(b"--short") => gpu.short_draws(),
-            Some(b"--gradient") => pectin_window_gradient_program(conn, 1),
-            Some(b"--hdr") => hdr(conn, 1).into(),
+            Some(b"--gradient") => gpu.gradient(),
+            Some(b"--hdr") => gpu.hdr(),
             _ => pectin_window_draws(true, conn, ptr::null_mut(), &mut false),
         }
     }
@@ -88,7 +75,7 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
             return 2;
         }
         let gpu = offline::Gpu::new(pectin_window_device(), backend);
-        if gpu.coverage_test() != 0 || pectin_window_gradient_program(0, 0) != 0 || hdr(0, 0) {
+        if gpu.coverage_test() != 0 || gpu.gradient() != 0 || gpu.hdr() != 0 {
             return 1;
         }
         let alone = v3d::window::submissions(backend);
