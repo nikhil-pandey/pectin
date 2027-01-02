@@ -33,19 +33,17 @@ config_setting(
     ]
 ]
 
-[
-    cc_test(
-        name = "rosetta_hook_" + implementation,
-        size = "medium",
-        srcs = ["rosetta_hook.c", "x86_host.h"],
-        copts = ["-O2", "-UNDEBUG"],
-        local_defines = ["PECTIN_RUST_EL1"] if implementation == "rust" else [],
-        target_compatible_with = ["@platforms//cpu:aarch64"],
-        visibility = ["//crates/rosetta-hook:__pkg__"],
-        deps = ["//kernel/translation:x86_float"] + deps,
-    )
-    for implementation, deps in [
-        ("c", ["//tools/rosetta:hook_reference"]),
-        ("rust", ["//crates/rosetta-hook", "//crates/kernel-el1"]),
-    ]
-]
+cc_test(
+    name = "rosetta_hook_rust",
+    size = "medium",
+    srcs = ["rosetta_hook.c", "x86_host.h"],
+    copts = ["-O2", "-UNDEBUG"],
+    local_defines = ["PECTIN_RUST_EL1"],
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = ["//crates/rosetta-hook:__pkg__"],
+    deps = [
+        "//crates/kernel-el1",
+        "//crates/rosetta-hook",
+        "//kernel/translation:x86_float",
+    ],
+)

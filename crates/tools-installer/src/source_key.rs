@@ -162,6 +162,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/platform-bcm2712/src/identity/tests.rs",
     "crates/platform-mailbox-channel/src/channel/simulation.rs",
     "crates/platform-rp1/src/firmware/header/tests.rs",
+    "crates/rosetta-hook/src/tests.rs",
     "crates/tools-device-tree/src/tree/tests.rs",
     "crates/tools-device-tree/src/usb/tests.rs",
     "crates/tools-image-builder/src/logo.rs",
@@ -223,7 +224,6 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "media/hevc/src/sand.h",
     "media/hevc/src/software.h",
     "platform/bcm2712/property_frame.hpp",
-    "tools/rosetta/hook.c",
 ];
 
 fn walk(out: &mut impl Write, root: &Path, directory: &Path) -> io::Result<()> {

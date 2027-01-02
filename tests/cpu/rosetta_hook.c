@@ -16,10 +16,7 @@
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 
-#ifdef PECTIN_RUST_EL1
 uint32_t pectin_flagm_result(uint32_t, uint32_t, uint64_t, int);
-#define translated_flagm_result pectin_flagm_result
-#endif
 
 struct code { uint32_t *data; uint64_t size, capacity; };
 void hook(struct code *code, uint32_t w);
@@ -92,19 +89,6 @@ static uint32_t last_after(const uint32_t *before, unsigned count, uint32_t w) {
     uint32_t words[512];
     assert(after(before, count, w, words) == 1);
     return words[count];
-}
-
-static void check_parity(void) {
-    // UBFX W24, W24, #26, #1 after MRS X24, NZCV.
-    const uint32_t mrs = 0xd53b4218, read_parity = 0x531a6b18, read_v = 0x531c7318, mov = 0xaa0003f8;
-    assert(last_after((uint32_t[]){mrs}, 1, read_parity) == read_v);
-    assert(last_after((uint32_t[]){mrs, NOP, NOP, NOP}, 4, read_parity) == read_v);
-    assert(last_after((uint32_t[]){mrs, NOP, NOP, NOP, NOP}, 5, read_parity) == read_parity);
-    assert(last_after((uint32_t[]){mrs, mov}, 2, read_parity) == read_parity);
-    assert(last_after((uint32_t[]){mrs + 1}, 1, read_parity) == read_parity);
-    assert(last_after(NULL, 0, read_parity) == read_parity);
-    assert(last_after((uint32_t[]){mrs}, 1, 0x935a6b18) == 0x935c7318);  // SBFX X24, X24, #26, #1
-    assert(last_after((uint32_t[]){mrs}, 1, 0x531b6f18) == 0x531b6f18);  // bit 27
 }
 
 // All registers around the execution of some words.
@@ -286,53 +270,15 @@ static void check_comparison_flags(void) {
             struct state plain = in, got = in;
             execute(prepare(compares + i, 1, NOP, 1), &plain);
             execute(prepare(compares + i, 1, AXFLAG, 3), &got);
-            assert(got.nzcv >> 28 == translated_flagm_result(AXFLAG, (uint32_t)(plain.nzcv >> 28), 0, 1));
+            assert(got.nzcv >> 28 == pectin_flagm_result(AXFLAG, (uint32_t)(plain.nzcv >> 28), 0, 1));
             assert(got.fpsr == plain.fpsr && !memcmp(got.v, in.v, sizeof in.v));
         }
     }
     assert(last_after((uint32_t[]){NOP}, 1, AXFLAG) == AXFLAG);
 }
 
-// The hook must only see Rosetta's own uses of v30 and v31, not its own.
-static void check_borrowing(void) {
-    const uint32_t add = 0x1e212800, own[] = {
-        add, add | 2, 0x1e214800, 0x1e214802, 0x1e21c000, 0x1e624000, 0x7ea0e420, 0x1e284018, 0x1e684018, 0x1e69c018,
-        0x4e21e818, 0x4e61e818, 0x6e61e818, 0x4e61f818};
-    uint32_t words[512];
-    for (unsigned i = 0; i < sizeof own / sizeof *own; ++i) {
-        for (unsigned distance = 0; distance < 3; ++distance) {
-            struct code code = {words, 0, sizeof words};
-            for (unsigned j = 0; j < 3; ++j) hook(&code, own[i]);
-            for (unsigned j = 0; j < distance; ++j) append(&code, NOP);
-            uint64_t before = code.size;
-            assert(before >= 3 * 8);
-            hook(&code, add);
-            assert(code.size == before + 6 * 4);
-            // The same behind a use by Rosetta.
-            code.size = 0;
-            hook(&code, own[i]);
-            append(&code, FMOV_V31);
-            for (unsigned j = 0; j < 2; ++j) hook(&code, own[i]);
-            before = code.size;
-            hook(&code, add);
-            assert(code.size == before + 4);
-        }
-    }
-    const uint32_t uses[] = {
-        0x6f00e41f, 0x1e22c31f, 0x6e0407fe, 0x3dc0003f, 0x6d40781e, 0xbd4007de, 0x3d80003f, 0x4eb81f1e, 0x0e040edf, 0x5ea0e41f};
-    for (unsigned i = 0; i < sizeof uses / sizeof *uses; ++i) {
-        uint32_t before[300] = {uses[i]};
-        for (unsigned j = 1; j < 300; ++j) before[j] = NOP;
-        assert(after(before, 1, add, words) == 1 && after(before, 256, add, words) == 1 && after(before, 257, add, words) == 6);
-    }
-    const uint32_t others[] = {0x1e2023c0, 0x9e78001f, 0xf940001e, 0xa9407bfd, 0x4eb81f1d, 0x0e043fdf, 0xaa0003fe};
-    for (unsigned i = 0; i < sizeof others / sizeof *others; ++i) assert(after(others + i, 1, add, words) == 6);
-}
-
 int main(void) {
     const unsigned long changed = check_marks();
-    check_parity();
-    check_borrowing();
 #ifdef __APPLE__
     executable = mmap(NULL, 16384, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_ANON | MAP_PRIVATE | MAP_JIT, -1, 0);
 #else

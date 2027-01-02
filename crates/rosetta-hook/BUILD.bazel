@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 rust_static_library(
     name = "rosetta-hook",
@@ -12,14 +12,25 @@ rust_static_library(
     visibility = ["//tests/cpu:__pkg__"],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = [
+        "src/lib.rs",
+        "src/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":rosetta-hook"],
+    targets = [":rosetta-hook", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":rosetta-hook"],
+    targets = [":rosetta-hook", ":unit"],
 )
 
 test_suite(
@@ -27,7 +38,7 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
-        "//tests/cpu:rosetta_hook_c",
+        ":unit",
         "//tests/cpu:rosetta_hook_rust",
     ],
 )

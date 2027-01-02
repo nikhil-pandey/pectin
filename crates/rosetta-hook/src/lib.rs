@@ -10,9 +10,15 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(not(test))]
 mod ffi;
+#[cfg(test)]
+mod tests;
 
+#[cfg(not(test))]
 use ffi::Code;
+#[cfg(test)]
+use tests::Code;
 
 // XMM0..15 live in v0..15. Rosetta borrows v24 and up for temporary values.
 // Use v30 and v31 only when free. Rosetta never uses x30 between calls.

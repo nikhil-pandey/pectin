@@ -55,8 +55,8 @@ impl Code<'_> {
 /// populated prefix must reside in one disjoint, readable allocation. The
 /// original append routine must be able to grow the buffer as needed and
 /// preserve these invariants after each synchronous call.
-// SAFETY: hook.S branches here with the emit_word arguments, and the original
-// C implementation is linked only in a separate reference executable.
+// SAFETY: hook.S branches here with the original emit_word arguments. The
+// ARM64 probe provides its own bounded buffer and append callback.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn hook(buffer: &mut Buffer, word: u32) {
     if buffer.size > buffer.capacity
