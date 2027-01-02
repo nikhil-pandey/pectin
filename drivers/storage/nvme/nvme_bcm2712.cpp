@@ -1011,9 +1011,8 @@ void dtor_noop(void *) noexcept {}
 // user memory fault. Identify pages are immutable for the controller lifetime.
 IOReturn smart_read(void *, uint32_t selector, IOExternalMethodArguments *args,
                     IOExternalMethodDispatch *, OSObject *, void *) noexcept {
-    if (!args) return kIOReturnBadArgument;
     smart::Request request;
-    const auto status = smart::decode(selector, *args, request);
+    const auto status = smart::pectin_nvme_decode(selector, args, &request);
     if (status != kIOReturnSuccess) return status;
     auto &d = *g_nvme;
     uint8_t page[smart::health_size];

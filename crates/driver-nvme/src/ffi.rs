@@ -10,6 +10,7 @@ mod io;
 mod polled;
 mod reports;
 mod request;
+mod smart;
 
 #[cfg(test)]
 pub(crate) use reports::{sample, stored};
@@ -20,9 +21,8 @@ use core::mem::{align_of, offset_of, size_of};
 use io::{Operations, Queue};
 
 use crate::controller::{self, QueueAddresses, Timing};
-use crate::identify::{self, Report};
+use crate::identify;
 use crate::queue::{Command, Consumed, Cursor, Outcome};
-use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
 
 #[repr(C)]
@@ -100,12 +100,6 @@ const _: () = {
     assert!(size_of::<Consumed>() == 8 && align_of::<Consumed>() == 4);
     assert!(offset_of!(Consumed, head) == 0 && offset_of!(Consumed, wrapped) == 2);
     assert!(offset_of!(Consumed, outcome) == 4);
-    assert!(size_of::<Request>() == 16 && align_of::<Request>() == 8);
-    assert!(
-        offset_of!(Request, destination) == 0
-            && offset_of!(Request, size) == 8
-            && offset_of!(Request, read) == 12
-    );
 };
 
 // SAFETY: The two CAP register halves are copied by value.
@@ -260,41 +254,6 @@ pub extern "C" fn pectin_nvme_reset() -> Cursor {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_nvme_revision(version: u32, output: &mut [u8; 16]) {
     identify::revision(version, output);
-}
-
-/// # Safety
-/// Non-null scalar and inline inputs must cover their declared counts and
-/// stay readable for this call. The scalar must be aligned for u64.
-// SAFETY: nvme.hpp passes the kernel's IOExternalMethodArguments buffers.
-// The embedded copyout address is never interpreted as a Rust pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_decode(
-    selector: u32,
-    scalar_count: u32,
-    scalar: *const u64,
-    input_size: u32,
-    input: *const u8,
-    output_count: u32,
-    has_output: bool,
-) -> Request {
-    let scalar = (!scalar.is_null()).then_some(|| {
-        // SAFETY: decode requests this value only for one declared scalar.
-        unsafe { scalar.read() }
-    });
-    let input = (!input.is_null()).then_some(Report(|offset| {
-        // SAFETY: decode checks for exactly 12 or 16 bytes before reading each
-        // packed field and reads NUMD only for the 16-byte request.
-        unsafe { input.add(offset).read_volatile() }
-    }));
-    smart::decode(
-        selector,
-        scalar_count,
-        scalar,
-        input_size,
-        input,
-        output_count,
-        has_output,
-    )
 }
 
 #[cfg(target_os = "none")]

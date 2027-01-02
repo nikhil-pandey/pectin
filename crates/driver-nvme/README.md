@@ -12,7 +12,9 @@ The [SMART log](src/smart.rs) retains the complete 512-byte snapshot. A failed r
 bytes and summary but marks the log unavailable until a successful refresh. The 30-second sampling
 interval starts before the attempt. The driver checks the reset flag and supplies the load barrier
 after a successful command. Rust reads each DMA byte separately, then decodes the saved copy.
-Only fresh samples update the registry. IOKit arguments and user-space copies stay with the driver.
+Only fresh samples update the registry. The [SMART adapter](src/ffi/smart.rs) checks the IOKit argument
+layout, decodes packed fields byte by byte and returns the IOKit status. The driver retains the IOKit
+objects and performs user-space copies after releasing the disk lock.
 
 Controller capability decoding checks the 4 KiB page requirement with the doorbell stride and timeout.
 Startup polls status every 100 µs. Shutdown uses 1 ms intervals and the controller's reported exit time
@@ -82,9 +84,11 @@ The [Rust cases](src/tests.rs) cover command words, shutdown, host memory, physi
 status and retries. The [controller cases](src/tests/controller.rs) check startup failures, Identify and SMART
 reports, queue wrap and polled completions. They include the controller assignments and successful, cached,
 failed and retried SMART samples from `nvme_host_test.cpp` at `594a223f`.
-The [native fixture](../../tests/drivers/nvme_host_test.cpp) checks the production IOKit argument handling,
-trim, queue callbacks and startup. The [native headers](native/nvme.hpp) and Rust adapter check the
-controller and log layouts at compile time.
+The [SMART cases](src/ffi/smart/tests.rs) exercise the production decoder with kernel argument records
+and unaligned inputs. The single-range Unmap and startup cases check command words in the queues after
+tagging, with synchronous completions and a zero deadline. These cases and the polled queue checks replace
+the remaining native workload at `bd8b3bac`. The [native header](native/nvme.hpp) and Rust adapter check
+the controller, log and IOKit argument layouts at compile time.
 
 Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
 Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch

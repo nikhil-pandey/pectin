@@ -1,11 +1,6 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/nvme.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 NVME_SRCS = [
     "src/controller.rs",
     "src/ffi.rs",
@@ -15,6 +10,7 @@ NVME_SRCS = [
     "src/ffi/polled.rs",
     "src/ffi/reports.rs",
     "src/ffi/request.rs",
+    "src/ffi/smart.rs",
     "src/host_memory.rs",
     "src/identify.rs",
     "src/io.rs",
@@ -32,7 +28,6 @@ rust_static_library(
     srcs = NVME_SRCS,
     crate_name = "pectin_driver_nvme",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
     deps = [
         "//crates/driver-block",
         "//crates/platform-pcie",
@@ -43,6 +38,7 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = NVME_SRCS + [
+        "src/ffi/smart/tests.rs",
         "src/tests.rs",
         "src/tests/controller.rs",
     ],
@@ -77,6 +73,5 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
-        "//tests/drivers:nvme_native",
     ],
 )

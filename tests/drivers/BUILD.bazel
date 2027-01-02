@@ -282,22 +282,6 @@ cc_test(
     visibility = ["//crates/driver-gpu:__pkg__"],
 )
 
-cc_test(
-    name = "nvme_native",
-    size = "small",
-    srcs = [
-        "nvme_host_test.cpp",
-        "vma2_kpi_slots.hpp",
-        "//:drivers/storage/nvme/identify.hpp",
-        "//:kernel/runtime/darwin_abi.hpp",
-        "//crates/driver-nvme:native/nvme.hpp",
-        "//crates/driver-storage:native/storage.hpp",
-    ],
-    copts = _KPI_COPTS + ["-Idrivers/storage/nvme"],
-    visibility = ["//crates/driver-nvme:__pkg__"],
-    deps = ["//crates/driver-nvme"],
-)
-
 # The slot workload includes the driver and provides both log sinks. Extract
 # the production dispatch macro without pulling in the physical UART.
 genrule(

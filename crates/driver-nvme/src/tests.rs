@@ -7,7 +7,7 @@ use crate::controller::{fatal, settled, shut_down, shutdown, shutdown_ms};
 use crate::host_memory::{plan, usable};
 use crate::io;
 use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
-use crate::queue::{CacheRequest, Command, Outcome, decode_status, doorbell, lost_queue};
+use crate::queue::{CacheRequest, Clock, Command, Outcome, decode_status, doorbell, lost_queue};
 
 #[test]
 fn commands() {
@@ -67,6 +67,7 @@ fn commands() {
     let trim = Command::deallocate(page, 1);
     assert_eq!(trim.word[0], 9);
     assert_eq!(&trim.word[10..12], &[0, 4]);
+    deallocate(page);
 
     // The host_memory_buffer and features cases from nvme_host_test.cpp.
     host_memory_buffer();
@@ -116,6 +117,81 @@ fn commands() {
     assert_eq!(CacheRequest::Disable.command().word[11], 0);
     let get = CacheRequest::Read.command();
     assert_eq!((get.word[0], get.word[10]), (10, 6));
+}
+
+// The one-range Unmap from nvme_host_test.cpp at bd8b3bac. Capture the
+// private command as the queue stores it and remove only the assigned tag.
+fn deallocate(page: u64) {
+    use crate::trim::{self, Extent, Range};
+    use controller::FixtureClock;
+    use core::cell::Cell;
+
+    #[derive(Clone, Copy)]
+    struct Capture<'a> {
+        physical: u64,
+        command: &'a Cell<[u32; 16]>,
+    }
+
+    impl trim::Device for Capture<'_> {
+        type Queue = Self;
+
+        fn publish(&self, _: &[Range]) -> Option<(Self::Queue, u64)> {
+            Some((*self, self.physical))
+        }
+
+        fn release(&self, _: Self::Queue, _: bool) {}
+    }
+
+    impl io::Port for Capture<'_> {
+        fn claim(&self, _: bool) -> Option<u32> {
+            Some(0)
+        }
+
+        fn begin(&self) -> io::Submission {
+            io::Submission {
+                depth: 64,
+                stride: 4,
+                id: 1,
+                generation: 0,
+                tail: 0,
+                interrupts: true,
+                online: true,
+            }
+        }
+
+        fn store(&self, _: u32, _: u16, _: u16, command: &Command) {
+            let mut word = command.word;
+            word[0] &= 0xffff;
+            self.command.set(word);
+        }
+
+        fn ring(&self, _: u32, _: bool) {}
+
+        fn deadline(&self) -> u64 {
+            FixtureClock.deadline(io::TIMEOUT_US)
+        }
+
+        fn wait(&self, _: u32, deadline: u64) -> Outcome {
+            FixtureClock
+                .wait_until(deadline, |_| Some(Outcome::Success))
+                .unwrap_or(Outcome::Timeout)
+        }
+
+        fn release(&self, _: u32, _: Outcome) {}
+        fn record(&self, _: bool) {}
+    }
+
+    let capture = Capture {
+        physical: page,
+        command: &Cell::new([0; 16]),
+    };
+    let extent = Extent {
+        start: 0,
+        blocks: 1,
+    };
+    assert!(trim::unmap(&[extent], 1, &capture));
+    let word = capture.command.get();
+    assert_eq!((word[0], word[10], word[11]), (9, 0, 4));
 }
 
 // Existing allocation limits from host_memory_buffer in nvme_host_test.cpp.

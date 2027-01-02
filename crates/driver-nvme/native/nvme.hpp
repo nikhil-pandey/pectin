@@ -466,7 +466,7 @@ constexpr uint32_t client_type = 12;
 constexpr uint32_t health_size = 512;
 constexpr uint32_t identify_size = 4096;
 
-enum class Read : uint32_t { health, warning, controller, first_namespace, bad_argument, unsupported };
+enum class Read : uint32_t { health, warning, controller, first_namespace };
 struct Request {
     uint64_t destination;
     uint32_t size;
@@ -475,20 +475,23 @@ struct Request {
 static_assert(sizeof(Request) == 16 && alignof(Request) == 8);
 static_assert(offsetof(Request, destination) == 0 && offsetof(Request, size) == 8 && offsetof(Request, read) == 12);
 
-extern "C" Request pectin_nvme_decode(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *,
-                                     uint32_t, bool) noexcept;
+static_assert(uint32_t(Read::health) == 0 && uint32_t(Read::warning) == 1);
+static_assert(uint32_t(Read::controller) == 2 && uint32_t(Read::first_namespace) == 3);
+static_assert(kIOReturnSuccess == 0 && uint32_t(kIOReturnBadArgument) == 0xe00002c2);
+static_assert(uint32_t(kIOReturnUnsupported) == 0xe00002c7);
+static_assert(sizeof(IOExternalMethodArguments) == 120 && alignof(IOExternalMethodArguments) == 8);
+static_assert(offsetof(IOExternalMethodArguments, asyncWakePort) == 8);
+static_assert(offsetof(IOExternalMethodArguments, scalarInput) == 32);
+static_assert(offsetof(IOExternalMethodArguments, scalarInputCount) == 40);
+static_assert(offsetof(IOExternalMethodArguments, structureInput) == 48);
+static_assert(offsetof(IOExternalMethodArguments, structureInputSize) == 56);
+static_assert(offsetof(IOExternalMethodArguments, structureInputDescriptor) == 64);
+static_assert(offsetof(IOExternalMethodArguments, scalarOutput) == 72);
+static_assert(offsetof(IOExternalMethodArguments, scalarOutputCount) == 80);
+static_assert(offsetof(IOExternalMethodArguments, structureOutputSize) == 96);
+static_assert(offsetof(IOExternalMethodArguments, structureOutputDescriptor) == 104);
 
-inline IOReturn decode(uint32_t selector, const IOExternalMethodArguments &a, Request &out) noexcept {
-    if (a.asyncWakePort || a.structureInputDescriptor || a.structureOutputDescriptor ||
-        a.structureOutputSize) return kIOReturnBadArgument;
-    const auto request = pectin_nvme_decode(selector, a.scalarInputCount, a.scalarInput, a.structureInputSize,
-                                           a.structureInput, a.scalarOutputCount, a.scalarOutput != nullptr);
-    if (request.read == Read::bad_argument) return kIOReturnBadArgument;
-    if (request.read == Read::unsupported) return kIOReturnUnsupported;
-    out = request;
-    // Only the native copyout may use the user-space destination.
-    return out.read == Read::warning || out.destination ? kIOReturnSuccess : kIOReturnBadArgument;
-}
+extern "C" IOReturn pectin_nvme_decode(uint32_t, const IOExternalMethodArguments *, Request *) noexcept;
 
 struct HealthLog {
     uint8_t bytes[health_size];

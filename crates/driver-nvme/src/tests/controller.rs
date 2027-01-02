@@ -8,7 +8,7 @@ use crate::ffi::{sample, stored};
 use crate::identify::{ControllerInfo, Report, SmartHealth};
 use crate::io::Entry;
 use crate::polled::{self, Admission, Poller, Request, State};
-use crate::queue::{AdminPort, AdminQueue, Command, Consumed, Cursor, Outcome, Reply};
+use crate::queue::{AdminPort, AdminQueue, Clock, Command, Consumed, Cursor, Outcome, Reply};
 use crate::request::Mapping;
 use crate::smart::{HealthLog, Sample};
 
@@ -416,6 +416,8 @@ struct Registers {
     steps: Cell<u32>,
     allocations: Cell<u32>,
     published: Cell<bool>,
+    admin: Cell<Option<Cursor>>,
+    entry: Cell<Option<Reply>>,
 }
 
 impl Registers {
@@ -463,6 +465,7 @@ impl Startup for Registers {
         self.allocations.set(id + 1);
         assert_eq!(self.steps.get(), if id == 0 { 1 } else { 3 });
         if id == 0 {
+            self.admin.set(Some(initial));
             QueueAddresses {
                 submission: 0x10_0000_1000,
                 completion: 0x11_0000_2000,
@@ -482,8 +485,19 @@ impl Startup for Registers {
         self.published.set(true);
     }
     fn submit(&self, command: &mut Command) -> bool {
+        self.check(&command.word);
+        let queue = AdminQueue {
+            depth: 32,
+            id: 0,
+            stride: 4,
+        };
+        queue.execute(self, self.admin.get().unwrap(), command, |_| {}) == Outcome::Success
+    }
+}
+
+impl Registers {
+    fn check(&self, word: &[u32; 16]) {
         assert!(self.published.get() && self.count.get() == 7);
-        let word = &command.word;
         if self.steps.get() == 2 {
             assert_eq!((word[0], word[10], word[11]), (9, 7, 0));
         } else {
@@ -493,8 +507,68 @@ impl Startup for Registers {
             assert_eq!(word[6], if submission { 0x3000 } else { 0x4000 });
             assert_eq!(word[7], if submission { 18 } else { 19 });
         }
-        self.advance()
     }
+}
+
+// Both fixture queues complete synchronously with the original zero deadline.
+pub(super) struct FixtureClock;
+
+impl Clock for FixtureClock {
+    fn uptime(&self) -> u64 {
+        0
+    }
+
+    fn ticks(&self, _: u64) -> u64 {
+        0
+    }
+}
+
+// Exercise the startup commands after the admin queue assigns the tag, as
+// in the native callback workload at bd8b3bac. The doorbell frees the reply.
+impl AdminPort for Registers {
+    fn store(&self, _: u16, next: u16, tagged: &Command) {
+        self.admin.set(Some(Cursor {
+            next,
+            ..self.admin.get().unwrap()
+        }));
+        let mut word = tagged.word;
+        let id = (word[0] >> 16) as u16;
+        word[0] &= 0xffff;
+        self.check(&word);
+        self.entry.set(Some(Reply {
+            id,
+            value: 0,
+            status: if self.advance() { 1 } else { 3 },
+            present: true,
+        }));
+    }
+
+    fn submit(&self, _: u32, tail: u16) {
+        self.admin.set(Some(Cursor {
+            tail,
+            ..self.admin.get().unwrap()
+        }));
+    }
+
+    fn wait(&self, _: u16, _: bool) -> Reply {
+        FixtureClock
+            .wait_until(FixtureClock.deadline(0), |_| self.entry.get())
+            .unwrap_or_default()
+    }
+
+    fn acknowledge(&self, offset: u32, head: u16, phase: Option<bool>) {
+        let cursor = self.admin.get().unwrap();
+        self.admin.set(Some(Cursor {
+            head,
+            phase: phase.unwrap_or(cursor.phase),
+            ..cursor
+        }));
+        if offset == 0x1004 {
+            self.entry.set(None);
+        }
+    }
+
+    fn failed(&self, _: bool) {}
 }
 
 #[test]
