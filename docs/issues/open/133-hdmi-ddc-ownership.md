@@ -26,4 +26,5 @@ Check for overlapping transactions on the same controller and correlate any fail
 
 - [Hot-plug watcher and digital output changes](../../../drivers/display/display_bcm2712.cpp)
 - [DDC register windows](../../../platform/bcm2712/vc_mailbox.cpp)
-- [HDMI link programming](../../../drivers/display/hdmi_kms_bcm2712.cpp)
+- [HDMI register access](../../../crates/driver-display/src/link_ffi/mmio.rs)
+- [Original HDMI link programming](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp)

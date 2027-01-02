@@ -46,6 +46,15 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## HDMI registers
+
+At `89c628d3` the [register adapter](../crates/driver-display/src/link_ffi/mmio.rs) uses IOKit mappings
+under the shared HDMI lock. The display service keeps its board table, layout assertions and log sinks.
+The former KMS implementation and header at `4f471a1f` left the tree. Both ARM64 diagnostic links select
+100 display, 25 audio, eight IOKit and 16 mailbox functions. Inspection retained DMB ST, store and DSB SY,
+load and DMB LD, and the separate display-list barrier. Both Darwin harnesses and both ARM64 storage
+variants linked. The [DDC ownership question](issues/open/133-hdmi-ddc-ownership.md) remains open.
+
 ## WCL and HDMI admission
 
 At `2160ada4` the shared Rust lifetime mutex serializes both single and paired HDMI transactions.
@@ -709,7 +718,7 @@ The table already counts these functions.
 
 - **Transmitter sequence.** At `891d052d`, [Rust](../crates/driver-display/src/link/phy.rs) took over
   [PHY startup and shutdown](https://github.com/nikhil-pandey/pectin/blob/8d64de05b2184b63e153554768d0a9f736dae17c/drivers/display/phy_sequence.hpp). Both HDMI connectors use the same
-  calibrated lane and PLL tables. The [KMS owner](../drivers/display/hdmi_kms_bcm2712.cpp) holds the lock
+  calibrated lane and PLL tables. The [KMS owner](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) holds the lock
   and supplies register and timing callbacks. Check the gate order, pulse, failed mapping and reconnect
   on the reference board. The retained C++ validation still checks the original register sequence.
 - **Timing records.** At `d9f2aec1` the [mode entry](../crates/driver-display/src/modes/selection.rs)

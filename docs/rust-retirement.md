@@ -70,6 +70,10 @@ The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers gr
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
 
+At `89c628d3` the separate BCM2712 KMS implementation, header, register callbacks and source list entry
+left the tree. At `3d660477` the shared shader walks removed `pectin_shader_instructions` and
+`pectin_shader_intrinsics`. Rust owns the render worker launch and clock.
+
 The [WCL and modeset changes](rust-migration.md#wcl-modeset-admission-and-mesa-source-order) through `84cc68d8`
 retired the native scan worker and event adapters, KMS mocks, paired-mode guard, two fixture targets
 and the native NIR cursor and pass headers. Keep the optional lock check with NVStore until its native
@@ -208,7 +212,7 @@ preserve native shader and render checks while retiring standalone comparison ex
 
 **January 1, 2027 · [through `b6b5f222`](rust-migration.md#hdmi-transmitter-installer-receipts-and-fixed-metal-rendering).**
 The [transmitter](../crates/driver-display/src/link/phy.rs) executes one Rust program for both ports.
-The [native KMS owner](../drivers/display/hdmi_kms_bcm2712.cpp) still lends calibration data, region
+The [native KMS owner](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) still lends calibration data, region
 access and waits. The HDMI KMS fixture still uses the C++ program.
 
 The [installer](rust-host-tools.md#runtime-downloads-and-receipt-inputs) now requests a fresh format 5

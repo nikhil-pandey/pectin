@@ -32,6 +32,12 @@ are complete. Keep hardware-dependent retirement open.
 
 ## NIR operands and render workers
 
+At `3d660477` [Rust](../crates/graphics-v3d/src/shader/nir/traversal.rs) saves instruction successors
+before edits and retains Mesa debug validation. Both instruction and intrinsic visitors call Rust directly.
+The external `nir_lower_bit_size` API still takes a width callback. [Thread startup](../crates/graphics-compiler/src/render_ffi/thread.rs),
+QoS and waits moved alongside the Rust job owner. Seven traversal modes linked on both Darwin architectures,
+plus four Linux Mesa and LLVM modes. Both Darwin debug objects still import the Mesa validation hooks.
+
 At `32be37be` the 144-byte cursor and compute operation table left the build. Rust owns fragment cloning
 and specialization, retaining the production threshold of 250 and the fixture threshold of zero.
 Mesa still applies pass validation and metadata changes. At `9cf326c0` the

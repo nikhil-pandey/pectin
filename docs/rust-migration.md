@@ -355,6 +355,7 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
   to Rust. Share the generation, mapping and scanout operations across drivers.
 - [x] Read the shader graph, schedule render work and poll draw readiness in Rust.
 - [x] Port [WCL and HDMI admission](#wcl-modeset-admission-and-mesa-source-order) workloads and remove their native targets.
+- [x] Remove the separate HDMI register adapter and native instruction visitor entry points at `89c628d3` and `3d660477`.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -830,7 +831,8 @@ flowchart TD
     Uart --> Packets["22 · Bluetooth service, HDMI clocks and Skywalk<br/>Render storage and AIR stages"]
     Packets --> Handoff["22 · Wi-Fi firmware, HDMI modes and SDIO cases<br/>Render variants and shader graph traversal"]
     Handoff --> Events["22 · WCL delivery and HDMI modesets<br/>Mesa source order and render jobs"]
-    Events --> Coverage["Remaining workloads and FFI review"]
+    Events --> DirectRegisters[22 · HDMI MMIO and shared Rust NIR traversal]
+    DirectRegisters --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -3506,7 +3508,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 16 | [HDMI stream](../drivers/audio/hdmi_audio_iokit.cpp) | [Admission](../crates/driver-audio/src/format.rs), [progress and watchdog](../crates/driver-audio/src/transport.rs) | ✓ | Build | Synthetic | — | — |
 | 17 | [SD hotplug](../drivers/storage/sdhci/sdhci_bcm2712.cpp) and [NVMe waits](../drivers/storage/nvme/nvme_bcm2712.cpp) | [Card state](../crates/driver-sdhci/src/card.rs) and [queue polling](../crates/driver-nvme/src/queue.rs) | ✓ | Build | Synthetic | — | — |
 | 19 | [Wi-Fi startup](../drivers/wifi/wifi_native_boot.cpp) and [join worker](../drivers/wifi/wifi_native_join_worker.cpp) | [Worker policy](../crates/driver-wifi/src/worker.rs) and [scan matching](../crates/driver-wifi/src/apple.rs) | ✓ | Build | Object | — | — |
-| 18 | [HDMI PHY](../crates/driver-display/src/link/phy.rs) and [KMS](../drivers/display/hdmi_kms_bcm2712.cpp) | [Pixel timing](../crates/driver-display/src/link/pipeline.rs), [completion](../crates/driver-display/src/link/completion.rs) and [plane selection](../crates/driver-display/src/link/selection.rs) | ✓ | Build | Synthetic | — | — |
+| 18 | [HDMI PHY](../crates/driver-display/src/link/phy.rs) and [KMS](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) | [Pixel timing](../crates/driver-display/src/link/pipeline.rs), [completion](../crates/driver-display/src/link/completion.rs) and [plane selection](../crates/driver-display/src/link/selection.rs) | ✓ | Build | Synthetic | — | — |
 | 20 | [Pixel formats](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/pixels.h), [blits](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/blit.h) and [triangles](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/metal/raster.h) | [Conversion](../crates/graphics-metal/src/pixels.rs), [composition](../crates/graphics-metal/src/bitmap.rs) and [rasterization](../crates/graphics-metal/src/raster.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Fixed renderer](../graphics/metal/renderer/) and [desktop draws](../graphics/metal/desktop_gpu.h) | [Fixed draws, compute, geometry, textures and passes](../crates/graphics-metal/README.md#fixed-function-render-lists), [shared grid](../crates/graphics-layout/src/lib.rs) and [desktop pass reuse](../crates/graphics-metal/src/desktop/pass.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Texture choice](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/texture_choice.h), [layers](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/layer.h), [desktop](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/graphics/metal/desktop.h) and [quad inputs](../graphics/metal/desktop_gpu.h) | [Binding selection](../crates/graphics-metal/src/texture/choice.rs), [placement](../crates/graphics-metal/src/layer.rs) and [desktop decisions](../crates/graphics-metal/src/desktop.rs) | ✓ | Build | Cross-link | — | — |
@@ -3761,6 +3763,7 @@ matched both signed ARM Metal slices in 18,897 signature records. No reference P
 
 | Phase and source | Rust owner | Reviewed | Host | Production | Pi | Retired |
 | --- | --- | --- | --- | --- | --- | --- |
+| 19 · HDMI MMIO | [Register windows](../crates/driver-display/src/link_ffi/mmio.rs) | ✓ | Build | ARM64 link | — | — |
 | 19 · WCL | [Delivery](../crates/driver-wifi/src/wcl_ffi.rs) and [notification order](../crates/driver-wifi/src/notifications.rs) | ✓ | Build | ARM64 object | — | — |
 | 19 · HDMI modesets | [Transaction](../crates/driver-display/src/link_ffi/transaction.rs) | ✓ | Build | Synthetic link | — | — |
 | 19 · Wi-Fi boot data | [Registry handoff](../crates/driver-wifi/src/boot_ffi.rs), [bounds and decoding](../crates/driver-wifi/src/firmware.rs) | ✓ | Build | Synthetic link | — | — |
@@ -6946,6 +6949,10 @@ No direct Rust calls through C exports surfaced. Fourteen indirect candidates in
 collection. One matched the four-byte `mock::YES` value. [Direct source enumeration and render jobs](rust-native-audit.md#nir-operands-and-render-workers)
 followed the snapshot in `9cf326c0` and `efbc9121`. Repeat the scan after instruction traversal moves.
 Builds and static inspection leave workload execution, signatures and Pi verification open.
+
+The subsequent [HDMI register port](rust-driver-audit.md#hdmi-registers) at `89c628d3`
+removed the native KMS implementation. The [instruction traversal and worker launch](rust-native-audit.md#nir-operands-and-render-workers)
+at `3d660477` retired two more entry points.
 
 ### Remaining native work and hardware gates
 

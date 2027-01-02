@@ -379,7 +379,7 @@ separate Wi-Fi object checks still apply to the unchanged worker.
 
 | Owner | Change since `0eccb923` |
 | --- | --- |
-| [HDMI](../crates/driver-display/src/link_ffi.rs) | `pectin_display_phy` takes a plan for startup or no plan for shutdown. The four [native callbacks](../drivers/display/hdmi_kms_bcm2712.cpp) write, read, delay and sleep under the HDMI lock. |
+| [HDMI](../crates/driver-display/src/link_ffi.rs) | `pectin_display_phy` takes a plan for startup or no plan for shutdown. The four [native callbacks](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp) write, read, delay and sleep under the HDMI lock. |
 | [Power](../crates/driver-power/src/dvfs_ffi.rs) | `pectin_dvfs_{start,arm_reply,check_v3d}` replace `pectin_dvfs_{params,build,accepted,exact}`. Host comparisons use the production operations. |
 | [Mailbox](../crates/platform-mailbox/src/ffi.rs) | Display settings, MAC and serial operations replace `pectin_mailbox_frame`. The generic command export introduced at `57773330` was removed at `c13c7478`. |
 | [Board](../crates/platform-bcm2712/src/ffi.rs) | `pectin_board_{register,version,config,product}` replace `pectin_board_{read_mr,version_line,decode_soc_name,format_product_name}`. Board and PMIC call [Mailbox::command](../crates/platform-mailbox-channel/src/channel.rs) through Rust dependencies. |

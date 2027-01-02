@@ -1,6 +1,6 @@
 # Acknowledgments
 
-Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](https://github.com/nikhil-pandey/pectin/blob/e89d05e4c6fa3cd94a494e9d6d3b27eb4a7ee206/kernel/translation/complex_float.h) and [unaligned atomic](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
+Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for Raspberry Pi in [Project Malum](https://github.com/Cam396/ProjectMalum/tree/a927bb6c66b5605c71ae692988f9a9db268d65f0). Parts of pectin’s kernel translator, drivers and graphics stack build on that work, including the [USB bridge](docs/apple-usb.md#source-and-credit), fixed shader recipes, GPU programs, [Rosetta 2 support](docs/rosetta.md), the emulation of [complex-number](https://github.com/nikhil-pandey/pectin/blob/e89d05e4c6fa3cd94a494e9d6d3b27eb4a7ee206/kernel/translation/complex_float.h) and [unaligned atomic](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/unaligned.h) instructions and selected [HDMI settings and register write sequences](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp). [Cam396’s license notice](third_party/licenses/cam396.txt) describes the scope of the MIT license for that work.
 
 [Storage descriptor dispatch](crates/kernel-iokit/src/segment.rs) preserves the mapper option and virtual
 method lookup from `drivers/storage/request.hpp` at `0022adac`, credited to
@@ -66,8 +66,9 @@ translate the [C++ recipes](https://github.com/nikhil-pandey/pectin/blob/8b9bac3
 model retain Cam396’s [Project Malum credit and MIT license](third_party/licenses/cam396.txt).
 The [Mesa accessors](crates/graphics-metal/src/nir/mesa.rs) and [native fields](crates/graphics-metal/native/fixed.c)
 carry forward the same credit from `crates/graphics-metal/native/nir.c` at `3ed04540`. The
-[Rust HDMI mode planner](crates/driver-display/src/link.rs) retains the same credit for the selected
-[BCM2712 HDMI settings](drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)
+[Rust HDMI mode planner](crates/driver-display/src/link.rs) and
+[register access](crates/driver-display/src/link_ffi/mmio.rs) retain the same credit for the selected
+[BCM2712 HDMI settings](https://github.com/nikhil-pandey/pectin/blob/4f471a1f5e98ead59c5d0035261435e8eb3f17f2/drivers/display/hdmi_kms_bcm2712.cpp). The [PHY port](crates/driver-display/src/link/phy.rs)
 retains that credit for the [transmitter sequence](https://github.com/nikhil-pandey/pectin/blob/1082000a74cef8009ee25251be881f7df33f4fa4/drivers/display/phy_sequence.hpp)
 at `1082000a`. The calibration, lane settings and [pixel pipeline](crates/driver-display/src/link/pipeline.rs)
 retain it for `phy_sequence.hpp`, `output_signal.hpp`, `pixel_pipeline.hpp`, `rgb_identity.hpp` and
@@ -100,7 +101,7 @@ Thank you to the ravynOS community and the developers of the open-source project
   [compiler patches](third_party/mesa/patches/). See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
 - The [shader pass adapter](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-compiler/native/nir_pass.h),
   [shared V3D cursor](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/crates/graphics-v3d/native/nir_cursor.h) and
-  [Rust traversal](crates/graphics-compiler/src/nir_ffi.rs) adapt the pass wrappers in Mesa 26.3.2
+  [Rust traversal](crates/graphics-v3d/src/shader/nir/traversal.rs) adapt the pass wrappers in Mesa 26.3.2
   `src/compiler/nir/nir.h` and the instruction and intrinsic walks in `src/compiler/nir/nir_builder.h`.
   The [operand walk](crates/graphics-compiler/src/coarsen_ffi/edges.rs) follows the source order in
   `src/compiler/nir/nir_inline_helpers.h` (Copyright © 2014 Connor Abbott).
