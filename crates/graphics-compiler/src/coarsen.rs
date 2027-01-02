@@ -39,7 +39,7 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    // The native cursor checks the Mesa tags in mfcs_coarsen.h. A memory-only
+    // compiler_abi.c checks the Mesa instruction tags. A memory-only
     // barrier has no execution scope. Only a promoted store is collective.
     pub(crate) fn instruction(
         ty: u8,

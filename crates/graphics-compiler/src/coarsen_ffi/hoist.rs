@@ -4,7 +4,7 @@
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
-use super::{Builder, Ctx, Def, Emit, Flow, Graph, Instr, Ops, Read, Site};
+use super::{Builder, Ctx, Def, Emit, Flow, Graph, Instr, Read, Site};
 use crate::coarsen::{
     List,
     hoist::{self, Edit},
@@ -204,21 +204,13 @@ impl<'a> Message<'a> {
 }
 
 /// # Safety
-/// Supply the immutable workgroup table from mfcs_coarsen.h, the
-/// initialized entry point in a fresh exclusive context for a valid compute
-/// shader, and its three logical dimensions. Callbacks must respect the Mesa
-/// tags, operand widths and lifetimes, run synchronously, retain no pointers
-/// to Rust storage, and never unwind. Every deferred store must have the five
-/// live sources emitted by the AIR slice store.
-pub(super) unsafe fn apply<'a>(
-    ops: &'a Ops<'a>,
-    ctx: Ctx<'a>,
-    local: &[u32; 3],
-    shared: u32,
-) -> u32 {
+/// Supply an initialized entry point in a fresh exclusive context for a
+/// valid compute shader, plus its three logical dimensions. Every deferred
+/// store must have the five live sources emitted by the AIR slice store.
+pub(super) unsafe fn apply<'a>(ctx: Ctx<'a>, local: &[u32; 3], shared: u32) -> u32 {
     let plan = {
         let graph = Graph {
-            read: Read(ops),
+            read: Read::new(),
             ctx,
         };
         let body = List::read(&graph, None, false);
@@ -229,7 +221,7 @@ pub(super) unsafe fn apply<'a>(
     // edits in their subtree. Mesa can merge blocks, but no block identities
     // or cursors survive between edits.
     let message = |builder| Message {
-        b: Emit { ops, builder },
+        b: Emit { builder },
     };
     for edit in plan.edits {
         match edit {

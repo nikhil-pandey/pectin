@@ -5,7 +5,11 @@
 pub(super) mod reference;
 
 use super::{VariantKey, calloc, free, metadata::Storage, snprintf, startup};
-use crate::coarsen_ffi::{analysis, instructions::Edit, passes::Context};
+use crate::coarsen_ffi::{
+    analysis,
+    instructions::Edit,
+    passes::{self, Context},
+};
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Variant};
 use crate::nir_ffi::ShaderPrefix;
@@ -125,7 +129,6 @@ pub(super) struct Request {
 #[repr(C)]
 pub(crate) struct Ops {
     pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
-    pub(crate) passes: crate::coarsen_ffi::passes::Ops,
     open: crate::nir_ffi::Open,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
@@ -137,9 +140,9 @@ const _: () = {
     assert!(offset_of!(Node, program) == 576 && offset_of!(Node, units) == 640);
     assert!(offset_of!(Node, fetches) == 672 && offset_of!(Node, unit_count) == 680);
     assert!(offset_of!(Node, compiled) == 684 && offset_of!(Node, next) == 688);
-    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, cleanup) == 0 && offset_of!(Ops, passes) == 8);
-    assert!(offset_of!(Ops, open) == 16 && offset_of!(Ops, log) == 24);
+    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, cleanup) == 0);
+    assert!(offset_of!(Ops, open) == 8 && offset_of!(Ops, log) == 16);
 };
 
 impl Request {
@@ -431,25 +434,25 @@ impl Request {
                             // SAFETY: Cleanup left a valid graph with no
                             // outstanding cursors. Read shared size before
                             // emitting any mailboxes.
-                            unsafe { ops.passes.hoist(shader, &local, (*fields).shared, cleanup) };
+                            unsafe { passes::hoist(shader, &local, (*fields).shared, cleanup) };
                             return true;
                         }
                         Stage::Guard => {
                             // SAFETY: The private shader stays live until
                             // its guarded body has been reinserted.
-                            unsafe { ops.passes.guard(context) };
+                            unsafe { passes::guard(context) };
                             return true;
                         }
                         Stage::Coarsen => {
                             // SAFETY: The job retains the entry point and
                             // local dimensions through all edits.
-                            return unsafe { ops.passes.coarsen(context, &local, cleanup) };
+                            return unsafe { passes::coarsen(context, &local, cleanup) };
                         }
                         Stage::Flush => {
                             // SAFETY: The clone has its final workgroup
                             // shape and live slice-store operands.
                             return unsafe {
-                                ops.passes.flush(context, step.physical_size(), cleanup)
+                                passes::flush(context, step.physical_size(), cleanup)
                             };
                         }
                         Stage::Place => {

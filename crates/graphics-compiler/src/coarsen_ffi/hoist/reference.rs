@@ -1,6 +1,6 @@
 //! Original imageblock hoist from mfcs.c. Reinspect live neighbors after
 //! each edit, independently of the production pass's immutable edit plan.
-use super::{Ctx, Emit, Flow, Instr, Message, Ops, Read, Site, edits};
+use super::{Ctx, Emit, Flow, Instr, Message, Read, Site, edits};
 use crate::coarsen::uniform;
 use crate::coarsen_ffi::{Fields, nodes};
 
@@ -64,7 +64,6 @@ struct Branches<'a> {
 }
 
 struct Reference<'a> {
-    ops: &'a Ops<'a>,
     ctx: Ctx<'a>,
     local: [u32; 3],
     shared: u32,
@@ -140,7 +139,7 @@ impl<'a> Reference<'a> {
             let mut summary = Branches::default();
             self.scan(&yes, &mut summary);
             self.scan(&no, &mut summary);
-            let read = Read(self.ops);
+            let read = Read::new();
             let test = read.operands(item.site)[0].def;
             if summary.collective || uniform(&read, test, 0) {
                 self.hoist(Some(guard), false, after);
@@ -181,10 +180,7 @@ impl<'a> Reference<'a> {
         let destination = active.wrapping_add(16);
         let metadata = active.wrapping_add(32);
         let message = |builder| Message {
-            b: Emit {
-                ops: self.ops,
-                builder,
-            },
+            b: Emit { builder },
         };
         // SAFETY: The sole deferred store has a constant slot. Each new
         // cursor below replaces the previous one only after its last use.
@@ -241,16 +237,10 @@ impl<'a> Reference<'a> {
 }
 
 /// # Safety
-/// Use the immutable workgroup table and a fresh exclusive compute context
+/// Use a fresh exclusive compute context
 /// for the synthetic shader. Each subpass store retains five live inputs.
-pub(in crate::coarsen_ffi) unsafe fn run<'a>(
-    ops: &'a Ops<'a>,
-    ctx: Ctx<'a>,
-    local: [u32; 3],
-    shared: u32,
-) -> u32 {
+pub(in crate::coarsen_ffi) unsafe fn run<'a>(ctx: Ctx<'a>, local: [u32; 3], shared: u32) -> u32 {
     let mut pass = Reference {
-        ops,
         ctx,
         local,
         shared,

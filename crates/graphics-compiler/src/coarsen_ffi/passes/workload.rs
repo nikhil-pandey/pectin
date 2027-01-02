@@ -1,6 +1,6 @@
 //! Run the original deferred-store scan and the production flush pass on
 //! separate shaders. Earlier replacements survive an error in a later slice.
-use super::{CleanupPass, Info, Job, Lower, Ops, Store};
+use super::{CleanupPass, Info, Job, Lower, Store};
 use crate::nir_ffi;
 use crate::texture::format::{self, reference::flush};
 use core::ffi::CStr;
@@ -43,8 +43,8 @@ impl Config<'_> {
         // last pass. Each path modifies its own clone.
         unsafe {
             if actual {
-                let ok = Ops::lower_stores(shader, &ctx, &info, self.physical, |pass| {
-                    Ops::cleanup(shader, pass)
+                let ok = super::lower_stores(shader, &ctx, &info, self.physical, |pass| {
+                    super::cleanup(shader, pass)
                 });
                 Status {
                     ok,
@@ -71,8 +71,8 @@ impl Config<'_> {
         // SAFETY: The fixture retains this private clone and the real variant
         // context. Complete folding before retaining any instruction handles.
         let (entry, stores) = unsafe {
-            Ops::cleanup(shader, ConstantFolding);
-            Ops::cleanup(shader, Algebraic);
+            super::cleanup(shader, ConstantFolding);
+            super::cleanup(shader, Algebraic);
             let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
             (entry, Store::collect(entry))
         };
@@ -104,9 +104,9 @@ impl Config<'_> {
             // run the original post-lowering passes in order.
             unsafe {
                 nir_ffi::nir_progress(true, entry, 0);
-                Ops::cleanup(shader, LowerVarsToSsa);
-                Ops::cleanup(shader, DeadCode);
-                Ops::cleanup(shader, RemoveDeadVariables);
+                super::cleanup(shader, LowerVarsToSsa);
+                super::cleanup(shader, DeadCode);
+                super::cleanup(shader, RemoveDeadVariables);
             }
         }
         Status {
@@ -123,18 +123,16 @@ impl Config<'_> {
 pub(crate) unsafe fn hoist(shader: Job, actual: bool, shared: u32, local: &[u32; 3]) {
     use super::{Cursor, hoist};
 
-    let ops = Ops::fixture();
     // SAFETY: Both arms own the shader and use the same native operations
     // while retaining separate hoisting logic and graph edits.
     unsafe {
         if actual {
-            ops.hoist(shader, local, shared, |pass| Ops::cleanup(shader, pass));
+            super::hoist(shader, local, shared, |pass| super::cleanup(shader, pass));
         } else {
             let mut cursor = Cursor::edit(shader, true);
-            let workgroup = &*ops.workgroup.cast::<super::super::Ops<'_>>();
-            let updated = hoist::reference::run(workgroup, cursor.handle(), *local, shared);
+            let updated = hoist::reference::run(cursor.handle(), *local, shared);
             cursor.finish_hoist(updated);
-            Ops::cleanup(shader, CleanupPass::DeadCode);
+            super::cleanup(shader, CleanupPass::DeadCode);
         }
     }
 }

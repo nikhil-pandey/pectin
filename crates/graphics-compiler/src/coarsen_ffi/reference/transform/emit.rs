@@ -17,11 +17,10 @@ enum Piece<'a> {
 
 impl<'a> Graph<'a> {
     pub(super) fn before(&self, site: Site<'a>) -> Emit<'a> {
-        let ops = self.read.0;
         // SAFETY: The site is linked in this graph. The temporary cursor
         // is consumed before the next insertion site is selected.
         let builder = unsafe { self.ctx.at_site(site) };
-        Emit { ops, builder }
+        Emit { builder }
     }
 
     fn rewrite(&self, edge: Edge<'a>, value: Def<'a>) {
@@ -113,7 +112,6 @@ impl<'a> Transform<'a> {
     }
 
     fn store_outputs(&self, id: u32, k: Def<'a>) {
-        let ops = self.graph.read.0;
         for value in &self.values {
             if value.segment != id {
                 continue;
@@ -121,18 +119,17 @@ impl<'a> Transform<'a> {
             // SAFETY: The range is reattached and every replaced definition
             // now names its live producer. Mesa accounts for adjacent phis.
             let builder = unsafe { self.graph.ctx.after_def(value.def) };
-            let b = Emit { ops, builder };
+            let b = Emit { builder };
             value.slots.store(&b, k, value.pack(&b));
         }
     }
 
     fn wrap_range(&mut self, id: u32, first: Site<'a>, last: Site<'a>) {
-        let ops = self.graph.read.0;
         let ctx = self.graph.ctx;
         // SAFETY: Each disjoint range in this list is consumed once. extract
         // checks the endpoints and rejects a second pending extraction.
         let builder = unsafe { ctx.extract(first, last) };
-        let b = Emit { ops, builder };
+        let b = Emit { builder };
         for value in &self.values {
             if value.segment == id {
                 value.slots.initialize(&b);
@@ -165,7 +162,7 @@ impl<'a> Transform<'a> {
         let top = unsafe { ctx.reinsert(guard, index) };
         // Both Mesa structs start with their cf_node, checked in compiler_abi.c.
         let body = Flow(guard.map_or(lp.0, |branch| branch.0), PhantomData);
-        self.rewrite_intrinsics(body, id, k, index, Emit { ops, builder: top });
+        self.rewrite_intrinsics(body, id, k, index, Emit { builder: top });
         self.store_outputs(id, k);
         // SAFETY: The top and scratch cursors are no longer used. Pop the
         // matching guard and loop on the original builder in reverse order.

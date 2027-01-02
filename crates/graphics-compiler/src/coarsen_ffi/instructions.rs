@@ -7,7 +7,7 @@
 #[cfg(native_variant_test)]
 mod reference;
 
-use super::{Builder, Def, Emit, Instr, Kind, Read, analysis, coarsen, passes::Context};
+use super::{Builder, Def, Emit, Instr, Kind, Read, coarsen, passes::Context};
 use crate::compiler::{BUFFERS, Placement, variant};
 use crate::nir_ffi::{self, Kind as Pass, Open};
 use crate::sampling_nir::{Alu, instruction, lower::Inputs};
@@ -122,13 +122,12 @@ impl Edit<'_> {
         };
         // SAFETY: Each pass lends the stationary builder until the cursor finishes.
         let pass = unsafe { nir_ffi::begin(open, job, kind) };
-        let ops = analysis::workgroup().0;
         let alu = pass.alu;
         let builder = Builder(
             NonNull::new(pass.alu.nir).expect("Mesa builder"),
             PhantomData,
         );
-        let b = Emit { ops, builder };
+        let b = Emit { builder };
         let mut unresolved = false;
         // SAFETY: Each visit borrows one live instruction. The saved next
         // instruction survives replacement or removal of the current one.
@@ -138,7 +137,7 @@ impl Edit<'_> {
                 let instr = Instr(NonNull::new(raw).expect("Mesa instruction"), PhantomData);
                 match self {
                     Self::Partial(whole) => {
-                        let index = match Read(ops).kind(instr) {
+                        let index = match Read::new().kind(instr) {
                             Kind::LocalIndex => true,
                             Kind::GlobalId => false,
                             _ => return false,
@@ -151,7 +150,7 @@ impl Edit<'_> {
                         old.replace_intrinsic(value);
                     }
                     Self::Place(layout) => {
-                        if Read(ops).kind(instr) != Kind::Ubo {
+                        if Read::new().kind(instr) != Kind::Ubo {
                             return false;
                         }
                         let old = instr.definition().expect("UBO load");

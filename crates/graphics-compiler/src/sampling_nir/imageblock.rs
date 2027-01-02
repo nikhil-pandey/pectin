@@ -57,7 +57,7 @@ pub(crate) enum Jump {
 // Mesa's inline operations. Only the address of the GLSL singleton is used.
 unsafe extern "C" {
     static glsl_type_builtin_uint: u8;
-    fn nir_local_variable_create(
+    pub(crate) fn nir_local_variable_create(
         implementation: Ptr,
         ty: *const c_void,
         name: *const c_char,
@@ -73,8 +73,8 @@ unsafe extern "C" {
     safe static pectin_ib_f2f32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
     safe static pectin_ib_u2u32: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
     safe static pectin_ib_pad_vec4: for<'a> unsafe extern "C" fn(Ptr, Def<'a>) -> Option<Def<'a>>;
-    safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);
-    safe static pectin_ib_load_var:
+    pub(crate) safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);
+    pub(crate) safe static pectin_ib_load_var:
         unsafe extern "C" fn(Ptr, Ptr) -> Option<core::ptr::NonNull<c_void>>;
     safe static pectin_store_shared:
         for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>, Def<'a>, SharedStore) -> Ptr;

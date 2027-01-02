@@ -151,232 +151,206 @@ impl Store {
     }
 }
 
-#[repr(transparent)]
-pub(crate) struct Ops {
-    workgroup: *const c_void,
-}
-
 #[cfg(any(native_texture_test, native_coarsen_test))]
-impl Ops {
-    pub(crate) fn fixture() -> &'static Self {
-        &crate::compiler_ffi::fixture_operations().passes
-    }
+/// # Safety
+/// Supply one private shader. No original instructions or definitions
+/// may remain borrowed across a cleanup that can replace them.
+pub(crate) unsafe fn cleanup(shader: Job, pass: CleanupPass) -> bool {
+    // SAFETY: Run the production Mesa pass under the exclusive shader borrow.
+    unsafe { (crate::compiler_ffi::fixture_operations().cleanup)(shader, pass) }
+}
 
-    /// # Safety
-    /// Supply one private shader. No original instructions or definitions
-    /// may remain borrowed across a cleanup that can replace them.
-    pub(crate) unsafe fn cleanup(shader: Job, pass: CleanupPass) -> bool {
-        // SAFETY: Run the production Mesa pass under the exclusive shader borrow.
-        unsafe { (crate::compiler_ffi::fixture_operations().cleanup)(shader, pass) }
+/// # Safety
+/// Supply a private compute shader. All deferred stores must retain
+/// the five live operands required by hoist::apply.
+pub(crate) unsafe fn hoist(
+    shader: Job,
+    local: &[u32; 3],
+    shared: u32,
+    mut cleanup: impl FnMut(CleanupPass) -> bool,
+) {
+    // SAFETY: The stationary cursor lends its handles only for this edit.
+    unsafe {
+        let mut cursor = Cursor::edit(shader, true);
+        let updated = hoist::apply(cursor.handle(), local, shared);
+        cursor.finish_hoist(updated);
+    }
+    cleanup(CleanupPass::DeadCode);
+}
+
+/// # Safety
+/// The private shader and local dimensions must satisfy apply_coarsening.
+/// Supply a live diagnostic buffer on the variant job.
+pub(crate) unsafe fn coarsen(
+    job: Job,
+    local: &[u32; 3],
+    cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    // SAFETY: The compiler owns the whole job for this operation.
+    let ok = unsafe { coarsen_graph((*job.cast::<Context<'_>>()).shader, local, cleanup) };
+    if !ok {
+        // SAFETY: The private diagnostic buffer stays live on failure.
+        unsafe { (*job.cast::<Context<'_>>()).report_coarsening() };
+    }
+    ok
+}
+
+/// # Safety
+/// Supply the same fresh variant context and cleanup passes as coarsen.
+/// The graph comparison has no diagnostic output or cache entry.
+pub(crate) unsafe fn coarsen_graph(
+    shader: Job,
+    local: &[u32; 3],
+    cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    // SAFETY: The context supplies a fresh shader with no live cursors.
+    unsafe {
+        let mut cursor = Cursor::edit(shader, false);
+        let ctx = cursor.handle();
+        apply_coarsening(ctx, local, cleanup)
     }
 }
 
-impl Ops {
-    /// # Safety
-    /// Supply a private compute shader and the immutable workgroup table
-    /// from mfcs_coarsen.h. All deferred stores must retain
-    /// the five live operands required by hoist::apply.
-    pub(crate) unsafe fn hoist(
-        &self,
-        shader: Job,
-        local: &[u32; 3],
-        shared: u32,
-        mut cleanup: impl FnMut(CleanupPass) -> bool,
-    ) {
-        // SAFETY: The stationary cursor and workgroup table lend their
-        // handles only for the duration of this synchronous edit.
-        unsafe {
-            let mut cursor = Cursor::edit(shader, true);
-            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            let updated = hoist::apply(ops, cursor.handle(), local, shared);
-            cursor.finish_hoist(updated);
-        }
-        cleanup(CleanupPass::DeadCode);
+#[cfg(native_coarsen_test)]
+/// # Safety
+/// Use a private shader and the same native operations and cleanup
+/// contract as coarsen_graph. The reference edits this graph in place.
+pub(super) unsafe fn reference_coarsen(
+    shader: Job,
+    local: [u32; 3],
+    cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    // SAFETY: This fresh context exclusively borrows the original
+    // shader until the reference releases its final cursor.
+    unsafe {
+        let mut cursor = Cursor::edit(shader, false);
+        let ctx = cursor.handle();
+        super::reference::transform::run(ctx, local, cleanup)
     }
+}
 
-    /// # Safety
-    /// The private shader and local dimensions must satisfy
-    /// apply_coarsening. Supply the native wg_operations table and a live
-    /// diagnostic buffer on the variant job.
-    pub(crate) unsafe fn coarsen(
-        &self,
-        job: Job,
-        local: &[u32; 3],
-        cleanup: impl FnMut(CleanupPass) -> bool,
-    ) -> bool {
-        // SAFETY: The compiler owns the whole job for this operation.
-        let ok = unsafe { self.coarsen_graph((*job.cast::<Context<'_>>()).shader, local, cleanup) };
-        if !ok {
-            // SAFETY: The private diagnostic buffer stays live on failure.
-            unsafe { (*job.cast::<Context<'_>>()).report_coarsening() };
-        }
-        ok
+#[cfg(native_variant_test)]
+/// # Safety
+/// As for guard, retain the private shader during extraction and reinsertion.
+pub(crate) unsafe fn reference_guard(job: Job) {
+    // SAFETY: The fixture owns this clone through the complete branch edit.
+    unsafe {
+        emit_guard(job, |b, id, limit| {
+            let x = b.unsigned_lt(b.channel(id, 0), b.channel(limit, 0));
+            let y = b.unsigned_lt(b.channel(id, 1), b.channel(limit, 1));
+            let xy = b.and(x, y);
+            let z = b.unsigned_lt(b.channel(id, 2), b.channel(limit, 2));
+            b.and(xy, z)
+        });
     }
+}
 
-    /// # Safety
-    /// Supply the same fresh variant context and cleanup passes as coarsen.
-    /// The graph comparison has no diagnostic output or cache entry.
-    pub(crate) unsafe fn coarsen_graph(
-        &self,
-        shader: Job,
-        local: &[u32; 3],
-        cleanup: impl FnMut(CleanupPass) -> bool,
-    ) -> bool {
-        // SAFETY: The context supplies a fresh shader with no live cursors.
-        unsafe {
-            let mut cursor = Cursor::edit(shader, false);
-            let ctx = cursor.handle();
-            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            apply_coarsening(ops, ctx, local, cleanup)
-        }
+/// # Safety
+/// Retain the private compute shader exclusively through the branch edit.
+pub(crate) unsafe fn guard(job: Job) {
+    // SAFETY: The grid predicate uses only the two borrowed vectors.
+    unsafe { emit_guard(job, variant::grid_guard) };
+}
+
+/// # Safety
+/// Keep the clone live and return one scalar predicate built from
+/// the global invocation ID and grid limit before reinserting the body.
+unsafe fn emit_guard(
+    job: Job,
+    predicate: impl for<'a> FnOnce(&Emit<'a>, Def<'a>, Def<'a>) -> Def<'a>,
+) {
+    // SAFETY: No other handle edits the entry point during extraction.
+    // The temporary builders target the same function and remain local.
+    unsafe {
+        let shader = (*job.cast::<Context<'_>>()).shader;
+        let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
+        instruction::guard_body(entry, |alu| {
+            let id = alu.load_global_invocation_id(32);
+            let limit = alu.parameter(0, 3);
+            let b = Emit {
+                builder: Builder(NonNull::new(alu.nir).expect("grid builder"), PhantomData),
+            };
+            predicate(&b, id, limit)
+        });
     }
+}
 
-    #[cfg(native_coarsen_test)]
-    /// # Safety
-    /// Use a private shader and the same native operations and cleanup
-    /// contract as coarsen_graph. The reference edits this graph in place.
-    pub(super) unsafe fn reference_coarsen(
-        &self,
-        shader: Job,
-        local: [u32; 3],
-        cleanup: impl FnMut(CleanupPass) -> bool,
-    ) -> bool {
-        // SAFETY: This fresh context exclusively borrows the original
-        // shader until the reference releases its final cursor.
-        unsafe {
-            let mut cursor = Cursor::edit(shader, false);
-            let ctx = cursor.handle();
-            let ops = &*self.workgroup.cast::<super::Ops<'_>>();
-            super::reference::transform::run(ops, ctx, local, cleanup)
-        }
+/// # Safety
+/// Keep the private job, its immutable variant key and all original
+/// stores live until each is lowered or the scan finishes. Each slice
+/// store must supply all five original operands and a constant slot.
+/// The lowering context retains the stage's format and sampler tables
+/// and an exclusive, writable diagnostic span through the final edit.
+pub(crate) unsafe fn flush(
+    job: Job,
+    physical: u32,
+    cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    // SAFETY: The job lends the immutable pipeline metadata and owns
+    // the clone and its active lowering context until cleanup finishes.
+    unsafe {
+        let context = &*job.cast::<Context<'_>>();
+        lower_stores(
+            context.shader,
+            &context.lower,
+            &(*context.pipeline).info,
+            physical,
+            cleanup,
+        )
     }
+}
 
-    #[cfg(native_variant_test)]
-    /// # Safety
-    /// As for guard, retain the private shader during extraction and reinsertion.
-    pub(crate) unsafe fn reference_guard(&self, job: Job) {
-        // SAFETY: The fixture owns this clone through the complete branch edit.
-        unsafe {
-            self.emit_guard(job, |b, id, limit| {
-                let x = b.unsigned_lt(b.channel(id, 0), b.channel(limit, 0));
-                let y = b.unsigned_lt(b.channel(id, 1), b.channel(limit, 1));
-                let xy = b.and(x, y);
-                let z = b.unsigned_lt(b.channel(id, 2), b.channel(limit, 2));
-                b.and(xy, z)
-            });
-        }
-    }
-
-    /// # Safety
-    /// Retain the private compute shader exclusively through the branch edit.
-    pub(crate) unsafe fn guard(&self, job: Job) {
-        // SAFETY: The grid predicate uses only the two borrowed vectors.
-        unsafe { self.emit_guard(job, variant::grid_guard) };
-    }
-
-    /// # Safety
-    /// Keep the clone live and return one scalar predicate built from
-    /// the global invocation ID and grid limit before reinserting the body.
-    unsafe fn emit_guard(
-        &self,
-        job: Job,
-        predicate: impl for<'a> FnOnce(&Emit<'a>, Def<'a>, Def<'a>) -> Def<'a>,
-    ) {
-        // SAFETY: No other handle edits the entry point during extraction.
-        // The temporary builders target the same function and remain local.
-        unsafe {
-            let shader = (*job.cast::<Context<'_>>()).shader;
-            let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
-            instruction::guard_body(entry, |alu| {
-                let id = alu.load_global_invocation_id(32);
-                let limit = alu.parameter(0, 3);
-                let b = Emit {
-                    builder: Builder(NonNull::new(alu.nir).expect("grid builder"), PhantomData),
-                    ops: &*self.workgroup.cast::<super::Ops<'_>>(),
-                };
-                predicate(&b, id, limit)
-            });
-        }
-    }
-
-    /// # Safety
-    /// Keep the private job, its immutable variant key and all original
-    /// stores live until each is lowered or the scan finishes. Each slice
-    /// store must supply all five original operands and a constant slot.
-    /// The lowering context retains the stage's format and sampler tables
-    /// and an exclusive, writable diagnostic span through the final edit.
-    pub(crate) unsafe fn flush(
-        &self,
-        job: Job,
-        physical: u32,
-        cleanup: impl FnMut(CleanupPass) -> bool,
-    ) -> bool {
-        // SAFETY: The job lends the immutable pipeline metadata and owns
-        // the clone and its active lowering context until cleanup finishes.
-        unsafe {
-            let context = &*job.cast::<Context<'_>>();
-            Self::lower_stores(
-                context.shader,
-                &context.lower,
-                &(*context.pipeline).info,
-                physical,
-                cleanup,
-            )
-        }
-    }
-
-    /// # Safety
-    /// As for flush, lend the private shader with its five-operand stores,
-    /// original binding table and disjoint diagnostic through the last edit.
-    unsafe fn lower_stores(
-        shader: Job,
-        ctx: &Lower<'_>,
-        info: &Info,
-        physical: u32,
-        mut cleanup: impl FnMut(CleanupPass) -> bool,
-    ) -> bool {
-        cleanup(CleanupPass::ConstantFolding);
-        cleanup(CleanupPass::Algebraic);
-        // SAFETY: The private compute shader owns one live entry point.
-        let entry = unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader) };
-        // SAFETY: No edits begin before collection returns.
-        let stores = unsafe { Store::collect(entry) };
-        let result = flushes(
-            stores,
-            // SAFETY: Inspect the slot before removing the original store.
-            |store| unsafe { store.slot() },
-            |slot| ctx.format(slot),
-            |store, slot, format| {
-                // SAFETY: The store is still linked in this implementation.
-                // A fresh builder is positioned just before the store.
-                let mut builder = unsafe { nir_ffi::pectin_sample_inline_builder_create(entry) };
-                // SAFETY: No operands survive the synchronous replacement.
-                let input = unsafe { store.input(&mut builder, ctx, info, physical) };
-                if !input.bind(ctx, slot, format).lower() {
-                    return false;
-                }
-                // SAFETY: Each original store is replaced at most once.
-                unsafe { store.remove() };
-                true
-            },
-        );
-        match result {
-            FlushResult::Empty => true,
-            FlushResult::Done => {
-                // SAFETY: Every original store was replaced and all graph
-                // handles expired before invalidating the shader metadata.
-                unsafe { nir_ffi::nir_progress(true, entry, 0) };
-                cleanup(CleanupPass::LowerVarsToSsa);
-                cleanup(CleanupPass::DeadCode);
-                cleanup(CleanupPass::RemoveDeadVariables);
-                true
+/// # Safety
+/// As for flush, lend the private shader with its five-operand stores,
+/// original binding table and disjoint diagnostic through the last edit.
+unsafe fn lower_stores(
+    shader: Job,
+    ctx: &Lower<'_>,
+    info: &Info,
+    physical: u32,
+    mut cleanup: impl FnMut(CleanupPass) -> bool,
+) -> bool {
+    cleanup(CleanupPass::ConstantFolding);
+    cleanup(CleanupPass::Algebraic);
+    // SAFETY: The private compute shader owns one live entry point.
+    let entry = unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader) };
+    // SAFETY: No edits begin before collection returns.
+    let stores = unsafe { Store::collect(entry) };
+    let result = flushes(
+        stores,
+        // SAFETY: Inspect the slot before removing the original store.
+        |store| unsafe { store.slot() },
+        |slot| ctx.format(slot),
+        |store, slot, format| {
+            // SAFETY: The store is still linked in this implementation.
+            // A fresh builder is positioned just before the store.
+            let mut builder = unsafe { nir_ffi::pectin_sample_inline_builder_create(entry) };
+            // SAFETY: No operands survive the synchronous replacement.
+            let input = unsafe { store.input(&mut builder, ctx, info, physical) };
+            if !input.bind(ctx, slot, format).lower() {
+                return false;
             }
-            FlushResult::Missing(slot) => ctx.fail(format_args!(
-                "texture {slot} (write): no texture bound or unsupported pixel format"
-            )),
-            FlushResult::Unsupported => {
-                ctx.fail(format_args!("imageblock flush: unsupported slice format"))
-            }
+            // SAFETY: Each original store is replaced at most once.
+            unsafe { store.remove() };
+            true
+        },
+    );
+    match result {
+        FlushResult::Empty => true,
+        FlushResult::Done => {
+            // SAFETY: Every original store was replaced and all graph
+            // handles expired before invalidating the shader metadata.
+            unsafe { nir_ffi::nir_progress(true, entry, 0) };
+            cleanup(CleanupPass::LowerVarsToSsa);
+            cleanup(CleanupPass::DeadCode);
+            cleanup(CleanupPass::RemoveDeadVariables);
+            true
+        }
+        FlushResult::Missing(slot) => ctx.fail(format_args!(
+            "texture {slot} (write): no texture bound or unsupported pixel format"
+        )),
+        FlushResult::Unsupported => {
+            ctx.fail(format_args!("imageblock flush: unsupported slice format"))
         }
     }
 }

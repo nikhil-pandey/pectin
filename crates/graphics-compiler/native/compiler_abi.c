@@ -116,17 +116,25 @@ _Static_assert(sizeof(struct mfcs_arg_resource) == 8 && _Alignof(struct mfcs_arg
                offsetof(struct mfcs_arg_resource, slot) == 5 && offsetof(struct mfcs_arg_resource, sampler) == 6,
                "argument buffer resource");
 
-#include "mfcs_coarsen.h"
+_Static_assert(nir_instr_type_alu == 0 && nir_instr_type_deref == 1 && nir_instr_type_intrinsic == 4 &&
+               nir_instr_type_load_const == 5 && nir_instr_type_jump == 6 && nir_instr_type_undef == 7 &&
+               nir_instr_type_phi == 8, "Mesa workgroup instruction types");
+_Static_assert(nir_cf_node_if == 1 && nir_cf_node_loop == 2 && nir_jump_return == 0 &&
+               SCOPE_NONE == 0 && GLSL_SAMPLER_DIM_SUBPASS == 9, "Mesa workgroup control flow");
+_Static_assert(offsetof(nir_variable, type) == 16 && offsetof(nir_deref_instr, instr) == 0 &&
+               offsetof(nir_deref_instr, deref_type) == 56 && sizeof(nir_deref_type) == 4 &&
+               nir_deref_type_var == 0 && offsetof(nir_deref_instr, var) == 72, "workgroup local variable");
+_Static_assert(sizeof(enum glsl_base_type) == 4 && GLSL_TYPE_BOOL == 14 && GLSL_TYPE_UINT == 0 &&
+               GLSL_TYPE_UINT8 == 8 && GLSL_TYPE_UINT16 == 10 && GLSL_TYPE_UINT64 == 12,
+               "workgroup variable base types");
+_Static_assert(offsetof(nir_phi_instr, instr) == 0 && offsetof(nir_phi_instr, srcs.head_sentinel.next) == 56 &&
+               offsetof(nir_phi_instr, srcs.tail_sentinel) == 72 && sizeof(struct exec_node) == 16 &&
+               offsetof(nir_phi_src, node.next) == 0 && offsetof(nir_phi_src, pred) == 16 &&
+               offsetof(nir_phi_src, src.ssa) == 48, "workgroup phi sources");
+__typeof__(&glsl_vector_type) const pectin_glsl_vector_type = glsl_vector_type;
+__typeof__(&glsl_get_vector_elements) const pectin_glsl_vector_elements = glsl_get_vector_elements;
+__typeof__(&glsl_get_bit_size) const pectin_glsl_bit_size = glsl_get_bit_size;
 
-/* Mutation callbacks for preparing and editing workgroup shaders. */
-const struct wg_operations *const pectin_cs_workgroup_ops = &wg_ops;
-_Static_assert(sizeof(struct wg_context) == 192 && _Alignof(struct wg_context) == 8 &&
-               offsetof(struct wg_context, shader) == 0 && offsetof(struct wg_context, impl) == 8 &&
-               offsetof(struct wg_context, body) == 16 && offsetof(struct wg_context, top) == 56 &&
-               offsetof(struct wg_context, at) == 96 && offsetof(struct wg_context, extracted) == 136 &&
-               offsetof(struct wg_context, merge) == 176 && offsetof(struct wg_context, pending) == 184 &&
-               offsetof(struct wg_context, scan) == 188 && sizeof(((struct wg_context *)0)->scan) == 4 &&
-               WG_FULL == 0 && WG_BARRIERS == 1 && WG_DIVERGENCE == 2, "workgroup context");
 _Static_assert(sizeof(nir_intrinsic_info) == 136 && _Alignof(nir_intrinsic_info) == 8 &&
                offsetof(nir_intrinsic_info, name) == 0 && offsetof(nir_intrinsic_info, num_srcs) == 8 &&
                sizeof(((nir_intrinsic_info *)0)->num_srcs) == 1 && nir_num_intrinsics == 965,
@@ -295,6 +303,8 @@ SAMPLE_INLINE(after_instr);
 SAMPLE_INLINE(before_cf_node);
 SAMPLE_INLINE(after_cf_node);
 SAMPLE_INLINE(after_phis);
+SAMPLE_INLINE(after_block_before_jump);
+SAMPLE_INLINE(variable_is_global);
 SAMPLE_INLINE(after_cf_node_and_phis);
 SAMPLE_INLINE(cf_node_remove);
 SAMPLE_INLINE(intrinsic_set_access);
@@ -736,7 +746,7 @@ pectin_cs_validate_variant(nir_shader *s, uint32_t units)
 }
 
 const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
-   .cleanup = cs_cleanup_pass, .passes = &wg_ops, .open = cs_open_pass, .log = logf_,
+   .cleanup = cs_cleanup_pass, .open = cs_open_pass, .log = logf_,
 };
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)

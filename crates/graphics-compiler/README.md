@@ -101,7 +101,9 @@ Mesa's source iterator invokes a [Rust callback](src/coarsen_ffi/edges.rs) twice
 the unchanged graph, first to count the operands and then to record them in order. The use list includes
 branch conditions as well as instruction operands. Before [extracting a range](src/coarsen_ffi/ranges.rs),
 Rust checks that its endpoints belong to the same sibling list and appear in order. The extracted list
-stays at a fixed address until Mesa reinserts it inside the new loop.
+stays at a fixed address until Mesa reinserts it inside the new loop. For [phi lowering](src/coarsen_ffi/locals.rs),
+each predecessor stores its value before a terminating jump. The merge block reloads the temporary after
+the complete run of phi instructions.
 The [workgroup inputs](src/sampling_nir/fixture/workgroup.rs) supply the same 16 shader shapes to
 `:coarsen_nir` and `:variant_nir`. The [coarsening workload](src/coarsen_ffi/workload.rs) compares every
 usage field, loop divergence, success or failure and the serialized graph across ten workgroup sizes.

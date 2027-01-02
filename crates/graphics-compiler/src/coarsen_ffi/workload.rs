@@ -1,6 +1,6 @@
 //! Compare resource use, nested control flow and complete workgroup graphs
 //! before V3D optimization. Based on test_coarsen_nir.c at 0a16c0d1.
-use super::{analysis::reference::Scan, passes::Ops};
+use super::{analysis::reference::Scan, passes};
 use crate::sampling_nir::fixture::{
     pectin_fixture_device,
     workgroup::{Scenario, control},
@@ -32,8 +32,8 @@ fn compare(scenario: Scenario, variant: u32, size: [u32; 3]) -> usize {
     // disjoint shaders, even on rejection. Drop the cursor before copying
     // both serialized graphs, including any edits made before a failure.
     let (before, after) = unsafe {
-        let before = Ops::fixture().reference_coarsen(a, size, |pass| Ops::cleanup(a, pass));
-        let after = Ops::fixture().coarsen_graph(b, &size, |pass| Ops::cleanup(b, pass));
+        let before = passes::reference_coarsen(a, size, |pass| passes::cleanup(a, pass));
+        let after = passes::coarsen_graph(b, &size, |pass| passes::cleanup(b, pass));
         (before, after)
     };
     let expected = original.serialize(None);

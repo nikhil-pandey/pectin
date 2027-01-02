@@ -3,13 +3,14 @@
 //! and, during emission, a borrowed cursor with no structural operations.
 #![allow(
     unsafe_code,
-    reason = "Borrow Mesa's private graph and builder APIs in mfcs_coarsen.h"
+    reason = "Borrow Mesa's private graph and builder APIs for the workgroup pass"
 )]
 
 pub(crate) mod analysis;
 mod edges;
 pub(crate) mod hoist;
 pub(crate) mod instructions;
+mod locals;
 mod nodes;
 pub(crate) mod passes;
 mod ranges;
@@ -26,7 +27,6 @@ use crate::sampling_nir::{
 };
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::offset_of;
 use core::ptr::NonNull;
 
 // Identities are invariant over one synchronous pass. Mesa owns the graph, builder storage and all newly allocated values.
@@ -68,7 +68,6 @@ impl<'a> Site<'a> {
     }
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Shape {
     pub(crate) components: u32,
@@ -102,7 +101,6 @@ impl Fields {
     }
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Name {
     Counter,
@@ -120,13 +118,12 @@ pub(crate) struct Edge<'a> {
 
 // These capabilities have no public constructor. In particular, immutable
 // uniform analysis receives only Read and never a context or a builder.
-pub(crate) struct Read<'a>(&'a Ops<'a>);
+pub(crate) struct Read<'a>(PhantomData<fn(&'a ()) -> &'a ()>);
 pub(crate) struct Graph<'a> {
     read: Read<'a>,
     ctx: Ctx<'a>,
 }
 pub(crate) struct Emit<'a> {
-    ops: &'a Ops<'a>,
     builder: Builder<'a>,
 }
 
@@ -175,30 +172,6 @@ impl<'a> Builder<'a> {
     }
 }
 
-// SAFETY: The table layout, slot offsets and signatures match
-// WG_OPERATIONS in mfcs_coarsen.h. Structural callbacks remain private.
-macro_rules! operations {
-    ($( $index:literal $name:ident($($ty:ty),*) -> $result:ty; )*) => {
-        #[repr(C)]
-        struct Ops<'a> {
-            $( $name: unsafe extern "C" fn($($ty),*) -> $result, )*
-        }
-        const _: () = {
-            $(assert!(offset_of!(Ops, $name) == $index * 8);)*
-        };
-    };
-}
-
-operations! {
-    0 deref(Instr<'a>) -> Option<Var<'a>>;
-    1 phis(Ctx<'a>, Flow<'a>, bool) -> ();
-    2 first_phi(Ctx<'a>) -> Option<Def<'a>>;
-    3 lower_phi(Ctx<'a>, Var<'a>) -> ();
-    4 store(Builder<'a>, Var<'a>, Def<'a>, u32) -> ();
-    5 variable(Ctx<'a>, Shape, Name) -> Option<Var<'a>>;
-    6 load(Builder<'a>, Var<'a>) -> Option<Def<'a>>;
-}
-
 // Check that each producer is still linked before borrowing its definition
 // for the operation. Only the current cursor can insert new instructions.
 macro_rules! emit {
@@ -243,12 +216,6 @@ emit! {
     and(x: Def<'a>, y: Def<'a>) => bit_and;
 }
 
-const _: () = {
-    assert!(size_of::<Shape>() == 8 && align_of::<Shape>() == 4);
-    assert!(offset_of!(Shape, components) == 0 && offset_of!(Shape, bits) == 4);
-    assert!(size_of::<Ops>() == 7 * 8 && align_of::<Ops>() == 8);
-};
-
 trait Operand {
     fn validate(&self) {}
 }
@@ -278,12 +245,12 @@ impl<'a> Emit<'a> {
         shape.check();
         // SAFETY: Variables live through the pass. The mask covers exactly
         // the components of the stored value, and this cursor is current.
-        unsafe { (self.ops.store)(self.builder, var, value, (1 << shape.components) - 1) };
+        unsafe { var.store(self.builder.0.as_ptr(), value, (1 << shape.components) - 1) };
     }
 
     pub(crate) fn load(&self, var: Var<'a>) -> Def<'a> {
         // SAFETY: The temporary and the current cursor belong to this shader.
-        unsafe { (self.ops.load)(self.builder, var) }.expect("Mesa failed to load a round variable")
+        unsafe { var.load(self.builder) }
     }
 
     pub(crate) fn undef(&self, shape: Shape) -> Def<'a> {
@@ -293,6 +260,10 @@ impl<'a> Emit<'a> {
 }
 
 impl<'a> Read<'a> {
+    fn new() -> Self {
+        Self(PhantomData)
+    }
+
     pub(crate) fn producer(&self, def: Def<'a>) -> Instr<'a> {
         // SAFETY: Every definition comes from this graph and retains its
         // enclosing instruction. Verify its membership before use.
@@ -352,17 +323,16 @@ impl<'a> Graph<'a> {
     }
 
     pub(crate) fn deref(&self, i: Instr<'a>) -> Option<Var<'a>> {
-        // SAFETY: wg_deref checks membership and the intrinsic kind before
+        // SAFETY: Var::direct checks membership and the intrinsic kind before
         // accessing the direct-variable operand.
-        unsafe { (self.read.0.deref)(i) }
+        unsafe { Var::direct(i) }
     }
 
     pub(crate) fn variable(&self, shape: Shape, name: Name) -> Var<'a> {
         shape.check();
         // SAFETY: Preparation established the entry point. Adding a local
         // does not invalidate graph identities or an active builder.
-        unsafe { (self.read.0.variable)(self.ctx, shape, name) }
-            .expect("Mesa failed to create a round variable")
+        unsafe { Var::create(self.ctx, shape, name) }
     }
 }
 
@@ -371,12 +341,11 @@ impl<'a> Graph<'a> {
 /// be a nonempty contiguous run of the original control-flow list for this
 /// segment, consumed once. No other edit may be in progress.
 unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[Item<'a>]) {
-    let ops = graph.read.0;
     let ctx = graph.ctx;
     // SAFETY: The schedule partitions each list into disjoint runs. extract
     // verifies the endpoints are linked and ordered before splitting blocks.
     let builder = unsafe { ctx.extract(items[0].site, items.last().unwrap().site) };
-    let b = Emit { ops, builder };
+    let b = Emit { builder };
     pass.initialize(&b, id);
     // SAFETY: The extraction cursor is current. Each nested region is
     // closed on the same builder, last opened first, before leaving this call.
@@ -416,7 +385,6 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
     // is the current region and the virtual index dominates its body.
     let builder_top = unsafe { ctx.reinsert(guard, round.index) };
     let top = Emit {
-        ops,
         builder: builder_top,
     };
     coarsen::visit(items, &mut |site, kind| {
@@ -427,14 +395,7 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
         // SAFETY: The adapter checks site membership. This scratch cursor
         // is not exposed beyond the call that computes a replacement.
         let at = unsafe { ctx.at_site(site) };
-        let edit = pass.rewrite(
-            graph,
-            &top,
-            &Emit { ops, builder: at },
-            &mut round,
-            site,
-            kind,
-        );
+        let edit = pass.rewrite(graph, &top, &Emit { builder: at }, &mut round, site, kind);
         match edit {
             Edit::Keep => {}
             Edit::RemoveStore => {
@@ -454,13 +415,7 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
         // SAFETY: The current producer, updated by rewrite, is still
         // linked. This cursor is used before requesting another one.
         let after = unsafe { ctx.after_def(value.def) };
-        value.save(
-            &Emit {
-                ops,
-                builder: after,
-            },
-            number,
-        );
+        value.save(&Emit { builder: after }, number);
     }
     if let Some(guard) = guard {
         // SAFETY: The guard remained innermost on the body cursor.
@@ -474,28 +429,25 @@ unsafe fn segment<'a>(graph: &Graph<'a>, pass: &mut Pass<'a>, id: u32, items: &[
 /// # Safety
 /// Preparation must have succeeded for the exclusive context supplied to
 /// apply_coarsening. No other shader pass can run before this function returns.
-unsafe fn transform<'a>(
-    ops: &'a Ops<'a>,
-    ctx: Ctx<'a>,
-    logical: [u32; 3],
-    count: u32,
-) -> Option<()> {
+unsafe fn transform<'a>(ctx: Ctx<'a>, logical: [u32; 3], count: u32) -> Option<()> {
     let graph = Graph {
-        read: Read(ops),
+        read: Read::new(),
         ctx,
     };
     let mut pass = Pass::new(&graph, logical, count);
     List::read(&graph, None, false).joins(false, &mut |flow, header| {
         // SAFETY: Joins are visited before any control-flow extraction.
         // Each call resets the merge block and its after-phis cursor.
-        unsafe { (ops.phis)(ctx, flow, header) };
+        let Some(phis) = (unsafe { ctx.phis(flow, header) }) else {
+            return Some(());
+        };
         // SAFETY: Only the first remaining phi is queried. No block is
         // moved or deleted while this cursor is in use.
-        while let Some(def) = unsafe { (ops.first_phi)(ctx) } {
+        while let Some(def) = unsafe { phis.first() } {
             let var = pass.phi(&graph, graph.shape(def))?;
             // SAFETY: The current phi has the shape of the new temporary.
             // Its removal advances the run and preserves the load cursor.
-            unsafe { (ops.lower_phi)(ctx, var) };
+            unsafe { phis.lower(def, var) };
         }
         Some(())
     })?;
@@ -521,8 +473,7 @@ unsafe fn transform<'a>(
                     // SAFETY: This is the current branch or flush. Each
                     // scratch cursor is dropped before visiting the next edge.
                     let at = unsafe { ctx.at_site(site) };
-                    if let Some(value) = pass.collective_input(&Emit { ops, builder: at }, edge.def)
-                    {
+                    if let Some(value) = pass.collective_input(&Emit { builder: at }, edge.def) {
                         // SAFETY: Only a load and unpack were inserted since
                         // collecting this still-attached operand.
                         unsafe { edge.src.rewrite(value) };
@@ -539,21 +490,15 @@ unsafe fn transform<'a>(
     // SAFETY: No structural edit is pending. Only stores to the pass's
     // temporary variables are inserted at the entry cursor.
     let entry = unsafe { ctx.at_entry() };
-    pass.initialize_phis(&Emit {
-        ops,
-        builder: entry,
-    });
+    pass.initialize_phis(&Emit { builder: entry });
     Some(())
 }
 
 /// # Safety
-/// Supply the immutable wg_ops table, an exclusive live wg_context tied to
-/// the entry point of one valid compute shader, and three initialized logical
-/// dimensions. Each synchronous callback must honor its Mesa signature,
-/// produce the documented tags and valid pass-local identities, retain no
-/// visitor data, and never unwind.
+/// Supply a fresh exclusive context tied to one valid compute shader
+/// and its three logical dimensions. Each cleanup must operate synchronously
+/// on that shader and leave no borrowed graph handles.
 unsafe fn apply_coarsening<'a>(
-    ops: &'a Ops<'a>,
     ctx: Ctx<'a>,
     logical: &[u32; 3],
     mut cleanup: impl FnMut(CleanupPass) -> bool,
@@ -572,7 +517,7 @@ unsafe fn apply_coarsening<'a>(
     }
     // SAFETY: Preparation established the entry point. transform owns
     // every traversal, variable, instruction handle and builder until return.
-    if unsafe { transform(ops, ctx, *logical, count) }.is_none() {
+    if unsafe { transform(ctx, *logical, count) }.is_none() {
         return false;
     }
     // SAFETY: transform has returned and dropped all graph state. DCE
@@ -591,7 +536,7 @@ unsafe fn apply_coarsening<'a>(
 /// The builder must retain the definition and its entire source graph
 /// during these read-only walks of the same live Mesa instructions.
 pub(crate) unsafe fn check_uniform(def: Def<'_>) {
-    let read = analysis::workgroup();
+    let read = Read::new();
     assert_eq!(
         coarsen::uniform(&read, def, 0),
         reference::uniform(&read, def, 0),

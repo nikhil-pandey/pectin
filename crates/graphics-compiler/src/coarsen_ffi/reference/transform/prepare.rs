@@ -105,13 +105,14 @@ impl<'a> Graph<'a> {
 
 impl<'a> Transform<'a> {
     fn lower_block(&mut self, node: Flow<'a>, header: bool) -> Option<()> {
-        let ops = self.graph.read.0;
         let ctx = self.graph.ctx;
         // SAFETY: Only a loop requests its header. The node stays linked,
         // and each lowering consumes exactly the current leading phi.
-        unsafe { (ops.phis)(ctx, node, header) };
+        let Some(phis) = (unsafe { ctx.phis(node, header) }) else {
+            return Some(());
+        };
         // SAFETY: The selected block remains current until this loop exits.
-        while let Some(def) = unsafe { (ops.first_phi)(ctx) } {
+        while let Some(def) = unsafe { phis.first() } {
             if self.phis.len() == self.phis.capacity() {
                 self.phis.try_reserve_exact(self.phis.len().max(16)).ok()?;
             }
@@ -121,7 +122,7 @@ impl<'a> Transform<'a> {
             self.phis.push((var, slots));
             // SAFETY: The new temporary has this phi's exact shape. No
             // other edit has moved the cursor or replaced its definition.
-            unsafe { (ops.lower_phi)(ctx, var) };
+            unsafe { phis.lower(def, var) };
         }
         Some(())
     }

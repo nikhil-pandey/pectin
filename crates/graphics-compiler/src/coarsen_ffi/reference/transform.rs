@@ -7,7 +7,7 @@ mod prepare;
 mod slots;
 
 use super::flow::Barriers;
-use crate::coarsen_ffi::{Ctx, Def, Emit, Fields, Flow, Graph, Name, Ops, Read, Shape, Site, Var};
+use crate::coarsen_ffi::{Ctx, Def, Emit, Fields, Flow, Graph, Name, Read, Shape, Site, Var};
 use crate::compiler::variant::CleanupPass;
 use slots::{Slots, Value};
 use std::collections::HashMap;
@@ -74,11 +74,10 @@ impl<'a> Transform<'a> {
         self.find_values()?;
         self.wrap(None, false);
 
-        let ops = self.graph.read.0;
         // SAFETY: Every extracted list has been returned. The shader
         // and all its locals are still owned by this transformation.
         let builder = unsafe { self.graph.ctx.at_entry() };
-        let entry = Emit { ops, builder };
+        let entry = Emit { builder };
         for (_, slots) in &self.phis {
             slots.initialize(&entry);
         }
@@ -90,7 +89,6 @@ impl<'a> Transform<'a> {
 /// Borrow the original shader and its Mesa operations exclusively. Cleanup
 /// must visit that shader and may invalidate all previous graph handles.
 pub(in crate::coarsen_ffi) unsafe fn run<'a>(
-    ops: &'a Ops<'a>,
     ctx: Ctx<'a>,
     local: [u32; 3],
     mut cleanup: impl FnMut(CleanupPass) -> bool,
@@ -107,7 +105,7 @@ pub(in crate::coarsen_ffi) unsafe fn run<'a>(
         return false;
     }
     let graph = Graph {
-        read: Read(ops),
+        read: Read::new(),
         ctx,
     };
     let counter = graph.variable(

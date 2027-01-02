@@ -22,7 +22,6 @@ use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 type Context = *mut c_void;
 type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
 
-#[repr(u32)]
 pub(super) enum Mode {
     Full = 0,
     Barriers = 1,
@@ -31,7 +30,6 @@ pub(super) enum Mode {
 
 // Scans use the implementation and mode. Transformations also lend the
 // shader and zeroed native cursor storage for the duration of each edit.
-#[repr(C)]
 pub(super) struct Cursor {
     shader: Context,
     pub(super) implementation: Context,
@@ -39,30 +37,14 @@ pub(super) struct Cursor {
     pub(super) top: MaybeUninit<NirBuilder>,
     pub(super) at: MaybeUninit<NirBuilder>,
     pub(super) extracted: MaybeUninit<instruction::Body>,
-    _merge: Context,
     pub(super) pending: bool,
     pub(super) mode: Mode,
 }
 
-const _: () = {
-    assert!(size_of::<Cursor>() == 192 && align_of::<Cursor>() == 8);
-    assert!(offset_of!(Cursor, shader) == 0 && offset_of!(Cursor, implementation) == 8);
-    assert!(offset_of!(Cursor, body) == 16 && offset_of!(Cursor, top) == 56);
-    assert!(offset_of!(Cursor, at) == 96 && offset_of!(Cursor, extracted) == 136);
-    assert!(offset_of!(Cursor, _merge) == 176 && offset_of!(Cursor, pending) == 184);
-    assert!(offset_of!(Cursor, mode) == 188 && size_of::<Mode>() == 4);
-};
-
-// SAFETY: compiler_abi.c checks the cursor and publishes the immutable
-// wg_operations table. Validation writes only the private variant.
+// SAFETY: The production Mesa validator borrows the private variant only
+// for this synchronous validation.
 unsafe extern "C" {
-    static pectin_cs_workgroup_ops: *const c_void;
     fn pectin_cs_validate_variant(shader: Context, units: u32);
-}
-
-pub(super) fn workgroup<'a>() -> Read<'a> {
-    // SAFETY: Only the immutable operations table is borrowed for 'a.
-    Read(unsafe { &*pectin_cs_workgroup_ops.cast() })
 }
 
 // Only borrow the first link and the address of the end sentinel.
@@ -149,7 +131,6 @@ impl Cursor {
             top: MaybeUninit::zeroed(),
             at: MaybeUninit::zeroed(),
             extracted: MaybeUninit::zeroed(),
-            _merge: core::ptr::null_mut(),
             pending: false,
             mode,
         }
@@ -160,7 +141,7 @@ impl Cursor {
     /// selected mode. Use only read-only workgroup traversal operations.
     unsafe fn graph(&mut self) -> Graph<'_> {
         Graph {
-            read: workgroup(),
+            read: Read::new(),
             ctx: Ctx(NonNull::from(self).cast(), PhantomData),
         }
     }

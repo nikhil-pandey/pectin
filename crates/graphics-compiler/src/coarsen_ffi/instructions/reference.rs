@@ -2,7 +2,7 @@
 //! original Mesa operand tests and byte ranges independently of the
 //! compiler's partial-ID, offset-slot and packed-word calculations.
 use super::{
-    Access, Builder, Edit, Emit, Inputs, Instr, Open, Pass, analysis, instruction, nir_ffi, offsets,
+    Access, Builder, Edit, Emit, Inputs, Instr, Open, Pass, instruction, nir_ffi, offsets,
 };
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -22,10 +22,9 @@ impl Edit<'_> {
         // SAFETY: The selected compute cursor retains its private builder
         // for the duration of this traversal.
         let pass = unsafe { nir_ffi::begin(open, job, kind) };
-        let ops = analysis::workgroup().0;
         let alu = pass.alu;
         let builder = Builder(NonNull::new(pass.alu.nir).expect("builder"), PhantomData);
-        let b = Emit { builder, ops };
+        let b = Emit { builder };
         let mut left = 0;
         // SAFETY: Each instruction is linked when visited. Read operands
         // before removal and modify only that instruction. Mesa's name

@@ -6,7 +6,7 @@ use super::{
     CleanupPass, Edit, Entry, Node, Ops, Request, ShaderPrefix, VariantKey, now_ns,
     pectin_variant_explicit, pipeline, record_setup, snprintf,
 };
-use crate::coarsen_ffi::analysis;
+use crate::coarsen_ffi::{analysis, passes};
 use crate::compiler::{image_end, place};
 use crate::nir_ffi;
 use crate::texture::format;
@@ -200,14 +200,13 @@ impl Request {
                     }
                 }
                 cleanup(RemoveDeadVariables);
-                ops.passes
-                    .hoist(fields.shader, &key.local, *fields.shared, cleanup);
+                passes::hoist(fields.shader, &key.local, *fields.shared, cleanup);
             }
             if key.bounded != 0 && key.coarsened == 0 {
-                ops.passes.reference_guard(context);
+                passes::reference_guard(context);
             }
             if key.coarsened != 0 {
-                if !ops.passes.coarsen_graph(fields.shader, &key.local, cleanup) {
+                if !passes::coarsen_graph(fields.shader, &key.local, cleanup) {
                     let [x, y, z] = key.local;
                     snprintf(
                         self.error,
@@ -227,7 +226,7 @@ impl Request {
             }
             if fields.flush {
                 let size = (*fields.physical).into_iter().map(u32::from).product();
-                if !ops.passes.flush(context, size, cleanup) {
+                if !passes::flush(context, size, cleanup) {
                     (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                     return false;
                 }
