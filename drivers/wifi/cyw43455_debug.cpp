@@ -517,7 +517,8 @@ void worker(void *context) {
             station.association_rsn_bytes = station.association_rsnxe_bytes = 0;
             station.rssi = 0;
             station.rssi_next = 0;
-            if (station.link.confirm_wpa2_roam(station.bss, station.association_rsn, station.association_rsn_bytes)) {
+            if (pectin_wifi_link_confirm_roam(station.link.worker(), &station.bss, station.association_rsn,
+                                              &station.association_rsn_bytes)) {
                 join_until = now_usec() + kJoinDeadline;
                 publish(station, WIFI_DEBUG_ASSOCIATED);
             } else {
@@ -533,8 +534,9 @@ void worker(void *context) {
             publish(station, WIFI_DEBUG_FAILED);
         } else if (status == ControlLink::Station::Associated && station.state != WIFI_DEBUG_ASSOCIATED) {
             pectin_wifi_link_log_current_peer(station.link.worker());
-            station.association_rsn_bytes = station.link.association_rsn(station.association_rsn,
-                                                station.association_rsnxe, station.association_rsnxe_bytes);
+            station.association_rsn_bytes = pectin_wifi_link_association_rsn(
+                station.link.worker(), station.association_rsn, station.association_rsnxe,
+                &station.association_rsnxe_bytes);
             if (!station.association_rsn_bytes)
                 klog("[pectin:wifi] firmware did not provide the association request RSNE\n");
             if (station.link.station() == ControlLink::Station::Associated) publish(station, WIFI_DEBUG_ASSOCIATED);

@@ -29,10 +29,8 @@ struct PersonalScan {
     bool found = false;
 };
 
+#ifndef PECTIN_RUST_WIFI
 void copy_personal_bss(const ScanBss &bss, ByteView rsn, StationBss &selected) noexcept {
-#if defined(PECTIN_RUST_WIFI)
-    pectin_wifi_copy_personal_bss(&bss, rsn, &selected);
-#else
     mem_copy(selected.bssid, bss.bssid, 6);
     selected.chanspec = bss.chanspec;
     selected.rssi = bss.rssi;
@@ -56,8 +54,8 @@ void copy_personal_bss(const ScanBss &bss, ByteView rsn, StationBss &selected) n
     selected.sae_h2e = rsnxe.count >= 3 && (rsnxe.bytes[2] & (1u << 5));
     selected.rsn_bytes = static_cast<uint16_t>(rsn.count);
     if (rsn.count) mem_copy(selected.rsn, rsn.bytes, rsn.count);
-#endif
 }
+#endif
 
 void select_personal_bss(void *context, const ScanBss &bss) noexcept {
     auto &selection = *static_cast<PersonalScan *>(context);
@@ -236,68 +234,6 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     last_join_fail_step_ = 8;
     state.phase = Station::Failed;
     return false;
-}
-
-unsigned ControlLink::association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rsnxe_bytes) noexcept {
-    constexpr unsigned kAssocInfoMax = 512;
-    uint8_t ies[kAssocInfoMax];
-    mem_zero(ies, sizeof(ies));
-    uint32_t returned = 0;
-    if (!exchange(kGetIovar, false, "assoc_info", ies, sizeof(ies), true, {}, &returned) || returned < 8)
-        return 0;
-    const unsigned req = load_le32(ies);
-    const unsigned resp = load_le32(ies + 4);
-    if (!req || req > sizeof(ies)) return 0;
-    mem_zero(ies, sizeof(ies));
-    if (!exchange(kGetIovar, false, "assoc_req_ies", ies, sizeof(ies), true, {}, &returned) ||
-        returned < req) return 0;
-    const auto rsn = find_ie({ies, req}, 48);
-    if (!rsn_personal(rsn, state.sae)) return 0;
-    mem_copy(out, rsn.bytes, rsn.count);
-    const auto extension = find_ie({ies, req}, 244);
-    rsnxe_bytes = extension.count <= kRsnxeMax ? static_cast<unsigned>(extension.count) : 0;
-    if (rsnxe_bytes) mem_copy(rsnxe, extension.bytes, rsnxe_bytes);
-    klog("[pectin:wifi] firmware association RSNE read (request=%u response=%u rsn=%zu)\n", req, resp, rsn.count);
-    return static_cast<unsigned>(rsn.count);
-}
-
-bool ControlLink::confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept {
-    if (state.phase != Station::Roaming || state.sae) return false;
-    uint8_t peer[6]{};
-    if (!pectin_wifi_link_read_bssid(worker(), peer) || !same_bytes(peer, state.association.roam_peer, 6)) {
-        klog("[pectin:wifi] WPA2 roam BSSID readback mismatch\n");
-        return false;
-    }
-
-    constexpr uint32_t get_bss_info = 136; // WLC_GET_BSS_INFO
-    uint8_t response[kControlPayloadMax];
-    uint8_t query[4];
-    store_le32(query, sizeof(response));
-    uint32_t returned = 0;
-    ScanBss current{};
-    if (!exchange(get_bss_info, false, nullptr, response, sizeof(response), true,
-                  {query, sizeof(query)}, &returned) || returned < sizeof(query) ||
-        !parse_bss_info({response + sizeof(query), returned - sizeof(query)}, current) ||
-        !validate_wpa2_roam(current, {state.association.ssid, state.association.ssid_bytes}, state.association.roam_peer, peer)) {
-        klog("[pectin:wifi] WPA2 roam BSS information unverified (bytes=%u)\n", returned);
-        return false;
-    }
-
-    uint8_t request_rsnxe[kRsnxeMax];
-    unsigned request_rsnxe_bytes = 0;
-    request_bytes = association_rsn(request_rsn, request_rsnxe, request_rsnxe_bytes);
-    if (!request_bytes || state.phase != Station::Roaming || !pectin_wifi_link_clear_keys(worker()) ||
-        !pectin_wifi_link_read_bssid(worker(), peer) || !same_bytes(peer, state.association.roam_peer, 6) ||
-        state.phase != Station::Roaming) {
-        klog("[pectin:wifi] WPA2 roam security handoff failed (request_rsn=%u)\n", request_bytes);
-        return false;
-    }
-    copy_personal_bss(current, find_ie(current.information_elements, 48), bss);
-    mem_copy(state.association.bssid, peer, sizeof(state.association.bssid));
-    state.phase = Station::Associated;
-    klog("[pectin:wifi] WPA2 roam verified (bssid=%012llx channel=%u chanspec=%04x generation=%u)\n",
-         static_cast<unsigned long long>(mac_number(peer)), bss.channel, bss.chanspec, state.association.generation);
-    return true;
 }
 
 } // namespace pectin::wifi

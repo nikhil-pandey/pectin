@@ -132,8 +132,6 @@ public:
     bool join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted_bssid, StationBss &bss, bool sae,
                      bool open, const uint8_t *pmk, unsigned pmk_len, bool pmk_passphrase,
                      JoinTarget *target = nullptr) noexcept;
-    unsigned association_rsn(uint8_t *out, uint8_t *rsnxe, unsigned &rsnxe_bytes) noexcept;
-    bool confirm_wpa2_roam(StationBss &bss, uint8_t *request_rsn, unsigned &request_bytes) noexcept;
     const uint8_t *eapol_peer() const noexcept {
         return state.phase == Station::Roaming ? state.association.roam_peer : state.association.bssid;
     }
@@ -217,7 +215,8 @@ extern "C" bool pectin_wifi_link_read_noise(LinkWorker, int16_t *dbm) noexcept;
 extern "C" bool pectin_wifi_link_read_rate(LinkWorker, uint32_t *mbps) noexcept;
 extern "C" bool pectin_wifi_link_read_nrate(LinkWorker, uint32_t *word) noexcept;
 extern "C" bool pectin_wifi_link_read_chanspec(LinkWorker, uint16_t *chanspec) noexcept;
-extern "C" bool pectin_wifi_link_read_bssid(LinkWorker, uint8_t *current) noexcept;
+extern "C" unsigned pectin_wifi_link_association_rsn(LinkWorker, uint8_t *, uint8_t *, unsigned *) noexcept;
+extern "C" bool pectin_wifi_link_confirm_roam(LinkWorker, StationBss *, uint8_t *, unsigned *) noexcept;
 // The firmware still holds the association, so it received a beacon within its beacon timeout.
 extern "C" bool pectin_wifi_link_confirms_peer(LinkWorker) noexcept;
 extern "C" void pectin_wifi_link_log_current_peer(LinkWorker) noexcept;

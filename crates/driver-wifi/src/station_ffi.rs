@@ -1,4 +1,4 @@
-//! Synchronous borrows for native/station_scan.hpp and native/station.hpp.
+//! Synchronous borrows for native/station.hpp and the scan callback.
 //! The radio worker owns each received frame through the last scan callback.
 //! Returned views point into that same buffer. No pointers are retained here.
 #![allow(
@@ -7,7 +7,7 @@
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
-use core::{ptr, slice};
+use core::slice;
 
 use crate::station::{self, StationBss};
 
@@ -19,11 +19,6 @@ pub struct ByteView {
 }
 
 impl ByteView {
-    const EMPTY: Self = Self {
-        bytes: ptr::null(),
-        count: 0,
-    };
-
     pub fn new(bytes: *const u8, count: usize) -> Self {
         Self { bytes, count }
     }
@@ -123,6 +118,7 @@ const _: () = {
     assert!(offset_of!(StationBss, rsn) == 32);
 };
 
+#[cfg(any(target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 impl ScanBss {
     // Write the result in place. Returning the record by value can emit
     // a freestanding memcpy that clobbers the kernel's reserved x18.
@@ -144,26 +140,6 @@ impl ScanBss {
         station::write_field(&mut result.bssid, bss.bssid);
         result
     }
-}
-
-/// # Safety
-/// Supply a readable record and a separate aligned output. Keep the record
-/// alive while using its SSID and information element views.
-// SAFETY: The caller retains its roam query response throughout delivery.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_parse_bss_info(
-    record: ByteView,
-    out: &mut MaybeUninit<ScanBss>,
-) -> bool {
-    // SAFETY: The query supplies the initialized extent of its BSS record.
-    let Some(data) = (unsafe { record.as_slice() }) else {
-        return false;
-    };
-    let Some(bss) = station::parse_bss(data, None) else {
-        return false;
-    };
-    ScanBss::write(out, bss);
-    true
 }
 
 /// # Safety
@@ -255,17 +231,6 @@ pub unsafe extern "C" fn pectin_wifi_eapol_frame(frame: ByteView) -> bool {
 }
 
 /// # Safety
-/// Supply a readable list. Consume the result before releasing or mutating it.
-// SAFETY: The returned view references only the supplied element bytes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_find_ie(ies: ByteView, id: u8) -> ByteView {
-    // SAFETY: The caller holds the information element list through lookup.
-    unsafe { ies.as_slice() }
-        .and_then(|bytes| station::find_ie(bytes, id))
-        .map_or(ByteView::EMPTY, ByteView::from)
-}
-
-/// # Safety
 /// Supply a readable list and three separate, exclusively writable code bytes.
 // SAFETY: router_country passes its own char[3] and the beacon information.
 #[unsafe(no_mangle)]
@@ -301,20 +266,19 @@ pub unsafe extern "C" fn pectin_wifi_rsn_personal(element: ByteView, sae: bool) 
 
 /// # Safety
 /// Supply a fully initialized scan record, its two views, the requested SSID
-/// and six-byte addresses immutably. A null firmware peer means initial join.
+/// and six-byte addresses immutably.
 // SAFETY: The worker holds the request and received record during selection.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_matches_personal_network(
     bss: &ScanBss,
     ssid: ByteView,
     peer: &[u8; 6],
-    firmware_peer: Option<&[u8; 6]>,
 ) -> bool {
     // SAFETY: All embedded views borrow the scan or association request.
     let (Some(record), Some(ssid)) = (unsafe { bss.as_bss() }, unsafe { ssid.as_slice() }) else {
         return false;
     };
-    station::matches_personal_network(&record, ssid, peer, firmware_peer)
+    station::matches_personal_network(&record, ssid, peer, None)
 }
 
 /// # Safety
@@ -324,23 +288,6 @@ pub unsafe extern "C" fn pectin_wifi_matches_personal_network(
 pub unsafe extern "C" fn pectin_wifi_hidden_ssid(ssid: ByteView) -> bool {
     // SAFETY: The caller holds the scan record during this borrow.
     unsafe { ssid.as_slice() }.is_some_and(station::hidden_ssid)
-}
-
-/// # Safety
-/// Lend the scan record, its two views and the RSN element immutably.
-/// Exclusively lend a separate, constructed StationBss. Its extension bytes
-/// may be uninitialized and only the populated prefixes are overwritten.
-// SAFETY: confirm_wpa2_roam holds the query response and a separate output.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_copy_personal_bss(
-    bss: &ScanBss,
-    rsn: ByteView,
-    selected: &mut StationBss,
-) {
-    // SAFETY: Both views and the element borrow the live firmware response.
-    if let (Some(record), Some(rsn)) = (unsafe { bss.as_bss() }, unsafe { rsn.as_slice() }) {
-        selected.copy_personal(&record, rsn);
-    }
 }
 
 /// # Safety

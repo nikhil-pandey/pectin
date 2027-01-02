@@ -48,6 +48,10 @@ report context only through completion. The worker waits for DAT1 when available
 A blocked transmit gets another attempt after 1 ms. The interrupt latch and registration remain separate. The
 hosted fixture uses its original registration limit and advances the virtual clock to the next frame or deadline.
 
+[Association](src/link_ffi/station/association.rs) checks the reported request length before copying the
+negotiated RSN elements. A WPA2 roam must match the indicated peer, the firmware BSS and the current SSID.
+After clearing keys the worker reads the peer again before publishing the new association.
+
 [Station measurements](src/link_ffi/station/metrics.rs) preserve the signed dBm limits and firmware rate
 units. The worker skips further nrate queries only after the firmware explicitly rejects one.
 [Radio settings](src/link_ffi/station/settings.rs) keep the command order for power changes, query each

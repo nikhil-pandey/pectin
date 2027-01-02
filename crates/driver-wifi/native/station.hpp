@@ -22,13 +22,11 @@ bool pectin_wifi_matches_bssid(const uint8_t *, const uint8_t *) noexcept;
 void pectin_wifi_pack_sae_events(uint8_t *, const uint8_t *) noexcept;
 uint64_t pectin_wifi_mac_number(const uint8_t *) noexcept;
 bool pectin_wifi_eapol_frame(ByteView) noexcept;
-ByteView pectin_wifi_find_ie(ByteView, uint8_t) noexcept;
 bool pectin_wifi_router_country(ByteView, char *) noexcept;
 bool pectin_wifi_dhcp_frame(ByteView) noexcept;
 bool pectin_wifi_rsn_personal(ByteView, bool) noexcept;
-bool pectin_wifi_matches_personal_network(const ScanBss *, ByteView, const uint8_t *, const uint8_t *) noexcept;
+bool pectin_wifi_matches_personal_network(const ScanBss *, ByteView, const uint8_t *) noexcept;
 bool pectin_wifi_hidden_ssid(ByteView) noexcept;
-void pectin_wifi_copy_personal_bss(const ScanBss *, ByteView rsn, StationBss *) noexcept;
 bool pectin_wifi_select_personal_bss(const ScanBss *, uint32_t rank, bool found, uint32_t selected_rank,
                                      bool open, bool sae, StationBss *) noexcept;
 uint16_t pectin_wifi_station_join_chanspec(uint16_t, uint8_t) noexcept;
@@ -55,10 +53,6 @@ inline bool eapol_frame(ByteView frame) noexcept {
     return pectin_wifi_eapol_frame(frame);
 }
 
-inline ByteView find_ie(ByteView ies, uint8_t id) noexcept {
-    return pectin_wifi_find_ie(ies, id);
-}
-
 inline bool router_country(ByteView ies, char (&code)[3]) noexcept {
     return pectin_wifi_router_country(ies, code);
 }
@@ -72,17 +66,11 @@ inline bool rsn_personal(ByteView element, bool sae) noexcept {
 }
 
 inline bool matches_personal_network(const ScanBss &bss, ByteView ssid, const uint8_t *peer) noexcept {
-    return pectin_wifi_matches_personal_network(&bss, ssid, peer, nullptr);
+    return pectin_wifi_matches_personal_network(&bss, ssid, peer);
 }
 
 inline bool hidden_ssid(ByteView ssid) noexcept {
     return pectin_wifi_hidden_ssid(ssid);
-}
-
-inline bool validate_wpa2_roam(const ScanBss &bss, ByteView ssid, const uint8_t *indicated_peer,
-                               const uint8_t *firmware_peer) noexcept {
-    // A null peer selects the initial join path, which cannot validate a roam.
-    return firmware_peer && pectin_wifi_matches_personal_network(&bss, ssid, indicated_peer, firmware_peer);
 }
 
 inline uint16_t station_join_chanspec(const StationBss &bss) noexcept {

@@ -5,6 +5,8 @@ use crate::station_ffi::ScanBss;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 
+#[cfg(target_os = "none")]
+mod association;
 mod events;
 mod keys;
 mod metrics;

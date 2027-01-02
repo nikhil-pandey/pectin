@@ -26,7 +26,6 @@ _STATION = [
 
 _STATION_ADAPTERS = [
     "station.hpp",
-    "station_scan.hpp",
 ]
 
 # Both builds still exercise the native control link against the hosted card.

@@ -107,6 +107,7 @@ unsafe extern "C" fn pectin_wifi_link_set_ccmp_key(
 }
 
 // SAFETY: Called synchronously with the active station on its worker.
+#[cfg(target_os = "none")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_wifi_link_clear_keys(worker: Worker) -> bool {
     Active(&worker).clear_keys()

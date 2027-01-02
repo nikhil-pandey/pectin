@@ -188,13 +188,6 @@ constexpr bool hidden_ssid(ByteView ssid) noexcept {
     return true;
 }
 
-constexpr bool validate_wpa2_roam(const ScanBss &bss, ByteView ssid, const uint8_t *indicated_peer,
-                                  const uint8_t *firmware_peer) noexcept {
-    return unicast_bssid(indicated_peer) && same_bytes(indicated_peer, firmware_peer, 6) &&
-           matches_personal_network(bss, ssid, indicated_peer) &&
-           rsn_personal(find_ie(bss.information_elements, 48), false);
-}
-
 constexpr uint16_t station_join_chanspec(const StationBss &bss) noexcept {
     constexpr uint16_t band_mask = 0xc000, width_mask = 0x3800, width20 = 0x1000;
     if ((bss.chanspec & width_mask) == width20) return bss.chanspec;

@@ -123,7 +123,7 @@ void send_reply(NativeStation &station, const Wpa2Supplicant::Result &res) noexc
 void confirm_assoc_rsn(NativeStation &station) noexcept {
     uint8_t rsn[kRsnIeMax], rsnxe[kRsnxeMax];
     unsigned rsnxe_bytes = 0;
-    const unsigned rsn_bytes = station.radio.association_rsn(rsn, rsnxe, rsnxe_bytes);
+    const unsigned rsn_bytes = pectin_wifi_link_association_rsn(station.radio.worker(), rsn, rsnxe, &rsnxe_bytes);
     if (!rsn_bytes) {
         klog("[pectin:wifi] native WPA2 association RSNE unavailable\n");
         return;
@@ -248,7 +248,7 @@ void service_roam(NativeStation &station, ControlLink::Station &prev_state) noex
     StationBss new_bss{};
     uint8_t rsn[kRsnIeMax];
     unsigned rsn_len = 0;
-    if (have_pmk && station.radio.confirm_wpa2_roam(new_bss, rsn, rsn_len)) {
+    if (have_pmk && pectin_wifi_link_confirm_roam(station.radio.worker(), &new_bss, rsn, &rsn_len)) {
         erase_secret(&station.pending_eapol, sizeof(station.pending_eapol));
         pectin_wifi_wpa2_reset(&station.wpa2);
         const bool armed = pectin_wifi_wpa2_arm(&station.wpa2, pmk, new_bss.bssid, active_mac, {rsn, rsn_len}, now_usec());

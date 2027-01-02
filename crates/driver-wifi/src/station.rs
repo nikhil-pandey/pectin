@@ -186,6 +186,7 @@ pub fn find_ie(mut ies: &[u8], id: u8) -> Option<&[u8]> {
 
 /// An escan event must contain exactly one complete record. A standalone
 /// WLC_GET_BSS_INFO response may have trailing bytes after the record.
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn parse_bss(payload: &[u8], sync_id: Option<u16>) -> Option<ScanBss<'_>> {
     let record = if let Some(id) = sync_id {
         let header = payload.first_chunk::<12>()?;

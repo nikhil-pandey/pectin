@@ -14,10 +14,8 @@ impl Active<'_> {
         matches!(self.events().phase, 2 | 3)
     }
 
-    fn read_bssid(&mut self, current: &mut [u8; 6]) -> bool {
-        #[cfg(native_wifi_cpp)]
-        use crate::link_host::frames::unicast_bssid;
-        #[cfg(not(native_wifi_cpp))]
+    #[cfg(target_os = "none")]
+    pub(super) fn read_bssid(&mut self, current: &mut [u8; 6]) -> bool {
         use crate::station::unicast_bssid;
         self.query(23, None, current, false, &[]).is_some() && unicast_bssid(current)
     }
@@ -41,13 +39,6 @@ impl Worker {
     pub(crate) unsafe fn read_noise(&self) -> Option<i16> {
         Active(self).signal(135, &mut [0; 4])
     }
-}
-
-// SAFETY: Both roam checks lend the same initialized, disjoint local peer
-// buffer. The worker owns the controller through command completion.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_wifi_link_read_bssid(worker: Worker, current: &mut [u8; 6]) -> bool {
-    Active(&worker).read_bssid(current)
 }
 
 // SAFETY: The native station owns the worker and separate writable result.
