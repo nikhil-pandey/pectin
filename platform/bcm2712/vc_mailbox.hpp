@@ -110,13 +110,7 @@ bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
-bool get_board_mac(uint8_t out_mac[6]) noexcept;
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept;
-bool get_board_rev(uint32_t *out_rev) noexcept;
-bool get_board_serial(uint64_t *out_serial) noexcept;
-/* Read-only probe of the 256-bit device private OTP key (tag 0x00030081). Never writes OTP.
- * Returns true only when the firmware answers and the 8 words are not all zero. */
-bool get_otp_private_key(uint8_t out_key[32]) noexcept;
 namespace property { struct Channel; }
 const property::Channel *board_channel() noexcept;
 const IoMapping *avs_mapping() noexcept;

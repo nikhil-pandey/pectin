@@ -16,7 +16,7 @@
  *
  * Keys (IOAESKeyData: +0 bits, +4 key[32], +0x24 handle, bit 31 = wrapped):
  *  - 0      : software key (128/192/256 bit).
- *  - 0x7d0  : device UID0 key (AES-256), derived at boot by keystore_identity.cpp from the board's
+ *  - 0x7d0  : device UID0 key (AES-256), derived at boot by kernel-keystore from the board's
  *             VideoCore OTP identity (plus the optional 256-bit OTP private key when provisioned).
  *             Stock AppleVPKeyStore::_hw_crypt and AppleVirtualPlatformXART::initialize_key both
  *             call IOAESAccelerator with handle 0x7d0, so all keystore consumers share this single
@@ -236,7 +236,7 @@ IOReturn setup_stream(void *cmd, Stream &st) noexcept {
         if (!aes_init_key(st, kd + 4, bits)) return kRetBadArgument;
     } else if (handle == kHandleUid0) {
         if (g_uid_disabled) return kRetNotPermitted;
-        const auto &keys = keystore::current();
+        const auto &keys = keystore::init();
         if (keys.source == keystore::UidSource::Unavailable) {
             log_unsupported("UID0 key (board identity unavailable)", handle, op);
             return kRetUnsupported;

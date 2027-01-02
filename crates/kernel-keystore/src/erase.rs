@@ -6,7 +6,7 @@
 
 use core::{mem, ptr};
 
-use crate::identity::BoardKeys;
+use crate::identity::{BoardKeys, HardwareInputs};
 use crate::sha256::Sha256;
 
 /// # Safety
@@ -43,5 +43,17 @@ pub fn initialize_keys(storage: &mut mem::MaybeUninit<BoardKeys>) -> &mut BoardK
     unsafe {
         wipe(storage);
         storage.assume_init_mut()
+    }
+}
+
+pub fn inputs(input: &mut HardwareInputs) {
+    // SAFETY: Plain boolean, integer and byte fields all admit zero.
+    unsafe { wipe(input) }
+}
+
+pub fn request(frame: &mut [u32; 16]) {
+    for word in frame {
+        // SAFETY: The exclusive frame borrow covers each aligned word.
+        unsafe { ptr::write_volatile(word, 0) }
     }
 }

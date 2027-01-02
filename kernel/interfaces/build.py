@@ -73,7 +73,6 @@ SOURCES = [
     "boot_device.cpp",
     "header.cpp",
     "pl011.cpp",
-    "keystore_identity.cpp",
     "nvstore_ean.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
@@ -767,7 +766,7 @@ def main() -> None:
         "vc_mailbox.cpp", "sysinfo_pi5.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",
-        "keystore_identity.cpp", "nvstore_ean.cpp",
+        "nvstore_ean.cpp",
     }
     size_opt_sources = {
         "v3d_service.cpp", "v3d71_hw.cpp",

@@ -6,7 +6,6 @@ SRCS = [
     "src/decoder.rs",
     "src/ffi.rs",
     "src/lib.rs",
-    "src/property.rs",
     "src/telemetry.rs",
 ]
 

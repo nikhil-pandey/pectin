@@ -39,6 +39,8 @@ fn read64(bytes: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(*bytes.get(offset..)?.first_chunk()?))
 }
 
+// Construct the table in the caller to avoid the freestanding memcpy that uses x18.
+#[inline(always)]
 pub fn header(block: &mut [u8], total_blocks: u64) -> Option<Table> {
     let block_size = u32::try_from(block.len()).ok()?;
     if !geometry(block_size, total_blocks) || read64(block, 0)? != u64::from_le_bytes(*b"EFI PART")

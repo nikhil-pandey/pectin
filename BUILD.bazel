@@ -19,7 +19,6 @@ exports_files(
         "kernel/interfaces/26B131.json",
         "kernel/interfaces/bindings.py",
         "kernel/runtime/darwin_abi.hpp",
-        "kernel/runtime/keystore_identity.cpp",
         "kernel/runtime/nvstore_ean.cpp",
         "kernel/runtime/root_search.cpp",
         "kernel/runtime/vma2_kpi.hpp",

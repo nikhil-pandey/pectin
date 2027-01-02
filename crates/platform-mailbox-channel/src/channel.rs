@@ -166,6 +166,25 @@ impl Channel {
         done
     }
 
+    /// Issue the existing 16-word read-only board OTP request. Clear the
+    /// complete DMA frame with the same volatile publisher and DSB SY before
+    /// another caller acquires the mailbox, including after a failed reply.
+    #[allow(unsafe_code, reason = "The native publisher writes locked mailbox DMA")]
+    pub fn read_private_otp(&self, words: &mut [u32; 16]) -> bool {
+        if !self.ready() {
+            return false;
+        }
+        *words = [64, 0, 0x30081, 40, 40, 0, 8, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        (self.lock)();
+        let received = self.exchange_locked(words);
+        // SAFETY: The mailbox lock still covers the same mapped 16 words.
+        // The publisher synchronously copies them and executes the barrier.
+        // Only a FIFO write submits a request. No second request is issued.
+        unsafe { (self.publish)([0u32; 16].as_ptr(), 16) };
+        (self.unlock)();
+        received
+    }
+
     // Native clock updates and the display selector already own the lock.
     // Those callers establish readiness and clock policy before sending.
     fn exchange_locked(&self, words: &mut [u32]) -> bool {

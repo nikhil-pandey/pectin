@@ -18,7 +18,7 @@ if test "${1:-}" != --binary; then
         -I "$root/kernel/runtime" -I "$root/platform/bcm2712" -I "$root/drivers/storage/sdhci" \
         -I "$root/drivers/storage" -I "$root/drivers/storage/nvme" \
         -I "$root/drivers/ethernet" -I "$root/drivers/display" -I "$OBJ" \
-        "$H/nvstore_host_test.cpp" "$root/kernel/runtime/keystore_identity.cpp" \
+        "$H/nvstore_host_test.cpp" \
         "$root/kernel/runtime/nvstore_ean.cpp" "$W/bazel-bin/crates/kernel-keystore/libpectin_kernel_keystore.a" \
         "$W/bazel-bin/crates/kernel-iokit/libpectin_kernel_iokit.a" -o "$W/nvtest"
     sh "$H/run_nvstore_tests.sh" --binary "$W/nvtest"

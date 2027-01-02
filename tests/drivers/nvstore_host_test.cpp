@@ -17,6 +17,7 @@
 #include "nvme_bcm2712.hpp"
 #include "sdhci_bcm2712.hpp"
 #include "vc_mailbox.hpp"
+#include "../../crates/platform-mailbox-channel/native/channel.hpp"
 #include "vma2_kpi.hpp"
 #include "platform.hpp"
 #include "io_sync.hpp"
@@ -243,42 +244,70 @@ bool booted_from_usb() noexcept { return getenv("BOOTED_FROM_USB") != nullptr; }
 
 namespace pectin::mbox {
 bool prepare() noexcept { return getenv("NO_MBOX") == nullptr; }
-bool is_ready() noexcept { return getenv("NO_MBOX") == nullptr; }
-bool get_board_mac(uint8_t out[6]) noexcept {
-    if (!is_ready()) return false;
-    const char *m = getenv("MAC");
-    unsigned v[6] = {0x2c, 0xcf, 0x67, 0x6e, 0x16, 0xc1};
-    if (m) sscanf(m, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
-    for (int i = 0; i < 6; ++i) out[i] = (uint8_t)v[i];
-    return true;
-}
-bool get_board_rev(uint32_t *out_rev) noexcept {
-    if (!is_ready() || !out_rev) return false;
-    *out_rev = 0xd04170u;
-    return true;
-}
-bool get_board_serial(uint64_t *out_serial) noexcept {
-    if (!is_ready() || !out_serial) return false;
-    const char *s = getenv("SERIAL");
-    *out_serial = s ? strtoull(s, nullptr, 16) : 0x10000000fb95848full;
-    return *out_serial != 0u;
-}
-bool get_otp_private_key(uint8_t out_key[32]) noexcept {
-    memset(out_key, 0, 32);
-    if (!is_ready()) return false;
-    const char *h = getenv("OTP_KEY");
-    if (!h || strlen(h) != 64) return false;
-    uint8_t acc = 0;
-    for (int i = 0; i < 32; ++i) {
-        unsigned b = 0;
-        if (sscanf(h + 2 * i, "%2x", &b) != 1) return false;
-        out_key[i] = static_cast<uint8_t>(b);
-        acc |= out_key[i];
+
+// Return the existing fixture values at the property boundary. The real
+// Rust transport and board reader run before any disk operation.
+static uint32_t pending;
+static uint32_t owed;
+static uint32_t revision;
+static void reply(uint32_t *frame, uint32_t) noexcept {
+    frame[1] = 0x80000000;
+    frame[4] = 0x80000000 | frame[3];
+    switch (frame[2]) {
+    case 0x10003: {
+        const char *m = getenv("MAC");
+        unsigned v[6] = {0x2c, 0xcf, 0x67, 0x6e, 0x16, 0xc1};
+        if (m) sscanf(m, "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]);
+        auto *out = reinterpret_cast<uint8_t *>(frame + 5);
+        for (int i = 0; i < 6; ++i) out[i] = static_cast<uint8_t>(v[i]);
+        break;
     }
-    return acc != 0u;
+    case 0x10002:
+        frame[5] = 0xd04170u;
+        break;
+    case 0x10004: {
+        const char *s = getenv("SERIAL");
+        const uint64_t serial = s ? strtoull(s, nullptr, 16) : 0x10000000fb95848full;
+        memcpy(frame + 5, &serial, sizeof(serial));
+        break;
+    }
+    case 0x30081: {
+        const char *h = getenv("OTP_KEY");
+        if (!h || strlen(h) != 64) break;
+        auto *out = reinterpret_cast<uint8_t *>(frame + 7);
+        for (int i = 0; i < 32; ++i) {
+            unsigned byte = 0;
+            if (sscanf(h + 2 * i, "%2x", &byte) != 1) {
+                frame[4] = 0;
+                break;
+            }
+            out[i] = static_cast<uint8_t>(byte);
+        }
+        break;
+    }
+    default: abort();
+    }
 }
-void query_telemetry(Telemetry &t) noexcept { t.board_rev = 0xd04170u; }
-}  // namespace pectin::mbox
+
+static constexpr property::Channel channel{
+    prepare, []() noexcept { return false; }, []() noexcept {},
+    []() noexcept { return uint64_t{0}; },
+    []() noexcept { return pending ? 0u : 0x40000000u; },
+    []() noexcept { const auto message = pending; pending = 0; return message; },
+    [](uint32_t message) noexcept { pending = message; },
+    []() noexcept { abort(); }, [](uint64_t) noexcept { abort(); }, &owed,
+    [](const uint32_t *, uint32_t) noexcept { return 0x8000u; },
+    []() noexcept {}, reply,
+    [](const char *, uint32_t, uint32_t) noexcept { abort(); },
+};
+} // namespace pectin::mbox
+
+namespace pectin::keystore {
+const BoardKeys &init() noexcept {
+    return *pectin_keystore_init(&mbox::channel, &mbox::revision, mbox::prepare,
+                                 [](uint8_t *) noexcept { return false; }, pectin_darwin_iolog_tramp);
+}
+} // namespace pectin::keystore
 
 static int g_fd = -1;
 static int g_writes = 0;
@@ -363,9 +392,6 @@ extern "C" bool pectin_storage_usb_write(const RawDiskRef &r, uint64_t lba, uint
 extern "C" bool pectin_storage_usb_sync(const RawDiskRef &r) noexcept { return fixture::raw_sync_cache(r); }
 }  // namespace pectin::storage
 
-namespace pectin::eth {
-bool get_mac_address(uint8_t[6]) noexcept { return false; }
-}  // namespace pectin::eth
 
 static uint32_t key_of(const char *s) {
     return ((uint32_t)s[0] << 24) | ((uint32_t)s[1] << 16) | ((uint32_t)s[2] << 8) | (uint32_t)s[3];
@@ -410,7 +436,7 @@ int main(int argc, char **argv) {
         sscanf(root, "%31[^:]:%llx", name, &id);
         nvstore::verify_root(id, name);
     }
-    const auto &keys = keystore::current();
+    const auto &keys = keystore::init();
     printf("uid[0..3]=%02x%02x%02x%02x source=%s\n", keys.uid_key[0], keys.uid_key[1],
            keys.uid_key[2], keys.uid_key[3], keystore::uid_source_name(keys.source));
     for (int i = 2; i < argc; ++i) {

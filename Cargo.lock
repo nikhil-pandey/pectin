@@ -432,6 +432,9 @@ dependencies = [
 [[package]]
 name = "pectin-kernel-keystore"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-mailbox-channel",
+]
 
 [[package]]
 name = "pectin-kernel-runtime"

@@ -54,10 +54,7 @@ bool pectin_mailbox_thermal_transition(Sender, uint32_t avs, bool *thermal,
                                        uint32_t *temperature, bool *hot) noexcept;
 bool pectin_mailbox_decoder_clocks(const Channel *, bool *thermal,
                                    void (*log)(const DecoderClocks *) noexcept) noexcept;
-bool pectin_mailbox_exchange(Sender, uint32_t *words, uint32_t count) noexcept;
-uint32_t pectin_mailbox_board_revision(Sender) noexcept;
 bool pectin_mailbox_board_mac(Sender, uint8_t address[6], uint32_t *response) noexcept;
-uint64_t pectin_mailbox_board_serial(Sender) noexcept;
 }
 
 } // namespace pectin::mbox::property

@@ -1,6 +1,8 @@
 /* BCM2712 VideoCore Property Mailbox implementation. */
 
 #include "vc_mailbox.hpp"
+#include "eth_rp1_macb.hpp"
+#include "../../crates/kernel-keystore/native/identity.hpp"
 #include "../../crates/driver-display/native/edid_modes.hpp"
 #include "../../crates/platform-mailbox/native/mailbox.hpp"
 #include "../../crates/platform-mailbox/native/clock_policy.hpp"
@@ -32,7 +34,6 @@ inline constexpr uint32_t kMboxEmpty     = 0x40000000u;
 
 inline constexpr uint32_t kTagGetBoardRev      = 0x00010002u;
 inline constexpr uint32_t kTagGetBoardMac      = 0x00010003u;
-inline constexpr uint32_t kTagGetBoardSerial   = 0x00010004u;
 inline constexpr uint32_t kTagGetClockRate     = 0x00030002u;
 inline constexpr uint32_t kTagGetMaxClockRate  = 0x00030004u;
 inline constexpr uint32_t kTagGetTemperature   = 0x00030006u;
@@ -45,7 +46,6 @@ inline constexpr uint32_t kTagSetClockRate     = 0x00038002u;
 /* GET_GENCMD_RESULT: run a VideoCore "vcgencmd" command over the property channel (how
  * vcgencmd itself talks to the Pi 5 firmware, which has no VCHIQ gencmd service). */
 inline constexpr uint32_t kTagGetGencmdResult  = 0x00030080u;
-inline constexpr uint32_t kTagGetPrivateOtp    = 0x00030081u;
 inline constexpr uint32_t kGencmdMaxString     = 1024u;   /* vcgencmd's MAX_STRING */
 
 // The HEVC decoder and the ISP of the camera share an IOMMU, and the ISP must be
@@ -420,78 +420,11 @@ constinit const Ddc ddc{
 
 const uint8_t *full_edid(uint32_t port) noexcept { return g_full_edid[port]; }
 
-bool get_board_mac(uint8_t out_mac[6]) noexcept {
-    return get_board_mac(out_mac, nullptr);
-}
-
 bool get_board_mac(uint8_t out_mac[6], uint32_t *tag_response) noexcept {
     if (tag_response) *tag_response = 0u;
     if (!g.ready || !out_mac) return false;
     static_assert(kTagGetBoardMac == 0x10003);
     return property::pectin_mailbox_board_mac(call_property, out_mac, tag_response);
-}
-
-bool get_board_rev(uint32_t *out_rev) noexcept {
-    if (!out_rev) return false;
-    *out_rev = 0u;
-    if (!g.ready) return false;
-    if (g.board_rev != 0u) {
-        *out_rev = g.board_rev;
-        return true;
-    }
-    const auto rev = property::pectin_mailbox_board_revision(call_property);
-    if (rev == 0u) return false;
-    g.board_rev = rev;
-    *out_rev = rev;
-    return true;
-}
-
-bool get_board_serial(uint64_t *out_serial) noexcept {
-    if (!out_serial) return false;
-    *out_serial = 0u;
-    if (!g.ready) return false;
-    static_assert(kTagGetBoardSerial == 0x10004);
-    *out_serial = property::pectin_mailbox_board_serial(call_property);
-    return *out_serial != 0u;
-}
-
-bool get_otp_private_key(uint8_t out_key[32]) noexcept {
-    if (!out_key) return false;
-    mem_zero(out_key, 32u);
-    if (!g.ready) return false;
-    /* Read-only GET_PRIVATE_OTP (0x00030081): 16 words total (64 bytes), value buffer 40 bytes
-     * {start_row=0, num_rows=8, 8 x 32-bit key words}. Blank on stock Pi 5 -> returns all zeros. */
-    uint32_t req[16] = {
-        64u, 0u, kTagGetPrivateOtp, 40u, 40u, 0u, 8u,
-        0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
-    };
-    bool ok = false;
-    if (g.lock) {
-        kpi_IOLockLock(g.lock);
-        ok = property::pectin_mailbox_exchange(call_property_locked, req, 16u);
-        auto *dma = reinterpret_cast<volatile uint32_t *>(g.dma.raw());
-        for (uint32_t i = 0; i < 16u; ++i) dma[i] = 0u;
-        __asm__ volatile("dsb sy" ::: "memory");
-        kpi_IOLockUnlock(g.lock);
-    }
-    bool valid = false;
-    if (ok && (req[4] & 0x80000000u) != 0u && (req[4] & 0x7fffffffu) >= 40u &&
-        req[5] == 0u && req[6] == 8u) {
-        uint32_t acc = 0u;
-        for (uint32_t i = 0; i < 8u; ++i) {
-            const uint32_t w = req[7u + i];
-            acc |= w;
-            out_key[4u * i]      = static_cast<uint8_t>(w);
-            out_key[4u * i + 1u] = static_cast<uint8_t>(w >> 8);
-            out_key[4u * i + 2u] = static_cast<uint8_t>(w >> 16);
-            out_key[4u * i + 3u] = static_cast<uint8_t>(w >> 24);
-        }
-        valid = (acc != 0u);
-    }
-    auto *v = reinterpret_cast<volatile uint32_t *>(req);
-    for (uint32_t i = 0; i < 16u; ++i) v[i] = 0u;
-    if (!valid) mem_zero(out_key, 32u);
-    return valid;
 }
 
 const property::Channel *board_channel() noexcept { return &kChannel; }
@@ -904,3 +837,10 @@ bool latest_pmic(uint64_t *out_uv, uint64_t *out_ua) noexcept {
 }
 
 }  // namespace pectin::mbox
+
+namespace pectin::keystore {
+const BoardKeys &init() noexcept {
+    return *pectin_keystore_init(&mbox::kChannel, &mbox::g.board_rev, mbox::prepare,
+                                 eth::get_mac_address, pectin_darwin_iolog_tramp);
+}
+} // namespace pectin::keystore

@@ -15,6 +15,7 @@ exports_files(
 )
 
 KEYSTORE_SRCS = [
+    "src/board.rs",
     "src/crc32.rs",
     "src/erase.rs",
     "src/ffi.rs",
@@ -31,6 +32,7 @@ rust_static_library(
     srcs = KEYSTORE_SRCS,
     crate_name = "pectin_kernel_keystore",
     edition = "2024",
+    deps = ["//crates/platform-mailbox-channel"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
@@ -43,6 +45,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/platform-mailbox-channel"],
 )
 
 rust_clippy_test(

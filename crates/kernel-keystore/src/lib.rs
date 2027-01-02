@@ -7,6 +7,7 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+mod board;
 mod crc32;
 mod erase;
 mod ffi;

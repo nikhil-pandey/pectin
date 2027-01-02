@@ -115,7 +115,7 @@ cc_binary(
     testonly = True,
     srcs = [
         "nvstore_host_test.cpp",
-        "//:kernel/runtime/keystore_identity.cpp",
+        "//crates/platform-mailbox-channel:native/channel.hpp",
         "//:kernel/runtime/nvstore_ean.cpp",
         "//:nvstore_headers",
         "//crates/kernel-iokit:native/dma.hpp",

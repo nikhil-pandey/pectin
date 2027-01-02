@@ -6,7 +6,6 @@ use core::sync::atomic::AtomicBool;
 
 use crate::clock::{Range, Rates};
 use crate::decoder::{self, Report};
-use crate::property;
 use crate::telemetry::{self, Startup, Telemetry};
 use pectin_platform_mailbox_channel::{Channel, Sender, clock};
 
@@ -155,33 +154,6 @@ pub unsafe extern "C" fn pectin_mailbox_decoder_clocks(
 }
 
 /// # Safety
-/// Lend a live native channel on this thread. A locked sender requires
-/// ownership of its mailbox lock through return. The initialized frame is
-/// disjoint from the channel and exclusively writable for count words.
-// SAFETY: vc_mailbox.cpp supplies a local frame and a synchronous channel.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_exchange(
-    sender: Sender<'_>,
-    words: *mut u32,
-    count: u32,
-) -> bool {
-    if words.is_null() || !(4..=1024).contains(&count) {
-        return false;
-    }
-    // SAFETY: The native caller lends the complete aligned frame, bounded above.
-    sender.send(unsafe { core::slice::from_raw_parts_mut(words, count as usize) })
-}
-
-/// # Safety
-/// Supply a live unlocked board sender.
-// SAFETY: get_board_rev queries firmware only on a cache miss. A failed
-// exchange and an all-zero revision both leave the cache untouched.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_board_revision(sender: Sender<'_>) -> u32 {
-    property::request(0x10002, 0, 0, |w| sender.send(w)).map_or(0, |[value, _]| value)
-}
-
-/// # Safety
 /// Lend an unlocked sender, six writable address bytes, and optionally
 /// a writable status word, all disjoint for the duration of this call.
 // SAFETY: The board caller supplies the full address and separate diagnostics.
@@ -201,14 +173,6 @@ pub unsafe extern "C" fn pectin_mailbox_board_mac(
     };
     output.write(address);
     address != [0; 6]
-}
-
-/// # Safety
-/// Lend a live, unlocked sender for the synchronous exchange.
-// SAFETY: Only the board caller supplies a sender. Zero denotes an absent serial.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_mailbox_board_serial(sender: Sender<'_>) -> u64 {
-    property::board_serial(&sender)
 }
 
 // SAFETY: Both ranges and the two rate pairs are passed by value.

@@ -13,10 +13,9 @@ const KEY_CHECK_TAG: &[u8] = b"pectin-nv-keycheck-v1";
 const UID_TAG: &[u8] = b"pectin-uid-v1";
 
 const BOARD_IDENTITY: u8 = 1;
-const BOARD_OTP: u8 = 2;
+pub(crate) const BOARD_OTP: u8 = 2;
 
-#[repr(C)]
-#[cfg_attr(test, derive(Default))]
+#[derive(Default)]
 pub struct HardwareInputs {
     pub has_mac: bool,
     pub mac: [u8; 6],
@@ -48,7 +47,7 @@ fn all_zero(bytes: &[u8]) -> bool {
 
 // The freestanding memcpy for the 16-byte check uses XNU's reserved x18.
 #[inline(never)]
-fn copy_field(destination: &mut [u8], source: &[u8]) {
+pub(crate) fn copy_field(destination: &mut [u8], source: &[u8]) {
     for (index, &byte) in source.iter().enumerate() {
         if let Some(slot) = destination.get_mut(index) {
             *slot = byte;
