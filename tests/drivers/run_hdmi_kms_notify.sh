@@ -1,5 +1,5 @@
 #!/bin/sh
-# Requires Apple silicon for the ARM64 barrier in the mode setter.
+# The mode setter uses the ARM64 data synchronization barrier.
 set -eu
 check_modes() {
     for port in 0 1; do
@@ -19,18 +19,8 @@ if test "${1:-}" = --binaries; then
 fi
 
 cd "$(dirname "$0")/../.."
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
-compiler=${CXX:-clang++}
-bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-    --symlink_prefix="$work/bazel-" -c opt //crates/driver-display
-set -- -std=c++20 -Wall -Wextra -Werror -O1 -g -fsanitize=address,undefined \
-    -fno-sanitize-recover=all -Itests/drivers/hdmi_kms_mock -Idrivers/display -Idrivers/audio \
-    -Iplatform/bcm2712 tests/drivers/hdmi_kms_notify_test.cpp
-build_modes() {
-    "$compiler" "$@" drivers/display/hdmi_kms_bcm2712.cpp -o "$work/check"
-    "$compiler" "$@" -DPECTIN_KMS_FORCE_REJECTION -o "$work/forced"
-    check_modes "$work/check" "$work/forced"
-}
-build_modes "$@" -DPECTIN_CPP_REFERENCE
-build_modes "$@" -DPECTIN_RUST_DISPLAY "$work/bazel-bin/crates/driver-display/libpectin_driver_display.a"
+bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
+    --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
+    --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-sanitize-recover=all --features=asan --features=ubsan \
+    //crates/driver-display:unit \
+    //tests/drivers:hdmi_kms_notify_rust

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-//! Per-port SCDC handshake from drivers/display/sink_handshake.hpp.
+//! Per-port SCDC handshake from drivers/display/sink_handshake.hpp at 5466c56a.
 #![forbid(unsafe_code)]
 
 use super::{Rate, classify};

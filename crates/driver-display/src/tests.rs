@@ -3,9 +3,9 @@
 mod ddc;
 mod edid;
 mod hotplug;
+mod kms;
 
 use crate::hotplug::{Identity, candidates, frame_ticks};
-use crate::link::{Axis, Request, Storage, raster};
 use crate::modes::{Mode, Plane, Settings, disjoint, firmware_size};
 
 #[test]
@@ -101,91 +101,6 @@ fn frame_period() {
     assert_eq!(frame_ticks(54_000_000, 144_000, 60_000), 375_000);
     assert_eq!(frame_ticks(54_000_000, 0, 60_000), 900_000);
     assert_eq!(frame_ticks(54_000_000, 0, 0), 900_000);
-}
-
-// Mode requests from tests/drivers/hdmi_kms_notify_test.cpp. The native
-// workload also checks register writes, locking and notification order.
-const HD: Request = Request {
-    h: Axis {
-        active: 1920,
-        blanking: 280,
-        front: 88,
-        sync: 44,
-    },
-    v: Axis {
-        active: 1080,
-        blanking: 45,
-        front: 4,
-        sync: 5,
-    },
-    hpositive: true,
-    vpositive: true,
-    hz: 148_500_000,
-};
-const ADDRESS: u64 = 0x1_0000_0000;
-
-#[test]
-fn mode_timing() {
-    for horizontal in [false, true] {
-        let accepts = |axis| {
-            let mut request = HD;
-            if horizontal {
-                request.h = axis;
-            } else {
-                request.v = axis;
-            }
-            raster(&request, ADDRESS, 7680).is_some()
-        };
-        let mut edge = if horizontal { HD.h } else { HD.v };
-        assert!(!accepts(Axis { active: 0, ..edge }));
-        assert!(!accepts(Axis {
-            blanking: 0,
-            ..edge
-        }));
-        assert!(!accepts(Axis { sync: 0, ..edge }));
-        edge.blanking = edge.front + edge.sync;
-        assert!(!accepts(edge));
-        edge.blanking += 1;
-        assert!(accepts(edge));
-        edge.front = 0;
-        assert!(accepts(edge));
-        edge.front = u16::MAX;
-        assert!(!accepts(edge));
-    }
-    for hz in [24_999_999, 600_000_001] {
-        assert!(raster(&Request { hz, ..HD }, ADDRESS, 7680).is_none());
-    }
-    let mut beyond = HD;
-    beyond.v.sync = 32;
-    beyond.v.blanking = 33 + beyond.v.front;
-    assert!(raster(&beyond, ADDRESS, 7680).is_none());
-    beyond = HD;
-    beyond.v.blanking = 512 + beyond.v.sync + beyond.v.front;
-    assert!(raster(&beyond, ADDRESS, 7680).is_none());
-}
-
-#[test]
-fn mode_storage() {
-    let top = 1 << 40;
-    let end_aligned = top - 7680 * u64::from(HD.v.active);
-    let fits = |address, stride, slot| {
-        let storage = Storage {
-            address,
-            stride,
-            slot,
-            height: HD.v.active,
-        };
-        storage.fits() && raster(&HD, address, stride).is_some()
-    };
-    for address in [top, end_aligned + 1, u64::MAX, 0] {
-        assert!(!fits(address, 7680, 0x600));
-    }
-    assert!(!fits(ADDRESS, 1 << 17, 0x600));
-    assert!(!fits(ADDRESS, 7680, 4087));
-    assert!(!fits(ADDRESS, 7680, 4095));
-    assert!(fits(end_aligned, 7680, 4086));
-    assert!(!fits(ADDRESS, 7679, 0x600));
-    assert!(fits(ADDRESS, 7680, 0x600));
 }
 
 // The identity consumes the first 18 bytes of make_head in hotplug_host_test.cpp.

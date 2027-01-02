@@ -1,27 +1,14 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 #include "checked_clocks.hpp"
-#include "clock_demand.hpp"
 #include "hdmi_access.hpp"
 #include "hvs_plane.hpp"
 #include "paired_start.hpp"
 #include "receiver_gate.hpp"
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/link_policy.hpp"
-#endif
 
 namespace pectin::hdmi_kms::native {
 
-#ifndef PECTIN_RUST_DISPLAY
-static constexpr clock_demand::Tier bvb_tiers[] = {
-    {148'500'000, 75'000'000},
-    {297'000'000, 150'000'000},
-    {600'000'000, 300'000'000},
-};
-static constexpr clock_demand::Policy demand_policy{
-    clock_demand::Aggregate::peak, {101, 100}, {101, 100}, 120'000'000, bvb_tiers, 3
-};
-#endif
 static constexpr checked_clocks::Ids clock_ids{
     mbox::kClkM2mc, mbox::kClkPixelBvb, mbox::kClkDisp
 };
@@ -66,34 +53,14 @@ struct ClockBus {
         if (peer == ClockPeer::paired || peer == ClockPeer::native) {
             // With a live native peer only its reservation is binding.
             // Paired takeover must cover both before either may start.
-#ifdef PECTIN_RUST_DISPLAY
             const auto need = pectin_display_clock_floor(target_hz, peer_hz, peer == ClockPeer::paired);
             floor[0] = need.first;
             floor[1] = need.second;
-#else
-            const auto need = clock_demand::peak<demand_policy>(
-                peer_hz, peer == ClockPeer::paired ? target_hz : 0u);
-            floor[0] = need.scaled_hz;
-            floor[1] = need.tier_hz;
-#endif
         }
         return checked_clocks::prepare(clock_ids, {floor[0], floor[1], floor[2]}, *this,
             [&](uint32_t m2mc, uint32_t disp) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
                 return pectin_display_clock_request(target_hz, peer_hz, m2mc, disp, peer == ClockPeer::firmware,
                                                     {floor[0], floor[1], floor[2]});
-#else
-                const auto need = clock_demand::peak<demand_policy>(
-                    target_hz, peer_hz, m2mc);
-                uint32_t hz[3]{};
-                hz[0] = need.limited_scaled_hz;
-                hz[1] = need.tier_hz;
-                hz[2] = disp >= 500'000'000 ? disp : 0u;
-                if (peer == ClockPeer::firmware)
-                    for (unsigned i = 0; i < 3; ++i)
-                        if (hz[i] < floor[i]) hz[i] = floor[i];
-                return checked_clocks::Rates{hz[0], hz[1], hz[2]};
-#endif
             });
     }
 
@@ -102,30 +69,15 @@ struct ClockBus {
     }
 };
 
-#ifdef PECTIN_RUST_DISPLAY
 static display_link::Storage storage(const BootTarget& target) noexcept {
     return {target.address, target.stride, target.slot, target.timing.height};
 }
-#else
-static uint64_t storage_bytes(const BootTarget& target) noexcept {
-    return uint64_t{target.stride} * target.timing.height;
-}
-#endif
 
 static bool prepare_output(uint32_t port, const BootTarget& target,
                            board_mode::Values& values) noexcept {
     // The encoder projects high address bits, pitch and list position.
     // Reject any loss before asking it to build the hardware image.
-#ifdef PECTIN_RUST_DISPLAY
     if (!pectin_display_storage_fits(storage(target))) return false;
-#else
-    constexpr auto& layout = scanout_image::descriptor;
-    constexpr uint64_t limit = (uint64_t{layout.high_mask} + 1) << 32;
-    if (target.stride > layout.pitch_mask || target.address >= limit ||
-        storage_bytes(target) > limit - target.address ||
-        target.slot >= scanout_image::capacity || !scanout_image::fits(target.slot))
-        return false;
-#endif
 
     const auto& t = target.timing;
     const bool capable = target.hdmi && target.scdc;
@@ -139,14 +91,7 @@ static bool prepare_output(uint32_t port, const BootTarget& target,
 }
 
 static bool separate(const BootTarget& a, const BootTarget& b) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     return pectin_display_separate(storage(a), storage(b));
-#else
-    constexpr auto& words = scanout_image::descriptor.words;
-    constexpr auto count = sizeof(words) / sizeof(words[0]);
-    return (a.slot + count <= b.slot || b.slot + count <= a.slot) &&
-           (a.address + storage_bytes(a) <= b.address || b.address + storage_bytes(b) <= a.address);
-#endif
 }
 
 static bool retire_output(uint32_t port, ModeSetResult& out) noexcept {

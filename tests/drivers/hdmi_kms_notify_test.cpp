@@ -8,8 +8,6 @@
 #include "hdmi_kms_bcm2712.hpp"
 #include "paired_start.hpp"
 #include "output_signal.hpp"
-#include "board_planes.hpp"
-#include "hvs_plane.hpp"
 #include "board_clock.hpp"
 #include "bcm2712_resources.hpp"
 #include "core_positions.hpp"
@@ -29,6 +27,10 @@ std::map<uint64_t, uint32_t> registers;
 using Checks = hdmi_kms::ModeWaits;
 constexpr auto avi = hdmi_kms::calc::AviLocation::mask;
 using HdrPacket = hdmi_kms::calc::HdrLocation;
+
+// The native fixture observes the outputs of the Rust builders. Keep the
+// register addresses and expected images independent of those calls.
+constexpr uint32_t heads[2][2] = {{0x3c, 0x5c}, {0x110, 0x150}};
 
 // Each check can remain unmatched or match on its first or final sample.
 // FIFO bit zero represents the initial read, followed by up to eleven polls.
@@ -88,7 +90,7 @@ struct WaitModel {
             assert(idle && !(faults & Checks::avi_idle) && !enables);
             ++packet_words;
         }
-        if (base == banks::hvs.base && off == scanout_image::channel(chip == 0x54, port).head) {
+        if (base == banks::hvs.base && off == heads[chip == 0x54][port]) {
             assert(value == expected_slot);
             ++arms;
         }
@@ -317,8 +319,8 @@ void check_waits(bool hdmi, unsigned faults, unsigned last, unsigned fifo,
     if (expired) {
         assert(!trace.clocks && !trace.reset_writes);
     } else {
-        const auto channel = scanout_image::channel(chip == 0x54, port);
-        assert(registers[banks::hvs.base + channel.control0] & (1u << 31));
+        constexpr uint32_t controls[2][2] = {{0x30, 0x50}, {0x100, 0x140}};
+        assert(registers[banks::hvs.base + controls[chip == 0x54][port]] & (1u << 31));
         assert(((uint64_t(out.hvs_primary[5] & 0xffu) << 32) | out.hvs_primary[6]) == address);
     }
 
@@ -604,9 +606,13 @@ int main(int argc, char **argv) {
         assert((packets & avi) && ((packets & HdrPacket::mask) != 0) == ten);
         // BT.2020 in the AVI frame: extended colorimetry, then its code in the next byte
         assert(((registers.at(h.packet.base + 2 * 0x24 + 4) & 0x60c00000u) == 0x60c00000u) == ten);
-        const auto light = display::hdr::infoframe(hdr.hdr_peak);
+        // Packet RAM for peak brightness code 0x62 at 5466c56a.
+        constexpr uint32_t light[] = {
+            0x001a0187, 0x480002e8, 0x0039088a, 0x9baa2134, 0x00fc1996,
+            0x423d1308, 0x0001a040, 0x01a00000, 0,
+        };
         for (unsigned i = 0; ten && i < 9; ++i)
-            assert(registers.at(h.packet.base + HdrPacket::byte_offset + 4 * i) == light.words[i]);
+            assert(registers.at(h.packet.base + HdrPacket::byte_offset + 4 * i) == light[i]);
     };
     request(true, hdr);
     check_depth(true);
@@ -626,10 +632,11 @@ int main(int argc, char **argv) {
     trace = {.accept = true, .notify = true};
     assert(hdmi_kms::set_mode(port, caller, 0x100000000ull, 7680, 0x600, true, true, snapshot, mutate));
     assert(caller.width == 640 && trace.callbacks == 1 && !engine.held);
-    scanout_image::Image plane{};
-    assert(scanout_image::compose(
-        chip == 0x54, port, mode.width, mode.height, 0x100000000ull, 7680, display::hvs::context, false, plane));
-    for (unsigned i = 0; i < 8; ++i) assert(snapshot.hvs_primary[i] == plane.words[i]);
+    const uint32_t plane[] = {
+        chip == 0x54 ? 0x490cc007u : 0x4900c007u, 0, chip == 0x54 ? 0xfff0u : 0x4000fff0u,
+        0x0437077f, 0xc0c0c0c0, port ? 0x01000801u : 0x401u, 0, 7680,
+    };
+    for (unsigned i = 0; i < 8; ++i) assert(snapshot.hvs_primary[i] == plane[i]);
 
     // DVI skips both AVI waits. Reuse an HDMI result to catch stale bits.
     trace = {.accept = true, .waits = {.hdmi = false}};

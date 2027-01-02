@@ -22,6 +22,8 @@ pub struct Phy {
 }
 
 const _: () = {
+    assert!(link::Rate::Invalid as u32 == 0 && link::Rate::Ordinary as u32 == 1);
+    assert!(link::Rate::High as u32 == 2);
     assert!(size_of::<Lane>() == 8 && align_of::<Lane>() == 4);
     assert!(offset_of!(Lane, data) == 0 && offset_of!(Lane, clock) == 4);
     assert!(size_of::<Phy>() == 48 && align_of::<Phy>() == 8);
@@ -144,7 +146,7 @@ pub unsafe extern "C" fn pectin_display_sink(
     state.step(phase, hz, high_supported, writes, acknowledged)
 }
 
-// SAFETY: tmds_link.hpp checks the three integer codes before casting to Rate.
+// SAFETY: output_signal.hpp supplies the frequency by value and compares the high-rate code.
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_display_classify(hz: u64) -> u32 {
     link::classify(hz) as u32

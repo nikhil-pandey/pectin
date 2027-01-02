@@ -442,7 +442,6 @@ def main() -> None:
         "-ffunction-sections", "-fdata-sections",
         "-mcpu=cortex-a76",
         "-mgeneral-regs-only",
-        "-DPECTIN_RUST_DISPLAY",
         "-DPECTIN_RUST_IOKIT",
         "-DPECTIN_RUST_WIFI",
         f"-I{root}/crates/driver-wifi/native",

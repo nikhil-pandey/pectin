@@ -36,7 +36,7 @@ pub fn permits(hz: u32, limit_millions: u32, scdc: bool) -> bool {
     limit_millions == 0 || hz.div_ceil(1_000_000) <= limit_millions
 }
 
-// board_clock.hpp instantiates link_synthesis with a Q9.22 multiplier, a
+// The BCM2712 rate manager uses a Q9.22 multiplier, a
 // 54 MHz reference and five oscillator cycles per divisor step.
 #[repr(C)]
 #[derive(Default)]
@@ -60,9 +60,20 @@ pub fn make_plan(hz: u32) -> Option<Plan> {
     const SCALE: u64 = 1 << 22;
     const LOWER: u64 = 4_000_000_000;
     const UPPER: u64 = 6_000_000_000;
+    const MIN_DIVIDER: u64 = 2;
+    const MAX_DIVIDER: u64 = 47;
+    const DIVIDER_TAG: u32 = 1 << 10;
+    const COUNT_TAG: u32 = 1 << 31;
+    const MID_PROFILE: u32 = 222_000_000;
+    const HIGH_PROFILE: u32 = 297_000_000;
     // For this board the count bounds never narrow the oscillator window.
-    const _: () = assert!(LOWER * SCALE >= REFERENCE);
-    const _: () = assert!(UPPER * SCALE <= 0x7fff_ffff * REFERENCE);
+    const _: () = {
+        assert!(LOWER * SCALE >= REFERENCE && UPPER * SCALE <= (COUNT_TAG as u64 - 1) * REFERENCE);
+        assert!(LOWER < UPPER && UPPER <= u64::MAX / 2);
+        assert!(MIN_DIVIDER > 0 && MIN_DIVIDER <= MAX_DIVIDER && MAX_DIVIDER < DIVIDER_TAG as u64);
+        assert!(MIN_PIXEL_HZ > 0 && MIN_PIXEL_HZ < MID_PROFILE && MID_PROFILE < HIGH_PROFILE);
+        assert!(HIGH_PROFILE <= ORDINARY_MAX_HZ && ORDINARY_MAX_HZ <= MAX_PIXEL_HZ);
+    };
 
     if !(MIN_PIXEL_HZ..=MAX_PIXEL_HZ).contains(&hz) {
         return None;
@@ -70,8 +81,8 @@ pub fn make_plan(hz: u32) -> Option<Plan> {
     let step = u64::from(hz) * 5;
     // Only the maximum pixel rate includes the upper PLL endpoint.
     let ceiling = if hz == MAX_PIXEL_HZ { UPPER } else { UPPER - 1 };
-    let first = LOWER.div_ceil(step).max(2);
-    let last = (ceiling / step).min(47);
+    let first = LOWER.div_ceil(step).max(MIN_DIVIDER);
+    let last = (ceiling / step).min(MAX_DIVIDER);
     if first > last {
         return None;
     }
@@ -84,13 +95,13 @@ pub fn make_plan(hz: u32) -> Option<Plan> {
         divider: divider as u32,
         nominal: internal * 2,
         count,
-        divider_word: (1 << 10) | divider as u32,
-        count_word: (1 << 31) | count,
+        divider_word: DIVIDER_TAG | divider as u32,
+        count_word: COUNT_TAG | count,
         // The PHY switches at 340 MHz. SCDC is required only above it.
         word_mode: if hz < ORDINARY_MAX_HZ { 0 } else { 3 },
         profile: match hz {
-            ..222_000_000 => 0,
-            222_000_000..297_000_000 => 1,
+            ..MID_PROFILE => 0,
+            MID_PROFILE..HIGH_PROFILE => 1,
             _ => 2,
         },
     })
@@ -165,12 +176,22 @@ pub fn raster(request: &Request, address: u64, stride: u32) -> Option<Raster> {
     }
     let [h1, h2] = h.counts();
     let [v1, v2] = v.counts();
-    // board_timing.hpp projects only the low bits into the HDMI encoder.
+    // Only the low bits of each count reach the HDMI encoder.
     // The two progressive fields share the same second word.
-    let polarities = u32::from(request.hpositive) << 14 | u32::from(request.vpositive) << 15;
+    const X1: u32 = 0x1fff_3fff;
+    const X2: u32 = 0x07ff_07ff;
+    const H_SHIFT: u32 = 14;
+    const V_SHIFT: u32 = 15;
+    const _: () = {
+        assert!(X1 == ((0x1fff << 16) | 0x3fff) && X2 == ((0x7ff << 16) | 0x7ff));
+        let flags = (1 << H_SHIFT) | (1 << V_SHIFT);
+        assert!(flags == 0xc000 && flags & X1 == 0);
+    };
+    let polarities =
+        u32::from(request.hpositive) << H_SHIFT | u32::from(request.vpositive) << V_SHIFT;
     Some(Raster {
-        x1: (h2 & 0x1fff_3fff) | polarities,
-        x2: h1 & 0x07ff_07ff,
+        x1: (h2 & X1) | polarities,
+        x2: h1 & X2,
         y1: u32::from(v.sync) << 24 | u32::from(v.active),
         y2: v.back() as u32,
         y2alt: v.back() as u32,
@@ -248,7 +269,7 @@ pub struct Channel {
 }
 
 // HVS register byte offsets. C0 and D0 have different channel strides.
-pub fn channel(later: bool, index: u32) -> Channel {
+pub const fn channel(later: bool, index: u32) -> Channel {
     let (first, stride, head) = if later {
         (0x100u32, 0x40, 0x110u32)
     } else {
@@ -267,7 +288,36 @@ pub fn channel(later: bool, index: u32) -> Channel {
     }
 }
 
-pub fn prefetch(cursor: bool, port: u32) -> u32 {
+// The mode setter initializes all three composite buffers before publishing
+// a list. Keep the channel offsets inside the HVS aperture and disjoint from
+// the two global priority registers on both revisions.
+const _: () = {
+    let mut model = 0;
+    while model < 2 {
+        let later = model == 1;
+        let priority = if later { 0x38 } else { 0xb8 };
+        let first = channel(later, 0);
+        let stride = channel(later, 1).control0 - first.control0;
+        assert!(stride == if later { 0x40 } else { 0x20 });
+        assert!(first.control0 == if later { 0x100 } else { 0x30 });
+        assert!(first.head == if later { 0x110 } else { 0x3c });
+        assert!(first.active + 4 <= first.control0 + stride);
+        let mut index = 0;
+        while index < 3 {
+            let c = channel(later, index);
+            assert!(c.control0 == first.control0 + index * stride);
+            assert!(c.control1 == c.control0 + 4 && c.head == first.head + index * stride);
+            assert!(c.buffer == c.head + 4 && c.status == c.head + 8 && c.active == c.head + 12);
+            assert!(c.buffer == [[0x40, 0x60, 0x80], [0x114, 0x154, 0x194]][model][index as usize]);
+            assert!(c.active <= 0x1a000 - 4);
+            assert!(c.active < priority || c.control0 >= priority + 8);
+            index += 1;
+        }
+        model += 1;
+    }
+};
+
+pub const fn prefetch(cursor: bool, port: u32) -> u32 {
     let slot = if cursor { port.wrapping_add(2) } else { port };
     let id = if cursor {
         15u32.wrapping_sub(port)
@@ -282,6 +332,7 @@ const PLANE_WORDS: usize = 10;
 const LIST_CAPACITY: u32 = 4096;
 const PITCH_MASK: u32 = 0x1ffff;
 const HIGH_MASK: u32 = 0xff;
+const _: () = assert!((prefetch(false, 0) | prefetch(false, 1)) & HIGH_MASK == 0);
 
 #[repr(C)]
 pub struct Plane {

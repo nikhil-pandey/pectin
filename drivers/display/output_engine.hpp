@@ -64,9 +64,9 @@ static constexpr auto scaler_setup = [] {
         {scanout_image::global_offset, 1u << 31, setup.global},
         {{priority, setup.priority_0},
          {priority + 4, setup.priority_1},
-         {scanout_image::channel(Later, 2).buffer, setup.composite_buffer_2},
-         {scanout_image::channel(Later, 1).buffer, setup.composite_buffer_1},
-         {scanout_image::channel(Later, 0).buffer, setup.composite_buffer_0}}
+         {hvs_layout::buffer_offsets[Later][2], setup.composite_buffer_2},
+         {hvs_layout::buffer_offsets[Later][1], setup.composite_buffer_1},
+         {hvs_layout::buffer_offsets[Later][0], setup.composite_buffer_0}}
     };
 }();
 

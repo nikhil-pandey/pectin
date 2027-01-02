@@ -5,10 +5,7 @@
 #include "vc_mailbox.hpp"
 #include "board_timing.hpp"
 #include "core_positions.hpp"
-#include "native_plan.hpp"
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/link_policy.hpp"
-#endif
 
 namespace pectin::hdmi_kms::calc {
 
@@ -38,36 +35,20 @@ using HdrLocation = packet::Slot<7, 7>;
 
 namespace pectin::board_signal {
 
-[[nodiscard]] constexpr bool metadata(uint16_t width, uint16_t height, uint8_t vic, bool hdr,
-                                      avi_image::Image& output) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    static_assert(sizeof(avi_image::Image) == 36 && alignof(avi_image::Image) == 4);
-    if (!__builtin_is_constant_evaluated()) return pectin_display_avi(width, height, vic, hdr, &output);
-#endif
-    using native_plan::Aspect;
-    const auto shape = native_plan::aspect(width, height, true);
-    const uint32_t picture = shape == Aspect::ratio_4_3 ? 1u :
-                             shape == Aspect::ratio_16_9 ? 2u : 0u;
-    // Keep A0 clear and R at 8. AVI version 2 has a seven-bit VIC.
-    return video_plan::avi({false, picture, 8, vic <= 127 ? vic : 0u, hdr}, output);
+[[nodiscard]] inline bool metadata(uint16_t width, uint16_t height, uint8_t vic, bool hdr,
+                                   avi_image::Image& output) noexcept {
+    return pectin_display_avi(width, height, vic, hdr, &output);
 }
 
-[[nodiscard]] constexpr bool high_requested(uint32_t hz, bool capable) noexcept {
-    return capable && tmds_link::requirements(hz).rate == tmds_link::Rate::high;
+[[nodiscard]] inline bool high_requested(uint32_t hz, bool capable) noexcept {
+    // Rate::High is the third classification. At exactly 340 MHz only
+    // the PHY changes word mode, without requiring scrambling.
+    return capable && pectin_display_classify(hz) == 2;
 }
 
-[[nodiscard]] constexpr uint32_t startup(uint32_t old, bool horizontal_positive,
-                                         bool vertical_positive) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    if (!__builtin_is_constant_evaluated())
-        return pectin_display_startup(old, horizontal_positive, vertical_positive);
-#endif
-    constexpr uint32_t required = video::enable | video::ufen | video::frame_counter_reset |
-                                  video::clear_rgb | (uint32_t{1} << 16);
-    // The board sets a polarity bit for a negative sync pulse.
-    const uint32_t retained = old & ~(video::h_polarity | video::v_polarity);
-    return retained | required | (horizontal_positive ? 0u : video::h_polarity) |
-           (vertical_positive ? 0u : video::v_polarity);
+[[nodiscard]] inline uint32_t startup(uint32_t old, bool horizontal_positive,
+                                      bool vertical_positive) noexcept {
+    return pectin_display_startup(old, horizontal_positive, vertical_positive);
 }
 
 } // namespace pectin::board_signal

@@ -5,6 +5,26 @@
 #include "board_planes.hpp"
 #include "board_clock.hpp"
 
+namespace pectin::native_plan {
+// Retain the native mode setter's stage numbers.
+enum class Stage : uint8_t { ok, port, unsupported, raster = 8, phy, plane };
+
+// Publish the plan only if every stage succeeds. Builders must not retain scratch references.
+template<class Input, class Result, class... Build>
+[[gnu::always_inline, nodiscard]] constexpr Stage stage(const Input& request, Result& out,
+                                                       Build&&... build) noexcept {
+    static_assert(sizeof...(Build) > 0);
+    Result scratch{};
+    static_assert(noexcept(Result{}) && noexcept(out = scratch));
+    static_assert((noexcept(build(request, scratch)) && ...));
+    Stage status;
+    if (((status = build(request, scratch), status == Stage::ok) && ...))
+        out = scratch;
+    return status;
+}
+
+} // namespace pectin::native_plan
+
 namespace pectin::board_mode {
 struct Request {
     raster_image::Request raster;
@@ -25,7 +45,7 @@ struct Values {
     bool high;
 };
 
-[[nodiscard, gnu::always_inline]] constexpr bool prepare(const Request& input, Values& out) noexcept {
+[[nodiscard, gnu::always_inline]] inline bool prepare(const Request& input, Values& out) noexcept {
     using native_plan::Stage;
     return native_plan::stage(input, out,
         [](const Request& r, Values& draft) noexcept {

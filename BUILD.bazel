@@ -104,7 +104,6 @@ filegroup(
     name = "storage_headers",
     testonly = True,
     srcs = [
-        "drivers/display/avi_image.hpp",
         "drivers/display/hdr.hpp",
         "drivers/display/overscan.hpp",
         "drivers/ethernet/eth_rp1_macb.hpp",

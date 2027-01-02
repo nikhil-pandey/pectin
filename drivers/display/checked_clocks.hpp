@@ -3,18 +3,12 @@
 #define PECTIN_CHECKED_CLOCKS_HPP
 
 #include <stdint.h>
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/link_policy.hpp"
-#endif
 
 namespace pectin::checked_clocks {
 
 struct Ids { uint32_t first, second, third; };
-#ifdef PECTIN_RUST_DISPLAY
 using Rates = display_link::Rates;
-#else
-struct Rates { uint32_t first, second, third; };
-#endif
 
 enum class Status : uint8_t {
     ready, maximum_failed, zero_maximum, zero_request, above_maximum, below_minimum
@@ -88,20 +82,11 @@ template<class Bus, class Calculate>
     plan.steps_[2].hz = rates.third;
     for (uint8_t i = 0; i < 3; ++i) {
         const auto& step = plan.steps_[i];
-#ifdef PECTIN_RUST_DISPLAY
         static_assert(static_cast<uint8_t>(Status::ready) == 0 && static_cast<uint8_t>(Status::zero_request) == 3 &&
                       static_cast<uint8_t>(Status::above_maximum) == 4 && static_cast<uint8_t>(Status::below_minimum) == 5);
         const auto status = static_cast<Status>(
             pectin_display_clock_status(i, step.hz, step.minimum, first_max, third_max));
         if (status != Status::ready) return plan.reject(status, Operation::validate, i);
-#else
-        if (i != 2 && step.hz == 0)
-            return plan.reject(Status::zero_request, Operation::validate, i);
-        if ((i == 0 && step.hz > first_max) || (i == 2 && step.hz > third_max))
-            return plan.reject(Status::above_maximum, Operation::validate, i);
-        if (step.hz < step.minimum)
-            return plan.reject(Status::below_minimum, Operation::validate, i);
-#endif
     }
     return plan;
 }

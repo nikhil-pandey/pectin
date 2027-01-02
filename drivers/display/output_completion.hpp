@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 #pragma once
+#include "../../crates/driver-display/native/edid.hpp"
 
 namespace pectin::hdmi_kms::native {
 
@@ -80,7 +81,8 @@ static void complete_output(uint32_t port, const mbox::EdidTiming& t, bool hdmi,
 
     if (!output::schedule(local.hdmi, hdmi, out.waits)) return;
     if (t.hdr_peak) {
-        const auto frame = display::hdr::infoframe(t.hdr_peak);
+        avi_image::Image frame{};
+        display::hdr::pectin_display_hdr_infoframe(t.hdr_peak, frame.words);
         if (output::publish<calc::HdrLocation>(local, frame).phase != operations::Phase::complete)
             klog("[pectin:kms] port %u: no confirmation for the HDR metadata\n", port);
     }

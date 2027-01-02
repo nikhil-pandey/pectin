@@ -14,7 +14,7 @@
 #include "cursor.hpp"
 #include "hvs_plane.hpp"
 #include "board_planes.hpp"
-#include "board_timing.hpp"
+#include "../../crates/driver-display/native/edid.hpp"
 #include "scanout_storage.hpp"
 #include "text_console.hpp"
 #include "display_firmware_scanout.hpp"
@@ -1329,9 +1329,9 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
         dict_set_bool(disp_attr, "SupportsBT2020YCC", hdr);
         dict_set_bool(disp_attr, "SupportsHDRStaticMetadataType1", hdr);
         if (OSDictionary *light = hdr && m.hdr.peak ? kpi_OSDictionary_withCapacity(3u) : nullptr) {
-            const uint32_t peak = hdr::nits(m.hdr.peak) << 16;   /* 16.16 */
+            const uint32_t peak = hdr::pectin_display_hdr_nits(m.hdr.peak) << 16;   /* 16.16 */
             dict_set_u32(light, "Max", peak);
-            dict_set_u32(light, "MaxFrameAverage", m.hdr.average ? hdr::nits(m.hdr.average) << 16 : 0u);
+            dict_set_u32(light, "MaxFrameAverage", m.hdr.average ? hdr::pectin_display_hdr_nits(m.hdr.average) << 16 : 0u);
             dict_set_u32(light, "Min", static_cast<uint32_t>(uint64_t{peak} * m.hdr.darkest * m.hdr.darkest / 6502500u));
             dict_set_subdict(disp_attr, "Luminance", light);
         }

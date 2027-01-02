@@ -13,8 +13,6 @@ struct Sink {
     Scan preferred, computer, television;
 };
 
-#ifdef PECTIN_RUST_DISPLAY
 static_assert(sizeof(Sink) == 3 && alignof(Sink) == 1);
-#endif
 
 } // namespace pectin::display::overscan

@@ -2,9 +2,7 @@
 #pragma once
 
 #include <stdint.h>
-#ifdef PECTIN_RUST_DISPLAY
 #include "../../crates/driver-display/native/link_policy.hpp"
-#endif
 
 namespace pectin::hvs_layout {
 
@@ -56,46 +54,21 @@ struct Channel {
     uint32_t control0, control1, head, buffer, status, active;
 };
 
-// C0 control1 and D0 buffer positions are inferred from the other revision.
-[[nodiscard]] constexpr Channel channel(bool later, uint32_t index) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
-    static_assert(sizeof(Channel) == 24 && alignof(Channel) == 4);
-    static_assert(offsetof(Channel, head) == 8 && offsetof(Channel, active) == 20);
-    if (!__builtin_is_constant_evaluated()) {
-        Channel result{};
-        pectin_display_channel(later, index, &result);
-        return result;
-    }
-#endif
-    const uint32_t first = later ? 0x100u : 0x30u;
-    const uint32_t stride = (later ? 0x140u : 0x50u) - first;
-    const uint32_t control = first + index * stride;
-    const uint32_t head = (later ? 0x110u : 0x3cu) + index * stride;
-    return {
-        .control0 = control,
-        .control1 = control + 4u,
-        .head = head,
-        .buffer = head + 4u,
-        .status = head + 8u,
-        .active = head + 12u,
-    };
+static_assert(sizeof(Channel) == 24 && alignof(Channel) == 4);
+static_assert(offsetof(Channel, head) == 8 && offsetof(Channel, active) == 20);
+
+[[nodiscard]] inline Channel channel(bool later, uint32_t index) noexcept {
+    Channel result{};
+    pectin_display_channel(later, index, &result);
+    return result;
 }
 
-static_assert(channel(false, 0).control0 == 0x30u && channel(false, 1).control0 == 0x50u);
-static_assert(channel(false, 0).head == 0x3cu && channel(false, 1).head == 0x5cu);
-static_assert(channel(false, 0).buffer == 0x40u && channel(false, 1).buffer == 0x60u &&
-              channel(false, 2).buffer == 0x80u);
-static_assert(channel(false, 0).status == 0x44u && channel(false, 1).status == 0x64u);
-static_assert(channel(false, 0).active == 0x48u && channel(false, 1).active == 0x68u);
-
-static_assert(channel(true, 0).control0 == 0x100u && channel(true, 1).control0 == 0x140u &&
-              channel(true, 2).control0 == 0x180u);
-static_assert(channel(true, 0).control1 == 0x104u);
-static_assert(channel(true, 0).head == 0x110u && channel(true, 1).head == 0x150u &&
-              channel(true, 2).head == 0x190u);
-static_assert(channel(true, 0).status == 0x118u && channel(true, 1).status == 0x158u);
-static_assert(channel(true, 0).active == 0x11cu && channel(true, 1).active == 0x15cu &&
-              channel(true, 2).active == 0x19cu);
+// Fixed destinations for the shared, compile-time composite buffer setup.
+// The Rust channel offset checks cover these same three positions per revision.
+inline constexpr uint32_t buffer_offsets[2][3] = {
+    {0x40, 0x60, 0x80},
+    {0x114, 0x154, 0x194},
+};
 
 inline constexpr uint32_t list_base_bytes = 0x4000;
 static_assert(list_base_bytes + 32u * 4u == 0x4080u);

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "raster_clock.hpp"
+#include <stdint.h>
 
 namespace pectin::hdmi_phy {
 inline constexpr uint32_t reference = 0x2036;
@@ -26,22 +26,5 @@ inline constexpr ClockPolicy policy{};
 inline constexpr uint32_t divider_mask = policy.divider_bias - 1;
 inline constexpr uint32_t reference_hz = policy.reference_hz;
 inline constexpr uint32_t divisor_scale = policy.stride;
-
-constexpr bool valid_divider(uint32_t divider) noexcept {
-    return divider != 0 && divider <= divider_mask;
-}
-
-constexpr uint32_t decode(uint32_t multiplier, uint32_t divider) noexcept {
-    if (!valid_divider(divider)) return 0;
-    raster_clock::Rate result{};
-    if (!raster_clock::rate(reference_hz, multiplier, divisor_scale * divider, result)) return 0;
-
-    // Allow rounding at the window boundaries only for audio readback.
-    constexpr uint64_t allowance_hz = 50;
-    if (result.numerator < (policy.lower_hz - allowance_hz) * policy.scale ||
-        result.numerator > (policy.upper_hz + allowance_hz) * policy.scale) return 0;
-    return result.nearest_hz >= policy.min_pixel_hz && result.nearest_hz <= policy.max_pixel_hz
-               ? result.nearest_hz : 0;
-}
 
 } // namespace pectin::hdmi_clock

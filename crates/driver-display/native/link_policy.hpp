@@ -5,11 +5,62 @@
 
 namespace pectin {
 namespace hdmi_kms::calc { struct LaneDrive; }
-namespace timing_program { struct Request; struct Image; }
-namespace link_synthesis { struct Plan; }
-namespace avi_image { struct Image; }
+
+// Timing and register images borrowed by the mode setter. The native owner
+// stages these together and publishes them only after all builders succeed.
+namespace raster_counts {
+struct Words { uint32_t first, second, third, fourth; };
+} // namespace raster_counts
+
+namespace timing_program {
+struct Axis {
+    uint16_t active, blanking, front, sync;
+};
+struct Request {
+    Axis h, v;
+    bool hpositive, vpositive;
+    uint32_t hz;
+};
+struct Image {
+    uint32_t x1, x2, y1, y2, y2alt;
+    raster_counts::Words counts;
+};
+static_assert(sizeof(Axis) == 8 && alignof(Axis) == 2);
+static_assert(offsetof(Axis, blanking) == 2 && offsetof(Axis, front) == 4 && offsetof(Axis, sync) == 6);
+static_assert(sizeof(Request) == 24 && alignof(Request) == 4);
+static_assert(offsetof(Request, v) == 8 && offsetof(Request, hpositive) == 16);
+static_assert(offsetof(Request, vpositive) == 17 && offsetof(Request, hz) == 20);
+static_assert(sizeof(Image) == 36 && alignof(Image) == 4);
+static_assert(offsetof(Image, y2alt) == 16 && offsetof(Image, counts) == 20);
+} // namespace timing_program
+
+namespace link_synthesis {
+struct Plan {
+    uint32_t first, last, divider;
+    uint64_t nominal;
+    uint32_t count, divider_word, count_word, word_mode, profile;
+};
+static_assert(sizeof(Plan) == 48 && alignof(Plan) == 8);
+static_assert(offsetof(Plan, divider) == 8 && offsetof(Plan, nominal) == 16);
+static_assert(offsetof(Plan, count) == 24 && offsetof(Plan, divider_word) == 28);
+static_assert(offsetof(Plan, count_word) == 32 && offsetof(Plan, word_mode) == 36 &&
+              offsetof(Plan, profile) == 40);
+} // namespace link_synthesis
+
+namespace avi_image {
+struct Image { uint32_t words[9]; };
+static_assert(sizeof(Image) == 36 && alignof(Image) == 4);
+} // namespace avi_image
+
 namespace hvs_layout { struct Channel; }
-namespace plane_program { template<size_t N> struct Image; }
+
+namespace plane_program {
+struct Image {
+    uint32_t words[10];
+    uint32_t control;
+};
+static_assert(sizeof(Image) == 44 && alignof(Image) == 4 && offsetof(Image, control) == 40);
+} // namespace plane_program
 
 namespace display_link {
 struct PlaneRequest {
@@ -63,7 +114,7 @@ bool pectin_display_raster(const timing_program::Request*, uint64_t address, uin
 uint32_t pectin_display_startup(uint32_t old, bool hpositive, bool vpositive) noexcept;
 bool pectin_display_avi(uint16_t width, uint16_t height, uint8_t vic, bool hdr, avi_image::Image*) noexcept;
 void pectin_display_channel(bool later, uint32_t index, hvs_layout::Channel*) noexcept;
-bool pectin_display_plane(const display_link::PlaneRequest*, plane_program::Image<10>*) noexcept;
+bool pectin_display_plane(const display_link::PlaneRequest*, plane_program::Image*) noexcept;
 bool pectin_display_storage_fits(display_link::Storage) noexcept;
 bool pectin_display_separate(display_link::Storage, display_link::Storage) noexcept;
 display_link::Rates pectin_display_clock_floor(uint32_t target, uint32_t peer, bool paired) noexcept;

@@ -20,8 +20,8 @@ rights. It also repeats the failed-read sequence on both connectors through the 
 
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
 from `tests/drivers/hdr_test.cpp` at `064a5345`. The native hot-plug fixture compiles the
-[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The KMS comparison still
-uses the packet builder in [hdr.hpp](../../drivers/display/hdr.hpp).
+[EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The HDMI mode setter
+uses the same [HDR packet builder](src/hdr.rs) as the color checks.
 
 ## Scanout
 
@@ -38,22 +38,29 @@ unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, ato
 ## HDMI transmitter
 
 [Link synthesis](src/link.rs) chooses the divider, rate-manager count, word mode and drive profile.
-[PHY programming](src/link/phy.rs) applies that plan on either connector. It follows
-[the original sequence](../../drivers/display/phy_sequence.hpp) and
-[the KMS caller](../../drivers/display/hdmi_kms_bcm2712.cpp) at `1082000a`. Both implementations use the same
-nine PLL calibration words and [three lane profiles](../../drivers/display/output_signal.hpp).
+[PHY programming](src/link/phy.rs) applies that plan on either connector. It follows the sequence in
+`drivers/display/phy_sequence.hpp` and `hdmi_kms_bcm2712.cpp` at `1082000a`. The
+[mode setter](../../drivers/display/hdmi_kms_bcm2712.cpp) supplies the
+[nine PLL calibration words](../../drivers/display/phy_sequence.hpp) and
+[three lane profiles](../../drivers/display/output_signal.hpp).
 
 The [native adapter](native/link_policy.hpp) lends the plan, constants and region callbacks for one locked call.
 Shutdown passes no plan and clears the gates at offsets `0x04` and `0x00`, in that order. Startup clears them
 before programming the PHY and rate manager. Rust checks the register windows, calibration span, repeated
-destinations and 17,003 µs delay budget at compile time. The original
-[C++ program validation](../../drivers/display/static_program.hpp) remains active for comparison.
+destinations and 17,003 µs delay budget at compile time. The native caller checks both ports' aperture sizes
+and the lengths of the calibration and lane tables.
 
 At offset `0x190` the adapter checks that the mapping is still valid. Failure ends the sequence with the earlier
 writes intact. On success Rust clears bit zero, waits 3 µs, then sets the bit using the same register snapshot.
 It opens the gates 17 ms apart. The adapter performs every volatile access, barrier and wait under the HDMI lock.
 
-The [KMS workload](../../tests/drivers/hdmi_kms_notify_test.cpp) builds with both the native reference and
-`PECTIN_RUST_DISPLAY`. Its cases cover both ports, the three drive profiles and refresh changes. Execution and
-comparison of the register traces remain pending. Defer live modesets, hot-plug and paired-output checks on
-the 8 GB Pi 5 to the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+The [Rust KMS cases](src/tests/kms.rs) cover timing and storage limits, the three drive profiles, the
+60 → 120 → 60 Hz transition, SCDC writes, HDR10 and SDR packets and both revisions' primary HVS words.
+The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the actual register writes, callback
+order, rejected plans and lock ownership. It preserves the ten failed mappings, 128 wait combinations,
+8,192 FIFO histories and 176 all-low FIFO cases per supported chip and port. The expected HDR, AVI and
+HVS words come from the C++ builders at `5466c56a`.
+
+The [runner](../../tests/drivers/run_hdmi_kms_notify.sh) builds both the ordinary mode setter and the three
+forced rejections. Execution remains pending. Defer live modesets, hot-plug and paired-output checks on the
+8 GB Pi 5 to the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
