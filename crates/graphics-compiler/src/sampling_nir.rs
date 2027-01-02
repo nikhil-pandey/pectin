@@ -7,11 +7,12 @@
 #[cfg(any(native_coarsen_test, native_texture_test, native_variant_test))]
 pub(crate) mod fixture;
 pub(crate) mod imageblock;
+mod instruction;
 pub(crate) mod lower;
 mod primitives;
 
 use crate::pass::params;
-use crate::texture::{Key, format::Format, tmu::SampleSources};
+use crate::texture::{Key, format::Format};
 use core::cell::Cell;
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -127,5 +128,3 @@ impl<'a> Builder<'a> {
         unsafe { imageblock::nir_pop_if(self.nir, branch) }
     }
 }
-
-type SampleReader<'a> = unsafe extern "C" fn(Ptr, Ptr, bool, bool, bool) -> SampleSources<'a>;

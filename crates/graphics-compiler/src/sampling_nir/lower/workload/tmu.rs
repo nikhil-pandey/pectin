@@ -1,12 +1,8 @@
 //! Linked TMU selection, emitted instructions and cache masks on unmodified shaders.
 use super::super::{Lower, Ops, visit};
 use super::{
-    Alu, Builder, Def, Fixture, OfflineDevice, Ptr, pectin_texture_fixture_shader,
-    pectin_texture_fixture_source, pectin_texture_fixture_tex,
-    sample::pectin_texture_fixture_info,
-    texel::{
-        pectin_texture_fixture_before, pectin_texture_fixture_begin, pectin_texture_fixture_insert,
-    },
+    Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Texture, pectin_texture_fixture_shader,
+    texel::pectin_texture_fixture_begin,
 };
 use crate::texture::{
     INLINE, Key, SLOTS, access, format,
@@ -35,29 +31,20 @@ struct Input<'a> {
 
 impl<'a> Input<'a> {
     fn insert(b: Alu<'a>, p: Probe) -> Self {
-        // SAFETY: The fixture allocates six source slots, enough for a
-        // coordinate, two gradients, offset, minimum and comparison.
-        let tex = unsafe {
-            pectin_texture_fixture_tex(
-                b.nir,
-                p.op,
-                p.dimension,
-                p.array,
-                p.shadow,
-                p.slot,
-                p.sampler,
-                p.result,
-                p.components,
-                0,
-                6,
-            )
-        };
-        let mut count = 0;
+        let mut detached = Texture {
+            opcode: p.op,
+            dimension: p.dimension,
+            array: p.array,
+            shadow: p.shadow,
+            slot: p.slot,
+            sampler: p.sampler,
+            result: p.result,
+            coordinates: p.components,
+            component: 0,
+        }
+        .create(b, 6);
         let mut add = |tag, def| {
-            assert!(count < 6);
-            count += 1;
-            // SAFETY: The next source is unused and belongs to this shader.
-            unsafe { pectin_texture_fixture_source(tex, tag, def) };
+            detached.source(tag, def);
             def
         };
         let coord = (!matches!(p.op, 8 | 11)).then(|| add(0, b.undef(p.components)));
@@ -80,12 +67,11 @@ impl<'a> Input<'a> {
         if p.shadow {
             add(2, b.undef(1));
         }
-        // SAFETY: All sources are initialized. Mesa links this texture and
-        // one matching use into the fixture's only function.
-        let instr = unsafe { pectin_texture_fixture_insert(b.nir, tex, p.channels()) };
+        let tex = detached.raw();
+        b.mov(detached.insert(p.channels()));
         Self {
             probe: p,
-            instr,
+            instr: tex,
             tex,
             coord,
             lod,
@@ -133,14 +119,10 @@ impl<'a> Input<'a> {
         unsafe { (ops.rewrite)(self.tex, false, coord) };
     }
 
-    fn sample(&self, b: Builder<'a>, key: Key, ops: &Ops<'a>) -> Def<'a> {
-        // SAFETY: The fixture still owns the linked instruction. All its
-        // source definitions remain live until the subsequent replacement.
-        let info = unsafe { pectin_texture_fixture_info(self.tex) };
-        info.lower(b, key, self.coord.unwrap(), |comparison, level, bias| {
-            // SAFETY: Use the instruction's own shader and intact operands.
-            unsafe { (ops.sample)(b.nir, self.tex, comparison, level, bias) }
-        })
+    fn sample(&self, b: Builder<'a>, key: Key) -> Def<'a> {
+        // SAFETY: The fixture owns the linked, unmodified instruction and
+        // all its sources through this sample.
+        unsafe { b.sample(self.tex, key, self.coord.unwrap()) }
     }
 
     fn reference(
@@ -155,7 +137,7 @@ impl<'a> Input<'a> {
         let slot = p.slot;
         let format = b.bound_format();
         // SAFETY: This instruction was just returned by the current cursor.
-        unsafe { pectin_texture_fixture_before(b.nir, self.instr) };
+        unsafe { b.before(self.instr) };
         if let Some(selection) = format.and_then(|f| p.select(state, f, keys, capacity)) {
             self.bind(b.alu, selection, ops, state);
             return true;
@@ -177,7 +159,7 @@ impl<'a> Input<'a> {
                 let Some(key) = p.sampler_key(keys) else {
                     return state.fail(missing());
                 };
-                (Some(self.sample(b, key, ops)), false)
+                (Some(self.sample(b, key)), false)
             }
             _ if format.is_none() && p.unbound_zero && slot < 16 => (None, false),
             _ => {
@@ -216,7 +198,7 @@ impl<'a> Input<'a> {
                         let Some(key) = p.sampler_key(keys) else {
                             return state.fail(missing());
                         };
-                        self.sample(b, key, ops)
+                        self.sample(b, key)
                     }
                     op => {
                         return state.fail(format!(

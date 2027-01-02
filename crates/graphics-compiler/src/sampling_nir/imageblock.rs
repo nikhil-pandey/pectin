@@ -6,14 +6,8 @@ use super::{Alu, Builder, Def, Pred, Ptr};
 use crate::coarsen::hoist;
 use crate::coarsen_ffi::hoist::ScalarOps;
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::null_mut;
-
-#[repr(C)]
-struct MesaBuilder {
-    _cursor_and_shader: [MaybeUninit<u64>; 4],
-    implementation: Ptr,
-}
 
 #[repr(C)]
 struct SharedIndices {
@@ -81,7 +75,7 @@ impl<'a> Alu<'a> {
     pub(crate) fn counter(self, name: &CStr) -> Counter<'a> {
         // SAFETY: Mesa copies the name and owns the local through shader teardown.
         let variable = unsafe {
-            let implementation = (*self.nir.cast::<MesaBuilder>()).implementation;
+            let implementation = self.implementation();
             nir_local_variable_create(
                 implementation,
                 (&raw const glsl_type_builtin_uint).cast(),
@@ -123,8 +117,6 @@ pub(crate) struct Input<'a> {
 }
 
 const _: () = {
-    assert!(size_of::<MesaBuilder>() == 40 && align_of::<MesaBuilder>() == 8);
-    assert!(offset_of!(MesaBuilder, implementation) == 32);
     assert!(size_of::<SharedIndices>() == 20 && align_of::<SharedIndices>() == 4);
     assert!(offset_of!(SharedIndices, _reserved) == 0 && offset_of!(SharedIndices, base) == 4);
     assert!(offset_of!(SharedIndices, access) == 8 && offset_of!(SharedIndices, align_mul) == 12);

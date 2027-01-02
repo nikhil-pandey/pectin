@@ -387,16 +387,20 @@ _Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_
                nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
                nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12, "texture sources");
 
-_Static_assert(sizeof(nir_tex_src) == 40 && _Alignof(nir_tex_src) == 8 && sizeof(nir_tex_src_type) == 4,
+_Static_assert(sizeof(nir_tex_src) == 40 && _Alignof(nir_tex_src) == 8 && sizeof(nir_tex_src_type) == 4 &&
+               offsetof(nir_tex_src, src) == 0 && offsetof(nir_src, ssa) == 24 &&
+               offsetof(nir_tex_src, src_type) == 32,
                "AIR texture sources");
 _Static_assert(sizeof(nir_tex_instr) == 136 && _Alignof(nir_tex_instr) == 8 &&
                offsetof(nir_tex_instr, instr) == 0 && offsetof(nir_tex_instr, def) == 32 &&
                offsetof(nir_tex_instr, sampler_dim) == 56 && sizeof(enum glsl_sampler_dim) == 4 &&
                offsetof(nir_tex_instr, dest_type) == 60 && sizeof(nir_alu_type) == 1 &&
                offsetof(nir_tex_instr, op) == 64 && sizeof(nir_texop) == 4 &&
-               offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, coord_components) == 84 &&
+               offsetof(nir_tex_instr, src) == 72 && offsetof(nir_tex_instr, num_srcs) == 80 &&
+               offsetof(nir_tex_instr, coord_components) == 84 &&
                offsetof(nir_tex_instr, is_array) == 88 && offsetof(nir_tex_instr, is_shadow) == 89 &&
-               offsetof(nir_tex_instr, texture_index) == 112 && offsetof(nir_tex_instr, sampler_index) == 120,
+               offsetof(nir_tex_instr, texture_index) == 112 && offsetof(nir_tex_instr, sampler_index) == 120 &&
+               offsetof(nir_tex_instr, backend_flags) == 128,
                "AIR texture instruction");
 
 /* The component selector occupies a two-bit field. */
@@ -408,7 +412,7 @@ _Static_assert(sizeof(image_indices) == 28 && _Alignof(image_indices) == 4 &&
                offsetof(image_indices, image_array) == 8 && offsetof(image_indices, format) == 12 &&
                offsetof(image_indices, access) == 16 && offsetof(image_indices, range_base) == 20 &&
                offsetof(image_indices, src_type) == 24 && sizeof(enum pipe_format) == 4 &&
-               sizeof(enum gl_access_qualifier) == 4, "image store indices");
+               sizeof(enum gl_access_qualifier) == 4 && ACCESS_COHERENT == 1, "image store indices");
 _Static_assert(offsetof(nir_shader, info.num_images) == 120 && sizeof(((nir_shader *)0)->info.num_images) == 1,
                "AIR image count");
 __typeof__(&_nir_build_image_store) const pectin_air_image_store = _nir_build_image_store;

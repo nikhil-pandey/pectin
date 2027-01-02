@@ -157,13 +157,14 @@ impl Probe {
                 b.imm_int(8),
                 b.imm_int(5),
             );
-            pectin_fixture_imageblock_store(
-                b.nir,
-                slot,
-                dst,
-                b.imm_int(4),
-                b.imm_ivec4(2, 3, 0, 0),
-                b.imm_int(1),
+            b.imageblock_store(
+                [
+                    slot,
+                    dst,
+                    b.imm_int(4),
+                    b.imm_ivec4(2, 3, 0, 0),
+                    b.imm_int(1),
+                ],
                 self.format,
                 shape == Parallel,
             );

@@ -2,9 +2,7 @@
 //! a private clone, including cleanup and partial failures.
 use super::{Def, Fixture, OfflineDevice, Ptr, pectin_texture_fixture_shader};
 use crate::coarsen_ffi::passes::workload::Config;
-use crate::sampling_nir::fixture::{
-    MESA_SLICE_FORMATS, pectin_fixture_clone, pectin_fixture_imageblock_store,
-};
+use crate::sampling_nir::fixture::{MESA_SLICE_FORMATS, pectin_fixture_clone};
 use crate::texture::format;
 use core::ptr;
 
@@ -79,20 +77,7 @@ impl Probe<'_> {
                 (3, self.named[9])
             };
             let slot = b.imm_int(slot as i32);
-            // SAFETY: The linked store borrows five 32-bit operands in this
-            // shader. The deliberately unsupported format is a real Mesa tag.
-            unsafe {
-                pectin_fixture_imageblock_store(
-                    b.nir,
-                    slot,
-                    dst,
-                    member,
-                    origin,
-                    lod,
-                    format,
-                    region.coherent,
-                )
-            };
+            b.imageblock_store([slot, dst, member, origin, lod], format, region.coherent);
         }
         fixture
     }

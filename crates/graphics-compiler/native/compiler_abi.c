@@ -489,6 +489,12 @@ _Static_assert(MFCS_TEX_2D == 0 && MFCS_TEX_1D == 1 && MFCS_TEX_1D_ARRAY == 2 &&
                MFCS_TEX_3D == 4 && MFCS_TEX_CUBE == 5 && MFCS_TEX_2D_MS == 6 && MFCS_TEX_CUBE_ARRAY == 7,
                "Metal texture kinds");
 
+_Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_src_offset == 3 &&
+               nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
+               nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12,
+               "memory texture operands");
+_Static_assert(MESA_SHADER_FRAGMENT == 4, "fragment shader stage");
+
 #include "mfcs_tmu.h"
 #include "nir_pass.h"
 
@@ -500,10 +506,6 @@ struct pectin_texture_fixture {
    struct pectin_nir_cursor cursor;
 };
 
-_Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_src_offset == 3 &&
-               nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
-               nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12,
-               "memory texture operands");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
                "TMU probe fields");
 
@@ -533,67 +535,13 @@ pectin_texture_fixture_destroy(nir_builder *b)
    free(b);
 }
 
-nir_def *
-pectin_texture_fixture_undef(nir_builder *b, unsigned count)
-{
-   return nir_undef(b, count, 32);
-}
-
-nir_tex_instr *
-pectin_texture_fixture_tex(nir_builder *b, uint32_t opcode, uint32_t dim, bool array, bool shadow,
-                           uint32_t slot, uint32_t sampler, uint32_t type, uint32_t coords, uint32_t component,
-                           unsigned capacity)
-{
-   nir_tex_instr *tex = nir_tex_instr_create(b->shader, capacity);
-   tex->num_srcs = 0;
-   tex->op = opcode;
-   tex->sampler_dim = dim;
-   tex->is_array = array;
-   tex->is_shadow = shadow;
-   tex->texture_index = slot;
-   tex->sampler_index = sampler;
-   tex->dest_type = type;
-   tex->coord_components = coords;
-   tex->component = component;
-   return tex;
-}
-
-void
-pectin_texture_fixture_source(nir_tex_instr *tex, uint32_t source, nir_def *value)
-{
-   tex->src[tex->num_srcs++] = nir_tex_src_for_ssa(source, value);
-}
-
-struct pectin_sample_info
-pectin_texture_fixture_info(const nir_tex_instr *tex)
-{
-   return sample_info(tex);
-}
-
-struct pectin_sample_sources
-pectin_texture_fixture_sources(nir_builder *b, nir_tex_instr *tex, bool comparison, bool level, bool bias)
-{
-   return sample_sources(b, tex, comparison, level, bias);
-}
-
-nir_instr *
-pectin_texture_fixture_insert(nir_builder *b, nir_tex_instr *tex, uint32_t count)
-{
-   nir_def_init(&tex->instr, &tex->def, count, 32);
-   nir_builder_instr_insert(b, &tex->instr);
-   nir_mov(b, &tex->def);
-   return &tex->instr;
-}
-
-nir_instr *
-pectin_texture_fixture_store(nir_builder *b, uint32_t dim, bool array, uint32_t type, nir_def *index,
-                             nir_def *coord, nir_def *sample, nir_def *value, nir_def *lod)
-{
-   enum pipe_format format = type == nir_type_float32 ? PIPE_FORMAT_R32G32B32A32_FLOAT :
-                             type == nir_type_int32 ? PIPE_FORMAT_R32G32B32A32_SINT : PIPE_FORMAT_R32G32B32A32_UINT;
-   return &nir_image_store(b, index, coord, sample, value, lod, .image_dim = dim, .image_array = array,
-                            .format = format, .src_type = type)->instr;
-}
+#ifdef PECTIN_TEXTURE_TEST
+__typeof__(&nir_undef) const pectin_fixture_undef = nir_undef;
+__typeof__(&nir_before_instr) const pectin_sample_inline_before_instr = nir_before_instr;
+#endif
+#ifdef PECTIN_VARIANT_TEST
+__typeof__(&nir_imm_ivec2) const pectin_fixture_ivec2 = nir_imm_ivec2;
+#endif
 
 pectin_next_texture
 pectin_texture_fixture_next(void)
@@ -618,20 +566,6 @@ pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
    };
    fixture->cursor = (struct pectin_nir_cursor){.shader = b->shader, .preserved = nir_metadata_none};
    *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, &fixture->cursor.builder, &texture_ops};
-}
-
-void
-pectin_texture_fixture_before(nir_builder *b, nir_instr *instr)
-{
-   b->cursor = nir_before_instr(instr);
-}
-
-void
-pectin_texture_fixture_replace(nir_instr *instr, nir_def *result)
-{
-   if (result)
-      nir_def_rewrite_uses(&nir_instr_as_tex(instr)->def, result);
-   nir_instr_remove(instr);
 }
 #endif
 
@@ -842,14 +776,6 @@ pectin_fixture_imageblock_setup(nir_builder *b, unsigned shared, unsigned physic
 {
    pectin_fixture_setup(b, shared, physical);
    return nir_load_workgroup_id(b);
-}
-
-void
-pectin_fixture_imageblock_store(nir_builder *b, nir_def *slot, nir_def *dst, nir_def *member,
-                                nir_def *origin, nir_def *lod, unsigned format, bool coherent)
-{
-   nir_image_store(b, slot, dst, member, origin, lod, .image_dim = GLSL_SAMPLER_DIM_SUBPASS,
-                   .format = format, .src_type = nir_type_uint32, .access = coherent ? ACCESS_COHERENT : 0);
 }
 
 void
@@ -1203,20 +1129,6 @@ pectin_variant_write(nir_builder *b, nir_def *value, nir_def *address, unsigned 
                      unsigned alignment, unsigned offset, unsigned mask)
 {
    nir_store_shared(b, value, address, .base = base, .align_mul = alignment, .align_offset = offset, .write_mask = mask);
-}
-
-nir_def *
-pectin_variant_coord(nir_builder *b, int x, int y)
-{
-   return nir_imm_ivec2(b, x, y);
-}
-
-nir_def *
-pectin_variant_insert(nir_builder *b, nir_tex_instr *tex, unsigned count)
-{
-   nir_def_init(&tex->instr, &tex->def, count, 32);
-   nir_builder_instr_insert(b, &tex->instr);
-   return &tex->def;
 }
 #endif
 

@@ -4,7 +4,7 @@
 #[cfg(native_texture_test)]
 mod workload;
 
-use super::{Alu, Builder, Def, Key, Ptr, SampleReader};
+use super::{Alu, Builder, Def, Key, Ptr};
 use crate::compiler::variant;
 use crate::texture::{
     INLINE, SLOTS, THREE_D, format,
@@ -86,7 +86,6 @@ struct Write<'a> {
 
 #[repr(C)]
 struct Ops<'a> {
-    sample: SampleReader<'a>,
     bind: unsafe extern "C" fn(
         Ptr,
         Ptr,
@@ -147,13 +146,12 @@ const _: () = {
     assert!(offset_of!(Write, value) == 16 && offset_of!(Write, dimension) == 24);
     assert!(offset_of!(Write, base) == 28 && offset_of!(Write, bits) == 32);
     assert!(offset_of!(Write, array) == 33);
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, sample) == 0);
-    assert!(offset_of!(Ops, bind) == 8 && offset_of!(Ops, rewrite) == 16);
-    assert!(offset_of!(Ops, size) == 24 && offset_of!(Ops, replace) == 32);
-    assert!(offset_of!(Ops, write) == 40 && offset_of!(Ops, convert) == 48);
-    assert!(offset_of!(Ops, dimensions) == 56);
-    assert!(offset_of!(Ops, project) == 64 && offset_of!(Ops, remove) == 72);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, bind) == 0 && offset_of!(Ops, rewrite) == 8);
+    assert!(offset_of!(Ops, size) == 16 && offset_of!(Ops, replace) == 24);
+    assert!(offset_of!(Ops, write) == 32 && offset_of!(Ops, convert) == 40);
+    assert!(offset_of!(Ops, dimensions) == 48);
+    assert!(offset_of!(Ops, project) == 56 && offset_of!(Ops, remove) == 64);
 };
 
 impl<'a> Lower<'a> {
@@ -328,13 +326,9 @@ fn lower_texture<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, load: &Load<'a>, ops: &Op
         bindings,
         sources,
         |coord| {
-            load.fields
-                .sample
-                .lower(builder, key, coord, |comparison, level, bias| {
-                    // SAFETY: Only a selected sampling operation reads the remaining
-                    // original operands. The instruction is still linked and unmodified.
-                    unsafe { (ops.sample)(builder.nir, load.tex, comparison, level, bias) }
-                })
+            // SAFETY: Only selected samples reach the remaining sources
+            // of the still-linked and unmodified instruction.
+            unsafe { builder.sample(load.tex, key, coord) }
         },
         Def::shape,
     );

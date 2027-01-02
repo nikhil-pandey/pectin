@@ -1,32 +1,13 @@
 //! Compare raw-memory samples, gathers and LOD queries before optimization.
-use super::{
-    Builder, Fixture, OfflineDevice, Ptr, Shape, pectin_texture_fixture_source,
-    pectin_texture_fixture_tex, shapes,
-};
-use crate::texture::{
-    format::{
-        self,
-        reference::{
-            Memory,
-            sample::{self, Sample},
-        },
+use super::{Builder, Fixture, OfflineDevice, Shape, Texture, shapes};
+use crate::texture::format::{
+    self,
+    reference::{
+        Memory,
+        sample::{self, Sample},
     },
-    tmu::{SampleInfo, SampleSources},
 };
 use core::cell::Cell;
-
-// SAFETY: The Mesa adapter projects a detached texture and reads the same
-// source fields as the linked production pass without retaining the builder.
-unsafe extern "C" {
-    pub(super) fn pectin_texture_fixture_info(tex: Ptr) -> SampleInfo;
-    fn pectin_texture_fixture_sources<'a>(
-        nir: Ptr,
-        tex: Ptr,
-        comparison: bool,
-        level: bool,
-        bias: bool,
-    ) -> SampleSources<'a>;
-}
 
 #[derive(Clone, Copy)]
 struct Probe {
@@ -73,22 +54,23 @@ impl Probe {
         };
         let coords = axes + u32::from(array && op != 9);
         let component = u32::from(i % 4);
-        // SAFETY: The descriptor stays detached. Only emitted instructions
-        // enter the validated and serialized shader. The most populated
-        // variant uses six sources including the two explicit gradients.
-        let tex = unsafe {
-            pectin_texture_fixture_tex(
-                b.nir, op, dimension, array, shadow, 0, 0, 0, coords, component, 6,
-            )
-        };
-        let mut count = 0;
+        // Only emitted instructions enter the serialized shader. The
+        // fullest descriptor uses all six slots, including both gradients.
+        let mut tex = Texture {
+            opcode: op,
+            dimension,
+            array,
+            shadow,
+            slot: 0,
+            sampler: 0,
+            result: 0,
+            coordinates: coords,
+            component,
+        }
+        .create(b.alu, 6);
         let mut source = |tag, width| {
             let def = b.undef(width);
-            assert!(count < 6);
-            count += 1;
-            // SAFETY: The descriptor has an unused source slot and this
-            // definition belongs to its shader. Tags match the Mesa checks.
-            unsafe { pectin_texture_fixture_source(tex, tag, def) };
+            tex.source(tag, def);
             def
         };
         let coord = source(0, coords);
@@ -105,11 +87,7 @@ impl Probe {
         let result = if actual {
             // SAFETY: The detached descriptor and every source are live
             // while the production decoder selects and reads the operands.
-            let info = unsafe { pectin_texture_fixture_info(tex) };
-            info.lower(b, key, coord, |comparison, level, bias| {
-                // SAFETY: The shader and instruction are unchanged above.
-                unsafe { pectin_texture_fixture_sources(b.nir, tex, comparison, level, bias) }
-            })
+            unsafe { b.sample(tex.raw(), key, coord) }
         } else {
             Sample {
                 memory: Memory {

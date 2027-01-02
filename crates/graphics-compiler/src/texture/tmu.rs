@@ -77,22 +77,21 @@ enum ReturnType {
 #[derive(Clone, Copy)]
 pub(crate) struct SampleInfo {
     pub(crate) opcode: u32,
-    dimension: u32,
-    array: bool,
-    shadow: bool,
+    pub(crate) dimension: u32,
+    pub(crate) array: bool,
+    pub(crate) shadow: bool,
 }
 
-#[repr(C)]
 pub(crate) struct SampleSources<'a> {
-    offset: Option<Def<'a>>,
-    comparison: Option<Def<'a>>,
-    lod: Option<Def<'a>>,
-    bias: Option<Def<'a>>,
-    minimum: Option<Def<'a>>,
-    coord_components: u8,
-    component: u8,
-    offset_channels: u8,
-    fragment: bool,
+    pub(crate) offset: Option<Def<'a>>,
+    pub(crate) comparison: Option<Def<'a>>,
+    pub(crate) lod: Option<Def<'a>>,
+    pub(crate) bias: Option<Def<'a>>,
+    pub(crate) minimum: Option<Def<'a>>,
+    pub(crate) coord_components: u8,
+    pub(crate) component: u8,
+    pub(crate) offset_channels: u8,
+    pub(crate) fragment: bool,
 }
 
 impl SampleInfo {
@@ -635,18 +634,6 @@ const _: () = {
     assert!(size_of::<SampleInfo>() == 12 && align_of::<SampleInfo>() == 4);
     assert!(offset_of!(SampleInfo, opcode) == 0 && offset_of!(SampleInfo, dimension) == 4);
     assert!(offset_of!(SampleInfo, array) == 8 && offset_of!(SampleInfo, shadow) == 9);
-    assert!(size_of::<SampleSources>() == 48 && align_of::<SampleSources>() == 8);
-    assert!(offset_of!(SampleSources, offset) == 0 && offset_of!(SampleSources, comparison) == 8);
-    assert!(offset_of!(SampleSources, lod) == 16 && offset_of!(SampleSources, bias) == 24);
-    assert!(
-        offset_of!(SampleSources, minimum) == 32
-            && offset_of!(SampleSources, coord_components) == 40
-    );
-    assert!(
-        offset_of!(SampleSources, component) == 41
-            && offset_of!(SampleSources, offset_channels) == 42
-    );
-    assert!(offset_of!(SampleSources, fragment) == 43);
     assert!(size_of::<TextureFields>() == 28 && align_of::<TextureFields>() == 4);
     assert!(offset_of!(TextureFields, texture) == 0 && offset_of!(TextureFields, sampler) == 4);
     assert!(offset_of!(TextureFields, result) == 8 && offset_of!(TextureFields, sample) == 12);

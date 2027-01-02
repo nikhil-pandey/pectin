@@ -72,31 +72,40 @@ pub(crate) struct Texture {
 #[derive(Clone, Copy)]
 pub(crate) struct Source<'a>(pub Input, pub Def<'a>);
 
-// Mesa owns the links in each source, the instruction flags and padding.
+/// Mesa owns the use links in each operand. A texture source begins with
+/// its nir_src, followed by the source kind.
 #[repr(C)]
-struct TextureSource([MaybeUninit<u64>; 5]);
+pub struct TextureSource {
+    _links: [MaybeUninit<u64>; 3],
+    pub value: Ptr,
+    pub kind: u32,
+}
 
+/// Pinned Mesa texture layout shared by AIR and the Metal compiler. The
+/// private fields include instruction links, packed flags and padding.
 #[repr(C)]
-struct TextureInstruction {
+pub struct TextureInstruction {
     instruction: [MaybeUninit<u64>; 4],
-    definition: [MaybeUninit<u64>; 3],
-    dimension: u32,
-    destination: u8,
-    opcode: u32,
-    sources: *mut TextureSource,
-    source_count: u32,
-    coordinates: u32,
-    array: bool,
-    shadow: bool,
+    pub definition: [MaybeUninit<u64>; 3],
+    pub dimension: u32,
+    pub destination: u8,
+    pub opcode: u32,
+    pub sources: *mut TextureSource,
+    pub source_count: u32,
+    pub coordinates: u32,
+    pub array: bool,
+    pub shadow: bool,
     _flags: [MaybeUninit<u8>; 22],
-    texture: u32,
+    pub texture: u32,
     _texture_array_size: MaybeUninit<u32>,
-    sampler: u32,
-    _tail: [MaybeUninit<u8>; 12],
+    pub sampler: u32,
+    _second_sampler: MaybeUninit<u32>,
+    pub backend_flags: u32,
 }
 
 const _: () = {
     assert!(size_of::<TextureSource>() == 40 && align_of::<TextureSource>() == 8);
+    assert!(offset_of!(TextureSource, value) == 24 && offset_of!(TextureSource, kind) == 32);
     assert!(size_of::<TextureInstruction>() == 136 && align_of::<TextureInstruction>() == 8);
     assert!(
         offset_of!(TextureInstruction, instruction) == 0
@@ -118,7 +127,9 @@ const _: () = {
         offset_of!(TextureInstruction, shadow) == 89
             && offset_of!(TextureInstruction, texture) == 112
     );
+    assert!(offset_of!(TextureInstruction, source_count) == 80);
     assert!(offset_of!(TextureInstruction, sampler) == 120);
+    assert!(offset_of!(TextureInstruction, backend_flags) == 128);
 };
 
 type Ptr = *mut c_void;
@@ -128,10 +139,44 @@ type Ptr = *mut c_void;
 unsafe extern "C" {
     fn nir_tex_instr_create(shader: Ptr, count: u32) -> *mut TextureInstruction;
     fn pectin_air_texture_component(instruction: *mut TextureInstruction, component: u32);
-    safe static pectin_air_inline_tex_src_for_ssa:
-        unsafe extern "C" fn(Input, Ptr) -> TextureSource;
+    safe static pectin_air_inline_tex_src_for_ssa: unsafe extern "C" fn(u32, Ptr) -> TextureSource;
     fn nir_def_init(instr: Ptr, def: Ptr, components: u32, bits: u32);
     fn nir_builder_instr_insert(b: Builder<'_>, instr: Ptr);
+}
+
+#[cfg(feature = "compiler-test")]
+impl TextureInstruction {
+    /// # Safety
+    /// Lend a live, detached instruction with a free source slot. The input
+    /// kind must match the supplied definition in the same shader.
+    pub unsafe fn append(&mut self, kind: u32, value: Ptr) {
+        // SAFETY: The caller retains the source capacity and shader.
+        unsafe {
+            let source = pectin_air_inline_tex_src_for_ssa(kind, value);
+            self.sources.add(self.source_count as usize).write(source);
+            self.source_count += 1;
+        }
+    }
+
+    /// # Safety
+    /// Keep the detached instruction and every initialized source alive
+    /// in this builder's shader. Insert the instruction exactly once.
+    pub unsafe fn insert(&mut self, builder: Ptr, count: u32) -> Ptr {
+        let instruction = (self as *mut Self).cast();
+        let def = (&raw mut self.definition).cast();
+        // SAFETY: The linked definition occupies the checked field of this
+        // fresh instruction. The caller owns the private builder cursor.
+        unsafe {
+            nir_def_init(instruction, def, count, 32);
+            nir_builder_instr_insert(Builder(builder, core::marker::PhantomData), instruction);
+        }
+        def
+    }
+
+    pub fn set_component(&mut self, component: u32) {
+        // SAFETY: Mesa's two-bit selector is writable on this exclusive record.
+        unsafe { pectin_air_texture_component(self, component) };
+    }
 }
 
 inline! {
@@ -158,7 +203,7 @@ impl<'a> Builder<'a> {
             (*t).coordinates = u32::from(spec.coords);
             pectin_air_texture_component(t, u32::from(spec.component));
             for (index, &Source(kind, value)) in sources.iter().enumerate() {
-                let source = pectin_air_inline_tex_src_for_ssa(kind, value.0);
+                let source = pectin_air_inline_tex_src_for_ssa(kind as u32, value.0);
                 (*t).sources.add(index).write(source);
             }
             let def = (&raw mut (*t).definition).cast();

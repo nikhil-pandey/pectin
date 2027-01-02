@@ -1,9 +1,6 @@
 //! Compare linked fetches, stores and queries and the direct imageblock store.
 use super::super::{Lower, Ops, visit};
-use super::{
-    Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Shape, pectin_texture_fixture_source,
-    pectin_texture_fixture_tex, shapes,
-};
+use super::{Alu, Builder, Def, Fixture, OfflineDevice, Ptr, Shape, Texture, shapes};
 use crate::{
     nir_ffi::Pass,
     texture::format::{
@@ -16,21 +13,7 @@ use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
 // SAFETY: The native fixture retains all builder, shader and cursor storage.
 // Its instruction handles are valid until removal or shader destruction.
 unsafe extern "C" {
-    pub(super) fn pectin_texture_fixture_insert(nir: Ptr, tex: Ptr, count: u32) -> Ptr;
-    fn pectin_texture_fixture_store(
-        nir: Ptr,
-        dim: u32,
-        array: bool,
-        ty: u32,
-        index: Def<'_>,
-        coord: Def<'_>,
-        sample: Def<'_>,
-        value: Def<'_>,
-        lod: Def<'_>,
-    ) -> Ptr;
     pub(super) fn pectin_texture_fixture_begin(nir: Ptr, pass: &mut MaybeUninit<Pass<'_>>);
-    pub(super) fn pectin_texture_fixture_before(nir: Ptr, instr: Ptr);
-    fn pectin_texture_fixture_replace(instr: Ptr, result: Option<Def<'_>>);
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,13 +57,7 @@ impl Probe {
             let value = b.undef(4);
             let index = b.imm_int(SLOT as i32);
             let sample = b.imm_int(0);
-            // SAFETY: All five 32-bit operands belong to this shader. The
-            // native helper selects Mesa's matching four-channel format.
-            let instr = unsafe {
-                pectin_texture_fixture_store(
-                    b.nir, dimension, array, ty, index, coord, sample, value, lod,
-                )
-            };
+            let instr = b.store_texel([index, coord, sample, value, lod], dimension, array, ty);
             return Inputs {
                 instr,
                 coord: Some(coord),
@@ -100,37 +77,32 @@ impl Probe {
         let ms = self.op == ReadSample;
         let lod = (self.op != Levels && self.variant != 5).then_some(lod);
         let capacity = u32::from(read) + u32::from(lod.is_some());
-        // SAFETY: The dimension, opcode and operand tags are checked in
-        // mfcs_tmu.h and compiler_abi.c. Fill exactly capacity sources
-        // from this shader before linking the instruction and its use.
-        unsafe {
-            let tex = pectin_texture_fixture_tex(
-                b.nir,
-                op,
-                if ms { 8 } else { dimension },
-                array,
-                false,
-                SLOT,
-                SLOT,
-                if read { ty } else { 34 },
-                if read { components } else { 0 },
-                0,
-                capacity,
-            );
-            let coord = read.then(|| b.undef(components));
-            if let Some(coord) = coord {
-                pectin_texture_fixture_source(tex, 0, coord);
-            }
-            if let Some(lod) = lod {
-                pectin_texture_fixture_source(tex, if ms { 9 } else { 5 }, lod);
-            }
-            let instr = pectin_texture_fixture_insert(b.nir, tex, result);
-            Inputs {
-                instr,
-                coord,
-                value: None,
-                lod,
-            }
+        let mut tex = Texture {
+            opcode: op,
+            dimension: if ms { 8 } else { dimension },
+            array,
+            shadow: false,
+            slot: SLOT,
+            sampler: SLOT,
+            result: if read { ty } else { 34 },
+            coordinates: if read { components } else { 0 },
+            component: 0,
+        }
+        .create(b, capacity);
+        let coord = read.then(|| b.undef(components));
+        if let Some(coord) = coord {
+            tex.source(0, coord);
+        }
+        if let Some(lod) = lod {
+            tex.source(if ms { 9 } else { 5 }, lod);
+        }
+        let instr = tex.raw();
+        b.mov(tex.insert(result));
+        Inputs {
+            instr,
+            coord,
+            value: None,
+            lod,
         }
     }
 
@@ -250,14 +222,14 @@ impl Probe {
                     if instr != inputs.instr {
                         return false;
                     }
-                    pectin_texture_fixture_before(alu.nir, instr);
+                    alu.before(instr);
                     let memory = Memory {
                         b: Builder { alu, ..b },
                         mip_base: 16,
                         mip_used,
                     };
                     let result = self.reference(memory, &inputs);
-                    pectin_texture_fixture_replace(instr, result);
+                    crate::sampling_nir::instruction::remove(instr, result);
                     true
                 })
             };

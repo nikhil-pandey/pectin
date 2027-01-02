@@ -2,10 +2,7 @@
 use super::{Counts, Ptr, VariantKey, format};
 use crate::sampling_nir::Def;
 use crate::sampling_nir::fixture::workgroup::{Scenario, pectin_fixture_load_ubo};
-use crate::sampling_nir::fixture::{
-    Fixture, pectin_fixture_imageblock_store, pectin_texture_fixture_source,
-    pectin_texture_fixture_tex,
-};
+use crate::sampling_nir::fixture::{Fixture, Texture};
 
 // SAFETY: These are inline Mesa operations from compiler_abi.c. The
 // adapter checks operand tags and parameter layout against the headers.
@@ -29,8 +26,6 @@ unsafe extern "C" {
         offset: u32,
         mask: u32,
     );
-    fn pectin_variant_coord<'a>(b: Ptr, x: i32, y: i32) -> Def<'a>;
-    fn pectin_variant_insert<'a>(b: Ptr, tex: Ptr, count: u32) -> Def<'a>;
 }
 
 const LOCAL: [u32; 3] = [64, 1, 1];
@@ -139,13 +134,23 @@ impl Counts {
         for raster in 0..2 {
             let fixture = shader();
             let b = fixture.alu();
-            // SAFETY: This 2D float32 texel fetch has two source slots
-            // for integer coordinates and LOD. Save all four components.
+            let mut tex = Texture {
+                opcode: 4,
+                dimension: 1,
+                array: false,
+                shadow: false,
+                slot: 3,
+                sampler: 3,
+                result: 160,
+                coordinates: 2,
+                component: 0,
+            }
+            .create(b, 2);
+            tex.source(0, b.ivec2(0, 0));
+            tex.source(5, b.imm_int(0));
+            let value = tex.insert(4);
+            // SAFETY: Write all four components of this 2D float32 texel.
             unsafe {
-                let tex = pectin_texture_fixture_tex(b.nir, 4, 1, false, false, 3, 3, 160, 2, 0, 2);
-                pectin_texture_fixture_source(tex, 0, pectin_variant_coord(b.nir, 0, 0));
-                pectin_texture_fixture_source(tex, 5, b.imm_int(0));
-                let value = pectin_variant_insert(b.nir, tex, 4);
                 pectin_variant_write(b.nir, value, b.imm_int(0), 0, 16, 0, 15);
             }
             key.raster_reads = raster << 3;
@@ -157,20 +162,18 @@ impl Counts {
         key.width = 8;
         key.height = 8;
         let zero = b.imm_int(0);
-        // SAFETY: Supply the original coherent R16G16_FLOAT subpass store.
-        // This imageblock format is intentionally supported.
-        unsafe {
-            pectin_fixture_imageblock_store(
-                b.nir,
+        // The original coherent R16G16_FLOAT store uses a supported format.
+        b.imageblock_store(
+            [
                 b.imm_int(3),
                 b.imm_ivec4(0, 0, 8, 8),
                 zero,
                 b.imm_ivec4(0, 0, 0, 0),
                 zero,
-                54,
-                true,
-            );
-        }
+            ],
+            54,
+            true,
+        );
         self.check(
             fixture.shader(None),
             &mut key,

@@ -3,8 +3,7 @@
 //! both workloads compare complete serialized Mesa graphs.
 use super::{
     Alu, Def, Fixture, MESA_SLICE_FORMATS, Ptr, nir_if_phi, nir_push_else, pectin_fixture_barrier,
-    pectin_fixture_group_id, pectin_fixture_imageblock_store, pectin_fixture_local_id,
-    pectin_fixture_ne_zero,
+    pectin_fixture_group_id, pectin_fixture_local_id, pectin_fixture_ne_zero,
 };
 use crate::coarsen_ffi::check_uniform;
 use crate::sampling_nir::Pred;
@@ -176,21 +175,12 @@ impl Scenario {
             Loop | LoopPhi | OrdinaryLoop => self.iterate(b, value),
             Imageblock => {
                 let dst = b.vec4(value, tid, value, tid);
-                // SAFETY: The final named format in the checked adapter
-                // is the unsupported R8G8B8A8_UNORM subpass format.
-                unsafe {
-                    let format = MESA_SLICE_FORMATS[16];
-                    pectin_fixture_imageblock_store(
-                        b.nir,
-                        b.imm_int(0),
-                        dst,
-                        value,
-                        b.imm_ivec4(0, 0, 0, 0),
-                        tid,
-                        format,
-                        true,
-                    );
-                }
+                // The final named format is the unsupported R8G8B8A8_UNORM subpass.
+                b.imageblock_store(
+                    [b.imm_int(0), dst, value, b.imm_ivec4(0, 0, 0, 0), tid],
+                    MESA_SLICE_FORMATS[16],
+                    true,
+                );
             }
             ScopeNoneOnly => {
                 // SAFETY: Emit a shared-memory fence with no execution scope.

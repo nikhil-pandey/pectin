@@ -2,8 +2,7 @@
 //! Mesa owns the shader, its linked instructions and the pass cursor.
 use super::{Alu, Builder, Def, Ptr};
 use crate::sampling_nir::fixture::{
-    Fixture, pectin_fixture_device, pectin_texture_fixture_shader, pectin_texture_fixture_source,
-    pectin_texture_fixture_tex,
+    Fixture, Texture, pectin_fixture_device, pectin_texture_fixture_shader,
 };
 use core::ffi::{CStr, c_char};
 use pectin_graphics_v3d::compiler::OfflineDevice;
@@ -36,20 +35,6 @@ fn shapes(cube_axes: u32) -> [Shape; 7] {
         axes,
         array,
     })
-}
-
-// SAFETY: The builder lends a live shader for the typed undef instruction.
-unsafe extern "C" {
-    fn pectin_texture_fixture_undef<'a>(nir: Ptr, count: u32) -> Def<'a>;
-}
-
-impl<'a> Alu<'a> {
-    fn undef(self, count: u32) -> Def<'a> {
-        // The five-lane TMU probe checks the compiler rejection.
-        assert!((1..=5).contains(&count));
-        // SAFETY: Emit a 32-bit scalar or vector into this live shader.
-        unsafe { pectin_texture_fixture_undef(self.nir, count) }
-    }
 }
 
 impl<'a> Builder<'a> {

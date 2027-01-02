@@ -55,6 +55,37 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
+/// Emit one fixture store without recording AIR translation metadata.
+///
+/// # Safety
+/// Supply the live builder and five matching operands from its shader. The
+/// dimension, format, access mask and source type must be Mesa image tags.
+#[cfg(feature = "compiler-test")]
+pub unsafe fn fixture_image_store(
+    builder: *mut c_void,
+    sources: [*mut c_void; 5],
+    dimension: u32,
+    array: bool,
+    format: u32,
+    source_type: u8,
+    coherent: bool,
+) -> *mut c_void {
+    let indices = ImageIndices {
+        _reserved: 0,
+        dimension,
+        array,
+        format,
+        access: u32::from(coherent),
+        range_base: 0,
+        source_type,
+    };
+    let b = Builder(builder, core::marker::PhantomData);
+    let [image, coord, sample, data, lod] = sources.map(|p| Def(p, core::marker::PhantomData));
+    // SAFETY: The caller supplies operands belonging to this shader. Mesa
+    // retains all sources and returns the newly linked store instruction.
+    unsafe { pectin_air_image_store(b, image, coord, sample, data, lod, indices) }
+}
+
 impl<'a> Def<'a> {
     pub(crate) fn same(self, other: Self) -> bool {
         self.0 == other.0
