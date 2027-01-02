@@ -37,7 +37,6 @@ inline constexpr uint32_t kEanInstanceSize = 0x100u; /* >= sizeof(AppleNVMeEAN) 
 
 inline constexpr uint64_t kEntryWaitUs = 30ULL * 1000000ULL;
 inline constexpr uint32_t kDefaultStoreWaitSec = 45u;
-inline constexpr uint32_t kPollMs = 20u;
 
 enum class Mode : uint32_t { Undecided = 0, Persistent = 1, Volatile = 2 };
 static_assert(uint32_t(Mode::Persistent) == 1 && uint32_t(Mode::Volatile) == 2);
@@ -61,25 +60,6 @@ struct State {
 State g_st;
 IOLock *g_lock_storage = nullptr;
 bool g_probe_started = false;
-
-/* ---------------------------------------------------------------------------------------- */
-/* Small helpers: Byte comparisons for device selection.                                    */
-
-inline bool bytes_equal(const void *a, const void *b, size_t len) noexcept {
-    const auto *x = static_cast<const uint8_t *>(a);
-    const auto *y = static_cast<const uint8_t *>(b);
-    uint8_t diff = 0u;
-    for (size_t i = 0; i < len; ++i) diff |= static_cast<uint8_t>(x[i] ^ y[i]);
-    return diff == 0u;
-}
-
-inline bool all_zero(const void *a, size_t len) noexcept {
-    const auto *x = static_cast<const uint8_t *>(a);
-    for (size_t i = 0; i < len; ++i) {
-        if (x[i] != 0u) return false;
-    }
-    return true;
-}
 
 /* ---------------------------------------------------------------------------------------- */
 /* Locking and mode decisions.                                                               */
@@ -129,136 +109,11 @@ JournalIo g_journal{
 /* ---------------------------------------------------------------------------------------- */
 /* GPT probe of the startup disk.                                                             */
 
-void release_registry_object(const void *obj) noexcept {
-    if (obj) kpi_OSObject_release(static_cast<const OSObject *>(obj));
-}
-
-bool is_disk_partition(const char *name) noexcept {
-    if (!bytes_equal(name, "disk", 4u)) return false;
-    const char *unit = name + 4;
-    const char *end = unit;
-    while (*end >= '0' && *end <= '9') ++end;
-    if (end == unit || (*unit == '0' && end != unit + 1) || *end != 's') return false;
-    const char *part = ++end;
-    if (*part < '1' || *part > '9') return false;
-    while (*end >= '0' && *end <= '9') ++end;
-    return *end == '\0';
-}
-
-/* Match exactly what IOFindBSDRoot will root on: the /chosen "root-matching" dictionary that
- * boot_device.cpp installed for the partition recorded on the boot partition, else the explicit
- * rd= BSD name. Any other Apple DT selector (root-matching / boot-uuid from elsewhere) takes
- * precedence over rd= in IOFindBSDRoot and is not followed here. */
-const char *resolve_root_disk(StartupDisk &ref, const char *&bus, uint8_t (&uuid)[16]) noexcept {
-    char name[128]{};
-    OSDictionary *matching = bootdev::copy_root_media_matching(name, sizeof(name));
-    if (!matching) {
-        if (!kpi_PE_parse_boot_argn("rd", name, sizeof(name)) || name[sizeof(name) - 1] ||
-            !is_disk_partition(name)) {
-            return "startup selector is not a complete disk partition name";
-        }
-        IORegistryEntry *chosen = kpi_IOBSDRegistryEntryForDeviceTree("/chosen");
-        if (!chosen) return "startup device tree is unavailable";
-        OSObject *root_matching = kpi_IORegistryEntry_copyProperty(chosen, "root-matching");
-        OSObject *boot_uuid = kpi_IORegistryEntry_copyProperty(chosen, "boot-uuid");
-        const bool overridden = root_matching || boot_uuid;
-        release_registry_object(root_matching);
-        release_registry_object(boot_uuid);
-        release_registry_object(chosen);
-        if (overridden) return "device tree overrides the explicit startup partition";
-
-        matching = kpi_IOBSDNameMatching(name);
-        if (!matching) return "could not build BSD startup media match";
-    }
-    IORegistryEntry *media = nullptr;
-    const uint64_t deadline = g_st.entry_usec + static_cast<uint64_t>(g_st.store_wait_sec) * 1000000ULL;
-    while (mode_now() == Mode::Undecided && now_usec() < deadline) {
-        OSObject *iterator = kpi_IOService_getMatchingServices(matching);
-        if (iterator) {
-            void *collection = kpi_OSMetaClassBase_metaCast(iterator, "OSCollectionIterator");
-            if (!collection) {
-                release_registry_object(iterator);
-                release_registry_object(matching);
-                return "unexpected BSD media matching iterator";
-            }
-            OSObject *entry = kpi_OSCollectionIterator_getNextObject(collection);
-            if (entry && kpi_OSCollectionIterator_getNextObject(collection)) {
-                release_registry_object(iterator);
-                release_registry_object(matching);
-                return "ambiguous startup media match";
-            }
-            if (entry) {
-                kpi_OSObject_retain(entry);
-                media = reinterpret_cast<IORegistryEntry *>(entry);
-            }
-            release_registry_object(iterator);
-            if (media) break;
-        }
-        kpi_IOSleep(kPollMs);
-    }
-    release_registry_object(matching);
-    if (!media) return "startup media was not published in time";
-
-    if (!kpi_OSMetaClassBase_metaCast(media, "IOMedia")) {
-        release_registry_object(media);
-        return "startup match is not IOMedia";
-    }
-    const uint64_t media_id = kpi_IORegistryEntry_getRegistryEntryID(media);
-    OSObject *property = kpi_IORegistryEntry_copyProperty(media, "UUID");
-    void *string = property ? kpi_OSMetaClassBase_metaCast(property, "OSString") : nullptr;
-    const char *text = string ? kpi_OSString_getCStringNoCopy(string) : nullptr;
-    uint8_t canonical[16];
-    const bool uuid_ok = text && kpi_uuid_parse(text, canonical) == 0 && !all_zero(canonical, sizeof(canonical));
-    release_registry_object(property);
-    if (!uuid_ok) {
-        release_registry_object(media);
-        return "startup media has no valid GPT UUID";
-    }
-    constexpr uint8_t kGptByteOrder[] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
-    for (size_t i = 0; i < sizeof(uuid); ++i) uuid[i] = canonical[kGptByteOrder[i]];
-
-    // Every link from the GPT partition to its physical provider must be unique.
-    constexpr const char *kProviderClasses[] = {"IOGUIDPartitionScheme", "IOMedia", "IOBlockStorageDriver"};
-    IORegistryEntry *entry = media;
-    IORegistryEntry *whole = nullptr;  // the whole-disk IOMedia, for Apple-driven disks
-    for (const char *expected : kProviderClasses) {
-        IORegistryEntry *parent = kpi_IORegistryEntry_copyParentEntry(entry, kpi_gIOServicePlane);
-        const bool ok = parent && kpi_IORegistryEntry_isParent(entry, parent, kpi_gIOServicePlane, true) &&
-                        kpi_OSMetaClassBase_metaCast(parent, expected);
-        if (ok && expected == kProviderClasses[2]) {
-            kpi_OSObject_retain(reinterpret_cast<OSObject *>(entry));
-            whole = entry;
-        }
-        release_registry_object(entry);
-        if (!ok) {
-            release_registry_object(parent);
-            release_registry_object(whole);
-            return "startup media has an unexpected or ambiguous provider chain";
-        }
-        entry = parent;
-    }
-    IORegistryEntry *provider = kpi_IORegistryEntry_copyParentEntry(entry, kpi_gIOServicePlane);
-    const bool sole_parent = provider && kpi_IORegistryEntry_isParent(entry, provider, kpi_gIOServicePlane, true);
-    if (sole_parent) bus = pectin_keystore_attach(provider, entry, whole, &ref);
-    release_registry_object(provider);
-    release_registry_object(whole);
-    release_registry_object(entry);
-    if (!bus) return "no live startup storage provider";
-    g_st.root_media_id = media_id;
-    mem_copy(g_st.root_label, name, sizeof(g_st.root_label) - 1u);
-    g_st.root_label[sizeof(g_st.root_label) - 1u] = '\0';
-    klog("[pectin:nv] matched startup IOMedia %s to %s attachment %u\n", name, bus,
-         ref.reference.attach_gen);
-    return nullptr;
-}
-
 void probe_thread(void *) noexcept {
-    StartupDisk ref{};
-    const char *bus = nullptr;
-    uint8_t root_uuid[16];
-    uint64_t nv_first = 0u, nv_last = 0u;
-    const char *why = resolve_root_disk(ref, bus, root_uuid);
-    if (!why) why = pectin_keystore_partition(&g_journal, &ref, root_uuid, &nv_first, &nv_last);
+    Probe probe{};
+    const uint64_t deadline = g_st.entry_usec + static_cast<uint64_t>(g_st.store_wait_sec) * 1000000ULL;
+    const char *why = pectin_keystore_probe(&g_journal, &g_st.mode, deadline, &probe,
+                                             &g_st.root_media_id, g_st.root_label);
     IOLock *lk = store_lock();
     if (!lk) return;
     platform::ScopedIoLock guard(lk);
@@ -267,13 +122,13 @@ void probe_thread(void *) noexcept {
         decide_locked(Mode::Volatile, why ? why : "board identity unavailable (mailbox); not binding the store");
         return;
     }
-    g_journal.disk = ref;
-    g_journal.first_lba = nv_first;
-    g_journal.blocks_per_page = kPageSize / ref.reference.block_size;
+    g_journal.disk = probe.disk;
+    g_journal.first_lba = probe.first;
+    g_journal.blocks_per_page = kPageSize / probe.disk.reference.block_size;
     bool persistent = false;
     why = pectin_keystore_open(&g_journal, g_st.key_check, g_st.rebind, &persistent);
-    klog("[pectin:nv] startup keystore @ LBA %llu..%llu on %s %04x:%04x\n", nv_first, nv_last,
-         bus, ref.reference.vid, ref.reference.pid);
+    klog("[pectin:nv] startup keystore @ LBA %llu..%llu on %s %04x:%04x\n", probe.first, probe.last,
+         probe.name, probe.disk.reference.vid, probe.disk.reference.pid);
     decide_locked(persistent ? Mode::Persistent : Mode::Volatile, why);
 }
 

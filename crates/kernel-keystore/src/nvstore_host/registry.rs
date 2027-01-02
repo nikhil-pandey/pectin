@@ -1,5 +1,6 @@
 //! Synthetic IORegistry, metaclass dependencies and boot-device queries.
 //! The probe runs synchronously, so every borrowed registry node is permanent.
+pub(crate) use super::locks::{delay, now_us};
 use super::{Object, atoi, env};
 use core::ffi::{CStr, c_char};
 use core::ptr::null_mut;
@@ -49,6 +50,11 @@ unsafe extern "C" {
 // SAFETY: nvstore_ean.cpp requests a string for rd and a writable int otherwise.
 #[unsafe(export_name = "kpi_PE_parse_boot_argn")]
 unsafe extern "C" fn boot_arg(name: *const c_char, out: Object, len: i32) -> i32 {
+    // SAFETY: The native service lends its option name and integer destination.
+    unsafe { read_arg(name, out, len) }
+}
+
+pub(crate) unsafe fn read_arg(name: *const c_char, out: Object, len: i32) -> i32 {
     let mut key = [0 as c_char; 64];
     // SAFETY: The buffer is non-empty and snprintf terminates even a truncated key.
     let (name, key) = unsafe {
@@ -73,8 +79,7 @@ unsafe extern "C" fn boot_arg(name: *const c_char, out: Object, len: i32) -> i32
 }
 
 // SAFETY: bootdev::copy_root_media_matching receives a caller-sized label.
-#[unsafe(export_name = "_ZN6pectin7bootdev24copy_root_media_matchingEPcm")]
-unsafe extern "C" fn root_matching(label: *mut c_char, len: usize) -> Object {
+pub(crate) unsafe fn root_matching(label: *mut c_char, len: usize) -> Object {
     let Some(id) = env(c"ROOT_PARTUUID") else {
         return null_mut();
     };
@@ -89,13 +94,16 @@ extern "C" fn usb() -> bool {
     env(c"BOOTED_FROM_USB").is_some()
 }
 
-// SAFETY: XNU exposes its plane as a pointer-sized variable.
-#[unsafe(export_name = "kpi_gIOServicePlane")]
-static PLANE: &Node = &CHOSEN;
+pub(crate) unsafe fn plane() -> Object {
+    CHOSEN.ptr()
+}
+
+// The harness uses only permanent synthetic nodes.
+pub(crate) unsafe fn retain(_: Object) {}
+pub(crate) unsafe fn release_object(_: Object) {}
 
 // SAFETY: The entry path is a terminated string supplied by the startup probe.
-#[unsafe(export_name = "kpi_IOBSDRegistryEntryForDeviceTree")]
-unsafe extern "C" fn chosen(path: *const c_char) -> Object {
+pub(crate) unsafe fn chosen(path: *const c_char) -> Object {
     // SAFETY: The probe retains this path through lookup.
     if unsafe { CStr::from_ptr(path) } == c"/chosen" {
         CHOSEN.ptr()
@@ -105,8 +113,7 @@ unsafe extern "C" fn chosen(path: *const c_char) -> Object {
 }
 
 // SAFETY: The native caller lends the complete BSD name.
-#[unsafe(export_name = "kpi_IOBSDNameMatching")]
-unsafe extern "C" fn bsd(name: *const c_char) -> Object {
+pub(crate) unsafe fn bsd(name: *const c_char) -> Object {
     let mut query = QUERY.lock().unwrap();
     // SAFETY: The name is terminated and the query has room for a trailing NUL.
     unsafe { snprintf(query.as_mut_ptr().cast(), query.len(), c"%s".as_ptr(), name) };
@@ -114,8 +121,7 @@ unsafe extern "C" fn bsd(name: *const c_char) -> Object {
 }
 
 // SAFETY: The probe passes a dictionary from one of the two lookups above.
-#[unsafe(export_name = "kpi_IOService_getMatchingServices")]
-extern "C" fn matching(dict: Object) -> Object {
+pub(crate) unsafe fn matching(dict: Object) -> Object {
     let found = if dict == UUID_MATCHING.ptr() {
         env(c"ROOT_PARTUUID")
             .is_some_and(|root| root.to_bytes().eq_ignore_ascii_case(uuid().to_bytes()))
@@ -132,8 +138,7 @@ extern "C" fn matching(dict: Object) -> Object {
 }
 
 // SAFETY: The fixture supplies one synchronous iterator per match.
-#[unsafe(export_name = "kpi_OSCollectionIterator_getNextObject")]
-extern "C" fn next(_: Object) -> Object {
+pub(crate) unsafe fn next(_: Object) -> Object {
     match INDEX.fetch_add(1, Ordering::Relaxed) {
         0 => MEDIA.ptr(),
         1 if env(c"DUPLICATE_MEDIA").is_some() => DUPLICATE.ptr(),
@@ -142,8 +147,9 @@ extern "C" fn next(_: Object) -> Object {
 }
 
 // SAFETY: The probe checks only nodes returned by this registry.
-#[unsafe(export_name = "kpi_OSMetaClassBase_metaCast")]
-unsafe extern "C" fn cast(node: &'static Node, name: *const c_char) -> Object {
+pub(crate) unsafe fn cast(address: Object, name: *const c_char) -> Object {
+    // SAFETY: Every non-null registry handle is a permanent fixture node.
+    let node = unsafe { &*address.cast::<Node>() };
     if node.ptr() == SCHEME.ptr() && env(c"BAD_PROVIDER_CHAIN").is_some() {
         return null_mut();
     }
@@ -156,21 +162,22 @@ unsafe extern "C" fn cast(node: &'static Node, name: *const c_char) -> Object {
 }
 
 // SAFETY: All borrowed nodes point into the static provider chain.
-#[unsafe(export_name = "kpi_IORegistryEntry_copyParentEntry")]
-extern "C" fn parent(node: &Node, _: Object) -> Object {
+pub(crate) unsafe fn parent(address: Object, _: Object) -> Object {
+    // SAFETY: Every non-null registry handle is a permanent fixture node.
+    let node = unsafe { &*address.cast::<Node>() };
     node.parent()
 }
 
 // SAFETY: The probe passes a valid node and compares an opaque parent address.
-#[unsafe(export_name = "kpi_IORegistryEntry_isParent")]
-extern "C" fn sole(node: &'static Node, candidate: Object, _: Object, only: bool) -> bool {
+pub(crate) unsafe fn sole(address: Object, candidate: Object, _: Object, only: bool) -> bool {
+    // SAFETY: Every non-null registry handle is a permanent fixture node.
+    let node = unsafe { &*address.cast::<Node>() };
     candidate == node.parent()
         && !(only && node.ptr() == MEDIA.ptr() && env(c"AMBIGUOUS_PARENT").is_some())
 }
 
 // SAFETY: The caller passes a registry identity and terminated property key.
-#[unsafe(export_name = "kpi_IORegistryEntry_copyProperty")]
-unsafe extern "C" fn property(node: Object, key: *const c_char) -> Object {
+pub(crate) unsafe fn property(node: Object, key: *const c_char) -> Object {
     // SAFETY: The probe retains this literal through lookup.
     let key = unsafe { CStr::from_ptr(key) };
     let present = (node == MEDIA.ptr() && key == c"UUID")
@@ -181,21 +188,18 @@ unsafe extern "C" fn property(node: Object, key: *const c_char) -> Object {
 }
 
 // SAFETY: The returned UUID lives throughout this process.
-#[unsafe(export_name = "kpi_OSString_getCStringNoCopy")]
-extern "C" fn string(_: Object) -> *const c_char {
+pub(crate) unsafe fn string(_: Object) -> *const c_char {
     uuid().as_ptr()
 }
 
 // SAFETY: The original UUID parser accepts a terminated string and a 16-byte destination.
-#[unsafe(export_name = "kpi_uuid_parse")]
-unsafe extern "C" fn parse(input: *const c_char, out: *mut u8) -> i32 {
+pub(crate) unsafe fn parse(input: *const c_char, out: *mut u8) -> i32 {
     // SAFETY: Both buffers are lent unchanged for the duration of parsing.
     unsafe { uuid_parse(input, out) }
 }
 
 // SAFETY: Only opaque identities are compared.
-#[unsafe(export_name = "kpi_IORegistryEntry_getRegistryEntryID")]
-extern "C" fn entry_id(node: Object) -> u64 {
+pub(crate) unsafe fn entry_id(node: Object) -> u64 {
     if node == MEDIA.ptr() {
         0x100000123
     } else if node == DUPLICATE.ptr() {
@@ -265,8 +269,6 @@ stub!(kpi_IOService_attach(Object, Object) -> bool { true });
 stub!(kpi_IOService_start(Object, Object) -> bool { true });
 stub!(kpi_IOService_registerService(Object, u32) { std::println!("[harness] EAN service registered"); });
 stub!(kpi_IORegistryEntry_setName(Object, *const c_char, Object) {});
-stub!(kpi_OSObject_retain(Object) {});
-stub!(kpi_OSObject_release(Object) {});
 stub!(kpi_IOMemoryDescriptor_getLength(Object) -> u64 { 0 });
 stub!(kpi_IOMemoryDescriptor_readBytes(Object, u64, Object, u64) -> u64 { 0 });
 stub!(kpi_IOMemoryDescriptor_writeBytes(Object, u64, Object, u64) -> u64 { 0 });

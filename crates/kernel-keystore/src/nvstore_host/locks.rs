@@ -145,8 +145,16 @@ extern "C" fn now() -> u64 {
 // SAFETY: now_usec supplies an exclusive output word.
 #[unsafe(export_name = "kpi_clock_get_uptime")]
 extern "C" fn uptime(out: &mut MaybeUninit<u64>) {
+    out.write(monotonic_ns());
+}
+
+fn monotonic_ns() -> u64 {
     // SAFETY: Darwin CLOCK_MONOTONIC is six.
-    out.write(unsafe { clock_gettime_nsec_np(6) });
+    unsafe { clock_gettime_nsec_np(6) }
+}
+
+pub(crate) fn now_us() -> u64 {
+    monotonic_ns() / 1000
 }
 
 // SAFETY: The hosted clocks use nanoseconds directly.
@@ -161,9 +169,7 @@ extern "C" fn to_nanoseconds(value: u64, out: &mut MaybeUninit<u64>) {
     out.write(value);
 }
 
-// SAFETY: The poll loop passes a duration in milliseconds.
-#[unsafe(export_name = "kpi_IOSleep")]
-extern "C" fn delay(ms: u32) {
+pub(crate) fn delay(ms: u32) {
     std::thread::sleep(std::time::Duration::from_millis(ms.into()));
 }
 

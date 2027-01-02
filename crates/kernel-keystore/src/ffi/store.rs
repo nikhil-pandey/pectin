@@ -6,6 +6,7 @@ mod io;
 #[cfg(not(native_nvstore_host))]
 mod provider;
 mod recovery;
+mod registry;
 mod transaction;
 
 #[cfg(not(target_os = "none"))]

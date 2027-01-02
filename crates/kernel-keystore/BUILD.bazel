@@ -26,6 +26,8 @@ KEYSTORE_SRCS = [
     "src/ffi/store/disk.rs",
     "src/ffi/store/io.rs",
     "src/ffi/store/provider.rs",
+    "src/ffi/store/registry.rs",
+    "src/ffi/store/registry/sys.rs",
     "src/ffi/store/recovery.rs",
     "src/ffi/store/transaction.rs",
     "src/gpt.rs",

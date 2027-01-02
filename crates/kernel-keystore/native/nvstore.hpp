@@ -14,6 +14,16 @@ struct StartupDisk {
 static_assert(sizeof(StartupDisk) == 40 && alignof(StartupDisk) == 8);
 static_assert(offsetof(StartupDisk, reference) == 0 && offsetof(StartupDisk, bus) == 32);
 
+struct Probe {
+    StartupDisk disk;
+    const char *name;
+    uint64_t first;
+    uint64_t last;
+};
+static_assert(sizeof(Probe) == 64 && alignof(Probe) == 8);
+static_assert(offsetof(Probe, disk) == 0 && offsetof(Probe, name) == 40);
+static_assert(offsetof(Probe, first) == 48 && offsetof(Probe, last) == 56);
+
 // The probe assigns the selected disk once under the EAN lock.
 // The allocator can also serve the probe's private GPT buffers.
 struct JournalIo {
@@ -39,10 +49,8 @@ static_assert(uint32_t(kIOReturnNoResources) == 0xe00002be && uint32_t(kIOReturn
 static_assert(uint32_t(kIOReturnIOError) == 0xe00002ca && uint32_t(kIOReturnNotFound) == 0xe00002f0);
 
 extern "C" {
-const char *pectin_keystore_attach(IORegistryEntry *provider, IORegistryEntry *driver,
-                                   IORegistryEntry *whole, StartupDisk *) noexcept;
-const char *pectin_keystore_partition(const JournalIo *, const StartupDisk *, const uint8_t *root_uuid,
-                                      uint64_t *first, uint64_t *last) noexcept;
+const char *pectin_keystore_probe(const JournalIo *, const uint32_t *mode, uint64_t deadline,
+                                   Probe *, uint64_t *media_id, char *root_label) noexcept;
 const char *pectin_keystore_open(const JournalIo *, const uint8_t *marker, bool rebind, bool *persistent) noexcept;
 uint32_t pectin_keystore_info(uint32_t key, bool updates) noexcept;
 IOReturn pectin_keystore_read(const JournalIo *, uint32_t key, void *dst, IOMemoryDescriptor *, uint32_t length) noexcept;

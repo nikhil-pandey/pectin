@@ -632,6 +632,19 @@ SKYWALK_IMPORTS = frozenset({
 })
 KERNEL_IMPORTS = {
     "kernel-keystore": STORAGE_IMPORTS | frozenset({
+        "_ZN6pectin7bootdev24copy_root_media_matchingEPcm",
+        "kpi_IOBSDNameMatching",
+        "kpi_IOBSDRegistryEntryForDeviceTree",
+        "kpi_IORegistryEntry_getRegistryEntryID",
+        "kpi_IORegistryEntry_isParent",
+        "kpi_IOService_getMatchingServices",
+        "kpi_IOSleep",
+        "kpi_OSCollectionIterator_getNextObject",
+        "kpi_OSString_getCStringNoCopy",
+        "kpi_PE_parse_boot_argn",
+        "kpi_absolutetime_to_nanoseconds",
+        "kpi_clock_get_uptime",
+        "kpi_uuid_parse",
         "kpi_IOLog",
         "pectin_storage_nvme_open", "pectin_storage_nvme_read",
         "pectin_storage_nvme_write", "pectin_storage_nvme_sync",

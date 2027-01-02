@@ -17,7 +17,7 @@ const SECTOR: u64 = 512;
 #[repr(C)]
 pub(crate) struct Disk {
     index: u32,
-    generation: u32,
+    pub(crate) generation: u32,
     pub(crate) block_size: u32,
     pub(crate) total_blocks: u64,
     vid: u16,

@@ -4,7 +4,9 @@ use super::io::Io;
 use crate::gpt;
 #[cfg(native_nvstore_host)]
 use crate::nvstore_host::disk::Disk;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::CStr;
+#[cfg(native_nvstore_host)]
+use core::ffi::c_void;
 use core::mem::offset_of;
 #[cfg(not(native_nvstore_host))]
 use pectin_driver_storage::apple_block::RawDiskRef as Disk;
@@ -22,7 +24,7 @@ const _: () = {
 
 #[cfg(native_nvstore_host)]
 impl Attachment {
-    unsafe fn select(
+    pub(super) unsafe fn select(
         &mut self,
         provider: *mut c_void,
         driver: *mut c_void,
@@ -43,7 +45,7 @@ impl Attachment {
 }
 
 impl Attachment {
-    fn partition(
+    pub(super) fn partition(
         &self,
         io: &Io,
         root: &[u8; 16],
@@ -71,36 +73,4 @@ impl Attachment {
         let prefix = data.get(..table.bytes as usize).ok_or(gpt::INVALID)?;
         gpt::find_store_partition(&table, prefix, size, root, first, last)
     }
-}
-
-/// # Safety
-/// The startup probe retains a unique provider chain and lends a separate
-/// zero-initialized disk record. The returned label has static lifetime.
-// SAFETY: The C++ probe holds the driver, provider and whole media until return.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_attach(
-    provider: *mut c_void,
-    driver: *mut c_void,
-    whole: *mut c_void,
-    out: &mut Attachment,
-) -> *const c_char {
-    // SAFETY: Probe ownership excludes transfers during device selection.
-    unsafe { out.select(provider, driver, whole) }.map_or(core::ptr::null(), CStr::as_ptr)
-}
-
-/// # Safety
-/// Use only the selected, live attachment. Provide a valid allocator and
-/// exclusive LBA outputs disjoint from the root UUID and disk record.
-// SAFETY: The probe owns these locals and keeps the IO table stable.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_keystore_partition(
-    io: &Io,
-    disk: &Attachment,
-    root: &[u8; 16],
-    first: &mut u64,
-    last: &mut u64,
-) -> *const c_char {
-    disk.partition(io, root, first, last)
-        .err()
-        .map_or(core::ptr::null(), CStr::as_ptr)
 }
