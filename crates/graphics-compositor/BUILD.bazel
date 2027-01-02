@@ -153,8 +153,8 @@ rust_static_library(
     rustc_flags = ["--cfg=native_failure_test"],
 )
 
-# The Rust workload calls the production builders directly. The local graphics
-# runner supplies independent Mesa references and compares serialized shaders.
+# The local runner links the production and independent Rust shader builders
+# with the Mesa validation and serialization operations in compositor_abi.c.
 rust_static_library(
     name = "color_test",
     testonly = True,
@@ -162,6 +162,11 @@ rust_static_library(
         "src/color_nir/test_ffi.rs",
         "src/color_nir/test_ffi/cases.rs",
         "src/color_nir/test_ffi/reference.rs",
+        "src/color_nir/test_ffi/reference/color.rs",
+        "src/color_nir/test_ffi/reference/fragment.rs",
+        "src/color_nir/test_ffi/reference/shader.rs",
+        "src/color_nir/test_ffi/reference/texture.rs",
+        "src/color_nir/test_ffi/reference/values.rs",
     ],
     crate_name = "pectin_graphics_compositor_color_test",
     edition = "2024",

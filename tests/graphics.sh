@@ -118,7 +118,7 @@ xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-r
 
 xcrun clang $CFLAGS -Wl,-dead_strip \
     -fsanitize=address,undefined -fno-sanitize-recover=all \
-    "$root/tests/graphics/test_color_nir.c" -o color_nir \
+    -DPECTIN_COLOR_NIR_TEST "$root/crates/graphics-compositor/native/compositor_abi.c" -o color_nir \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_color_test.a \
     "$out/obj/mfv3d_shader_abi.o" "$out/lib/libpectin_mesa.a" "${libs[@]}"
 ./color_nir

@@ -275,11 +275,12 @@ scripted clock and command-list failures.
 The production library, shared-job and failure workloads use the same native storage and operation tables in
 [`compositor_abi.c`](native/compositor_abi.c). The test-only `//crates/graphics-compositor:color_test`
 archive supplies the [shader runner](src/color_nir/test_ffi.rs). It calls the production builders directly
-for individual expressions, fragment stages and complete shaders. The [native fixture](../../tests/graphics/test_color_nir.c)
-uses the [Mesa adapter](../../graphics/compositor/color_nir.h) to initialize a fresh builder for each case.
-It validates both shaders and compares the unoptimized NIR bytes against independent references.
-The [vertex reference](src/color_nir/test_ffi/reference.rs) supplies its own input widths and native
-binding locations. The [fragment references](../../tests/graphics/shader_reference.inc) still use C.
+for individual expressions, fragment stages and complete shaders.
+The [independent references](src/color_nir/test_ffi/reference.rs) decode their own keys and keep separate
+program tables, parameter offsets, texture reads, bindings and instruction order.
+Both sides use the same primitive [Mesa operations](../../graphics/compositor/color_nir.h). The runner
+builds `compositor_abi.c` with `PECTIN_COLOR_NIR_TEST` for fresh shader storage, independent Mesa input
+and output bindings, texture and tile-buffer intrinsics, validation and byte comparison before optimization.
 The fixed renderer checks its Rust grid through `//crates/graphics-v3d:prepared_test`.
 
 Device waits, scanout and rendering still need final Pi verification before hardware-dependent retirement.

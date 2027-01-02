@@ -1,4 +1,4 @@
-//! Inputs and case order from tests/graphics/test_color_nir.c.
+//! Inputs and case order from tests/graphics/test_color_nir.c at 4137c958.
 #![forbid(unsafe_code)]
 
 use super::{Builder, Checks, Def, Operation::*, Probe, VariableKind, message};

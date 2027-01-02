@@ -27,6 +27,113 @@
 #include "compiler/nir/nir.h"
 #include "compiler/nir/nir_builder.h"
 
+static struct mf_device g_dev;
+
+#include "color_nir.h"
+
+#ifdef PECTIN_COLOR_NIR_TEST
+/* The stand-alone shader comparison links Mesa without the platform backend. */
+#include "compiler/nir/nir_serialize.h"
+#include "util/blob.h"
+#include "util/ralloc.h"
+
+struct pectin_color_builder
+pectin_begin_color_probe(void *storage, bool fragment, const char *name, nir_shader **root)
+{
+   if (!name)
+      return begin_color_shader(storage, fragment, root);
+   nir_builder *b = storage;
+   *b = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
+                                       mf_nir_options(&g_dev), "%s", name);
+   *root = b->shader;
+   return color_builder(b);
+}
+
+/* Bind the reference's declared inputs and outputs directly to Mesa locations,
+ * independently of the production color_variable role and slot lookup. */
+nir_variable *
+pectin_reference_io(struct pectin_color_builder builder, unsigned binding, bool input,
+                    unsigned width, const char *name)
+{
+   static const unsigned locations[] = {
+      VERT_ATTRIB_GENERIC0, VERT_ATTRIB_GENERIC1, VERT_ATTRIB_GENERIC2, VARYING_SLOT_POS,
+      VARYING_SLOT_VAR0, VARYING_SLOT_VAR1, FRAG_RESULT_DATA0, FRAG_RESULT_DATA1,
+   };
+   if (binding >= sizeof(locations) / sizeof(locations[0]) || (width != 1 && width != 2 && width != 4))
+      abort();
+   nir_variable *v = nir_variable_create(builder.nir->shader, input ? nir_var_shader_in : nir_var_shader_out,
+                                         width == 1 ? glsl_uint_type() : glsl_vec_type(width), name);
+   v->data.location = locations[binding];
+   if (input && (binding == 4 || binding == 5))
+      v->data.interpolation = INTERP_MODE_SMOOTH;
+   return v;
+}
+
+/* Keep the texture sources and tile-buffer intrinsic independent of the
+ * production adapter, as in mfws.c at 2bcf1b8. */
+nir_def *
+pectin_reference_txl(struct pectin_color_builder builder, nir_def *xy)
+{
+   nir_builder *b = builder.nir;
+   if (xy->num_components != 2)
+      abort();
+   nir_tex_instr *t = nir_tex_instr_create(b->shader, 2);
+   if (!t)
+      abort();
+   t->op = nir_texop_txl;
+   t->sampler_dim = GLSL_SAMPLER_DIM_2D;
+   t->coord_components = 2;
+   t->dest_type = nir_type_float32;
+   t->src[0] = nir_tex_src_for_ssa(nir_tex_src_coord, xy);
+   t->src[1] = nir_tex_src_for_ssa(nir_tex_src_lod, nir_imm_float(b, 0));
+   nir_def_init(&t->instr, &t->def, 4, 32);
+   nir_builder_instr_insert(b, &t->instr);
+   return &t->def;
+}
+
+nir_def *
+pectin_reference_tlb(struct pectin_color_builder builder, unsigned target, unsigned component)
+{
+   if (target > 1 || component > 3)
+      abort();
+   nir_builder *b = builder.nir;
+   return nir_load_tlb_color_brcm(b, 1, 32, nir_imm_int(b, target), .base = 0, .component = component);
+}
+
+nir_def *
+pectin_color_undef(struct pectin_color_builder builder, unsigned components)
+{
+   return nir_undef(builder.nir, components, 32);
+}
+
+bool
+pectin_compare_color_probe(nir_shader *actual, nir_shader *reference, bool complete)
+{
+   nir_validate_shader(reference, complete ? "reference compositor shader" : "compositor color");
+   nir_validate_shader(actual, complete ? "Rust compositor shader" : "compositor color");
+   struct blob a, b;
+   blob_init(&a);
+   blob_init(&b);
+   nir_serialize(&a, reference, false);
+   nir_serialize(&b, actual, false);
+   bool equal = !a.out_of_memory && !b.out_of_memory && a.size && a.size == b.size && !memcmp(a.data, b.data, a.size);
+   blob_finish(&a);
+   blob_finish(&b);
+   ralloc_free(reference);
+   ralloc_free(actual);
+   return equal;
+}
+
+void
+pectin_color_message(bool error, const char *message)
+{
+   fprintf(error ? stderr : stdout, "%s\n", message);
+   if (error)
+      exit(1);
+}
+
+#else
+
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static _Atomic bool g_inited;
 
@@ -34,7 +141,6 @@ static struct pectin_recovery g_recovery = {.next_pause = 1000000000ull};
 static struct pectin_held_clear g_pclear;
 static FILE *g_log;
 static struct mf_iokit g_kio;
-static struct mf_device g_dev;
 
 struct batch {
    struct pectin_recording record;
@@ -179,8 +285,6 @@ static const struct pectin_order g_order;
 static uint32_t g_cprogs[31]; /* opcode lists seen, under g_lock */
 
 #include "pipeline.h"
-
-#include "color_nir.h"
 
 /* The locked cache owns the same slot in both arrays for the life of the device. */
 static struct pectin_pipeline_slot g_pipe_slots[PECTIN_PIPELINE_SLOTS];
@@ -351,3 +455,5 @@ mfws_stats(void)
    text = pectin_ws_statistics();
    return text.bytes;
 }
+
+#endif /* PECTIN_COLOR_NIR_TEST */

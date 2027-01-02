@@ -4,11 +4,12 @@ use super::{Builder, Def, Ptr, Variable, VariableKind};
 use crate::pipeline_ffi::MesaBuilder;
 use crate::runtime::report::Report;
 use core::ffi::{CStr, c_char};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::MaybeUninit;
 
 mod cases;
 mod reference;
 
+// Preserve the operation numbers used in mismatch reports.
 #[derive(Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
 enum Operation {
@@ -30,9 +31,7 @@ enum Operation {
     Fragment,
 }
 
-// tests/graphics/test_color_nir.c checks the native layout.
 #[derive(Clone, Copy)]
-#[repr(C)]
 struct Probe {
     operation: Operation,
     value: u32,
@@ -40,16 +39,6 @@ struct Probe {
     stage: u32,
     raw: bool,
 }
-
-const _: () = {
-    assert!(size_of::<Operation>() == 4);
-    assert!(size_of::<Probe>() == 24 && align_of::<Probe>() == 8);
-    assert!(offset_of!(Probe, operation) == 0);
-    assert!(offset_of!(Probe, value) == 4);
-    assert!(offset_of!(Probe, key) == 8);
-    assert!(offset_of!(Probe, stage) == 16);
-    assert!(offset_of!(Probe, raw) == 20);
-};
 
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
@@ -67,7 +56,8 @@ unsafe extern "C" {
         width: u32,
         name: *const c_char,
     ) -> Variable<'a>;
-    fn pectin_color_reference(probe: Probe) -> Ptr;
+    fn pectin_reference_txl<'a>(builder: Builder<'a>, xy: Def<'a>) -> Def<'a>;
+    fn pectin_reference_tlb<'a>(builder: Builder<'a>, target: u32, component: u32) -> Def<'a>;
     fn pectin_color_undef<'a>(builder: Builder<'a>, components: u32) -> Def<'a>;
     fn pectin_compare_color_probe(actual: Ptr, reference: Ptr, complete: bool) -> bool;
     fn pectin_color_message(error: bool, message: *const c_char);
@@ -88,6 +78,8 @@ enum Binding {
     Position,
     Varying0,
     Varying1,
+    Result0,
+    Result1,
 }
 
 impl<'a> Builder<'a> {
@@ -103,6 +95,16 @@ impl<'a> Builder<'a> {
         unsafe { pectin_reference_io(self, binding as u32, input, width, name.as_ptr()) }
     }
 
+    fn reference_txl(self, xy: Def<'a>) -> Def<'a> {
+        // SAFETY: The reference passes a two-component coordinate from this shader.
+        unsafe { pectin_reference_txl(self, xy) }
+    }
+
+    fn reference_tlb(self, target: u32, component: u32) -> Def<'a> {
+        // SAFETY: The fixture bounds-checks the target and scalar component.
+        unsafe { pectin_reference_tlb(self, target, component) }
+    }
+
     fn undef(self, components: u32) -> Def<'a> {
         assert!(matches!(components, 1 | 2 | 4));
         // SAFETY: This shader owns the fresh 32-bit value until comparison.
@@ -112,15 +114,11 @@ impl<'a> Builder<'a> {
 
 impl Probe {
     fn build(self, reference: bool) -> Ptr {
-        if reference && self.operation != Operation::Vertex {
-            // SAFETY: The native reference owns a distinct shader. The runner
-            // initializes Mesa before building either side of the comparison.
-            return unsafe { pectin_color_reference(self) };
-        }
         let mut storage = MaybeUninit::uninit();
         let mut root = core::ptr::null_mut();
         let fragment = self.operation != Operation::Vertex;
         let name = match (self.operation, reference) {
+            (Operation::Fragment, true) => c"mfws_fs".as_ptr(),
             (Operation::Vertex, true) => c"mfws_vs".as_ptr(),
             (Operation::Vertex | Operation::Fragment, false) => core::ptr::null(),
             _ => c"mfws_color".as_ptr(),
@@ -129,7 +127,7 @@ impl Probe {
         // slot was borrowed. A null name selects the production initializer.
         let builder = unsafe { pectin_begin_color_probe(&mut storage, fragment, name, &mut root) };
         if reference {
-            reference::vertex(builder);
+            reference::emit(builder, self);
         } else {
             self.emit(builder);
         }
