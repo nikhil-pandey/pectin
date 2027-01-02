@@ -30,6 +30,15 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Render checks and the window pixel reference
+
+Through `4b020a27` the [compiler suite](../crates/graphics-compiler/BUILD.bazel) absorbed dispatch, render and
+pass comparisons. The [coarsening reference](../crates/graphics-compiler/src/coarsen_ffi/reference/transform.rs)
+operates on Mesa graphs. The [window reference](../crates/graphics-compositor/src/drawing_ffi/window/reference.rs)
+retains separate scalar sampling and blend calculations. Rust cases call these directly. The remaining native
+window cases still need their test-only entry points. Darwin workload links use platform dynamic lookup.
+See the [file map](rust-migration.md#storage-gpu-and-graphics-comparisons) for build coverage.
+
 ## Compositor client and compiler references
 
 The [compositor client](../crates/graphics-compositor/src/drawing_ffi/window.rs) preserves offline,
@@ -520,7 +529,7 @@ metadata for every function even if no index changed. Keep the parameter block a
 At `bf42bab`, [compute properties](../crates/graphics-compiler/src/compiler/pipeline.rs) distinguish
 the C query for a missing pipeline (256 threads) from Metal's built-in kernels (up to 1,024 threads).
 AIR imageblock alignment uses the original 32-bit mask. The [native pipeline](../crates/graphics-compiler/native/compiler_abi.c)
-supplies a borrowed usage record. The [dispatch fixture](../tests/graphics/dispatch/parity.c) checks both
+supplies a borrowed usage record. The [dispatch fixture](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/dispatch/parity.c) checks both
 limits through the same Rust entry point.
 
 Through `3ef41bd`, the [compute planner](../crates/graphics-metal/src/kernel/dispatch.rs) collects up to
@@ -1024,7 +1033,7 @@ definitions, including seven from `mfws.h`. Count these at their source paths on
   exports and its [panic handler](issues/fixed/091-graphics-layout-panic.md) out of the compiler archive.
   Keep the [public pitch functions](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) for the Objective-C comparison and
   [depth and stencil workload](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_depth_stencil.c). The
-  [pass fixture](../tests/graphics/pass/parity.c) calls `pectin_pass_pitch` directly. The comparison using
+  [pass fixture](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/pass/parity.c) calls `pectin_pass_pitch` directly. The comparison using
   the original and revised V3D, Metal and compiler archives matched 47,096 base images and 70,644 mip chains.
 - **Late store actions.** [Rust](../crates/graphics-metal/src/attachment.rs) decides whether to ignore, reject
   or apply color, depth and stencil actions. It distinguishes shader and tile-buffer resolves. Objective-C
@@ -1067,7 +1076,7 @@ at the baseline included these distinct interfaces.
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
 | [kernel-el1](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
-| [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and validation reporting in `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
+| [tools-gpu-test](../crates/tools-gpu-test/native/) | 56 | NIR (27) and device (29). Inspect draw defaults in `pectin_gpu_draw_init` and see [Rust validation](../crates/tools-gpu-test/src/ffi/device.rs), which replaced `pectin_gpu_validate`. Keep `probe_bo_memory` signal recovery wholly native. The [build](../crates/tools-gpu-test/native/build.sh) links [command_decoder.c](../tests/graphics/command_decoder.c) from the test tree. Keep that consumer when retiring comparisons. |
 
 ### C++ headers in crates
 

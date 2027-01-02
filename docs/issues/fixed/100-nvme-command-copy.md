@@ -13,7 +13,7 @@ rejected instruction was `ldrb w18, [x16, #0x2]` at offset `0x6c` inside `memcpy
 The [admin queue](../../../crates/driver-nvme/src/queue.rs) copied a 64-byte command before assigning
 its tag. The ARM64 object had two call relocations to `memcpy`, at offset `0x64` in the startup submit
 method and `0x68` in `pectin_nvme_admin`. The linked copy routine used w18 in three instructions.
-The [host fixtures](../../../tests/drivers/nvme_host_test.cpp) and the freestanding replay matched
+The [host fixtures](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) and the freestanding replay matched
 the original commands and replies even though the object was unsuitable for the kernel.
 
 Each submission now owns a writable command. The [native adapter](../../../drivers/storage/nvme/nvme_bcm2712.cpp)

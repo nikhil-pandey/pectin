@@ -19,5 +19,5 @@ no exclusive borrow of live queue state across interrupt access. The port preser
 
 On the 8 GB Pi 5, trace queue head, phase, command ID and consumer during normal I/O and an interrupts-enabled
 polled request. Establish whether macOS quiesces the interrupt consumer first. Each completion must reach its
-owner once. The [host workload](../../../tests/drivers/nvme_host_test.cpp) covers queue arithmetic and command
+owner once. The [host workload](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) covers queue arithmetic and command
 ordering without a live interrupt source.

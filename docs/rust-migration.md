@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#display-notifications-and-compositor-comparisons)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#storage-gpu-and-graphics-comparisons)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `844f3439`](#display-notifications-and-compositor-comparisons) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `9d15ab38`](#storage-gpu-and-graphics-comparisons) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Eight still supply native interfaces. Rust and the CPU probes now cover the removed EL1 adapter. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,095 Rust files, including tests |
-| Local builds | At `4c522761` [Linux ARM64](#display-notifications-and-compositor-comparisons) built 362 targets per profile, 326 with nightly Rust ASan and 39 freestanding. Both synthetic drivers and eight ARM64 Darwin driver fixtures linked. Later ports have focused build checks. |
+| Rust workspace | 55 packages and 1,148 Rust files, including tests |
+| Local builds | At `d8825ee2` [Linux ARM64](#storage-gpu-and-graphics-comparisons) built 360 targets per profile, 324 with nightly Rust ASan and 39 freestanding. Both synthetic drivers and seven ARM64 Darwin driver fixtures linked. Later ports have focused build checks. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `4c522761` both sets supplied [505 names](rust-ffi.md#current-interfaces). Both synthetic links selected 460. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `d8825ee2` both sets supplied [511 names](rust-ffi.md#current-interfaces). Both synthetic links selected 466. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -141,6 +141,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `844f3439` · outside `tests/` | 15 | 57 | 343 | 1 | 1,095 |
 | `844f3439` · under `tests/` | 11 | 22 | 35 | 71 | 0 |
 | `844f3439` · all paths | 26 | 79 | 378 | 72 | 1,095 |
+| `9d15ab38` · outside `tests/` | 15 | 57 | 340 | 1 | 1,148 |
+| `9d15ab38` · under `tests/` | 7 | 20 | 29 | 71 | 0 |
+| `9d15ab38` · all paths | 22 | 77 | 369 | 72 | 1,148 |
+
+Through `9d15ab38` the tree lost 216 C and C++ files and 227 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 110,972 lines. Of the 99 remaining C and C++ files, 27 are under `tests/`.
 
 Through `844f3439` the tree lost 210 C and C++ files and 218 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 101,953 lines. Of the 105 remaining C and C++ files, 33 are under `tests/`.
@@ -252,6 +258,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Move split passes, imageblock hoisting, compute variants and texture and shadow parity into Rust.
 - [x] Port the compositor command line, backend selection, clear, mip and scanout checks.
 - [ ] Finish the compositor draw vectors, CPU reference, upload cases and hardware workload code.
+- [x] Replace SDHCI and NVMe native comparisons and move the GPU page table and address index into Rust.
+- [x] Port the [compute, coarsening, pass and render suites](#storage-gpu-and-graphics-comparisons) and the
+      compositor pixel reference. Remove the superseded comparison exports.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -443,7 +452,7 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
       Linux ARM64 and both Darwin targets.
 - [x] Compile [USB DMA and HEVC session handling](#driver-requests-shader-bindings-and-offline-tools) with
       both native references. Inspect both synthetic links and the shared Metal resolve policy.
-- [x] Keep depth and stencil pitch exports with the [compiler comparisons](../crates/graphics-compiler/src/pass_ffi/comparison.rs).
+- [x] Call depth and stencil pitch operations directly from the [Rust comparisons](../crates/graphics-compiler/src/pass/parity.rs).
       Trace [worker callbacks](rust-ffi.md#current-interfaces) and check both diagnostic modes.
 - [x] Move fixed shader stage decisions, Metal link and merge steps and [runtime source keys](rust-host-tools.md#runtime-source-key)
       into Rust. Compare input lists for ARM and Intel builds.
@@ -714,7 +723,8 @@ flowchart TD
     DisplayChecks --> QueueChecks["22 · Texture, mip and attribute workloads<br/>Shared jobs and imageblock stores"]
     QueueChecks --> FrameChecks["22 · Framebuffer, notifications and process identity<br/>Boot selection"]
     FrameChecks --> WindowChecks["22 · Split passes, variants and shadows<br/>Compositor setup and scanout checks"]
-    WindowChecks --> Coverage["Remaining workloads and FFI review"]
+    WindowChecks --> StorageChecks["22 · SDHCI, NVMe and GPU mapping checks<br/>Render, dispatch, passes and pixel reference"]
+    StorageChecks --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1540,6 +1550,8 @@ flowchart TD
     AIR --> ArithmeticCases[Serialized shader arithmetic and control flow]
     Device --> RenderCases[Render lists and offline GPU reference]
     AIR --> PassCases[Block compression, unroll and compiler pool]
+    Device --> CompilerCases[Dispatch, render, mip and pass checks]
+    Device --> PictureCases[Pixel reference, blur, tint and upload checks]
     Device --> WindowCases[Clear, mip, scanout and split pass captures]
     AIR --> VariantChecks[Imageblock hoist, variants and coarsening]
     Device --> SharedCases[Shared jobs, mip copies and queue failures]
@@ -1658,7 +1670,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -2022,7 +2034,7 @@ reference Rust. Verify compute output on the Pi.
 
 Compute buffer binding from `c4ebfd5` keeps client pointers and actual copies in the native adapter.
 Rust assigns aligned scratch offsets, shares cleared inputs and rejects missing outputs or oversized uploads.
-The [dispatch test](../tests/graphics/dispatch/parity.c) matched 128,296 bindings, including a maximum-length
+The [dispatch test](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/dispatch/parity.c) matched 128,296 bindings, including a maximum-length
 request checked without allocating it. Separate optimized and sanitized runs matched all 65,536 scratch bytes,
 buffer views, read-only masks and diagnostics across 811 completed and 7,381 rejected dispatch loops.
 Both Darwin objects import the Rust function. Verify mapped client buffers on the Pi.
@@ -3646,8 +3658,8 @@ lock, then exercise congestion, retries and reconnect on the Pi.
 
 | Existing native case | Direct Rust coverage | Native coverage retained |
 | --- | --- | --- |
-| [SDHCI](../tests/drivers/sdhci_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-sdhci/src/transfer/tests.rs) cover 1,444,365 clock requests, 4,096 CSD v1 sizes, two larger capacities and five transfer commands. | ADMA, callbacks and recovery |
-| [NVMe](../tests/drivers/nvme_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-nvme/src/tests.rs) cover command words, doorbells, all 65,536 statuses, 4,096 page offsets and list limits. | Queue wrap, retries and ABI callers of `pectin_nvme_request_pair` and `pectin_nvme_create` |
+| [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-sdhci/src/transfer/tests.rs) cover 1,444,365 clock requests, 4,096 CSD v1 sizes, two larger capacities and five transfer commands. | ADMA, callbacks and recovery |
+| [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) · `a4e443e` | [3 tests](../crates/driver-nvme/src/tests.rs) cover command words, doorbells, all 65,536 statuses, 4,096 page offsets and list limits. | Queue wrap, retries and ABI callers of `pectin_nvme_request_pair` and `pectin_nvme_create` |
 | [Skywalk](../tests/wifi/test_wifi_native_skywalk.cpp) · `5ef3059` | [1 test](../crates/driver-wifi/src/tests.rs) checks priority, blocked categories and capacity. | Packet identity, buffer ownership and completion |
 
 At `5ef3059` all three Bazel profiles passed 250 targets with test result reuse disabled. The 750 executions
@@ -4044,7 +4056,7 @@ in place. The [baseline inventory](rust-ffi.md#hosted-helpers) lists the exact n
 | 12 | [Mailbox clock conversion](../crates/platform-mailbox/src/ffi.rs) | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp) | 1 | 1 |
 | 16 | [HDMI speaker layout](../crates/driver-audio/src/ffi.rs) | [Formats](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/hdmi_formats_test.cpp) | 1 | 2 |
 | 16 | [Camera bus, sensor, UVC and pixel helpers](../crates/driver-camera/src/ffi.rs) | [Camera](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) | 9 | 40 |
-| 17 | [Card checksum](../crates/driver-sdhci/src/ffi.rs) and [current limit](../crates/driver-sdhci/src/ffi/bus.rs) | [Partitions](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) and [SDHCI](../tests/drivers/sdhci_host_test.cpp) | 2 | 7 |
+| 17 | [Card checksum](../crates/driver-sdhci/src/ffi.rs) and [current limit](../crates/driver-sdhci/src/ffi/bus.rs) | [Partitions](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) and [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) | 2 | 7 |
 | 19 | [CMD53](../crates/driver-wifi/src/ffi.rs) and [channel width](../crates/driver-wifi/src/apple_ffi.rs) | [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) | 2 | 16 |
 
 The camera also limited [`nv12`](../crates/driver-camera/src/image.rs) and
@@ -4109,10 +4121,10 @@ Complete migration, host validation and production integration before the [final
 | 6 · `7c8c501` | [Deferred texture copies](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | [Copy order](../crates/graphics-compiler/src/shadow.rs), [receipts](../crates/graphics-compiler/src/resources/retirement.rs) and [cache publication](../crates/graphics-compiler/src/shadow/cache.rs) | Lock, acquire loads, queue mutation, storage waits and timed TFU fills |
 | 7 · `8858e67` | [Compositor uploads](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Draw admission](../crates/graphics-compositor/src/drawing.rs), [upload pool](../crates/graphics-compositor/src/storage_ffi.rs) and [slot waits](../crates/graphics-compositor/src/flight_ffi.rs) | Lock, buffer creation and destruction, queue failure recovery and wait callbacks for other pools and blur |
 | 9 · `f99f352` | [Kept slots](../kernel/translation/kept_sites.h) and [scalar access](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) | [Slot index](../crates/kernel-el1/src/kept_sites.rs) and [scalar transfers](../crates/kernel-el1/src/scalar.rs) in [EL1 memory handling](../crates/kernel-el1/src/memory.rs) | [Table allocation](../kernel/runtime/root_search.cpp), [assembly lookup](../kernel/translation/fast_path.S), size assertion and faultable access |
-| 12, 17, 19 · `9ab2ad9` | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp), [NVMe](../tests/drivers/nvme_host_test.cpp), [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
+| 12, 17, 19 · `9ab2ad9` | [Mailbox](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/mailbox_host_test.cpp), [NVMe](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp), [SDIO](../tests/wifi/test_wifi_sdio.cpp) and [WCL](../tests/wifi/test_wifi_native_wcl.cpp) workloads | [Mailbox request](../crates/platform-mailbox/src/ffi.rs), direct [NVMe](../crates/driver-nvme/src/tests.rs) and [Wi-Fi](../crates/driver-wifi/src/tests.rs) cases | Clock assertion, startup and retry behavior, CIS callbacks and channel records |
 | 16 · `1c42bd4` | [HDMI packet calculations](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/drivers/display/hdmi_packets.hpp) and [stream setup](../drivers/audio/hdmi_audio_bcm2712.cpp) | [Audio format and clock recovery](../crates/driver-audio/src/format.rs) | PCM records, clock reads, stream ownership, register order, waits and DMA |
-| 16, 17 · `8c2e527` | [Camera](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp), [SDHCI](../tests/drivers/sdhci_host_test.cpp) and [partition](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) workloads | [Three camera](../crates/driver-camera/src/tests.rs) and [two SDHCI](../crates/driver-sdhci/src/tests.rs) cases | [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) comparisons, record layout, invalid inputs and callback failures |
-| 18 · `35e6f56` | [GPU address lookup](../drivers/gpu/address_index.hpp) and [job validation](../drivers/gpu/v3d71_hw.cpp) | [Memory ranges](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | Bounds reads, ownership checks, locks, pinning, rollback and cache synchronization |
+| 16, 17 · `8c2e527` | [Camera](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp), [SDHCI](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) and [partition](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/partition_host_test.cpp) workloads | [Three camera](../crates/driver-camera/src/tests.rs) and [two SDHCI](../crates/driver-sdhci/src/tests.rs) cases | [BT.601](../drivers/camera/cam_rp1_regs.hpp) and [CRC-32](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) comparisons, record layout, invalid inputs and callback failures |
+| 18 · `35e6f56` | [GPU address lookup](https://github.com/nikhil-pandey/pectin/blob/583797198e49aa8956b33f2308d93560c0e7cd47/drivers/gpu/address_index.hpp) and [job validation](../drivers/gpu/v3d71_hw.cpp) | [Memory ranges](../crates/driver-gpu/src/memory.rs) and [submission](../crates/driver-gpu/src/submission.rs) | Bounds reads, ownership checks, locks, pinning, rollback and cache synchronization |
 | 18 · `6201eaf` | [Notification clients](../drivers/display/display_hotplug.hpp) and [scanout](../drivers/display/display_bcm2712.cpp) | [Client actions and release masks](../crates/driver-display/src/hotplug.rs), [latches, job matching and redraws](../crates/driver-display/src/scanout.rs) | Send rights, asynchronous callbacks, locks, GPU waits, register access, barriers and plane publication |
 | 20 · `32c19ce` | [Metal draw routing and late stores](../graphics/metal/device.m) | [Draw classification](../crates/graphics-metal/src/draw.rs) and [attachment actions](../crates/graphics-metal/src/attachment.rs) | Read descriptors and configuration, retain resources, compile AIR, check pass joins and report errors |
 | 21 · `d64f361` | [Sparse ranges](../tools/prepare/apfs.py) and [write order](../tools/prepare/layout.py) | [Write plan](../crates/tools-installer/src/plan.rs) on source installations, including runtime cache hits | Python discovers allocated ranges, publishes files and plans explicit `--runtime` installations. [Swift](../tools/prepare/Sources/PectinSetup/) validates bounds, obtains consent and writes. |
@@ -4127,7 +4139,7 @@ Complete migration, host validation and production integration before the [final
 - **Deferred texture copies.** Rust reads 16 bytes of state per slot and calls the queue and receipt code
   directly. The [adapter](../crates/graphics-compiler/src/shadow_ffi.rs) borrows pinned entries after storage
   waits and again after fill. It publishes each result before advancing the cursor on success. The
-  [pass fixture](../tests/graphics/pass/parity.c) now checks the receipt returned by `pectin_retire_pass`.
+  [pass fixture](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/pass/parity.c) now checks the receipt returned by `pectin_retire_pass`.
   The nine targets passed in each profile, including 256 retirement traces, 2,048 waits and idle queries,
   202,752 texture lookups and 2,520 mip stores.
 - **Compositor.** Rust records the upload slot after admission and replay. Removing the `upload_buffer`
@@ -6556,6 +6568,39 @@ The [interface audit](rust-ffi.md#current-interfaces) covers the same snapshot. 
 focused build checks. At `844f3439` all six Cargo checks of V3D and compositor libraries and test targets
 were warning-free. The dedicated Bazel compositor workload retains its drawing and geometry helpers.
 No workloads or hardware checks ran.
+
+### Storage, GPU and graphics comparisons
+
+The following changes through `9d15ab38` move existing workloads, including their failure cases.
+
+| Removed or reduced code | Rust owner | Preserved behavior |
+| --- | --- | --- |
+| `sdhci_host_test.cpp` | [Bus cases](../crates/driver-sdhci/src/bus/tests.rs) | 256 masks, CMD6 current limits, CMD19 words, clocks, tuning, timeouts and voltage transitions |
+| `nvme_host_test.cpp` and SMART wrapper | [Request decoder](../crates/driver-nvme/src/ffi/smart.rs) and [queue cases](../crates/driver-nvme/src/tests.rs) | Packed inputs, all seven writes, both wrapped depths, zero budgets and completion failures |
+| GPU write callback, `display_mapping.hpp` and `address_index.hpp` | [Page table](../crates/driver-gpu/src/memory.rs), [mapping](../crates/driver-gpu/src/submission.rs) and [publication](../crates/driver-gpu/src/recovery.rs) | Split writes, rollback, 24,000 reservation operations, flag exchange and retry |
+| `dispatch/` and `pass/` under `tests/graphics/` | [Compute](../crates/graphics-compiler/src/compiler/parity.rs) and [render passes](../crates/graphics-compiler/src/pass/parity.rs) | 6,336 plans, 284 scheduler runs, attachment geometry, parameters, retirement and errors |
+| `test_coarsen_nir.c` and both references | [Graph transform](../crates/graphics-compiler/src/coarsen_ffi/reference/transform.rs) | Independent split, barrier, phi, slot, rejection and cleanup logic on Mesa graphs |
+| `tests/graphics/render/` | [Render cases](../crates/graphics-compiler/src/render/parity.rs) | 22 top-level checks, including shader inputs, draw encoding and blend cases |
+| Portions of `test_mfcs.c` | [Compiler workload](../crates/graphics-compiler/src/mfcs_test.rs) | Jump flood, depth bounds, 126 fill ranges, 206 copies, linked functions, quad maps and 2D and 3D mipmaps |
+| Portions of `test_mfws.c` | [Window workload](../crates/graphics-compositor/src/drawing_ffi/window.rs) and [pixel reference](../crates/graphics-compositor/src/drawing_ffi/window/reference.rs) | Short draws, rotating uploads, cropped blur, coverage, HDR, tints, sampling, mask and blend operations |
+
+At `d8825ee2` Linux ARM64 Bazel built 360 targets each in default, sanitizer and release modes, 324 with
+nightly Rust AddressSanitizer and 39 freestanding. Both synthetic driver configurations linked, as did seven
+ARM64 Darwin driver fixtures. EL1 retained 388 bytes of headroom. EL2 used 8,721 bytes and TF-A linked.
+Synthetic Stage 1 images used 18,476, 19,492 and 19,700 bytes in plain, static and dynamic configurations.
+Complete images still require the private 26B131 kernelcache at `apple/vma2_raw.img`.
+
+Later focused builds covered the compiler and mipmap workloads in all three profiles. Both Darwin architectures
+retained the 4,192-byte and 4,336-byte mip inputs at four-byte alignment. Driver builds preserved the atomic
+exchange and store barrier. See the [interface scan](rust-ffi.md#current-interfaces) for its scope.
+
+At `ddd41393` the [GPU workload](../crates/tools-gpu-test/src/ffi/device.rs) began validating jobs directly.
+The compiler [tile](../crates/graphics-compiler/src/mfcs_test/tile.rs) and
+[threadgroup](../crates/graphics-compiler/src/mfcs_test/threadgroup.rs) cases retained 13 captures and four
+boundary dispatches. The [window frame](../crates/graphics-compositor/src/drawing_ffi/window/frame.rs)
+retained the four-position probe, seven draws, clipped pixels and full-frame dump. It linked in all three Linux
+profiles and on both Darwin architectures. At `9d15ab38` Rust took over recovery readiness and tile retirement,
+removing `drivers/gpu/recovery.hpp`. No workloads or hardware checks ran in this batch.
 
 ### Remaining native work and hardware gates
 

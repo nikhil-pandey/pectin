@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `9d15ab38` the installer tracked 58 input trees and 22 fixed files. All 405 individual exclusions existed.
+The [compiler](../crates/graphics-compiler/BUILD.bazel) and [window](../crates/graphics-compositor/BUILD.bazel)
+comparison files stay outside the runtime key. Retiring the comparison-only pitch wrapper also removed its exclusion.
+
 At `844f3439` all 58 roots, 22 fixed inputs and 353 exclusions resolve. The split-pass and compositor
 workloads, independent shader and parity references, capture and fixture files stay out of the runtime
 source key. Remove obsolete comparison headers and shadow export inputs from that list when deleted.

@@ -36,5 +36,5 @@ V3D backend that owns the buffers.
 Stencil dimensions are in sample pixels. Four samples double each dimension before layout. A zero dimension
 returns pitch zero. Even a 1 × 1 stencil mip needs a full padded UIF S8 image. The pitch in bytes is rounded
 up to 64 bytes. Combined depth and stencil images hold two equal halves, each large enough for the padded
-stencil and at least four bytes per sample across the row. The [pass fixture](../../tests/graphics/pass/parity.c) supplies synthetic geometry
+stencil and at least four bytes per sample across the row. The [pass fixture](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/pass/parity.c) supplies synthetic geometry
 to both implementations through the compiler's test-only archive.

@@ -46,6 +46,18 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Card, queue and address mapping
+
+The [bus cases](../crates/driver-sdhci/src/bus/tests.rs) and [NVMe requests](../crates/driver-nvme/src/ffi/smart.rs)
+replace the native workloads through `9fbac7e7`. The six-archive boot harness retains its PIO probe.
+The GPU [page writer](../crates/driver-gpu/src/memory.rs) covers 4,096 split cases and descending rollback.
+The [submission code](../crates/driver-gpu/src/submission.rs) resolves a snapshot after the native owner check.
+The address index uses 16-bit entries per 64 KiB. At `77bd9176` Rust owns the pending flag exchange and retry.
+Both diagnostics modes preserved the `swpalb` exchange and all three `dsb sy` publication barriers.
+At `9d15ab38` the two diagnostic links selected 26 GPU imports. The recovery policy still short-circuits a
+failed reset. Rust returns separate release and retention counts. The native lock protects destruction.
+The [locking review](../crates/driver-gpu/README.md) remains open for mapping publication and TFU lookup.
+
 ## Software frames, notifications and boot matching
 
 The [frame port](../crates/driver-display/src/scanout/frame.rs) preserves record length and routed format
@@ -688,12 +700,12 @@ The table already counts these functions.
   Rust shares [PCIe addresses](../crates/platform-pcie/src/lib.rs) with RP1 and forms the command.
   Submission releases the same slot on both success and failure.
   The formatter uses [constant division](issues/fixed/089-nvme-revision.md) to avoid linking a panic handler.
-  The [NVMe workload](../tests/drivers/nvme_host_test.cpp) exercises command generation.
+  The [NVMe workload](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/nvme_host_test.cpp) exercises command generation.
   Check live discard and [polled completion ownership](issues/open/073-nvme-polled-completions.md)
   separately before changing queue ownership.
 - **SDHCI.** At `8c2e527`, [direct Rust tests](../crates/driver-sdhci/src/tests.rs) replaced two hosted
   exports for the 256 current-limit inputs and the CRC-32 vector. The
-  [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
+  [native card fixture](https://github.com/nikhil-pandey/pectin/blob/844f343917ed950db0ee229b1a8a35eac318ea21/tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
   Test media and repaired headers still use the
   [original checksum](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) for comparison.
   At `647777a`, [the partition code](../crates/driver-block/src/gpt/card.rs) took over the complete inspection,

@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Storage, GPU and graphics comparisons](rust-migration.md#storage-gpu-and-graphics-comparisons).**
+At `d8825ee2` the 26 hosted and kernel archive pairs agreed on 511 names. Both synthetic links selected
+465 functions and one data symbol with 678 branch sites. No literal reentry appeared from 47 callback roots.
+Four optimized storage associations remain for review. Across 55 packages the default and all-feature scans each
+covered 177 Linux ARM64 units, 177 Intel Darwin units and 178 ARM64 Darwin units. All six found zero
+direct Rust calls through C exports. The sole indirect candidate was the four-byte `mock::YES` data symbol.
+Each Darwin architecture and feature selection linked 74 executables without undefined symbols.
+
+Through `4b020a27` the dispatch, pass and render suites dropped 16, 41 and 45 comparison exports respectively.
+[Render cases](../crates/graphics-compiler/src/render/parity.rs) use Rust callbacks, including the shader queries.
+[Window draws](../crates/graphics-compositor/src/drawing_ffi/window.rs) use direct Rust reference calls.
+Some native draws still use the test bridge. At `77bd9176` the GPU driver imports 25 Rust symbols. Its
+mapping flush callback enters the native MMU implementation. Dynamic callback review remains open.
+
 **January 2, 2027 · [Display notifications and compositor comparisons](rust-migration.md#display-notifications-and-compositor-comparisons).**
 At `4c522761` all 26 hosted and kernel archives agreed on 505 names. Both synthetic links selected 459
 functions and one data symbol with 671 branch sites. No literal reentry appeared from 49 callback roots.
@@ -340,9 +354,9 @@ native renderer objects. The remaining 20 have identifiable consumers.
 The hosted [V3D archive](../crates/graphics-v3d/README.md#native-consumers) dropped
 `mf_bo_destroy`, `mf_compute_run`, `mf_iokit_open`, `mf_iokit_close`, `mf_job_begin_depth_only`,
 `mf_job_set_zs` and `mf_pipeline_compile_3d`. The [compositor](../crates/graphics-compositor/README.md)
-keeps `mfws_init_backend` for standalone and compiler fixtures and `mfws_cprog_ok` for comparisons.
-The compiler comparison keeps `pectin_pack_constants` and `pectin_pipeline_ensure`. Production calls
-those Rust operations directly. The depth/stencil comparison still resolves both pitch queries.
+formerly kept `mfws_init_backend` for standalone and compiler fixtures. The compiler previously exposed
+`pectin_pack_constants` and `pectin_pipeline_ensure` to comparisons. Rust tests now call both operations and
+the depth and stencil pitch queries directly.
 
 The Metal device imports 131 `pectin_metal_*` names in each configuration. The raw range query moved
 to comparisons. The argument resource operation replaces the sampler query. The other new entries handle
@@ -407,7 +421,7 @@ The [Metal blit interface](../crates/graphics-metal/native/blit.h) now plans hos
 jobs and copy and fill batches in Rust. The device no longer imports `pectin_metal_{blit_span,buffer_plan}`.
 The separately callable block conversion and row plan remain in the comparison archive.
 [Render format selection](../crates/graphics-layout/src/image.rs) is shared directly by the compiler
-and device. The [comparison archive](../crates/graphics-compiler/src/pass_ffi/comparison.rs) now owns
+and device. The [comparison archive](https://github.com/nikhil-pandey/pectin/blob/583797198e49aa8956b33f2308d93560c0e7cd47/crates/graphics-compiler/src/pass_ffi/comparison.rs) formerly owned
 `mfrp_format_resolves`, `mfrp_zs_pitch` and `mfrp_s8_pitch`. The combined vertex transform and glass
 calls dropped `pectin_metal_vertex_mvp` and `pectin_metal_glass_complement`.
 
@@ -977,7 +991,7 @@ The Rust [compute and render paths](../crates/graphics-compiler/src/texture_ffi.
 directly, leaving only Mesa's half-float conversion in the callback. The
 [render path](../crates/graphics-compiler/src/render/templates.rs) passes a color plan to the native
 allocation context. The production archive dropped `pectin_sampler_inline` and `pectin_render_colors`.
-The comparison archive supplies the former and keeps `pectin_test_render_colors` for the scripted query.
+The comparison archive supplied the former and kept `pectin_test_render_colors` until the Rust render port.
 Production defines 199 names on Linux ARM64 and both Darwin targets. The Linux comparison archive defines
 223. Native `mfcs.o` imports 165 `pectin_*` names, down from 167.
 
@@ -991,7 +1005,7 @@ replaced both `pectin_compute_params` and `pectin_cs_texture` in production and 
 The archives define 194 and 221 names. The native object imports 161 `pectin_*` names.
 
 At `ed15bce`, [draw encoding](../crates/graphics-compiler/src/pass_ffi/draw.rs) replaced seven
-C entry points with `pectin_render_encode`. Only comparisons use `pectin_bind_vertices`,
+C entry points with `pectin_render_encode`. The retired comparisons used `pectin_bind_vertices`,
 `pectin_render_draw_batch` and `pectin_render_param_bytes`. Neither archive needs `pectin_bind_stage`,
 `pectin_pass_upload`, `pectin_render_params` or `pectin_render_trace_bindings`. Production defines 188
 names, the comparison build defines 218 and `mfcs.o` imports 155 `pectin_*` names.
@@ -1481,11 +1495,11 @@ decisions that can move together from native side effects the current caller mus
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |
 | [AIR](rust-retirement.md#graphics-and-diagnostics) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs) → [`pectin_air_emit_instruction` and `pointer_query`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) → [`mf_air_query_pointer`](../crates/graphics-air/src/llvm/pointer.rs) | Group pointer-phi decisions and compare serialized NIR before optimization. Preserve Mesa hash lifetimes, LLVM handles and builder position. |
-| [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](https://github.com/nikhil-pandey/pectin/tree/4c52276124de0854527a9916c30c45bd882a2e2b/tests/graphics/shadow) and [pass](../tests/graphics/pass/) parity. |
+| [Shadow copies](rust-retirement.md#graphics-and-diagnostics) | [`pectin_copy_shadows`](../crates/graphics-compiler/src/shadow_ffi.rs) → [`rp_copy_step`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → `pectin_pass_receipt` or `pectin_shadow_finish` | Move copied state and decision order together. Keep lock ownership, storage waits and queue mutations explicit. Replay [shadow](https://github.com/nikhil-pandey/pectin/tree/4c52276124de0854527a9916c30c45bd882a2e2b/tests/graphics/shadow) and [pass](https://github.com/nikhil-pandey/pectin/tree/844f343917ed950db0ee229b1a8a35eac318ea21/tests/graphics/pass) parity. |
 | [Compositor](rust-retirement.md#graphics-and-diagnostics) | [Upload allocation](../crates/graphics-compositor/src/storage_ffi.rs) → [`wait_slot_locked`](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) → [`pectin_wait_slot`](../crates/graphics-compositor/src/flight_ffi.rs). The native operations table also points to [Rust V3D waits and sync](../crates/graphics-v3d/src/iokit/ffi.rs). | Trace held buffers and queue borrows through failure callbacks. Keep initialized lock storage in [the stream adapter](../crates/graphics-compositor/native/stream_abi.c). Rust manages the semaphore and launches the native worker. |
 | [V3D shader and tracing](rust-retirement.md#graphics-and-diagnostics) | [`pectin_half_use`](../crates/graphics-v3d/src/shader/nir.rs) → [`pectin_half_any_use`](../crates/graphics-v3d/native/mfv3d_shader_abi.c) → `pectin_half_use`. [Device tracing](../crates/graphics-v3d/native/mfv3d_device_abi.c) calls back to `mf_perf_tracing` and `pectin_v3d_trace_append`. | Keep private NIR iteration and variadic formatting native. Check traversal depth, instruction order and bounded trace length before changing either callback. |
 | [Metal texture pitch](rust-retirement.md#metal) | [Rust image layout](../crates/graphics-metal/src/texture.rs) → [device-selected](../graphics/metal/device.m) `mfrp_zs_pitch` or `mfrp_s8_pitch` → [`pectin_pass_pitch`](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) → [Rust stencil pitch](../crates/graphics-compiler/src/pass.rs) → V3D `mf_surface_uif_size_fmt` via `rp_formats` | Share the pitch calculation across Rust owners. Compare single and combined planes, tiny mips, 4× samples and both architectures. Keep selector dispatch and texture ownership in Objective-C. |
-| [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Rust harness](../crates/tools-gpu-test/src/ffi/device.rs) → [`pectin_gpu_begin`, `pectin_gpu_draw`, `pectin_gpu_validate`](../crates/tools-gpu-test/native/gpu_test_abi.c) → Rust `mf_job_*` | Separate draw defaults from native record construction. Preserve signal recovery and the independent [command decoder](../tests/graphics/command_decoder.c). |
+| [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Rust harness](../crates/tools-gpu-test/src/ffi/device.rs) → [`pectin_gpu_begin`, `pectin_gpu_draw`](../crates/tools-gpu-test/native/gpu_test_abi.c) → Rust `mf_job_*` | Job validation is direct at `ddd41393`. Separate draw defaults from native record construction. Preserve signal recovery and the independent [command decoder](../tests/graphics/command_decoder.c). |
 
 The I²C row shows the baseline. The [updated header transaction](../crates/driver-i2c/src/transaction.rs)
 computes timing directly. The header object now requests only `pectin_i2c_transfer` from that crate.
