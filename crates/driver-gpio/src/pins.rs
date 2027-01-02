@@ -5,7 +5,7 @@ use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 pub const PIN_COUNT: u32 = 28;
-const PULL_UP: u32 = 1;
+pub const PULL_UP: u32 = 1;
 pub const PULL_DOWN: u32 = 2;
 const PAD_DISABLE: u32 = 128;
 const CLEAR_EDGES: u32 = 1 << 28;
@@ -69,8 +69,12 @@ impl Pin {
         (number < PIN_COUNT).then_some(Self(number))
     }
 
-    fn bit(self) -> u32 {
+    pub(super) fn bit(self) -> u32 {
         1 << self.0
+    }
+
+    pub fn number(self) -> u32 {
+        self.0
     }
 
     fn control(self) -> Register {
@@ -99,7 +103,7 @@ impl Pin {
     }
 
     // SET and CLR aliases leave concurrent writes to other pins intact.
-    fn set(self, io: &mut impl Registers, high: bool) {
+    pub(super) fn set(self, io: &mut impl Registers, high: bool) {
         io.write(
             Register(Region::Rio, if high { 0x2000 } else { 0x3000 }),
             self.bit(),
@@ -164,6 +168,14 @@ impl Pin {
 }
 
 impl Claims {
+    pub fn owns(&self, pin: Pin, client: *mut c_void) -> bool {
+        self.owner.get(pin.number() as usize) == Some(&client)
+    }
+
+    pub fn output(&self, pin: Pin) -> bool {
+        self.outputs & pin.bit() != 0
+    }
+
     pub fn claim(
         &mut self,
         io: &mut impl Registers,

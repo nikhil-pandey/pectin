@@ -11,9 +11,9 @@ use crate::pump::Registers;
 use core::ffi::{c_char, c_void};
 use core::ptr;
 use device::{BASE_BYTES, Device};
-use pectin_driver_gpio::{Pin, Region, Register, interrupts};
+use pectin_driver_gpio::{Serial, interrupts};
 use pectin_kernel_iokit::class::{self, Definition, MetaClass};
-use pectin_kernel_iokit::{Mapping, clone_vtable, with_module_handle};
+use pectin_kernel_iokit::{clone_vtable, with_module_handle};
 use pectin_platform_rp1 as rp1;
 
 type Object = *mut c_void;
@@ -140,148 +140,97 @@ unsafe fn methods(slots: &[u32; 16]) -> *mut u64 {
     }
 }
 
-pub struct Header<'a> {
-    pub uarts: &'a mut u8,
-    pub flow: u8,
-    pub nub: Object,
-    pub enabled: &'a mut u32,
-    pub clocks: &'a Mapping,
-    pub control: &'a Mapping,
-    pub pads: &'a Mapping,
-    pub rio: &'a Mapping,
-}
-
-struct Pins<'a> {
-    control: &'a Mapping,
-    pads: &'a Mapping,
-    rio: &'a Mapping,
-}
-
-impl Pins<'_> {
-    fn address(&self, register: Register) -> (&Mapping, usize) {
-        let (region, offset) = register.address();
-        let mapping = match region {
-            Region::Control => self.control,
-            Region::Pads => self.pads,
-            Region::Rio => self.rio,
-        };
-        (mapping, offset as usize)
-    }
-
-    fn mux(&mut self, pin: u32, function: u32, pull_up: bool) {
-        if let Some(pin) = Pin::new(pin) {
-            pin.mux(self, function, u32::from(pull_up), None, false);
-        }
-    }
-}
-
-impl pectin_driver_gpio::Registers for Pins<'_> {
-    fn read(&self, register: Register) -> u32 {
-        let (bank, offset) = self.address(register);
-        // SAFETY: driver-gpio forms only aligned words in Bank 0's windows.
-        unsafe { bank.read32(offset) }
-    }
-
-    fn write(&mut self, register: Register, value: u32) {
-        let (bank, offset) = self.address(register);
-        // SAFETY: These are aligned device registers outside Rust memory.
-        // Header GPIO interrupts can already be enabled during pin setup.
-        unsafe { bank.write_shared_device32(offset, value) }
-    }
-}
-
-impl Header<'_> {
-    /// # Safety
-    /// Call once on the header startup thread after RP1 and MSI setup.
-    /// Lend the enabled mask and UART selection exclusively, the live nub
-    /// and mapped clocks (0x100), control (0x4000), pads (0x80) and RIO
-    /// (0x4000) windows. Supply the checked serial superclass slot table.
-    pub unsafe fn publish(&mut self, slots: &[u32; 16]) {
-        let requested = core::mem::take(self.uarts);
-        // SAFETY: The size query uses the release superclass even when
-        // no port is requested. Clock tests use the prepared mapping.
-        let methods = unsafe {
-            let size = kpi_OSMetaClass_getClassSize(
-                (&raw const kpi_gMetaClass_IORS232SerialStreamSync).cast(),
-            );
-            if requested == 0
-                || size == 0
-                || size as usize > BASE_BYTES
-                || self.clocks.read32(0x54) & 0xbe0 != 0x840
-                || self.clocks.read32(0x58) != 1
-            {
-                return;
-            }
-            methods(slots)
-        };
-        if methods.is_null() {
+/// # Safety
+/// Call once on the header startup thread after RP1 and MSI setup.
+/// Lend the enabled mask and UART selection exclusively, the live nub
+/// and mapped clocks (0x100), control (0x4000), pads (0x80) and RIO
+/// (0x4000) windows. Supply the checked serial superclass slot table.
+pub unsafe fn publish(header: &mut Serial<'_>, slots: &[u32; 16]) {
+    let requested = core::mem::take(header.uarts);
+    // SAFETY: The size query uses the release superclass even when
+    // no port is requested. Clock tests use the prepared mapping.
+    let methods = unsafe {
+        let size = kpi_OSMetaClass_getClassSize(
+            (&raw const kpi_gMetaClass_IORS232SerialStreamSync).cast(),
+        );
+        if requested == 0
+            || size == 0
+            || size as usize > BASE_BYTES
+            || header.clocks.read32(0x54) & 0xbe0 != 0x840
+            || header.clocks.read32(0x58) != 1
+        {
             return;
         }
-        for index in 0..5 {
-            let bit = 1 << index;
-            // SAFETY: These five UART indices have fixed windows in BAR1.
-            // Each receives the same private boot-lifetime method table.
-            if requested & bit != 0 && unsafe { self.publish_port(index, methods) } {
-                *self.uarts |= bit;
-            }
+        methods(slots)
+    };
+    if methods.is_null() {
+        return;
+    }
+    for index in 0..5 {
+        let bit = 1 << index;
+        // SAFETY: These five UART indices have fixed windows in BAR1.
+        // Each receives the same private boot-lifetime method table.
+        if requested & bit != 0 && unsafe { publish_port(header, index, methods) } {
+            *header.uarts |= bit;
         }
     }
+}
 
-    unsafe fn publish_port(&mut self, index: u32, methods: *mut u64) -> bool {
-        let offset = 0x30000 + 0x4000 * u64::from(index);
-        let wired = self.flow & (1 << index) != 0;
-        let mask = rp1::uart_pins(index as usize, wired);
-        let vector = index + 1;
-        // SAFETY: XNU provides disjoint aligned storage until freed. All
-        // fields accept zero initialization, including the inactive flags.
-        let device = unsafe { allocate(offset) };
-        if device.is_null() {
+unsafe fn publish_port(header: &mut Serial<'_>, index: u32, methods: *mut u64) -> bool {
+    let offset = 0x30000 + 0x4000 * u64::from(index);
+    let wired = header.flow & (1 << index) != 0;
+    let mask = rp1::uart_pins(index as usize, wired);
+    let vector = index + 1;
+    // SAFETY: XNU provides disjoint aligned storage until freed. All
+    // fields accept zero initialization, including the inactive flags.
+    let device = unsafe { allocate(offset) };
+    if device.is_null() {
+        return false;
+    }
+    let object = device.cast();
+    let class = (&raw const CLASS).cast();
+    // SAFETY: The checked superclass fits in the prefix. Construction
+    // installs its own vptr before we replace it. Preserve the original
+    // permanent ownership on every path after construction begins.
+    unsafe {
+        (*device).flow.wired = wired;
+        (*device).vector = vector;
+        kpi_IORS232SerialStreamSync_ctor(object, class);
+        object.cast::<*mut u64>().write(methods);
+        kpi_OSMetaClass_instanceConstructed(class);
+        if !kpi_IOService_init(object, ptr::null_mut()) {
             return false;
         }
-        let object = device.cast();
-        let class = (&raw const CLASS).cast();
-        // SAFETY: The checked superclass fits in the prefix. Construction
-        // installs its own vptr before we replace it. Preserve the original
-        // permanent ownership on every path after construction begins.
-        unsafe {
-            (*device).flow.wired = wired;
-            (*device).vector = vector;
-            kpi_IORS232SerialStreamSync_ctor(object, class);
-            object.cast::<*mut u64>().write(methods);
-            kpi_OSMetaClass_instanceConstructed(class);
-            if !kpi_IOService_init(object, ptr::null_mut()) {
-                return false;
-            }
-            properties(object, index, offset, mask);
-            if !interrupts::route(self.nub, self.enabled, vector, device::interrupt, object) {
-                return false;
-            }
-            device::initial_stop(device);
+        properties(object, index, offset, mask);
+        if !interrupts::route(
+            header.nub,
+            header.enabled,
+            vector,
+            device::interrupt,
+            object,
+        ) {
+            return false;
         }
-
-        let mut pins = Pins {
-            control: self.control,
-            pads: self.pads,
-            rio: self.rio,
-        };
-        let pin = mask.trailing_zeros();
-        let alt = if index == 0 { 4 } else { 2 };
-        pins.mux(pin, alt, false);
-        pins.mux(pin + 1, alt, true);
-        if wired {
-            pins.mux(pin + 2, alt, true);
-            pins.mux(pin + 3, alt, false);
-        }
-        // SAFETY: RP1 retains its provider. Publish only after successful
-        // attach. No Rust borrow of the serial device spans either call.
-        unsafe {
-            if !kpi_IOService_attach(object, rp1::provider()) {
-                return false;
-            }
-            kpi_IOService_registerService(object, 0);
-        }
-        true
+        device::initial_stop(device);
     }
+
+    let pin = mask.trailing_zeros();
+    let alt = if index == 0 { 4 } else { 2 };
+    header.mux(pin, alt, false);
+    header.mux(pin + 1, alt, true);
+    if wired {
+        header.mux(pin + 2, alt, true);
+        header.mux(pin + 3, alt, false);
+    }
+    // SAFETY: RP1 retains its provider. Publish only after successful
+    // attach. No Rust borrow of the serial device spans either call.
+    unsafe {
+        if !kpi_IOService_attach(object, rp1::provider()) {
+            return false;
+        }
+        kpi_IOService_registerService(object, 0);
+    }
+    true
 }
 
 unsafe fn allocate(offset: u64) -> *mut Device {

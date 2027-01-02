@@ -4,14 +4,24 @@
     reason = "Darwin wait channels and IOSimpleLock ownership"
 )]
 
+use crate::bus::Bus;
+use crate::edges::Edges;
+use crate::pins::Claims;
 use crate::requests::RequestHeader;
+use core::cell::UnsafeCell;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
+use core::sync::atomic::{AtomicPtr, Ordering};
+use pectin_kernel_iokit::Mapping;
+use pectin_kernel_iokit::class::MetaClass;
+use pectin_platform_rp1::Header;
 
 pub(super) type Object = *mut c_void;
 pub(super) const BAD_ARGUMENT: i32 = 0xe000_02c2u32 as i32;
 pub(super) const IO_ERROR: i32 = 0xe000_02cau32 as i32;
 pub(super) const NO_DEVICE: i32 = 0xe000_02c0u32 as i32;
+pub(super) const NOT_OPEN: i32 = 0xe000_02cdu32 as i32;
+pub(super) const UNSUPPORTED: i32 = 0xe000_02c7u32 as i32;
 
 #[repr(C)]
 pub(super) struct Request {
@@ -146,5 +156,111 @@ impl Drop for EdgeGuard {
                 kpi_ml_set_interrupts_enabled(previous);
             }
         }
+    }
+}
+
+#[repr(C)]
+pub(super) struct Service {
+    // A client can already compare its provider while another service is
+    // being constructed. Each node has just one writer, the startup thread.
+    pub node: AtomicPtr<c_void>,
+    pub class: UnsafeCell<MetaClass>,
+}
+
+impl Service {
+    pub fn node(&self) -> Object {
+        self.node.load(Ordering::Acquire)
+    }
+}
+
+#[repr(C)]
+pub(super) struct Controller {
+    pub nub: Object,
+    pub enabled: u32,
+    pub edges: Edges,
+    pub plan: Header,
+    pub lock: Object,
+    pub claims: UnsafeCell<Claims>,
+    pub wire: Bus,
+    pub ssi: Bus,
+    pub clocks: Mapping,
+    pub gpio: Service,
+    pub i2c: Service,
+    pub spi: Service,
+    pub client_class: UnsafeCell<MetaClass>,
+    pub peripheral_class: UnsafeCell<MetaClass>,
+    pub client_methods: *mut u64,
+    pub client_bytes: u32,
+    pub destructor: u32,
+}
+
+// The final four bytes were padding in controller.hpp at 7c25e93f.
+const _: () = {
+    assert!(size_of::<Controller>() == 1408 && align_of::<Controller>() == 8);
+    assert!(offset_of!(Controller, edges) == 16 && offset_of!(Controller, plan) == 304);
+    assert!(offset_of!(Controller, lock) == 344 && offset_of!(Controller, claims) == 352);
+    assert!(offset_of!(Controller, wire) == 928 && offset_of!(Controller, ssi) == 960);
+    assert!(offset_of!(Controller, clocks) == 992 && offset_of!(Controller, gpio) == 1008);
+    assert!(offset_of!(Controller, i2c) == 1088 && offset_of!(Controller, spi) == 1168);
+    assert!(
+        offset_of!(Controller, client_class) == 1248
+            && offset_of!(Controller, peripheral_class) == 1320
+    );
+    assert!(
+        offset_of!(Controller, client_methods) == 1392
+            && offset_of!(Controller, client_bytes) == 1400
+    );
+};
+
+pub(super) static BOARD: AtomicPtr<Controller> = AtomicPtr::new(core::ptr::null_mut());
+
+/// # Safety
+/// Only a published class callback may obtain the retained singleton.
+pub(super) unsafe fn board() -> &'static Controller {
+    // SAFETY: No service or client is available until startup has installed
+    // all immutable fields. IRQs use their own stable subobject pointers.
+    unsafe { &*BOARD.load(Ordering::Acquire) }
+}
+
+// SAFETY: The successfully mapped controller retains one permanent IOLock.
+unsafe extern "C" {
+    fn kpi_IOLockLock(lock: Object);
+    fn kpi_IOLockUnlock(lock: Object);
+}
+
+pub(super) struct ServiceGuard<'a>(&'a Controller);
+
+impl Controller {
+    pub fn enter(&self) -> ServiceGuard<'_> {
+        // SAFETY: The startup path requires this lock before publication.
+        unsafe { kpi_IOLockLock(self.lock) };
+        ServiceGuard(self)
+    }
+}
+
+impl ServiceGuard<'_> {
+    pub fn claims(&mut self) -> &mut Claims {
+        // SAFETY: All ownership changes use the nonrecursive service lock.
+        // This borrow cannot survive a wait, another loan or guard release.
+        unsafe { &mut *self.0.claims.get() }
+    }
+}
+
+impl Drop for ServiceGuard<'_> {
+    fn drop(&mut self) {
+        // SAFETY: The guard holds the lock and is consumed exactly once.
+        unsafe { kpi_IOLockUnlock(self.0.lock) };
+    }
+}
+
+impl Controller {
+    pub fn targets(&self) -> impl Iterator<Item = &pectin_platform_rp1::Target> {
+        // SAFETY: Boot discovery retains this immutable, null-terminated
+        // list and the copied compatible names for the boot.
+        let first = unsafe { self.plan.targets.as_ref() };
+        core::iter::successors(first, |target| {
+            // SAFETY: Each next link satisfies the same list contract.
+            unsafe { target.next.as_ref() }
+        })
     }
 }

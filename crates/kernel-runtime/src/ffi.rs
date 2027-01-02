@@ -70,25 +70,3 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // trap again if resumed. The driver build rejects reachable panic code.
     unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
 }
-
-// SAFETY: The native expansion header owns this boot-lifetime service and
-// supplies the only enabled-mask writer, on the startup thread.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_header_route(
-    nub: *mut c_void,
-    enabled: &mut u32,
-    vector: u32,
-    handler: pectin_driver_gpio::interrupts::Handler,
-    argument: *mut c_void,
-) -> bool {
-    // SAFETY: controller.hpp installs permanent handlers and their arguments
-    // before publishing the corresponding header services.
-    unsafe { pectin_driver_gpio::interrupts::route(nub, enabled, vector, handler, argument) }
-}
-
-// SAFETY: Only the native header interrupt handlers use this scalar entry.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_header_acknowledge(vector: u32) {
-    // SAFETY: Each handler supplies its own vector on the prepared bridge.
-    unsafe { pectin_driver_gpio::interrupts::acknowledge(vector) }
-}

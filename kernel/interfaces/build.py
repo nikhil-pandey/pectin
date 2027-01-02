@@ -70,7 +70,6 @@ SOURCES = [
     "pwrbtn_bcm2712.cpp",
     "smc_pi5.cpp",
     "boot_device.cpp",
-    "header.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
     "wifi_cyw43455.cpp",
@@ -284,6 +283,13 @@ STARTUP_TABLES = {
         "kSlotSerWatchState", "kSlotSerNextEvent", "kSlotSerExecuteEvent", "kSlotSerRequestEvent",
         "kSlotSerEnqueueEvent", "kSlotSerDequeueEvent", "kSlotSerEnqueueData", "kSlotSerDequeueData",
     ),
+    "header": (
+        "kVtableSlotsIOService", "kSlotGetMetaClass", "kSlotNewUserClient5", "kSlotNewUserClient4",
+    ),
+    "header_client": (
+        "kVtableSlotsIOUserClient", "kSlotDtorD0", "kSlotDtorD1", "kSlotGetMetaClass",
+        "kSlotUCClientClose", "kSlotUCExternalMethod",
+    ),
 }
 
 
@@ -292,7 +298,7 @@ def startup_tables() -> str:
     if values["kSlotMetaClassAlloc"] != 21 or values["kVtableSlotsOSMetaClass"] != 30:
         raise ValueError("Unexpected startup OSMetaClass layout")
     lines = [". = ALIGN(4);"]
-    lengths = {"ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16}
+    lengths = {"ean": 5, "pci": 6, "rtc": 9, "nvram": 7, "serial": 16, "header": 4, "header_client": 6}
     for name, fields in STARTUP_TABLES.items():
         slots = [values[field] for field in fields]
         if len(slots) != lengths[name] or any(index >= slots[0] for index in slots[1:]):
@@ -554,23 +560,49 @@ HEADER_IRQ_IMPORTS = frozenset({
     "kpi_IOService_registerInterrupt",
     "kpi_IOService_unregisterInterrupt",
 })
-GPIO_IMPORTS = HEADER_IRQ_IMPORTS | frozenset({
+GPIO_IMPORTS = HEADER_IRQ_IMPORTS | (IOKIT_IMPORTS - {"kpi_IOLog"}) | frozenset({
     "kpi_IOBSDRegistryEntryForDeviceTree",
+    "kpi_IOFreeData",
+    "kpi_IOMallocData",
     "kpi_IORegistryEntry_copyProperty",
+    "kpi_IORegistryEntry_setName",
+    "kpi_IORegistryEntry_setPropBool",
+    "kpi_IORegistryEntry_setPropStr",
+    "kpi_IORegistryEntry_setPropU64",
+    "kpi_IOService_attach",
+    "kpi_IOService_ctor",
+    "kpi_IOService_detach",
+    "kpi_IOService_init",
+    "kpi_IOService_registerService",
+    "kpi_IOService_start",
+    "kpi_IOService_terminate",
+    "kpi_IOSimpleLockAlloc",
     "kpi_IOSimpleLockLock",
     "kpi_IOSimpleLockUnlock",
+    "kpi_IOUserClient_clientHasPrivilege",
+    "kpi_IOUserClient_ctor",
+    "kpi_IOUserClient_initWithTask4",
     "kpi_OSData_getBytesNoCopy",
     "kpi_OSData_getLength",
     "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSMetaClass_ctor",
+    "kpi_OSMetaClass_getClassSize",
+    "kpi_OSMetaClass_instanceConstructed",
     "kpi_OSObject_release",
     "kpi_absolutetime_to_nanoseconds",
     "kpi_assert_wait_deadline",
     "kpi_clock_get_uptime",
+    "kpi_gMetaClass_IOService",
+    "kpi_gMetaClass_IOUserClient",
+    "kpi_kauth_getuid",
     "kpi_ml_io_map",
     "kpi_ml_set_interrupts_enabled",
     "kpi_nanoseconds_to_absolutetime",
     "kpi_thread_block",
     "kpi_thread_wakeup_prim",
+    "kpi_vtable_IOService",
+    "kpi_vtable_IOUserClient",
+    "kpi_vtable_OSMetaClass",
 })
 SERIAL_IMPORTS = HEADER_IRQ_IMPORTS | (IOKIT_IMPORTS - {"kpi_IOLog"}) | frozenset({
     "kpi_IOFreeData",
@@ -1014,7 +1046,7 @@ def main() -> None:
     # Fit the drivers in the fixed image budget. Header and discovery code
     # use -Oz, the V3D queue and service use -Os, and block I/O keeps -O2.
     compact = {
-        "header.cpp", "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
+        "boot_device.cpp", "cam_rp1_csi.cpp", "cam_uvc_bridge.cpp",
         "vc_mailbox.cpp",
         "hdmi_audio_bcm2712.cpp", "hdmi_audio_iokit.cpp",
         "pwrbtn_bcm2712.cpp", "smc_pi5.cpp",

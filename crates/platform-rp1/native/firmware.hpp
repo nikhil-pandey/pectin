@@ -27,6 +27,4 @@ namespace pectin::header {
 struct Config;
 struct Target;
 extern "C" void pectin_rp1_header_discover(firmware::Tree, Target *, Config *) noexcept;
-extern "C" void pectin_rp1_reserve(Config *, uint32_t pins) noexcept;
-extern "C" void pectin_rp1_resolve(Config *) noexcept;
 } // namespace pectin::header

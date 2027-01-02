@@ -14,13 +14,13 @@ use pectin_driver_i2c::transaction as i2c;
 use pectin_driver_spi::ssi as spi;
 use pectin_kernel_iokit::Mapping;
 
-const I2C_VECTOR: u32 = 9;
-const SPI_VECTOR: u32 = 10;
+pub(super) const I2C_VECTOR: u32 = 9;
+pub(super) const SPI_VECTOR: u32 = 10;
 
 #[repr(C)]
-struct Bus {
-    io: Mapping,
-    lock: Object,
+pub(super) struct Bus {
+    pub io: Mapping,
+    pub lock: Object,
     pending: UnsafeCell<bool>,
 }
 
@@ -80,10 +80,9 @@ impl Bus {
     }
 }
 
-// SAFETY: The native controller routes each vector with its own permanent
+// SAFETY: The controller routes each vector with its own permanent
 // bus as the handler argument after installing the shared edge lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_gpio_i2c_irq(_: Object, argument: Object, _: Object, _: i32) {
+pub(super) unsafe extern "C" fn i2c_irq(_: Object, argument: Object, _: Object, _: i32) {
     // SAFETY: This is the I²C1 mapping and its routed vector.
     unsafe {
         (*argument.cast::<Bus>()).interrupt(i2c::Register::InterruptMask as usize, I2C_VECTOR)
@@ -91,8 +90,7 @@ unsafe extern "C" fn pectin_gpio_i2c_irq(_: Object, argument: Object, _: Object,
 }
 
 // SAFETY: SPI0 supplies its own permanent bus after installing the lock.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_gpio_spi_irq(_: Object, argument: Object, _: Object, _: i32) {
+pub(super) unsafe extern "C" fn spi_irq(_: Object, argument: Object, _: Object, _: i32) {
     // SAFETY: This is the SPI0 mapping and its routed vector.
     unsafe {
         (*argument.cast::<Bus>()).interrupt(spi::Register::InterruptMask as usize, SPI_VECTOR)
@@ -172,8 +170,7 @@ impl spi::Bus for Spi<'_> {
 
 // SAFETY: dispatch holds the service lock, checks the active I²C bus
 // and lends a validated request and a separate zeroed reply.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_gpio_i2c(
+pub(super) fn transfer(
     bus: &Bus,
     enabled: u32,
     clock: u32,
@@ -206,8 +203,7 @@ unsafe extern "C" fn pectin_gpio_i2c(
 
 // SAFETY: dispatch holds the service lock, verifies the firmware mode,
 // and lends both windows, a validated request and a disjoint zeroed reply.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_gpio_spi(
+pub(super) fn exchange(
     bus: &Bus,
     enabled: u32,
     rio: &Mapping,

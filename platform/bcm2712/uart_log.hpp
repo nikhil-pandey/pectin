@@ -4,7 +4,6 @@
 #include "vma2_kpi.hpp"
 
 namespace pectin::uartlog {
-inline constexpr uint64_t headerPA=0x1c00030000ULL;
 inline constexpr uint32_t kUartDr=0, kUartFr=0x18, kUartFrTxff=1u<<5;
 
 struct State {

@@ -10,13 +10,13 @@ use core::mem::offset_of;
 use pectin_kernel_iokit::Mapping;
 
 const DEBUG: u64 = 0x10_7d00_1000;
-const HEADER: u64 = 0x1c_0003_0000;
+pub(super) const HEADER: u64 = 0x1c_0003_0000;
 
 /// The diagnostics writers retain this state, including their private lock.
 #[repr(C)]
 pub struct Console {
     port: Mapping,
-    physical: u64,
+    pub(super) physical: u64,
     lock: u32,
 }
 

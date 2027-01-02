@@ -8,7 +8,7 @@ Each call returns before a native sleep. A writer resumes at the first unaccepte
 queued error even before its requested minimum. Only a client waiting for the transmit shifter to drain
 receives a timeout based on the configured rate.
 
-The [header controller](../../drivers/gpio/header.cpp) lends the clock and GPIO windows, the requested UART mask
+The [header controller](../driver-gpio/src/setup.rs) lends the clock and GPIO windows, the requested UART mask
 and its interrupt state to the [serial service](src/service.rs). The shared startup archive supplies the same
 checked IORS232SerialStreamSync slots as Bluetooth. PL011 requires a successful pre-load, constructs its class
 and calls post-load even on construction failure. It ignores the post-load result as in

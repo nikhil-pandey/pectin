@@ -109,12 +109,12 @@ pub unsafe extern "C" fn pectin_rp1_usb_interrupts(
 
 #[repr(C)]
 pub struct Target {
-    next: *mut Target,
-    compatible: [u8; 64],
-    hz: u32,
-    address: u8,
-    mode: u8,
-    spi: bool,
+    pub next: *mut Target,
+    pub compatible: [u8; 64],
+    pub hz: u32,
+    pub address: u8,
+    pub mode: u8,
+    pub spi: bool,
 }
 
 const _: () = {
@@ -126,8 +126,8 @@ const _: () = {
 
 #[repr(C)]
 pub struct Header {
-    config: firmware::header::Config,
-    targets: *mut Target,
+    pub config: firmware::header::Config,
+    pub targets: *mut Target,
 }
 
 const _: () = {
@@ -161,22 +161,6 @@ pub unsafe extern "C" fn pectin_rp1_header_discover(
     if out.config.valid {
         out.targets = targets;
     }
-}
-
-/// # Safety
-/// Supply an exclusive, initialized header configuration throughout the call.
-// SAFETY: header.cpp reserves native pads before publishing any clients.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_reserve(header: &mut Header, pins: u32) {
-    header.config.reserve(pins);
-}
-
-/// # Safety
-/// Supply an exclusive, initialized header configuration throughout the call.
-// SAFETY: header.cpp resolves conflicts before publishing any clients.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_resolve(header: &mut Header) {
-    header.config.resolve();
 }
 
 #[cfg(all(target_os = "none", feature = "native"))]

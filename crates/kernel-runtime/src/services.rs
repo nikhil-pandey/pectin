@@ -21,8 +21,8 @@ unsafe extern "C" {
     pub(super) fn boot();
     #[link_name = "_ZN6pectin7uartlog6g_uartE"]
     static mut CONSOLE: pectin_driver_gpio::Console;
-    #[link_name = "_ZN6pectin6header5startEv"]
-    pub(super) fn pins();
+    #[link_name = "_ZN6pectin7bootdev5portsEv"]
+    fn ports() -> &'static pectin_platform_rp1::Header;
     #[link_name = "_ZN6pectin3eth16prepare_boot_macEv"]
     pub(super) fn mac();
     #[link_name = "_ZN6pectin3aes16register_serviceEv"]
@@ -103,6 +103,8 @@ unsafe extern "C" {
     static pectin_startup_ean: [u32; 5];
     static pectin_startup_nvram: [u32; 7];
     static pectin_startup_serial: [u32; 16];
+    static pectin_startup_header: [u32; 4];
+    static pectin_startup_header_client: [u32; 6];
 }
 
 pub(super) unsafe fn prepare() {
@@ -111,32 +113,20 @@ pub(super) unsafe fn prepare() {
     unsafe { pectin_driver_gpio::prepare_console(&raw mut CONSOLE) };
 }
 
-// SAFETY: The native header owns these disjoint fields. It calls once
-// after preparing the mapped RP1 banks and before publishing GPIO clients.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_header_serial(
-    uarts: &mut u8,
-    flow: u8,
-    nub: *mut c_void,
-    enabled: &mut u32,
-    clocks: &Mapping,
-    control: &Mapping,
-    pads: &Mapping,
-    rio: &Mapping,
-) {
-    let mut header = pectin_driver_serial::Header {
-        uarts,
-        flow,
-        nub,
-        enabled,
-        clocks,
-        control,
-        pads,
-        rio,
-    };
-    // SAFETY: header.cpp checked clocks and Bank 0 before MSI setup. Both
-    // serial services use the same verified 26B131 superclass slot table.
-    unsafe { header.publish(&pectin_startup_serial) };
+pub(super) unsafe fn pins() {
+    // SAFETY: Boot discovery retains the immutable plan and target list.
+    // Initialize the header only after the UART probe and RP1 startup.
+    // The linker checked the three release-specific method lists.
+    unsafe {
+        if let Some(mut header) = pectin_driver_gpio::setup(ports(), &raw const CONSOLE) {
+            // Borrow the UART window in place. A freestanding memcpy
+            // of the full record would use XNU's reserved x18.
+            if let Some(serial) = header.serial().as_mut() {
+                pectin_driver_serial::publish(serial, &pectin_startup_serial);
+            }
+            header.publish(&pectin_startup_header, &pectin_startup_header_client);
+        }
+    }
 }
 
 #[repr(C)]

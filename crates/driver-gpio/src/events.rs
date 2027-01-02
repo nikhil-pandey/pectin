@@ -1,4 +1,4 @@
-//! RP1 edge counts and collection under the native bank lock.
+//! RP1 edge counts and collection under the bank lock.
 #![forbid(unsafe_code)]
 
 use crate::pins::{Pin, Registers};
@@ -8,6 +8,7 @@ const FALLING: u32 = 1;
 const RISING: u32 = 2;
 
 #[repr(C)]
+#[derive(Clone, Copy, Default)]
 pub struct Events {
     pub rising: u32,
     pub falling: u32,
@@ -49,3 +50,11 @@ impl Events {
         }
     }
 }
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Events>() == 8 && align_of::<Events>() == 4);
+    assert!(offset_of!(Events, rising) == 0 && offset_of!(Events, falling) == 4);
+    assert!(size_of::<Collection>() == 8 && align_of::<Collection>() == 4);
+    assert!(offset_of!(Collection, edges) == 0 && offset_of!(Collection, ready) == 4);
+};

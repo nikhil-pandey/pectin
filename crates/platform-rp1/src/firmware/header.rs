@@ -15,8 +15,8 @@ const CLOCKS: &CStr = c"/axi/pcie@1000120000/rp1/clocks@18000";
 const OSCILLATOR: &CStr = c"/clocks/clk_xosc";
 const I2C: &CStr = c"/axi/pcie@1000120000/rp1/i2c@74000";
 const SPI: &CStr = c"/axi/pcie@1000120000/rp1/spi@50000";
-const I2C_PINS: u32 = 3 << 2;
-const SPI_PINS: u32 = 31 << 7;
+pub const I2C_PINS: u32 = 3 << 2;
+pub const SPI_PINS: u32 = 31 << 7;
 
 struct Uart {
     node: &'static CStr,
@@ -96,15 +96,15 @@ fn rate(tree: &impl Properties, clock: u32) -> u32 {
 #[repr(C)]
 #[cfg_attr(test, derive(Default))]
 pub struct Config {
-    reserved: u32,
-    conflict: u32,
-    bus_clock: u32,
-    i2c_hz: u32,
-    spi_hz: [u32; 2],
-    uarts: u8,
-    flow: u8,
+    pub reserved: u32,
+    pub conflict: u32,
+    pub bus_clock: u32,
+    pub i2c_hz: u32,
+    pub spi_hz: [u32; 2],
+    pub uarts: u8,
+    pub flow: u8,
     pub valid: bool,
-    interrupt_map: bool,
+    pub interrupt_map: bool,
 }
 
 const _: () = {

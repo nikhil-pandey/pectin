@@ -4,14 +4,17 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 GPIO_SRCS = [
     "src/bus.rs",
+    "src/client.rs",
     "src/console.rs",
     "src/controller.rs",
+    "src/edges.rs",
     "src/events.rs",
-    "src/ffi.rs",
     "src/interrupts.rs",
     "src/lib.rs",
     "src/pins.rs",
+    "src/publication.rs",
     "src/requests.rs",
+    "src/setup.rs",
 ]
 
 GPIO_DEPS = select({

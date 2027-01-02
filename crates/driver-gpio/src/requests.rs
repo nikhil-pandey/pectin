@@ -4,20 +4,22 @@
 use crate::pins::{PIN_COUNT, PULL_DOWN};
 
 // Operation numbers and limits in RP1IO.h and pins.rs.
-const INVENTORY: u32 = 0;
-const CLAIM: u32 = 1;
-const WRITE: u32 = 3;
-const EDGES: u32 = 5;
-const I2C_TRANSFER: u32 = 6;
-const SPI_TRANSFER: u32 = 7;
-const WATCH: u32 = 8;
-const VERSION: u32 = 1;
-const MAX_BYTES: u32 = 256;
-const OUTPUT: u32 = 1;
+pub const INVENTORY: u32 = 0;
+pub const CLAIM: u32 = 1;
+pub const READ: u32 = 2;
+pub const WRITE: u32 = 3;
+pub const RELEASE: u32 = 4;
+pub const EDGES: u32 = 5;
+pub const I2C_TRANSFER: u32 = 6;
+pub const SPI_TRANSFER: u32 = 7;
+pub const WATCH: u32 = 8;
+pub const VERSION: u32 = 1;
+pub const MAX_BYTES: u32 = 256;
+pub const OUTPUT: u32 = 1;
 
-const GPIO: u8 = 0;
-const I2C: u8 = 1;
-const SPI: u8 = 2;
+pub const GPIO: u8 = 0;
+pub const I2C: u8 = 1;
+pub const SPI: u8 = 2;
 
 /// The open service exposes only its own fields in an RP1 inventory reply.
 #[repr(C)]
@@ -126,3 +128,19 @@ pub fn valid(op: u32, r: &RequestHeader) -> bool {
         }
     }
 }
+
+const _: () = {
+    use core::mem::offset_of;
+    assert!(size_of::<Inventory>() == 20 && align_of::<Inventory>() == 4);
+    assert!(offset_of!(Inventory, reserved) == 0 && offset_of!(Inventory, claimed) == 4);
+    assert!(offset_of!(Inventory, i2c_hz) == 8 && offset_of!(Inventory, spi_mask) == 12);
+    assert!(offset_of!(Inventory, interrupts) == 16);
+    assert!(size_of::<RequestHeader>() == 40 && align_of::<RequestHeader>() == 4);
+    assert!(offset_of!(RequestHeader, version) == 0 && offset_of!(RequestHeader, target) == 4);
+    assert!(offset_of!(RequestHeader, direction) == 8 && offset_of!(RequestHeader, bias) == 12);
+    assert!(offset_of!(RequestHeader, level) == 16 && offset_of!(RequestHeader, mode) == 20);
+    assert!(offset_of!(RequestHeader, hz) == 24 && offset_of!(RequestHeader, write_count) == 28);
+    assert!(
+        offset_of!(RequestHeader, read_count) == 32 && offset_of!(RequestHeader, timeout_ms) == 36
+    );
+};

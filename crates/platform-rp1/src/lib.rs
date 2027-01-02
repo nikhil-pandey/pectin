@@ -30,7 +30,8 @@ mod msi;
 mod service;
 
 #[cfg(target_os = "none")]
-pub use controller::{acknowledge, route};
-pub use firmware::header::uart_pins;
+pub use controller::{acknowledge, prepare, route};
+pub use ffi::{Header, Target};
+pub use firmware::header::{I2C_PINS, SPI_PINS, uart_pins};
 #[cfg(target_os = "none")]
 pub use service::{base, initialize, provider};

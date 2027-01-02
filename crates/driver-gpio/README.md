@@ -9,11 +9,17 @@ The [early console probe](src/console.rs) reads the Apple tree's UART range. It 
 UART with the expected register span and enabled transmitter. It records the mapping and physical address in the
 [native diagnostics state](../../platform/bcm2712/uart_log.hpp) before the first driver can log through it.
 
-The [native driver](../../drivers/gpio/header.cpp) owns client lifetimes, locks and mappings. It lends the claim table
-under the service lock. The [interrupt handler](../../drivers/gpio/edges.hpp) lends one event record under the edge
-lock for [sampling, clearing and counting](src/events.rs). The [register callbacks](../../drivers/gpio/controller.hpp)
-use the mapped Bank 0 windows and the volatile accessors and barriers in
-[MmioRegion](../../kernel/runtime/vma2_kpi.hpp). Single GPIO reads and writes stay in the native driver.
+[Setup](src/setup.rs) checks the retained boot plan, maps Bank 0, reserves pins already in use and configures the
+requested buses. It lends the serial driver its pin and interrupt resources before [publishing services](src/publication.rs).
+Each controller uses a separate class and its own properties. Only firmware declarations produce child services.
+The driver sends no bus probes. A service can open while startup publishes another one, so the provider slots use
+atomic pointers. The controller retains its allocation even after a partial setup failure, as at `7c25e93f`.
+
+The [IOUserClient callbacks](src/client.rs) check the full request and reply sizes, allowed operations and caller
+privilege before copying input. The service lock serializes ownership and close. The [interrupt handler](src/edges.rs)
+holds the edge lock for [sampling, clearing and counting](src/events.rs). A waiter takes the service lock first,
+then the edge lock. It enrolls before releasing either lock and rechecks ownership after every wake. GPIO access
+uses the shared [volatile MMIO operations and ARM barriers](../kernel-iokit/src/mmio.rs).
 
 The [I²C and SPI bus interfaces](src/bus.rs) borrow the mapped DesignWare registers. SPI drives its active-low
 chip select through the RIO set and clear aliases. Each routed bus uses its own pending flag as the XNU wait

@@ -16,7 +16,7 @@ pub mod queue;
 #[cfg(target_os = "none")]
 mod service;
 #[cfg(target_os = "none")]
-pub use service::Header;
+pub use service::publish;
 
 #[cfg(test)]
 mod tests;

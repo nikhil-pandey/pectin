@@ -143,6 +143,13 @@ extern "C" fn pectin_rp1_acquire_base() -> u64 {
 // SAFETY: All native consumers pass the value returned by discovery.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_rp1_prepare(base: u64) -> bool {
+    // SAFETY: Native drivers supply their enumerated RP1 window.
+    unsafe { prepare(base) }
+}
+
+/// # Safety
+/// Pass the firmware-enumerated RP1 BAR1 or zero during driver setup.
+pub unsafe fn prepare(base: u64) -> bool {
     let lock = configuration_lock();
     if base == 0 {
         return false;
@@ -153,7 +160,7 @@ unsafe extern "C" fn pectin_rp1_prepare(base: u64) -> bool {
     let setup = Setup {
         host_base: PCIE2_BASE,
         base,
-        last_source: 45, // header::source(5), checked in header_config.hpp
+        last_source: 45, // source(5), checked in driver-gpio/src/interrupts.rs
         page_mask: 16383,
     };
     let routing = &raw mut ROUTING;

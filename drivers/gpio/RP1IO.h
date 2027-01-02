@@ -37,6 +37,18 @@ typedef struct {
 } RP1Reply;
 
 #ifdef __cplusplus
+static_assert(RP1Inventory == 0 && RP1Claim == 1 && RP1Read == 2 && RP1Write == 3);
+static_assert(RP1Release == 4 && RP1Edges == 5 && RP1I2CTransfer == 6 && RP1SPITransfer == 7 && RP1Watch == 8);
+static_assert(RP1Version == 1 && RP1MaxBytes == 256);
+static_assert(RP1Input == 0 && RP1Output == 1 && RP1NoPull == 0 && RP1PullUp == 1 && RP1PullDown == 2);
+static_assert(alignof(RP1Request) == 4 && offsetof(RP1Request, bytes) == 40);
+static_assert(offsetof(RP1Request, version) == 0 && offsetof(RP1Request, target) == 4);
+static_assert(offsetof(RP1Request, direction) == 8 && offsetof(RP1Request, bias) == 12);
+static_assert(offsetof(RP1Request, level) == 16 && offsetof(RP1Request, mode) == 20);
+static_assert(offsetof(RP1Request, hz) == 24 && offsetof(RP1Request, writeCount) == 28);
+static_assert(offsetof(RP1Request, readCount) == 32 && offsetof(RP1Request, timeoutMs) == 36);
+
+static_assert(RP1Falling == 1 && RP1Rising == 2);
 static_assert(sizeof(RP1Request) == 296 && alignof(RP1Request) == 4);
 static_assert(sizeof(RP1Reply) == 304 && alignof(RP1Reply) == 4);
 static_assert(offsetof(RP1Reply, version) == 0 && offsetof(RP1Reply, reserved) == 4);
