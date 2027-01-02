@@ -17,10 +17,11 @@ assuming that RAM size determines the address or changing Apple's capability tra
 
 IOPCIFamily can assign the BARs in either order. The [Rust bridge](../crates/driver-usb/src/bridge.rs)
 decodes PCI addresses and selects the controller by the assigned BAR’s offset in the window.
-The [native bridge](../drivers/usb/apple_usb_bridge.hpp) owns and initializes two 256-byte PCI configuration
-spaces and a shared write mask. After initialization, each read, write or controller lookup makes one
-[call into Rust](../crates/driver-usb/native/usb.hpp). Rust checks the address and width, assembles reads and
-applies the write mask one byte at a time. See the [bridge ownership rules](../crates/driver-usb/README.md).
+Rust initializes both 256-byte configuration spaces and the shared write mask at compile time.
+The [native callbacks](../crates/driver-usb/native/usb.hpp) pass PCI fields by value. Rust checks the
+address and width and applies the mask one byte at a time. Individual bytes are atomic, but concurrent
+callbacks can interleave during a masked update or a multi-byte transfer.
+See the [bridge ownership rules](../crates/driver-usb/README.md).
 
 The [handoff](../crates/driver-usb/src/handoff.rs) checks xHCI capabilities, applies the device tree’s DWC3
 settings and waits for the controller to halt before issuing a reset. The [driver](../drivers/usb/apple_usb.cpp)
@@ -35,7 +36,10 @@ performs the register accesses and delays. See the
 Pectin adapts [Cam396’s USB bridge for Project Malum](https://github.com/Cam396/ProjectMalum/blob/65bfb7f8b981480df144823606b36a1d17c553d5/docs/APPLE-USB-STACK.md).
 Copyright (c) 2026 cam396. See [Project Malum’s MIT license and scope note](../third_party/licenses/cam396.txt).
 The [Rust translation](../crates/driver-usb/src/bridge.rs) retains the address fields and BAR routing from
-[Pectin’s PCI bridge](../drivers/usb/apple_usb_bridge.hpp) at `0f46335` and the configuration access rules at `fa7c578`.
+[Pectin’s PCI bridge](https://github.com/nikhil-pandey/pectin/blob/d70ea55fd96680104d2bfbef311228091fd5493d/drivers/usb/apple_usb_bridge.hpp).
+The address logic dates to `0f46335` and the access rules to `fa7c578`. Rust now owns the initial contents
+and mask from `d70ea55f`. The [native header](../drivers/usb/apple_usb_bridge.hpp) still shares the window
+offsets between Stage 1 and the driver.
 The [DMA planner](../crates/driver-usb/src/dma.rs) translates the segment, page and capacity decisions from
 [the C++ adapter](../drivers/usb/apple_usb_dma.cpp) at `0fdb947d`. The adapter retains descriptor calls,
 address translation, cache maintenance and barriers.

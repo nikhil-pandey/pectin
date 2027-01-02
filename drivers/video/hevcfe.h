@@ -187,23 +187,4 @@ struct hfe_decoder {            // treat as opaque, sizeof is for the caller
     struct hfe_slice slice, first_slice, next;
     struct hfe_rps first_rps, next_rps;
 };
-
-const char *hfe_status_text(enum hfe_status s);
-enum hfe_status hfe_init(struct hfe_decoder *d, const struct hfe_config *c);
-// Feed one NAL unit without start code or length. iova is the decoder address
-// of its first byte, used for slices only. A slice appends to the FIFO.
-// Any refusal during a picture drops that picture and waits for an IRAP,
-// except E_NO_SLOT, which leaves the decoder unchanged.
-enum hfe_status hfe_nal(struct hfe_decoder *d, const uint8_t *nal, size_t size,
-                        uint64_t iova, struct hfe_fifo *fifo);
-bool hfe_starts_picture(const uint8_t *nal, size_t size);
-// After the last slice of a picture.
-enum hfe_status hfe_finish(struct hfe_decoder *d, struct hfe_fifo *fifo, struct hfe_picture *p);
-// Pictures in output order. The slot stays reserved until hfe_release. The
-// hardware may still be writing it: wait for the job with this serial.
-bool hfe_next_output(struct hfe_decoder *d, struct hfe_output *o);
-enum hfe_status hfe_release(struct hfe_decoder *d, uint32_t slot);
-void hfe_flush(struct hfe_decoder *d);      // end of stream: output everything
-void hfe_resync(struct hfe_decoder *d);     // seek or hardware failure
-const struct hfe_sps *hfe_active_sps(const struct hfe_decoder *d);
 #endif

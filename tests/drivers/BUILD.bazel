@@ -103,7 +103,6 @@ _HEADER_DRIVERS = [
         srcs = [
             "header_tree_test.cpp",
             "//:drivers/usb/dwc3_tree.hpp",
-            "//:drivers/usb/xhci_handoff.hpp",
             "//:drivers/wifi/wifi_board_fdt.hpp",
             "//:platform/bcm2712/console.hpp",
             "//:platform/bcm2712/firmware_tree.hpp",
@@ -112,6 +111,7 @@ _HEADER_DRIVERS = [
             "//:platform/bcm2712/rp1_interrupts.hpp",
             "//:platform/bcm2712/rp1_msi.hpp",
             "//:platform/bcm2712/rp1_targets.hpp",
+            "//crates/driver-usb:native/usb.hpp",
             "//kernel/shim:console.cpp",
         ] + headers,
         copts = [
@@ -129,7 +129,6 @@ _HEADER_DRIVERS = [
         (
             "rust",
             [
-                "//crates/driver-usb:native/usb.hpp",
                 "//crates/platform-firmware:native/tree.hpp",
                 "//crates/platform-rp1:native/firmware.hpp",
                 "//crates/platform-rp1:native/registers.hpp",
@@ -326,36 +325,6 @@ cc_library(
         visibility = ["//crates/kernel-keystore:__pkg__"],
     )
     for implementation in ["cpp", "rust"]
-]
-
-[
-    cc_test(
-        name = "usb_" + suite + "_" + implementation,
-        size = "small",
-        srcs = [
-            "usb_" + suite + "_test.cpp",
-            header,
-        ] + adapters,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/usb",
-        ],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        visibility = ["//crates/driver-usb:__pkg__"],
-        deps = ["//crates/driver-usb"] if implementation == "rust" else [],
-    )
-    for suite, header in [
-        ("controller", "//:drivers/usb/xhci_handoff.hpp"),
-        ("bridge", "//:drivers/usb/apple_usb_bridge.hpp"),
-    ]
-    for implementation, adapters in [
-        ("cpp", []),
-        (
-            "rust",
-            ["//crates/driver-usb:native/usb.hpp"],
-        ),
-    ]
 ]
 
 [
@@ -802,7 +771,6 @@ cc_test(
             "//:drivers/storage/boot_device.cpp",
             "//:drivers/storage/boot_device.hpp",
             "//:drivers/usb/dwc3_tree.hpp",
-            "//:drivers/usb/xhci_handoff.hpp",
             "//:drivers/wifi/wifi_board_fdt.hpp",
             "//:platform/bcm2712/console.hpp",
             "//:platform/bcm2712/cooling.hpp",
@@ -814,6 +782,7 @@ cc_test(
             "//:platform/bcm2712/rp1_msi.hpp",
             "//:platform/bcm2712/rp1_targets.hpp",
             "//crates/driver-power:native/led_policy.hpp",
+            "//crates/driver-usb:native/usb.hpp",
             "//crates/platform-firmware:native/tree.hpp",
             "//drivers/video:hevc_probe.hpp",
         ] + _KPI_HEADERS + headers,
@@ -840,7 +809,6 @@ cc_test(
                 "//crates/driver-sensors:native/cooling_policy.hpp",
                 "//crates/driver-storage:native/boot.hpp",
                 "//crates/driver-storage:native/storage.hpp",
-                "//crates/driver-usb:native/usb.hpp",
                 "//crates/driver-wifi:native/board.hpp",
                 "//crates/platform-rp1:native/firmware.hpp",
                 "//crates/platform-rp1:native/registers.hpp",

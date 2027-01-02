@@ -9,9 +9,11 @@ cc_library(
         "llvm-c/BitReader.h",
         "llvm-c/Core.h",
         "metadata.h",
+        "//graphics/compiler:air_stitch.h",
     ],
     copts = ["-UNDEBUG"],
     includes = ["."],
+    visibility = ["//crates/graphics-air:__pkg__"],
 )
 
 cc_test(
@@ -27,18 +29,5 @@ cc_test(
         ":metadata",
         "//crates/graphics-air:reflect_test",
         "//graphics/compiler:reflect_reference",
-    ],
-)
-
-cc_test(
-    name = "stitch_parity",
-    size = "small",
-    srcs = ["stitch_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/graphics-air:__pkg__"],
-    deps = [
-        ":metadata",
-        "//crates/graphics-air:reflect_test",
-        "//graphics/compiler:stitch_reference",
     ],
 )

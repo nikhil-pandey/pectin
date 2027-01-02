@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | Pending |
 
-The [xHCI probe](../../../drivers/usb/xhci_handoff.hpp) accepts a capability length from `0x20` through
+The [xHCI probe](../../../crates/driver-usb/src/handoff.rs) accepts a capability length from `0x20` through
 `0x80`. The controller uses that length as the byte offset of `USBCMD`, with `USBSTS` four bytes later.
 Both registers require aligned 32-bit accesses through [MmioRegion](../../../kernel/runtime/vma2_kpi.hpp).
 The original [bring_up](../../../drivers/usb/apple_usb.cpp) passed the offset to the handoff without
@@ -42,6 +42,10 @@ before calling `pectin_usb_prepare_handoff`. The
 The [controller](../../../tests/drivers/usb_controller_test.cpp) and [bridge](../../../tests/drivers/usb_bridge_test.cpp)
 workloads passed for both implementations in optimized and native sanitizer builds. The controller workload
 checks all 256 lengths at probe time. Only the temporary mock exercised `bring_up` directly.
+
+The [controller](../../../crates/driver-usb/src/handoff/tests.rs) and
+[bridge](../../../crates/driver-usb/src/bridge/tests.rs) workloads now run directly against Rust.
+The earlier pass above predates this source move.
 
 ## Next check
 

@@ -2,6 +2,11 @@ load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
+exports_files(
+    ["src/decoder_test/samples.rs"],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
+)
+
 BITSTREAM_SRCS = [
     "src/decoder.rs",
     "src/emit.rs",
@@ -31,10 +36,7 @@ rust_library(
         ],
         "//conditions:default": [],
     }),
-    visibility = [
-        "//crates/hevc-decoder:__pkg__",
-        "//crates/hevc-videotoolbox:__pkg__",
-    ],
+    visibility = ["//crates/hevc-videotoolbox:__pkg__"],
 )
 
 # Use the test harness's panic strategy in the direct VideoToolbox workload.
@@ -56,40 +58,74 @@ rust_binary(
     edition = "2024",
 )
 
+# The Makefile checks the native-endian CABAC stream against its pinned digest.
+rust_binary(
+    name = "contexts",
+    testonly = True,
+    srcs = ["src/contexts.rs"],
+    crate_root = "src/contexts.rs",
+    edition = "2024",
+    rustc_flags = select({
+        ":metal": ["-Cpanic=abort"],
+        "//conditions:default": [],
+    }),
+    deps = [":hevc-bitstream"],
+)
+
+rust_test(
+    name = "contexts_test",
+    size = "small",
+    srcs = [
+        "src/contexts.rs",
+        "src/decoder_test/contexts.rs",
+    ],
+    compile_data = ["//media/hevc/lib:cabac.h"],
+    crate_root = "src/contexts.rs",
+    edition = "2024",
+    deps = [":for_tests"],
+)
+
 rust_test(
     name = "unit",
     size = "small",
     srcs = BITSTREAM_SRCS + [
         "src/commands.rs",
+        "src/decoder_test.rs",
+        "src/decoder_test/contexts.rs",
+        "src/decoder_test/fifo.rs",
+        "src/decoder_test/samples.rs",
         "src/pace/tests.rs",
     ],
-    compile_data = ["//media/hevc/lib:cabac.h"],
+    compile_data = [
+        "//media/hevc/lib:cabac.h",
+        "//media/hevc/lib:hevcfe.h",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    visibility = ["//crates/hevc-decoder:__pkg__"],
     deps = [
         "//crates/hevc-layout:for_tests",
         "//crates/hevc-registers:for_tests",
+        "//tests/hevc:decoder_layout",
     ],
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":for_tests", ":generate-contexts", ":hevc-bitstream", ":unit"],
+    targets = [":contexts", ":contexts_test", ":for_tests", ":generate-contexts", ":hevc-bitstream", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":generate-contexts", ":unit"],
+    targets = [":contexts_test", ":generate-contexts", ":unit"],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":contexts_test",
         ":rustfmt",
         ":unit",
         "//crates/hevc-registers:tests",
     ],
-    visibility = ["//crates/hevc-decoder:__pkg__"],
 )

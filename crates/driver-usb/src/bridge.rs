@@ -1,5 +1,6 @@
 //! PCI address decoding and BAR routing from drivers/usb/apple_usb_bridge.hpp at 0f46335.
 //! Function selection and configuration accesses from the same header at fa7c578.
+//! Initial PCI configuration and write mask from the same header at d70ea55f.
 //! Adapted from Cam396/ProjectMalum (MIT), copyright (c) 2026 cam396.
 //! See docs/apple-usb.md and third_party/licenses/cam396.txt.
 #![forbid(unsafe_code)]
@@ -8,6 +9,37 @@ use core::sync::atomic::{AtomicU8, Ordering::Relaxed};
 
 const FUNCTIONS: usize = 2;
 const CONFIG_SIZE: usize = 256;
+
+const fn config() -> [AtomicU8; CONFIG_SIZE] {
+    let mut bytes = [const { AtomicU8::new(0) }; CONFIG_SIZE];
+    // Raspberry Pi vendor 0x1de4 and RP1 device 0x0001, also the subsystem IDs.
+    bytes[0] = AtomicU8::new(0xe4);
+    bytes[1] = AtomicU8::new(0x1d);
+    bytes[2] = AtomicU8::new(1);
+    bytes[0x09] = AtomicU8::new(0x30); // xHCI
+    bytes[0x0a] = AtomicU8::new(0x03); // USB
+    bytes[0x0b] = AtomicU8::new(0x0c); // Serial bus
+    bytes[0x2c] = AtomicU8::new(0xe4);
+    bytes[0x2d] = AtomicU8::new(0x1d);
+    bytes[0x2e] = AtomicU8::new(1);
+    bytes[0x3d] = AtomicU8::new(1); // INTA
+    bytes[0x60] = AtomicU8::new(0x30); // SBRN, USB 3.0
+    bytes[0x61] = AtomicU8::new(0x20); // FLADJ default
+    bytes
+}
+
+static WRITE_MASK: [u8; CONFIG_SIZE] = {
+    let mut mask = [0; CONFIG_SIZE];
+    mask[0x04] = 0x46; // Memory space, bus master and parity error response
+    mask[0x05] = 0x05; // SERR and INTx disable
+    mask[0x0c] = 0xff;
+    mask[0x0d] = 0xff;
+    mask[0x12] = 0xf0; // BAR0, 32-bit non-prefetchable memory, 1 MiB
+    mask[0x13] = 0xff;
+    mask[0x3c] = 0xff;
+    mask[0x61] = 0x3f;
+    mask
+};
 
 struct Address {
     bus: u32,
@@ -38,15 +70,17 @@ impl Address {
     }
 }
 
-// C++ initializes and owns the two functions. PCI callbacks share them, so
-// each operation accesses only the selected bytes, without an exclusive borrow.
+// The two functions are initialized at build time and shared by PCI callbacks.
 // Relaxed byte operations do not make a multi-byte transfer or update atomic.
-#[repr(C)]
 pub struct Bridge {
     functions: [[AtomicU8; CONFIG_SIZE]; FUNCTIONS],
 }
 
-const _: () = assert!(core::mem::offset_of!(Bridge, functions) == 0);
+const _: () = {
+    assert!(FUNCTIONS == 2 && CONFIG_SIZE == 256);
+    assert!(core::mem::size_of::<Bridge>() == 512 && core::mem::align_of::<Bridge>() == 1);
+    assert!(core::mem::offset_of!(Bridge, functions) == 0);
+};
 
 fn read_bytes(bytes: &[AtomicU8]) -> u32 {
     let mut value = 0;
@@ -57,6 +91,12 @@ fn read_bytes(bytes: &[AtomicU8]) -> u32 {
 }
 
 impl Bridge {
+    pub const fn new() -> Self {
+        Self {
+            functions: [const { config() }; FUNCTIONS],
+        }
+    }
+
     fn function_at(&self, address: &Address) -> Option<&[AtomicU8; CONFIG_SIZE]> {
         if address.bus != 0 || address.function != 0 {
             return None;
@@ -77,13 +117,13 @@ impl Bridge {
         read_bytes(address.bytes(function, width))
     }
 
-    pub fn write(&self, mask: &[u8; CONFIG_SIZE], space: u32, offset: u32, width: u32, value: u32) {
+    pub fn write(&self, space: u32, offset: u32, width: u32, value: u32) {
         let address = decode(space, offset);
         let Some(function) = self.function_at(&address) else {
             return;
         };
         let bytes = address.bytes(function, width);
-        let masks = address.bytes(mask, width);
+        let masks = address.bytes(&WRITE_MASK, width);
         for (index, (byte, &mask)) in bytes.iter().zip(masks).enumerate() {
             let incoming = (value >> (8 * index)) as u8;
             let current = byte.load(Relaxed);

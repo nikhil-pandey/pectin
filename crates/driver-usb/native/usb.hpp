@@ -4,19 +4,13 @@
 
 namespace pectin::apple_usb {
 
-struct Bridge;
-struct ConfigSpace;
-
-// apple_usb_bridge.hpp initializes both functions before publishing the bridge.
-// All subsequent configuration byte accesses use the Rust bridge, including BAR reads.
-// Rust shares the caller-owned storage only until return. The write mask is immutable.
+// Rust owns the statically initialized bridge and its immutable write mask.
 // Adapted from apple_usb_bridge.hpp, copyright (c) 2026 cam396 (MIT).
 // See docs/apple-usb.md and third_party/licenses/cam396.txt.
-extern "C" uint32_t pectin_usb_config_read(const Bridge *, uint32_t space, uint32_t offset, uint32_t width) noexcept;
-extern "C" void pectin_usb_config_write(Bridge *, const ConfigSpace *mask, uint32_t space, uint32_t offset,
-                                        uint32_t width, uint32_t value) noexcept;
-extern "C" int32_t pectin_usb_controller(const Bridge *, uint32_t device) noexcept;
-extern "C" int32_t pectin_usb_controller_for_space(const Bridge *, uint32_t space) noexcept;
+extern "C" uint32_t pectin_usb_config_read(uint32_t space, uint32_t offset, uint32_t width) noexcept;
+extern "C" void pectin_usb_config_write(uint32_t space, uint32_t offset, uint32_t width, uint32_t value) noexcept;
+extern "C" int32_t pectin_usb_controller(uint32_t device) noexcept;
+extern "C" int32_t pectin_usb_controller_for_space(uint32_t space) noexcept;
 
 // DMA arithmetic from apple_usb_dma.cpp, copyright (c) 2026 cam396 (MIT).
 // See docs/apple-usb.md and third_party/licenses/cam396.txt.

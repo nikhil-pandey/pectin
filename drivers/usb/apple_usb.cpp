@@ -1,7 +1,7 @@
 /* Adapted from Cam396/ProjectMalum (MIT), copyright (c) 2026 cam396.
  * See docs/apple-usb.md and third_party/licenses/cam396.txt. */
 #include "apple_usb_bridge.hpp"
-#include "xhci_handoff.hpp"
+#include "../../crates/driver-usb/native/usb.hpp"
 #include "platform.hpp"
 #include "rp1_endpoint.hpp"
 #include "rp1_msi.hpp"
@@ -9,8 +9,6 @@
 
 namespace pectin::apple_usb {
 namespace {
-
-constinit Bridge bridge;
 
 struct ControllerInfo {
     uint64_t offset;
@@ -92,29 +90,29 @@ const uint32_t pectin_apple_usb_msi_frame[1024] = {0u, 0u, kMsiTyper};
 
 // Narrow PCI configuration reads return zero-extended values.
 extern "C" uint32_t pectin_apple_usb_cfg_read32(void *, uint32_t space, uint32_t offset) {
-    return bridge.read(space, offset & 0xFCu, 4u);
+    return pectin_usb_config_read(space, offset & 0xFCu, 4u);
 }
 extern "C" uint32_t pectin_apple_usb_cfg_read16(void *, uint32_t space, uint32_t offset) {
-    return bridge.read(space, offset & 0xFEu, 2u);
+    return pectin_usb_config_read(space, offset & 0xFEu, 2u);
 }
 extern "C" uint32_t pectin_apple_usb_cfg_read8(void *, uint32_t space, uint32_t offset) {
-    return bridge.read(space, offset & 0xFFu, 1u);
+    return pectin_usb_config_read(space, offset & 0xFFu, 1u);
 }
 extern "C" void pectin_apple_usb_cfg_write32(void *, uint32_t space, uint32_t offset, uint32_t v) {
-    bridge.write(space, offset & 0xFCu, 4u, v);
+    pectin_usb_config_write(space, offset & 0xFCu, 4u, v);
 }
 extern "C" void pectin_apple_usb_cfg_write16(void *, uint32_t space, uint32_t offset, uint32_t v) {
-    bridge.write(space, offset & 0xFEu, 2u, v & 0xFFFFu);
+    pectin_usb_config_write(space, offset & 0xFEu, 2u, v & 0xFFFFu);
 }
 extern "C" void pectin_apple_usb_cfg_write8(void *, uint32_t space, uint32_t offset, uint32_t v) {
-    bridge.write(space, offset & 0xFFu, 1u, v & 0xFFu);
+    pectin_usb_config_write(space, offset & 0xFFu, 1u, v & 0xFFu);
 }
 
 /* IOPCIBridge::resolveLegacyInterrupts calls resolvePCIInterrupt(provider, deviceNum, pin, &irq). */
 extern "C" IOReturn pectin_apple_usb_resolve_irq(void *, void *, uint32_t device, uint32_t pin,
                                                  uint32_t *irq) {
     if (!irq) return kIOReturnBadArgument;
-    const int c = pin == 0u ? bridge.controller(device) : -1;
+    const int c = pin == 0u ? pectin_usb_controller(device) : -1;
     if (c < 0) return kIOReturnUnsupported;
     *irq = kControllers[c].intid();
     return kIOReturnSuccess;
@@ -127,7 +125,7 @@ extern "C" bool pectin_apple_usb_prestart(void *self, void *provider) {
     constexpr unsigned spaceOffset = 168;
     const auto space =
         *reinterpret_cast<const volatile uint32_t *>(static_cast<const uint8_t *>(provider) + spaceOffset);
-    const int c = bridge.controller_for_space(space);
+    const int c = pectin_usb_controller_for_space(space);
     if (c < 0) return false;
     unsigned expected = idle;
     if (__atomic_compare_exchange_n(&init_state, &expected, starting, false, __ATOMIC_ACQ_REL,

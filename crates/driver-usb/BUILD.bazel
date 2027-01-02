@@ -21,19 +21,23 @@ rust_static_library(
 
 rust_test(
     name = "unit",
-    srcs = USB_SRCS + ["src/bridge/tests.rs"],
+    size = "small",
+    srcs = USB_SRCS + [
+        "src/bridge/tests.rs",
+        "src/handoff/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-usb"],
+    targets = [":driver-usb", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-usb"],
+    targets = [":driver-usb", ":unit"],
 )
 
 test_suite(
@@ -42,9 +46,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:usb_bridge_cpp",
-        "//tests/drivers:usb_bridge_rust",
-        "//tests/drivers:usb_controller_cpp",
-        "//tests/drivers:usb_controller_rust",
     ],
 )

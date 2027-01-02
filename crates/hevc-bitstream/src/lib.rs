@@ -6,8 +6,13 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 #[cfg(test)]
+extern crate std;
+
+#[cfg(test)]
 mod commands;
 mod decoder;
+#[cfg(test)]
+mod decoder_test;
 mod emit;
 mod pace;
 mod params;

@@ -9,6 +9,10 @@ publish.workspace = true
 name = "generate-contexts"
 path = "src/generate_contexts.rs"
 
+[[bin]]
+name = "contexts"
+path = "src/contexts.rs"
+
 [dev-dependencies]
 pectin-hevc-layout = { path = "../hevc-layout" }
 pectin-hevc-registers = { path = "../hevc-registers" }

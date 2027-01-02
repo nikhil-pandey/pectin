@@ -1,4 +1,4 @@
-//! Link reflection in isolation so the parity test needs no Mesa symbols.
+//! Link the reflection comparison and stitching workload without Mesa.
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]

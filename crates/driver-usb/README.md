@@ -6,15 +6,14 @@ The [handoff code](src/handoff.rs) probes xHCI capabilities, configures DWC3 and
 
 ## Configuration ownership
 
-C++ initializes the [bridge](../../drivers/usb/apple_usb_bridge.hpp) before any PCI callback runs. Its two
-256-byte functions stay in native memory. Each [Rust call](src/ffi.rs) shares the initialized bridge for the
-duration of the call. Writes also borrow the separate, immutable 256-byte mask.
+Rust initializes the [bridge](src/bridge.rs) and its immutable 256-byte write mask at compile time. The native
+callbacks pass PCI fields by value. The [driver](src/ffi.rs) shares the two 256-byte functions across reads,
+writes, interrupt routing and startup. It visits bytes in increasing address order using relaxed `AtomicU8` loads
+and stores. A masked update or multi-byte transfer can still interleave with another callback.
 
-All production accesses to these bytes after initialization go through Rust, including the BAR reads for interrupt
-routing and startup. Keep plain C++ accesses confined to initialization and the separately built reference.
-Shared callbacks use relaxed `AtomicU8` loads and stores so they can operate on the same storage without an
-exclusive Rust borrow. A write reads the mask and current byte, stores the result, then advances to the next
-address. A masked update or multi-byte transfer can still interleave with another callback.
+The [shared window constants](../../drivers/usb/apple_usb_bridge.hpp) still serve both Stage 1 and the driver.
+See `drivers/usb/apple_usb_bridge.hpp` at `d70ea55f` for the previous configuration and mask initializers,
+adapted from Cam396's Project Malum under the [MIT license](../../third_party/licenses/cam396.txt).
 
 ## DMA ranges
 
@@ -31,7 +30,8 @@ attribute change.
 
 ## Verification
 
-Run `bazelisk test //crates/driver-usb:tests` for the [direct Rust bridge checks](src/bridge/tests.rs),
-the [PCI](../../tests/drivers/usb_bridge_test.cpp) and [controller](../../tests/drivers/usb_controller_test.cpp)
-workloads against both implementations, Clippy and formatting. See [USB startup and credits](../../docs/apple-usb.md)
-and the [Pi verification plan](../../docs/rust-migration.md#phase-15-usb-ethernet-and-bluetooth).
+Run `bazelisk test //crates/driver-usb:tests` for the [PCI bridge](src/bridge/tests.rs) and
+[controller](src/handoff/tests.rs) cases, Clippy and formatting. The controller fixture checks native register
+offsets against a 64 KiB map and drives the halt, reset and timeout sequences through the Rust register trait.
+See [USB startup and credits](../../docs/apple-usb.md) and the
+[Pi verification plan](../../docs/rust-migration.md#phase-15-usb-ethernet-and-bluetooth).

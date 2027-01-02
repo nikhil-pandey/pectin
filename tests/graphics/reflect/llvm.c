@@ -1,7 +1,34 @@
 #include "metadata.h"
+#include "graphics/compiler/air_stitch.h"
 
 #include <assert.h>
 #include <string.h>
+
+/* The Rust stitching workload supplies the same metadata as the C tree test. */
+#define OFFSET(T, field, pos) _Static_assert(offsetof(struct T, field) == pos, #T "." #field)
+_Static_assert(STRING == 0 && INTEGER == 1 && NODE == 2 && FUNCTION == 3, "metadata tags");
+_Static_assert(sizeof(struct LLVMOpaqueValue) == 40 && _Alignof(struct LLVMOpaqueValue) == 8, "value");
+OFFSET(LLVMOpaqueValue, kind, 0);
+OFFSET(LLVMOpaqueValue, name, 8);
+OFFSET(LLVMOpaqueValue, number, 16);
+OFFSET(LLVMOpaqueValue, operands, 24);
+OFFSET(LLVMOpaqueValue, count, 32);
+_Static_assert(sizeof(struct LLVMOpaqueModule) == 48 && _Alignof(struct LLVMOpaqueModule) == 8, "module");
+OFFSET(LLVMOpaqueModule, visible, 24);
+OFFSET(LLVMOpaqueModule, constants, 32);
+OFFSET(LLVMOpaqueModule, live, 40);
+
+_Static_assert(sizeof(struct mf_air_fc_decl) == 80 && _Alignof(struct mf_air_fc_decl) == 4, "mf_air_fc_decl");
+OFFSET(mf_air_fc_decl, index, 64);
+OFFSET(mf_air_fc_decl, data_type, 68);
+OFFSET(mf_air_fc_decl, size, 72);
+OFFSET(mf_air_fc_decl, required, 76);
+_Static_assert(sizeof(struct mf_air_fc_value) == 32 && _Alignof(struct mf_air_fc_value) == 8, "mf_air_fc_value");
+OFFSET(mf_air_fc_value, index, 8);
+OFFSET(mf_air_fc_value, data_type, 12);
+OFFSET(mf_air_fc_value, size, 16);
+OFFSET(mf_air_fc_value, bytes, 24);
+#undef OFFSET
 
 struct LLVMOpaqueModule module;
 static struct LLVMOpaqueContext { int live; } context;
@@ -35,9 +62,7 @@ void LLVMDisposeModule(LLVMModuleRef m) {
 }
 
 void LLVMDisposeMemoryBuffer(LLVMMemoryBufferRef input) {
-    // The C stitcher releases the copied input immediately after parsing.
-    assert(input == &buffer && buffer.live);
-    assert(!module.live || module.eager_parse);
+    assert(input == &buffer && buffer.live && !module.live);
     buffer.live = 0;
 }
 

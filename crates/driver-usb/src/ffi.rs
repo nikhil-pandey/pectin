@@ -22,7 +22,6 @@ const _: () = {
     assert!(size_of::<Callbacks>() == 32 && align_of::<Callbacks>() == 8);
     assert!(offset_of!(Callbacks, context) == 0 && offset_of!(Callbacks, read) == 8);
     assert!(offset_of!(Callbacks, write) == 16 && offset_of!(Callbacks, operational) == 24);
-    assert!(size_of::<Bridge>() == 512 && align_of::<Bridge>() == 1);
     assert!(size_of::<Transfer>() == 16 && align_of::<Transfer>() == 8);
     assert!(offset_of!(Transfer, offset) == 0 && offset_of!(Transfer, remaining) == 8);
     assert!(size_of::<Pages>() == 12 && align_of::<Pages>() == 4);
@@ -75,44 +74,31 @@ impl Registers for Callbacks {
     }
 }
 
-// apple_usb_bridge.hpp owns a live, initialized Bridge. After construction,
-// production callers access its bytes only through these synchronous calls.
-// AtomicU8 has the size, alignment and valid bit patterns of uint8_t.
+// Both PCI functions are present before the first native callback.
+static BRIDGE: Bridge = Bridge::new();
 
-// SAFETY: The native bridge matches the checked layout and is shared only for this call.
+// SAFETY: All arguments are scalars. PCI callbacks share the static atomic bytes.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_usb_config_read(
-    bridge: &Bridge,
-    space: u32,
-    offset: u32,
-    width: u32,
-) -> u32 {
-    bridge.read(space, offset, width)
+pub extern "C" fn pectin_usb_config_read(space: u32, offset: u32, width: u32) -> u32 {
+    BRIDGE.read(space, offset, width)
 }
 
-// SAFETY: The separate, immutable kWriteMask covers all 256 configuration bytes.
+// SAFETY: The caller passes only scalar fields. The bridge owns the immutable write mask.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_usb_config_write(
-    bridge: &Bridge,
-    mask: &[u8; 256],
-    space: u32,
-    offset: u32,
-    width: u32,
-    value: u32,
-) {
-    bridge.write(mask, space, offset, width, value);
+pub extern "C" fn pectin_usb_config_write(space: u32, offset: u32, width: u32, value: u32) {
+    BRIDGE.write(space, offset, width, value);
 }
 
-// SAFETY: The native bridge is shared for this call. The device number is passed by value.
+// SAFETY: The device number is passed by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_usb_controller(bridge: &Bridge, device: u32) -> i32 {
-    bridge.controller(device)
+pub extern "C" fn pectin_usb_controller(device: u32) -> i32 {
+    BRIDGE.controller(device)
 }
 
-// SAFETY: The native bridge is shared for this call. Prestart supplies PCI space by value.
+// SAFETY: Prestart supplies PCI space by value.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_usb_controller_for_space(bridge: &Bridge, space: u32) -> i32 {
-    bridge.controller_for_space(space)
+pub extern "C" fn pectin_usb_controller_for_space(space: u32) -> i32 {
+    BRIDGE.controller_for_space(space)
 }
 
 // SAFETY: usb.hpp supplies the capability fields by value.

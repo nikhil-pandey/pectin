@@ -14,7 +14,6 @@ use core::mem::MaybeUninit;
 use core::ptr::{NonNull, null_mut};
 use core::sync::atomic::{AtomicPtr, Ordering};
 use pectin_hevc_bitstream::Fifo;
-use std::format;
 use std::sync::{LazyLock, Mutex};
 use std::vec;
 use std::vec::Vec;
@@ -35,16 +34,9 @@ struct Trace {
 static TRACE: LazyLock<Mutex<Trace>> = LazyLock::new(Mutex::default);
 static NESTED: AtomicPtr<Engine> = AtomicPtr::new(null_mut());
 
-// Use the same synthetic bytes as the standalone decoder comparison.
-fn sample(name: &str) -> Vec<u8> {
-    let arrays = include_str!("../../../../tests/hevc/decoder_samples.h");
-    let (_, rest) = arrays.split_once(&format!(" {name}[] = {{")).unwrap();
-    let (bytes, _) = rest.split_once('}').unwrap();
-    bytes
-        .split(',')
-        .map(|hex| u8::from_str_radix(hex.trim().strip_prefix("0x").unwrap(), 16).unwrap())
-        .collect()
-}
+#[path = "../../../hevc-bitstream/src/decoder_test/samples.rs"]
+mod samples;
+use samples::sample;
 
 fn header(sps: &str) -> Vec<u8> {
     let mut data = vec![0; 23];
@@ -165,7 +157,7 @@ unsafe fn send(engine: NonNull<Engine>, token: usize, name: &str, flags: u32) {
 }
 
 // Independently assemble hevc_uapi.h wire bytes from the standalone decoder.
-// decoder_parity checks its pictures, output queue and FIFO against the C parser.
+// The decoder workload checks those fields against the synthetic headers and expected writes.
 fn commands() -> (Vec<u8>, u32) {
     let mut bytes = Vec::new();
     // The failed setup maps two buffers before handle 3 forces a rollback.
@@ -177,7 +169,7 @@ fn commands() -> (Vec<u8>, u32) {
         (2, 10, "sps10", ["idr", "pframe", "idr", "pframe"]),
     ] {
         for name in ["vps", sps, "pps"] {
-            assert!(decoder.nal(&sample(name), 0, None).is_ok());
+            assert!(decoder.nal(sample(name), 0, None).is_ok());
         }
         let frames = u32::from(decoder.sps[0].max_dpb) + 3;
         decoder.config.slots = frames;
@@ -206,7 +198,7 @@ fn commands() -> (Vec<u8>, u32) {
                 entries: &mut entries,
                 count: &mut count,
             };
-            assert!(decoder.nal(&nal, 0x10000, Some(&mut fifo)).is_ok());
+            assert!(decoder.nal(nal, 0x10000, Some(&mut fifo)).is_ok());
             let Ok(picture) = decoder.finish(&mut fifo) else {
                 panic!("failed to finish {name}")
             };

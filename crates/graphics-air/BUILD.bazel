@@ -13,6 +13,11 @@ config_setting(
     values = {"compilation_mode": "opt"},
 )
 
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
 REFLECT_SRCS = [
     "src/llvm.rs",
     "src/metadata.rs",
@@ -154,6 +159,25 @@ rust_static_library(
     visibility = ["//tests/graphics/reflect:__pkg__"],
 )
 
+rust_test(
+    name = "stitch_test",
+    size = "small",
+    srcs = REFLECT_SRCS + [
+        "src/reflect_test.rs",
+        "src/stitch/ffi/tests.rs",
+        "src/stitch/ffi/tests/metadata.rs",
+        "src/stitch/ffi/tests/reply.rs",
+    ],
+    crate_root = "src/reflect_test.rs",
+    edition = "2024",
+    # Use the native driver's sanitizer runtimes for the LLVM fixture.
+    rustc_flags = select({
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = ["//tests/graphics/reflect:metadata"],
+)
+
 rust_static_library(
     name = "bc_test",
     testonly = True,
@@ -183,12 +207,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison", ":stitch_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":stitch_test"],
 )
 
 test_suite(
@@ -196,9 +220,9 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":stitch_test",
         ":zstd_unit",
         "//tests/graphics/bc:bc_parity",
         "//tests/graphics/reflect:reflect_parity",
-        "//tests/graphics/reflect:stitch_parity",
     ],
 )

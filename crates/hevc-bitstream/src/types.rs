@@ -76,6 +76,7 @@ pub struct Scaling {
 }
 
 #[derive(Clone, Copy, Default, Eq, PartialEq)]
+#[cfg_attr(test, derive(Debug))]
 #[repr(C)]
 pub struct Vui {
     pub sar_width: u16,
@@ -256,6 +257,7 @@ pub struct Slice {
 }
 
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, Eq, PartialEq))]
 #[repr(C)]
 pub struct Frame {
     pub used: u8,
@@ -269,6 +271,7 @@ pub struct Frame {
 }
 
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, Eq, PartialEq))]
 #[repr(C)]
 pub struct Picture {
     pub serial: u64,
@@ -294,6 +297,7 @@ pub struct Picture {
 }
 
 #[derive(Clone, Copy, Default)]
+#[cfg_attr(test, derive(Debug, Eq, PartialEq))]
 #[repr(C)]
 pub struct Output {
     pub serial: u64,

@@ -76,12 +76,22 @@ Use the compiler comparison archive for a device built with `PECTIN_METAL_RENDER
 builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
 uses `pectin_air_metal_reflect` and calls the Rust parser and destructor directly.
 
+The [stitching workload](src/stitch/ffi/tests.rs) supplies [synthetic metadata](src/stitch/ffi/tests/metadata.rs)
+to the same [LLVM fixture](../../tests/graphics/reflect/llvm.c) as the reflection tree comparison.
+It checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
+including the 64-member structure and final padding. The function-constant cases verify the records and
+diagnostics left after a failed lookup, including earlier writes and untouched bytes. The standalone
+[Apple comparison](../../tests/graphics/test_air_stitch.c) still reads the
+[compiler captures](../../tests/graphics/air_stitch/stitch_oracle.m). It ignores only uninitialized tail
+padding in Apple's output and separately checks the sorted function-constant dictionary.
+
 ## Checking changes
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
 compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
-needs private lowering helpers. The standalone library exports the function-constant inspection API.
+needs private lowering helpers. The standalone library exports the declaration reader and type-size lookup
+for the Apple comparison. The production renderer exposes stitching reflection and constant resolution.
 The compiler's sampling and texel fixtures use `:renderer_comparison` to call the C block-decoder entry.
 Production code calls the Rust block decoder directly.
 

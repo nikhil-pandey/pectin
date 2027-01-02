@@ -1,6 +1,9 @@
 //! Probe and bounded controller handoff from drivers/usb/xhci_handoff.hpp at 0f46335.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy)]
 pub enum Register {
     CapLength,

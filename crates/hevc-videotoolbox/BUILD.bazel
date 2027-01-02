@@ -85,7 +85,7 @@ rust_static_library(
     # also exercise the decoder and layout code on Intel.
     deps = select({
         "@platforms//cpu:aarch64": [
-            "//crates/hevc-decoder:decoder",
+            "//crates/hevc-bitstream",
             "//crates/hevc-layout",
         ],
         "//conditions:default": [],
@@ -122,8 +122,8 @@ rust_test(
         "src/engine/tests/iokit.rs",
         "src/engine_client.rs",
         "src/ffi/tests.rs",
+        "//crates/hevc-bitstream:src/decoder_test/samples.rs",
     ],
-    compile_data = ["//tests/hevc:decoder_samples.h"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [

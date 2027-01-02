@@ -1,4 +1,4 @@
-// Verify the native side of the decoder layouts in crates/hevc-decoder/src/types.rs.
+// Verify the native side of the decoder layouts in crates/hevc-bitstream/src/types.rs.
 #include "../../media/hevc/lib/hevcfe.h"
 
 #define LAYOUT(name, bytes, alignment) \

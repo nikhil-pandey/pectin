@@ -84,6 +84,7 @@ impl Drop for Blob {
 
 #[cfg(not(feature = "hosted"))]
 #[repr(C)]
+#[cfg_attr(test, derive(Clone, Copy, Debug, Eq, PartialEq))]
 struct RawDeclaration {
     name: [u8; NAME_MAX],
     index: u32,
@@ -149,6 +150,21 @@ unsafe extern "C" fn mf_air_stitching_reflection(
     err: *mut c_char,
     err_size: usize,
 ) -> c_int {
+    // SAFETY: The caller supplies the buffers and lifetimes described above.
+    unsafe { stitch(bitcode, size, function, out, out_size, err, err_size) }
+}
+
+/// # Safety
+/// The input and output regions must satisfy the `mf_air_stitching_reflection` contract above.
+unsafe fn stitch(
+    bitcode: *const c_void,
+    size: usize,
+    function: *const c_char,
+    out: *mut *mut c_void,
+    out_size: *mut usize,
+    err: *mut c_char,
+    err_size: usize,
+) -> c_int {
     if out.is_null() || out_size.is_null() {
         return -1;
     }
@@ -183,26 +199,6 @@ unsafe extern "C" fn mf_air_stitching_reflection(
     }
 }
 
-/// # Safety
-/// A non-null name is a borrowed NUL-terminated string. A non-null size
-/// is a separate aligned, writable unsigned integer.
-// SAFETY: air_stitch.h declares the same nullable inputs and unsigned result.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_fc_type(type_name: *const c_char, size: *mut u32) -> u32 {
-    let (dt, bytes) = if type_name.is_null() {
-        (0, 0)
-    } else {
-        // SAFETY: The C string remains readable for this call.
-        constants::constant_type(unsafe { CStr::from_ptr(type_name) }.to_bytes())
-    };
-    if !size.is_null() {
-        // SAFETY: The caller supplies this separate writable output word.
-        unsafe { size.write(bytes) };
-    }
-    dt
-}
-
 // SAFETY: air_stitch.h uses unsigned for both the type and its byte count.
 #[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
@@ -218,6 +214,21 @@ extern "C" fn mf_air_fc_dt_size(data_type: u32) -> u32 {
 #[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_function_constant_decls(
+    bitcode: *const c_void,
+    size: usize,
+    out: *mut RawDeclaration,
+    max: c_int,
+    err: *mut c_char,
+    err_size: usize,
+) -> c_int {
+    // SAFETY: The caller supplies the buffers and lifetimes described above.
+    unsafe { read_declarations(bitcode, size, out, max, err, err_size) }
+}
+
+/// # Safety
+/// The input and output regions must satisfy the `mf_air_function_constant_decls` contract above.
+#[cfg(not(feature = "hosted"))]
+unsafe fn read_declarations(
     bitcode: *const c_void,
     size: usize,
     out: *mut RawDeclaration,
@@ -266,6 +277,21 @@ unsafe extern "C" fn mf_air_function_constant_decls(
 unsafe extern "C" fn mf_air_resolve_constants(
     bitcode: *const c_void,
     size: usize,
+    values: *const RawConstant,
+    count: c_int,
+    set: *mut [u64; 2],
+    bytes: *mut [[MaybeUninit<u8>; WIDTH]; LIMIT],
+    err: *mut c_char,
+    err_size: usize,
+) -> c_int {
+    // SAFETY: The caller supplies the buffers and lifetimes described above.
+    unsafe { resolve((bitcode, size), values, count, set, bytes, err, err_size) }
+}
+
+/// # Safety
+/// The input and output regions must satisfy the `mf_air_resolve_constants` contract above.
+unsafe fn resolve(
+    (bitcode, size): (*const c_void, usize),
     values: *const RawConstant,
     count: c_int,
     set: *mut [u64; 2],
@@ -324,4 +350,14 @@ unsafe extern "C" fn mf_air_resolve_constants(
         }
         Err(error) => message.report(error),
     }
+}
+
+#[test]
+fn stitching_and_constants() {
+    // The reflection archive also sets cfg(test). Only the standalone
+    // Rust harness owns the scripted LLVM module used by this workload.
+    #[path = "ffi/tests.rs"]
+    mod tests;
+
+    tests::run();
 }

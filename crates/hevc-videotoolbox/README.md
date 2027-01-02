@@ -24,7 +24,7 @@ Run `bazel test --config=ci //crates/hevc-videotoolbox:tests`. The `engine_test`
 - The [engine workload](src/engine/tests.rs) checks 165 emissions, 161 software submissions, eight simulated
   hardware jobs and 38,021 bytes of commands and inputs. It uses a [scripted device](src/engine/tests/iokit.rs)
   in place of the [native imports](src/platform.rs). It assembles the expected wire bytes from the standalone
-  decoder, which still has a separate [decoder comparison](../../tests/hevc/decoder_parity.c).
+  decoder, which has a separate [decoder comparison](../hevc-bitstream/src/decoder_test.rs).
 - The [replay workload](src/ffi/tests.rs) covers 29,699 samples, snapshot retention, replacement at capacity,
   image release counts and the 48 MiB history limit.
 

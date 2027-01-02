@@ -1,4 +1,4 @@
-//! Emit the original tests/hevc/contexts.c stream for byte comparison and the Makefile digest.
+//! Emit the CABAC command stream checked by the Makefile digest.
 
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -25,8 +25,7 @@ fn commands(slice: &Slice) -> [u64; 40] {
     entries.map(|entry| unsafe { entry.assume_init() })
 }
 
-fn main() -> io::Result<()> {
-    let mut output = io::BufWriter::new(io::stdout().lock());
+fn emit(mut output: impl Write) -> io::Result<()> {
     // B, P, I in the order emitted by the C workload.
     for kind in 0..=2 {
         for cabac_init in 0..=1 {
@@ -44,4 +43,32 @@ fn main() -> io::Result<()> {
         }
     }
     output.flush()
+}
+
+fn main() -> io::Result<()> {
+    emit(io::BufWriter::new(io::stdout().lock()))
+}
+
+#[cfg(test)]
+#[path = "decoder_test/contexts.rs"]
+mod expected;
+
+#[test]
+fn context_stream() {
+    let mut stream = Vec::new();
+    emit(&mut stream).unwrap();
+    assert_eq!(stream.len(), 491_520);
+    // Context column order in the B, P and I passes, with and without the swap.
+    for (case, bytes) in stream.as_chunks::<320>().0.iter().enumerate() {
+        let column = [0, 1, 1, 0, 2, 2][case / 256];
+        let qp = (case % 256) as i32 - 128;
+        for (actual, word) in bytes
+            .as_chunks::<8>()
+            .0
+            .iter()
+            .zip(expected::commands(column, qp))
+        {
+            assert_eq!(*actual, word.to_ne_bytes(), "case {case}, QP {qp}");
+        }
+    }
 }

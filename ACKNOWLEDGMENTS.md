@@ -36,7 +36,9 @@ They retain the EL1 port’s Project Malum credit. The index uses the same shift
 both sides before accessing memory.
 
 The [Rust USB bridge](crates/driver-usb/src/bridge.rs) translates PCI address decoding and BAR routing from
-[Pectin’s C++ bridge](drivers/usb/apple_usb_bridge.hpp) at `0f46335` and configuration access at `fa7c578`. It retains Cam396’s
+[Pectin’s C++ bridge](https://github.com/nikhil-pandey/pectin/blob/d70ea55fd96680104d2bfbef311228091fd5493d/drivers/usb/apple_usb_bridge.hpp).
+The address fields date to `0f46335` and configuration access to `fa7c578`. The initial PCI bytes and write
+mask also moved from that header at `d70ea55f`. The Rust port retains Cam396’s
 [Project Malum credit and license](docs/apple-usb.md#source-and-credit). The same credit applies to the
 [Rust device tree builder](crates/tools-device-tree/src/usb.rs), which translates the PCI bridge properties
 from [Pectin’s Python builder](platform/device-tree/usb_bridge.py) at `78de17a`. The [Rust DMA range planner](crates/driver-usb/src/dma.rs)

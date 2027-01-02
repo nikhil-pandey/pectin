@@ -14,7 +14,7 @@ struct LLVMOpaqueValue {
 
 extern struct LLVMOpaqueModule {
     LLVMValueRef vertex, fragment, kernel, visible, constants;
-    int live, eager_parse;
+    int live;
 } module;
 
 void check_cleanup(void);

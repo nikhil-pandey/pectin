@@ -11,14 +11,8 @@ cc_library(
     visibility = ["//tests/graphics/reflect:__pkg__"],
 )
 
-cc_library(
-    name = "stitch_reference",
-    testonly = True,
-    textual_hdrs = [
-        "air_metadata.h",
-        "air_stitch.c",
-        "air_stitch.h",
-    ],
+exports_files(
+    ["air_stitch.h"],
     visibility = ["//tests/graphics/reflect:__pkg__"],
 )
 

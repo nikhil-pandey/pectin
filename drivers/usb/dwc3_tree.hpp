@@ -1,6 +1,6 @@
 #pragma once
 #include "firmware_tree.hpp"
-#include "xhci_handoff.hpp"
+#include "../../crates/driver-usb/native/usb.hpp"
 
 // DWC3 core settings from an RP1 USB node of the Pi firmware tree. The
 // firmware merges config.txt overlays first, so this reads the board's
