@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
 //! Mode requests and register images from tests/drivers/hdmi_kms_notify_test.cpp
-//! at 5466c56a. The native fixture also observes register writes, locking and
-//! notification order. Keep expected words independent of the Rust builders.
+//! at 5466c56a. The register model observes the ordered writes and notifications
+//! under the lock. Keep expected words independent of the Rust builders.
 //! HDMI settings retain Cam396's Project Malum credit.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 
+mod admission;
 mod model;
 mod rejection;
 mod timings;

@@ -203,63 +203,6 @@ cc_binary(
     ],
 )
 
-_HDMI_KMS_HEADERS = [
-    "hdmi_kms_mock/platform.hpp",
-    "hdmi_kms_mock/vma2_kpi.hpp",
-    "//:drivers/display/bcm2712_resources.hpp",
-    "//:drivers/display/bus_contract.hpp",
-    "//:drivers/display/core_positions.hpp",
-    "//:drivers/display/display_hotplug.hpp",
-    "//:drivers/display/hdmi_clock_bcm2712.hpp",
-    "//:drivers/display/hdmi_kms_bcm2712.hpp",
-    "//:drivers/display/hdr.hpp",
-    "//:drivers/display/hvs_plane.hpp",
-    "//:drivers/display/overscan.hpp",
-    "//:drivers/display/scanout.hpp",
-    "//:drivers/display/transfer.hpp",
-    "//:platform/bcm2712/hdmi_access.hpp",
-    "//:platform/bcm2712/io_sync.hpp",
-    "//:platform/bcm2712/vc_mailbox.hpp",
-    "//crates/driver-display:native/edid.hpp",
-    "//crates/driver-display:native/edid_modes.hpp",
-    "//crates/driver-display:native/link_policy.hpp",
-    "//crates/driver-display:native/monitor.hpp",
-    "//crates/driver-display:native/scanout_policy.hpp",
-    "//crates/platform-mailbox-channel:native/channel.hpp",
-]
-
-# The mode setter uses an ARM64 barrier. The fixture supplies all kernel services.
-cc_binary(
-    name = "hdmi_kms_host_rust",
-    testonly = True,
-    srcs = [
-        "hdmi_kms_notify_test.cpp",
-        "//:drivers/display/hdmi_kms_bcm2712.cpp",
-    ] + _HDMI_KMS_HEADERS,
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Itests/drivers/hdmi_kms_mock",
-        "-Idrivers/display",
-        "-Iplatform/bcm2712",
-    ],
-    target_compatible_with = ["@platforms//cpu:aarch64"],
-    deps = ["//crates/driver-display"],
-)
-
-sh_test(
-    name = "hdmi_kms_notify_rust",
-    size = "small",
-    srcs = ["run_hdmi_kms_notify.sh"],
-    args = [
-        "--binaries",
-        "$(rootpath :hdmi_kms_host_rust)",
-    ],
-    data = [":hdmi_kms_host_rust"],
-    target_compatible_with = ["@platforms//cpu:aarch64"],
-    visibility = ["//crates/driver-display:__pkg__"],
-)
-
 [
     cc_test(
         name = "keystore_identity_" + implementation,

@@ -1,4 +1,5 @@
 // Each process simulates one boot with file-backed storage providers.
+#include <cassert>
 #include <fcntl.h>
 #include <pthread.h>
 #include <stdarg.h>
@@ -18,6 +19,7 @@
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
 #include "platform.hpp"
+#include "io_sync.hpp"
 
 // Preserve the DMA record checks from platform_host_test.cpp at 52d928b2.
 namespace pectin {
@@ -28,6 +30,26 @@ static_assert(platform::UncachedDmaRegion{&backing, 0x8000, 1, 8192}.valid());
 } // namespace pectin
 
 using namespace pectin;
+
+// Optional guard from platform_host_test.cpp at 52d928b2, previously
+// checked in hdmi_kms_notify_test.cpp. Keep its counters separate from
+// the ordinary file-backed provider locks.
+static pthread_mutex_t guard_mutex = PTHREAD_MUTEX_INITIALIZER;
+static unsigned guard_entries, guard_exits;
+static bool checking_guard;
+static IOLock *guard_lock() {
+    return reinterpret_cast<IOLock *>(&guard_mutex);
+}
+static void check_scoped_lock() {
+    checking_guard = true;
+    {
+        platform::ScopedIoLock guard(guard_lock());
+        platform::ScopedIoLock empty(nullptr);
+        assert(guard_entries == 1 && guard_exits == 0);
+    }
+    assert(guard_entries == 1 && guard_exits == 1);
+    checking_guard = false;
+}
 
 struct RegistryFixture {
     const char *type;
@@ -81,8 +103,20 @@ IOLock *kpi_IOLockAlloc(void) {
     pthread_mutex_init(m, nullptr);
     return reinterpret_cast<IOLock *>(m);
 }
-void kpi_IOLockLock(IOLock *l) { pthread_mutex_lock(reinterpret_cast<pthread_mutex_t *>(l)); }
-void kpi_IOLockUnlock(IOLock *l) { pthread_mutex_unlock(reinterpret_cast<pthread_mutex_t *>(l)); }
+void kpi_IOLockLock(IOLock *l) {
+    if (checking_guard) {
+        assert(l == guard_lock() && !guard_entries && !guard_exits);
+        ++guard_entries;
+    }
+    pthread_mutex_lock(reinterpret_cast<pthread_mutex_t *>(l));
+}
+void kpi_IOLockUnlock(IOLock *l) {
+    if (checking_guard) {
+        assert(l == guard_lock() && guard_entries == 1 && !guard_exits);
+        ++guard_exits;
+    }
+    pthread_mutex_unlock(reinterpret_cast<pthread_mutex_t *>(l));
+}
 void kpi_IOLockFree(IOLock *l) { free(l); }
 uint64_t kpi_mach_absolute_time(void) {
     struct timespec ts{};
@@ -363,6 +397,7 @@ static void do_save(int pages, int fill) {
 }
 
 int main(int argc, char **argv) {
+    check_scoped_lock();
     if (argc < 2) return 2;
     g_fd = open(argv[1], O_RDWR);
     if (g_fd < 0) { perror("open"); return 2; }

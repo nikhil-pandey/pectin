@@ -48,11 +48,37 @@ static constexpr display_link::Apertures apertures{
         return static_cast<MmioRegion *>(region)->map_pages(*pages, bytes);
     },
     []() noexcept { return hvs.rd32(0); },
-    []() noexcept {
-        uint32_t value = 0;
-        return !kpi_PE_parse_boot_argn("pi5_kms", &value, sizeof(value)) || value != 0;
-    },
+    kpi_PE_parse_boot_argn,
 };
+
+// Preserve the native mapping identities exercised by hdmi_kms_notify_test.cpp
+// at 2160ada4. Rust checks each failed acquisition and retry in this order.
+static_assert([] {
+    constexpr auto matches = [](const display_link::Window& view, const MmioRegion& region,
+                                device::Interval bank) {
+        return view.region == &region && view.base == bank.base && view.bytes == bank.size;
+    };
+    if (!matches(apertures.shared[0], hvs, device::hvs) ||
+        !matches(apertures.shared[1], hd, device::hd) ||
+        !matches(apertures.shared[2], controller, device::dvp_controller)) return false;
+    for (uint32_t port = 0; port < 2; ++port) {
+        const auto& h = port ? device::hdmi1 : device::hdmi0;
+        const auto& valve = port ? device::pixelvalve1 : device::pixelvalve0;
+        const auto& views = apertures.ports[port];
+        const auto& local = ports[port];
+        bus_contract::Resource ddc{};
+        if (!bus_contract::lookup(port, ddc) || ddc.size != 0x58 ||
+            ddc.base != (port ? 0x107d508280 : 0x107d508200) ||
+            !matches(views[0], local.pixelvalve, valve) ||
+            !matches(views[1], local.hdmi, h.hdmi) ||
+            !matches(views[2], local.dvp, h.dvp) ||
+            !matches(views[3], local.phy, h.phy) ||
+            !matches(views[4], local.rm, h.rm) ||
+            !matches(views[5], local.packet, h.packet) ||
+            !matches(views[6], local.csc, h.csc)) return false;
+    }
+    return true;
+}());
 
 static_assert(device::hdmi0.reset_selector == 1 && device::hdmi1.reset_selector == 2);
 static_assert(device::dvp_controller.size == 0x10 && device::hvs.size == 0x1a000);

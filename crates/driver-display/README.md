@@ -24,7 +24,7 @@ async-reference routine to Rust and delivers notifications in slot order. It rel
 rights after unlocking. The hot-plug cases check registration, disarming, release order and slot reuse.
 
 The [color checks](src/scanout/tests/hdr.rs) preserve the matrix, filter, contrast, InfoFrame and cursor cases
-from `tests/drivers/hdr_test.cpp` at `064a5345`. The native HDMI fixture compiles the
+from `tests/drivers/hdr_test.cpp` at `064a5345`. The [mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp) compiles the
 [EDID and DDC layout assertions](native/edid_modes.hpp) against the mailbox records. The HDMI mode setter
 uses the same [HDR packet builder](src/hdr.rs) as the color checks.
 
@@ -48,8 +48,8 @@ The [software-frame cases](src/scanout/tests/frame.rs) preserve the final canvas
 blends layers, clears odd-width frames and centers the boot image. The
 [native accessors](../../drivers/display/scanout.hpp) read and write shared mappings for each validated span.
 The boot cases at `e004004e` check every pixel in five pitched destinations and reject a short mapping
-before writing. The [HDMI fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks both native row
-callbacks against the boot markers at compile time.
+before writing. Both native row callbacks retain their compile-time boot marker checks in
+[scanout.hpp](../../drivers/display/scanout.hpp).
 
 [Presentation history](src/scanout/stats.rs) keeps the damage flags under the presentation lock. The sensor
 thread reads the 19 independent counters with relaxed atomic loads. The [timing cases](src/scanout/tests/stats.rs)
@@ -160,10 +160,14 @@ state between requests as `hdmi_kms_notify_test.cpp` at `f0ea123c`. The [wait ma
 preserves 128 wait combinations, 8,192 FIFO histories and 176 all-low FIFO cases per supported chip and port.
 The expected HDR, AVI and HVS words come from the C++ builders at `5466c56a`.
 
-The [ARM64 fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the native register and mailbox
-callbacks, ten failed mappings and retries, notification order, caller and result reuse, and lock ownership.
+The [admission cases](src/tests/kms/admission.rs) preserve the ten failed mappings and retries, the
+unsupported revision, disabled mode setter, invalid port, notification order and caller and result reuse
+from `tests/drivers/hdmi_kms_notify_test.cpp` at `2160ada4`. Each former process starts with a fresh board.
+The model uses the shared IOKit lock publication and guard, [mailbox transport](../platform-mailbox-channel/src/transport.rs)
+and SCDC writer. The native adapter checks the bank order and DDC addresses at compile time. The optional
+C++ lock guard check now runs in the [storage harness](../../tests/drivers/nvstore_host_test.cpp).
 The [forced rejections](src/tests/kms/rejection.rs) preserve the missing AVI, empty plan and invalid profile
 cases from `hdmi_kms_notify_test.cpp` at `521ceb41` on both chips and ports. The
-[runner](../../tests/drivers/run_hdmi_kms_notify.sh) includes these Rust cases and the native mode setter.
+[runner](../../tests/drivers/run_hdmi_kms_notify.sh) builds and runs the Rust display and IOKit cases.
 Execution remains pending. Defer live modesets, hot-plug and paired-output checks on the
 8 GB Pi 5 to the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

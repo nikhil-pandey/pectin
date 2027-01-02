@@ -36,14 +36,14 @@ struct Apertures {
     bool (*valid)(const void *) noexcept;
     bool (*map)(void *, const IoPages *, uint32_t) noexcept;
     uint32_t (*chip_id)() noexcept;
-    bool (*enabled)() noexcept;
+    int (*parse)(const char *, void *, int);
 };
 static_assert(sizeof(Window) == 24 && alignof(Window) == 8);
 static_assert(offsetof(Window, region) == 0 && offsetof(Window, base) == 8 && offsetof(Window, bytes) == 16);
 static_assert(sizeof(Apertures) == 440 && alignof(Apertures) == 8);
 static_assert(offsetof(Apertures, shared) == 0 && offsetof(Apertures, ports) == 72);
 static_assert(offsetof(Apertures, valid) == 408 && offsetof(Apertures, map) == 416);
-static_assert(offsetof(Apertures, chip_id) == 424 && offsetof(Apertures, enabled) == 432);
+static_assert(offsetof(Apertures, chip_id) == 424 && offsetof(Apertures, parse) == 432);
 struct Phy {
     const void *phy, *rate, *hdmi, *dvp, *valve, *csc, *video, *packet, *hvs, *controller;
     bool (*valid)(const void *) noexcept;

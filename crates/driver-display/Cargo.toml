@@ -22,3 +22,6 @@ pectin-driver-audio = { path = "../driver-audio", optional = true, default-featu
 pectin-kernel-io-pages = { path = "../kernel-io-pages", optional = true }
 pectin-kernel-iokit = { path = "../kernel-iokit", optional = true, default-features = false }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }
+
+[dev-dependencies]
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", features = ["simulation"] }

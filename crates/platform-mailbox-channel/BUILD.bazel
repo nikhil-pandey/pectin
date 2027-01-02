@@ -1,11 +1,6 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
 
-exports_files(
-    ["native/channel.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
-)
-
 CHANNEL_SRCS = [
     "src/channel.rs",
     "src/clock.rs",
@@ -39,6 +34,7 @@ rust_library(
     crate_name = "pectin_platform_mailbox_channel",
     edition = "2024",
     visibility = [
+        "//crates/driver-display:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/platform-mailbox:__pkg__",
     ],

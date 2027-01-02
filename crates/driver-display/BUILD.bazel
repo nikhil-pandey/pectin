@@ -3,13 +3,7 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    [
-        "native/edid.hpp",
-        "native/edid_modes.hpp",
-        "native/link_policy.hpp",
-        "native/monitor.hpp",
-        "native/scanout_policy.hpp",
-    ],
+    ["native/scanout_policy.hpp"],
     visibility = ["//tests/drivers:__pkg__"],
 )
 
@@ -66,7 +60,6 @@ rust_static_library(
     crate_features = ["native"],
     crate_name = "pectin_driver_display",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
     deps = [
         "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
@@ -89,6 +82,7 @@ rust_test(
         "src/tests/edid.rs",
         "src/tests/hotplug.rs",
         "src/tests/kms.rs",
+        "src/tests/kms/admission.rs",
         "src/tests/kms/model.rs",
         "src/tests/kms/rejection.rs",
         "src/tests/kms/timings.rs",
@@ -101,7 +95,7 @@ rust_test(
         "//crates/driver-audio:generation",
         "//crates/kernel-io-pages",
         "//crates/kernel-iokit:dma",
-        "//crates/platform-mailbox-channel",
+        "//crates/platform-mailbox-channel:for_tests",
     ],
 )
 
@@ -122,6 +116,5 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/kernel-iokit:unit",
-        "//tests/drivers:hdmi_kms_notify_rust",
     ],
 )

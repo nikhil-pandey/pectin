@@ -10,11 +10,24 @@ use core::cell::{Cell, RefCell};
 use core::ffi::CStr;
 use std::vec::Vec;
 
-pub struct Simulated<F>(RefCell<F>);
+pub struct Simulated<F> {
+    respond: RefCell<F>,
+    immediate: bool,
+}
 
 impl<F: FnMut(&mut [u32]) -> bool> Simulated<F> {
     pub fn new(respond: F) -> Self {
-        Self(RefCell::new(respond))
+        Self {
+            respond: RefCell::new(respond),
+            immediate: false,
+        }
+    }
+
+    /// The HDMI mode fixture requires every request to complete without
+    /// a delay, deadline wait or transport error.
+    pub fn expect_immediate_reply(mut self) -> Self {
+        self.immediate = true;
+        self
     }
 
     pub fn send(&self, words: &mut [u32]) -> bool {
@@ -29,7 +42,8 @@ impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
         }
         let tag = words[2];
         let mut device = Device {
-            respond: &mut *self.0.borrow_mut(),
+            respond: &mut *self.respond.borrow_mut(),
+            immediate: self.immediate,
             words,
             dma: Vec::new(),
             message: Cell::new(0),
@@ -44,6 +58,7 @@ impl<F: FnMut(&mut [u32]) -> bool> Mailbox for Simulated<F> {
 
 struct Device<'a, F> {
     respond: &'a mut F,
+    immediate: bool,
     words: &'a mut [u32],
     dma: Vec<u32>,
     message: Cell<u32>,
@@ -92,8 +107,14 @@ impl<F: FnMut(&mut [u32]) -> bool> transport::Transfer for Device<'_, F> {
         0
     }
     fn set_owed(&self, _: u32) {}
-    fn delay(&self) {}
-    fn wait(&self, _: u64) {}
+    fn delay(&self) {
+        assert!(!self.immediate, "unexpected mailbox delay");
+    }
+    fn wait(&self, _: u64) {
+        assert!(!self.immediate, "unexpected mailbox wait");
+    }
     fn barrier(&self) {}
-    fn failure(&self, _: &CStr, _: u32, _: u32) {}
+    fn failure(&self, _: &CStr, _: u32, _: u32) {
+        assert!(!self.immediate, "unexpected mailbox failure");
+    }
 }

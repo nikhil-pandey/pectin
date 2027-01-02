@@ -12,6 +12,12 @@ use super::{AviImage, Axis, Plan, PlaneRequest, Rate, Rates, Request, Storage};
 use crate::modes::Timing;
 use pectin_platform_mailbox_channel::Mailbox;
 
+// Preserve the native pi5_kms boot override, including its four-byte size.
+pub fn enabled(parse: impl FnOnce(&core::ffi::CStr, &mut u32, i32) -> i32) -> bool {
+    let mut value = 0;
+    parse(c"pi5_kms", &mut value, size_of::<u32>() as i32) == 0 || value != 0
+}
+
 pub trait Session: Mapper {
     fn enabled(&self) -> bool;
 

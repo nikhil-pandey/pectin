@@ -68,4 +68,16 @@ inline constexpr RowAccess rows{
     copy_opaque<uint32_t>, copy_opaque<uint64_t>, clear_row<uint32_t>, clear_row<uint64_t>,
 };
 
+// The Rust workload checks every destination pixel. Check the actual native
+// row callbacks against its boot markers at both transfer widths.
+static_assert([] {
+    constexpr uint32_t pixel = 0xff123456;
+    constexpr uint64_t pair = 0xffabcdef'ff000000ULL;
+    uint32_t single{};
+    uint64_t aligned{};
+    rows.copy32(&single, &pixel, 1, 0xff000000);
+    rows.copy64(&aligned, &pair, 1, 0xff000000'ff000000ULL);
+    return single == 0xff123456 && aligned == 0xffabcdef'ff000000ULL;
+}());
+
 } // namespace pectin::display::scanout

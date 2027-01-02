@@ -14,7 +14,7 @@ distinguish a single Gen 3 cell from an eight-byte value and a missing property.
 The [board cases](../platform-bcm2712/src/identity/tests.rs) check pin controller revisions. The IOKit
 cases check [DMA lifetime](../kernel-iokit/src/dma/tests.rs) and [polling deadlines](../kernel-iokit/src/mmio/tests.rs).
 The [storage fixture](../../tests/drivers/nvstore_host_test.cpp) retains the native DMA record assertions
-and [display fixture](../../tests/drivers/hdmi_kms_notify_test.cpp) checks the optional lock guard.
+and checks the optional lock guard from `tests/drivers/hdmi_kms_notify_test.cpp` at `2160ada4`.
 
 NVMe startup resets each queue pair before translating its physical addresses. For
 [discard and unmap](../driver-nvme/src/trim.rs), the [native driver](../../drivers/storage/nvme/nvme_bcm2712.cpp)

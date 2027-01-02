@@ -122,12 +122,16 @@ pub struct Apertures {
     valid: unsafe extern "C" fn(*const c_void) -> bool,
     map: unsafe extern "C" fn(*mut c_void, &IoPages, u32) -> bool,
     chip_id: unsafe extern "C" fn() -> u32,
-    enabled: extern "C" fn() -> bool,
+    parse: unsafe extern "C" fn(*const c_char, *mut c_void, i32) -> i32,
 }
 
 impl Session for Apertures {
     fn enabled(&self) -> bool {
-        (self.enabled)()
+        crate::link::prepare::enabled(|key, value, size| {
+            // SAFETY: The boot parser receives a terminated key and a writable
+            // word of exactly the advertised size. It retains neither pointer.
+            unsafe { (self.parse)(key.as_ptr(), core::ptr::from_mut(value).cast(), size) }
+        })
     }
 }
 
@@ -198,7 +202,7 @@ const _: () = {
     assert!(size_of::<Apertures>() == 440 && align_of::<Apertures>() == 8);
     assert!(offset_of!(Apertures, shared) == 0 && offset_of!(Apertures, ports) == 72);
     assert!(offset_of!(Apertures, valid) == 408 && offset_of!(Apertures, map) == 416);
-    assert!(offset_of!(Apertures, chip_id) == 424 && offset_of!(Apertures, enabled) == 432);
+    assert!(offset_of!(Apertures, chip_id) == 424 && offset_of!(Apertures, parse) == 432);
     assert!(size_of::<Device>() == 32 && align_of::<Device>() == 8);
     assert!(offset_of!(Device, engine) == 0 && offset_of!(Device, apertures) == 8);
     assert!(offset_of!(Device, mutex) == 16 && offset_of!(Device, mailbox) == 24);
@@ -358,13 +362,11 @@ impl ddc::Bus for Ddc<'_> {
 
 impl completion::Bus for Phy {
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
-        let pages = IoPages::covering(self.ddc_base, 0x58, 16383);
-        // SAFETY: port_io lends disjoint scratch and the base for this port.
-        // Each attempt copies the mapping before the first controller access.
-        if !unsafe { (self.map_ddc)(port, &pages, self.ddc) } {
-            return false;
-        }
-        ddc::write(&Ddc(self), offset, value, None)
+        ddc::scdc(&Ddc(self), self.ddc_base, offset, value, |pages| {
+            // SAFETY: Each attempt borrows the port's private controller
+            // snapshot before the first DDC access under the HDMI lock.
+            unsafe { (self.map_ddc)(port, pages, self.ddc) }
+        })
     }
 
     fn hdmi(&self) -> impl pipeline::Region {

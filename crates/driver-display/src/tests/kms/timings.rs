@@ -4,6 +4,7 @@
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 #![forbid(unsafe_code)]
 
+use super::admission;
 use super::model::{AVI, Bank::*, Board, HDR, MODE, Request};
 use super::waits::wait_matrix;
 use crate::modes::{Detail, Timing};
@@ -392,23 +393,14 @@ fn depth_change(board: &Board) {
 fn mode_changes() {
     for chip in [0x53, 0x54] {
         for port in [0, 1] {
-            let board = Board::new(chip, port);
+            let mut board = Board::new(chip, port);
+            admission::initial(&mut board);
             boundaries(&board);
             profiles(&board);
             refresh_change(&board);
             depth_change(&board);
 
-            // Carry the same HDMI and DVI history into the wait matrix as
-            // the native caller-reuse and result-reuse checks.
-            board.mode(MODE, Request::default());
-            board.mode(
-                MODE,
-                Request {
-                    notify: false,
-                    hdmi: false,
-                    ..Request::default()
-                },
-            );
+            admission::reuse(&board);
             let mut high = MODE;
             high.detail.pclk_hz = 594_000_000;
             let trace = board.request(high, Request::default());

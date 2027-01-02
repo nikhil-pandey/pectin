@@ -39,3 +39,5 @@ The `Mailbox` and `Transfer` traits use static dispatch. Only hardware access us
 The host targets enable `simulation` through a test dependency. The [native fixture at 7c4949aa](https://github.com/nikhil-pandey/pectin/blob/7c4949aa/tests/drivers/mailbox_fixture.hpp)
 defined the reply conventions, including missing success codes and explicit failures. Real interrupts, DMA and
 timeout behavior remain part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+The [display fixture](../driver-display/src/tests/kms/model.rs) also requires an immediate reply.
+It rejects any FIFO delay, deadline wait or failure callback, as in `hdmi_kms_notify_test.cpp` at `2160ada4`.

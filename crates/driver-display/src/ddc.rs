@@ -176,3 +176,16 @@ pub fn write(bus: &impl Bus, reg: u8, value: u8, selected: Option<u32>) -> bool 
     bus.write(COMMAND, 0);
     ok
 }
+
+// Use the same 16 KiB page plan and 0x58-byte controller aperture for
+// the live transmitter and its scripted SCDC transfers.
+pub fn scdc(
+    bus: &impl Bus,
+    base: u64,
+    offset: u8,
+    value: u8,
+    map: impl FnOnce(&pectin_kernel_io_pages::IoPages) -> bool,
+) -> bool {
+    let pages = pectin_kernel_io_pages::IoPages::covering(base, 0x58, 16383);
+    map(&pages) && write(bus, offset, value, None)
+}

@@ -4,6 +4,7 @@
 //! HDMI settings retain Cam396's Project Malum credit.
 //! Copyright (c) 2026 cam396. See third_party/licenses/cam396.txt.
 
+use crate::ddc;
 use crate::link::apertures::Mapper;
 use crate::link::completion::{self, ModeSetResult};
 use crate::link::drive::{Engine, Target};
@@ -14,7 +15,9 @@ use crate::link_ffi::transaction;
 use crate::modes::{Detail, Timing};
 use core::cell::{Cell, RefCell, RefMut};
 use core::mem::MaybeUninit;
-use pectin_platform_mailbox_channel::{Mailbox, Reply};
+use core::sync::atomic::AtomicPtr;
+use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
+use pectin_platform_mailbox_channel::Simulated;
 use std::collections::BTreeMap;
 
 pub const MODE: Timing = Timing {
@@ -69,6 +72,9 @@ use Bank::*;
 
 #[derive(Clone, Copy)]
 pub struct Request {
+    pub enabled: bool,
+    pub denied: Option<Bank>,
+    pub empty_success: bool,
     pub accept: bool,
     pub notify: bool,
     pub address: u64,
@@ -84,6 +90,9 @@ pub struct Request {
 impl Default for Request {
     fn default() -> Self {
         Self {
+            enabled: true,
+            denied: None,
+            empty_success: false,
             accept: true,
             notify: true,
             address: 0x1_0000_0000,
@@ -108,6 +117,7 @@ enum Hdr {
 
 #[derive(Default)]
 pub struct Trace {
+    pub denials: u32,
     pub resets: usize,
     pub reset_values: [u32; 2],
     pub callbacks: u32,
@@ -138,6 +148,7 @@ pub struct Board {
     pub ceiling: Cell<u32>,
     shared: [Cell<bool>; 3],
     ports: [[Cell<bool>; 7]; 2],
+    slot: AtomicPtr<core::ffi::c_void>,
     held: Cell<bool>,
     locks: Cell<u32>,
     unlocks: Cell<u32>,
@@ -150,13 +161,6 @@ struct Guard<'a> {
     request: Request,
     trace: RefCell<Trace>,
     injected: Cell<bool>,
-}
-
-impl Drop for Guard<'_> {
-    fn drop(&mut self) {
-        assert!(self.board.held.replace(false));
-        self.board.unlocks.set(self.board.unlocks.get() + 1);
-    }
 }
 
 impl Board {
@@ -177,18 +181,33 @@ impl Board {
         self.registers.borrow_mut().insert((bank, offset), word);
     }
 
-    fn lock(&self, request: Request, hdr: bool) -> Guard<'_> {
-        assert!(!self.held.replace(true));
-        self.locks.set(self.locks.get() + 1);
-        Guard {
-            board: self,
-            request,
-            trace: RefCell::new(Trace {
-                hdr: if hdr { Hdr::Waiting } else { Hdr::None },
-                ..Trace::default()
-            }),
-            injected: Cell::new(false),
+    fn window(&self, bank: Bank) -> &Cell<bool> {
+        let index = bank as usize;
+        if index < 3 {
+            &self.shared[index]
+        } else {
+            &self.ports[self.port as usize][index - 3]
         }
+    }
+
+    fn lock(&self) -> impl Drop + '_ {
+        let expected = core::ptr::from_ref(&self.slot).cast_mut().cast();
+        let handle =
+            LifetimeMutex::published(&self.slot, || expected, |_| panic!("unexpected IOLockFree"));
+        LockGuard::enter(
+            handle,
+            |lock| {
+                assert_eq!(lock, expected);
+                assert!(!self.held.replace(true));
+                self.locks.set(self.locks.get() + 1);
+            },
+            move |lock| {
+                assert_eq!(lock, expected);
+                assert!(self.held.replace(false));
+                self.unlocks.set(self.unlocks.get() + 1);
+            },
+        )
+        .unwrap()
     }
 
     pub fn request(&self, timing: Timing, request: Request) -> Trace {
@@ -221,9 +240,20 @@ impl Board {
     }
 
     pub fn mode(&self, timing: Timing, request: Request) -> (ModeSetResult, Trace) {
+        let mut report = Report::new();
+        let trace = self.apply(&Cell::new(timing), request, &mut report, || {});
+        (report.finish(), trace)
+    }
+
+    pub(super) fn apply(
+        &self,
+        timing: &Cell<Timing>,
+        request: Request,
+        report: &mut Report,
+        notify: impl FnOnce(),
+    ) -> Trace {
         self.locks.set(0);
         self.unlocks.set(0);
-        let mut report = Report([0xff; 52]);
         let mut target = Target {
             address: request.address,
             stride: request.stride,
@@ -232,19 +262,39 @@ impl Board {
             scdc: request.hdmi,
             ..Target::default()
         };
-        let guard = self.lock(request, timing.hdr_peak != 0);
+        let lock = self.lock();
+        let guard = Guard {
+            board: self,
+            request,
+            trace: RefCell::new(Trace {
+                hdr: if timing.get().hdr_peak != 0 {
+                    Hdr::Waiting
+                } else {
+                    Hdr::None
+                },
+                ..Trace::default()
+            }),
+            injected: Cell::new(false),
+        };
         let mut engine = self.engine.borrow_mut();
-        let mut mode = transaction::Request::new(&timing, &mut target, &guard, report.storage());
+        // SAFETY: The map, boot argument and clock scripts cannot reach
+        // the caller cell. Only the post-validation callback reuses it.
+        #[allow(unsafe_code, reason = "Model the original caller's timing lifetime")]
+        let mut mode = unsafe {
+            transaction::Request::borrowed(timing, &mut target, &guard, report.storage())
+        };
+        let mailbox = Simulated::new(|words| guard.respond(words)).expect_immediate_reply();
         let accepted = transaction::program(
             Some(&mut engine),
             &guard,
-            &guard,
+            &mailbox,
             self.port,
             &mut mode,
             None,
             || {
                 if request.notify {
                     guard.before_program();
+                    notify();
                 }
             },
         );
@@ -258,20 +308,24 @@ impl Board {
         }
         let trace = guard.trace.take();
         drop(engine);
-        drop(guard);
+        drop(lock);
         assert!(!self.held.get());
         assert_eq!((self.locks.get(), self.unlocks.get()), (1, 1));
         assert_eq!(trace.callbacks, u32::from(request.accept && request.notify));
-        (report.finish(), trace)
+        trace
     }
 }
 
 // Start with the original 0xff bytes, including the two invalid C++ bools.
 // Borrow them as uninitialized storage until the mode setter has cleared them.
 #[repr(align(4))]
-struct Report([u8; 52]);
+pub(super) struct Report([u8; 52]);
 
 impl Report {
+    pub(super) fn new() -> Self {
+        Self([0xff; 52])
+    }
+
     #[allow(
         unsafe_code,
         reason = "Borrow the poisoned result as uninitialized storage"
@@ -289,7 +343,7 @@ impl Report {
         unsafe_code,
         reason = "Check both booleans before interpreting the native result"
     )]
-    fn initialized(&mut self) -> &mut ModeSetResult {
+    pub(super) fn initialized(&mut self) -> &mut ModeSetResult {
         assert!(self.0[0] <= 1 && self.0[1] <= 1);
         // SAFETY: All bytes are initialized and the remaining fields are integers.
         unsafe { self.storage().assume_init_mut() }
@@ -326,6 +380,12 @@ impl Mapper for Guard<'_> {
             (self.trace.borrow().callbacks, self.trace.borrow().accesses),
             (0, 0)
         );
+        if let Some(bank) = self.request.denied
+            && core::ptr::eq(window, self.board.window(bank))
+        {
+            self.trace.borrow_mut().denials += 1;
+            return self.request.empty_success;
+        }
         window.set(true);
         true
     }
@@ -333,8 +393,13 @@ impl Mapper for Guard<'_> {
 
 impl Session for Guard<'_> {
     fn enabled(&self) -> bool {
-        assert!(self.board.held.get() && self.trace.borrow().callbacks == 0);
-        true
+        crate::link::prepare::enabled(|key, value, bytes| {
+            assert!(self.board.held.get() && self.trace.borrow().callbacks == 0);
+            assert_eq!(key, c"pi5_kms");
+            assert_eq!(bytes, 4);
+            *value = u32::from(self.request.enabled);
+            1
+        })
     }
 
     fn avi(&self, timing: &Timing) -> Option<AviImage> {
@@ -393,8 +458,8 @@ impl Guard<'_> {
     }
 }
 
-impl Mailbox for Guard<'_> {
-    fn exchange(&self, words: &mut [u32]) -> Reply {
+impl Guard<'_> {
+    fn respond(&self, words: &mut [u32]) -> bool {
         assert!(matches!(words.len(), 8 | 9));
         assert!(self.request.failure.is_none());
         match words[2] {
@@ -426,7 +491,7 @@ impl Mailbox for Guard<'_> {
         }
         words[1] = 0x8000_0000;
         words[4] = 0x8000_0008;
-        Reply::Received
+        true
     }
 }
 
@@ -439,13 +504,7 @@ impl<const BYTES: u32> Region for Registers<'_, '_, BYTES> {
     const BYTES: u32 = BYTES;
 
     fn valid(&self) -> bool {
-        let index = self.bank as usize;
-        let board = self.guard.board;
-        if index < 3 {
-            board.shared[index].get()
-        } else {
-            board.ports[board.port as usize][index - 3].get()
-        }
+        self.guard.board.window(self.bank).get()
     }
 
     fn read(&self, offset: u32) -> Option<u32> {
@@ -620,11 +679,46 @@ impl completion::Bus for Guard<'_> {
     fn report(&self, _: u32, _: &Timing, _: u8, _: &ModeSetResult, _: bool, _: bool) {}
 
     fn scdc_write(&self, port: u32, offset: u8, value: u8) -> bool {
-        assert_eq!(port, self.board.port);
-        assert_eq!(offset, 0x20);
-        let mut trace = self.programming();
-        trace.sink_config = value;
-        trace.scdc += 1;
-        true
+        let controllers = [0x107d508200, 0x107d508280];
+        ddc::scdc(self, controllers[port as usize], offset, value, |pages| {
+            self.programming();
+            assert_eq!(port, self.board.port);
+            assert_eq!(
+                pages.start + pages.displacement,
+                controllers[self.board.port as usize]
+            );
+            assert_eq!(pages.length, 16384);
+            true
+        })
+    }
+}
+
+impl ddc::Bus for Guard<'_> {
+    fn read(&self, offset: u32) -> u32 {
+        match offset {
+            0x28 => 0,
+            0x2c => 2, // Acknowledge every SCDC write.
+            _ => panic!("unexpected controller read"),
+        }
+    }
+
+    fn write(&self, offset: u32, value: u32) {
+        assert!(offset.is_multiple_of(4) && offset < 0x58);
+        if offset == 0 {
+            assert_eq!(value, 0xa8);
+        }
+        if offset == 4 {
+            assert_eq!(value & 0xff, 0x20);
+            let mut trace = self.trace.borrow_mut();
+            trace.sink_config = (value >> 8) as u8;
+            trace.scdc += 1;
+        }
+    }
+
+    fn now(&self) -> u64 {
+        0
+    }
+    fn delay(&self, _: u32) {
+        self.programming();
     }
 }

@@ -30,14 +30,21 @@ const _: () = {
 
 #[cfg(test)]
 impl<'a, B> Request<'a, B> {
-    pub fn new(
-        timing: &'a Timing,
+    /// # Safety
+    /// Keep the caller cell unchanged until the notification releases
+    /// the preflight borrow. The callback may then reuse the timing.
+    #[allow(
+        unsafe_code,
+        reason = "Model a caller-owned timing reused during notification"
+    )]
+    pub unsafe fn borrowed(
+        timing: &'a core::cell::Cell<Timing>,
         target: &'a mut Target,
         io: &'a B,
         result: &'a mut MaybeUninit<ModeSetResult>,
     ) -> Self {
         Self {
-            timing,
+            timing: timing.as_ptr(),
             target,
             io: Some(io),
             result,
@@ -69,7 +76,7 @@ impl<'a, B> Mode<'a, B> {
     fn draft<'b>(&'b mut self, values: &'b mut Values) -> Draft<'b> {
         Draft {
             // SAFETY: The native session lends its live timing until the
-            // notification. Requests built in Rust retain it throughout.
+            // notification. The scripted caller follows the same rule.
             // This borrow ends before entering the callback.
             timing: unsafe { &*self.timing },
             target: self.target,
