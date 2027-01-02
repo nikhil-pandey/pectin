@@ -187,7 +187,7 @@ const _: () = {
 // The SDK checks the opaque storage sizes and alignment in compiler_abi.c.
 // stdlib.h declares malloc. The descriptor allocation is released by free.
 unsafe extern "C" {
-    pub(super) safe fn pthread_self() -> Runner;
+    pub(super) fn pthread_self() -> Runner;
     fn pthread_mutex_init(lock: *mut c_void, attributes: *const c_void) -> c_int;
     fn pthread_mutex_destroy(lock: *mut c_void) -> c_int;
     fn pthread_cond_init(condition: *mut c_void, attributes: *const c_void) -> c_int;
