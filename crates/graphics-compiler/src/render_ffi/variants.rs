@@ -143,24 +143,6 @@ type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
-// Each compiler owns its private Mesa graphs. The coordinate and
-// predicted vertex workers receive independent clones.
-#[repr(C)]
-struct CompileJob {
-    lower: [MaybeUninit<u64>; 18],
-    pipeline: Pipeline,
-    variant: Entry,
-    fs: Scratch,
-    vs: Scratch,
-}
-
-const _: () = {
-    assert!(size_of::<CompileJob>() == 176 && align_of::<CompileJob>() == 8);
-    assert!(offset_of!(CompileJob, lower) == 0 && offset_of!(CompileJob, pipeline) == 144);
-    assert!(offset_of!(CompileJob, variant) == 152 && offset_of!(CompileJob, fs) == 160);
-    assert!(offset_of!(CompileJob, vs) == 168);
-};
-
 /// # Safety
 /// Retain the packed stage and its original compiler options. Each
 /// compiler gets a private Mesa reader and owns the returned graph.
@@ -264,7 +246,7 @@ pub(crate) struct Draw {
     primitive: *mut Primitive,
     error: *mut c_char,
     size: usize,
-    job: Scratch,
+
     metal: u8,
     fill: u8,
     flip: bool,
@@ -272,7 +254,7 @@ pub(crate) struct Draw {
 }
 
 const _: () = {
-    assert!(size_of::<Draw>() == 80 && align_of::<Draw>() == 8);
+    assert!(size_of::<Draw>() == 72 && align_of::<Draw>() == 8);
     assert!(offset_of!(Draw, pipeline) == 0);
     assert!(offset_of!(Draw, state) == 8);
     assert!(offset_of!(Draw, key) == 16);
@@ -281,21 +263,10 @@ const _: () = {
     assert!(offset_of!(Draw, primitive) == 40);
     assert!(offset_of!(Draw, error) == 48);
     assert!(offset_of!(Draw, size) == 56);
-    assert!(offset_of!(Draw, job) == 64);
-    assert!(offset_of!(Draw, metal) == 72);
-    assert!(offset_of!(Draw, fill) == 73);
-    assert!(offset_of!(Draw, flip) == 74);
-    assert!(offset_of!(Draw, restart) == 75);
-};
-
-#[repr(C)]
-pub(crate) struct Ops {
-    open: crate::nir_ffi::Open,
-}
-
-const _: () = {
-    assert!(size_of::<Ops>() == 8 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, open) == 0);
+    assert!(offset_of!(Draw, metal) == 64);
+    assert!(offset_of!(Draw, fill) == 65);
+    assert!(offset_of!(Draw, flip) == 66);
+    assert!(offset_of!(Draw, restart) == 67);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -365,14 +336,7 @@ impl Context<'_> {
 
     // Worker requests already own a dequeued job. Other requests look up
     // and claim the variant in one critical section, before cancellation.
-    fn request(
-        &self,
-        ops: &Ops,
-        mode: Request,
-        key: *const VariantKey,
-        worker: Entry,
-        job: Scratch,
-    ) -> Entry {
+    fn request(&self, mode: Request, key: *const VariantKey, worker: Entry) -> Entry {
         let (_, destroyed) = self.lock();
         let mut entry = if mode == Request::Worker {
             worker
@@ -447,7 +411,7 @@ impl Context<'_> {
                     }
                 }
                 Unlock => self.unlock(),
-                Compile => self.compile(ops, job, entry),
+                Compile => self.compile(entry),
                 Relock => {
                     // SAFETY: The draw retains the pipeline through compilation.
                     unsafe { PipelineStorage::lock(self.pipeline) };
@@ -634,7 +598,7 @@ impl Context<'_> {
         selected
     }
 
-    fn translate(&self, ops: &Ops, job: Scratch) {
+    fn translate(&self) {
         use schedule::TranslationStep::*;
         let mut error = [0; 256];
         let mut prediction = MaybeUninit::uninit();
@@ -655,20 +619,14 @@ impl Context<'_> {
             Translate => unsafe { source.translate() },
             FindFields => {
                 // SAFETY: The translator owns the unpublished fields and
-                // reuses its private job for prediction only after this walk.
+                // starts prediction only after this walk.
                 unsafe { fragment::find_fields(self.pipeline) };
                 true
             }
             Predict => self.predict(&mut prediction),
             CompilePrediction => {
                 // A draw may already have claimed this key since publication.
-                self.request(
-                    ops,
-                    Request::Predict,
-                    prediction.as_ptr(),
-                    ptr::null_mut(),
-                    job,
-                );
+                self.request(Request::Predict, prediction.as_ptr(), ptr::null_mut());
                 true
             }
             Discard => {
@@ -727,14 +685,14 @@ impl Context<'_> {
         }
     }
 
-    fn ensure(&self, ops: &Ops, job: Scratch) -> bool {
+    fn ensure(&self) -> bool {
         let (translation, _) = self.lock();
         let ok = schedule::ensure_translated(translation, |action| {
             if matches!(action, Action::Run) {
                 // SAFETY: The lock pins the pending or queued translation.
                 unsafe { self.claim_translation() };
                 self.unlock();
-                self.translate(ops, job);
+                self.translate();
                 self.lock().0
             } else {
                 // SAFETY: Wait on the translator's runner and return the
@@ -779,9 +737,9 @@ impl Draw {
     /// # Safety
     /// Supply a nonempty draw with a retained pipeline, immutable bindings
     /// and disjoint writable scratch. Keep all inputs live through selection.
-    pub(crate) unsafe fn prepare(&self, ops: &Ops) -> bool {
+    pub(crate) unsafe fn prepare(&self) -> bool {
         let context = self.context();
-        if !context.ensure(ops, self.job) {
+        if !context.ensure() {
             return false;
         }
         // SAFETY: Translation is complete and the draw retains the pipeline.
@@ -821,7 +779,7 @@ impl Draw {
 
     fn context(&self) -> Context<'static> {
         Context {
-            jobs: lifetime::creation().lifetime.jobs,
+            jobs: lifetime::creation().jobs,
             pipeline: self.pipeline,
             error: self.error,
             size: self.size,
@@ -831,14 +789,14 @@ impl Draw {
     /// # Safety
     /// Supply the same draw after successful preparation, before the global
     /// lock is acquired. A specialized miss must precede the general request.
-    pub(crate) unsafe fn select(&self, ops: &Ops, specialized: bool) -> bool {
+    pub(crate) unsafe fn select(&self, specialized: bool) -> bool {
         let context = self.context();
         // SAFETY: Preparation initialized the draw's key for this subdraw.
         let key = unsafe { (*self.key).assume_init_ref() };
         let entry = if specialized {
             context.values(self.state, key)
         } else {
-            context.request(ops, Request::Draw, key, ptr::null_mut(), self.job)
+            context.request(Request::Draw, key, ptr::null_mut())
         };
         // SAFETY: Each subdraw owns the slot, including on a failed request.
         unsafe { self.selected.write(entry) };
@@ -851,16 +809,14 @@ impl Draw {
 // SAFETY: Unique Metal render texture query declared in mfcs.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage: c_int) -> u32 {
-    let ops = lifetime::creation().variants;
-    let mut job = MaybeUninit::<CompileJob>::uninit();
     let mut error = [0; 256];
     let context = Context {
-        jobs: lifetime::creation().lifetime.jobs,
+        jobs: lifetime::creation().jobs,
         pipeline,
         error: error.as_mut_ptr(),
         size: error.len(),
     };
-    if !context.ensure(ops, job.as_mut_ptr().cast()) {
+    if !context.ensure() {
         return 0;
     }
     let p = pipeline.cast::<PipelineStorage>();
@@ -877,59 +833,38 @@ unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage:
 }
 
 /// # Safety
-/// Retain the pipeline and exclusive diagnostic and native compile scratch
-/// for every wait, translation and nested compile. Callbacks must not unwind.
-pub(crate) unsafe fn ensure(
-    ops: &Ops,
-    pipeline: Pipeline,
-    error: *mut c_char,
-    size: usize,
-    job: Scratch,
-) -> bool {
+/// Retain the pipeline and exclusive diagnostic buffer through every
+/// wait, translation and nested compile.
+pub(crate) unsafe fn ensure(pipeline: Pipeline, error: *mut c_char, size: usize) -> bool {
     Context {
-        jobs: lifetime::creation().lifetime.jobs,
+        jobs: lifetime::creation().jobs,
         pipeline,
         error,
         size,
     }
-    .ensure(ops, job)
+    .ensure()
 }
 
 /// # Safety
-/// Enter as a detached compiler thread after publishing the immutable
-/// native operation tables. All compile callbacks must finish or join
-/// before reusing the private stack frame for another queued job.
+/// Enter as a detached compiler thread after publishing the shared queue.
+/// All stage workers must join before receiving another queued job.
 pub(super) unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
     let creation = lifetime::creation();
-    let mut job = MaybeUninit::<CompileJob>::uninit();
+
     loop {
-        let (pipeline, entry) = creation.lifetime.jobs.queue().receive();
+        let (pipeline, entry) = creation.jobs.queue().receive();
         // SAFETY: Pop transferred the pipeline reference and queued
         // variant to this thread. The queue mutex has been released.
-        unsafe {
-            work(
-                creation.variants,
-                creation.lifetime,
-                pipeline,
-                entry,
-                job.as_mut_ptr().cast(),
-            )
-        };
+        unsafe { work(creation, pipeline, entry) };
     }
 }
 
 /// # Safety
-/// Transfer the dequeued reference outside both locks. Lend the native
-/// scratch frame exclusively through publication and all compiler joins.
-unsafe fn work(
-    ops: &Ops,
-    lifetime: &lifetime::Ops,
-    pipeline: Pipeline,
-    entry: Entry,
-    job: Scratch,
-) {
+/// Transfer the dequeued reference outside both locks. Retain it
+/// through publication and all compiler joins.
+unsafe fn work(lifetime: &lifetime::Ops, pipeline: Pipeline, entry: Entry) {
     let worker = Context {
-        jobs: lifetime::creation().lifetime.jobs,
+        jobs: lifetime.jobs,
         pipeline,
         error: ptr::null_mut(),
         size: 0,
@@ -948,10 +883,10 @@ unsafe fn work(
         }
         worker.unlock();
         if run {
-            worker.translate(ops, job);
+            worker.translate();
         }
     } else {
-        worker.request(ops, Request::Worker, ptr::null(), entry, job);
+        worker.request(Request::Worker, ptr::null(), entry);
     }
     // SAFETY: All compilation and publication has completed outside the
     // queue lock. This consumes the worker reference exactly once.
@@ -984,7 +919,7 @@ pub(crate) unsafe fn poll_pipeline(state: State, error: *mut c_char, size: usize
         };
         return -1;
     }
-    let jobs = lifetime::creation().lifetime.jobs;
+    let jobs = lifetime::creation().jobs;
     let context = Context {
         jobs,
         pipeline,

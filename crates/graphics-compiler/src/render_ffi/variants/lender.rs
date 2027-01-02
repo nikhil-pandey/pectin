@@ -3,8 +3,8 @@
 //! compares the compiled V3D fragment programs after both workers finish.
 
 use super::{
-    CompileJob, Context, Entry, Ops, PipelineStorage, Runner, Scratch, VariantStorage, attributes,
-    instructions, snprintf,
+    Context, Entry, PipelineStorage, Runner, Scratch, VariantStorage, attributes, instructions,
+    snprintf,
 };
 use crate::compiler_ffi::startup;
 use crate::render_ffi::thread;
@@ -81,6 +81,27 @@ impl Worker {
     }
 }
 
+/// # Safety
+/// Hold the variant's exclusive compiling claim. The private shader and
+/// all stage tables must remain live until the traversal finishes.
+unsafe fn lower(shader: Scratch, variant: *mut VariantStorage, fragment: bool) -> bool {
+    use crate::sampling_nir::lower;
+    // SAFETY: The key is immutable. Only the compiling thread accesses these
+    // disjoint outputs until it publishes the completed variant.
+    unsafe {
+        let context = lower::Lower::render(
+            &(*variant).key,
+            fragment,
+            &mut (*variant).units,
+            &mut (*variant).nunits,
+            &mut (*variant).tex32,
+            &mut (*variant).mip_used,
+            &mut (*variant).error,
+        );
+        lower::run(shader, &context)
+    }
+}
+
 impl Context<'_> {
     // The requester owns the compiling variant and its immutable key. A
     // completed lender stays pinned by the same pipeline after unlocking.
@@ -110,7 +131,7 @@ impl Context<'_> {
 
     // The calling frame owns all shader and thread storage through both joins.
     // Only the Borrow step can consume a completed lender after the search.
-    pub(super) fn compile(&self, ops: &Ops, job: Scratch, entry: Entry) {
+    pub(super) fn compile(&self, entry: Entry) {
         crate::render_ffi::lifetime::count_compile();
         let now = v3d::monotonic_us;
         let mut time = Timings {
@@ -119,7 +140,8 @@ impl Context<'_> {
         };
         let p = self.pipeline.cast::<PipelineStorage>();
         let v = entry.cast::<VariantStorage>();
-        let frame = job.cast::<CompileJob>();
+        let mut fs = ptr::null_mut();
+        let vs = Cell::new(ptr::null_mut());
         let mut coordinate_output = VertexOutput::default();
         let mut vertex_output = VertexOutput::default();
         let mut coordinate_slot = MaybeUninit::uninit();
@@ -128,13 +150,9 @@ impl Context<'_> {
         let mut predicted = Worker::new(&mut vertex_slot);
         let mut samples = MaybeUninit::uninit();
         let state = startup::state();
-        // SAFETY: The lock was released after claiming the variant. Its
-        // private job can be reset only after both previous workers joined.
+        // SAFETY: The lock was released after claiming the variant.
         // The pipeline and startup stream are immutable during compilation.
         let (options, vertex) = unsafe {
-            frame.write_bytes(0, 1);
-            (*frame).pipeline = self.pipeline;
-            (*frame).variant = entry;
             let (_, layer, points) = (*v).key.vertex();
             let options = compile::Options {
                 layer,
@@ -146,7 +164,7 @@ impl Context<'_> {
             };
             let stages = VertexStages::new(
                 state.device,
-                &raw mut (*frame).vs,
+                vs.as_ptr(),
                 &raw mut coordinate_output,
                 &raw mut vertex_output,
                 &raw mut (*v).program,
@@ -162,8 +180,9 @@ impl Context<'_> {
         let result = compile::run(
             options,
             |step, layer| {
-                use crate::nir_ffi::{self, Kind};
+                use crate::nir_ffi;
                 use compile::Step::*;
+                use instructions::Kind;
                 // SAFETY: The claimed variant's key is immutable. All
                 // specializations run on private graphs before either
                 // worker starts. Later steps retain the job through both
@@ -172,48 +191,48 @@ impl Context<'_> {
                     match step {
                         CloneFragment => {
                             let key = &(*entry.cast::<VariantStorage>()).key;
-                            super::fragment::compile(job, self.pipeline, key);
+                            fs = super::fragment::compile(self.pipeline, key);
                         }
                         PackXr => {
                             let mask = u32::from((*p).color[0].write_mask);
-                            let Ok(output) = instructions::run((*frame).fs, Kind::Xr, mask) else {
+                            let Ok(output) = instructions::run(fs, Kind::Xr, mask) else {
                                 return false;
                             };
                             packed = output;
                         }
                         XrPacked => return packed,
                         CleanXr => {
-                            v3d::NirOptimization::EliminateDeadCode.run((*frame).fs);
-                            v3d::NirOptimization::RemoveDeadOutputs.run((*frame).fs);
+                            v3d::NirOptimization::EliminateDeadCode.run(fs);
+                            v3d::NirOptimization::RemoveDeadOutputs.run(fs);
                         }
                         FlipPoints => {
-                            return instructions::run((*frame).fs, Kind::Point, 0).is_ok();
+                            return instructions::run(fs, Kind::Point, 0).is_ok();
                         }
-                        FreeFragment => nir_ffi::ralloc_free((*frame).fs),
-                        FreeVertex => nir_ffi::ralloc_free((*frame).vs),
+                        FreeFragment => nir_ffi::ralloc_free(fs),
+                        FreeVertex => nir_ffi::ralloc_free(vs.get()),
                         CloneVertex => {
-                            (*frame).vs = super::clone_vertex(self.pipeline);
-                            v3d::NirOptimization::LowerReturns.run((*frame).vs);
-                            return instructions::run((*frame).vs, Kind::Base, 0).is_ok();
+                            vs.set(super::clone_vertex(self.pipeline));
+                            v3d::NirOptimization::LowerReturns.run(vs.get());
+                            return instructions::run(vs.get(), Kind::Base, 0).is_ok();
                         }
-                        LowerFragment => return nir_ffi::textures(ops.open, job, Kind::Fragment),
-                        LowerVertex => return nir_ffi::textures(ops.open, job, Kind::Vertex),
+                        LowerFragment => return lower(fs, v, true),
+                        LowerVertex => return lower(vs.get(), v, false),
                         LowerStencil => {
                             let key = &(*entry.cast::<VariantStorage>()).key;
-                            attributes::stencil((*frame).fs, u32::from(key.stencil_step));
+                            attributes::stencil(fs, u32::from(key.stencil_step));
                         }
-                        LowerPointSize => attributes::point((*frame).vs),
-                        ValidateFragment => nir_ffi::validate_render((*frame).fs, c"mfrp fs"),
+                        LowerPointSize => attributes::point(vs.get()),
+                        ValidateFragment => nir_ffi::validate_render(fs, c"mfrp fs"),
                         PrepareVertex => {
-                            nir_ffi::validate_render((*frame).vs, c"mfrp vs");
+                            nir_ffi::validate_render(vs.get(), c"mfrp vs");
                             vertex.prepare();
                             let ms = samples.write((*p).ms);
                             ms.points = options.points != 0;
-                            ms.clip_distances = nir_ffi::clip_distances((*frame).vs);
+                            ms.clip_distances = nir_ffi::clip_distances(vs.get());
                         }
                         CompileLayerVertex => return vertex.layered(layer),
                         StartCoordinate => {
-                            let clone = nir_ffi::nir_shader_clone(ptr::null_mut(), (*frame).vs);
+                            let clone = nir_ffi::nir_shader_clone(ptr::null_mut(), vs.get());
                             return coordinate.launch(vertex.worker(clone, None));
                         }
                         RunCoordinate | JoinCoordinate => {
@@ -225,7 +244,7 @@ impl Context<'_> {
                             let layered = matches!(step, CompileLayerFragment);
                             let fragment = Fragment {
                                 dev: state.device,
-                                fs: (*frame).fs,
+                                fs,
                                 attrs: (*p).attr_comps.as_ptr(),
                                 formats: (*p).rt_fmt.as_ptr(),
                                 samples: samples.as_ptr().cast(),
@@ -252,7 +271,7 @@ impl Context<'_> {
                                             compile::Prediction::Start => {
                                                 let clone = nir_ffi::nir_shader_clone(
                                                     ptr::null_mut(),
-                                                    (*frame).vs,
+                                                    vs.get(),
                                                 );
                                                 predicted
                                                     .launch(vertex.worker(clone, Some(*inputs)))

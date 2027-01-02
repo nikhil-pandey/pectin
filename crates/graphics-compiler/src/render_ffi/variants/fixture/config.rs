@@ -1,7 +1,7 @@
 //! The configuration workload retains the compiler's actual translation,
 //! variant and field operations. Only native Mesa storage stays opaque.
 use super::super::{config_key, ensure, values_key};
-use super::{CompileJob, Context, Entry, Pipeline, VariantKey, ops};
+use super::{Context, Entry, Pipeline, VariantKey};
 use crate::pass_ffi::ConfigState;
 use crate::render_ffi::pipeline::{PipelineStorage, pthread_self};
 use crate::schedule::{Translation, Variant};
@@ -21,7 +21,7 @@ impl Configuration {
     /// reading fields, predicting a key or preparing a fragment.
     pub(crate) unsafe fn retained(pipeline: Pipeline) -> Self {
         Self(Context {
-            jobs: super::lifetime::creation().lifetime.jobs,
+            jobs: super::lifetime::creation().jobs,
             pipeline,
             error: ptr::null_mut(),
             size: 0,
@@ -29,17 +29,9 @@ impl Configuration {
     }
 
     pub(crate) fn ensure(&self, error: &mut [u8]) -> bool {
-        let mut job = MaybeUninit::<CompileJob>::uninit();
-        // SAFETY: The native job stays on this stack through the last wait.
-        unsafe {
-            ensure(
-                ops(),
-                self.0.pipeline,
-                error.as_mut_ptr().cast(),
-                error.len(),
-                job.as_mut_ptr().cast(),
-            )
-        }
+        // SAFETY: The fixture retains the pipeline and lends its diagnostic
+        // buffer exclusively until translation and all nested compiles finish.
+        unsafe { ensure(self.0.pipeline, error.as_mut_ptr().cast(), error.len()) }
     }
 
     pub(crate) fn predicted_key(&self) -> Option<VariantKey> {

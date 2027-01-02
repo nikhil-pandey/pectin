@@ -11,7 +11,7 @@
     reason = "Borrow live shader and builder records from Mesa"
 )]
 
-use crate::sampling_nir::{Alu, lower};
+use crate::sampling_nir::Alu;
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use pectin_graphics_v3d::compiler::NirPass;
@@ -185,74 +185,18 @@ unsafe extern "C" {
     pub(crate) fn nir_progress(progress: bool, implementation: Ptr, preserved: u32) -> bool;
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy)]
-pub(crate) enum Kind {
-    Fragment = 1,
-    Vertex = 2,
-    Xr = 8,
-    Point = 9,
-    Base = 10,
-}
-
-pub(crate) type Open = unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass>);
-
-#[repr(C)]
-pub(crate) struct Pass {
+/// # Safety
+/// Supply a private clone. Each visit may use the builder for the current
+/// function and edit the linked intrinsic. No handles may escape the visit.
+pub(crate) unsafe fn intrinsics(
     shader: Ptr,
-    pub(crate) context: *const c_void,
-}
-
-const _: () = {
-    assert!(size_of::<Pass>() == 16 && align_of::<Pass>() == 8);
-    assert!(offset_of!(Pass, shader) == 0 && offset_of!(Pass, context) == 8);
-};
-
-impl Pass {
-    /// # Safety
-    /// Supply a private clone for a complete intrinsic traversal.
-    pub(crate) unsafe fn intrinsics(shader: Ptr) -> Self {
-        Self {
-            shader,
-            context: core::ptr::null(),
-        }
-    }
-
-    /// # Safety
-    /// Only operate on an intrinsic pass. Each visit may use the builder
-    /// for the current function, edit the instruction, and return progress.
-    /// No builder or instruction handle may escape its visit.
-    pub(crate) unsafe fn run(self, mut visit: impl for<'a> FnMut(Alu<'a>, Ptr) -> bool) -> bool {
-        // SAFETY: Each function owns a fresh builder and visits only linked
-        // intrinsics. The builder borrow expires before the next instruction.
-        unsafe {
-            NirPass::Intrinsics.run(self.shader, |builder, instruction| {
-                visit(Alu::borrow(builder), instruction)
-            })
-        }
-    }
-}
-
-/// # Safety
-/// The render job must own the selected shader and its stage tables
-/// exclusively. Interpret context only as the selected kind's table.
-pub(crate) unsafe fn begin(open: Open, job: Ptr, kind: Kind) -> Pass {
-    let mut pass = MaybeUninit::uninit();
-    // SAFETY: The matching adapter supplies the two original pointers.
+    mut visit: impl for<'a> FnMut(Alu<'a>, Ptr) -> bool,
+) -> bool {
+    // SAFETY: Each function owns a fresh builder and visits only linked
+    // intrinsics. The builder borrow expires before the next instruction.
     unsafe {
-        open(job, kind, &mut pass);
-        pass.assume_init()
-    }
-}
-
-/// # Safety
-/// The requested texture stage must own a private clone and an initialized
-/// lowering context, retained exclusively through the entire traversal.
-pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
-    // SAFETY: Texture stages supply the matching lowering context for
-    // the same acquisition, consumed by this single traversal.
-    unsafe {
-        let pass = begin(open, job, kind);
-        lower::run(pass.shader, &*pass.context.cast())
+        NirPass::Intrinsics.run(shader, |builder, instruction| {
+            visit(Alu::borrow(builder), instruction)
+        })
     }
 }

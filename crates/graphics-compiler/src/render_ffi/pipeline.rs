@@ -55,10 +55,10 @@ pub(crate) type Runner = *mut c_void;
 pub(super) struct VariantStorage {
     pub(super) key: VariantKey,
     pub(super) program: RenderStorage,
-    units: [Unit; DRAW_UNITS],
+    pub(super) units: [Unit; DRAW_UNITS],
     pub(super) nunits: u32,
     pub(super) tex32: u32,
-    mip_used: u32,
+    pub(super) mip_used: u32,
     pub(super) serial: u32,
     pub(super) state: u32,
     pub(super) runner: Runner,

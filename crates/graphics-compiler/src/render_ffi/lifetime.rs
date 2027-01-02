@@ -72,12 +72,6 @@ pub(super) struct Ops {
     registry: *mut Pipeline,
 }
 
-#[repr(C)]
-pub(super) struct Creation {
-    pub(super) lifetime: &'static Ops,
-    pub(super) variants: &'static variants::Ops,
-}
-
 const _: () = {
     assert!(size_of::<Jobs>() == 24 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, mutex) == 0 && offset_of!(Jobs, condition) == 8);
@@ -85,8 +79,6 @@ const _: () = {
     assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
     assert!(offset_of!(Ops, registry) == 16);
-    assert!(size_of::<Creation>() == 16 && align_of::<Creation>() == 8);
-    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, variants) == 8);
 };
 
 impl Ops {
@@ -350,7 +342,7 @@ pub(crate) unsafe fn detach(
     unsafe { thread::spawn(worker, data, true).is_some() }
 }
 
-impl Creation {
+impl Ops {
     /// # Safety
     /// Consume one unpublished initialized pipeline. Retain the unlinked
     /// descriptor, stage names and constant arrays throughout lookup.
@@ -362,7 +354,6 @@ impl Creation {
         error: *mut c_char,
         size: usize,
     ) -> Pipeline {
-        let ops = self.lifetime;
         let p = fresh.cast::<PipelineStorage>();
         // SAFETY: Both stages are live and their names are terminated.
         let key = unsafe { share_key(d, false) };
@@ -382,7 +373,7 @@ impl Creation {
         } else {
             // SAFETY: The registry lock pins every candidate and its key.
             // Only the fresh, disjoint descriptor and tables can be written.
-            let registry = unsafe { ops.lock_registry() };
+            let registry = unsafe { self.lock_registry() };
             // SAFETY: The registry protects keys and successor slots even
             // when another thread is translating one of the pipelines.
             existing = unsafe {
@@ -407,21 +398,21 @@ impl Creation {
                     (*p).xlate = Translation::Pending as i32;
                     (*p).share_next = *registry;
                     *registry = fresh;
-                    ops.unlock_registry();
-                    ops.jobs.enqueue(fresh, ptr::null());
+                    self.unlock_registry();
+                    self.jobs.enqueue(fresh, ptr::null());
                 }
                 return fresh;
             }
             // SAFETY: Retain a match before another creator can unlink it.
             unsafe {
-                ops.update(existing, ReferenceEvent::Share);
-                ops.unlock_registry();
+                self.update(existing, ReferenceEvent::Share);
+                self.unlock_registry();
             }
         }
         // SAFETY: The fresh pipeline and local key were never published.
         unsafe {
             release_key(key);
-            ops.destroy(fresh);
+            self.destroy(fresh);
         }
         existing
     }
@@ -430,12 +421,12 @@ impl Creation {
 // SAFETY: compiler_abi.c initializes this immutable table and the tables
 // reachable from it before publishing the device. They live until exit.
 unsafe extern "C" {
-    static pectin_render_creation: Creation;
+    static pectin_render_lifetime: Ops;
 }
 
-pub(super) fn creation() -> &'static Creation {
+pub(super) fn creation() -> &'static Ops {
     // SAFETY: The static table and its lifetime operations are immutable.
-    unsafe { &pectin_render_creation }
+    unsafe { &pectin_render_lifetime }
 }
 
 static TRANSLATIONS: AtomicU64 = AtomicU64::new(0);
@@ -457,7 +448,7 @@ pub(crate) unsafe fn debug_counts(
     queued: *mut u32,
     threads: *mut u32,
 ) {
-    let jobs = creation().lifetime.jobs;
+    let jobs = creation().jobs;
     // SAFETY: Each optional result is written independently. Preserve
     // the two separate locked snapshots and the original publication order.
     unsafe {
@@ -646,7 +637,7 @@ pub(crate) unsafe fn create_render_pipeline(
                     // through logging. Teardown then consumes this unpublished owner.
                     unsafe {
                         translation::refused(fresh, error);
-                        ops.lifetime.destroy(fresh);
+                        ops.destroy(fresh);
                     }
                 }
             }
@@ -671,7 +662,7 @@ pub(crate) unsafe fn destroy_render_pipeline(pipeline: Pipeline) {
     if pipeline.is_null() {
         return;
     }
-    let ops = creation().lifetime;
+    let ops = creation();
     // SAFETY: Publication fixes the registry key for the lifetime of the
     // pipeline. This creator keeps the key alive through registry unlock.
     let shared = unsafe {
@@ -717,7 +708,7 @@ pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
     // SAFETY: The creator's reference keeps the native lock alive. Hold
     // it through the complete list traversal and all variant state reads.
     unsafe {
-        let jobs = creation().lifetime.jobs;
+        let jobs = creation().jobs;
         let p = PipelineStorage::lock(pipeline);
         let translation = PipelineStorage::translation(p);
         let result = {
@@ -734,7 +725,7 @@ pub(crate) unsafe fn capture_status(pipeline: Pipeline) -> (i32, u32) {
 }
 
 pub(crate) fn cancel_queued() -> u32 {
-    let ops = creation().lifetime;
+    let ops = creation();
     // SAFETY: The shared queue holds every job and pipeline reference.
     let dropped = unsafe { cancel_background(ops) };
     if dropped != 0 {

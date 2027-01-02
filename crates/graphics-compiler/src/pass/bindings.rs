@@ -7,6 +7,15 @@ use crate::texture::SLOTS;
 const TEXTURE_BASE: u8 = BUFFERS as u8 + 1;
 const FRAGMENT_BASE: u8 = TEXTURE_BASE + SLOTS as u8;
 
+pub(crate) fn texture_base(fragment: bool) -> u32 {
+    u32::from(TEXTURE_BASE)
+        + if fragment {
+            u32::from(FRAGMENT_BASE)
+        } else {
+            0
+        }
+}
+
 // Only fragment [[buffer(n)]] loads need a new index. Leave the parameter
 // block and all other UBO references untouched.
 pub(crate) fn fragment_ubo(index: u32) -> u32 {

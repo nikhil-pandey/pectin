@@ -7,7 +7,7 @@ mod reference;
 pub(super) use reference::expected;
 
 use super::Scratch;
-use crate::nir_ffi::{self, Kind};
+use crate::nir_ffi;
 use crate::render::xr;
 use crate::sampling_nir::{
     Alu, Def,
@@ -20,6 +20,13 @@ use core::ptr::NonNull;
 use pectin_graphics_v3d::compiler::{
     set_variable_location, variable_location, variable_mode, variable_type,
 };
+
+#[derive(Clone, Copy)]
+pub(super) enum Kind {
+    Xr,
+    Point,
+    Base,
+}
 
 // Checked against Mesa in native/compiler_abi.c.
 const SHADER_IN: u32 = 4;
@@ -147,15 +154,12 @@ pub(super) unsafe fn run(shader: Scratch, kind: Kind, mask: u32) -> Result<bool,
 /// Uphold run's private shader contract. The attribute comparison checks
 /// both flags independently, even for an invalid store.
 pub(super) unsafe fn lower(shader: Scratch, kind: Kind, mask: u32) -> (bool, bool) {
-    assert!(matches!(kind, Kind::Base | Kind::Point | Kind::Xr));
     let mut state = Xr {
         mask,
         ..Xr::default()
     };
     // SAFETY: Each intrinsic belongs to this private graph. The pass owns
     // any generated output across all functions of the shader.
-    unsafe {
-        nir_ffi::Pass::intrinsics(shader).run(|alu, instr| visit(alu, instr, kind, &mut state))
-    };
+    unsafe { nir_ffi::intrinsics(shader, |alu, instr| visit(alu, instr, kind, &mut state)) };
     (state.invalid, state.packed.is_some())
 }

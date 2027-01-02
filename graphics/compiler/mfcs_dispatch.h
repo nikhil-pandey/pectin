@@ -8,14 +8,6 @@
 #include <stdint.h>
 #include <stdio.h>
 
-/* Accesses recorded on a compute variant while lowering the template. */
-struct compute_fetches {
-   uint32_t base, other;
-};
-_Static_assert(sizeof(struct compute_fetches) == 8 && _Alignof(struct compute_fetches) == 4 &&
-               offsetof(struct compute_fetches, base) == 0 && offsetof(struct compute_fetches, other) == 4,
-               "compute_fetches");
-
 struct mf_device;
 struct pectin_pending_ops;
 

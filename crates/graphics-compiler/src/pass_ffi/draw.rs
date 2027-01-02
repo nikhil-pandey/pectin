@@ -91,19 +91,18 @@ struct Recording {
     error: *mut c_char,
     size: usize,
     pipeline: *mut c_void,
-    scratch: *mut c_void,
     state: *mut *const state::State,
     stencil: *mut state::State,
     pass: *mut super::Record,
 }
 
 const _: () = {
-    assert!(size_of::<Recording>() == 80 && align_of::<Recording>() == 8);
+    assert!(size_of::<Recording>() == 72 && align_of::<Recording>() == 8);
     assert!(offset_of!(Recording, source) == 0 && offset_of!(Recording, draw) == 8);
     assert!(offset_of!(Recording, name) == 16 && offset_of!(Recording, error) == 24);
     assert!(offset_of!(Recording, size) == 32 && offset_of!(Recording, pipeline) == 40);
-    assert!(offset_of!(Recording, scratch) == 48 && offset_of!(Recording, state) == 56);
-    assert!(offset_of!(Recording, stencil) == 64 && offset_of!(Recording, pass) == 72);
+    assert!(offset_of!(Recording, state) == 48);
+    assert!(offset_of!(Recording, stencil) == 56 && offset_of!(Recording, pass) == 64);
 };
 
 impl Recording {
@@ -136,7 +135,6 @@ struct Ops {
     raster: unsafe extern "C" fn(*mut c_void, raster::Raster, *mut Bo),
     slots: unsafe extern "C" fn(*mut c_void, &VertexSlots),
     fixed: unsafe extern "C" fn(*mut c_void, u32, FixedLayout),
-    variants: &'static variants::Ops,
     selection: unsafe extern "C" fn(*mut c_void) -> variants::Draw,
     log: unsafe extern "C" fn(*const c_char, ...),
     bind_texture: unsafe extern "C" fn(*mut c_void, u32, &Binding, *const c_void),
@@ -145,17 +143,17 @@ struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 144 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, batch) == 0 && offset_of!(Ops, perform) == 8);
     assert!(offset_of!(Ops, limits) == 16 && offset_of!(Ops, inputs) == 24);
     assert!(offset_of!(Ops, tables) == 32 && offset_of!(Ops, arena) == 40);
     assert!(offset_of!(Ops, attach) == 48 && offset_of!(Ops, bindings) == 56);
     assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, viewport) == 72);
     assert!(offset_of!(Ops, raster) == 80 && offset_of!(Ops, slots) == 88);
-    assert!(offset_of!(Ops, fixed) == 96 && offset_of!(Ops, variants) == 104);
-    assert!(offset_of!(Ops, selection) == 112 && offset_of!(Ops, log) == 120);
-    assert!(offset_of!(Ops, bind_texture) == 128 && offset_of!(Ops, used) == 136);
-    assert!(offset_of!(Ops, release_tables) == 144);
+    assert!(offset_of!(Ops, fixed) == 96);
+    assert!(offset_of!(Ops, selection) == 104 && offset_of!(Ops, log) == 112);
+    assert!(offset_of!(Ops, bind_texture) == 120 && offset_of!(Ops, used) == 128);
+    assert!(offset_of!(Ops, release_tables) == 136);
 };
 
 // Constructed only by pectin_render_encode. No descriptor borrow crosses a
@@ -683,7 +681,7 @@ impl Native<'_> {
 /// a disjoint draw and the initialized tables. Retain the NUL-terminated
 /// pipeline name and writable error buffer even before locking. Keep bound
 /// resources through GPU completion, including after a job split. Lend
-/// exclusive compilation scratch and an uninitialized stencil copy separate
+/// an uninitialized stencil copy separate
 /// from the client state. A null job or pipeline needs only the error span.
 // SAFETY: Sole implementation of pectin_render_encode in mfcs_render.h.
 #[unsafe(no_mangle)]
@@ -703,17 +701,9 @@ unsafe extern "C" fn pectin_render_encode(
         };
         return false;
     }
-    // SAFETY: The pipeline and compiler scratch stay live until translation
+    // SAFETY: The pipeline and diagnostic stay live until translation
     // and any prediction are complete. No stage fields are read before then.
-    if !unsafe {
-        variants::ensure(
-            ops.variants,
-            recording.pipeline,
-            recording.error,
-            recording.size,
-            recording.scratch,
-        )
-    } {
+    if !unsafe { variants::ensure(recording.pipeline, recording.error, recording.size) } {
         return false;
     }
     // SAFETY: The translated pipeline publishes both shader records.
@@ -752,7 +742,7 @@ unsafe extern "C" fn pectin_render_encode(
                     // variant selection, with no global lock held yet.
                     let draw = unsafe { (ops.selection)(context) };
                     // SAFETY: Both stage views stay live until selection ends.
-                    let ok = unsafe { draw.prepare(ops.variants) };
+                    let ok = unsafe { draw.prepare() };
                     selection = Some(draw);
                     return ok.into();
                 }
@@ -762,7 +752,7 @@ unsafe extern "C" fn pectin_render_encode(
                         .as_ref()
                         .is_some_and(|draw| {
                             // SAFETY: Only a successful Prepare reaches selection.
-                            unsafe { draw.select(ops.variants, specialized) }
+                            unsafe { draw.select(specialized) }
                         })
                         .into();
                 }

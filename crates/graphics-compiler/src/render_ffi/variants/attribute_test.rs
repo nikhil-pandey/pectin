@@ -4,8 +4,9 @@
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 
+use super::instructions::Kind;
 use super::{Scratch, attributes, instructions};
-use crate::nir_ffi::{Kind, ShaderPrefix, nir_shader_clone, pectin_glsl_vector_type, ralloc_free};
+use crate::nir_ffi::{ShaderPrefix, nir_shader_clone, pectin_glsl_vector_type, ralloc_free};
 use crate::sampling_nir::{
     Alu, Def,
     imageblock::{pectin_ib_f2f32, pectin_ib_store_var},
@@ -81,7 +82,6 @@ impl Shader {
                         "XR output state mismatch variant={variant} mask={mask}"
                     );
                 }
-                _ => unreachable!(),
             }
         }
         let (expected, original) = serialize(reference);

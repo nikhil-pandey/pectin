@@ -153,39 +153,6 @@ _Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_prop
 
 /* ---- texture lowering (raw memory) -------------------------------------- */
 
-struct lower_ctx {
-   const uint8_t *tex_fmt;            /* per texture slot: one-based format key */
-   /* Normalized swizzle for memory reads and samples, zero for identity.
-    * TMU reads get the swizzle in the texture state. */
-   const uint32_t *tex_swz;
-   const struct sampler_key *smp;     /* MFCS_MAX_SAMPLERS + inline samplers */
-   /* render stages read texture memory as UBOs (TMU loads) at tex_mem_base + t
-    * and find their sizes at parameter slot tex_param_base + t; compute
-    * kernels use SSBOs MFCS_TEX_SSBO_BASE + t (they may also write) */
-   bool ubo;
-   /* render stages: a texture slot without a texture reads as zero (Metal leaves reads of
-    * unbound textures undefined; uber shaders declare textures they only use on some paths) */
-   bool unbound_zero;
-   /* fragment / compute functions: read-only sampling goes to the TMU where the format allows;
-    * each (texture, sampler) pair becomes one combined V3D texture unit */
-   struct rp_unit *units;
-   struct compute_fetches *fetches;
-   uint32_t *nunits, *tex32;
-   uint32_t tmu_forbidden_mask;       /* bit t = slot t must stay on raw memory (e.g. written in CS) */
-   uint32_t max_units;                /* 0 = MF_MAX_DRAW_TEXTURES */
-   unsigned tex_mem_base, tex_param_base;
-   /* render stages: levels past 0 of texture slot t come from mip table slot
-    * mip_slot_base + t of the parameter block (RP_MIP_TABLE); *mip_used gets its bit */
-   uint32_t *mip_used;
-   unsigned mip_slot_base;
-   uint32_t ib_w, ib_h; /* compute explicit imageblock size (0 = none) */
-   uint32_t local[3];   /* compute logical workgroup size (0 = unspecified) */
-   bool has_ib_flush;   /* shader contains deferred imageblock slice flush(es) */
-   char *err;
-   size_t err_size;
-   bool failed;
-};
-
 /* Render stages' mip table: after the parameter slots, per table slot 16
  * entries of 16 bytes - levels 0..14 as kernels have them (width, height, pitch, offset from
  * level 0; levels past the texture's last repeat it) and in entry 15 the last level. Filled by
@@ -506,19 +473,6 @@ _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16 && MF_AIR_INLI
                "texture and sampler slots");
 _Static_assert(sizeof(struct rp_unit) == 2 && _Alignof(struct rp_unit) == 1 &&
                offsetof(struct rp_unit, tex) == 0 && offsetof(struct rp_unit, smp) == 1, "rp_unit");
-_Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 8 &&
-               offsetof(struct lower_ctx, tex_fmt) == 0 && offsetof(struct lower_ctx, tex_swz) == 8 &&
-               offsetof(struct lower_ctx, smp) == 16 && offsetof(struct lower_ctx, ubo) == 24 &&
-               offsetof(struct lower_ctx, unbound_zero) == 25 && offsetof(struct lower_ctx, units) == 32 &&
-               offsetof(struct lower_ctx, fetches) == 40 && offsetof(struct lower_ctx, nunits) == 48 &&
-               offsetof(struct lower_ctx, tex32) == 56 && offsetof(struct lower_ctx, tmu_forbidden_mask) == 64 &&
-               offsetof(struct lower_ctx, max_units) == 68 && offsetof(struct lower_ctx, tex_mem_base) == 72 &&
-               offsetof(struct lower_ctx, tex_param_base) == 76 && offsetof(struct lower_ctx, mip_used) == 80 &&
-               offsetof(struct lower_ctx, mip_slot_base) == 88 && offsetof(struct lower_ctx, ib_w) == 92 &&
-               offsetof(struct lower_ctx, ib_h) == 96 && offsetof(struct lower_ctx, local) == 100 &&
-               offsetof(struct lower_ctx, has_ib_flush) == 112 && offsetof(struct lower_ctx, err) == 120 &&
-               offsetof(struct lower_ctx, err_size) == 128 && offsetof(struct lower_ctx, failed) == 136,
-               "lower_ctx");
 _Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
 _Static_assert(GLSL_SAMPLER_DIM_RECT == 4 && GLSL_SAMPLER_DIM_SUBPASS == 9 && MESA_SHADER_COMPUTE == 5 &&
                nir_instr_type_tex == 3 && nir_instr_type_intrinsic == 4, "texture instruction tags");
@@ -983,10 +937,6 @@ PIPELINE_FIELD(share_next, PIPELINE_COND + 5568);
 #undef PIPELINE_FIELD
 #undef PIPELINE_COND
 
-static const struct pectin_lifetime_ops rp_lifetime_ops;
-
-static const struct pectin_variant_ops rp_variant_ops;
-
 _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linked_function) &&
                   offsetof(struct mfrp_linked_function, bitcode) == offsetof(struct mf_air_linked_function, bitcode) &&
                   offsetof(struct mfrp_linked_function, size) == offsetof(struct mf_air_linked_function, size),
@@ -1040,70 +990,13 @@ const int pectin_compile_detached = PTHREAD_CREATE_DETACHED;
 _Static_assert(nir_var_shader_in == 4 && nir_var_shader_out == 8 && VARYING_SLOT_PNTC == 25 &&
                FRAG_RESULT_DATA0 == 4 && GLSL_TYPE_FLOAT == 2, "Mesa render intrinsic fields");
 
-struct rp_compile_job {
-   struct lower_ctx lower;
-   struct mfrp_pipeline *p;
-   struct rp_variant *v;
-   nir_shader *fs, *vs;
-};
-_Static_assert(sizeof(struct rp_compile_job) == 176 && _Alignof(struct rp_compile_job) == 8 &&
-               offsetof(struct rp_compile_job, lower) == 0 && offsetof(struct rp_compile_job, p) == 144 &&
-               offsetof(struct rp_compile_job, v) == 152 && offsetof(struct rp_compile_job, fs) == 160 &&
-               offsetof(struct rp_compile_job, vs) == 168,
-               "render variant compilation frame");
-
 _Static_assert(VARYING_SLOT_POS == 0 && VARYING_SLOT_PSIZ == 12 && FRAG_RESULT_STENCIL == 1 &&
                FRAG_RESULT_SAMPLE_MASK == 3, "Mesa output locations");
-
-/* The selected render stage lends its shader and original binding table.
- * Rust lowers texture instructions on that shader. */
-enum {
-   PECTIN_NIR_FRAGMENT = 1, PECTIN_NIR_VERTEX = 2,
-};
-struct pectin_nir_pass {
-   nir_shader *shader;
-   const void *context;
-};
-_Static_assert(sizeof(struct pectin_nir_pass) == 16 && _Alignof(struct pectin_nir_pass) == 8 &&
-               offsetof(struct pectin_nir_pass, shader) == 0 && offsetof(struct pectin_nir_pass, context) == 8,
-               "render instruction inputs");
-
-static void
-rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
-{
-   struct rp_compile_job *job = context;
-   struct rp_variant *v = job->v;
-   const struct rp_key *key = &v->key;
-   switch (kind) {
-   case PECTIN_NIR_FRAGMENT:
-      job->lower = (struct lower_ctx){
-         .tex_fmt = key->fs_tex, .tex_swz = key->fs_swz, .smp = key->fs_smp, .ubo = true, .unbound_zero = true,
-         .units = v->units, .nunits = &v->nunits, .tex32 = &v->tex32, .mip_used = &v->mip_used, .mip_slot_base = 0,
-         .tmu_forbidden_mask = key->raster_fragment_mask, .tex_mem_base = RP_UBO_FS_TEX,
-         .tex_param_base = MFCS_MAX_TEXTURES, .err = v->err, .err_size = sizeof(v->err),
-      };
-      *pass = (struct pectin_nir_pass){job->fs, &job->lower};
-      break;
-   case PECTIN_NIR_VERTEX:
-      job->lower = (struct lower_ctx){
-         .tex_fmt = key->vertex.format, .tex_swz = key->vertex.swizzle, .smp = key->vertex.sampler,
-         .ubo = true, .unbound_zero = true, .mip_used = &v->mip_used, .mip_slot_base = MFCS_MAX_TEXTURES,
-         .tex_mem_base = RP_UBO_VS_TEX, .tex_param_base = 0, .err = v->err, .err_size = sizeof(v->err),
-      };
-      *pass = (struct pectin_nir_pass){job->vs, &job->lower};
-      break;
-   default: abort();
-   }
-}
 
 /* ---- background compiles ---------------------------------------------------- */
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-const struct pectin_creation_ops pectin_render_creation = {
-   .lifetime = &rp_lifetime_ops, .variants = &rp_variant_ops,
-};
-
 _Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline error capacity");
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
@@ -1111,7 +1004,7 @@ static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .log = logf_,
 };
 
-static const struct pectin_lifetime_ops rp_lifetime_ops = {
+const struct pectin_lifetime_ops pectin_render_lifetime = {
    .jobs = &rp_pipeline_jobs, .registry_lock = &g_rp_share_lock, .registry = &g_rp_share,
 };
 
@@ -1122,10 +1015,6 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
                offsetof(task_vm_info_data_t, ledger_phys_footprint_peak) == 168, "WindowServer footprint");
 #endif
 #endif
-
-static const struct pectin_variant_ops rp_variant_ops = {
-   .open = rp_open_pass,
-};
 
 /* ---- passes ---------------------------------------------------------------- */
 
@@ -1559,7 +1448,6 @@ _Static_assert(RP_MAX_COUNTERS == 32768 && RP_BO_COUNTERS == 1024 && RP_COUNTER_
 /* One invocation of mfrp_draw. Each stencil subdraw gets a fresh key,
  * upload table and V3D record. No native pointer escapes through Rust. */
 struct rp_draw_context {
-   struct rp_compile_job work;
    struct mfrp_pass *ps;
    const struct mfrp_draw_state *st;
    const struct mfrp_draw *dr;
@@ -1601,7 +1489,7 @@ rp_draw_selection(void *data)
    const struct mfrp_draw_state *st = ctx->st;
    return (struct pectin_variant_draw){
       .pipeline = st->pipeline, .state = st, .key = &ctx->key, .original = ctx->samplers,
-      .selected = &ctx->v, .primitive = &ctx->prim, .error = ctx->err, .size = ctx->err_size, .job = &ctx->work,
+      .selected = &ctx->v, .primitive = &ctx->prim, .error = ctx->err, .size = ctx->err_size,
       .metal = ctx->dr->primitive, .fill = st->fill_mode, .flip = st->flip_point_coord, .restart = st->restart,
    };
 }
@@ -1898,14 +1786,14 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .attach = rp_draw_attach, .bindings = rp_draw_bindings, .targets = rp_draw_targets,
       .viewport = rp_draw_viewport, .raster = rp_draw_raster,
       .slots = rp_draw_slots, .fixed = rp_draw_fixed,
-      .variants = &rp_variant_ops, .selection = rp_draw_selection,
+      .selection = rp_draw_selection,
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
       .release_tables = rp_release_draw_tables,
    };
    const struct pectin_draw_recording recording = {
       .pass = ps, .source = dr, .draw = &ctx.draw,
       .name = p ? p->name : NULL, .error = err, .size = err_size,
-      .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
+      .pipeline = p, .state = &ctx.st, .stencil = &step,
    };
    return pectin_render_encode(recording, &ctx, &ops);
 }

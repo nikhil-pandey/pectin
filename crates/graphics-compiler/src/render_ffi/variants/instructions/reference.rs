@@ -64,7 +64,7 @@ pub(in crate::render_ffi::variants) unsafe fn expected(
     // SAFETY: This reference traversal owns the original shader. Keep
     // only its new XR output between visits, never an unlinked instruction.
     unsafe {
-        nir_ffi::Pass::intrinsics(shader).run(|b, instr| {
+        nir_ffi::intrinsics(shader, |b, instr| {
             let input = Inputs::new(instr);
             let intrinsic = input.name();
             if matches!(kind, Kind::Base) {

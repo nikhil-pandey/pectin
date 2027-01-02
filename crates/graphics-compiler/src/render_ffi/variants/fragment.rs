@@ -1,10 +1,7 @@
 //! The translator collects constant addresses before publication. Later
 //! compilations read the same fields while specializing private clones.
 
-use super::{
-    CompileJob, Pipeline, PipelineStorage, Scratch, VariantKey, clone_template,
-    translation::storage,
-};
+use super::{Pipeline, PipelineStorage, Scratch, VariantKey, clone_template, translation::storage};
 use crate::compiler_ffi::startup;
 use crate::nir_ffi;
 use crate::pass::bindings;
@@ -38,36 +35,31 @@ unsafe fn optimize(shader: Scratch, step: specialization::Step) -> bool {
     !matches!(step, Step::Clone) && changed
 }
 
-impl CompileJob {
-    /// # Safety
-    /// The compile job must own a finished private clone. Keep its stage
-    /// and output slots alive until every function has been visited.
-    unsafe fn install(job: *mut Self, shader: Scratch) {
-        // SAFETY: Publish into this private job before starting the first
-        // function, even for a shader with no buffer loads. The walk saves
-        // each successor before inserting a constant ahead of the load.
-        unsafe {
-            (*job).fs = shader;
-            for implementation in nir_ffi::functions(shader) {
-                let mut builder = nir_ffi::create_builder(implementation);
-                let b = Alu::borrow(&mut builder);
-                for instr in nir_ffi::instructions(implementation) {
-                    if instruction::tag(instr) != instruction::INTRINSIC {
-                        continue;
-                    }
-                    let input = Inputs::new(instr);
-                    // The buffer index must be constant. The byte offset may be dynamic.
-                    if let Some(index) = input.ubo_index() {
-                        let index = index as u32;
-                        let slot = bindings::fragment_ubo(index);
-                        if slot != index {
-                            input.remap(b, slot);
-                        }
+/// # Safety
+/// Borrow a private fragment clone exclusively for every function.
+unsafe fn remap(shader: Scratch) {
+    // SAFETY: The walk saves each successor before inserting a constant
+    // ahead of the load. Each builder belongs to its current function.
+    unsafe {
+        for implementation in nir_ffi::functions(shader) {
+            let mut builder = nir_ffi::create_builder(implementation);
+            let b = Alu::borrow(&mut builder);
+            for instr in nir_ffi::instructions(implementation) {
+                if instruction::tag(instr) != instruction::INTRINSIC {
+                    continue;
+                }
+                let input = Inputs::new(instr);
+                // The buffer index must be constant. The byte offset may be dynamic.
+                if let Some(index) = input.ubo_index() {
+                    let index = index as u32;
+                    let slot = bindings::fragment_ubo(index);
+                    if slot != index {
+                        input.remap(b, slot);
                     }
                 }
-                // The original remap invalidates metadata even for unchanged functions.
-                nir_ffi::nir_progress(true, implementation, nir_ffi::pectin_nir_control_flow);
             }
+            // The original remap invalidates metadata even for unchanged functions.
+            nir_ffi::nir_progress(true, implementation, nir_ffi::pectin_nir_control_flow);
         }
     }
 }
@@ -85,7 +77,7 @@ unsafe fn replace_loads(
     // SAFETY: The pass visits linked intrinsics on this private clone in order.
     // Keep the load linked through the last replacement lane.
     unsafe {
-        nir_ffi::Pass::intrinsics(shader).run(|b, instr| {
+        nir_ffi::intrinsics(shader, |b, instr| {
             let input = Inputs::new(instr);
             let Some(load) = input.constant_load() else {
                 return false;
@@ -158,13 +150,14 @@ pub(super) unsafe fn find_fields(pipeline: Pipeline) {
 }
 
 /// # Safety
-/// Keep the claimed entry, translated pipeline and key alive and lend
-/// the private compile job exclusively through the last installation.
-pub(super) unsafe fn compile(job: Scratch, pipeline: Pipeline, key: &VariantKey) {
-    // SAFETY: The private graph remains owned by this job after install.
+/// Keep the claimed entry, translated pipeline and key alive. The caller
+/// takes ownership of the specialized, remapped fragment graph.
+pub(super) unsafe fn compile(pipeline: Pipeline, key: &VariantKey) -> Scratch {
+    // SAFETY: Specialization returns an exclusively owned graph.
     unsafe {
         let shader = specialize(pipeline, key);
-        CompileJob::install(job.cast(), shader);
+        remap(shader);
+        shader
     }
 }
 

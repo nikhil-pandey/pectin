@@ -102,9 +102,9 @@ pub(crate) type Samplers = [Key; SLOTS + INLINE];
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Bindings {
-    formats: [u8; SLOTS],
-    swizzles: [u32; SLOTS],
-    samplers: Samplers,
+    pub(crate) formats: [u8; SLOTS],
+    pub(crate) swizzles: [u32; SLOTS],
+    pub(crate) samplers: Samplers,
 }
 
 impl Bindings {
@@ -126,9 +126,9 @@ pub(crate) struct VariantKey {
     points: u8,
     pub(crate) stencil_step: u8,
     reserved: u8,
-    raster_mask: u32,
-    vertex: Bindings,
-    fragment: Bindings,
+    pub(crate) raster_mask: u32,
+    pub(crate) vertex: Bindings,
+    pub(crate) fragment: Bindings,
     pub(crate) config_size: u8,
     pub(crate) config: specialization::Config,
     pub(crate) values: specialization::Key,

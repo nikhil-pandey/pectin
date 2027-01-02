@@ -172,15 +172,6 @@ struct pectin_shader_blend {
    uint8_t src_rgb, dst_rgb, op_rgb, src_a, dst_a, op_a;
 };
 
-struct pectin_variant_ops;
-struct pectin_creation_ops {
-   const struct pectin_lifetime_ops *lifetime;
-   const struct pectin_variant_ops *variants;
-};
-_Static_assert(sizeof(struct pectin_creation_ops) == 16 && _Alignof(struct pectin_creation_ops) == 8 &&
-               offsetof(struct pectin_creation_ops, lifetime) == 0 &&
-               offsetof(struct pectin_creation_ops, variants) == 8, "pectin_creation_ops");
-
 struct pectin_primitive {
    uint8_t kind, layer_prim, points;   /* kind is UINT8_MAX for unsupported primitives */
    bool restart;
@@ -200,13 +191,12 @@ struct pectin_variant_draw {
    struct pectin_primitive *primitive;
    char *error;
    size_t size;
-   void *job;
    uint8_t metal;
    uint8_t fill;
    bool flip;
    uint8_t restart;
 };
-_Static_assert(sizeof(struct pectin_variant_draw) == 80 && _Alignof(struct pectin_variant_draw) == 8 &&
+_Static_assert(sizeof(struct pectin_variant_draw) == 72 && _Alignof(struct pectin_variant_draw) == 8 &&
                offsetof(struct pectin_variant_draw, pipeline) == 0 &&
                offsetof(struct pectin_variant_draw, state) == 8 &&
                offsetof(struct pectin_variant_draw, key) == 16 &&
@@ -215,18 +205,10 @@ _Static_assert(sizeof(struct pectin_variant_draw) == 80 && _Alignof(struct pecti
                offsetof(struct pectin_variant_draw, primitive) == 40 &&
                offsetof(struct pectin_variant_draw, error) == 48 &&
                offsetof(struct pectin_variant_draw, size) == 56 &&
-               offsetof(struct pectin_variant_draw, job) == 64 &&
-               offsetof(struct pectin_variant_draw, metal) == 72 &&
-               offsetof(struct pectin_variant_draw, fill) == 73 &&
-               offsetof(struct pectin_variant_draw, flip) == 74 &&
-               offsetof(struct pectin_variant_draw, restart) == 75, "pectin_variant_draw");
-
-struct pectin_nir_pass;
-struct pectin_variant_ops {
-   void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
-};
-_Static_assert(sizeof(struct pectin_variant_ops) == 8 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, open) == 0, "pectin_variant_ops");
+               offsetof(struct pectin_variant_draw, metal) == 64 &&
+               offsetof(struct pectin_variant_draw, fill) == 65 &&
+               offsetof(struct pectin_variant_draw, flip) == 66 &&
+               offsetof(struct pectin_variant_draw, restart) == 67, "pectin_variant_draw");
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses
@@ -448,7 +430,6 @@ struct pectin_draw_ops {
    void (*raster)(void *, struct pectin_metal_raster, struct mf_bo *index);
    void (*slots)(void *, const struct pectin_vertex_slots *);
    void (*fixed)(void *, uint32_t slot, struct pectin_fixed_layout);
-   const struct pectin_variant_ops *variants;
    struct pectin_variant_draw (*selection)(void *);
    void (*log)(const char *, ...);
    void (*bind_texture)(void *, uint32_t unit, const struct pectin_tmu_binding *, const struct mf_surface *);
@@ -457,7 +438,7 @@ struct pectin_draw_ops {
    struct mf_bo **(*used)(void *, uint32_t count);
    void (*release_tables)(void *);
 };
-_Static_assert(sizeof(struct pectin_draw_ops) == 152 && _Alignof(struct pectin_draw_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_ops) == 144 && _Alignof(struct pectin_draw_ops) == 8 &&
                offsetof(struct pectin_draw_ops, batch) == 0 && offsetof(struct pectin_draw_ops, perform) == 8 &&
                offsetof(struct pectin_draw_ops, limits) == 16 && offsetof(struct pectin_draw_ops, inputs) == 24 &&
                offsetof(struct pectin_draw_ops, tables) == 32 &&
@@ -465,10 +446,10 @@ _Static_assert(sizeof(struct pectin_draw_ops) == 152 && _Alignof(struct pectin_d
                offsetof(struct pectin_draw_ops, bindings) == 56 && offsetof(struct pectin_draw_ops, targets) == 64 &&
                offsetof(struct pectin_draw_ops, viewport) == 72 && offsetof(struct pectin_draw_ops, raster) == 80 &&
                offsetof(struct pectin_draw_ops, slots) == 88 && offsetof(struct pectin_draw_ops, fixed) == 96 &&
-               offsetof(struct pectin_draw_ops, variants) == 104 && offsetof(struct pectin_draw_ops, selection) == 112 &&
-               offsetof(struct pectin_draw_ops, log) == 120 &&
-               offsetof(struct pectin_draw_ops, bind_texture) == 128 && offsetof(struct pectin_draw_ops, used) == 136 &&
-               offsetof(struct pectin_draw_ops, release_tables) == 144,
+               offsetof(struct pectin_draw_ops, selection) == 104 &&
+               offsetof(struct pectin_draw_ops, log) == 112 &&
+               offsetof(struct pectin_draw_ops, bind_texture) == 120 && offsetof(struct pectin_draw_ops, used) == 128 &&
+               offsetof(struct pectin_draw_ops, release_tables) == 136,
                "pectin_draw_ops");
 /* The pass's job can be replaced in place during a split. The compiler
  * accesses job and draw fields only while locked. The name and writable
@@ -482,18 +463,17 @@ struct pectin_draw_recording {
    char *error;
    size_t size;
    struct mfrp_pipeline *pipeline;
-   void *scratch;
    const struct mfrp_draw_state **state;
    struct mfrp_draw_state *stencil;
    struct mfrp_pass *pass;
 };
-_Static_assert(sizeof(struct pectin_draw_recording) == 80 && _Alignof(struct pectin_draw_recording) == 8 &&
+_Static_assert(sizeof(struct pectin_draw_recording) == 72 && _Alignof(struct pectin_draw_recording) == 8 &&
                offsetof(struct pectin_draw_recording, source) == 0 && offsetof(struct pectin_draw_recording, draw) == 8 &&
                offsetof(struct pectin_draw_recording, name) == 16 &&
                offsetof(struct pectin_draw_recording, error) == 24 && offsetof(struct pectin_draw_recording, size) == 32 &&
-               offsetof(struct pectin_draw_recording, pipeline) == 40 && offsetof(struct pectin_draw_recording, scratch) == 48 &&
-               offsetof(struct pectin_draw_recording, state) == 56 && offsetof(struct pectin_draw_recording, stencil) == 64 &&
-               offsetof(struct pectin_draw_recording, pass) == 72, "pectin_draw_recording");
+               offsetof(struct pectin_draw_recording, pipeline) == 40 &&
+               offsetof(struct pectin_draw_recording, state) == 48 && offsetof(struct pectin_draw_recording, stencil) == 56 &&
+               offsetof(struct pectin_draw_recording, pass) == 64, "pectin_draw_recording");
 bool pectin_render_encode(struct pectin_draw_recording recording,
                           void *context, const struct pectin_draw_ops *ops);
 

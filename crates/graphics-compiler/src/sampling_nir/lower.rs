@@ -16,9 +16,7 @@ use crate::texture::{
     tmu::{self, Action, Fetches, Instruction, Plan, Store, TextureFields, Unit},
 };
 use core::cell::Cell;
-use core::mem::offset_of;
 
-#[repr(C)]
 #[derive(Default)]
 pub(crate) struct Lower<'a> {
     formats: Option<&'a [u8; SLOTS]>,
@@ -85,22 +83,42 @@ struct Write<'a> {
     array: bool,
 }
 
-const _: () = {
-    assert!(size_of::<Lower>() == 144 && align_of::<Lower>() == 8);
-    assert!(offset_of!(Lower, formats) == 0 && offset_of!(Lower, swizzles) == 8);
-    assert!(offset_of!(Lower, samplers) == 16 && offset_of!(Lower, render) == 24);
-    assert!(offset_of!(Lower, unbound_zero) == 25 && offset_of!(Lower, units) == 32);
-    assert!(offset_of!(Lower, fetches) == 40 && offset_of!(Lower, count) == 48);
-    assert!(offset_of!(Lower, wide) == 56 && offset_of!(Lower, forbidden) == 64);
-    assert!(offset_of!(Lower, capacity) == 68 && offset_of!(Lower, memory_base) == 72);
-    assert!(offset_of!(Lower, parameter_base) == 76 && offset_of!(Lower, mip_used) == 80);
-    assert!(offset_of!(Lower, mip_base) == 88 && offset_of!(Lower, image) == 92);
-    assert!(offset_of!(Lower, local) == 100 && offset_of!(Lower, flush) == 112);
-    assert!(offset_of!(Lower, error) == 120 && offset_of!(Lower, size) == 128);
-    assert!(offset_of!(Lower, failed) == 136);
-};
-
 impl<'a> Lower<'a> {
+    // Both stages read textures as UBOs, returning zero for unbound slots.
+    // Only fragment reads can allocate combined V3D texture/sampler units.
+    pub(crate) fn render(
+        key: &'a crate::render::stage::VariantKey,
+        fragment: bool,
+        units: &'a mut [Unit; tmu::DRAW_UNITS],
+        count: &'a mut u32,
+        wide: &'a mut u32,
+        mip_used: &'a mut u32,
+        error: &'a mut [core::ffi::c_char],
+    ) -> Self {
+        let bindings = if fragment { &key.fragment } else { &key.vertex };
+        let mut context = Self {
+            formats: Some(&bindings.formats),
+            swizzles: Some(&bindings.swizzles),
+            samplers: Some(&bindings.samplers),
+            render: true,
+            unbound_zero: true,
+            memory_base: crate::pass::bindings::texture_base(fragment),
+            parameter_base: if fragment { SLOTS as u32 } else { 0 },
+            mip_used: Some(Cell::from_mut(mip_used)),
+            mip_base: if fragment { 0 } else { SLOTS as u32 },
+            error: error.as_mut_ptr().cast(),
+            size: error.len(),
+            ..Self::default()
+        };
+        if fragment {
+            context.units = units.as_mut_ptr();
+            context.count = Some(Cell::from_mut(count));
+            context.wide = Some(Cell::from_mut(wide));
+            context.forbidden = key.raster_mask;
+        }
+        context
+    }
+
     /// # Safety
     /// Keep the diagnostic span writable and disjoint from the active
     /// bindings and output arrays until the last lowering pass returns.

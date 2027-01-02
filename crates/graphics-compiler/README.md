@@ -17,7 +17,7 @@ variant compilation. It checks the actual offline submission logs and the
 compiles paired vertex and fragment stages, examines visibility commands and simulates GPU counter updates.
 The [configuration fixture](src/pipeline_test/config.rs) sets the Rust specialization threshold to zero
 and observes priority changes on a real detached Darwin utility thread. The compiler adapter checks the
-Mach thread info layout and the sizes of the stack frames borrowed by the native Mesa callbacks.
+Mach thread info layout and the SDK's pthread storage.
 
 [Device initialization](src/compiler_ffi/startup.rs) drains old jobs and clears shadows before replacing an explicit
 backend. The compiler fixtures install a backend and configure a private shader cache directly in Rust.
@@ -270,7 +270,10 @@ Rust signals the condition while holding the mutex, including after a failed wor
 the mutex before freeing its job or locking a pipeline. The [thread setup](src/render_ffi/thread.rs) gives
 each compiler thread an 8 MiB stack for recursive shader processing. Detached workers run at utility
 priority. Joinable helpers inherit the compiling thread's QoS. The SDK supplies the QoS classes and
-detached state. Each worker owns one checked compile frame across jobs.
+detached state. Each [variant compilation](src/render_ffi/variants/lender.rs) owns both shader pointers
+through the last helper join. Each shader gets a temporary [lowering context](src/sampling_nir/lower.rs)
+that borrows its key and the variant's writable outputs. Fragment and vertex passes share the mip mask.
+Only the fragment pass allocates combined texture and sampler units.
 
 Cancellation detaches the queue before inspecting the jobs. A draw may already have taken over compilation.
 Each detached job still drops its reference. The last creator unlinks the pipeline before dropping its own
