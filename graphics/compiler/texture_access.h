@@ -1,7 +1,6 @@
 #pragma once
 #include <stdbool.h>
 #include "mfcs.h"
-#include "mfcs_dispatch.h"
 
 struct pectin_texture_view {
    uint32_t handle, width, height, kind, layers, levels;
@@ -17,8 +16,6 @@ _Static_assert(sizeof(struct pectin_texture_view) == 24 && _Alignof(struct pecti
 
 bool pectin_raster_reads(struct pectin_texture_view, const uint32_t *groups,
                          const uint32_t *local, const uint32_t *threads);
-bool pectin_base_copy(struct compute_fetches, uint32_t slot, struct pectin_texture_view,
-                      const uint32_t *textures, const uint32_t *buffers);
 
 static inline struct pectin_texture_view
 texture_view(const struct mfcs_texture *src)
@@ -31,19 +28,4 @@ prefer_raster_reads(const struct mfcs_texture *src, const uint32_t groups[3],
                     const uint32_t local[3], const uint32_t *threads)
 {
    return pectin_raster_reads(texture_view(src), groups, local, threads);
-}
-
-static inline bool
-base_copy_only(struct compute_fetches uses, unsigned slot, const struct mfcs_bindings *bind,
-               uint32_t active_textures, uint32_t written_buffers)
-{
-   /* Pass only active binding handles across the ABI. */
-   uint32_t textures[MFCS_MAX_TEXTURES] = {0}, buffers[MFCS_MAX_BUFFERS] = {0};
-   for (unsigned i = 0; i < MFCS_MAX_TEXTURES; ++i)
-      if (active_textures & (1u << i))
-         textures[i] = bind->textures[i].handle;
-   for (unsigned i = 0; i < MFCS_MAX_BUFFERS; ++i)
-      if (written_buffers & (1u << i))
-         buffers[i] = bind->buffers[i].handle;
-   return pectin_base_copy(uses, slot, texture_view(&bind->textures[slot]), textures, buffers);
 }

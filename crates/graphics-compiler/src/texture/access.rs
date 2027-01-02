@@ -1,6 +1,9 @@
 //! Compute texture bindings, base-level copies and raster reads.
 #![forbid(unsafe_code)]
 
+#[cfg(native_texture_test)]
+pub(crate) mod workload;
+
 use core::mem::offset_of;
 
 pub const SLOTS: usize = 16;
@@ -12,7 +15,13 @@ pub(crate) const TEX_2D_MS: u8 = 6;
 #[repr(C)]
 #[derive(Clone, Copy)]
 #[cfg_attr(
-    any(test, native_pipeline_test, native_depth_stencil, native_mip_cache),
+    any(
+        test,
+        native_pipeline_test,
+        native_depth_stencil,
+        native_mip_cache,
+        native_texture_test
+    ),
     derive(Default)
 )]
 pub struct Texture {
@@ -38,6 +47,7 @@ pub struct Texture {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(native_texture_test, derive(Default))]
 pub(crate) struct Fetches {
     base: u32,
     other: u32,

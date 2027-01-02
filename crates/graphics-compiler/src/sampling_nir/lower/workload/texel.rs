@@ -16,7 +16,7 @@ use core::{cell::Cell, ffi::CStr, mem::MaybeUninit, ptr};
 // SAFETY: The native fixture retains all builder, shader and cursor storage.
 // Its instruction handles are valid until removal or shader destruction.
 unsafe extern "C" {
-    fn pectin_texture_fixture_insert(nir: Ptr, tex: Ptr, count: u32) -> Ptr;
+    pub(super) fn pectin_texture_fixture_insert(nir: Ptr, tex: Ptr, count: u32) -> Ptr;
     fn pectin_texture_fixture_store(
         nir: Ptr,
         dim: u32,
@@ -28,8 +28,8 @@ unsafe extern "C" {
         value: Def<'_>,
         lod: Def<'_>,
     ) -> Ptr;
-    fn pectin_texture_fixture_begin(nir: Ptr, pass: &mut MaybeUninit<Pass<'_>>);
-    fn pectin_texture_fixture_before(nir: Ptr, instr: Ptr);
+    pub(super) fn pectin_texture_fixture_begin(nir: Ptr, pass: &mut MaybeUninit<Pass<'_>>);
+    pub(super) fn pectin_texture_fixture_before(nir: Ptr, instr: Ptr);
     fn pectin_texture_fixture_replace(instr: Ptr, result: Option<Def<'_>>);
 }
 
@@ -110,6 +110,7 @@ impl Probe {
                 if ms { 8 } else { dimension },
                 array,
                 false,
+                SLOT,
                 SLOT,
                 if read { ty } else { 34 },
                 if read { components } else { 0 },
@@ -271,7 +272,10 @@ impl Probe {
                 std::process::exit(1);
             }
         }
-        (fixture.serialize(c"memory texture lowering"), mask.get())
+        (
+            fixture.serialize(Some(c"memory texture lowering")),
+            mask.get(),
+        )
     }
 
     fn compare(self) -> usize {

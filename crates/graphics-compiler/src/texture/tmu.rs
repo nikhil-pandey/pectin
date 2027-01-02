@@ -2,6 +2,9 @@
 //! and emit the V3D adjustments to Metal sampling coordinates.
 #![forbid(unsafe_code)]
 
+#[cfg(native_texture_test)]
+pub(crate) mod workload;
+
 use super::format::{self, Format, UNSUPPORTED};
 use super::sampling::Sample;
 use super::{CUBE, INLINE, Key, ONE_D, SLOTS, State, THREE_D, normalize};
@@ -175,6 +178,7 @@ pub(crate) struct Instruction {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(native_texture_test, derive(PartialEq))]
 pub(crate) struct Unit {
     pub(crate) texture: u8,
     pub(crate) sampler: u8,
@@ -467,6 +471,7 @@ impl Instruction {
 
 #[repr(C)]
 #[derive(Default)]
+#[cfg_attr(native_texture_test, derive(PartialEq))]
 pub(crate) struct Usage {
     textures: u32,
     samplers: u32,

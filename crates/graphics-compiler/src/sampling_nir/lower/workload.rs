@@ -6,6 +6,7 @@ use pectin_graphics_v3d::compiler::OfflineDevice;
 
 mod sample;
 mod texel;
+mod tmu;
 
 #[derive(Clone, Copy)]
 struct Shape {
@@ -55,6 +56,7 @@ unsafe extern "C" {
         array: bool,
         shadow: bool,
         slot: u32,
+        sampler: u32,
         ty: u32,
         coords: u32,
         component: u32,
@@ -80,12 +82,15 @@ impl Fixture {
         }
     }
 
-    fn serialize(self, label: &CStr) -> Vec<u8> {
+    fn serialize(self, label: Option<&CStr>) -> Vec<u8> {
         let mut len = 0;
         // SAFETY: No pass is active. The shader is live until drop and the
         // diagnostic label remains valid through validation.
         let bytes = unsafe {
-            let shader = pectin_texture_fixture_shader(self.nir, label.as_ptr());
+            let shader = pectin_texture_fixture_shader(
+                self.nir,
+                label.map_or(core::ptr::null(), CStr::as_ptr),
+            );
             pectin_nir_serialize(shader, &mut len)
         };
         assert!(!bytes.is_null() && len != 0 && len <= isize::MAX as usize);
@@ -107,7 +112,8 @@ impl Drop for Fixture {
 
 impl<'a> Alu<'a> {
     fn undef(self, count: u32) -> Def<'a> {
-        assert!((1..=4).contains(&count));
+        // The five-lane TMU probe checks the compiler rejection.
+        assert!((1..=5).contains(&count));
         // SAFETY: Emit a 32-bit scalar or vector into this live shader.
         unsafe { pectin_texture_fixture_undef(self.nir, count) }
     }
@@ -144,6 +150,7 @@ unsafe extern "C" fn run(argc: i32, argv: *const *const c_char) -> i32 {
     match name {
         b"sampling_nir" => sample::run(device),
         b"texel_nir" => texel::run(device),
+        b"tmu_nir" => tmu::run(device),
         _ => 1,
     }
 }

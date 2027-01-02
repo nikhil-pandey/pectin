@@ -22,20 +22,6 @@ _Static_assert(sizeof(struct pectin_tmu_binding) == 24 && _Alignof(struct pectin
                offsetof(struct pectin_tmu_binding, sampled) == 22 && offsetof(struct pectin_tmu_binding, needs_mips) == 23,
                "pectin_tmu_binding");
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Project the Rust catalog for the native format and TMU reference checks. */
-static inline int
-tmu_format(const struct fmt_desc *f, enum mf_format *mf, uint8_t sw[4], bool *is32)
-{
-   *is32 = f->wide;
-   if (f->tmu == UINT8_MAX)
-      return 0;
-   *mf = f->tmu;
-   memcpy(sw, f->swizzle, 4);
-   return 1;
-}
-#endif
-
 struct pectin_texture_usage {
    uint32_t textures, samplers, tmu_textures, tmu_samplers, pairs[MFCS_MAX_TEXTURES];
 };
@@ -61,9 +47,6 @@ _Static_assert(sizeof(struct shader_scan) == 32 && _Alignof(struct shader_scan) 
                offsetof(struct shader_scan, block) == 16 && offsetof(struct shader_scan, instruction) == 24,
                "texture scan cursor");
 typedef bool (*pectin_next_texture)(struct shader_scan *, struct pectin_texture_op *);
-#ifdef PECTIN_COMPILER_COMPARISON
-struct pectin_texture_usage pectin_texture_scan(nir_shader *, pectin_next_texture, bool tmu, uint32_t capacity);
-#endif
 uint32_t pectin_compute_unsampled(nir_shader *, pectin_next_texture, uint32_t read_mask);
 /* The original instruction and all its sources stay linked through this call.
  * Only selected memory reads need the result shape or a sampling descriptor. */

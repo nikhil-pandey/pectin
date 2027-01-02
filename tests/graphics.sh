@@ -76,11 +76,12 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 bazel-bin/crates/graphics-metal/device_unit
 
 # Exercise internal pass and cache operations with an offline GPU.
-for name in mip_cache depth_stencil open_passes sampling_nir tmu_nir \
+for name in mip_cache depth_stencil open_passes sampling_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     case "$name" in
         mip_cache) fixture=PECTIN_MIP_CACHE_TEST ;;
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
+        attributes_nir) fixture=PECTIN_ATTRIBUTE_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
         sampling_nir) fixture=PECTIN_TEXTURE_TEST ;;
         *) fixture= ;;
@@ -103,8 +104,10 @@ for name in mip_cache depth_stencil open_passes sampling_nir tmu_nir \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
     if [[ $name == sampling_nir ]]; then
-        ln -sf sampling_nir texel_nir
-        ./texel_nir
+        for workload in texel_nir tmu_nir; do
+            ln -sf sampling_nir "$workload"
+            "./$workload"
+        done
     fi
 done
 

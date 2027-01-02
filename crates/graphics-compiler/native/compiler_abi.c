@@ -9,9 +9,6 @@
 #include "mfcs_shadow.h"
 #include "mfcs_texture.h"
 #include "tile_pass.h"
-#ifdef PECTIN_COMPILER_COMPARISON
-#include "texture_access.h"
-#endif
 
 #include <pthread.h>
 #include <pthread/qos.h>
@@ -40,9 +37,6 @@
 #include "broadcom/compiler/v3d_compiler.h"
 #endif
 #include "compiler/nir/nir.h"
-#ifdef PECTIN_COMPILER_COMPARISON
-#include "texel_fetch.h"
-#endif
 #include "compiler/nir/nir_serialize.h"
 #include "compiler/nir/nir_builder.h"
 #include "compiler/nir/nir_builtin_builder.h"
@@ -160,12 +154,6 @@ static const struct fmt_desc *
 fmt_lookup(uint32_t mtl)
 {
    return pectin_texture_format(mtl);
-}
-
-static bool
-fmt_is_int(const struct fmt_desc *f)
-{
-   return f && f->integer;
 }
 
 static bool
@@ -590,7 +578,8 @@ _Static_assert(nir_tex_src_coord == 0 && nir_tex_src_comparator == 2 && nir_tex_
                nir_tex_src_bias == 4 && nir_tex_src_lod == 5 && nir_tex_src_min_lod == 6 &&
                nir_tex_src_ms_index == 9 && nir_tex_src_ddx == 11 && nir_tex_src_ddy == 12,
                "memory texture operands");
-_Static_assert(GLSL_SAMPLER_DIM_MS == 8, "multisample dimension");
+_Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
+               "TMU probe fields");
 
 struct pectin_nir_alu
 pectin_texture_fixture_create(const char *name, bool fragment)
@@ -606,7 +595,8 @@ pectin_texture_fixture_create(const char *name, bool fragment)
 nir_shader *
 pectin_texture_fixture_shader(nir_builder *b, const char *label)
 {
-   nir_validate_shader(b->shader, label);
+   if (label)
+      nir_validate_shader(b->shader, label);
    return b->shader;
 }
 
@@ -625,7 +615,8 @@ pectin_texture_fixture_undef(nir_builder *b, unsigned count)
 
 nir_tex_instr *
 pectin_texture_fixture_tex(nir_builder *b, uint32_t opcode, uint32_t dim, bool array, bool shadow,
-                           uint32_t slot, uint32_t type, uint32_t coords, uint32_t component, unsigned capacity)
+                           uint32_t slot, uint32_t sampler, uint32_t type, uint32_t coords, uint32_t component,
+                           unsigned capacity)
 {
    nir_tex_instr *tex = nir_tex_instr_create(b->shader, capacity);
    tex->num_srcs = 0;
@@ -633,7 +624,8 @@ pectin_texture_fixture_tex(nir_builder *b, uint32_t opcode, uint32_t dim, bool a
    tex->sampler_dim = dim;
    tex->is_array = array;
    tex->is_shadow = shadow;
-   tex->texture_index = tex->sampler_index = slot;
+   tex->texture_index = slot;
+   tex->sampler_index = sampler;
    tex->dest_type = type;
    tex->coord_components = coords;
    tex->component = component;
@@ -677,12 +669,29 @@ pectin_texture_fixture_store(nir_builder *b, uint32_t dim, bool array, uint32_t 
                             .format = format, .src_type = type)->instr;
 }
 
+pectin_next_texture
+pectin_texture_fixture_next(void)
+{
+   return next_texture;
+}
+
+/* These probes call nir_shader_instructions_pass directly, outside the
+ * NIR_PASS debug envelope. Unsupported inputs are part of TMU dispatch. */
+static bool
+texture_fixture_finish(struct pectin_nir_cursor *cursor)
+{
+   return cursor->progress;
+}
+
 void
 pectin_texture_fixture_begin(nir_builder *b, struct pectin_nir_pass *pass)
 {
    struct pectin_texture_fixture *fixture = (struct pectin_texture_fixture *)b;
-   pectin_nir_begin(pass, &fixture->cursor, b->shader, false, nir_metadata_none, &texture_ops,
-                    "memory texture lowering");
+   static const struct pectin_nir_ops ops = {
+      .next = pectin_nir_next, .finish = texture_fixture_finish, .textures = &texture_ops,
+   };
+   fixture->cursor = (struct pectin_nir_cursor){.shader = b->shader, .preserved = nir_metadata_none};
+   *pass = (struct pectin_nir_pass){&fixture->cursor, &ops, nir_alu_builder(&fixture->cursor.builder), &texture_ops};
 }
 
 void
@@ -1331,26 +1340,6 @@ struct mfrp_pipeline {
    struct pectin_pipeline_key share_key;
    struct mfrp_pipeline *share_next;
 };
-
-#ifdef PECTIN_COMPILER_COMPARISON
-/* The standalone TMU fixture compares each scan on its own shader. */
-static inline void
-rp_scan_textures(nir_shader *s, uint32_t *tex_mask, uint32_t *smp_mask)
-{
-   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, false, 0);
-   *tex_mask |= usage.textures;
-   *smp_mask |= usage.samplers;
-}
-
-static inline void
-rp_scan_tmu(nir_shader *s, unsigned units, uint32_t *tex_ok, uint32_t *smp_ok, uint32_t tex_smp[MFCS_MAX_TEXTURES])
-{
-   const struct pectin_texture_usage usage = pectin_texture_scan(s, next_texture, true, units);
-   *tex_ok = usage.tmu_textures;
-   *smp_ok = usage.tmu_samplers;
-   memcpy(tex_smp, usage.pairs, sizeof(usage.pairs));
-}
-#endif
 
 uint32_t
 mfcs_pipeline_unsampled_textures(const struct mfcs_pipeline *p)

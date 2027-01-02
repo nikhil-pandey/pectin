@@ -221,7 +221,12 @@ The [texture opcode decoder](src/texture/tmu.rs) supplies the resource scan, TMU
 looks up the comparator only for shadow operations and the level or bias only for the matching opcode.
 The [detached sampling workload](src/sampling_nir/lower/workload/sample.rs) uses the same decoder as the
 full texture pass. It checks the shader and mip mask against the [sampling reference](src/texture/format/reference/sample.rs)
-across address modes, filtering, cube edges, gathers and LOD queries. Both workloads use `:texture_nir`.
+across address modes, filtering, cube edges, gathers and LOD queries.
+
+The [TMU workload](src/sampling_nir/lower/workload/tmu.rs) compares the shader and binding state with an
+[independent selection and rounding reference](src/texture/tmu/workload.rs). It also checks
+[base copies and sparse reads](src/texture/access/workload.rs) and the diagnostic for unsupported coordinate
+widths. The graphics suite runs each workload in a separate process linked from `:texture_nir`.
 
 [Texture binding](src/texture/tmu.rs) selects the sampler, format and mip count before looking up a copy.
 The render pass estimates space before a split by counting each missing unit without checking format.

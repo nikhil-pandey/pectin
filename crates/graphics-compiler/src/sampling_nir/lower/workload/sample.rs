@@ -18,7 +18,7 @@ use core::cell::Cell;
 // SAFETY: The Mesa adapter projects a detached texture and reads the same
 // source fields as the linked production pass without retaining the builder.
 unsafe extern "C" {
-    fn pectin_texture_fixture_info(tex: Ptr) -> SampleInfo;
+    pub(super) fn pectin_texture_fixture_info(tex: Ptr) -> SampleInfo;
     fn pectin_texture_fixture_sources<'a>(
         nir: Ptr,
         tex: Ptr,
@@ -78,7 +78,7 @@ impl Probe {
         // variant uses six sources including the two explicit gradients.
         let tex = unsafe {
             pectin_texture_fixture_tex(
-                b.nir, op, dimension, array, shadow, 0, 0, coords, component, 6,
+                b.nir, op, dimension, array, shadow, 0, 0, 0, coords, component, 6,
             )
         };
         let mut count = 0;
@@ -132,7 +132,7 @@ impl Probe {
             .emit()
         };
         b.mov(result);
-        (fixture.serialize(c"raw texture sample"), mask.get())
+        (fixture.serialize(Some(c"raw texture sample")), mask.get())
     }
 
     fn compare(self) -> usize {

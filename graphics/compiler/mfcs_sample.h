@@ -284,15 +284,7 @@ _Static_assert(sizeof(struct pectin_sample_sources) == 48 && _Alignof(struct pec
                offsetof(struct pectin_sample_sources, fragment) == 43, "pectin_sample_sources");
 
 #ifdef PECTIN_COMPILER_COMPARISON
-nir_def *pectin_sample_lower(struct pectin_sample_builder, struct pectin_sample_info, struct sampler_key,
-                             nir_def *, nir_tex_instr *, pectin_sample_reader);
-
 nir_def *pectin_texel_mip(struct pectin_sample_builder, nir_def *lod);
-nir_def *pectin_texel_levels(struct pectin_sample_builder);
-nir_def *pectin_texel_size(struct pectin_sample_builder, nir_def *lod, uint8_t dimension, bool array, uint8_t count);
-nir_def *pectin_texel_read_ms(struct pectin_sample_builder, nir_def *coord, nir_def *sample);
-nir_def *pectin_texel_read(struct pectin_sample_builder, nir_def *coord, nir_def *lod, uint8_t dimension, bool array);
-nir_def *pectin_texel_swizzle(struct pectin_sample_builder, nir_def *value, uint8_t count);
 void pectin_texel_write_at(struct pectin_sample_builder, nir_def *idx, nir_def *addr, nir_def *value);
 #endif
 
@@ -331,22 +323,5 @@ sample_sources(nir_builder *b, nir_tex_instr *tex, bool comparison, bool level, 
       .fragment = b->shader->info.stage == MESA_SHADER_FRAGMENT,
    };
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-enum { SAMPLE_1D = 1, SAMPLE_2D, SAMPLE_3D, SAMPLE_CUBE };
-
-static uint8_t
-sample_dimension(enum glsl_sampler_dim dim)
-{
-   return dim == GLSL_SAMPLER_DIM_1D ? SAMPLE_1D : dim == GLSL_SAMPLER_DIM_3D ? SAMPLE_3D :
-          dim == GLSL_SAMPLER_DIM_CUBE ? SAMPLE_CUBE : dim == GLSL_SAMPLER_DIM_2D ? SAMPLE_2D : 0;
-}
-
-static nir_def *
-lower_sample(struct pectin_sample_builder builder, nir_tex_instr *tex, const struct sampler_key *s, nir_def *coord)
-{
-   return pectin_sample_lower(builder, sample_info(tex), *s, coord, tex, sample_sources);
-}
-#endif
 
 #endif

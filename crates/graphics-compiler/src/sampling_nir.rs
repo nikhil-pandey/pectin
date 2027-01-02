@@ -8,8 +8,6 @@ pub(crate) mod imageblock;
 pub(crate) mod lower;
 
 use crate::pass::params;
-#[cfg(feature = "comparison")]
-use crate::texture::tmu::SampleInfo;
 use crate::texture::{Key, format::Format, tmu::SampleSources};
 use core::cell::Cell;
 use core::ffi::c_void;
@@ -314,114 +312,15 @@ impl<'a> Builder<'a> {
 
 type SampleReader<'a> = unsafe extern "C" fn(Ptr, Ptr, bool, bool, bool) -> SampleSources<'a>;
 
-/// Build one raw-memory texture sample, gather or LOD query.
-///
 /// # Safety
-/// `lower_sample` must lend a live builder, its operations table, a texture
-/// instruction matching the copied fields and the sample_sources reader.
-/// The shader is exclusive for this call. A non-null mip mask must be a
-/// live, initialized, exclusively lent u32. All present definitions
-/// must belong to that shader and match the texture operation's operand sizes.
-/// The format must come from the format table, or be absent for a query.
-/// Callbacks must not unwind. Each non-null result must be a live definition
-/// in this shader. An unexpected null result aborts the host process.
-// SAFETY: This is the unique export declared by mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_sample_lower<'a>(
-    builder: Builder<'a>,
-    info: SampleInfo,
-    key: Key,
-    coord: Def<'a>,
-    tex: Ptr,
-    read: SampleReader<'a>,
-) -> Def<'a> {
-    info.lower(builder, key, coord, |comparison, level, bias| {
-        // SAFETY: The fixture owns the detached instruction and every source
-        // in this shader until lowering has consumed the returned definitions.
-        unsafe { read(builder.nir, tex, comparison, level, bias) }
-    })
-}
-
-/// # Safety
-/// Supply the live, exclusive builder and callbacks from `sample_builder`
-/// under the same conditions as `pectin_sample_lower`. Any LOD must be a
-/// scalar integer in the same shader.
+/// Supply an exclusive shader builder with live native callbacks and
+/// an optional scalar level from the same shader. The render mip mask
+/// must stay writable for the duration of the call.
 // SAFETY: Sole implementation of pectin_texel_mip in mfcs_sample.h.
 #[cfg(feature = "comparison")]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_texel_mip<'a>(b: Builder<'a>, lod: Option<Def<'a>>) -> Def<'a> {
     b.mip(lod)
-}
-
-/// # Safety
-/// Supply the exclusive builder and callbacks described by `pectin_sample_lower`.
-/// Level queries need no format.
-// SAFETY: Sole implementation of pectin_texel_levels in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_levels(b: Builder<'_>) -> Def<'_> {
-    b.levels()
-}
-
-/// # Safety
-/// Supply the builder and optional level described by `pectin_texel_mip`.
-/// The component count and dimensions must describe a texture size query.
-// SAFETY: Sole implementation of pectin_texel_size in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_size<'a>(
-    b: Builder<'a>,
-    lod: Option<Def<'a>>,
-    dimension: u8,
-    array: bool,
-    count: u8,
-) -> Def<'a> {
-    b.dimensions(lod, dimension, array, count)
-}
-
-/// # Safety
-/// Supply the builder and optional level described by `pectin_texel_mip`, a
-/// bound memory format and a live integer coordinate with the indicated axes.
-// SAFETY: Sole implementation of pectin_texel_read in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_read<'a>(
-    b: Builder<'a>,
-    coord: Def<'a>,
-    lod: Option<Def<'a>>,
-    dimension: u8,
-    array: bool,
-) -> Def<'a> {
-    b.read(coord, lod, dimension, array)
-}
-
-/// # Safety
-/// Supply the builder and format described by `pectin_texel_read`, two live
-/// integer coordinates and an optional scalar sample index in that shader.
-// SAFETY: Sole implementation of pectin_texel_read_ms in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_read_ms<'a>(
-    b: Builder<'a>,
-    coord: Def<'a>,
-    sample: Option<Def<'a>>,
-) -> Def<'a> {
-    b.read_ms(coord, sample)
-}
-
-/// # Safety
-/// Supply the builder and format described by `pectin_texel_read` and a live
-/// 32-bit value with the given component count in the same shader.
-// SAFETY: Sole implementation of pectin_texel_swizzle in mfcs_sample.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texel_swizzle<'a>(
-    b: Builder<'a>,
-    value: Def<'a>,
-    count: u8,
-) -> Def<'a> {
-    b.read_swizzle(value, count)
 }
 
 /// # Safety

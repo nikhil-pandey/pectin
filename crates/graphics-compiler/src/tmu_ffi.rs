@@ -38,21 +38,6 @@ const _: () = {
 };
 
 /// # Safety
-/// Supply an immutable shader and next_texture from mfcs_tmu.h.
-// SAFETY: Sole implementation of pectin_texture_scan in mfcs_tmu.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_texture_scan(
-    shader: *mut c_void,
-    next: NextTexture,
-    tmu: bool,
-    capacity: u32,
-) -> Usage {
-    // SAFETY: The supplied shader stays immutable through the last pass.
-    unsafe { scan(shader, next, tmu.then_some(capacity)) }
-}
-
-/// # Safety
 /// Supply a live shader and the matching next_texture operation. Retain
 /// all graph storage unchanged until the last synchronous scan returns.
 pub(crate) unsafe fn scan(shader: *mut c_void, next: NextTexture, capacity: Option<u32>) -> Usage {
@@ -204,22 +189,6 @@ impl ComputeResources {
         let format = binding.format().ok_or(unit.texture)?;
         Ok((texture, binding, format))
     }
-}
-
-/// # Safety
-/// Supply valid, aligned and initialized arrays of 16 texture and 31 buffer
-/// handles with no mutations through the duration of the call.
-// SAFETY: Sole implementation of pectin_base_copy in texture_access.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_base_copy(
-    uses: tmu::Fetches,
-    slot: u32,
-    view: tmu::View,
-    textures: &[u32; 16],
-    buffers: &[u32; 31],
-) -> bool {
-    uses.base_copy(slot, view, textures, buffers)
 }
 
 /// # Safety
