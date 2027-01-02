@@ -31,6 +31,7 @@ unsafe extern "C" {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(native_reflection_test, derive(Hash))]
 #[repr(transparent)]
 pub(crate) struct Block<'m>(Handle, PhantomData<&'m Module>);
 
@@ -141,27 +142,8 @@ unsafe extern "C" fn mf_air_block_uniform(
 }
 
 /// # Safety
-/// Supply a live immutable function and a disjoint, writable array of
-/// capacity LLVMBasicBlockRef slots. The callback must accept every block
-/// of this function, update only the supplied visited set and never unwind.
-// SAFETY: Sole comparison definition of mf_air_block_order in air_analysis.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_block_order<'m>(
-    function: Value<'m>,
-    out: *mut MaybeUninit<Block<'m>>,
-    capacity: u32,
-    seen: Handle,
-    visit: unsafe extern "C" fn(Handle, Block<'m>) -> bool,
-) -> u32 {
-    // SAFETY: The caller reserves all capacity slots for this query.
-    // Only blocks reached from this function are passed to visit.
-    unsafe { order(function, out, capacity, |block| visit(seen, block)) }
-}
-
-/// # Safety
 /// The output has capacity writable slots disjoint from the live module.
-unsafe fn order<'m>(
+pub(super) unsafe fn order<'m>(
     function: Value<'m>,
     out: *mut MaybeUninit<Block<'m>>,
     capacity: u32,

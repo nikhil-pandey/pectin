@@ -91,13 +91,6 @@ _Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_
 bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 
-/* Block order visits reachable blocks once in reverse postorder. The callback
- * marks a block in a fresh set and returns true on its first visit. The output
- * has capacity slots. A zero result reports failure. */
-typedef bool (*mf_air_visit_block)(void *seen, LLVMBasicBlockRef block);
-unsigned mf_air_block_order(LLVMValueRef fn, LLVMBasicBlockRef *out, unsigned capacity,
-                            void *seen, mf_air_visit_block visit);
-
 /* For emulated 32-lane SIMD groups, all threads must reach a barrier equally
  * often. Bits in uniform_args denote threadgroup-uniform function arguments. */
 bool mf_air_block_uniform(LLVMBasicBlockRef block, uint64_t uniform_args, bool *in_cycle);
@@ -136,24 +129,5 @@ _Static_assert(sizeof(struct mf_air_pointer) == 32 && _Alignof(struct mf_air_poi
                offsetof(struct mf_air_pointer, kind) == 0 && offsetof(struct mf_air_pointer, res) == 4 &&
                offsetof(struct mf_air_pointer, priv) == 8 && offsetof(struct mf_air_pointer, cand) == 16 &&
                offsetof(struct mf_air_pointer, nn) == 24, "AIR pointer layout");
-#ifdef PECTIN_AIR_POINTER_TEST
-/* Each synchronous walk has a fresh seen set. Both callbacks borrow the
- * translator and leave LLVM untouched. Only a resolving lookup can call get(). */
-typedef bool (*mf_air_pointer_lookup)(void *data, LLVMValueRef v, bool resolve, struct mf_air_pointer *out);
-typedef bool (*mf_air_pointer_seen)(void *data, LLVMValueRef v, bool record);
-
-/* The standalone LLVM comparison checks each walk independently. Root and
- * candidate queries write out on success. Null queries ignore out. */
-enum mf_air_pointer_query {
-   MF_AIR_ALL_NULL,
-   MF_AIR_POINTER_ROOT,
-   MF_AIR_CANDIDATES,
-   MF_AIR_MAY_NULL,
-};
-_Static_assert(sizeof(enum mf_air_pointer_query) == 4 && MF_AIR_ALL_NULL == 0 && MF_AIR_POINTER_ROOT == 1 &&
-               MF_AIR_CANDIDATES == 2 && MF_AIR_MAY_NULL == 3, "AIR pointer queries");
-bool mf_air_query_pointer(LLVMValueRef v, enum mf_air_pointer_query query, void *data,
-                          mf_air_pointer_lookup lookup, mf_air_pointer_seen seen, struct mf_air_pointer *out);
-#endif
 
 #endif

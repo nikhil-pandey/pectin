@@ -1,8 +1,5 @@
 //! Compare the original analysis, lowering and reflection of every assembled AIR module.
-use super::{
-    Handle, Instruction, LLVMGetFirstBasicBlock, LLVMGetFirstInstruction, LLVMGetNextBasicBlock,
-    LLVMGetNextInstruction, Value, opcode,
-};
+use super::{Handle, Instruction, Value, opcode};
 use crate::llvm::{LLVMContextCreate, Module};
 use crate::{nir, reflect};
 use core::ffi::{CStr, c_char, c_int};
@@ -12,6 +9,8 @@ use core::slice;
 use std::ffi::CString;
 
 mod analysis;
+mod flow;
+mod pointer;
 
 // SAFETY: These LLVM C operations borrow opaque module, value and buffer
 // handles. LLVM owns the file error string until LLVMDisposeMessage.
@@ -29,6 +28,8 @@ unsafe extern "C" {
     fn LLVMGetFirstFunction(module: Handle) -> Handle;
     fn LLVMGetNextFunction(function: Handle) -> Handle;
     fn LLVMIsDeclaration(value: Handle) -> c_int;
+    fn LLVMCountIncoming(phi: Handle) -> u32;
+    fn LLVMGetIncomingValue(phi: Handle, index: u32) -> Handle;
     fn LLVMCountParams(function: Handle) -> u32;
     fn LLVMGetParam(function: Handle, index: u32) -> Handle;
 }
@@ -37,11 +38,8 @@ unsafe extern "C" {
 // borrow the given module synchronously. Only specialization edits clones.
 unsafe extern "C" {
     fn pectin_test_specialization(module: Handle);
-    fn pectin_test_order(function: Value<'_>);
-    fn pectin_test_uniformity(block: Handle);
-    fn pectin_test_pointer(function: Value<'_>, value: Value<'_>);
     fn pectin_test_call(inst: Value<'_>, arithmetic: bool);
-    fn pectin_test_totals(counts: &mut [u32; 8]);
+    fn pectin_test_totals(counts: &mut [u32; 5]);
 }
 
 impl Module {
@@ -85,60 +83,61 @@ impl Module {
     }
 }
 
+impl<'m> Instruction<'m> {
+    fn incoming(self) -> impl Iterator<Item = Value<'m>> {
+        assert_eq!(self.opcode(), opcode::PHI);
+        // SAFETY: Only immutable phi instructions pass the check.
+        let count = unsafe { LLVMCountIncoming(self.value().0) };
+        (0..count).map(move |i| {
+            // SAFETY: The index is within the phi's incoming value list.
+            Value(
+                unsafe { LLVMGetIncomingValue(self.value().0, i) },
+                PhantomData,
+            )
+        })
+    }
+}
+
 #[derive(Clone, Copy)]
-struct Function<'m>(Value<'m>);
+struct Function<'m> {
+    value: Value<'m>,
+}
 
 impl<'m> Function<'m> {
     fn params(self) -> impl Iterator<Item = Value<'m>> {
         // SAFETY: The function comes from LLVM's definition list.
-        let count = unsafe { LLVMCountParams(self.0.0) };
+        let count = unsafe { LLVMCountParams(self.value.0) };
         (0..count).map(move |i| {
             // SAFETY: i is in the function's fixed parameter list.
-            Value(unsafe { LLVMGetParam(self.0.0, i) }, PhantomData)
+            Value(unsafe { LLVMGetParam(self.value.0, i) }, PhantomData)
         })
     }
 
-    fn compare_value(self, value: Value<'m>) {
+    fn compare_value(self, value: Value<'m>, counts: &mut Counts) {
         analysis::compare_value(value);
         if analysis::is_pointer(value) {
-            // SAFETY: The walk borrows a verified pointer in this function.
-            unsafe { pectin_test_pointer(self.0, value) };
+            counts.pointers += pointer::compare(self, value);
             analysis::compare_opaque(value);
         }
     }
 
-    fn compare(self, arithmetic: bool) -> usize {
-        // SAFETY: The fixture borrows the function and visits only its blocks.
-        unsafe { pectin_test_order(self.0) };
-        analysis::compare_function(self.0);
+    fn compare(self, arithmetic: bool, counts: &mut Counts) {
+        flow::compare(self, counts);
+        analysis::compare_function(self.value);
         for arg in self.params() {
-            self.compare_value(arg);
+            self.compare_value(arg, counts);
         }
-        let mut count = 0;
-        // SAFETY: Each cursor is a member of this function. The visitors
-        // build separate NIR shaders and never modify the borrowed LLVM IR.
-        unsafe {
-            let mut block = LLVMGetFirstBasicBlock(self.0.0);
-            while !block.is_null() {
-                pectin_test_uniformity(block);
-                let mut raw = LLVMGetFirstInstruction(block);
-                while !raw.is_null() {
-                    let value = Value(raw, PhantomData);
-                    let inst = Instruction { value };
-                    self.compare_value(value);
-                    if inst.opcode() == opcode::CALL {
-                        pectin_test_call(value, arithmetic);
-                    }
-                    for operand in inst.operands() {
-                        analysis::compare_shape(operand);
-                    }
-                    count += 1;
-                    raw = LLVMGetNextInstruction(raw);
-                }
-                block = LLVMGetNextBasicBlock(block);
+        for inst in self.value.instructions() {
+            self.compare_value(inst.value(), counts);
+            if inst.opcode() == opcode::CALL {
+                // SAFETY: These probes inspect a verified call and borrow its module.
+                unsafe { pectin_test_call(inst.value(), arithmetic) };
             }
+            for operand in inst.operands() {
+                analysis::compare_shape(operand);
+            }
+            counts.instructions += 1;
         }
-        count
     }
 }
 
@@ -147,6 +146,9 @@ struct Counts {
     lookups: usize,
     instructions: usize,
     globals: usize,
+    pointers: usize,
+    orders: usize,
+    uniformity: usize,
 }
 
 impl Counts {
@@ -169,11 +171,13 @@ impl Counts {
             let mut function = LLVMGetFirstFunction(module.module);
             while !function.is_null() {
                 if LLVMIsDeclaration(function) == 0 {
-                    let f = Function(Value(function, PhantomData));
+                    let f = Function {
+                        value: Value(function, PhantomData),
+                    };
                     // The original name comparison and lookup stop at the first NUL.
-                    let bytestring = f.0.name().unwrap_or_default();
+                    let bytestring = f.value.name().unwrap_or_default();
                     let name = bytestring.split(|&c| c == 0).next().unwrap_or_default();
-                    self.instructions += f.compare(name == b"arithmetic_cases");
+                    f.compare(name == b"arithmetic_cases", self);
                     let name = CString::new(name).unwrap();
                     reflect::compare(bytes, Some(&name), 128);
                     self.lookups += 1;
@@ -184,19 +188,10 @@ impl Counts {
     }
 
     fn report(self, modules: usize) {
-        let mut totals = [0; 8];
-        // SAFETY: The fixture writes exactly eight uint32_t counters.
+        let mut totals = [0; 5];
+        // SAFETY: The fixture writes exactly five uint32_t counters.
         unsafe { pectin_test_totals(&mut totals) };
-        let [
-            constants,
-            simd,
-            imageblock,
-            calls,
-            textures,
-            pointers,
-            orders,
-            uniformity,
-        ] = totals;
+        let [constants, simd, imageblock, calls, textures] = totals;
         std::println!("PASS AIR function constant specialization matched for {constants} cases");
         std::println!("PASS AIR SIMD lowering matched for {simd} calls");
         std::println!("PASS AIR imageblock lowering matched for {imageblock} calls");
@@ -211,9 +206,14 @@ impl Counts {
             self.instructions,
             self.globals
         );
-        std::println!("PASS AIR pointer analysis matched for {pointers} walks");
         std::println!(
-            "PASS AIR control flow matched for {orders} block orders and {uniformity} uniformity checks"
+            "PASS AIR pointer analysis matched for {} walks",
+            self.pointers
+        );
+        std::println!(
+            "PASS AIR control flow matched for {} block orders and {} uniformity checks",
+            self.orders,
+            self.uniformity
         );
     }
 }

@@ -4,6 +4,13 @@
 #include "graphics/compiler/air_lower.h"
 #include "graphics/compiler/air_math.h"
 
+static bool
+is_mem_ptr(const struct mf_air_pointer *a)
+{
+   return a && (a->kind == AV_PTR_UBO || a->kind == AV_PTR_SSBO || a->kind == AV_PTR_SHARED ||
+                a->kind == AV_PTR_PRIV || a->kind == AV_PTR_GLOBAL);
+}
+
 struct call_context {
     nir_builder b;
     struct blob graph;

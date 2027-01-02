@@ -232,6 +232,8 @@ rust_static_library(
     srcs = AIR_SRCS + REFLECTION_CHECKS + [
         "src/llvm/ir/workload.rs",
         "src/llvm/ir/workload/analysis.rs",
+        "src/llvm/ir/workload/flow.rs",
+        "src/llvm/ir/workload/pointer.rs",
     ],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_air_comparison",
