@@ -110,7 +110,6 @@ impl Build<'_> {
             "crates/graphics-v3d/native/mfv3d_device_abi.c",
             "crates/graphics-v3d/native/mfv3d_shader_abi.c",
             "crates/graphics-compositor/native/compositor_abi.c",
-            "crates/graphics-compositor/native/stream_abi.c",
         ] {
             objects.push(self.compile(source, &[])?);
         }

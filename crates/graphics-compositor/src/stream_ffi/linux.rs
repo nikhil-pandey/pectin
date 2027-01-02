@@ -2,6 +2,7 @@
 //! clock. The startup mutex never protects a live stream operation.
 
 use super::{pthread_mutex_lock, pthread_mutex_unlock};
+use crate::locks::{MUTEX, Mutex};
 use core::ffi::c_void;
 use core::ptr::null_mut;
 use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
@@ -9,12 +10,13 @@ use core::sync::atomic::{AtomicBool, Ordering::Relaxed};
 const CLOCK_MONOTONIC: i32 = 1;
 const EINTR: i32 = 4;
 
-// SAFETY: stream_abi.c checks Linux timespec and constants and provides
-// process-lifetime pthread_mutex_t and sem_t storage. Only libc accesses
-// the opaque objects. The functions match time.h, semaphore.h and errno.h.
+static mut ONCE: Mutex = MUTEX;
+static mut WAKE_SEMAPHORE: [u64; 4] = [0; 4];
+
+// SAFETY: compositor_abi.c checks Linux timespec, sem_t and pthread
+// storage. Only libc accesses these stationary objects. The functions
+// match time.h, semaphore.h and errno.h.
 unsafe extern "C" {
-    static mut pectin_stream_once_lock: c_void;
-    static mut pectin_stream_wake: c_void;
     fn clock_gettime(clock: i32, time: *mut [i64; 2]) -> i32;
     fn sem_init(sem: *mut c_void, shared: i32, value: u32) -> i32;
     pub(super) fn sem_post(sem: *mut c_void) -> i32;
@@ -34,7 +36,7 @@ pub(super) fn now_ns() -> u64 {
 
 pub(super) fn once(start: impl FnOnce()) {
     static ATTEMPTED: AtomicBool = AtomicBool::new(false);
-    let lock = &raw mut pectin_stream_once_lock;
+    let lock = (&raw mut ONCE).cast();
     // SAFETY: This mutex is initialized before the first start. It guards
     // the entire attempt, including failure, and orders every later caller.
     unsafe { pthread_mutex_lock(lock) };
@@ -49,7 +51,7 @@ pub(super) fn once(start: impl FnOnce()) {
 /// # Safety
 /// Call once under the startup mutex before publishing the semaphore.
 pub(super) unsafe fn create_semaphore() -> *mut c_void {
-    let sem = &raw mut pectin_stream_wake;
+    let sem = (&raw mut WAKE_SEMAPHORE).cast();
     // SAFETY: This thread has exclusive use of the uninitialized sem_t.
     if unsafe { sem_init(sem, 0, 0) } == 0 {
         sem

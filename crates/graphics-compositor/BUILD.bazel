@@ -3,7 +3,7 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 exports_files(
-    ["native/stream_abi.c"],
+    ["native/compositor_abi.c"],
     visibility = ["//tests/graphics/stream:__pkg__"],
 )
 
@@ -25,6 +25,7 @@ DAMAGE_SRCS = [
 ]
 
 STREAM_SRCS = [
+    "src/locks.rs",
     "src/stream.rs",
     "src/stream_ffi.rs",
     "src/stream_ffi/linux.rs",
@@ -301,12 +302,12 @@ rust_test(
     ],
     crate_root = "src/stream_test.rs",
     edition = "2024",
-    # The native lock and semaphore adapter links Clang's sanitizer runtimes.
+    # Keep the SDK checks in the same sanitizer configuration as the workload.
     rustc_flags = select({
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
         "//conditions:default": [],
     }),
-    deps = ["//tests/graphics/stream:stream_abi"],
+    deps = ["//tests/graphics/stream:sdk_layout"],
 )
 
 # The simulated connections and the waiting thread share a private process.

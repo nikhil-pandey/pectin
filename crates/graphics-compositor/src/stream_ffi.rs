@@ -15,6 +15,7 @@ mod tests;
 mod tint;
 
 use self::startup::on_worker;
+use crate::locks::{self, Condition, Mutex, StreamLock};
 use crate::stream::*;
 use core::ffi::c_void;
 use core::ptr::{null, null_mut};
@@ -37,26 +38,17 @@ static RING_BASE: AtomicPtr<u8> = AtomicPtr::new(null_mut());
 static WAKE: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static PENDING_END: AtomicU64 = AtomicU64::new(0);
 
-#[repr(C)]
-struct Locks {
-    record: *mut c_void,
-    state: *mut c_void,
-    done_lock: *mut c_void,
-    done: *mut c_void,
-}
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Locks>() == 32 && align_of::<Locks>() == 8);
-    assert!(offset_of!(Locks, record) == 0 && offset_of!(Locks, state) == 8);
-    assert!(offset_of!(Locks, done_lock) == 16 && offset_of!(Locks, done) == 24);
-};
+// Recording and consumption keep distinct locks. Only the pthread
+// mutex participates in waits on the completion condition.
+static mut RECORD_LOCK: StreamLock = locks::STREAM_LOCK;
+static mut STATE_LOCK: StreamLock = locks::STREAM_LOCK;
+static mut DONE_LOCK: Mutex = locks::MUTEX;
+static mut DONE: Condition = locks::CONDITION;
 
-// SAFETY: stream_abi.c checks the LP64 layout and initializes the locks
-// for the life of the process. These signatures match stdlib.h, pthread.h,
-// os/lock.h, time.h and dispatch/semaphore.h.
+// SAFETY: compositor_abi.c checks the LP64 fields and native lock
+// initializers. These signatures match stdlib.h, pthread.h, os/lock.h,
+// time.h and dispatch/semaphore.h.
 unsafe extern "C" {
-    #[link_name = "pectin_stream_locks"]
-    static LOCKS: Locks;
     fn aligned_alloc(alignment: usize, size: usize) -> *mut u8;
     fn pthread_mutex_lock(lock: *mut c_void) -> i32;
     fn pthread_mutex_unlock(lock: *mut c_void) -> i32;
@@ -164,9 +156,9 @@ impl Consumer {
             // SAFETY: The condition and its mutex live for the process.
             // Hold the same mutex as wait_until across the broadcast.
             unsafe {
-                pthread_mutex_lock(LOCKS.done_lock);
-                pthread_cond_broadcast(LOCKS.done);
-                pthread_mutex_unlock(LOCKS.done_lock);
+                pthread_mutex_lock((&raw mut DONE_LOCK).cast());
+                pthread_cond_broadcast((&raw mut DONE).cast());
+                pthread_mutex_unlock((&raw mut DONE_LOCK).cast());
             }
         }
     }
@@ -197,7 +189,7 @@ impl Consumer {
             // SAFETY: The worker released the native state lock in finish
             // before acquiring another record.
             unsafe {
-                os_unfair_lock_lock(LOCKS.state);
+                os_unfair_lock_lock((&raw mut STATE_LOCK).cast());
             }
             return Record { op, size, kind };
         }
@@ -209,7 +201,7 @@ impl Consumer {
     unsafe fn finish(&mut self, size: u32, done: bool) {
         // SAFETY: acquire returned with the state lock held.
         unsafe {
-            os_unfair_lock_unlock(LOCKS.state);
+            os_unfair_lock_unlock((&raw mut STATE_LOCK).cast());
         }
         if done {
             self.advance(size);
@@ -275,19 +267,19 @@ fn wait_until(position: u64) {
     }
     // SAFETY: done_lock is statically initialized before any waiter.
     unsafe {
-        pthread_mutex_lock(LOCKS.done_lock);
+        pthread_mutex_lock((&raw mut DONE_LOCK).cast());
     }
     WAITING.fetch_add(1, SeqCst);
     while TAIL.0.load(SeqCst) < position {
         // SAFETY: done_lock is held and the wait reacquires it before returning.
         unsafe {
-            pthread_cond_wait(LOCKS.done, LOCKS.done_lock);
+            pthread_cond_wait((&raw mut DONE).cast(), (&raw mut DONE_LOCK).cast());
         }
     }
     WAITING.fetch_sub(1, SeqCst);
     // SAFETY: This thread still owns done_lock, including after a wait.
     unsafe {
-        pthread_mutex_unlock(LOCKS.done_lock);
+        pthread_mutex_unlock((&raw mut DONE_LOCK).cast());
     }
 }
 
@@ -302,7 +294,7 @@ unsafe fn begin(kind: u32, object: *mut c_void, bytes: usize) -> *mut c_void {
     // SAFETY: The caller has no outstanding reservation. A successful
     // reservation holds this native lock until the matching end call.
     unsafe {
-        os_unfair_lock_lock(LOCKS.record);
+        os_unfair_lock_lock((&raw mut RECORD_LOCK).cast());
     }
     let mut at = HEAD.0.load(Relaxed);
     let skip = padding(at, size);
@@ -347,7 +339,7 @@ unsafe fn end(signal: bool) {
     HEAD.0.store(PENDING_END.load(Relaxed), SeqCst);
     // SAFETY: The matching reservation acquired the record lock.
     unsafe {
-        os_unfair_lock_unlock(LOCKS.record);
+        os_unfair_lock_unlock((&raw mut RECORD_LOCK).cast());
     }
     if signal {
         wake();
@@ -359,7 +351,7 @@ fn lock() {
         LOOKING.fetch_add(1, SeqCst);
         // SAFETY: The state lock remains live until process exit.
         unsafe {
-            os_unfair_lock_lock(LOCKS.state);
+            os_unfair_lock_lock((&raw mut STATE_LOCK).cast());
         }
         LOOKING.fetch_sub(1, SeqCst);
     }
@@ -371,7 +363,7 @@ unsafe fn unlock() {
     if !on_worker() {
         // SAFETY: This thread owns the state lock until this release.
         unsafe {
-            os_unfair_lock_unlock(LOCKS.state);
+            os_unfair_lock_unlock((&raw mut STATE_LOCK).cast());
         }
     }
 }

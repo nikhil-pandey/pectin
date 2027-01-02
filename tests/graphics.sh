@@ -37,7 +37,7 @@ metal_headers=(
 )
 
 v3d_native=("$out"/obj/mfv3d_{device,shader}_abi.o)
-renderer_native=("${v3d_native[@]}" "$out"/obj/{compositor,stream}_abi.o)
+renderer_native=("${v3d_native[@]}" "$out/obj/compositor_abi.o")
 xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a
 
@@ -126,7 +126,7 @@ done
 xcrun clang $CFLAGS -Wl,-dead_strip -fsanitize=address,undefined -fno-sanitize-recover=all \
     "$root/crates/graphics-compositor/native/compositor_abi.c" -o compositor_failures \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_failures.a \
-    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./compositor_failures
 
@@ -226,7 +226,7 @@ xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \
     simd.bc imageblock.bc arithmetic.bc specialization.bc
 
 # ThreadSanitizer changes Rust's ABI. Rebuild the standard library with
-# the workload and use one Clang runtime for Rust and the native locks.
+# the workload and check the SDK layouts with the same sanitizer flags.
 (
     stream_build="$(mktemp -d "$tests/stream.XXXXXX")"
     trap 'rm -rf "$stream_build"' EXIT
@@ -235,7 +235,7 @@ xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \
     host="$(rustc +"$nightly" --print host-tuple)"
     for check in thread address,undefined; do
         xcrun clang -std=gnu11 -O1 -g -Wall -Wextra -fsanitize="$check" -fno-sanitize-recover=all \
-            -I"$ROOT/compositor" -c "$stream_root/native/stream_abi.c" -o "$stream_build/locks.o"
+            -I"$ROOT/compositor" -DPECTIN_STREAM_LAYOUT_ONLY -fsyntax-only "$stream_root/native/compositor_abi.c"
         rust_flags=(
             -Copt-level=1 -g -Zsanitizer="${check%%,*}" -Zexternal-clangrt
             -Clinker="$(xcrun --find clang)" -Cdefault-linker-libraries=yes
@@ -244,9 +244,7 @@ xcrun clang $CFLAGS -I"$llvm_inc" -DPECTIN_AIR_NIR_TEST -Wl,-dead_strip \
         # Preserve spaces in the SDK and workspace paths.
         IFS=$'\x1f'
         for workload in stream tint; do
-            flags=("${rust_flags[@]}")
-            if [[ $workload == stream ]]; then flags+=("-Clink-arg=$stream_build/locks.o"); fi
-            CARGO_ENCODED_RUSTFLAGS="${flags[*]}" TSAN_OPTIONS=halt_on_error=1 \
+            CARGO_ENCODED_RUSTFLAGS="${rust_flags[*]}" TSAN_OPTIONS=halt_on_error=1 \
                 cargo +"$nightly" test -Zscript -Zbuild-std --target "$host" \
                     --manifest-path "$stream_root/src/${workload}_test.rs" --target-dir "$stream_build/$check"
         done
@@ -258,7 +256,7 @@ xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_
     "$root/crates/graphics-compiler/native/compiler_abi.c" \
     "$root/crates/graphics-compositor/native/compositor_abi.c" -o shared_jobs \
     "$out/lib/libair2nir.a" bazel-bin/crates/graphics-compiler/libpectin_graphics_shared_jobs.a \
-    "${v3d_native[@]}" "$out/obj/stream_abi.o" \
+    "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 

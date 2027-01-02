@@ -36,6 +36,7 @@ mod flight_ffi;
 mod fragment;
 mod geometry;
 mod geometry_ffi;
+mod locks;
 mod order;
 mod order_ffi;
 mod params;
@@ -60,7 +61,7 @@ mod schedule;
 mod stage;
 mod storage;
 mod storage_ffi;
-// The stream test links native locks in its own process.
+// The stream test owns its process-wide locks and worker.
 #[cfg(not(test))]
 mod stream;
 #[cfg(not(test))]

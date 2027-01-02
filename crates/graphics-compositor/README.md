@@ -22,8 +22,9 @@ callback allocates the ring and semaphore and publishes the detached worker only
 If startup fails, later calls observe that result. The Metal tint thread uses the same 8 MiB stack and
 inherits the caller’s fixed priority. Rust [queries Mach](src/stream_ffi/startup/priority.rs) for the caller’s
 round-robin priority and adjusts each new thread after disabling timesharing. The [stream](src/stream_ffi.rs)
-keeps the wake semaphore for the life of the process. The [native adapter](native/stream_abi.c) initializes the
-locks and condition variable and checks SDK layouts. The [Linux fixture](src/stream_ffi/linux.rs) runs startup
+keeps the wake semaphore for the life of the process. Rust owns the [lock and condition variable storage](src/locks.rs).
+The [SDK checks](native/compositor_abi.c) verify their initializers, the stream header and the Mach thread policy
+fields. The standalone workload compiles these checks without Mesa. The [Linux fixture](src/stream_ffi/linux.rs) runs startup
 once under a pthread mutex and waits on a POSIX semaphore. Mach priority and suspension checks stay on Darwin.
 
 The [display tint wait](src/tint.rs) keeps a separate connection so a sleeping thread cannot
@@ -79,7 +80,7 @@ The [render-pass compiler](../graphics-compiler/src/pass_ffi/finish.rs) calls th
 submission functions directly. It enters with the compiler lock held and the compositor mutex free on that
 thread. The compositor must never re-enter the compiler while holding its mutex. Pass damage updates share
 the [damage table](src/damage_ffi.rs) with draw recording and scanout conversion. Its immutable descriptor
-holds the table address, the [SDK-initialized unfair lock](native/stream_abi.c) and Darwin's two lock operations.
+holds the table address, the [process-lifetime unfair lock](src/locks.rs) and Darwin's two lock operations.
 A conversion rejects untrackable sizes before locking. Every table update holds the lock until it finishes.
 
 The [damage tracker](src/damage.rs) records 128 × 64 cells and coalesces matching rows into rectangles.

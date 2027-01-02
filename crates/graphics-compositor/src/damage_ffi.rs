@@ -86,10 +86,11 @@ mod output {
         use super::super::{Rect, Rectangles, Vertices, draw};
         use super::{Damage, DamageSink, c_void};
 
-        // SAFETY: stream_abi.c uses OS_UNFAIR_LOCK_INIT from os/lock.h.
-        // The lock is opaque to Rust and only its address is observed.
+        static mut DAMAGE_LOCK: crate::locks::StreamLock = crate::locks::STREAM_LOCK;
+
+        // SAFETY: The checked os_unfair_lock stays stationary until exit.
+        // Only the platform functions read or change its opaque word.
         unsafe extern "C" {
-            static mut pectin_damage_lock: c_void;
             fn os_unfair_lock_lock(lock: *mut c_void);
             fn os_unfair_lock_unlock(lock: *mut c_void);
         }
@@ -103,7 +104,7 @@ mod output {
         #[unsafe(no_mangle)]
         static pectin_output_damage: DamageSink = DamageSink {
             table: &raw mut TABLE,
-            lock: &raw mut pectin_damage_lock,
+            lock: (&raw mut DAMAGE_LOCK).cast(),
             acquire: os_unfair_lock_lock,
             release: os_unfair_lock_unlock,
         };

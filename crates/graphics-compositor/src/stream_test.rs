@@ -6,5 +6,6 @@
 
 extern crate std;
 
+mod locks;
 mod stream;
 mod stream_ffi;

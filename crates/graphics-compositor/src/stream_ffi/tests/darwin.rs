@@ -10,7 +10,7 @@ use std::thread;
 const POLICY_RR: i32 = 2;
 static WORKER_PORT: AtomicU32 = AtomicU32::new(0);
 
-// SAFETY: Darwin pthread.h and mach/thread_act.h. stream_abi.c checks
+// SAFETY: Darwin pthread.h and mach/thread_act.h. compositor_abi.c checks
 // the Mach field widths, counts, flavor numbers and policy word offsets.
 unsafe extern "C" {
     fn pthread_self() -> *mut c_void;

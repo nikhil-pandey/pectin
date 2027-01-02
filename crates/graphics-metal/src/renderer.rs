@@ -84,9 +84,7 @@ fn check_inputs(project: &Path, renderer: &Path, compiler: &Path) -> Result<()> 
     for name in COMPOSITOR_HEADERS {
         inputs.push(graphics.join("compositor").join(name));
     }
-    for name in ["compositor_abi.c", "stream_abi.c"] {
-        inputs.push(compositor.join("native").join(name));
-    }
+    inputs.push(compositor.join("native/compositor_abi.c"));
     rust_sources(&compositor.join("src"), &mut inputs)?;
     // Include the change that merged both Rust backends into the renderer.
     let recipe = graphics.join("build.sh");

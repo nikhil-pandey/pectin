@@ -34,7 +34,7 @@ static WORKER: core::sync::atomic::AtomicPtr<c_void> =
 #[cfg(not(target_vendor = "apple"))]
 static WORKER: core::sync::atomic::AtomicUsize = core::sync::atomic::AtomicUsize::new(0);
 
-// SAFETY: dispatch/once.h, pthread.h and stdlib.h on LP64. stream_abi.c
+// SAFETY: dispatch/once.h, pthread.h and stdlib.h on LP64. compositor_abi.c
 // checks the opaque storage bounds against both platforms.
 unsafe extern "C" {
     #[cfg(target_vendor = "apple")]

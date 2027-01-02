@@ -19,15 +19,11 @@ use crate::storage::{Snapshot, UploadPool};
 use crate::storage_ffi::{StreamStorage, SubmissionSlot, UploadOps};
 use crate::submission::{Recovery, SLOTS};
 use crate::{flight_ffi, pool_ffi, scanout_ffi, v3d};
-use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicBool;
 
-// SAFETY: The process-lifetime pthread initializer lives in compositor_abi.c.
-// Rust passes only the lock's address to the platform pthread functions.
-unsafe extern "C" {
-    static mut pectin_compositor_lock: c_void;
-}
+// All entry points share one stationary pthread mutex.
+static mut COMPOSITOR_LOCK: crate::locks::Mutex = crate::locks::MUTEX;
 
 struct Storage {
     device: v3d::DeviceStorage,
@@ -122,7 +118,7 @@ static OPS: Operations = unsafe {
             scanout: &OPS.scanout,
         },
         session: Session {
-            lock: &raw mut pectin_compositor_lock,
+            lock: (&raw mut COMPOSITOR_LOCK).cast(),
             recovery: &raw mut RECOVERY,
         },
         setup: Setup {

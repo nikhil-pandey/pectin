@@ -8,7 +8,7 @@ const THREAD_EXTENDED_POLICY: u32 = 1;
 const THREAD_PRECEDENCE_POLICY: u32 = 3;
 
 // SAFETY: mach/thread_act.h describes the records as arrays of integer_t.
-// stream_abi.c checks each flavor, word count and field offset against the
+// compositor_abi.c checks each flavor, word count and field offset against the
 // SDK.
 unsafe extern "C" {
     fn pthread_mach_thread_np(thread: super::ThreadId) -> u32;

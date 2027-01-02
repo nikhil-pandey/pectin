@@ -1,11 +1,12 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 
 cc_library(
-    name = "stream_abi",
+    name = "sdk_layout",
     testonly = True,
-    srcs = ["//crates/graphics-compositor:native/stream_abi.c"],
+    srcs = ["//crates/graphics-compositor:native/compositor_abi.c"],
     hdrs = ["//graphics/compositor:stream.h"],
     copts = ["-Igraphics/compositor"],
+    local_defines = ["PECTIN_STREAM_LAYOUT_ONLY"],
     # The shared Rust archive includes V3D. Standalone compositor workloads
     # only need the reachable functions, including in unoptimized builds.
     linkopts = ["-pthread"] + select({

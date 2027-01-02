@@ -1,11 +1,66 @@
 /* Mesa inline interfaces and platform operations for the Rust compositor.
  * Adapted from graphics/compositor/mfws.c at b2f5a42. */
+/* The standalone stream checks the SDK without linking Mesa. */
+#include "stream.h"
+#include <pthread.h>
+#include <stddef.h>
+#include <time.h>
+#ifdef __APPLE__
+#include <dispatch/dispatch.h>
+#include <mach/mach.h>
+#include <os/lock.h>
+#else
+#include <errno.h>
+#include <semaphore.h>
+#endif
+
+_Static_assert(sizeof(struct mf_stream_op) == 16 && _Alignof(struct mf_stream_op) == 8, "stream header");
+_Static_assert(offsetof(struct mf_stream_op, bytes) == 0 && offsetof(struct mf_stream_op, kind) == 4, "stream fields");
+_Static_assert(offsetof(struct mf_stream_op, object) == 8 && offsetof(struct mf_stream_op, data) == 16, "stream payload");
+
+_Static_assert(sizeof(pthread_mutex_t) <= 64 && _Alignof(pthread_mutex_t) == 8, "stream mutex");
+_Static_assert(sizeof(pthread_cond_t) == 48 && _Alignof(pthread_cond_t) == 8, "stream condition");
+_Static_assert(sizeof(pthread_t) == 8 && _Alignof(pthread_t) == 8, "pthread handle");
+_Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8, "pthread attributes");
+#ifdef __APPLE__
+_Static_assert(sizeof(os_unfair_lock) == 4 && _Alignof(os_unfair_lock) == 4 &&
+               ((os_unfair_lock)OS_UNFAIR_LOCK_INIT)._os_unfair_lock_opaque == 0, "stream and damage locks");
+_Static_assert(sizeof(pthread_mutex_t) == 64 && offsetof(pthread_mutex_t, __sig) == 0 &&
+               offsetof(pthread_mutex_t, __opaque) == 8 &&
+               ((pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER).__sig == 0x32aaaba7 &&
+               ((pthread_mutex_t)PTHREAD_MUTEX_INITIALIZER).__opaque[0] == 0, "Darwin mutex initializer");
+_Static_assert(offsetof(pthread_cond_t, __sig) == 0 && offsetof(pthread_cond_t, __opaque) == 8 &&
+               ((pthread_cond_t)PTHREAD_COND_INITIALIZER).__sig == 0x3cb0b1bb &&
+               ((pthread_cond_t)PTHREAD_COND_INITIALIZER).__opaque[0] == 0, "Darwin condition initializer");
+_Static_assert(sizeof(dispatch_once_t) == 8 && _Alignof(dispatch_once_t) == 8, "dispatch predicate");
+_Static_assert(sizeof(dispatch_semaphore_t) == 8, "dispatch semaphore");
+_Static_assert(sizeof(integer_t) == 4 && sizeof(mach_port_t) == 4, "Mach policy fields");
+_Static_assert(PTHREAD_CREATE_DETACHED == 2, "Darwin detached thread");
+_Static_assert(CLOCK_UPTIME_RAW == 8 && DISPATCH_TIME_FOREVER == UINT64_MAX, "stream wait");
+_Static_assert(sizeof(natural_t) == 4 && sizeof(mach_msg_type_number_t) == 4, "Mach counts");
+_Static_assert(THREAD_BASIC_INFO == 3 && THREAD_BASIC_INFO_COUNT == 10, "thread basic info");
+_Static_assert(offsetof(thread_basic_info_data_t, policy) == 5 * sizeof(integer_t), "policy");
+_Static_assert(POLICY_RR == 2 && THREAD_SCHED_RR_INFO == 11 && POLICY_RR_INFO_COUNT == 5, "round robin");
+_Static_assert(offsetof(policy_rr_info_data_t, base_priority) == sizeof(integer_t), "base priority");
+_Static_assert(THREAD_EXTENDED_POLICY == 1 && THREAD_EXTENDED_POLICY_COUNT == 1, "extended policy");
+_Static_assert(offsetof(thread_extended_policy_data_t, timeshare) == 0, "timesharing");
+_Static_assert(THREAD_PRECEDENCE_POLICY == 3 && THREAD_PRECEDENCE_POLICY_COUNT == 1, "precedence policy");
+_Static_assert(offsetof(thread_precedence_policy_data_t, importance) == 0, "importance");
+#else
+_Static_assert(sizeof(sem_t) == 32 && _Alignof(sem_t) == 8, "Linux wake semaphore");
+_Static_assert(PTHREAD_MUTEX_DEFAULT == 0, "Linux default mutex");
+_Static_assert(PTHREAD_CREATE_DETACHED == 1, "Linux detached thread");
+_Static_assert(CLOCK_MONOTONIC == 1 && EINTR == 4, "Linux stream wait");
+_Static_assert(sizeof(struct timespec) == 16 && _Alignof(struct timespec) == 8, "Linux clock");
+_Static_assert(offsetof(struct timespec, tv_sec) == 0 && offsetof(struct timespec, tv_nsec) == 8 &&
+               sizeof(time_t) == 8 && sizeof(long) == 8, "Linux timespec fields");
+#endif
+
+#ifndef PECTIN_STREAM_LAYOUT_ONLY
 #include "drawing.h"
 #include "params.h"
 
-#include <pthread.h>
 #include <stdbool.h>
-#include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -171,7 +226,6 @@ void (*const pectin_color_finish)(struct blob *) = blob_finish;
 
 #else
 
-pthread_mutex_t pectin_compositor_lock = PTHREAD_MUTEX_INITIALIZER;
 const bool pectin_ws_diagnostics = PECTIN_GRAPHICS_DIAGNOSTICS;
 
 /* Rust mixes initialized picture fields directly. Uploaded texels, unused
@@ -213,3 +267,4 @@ mfws_flush_for(const uint32_t *handles, unsigned n)
 }
 
 #endif /* PECTIN_COLOR_NIR_TEST */
+#endif /* !PECTIN_STREAM_LAYOUT_ONLY */
