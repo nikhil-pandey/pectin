@@ -159,6 +159,24 @@ unsafe extern "C" fn mf_bc_texel(
 }
 
 /// # Safety
+/// The real Mesa comparison lends a live builder, a two- or four-word block
+/// and scalar coordinates with the same contract as `mf_bc_texel`.
+// SAFETY: Only tests/graphics/test_bc_nir.c imports this comparison entry.
+#[cfg(all(not(test), feature = "comparison"))]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_bc_reference(
+    b: *mut c_void,
+    kind: u32,
+    signed: bool,
+    block: *mut c_void,
+    x: *mut c_void,
+    y: *mut c_void,
+) -> *mut c_void {
+    let [block, x, y] = [block, x, y].map(|value| Def(value, PhantomData));
+    crate::bc_reference::reference(Builder(b, PhantomData), kind, signed, block, x, y).0
+}
+
+/// # Safety
 /// Borrow one exclusive NIR builder and three live 32-bit definitions from
 /// its shader. Coordinates must be texel indices within a single 4x4 block.
 #[cfg(not(test))]

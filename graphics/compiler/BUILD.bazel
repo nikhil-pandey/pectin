@@ -17,18 +17,6 @@ exports_files(
 )
 
 exports_files(
-    ["air_bc.h"],
-    visibility = ["//tests/graphics/bc:__pkg__"],
-)
-
-cc_library(
-    name = "bc_reference",
-    testonly = True,
-    textual_hdrs = ["air_bc.c"],
-    visibility = ["//tests/graphics/bc:__pkg__"],
-)
-
-exports_files(
     ["mfcs_dispatch.h"],
     visibility = [
         "//tests/graphics:__pkg__",

@@ -1,4 +1,4 @@
-/* Compare serialized NIR with the original BC1-5 builder using real Mesa. */
+/* Compare serialized NIR with the independent BC1-5 reference using real Mesa. */
 #include "air_bc.h"
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir_serialize.h"
@@ -7,9 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define mf_bc_texel reference_bc_texel
-#include "../../graphics/compiler/air_bc.c"
-#undef mf_bc_texel
+extern __typeof__(mf_bc_texel) pectin_bc_reference;
 
 static struct blob
 build(__typeof__(mf_bc_texel) *decode, unsigned kind, bool snorm, unsigned texel)
@@ -41,14 +39,14 @@ int main(void)
    for (unsigned kind = 1; kind <= 5; ++kind) {
       for (unsigned sign = 0; sign <= (kind >= 4); ++sign) {
          for (unsigned texel = 0; texel < 16; ++texel) {
-            struct blob c = build(reference_bc_texel, kind, sign, texel);
+            struct blob reference = build(pectin_bc_reference, kind, sign, texel);
             struct blob rust = build(mf_bc_texel, kind, sign, texel);
-            if (c.out_of_memory || rust.out_of_memory || !c.size || c.size != rust.size ||
-                memcmp(c.data, rust.data, c.size)) {
+            if (reference.out_of_memory || rust.out_of_memory || !reference.size || reference.size != rust.size ||
+                memcmp(reference.data, rust.data, reference.size)) {
                fprintf(stderr, "BC%u signed=%u texel=%u NIR mismatch\n", kind, sign, texel);
                return 1;
             }
-            blob_finish(&c);
+            blob_finish(&reference);
             blob_finish(&rust);
             cases++;
          }

@@ -2,11 +2,6 @@ load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/air_nir_abi.c"],
-    visibility = ["//tests/graphics/bc:__pkg__"],
-)
-
 config_setting(
     name = "metal",
     constraint_values = ["@platforms//os:macos"],
@@ -141,7 +136,7 @@ rust_static_library(
 rust_static_library(
     name = "comparison",
     testonly = True,
-    srcs = AIR_SRCS,
+    srcs = AIR_SRCS + ["src/bc_reference.rs"],
     crate_features = ["comparison"],
     crate_name = "pectin_graphics_air_comparison",
     edition = "2024",
@@ -197,18 +192,16 @@ rust_test(
     deps = ["//tests/graphics/reflect:metadata"],
 )
 
-rust_static_library(
+rust_test(
     name = "bc_test",
-    testonly = True,
+    size = "small",
     srcs = [
         "src/bc.rs",
-        "src/lib.rs",
-        "src/nir.rs",
+        "src/bc_reference.rs",
+        "src/bc_test.rs",
     ],
-    crate_name = "pectin_graphics_bc_test",
+    crate_root = "src/bc_test.rs",
     edition = "2024",
-    rustc_flags = ["--cfg=test"],
-    visibility = ["//tests/graphics/bc:__pkg__"],
 )
 
 rust_test(
@@ -241,7 +234,7 @@ test_suite(
         ":rustfmt",
         ":stitch_test",
         ":zstd_unit",
-        "//tests/graphics/bc:bc_parity",
+        ":bc_test",
         "//tests/graphics/reflect:reflect_parity",
     ],
 )

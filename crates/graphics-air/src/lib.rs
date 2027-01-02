@@ -29,6 +29,8 @@ mod air2nir;
 // hosted harness has no decoder entry unless the compiler fixtures request it.
 #[cfg(any(not(test), not(feature = "hosted"), feature = "compiler-test"))]
 mod bc;
+#[cfg(all(not(test), feature = "comparison"))]
+mod bc_reference;
 #[cfg(not(test))]
 mod llvm;
 #[cfg(not(test))]

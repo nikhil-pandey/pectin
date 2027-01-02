@@ -91,6 +91,12 @@ workload. The checker uses real LLVM integer widths and the same zstd stubs as t
 
 ## Checking changes
 
+The [BC1–5 recorder](src/bc_test.rs) compares the decoder with an [independent reference](src/bc_reference.rs)
+translated from `graphics/compiler/air_bc.c` at `ed9a47f7`. It checks expression structure, widths, immediates
+and node counts directly in Rust. The [Mesa fixture](../../tests/graphics/test_bc_nir.c) compares serialized
+shaders for all 112 format, sign and texel combinations. Only the comparison archive supplies its reference
+entry. Both implementations share the Mesa inline builder adapter.
+
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
 compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
