@@ -4,12 +4,13 @@
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
 use super::{
-    Nir, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations, pectin_nir_lower_copies,
-    pectin_nir_scalar, pectin_nir_separate, pectin_nir_ssa, pectin_nir_system, v3d_optimize_nir,
+    Definition, Nir, pectin_nir_elements, pectin_nir_gather, pectin_nir_locations,
+    pectin_nir_lower_copies, pectin_nir_scalar, pectin_nir_separate, pectin_nir_ssa,
+    pectin_nir_system, pectin_shader_ops, v3d_optimize_nir,
 };
 use crate::shader::builder::{Builder, glsl_array_type, glsl_type_builtin_uint};
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 use core::ptr::null_mut;
 
 type Raw = *mut c_void;
@@ -25,45 +26,15 @@ struct Output {
     location: i32,
 }
 
-// Mesa 26.3.2 compiler/nir/nir.h. Only read an initialized definition's bit size.
-#[repr(C, align(8))]
-struct Definition {
-    _state: [MaybeUninit<u8>; 21],
-    bits: u8,
-}
-
-#[repr(C)]
-struct Ops {
-    deref: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
-    element: unsafe extern "C" fn(&mut Builder, Raw, i64) -> Raw,
-    load: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
-    integer: unsafe extern "C" fn(&mut Builder, i32) -> Raw,
-    u32: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
-    primitive_id: unsafe extern "C" fn(&mut Builder) -> Raw,
-    and_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw,
-    to_bool: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
-    select: unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw) -> Raw,
-    copy: unsafe extern "C" fn(&mut Builder, Raw, Raw),
-    store: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32),
-    emit: unsafe extern "C" fn(&mut Builder),
-    end: unsafe extern "C" fn(&mut Builder),
-}
-
 const _: () = {
     assert!(size_of::<Output>() == 32 && align_of::<Output>() == 8);
     assert!(offset_of!(Output, ty) == 8 && offset_of!(Output, name) == 16);
     assert!(offset_of!(Output, location) == 24);
-    assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
-    assert!(offset_of!(Definition, bits) == 21);
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, primitive_id) == 40 && offset_of!(Ops, copy) == 72);
-    assert!(offset_of!(Ops, end) == 96);
 };
 
-// SAFETY: mfv3d_shader_abi.c checks the records and publishes immutable
-// Mesa builder addresses. The shader retains every variable and definition.
+// SAFETY: mfv3d_shader_abi.c checks the output record. The shader owns
+// every variable returned from its list.
 unsafe extern "C" {
-    safe static pectin_geometry_ops: Ops;
     fn pectin_nir_next_output(shader: Raw, previous: Raw) -> Output;
     fn pectin_nir_move_layer(variable: Raw, slot: u32);
     fn pectin_nir_copy_qualifiers(dst: Raw, src: Raw);
@@ -73,7 +44,7 @@ unsafe extern "C" {
 /// # Safety
 /// Supply this geometry shader's layer input and a valid vertex index.
 unsafe fn layer_at(builder: &mut Builder, input: Raw, vertex: i64) -> Raw {
-    let ops = &pectin_geometry_ops;
+    let ops = &pectin_shader_ops;
     // SAFETY: Each dereference is rooted in the same live input array.
     // The loaded scalar belongs to this shader through the final store.
     unsafe {
@@ -133,7 +104,7 @@ impl Nir {
             1 => (2, 1, 3),
             _ => (3, 4, 5),
         };
-        let ops = &pectin_geometry_ops;
+        let ops = &pectin_shader_ops;
         // SAFETY: The vertex shader retains the GLSL types. The builder uses
         // the same static V3D options and creates a fresh geometry root.
         let mut builder = unsafe { Builder::for_stage(null_mut(), GEOMETRY, c"mf layer gs") };

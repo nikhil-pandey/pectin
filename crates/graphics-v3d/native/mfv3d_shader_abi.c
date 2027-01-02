@@ -54,7 +54,8 @@ SIZE(v3d_varying_slot, 1);
 SIZE(mesa_blake3, 1912);
 _Static_assert(V3D_MAX_ANY_STAGE_INPUTS == 64 && V3D_MAX_FS_INPUTS == 64 && V3D_MAX_GS_INPUTS == 64,
                "varying slot bounds");
-_Static_assert(V3D_MAX_DRAW_BUFFERS == 8 && FRAG_RESULT_DATA0 == 4 && FRAG_RESULT_SAMPLE_MASK == 3,
+_Static_assert(V3D_MAX_DRAW_BUFFERS == 8 && V3D_MAX_SAMPLES == 4 &&
+               FRAG_RESULT_DATA0 == 4 && FRAG_RESULT_SAMPLE_MASK == 3,
                "fragment output masks");
 _Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
                offsetof(nir_builder, shader) == 24 && offsetof(nir_builder, impl) == 32, "NIR builder");
@@ -476,81 +477,37 @@ type_size_vec4(const struct glsl_type *type, bool bindless)
    return glsl_count_attribute_slots(type, false);
 }
 
-/* [[sample_mask]] of a fragment stage for single-sampled passes: Metal keeps the fragment when
- * bit 0 (its one sample) is set; V3D ANDs the whole value into the coverage mask (SETMSF), so
- * bit 0 becomes all bits */
-static bool
-lower_single_sample_mask(nir_builder *b, nir_intrinsic_instr *in, void *data)
+_Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_instr) == 8 &&
+               offsetof(nir_intrinsic_instr, instr) == 0 && offsetof(nir_intrinsic_instr, def) == 32 &&
+               offsetof(nir_intrinsic_instr, intrinsic) == 56 &&
+               sizeof(((nir_intrinsic_instr *)0)->intrinsic) == 4, "NIR intrinsic header");
+
+/* Project store_output's generated indices, packed location and the
+ * first source in its trailing array. */
+struct pectin_store_fields {
+   nir_src *source;
+   nir_def *value;
+   uint32_t location, first, mask;
+};
+_Static_assert(sizeof(struct pectin_store_fields) == 32 && _Alignof(struct pectin_store_fields) == 8 &&
+               offsetof(struct pectin_store_fields, value) == 8 &&
+               offsetof(struct pectin_store_fields, location) == 16 &&
+               offsetof(struct pectin_store_fields, first) == 20 &&
+               offsetof(struct pectin_store_fields, mask) == 24, "NIR output store fields");
+
+struct pectin_store_fields
+pectin_nir_output_store(nir_intrinsic_instr *in)
 {
-   (void)data;
-   if (in->intrinsic != nir_intrinsic_store_output ||
-       nir_intrinsic_io_semantics(in).location != FRAG_RESULT_SAMPLE_MASK)
-      return false;
-   b->cursor = nir_before_instr(&in->instr);
-   nir_def *v = in->src[0].ssa;
-   nir_src_rewrite(&in->src[0], nir_bcsel(b, nir_ine_imm(b, nir_iand_imm(b, v, 1), 0), nir_imm_int(b, ~0),
-                                          nir_imm_int(b, 0)));
-   return true;
+   assert(in->intrinsic == nir_intrinsic_store_output);
+   return (struct pectin_store_fields){&in->src[0], in->src[0].ssa,
+                                        nir_intrinsic_io_semantics(in).location,
+                                        nir_intrinsic_component(in), nir_intrinsic_write_mask(in)};
 }
 
-static bool
-lower_sample_count(nir_builder *b, nir_intrinsic_instr *in, void *data)
+void
+pectin_shader_position(nir_builder *b, nir_instr *instr, bool after)
 {
-   if (in->intrinsic != nir_intrinsic_load_rasterization_samples_amd)
-      return false;
-   b->cursor = nir_before_instr(&in->instr);
-   nir_def_replace(&in->def, nir_imm_int(b, *(const bool *)data ? V3D_MAX_SAMPLES : 1));
-   return true;
-}
-
-/* alphaToOneEnabled: colour output 0's alpha is written as 1, at any sample count, the other
- * outputs' alpha as the shader computes it (measured on Apple GPUs). The V3D compiler's
- * sample_alpha_to_one would set every target's. */
-static bool
-lower_alpha_to_one(nir_builder *b, nir_intrinsic_instr *in, void *data)
-{
-   (void)data;
-   if (in->intrinsic != nir_intrinsic_store_output ||
-       nir_intrinsic_io_semantics(in).location != FRAG_RESULT_DATA0)
-      return false;
-   nir_def *v = in->src[0].ssa;
-   const unsigned first = nir_intrinsic_component(in);
-   if (first > 3 || first + v->num_components <= 3 || !(nir_intrinsic_write_mask(in) & (1u << (3 - first))))
-      return false;
-   b->cursor = nir_before_instr(&in->instr);
-   nir_def *c[4];
-   for (unsigned i = 0; i < v->num_components; i++)
-      c[i] = first + i == 3 ? nir_imm_floatN_t(b, 1.0, v->bit_size) : nir_channel(b, v, i);
-   nir_src_rewrite(&in->src[0], nir_vec(b, c, v->num_components));
-   return true;
-}
-
-/* RGB10A2_UINT is 16 bits wide in the tile buffer; the store would cut off the higher bits. */
-static bool
-clamp_rgb10a2_uint(nir_builder *b, nir_intrinsic_instr *in, void *data)
-{
-   const int rt = nir_intrinsic_has_io_semantics(in) ? (int)nir_intrinsic_io_semantics(in).location - FRAG_RESULT_DATA0 : -1;
-   if (in->intrinsic != nir_intrinsic_store_output || rt < 0 || rt > 7 || !(*(const uint8_t *)data & (1u << rt)))
-      return false;
-   nir_def *v = in->src[0].ssa, *c[4];
-   b->cursor = nir_before_instr(&in->instr);
-   for (unsigned i = 0; i < v->num_components; i++)
-      c[i] = nir_umin_imm(b, nir_channel(b, v, i), nir_intrinsic_component(in) + i < 3 ? 1023 : 3);
-   nir_src_rewrite(&in->src[0], nir_vec(b, c, v->num_components));
-   return true;
-}
-
-/* the hardware delivers 16-bit group numbers that start at 0 in every slice (cs_run_sliced); Metal allows
- * 32 bits. The slice's start comes as a uniform, so the hardware's own offset (CSD_CFG0..2) stays 0. */
-static bool
-add_group_base(nir_builder *b, nir_intrinsic_instr *in, void *data)
-{
-   if (in->intrinsic != nir_intrinsic_load_workgroup_id)
-      return false;
-   b->cursor = nir_after_instr(&in->instr);
-   nir_def *sum = nir_iadd(b, &in->def, nir_load_base_workgroup_id(b, in->def.bit_size));
-   nir_def_rewrite_uses_after(&in->def, sum);
-   return true;
+   b->cursor = after ? nir_after_instr(instr) : nir_before_instr(instr);
 }
 
 /* One NIR_PASS per entry point. The Rust pipeline orders these calls. */
@@ -571,17 +528,19 @@ PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
 /* The Rust caller provides stationary opaque storage for one complete
  * iteration. The final advance closes the pass, even on an empty shader. */
 _Static_assert(sizeof(struct pectin_nir_cursor) == 144 && _Alignof(struct pectin_nir_cursor) == 8,
-               "Rust half conversion cursor storage");
+               "Rust shader pass cursor storage");
 
-void
-pectin_nir_half_begin(nir_shader *s, struct pectin_nir_cursor *pass)
+nir_builder *
+pectin_shader_pass_begin(nir_shader *s, struct pectin_nir_cursor *pass, bool intrinsics)
 {
-   pectin_nir_start(pass, s, false, nir_metadata_all,
-                    "after nir_shader_instructions_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__));
+   pectin_nir_start(pass, s, intrinsics, intrinsics ? nir_metadata_control_flow : nir_metadata_all,
+                    intrinsics ? "after nir_shader_intrinsics_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__) :
+                                 "after nir_shader_instructions_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__));
+   return &pass->builder;
 }
 
 nir_instr *
-pectin_nir_half_next(struct pectin_nir_cursor *pass, bool changed)
+pectin_shader_pass_next(struct pectin_nir_cursor *pass, bool changed)
 {
    nir_instr *instr = pectin_nir_next(pass, changed);
    if (!instr)
@@ -594,9 +553,6 @@ pectin_nir_widen(nir_shader *s, const struct pectin_alu_widths *widths)
 {
    NIR_PASS(_, s, nir_lower_bit_size, pectin_alu_width, (void *)widths);
 }
-PASS(sample_mask, nir_shader_intrinsics_pass, lower_single_sample_mask, nir_metadata_control_flow, NULL)
-PASS(alpha, nir_shader_intrinsics_pass, lower_alpha_to_one, nir_metadata_control_flow, NULL)
-PASS(group_base, nir_shader_intrinsics_pass, add_group_base, nir_metadata_control_flow, NULL)
 PASS(shared_types, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_get_natural_size_align_bytes)
 PASS(shared_io, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset)
 #undef PASS
@@ -616,18 +572,6 @@ pectin_nir_varyings(nir_shader *s)
 {
    const struct nir_lower_sysvals_to_varyings_options opts = { .frag_coord = true, .point_coord = true };
    NIR_PASS(_, s, nir_lower_sysvals_to_varyings, &opts);
-}
-
-void
-pectin_nir_samples(nir_shader *s, bool msaa)
-{
-   NIR_PASS(_, s, nir_shader_intrinsics_pass, lower_sample_count, nir_metadata_control_flow, &msaa);
-}
-
-void
-pectin_nir_clamp(nir_shader *s, uint8_t mask)
-{
-   NIR_PASS(_, s, nir_shader_intrinsics_pass, clamp_rgb10a2_uint, nir_metadata_control_flow, &mask);
 }
 
 bool pectin_nir_explicit(nir_shader *s) { return s->info.shared_memory_explicit_layout; }
@@ -698,8 +642,9 @@ _Static_assert(VARYING_SLOT_MAX == 64 && INTERP_MODE_FLAT == 2, "layer varying")
 _Static_assert(MESA_PRIM_POINTS == 0 && MESA_PRIM_LINES == 1 && MESA_PRIM_LINE_STRIP == 3 &&
                MESA_PRIM_TRIANGLES == 4 && MESA_PRIM_TRIANGLE_STRIP == 5, "geometry primitives");
 _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
+               offsetof(nir_def, num_components) == 20 && sizeof(((nir_def *)0)->num_components) == 1 &&
                offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1,
-               "layer definition width");
+               "NIR definition width and channels");
 
 struct pectin_output {
    nir_variable *variable;
@@ -751,7 +696,7 @@ pectin_nir_geometry_info(nir_shader *gs, unsigned vertices, unsigned input, unsi
 static void emit_vertex(nir_builder *b) { nir_emit_vertex(b, 0); }
 static void end_primitive(nir_builder *b) { nir_end_primitive(b, 0); }
 
-const struct pectin_geometry_ops {
+const struct pectin_shader_ops {
    __typeof__(&nir_build_deref_var) deref;
    __typeof__(&nir_build_deref_array_imm) element;
    __typeof__(&nir_load_deref) load;
@@ -765,12 +710,29 @@ const struct pectin_geometry_ops {
    __typeof__(&nir_store_var) store;
    void (*emit)(nir_builder *);
    void (*end)(nir_builder *);
-} pectin_geometry_ops = {
+   __typeof__(&nir_imm_floatN_t) float_imm;
+   __typeof__(&nir_channel) channel;
+   __typeof__(&nir_vec) vector;
+   __typeof__(&nir_umin_imm) umin_imm;
+   __typeof__(&nir_iadd) add;
+   __typeof__(&nir_load_base_workgroup_id) group_base;
+   __typeof__(&nir_def_replace) replace;
+   __typeof__(&nir_src_rewrite) rewrite;
+   __typeof__(&nir_def_rewrite_uses_after) rewrite_after;
+   uint32_t store_output, raster_samples, workgroup_id;
+} pectin_shader_ops = {
    nir_build_deref_var, nir_build_deref_array_imm, nir_load_deref, nir_imm_int, nir_u2u32,
    nir_load_primitive_id, nir_iand_imm, nir_i2b, nir_bcsel, nir_copy_deref, nir_store_var,
-   emit_vertex, end_primitive,
+   emit_vertex, end_primitive, nir_imm_floatN_t, nir_channel, nir_vec, nir_umin_imm,
+   nir_iadd, nir_load_base_workgroup_id, nir_def_replace, nir_src_rewrite, nir_def_rewrite_uses_after,
+   nir_intrinsic_store_output, nir_intrinsic_load_rasterization_samples_amd, nir_intrinsic_load_workgroup_id,
 };
-_Static_assert(sizeof(struct pectin_geometry_ops) == 104 && _Alignof(struct pectin_geometry_ops) == 8 &&
-               offsetof(struct pectin_geometry_ops, primitive_id) == 40 &&
-               offsetof(struct pectin_geometry_ops, copy) == 72 &&
-               offsetof(struct pectin_geometry_ops, end) == 96, "geometry builders");
+_Static_assert(sizeof(struct pectin_shader_ops) == 192 && _Alignof(struct pectin_shader_ops) == 8 &&
+               offsetof(struct pectin_shader_ops, primitive_id) == 40 &&
+               offsetof(struct pectin_shader_ops, copy) == 72 &&
+               offsetof(struct pectin_shader_ops, end) == 96 &&
+               offsetof(struct pectin_shader_ops, float_imm) == 104 &&
+               offsetof(struct pectin_shader_ops, group_base) == 144 &&
+               offsetof(struct pectin_shader_ops, rewrite_after) == 168 &&
+               offsetof(struct pectin_shader_ops, store_output) == 176 &&
+               offsetof(struct pectin_shader_ops, workgroup_id) == 184, "shader builders");

@@ -2,6 +2,7 @@
 //! NIR_PASS macros and generated builders against the installed headers.
 #![allow(unsafe_code, reason = "Mesa NIR ownership and iterators")]
 
+use super::builder::Builder;
 use super::mesa::{Compiler, digest, ralloc_free};
 use super::serialization;
 use super::sys::{Array, Bytes};
@@ -10,6 +11,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null, null_mut};
+use intrinsics::Pass;
 
 // Mesa 26.3.2 compiler/nir/nir.h and compiler/shader_info.h. Only read
 // the checked fields. Mesa owns every list, flag and bitfield in between.
@@ -55,12 +57,68 @@ const _: () = {
     assert!(offset_of!(Input, elements) == 16 && offset_of!(Input, compact) == 20);
 };
 
+type Raw = *mut c_void;
+
+// Mesa 26.3.2 compiler/nir/nir.h. Read only the initialized channel
+// count and width. All definition use lists remain owned by Mesa.
+#[repr(C, align(8))]
+struct Definition {
+    _state: [MaybeUninit<u8>; 20],
+    components: u8,
+    bits: u8,
+}
+
+#[repr(C)]
+struct Ops {
+    deref: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
+    element: unsafe extern "C" fn(&mut Builder, Raw, i64) -> Raw,
+    load: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
+    integer: unsafe extern "C" fn(&mut Builder, i32) -> Raw,
+    u32: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
+    primitive_id: unsafe extern "C" fn(&mut Builder) -> Raw,
+    and_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw,
+    to_bool: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
+    select: unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw) -> Raw,
+    copy: unsafe extern "C" fn(&mut Builder, Raw, Raw),
+    store: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32),
+    emit: unsafe extern "C" fn(&mut Builder),
+    end: unsafe extern "C" fn(&mut Builder),
+    float_imm: unsafe extern "C" fn(&mut Builder, f64, u32) -> Raw,
+    channel: unsafe extern "C" fn(&mut Builder, Raw, u32) -> Raw,
+    vector: unsafe extern "C" fn(&mut Builder, *mut Raw, u32) -> Raw,
+    umin_imm: unsafe extern "C" fn(&mut Builder, Raw, u64) -> Raw,
+    add: unsafe extern "C" fn(&mut Builder, Raw, Raw) -> Raw,
+    group_base: unsafe extern "C" fn(&mut Builder, u32) -> Raw,
+    replace: unsafe extern "C" fn(Raw, Raw),
+    rewrite: unsafe extern "C" fn(Raw, Raw),
+    rewrite_after: unsafe extern "C" fn(Raw, Raw),
+    store_output: u32,
+    raster_samples: u32,
+    workgroup_id: u32,
+}
+
+const _: () = {
+    assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
+    assert!(offset_of!(Definition, components) == 20 && offset_of!(Definition, bits) == 21);
+    assert!(size_of::<Ops>() == 192 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, primitive_id) == 40 && offset_of!(Ops, copy) == 72);
+    assert!(offset_of!(Ops, end) == 96 && offset_of!(Ops, float_imm) == 104);
+    assert!(offset_of!(Ops, group_base) == 144 && offset_of!(Ops, rewrite_after) == 168);
+    assert!(offset_of!(Ops, store_output) == 176 && offset_of!(Ops, workgroup_id) == 184);
+};
+
+// SAFETY: mfv3d_shader_abi.c checks the LP64 records and publishes
+// one immutable set of function pointers and intrinsic IDs.
+unsafe extern "C" {
+    safe static pectin_shader_ops: Ops;
+}
+
 // Stationary storage for Mesa's private builder, traversal and debug state.
 // Only the native adapter initializes or accesses the contents.
 #[repr(C)]
-struct HalfCursor([u64; 18]);
+struct PassCursor([u64; 18]);
 
-const _: () = assert!(size_of::<HalfCursor>() == 144 && align_of::<HalfCursor>() == 8);
+const _: () = assert!(size_of::<PassCursor>() == 144 && align_of::<PassCursor>() == 8);
 
 // Checked against the generated Mesa 26.3.2 nir_num_opcodes. A fresh
 // table belongs to one synchronous nir_lower_bit_size invocation.
@@ -101,8 +159,12 @@ unsafe extern "C" {
     fn pectin_nir_locations(nir: *mut c_void);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
-    fn pectin_nir_half_begin(nir: *mut c_void, cursor: *mut HalfCursor);
-    fn pectin_nir_half_next(cursor: *mut HalfCursor, changed: bool) -> Option<NonNull<c_void>>;
+    fn pectin_shader_pass_begin(
+        nir: Raw,
+        cursor: *mut PassCursor,
+        intrinsics: bool,
+    ) -> *mut Builder;
+    fn pectin_shader_pass_next(cursor: *mut PassCursor, changed: bool) -> Option<NonNull<c_void>>;
     fn pectin_nir_op_names(out: &mut MaybeUninit<Names>);
     fn pectin_nir_widen(nir: *mut c_void, widths: &Widths);
     fn pectin_half_conversion(
@@ -114,17 +176,12 @@ unsafe extern "C" {
     ) -> *mut c_void;
     fn pectin_half_set_exact(alu: *mut c_void);
     fn pectin_nir_gather(nir: *mut c_void);
-    fn pectin_nir_samples(nir: *mut c_void, msaa: bool);
-    fn pectin_nir_sample_mask(nir: *mut c_void);
-    fn pectin_nir_alpha(nir: *mut c_void);
-    fn pectin_nir_clamp(nir: *mut c_void, mask: u8);
     fn pectin_nir_explicit(nir: *mut c_void) -> bool;
     fn pectin_nir_shared_types(nir: *mut c_void);
     fn pectin_nir_shared_io(nir: *mut c_void);
     fn pectin_nir_shared(nir: *mut c_void, variable: *mut bool, sizes: *mut u32) -> u32;
     fn pectin_nir_zero_shared(nir: *mut c_void, size: u32);
     fn pectin_nir_compute_values(nir: *mut c_void);
-    fn pectin_nir_group_base(nir: *mut c_void);
     fn pectin_nir_next_input(
         nir: *mut c_void,
         previous: *mut c_void,
@@ -252,18 +309,20 @@ unsafe fn mark_exact(instruction: *mut c_void, compared: bool) -> bool {
 }
 
 /// # Safety
-/// The shader must be valid and exclusive throughout this traversal.
-unsafe fn mark_conversions(shader: *mut c_void, compared: bool) {
-    let mut storage = MaybeUninit::<HalfCursor>::uninit();
+/// The shader must remain exclusive. The visitor may insert instructions
+/// or remove the current one, and must return whether it made changes.
+/// It may only use the builder and instruction during that visit.
+unsafe fn visit(shader: Raw, intrinsics: bool, mut visitor: impl FnMut(&mut Builder, Raw) -> bool) {
+    let mut storage = MaybeUninit::<PassCursor>::uninit();
     let cursor = storage.as_mut_ptr();
     let mut changed = false;
     // SAFETY: Begin initializes this stationary cursor. Each visit finishes
     // before advancing and retains no instruction. The terminal advance
     // performs Mesa's pass cleanup exactly once, including a skipped pass.
     unsafe {
-        pectin_nir_half_begin(shader, cursor);
-        while let Some(instruction) = pectin_nir_half_next(cursor, changed) {
-            changed = mark_exact(instruction.as_ptr(), compared);
+        let builder = pectin_shader_pass_begin(shader, cursor, intrinsics);
+        while let Some(instruction) = pectin_shader_pass_next(cursor, changed) {
+            changed = visitor(&mut *builder, instruction.as_ptr());
         }
     }
 }
@@ -449,9 +508,9 @@ impl Nir {
         // the next one starts. All operate on the same exclusive root.
         unsafe {
             pectin_nir_scalar(s);
-            mark_conversions(s, false);
+            visit(s, false, |_, instruction| mark_exact(instruction, false));
             pectin_nir_widen(s, &half_widths());
-            mark_conversions(s, true);
+            visit(s, false, |_, instruction| mark_exact(instruction, true));
             v3d_optimize_nir(null_mut(), s);
             pectin_nir_gather(s);
         }
@@ -476,7 +535,7 @@ impl Nir {
                 pectin_nir_zero_shared(s, shared.wrapping_add(15) & !15);
             }
             pectin_nir_compute_values(s);
-            pectin_nir_group_base(s);
+            self.lower(Pass::GroupBase);
             pectin_nir_ssa(s);
             pectin_nir_system(s);
         }
@@ -489,27 +548,21 @@ impl Nir {
         targets: &Targets<'_>,
         samples: &Samples,
     ) -> FragmentKey {
-        let s = self.raw();
-        // SAFETY: All passes consume the same exclusive fragment shader.
-        unsafe { pectin_nir_samples(s, samples.msaa) };
+        self.lower(Pass::Samples(samples.msaa));
         self.stored(compiler, Self::render);
-        // SAFETY: nir_shader_replace preserves the root's address. These
-        // intrinsics passes borrow the exclusive prepared shader synchronously.
-        unsafe {
-            let outputs = self.outputs();
-            let key = targets.key(outputs, samples);
-            if !samples.msaa && outputs & (1 << 3) != 0 {
-                pectin_nir_sample_mask(s);
-            }
-            if samples.alpha_to_one && !key.alpha_to_one {
-                pectin_nir_alpha(s);
-            }
-            let clamp = targets.clamp_mask();
-            if clamp != 0 {
-                pectin_nir_clamp(s, clamp);
-            }
-            key
+        let outputs = self.outputs();
+        let key = targets.key(outputs, samples);
+        if !samples.msaa && outputs & (1 << 3) != 0 {
+            self.lower(Pass::SampleMask);
         }
+        if samples.alpha_to_one && !key.alpha_to_one {
+            self.lower(Pass::Alpha);
+        }
+        let clamp = targets.clamp_mask();
+        if clamp != 0 {
+            self.lower(Pass::Clamp(clamp));
+        }
+        key
     }
 
     pub fn predict(&self, key: &FragmentKey) -> Inputs {
@@ -567,6 +620,7 @@ impl Nir {
 }
 
 mod geometry;
+mod intrinsics;
 
 #[cfg(native_prepared_test)]
 mod prepared_test;

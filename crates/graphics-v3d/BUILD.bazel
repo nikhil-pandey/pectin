@@ -96,6 +96,7 @@ V3D_SRCS = BACKEND_SRCS + COMPUTE_SRCS + IOKIT_SRCS + [
     "src/shader/mesa/report.rs",
     "src/shader/nir.rs",
     "src/shader/nir/geometry.rs",
+    "src/shader/nir/intrinsics.rs",
     "src/shader/serialization.rs",
     "src/shader/sys.rs",
 ]
