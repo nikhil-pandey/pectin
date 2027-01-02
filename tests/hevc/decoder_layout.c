@@ -56,6 +56,3 @@ FIELD(decoder, output, 169000);
 FIELD(decoder, busy, 171568);
 FIELD(decoder, picture, 171704);
 FIELD(decoder, next_rps, 173820);
-LAYOUT(fifo, 16, 8);
-FIELD(fifo, capacity, 8);
-FIELD(fifo, count, 12);
