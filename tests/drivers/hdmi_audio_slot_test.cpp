@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #include "platform.hpp"
-#include "stereo_reader.hpp"
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
@@ -181,7 +180,7 @@ void check_pcm_ring() {
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54}) {
         prepare_case(port, chip, false);
         const auto descriptor = ring + 8 * kRingFrames;
-        unsigned char saved[sizeof(DmaControlBlock)];
+        unsigned char saved[kDescriptorBytes];
         for (const auto rate : rates) {
             trial = {};
             assert(start(rate.hz) && trial.starts == 1);
@@ -190,14 +189,18 @@ void check_pcm_ring() {
             const uint8_t status[24]{4, 0, 0, rate.status, 2};
             const auto check = [&](unsigned frame, int16_t left, int16_t right) {
                 const auto index = frame % 192;
-                stereo_reader::Pair pair{};
-                assert(stereo_reader::decode(ring[2 * frame], ring[2 * frame + 1], index, pair));
-                assert(pair.left == left && pair.right == right);
                 const bool expected = (status[index / 8] >> (index % 8)) & 1;
-                assert(pair.left_status == expected && pair.right_status == expected);
+                for (unsigned channel : {0u, 1u}) {
+                    const auto word = ring[2 * frame + channel];
+                    assert((word & 0x30000fffu) == (channel ? 4u : index ? 2u : 8u));
+                    assert(__builtin_parity(word >> 4) == 0);
+                    assert(static_cast<int16_t>(word >> 12) == (channel ? right : left));
+                    assert(bool((word >> 30) & 1u) == expected);
+                }
             };
             for (unsigned frame = 0; frame < kRingFrames; ++frame) check(frame, 0, 0);
-            for (unsigned i = 0; i <= 0xffffu; ++i) {
+            // Check the native writer at both ring ends. Rust sweeps every PCM16 value.
+            for (unsigned i : {0u, 1u, 0xffffu}) {
                 const unsigned frame = (i + kRingFrames - 1) % kRingFrames;
                 const auto left = static_cast<int16_t>(i);
                 const auto right = static_cast<int16_t>(i ^ 0xaaaa);
@@ -210,7 +213,7 @@ void check_pcm_ring() {
             assert(std::memcmp(saved, descriptor, sizeof saved) == 0);
         }
     }
-    std::puts("PASS stereo ring, startup silence, seven status codes and all PCM16 values");
+    std::puts("PASS stereo ring, startup silence, seven status codes and descriptor retention");
 }
 }
 
@@ -254,7 +257,8 @@ void check_surround() {
             };
             for (unsigned frame = 0; frame < kRingFrames; ++frame)
                 for (unsigned channel = 0; channel < n; ++channel) check(frame, channel, 0);
-            for (unsigned frame = 0; frame < kRingFrames; ++frame) {
+            // Keep the native frame boundaries. Rust checks every generated sample.
+            for (unsigned frame : {0u, 1u, kRingFrames - 1}) {
                 int32_t samples[8];
                 for (unsigned channel = 0; channel < n; ++channel)
                     samples[channel] = (int32_t((frame * 8 + channel) * 2654435761u) >> (32 - size.bits)) *

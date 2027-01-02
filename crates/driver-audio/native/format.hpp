@@ -6,10 +6,6 @@
 // hdmi_audio_format.hpp supplies the shared stream types.
 namespace pectin::hdmi_audio {
 
-struct Subframe {
-    uint32_t slot, word;
-};
-
 struct StreamMode {
     uint32_t rm, reference, post, vco, horizontal_a, horizontal_b, depth;
 };
@@ -52,8 +48,7 @@ static_assert(sizeof(StreamWords) == 24 && alignof(StreamWords) == 4);
 static_assert(offsetof(StreamWords, config) == 4 && offsetof(StreamWords, mapping) == 8);
 static_assert(offsetof(StreamWords, packet) == 12 && offsetof(StreamWords, recovery_n) == 16);
 static_assert(offsetof(StreamWords, cts) == 20);
-static_assert(sizeof(Subframe) == 8 && alignof(Subframe) == 4 && offsetof(Subframe, word) == 4);
-static_assert(sizeof(DmaControlBlock) == 32 && alignof(DmaControlBlock) == 32);
+static_assert(kMaxDmaBytes == 393216 && kMaxDmaBytes % 32 == 0 && kDescriptorBytes == 32);
 static_assert(kBlockFrames == 192 && kRingFrames == 12288);
 
 extern "C" {
@@ -63,15 +58,10 @@ LpcmRates pectin_audio_offered_rates(LpcmRates, StreamMode) noexcept;
 StreamStatus pectin_audio_plan(LpcmRates, StreamMode, StreamFormat,
                                uint32_t revision, StreamPlan *) noexcept;
 DmaRoute pectin_audio_dma_route(uint32_t port, uint32_t revision, uint32_t request) noexcept;
-Subframe pectin_audio_subframe(int32_t sample, uint32_t frame, uint32_t channel, uint8_t rate, uint8_t length) noexcept;
-bool pectin_audio_dma_block(uint64_t samples, uint64_t block, uint64_t fifo, uint32_t request,
-                            uint32_t bytes, bool interrupt, uint32_t *words) noexcept;
-uint32_t pectin_audio_dma_frame(uint32_t source, uint32_t info, uint64_t base, uint8_t channels) noexcept;
-}
-
-inline bool dma_block(uint64_t samples, uint64_t block, uint64_t fifo, uint32_t dreq,
-                      uint32_t bytes, DmaControlBlock &out, bool int_enable = false) noexcept {
-    return pectin_audio_dma_block(samples, block, fifo, dreq, bytes, int_enable, out.words);
+bool pectin_audio_describe(uint32_t *ring, uint64_t physical, uint64_t fifo, uint32_t request,
+                           bool interrupt, const StreamPlan *plan, uint8_t channels) noexcept;
+void pectin_audio_write_frame(uint32_t *ring, uint32_t frame, const int32_t *samples) noexcept;
+uint32_t pectin_audio_dma_frame(uint32_t source, uint32_t info, uint64_t base) noexcept;
 }
 
 } // namespace pectin::hdmi_audio

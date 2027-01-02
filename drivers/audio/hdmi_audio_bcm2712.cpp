@@ -73,8 +73,6 @@ uint8_t g_boot_edid[512];
 size_t g_boot_edid_length;
 char g_sink_name[32];
 LpcmRates g_sink_rates;
-uint8_t g_iec_rate = 2, g_word_length = 2;
-uint8_t g_channels = kMaxChannels; // prepare checks the ring at its largest size.
 uint32_t g_running_rm, g_running_vco, g_running_sink_state;
 static_assert(pectin::packet::words_per_group == 9);
 restoration::Loan g_packet_return{};
@@ -452,14 +450,10 @@ bool irq_active() noexcept { return g_dma_irq_enabled; }
 static uint64_t ring_fifo() noexcept { return kHdAudio + kPorts[g_sink_port].mai_offset + kMaiData; }
 
 // Fill the ring with silence and point the descriptor behind it at the part that these channels use.
-static bool describe_ring() noexcept {
-    DmaControlBlock block{};
-    const uint64_t at = g_buffer.phys + kMaxDmaBytes;
-    if (!dma_block(g_buffer.phys, at, ring_fifo(), g_dma_request, dma_bytes(g_channels), block, g_dma_irq_enabled))
-        return false;
-    mem_copy(reinterpret_cast<void *>(g_buffer.uncached_va + kMaxDmaBytes), &block, sizeof(block));
-    constexpr int32_t silence[kMaxChannels]{};
-    for (uint32_t i = 0; i < kRingFrames; ++i) write_frame(i, silence);
+static bool describe_ring(const StreamPlan *plan = nullptr, uint8_t channels = 0) noexcept {
+    auto *ring = reinterpret_cast<uint32_t *>(g_buffer.uncached_va);
+    if (!pectin_audio_describe(ring, g_buffer.phys, ring_fifo(), g_dma_request,
+                               g_dma_irq_enabled, plan, channels)) return false;
     write_barrier();
     return true;
 }
@@ -479,7 +473,7 @@ bool prepare() noexcept {
         !g_dma.map(hdmi_dma::registers.address, static_cast<uint32_t>(hdmi_dma::registers.size)) ||
         !g_phy.map(port.phy, kPhyVco + sizeof(uint32_t)) || !g_rm.map(port.rate_manager, kRmOffset + sizeof(uint32_t)) ||
         !link_ok() || !idle_dma() || (g_hdmi.rd32(kPacketConfig) & kPacketEnable) == 0 ||
-        !g_buffer.alloc(kMaxDmaBytes + sizeof(DmaControlBlock), kHostPageSize)) return false;
+        !g_buffer.alloc(kMaxDmaBytes + kDescriptorBytes, kHostPageSize)) return false;
     setup_dma10_irq();
     const uint32_t fdt_dreq = dma_request & 31u;
     const auto route = pectin_audio_dma_route(g_sink_port, g_hvs_version, dma_request);
@@ -636,10 +630,7 @@ bool start(const StreamFormat &format) noexcept {
         return false;
     }
     g_owned = true;
-    __atomic_store_n(&g_iec_rate, plan.iec_rate, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_word_length, plan.word_length, __ATOMIC_RELAXED);
-    __atomic_store_n(&g_channels, format.channels, __ATOMIC_RELAXED);
-    if (!describe_ring()) {
+    if (!describe_ring(&plan, format.channels)) {
         (void)stop_locked();
         return false;
     }
@@ -685,7 +676,7 @@ bool dma_frame(uint32_t &frame) noexcept {
     if ((g_dma.rd32(kDmaCs) & (kDmaActive | kDmaError)) != kDmaActive) return false;
     const uint32_t source = g_dma.rd32(kDmaSrc);
     const uint32_t info = g_dma.rd32(kDmaSrcInfo);
-    const uint32_t position = pectin_audio_dma_frame(source, info, g_buffer.phys, g_channels);
+    const uint32_t position = pectin_audio_dma_frame(source, info, g_buffer.phys);
     if (position == UINT32_MAX) return false;
     frame = position;
     return true;
@@ -715,14 +706,7 @@ void log_transport_state(bool hdmi_active) noexcept {
 }
 
 void write_frame(uint32_t frame, const int32_t *samples) noexcept {
-    auto *ring = reinterpret_cast<volatile uint32_t *>(g_buffer.uncached_va);
-    const uint8_t iec_rate = __atomic_load_n(&g_iec_rate, __ATOMIC_RELAXED);
-    const uint8_t word_length = __atomic_load_n(&g_word_length, __ATOMIC_RELAXED);
-    const uint32_t channels = __atomic_load_n(&g_channels, __ATOMIC_RELAXED);
-    for (uint32_t channel = 0; channel < channels; ++channel) {
-        const auto encoded = pectin_audio_subframe(samples[channel], frame, channel, iec_rate, word_length);
-        ring[frame * channels + encoded.slot] = encoded.word;
-    }
+    pectin_audio_write_frame(reinterpret_cast<uint32_t *>(g_buffer.uncached_va), frame, samples);
 }
 
 void write_barrier() noexcept {

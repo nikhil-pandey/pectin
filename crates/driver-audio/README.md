@@ -26,8 +26,12 @@ native register fields. The nine-word packet layout from `drivers/audio/audio_im
 [hdmi_audio_format.hpp](../../drivers/audio/hdmi_audio_format.hpp).
 
 For each validated mix frame, [sample conversion](src/volume.rs) advances the gain once, writes the PCM buffer
-and returns the HDMI samples in macOS channel order. The native writer publishes the
-[encoded subframes](src/transport.rs) to the DMA ring. [Packet ownership checks](src/loan.rs) protect the
+and returns the HDMI samples in macOS channel order. The [ring writer](src/transport.rs) translates
+`drivers/audio/hdmi_audio_bcm2712.cpp` at `0022adac`. It preserves the separate relaxed status-byte reads
+on each frame. The [DMA adapter](src/ffi.rs) copies the 32-byte descriptor behind the largest ring, then
+publishes silence and live samples with 32-bit volatile stores. The caller retains the pinned mapping,
+serializes writes to each frame and completes the stores with the original system barrier.
+[Packet ownership checks](src/loan.rs) protect the
 firmware's original InfoFrame during teardown. Rust keeps both nine-word snapshots under the display lock
 and validates each reported change against the link generation. The native caller still confirms each write.
 
@@ -35,5 +39,9 @@ Run `bazelisk test //crates/driver-audio:tests` for [format negotiation](src/for
 [restoration](src/loan/tests.rs), the simulated hardware slot and the
 [direct volume workload](src/volume/tests.rs). It compares integer PCM conversion with an independent
 floating-point calculation across all three depths.
-The slot fixture simulates hardware. Check live rate changes and teardown during the
+The [ring cases](src/transport/tests.rs) translate the PCM16 and surround sweeps from
+`tests/drivers/hdmi_audio_slot_test.cpp` and `stereo_reader.hpp` at `0022adac`. They check every PCM16
+value and every generated surround frame against independent channel, parity and status expectations.
+The native slot fixture keeps startup silence, ring boundaries, descriptor retention, register traces
+and fault injection. Check live rate changes and teardown during the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

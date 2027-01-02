@@ -24,19 +24,13 @@ inline constexpr uint32_t kBlockFrames = 192;
 inline constexpr uint32_t kRingFrames = 64 * kBlockFrames;
 inline constexpr uint32_t kMaxDmaBytes = kRingFrames * kMaxChannels * sizeof(uint32_t);
 
-constexpr uint32_t dma_bytes(uint32_t channels) noexcept {
-    return kRingFrames * channels * static_cast<uint32_t>(sizeof(uint32_t));
-}
+inline constexpr uint32_t kDescriptorBytes = 32;
 
 struct StreamWords {
     uint32_t run, config, mapping, packet, recovery_n, cts;
 };
 
 using AudioInfoFrame = audio_image::Image;
-
-struct alignas(32) DmaControlBlock {
-    uint32_t words[8];
-};
 
 } // namespace pectin::hdmi_audio
 

@@ -3,7 +3,7 @@
 //! lock across each update.
 #![allow(
     unsafe_code,
-    reason = "C linkage, borrowed driver state and the kernel panic trap"
+    reason = "C linkage, borrowed driver state, DMA stores and the kernel panic trap"
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
@@ -12,7 +12,7 @@ use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, Stre
 
 use crate::sink::{self, LpcmRates};
 use crate::stream::{self, Mode, Plan, Route, Status};
-use crate::transport::{self, Progress, Subframe, WatchdogSample};
+use crate::transport::{self, Dma, Progress, Ring, WatchdogSample};
 use crate::volume;
 
 type Packet = [u32; 9];
@@ -48,8 +48,6 @@ const _: () = {
     assert!(offset_of!(Plan, iec_rate) == 76 && offset_of!(Plan, word_length) == 77);
     assert!(size_of::<Route>() == 8 && align_of::<Route>() == 4);
     assert!(offset_of!(Route, dreq) == 0 && offset_of!(Route, config) == 4);
-    assert!(size_of::<Subframe>() == 8 && align_of::<Subframe>() == 4);
-    assert!(offset_of!(Subframe, word) == 4);
     assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
     assert!(offset_of!(Progress, advanced) == 0 && offset_of!(Progress, wrapped) == 1);
     assert!(offset_of!(Progress, elapsed_ns) == 8);
@@ -245,43 +243,71 @@ pub extern "C" fn pectin_audio_dma_route(port: u32, revision: u32, request: u32)
     stream::dma_route(port, revision, request)
 }
 
-// SAFETY: The native writer receives one checked-layout slot and word by value.
+static RING: Ring = Ring::new();
+
+/// # Safety
+/// Lend the idle, aligned mapping of MAX_BYTES followed by a 32-byte
+/// descriptor. The mapping must be writable and exclusive until return.
+/// Supply the validated plan and channel count at start, or null at prepare.
+// SAFETY: The driver owns the pinned ring and orders all writes before enabling DMA.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_subframe(
-    sample: i32,
-    frame: u32,
-    channel: u32,
-    rate: u8,
-    length: u8,
-) -> Subframe {
-    transport::subframe(sample, frame, channel, rate, length)
+pub unsafe extern "C" fn pectin_audio_describe(
+    base: *mut u32,
+    physical: u64,
+    fifo: u64,
+    request: u32,
+    interrupt: bool,
+    plan: Option<&Plan>,
+    channels: u8,
+) -> bool {
+    if let Some(plan) = plan {
+        RING.configure(plan.iec_rate, plan.word_length, channels);
+    }
+    let dma = Dma {
+        physical,
+        fifo,
+        request,
+        interrupt,
+    };
+    RING.describe(
+        dma,
+        |words| {
+            // The descriptor follows the largest ring. Preserve the
+            // native byte copy before publishing any silent subframes.
+            let descriptor = base.cast::<u8>().wrapping_add(transport::MAX_BYTES);
+            for (index, byte) in words.into_iter().flat_map(u32::to_ne_bytes).enumerate() {
+                // SAFETY: The eight words occupy exactly 32 bytes.
+                unsafe { descriptor.wrapping_add(index).write_volatile(byte) };
+            }
+        },
+        |index, word| {
+            // SAFETY: The supported channel layouts occupy at most eight
+            // words per frame, all below the descriptor.
+            unsafe { base.wrapping_add(index).write_volatile(word) };
+        },
+    )
 }
 
 /// # Safety
-/// Exclusively lend eight writable, aligned u32 words for the call.
-// SAFETY: describe_ring supplies local descriptor storage and only publishes
-// it to the DMA engine after a successful return.
+/// Supply a writable ring slot at a validated frame index and one disjoint
+/// readable sample per active channel. Exclude competing CPU writes to this slot.
+/// The driver retains its pinned mapping while the device consumes the ring.
+// SAFETY: clip and erase validate the frame range and retain the samples.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_dma_block(
-    samples: u64,
-    block: u64,
-    fifo: u64,
-    request: u32,
-    bytes: u32,
-    interrupt: bool,
-    out: &mut MaybeUninit<[u32; 8]>,
-) -> bool {
-    let Some(words) = transport::dma_block(samples, block, fifo, request, bytes, interrupt) else {
-        return false;
-    };
-    out.write(words);
-    true
+pub unsafe extern "C" fn pectin_audio_write_frame(base: *mut u32, frame: u32, samples: *const i32) {
+    RING.write_frame(
+        frame,
+        // SAFETY: Read each channel once from the caller's live input.
+        |channel| unsafe { samples.add(channel).read() },
+        // SAFETY: Slot ordering permutes the active channels within this frame.
+        |index, word| unsafe { base.wrapping_add(index).write_volatile(word) },
+    );
 }
 
 // SAFETY: Only numerical addresses cross this boundary. UINT32_MAX signals failure.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_dma_frame(source: u32, info: u32, base: u64, channels: u8) -> u32 {
-    transport::dma_frame(source, info, base, channels).unwrap_or(u32::MAX)
+pub extern "C" fn pectin_audio_dma_frame(source: u32, info: u32, base: u64) -> u32 {
+    RING.position(source, info, base).unwrap_or(u32::MAX)
 }
 
 // SAFETY: The mixer passes a scalar slider level.

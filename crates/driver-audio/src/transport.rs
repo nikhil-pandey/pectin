@@ -5,13 +5,20 @@
 //! and Linux (https://github.com/raspberrypi/linux/blob/ba32401d1a428be5a16e4900d03ec8334f8e5a42/drivers/gpu/drm/vc4/vc4_hdmi.c).
 #![forbid(unsafe_code)]
 
+use core::sync::atomic::{AtomicU8, Ordering};
+
+#[cfg(test)]
+mod tests;
+
 const BLOCK_FRAMES: u32 = 192;
 pub const RING_FRAMES: u32 = 64 * BLOCK_FRAMES;
 
-#[repr(C)]
-pub struct Subframe {
-    pub slot: u32,
-    pub word: u32,
+pub const MAX_BYTES: usize = RING_FRAMES as usize * 8 * size_of::<u32>();
+const _: () = assert!(MAX_BYTES == 393_216 && RING_FRAMES.is_multiple_of(192));
+
+struct Subframe {
+    slot: u32,
+    word: u32,
 }
 
 pub fn word_length(bits: u32) -> u8 {
@@ -22,7 +29,7 @@ pub fn word_length(bits: u32) -> u8 {
     }
 }
 
-pub fn subframe(sample: i32, frame: u32, channel: u32, rate: u8, length: u8) -> Subframe {
+fn subframe(sample: i32, frame: u32, channel: u32, rate: u8, length: u8) -> Subframe {
     // macOS puts center before LFE. HDMI reverses them.
     let slot = match channel {
         2 | 3 => channel ^ 1,
@@ -53,7 +60,7 @@ pub fn subframe(sample: i32, frame: u32, channel: u32, rate: u8, length: u8) -> 
     }
 }
 
-pub fn dma_block(
+fn dma_block(
     samples: u64,
     block: u64,
     fifo: u64,
@@ -107,7 +114,83 @@ pub fn dma_block(
     ])
 }
 
-pub fn dma_frame(source: u32, info: u32, base: u64, channels: u8) -> Option<u32> {
+// The adapter owns one pinned ring. Each frame observes the same three
+// relaxed byte loads as hdmi_audio_bcm2712.cpp at 0022adac.
+pub struct Ring {
+    rate: AtomicU8,
+    length: AtomicU8,
+    channels: AtomicU8,
+}
+
+pub struct Dma {
+    pub physical: u64,
+    pub fifo: u64,
+    pub request: u32,
+    pub interrupt: bool,
+}
+
+impl Ring {
+    // Before the first start, prepare checks the largest ring size.
+    pub const fn new() -> Self {
+        Self {
+            rate: AtomicU8::new(2),
+            length: AtomicU8::new(2),
+            channels: AtomicU8::new(8),
+        }
+    }
+
+    pub fn configure(&self, rate: u8, length: u8, channels: u8) {
+        self.rate.store(rate, Ordering::Relaxed);
+        self.length.store(length, Ordering::Relaxed);
+        self.channels.store(channels, Ordering::Relaxed);
+    }
+
+    pub fn describe(
+        &self,
+        dma: Dma,
+        descriptor: impl FnOnce([u32; 8]),
+        mut write: impl FnMut(usize, u32),
+    ) -> bool {
+        let bytes = RING_FRAMES * u32::from(self.channels.load(Ordering::Relaxed)) * 4;
+        let Some(words) = dma_block(
+            dma.physical,
+            dma.physical.wrapping_add(MAX_BYTES as u64),
+            dma.fifo,
+            dma.request,
+            bytes,
+            dma.interrupt,
+        ) else {
+            return false;
+        };
+        descriptor(words);
+        for frame in 0..RING_FRAMES {
+            self.write_frame(frame, |_| 0, &mut write);
+        }
+        true
+    }
+
+    pub fn write_frame(
+        &self,
+        frame: u32,
+        mut sample: impl FnMut(usize) -> i32,
+        mut write: impl FnMut(usize, u32),
+    ) {
+        let rate = self.rate.load(Ordering::Relaxed);
+        let length = self.length.load(Ordering::Relaxed);
+        let channels = u32::from(self.channels.load(Ordering::Relaxed));
+        for channel in 0..channels {
+            let encoded = subframe(sample(channel as usize), frame, channel, rate, length);
+            let index = frame.wrapping_mul(channels).wrapping_add(encoded.slot);
+            write(index as usize, encoded.word);
+        }
+    }
+
+    pub fn position(&self, source: u32, info: u32, base: u64) -> Option<u32> {
+        dma_frame(source, info, base, self.channels.load(Ordering::Relaxed))
+    }
+}
+
+fn dma_frame(source: u32, info: u32, base: u64, channels: u8) -> Option<u32> {
     let position = (u64::from(info & 0xff) << 32) | u64::from(source);
     let stride = u64::from(channels) * 4;
     let offset = position.checked_sub(base)?;

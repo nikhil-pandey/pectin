@@ -287,7 +287,6 @@ _AUDIO_FORMAT_HEADERS = [
 _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/boot_device.hpp",
     "hdmi_audio_mock/platform.hpp",
-    "stereo_reader.hpp",
     ":audio_vlog",
     "//:drivers/audio/dma_window.hpp",
     "//:drivers/audio/generation_sample.hpp",
