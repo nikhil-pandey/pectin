@@ -172,6 +172,11 @@ queue leaves the memory cache available. The [SDK checks](native/mfv3d_shader_ab
 header, pthread storage and utility queue attributes. The Linux comparison supplies its image and
 dispatch operations through header macros.
 
+[Cache files](src/shader/files.rs) use the SDK’s inode functions. The Intel slice calls the Darwin
+`$INODE64` symbols and the Linux comparison calls glibc’s large-file symbols. The native headers supply
+file flags, `stat` and directory entry offsets and check field widths. Rust checks ownership and permissions
+on the original directory entry and opened descriptor. Trimming still skips symlinks and failed lookups.
+
 The [layer geometry pass](src/shader/nir/geometry.rs) moves the vertex shader's layer output to the
 highest free generic varying. It forwards other outputs in declaration order and restores the flat
 layer output once per vertex. Odd triangles in a strip take the layer from input 1. Other primitives

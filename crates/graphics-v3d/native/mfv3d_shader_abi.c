@@ -338,75 +338,38 @@ _Static_assert(sizeof(Dl_info) == 32 && _Alignof(Dl_info) == 8 &&
 __typeof__(&dladdr) const pectin_shader_dladdr = dladdr;
 #endif
 
-/* File flags, mode_t and errno come from the host headers. */
+/* Rust calls the SDK-selected inode functions directly. Derive offsets
+ * from the same headers for both Darwin slices and the Linux comparison. */
 const struct pectin_shader_file_options {
-   int cache, read_flags, create_flags, directory_access;
+   int cache, read_flags, create_flags, directory_access, no_follow;
+   size_t mode, owner, size, seconds, nanos, name;
 } pectin_shader_file_options = {
    _CS_DARWIN_USER_CACHE_DIR, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK,
-   O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, W_OK | X_OK,
+   O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, W_OK | X_OK, AT_SYMLINK_NOFOLLOW,
+   offsetof(struct stat, st_mode), offsetof(struct stat, st_uid), offsetof(struct stat, st_size),
+   offsetof(struct stat, st_mtimespec.tv_sec), offsetof(struct stat, st_mtimespec.tv_nsec),
+   offsetof(struct dirent, d_name),
 };
-SIZE(pectin_shader_file_options, 16);
-_Static_assert(S_IFMT == 0170000 && S_IFDIR == 0040000 && S_IFREG == 0100000 &&
-               sizeof(uid_t) == 4 && sizeof(pid_t) == 4, "cache metadata");
-
-bool
-pectin_shader_mkdir(const char *path)
-{
-   return !mkdir(path, 0700) || errno == EEXIST;
-}
-
-/* Keep all stat and DIR accesses on the SDK-selected inode ABI, including
- * the x86-64 slice. A null path selects the already opened descriptor. */
-struct pectin_shader_status {
-   uint64_t size;
-   uint32_t owner, mode;
-};
-SIZE(pectin_shader_status, 16);
-FIELD(pectin_shader_status, owner, 8);
-FIELD(pectin_shader_status, mode, 12);
-
-bool
-pectin_shader_stat(const char *path, int fd, struct pectin_shader_status *out)
-{
-   struct stat st;
-   if (path ? lstat(path, &st) : fstat(fd, &st))
-      return false;
-   *out = (struct pectin_shader_status){ st.st_size, st.st_uid, st.st_mode };
-   return true;
-}
-
-DIR *pectin_shader_opendir(const char *path) { return opendir(path); }
-void pectin_shader_closedir(DIR *dir) { closedir(dir); }
-
-struct pectin_shader_metadata {
-   uint64_t size;
-   int64_t seconds, nanos;
-};
-SIZE(pectin_shader_metadata, 24);
+SIZE(pectin_shader_file_options, 72);
+FIELD(pectin_shader_file_options, no_follow, 16);
+FIELD(pectin_shader_file_options, mode, 24);
+FIELD(pectin_shader_file_options, name, 64);
 #undef SIZE
 #undef FIELD
 
-const char *
-pectin_shader_next(DIR *dir, struct pectin_shader_metadata *out, uint32_t *mode)
-{
-   struct dirent *entry = readdir(dir);
-   if (!entry)
-      return NULL;
-   struct stat st;
-   if (fstatat(dirfd(dir), entry->d_name, &st, AT_SYMLINK_NOFOLLOW)) {
-      *mode = 0;
-   } else {
-      *mode = st.st_mode;
-      *out = (struct pectin_shader_metadata){ st.st_size, st.st_mtimespec.tv_sec, st.st_mtimespec.tv_nsec };
-   }
-   return entry->d_name;
-}
-
-bool
-pectin_shader_unlink(DIR *dir, const char *name)
-{
-   return !unlinkat(dirfd(dir), name, 0) || errno == ENOENT;
-}
+_Static_assert(S_IFMT == 0170000 && S_IFDIR == 0040000 && S_IFREG == 0100000 &&
+               EEXIST == 17 && ENOENT == 2 && sizeof(uid_t) == 4 && sizeof(pid_t) == 4, "cache metadata");
+_Static_assert(sizeof(struct stat) <= 144 && _Alignof(struct stat) == 8 &&
+               sizeof(((struct stat *)0)->st_mode) == sizeof(mode_t) &&
+               sizeof(((struct stat *)0)->st_uid) == 4 && sizeof(((struct stat *)0)->st_size) == 8 &&
+               sizeof(((struct stat *)0)->st_mtimespec.tv_sec) == 8 &&
+               sizeof(((struct stat *)0)->st_mtimespec.tv_nsec) == 8 &&
+               sizeof(((struct dirent *)0)->d_name[0]) == 1, "cache file and entry fields");
+#ifdef __APPLE__
+_Static_assert(sizeof(mode_t) == 2, "Darwin mode");
+#else
+_Static_assert(sizeof(mode_t) == 4, "Linux mode");
+#endif
 
 /* Rust allocates the lock, condition and writer together. The mutex
  * storage checks also run in the standalone device and queue builds. */

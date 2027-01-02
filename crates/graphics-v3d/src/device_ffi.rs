@@ -53,7 +53,7 @@ unsafe extern "C" {
     pub(crate) static pectin_v3d_get_param: c_ulong;
     #[cfg_attr(target_os = "macos", link_name = "__error")]
     #[cfg_attr(not(target_os = "macos"), link_name = "__errno_location")]
-    fn errno_slot() -> *mut c_int;
+    pub(crate) fn errno_slot() -> *mut c_int;
     #[cfg(target_os = "macos")]
     fn clock_gettime_nsec_np(clock: c_int) -> u64;
 }

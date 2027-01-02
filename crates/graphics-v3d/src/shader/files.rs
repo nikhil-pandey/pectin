@@ -3,7 +3,8 @@
 #![allow(unsafe_code, reason = "libc file operations and SDK inode layouts")]
 
 use core::ffi::{CStr, c_char, c_void};
-use core::ptr::{NonNull, null};
+use core::mem::{MaybeUninit, offset_of};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU32, Ordering};
 
 #[repr(C)]
@@ -12,28 +13,67 @@ struct Options {
     read_flags: i32,
     create_flags: i32,
     directory_access: i32,
+    no_follow: i32,
+    mode: usize,
+    owner: usize,
+    size: usize,
+    seconds: usize,
+    nanos: usize,
+    name: usize,
 }
 
-#[repr(C)]
-#[derive(Default)]
+#[cfg(target_vendor = "apple")]
+type Mode = u16;
+#[cfg(not(target_vendor = "apple"))]
+type Mode = u32;
+
 struct Status {
-    size: u64,
+    metadata: Metadata,
     owner: u32,
     mode: u32,
 }
 
-// Checked against sys/stat.h in mfv3d_shader_abi.c.
+// Checked against errno.h and sys/stat.h in mfv3d_shader_abi.c.
+const ENOENT: i32 = 2;
+const EEXIST: i32 = 17;
 const FILE_TYPE: u32 = 0o170000;
 const REGULAR: u32 = 0o100000;
 const DIRECTORY: u32 = 0o040000;
 
 const _: () = {
-    assert!(size_of::<Options>() == 16);
-    assert!(size_of::<Status>() == 16);
-    assert!(size_of::<Metadata>() == 24);
+    assert!(size_of::<Options>() == 72 && offset_of!(Options, no_follow) == 16);
+    assert!(offset_of!(Options, mode) == 24 && offset_of!(Options, name) == 64);
 };
 
 impl Status {
+    /// # Safety
+    /// Call lstat, fstat or fstatat on the supplied output and return its result.
+    unsafe fn read(fetch: impl FnOnce(*mut c_void) -> i32) -> Option<Self> {
+        let mut storage = MaybeUninit::<[u64; 18]>::uninit();
+        if fetch(storage.as_mut_ptr().cast()) != 0 {
+            return None;
+        }
+        let base = storage.as_ptr().cast::<u8>();
+        // SAFETY: Only a successful stat supplies these fields. The SDK
+        // checks their widths, bounds and containing alignment. Read no
+        // padding or private data, and keep the original off_t conversion.
+        unsafe {
+            let fields = &pectin_shader_file_options;
+            let mode = base.add(fields.mode).cast::<Mode>().read_unaligned();
+            #[cfg(target_vendor = "apple")]
+            let mode = u32::from(mode);
+            Some(Self {
+                mode,
+                owner: base.add(fields.owner).cast::<u32>().read_unaligned(),
+                metadata: Metadata {
+                    size: base.add(fields.size).cast::<i64>().read_unaligned() as u64,
+                    seconds: base.add(fields.seconds).cast::<i64>().read_unaligned(),
+                    nanos: base.add(fields.nanos).cast::<i64>().read_unaligned(),
+                },
+            })
+        }
+    }
+
     fn private(&self, kind: u32) -> bool {
         // SAFETY: geteuid takes no arguments and returns the effective uid.
         self.mode & FILE_TYPE == kind
@@ -42,13 +82,31 @@ impl Status {
     }
 }
 
-// SAFETY: unistd.h, fcntl.h, stdio.h and mfv3d_shader_abi.c. The SDK owns
-// the stat and DIR layouts. No libc call retains the supplied buffers.
+// SAFETY: unistd.h, fcntl.h, stdio.h, sys/stat.h and dirent.h. Darwin x86_64
+// selects the INODE64 symbols. The Linux comparison uses large-file glibc.
+// The native SDK checks the matching field widths and supplies all offsets.
 unsafe extern "C" {
     static pectin_shader_file_options: Options;
     fn confstr(key: i32, path: *mut u8, capacity: usize) -> usize;
-    fn pectin_shader_mkdir(path: *const c_char) -> bool;
-    fn pectin_shader_stat(path: *const c_char, fd: i32, out: *mut Status) -> bool;
+    fn mkdir(path: *const c_char, mode: Mode) -> i32;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "lstat$INODE64"
+    )]
+    #[cfg_attr(target_env = "gnu", link_name = "lstat64")]
+    fn lstat(path: *const c_char, out: *mut c_void) -> i32;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "fstat$INODE64"
+    )]
+    #[cfg_attr(target_env = "gnu", link_name = "fstat64")]
+    fn fstat(fd: i32, out: *mut c_void) -> i32;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "fstatat$INODE64"
+    )]
+    #[cfg_attr(target_env = "gnu", link_name = "fstatat64")]
+    fn fstatat(fd: i32, name: *const c_char, out: *mut c_void, flags: i32) -> i32;
     fn access(path: *const c_char, mode: i32) -> i32;
     fn geteuid() -> u32;
     fn getpid() -> i32;
@@ -60,14 +118,20 @@ unsafe extern "C" {
     fn close(fd: i32) -> i32;
     fn rename(from: *const c_char, to: *const c_char) -> i32;
     fn unlink(path: *const c_char) -> i32;
-    fn pectin_shader_opendir(path: *const c_char) -> *mut c_void;
-    fn pectin_shader_closedir(dir: *mut c_void);
-    fn pectin_shader_next(
-        dir: *mut c_void,
-        metadata: *mut Metadata,
-        mode: *mut u32,
-    ) -> *const c_char;
-    fn pectin_shader_unlink(dir: *mut c_void, name: *const c_char) -> bool;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "opendir$INODE64"
+    )]
+    fn opendir(path: *const c_char) -> *mut c_void;
+    #[cfg_attr(
+        all(target_os = "macos", target_arch = "x86_64"),
+        link_name = "readdir$INODE64"
+    )]
+    #[cfg_attr(target_env = "gnu", link_name = "readdir64")]
+    fn readdir(dir: *mut c_void) -> *const u8;
+    fn closedir(dir: *mut c_void) -> i32;
+    fn dirfd(dir: *mut c_void) -> i32;
+    fn unlinkat(fd: i32, name: *const c_char, flags: i32) -> i32;
 }
 
 pub(super) fn user_cache(path: &mut [u8]) -> usize {
@@ -83,13 +147,13 @@ pub(super) fn user_cache(path: &mut [u8]) -> usize {
 
 pub(super) fn private_directory(dir: &CStr, create: bool) -> bool {
     let path = dir.as_ptr();
-    let mut status = Status::default();
-    // SAFETY: The terminated path is live for all three calls. A path
-    // selects lstat without following a link. The descriptor is unused.
+    // SAFETY: The path is terminated for all three calls. lstat inspects
+    // the directory entry without following links. errno is thread-local.
     unsafe {
-        (!create || pectin_shader_mkdir(path))
-            && pectin_shader_stat(path, -1, &mut status)
-            && status.private(DIRECTORY)
+        if create && mkdir(path, 0o700) != 0 && *crate::device_ffi::errno_slot() != EEXIST {
+            return false;
+        }
+        Status::read(|out| lstat(path, out)).is_some_and(|status| status.private(DIRECTORY))
             && (!create || access(path, pectin_shader_file_options.directory_access) == 0)
     }
 }
@@ -108,13 +172,13 @@ impl File {
             return None;
         }
         let mut file = Self { fd, size: 0 };
-        let mut status = Status::default();
-        // SAFETY: A null path selects fstat on the live descriptor. File
-        // closes it on every exit, including rejected cache entries.
-        if !unsafe { pectin_shader_stat(null(), fd, &mut status) } || !status.private(REGULAR) {
+        // SAFETY: The file owns this descriptor and closes it on every
+        // exit, including a failed fstat or a rejected cache entry.
+        let status = unsafe { Status::read(|out| fstat(fd, out)) }?;
+        if !status.private(REGULAR) {
             return None;
         }
-        file.size = status.size;
+        file.size = status.metadata.size;
         Some(file)
     }
 
@@ -188,35 +252,44 @@ pub(super) struct Metadata {
 impl Directory {
     pub fn open(path: &CStr) -> Option<Self> {
         // SAFETY: The NUL-terminated path remains live until opendir returns.
-        NonNull::new(unsafe { pectin_shader_opendir(path.as_ptr()) }).map(Self)
+        NonNull::new(unsafe { opendir(path.as_ptr()) }).map(Self)
     }
 
     pub fn next(&mut self) -> Option<(&CStr, Metadata)> {
         loop {
-            let mut metadata = Metadata::default();
-            let mut mode = 0;
-            // SAFETY: The directory is open and each output belongs to this call.
-            // A failed no-follow stat produces mode zero, distinct from a regular file.
-            let name = unsafe { pectin_shader_next(self.0.as_ptr(), &mut metadata, &mut mode) };
-            if name.is_null() {
-                return None;
-            }
-            if mode & FILE_TYPE == REGULAR {
-                // SAFETY: The borrow keeps the readdir name live until next or close.
-                return Some((unsafe { CStr::from_ptr(name) }, metadata));
+            let dir = self.0.as_ptr();
+            // SAFETY: The DIR is open. A returned entry holds a NUL-terminated
+            // name at the SDK offset until the next read or close. The borrow
+            // excludes both. A failed no-follow stat skips this entry.
+            unsafe {
+                let entry = readdir(dir);
+                if entry.is_null() {
+                    return None;
+                }
+                let options = &pectin_shader_file_options;
+                let name = entry.add(options.name).cast();
+                let status = Status::read(|out| fstatat(dirfd(dir), name, out, options.no_follow));
+                if let Some(status) = status
+                    && status.mode & FILE_TYPE == REGULAR
+                {
+                    return Some((CStr::from_ptr(name), status.metadata));
+                }
             }
         }
     }
 
     pub fn unlink(&self, name: &CStr) -> bool {
         // SAFETY: Both the DIR handle and name remain valid for unlinkat.
-        unsafe { pectin_shader_unlink(self.0.as_ptr(), name.as_ptr()) }
+        unsafe {
+            unlinkat(dirfd(self.0.as_ptr()), name.as_ptr(), 0) == 0
+                || *crate::device_ffi::errno_slot() == ENOENT
+        }
     }
 }
 
 impl Drop for Directory {
     fn drop(&mut self) {
         // SAFETY: The DIR has one owner and no outstanding readdir results.
-        unsafe { pectin_shader_closedir(self.0.as_ptr()) };
+        unsafe { closedir(self.0.as_ptr()) };
     }
 }
