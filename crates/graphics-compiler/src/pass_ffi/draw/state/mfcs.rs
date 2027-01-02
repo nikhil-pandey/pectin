@@ -55,6 +55,43 @@ impl DrawState {
         self.state.pipeline = pipeline;
     }
 
+    pub(crate) fn captured_viewport(&mut self, viewport: [f64; 6]) {
+        self.state.viewport = viewport;
+    }
+
+    pub(crate) fn scissor(&mut self, bounds: [u32; 4]) {
+        self.state.has_scissor = 1;
+        self.state.scissor = bounds;
+    }
+
+    pub(crate) fn cull(&mut self, mode: u8, winding: u8) {
+        self.state.cull_mode = mode;
+        self.state.winding = winding;
+    }
+
+    pub(crate) fn command(
+        &mut self,
+        primitive: u8,
+        first: u32,
+        count: u32,
+        instances: u32,
+        index: Option<(bool, Buffer)>,
+    ) {
+        // SAFETY: A zeroed native draw selects no base offsets or index
+        // buffer. Every command replaces all fields of the preceding one.
+        let mut draw: Draw = unsafe { core::mem::zeroed() };
+        draw.primitive = primitive;
+        draw.vertex_start = first;
+        draw.vertex_count = count;
+        draw.instance_count = instances;
+        if let Some((wide, buffer)) = index {
+            draw.indexed = 1;
+            draw.index_type = u8::from(wide);
+            draw.index.write(buffer);
+        }
+        self.draw = draw;
+    }
+
     pub(crate) fn viewport(&mut self, [x, y, width, height]: [u32; 4]) {
         self.state.viewport = [x.into(), y.into(), width.into(), height.into(), 0., 1.];
     }

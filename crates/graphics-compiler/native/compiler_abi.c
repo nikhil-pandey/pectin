@@ -4048,11 +4048,13 @@ static const struct pectin_shadow_ops shadow_ops = {
 };
 
 static uint32_t g_last_vb_stride;
+#ifdef PECTIN_COMPILER_COMPARISON
 uint32_t
 mfrp_debug_last_vb_stride(void)
 {
    return g_last_vb_stride;
 }
+#endif
 
 /* The binding retains the native surface and all unrelated state. */
 static void
@@ -4503,11 +4505,13 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
    (void)pectin_bound_draws(&bounds);
 }
 
+#ifdef PECTIN_COMPILER_COMPARISON
 uint32_t
 mfrp_debug_pass_barriers(const struct mfrp_pass *ps)
 {
    return ps ? ps->barriers : 0;
 }
+#endif
 
 static struct pectin_barrier
 rp_lock_barrier(void *pass)

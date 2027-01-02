@@ -13,7 +13,7 @@ pub(super) struct Value {
     pub(super) name: Vec<u8>,
     index: i32,
     data_type: u32,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
 }
 
 impl Value {

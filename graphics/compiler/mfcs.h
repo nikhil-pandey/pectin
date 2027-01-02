@@ -483,8 +483,6 @@ int mfrp_pass_count_at(struct mfrp_pass *pass, uint32_t offset, int boolean, cha
  * loads them - as when the draws do not fit one job. Nothing to do when nothing was drawn since.
  * 0 and a message if it fails. */
 int mfrp_pass_barrier(struct mfrp_pass *pass, char *err, size_t err_size);
-/* For tests: jobs of the pass ended by barriers so far. */
-uint32_t mfrp_debug_pass_barriers(const struct mfrp_pass *pass);
 /* A command buffer owns this ticket until completion or destruction.
  * A pass with CPU-visible side effects may still require an immediate wait. */
 struct mfrp_ticket { uint32_t outstanding, failed, fault; };   /* fault: PectinJobFault of the first GPU failure */
@@ -511,9 +509,6 @@ int mfrp_pass_end_mip(struct mfrp_pass *pass, const struct mfcs_texture *root, u
 int mfrp_pass_writes_memory(const struct mfrp_pass *pass);
 int mfrp_pipeline_writes_memory(const struct mfrp_pipeline *p);   /* its shaders store to buffers or textures */
 void mfrp_pass_abort(struct mfrp_pass *pass);
-/* For tests: the vertex stride the last mfrp_draw put in its first vertex buffer's
- * attribute records. */
-uint32_t mfrp_debug_last_vb_stride(void);
 
 /* Evict any cached UIF shadow copies referencing 'handle' (call before freeing a BO
  * or when external writes modify a BO whose generation isn't updated).

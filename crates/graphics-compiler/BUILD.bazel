@@ -160,12 +160,8 @@ COMPARISON_BACKENDS = {
             "//crates/graphics-layout",
             "//crates/graphics-v3d:" + COMPARISON_BACKENDS.get(name, "renderer_comparison"),
         ],
-        visibility = [] if name != "comparison" else [
-            "//tests/graphics:__pkg__",
-        ],
     )
     for name, sources, flags in [
-        ("comparison", [], []),
         ("attributes_nir", [
             "src/render_ffi/variants/attribute_test.rs",
             "src/render_ffi/variants/attributes/reference.rs",
@@ -214,6 +210,8 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/linked.rs",
             "src/mfcs_test/mip.rs",
             "src/mfcs_test/quartz.rs",
+            "src/mfcs_test/quartz/compare.rs",
+            "src/mfcs_test/quartz/draws.rs",
             "src/mfcs_test/quartz/storm.rs",
             "src/mfcs_test/render.rs",
             "src/mfcs_test/textures.rs",
@@ -347,12 +345,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":compiler_test", ":config_test", ":depth_stencil", ":mfcs_test", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":compiler_test", ":config_test", ":depth_stencil", ":mfcs_test", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":comparison", ":compiler_test", ":config_test", ":depth_stencil", ":mfcs_test", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
+    targets = [":graphics-compiler", ":attributes_nir", ":coarsen_nir", ":compiler_test", ":config_test", ":depth_stencil", ":mfcs_test", ":mip_cache", ":open_passes", ":pipeline_comparison", ":pipeline_test", ":shared_jobs", ":split_pass", ":texture_nir", ":variant_nir"],
 )
 
 test_suite(

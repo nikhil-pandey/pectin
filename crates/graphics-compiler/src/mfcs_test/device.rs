@@ -7,10 +7,9 @@ use pectin_graphics_v3d::compiler::{
     create_buffer, destroy_buffer, initialize, mfcs, offline_backend,
 };
 
-// SAFETY: The fixture lends its static device exactly once. The native
-// compiler retains the backend and copies any supplied cache path.
+// SAFETY: The native compiler retains the backend and copies any
+// supplied cache path.
 unsafe extern "C" {
-    fn pectin_mfcs_device(hardware: c_int) -> Ptr;
     fn mfcs_init_backend(ops: *const c_void, backend: Ptr) -> c_int;
     fn mfcs_set_shader_cache_dir(directory: *const c_char) -> c_int;
 }
@@ -28,10 +27,9 @@ impl Run {
         } else {
             offline_backend()
         };
-        // SAFETY: Native storage is idle. Both users keep their matching
-        // table and the same process-lifetime backend through termination.
-        let device = unsafe { pectin_mfcs_device(hardware.into()) };
-        // SAFETY: Initialize the test device before the compiler device.
+        let device = mfcs::device_storage();
+        // SAFETY: Initialize the idle test device once before the compiler.
+        // Both keep the matching table and backend until process exit.
         if !unsafe { initialize(device, ops, backend) && mfcs_init_backend(ops, backend) != 0 } {
             println!("FAIL: device init");
             return None;

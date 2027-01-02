@@ -15,7 +15,10 @@ use core::ffi::{CStr, c_char};
 use std::ffi::CString;
 use std::rc::Rc;
 
+mod compare;
+mod draws;
 mod storm;
+pub(super) use draws::replay;
 pub(super) use storm::storm;
 
 struct Module {
@@ -49,7 +52,7 @@ impl Cache {
 struct Program {
     descriptor: Descriptor,
     _stages: [Rc<Module>; 2],
-    _tables: Box<[Constants; 2]>,
+    _tables: Rc<[Constants; 2]>,
 }
 
 impl Program {
@@ -58,6 +61,11 @@ impl Program {
         // original allocations until after the last creation request.
         unsafe { render::Pipeline::create(&self.descriptor, error) }
     }
+}
+
+enum PreparationError {
+    Missing(String),
+    Constants(&'static str, String),
 }
 
 #[derive(Default)]
@@ -152,28 +160,23 @@ impl Template {
         section: &Section<'_>,
         cache: &mut Cache,
         defer: bool,
-    ) -> Result<Program, String> {
+    ) -> Result<Program, PreparationError> {
         let [v, f] = &self.names;
         let vertex = cache.find(section, v);
         let fragment = cache.find(section, f);
         let (Some(vertex), Some(fragment)) = (vertex, fragment) else {
-            return Err(format!(
+            return Err(PreparationError::Missing(format!(
                 "no AIR for {} / {}",
                 v.to_string_lossy(),
                 f.to_string_lossy()
-            ));
+            )));
         };
-        let constants = |module: &Module, index: usize, stage: &str| {
+        let constants = |module: &Module, index: usize, stage: &'static str| {
             let mut error = [0; 512];
-            resolve(&module.code, self.values[index].iter(), &mut error).ok_or_else(|| {
-                if defer {
-                    message(&error).into_owned()
-                } else {
-                    format!("{stage} constants: {}", message(&error))
-                }
-            })
+            resolve(&module.code, self.values[index].iter(), &mut error)
+                .ok_or_else(|| PreparationError::Constants(stage, message(&error).into_owned()))
         };
-        let tables = Box::new([
+        let tables = Rc::new([
             constants(&vertex, 0, "vertex")?,
             constants(&fragment, 1, "fragment")?,
         ]);

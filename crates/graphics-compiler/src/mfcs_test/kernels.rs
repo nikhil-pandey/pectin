@@ -6,7 +6,7 @@ use crate::pass_ffi::Buffer as Binding;
 use crate::render::Constants;
 use core::ffi::CStr;
 
-mod backdrop;
+pub(super) mod backdrop;
 mod integral;
 mod replay;
 pub(super) use replay::replay;

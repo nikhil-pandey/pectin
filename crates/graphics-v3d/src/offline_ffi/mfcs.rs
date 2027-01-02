@@ -1,5 +1,5 @@
 //! Device selection and depth-bounds packet checks for the standalone
-//! compute and render workload from tests/graphics/test_mfcs.c.
+//! compute and render workload in graphics-compiler/src/mfcs_test.rs.
 use super::{Offline, dispatch_cl};
 use crate::abi::{Device, SubmitCl};
 use crate::decoder;
@@ -8,6 +8,13 @@ use crate::iokit::{Client, ffi};
 use core::ffi::c_void;
 use std::boxed::Box;
 use std::sync::Mutex;
+
+/// Opaque, process-lifetime storage for the capture device. The workload
+/// initializes it once with the same backend as the compiler.
+pub fn device_storage() -> *mut c_void {
+    static mut DEVICE: core::mem::MaybeUninit<Device> = core::mem::MaybeUninit::uninit();
+    (&raw mut DEVICE).cast()
+}
 
 /// IEEE binary16 inputs for QuartzCore tile functions.
 pub fn half(value: f32) -> u16 {

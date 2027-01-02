@@ -1,4 +1,4 @@
-// Test kernels for tests/test_mfcs.c (compiled to AIR with `xcrun metal -c`).
+// Test kernels for the standalone test_mfcs workload (compiled to AIR with `xcrun metal -c`).
 #include <metal_stdlib>
 using namespace metal;
 

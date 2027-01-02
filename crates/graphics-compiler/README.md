@@ -127,8 +127,8 @@ share the same lookup through a native projection of their AIR records. Mesa sti
 static shared size and texture instructions. The sampling override and mutable variants remain outside the borrow.
 
 The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`. Link its archive
-with the [remaining native cases](../../tests/graphics/test_mfcs.c), the [compiler adapter](native/compiler_abi.c),
-the [packet decoder](../graphics-v3d/src/decoder.rs) and the same renderer libraries as the other
+with the [compiler adapter](native/compiler_abi.c) built with `PECTIN_COMPILER_COMPARISON`, the
+[packet decoder](../graphics-v3d/src/decoder.rs) and the same renderer libraries as the other
 compiler fixtures. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
 The [capture pipeline owner](src/mfcs_test/render.rs) uses the shared Rust creation and release functions
 directly. Native code supplies the live compiler operations and reads the pipeline's registry key before
@@ -145,6 +145,11 @@ threads. It loads up to 160 pipeline descriptions, checks shared references and 
 requests the missing variants again and checks that polling does not repeat completed work. The two
 creation rounds measure the process footprint through Mach. `MF_TEST_APP_CREATE` selects the separate
 application sequence that requests only the first variant.
+The [QuartzCore replays](src/mfcs_test/quartz/draws.rs) bind captured vertex, fragment and index buffers,
+then poll the selected variant before and after each draw. The [pixel comparison](src/mfcs_test/quartz/compare.rs)
+regenerates the target and texture patterns from the [capture tool](../../tests/graphics/mfcs/qcrp_pattern.h).
+For extended-range Color blends with a constant source, it measures both GPUs against an independent
+double-precision blend.
 The [AIR kernels](src/mfcs_test/kernels.rs) share a deterministic stream of buffer and texture inputs
 through CoreImage and MPS. Their [CPU reference](src/mfcs_test/kernels/texture.rs) models Apple chroma
 reconstruction and edge handling. The [integral kernels](src/mfcs_test/kernels/integral.rs) compare

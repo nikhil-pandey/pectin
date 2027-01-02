@@ -1,4 +1,4 @@
-//! Standalone AIR workload from tests/graphics/test_mfcs.c. The executable
+//! Standalone AIR compute and render workload. The executable
 //! encodes offline unless --hw explicitly selects the V3D user client.
 #![allow(
     unsafe_code,
@@ -167,13 +167,6 @@ impl Section<'_> {
     }
 }
 
-// SAFETY: These unported cases retain their original synchronous C entry
-// points. Only the main thread calls them. They borrow the directory
-// for the invocation and report their combined totals once.
-unsafe extern "C" {
-    fn pectin_mfcs_render_cases(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
-}
-
 fn main(args: &[&CStr]) -> c_int {
     let mut hardware = false;
     let mut cache = None;
@@ -218,9 +211,7 @@ fn main(args: &[&CStr]) -> c_int {
     blit::copy(&mut run);
     tile::run(&mut run, directory);
     constants::run(&mut run, directory);
-    let (mut passed, mut failed) = (0, 0);
-    // SAFETY: Both totals are disjoint and all directory bytes stay live.
-    unsafe { pectin_mfcs_render_cases(directory.as_ptr(), &mut passed, &mut failed) };
+    quartz::replay(&mut run, directory);
     textures::run(&mut run, directory);
     threadgroup::run(&mut run, directory);
     geometry::run(&mut run, directory);
@@ -228,8 +219,6 @@ fn main(args: &[&CStr]) -> c_int {
     linked::functions(&mut run, directory);
     linked::quad_map(&mut run, directory);
     drop(air);
-    run.passed += passed;
-    run.failed += failed;
     let status = if run.failed == 0 { "PASSED" } else { "FAILED" };
     if hardware {
         println!(

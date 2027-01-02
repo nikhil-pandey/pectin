@@ -6,8 +6,8 @@ use crate::render_ffi::{capture_cancel, integer_setting, set_thread_limit};
 use core::ffi::c_int;
 use core::ptr::null_mut;
 
-// SAFETY: These native queries hold the compiler's registry or queue locks
-// when visiting native pipeline lists. Each output is optional and exclusive.
+// SAFETY: The native query locks the queue when counting pending jobs.
+// Each output is optional and exclusive.
 unsafe extern "C" {
     fn mfrp_debug_counts(
         translations: Option<&mut u64>,
@@ -123,7 +123,13 @@ impl Case {
                 template.description(&line);
             }
         }
-        let program = template.prepare(section, cache, true)?;
+        let program = template
+            .prepare(section, cache, true)
+            .map_err(|e| match e {
+                PreparationError::Missing(message) | PreparationError::Constants(_, message) => {
+                    message
+                }
+            })?;
         Ok(Self {
             name,
             program,
