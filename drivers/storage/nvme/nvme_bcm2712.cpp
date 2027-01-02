@@ -1203,7 +1203,7 @@ bool read_temperature_millic(uint32_t *out_millic) noexcept {
 }
 
 
-bool raw_disk_for_provider(const IORegistryEntry *provider, storage::RawDiskRef &ref) noexcept {
+extern "C" bool pectin_storage_nvme_open(const IORegistryEntry *provider, storage::RawDiskRef &ref) noexcept {
     if (!provider || !g_nvme || !g_nvme->online || !g_blk_inst) return false;
     if (provider != reinterpret_cast<const IORegistryEntry *>(g_blk_inst)) return false;
     ref.index = kNvmeRawDiskMagic;
@@ -1256,15 +1256,15 @@ static bool raw_io_nvme(const storage::RawDiskRef &ref, bool is_write, uint64_t 
     return ok;
 }
 
-bool raw_read(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, void *buf) noexcept {
+extern "C" bool pectin_storage_nvme_read(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, void *buf) noexcept {
     return raw_io_nvme(ref, false, lba, nblks, static_cast<uint8_t *>(buf));
 }
 
-bool raw_write(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, const void *buf) noexcept {
+extern "C" bool pectin_storage_nvme_write(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, const void *buf) noexcept {
     return raw_io_nvme(ref, true, lba, nblks, const_cast<uint8_t *>(static_cast<const uint8_t *>(buf)));
 }
 
-bool raw_sync_cache(const storage::RawDiskRef &ref) noexcept {
+extern "C" bool pectin_storage_nvme_sync(const storage::RawDiskRef &ref) noexcept {
     if (ref.index != kNvmeRawDiskMagic || ref.attach_gen != kNvmeRawAttachGen) return false;
     return g_nvme && g_nvme->online && protocol::pectin_nvme_synchronize({g_nvme, &io_operations});
 }

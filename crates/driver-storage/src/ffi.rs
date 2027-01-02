@@ -166,7 +166,7 @@ pub unsafe extern "C" fn pectin_storage_firmware<'list>(
     result.err().map_or(ptr::null(), |message| message.as_ptr())
 }
 
-#[cfg(target_os = "none")]
+#[cfg(all(target_os = "none", feature = "native"))]
 #[panic_handler]
 fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
     // SAFETY: The kernel cannot unwind. Trap without touching memory and trap

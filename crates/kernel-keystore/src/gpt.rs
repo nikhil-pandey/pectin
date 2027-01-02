@@ -19,8 +19,7 @@ pub fn geometry(block_size: u32, total_blocks: u64) -> bool {
     matches!(block_size, 512 | PAGE_SIZE) && total_blocks >= 3
 }
 
-/// Native code reads whole blocks. Only the declared table bytes enter the CRC and scan.
-#[repr(C)]
+/// Read whole blocks but include only declared bytes in the CRC and scan.
 pub struct Table {
     pub lba: u64,
     pub usable_first: u64,

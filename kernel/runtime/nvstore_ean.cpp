@@ -22,10 +22,6 @@
 
 #include "boot_device.hpp"
 #include "platform.hpp"
-#include "raw_disk.hpp"
-#include "nvme_bcm2712.hpp"
-#include "sdhci_bcm2712.hpp"
-
 /* Kernelcache addresses resolved from the reference kernelcache by kernel/interfaces/build.py
  * (nvstore_kpi_addrs.ld). */
 extern "C" {
@@ -35,16 +31,6 @@ extern const uint8_t kpi_nv_gMetaClass_AppleNVMeEAN[]; /* AppleNVMeEAN::gMetaCla
 namespace pectin::nvstore {
 
 namespace {
-
-using storage::RawDiskRef;
-
-// Bind the operations once, only after matching the physical provider of root.
-struct StartupDisk : RawDiskRef {
-    const char *name;
-    bool (*read)(const RawDiskRef &, uint64_t, uint32_t, void *) noexcept;
-    bool (*write)(const RawDiskRef &, uint64_t, uint32_t, const void *) noexcept;
-    bool (*sync)(const RawDiskRef &) noexcept;
-};
 
 inline constexpr uint32_t kPageSize = 4096u;
 inline constexpr uint32_t kEanInstanceSize = 0x100u; /* >= sizeof(AppleNVMeEAN) (200) */
@@ -68,9 +54,6 @@ struct State {
     uint64_t entry_usec;
     uint8_t key_check[16];
     /* persistent backend */
-    StartupDisk disk;
-    uint64_t part_lba;
-    uint32_t blocks_per_page;
     uint64_t root_media_id; /* registry ID of the startup IOMedia the store was verified on */
     char root_label[64];    /* how that IOMedia was selected (rd= name or PARTUUID=...) */
 };
@@ -138,20 +121,9 @@ void fail_store_locked() noexcept {
 /* ---------------------------------------------------------------------------------------- */
 /* Disk access (persistent mode only, caller holds the store lock).                          */
 
-bool read_pages(uint32_t first_page, uint32_t npages, void *buf) noexcept {
-    const uint64_t lba = g_st.part_lba + static_cast<uint64_t>(first_page) * g_st.blocks_per_page;
-    return g_st.disk.read(g_st.disk, lba, npages * g_st.blocks_per_page, buf);
-}
-
-bool write_and_sync(uint32_t first_page, uint32_t npages, const void *buf) noexcept {
-    const uint64_t lba = g_st.part_lba + static_cast<uint64_t>(first_page) * g_st.blocks_per_page;
-    return g_st.disk.write(g_st.disk, lba, npages * g_st.blocks_per_page, buf) &&
-           g_st.disk.sync(g_st.disk);
-}
-
-constexpr JournalIo kJournalIo{
-    read_pages, write_and_sync, fail_store_locked, kpi_IOMallocData, kpi_IOFreeData, mem_copy, mem_zero,
-    kpi_IOMemoryDescriptor_readBytes, kpi_IOMemoryDescriptor_writeBytes,
+JournalIo g_journal{
+    fail_store_locked, kpi_IOMallocData, kpi_IOFreeData, mem_copy, mem_zero,
+    kpi_IOMemoryDescriptor_readBytes, kpi_IOMemoryDescriptor_writeBytes, {}, 0, 0,
 };
 
 /* ---------------------------------------------------------------------------------------- */
@@ -177,7 +149,7 @@ bool is_disk_partition(const char *name) noexcept {
  * boot_device.cpp installed for the partition recorded on the boot partition, else the explicit
  * rd= BSD name. Any other Apple DT selector (root-matching / boot-uuid from elsewhere) takes
  * precedence over rd= in IOFindBSDRoot and is not followed here. */
-const char *resolve_root_disk(StartupDisk &ref, uint8_t (&uuid)[16]) noexcept {
+const char *resolve_root_disk(StartupDisk &ref, const char *&bus, uint8_t (&uuid)[16]) noexcept {
     char name[128]{};
     OSDictionary *matching = bootdev::copy_root_media_matching(name, sizeof(name));
     if (!matching) {
@@ -267,64 +239,26 @@ const char *resolve_root_disk(StartupDisk &ref, uint8_t (&uuid)[16]) noexcept {
     }
     IORegistryEntry *provider = kpi_IORegistryEntry_copyParentEntry(entry, kpi_gIOServicePlane);
     const bool sole_parent = provider && kpi_IORegistryEntry_isParent(entry, provider, kpi_gIOServicePlane, true);
-    if (sole_parent) {
-        if (nvme::raw_disk_for_provider(provider, ref)) {
-            ref.name = "NVMe";
-            ref.read = nvme::raw_read;
-            ref.write = nvme::raw_write;
-            ref.sync = nvme::raw_sync_cache;
-        } else if (sdhci::raw_disk_for_provider(provider, ref)) {
-            ref.name = "SD";
-            ref.read = sdhci::raw_read;
-            ref.write = sdhci::raw_write;
-            ref.sync = sdhci::raw_sync_cache;
-        } else if (storage::pectin_storage_usb_open(entry, whole, ref)) {
-            ref.name = "USB";
-            ref.read = storage::pectin_storage_usb_read;
-            ref.write = storage::pectin_storage_usb_write;
-            ref.sync = storage::pectin_storage_usb_sync;
-        }
-    }
+    if (sole_parent) bus = pectin_keystore_attach(provider, entry, whole, &ref);
     release_registry_object(provider);
     release_registry_object(whole);
     release_registry_object(entry);
-    if (!ref.name) return "no live startup storage provider";
+    if (!bus) return "no live startup storage provider";
     g_st.root_media_id = media_id;
     mem_copy(g_st.root_label, name, sizeof(g_st.root_label) - 1u);
     g_st.root_label[sizeof(g_st.root_label) - 1u] = '\0';
-    klog("[pectin:nv] matched startup IOMedia %s to %s attachment %u\n", name, ref.name,
-         ref.attach_gen);
+    klog("[pectin:nv] matched startup IOMedia %s to %s attachment %u\n", name, bus,
+         ref.reference.attach_gen);
     return nullptr;
-}
-
-const char *find_store_partition(const StartupDisk &ref, const uint8_t (&root_uuid)[16],
-                                 uint64_t &nv_first, uint64_t &nv_last) noexcept {
-    const uint32_t bs = ref.block_size;
-    if (!pectin_keystore_geometry(bs, ref.total_blocks)) return "unsupported startup disk geometry";
-    auto *hdr = static_cast<uint8_t *>(kpi_IOMallocData(bs));
-    if (!hdr) return "out of memory reading startup GPT";
-    const char *failure = "startup disk GPT is unreadable or invalid";
-    uint8_t *ents = nullptr;
-    size_t ents_alloc = 0u;
-    do {
-        GptTable table;
-        if (!ref.read(ref, 1u, 1u, hdr) || !pectin_keystore_gpt_header(hdr, bs, ref.total_blocks, &table)) break;
-        ents_alloc = static_cast<size_t>(table.blocks) * bs;
-        ents = static_cast<uint8_t *>(kpi_IOMallocData(ents_alloc));
-        if (!ents || !ref.read(ref, table.lba, table.blocks, ents)) break;
-        failure = pectin_keystore_gpt_partition(&table, ents, bs, root_uuid, &nv_first, &nv_last);
-    } while (false);
-    if (ents) kpi_IOFreeData(ents, ents_alloc);
-    kpi_IOFreeData(hdr, bs);
-    return failure;
 }
 
 void probe_thread(void *) noexcept {
     StartupDisk ref{};
+    const char *bus = nullptr;
     uint8_t root_uuid[16];
     uint64_t nv_first = 0u, nv_last = 0u;
-    const char *why = resolve_root_disk(ref, root_uuid);
-    if (!why) why = find_store_partition(ref, root_uuid, nv_first, nv_last);
+    const char *why = resolve_root_disk(ref, bus, root_uuid);
+    if (!why) why = pectin_keystore_partition(&g_journal, &ref, root_uuid, &nv_first, &nv_last);
     IOLock *lk = store_lock();
     if (!lk) return;
     platform::ScopedIoLock guard(lk);
@@ -333,13 +267,13 @@ void probe_thread(void *) noexcept {
         decide_locked(Mode::Volatile, why ? why : "board identity unavailable (mailbox); not binding the store");
         return;
     }
-    g_st.disk = ref;
-    g_st.part_lba = nv_first;
-    g_st.blocks_per_page = kPageSize / ref.block_size;
+    g_journal.disk = ref;
+    g_journal.first_lba = nv_first;
+    g_journal.blocks_per_page = kPageSize / ref.reference.block_size;
     bool persistent = false;
-    why = pectin_keystore_open(&kJournalIo, g_st.key_check, g_st.rebind, &persistent);
+    why = pectin_keystore_open(&g_journal, g_st.key_check, g_st.rebind, &persistent);
     klog("[pectin:nv] startup keystore @ LBA %llu..%llu on %s %04x:%04x\n", nv_first, nv_last,
-         ref.name, ref.vid, ref.pid);
+         bus, ref.reference.vid, ref.reference.pid);
     decide_locked(persistent ? Mode::Persistent : Mode::Volatile, why);
 }
 
@@ -556,7 +490,7 @@ extern "C" IOReturn pectin_nv_ean_read(void *, uint32_t key, void *buf, uint32_t
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_read(&kJournalIo, key, buf, nullptr, len);
+    return pectin_keystore_read(&g_journal, key, buf, nullptr, len);
 }
 
 extern "C" IOReturn pectin_nv_ean_read_md(void *, uint32_t key, IOMemoryDescriptor *md, uint32_t len) noexcept {
@@ -564,7 +498,7 @@ extern "C" IOReturn pectin_nv_ean_read_md(void *, uint32_t key, IOMemoryDescript
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_read(&kJournalIo, key, nullptr, md, len);
+    return pectin_keystore_read(&g_journal, key, nullptr, md, len);
 }
 
 extern "C" IOReturn pectin_nv_ean_write(void *, uint32_t key, void *buf, uint32_t len) noexcept {
@@ -572,7 +506,7 @@ extern "C" IOReturn pectin_nv_ean_write(void *, uint32_t key, void *buf, uint32_
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_write(&kJournalIo, static_cast<uint32_t>(mode_now()), key, buf, nullptr, len);
+    return pectin_keystore_write(&g_journal, static_cast<uint32_t>(mode_now()), key, buf, nullptr, len);
 }
 
 extern "C" IOReturn pectin_nv_ean_write_md(void *, uint32_t key, IOMemoryDescriptor *md, uint32_t len) noexcept {
@@ -580,19 +514,19 @@ extern "C" IOReturn pectin_nv_ean_write_md(void *, uint32_t key, IOMemoryDescrip
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_write(&kJournalIo, static_cast<uint32_t>(mode_now()), key, nullptr, md, len);
+    return pectin_keystore_write(&g_journal, static_cast<uint32_t>(mode_now()), key, nullptr, md, len);
 }
 
 extern "C" IOReturn pectin_nv_ean_swap(void *, uint32_t key_a, uint32_t key_b) noexcept {
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_swap(&kJournalIo, static_cast<uint32_t>(mode_now()), key_a, key_b);
+    return pectin_keystore_swap(&g_journal, static_cast<uint32_t>(mode_now()), key_a, key_b);
 }
 
 extern "C" IOReturn pectin_nv_ean_erase(void *, uint32_t key) noexcept {
     IOLock *lk = ean_enter();
     if (!lk) return kIOReturnNoResources;
     platform::ScopedIoLock guard(lk);
-    return pectin_keystore_erase(&kJournalIo, static_cast<uint32_t>(mode_now()), key);
+    return pectin_keystore_erase(&g_journal, static_cast<uint32_t>(mode_now()), key);
 }

@@ -1,7 +1,10 @@
 //! Persistent EAN journal ownership from kernel/runtime/nvstore_ean.cpp at
 //! 764e1c99. Every entry is serialized by the existing service IO lock.
 
+mod disk;
 mod io;
+#[cfg(not(native_nvstore_host))]
+mod provider;
 mod recovery;
 mod transaction;
 

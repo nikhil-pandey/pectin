@@ -631,7 +631,13 @@ SKYWALK_IMPORTS = frozenset({
     "kpi_SkywalkTxQueue_enqueuePackets",
 })
 KERNEL_IMPORTS = {
-    "kernel-keystore": frozenset({"kpi_IOLog"}),
+    "kernel-keystore": STORAGE_IMPORTS | frozenset({
+        "kpi_IOLog",
+        "pectin_storage_nvme_open", "pectin_storage_nvme_read",
+        "pectin_storage_nvme_write", "pectin_storage_nvme_sync",
+        "pectin_storage_sd_open", "pectin_storage_sd_read",
+        "pectin_storage_sd_write", "pectin_storage_sd_sync",
+    }),
     "kernel-runtime": frozenset({
         "kpi_IOFindBSDRoot",
         "kpi_IOMallocData",
@@ -661,7 +667,6 @@ KERNEL_IMPORTS = {
     "driver-wifi": WIFI_BOOT_IMPORTS,
     "driver-rtc": RTC_IMPORTS,
     "driver-nvram": NVRAM_IMPORTS,
-    "driver-storage": STORAGE_IMPORTS,
     "driver-sensors": SENSOR_IMPORTS,
     "kernel-iokit": IOKIT_IMPORTS,
     "platform-bcm2712": frozenset({

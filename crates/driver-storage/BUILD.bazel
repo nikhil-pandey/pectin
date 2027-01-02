@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -10,7 +11,6 @@ exports_files(
 )
 
 STORAGE_SRCS = [
-    "src/apple_block.rs",
     "src/boot.rs",
     "src/fdt.rs",
     "src/ffi.rs",
@@ -19,9 +19,23 @@ STORAGE_SRCS = [
     "src/lib.rs",
 ]
 
+rust_library(
+    name = "apple_block",
+    srcs = [
+        "src/apple_block.rs",
+        "src/lib.rs",
+    ],
+    crate_features = ["apple-block"],
+    crate_name = "pectin_driver_storage",
+    edition = "2024",
+    visibility = ["//crates/kernel-keystore:__pkg__"],
+    deps = ["//crates/driver-block"],
+)
+
 rust_static_library(
     name = "driver-storage",
     srcs = STORAGE_SRCS,
+    crate_features = ["native"],
     crate_name = "pectin_driver_storage",
     edition = "2024",
     visibility = ["//tests/drivers:__pkg__"],
@@ -39,12 +53,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-storage", ":unit"],
+    targets = [":apple_block", ":driver-storage", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-storage", ":unit"],
+    targets = [":apple_block", ":driver-storage", ":unit"],
 )
 
 test_suite(

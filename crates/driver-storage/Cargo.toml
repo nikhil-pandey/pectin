@@ -6,7 +6,12 @@ license.workspace = true
 publish.workspace = true
 
 [lib]
-crate-type = ["staticlib"]
+crate-type = ["rlib", "staticlib"]
+
+[features]
+default = ["native"]
+native = []
+apple-block = []
 
 [dependencies]
 pectin-driver-block = { path = "../driver-block" }

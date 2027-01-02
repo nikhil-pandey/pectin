@@ -1,5 +1,6 @@
 //! Synchronous I/O under the EAN lock. Page writes include the provider
 //! flush. Only a complete read makes an allocation readable.
+use super::disk::Attachment;
 use super::{Image, MetaPage, PAGE_SIZE};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
@@ -9,8 +10,6 @@ pub(super) type Descriptor = *mut c_void;
 
 #[repr(C)]
 pub(super) struct Io {
-    read: unsafe extern "C" fn(u32, u32, *mut u8) -> bool,
-    write_sync: unsafe extern "C" fn(u32, u32, *const u8) -> bool,
     fail: unsafe extern "C" fn(),
     allocate: unsafe extern "C" fn(usize) -> *mut u8,
     release: unsafe extern "C" fn(*mut u8, usize),
@@ -18,15 +17,18 @@ pub(super) struct Io {
     zero: unsafe extern "C" fn(*mut u8, usize),
     read_descriptor: unsafe extern "C" fn(Descriptor, u64, *mut u8, u64) -> u64,
     write_descriptor: unsafe extern "C" fn(Descriptor, u64, *const u8, u64) -> u64,
+    disk: Attachment,
+    first_lba: u64,
+    blocks_per_page: u32,
 }
 
 const _: () = {
-    assert!(size_of::<Io>() == 72 && align_of::<Io>() == 8);
-    assert!(offset_of!(Io, read) == 0 && offset_of!(Io, write_sync) == 8);
-    assert!(offset_of!(Io, fail) == 16 && offset_of!(Io, allocate) == 24);
-    assert!(offset_of!(Io, release) == 32 && offset_of!(Io, copy) == 40);
-    assert!(offset_of!(Io, zero) == 48 && offset_of!(Io, read_descriptor) == 56);
-    assert!(offset_of!(Io, write_descriptor) == 64);
+    assert!(size_of::<Io>() == 112 && align_of::<Io>() == 8);
+    assert!(offset_of!(Io, fail) == 0 && offset_of!(Io, allocate) == 8);
+    assert!(offset_of!(Io, release) == 16 && offset_of!(Io, copy) == 24);
+    assert!(offset_of!(Io, zero) == 32 && offset_of!(Io, read_descriptor) == 40);
+    assert!(offset_of!(Io, write_descriptor) == 48 && offset_of!(Io, disk) == 56);
+    assert!(offset_of!(Io, first_lba) == 96 && offset_of!(Io, blocks_per_page) == 104);
 };
 
 /// A temporary IOMallocData buffer. Successful image publication transfers
@@ -38,6 +40,22 @@ pub(super) struct Buffer<'a> {
 }
 
 impl Io {
+    fn location(&self, page: u32, count: u32) -> (u64, u32) {
+        // The validated GPT extent covers both metadata pages and every slot.
+        let offset = u64::from(page) * u64::from(self.blocks_per_page);
+        (
+            self.first_lba.wrapping_add(offset),
+            count.wrapping_mul(self.blocks_per_page),
+        )
+    }
+
+    unsafe fn write_sync(&self, page: u32, count: u32, data: *const u8) -> bool {
+        let (lba, blocks) = self.location(page, count);
+        // SAFETY: The lock retains the checked attachment and source pages
+        // until the selected provider completes both operations.
+        unsafe { self.disk.write_sync(lba, blocks, data) }
+    }
+
     pub(super) fn buffer(&self, len: usize) -> Option<Buffer<'_>> {
         #[cfg(native_nvstore_host)]
         let raw = crate::nvstore_host::registry::buffer(len).cast();
@@ -78,7 +96,7 @@ impl Io {
     pub(super) fn write_image(&self, image: Image) -> bool {
         // SAFETY: Only initialized complete pages enter a proposed active image.
         unsafe {
-            (self.write_sync)(
+            self.write_sync(
                 image.first_page(),
                 image.fields.length / PAGE_SIZE,
                 image.data,
@@ -155,7 +173,17 @@ impl Buffer<'_> {
         let count = self.len / PAGE_SIZE as usize;
         // SAFETY: The allocation owns count complete pages. A failed or
         // incomplete transfer is never presented to the checksum reader.
-        unsafe { (self.io.read)(page, count as u32, self.data.as_ptr()) }
+        let (lba, blocks) = self.io.location(page, count as u32);
+        self.read_blocks(&self.io.disk, lba, blocks)
+    }
+
+    pub(super) fn read_blocks(&mut self, disk: &Attachment, lba: u64, blocks: u32) -> bool {
+        if u64::from(blocks) * u64::from(disk.reference.block_size) != self.len as u64 {
+            return false;
+        }
+        // SAFETY: The buffer owns exactly the requested number of sectors.
+        // No bytes are exposed until the provider confirms complete success.
+        unsafe { disk.read(lba, blocks, self.data.as_ptr()) }
     }
 
     pub(super) unsafe fn fill(&mut self, src: *const u8, descriptor: Descriptor) -> bool {
@@ -183,6 +211,14 @@ impl Buffer<'_> {
         // SAFETY: Only successful complete reads and source copies reach this method.
         let data = unsafe { core::slice::from_raw_parts(self.data.as_ptr(), self.len) };
         crate::crc32::crc32(data)
+    }
+
+    pub(super) fn blocks(&mut self, disk: &Attachment, lba: u64, count: u32) -> Option<&mut [u8]> {
+        if !self.read_blocks(disk, lba, count) {
+            return None;
+        }
+        // SAFETY: The complete read initialized the exclusive allocation.
+        Some(unsafe { core::slice::from_raw_parts_mut(self.data.as_ptr(), self.len) })
     }
 
     pub(super) fn ptr(&self) -> *mut u8 {
@@ -218,7 +254,7 @@ impl Buffer<'_> {
 
     pub(super) fn write_metadata(&self, target: u32) -> bool {
         // SAFETY: Called after metadata construction on one initialized page.
-        unsafe { (self.io.write_sync)(target, 1, self.data.as_ptr()) }
+        unsafe { self.io.write_sync(target, 1, self.data.as_ptr()) }
     }
 }
 

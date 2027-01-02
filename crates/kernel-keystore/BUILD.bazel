@@ -23,7 +23,9 @@ KEYSTORE_SRCS = [
     "src/ffi/host_log.rs",
     "src/ffi/identity.rs",
     "src/ffi/store.rs",
+    "src/ffi/store/disk.rs",
     "src/ffi/store/io.rs",
+    "src/ffi/store/provider.rs",
     "src/ffi/store/recovery.rs",
     "src/ffi/store/transaction.rs",
     "src/gpt.rs",
@@ -33,7 +35,10 @@ KEYSTORE_SRCS = [
     "src/sha256.rs",
 ]
 
-KEYSTORE_DEPS = ["//crates/platform-mailbox-channel"] + select({
+KEYSTORE_DEPS = [
+    "//crates/driver-storage:apple_block",
+    "//crates/platform-mailbox-channel",
+] + select({
     "@platforms//os:none": ["//crates/kernel-iokit:registration"],
     "//conditions:default": [],
 })
@@ -83,7 +88,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
-    deps = ["//crates/platform-mailbox-channel"],
+    deps = KEYSTORE_DEPS,
 )
 
 rust_clippy_test(

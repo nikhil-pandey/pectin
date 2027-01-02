@@ -13,6 +13,7 @@ default = ["native"]
 native = []
 
 [dependencies]
+pectin-driver-storage = { path = "../driver-storage", default-features = false, features = ["apple-block"] }
 pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel" }
 
 [lints.rust]

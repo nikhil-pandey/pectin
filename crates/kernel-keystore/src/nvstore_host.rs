@@ -5,7 +5,7 @@
     reason = "Darwin main, native EAN service and simulated XNU callbacks"
 )]
 
-mod disk;
+pub(crate) mod disk;
 mod firmware;
 mod locks;
 pub(crate) mod registry;

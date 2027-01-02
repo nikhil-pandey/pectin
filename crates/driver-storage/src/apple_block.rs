@@ -62,13 +62,13 @@ unsafe extern "C" {
 }
 
 #[repr(C)]
-pub(crate) struct RawDiskRef {
-    index: u32,
-    generation: u32,
-    block_size: u32,
-    total_blocks: u64,
-    vendor: u16,
-    product: u16,
+pub struct RawDiskRef {
+    pub index: u32,
+    pub generation: u32,
+    pub block_size: u32,
+    pub total_blocks: u64,
+    pub vendor: u16,
+    pub product: u16,
 }
 
 const _: () = {
@@ -147,13 +147,7 @@ unsafe fn usb_identity(driver: Object) -> Option<(u16, u16)> {
 /// # Safety
 /// Run under exclusive startup-probe ownership. Keep both registry entries
 /// live if non-null and lend a disjoint initialized disk reference.
-// SAFETY: resolve_root_disk retains the driver and whole-disk media for this call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_usb_open(
-    driver: Object,
-    whole: *const c_void,
-    out: &mut RawDiskRef,
-) -> bool {
+pub unsafe fn open(driver: Object, whole: *const c_void, out: &mut RawDiskRef) -> bool {
     if driver.is_null() || whole.is_null() {
         return false;
     }
@@ -288,14 +282,7 @@ unsafe fn transfer(
 /// # Safety
 /// Hold the probe or store lock and lend a separate writable buffer for
 /// the requested blocks if non-null. Keep the disk reference live.
-// SAFETY: The native reader supplies the checked page buffer and block count.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_usb_read(
-    reference: &RawDiskRef,
-    lba: u64,
-    blocks: u32,
-    out: Object,
-) -> bool {
+pub unsafe fn read(reference: &RawDiskRef, lba: u64, blocks: u32, out: Object) -> bool {
     // SAFETY: The caller supplies exclusive writable storage for the transfer.
     unsafe { transfer(reference, lba, blocks, out.cast(), INPUT) }
 }
@@ -303,23 +290,14 @@ pub unsafe extern "C" fn pectin_storage_usb_read(
 /// # Safety
 /// Hold the probe or store lock and retain the readable source bytes for
 /// the requested blocks if non-null. Keep the disk reference live.
-// SAFETY: The native writer retains the source throughout synchronous I/O.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_usb_write(
-    reference: &RawDiskRef,
-    lba: u64,
-    blocks: u32,
-    input: *const c_void,
-) -> bool {
+pub unsafe fn write(reference: &RawDiskRef, lba: u64, blocks: u32, input: *const c_void) -> bool {
     // SAFETY: OUTPUT copies from the immutable source only.
     unsafe { transfer(reference, lba, blocks, input.cast_mut().cast(), OUTPUT) }
 }
 
 /// # Safety
 /// Hold the probe or store lock and lend the live reference through return.
-// SAFETY: The caller serializes cache synchronization with the other operations.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_storage_usb_sync(reference: &RawDiskRef) -> bool {
+pub unsafe fn sync(reference: &RawDiskRef) -> bool {
     // SAFETY: A matching active disk retains its driver for the full operation.
     unsafe {
         live(reference).is_some_and(|disk| {

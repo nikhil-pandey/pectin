@@ -436,6 +436,7 @@ dependencies = [
 name = "pectin-kernel-keystore"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-storage",
  "pectin-kernel-iokit",
  "pectin-platform-mailbox-channel",
 ]

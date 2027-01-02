@@ -20,9 +20,9 @@ void query_info(ControllerInfo &out) noexcept;
 bool read_temperature_millic(uint32_t *out_millic) noexcept;
 
 // Raw sector access for the startup keystore.
-bool raw_disk_for_provider(const IORegistryEntry *provider, storage::RawDiskRef &ref) noexcept;
-bool raw_read(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, void *buf) noexcept;
-bool raw_write(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, const void *buf) noexcept;
-bool raw_sync_cache(const storage::RawDiskRef &ref) noexcept;
+extern "C" bool pectin_storage_nvme_open(const IORegistryEntry *provider, storage::RawDiskRef &ref) noexcept;
+extern "C" bool pectin_storage_nvme_read(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, void *buf) noexcept;
+extern "C" bool pectin_storage_nvme_write(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, const void *buf) noexcept;
+extern "C" bool pectin_storage_nvme_sync(const storage::RawDiskRef &ref) noexcept;
 
 } // namespace pectin::nvme

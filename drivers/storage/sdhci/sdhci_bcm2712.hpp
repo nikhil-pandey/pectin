@@ -6,10 +6,10 @@
 namespace pectin::sdhci {
 
 // Raw I/O is restricted to the active startup card.
-bool raw_disk_for_provider(const IORegistryEntry *, storage::RawDiskRef &) noexcept;
-bool raw_read(const storage::RawDiskRef &, uint64_t, uint32_t, void *) noexcept;
-bool raw_write(const storage::RawDiskRef &, uint64_t, uint32_t, const void *) noexcept;
-bool raw_sync_cache(const storage::RawDiskRef &) noexcept;
+extern "C" bool pectin_storage_sd_open(const IORegistryEntry *, storage::RawDiskRef &) noexcept;
+extern "C" bool pectin_storage_sd_read(const storage::RawDiskRef &, uint64_t, uint32_t, void *) noexcept;
+extern "C" bool pectin_storage_sd_write(const storage::RawDiskRef &, uint64_t, uint32_t, const void *) noexcept;
+extern "C" bool pectin_storage_sd_sync(const storage::RawDiskRef &) noexcept;
 
 bool register_service() noexcept;
 bool is_online() noexcept;

@@ -1587,7 +1587,7 @@ static bool live_card(uint32_t generation) noexcept {
            !(g_ctl.cd_enabled && card_physically_absent_fast());
 }
 
-bool raw_disk_for_provider(const IORegistryEntry *provider, RawDiskRef &ref) noexcept {
+extern "C" bool pectin_storage_sd_open(const IORegistryEntry *provider, RawDiskRef &ref) noexcept {
     if (!provider || !g_ctl.lock) return false;
     platform::ScopedIoLock guard(g_ctl.lock);
     const auto generation = __atomic_load_n(&g_ctl.active_gen, __ATOMIC_ACQUIRE);
@@ -1621,15 +1621,15 @@ static bool raw_io(const RawDiskRef &ref, uint64_t lba, uint32_t n,
     return pectin_sdhci_issue(&kCard, lba, n, g_ctl.capacity.blocks(), input != nullptr, &io).complete;
 }
 
-bool raw_read(const RawDiskRef &ref, uint64_t lba, uint32_t n, void *data) noexcept {
+extern "C" bool pectin_storage_sd_read(const RawDiskRef &ref, uint64_t lba, uint32_t n, void *data) noexcept {
     return raw_io(ref, lba, n, data, nullptr);
 }
 
-bool raw_write(const RawDiskRef &ref, uint64_t lba, uint32_t n, const void *data) noexcept {
+extern "C" bool pectin_storage_sd_write(const RawDiskRef &ref, uint64_t lba, uint32_t n, const void *data) noexcept {
     return raw_io(ref, lba, n, nullptr, data);
 }
 
-bool raw_sync_cache(const RawDiskRef &ref) noexcept {
+extern "C" bool pectin_storage_sd_sync(const RawDiskRef &ref) noexcept {
     // No write cache is enabled. Both transfer paths wait for data inhibit to clear.
     if (!g_ctl.lock) return false;
     platform::ScopedIoLock guard(g_ctl.lock);

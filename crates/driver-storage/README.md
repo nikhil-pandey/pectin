@@ -11,7 +11,9 @@ IOMedia after finding the USB device and validating the geometry. It rechecks at
 before each request. A successful prepare always pairs with completion, including on short transfers or
 I/O failure. Reads copy only fully returned chunks. Each descriptor covers at most 256 KiB and uses the
 same 4 KiB alignment as the original provider. The startup probe owns discovery and the first reads.
-The store lock serializes access after publication.
+The store lock serializes access after publication. The [keystore](../kernel-keystore/src/ffi/store/provider.rs)
+links this provider directly through the `apple_block` library. The separate native storage archive serves
+boot media and firmware callers. Only NVMe and SD still need native raw-sector methods.
 
 The [portable block cases](../driver-block/src/block/tests.rs) verify alignment and geometry directly.
 The [media fixture](../driver-nvme/src/ffi/media/tests.rs) also checks the installed IOBlockStorageDevice

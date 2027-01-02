@@ -7,8 +7,13 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
-mod apple_block;
+#[cfg(feature = "apple-block")]
+pub mod apple_block;
+#[cfg(any(feature = "native", test))]
 mod boot;
+#[cfg(any(feature = "native", test))]
 mod fdt;
+#[cfg(any(feature = "native", test))]
 mod ffi;
+#[cfg(any(feature = "native", test))]
 mod firmware;
