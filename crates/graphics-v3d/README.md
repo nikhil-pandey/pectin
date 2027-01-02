@@ -15,7 +15,7 @@ zeroed allocations and removal order. Each submission queue accepts 2,048 record
 
 The test compares complete records including padding. A typed copy of `MaybeUninit<T>` only guarantees
 preservation of the non-padding bytes of `T`. The log therefore copies opaque byte arrays while retaining
-the native field types, alignment and stride. The [device adapter](native/mfv3d_device_abi.c) checks the
+the native field types, alignment and stride. The [device adapter](native/mfv3d_shader_abi.c) checks the
 native layouts and Mesa parameter IDs at compile time.
 
 ## Device and frame counters
@@ -30,8 +30,8 @@ The [frame workload](src/device_test/counters.rs) checks 2,048 concurrent alloca
 byte of the 632-byte frame and all 8,192 trace bytes. The expected totals, truncated names, flush callers
 and trace strings follow the [original comparison](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/tests/graphics/device_parity.c)
 and [device implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538c/graphics/v3d/mfv3d_device.c).
-Explicit padding in the Rust counters keeps the full record initialized. The native adapter still formats
-variadic events, including oversized fields and embedded NUL bytes.
+Explicit padding in the Rust counters keeps the full record initialized. The [Rust event recorder](src/device_ffi.rs)
+uses the same 160-byte buffer for the plug-in and for checks of oversized fields and embedded NUL bytes.
 
 ## Fragment keys
 
@@ -124,7 +124,7 @@ The [queue workload](src/iokit/sys/tests.rs) in `//crates/graphics-v3d:iokit_tes
 [scripted kernel](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c).
 The test calls the [Rust client](src/iokit.rs) directly and intercepts the two IOKit methods after
 the client selects a method and packs its arguments. It retains the pthread locks, clocks and performance
-counters. The [device adapter](native/mfv3d_device_abi.c) checks the selectors, fault codes, native layouts,
+counters. The [device adapter](native/mfv3d_shader_abi.c) checks the selectors, fault codes, native layouts,
 clock identifiers and mutex storage. [Rust](src/device_ffi.rs) supplies the process-lifetime locks and
 reads the monotonic clock for the client and MFCS workload. The Darwin device timer still uses raw uptime
 because the two clocks account for sleep differently.
@@ -154,7 +154,7 @@ counts and positions only. It leaves generated code, shader identity and cache c
 ## Device and program records
 
 The [Rust records](src/abi.rs) follow Mesa 26.3.2 `src/broadcom/common/v3d_device_info.h` and
-`src/broadcom/compiler/v3d_compiler.h`. The [device](native/mfv3d_device_abi.c) and
+`src/broadcom/compiler/v3d_compiler.h`. The [device](native/mfv3d_shader_abi.c) and
 [program layout](native/program_layout.h) checks cover the 36-byte device record, 24-byte uniform list and
 56-byte program prefix. The full vertex, geometry, fragment and compute records occupy 344, 152, 168
 and 72 bytes respectively. Both languages check sizes, alignments and field offsets. Unused ranges
@@ -251,7 +251,7 @@ private layouts and includes Mesa's patched allocator sources to expose two file
 Neither workload is linked into the driver.
 
 The renderer, GPU diagnostic and comparison workloads call the Rust device, queue and job operations
-directly. The [native device adapter](native/mfv3d_device_abi.c) checks the shared layouts and formats
-variadic trace events from the Metal plug-in. The Rust archive exposes the trace callbacks, the
-compiler and plug-in frame counters and the ioctl hook for Mesa's
+directly. The [native adapter](native/mfv3d_shader_abi.c) checks the shared layouts in the renderer and in
+standalone device and queue builds. The Rust archive exposes typed Metal heap, window and specialization
+trace recorders, the compiler and plug-in frame counters and the ioctl hook for Mesa's
 [DRM compatibility header](../../third_party/mesa/compat/include/xf86drm.h).

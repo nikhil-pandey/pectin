@@ -33,7 +33,7 @@ pub(crate) struct Offline {
     identity: Identity,
 }
 
-// Match the C assertions in native/mfv3d_device_abi.c on LP64.
+// Match the C assertions in native/mfv3d_shader_abi.c on LP64.
 const _: () = {
     assert!(size_of::<Offline>() == 1_957_928 && align_of::<Offline>() == 8);
     assert!(offset_of!(Offline, buffers.next_va) == 0);

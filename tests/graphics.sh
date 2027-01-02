@@ -36,7 +36,7 @@ metal_headers=(
         //crates/tools-gpu-test:reference
 )
 
-v3d_native=("$out"/obj/mfv3d_{device,shader}_abi.o)
+v3d_native=("$out/obj/mfv3d_shader_abi.o")
 renderer_native=("${v3d_native[@]}" "$out/obj/compositor_abi.o")
 xcrun libtool -static -o libmfv3d_standalone.a "${renderer_native[@]}" \
     bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor.a

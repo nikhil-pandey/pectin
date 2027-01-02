@@ -69,17 +69,15 @@ fn assemble(project: &Path, flags: &[OsString]) -> io::Result<()> {
         "dump71.o",
     ]))?;
 
-    // The diagnostic embeds the Rust backend. Reuse the renderer’s device
-    // and shader objects for their SDK and Mesa definitions.
+    // The diagnostic embeds the Rust backend. Reuse the renderer’s V3D
+    // adapter for its SDK and Mesa definitions.
     let mut link = clang();
     link.arg("-Wl,-dead_strip")
         .arg("-DPECTIN_GPU_TEST")
         .arg(native.join("gpu_test_abi.c"))
         .arg(project.join("crates/graphics-v3d/native/fixture_abi.c"))
-        .arg(rust.join("libpectin_tools_gpu_test.a"));
-    for adapter in ["device", "shader"] {
-        link.arg(out.join(format!("obj/mfv3d_{adapter}_abi.o")));
-    }
+        .arg(rust.join("libpectin_tools_gpu_test.a"))
+        .arg(out.join("obj/mfv3d_shader_abi.o"));
     run(link
         .arg("libdiagnostics.a")
         .arg(out.join("lib/libpectin_mesa.a"))

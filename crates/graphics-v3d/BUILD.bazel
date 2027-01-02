@@ -5,9 +5,11 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 cc_library(
-    name = "device_abi",
-    srcs = ["native/mfv3d_device_abi.c"],
+    name = "device_layout",
+    testonly = True,
+    srcs = ["native/mfv3d_shader_abi.c"],
     copts = ["-Igraphics/v3d"],
+    local_defines = ["PECTIN_DEVICE_LAYOUT_ONLY"],
     deps = [
         "//graphics/v3d:iokit_headers",
         "//graphics/v3d:offline_headers",
@@ -339,12 +341,12 @@ rust_test(
     crate_root = "src/lib.rs",
     edition = "2024",
     rustc_flags = ["--cfg=native_device_test"] + select({
-        # The pinned Mesa probe and native trace formatter remain instrumented.
+        # The pinned Mesa probe remains instrumented.
         ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
         "//conditions:default": [],
     }),
     deps = [
-        ":device_abi",
+        ":device_layout",
         "//crates/graphics-layout",
         "//tests/graphics:device_mesa",
     ],
@@ -366,7 +368,7 @@ rust_test(
         "//conditions:default": [],
     }),
     deps = [
-        ":device_abi",
+        ":device_layout",
         "//crates/graphics-layout",
     ],
 )

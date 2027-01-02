@@ -94,7 +94,7 @@ impl BackendOps {
 
 // Selected fields from Mesa 26.3.2 src/broadcom/common/v3d_device_info.h.
 // Copyright © 2016 Broadcom. SPDX-License-Identifier: MIT.
-// See third_party/licenses/mesa.txt. mfv3d_device_abi.c checks every offset
+// See third_party/licenses/mesa.txt. mfv3d_shader_abi.c checks every offset
 // consumed by Rust. The opaque ranges include Mesa's padding bytes.
 #[repr(C)]
 pub(crate) struct DeviceInfo {
@@ -262,7 +262,7 @@ pub(crate) struct Device {
     pub csd_shared_bo: *mut Buffer,
 }
 
-// Match the assertions in native/mfv3d_device_abi.c.
+// Match the assertions in native/mfv3d_shader_abi.c.
 const _: () = {
     assert!(size_of::<SubmitCl>() == 568 && align_of::<SubmitCl>() == 8);
     assert!(size_of::<SubmitCsd>() == 312 && align_of::<SubmitCsd>() == 8);

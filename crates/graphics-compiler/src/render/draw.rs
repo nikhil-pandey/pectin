@@ -34,7 +34,7 @@ pub(crate) fn unsampled(fragment: bool, vertex: u32, textures: u32, sampled: u32
     }
 }
 
-// mf_perf_trace checks the enable flag again for each event. A short
+// Check the enable flag again for each event. A short
 // write preserves the same 159-byte prefix as the native 160-byte buffer,
 // even when truncation splits a non-UTF-8 pipeline name.
 pub(crate) fn trace(format: impl FnOnce(&mut &mut [u8]) -> std::io::Result<()>) {

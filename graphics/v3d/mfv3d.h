@@ -709,12 +709,6 @@ struct mf_perf_counters {
    uint64_t jobs_target_px, jobs_render_px;
 };
 
-/* Frame trace (measurement runs only, see mfcs.c perf_frames_log): while tracing is on, the
- * recorders append one short event each, and mfws waits for each render job right after
- * submitting it so that the wait is the job's GPU time. */
-bool mf_perf_tracing(void);
-void mf_perf_trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-
 enum mf_perf_kcall { MF_PERF_K_CL_SUBMIT, MF_PERF_K_WAIT, MF_PERF_K_CL_SYNC, MF_PERF_K_TFU, MF_PERF_K_CSD,
                      MF_PERF_K_BUSY };
 

@@ -3961,7 +3961,10 @@ extern void mfws_submit(void);
 extern void mfws_flush_for(const uint32_t *handles, unsigned n);
 extern int mfws_submit_async(void);
 extern uint64_t mfws_submit_nowait(void);
-extern void mf_perf_trace(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+extern void pectin_trace_heap(unsigned long width, unsigned long height, unsigned long format,
+                              bool reused, uint32_t kept, unsigned long megabytes);
+extern void pectin_trace_window(uint32_t mirrors, uint32_t width, uint32_t height, const char *fragment);
+extern void pectin_trace_specialization(const char *spec);
 extern int mfws_wait_job(uint64_t seq, uint32_t *fault);
 static BOOL rv_gpu_clear(PectinV3DTexture *dstTex, float r, float g, float b, float a);
 static BOOL rv_gpu_take_clear(PectinV3DTexture *t);
@@ -12274,8 +12277,7 @@ static BOOL rv_tex_desc_ok(id desc, BOOL iosurface, const char *what) {
             uint32_t kept;
             const BOOL reused = rv_heap_reuse(heap, tex, &kept, &in1);
             if (PECTIN_GRAPHICS_DIAGNOSTICS)
-                mf_perf_trace("H%lux%lu/f%lu/%c/k%u/m%lu", (unsigned long)w, (unsigned long)h, (unsigned long)pf,
-                              reused ? 'r' : 'n', kept, (unsigned long)(heap->_size >> 20));
+                pectin_trace_heap(w, h, pf, reused != NO, kept, heap->_size >> 20);
             if (reused) {
                 texture_resource_id(tex);
                 return rv_tex_swizzled(tex, desc);
@@ -13176,9 +13178,9 @@ static BOOL rv_ws_air_draw(PectinV3DRenderCommandEncoder *e, PectinV3DRenderPipe
                         rv_gpu_surface(&share, dst, 1, NULL) && share.handle == mt.handle && share.gpu_clean;
     if (e->_airShare && !shared) rv_ws_air_pass_end(e);   /* its draws come before this one's inputs are settled */
     if (PECTIN_GRAPHICS_DIAGNOSTICS && settle)
-        mf_perf_trace("W%x/%ux%u/%s", texMirrors, mt.width, mt.height, w->fn);
+        pectin_trace_window(texMirrors, mt.width, mt.height, w->fn);
     if (PECTIN_GRAPHICS_DIAGNOSTICS)
-        mf_perf_trace("S%s", w->spec);
+        pectin_trace_specialization(w->spec);
     if (settle) mfws_flush();
     else pectin_window_submit(&mt, &st.vs, &st.fs, shared ? &share : NULL,
                                !shared && mfrp_pipeline_writes_memory(st.pipeline));

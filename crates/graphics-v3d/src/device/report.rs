@@ -198,7 +198,7 @@ pub(crate) enum TimedEvent<'a> {
 }
 
 impl TimedEvent<'_> {
-    // Match mf_perf_trace's 160-byte vsnprintf buffer. Names are raw C
+    // Match the 160-byte snprintf event buffer. Names are raw C
     // strings, so truncation may occur at any byte, even within a character.
     pub(crate) fn format(self, ns: u64, bytes: &mut [u8; 160]) -> &[u8] {
         let mut out = Buffer { bytes, len: 0 };

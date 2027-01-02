@@ -107,7 +107,6 @@ impl Build<'_> {
     fn renderer(&self) -> Result<()> {
         let mut objects = Vec::new();
         for source in [
-            "crates/graphics-v3d/native/mfv3d_device_abi.c",
             "crates/graphics-v3d/native/mfv3d_shader_abi.c",
             "crates/graphics-compositor/native/compositor_abi.c",
         ] {

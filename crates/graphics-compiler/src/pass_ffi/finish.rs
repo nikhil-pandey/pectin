@@ -20,7 +20,7 @@ const _: () = {
     assert!(size_of::<v3d::RenderCommands>() == 568 && align_of::<v3d::RenderCommands>() == 8);
 };
 
-// mfv3d_device_abi.c checks the four frame counter reasons against mfv3d.h.
+// mfv3d_shader_abi.c checks the four frame counter reasons against mfv3d.h.
 #[repr(u32)]
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Reason {

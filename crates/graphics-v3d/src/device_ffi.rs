@@ -601,12 +601,6 @@ pub fn record_flush(caller: usize, ns: u64, had_work: bool) {
     }
 }
 
-// SAFETY: mfv3d.h's tracing getter and setter share a relaxed atomic flag.
-#[unsafe(no_mangle)]
-extern "C" fn mf_perf_tracing() -> bool {
-    tracing()
-}
-
 pub fn tracing() -> bool {
     TRACING.load(Ordering::Relaxed)
 }
@@ -615,14 +609,83 @@ pub(crate) fn set_tracing(on: bool) {
     TRACING.store(on, Ordering::Relaxed);
 }
 
-/// # Safety
-/// Lend the initialized prefix of the C formatter's local event buffer.
-// SAFETY: Private callback from mf_perf_trace in mfv3d_device_abi.c.
+// SAFETY: stdio.h. Each recorder supplies a constant format with matching
+// C argument types and writes only to the borrowed event buffer.
+unsafe extern "C" {
+    pub(crate) fn snprintf(out: *mut c_char, capacity: usize, format: *const c_char, ...) -> c_int;
+}
+
+pub(crate) fn trace_event(format: impl FnOnce(*mut c_char, usize) -> c_int) {
+    if !tracing() {
+        return;
+    }
+    let mut event = [0_u8; 160];
+    let length = format(event.as_mut_ptr().cast(), event.len());
+    if length > 0 {
+        // snprintf returns the untruncated byte count, including embedded
+        // NULs but excluding the final terminator.
+        append_trace(&event[..(length as usize).min(event.len() - 1)]);
+    }
+}
+
+// SAFETY: graphics/metal/device.m passes the texture and heap fields by value.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_v3d_trace_append(event: *const u8, length: usize) {
-    // SAFETY: vsnprintf initialized these bytes, including any embedded NUL.
-    let event = unsafe { core::slice::from_raw_parts(event, length) };
-    append_trace(event);
+extern "C" fn pectin_trace_heap(
+    width: c_ulong,
+    height: c_ulong,
+    format: c_ulong,
+    reused: bool,
+    kept: u32,
+    megabytes: c_ulong,
+) {
+    let kind = c_int::from(if reused { b'r' } else { b'n' });
+    // SAFETY: Each %lu receives an unsigned long, %c an int and %u an unsigned int.
+    trace_event(|out, cap| unsafe {
+        snprintf(
+            out,
+            cap,
+            c"H%lux%lu/f%lu/%c/k%u/m%lu".as_ptr(),
+            width,
+            height,
+            format,
+            kind,
+            kept,
+            megabytes,
+        )
+    });
+}
+
+/// # Safety
+/// The Metal plug-in lends a terminated fragment function name for the call.
+// SAFETY: Matches the window trace declaration in graphics/metal/device.m.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_trace_window(
+    mirrors: u32,
+    width: u32,
+    height: u32,
+    fragment: *const c_char,
+) {
+    // SAFETY: The first three fields are unsigned ints. The caller lends the %s bytes.
+    trace_event(|out, cap| unsafe {
+        snprintf(
+            out,
+            cap,
+            c"W%x/%ux%u/%s".as_ptr(),
+            mirrors,
+            width,
+            height,
+            fragment,
+        )
+    });
+}
+
+/// # Safety
+/// The Metal plug-in lends a terminated specialization string for the call.
+// SAFETY: Matches the specialization trace declaration in graphics/metal/device.m.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_trace_specialization(spec: *const c_char) {
+    // SAFETY: The caller lends the %s bytes until formatting completes.
+    trace_event(|out, cap| unsafe { snprintf(out, cap, c"S%s".as_ptr(), spec) });
 }
 
 /// Accept the bytes that fit in the native 160-byte event including its NUL.

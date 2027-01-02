@@ -120,7 +120,7 @@ enum Request<'a> {
     QueuedCsd(&'a QueuedCsd),
 }
 
-// Match mfv3d_device_abi.c and PECTIN_JOB_LAYOUT in drivers/gpu/jobs.h.
+// Match mfv3d_shader_abi.c and PECTIN_JOB_LAYOUT in drivers/gpu/jobs.h.
 const _: () = {
     assert!(size_of::<Client>() == 184 && align_of::<Client>() == 8);
     assert!(offset_of!(Client, service) == 0);

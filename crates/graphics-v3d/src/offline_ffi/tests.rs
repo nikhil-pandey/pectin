@@ -17,7 +17,7 @@ unsafe fn bytes<T: ?Sized>(value: &T) -> &[u8] {
 }
 
 fn parameters(state: &mut Offline, hub_ident3: u64) {
-    // native/mfv3d_device_abi.c checks these IDs against drm_v3d_param.
+    // native/mfv3d_shader_abi.c checks these IDs against drm_v3d_param.
     let mut values = [0; 18]; // through CONTEXT_RESET_COUNTER + 1
     values[3] = hub_ident3;
     values[4] = 0x0744_3356;

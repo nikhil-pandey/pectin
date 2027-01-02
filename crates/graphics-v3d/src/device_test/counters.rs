@@ -2,14 +2,9 @@
 use super::{Buffer, Device, OFFLINE_OPS, Offline, device};
 use crate::device::Counters;
 use crate::job::render::Job;
-use core::ffi::{c_char, c_int};
+use core::ffi::c_int;
 use core::ptr::{self, null, null_mut};
 use std::thread;
-
-// SAFETY: The live C adapter formats each variadic event with vsnprintf.
-unsafe extern "C" {
-    fn mf_perf_trace(format: *const c_char, ...);
-}
 
 struct SharedDevice(Device);
 
@@ -201,7 +196,7 @@ fn compare_trace(capacity: usize, expected: &[u8]) {
 pub(super) fn run(gpu: &mut Offline) {
     parallel_allocations(gpu);
     // SAFETY: The constant format contains no conversions.
-    unsafe { mf_perf_trace(c"disabled".as_ptr()) };
+    device::trace_event(|out, cap| unsafe { device::snprintf(out, cap, c"disabled".as_ptr()) });
     device::set_tracing(true);
     assert!(device::tracing());
     device::record_setup(u64::MAX, 27);
@@ -239,7 +234,7 @@ pub(super) fn run(gpu: &mut Offline) {
     // SAFETY: Each format receives the promoted C arguments it specifies.
     unsafe {
         for i in 0..100_u32 {
-            mf_perf_trace(c"%0200u".as_ptr(), i);
+            device::trace_event(|out, cap| device::snprintf(out, cap, c"%0200u".as_ptr(), i));
         }
         // Each event contains the first 159 zeroes followed by one space.
         // The 52nd event would exceed the 8192-byte trace's strict limit.
@@ -248,9 +243,18 @@ pub(super) fn run(gpu: &mut Offline) {
             event[159] = b' ';
         }
         compare_trace(8192, &expected);
-        mf_perf_trace(c"%c%c%c".as_ptr(), c_int::from(b'A'), 0, c_int::from(b'B'));
+        device::trace_event(|out, cap| {
+            device::snprintf(
+                out,
+                cap,
+                c"%c%c%c".as_ptr(),
+                c_int::from(b'A'),
+                0,
+                c_int::from(b'B'),
+            )
+        });
         compare_trace(3, b"A\0");
-        mf_perf_trace(c"discard".as_ptr());
+        device::trace_event(|out, cap| device::snprintf(out, cap, c"discard".as_ptr()));
         compare_trace(0, b"");
         compare_trace(1, b"");
     }
