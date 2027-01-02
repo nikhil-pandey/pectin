@@ -67,10 +67,10 @@ static_assert(sizeof(AvailableFormat) == 32 && alignof(AvailableFormat) == 4);
 static_assert(offsetof(AvailableFormat, format) == 0 && offsetof(AvailableFormat, rate) == 24);
 static_assert(kMaxChannels == 8);
 extern "C" AudioFormat pectin_audio_format(StreamFormat) noexcept;
-extern "C" uint32_t pectin_audio_next_format(const PcmRate *, LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
+extern "C" uint32_t pectin_audio_next_format(LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
 extern "C" uint32_t pectin_audio_clip_frame(const uint8_t *mix, uint8_t *pcm, uint32_t channels, uint8_t depth,
                                             uint32_t applied, uint32_t target, int32_t samples[kMaxChannels]) noexcept;
-extern "C" FormatChange pectin_audio_change(const PcmRate *, LpcmRates, StreamFormat *,
+extern "C" FormatChange pectin_audio_change(LpcmRates, StreamFormat *,
                                            const AudioFormat *, const SampleRate *, bool timer_armed) noexcept;
 extern "C" FrameProgress pectin_audio_progress(bool valid, uint32_t previous, uint32_t frame, uint32_t hz) noexcept;
 extern "C" uint32_t pectin_audio_watchdog_ms(bool irq, const WatchdogSample *) noexcept;
@@ -247,7 +247,7 @@ AudioFormat audio_format(const StreamFormat &format) noexcept {
 IOReturn format_changed(AudioEngine *, AudioStream *, const AudioFormat *format,
                         const SampleRate *rate) noexcept {
     StreamFormat next = g_format;
-    switch (pectin_audio_change(kPcmRates, g_rates, &next, format, rate, g_timer_armed)) {
+    switch (pectin_audio_change(g_rates, &next, format, rate, g_timer_armed)) {
         case FormatChange::Unsupported: return kIOReturnUnsupported;
         case FormatChange::Unchanged: return kIOReturnSuccess;
         case FormatChange::Busy: return kIOReturnBusy;
@@ -442,7 +442,7 @@ bool add_controls(AudioEngine *engine) noexcept {
 void add_formats() noexcept {
     uint32_t cursor = 0;
     AvailableFormat available;
-    while ((cursor = pectin_audio_next_format(kPcmRates, g_rates, cursor, &available)) != 0) {
+    while ((cursor = pectin_audio_next_format(g_rates, cursor, &available)) != 0) {
         kpi_IOAudioStream_addAvailableFormat(g_stream, &available.format, &available.rate, &available.rate, nullptr, 0);
     }
 }
@@ -480,9 +480,9 @@ void refresh_formats(OSObject *target, IOTimerEventSource *) noexcept {
     kpi_IOAudioStream_clearAvailableFormats(g_stream);
     add_formats();
     publish_speakers(engine);
-    if (!supported_format(rates, g_format)) {
+    if (!pectin_audio_supported_format(rates, g_format)) {
         (void)kpi_IOAudioEngine_pauseAudioEngine(engine);
-        if (!select_format(engine, default_format(rates)))
+        if (!select_format(engine, pectin_audio_default_format(rates)))
             klog("[pectin:audio] no format for the new video mode\n");
         (void)kpi_IOAudioEngine_resumeAudioEngine(engine);
     }
@@ -513,7 +513,7 @@ bool engine_init_hardware(AudioEngine *engine, IOService *provider) noexcept {
         kpi_IOAudioStream_setSampleBuffer(stream, g_pcm, kPcmBytes);
         add_formats();
         publish_speakers(engine);
-        ok = select_format(engine, default_format(g_rates)) &&
+        ok = select_format(engine, pectin_audio_default_format(g_rates)) &&
              kpi_IOAudioEngine_addAudioStream(engine, stream) == kIOReturnSuccess && add_controls(engine) &&
              add_timer(engine, refresh_formats, g_refresh) == kIOReturnSuccess;
     }

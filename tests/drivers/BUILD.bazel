@@ -3,36 +3,6 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-[
-    cc_test(
-        name = "cpu_dvfs_" + implementation,
-        size = "small",
-        srcs = ["cpu_dvfs_host_test.cpp"] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/power",
-        ],
-        local_defines = ["PECTIN_RUST_POWER"] if implementation == "rust" else [],
-        visibility = ["//crates/driver-power:__pkg__"],
-        deps = ["//crates/driver-power"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", [
-            "//:drivers/power/cpu_dvfs_governor.hpp",
-            "//:drivers/power/cpu_report.hpp",
-            "//:drivers/power/pmic.hpp",
-        ]),
-        ("rust", [
-            "mailbox_fixture.hpp",
-            "//:drivers/power/pmic.hpp",
-            "//crates/platform-mailbox-channel:native/channel.hpp",
-            "//crates/driver-power:native/dvfs_policy.hpp",
-            "//crates/driver-power:native/pmic_policy.hpp",
-        ]),
-    ]
-]
-
 _HEADER_DRIVERS = [
     "//crates/driver-gpio",
     "//crates/driver-i2c",
@@ -548,35 +518,6 @@ _BLUETOOTH_PORT_COPTS = [
     ]
 ]
 
-# run_header_tests.sh supplies the local firmware and modified trees to both binaries.
-[
-    cc_binary(
-        name = "led_tree_" + implementation,
-        testonly = True,
-        srcs = [
-            "led_tree_test.cpp",
-            "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/firmware_tree.hpp",
-            "//:platform/bcm2712/led_tree.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_RUST_BOARD"] if implementation == "rust" else [],
-        deps = ["//crates/driver-power"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", [
-            "//crates/driver-power:native/led_policy.hpp",
-            "//crates/platform-firmware:native/tree.hpp",
-        ]),
-    ]
-]
-
 [
     cc_test(
         name = "gpu_host_" + implementation,
@@ -675,16 +616,28 @@ _MAILBOX_HEADERS = [
     ]
 ]
 
+_SDHCI_FIXTURE = [
+    "sdhci_fixture.hpp",
+    "//:drivers/storage/sdhci/bus.hpp",
+    "//:drivers/storage/sdhci/command.hpp",
+    "//:drivers/storage/sdhci/transfer.hpp",
+]
+
+_SDHCI_NATIVE = [
+    "//crates/driver-sdhci:native/bus.hpp",
+    "//crates/driver-sdhci:native/card.hpp",
+    "//crates/driver-sdhci:native/command.hpp",
+    "//crates/driver-sdhci:native/engine.hpp",
+    "//crates/driver-sdhci:native/retry.hpp",
+    "//crates/driver-sdhci:native/start.hpp",
+    "//crates/driver-sdhci:native/transfer.hpp",
+]
+
 [
     cc_test(
         name = "sdhci_" + implementation,
         size = "small",
-        srcs = [
-            "sdhci_host_test.cpp",
-            "//:drivers/storage/sdhci/bus.hpp",
-            "//:drivers/storage/sdhci/command.hpp",
-            "//:drivers/storage/sdhci/transfer.hpp",
-        ] + adapters,
+        srcs = ["sdhci_host_test.cpp"] + _SDHCI_FIXTURE + adapters,
         copts = [
             "-std=c++20",
             "-UNDEBUG",
@@ -696,18 +649,7 @@ _MAILBOX_HEADERS = [
     )
     for implementation, adapters in [
         ("cpp", []),
-        (
-            "rust",
-            [
-                "//crates/driver-sdhci:native/bus.hpp",
-                "//crates/driver-sdhci:native/card.hpp",
-                "//crates/driver-sdhci:native/command.hpp",
-                "//crates/driver-sdhci:native/engine.hpp",
-                "//crates/driver-sdhci:native/retry.hpp",
-                "//crates/driver-sdhci:native/start.hpp",
-                "//crates/driver-sdhci:native/transfer.hpp",
-            ],
-        ),
+        ("rust", _SDHCI_NATIVE),
     ]
 ]
 
@@ -765,17 +707,11 @@ cc_library(
 
 _AUDIO_FORMAT_HEADERS = [
     "//:drivers/audio/audio_image.hpp",
-    "//:drivers/audio/audio_transport.hpp",
-    "//:drivers/audio/cta_rates.hpp",
     "//:drivers/audio/hdmi_audio_bcm2712.hpp",
     "//:drivers/audio/hdmi_audio_format.hpp",
     "//:drivers/audio/hdmi_sink.hpp",
-    "//:drivers/audio/iec_tags.hpp",
-    "//:drivers/audio/pcm_format.hpp",
-    "//:drivers/audio/sample_clock.hpp",
     "//:drivers/display/bcm2712_resources.hpp",
     "//:drivers/display/hdmi_clock_bcm2712.hpp",
-    "//:drivers/display/hdmi_packets.hpp",
     "//:drivers/display/raster_clock.hpp",
 ]
 
@@ -784,7 +720,6 @@ _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/platform.hpp",
     "stereo_reader.hpp",
     ":audio_vlog",
-    "//:drivers/audio/audio_wire.hpp",
     "//:drivers/audio/dma4_channel.hpp",
     "//:drivers/audio/dma_window.hpp",
     "//:drivers/audio/generation_sample.hpp",
@@ -801,58 +736,30 @@ _AUDIO_SLOT_HEADERS = [
     "//:platform/bcm2712/lifetime_mutex.hpp",
 ]
 
-[
-    cc_test(
-        name = "audio_" + suite + "_" + implementation,
-        size = "small",
-        timeout = {"cpp": "long", "rust": "moderate"}[implementation] if suite == "slot" else None,
-        srcs = [workload] + headers + (reference if implementation == "cpp" else adapters),
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/audio",
-        ] + ([
-            "-I$(GENDIR)/tests/drivers/hdmi_audio_mock",
-            "-Itests/drivers/hdmi_audio_mock",
-            "-Idrivers/display",
-            "-Iplatform/bcm2712",
-        ] if suite in ["slot", "formats"] else []),
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        # GCC's instrumented C++ ring fill exceeds 900 s for all 56 combinations.
-        # Keep four complete packet and timeout workloads on each shard.
-        shard_count = 14 if suite == "slot" and implementation == "cpp" else None,
-        visibility = ["//crates/driver-audio:__pkg__"],
-        deps = ([":audio_slot_source"] if suite == "slot" else []) +
-               (["//crates/driver-audio"] if implementation == "rust" else []),
-    )
-    for suite, workload, headers, reference, adapters in [
-        (
-            "slot",
-            "hdmi_audio_slot_test.cpp",
-            _AUDIO_FORMAT_HEADERS + _AUDIO_SLOT_HEADERS,
-            ["//:drivers/audio/record_loan.hpp"],
-            [
-                "//crates/driver-audio:native/format.hpp",
-                "//crates/driver-audio:native/record_loan.hpp",
-            ],
-        ),
-        (
-            "formats",
-            "hdmi_formats_test.cpp",
-            _AUDIO_FORMAT_HEADERS,
-            [],
-            ["//crates/driver-audio:native/format.hpp"],
-        ),
-        (
-            "loan",
-            "record_loan_test.cpp",
-            [],
-            ["//:drivers/audio/record_loan.hpp"],
-            ["//crates/driver-audio:native/record_loan.hpp"],
-        ),
-    ]
-    for implementation in ["cpp", "rust"]
-]
+cc_test(
+    name = "audio_slot_rust",
+    size = "small",
+    timeout = "moderate",
+    srcs = [
+        "hdmi_audio_slot_test.cpp",
+        "//crates/driver-audio:native/format.hpp",
+        "//crates/driver-audio:native/record_loan.hpp",
+    ] + _AUDIO_FORMAT_HEADERS + _AUDIO_SLOT_HEADERS,
+    copts = [
+        "-std=c++20",
+        "-UNDEBUG",
+        "-Idrivers/audio",
+        "-I$(GENDIR)/tests/drivers/hdmi_audio_mock",
+        "-Itests/drivers/hdmi_audio_mock",
+        "-Idrivers/display",
+        "-Iplatform/bcm2712",
+    ],
+    visibility = ["//crates/driver-audio:__pkg__"],
+    deps = [
+        ":audio_slot_source",
+        "//crates/driver-audio",
+    ],
+)
 
 [
     cc_test(
@@ -906,11 +813,12 @@ _AUDIO_SLOT_HEADERS = [
             "//:platform/bcm2712/firmware_tree.hpp",
             "//:platform/bcm2712/header_config.hpp",
             "//:platform/bcm2712/identity_guard.hpp",
-            "//:platform/bcm2712/led_tree.hpp",
             "//:platform/bcm2712/pcie.hpp",
             "//:platform/bcm2712/rp1_interrupts.hpp",
             "//:platform/bcm2712/rp1_msi.hpp",
             "//:platform/bcm2712/rp1_targets.hpp",
+            "//crates/driver-power:native/led_policy.hpp",
+            "//crates/platform-firmware:native/tree.hpp",
             "//drivers/video:hevc_probe.hpp",
         ] + _KPI_HEADERS + headers,
         copts = _KPI_COPTS + [
@@ -924,31 +832,29 @@ _AUDIO_SLOT_HEADERS = [
         ],
         local_defines = defines,
         target_compatible_with = _APPLE_SILICON,
-        deps = deps,
+        deps = ["//crates/driver-power"] + deps,
     )
     for implementation, headers, defines, deps in [
         ("cpp", ["//:drivers/storage/partition_map.hpp"], ["PECTIN_CPP_REFERENCE"], []),
         (
             "rust",
-            [
+            _SDHCI_FIXTURE + _SDHCI_NATIVE + [
                 "//:drivers/storage/partition_map.hpp",
                 "//:drivers/storage/sdhci/card_layout.hpp",
                 "//crates/driver-hevc:native/identity.hpp",
-                "//crates/driver-power:native/led_policy.hpp",
                 "//crates/driver-sdhci:native/card_layout.hpp",
                 "//crates/driver-sensors:native/cooling_policy.hpp",
                 "//crates/driver-storage:native/boot.hpp",
                 "//crates/driver-storage:native/storage.hpp",
                 "//crates/driver-usb:native/usb.hpp",
                 "//crates/driver-wifi:native/board.hpp",
-                "//crates/platform-firmware:native/tree.hpp",
                 "//crates/platform-rp1:native/firmware.hpp",
                 "//crates/platform-rp1:native/registers.hpp",
             ],
             ["PECTIN_RUST_BOARD", "PECTIN_RUST_RP1", "PECTIN_RUST_WIFI"],
             [
                 "//crates/driver-hevc",
-                "//crates/driver-power",
+                "//crates/driver-sdhci",
                 "//crates/driver-sensors",
                 "//crates/driver-storage",
                 "//crates/driver-wifi",

@@ -27,6 +27,8 @@ leaves the request unsent. A timeout after a write requires the completion barri
 drain next time. A matching reply requires the same barrier before copying back the entire frame, including
 partial firmware errors. The frame and the native DMA arena are distinct throughout.
 
-The [existing host workloads](../../tests/drivers/mailbox_fixture.hpp) supply a simulated FIFO and DMA arena.
-They exercise request and response handling. Verifying the real interrupt, DMA and timeout behavior remains
-part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
+The [power workload](../driver-power/src/tests.rs) uses the [Rust simulation](src/channel/simulation.rs)
+to exercise the channel with a separate DMA buffer and a single reply queued on write. Only the host
+test target enables the `simulation` feature. The [native FIFO](../../tests/drivers/mailbox_fixture.hpp)
+still serves the display and mailbox comparisons. Verifying real interrupt, DMA and timeout behavior
+remains part of the [final Pi pass](../../docs/rust-migration.md#final-pi-verification).

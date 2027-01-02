@@ -8,14 +8,15 @@
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
-use crate::format::{
-    self, AudioFormat, Available, PcmRate, Rates, SampleRate, StreamFormat, StreamWords,
-};
-use crate::loan::Loan;
+use crate::format::{self, AudioFormat, Available, SampleRate, StreamFormat, StreamWords};
+
 use crate::sink::{self, LpcmRates};
 use crate::stream::{self, Mode, Plan, Route, Status};
 use crate::transport::{self, Progress, Subframe, WatchdogSample};
 use crate::volume;
+
+type Packet = [u32; 9];
+type Loan = crate::loan::Loan<9>;
 
 const _: () = {
     assert!(size_of::<LpcmRates>() == 9 && align_of::<LpcmRates>() == 1);
@@ -47,10 +48,6 @@ const _: () = {
     assert!(offset_of!(Plan, iec_rate) == 76 && offset_of!(Plan, word_length) == 77);
     assert!(size_of::<Route>() == 8 && align_of::<Route>() == 4);
     assert!(offset_of!(Route, dreq) == 0 && offset_of!(Route, config) == 4);
-    assert!(size_of::<PcmRate>() == 16 && align_of::<PcmRate>() == 4);
-    assert!(offset_of!(PcmRate, mai_divider) == 4 && offset_of!(PcmRate, cta_bit) == 8);
-    assert!(offset_of!(PcmRate, mai_code) == 9 && offset_of!(PcmRate, iec_code) == 10);
-    assert!(offset_of!(PcmRate, n) == 12 && size_of::<Rates>() == 112);
     assert!(size_of::<Subframe>() == 8 && align_of::<Subframe>() == 4);
     assert!(offset_of!(Subframe, word) == 4);
     assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
@@ -62,9 +59,10 @@ const _: () = {
         offset_of!(WatchdogSample, stall_interval) == 16
             && offset_of!(WatchdogSample, present) == 24
     );
-    assert!(size_of::<Loan>() == 8 && align_of::<Loan>() == 4);
+    assert!(size_of::<Loan>() == 80 && align_of::<Loan>() == 4);
     assert!(offset_of!(Loan, original_enabled) == 1 && offset_of!(Loan, expected_enabled) == 2);
     assert!(offset_of!(Loan, token) == 4);
+    assert!(offset_of!(Loan, original) == 8 && offset_of!(Loan, expected) == 44);
 };
 
 // SAFETY: IOAudioFamily receives the checked format record by value.
@@ -74,17 +72,16 @@ pub extern "C" fn pectin_audio_format(stream: StreamFormat) -> AudioFormat {
 }
 
 /// # Safety
-/// Lend the immutable kPcmRates array and disjoint, exclusive output storage.
+/// Lend exclusive, aligned output storage.
 /// Only a nonzero cursor initializes the output.
 // SAFETY: add_formats uses a local record for each synchronous publication.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_next_format(
-    table: &Rates,
     sink: LpcmRates,
     cursor: u32,
     out: &mut MaybeUninit<Available>,
 ) -> u32 {
-    let Some((next, available)) = format::next_format(table, sink, cursor) else {
+    let Some((next, available)) = format::next_format(sink, cursor) else {
         return 0;
     };
     out.write(available);
@@ -131,20 +128,19 @@ pub unsafe extern "C" fn pectin_audio_clip_frame(
 }
 
 /// # Safety
-/// Lend the immutable seven-row table and any non-null request records,
+/// Lend any non-null request records,
 /// aligned and initialized except for the optional driver tag. The candidate
 /// stream must be an initialized, disjoint, exclusively writable copy.
 // SAFETY: format_changed owns its stack copy throughout the synchronous call.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_change(
-    table: &Rates,
     sink: LpcmRates,
     stream: &mut StreamFormat,
     format: Option<&AudioFormat>,
     rate: Option<&SampleRate>,
     timer_armed: bool,
 ) -> format::Change {
-    format::change(table, sink, stream, format, rate, timer_armed)
+    format::change(sink, stream, format, rate, timer_armed)
 }
 
 // SAFETY: timer_tick supplies a snapshot of the DMA cursor and format by value.
@@ -204,82 +200,37 @@ pub unsafe extern "C" fn pectin_audio_rates(edid: *const u8, length: usize) -> L
     sink::lpcm_rates(bytes)
 }
 
-/// # Safety
-/// Supply the aligned, initialized, immutable kPcmRates array. The returned
-/// rate, if any, is a pointer into that array and shares its lifetime.
-// SAFETY: The adapter supplies the driver’s static seven-entry table.
+// SAFETY: The IOAudioFamily callback copies both records by value.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_supported_format(
-    table: &Rates,
-    sink: LpcmRates,
-    stream: StreamFormat,
-) -> Option<&PcmRate> {
-    format::supported_format(table, sink, stream)
+pub extern "C" fn pectin_audio_supported_format(sink: LpcmRates, stream: StreamFormat) -> bool {
+    format::supported_format(sink, stream).is_some()
 }
 
-/// # Safety
-/// Supply the aligned, initialized, immutable kPcmRates array for this call.
-// SAFETY: The adapter supplies the same static table as supported_format.
+// SAFETY: The callback and the driver exchange only value records.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_default_format(
-    table: &Rates,
-    sink: LpcmRates,
-) -> StreamFormat {
-    format::default_format(table, sink)
+pub extern "C" fn pectin_audio_default_format(sink: LpcmRates) -> StreamFormat {
+    format::default_format(sink)
 }
 
-/// # Safety
-/// Supply the aligned, initialized, immutable kPcmRates array for this call.
-// SAFETY: The adapter supplies the same static table as supported_format.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_fitting_rates(
-    table: &Rates,
-    mut sink: LpcmRates,
-    packets: u32,
-) -> LpcmRates {
-    format::filter_rates(table, &mut sink, packets);
-    sink
-}
-
-// SAFETY: The timing registers are copied by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_packets_per_second(tmds: u32, a: u32, b: u32, depth: u32) -> u32 {
-    format::packets_per_second(tmds, a, b, depth)
-}
-
-// SAFETY: Link capacity and format fields are scalar values.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_fits_link(channels: u32, hz: u32, packets: u32) -> bool {
-    format::fits_link(channels, hz, packets)
-}
-
-/// # Safety
-/// Supply the aligned, initialized, immutable kPcmRates array for this call.
 // SAFETY: The driver copies the generation-checked mode and current sink.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_offered_rates(
-    table: &Rates,
-    mut sink: LpcmRates,
-    mode: Mode,
-) -> LpcmRates {
-    mode.filter_rates(table, &mut sink);
+pub extern "C" fn pectin_audio_offered_rates(mut sink: LpcmRates, mode: Mode) -> LpcmRates {
+    mode.filter_rates(&mut sink);
     sink
 }
 
 /// # Safety
-/// Supply the same immutable table as offered_rates and exclusive, aligned
-/// storage for a plan. Read the plan only on success.
+/// Supply exclusive, aligned storage for a plan. Read the plan only on success.
 // SAFETY: start lends its local plan and retains all register and DMA ownership.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_plan(
-    table: &Rates,
     sink: LpcmRates,
     mode: Mode,
     stream: StreamFormat,
     revision: u32,
     out: &mut MaybeUninit<Plan>,
 ) -> Status {
-    match mode.plan(table, sink, stream, revision) {
+    match mode.plan(sink, stream, revision) {
         Ok(plan) => {
             out.write(plan);
             Status::Ready
@@ -339,64 +290,79 @@ pub extern "C" fn pectin_audio_gain(level: i32) -> u32 {
     volume::gain(level)
 }
 
-// SAFETY: RecordLoan supplies a copy of its checked-layout metadata.
+/// # Safety
+/// Lend the initialized packet loan under the display lock.
+// SAFETY: The caller holds the lock for the synchronous read.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_pending(loan: Loan) -> bool {
+pub unsafe extern "C" fn pectin_audio_pending(loan: &Loan) -> bool {
     loan.pending()
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
-// SAFETY: The locked owner captures the packet before changing any words.
+/// Lend an exclusive, initialized loan and a separate, readable nine-word snapshot.
+// SAFETY: The locked owner captures the suspended packet before changing any words.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_audio_capture(loan: &mut Loan, token: u32, enabled: bool) -> bool {
-    loan.capture(token, enabled)
+pub unsafe extern "C" fn pectin_audio_capture(
+    loan: &mut Loan,
+    token: u32,
+    original: &Packet,
+    enabled: bool,
+) -> bool {
+    loan.capture(token, original, enabled)
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
+/// Lend the initialized loan exclusively under the display lock.
 // SAFETY: The locked owner records a missing snapshot synchronously.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_note_missing(loan: &mut Loan, token: u32) -> bool {
     loan.note_missing(token)
 }
 
-// SAFETY: Metadata and the comparison result are copied by value.
+/// # Safety
+/// Lend a readable, initialized loan and nine observed words under the display lock.
+// SAFETY: The caller holds both snapshots stable during the comparison.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_matches(
-    loan: Loan,
+pub unsafe extern "C" fn pectin_audio_matches(
+    loan: &Loan,
     token: u32,
+    observed: &Packet,
     enabled: bool,
-    same_words: bool,
 ) -> bool {
-    loan.matches(token, enabled, same_words)
-}
-
-// SAFETY: This query takes a snapshot of metadata by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_original_enabled(loan: Loan, token: u32) -> bool {
-    loan.original_enabled(token)
-}
-
-// SAFETY: This query takes a snapshot of metadata by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_saved(loan: Loan, token: u32) -> bool {
-    loan.complete_for(token)
-}
-
-// SAFETY: Only the index and extent cross the boundary with the metadata.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_report_word(
-    loan: Loan,
-    token: u32,
-    index: usize,
-    count: usize,
-) -> bool {
-    loan.report_word(token, index, count)
+    loan.matches(token, observed, enabled)
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
+/// Lend the initialized packet loan under the display lock.
+// SAFETY: The caller holds the lock for the synchronous read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_original_enabled(loan: &Loan, token: u32) -> bool {
+    loan.original_enabled(token)
+}
+
+/// # Safety
+/// Lend a readable loan and disjoint, writable storage for nine initialized words.
+// SAFETY: The driver supplies its zero-initialized local InfoFrame under the lock.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_saved(loan: &Loan, token: u32, out: &mut Packet) -> bool {
+    loan.saved(token, out)
+}
+
+/// # Safety
+/// Lend the initialized loan exclusively under the display lock.
+// SAFETY: The owner reports each word only after a confirmed write.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_audio_report_word(
+    loan: &mut Loan,
+    token: u32,
+    index: usize,
+    value: u32,
+) -> bool {
+    loan.report_word(token, index, value)
+}
+
+/// # Safety
+/// Lend the initialized loan exclusively under the display lock.
 // SAFETY: The owner reports a confirmed flag change while holding the lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_report_enabled(
@@ -408,21 +374,20 @@ pub unsafe extern "C" fn pectin_audio_report_enabled(
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
+/// Lend the initialized loan exclusively and nine separate, readable observed words.
 // SAFETY: The owner compares both records and settles the loan under the same lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_finish(
     loan: &mut Loan,
     token: u32,
+    observed: &Packet,
     enabled: bool,
-    expected: bool,
-    original: bool,
 ) -> bool {
-    loan.finish(token, enabled, expected, original)
+    loan.finish(token, observed, enabled)
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
+/// Lend the initialized loan exclusively under the display lock.
 // SAFETY: The owner checks the independent enable flag under the same lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_finish_missing(
@@ -434,7 +399,7 @@ pub unsafe extern "C" fn pectin_audio_finish_missing(
 }
 
 /// # Safety
-/// Lend aligned, initialized loan metadata exclusively for the call.
+/// Lend the initialized loan exclusively under the display lock.
 // SAFETY: The owner checks the current generation under the display lock.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_audio_retire_if_changed(loan: &mut Loan, token: u32) -> bool {

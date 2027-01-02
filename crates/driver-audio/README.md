@@ -21,9 +21,11 @@ the chip revision. The native driver keeps ordered register access, packet publi
 For each validated mix frame, [sample conversion](src/volume.rs) advances the gain once, writes the PCM buffer
 and returns the HDMI samples in macOS channel order. The native writer publishes the
 [encoded subframes](src/transport.rs) to the DMA ring. [Packet ownership checks](src/loan.rs) protect the
-firmware's original InfoFrame during teardown.
+firmware's original InfoFrame during teardown. Rust keeps both nine-word snapshots under the display lock
+and validates each reported change against the link generation. The native caller still confirms each write.
 
-Run `bazelisk test //crates/driver-audio:tests` for the paired format, packet and loan checks and the
+Run `bazelisk test //crates/driver-audio:tests` for [format negotiation](src/format/tests.rs),
+[restoration](src/loan/tests.rs), the simulated hardware slot and the
 [direct volume workload](src/volume/tests.rs). It compares integer PCM conversion with an independent
 floating-point calculation across all three depths.
 The slot fixture simulates hardware. Check live rate changes and teardown during the

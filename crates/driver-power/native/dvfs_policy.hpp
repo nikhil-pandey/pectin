@@ -141,37 +141,8 @@ uint32_t pectin_dvfs_evaluate(const Table *, Params, State *, uint32_t busiest, 
 uint32_t pectin_dvfs_format(const Table *, const uint64_t *times, char *buf, uint32_t cap) noexcept;
 }
 
-#if defined(PECTIN_RUST_POWER) || defined(PECTIN_CPP_REFERENCE)
-// The fixture and retained mailbox supply whole percentages within the boot limits.
-inline Params make_params(uint32_t up, uint32_t down) noexcept {
-    Table table{};
-    Options options{};
-    options.up_percent = up / 10u;
-    options.down_factor = down;
-    return pectin_dvfs_start(&table, options).params;
-}
-inline void build_table(uint32_t min, uint32_t max, Table &table) noexcept {
-    Options options{};
-    options.min_hz = min;
-    options.max_hz = max;
-    (void)pectin_dvfs_start(&table, options);
-}
-inline bool ack_accepted(uint32_t req, uint32_t ack) noexcept {
-    const Table table{};
-    return pectin_dvfs_arm_reply(&table, req, ack, 0, 0, 0).accepted;
-}
-inline bool ack_exact(uint32_t req, uint32_t ack) noexcept { return pectin_dvfs_check_v3d(req, ack).exact; }
-#endif
-inline uint32_t nearest_index(const Table &table, uint64_t hz) noexcept {
+inline uint32_t index_of_rate(const Table &table, uint32_t hz) noexcept {
     return pectin_dvfs_nearest(&table, hz);
-}
-inline uint32_t index_of_rate(const Table &table, uint32_t hz) noexcept { return nearest_index(table, hz); }
-// The mailbox comparison and the host fixture submit one valid CPU per window.
-inline uint32_t load_permille(uint32_t prev, uint32_t now, uint64_t tick_ns, uint64_t elapsed_ns) noexcept {
-    Load load{};
-    load.prev_idle[0] = prev;
-    const uint32_t idle[kMaxCpus] = {now};
-    return pectin_dvfs_sample(&load, elapsed_ns, tick_ns, idle, 1, 1);
 }
 inline uint32_t evaluate(const Table &table, Params params, State &state, uint32_t busiest, uint32_t cap) noexcept {
     return pectin_dvfs_evaluate(&table, params, &state, busiest, cap);

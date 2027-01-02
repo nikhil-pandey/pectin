@@ -36,21 +36,6 @@ static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x54, 10) == 12);
 static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x54, 17) == 13);
 static_assert(pectin::hdmi_audio::resolve_dreq(0, 0x54, 12) == 12);
 static_assert(pectin::hdmi_audio::resolve_dreq(1, 0x54, 13) == 13);
-static_assert([] {
-    using namespace pectin::hdmi_audio;
-    constexpr struct { uint32_t hz, divider; } expected[] = {
-        {32000, 0x000d2f00}, {44100, 0x01d4c030}, {48000, 0x0008ca00},
-        {88200, 0x00ea6030}, {96000, 0x00046500}, {176400, 0x00753030}, {192000, 0x00046501}
-    };
-    for (const auto& sample : expected) {
-        // A missing rate already fails constant evaluation on dereference.
-        // GCC 13 with UBSan rejects a separate null check on this array element.
-        const auto &rate = *supported_rate(0x7f, sample.hz);
-        if (rate.mai_divider != sample.divider) return false;
-    }
-    return true;
-}());
-
 using namespace pectin;
 using namespace pectin::hdmi_audio;
 namespace {
@@ -368,17 +353,17 @@ int main() {
     }
     unsigned scenario = 0, cases = 0;
     for (unsigned port : {0, 1}) for (unsigned chip : {0x53, 0x54})
-    for (bool armed : {false, true}) for (auto rate : kPcmRates) {
+    for (bool armed : {false, true}) for (uint32_t hz : {48000u, 44100u, 32000u, 96000u, 88200u, 192000u, 176400u}) {
         if (scenario++ % shards != shard) continue;
         const auto init = [&] { prepare_case(port, chip, armed); };
         for (bool reconnect : {false, true}) {
             auto change = [&](bool restoring, Event event, unsigned occurrence, unsigned busy = 0) {
                 init();
-                if (restoring) assert(start(rate.hz));
+                if (restoring) assert(start(hz));
                 trial = {event, occurrence, reconnect};
                 trial.busy = busy;
                 if (restoring) assert(stop());
-                else assert(!start(rate.hz));
+                else assert(!start(hz));
                 assert(trial.changed && !trial.stale && !trial.starts);
                 assert(!g_owned && !g_dma_stuck && g_buffer.valid());
                 assert(!regs[expected_dma_base + kDmaCb]);
@@ -395,9 +380,9 @@ int main() {
                 for (auto event : {Event::packet, Event::status, Event::config,
                                    Event::saved_word, Event::clock, Event::gate}) {
                     init();
-                    if (restoring) assert(start(rate.hz));
+                    if (restoring) assert(start(hz));
                     trial = {event, ~0u, false};
-                    assert(restoring ? stop() : start(rate.hz));
+                    assert(restoring ? stop() : start(hz));
                     const unsigned count = trial.hits;
                     assert(count > 0);
                     if (!restoring) {
@@ -412,7 +397,7 @@ int main() {
                 init();
                 trial = {Event::config, ~0u, false};
                 trial.busy = 101;
-                assert(!start(rate.hz) && trial.arms == 1);
+                assert(!start(hz) && trial.arms == 1);
                 const unsigned count = trial.hits;
                 for (unsigned index = 1; index <= count; ++index)
                     change(false, Event::config, index, 101);
@@ -434,7 +419,7 @@ int main() {
                 trial.fail_dma = event == Event::pause;
                 trial.stuck = failure == 1;
                 trial.after_reset_busy = failure == 2;
-                assert(!start(rate.hz) && trial.changed && !trial.stale);
+                assert(!start(hz) && trial.changed && !trial.stale);
                 assert(trial.starts == unsigned(event != Event::descriptor));
                 assert(trial.resets == 1 && trial.shutdown_writes == 2);
                 assert(trial.pauses == unsigned(event == Event::pause) + (trial.stuck ? 100u : 0u));
@@ -445,18 +430,18 @@ int main() {
                 if (!reconnect) reconnect_sink(port, g_boot_edid, g_boot_edid_length);
                 if (failure) regs[g_mai.base + kMaiCtl] = 0;
                 trial = {};
-                assert(!start(rate.hz) && !trial.starts && !trial.resets && !trial.words);
+                assert(!start(hz) && !trial.starts && !trial.resets && !trial.words);
                 if (!failure) {
                     // Simulate the interface returning to idle, with no reset by the old stream.
                     regs[g_mai.base + kMaiCtl] = 0;
-                    assert(start(rate.hz) && trial.starts == 1 && stop());
+                    assert(start(hz) && trial.starts == 1 && stop());
                 }
                 ++cases;
             }
             // Eight DMA reads, two presence reads and five MAI/packet reads.
             for (unsigned step = 1; step <= 15; ++step) {
                 init();
-                assert(start(rate.hz));
+                assert(start(hz));
                 trial = {Event::fault, step, reconnect};
                 log_transport_state(true);
                 assert(trial.changed && !trial.stale && trial.hits == (step < 8 ? 8 : step));
@@ -467,7 +452,7 @@ int main() {
         }
         for (bool active : {false, true}) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {Event::fault, 16, false};
             log_transport_state(active);
             assert(!trial.changed && trial.hits == (active ? 15u : 8u));
@@ -481,7 +466,7 @@ int main() {
             init();
             regs[expected_dma_base + offset] = 1;
             trial.transient = true;
-            assert(!start(rate.hz) && !trial.starts && !trial.words && trial.dma_reads == 3);
+            assert(!start(hz) && !trial.starts && !trial.words && trial.dma_reads == 3);
             assert(log_line[0] == log_line[1]);
             assert(log_line[0].find(offset == kDmaCb ? "CB=0x00000001" : "CS=0x00000001") != std::string::npos);
             ++cases;
@@ -490,7 +475,7 @@ int main() {
         dma_timeout[0].clear();
         dma_timeout[1].clear();
         trial.fail_dma = true;
-        assert(!start(rate.hz) && trial.starts == 1 && !g_owned && !g_dma_stuck);
+        assert(!start(hz) && trial.starts == 1 && !g_owned && !g_dma_stuck);
         assert(trial.dma_reads == 100 && trial.pauses == 100);
         assert(dma_timeout[0] == dma_timeout[1] && dma_timeout[0].find("CS=0x00000400") != std::string::npos);
         assert(log_line[0] == log_line[1]);
@@ -501,8 +486,8 @@ int main() {
             assert(bool(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask) == armed);
         };
         init();
-        assert(start(rate.hz) && g_packet_return.pending());
-        assert(stop_transport() && !mock_lock.held && !g_packet_return.pending());
+        assert(start(hz) && pectin_audio_pending(&g_packet_return));
+        assert(stop_transport() && !mock_lock.held && !pectin_audio_pending(&g_packet_return));
         original_packet();
         ++cases;
 
@@ -510,75 +495,75 @@ int main() {
         for (unsigned word = 1; word <= 9; ++word) {
             init();
             trial.drop_word = word;
-            assert(!start(rate.hz) && !trial.starts && !g_packet_return.pending());
+            assert(!start(hz) && !trial.starts && !pectin_audio_pending(&g_packet_return));
             assert(trial.words == word + 9 && trial.arms == unsigned(armed));
             original_packet();
             ++cases;
 
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.drop_word = word;
-            assert(!stop() && g_packet_return.pending() && trial.words == word && !trial.arms);
+            assert(!stop() && pectin_audio_pending(&g_packet_return) && trial.words == word && !trial.arms);
             assert(!(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask));
             trial = {};
-            assert(stop() && !trial.resets && trial.words == 9 && !g_packet_return.pending());
+            assert(stop() && !trial.resets && trial.words == 9 && !pectin_audio_pending(&g_packet_return));
             original_packet();
             ++cases;
 
             // Interference before the first return must not even clear the flag.
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             regs[g_packet.base + kAudioSlotOffset + (word - 1) * 4] ^= 1;
             trial = {};
             assert(!stop_transport() && !trial.other_writes && trial.resets == 1);
-            assert(!stop() && !start(rate.hz) && !trial.other_writes);
+            assert(!stop() && !start(hz) && !trial.other_writes);
             invalidate_link();
             reconnect_sink(port, g_boot_edid, g_boot_edid_length);
-            assert(stop() && !trial.other_writes && !g_packet_return.pending());
+            assert(stop() && !trial.other_writes && !pectin_audio_pending(&g_packet_return));
             ++cases;
 
             // The clock moved during the parked snapshot, without a generation change.
             init();
             trial.clock_on_read = word + 9;
-            assert(!start(rate.hz) && !trial.words && !trial.starts && !trial.arms);
-            assert(g_packet_return.pending() == armed);
+            assert(!start(hz) && !trial.words && !trial.starts && !trial.arms);
+            assert(pectin_audio_pending(&g_packet_return) == armed);
             invalidate_link();
-            assert(stop() && !g_packet_return.pending());
+            assert(stop() && !pectin_audio_pending(&g_packet_return));
             ++cases;
         }
         for (unsigned foreign = 0; foreign < 4; ++foreign) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             if (foreign == 0) regs[g_hdmi.base + kPacketConfig] &= ~kAudioSlotMask;
             if (foreign == 1) regs[g_hdmi.base + kPacketConfig] &= ~kPacketEnable;
             if (foreign == 2) regs[g_rm.base + kRmOffset] ^= 1;
             if (foreign == 3) regs[g_phy.base + kPhyVco] ^= 1;
             trial = {};
-            assert(!stop_transport() && !trial.other_writes && g_packet_return.pending());
-            assert(!start(rate.hz) && !trial.other_writes && !trial.starts);
+            assert(!stop_transport() && !trial.other_writes && pectin_audio_pending(&g_packet_return));
+            assert(!start(hz) && !trial.other_writes && !trial.starts);
             invalidate_link();
-            assert(stop() && !trial.other_writes && !g_packet_return.pending());
+            assert(stop() && !trial.other_writes && !pectin_audio_pending(&g_packet_return));
             ++cases;
         }
         for (unsigned poll : {1, 2}) {
             init();
             trial.change_on_poll = poll;
-            assert(!start(rate.hz) && !trial.words && !trial.arms && !trial.starts);
-            assert(g_packet_return.pending() == (poll == 2 || armed));
+            assert(!start(hz) && !trial.words && !trial.arms && !trial.starts);
+            assert(pectin_audio_pending(&g_packet_return) == (poll == 2 || armed));
             invalidate_link();
-            assert(stop() && !g_packet_return.pending());
+            assert(stop() && !pectin_audio_pending(&g_packet_return));
             ++cases;
         }
         for (bool during_stop : {false, true}) {
             init();
-            if (during_stop) assert(start(rate.hz));
+            if (during_stop) assert(start(hz));
             trial = {};
             trial.corrupt_after = 9; // Earlier verified word changed beneath us.
-            assert(!(during_stop ? stop() : start(rate.hz)));
-            assert(!trial.arms && !trial.starts && g_packet_return.pending());
+            assert(!(during_stop ? stop() : start(hz)));
+            assert(!trial.arms && !trial.starts && pectin_audio_pending(&g_packet_return));
             trial = {};
-            assert(!start(rate.hz) && !trial.other_writes);
+            assert(!start(hz) && !trial.other_writes);
             invalidate_link();
             assert(stop() && !trial.other_writes);
             ++cases;
@@ -586,46 +571,46 @@ int main() {
 
         init();
         trial.drop_config = 2;
-        assert(!start(rate.hz) && !trial.starts && !g_packet_return.pending());
+        assert(!start(hz) && !trial.starts && !pectin_audio_pending(&g_packet_return));
         original_packet();
         ++cases;
 
         init();
-        assert(start(rate.hz));
+        assert(start(hz));
         trial = {};
         trial.drop_config = 1;
-        assert(!stop_transport() && !trial.words && !g_quiesced && g_packet_return.pending());
-        assert(!start(rate.hz) && trial.configs == 1 && trial.resets == 1);
+        assert(!stop_transport() && !trial.words && !g_quiesced && pectin_audio_pending(&g_packet_return));
+        assert(!start(hz) && trial.configs == 1 && trial.resets == 1);
         invalidate_link();
-        assert(stop() && !g_packet_return.pending());
+        assert(stop() && !pectin_audio_pending(&g_packet_return));
         ++cases;
 
         if (armed) {
             init();
             trial.drop_config = 1;
-            assert(!start(rate.hz) && !trial.words && !trial.starts);
+            assert(!start(hz) && !trial.words && !trial.starts);
             original_packet();
             ++cases;
 
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.drop_config = 2;
-            assert(!stop() && trial.words == 9 && g_packet_return.pending() && !trial.arms);
+            assert(!stop() && trial.words == 9 && pectin_audio_pending(&g_packet_return) && !trial.arms);
             trial = {};
-            assert(stop() && !trial.resets && !g_packet_return.pending());
+            assert(stop() && !trial.resets && !pectin_audio_pending(&g_packet_return));
             original_packet();
             ++cases;
         }
 
         init();
         trial.refuse_active = true;
-        assert(!start(rate.hz) && !trial.starts && trial.sleeps == 100);
+        assert(!start(hz) && !trial.starts && trial.sleeps == 100);
         original_packet();
         ++cases;
 
         init();
-        assert(start(rate.hz));
+        assert(start(hz));
         trial = {};
         trial.change_on_poll = 1;
         assert(!stop() && !trial.words && !trial.arms);
@@ -635,19 +620,19 @@ int main() {
 
         init();
         trial.busy = 101;
-        assert(!start(rate.hz) && !trial.words && !g_owned);
+        assert(!start(hz) && !trial.words && !g_owned);
         original_packet();
         ++cases;
 
         init();
         trial.change_clock_on_acquire = true;
-        assert(!start(rate.hz) && !trial.words && !g_owned);
-        assert(g_packet_return.pending() == armed);
+        assert(!start(hz) && !trial.words && !g_owned);
+        assert(pectin_audio_pending(&g_packet_return) == armed);
         regs[g_rm.base + kRmOffset] ^= 1;
         if (armed) {
             regs[g_packet.base + kAudioSlotOffset] ^= 1;
             const auto changed = regs;
-            assert(!stop() && !start(rate.hz) && regs == changed);
+            assert(!stop() && !start(hz) && regs == changed);
             regs[g_hdmi.base + kPacketConfig] |= kAudioSlotMask;
             const auto rearmed = regs;
             assert(stop() && !trial.words && regs == rearmed);
@@ -659,7 +644,7 @@ int main() {
 
         for (auto reg : {kHotplug, kScheduler}) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             const auto saved = regs[g_hdmi.base + reg];
             regs[g_hdmi.base + reg] = 0;
             assert(!stop_transport() && !g_quiesced);
@@ -667,7 +652,7 @@ int main() {
             regs[g_packet.base + kAudioSlotOffset] ^= 1;
             const auto changed = regs;
             trial = {};
-            assert(!stop() && !start(rate.hz) && !trial.words && !trial.resets && regs == changed);
+            assert(!stop() && !start(hz) && !trial.words && !trial.resets && regs == changed);
             invalidate_link();
             assert(stop() && regs == changed);
             ++cases;
@@ -676,19 +661,19 @@ int main() {
         init();
         trial.fail_dma = true;
         trial.busy_on_dma_error = 100;
-        assert(!start(rate.hz) && g_packet_return.pending() && !g_owned);
+        assert(!start(hz) && pectin_audio_pending(&g_packet_return) && !g_owned);
         trial = {};
         assert(stop() && !trial.resets && trial.words == 9);
         original_packet();
         ++cases;
 
         init();
-        assert(start(rate.hz));
+        assert(start(hz));
         trial = {};
         trial.busy = 100;
-        assert(!stop() && g_packet_return.pending());
+        assert(!stop() && pectin_audio_pending(&g_packet_return));
         trial = {};
-        assert(start(rate.hz) && trial.starts == 1 && trial.words == 18);
+        assert(start(hz) && trial.starts == 1 && trial.words == 18);
         assert(stop());
         original_packet();
         ++cases;
@@ -697,7 +682,7 @@ int main() {
         // packet bank, or the same receiver on a different clock.
         for (unsigned change = 0; change < 12; ++change) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.busy = 100;
             assert(!stop());
@@ -707,69 +692,69 @@ int main() {
             if (change == 11) regs[g_rm.base + kRmOffset] ^= 1;
             const auto snapshot = regs;
             trial = {};
-            assert(!stop() && !start(rate.hz) && g_packet_return.pending());
+            assert(!stop() && !start(hz) && pectin_audio_pending(&g_packet_return));
             assert(!trial.words && !trial.resets && !trial.starts && regs == snapshot);
             invalidate_link();
-            assert(stop() && !g_packet_return.pending() && regs == snapshot);
+            assert(stop() && !pectin_audio_pending(&g_packet_return) && regs == snapshot);
             ++cases;
         }
         init();
-        assert(start(rate.hz));
+        assert(start(hz));
         trial = {};
         trial.busy = 100;
-        assert(stop_transport() && !g_owned && !g_dma_stuck && g_packet_return.pending());
+        assert(stop_transport() && !g_owned && !g_dma_stuck && pectin_audio_pending(&g_packet_return));
         trial = {};
-        assert(start(rate.hz) && stop_transport() && !g_packet_return.pending());
+        assert(start(hz) && stop_transport() && !pectin_audio_pending(&g_packet_return));
         original_packet();
         ++cases;
 
         init();
-        assert(start(rate.hz));
+        assert(start(hz));
         trial = {};
         trial.stuck = true;
         trial.busy = 100;
-        assert(!stop_transport() && g_dma_stuck && g_packet_return.pending());
+        assert(!stop_transport() && g_dma_stuck && pectin_audio_pending(&g_packet_return));
         trial = {};
-        assert(!stop_transport() && !g_packet_return.pending() && !start(rate.hz));
+        assert(!stop_transport() && !pectin_audio_pending(&g_packet_return) && !start(hz));
         original_packet();
         ++cases;
 
         // A notification during any delayed data read cancels the retry.
         for (unsigned word = 1; word <= 9; ++word) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.busy = 100;
             assert(!stop());
             trial = {Event::saved_word, word, true};
             assert(stop() && trial.changed && !trial.stale && !trial.words);
-            assert(!g_packet_return.pending());
+            assert(!pectin_audio_pending(&g_packet_return));
             ++cases;
         }
 
         // The same EDID on a fresh connection is still a different owner.
         for (bool reconnect : {false, true}) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.busy = 100;
-            assert(!stop() && g_packet_return.pending());
+            assert(!stop() && pectin_audio_pending(&g_packet_return));
             invalidate_link();
             if (reconnect) reconnect_sink(port, g_boot_edid, g_boot_edid_length);
             const auto snapshot = regs;
             trial = {};
             trial.changed = true;
-            assert(stop() && !g_packet_return.pending());
+            assert(stop() && !pectin_audio_pending(&g_packet_return));
             assert(!trial.stale && !trial.words && !trial.polls && regs == snapshot);
             ++cases;
         }
         for (unsigned busy : {0, 99, 100, 101, 102}) {
             init();
-            assert(start(rate.hz));
+            assert(start(hz));
             trial = {};
             trial.busy = busy;
             assert(stop() == (busy < 100));
-            assert(g_packet_return.pending() == (busy >= 100));
+            assert(pectin_audio_pending(&g_packet_return) == (busy >= 100));
             assert(log_line[0] == log_line[1]);
             assert(trial.polls == (busy < 100 ? busy + 1 : 100));
             assert(trial.sleeps == (busy < 100 ? busy : 100));
@@ -783,18 +768,18 @@ int main() {
                 assert(log_line[0].find("restore timed out, status=0x00000014") != std::string::npos);
                 trial = {};
                 trial.busy = 200;
-                assert(!stop() && !start(rate.hz));
+                assert(!stop() && !start(hz));
                 assert(!trial.words && !trial.starts && !trial.resets && trial.polls == 200);
-                assert(g_packet_return.pending() && !g_owned);
+                assert(pectin_audio_pending(&g_packet_return) && !g_owned);
                 trial = {};
-                assert(stop() && !g_packet_return.pending());
+                assert(stop() && !pectin_audio_pending(&g_packet_return));
                 assert(trial.words == 9 && !trial.resets && !trial.starts);
                 for (unsigned i = 0; i < 9; ++i)
                     assert(regs[g_packet.base + kAudioSlotOffset + 4*i] == 123 + i);
                 assert(bool(regs[g_hdmi.base + kPacketConfig] & kAudioSlotMask) == armed);
                 assert(stop() && trial.words == 9);
                 trial = {};
-                assert(start(rate.hz) && stop());
+                assert(start(hz) && stop());
             }
             ++cases;
         }

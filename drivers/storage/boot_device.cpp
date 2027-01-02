@@ -9,7 +9,7 @@
 #endif
 #include "identity_guard.hpp"
 #include "cooling.hpp"
-#include "led_tree.hpp"
+#include "../../crates/driver-power/native/led_policy.hpp"
 #include "header_config.hpp"
 #include "rp1_interrupts.hpp"
 #include "dwc3_tree.hpp"
@@ -455,7 +455,7 @@ const char *read_firmware_fdt() noexcept {
     if (!why) {
         const firmware::Tree tree{copy, static_cast<uint32_t>(size)};
         g.fan_config=fan::discover(tree);
-        g.act_led = led::discover(tree);
+        g.act_led = led::pectin_led_discover(tree);
         const auto speed = tree.get("/axi/pcie@1000110000", "max-link-speed");
         g.pcie1_speed = platform::pcie::link_speed_limit(speed.bytes, speed.size);
         constexpr auto rtc = "/soc@107c000000/rpi_rtc";

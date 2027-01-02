@@ -1,7 +1,7 @@
 #include "act_led.hpp"
 #include "aon_gpio.hpp"
 #include "boot_device.hpp"
-#include "led_tree.hpp"
+#include "../../crates/driver-power/native/led_policy.hpp"
 
 namespace pectin::led {
 namespace {

@@ -11,13 +11,19 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --symlink_prefix=build/tests/header-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
-    //tests/drivers:header_tree_cpp //tests/drivers:header_tree_rust //tests/drivers:led_tree_cpp //tests/drivers:led_tree_rust
+    //tests/drivers:header_tree_cpp //tests/drivers:header_tree_rust //crates/driver-power:unit
 drivers=build/tests/header-bazel-bin/tests/drivers
 firmware=${2:-inputs/firmware/bcm2712-rpi-5-b.dtb}
+# Pass the private tree directly to the Rust workload outside the build graph.
+check_act_led() {
+    PECTIN_LED_DTB="$1" PECTIN_LED_EXPECTED="$2" \
+        build/tests/header-bazel-bin/crates/driver-power/unit --ignored --exact led::tests::firmware_tree
+}
 # Triggers: 0 none, 1 default-on, 2 mmc0, 3 heartbeat, 4 timer, 5 other. Start: 0 off, 1 on, 2 keep.
 act=/leds/led-act
-cases=
-for source in "${firmware%/*}"/bcm2712*.dtb; do cases="$cases $source:1,9,1,2,0"; done
+for source in "${firmware%/*}"/bcm2712*.dtb; do
+    check_act_led "$source" 1,9,1,2,0
+done
 cp "$firmware" "$work/beat"
 fdtput -t s "$work/beat" $act linux,default-trigger heartbeat
 fdtput -t s "$work/beat" $act default-state keep
@@ -29,10 +35,11 @@ fdtput -t x "$work/rp1" $act gpios $(fdtget -t x "$firmware" /soc@107c000000/gpi
 cp "$firmware" "$work/none"
 fdtput -d "$work/none" $act linux,default-trigger
 fdtput -t s "$work/none" $act default-state on
-for implementation in cpp rust; do
-    "$drivers/led_tree_$implementation" $cases "$work/beat:1,9,1,3,2" "$work/high:1,9,0,5,0" \
-        "$work/rp1:0,0,0,0,0" "$work/none:1,9,1,0,1"
-done
+check_act_led "$work/beat" 1,9,1,3,2
+check_act_led "$work/high" 1,9,0,5,0
+check_act_led "$work/rp1" 0,0,0,0,0
+check_act_led "$work/none" 1,9,1,0,1
+echo 'PASS ACT LED wiring, polarity, trigger and default state from the firmware tree'
 root=/axi/pcie@1000120000/rp1
 for source in "${firmware%/*}"/bcm2712*.dtb; do
     cp "$source" "$work/on"

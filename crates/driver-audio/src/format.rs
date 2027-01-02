@@ -8,8 +8,8 @@ use crate::sink::{BITS, CHANNELS, LpcmRates};
 use crate::transport::RING_FRAMES;
 use core::mem::MaybeUninit;
 
-/// Generated at compile time alongside the display clock checks.
-#[repr(C)]
+// The seven entries follow hdmi_audio_format.hpp in preference order. The
+// compile-time checks below retain the slot workload’s independent dividers.
 pub struct PcmRate {
     pub hz: u32,
     pub mai_divider: u32,
@@ -19,7 +19,36 @@ pub struct PcmRate {
     pub n: u32,
 }
 
-pub type Rates = [PcmRate; 7];
+const fn pcm_rate(hz: u32, cta_bit: u8, mai_code: u8, iec_code: u8, n: u32) -> PcmRate {
+    // MAI encodes the reduced DVP clock / sample rate as N : (M - 1).
+    const DVP_HZ: u32 = 108_000_000;
+    let (mut a, mut b) = (DVP_HZ, hz);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    let numerator = DVP_HZ / a;
+    let denominator = hz / a;
+    assert!(numerator <= u32::MAX >> 8 && denominator > 0 && denominator <= 256);
+    assert!(cta_bit & 0x7f != 0 && iec_code <= 15 && valid_n(hz, n));
+    PcmRate {
+        hz,
+        mai_divider: (numerator << 8) | (denominator - 1),
+        cta_bit,
+        mai_code,
+        iec_code,
+        n,
+    }
+}
+
+const RATES: [PcmRate; 7] = [
+    pcm_rate(48_000, 4, 9, 2, 6144),
+    pcm_rate(44_100, 2, 8, 0, 6272),
+    pcm_rate(32_000, 1, 7, 3, 4096),
+    pcm_rate(96_000, 16, 12, 10, 12288),
+    pcm_rate(88_200, 8, 11, 8, 12544),
+    pcm_rate(192_000, 64, 15, 14, 24576),
+    pcm_rate(176_400, 32, 14, 12, 25088),
+];
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -58,11 +87,11 @@ pub struct Available {
 
 /// Resume the original channel, depth, rate traversal after IOAudioFamily
 /// publishes one entry. No engine or stream pointer is needed here.
-pub fn next_format(table: &Rates, sink: LpcmRates, start: u32) -> Option<(u32, Available)> {
-    let entries = CHANNELS.len() * BITS.len() * table.len();
+pub fn next_format(sink: LpcmRates, start: u32) -> Option<(u32, Available)> {
+    let entries = CHANNELS.len() * BITS.len() * RATES.len();
     for index in start as usize..entries {
-        let rate = &table[index % table.len()];
-        let layout = index / table.len();
+        let rate = &RATES[index % RATES.len()];
+        let layout = index / RATES.len();
         let row = layout / BITS.len();
         let column = layout % BITS.len();
         if sink.rates[row][column] & rate.cta_bit == 0 {
@@ -119,7 +148,6 @@ impl AudioFormat {
 }
 
 fn requested_format(
-    table: &Rates,
     sink: LpcmRates,
     mut next: StreamFormat,
     format: Option<&AudioFormat>,
@@ -139,7 +167,7 @@ fn requested_format(
         }
         next.hz = rate.whole;
     }
-    supported_format(table, sink, next)?;
+    supported_format(sink, next)?;
     Some(next)
 }
 
@@ -152,14 +180,13 @@ pub enum Change {
 }
 
 pub fn change(
-    table: &Rates,
     sink: LpcmRates,
     current: &mut StreamFormat,
     format: Option<&AudioFormat>,
     rate: Option<&SampleRate>,
     timer_armed: bool,
 ) -> Change {
-    let Some(next) = requested_format(table, sink, *current, format, rate) else {
+    let Some(next) = requested_format(sink, *current, format, rate) else {
         return Change::Unsupported;
     };
     // IOAudioFamily must pause playback only for an actual format change.
@@ -196,7 +223,7 @@ pub struct StreamWords {
 
 const MAX_FIELD: u32 = (1 << 20) - 1;
 
-fn valid_n(sample_hz: u32, n: u32) -> bool {
+const fn valid_n(sample_hz: u32, n: u32) -> bool {
     matches!(
         sample_hz,
         32_000 | 44_100 | 48_000 | 88_200 | 96_000 | 176_400 | 192_000
@@ -205,18 +232,56 @@ fn valid_n(sample_hz: u32, n: u32) -> bool {
         && 128 * sample_hz <= 1500 * n
 }
 
-fn nearest_cts(tmds_hz: u32, sample_hz: u32, n: u32) -> Option<u32> {
-    if !(25_000_000..=600_000_000).contains(&tmds_hz) || !valid_n(sample_hz, n) {
+const fn nearest_cts(tmds_hz: u32, sample_hz: u32, n: u32) -> Option<u32> {
+    if tmds_hz < 25_000_000 || tmds_hz > 600_000_000 || !valid_n(sample_hz, n) {
         return None;
     }
-    let numerator = u64::from(tmds_hz) * u64::from(n);
-    let denominator = 128 * u64::from(sample_hz);
+    let numerator = tmds_hz as u64 * n as u64;
+    let denominator = 128 * sample_hz as u64;
     // Reject an out-of-range exact value before rounding ties upward.
-    if numerator > u64::from(MAX_FIELD) * denominator {
+    if numerator > MAX_FIELD as u64 * denominator {
         return None;
     }
     Some(((numerator + denominator / 2) / denominator) as u32)
 }
+
+const START_RECOVERY: u32 = 1 << 24;
+
+// Preserve the clock checks from hdmi_audio_bcm2712.cpp and the independent
+// register values in tests/drivers/hdmi_audio_slot_test.cpp.
+const _: () = {
+    assert!(START_RECOVERY & MAX_FIELD == 0);
+    let clocks = [25_000_000, 25_200_000, 148_500_000, 600_000_000];
+    let expected = [
+        (48_000, 0x0008_ca00),
+        (44_100, 0x01d4_c030),
+        (32_000, 0x000d_2f00),
+        (96_000, 0x0004_6500),
+        (88_200, 0x00ea_6030),
+        (192_000, 0x0004_6501),
+        (176_400, 0x0075_3030),
+    ];
+    assert!(RATES.len() == expected.len());
+    let mut i = 0;
+    while i < RATES.len() {
+        let rate = &RATES[i];
+        assert!(rate.hz == expected[i].0 && rate.mai_divider == expected[i].1);
+        let mut j = 0;
+        while j < clocks.len() {
+            let link = clocks[j];
+            let Some(cts) = nearest_cts(link, rate.hz, rate.n) else {
+                panic!("invalid HDMI clock recovery");
+            };
+            assert!(cts > 0 && cts <= MAX_FIELD);
+            let clock = link as u64 * rate.n as u64;
+            let step = 128 * rate.hz as u64;
+            let target = step * cts as u64;
+            assert!(target - step / 2 <= clock && clock < target + step / 2);
+            j += 1;
+        }
+        i += 1;
+    }
+};
 
 pub fn stream_words(tmds_hz: u32, sample_hz: u32, n: u32, channels: u32) -> Option<StreamWords> {
     let cts = nearest_cts(tmds_hz, sample_hz, n)?;
@@ -228,7 +293,6 @@ pub fn stream_words(tmds_hz: u32, sample_hz: u32, n: u32, channels: u32) -> Opti
     const WHOLE_SAMPLE: u32 = 1 << 12;
     const CHANNEL_ALIGNMENT: u32 = 1 << 13;
     const ENABLE: u32 = 1 << 3;
-    const START_RECOVERY: u32 = 1 << 24;
     Some(StreamWords {
         run: WHOLE_SAMPLE | CHANNEL_ALIGNMENT | (channels << 4) | ENABLE,
         config: 0x0c00_0000 | mask,
@@ -239,7 +303,7 @@ pub fn stream_words(tmds_hz: u32, sample_hz: u32, n: u32, channels: u32) -> Opti
     })
 }
 
-pub fn supported_format(table: &Rates, sink: LpcmRates, format: StreamFormat) -> Option<&PcmRate> {
+pub fn supported_format(sink: LpcmRates, format: StreamFormat) -> Option<&'static PcmRate> {
     if format.hz == 0 {
         return None;
     }
@@ -248,14 +312,14 @@ pub fn supported_format(table: &Rates, sink: LpcmRates, format: StreamFormat) ->
         .position(|&channels| channels == format.channels)?;
     let column = BITS.iter().position(|&bits| bits == format.bits)?;
     let mask = sink.rates[row][column];
-    table
+    RATES
         .iter()
         .find(|rate| mask & rate.cta_bit != 0 && rate.hz == format.hz)
 }
 
-pub fn default_format(table: &Rates, sink: LpcmRates) -> StreamFormat {
+pub fn default_format(sink: LpcmRates) -> StreamFormat {
     // Prefer the first stereo rate, then its highest advertised sample width.
-    for rate in table {
+    for rate in &RATES {
         for column in (0..BITS.len()).rev() {
             if sink.rates[0][column] & rate.cta_bit != 0 {
                 return StreamFormat {
@@ -292,9 +356,9 @@ pub fn fits_link(channels: u32, hz: u32, packets: u32) -> bool {
 
 // Filter the caller's snapshot in place. Returning this nine-byte record
 // through a second Rust call can pull a freestanding memcpy into the driver.
-pub fn filter_rates(table: &Rates, sink: &mut LpcmRates, packets: u32) {
+pub fn filter_rates(sink: &mut LpcmRates, packets: u32) {
     for (row, channels) in sink.rates.iter_mut().zip(CHANNELS) {
-        for rate in table {
+        for rate in &RATES {
             if !fits_link(u32::from(channels), rate.hz, packets) {
                 for mask in &mut *row {
                     *mask &= !rate.cta_bit;
@@ -303,3 +367,6 @@ pub fn filter_rates(table: &Rates, sink: &mut LpcmRates, packets: u32) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -17,7 +17,7 @@ if test "${1:-}" != --binary; then
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
             --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage //crates/driver-hevc \
-            //crates/driver-power //crates/driver-sensors //crates/driver-wifi //crates/platform-rp1
+            //crates/driver-power //crates/driver-sdhci //crates/driver-sensors //crates/driver-wifi //crates/platform-rp1
     )
     run_bootdev() {
         /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
@@ -26,11 +26,13 @@ if test "${1:-}" != --binary; then
             -I "$OBJ" "$H/bootdev_host_test.cpp" "$root/drivers/storage/boot_device.cpp" "$@" -o "$W/bdtest"
         sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
     }
-    run_bootdev -DPECTIN_CPP_REFERENCE
     crates="$W/bazel-bin/crates"
+    # Both disk selection implementations discover the ACT LED through the power driver.
+    run_bootdev -DPECTIN_CPP_REFERENCE "$crates/driver-power/libpectin_driver_power.a"
     run_bootdev -DPECTIN_RUST_BOARD -DPECTIN_RUST_RP1 -DPECTIN_RUST_WIFI -I "$root/crates/driver-wifi/native" \
         "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
-        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sensors/libpectin_driver_sensors.a" \
+        "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_driver_sdhci.a" \
+        "$crates/driver-sensors/libpectin_driver_sensors.a" \
         "$crates/driver-wifi/libpectin_driver_wifi.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
     exit 0
 fi

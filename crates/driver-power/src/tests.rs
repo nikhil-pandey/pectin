@@ -1,10 +1,14 @@
-//! Direct translations of the governor and rail cases in tests/drivers/cpu_dvfs_host_test.cpp.
-//! The native workload still checks the ABI, null pointers and initialized output bytes.
+//! Governor and rail cases from tests/drivers/cpu_dvfs_host_test.cpp at 93653ac9.
 #![forbid(unsafe_code)]
 
-use crate::dvfs::{MAX_LEVELS, Params, State, Table, ack_accepted, ack_exact, load_permille};
-use crate::pmic::{Reading, read};
+use crate::dvfs::{
+    Load, MAX_CPUS, MAX_LEVELS, Options, Params, State, Table, ack_accepted, ack_exact, check_v3d,
+    load_permille,
+};
+use crate::pmic::{self, Reading};
+use crate::pmic_ffi;
 use core::mem::{align_of, offset_of, size_of};
+use pectin_platform_mailbox_channel::Channel;
 
 // Match the original per-channel record even though the mailbox now
 // transfers a whole array of rails through the native boundary.
@@ -14,17 +18,44 @@ const _: () = {
     assert!(offset_of!(Reading, voltage) == 8 && offset_of!(Reading, current) == 9);
 };
 
-fn mhz(value: u32) -> u32 {
+pub(crate) fn mhz(value: u32) -> u32 {
     value * 1_000_000
 }
 
-fn pi5_table() -> Table {
+pub(crate) fn pi5_table() -> Table {
     let mut table = Table {
         count: 0,
         hz: [0; MAX_LEVELS],
     };
     table.build(mhz(1500), mhz(2400));
     table
+}
+
+// The old native fixture also sent each range through the driver's startup
+// operation. Check that its table and default parameters match the policy.
+fn build(table: &mut Table, min_hz: u32, max_hz: u32) {
+    table.build(min_hz, max_hz);
+    let mut boot = Table {
+        count: 0,
+        hz: [0; MAX_LEVELS],
+    };
+    let startup = boot.start(Options {
+        on: 0,
+        sample_ms: 0,
+        up_percent: 50,
+        down_factor: 50,
+        pmic_s: 0,
+        min_hz,
+        max_hz,
+        current_hz: 0,
+        tick_hz: 0,
+        cpus: 0,
+    });
+    assert_eq!(boot.count, table.count);
+    assert_eq!(boot.hz, table.hz);
+    assert_eq!(startup.params.up_permille, 500);
+    assert_eq!(startup.params.down_factor, 50);
+    assert_eq!(startup.params.target_permille, 400);
 }
 
 fn defaults() -> Params {
@@ -44,16 +75,17 @@ fn frequency_table() {
     }
 
     let mut other = pi5_table();
-    other.build(mhz(1500), mhz(2450));
+    build(&mut other, mhz(1500), mhz(2400));
+    build(&mut other, mhz(1500), mhz(2450));
     assert_eq!(other.count, 11);
     assert_eq!(&other.hz[9..11], &[mhz(2400), mhz(2450)]);
-    other.build(0, mhz(2400));
+    build(&mut other, 0, mhz(2400));
     assert_eq!((other.count, other.hz[0]), (1, mhz(2400)));
-    other.build(mhz(2400), mhz(1500));
+    build(&mut other, mhz(2400), mhz(1500));
     assert_eq!((other.count, other.hz[0]), (1, mhz(1500)));
-    other.build(mhz(1500), 0);
+    build(&mut other, mhz(1500), 0);
     assert_eq!(other.count, 0);
-    other.build(mhz(100), u32::MAX);
+    build(&mut other, mhz(100), u32::MAX);
     assert_eq!(other.count as usize, MAX_LEVELS);
     assert_eq!(other.hz[MAX_LEVELS - 1], u32::MAX);
     assert!(other.hz.windows(2).all(|pair| pair[0] < pair[1]));
@@ -69,15 +101,30 @@ fn frequency_table() {
 
 #[test]
 fn idle_tick_load() {
+    // Exercise both the tick calculation and the governor's one-core window.
+    let check = |previous, now, tick, elapsed, expected| {
+        assert_eq!(load_permille(previous, now, tick, elapsed), expected);
+        let mut history = Load {
+            prev_idle: [0; MAX_CPUS],
+            prev_sample_ns: 0,
+            weighted: 0,
+            ms: 0,
+            peak: 0,
+        };
+        history.prev_idle[0] = previous;
+        let mut idle = [0; MAX_CPUS];
+        idle[0] = now;
+        assert_eq!(history.sample(elapsed, tick, &idle, 1, 1), expected);
+    };
     let tick = 10_000_000;
     let window = 100_000_000;
     for (now, load) in [(110, 0), (105, 500), (100, 1000), (112, 0)] {
-        assert_eq!(load_permille(100, now, tick, window), load);
+        check(100, now, tick, window, load);
     }
-    assert_eq!(load_permille(0xffff_fffb, 3, tick, window), 200);
-    assert_eq!(load_permille(0, 5, tick, 0), 0);
-    assert_eq!(load_permille(0, 5, 0, window), 0);
-    assert_eq!(load_permille(0, u32::MAX, tick, 1), 0);
+    check(0xffff_fffb, 3, tick, window, 200);
+    check(0, 5, tick, 0, 0);
+    check(0, 5, 0, window, 0);
+    check(0, u32::MAX, tick, 1, 0);
 }
 
 #[test]
@@ -160,7 +207,14 @@ fn random_invariants() {
         } else {
             0
         };
-        let top = table.cap_index(cap);
+        // The stock table is 1500 to 2400 MHz in 100 MHz steps. Derive
+        // the expected cap separately from the governor's table search.
+        let top = if cap == 0 {
+            9
+        } else {
+            (cap.saturating_sub(mhz(1500)) / mhz(100)).min(9)
+        };
+        assert_eq!(table.cap_index(cap), top);
         let next = table.evaluate(defaults(), &mut clock, load, cap);
         assert!(next < table.count && next <= top);
         if load > defaults().up_permille {
@@ -206,6 +260,14 @@ fn desktop_noise() {
 
 #[test]
 fn acknowledgements_and_endpoints() {
+    let empty = Table {
+        count: 0,
+        hz: [0; MAX_LEVELS],
+    };
+    let check_reply = |request, actual, accepted| {
+        assert_eq!(ack_accepted(request, actual), accepted);
+        assert_eq!(empty.arm_reply(request, actual, 0, 0, 0).accepted, accepted);
+    };
     for (request, actual, accepted, exact) in [
         (1500, 2400, false, false),
         (1500, 1500, true, true),
@@ -213,11 +275,12 @@ fn acknowledgements_and_endpoints() {
         (2400, 2200, true, false),
         (1500, 0, false, false),
     ] {
-        assert_eq!(ack_accepted(mhz(request), mhz(actual)), accepted);
+        check_reply(mhz(request), mhz(actual), accepted);
         assert_eq!(ack_exact(mhz(request), mhz(actual)), exact);
+        assert_eq!(check_v3d(mhz(request), mhz(actual)).exact, exact);
     }
-    assert!(!ack_accepted(mhz(1500), mhz(1551)));
-    assert!(ack_accepted(u32::MAX, u32::MAX));
+    check_reply(mhz(1500), mhz(1551), false);
+    check_reply(u32::MAX, u32::MAX, true);
 
     let mut table = pi5_table();
     table.collapse_to_endpoints();
@@ -238,8 +301,50 @@ fn acknowledgements_and_endpoints() {
     assert_eq!(table.evaluate(defaults(), &mut state(0), 450, 0), 0);
 }
 
+// Keep the expected slot order independent of the driver's rail catalogue.
+// Exercise the standalone parser and the complete 263-word firmware exchange.
+fn read_rail(text: Option<&[u8]>, label: &[u8]) -> Reading {
+    const LABELS: [&[u8]; 14] = [
+        b"VDD_CORE",
+        b"3V7_WL_SW",
+        b"3V3_SYS",
+        b"1V8_SYS",
+        b"DDR_VDD2",
+        b"DDR_VDDQ",
+        b"1V1_SYS",
+        b"0V8_SW",
+        b"3V3_DAC",
+        b"3V3_ADC",
+        b"0V8_AON",
+        b"HDMI",
+        b"EXT5V",
+        b"BATT",
+    ];
+    let index = LABELS.iter().position(|&name| name == label).unwrap();
+    let expected = pmic::read(text.unwrap_or_default(), label);
+    let mut reply = [0_u32; 263];
+    let words = if let Some(bytes) = text {
+        reply[0] = 263 * 4;
+        reply[1] = 0x8000_0000;
+        reply[2] = 0x0003_0080;
+        reply[3] = 1024;
+        reply[4] = 0x8000_0400;
+        for (i, &byte) in bytes.iter().take(1023).enumerate() {
+            reply[6 + i / 4] |= u32::from(byte) << (8 * (i % 4));
+        }
+        reply.as_slice()
+    } else {
+        &[]
+    };
+    Channel::with_reply(words, |channel| {
+        pmic_ffi::check_sample(channel, index, expected)
+    });
+    expected
+}
+
 #[test]
 fn pmic_channels() {
+    let read = |text: &[u8], label: &[u8]| read_rail(Some(text), label);
     let response = concat!(
         "     3V7_WL_SW_A current(0)=0.00000000A\n",
         "   VDD_CORE_A current(7)=1.86424000A\n",
@@ -262,6 +367,7 @@ fn pmic_channels() {
     assert!(input.voltage && !input.current);
     assert_eq!(input.uv, 5_141_080);
     assert!(!read(response, b"DDR_VDD2").voltage);
+    assert!(!read_rail(None, b"VDD_CORE").paired());
     for value in [
         "",
         "VDD_CORE_V volt(15)\n",

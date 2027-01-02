@@ -54,3 +54,22 @@ pub unsafe extern "C" fn pectin_pmic_sample(
         });
     }
 }
+
+#[cfg(test)]
+pub(crate) fn check_sample(channel: &Channel, index: usize, expected: pmic::Reading) {
+    extern "C" fn report(_: u64, _: u32) {}
+
+    let mut text = [0; 1024];
+    let mut samples = [const { MaybeUninit::<Rail>::zeroed() }; 14];
+    // SAFETY: The simulated channel lives through this call. Both arrays
+    // have exclusive storage and the diagnostic callback retains nothing.
+    unsafe { pectin_pmic_sample(channel, &mut text, &mut samples, 0, report) };
+    // SAFETY: Zero is valid for every field, and sampling writes complete records.
+    let sample = unsafe { samples[index].assume_init_ref() };
+    assert_eq!(sample.uv, expected.uv);
+    assert_eq!(sample.ua, expected.ua);
+    assert_eq!(sample.voltage, expected.voltage);
+    assert_eq!(sample.current, expected.current);
+    assert_eq!(sample.paired, expected.paired());
+    assert_eq!(sample.power, expected.microwatts());
+}

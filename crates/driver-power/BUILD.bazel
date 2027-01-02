@@ -4,9 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 exports_files(
     [
         "native/button_policy.hpp",
-        "native/dvfs_policy.hpp",
         "native/led_policy.hpp",
-        "native/pmic_policy.hpp",
     ],
     visibility = ["//tests/drivers:__pkg__"],
 )
@@ -41,13 +39,14 @@ rust_test(
     size = "small",
     srcs = POWER_SRCS + [
         "src/button/tests.rs",
+        "src/led/tests.rs",
         "src/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
         "//crates/platform-firmware",
-        "//crates/platform-mailbox-channel",
+        "//crates/platform-mailbox-channel:for_tests",
     ],
 )
 
@@ -67,7 +66,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:cpu_dvfs_cpp",
-        "//tests/drivers:cpu_dvfs_rust",
     ],
 )

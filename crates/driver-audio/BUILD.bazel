@@ -31,7 +31,11 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "medium",
-    srcs = SRCS + ["src/volume/tests.rs"],
+    srcs = SRCS + [
+        "src/format/tests.rs",
+        "src/loan/tests.rs",
+        "src/volume/tests.rs",
+    ],
     crate_root = "src/lib.rs",
     edition = "2024",
 )
@@ -52,11 +56,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:audio_formats_cpp",
-        "//tests/drivers:audio_formats_rust",
-        "//tests/drivers:audio_loan_cpp",
-        "//tests/drivers:audio_loan_rust",
-        "//tests/drivers:audio_slot_cpp",
         "//tests/drivers:audio_slot_rust",
     ],
 )

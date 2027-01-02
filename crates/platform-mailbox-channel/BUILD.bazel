@@ -6,13 +6,15 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+CHANNEL_SRCS = [
+    "src/channel.rs",
+    "src/lib.rs",
+    "src/transport.rs",
+]
+
 rust_library(
     name = "platform-mailbox-channel",
-    srcs = [
-        "src/channel.rs",
-        "src/lib.rs",
-        "src/transport.rs",
-    ],
+    srcs = CHANNEL_SRCS,
     crate_name = "pectin_platform_mailbox_channel",
     edition = "2024",
     visibility = [
@@ -23,12 +25,22 @@ rust_library(
     ],
 )
 
+rust_library(
+    name = "for_tests",
+    testonly = True,
+    srcs = CHANNEL_SRCS + ["src/channel/simulation.rs"],
+    crate_features = ["simulation"],
+    crate_name = "pectin_platform_mailbox_channel",
+    edition = "2024",
+    visibility = ["//crates/driver-power:__pkg__"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-mailbox-channel"],
+    targets = [":for_tests", ":platform-mailbox-channel"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-mailbox-channel"],
+    targets = [":for_tests", ":platform-mailbox-channel"],
 )

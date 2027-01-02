@@ -13,8 +13,11 @@ After each ARM request, the governor counts failed acknowledgements separately f
 reply updates the level even when the rate was too high. A missing reply leaves the level unchanged.
 The native thread publishes the acknowledged rate with a release store. Under the mailbox lock it checks
 V3D against the latest target and attempts restoration only after a successful read of a different rate.
-The [native comparison](../../tests/drivers/cpu_dvfs_host_test.cpp) uses the same startup and reply
-operations as the driver. Verify boot overrides, repeated clock failures and V3D restoration on the Pi.
+The [governor cases](src/tests.rs) exercise startup, the load window and both clock replies. They
+check two million seeded transitions against the stock 100 MHz frequency steps and simulate steady
+workloads from 0 through 2600 MHz. The [output cases](src/dvfs_ffi.rs) check the operating points
+copied to OSData, the little-endian bytes of the highest rate and the residency string at each
+truncation boundary. Verify boot overrides, repeated clock failures and V3D restoration on the Pi.
 
 The [governor thread](../../platform/bcm2712/vc_mailbox.cpp) owns the [report schedule](src/dvfs/reporting.rs)
 and uses the timestamp sampled immediately after waking for all deadlines. A rail sample requests publication
@@ -32,7 +35,10 @@ The [rail query](src/pmic.rs) sends `pmic_read_adc` through the [shared channel]
 and parses the reply directly. The governor supplies the initialized 1024-byte scratch buffer and
 14 rail records. It times the first request before parsing and publishes the resulting measurements
 after the Rust borrows end. A failed command reports no rails even if an older reply occupied the buffer.
-The existing parser workload uses the [simulated FIFO](../../tests/drivers/mailbox_fixture.hpp).
+The [rail cases](src/tests.rs) check the parser and the native rail records with the same replies.
+The [simulated FIFO](../platform-mailbox-channel/src/channel/simulation.rs) sends 263-word frames
+through the production channel and models a missing reply separately from an empty string.
+Run the power suite with [run_cpu_dvfs_tests.sh](../../tests/drivers/run_cpu_dvfs_tests.sh).
 
 ## Power button
 
@@ -74,5 +80,11 @@ as the card rails. The lock is released before any sleep or load query.
 
 A dedicated IOKit thread runs the fixed 500 ms on and off periods or a pair of 70 ms heartbeat pulses.
 The heartbeat reads the one-minute load once per period. The native worker supplies the sysctl, GPIO write
-and blocking sleep. The [tree workload](../../tests/drivers/led_tree_test.cpp) compares discovery with the
-retained C++ implementation. Pin state, timing and simultaneous SD traffic still need Pi verification.
+and blocking sleep. [Boot discovery](../../drivers/storage/boot_device.cpp) and the native startup disk
+comparisons use the same [LED interface](native/led_policy.hpp).
+
+The [header runner](../../tests/drivers/run_header_tests.sh) supplies each local BCM2712 firmware tree
+and four modified copies to the [Rust workload](src/led/tests.rs). It checks pin 9 and SD activity by
+default, heartbeat with the current level preserved, an active-high unknown trigger, a rejected controller
+and an on state without a trigger. These inputs stay outside Bazel. Pin state, timing and simultaneous
+SD traffic still need Pi verification.

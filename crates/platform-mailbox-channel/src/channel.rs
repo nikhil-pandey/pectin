@@ -5,6 +5,9 @@ use crate::transport;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(all(feature = "simulation", not(target_os = "none")))]
+mod simulation;
+
 pub enum Reply {
     Unavailable,
     Failed,

@@ -3,6 +3,18 @@
 
 namespace pectin::led {
 
+// The firmware reflects act_led_trigger, act_led_activelow and act_led_gpio
+// in the ACT node. Boot discovery shares this record with the LED driver.
+enum class Trigger : uint8_t { none, on, sd, heartbeat, timer, other };
+enum class Start : uint8_t { off, on, keep };
+
+struct Config {
+    bool valid, active_low;
+    uint8_t pin;
+    Trigger trigger;
+    Start start;
+};
+
 enum class Action : uint8_t { input, ready, sd, timer, heartbeat, unsupported };
 
 struct Program {
@@ -37,10 +49,6 @@ Config pectin_led_discover(firmware::Tree) noexcept;
 // takes the shared GPIO lock. Both entry points borrow callbacks on this thread.
 Program pectin_led_start(Config, uint32_t direction, uint32_t (*read_data)() noexcept, Write) noexcept;
 void pectin_led_blink(Program, Load (*load)() noexcept, Write, void (*sleep)(uint32_t) noexcept) noexcept;
-}
-
-inline Config discover(firmware::Tree tree) noexcept {
-    return pectin_led_discover(tree);
 }
 
 } // namespace pectin::led

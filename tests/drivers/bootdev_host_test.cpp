@@ -11,9 +11,57 @@
 #include "vma2_kpi.hpp"
 #ifndef PECTIN_CPP_REFERENCE
 #include "sdhci/card_layout.hpp"
+#include "sdhci_fixture.hpp"
 #endif
 
 using namespace pectin;
+
+#ifndef PECTIN_CPP_REFERENCE
+// Supply the same 34-sector prefix through the production SDHCI inspector.
+// The script processes one disk at a time and the PIO callbacks run synchronously.
+static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {
+    using namespace sdhci;
+    using namespace sdhci::card;
+    static uint8_t image[prefixBlocks * sector];
+    alignas(4) static uint8_t work[sizeof image];
+    static uint32_t completed;
+    completed = 0;
+    memset(image, 0, sizeof image);
+    auto *header = image + sector;
+    memcpy(header, "EFI PART", 8);
+    put(header + 72, uint64_t{2});
+    put(header + 80, 1u);
+    put(header + 84, 128u);
+    auto *partition = header + sector;
+    memcpy(partition, entry, sizeof entry);
+    put(partition + 32, uint64_t{40});
+    put(partition + 40, uint64_t{54});
+
+    fixture::Card slot;
+    const auto commands = command::callbacks(slot);
+    const auto tuner = bus::make_tuner(slot, commands);
+    auto retry = slot.retry_ops();
+    auto engine = *retry.engine;
+    engine.block = [](const RetryRequest *request, uint32_t block) noexcept {
+        if (block >= prefixBlocks || block != completed) abort();
+        memcpy(request->buffer + block * sector, image + block * sector, sector);
+        ++completed;
+    };
+    retry.engine = &engine;
+    retry.request = [](const RetryRequest *request) noexcept {
+        if (request->lba || request->count != prefixBlocks || !request->read || request->buffer != work) abort();
+        return EngineRequest{0, 0, prefixBlocks, prefixBlocks, true, true, false, false};
+    };
+    auto port = bus::make_card(slot, tuner, retry, fixture::start);
+    port.bounce = [](void *) noexcept { return work; };
+    port.blocks = [](void *) noexcept { return uint64_t{128}; };
+    Repair outcome;
+    const auto disk = pectin_sdhci_inspect(&port, prefixBlocks, 128, false, &outcome,
+                                           bootdev::recorded_gpt_uuid(), [](uint8_t *) noexcept { abort(); });
+    if (completed != prefixBlocks || outcome != Repair::None) abort();
+    return disk;
+}
+#endif
 
 struct Fixture {
     const char *type;
@@ -166,25 +214,7 @@ int main(int argc, char **argv) {
         const bool holds = bootdev::entry_is_recorded_root(entry);
         const bool early = bootdev::publish_sd_before_root(apfs != 0, holds);
 #else
-        // Feed the same entry to the production SD inspection without requesting repair.
-        using namespace sdhci::card;
-        uint8_t work[prefixBlocks * sector];
-        Repair outcome;
-        auto snapshot = [&](uint64_t lba, unsigned count, bool read, uint8_t *buffer) {
-            if (lba || count != prefixBlocks || !read || buffer != work) abort();
-            memset(buffer, 0, sizeof work);
-            auto *header = buffer + sector;
-            memcpy(header, "EFI PART", 8);
-            put(header + 72, uint64_t{2});
-            put(header + 80, 1u);
-            put(header + 84, 128u);
-            auto *partition = header + sector;
-            memcpy(partition, entry, sizeof entry);
-            put(partition + 32, uint64_t{40});
-            put(partition + 40, uint64_t{54});
-            return true;
-        };
-        const auto disk = inspect(work, {sizeof work}, 128, false, outcome, snapshot, bootdev::recorded_gpt_uuid());
+        const auto disk = inspect_disk(entry);
         const bool early = bootdev::publish_sd_before_root(disk.hasApfs, disk.hasRoot);
 #endif
         printf("[harness] %s -> %s\n", argv[i], early ? "EARLY" : "DEFERRED");

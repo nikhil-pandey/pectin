@@ -8,24 +8,36 @@ const MISSING: u8 = 1;
 const COMPLETE: u8 = 2;
 
 #[repr(C)]
-#[derive(Clone, Copy)]
-pub struct Loan {
+pub struct Loan<const N: usize> {
     pub state: u8,
     pub original_enabled: bool,
     pub expected_enabled: bool,
     pub token: u32,
+    pub original: [u32; N],
+    pub expected: [u32; N],
 }
 
-impl Loan {
-    pub fn pending(self) -> bool {
+// Whole-record assignment pulls in the freestanding memcpy, which uses
+// XNU's reserved x18. Keep the bounded word updates out of line.
+#[inline(never)]
+fn copy_words<const N: usize>(target: &mut [u32; N], source: &[u32; N]) {
+    for (out, &word) in target.iter_mut().zip(source) {
+        if *out != word {
+            *out = word;
+        }
+    }
+}
+
+impl<const N: usize> Loan<N> {
+    pub fn pending(&self) -> bool {
         self.state != CLEAR
     }
 
-    pub fn complete_for(self, token: u32) -> bool {
+    pub fn complete_for(&self, token: u32) -> bool {
         self.state == COMPLETE && token == self.token
     }
 
-    pub fn capture(&mut self, token: u32, enabled: bool) -> bool {
+    pub fn capture(&mut self, token: u32, original: &[u32; N], enabled: bool) -> bool {
         if self.pending() {
             return false;
         }
@@ -33,6 +45,8 @@ impl Loan {
         self.token = token;
         self.original_enabled = enabled;
         self.expected_enabled = false;
+        copy_words(&mut self.original, original);
+        copy_words(&mut self.expected, original);
         self.state = COMPLETE;
         true
     }
@@ -46,16 +60,31 @@ impl Loan {
         true
     }
 
-    pub fn original_enabled(self, token: u32) -> bool {
+    pub fn original_enabled(&self, token: u32) -> bool {
         self.complete_for(token) && self.original_enabled
     }
 
-    pub fn matches(self, token: u32, enabled: bool, same_words: bool) -> bool {
-        self.complete_for(token) && enabled == self.expected_enabled && same_words
+    pub fn matches(&self, token: u32, observed: &[u32; N], enabled: bool) -> bool {
+        self.complete_for(token) && enabled == self.expected_enabled && *observed == self.expected
     }
 
-    pub fn report_word(self, token: u32, index: usize, count: usize) -> bool {
-        self.complete_for(token) && !self.expected_enabled && index < count
+    pub fn saved(&self, token: u32, out: &mut [u32; N]) -> bool {
+        if !self.complete_for(token) {
+            return false;
+        }
+        copy_words(out, &self.original);
+        true
+    }
+
+    pub fn report_word(&mut self, token: u32, index: usize, value: u32) -> bool {
+        if !self.complete_for(token) || self.expected_enabled {
+            return false;
+        }
+        let Some(word) = self.expected.get_mut(index) else {
+            return false;
+        };
+        *word = value;
+        true
     }
 
     pub fn report_enabled(&mut self, token: u32, enabled: bool) -> bool {
@@ -66,8 +95,10 @@ impl Loan {
         true
     }
 
-    pub fn finish(&mut self, token: u32, enabled: bool, expected: bool, original: bool) -> bool {
-        if !self.matches(token, enabled, expected) || enabled != self.original_enabled || !original
+    pub fn finish(&mut self, token: u32, observed: &[u32; N], enabled: bool) -> bool {
+        if !self.matches(token, observed, enabled)
+            || enabled != self.original_enabled
+            || *observed != self.original
         {
             return false;
         }
@@ -91,3 +122,6 @@ impl Loan {
         true
     }
 }
+
+#[cfg(test)]
+mod tests;

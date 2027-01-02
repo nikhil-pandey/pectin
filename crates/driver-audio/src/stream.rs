@@ -4,7 +4,7 @@
 //! raster_clock,hdmi_packets}.hpp and drivers/audio/audio_image.hpp.
 #![forbid(unsafe_code)]
 
-use crate::format::{self, Rates, StreamFormat, StreamWords};
+use crate::format::{self, StreamFormat, StreamWords};
 use crate::sink::LpcmRates;
 use crate::transport;
 
@@ -51,20 +51,19 @@ impl Mode {
         format::packets_per_second(tmds, self.horizontal_a, self.horizontal_b, self.depth)
     }
 
-    pub fn filter_rates(&self, rates: &Rates, sink: &mut LpcmRates) {
-        format::filter_rates(rates, sink, self.packets(self.tmds()))
+    pub fn filter_rates(&self, sink: &mut LpcmRates) {
+        format::filter_rates(sink, self.packets(self.tmds()))
     }
 
     pub fn plan(
         &self,
-        rates: &Rates,
         sink: LpcmRates,
         stream: StreamFormat,
         revision: u32,
     ) -> Result<Plan, Status> {
         let tmds = self.tmds();
         let channels = u32::from(stream.channels);
-        let rate = format::supported_format(rates, sink, stream).ok_or(Status::Unavailable)?;
+        let rate = format::supported_format(sink, stream).ok_or(Status::Unavailable)?;
         if !format::fits_link(channels, stream.hz, self.packets(tmds)) {
             return Err(Status::Unavailable);
         }
@@ -89,7 +88,7 @@ impl Mode {
 
 // Only the verified 2, 6 and 8 channel layouts reach this encoder. The frame
 // names the speaker layout and channel count. All other payload bytes are zero.
-fn info_frame(channels: u8) -> [u32; 9] {
+const fn info_frame(channels: u8) -> [u32; 9] {
     let speakers = match channels {
         8 => 0x13,
         6 => 0x0b,
@@ -99,10 +98,14 @@ fn info_frame(channels: u8) -> [u32; 9] {
     let checksum = 0u8.wrapping_sub(0x84 + 1 + 10 + count + speakers);
     let mut words = [0; 9];
     words[0] = 0x000a_0184;
-    words[1] = u32::from(checksum) | (u32::from(count) << 8);
-    words[2] = u32::from(speakers);
+    words[1] = checksum as u32 | ((count as u32) << 8);
+    words[2] = speakers as u32;
     words
 }
+
+const _: () = {
+    assert!(info_frame(2)[0] != 0 && info_frame(6)[0] != 0 && info_frame(8)[0] != 0);
+};
 
 #[repr(u32)]
 pub enum Status {
