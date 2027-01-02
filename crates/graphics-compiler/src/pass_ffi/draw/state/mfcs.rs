@@ -36,6 +36,14 @@ impl DrawState {
         self.state.pipeline = pipeline;
     }
 
+    pub(crate) fn viewport(&mut self, [x, y, width, height]: [u32; 4]) {
+        self.state.viewport = [x.into(), y.into(), width.into(), height.into(), 0., 1.];
+    }
+
+    pub(crate) fn instances(&mut self, count: u32) {
+        self.draw.instance_count = count;
+    }
+
     pub(crate) fn vertices(&mut self, start: u32, count: u32) {
         self.draw.vertex_start = start;
         self.draw.vertex_count = count;

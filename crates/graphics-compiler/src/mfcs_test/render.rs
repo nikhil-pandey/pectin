@@ -40,6 +40,20 @@ impl Drop for Pipeline {
 }
 
 /// # Safety
+/// Supply the native pass descriptor and live mappings for the begin
+/// probe. An unexpectedly successful pass is aborted without drawing.
+pub(super) unsafe fn refused(desc: &Pass, error: &mut Error) -> bool {
+    // SAFETY: The caller lends the descriptor and mappings during begin.
+    let pass = unsafe { mfrp_pass_begin(desc, error.as_mut_ptr(), error.len()) };
+    if pass.is_null() {
+        return true;
+    }
+    // SAFETY: Successful begin returned a uniquely owned open pass.
+    unsafe { mfrp_pass_abort(pass) };
+    false
+}
+
+/// # Safety
 /// Retain all attachment mappings, pipelines and draw resources until
 /// pass completion. The closure borrows the open pass only during encoding.
 pub(super) unsafe fn encode(

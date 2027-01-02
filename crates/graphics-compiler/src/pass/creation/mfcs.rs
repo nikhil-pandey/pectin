@@ -32,6 +32,11 @@ impl Descriptor {
         };
     }
 
+    pub(crate) fn layers(&mut self, count: u32, stride: u32) {
+        self.layers = count;
+        self.color[0].layer_stride = stride;
+    }
+
     pub(crate) fn clear_color(&mut self, slot: usize, clear: [f64; 4]) {
         self.color[slot].clear = clear;
     }

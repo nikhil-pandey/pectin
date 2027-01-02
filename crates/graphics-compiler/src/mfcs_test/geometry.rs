@@ -8,6 +8,7 @@ use core::ffi::CStr;
 
 mod barrier;
 mod depth;
+mod layers;
 mod vertex;
 
 #[derive(Default)]
@@ -119,42 +120,33 @@ fn rgba_difference(
     bad
 }
 
+fn channels(format: u32, pixel: &[u8]) -> [f32; 4] {
+    match format {
+        80 => [2, 1, 0, 3].map(|i| f32::from(pixel[i]) / 255.),
+        115 => core::array::from_fn(|i| {
+            let bytes = pixel.as_chunks::<2>().0[i];
+            pectin_graphics_layout::image::decode_half(u16::from_le_bytes(bytes))
+        }),
+        125 => core::array::from_fn(|i| f32::from_ne_bytes(pixel.as_chunks::<4>().0[i])),
+        _ => core::array::from_fn(|i| f32::from(pixel[i]) / 255.),
+    }
+}
+
+fn tolerance(format: u32, reference: f64) -> f64 {
+    match format {
+        125 => 2e-4 + 1e-5 * reference.abs(),
+        115 => 2e-3 * (1. + reference.abs()),
+        _ => 1.01 / 255.,
+    }
+}
+
 pub(super) fn run(run: &mut Run, directory: &CStr) {
-    depth::run(
-        run,
-        Section {
-            directory,
-            folder: "dep",
-        },
-    );
-    vertex::strides(
-        run,
-        Section {
-            directory,
-            folder: "vst",
-        },
-    );
-    vertex::points(
-        run,
-        Section {
-            directory,
-            folder: "pa",
-        },
-        "private arrays",
-    );
-    vertex::points(
-        run,
-        Section {
-            directory,
-            folder: "fm",
-        },
-        "fast math infinities and NaNs",
-    );
-    barrier::run(
-        run,
-        Section {
-            directory,
-            folder: "bar",
-        },
-    );
+    let section = |folder| Section { directory, folder };
+    layers::run(run, section("lay"), true);
+    layers::run(run, section("pt"), false);
+    depth::run(run, section("dep"));
+    vertex::strides(run, section("vst"));
+    vertex::points(run, section("pa"), "private arrays");
+    vertex::points(run, section("fm"), "fast math infinities and NaNs");
+    barrier::run(run, section("bar"));
 }
