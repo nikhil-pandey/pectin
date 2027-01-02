@@ -17,7 +17,7 @@ use pectin_graphics_v3d::compositor::JobStorage;
 pub(super) struct Record {
     pub output: Output,
     pub writes_memory: bool,
-    pub ticket: *mut c_void,
+    pub ticket: *const super::pending::tickets::Ticket,
     pub submitted: RenderCommands,
     pub receipt: u64,
     pub share: *const c_void,

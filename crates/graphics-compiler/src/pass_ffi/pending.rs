@@ -1,14 +1,21 @@
 //! The compiler lock covers all reads of the pending queue. A wait scans
-//! the original queue before removing any jobs. Native code owns the
-//! atomic receipts and tickets, storage and device operations.
+//! the original queue before removing any jobs. The compositor can publish
+//! a shared receipt while the compiler is holding its own lock.
 
-use super::binding_plan;
+pub(crate) mod tickets;
+
+use super::{binding_plan, record::Record};
+use crate::compiler_ffi::startup;
 use crate::pass::targets::Color;
 use crate::resources::{self, Access, Binding, Job, Store, retirement};
 use crate::shadow_ffi::storage::{Cache, PassOps};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
+use core::sync::atomic::{
+    AtomicU32, AtomicU64,
+    Ordering::{Acquire, SeqCst},
+};
 use pectin_graphics_layout::{image::RASTER, transfer::Buffer};
 use pectin_graphics_v3d::compiler::RenderQueue;
 
@@ -24,12 +31,6 @@ struct Targets {
     colors: *const [Color; 8],
     count: u32,
     sid: u32,
-}
-
-#[repr(C)]
-struct Submission {
-    commands: *const c_void,
-    post: bool,
 }
 
 #[cfg(not(native_mip_cache))]
@@ -85,28 +86,42 @@ const _: () = {
 };
 
 /// # Safety
-/// The recording thread lends the output slot and a disjoint first BO slot.
-/// For a nonzero color count that slot holds a null or writable pass BO.
-/// A production sink is an immutable process-lifetime descriptor.
-// SAFETY: Unique output registration entry in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_track_output(
-    slot: &mut MaybeUninit<Output>,
-    output: Output,
-    colors: u32,
-    first: *const *mut Buffer,
-) {
-    let output = slot.write(output);
-    if colors != 0 {
-        // SAFETY: The first attachment retains its BO, if bound. Only
-        // the recording thread accesses its surface ID during this call.
-        unsafe {
-            let target = first.read();
-            if !target.is_null() && (*target).handle == output.handle {
-                (*target).surface_id = output.sid;
+/// The recording thread owns the pass and any bound first BO. The damage
+/// descriptor and its table must stay live through the last queued render.
+pub(super) unsafe fn track_output(pass: *mut c_void, output: Output) {
+    let pass = pass.cast::<Record>();
+    // SAFETY: The caller owns the output slot and attached BO exclusively.
+    unsafe {
+        (*pass).output = output;
+        if (*pass).nrt != 0 {
+            let target = (*pass).rts[0].surf.bo;
+            if !target.is_null() && (*target).handle == (*pass).output.handle {
+                (*target).surface_id = (*pass).output.sid;
             }
         }
     }
+}
+
+// SAFETY: Metal passes the checked mfrp_output record by value.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_track_output(pass: *mut c_void, output: Output) {
+    // SAFETY: The encoder retains the target and damage sink.
+    unsafe { track_output(pass, output) };
+}
+
+/// # Safety
+/// The encoder exclusively owns this pass and retains the optional surface
+/// through submission to the compositor.
+pub(crate) unsafe fn share(pass: *mut c_void, surface: *const c_void) {
+    // SAFETY: A live recording owns the unsubmitted surface slot.
+    unsafe { (*pass.cast::<Record>()).share = surface };
+}
+
+// SAFETY: Metal lends the pass and optional surface declared in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pass_share(pass: *mut c_void, surface: *const c_void) {
+    // SAFETY: The encoder holds both pointers through registration.
+    unsafe { share(pass, surface) };
 }
 
 impl Output {
@@ -175,18 +190,15 @@ impl Damage {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    count: unsafe extern "C" fn() -> u32,
+    count: &'static AtomicU32,
     server: unsafe extern "C" fn() -> bool,
-    at: unsafe extern "C" fn(u32) -> *mut c_void,
-    output: unsafe extern "C" fn(u32) -> u32,
+    slots: *mut [*mut Record; 15],
     chunk: unsafe extern "C" fn(*mut c_void, *const c_void, bool) -> Chunk,
-    perform: unsafe extern "C" fn(*mut c_void, retirement::Step, u64) -> u64,
     pub(super) storage: &'static PassOps,
     queue: &'static RenderQueue,
     targets: unsafe extern "C" fn(*mut c_void) -> Targets,
     damage: unsafe extern "C" fn(*mut c_void) -> Damage,
-    outstanding: unsafe extern "C" fn(*const c_void) -> bool,
-    submission: unsafe extern "C" fn(*mut c_void) -> Submission,
+    diagnostics: bool,
 }
 
 const _: () = {
@@ -198,15 +210,12 @@ const _: () = {
     assert!(size_of::<Targets>() == 16 && align_of::<Targets>() == 8);
     assert!(offset_of!(Targets, colors) == 0 && offset_of!(Targets, count) == 8);
     assert!(offset_of!(Targets, sid) == 12);
-    assert!(size_of::<Submission>() == 16 && align_of::<Submission>() == 8);
-    assert!(offset_of!(Submission, commands) == 0 && offset_of!(Submission, post) == 8);
-    assert!(size_of::<Ops>() == 96 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 72 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, count) == 0 && offset_of!(Ops, server) == 8);
-    assert!(offset_of!(Ops, at) == 16 && offset_of!(Ops, output) == 24);
-    assert!(offset_of!(Ops, chunk) == 32 && offset_of!(Ops, perform) == 40);
-    assert!(offset_of!(Ops, storage) == 48 && offset_of!(Ops, queue) == 56);
-    assert!(offset_of!(Ops, targets) == 64 && offset_of!(Ops, damage) == 72);
-    assert!(offset_of!(Ops, outstanding) == 80 && offset_of!(Ops, submission) == 88);
+    assert!(offset_of!(Ops, slots) == 16 && offset_of!(Ops, chunk) == 24);
+    assert!(offset_of!(Ops, storage) == 32 && offset_of!(Ops, queue) == 40);
+    assert!(offset_of!(Ops, targets) == 48 && offset_of!(Ops, damage) == 56);
+    assert!(offset_of!(Ops, diagnostics) == 64);
 };
 
 #[derive(Clone, Copy)]
@@ -241,9 +250,40 @@ impl<'a> Pending<'a> {
         unsafe { self.0.storage.cache() }
     }
 
-    pub(super) fn count(self) -> u32 {
-        // SAFETY: The lock serializes all queue updates.
-        unsafe { (self.0.count)() }
+    pub(crate) fn count(self) -> u32 {
+        self.0.count.load(SeqCst)
+    }
+
+    pub(super) fn diagnostics(self) -> bool {
+        self.0.diagnostics
+    }
+
+    /// # Safety
+    /// Supply an index within the active prefix and finish using the
+    /// returned pointer before a wait can retire it.
+    unsafe fn at(self, index: u32) -> *mut Record {
+        // SAFETY: The compiler lock keeps the selected slot live.
+        unsafe { (*self.0.slots)[index as usize] }
+    }
+
+    /// # Safety
+    /// Hold the queue and scan the current prefix before any storage
+    /// wait. The compositor publishes its receipt independently.
+    pub(crate) unsafe fn reader(
+        self,
+        index: u32,
+    ) -> ((*mut c_void, *const crate::shadow_ffi::Render), u32) {
+        // SAFETY: A pending pass retains its shadows until retirement.
+        // Only an unpublished reader needs its active prefix inspected.
+        unsafe {
+            let pass = self.at(index);
+            let count = if receipt(pass) == 0 {
+                (*pass).nshadow
+            } else {
+                0
+            };
+            ((pass.cast(), (&raw const (*pass).shadow).cast()), count)
+        }
     }
 
     pub(crate) fn queue(self) -> &'a RenderQueue {
@@ -266,18 +306,26 @@ impl<'a> Pending<'a> {
         step: retirement::Step,
         value: u64,
     ) -> u64 {
-        if matches!(step, retirement::Step::SubmitShared) {
-            self.submit_shared();
-            return 0;
+        let pass = context.cast::<Record>();
+        // SAFETY: Retirement holds the compiler lock with a live pass,
+        // client and ticket. Only the front pass is removed or marked.
+        unsafe {
+            match step {
+                retirement::Step::LoadReceipt => return receipt(pass),
+                retirement::Step::SubmitShared => self.submit_shared(),
+                retirement::Step::ClearFault => self.queue().clear_fault(),
+                retirement::Step::ReadFault => return self.queue().last_fault().into(),
+                retirement::Step::FailTicket => (*(*pass).ticket).fail(value as u32),
+                retirement::Step::Dequeue => self.dequeue(pass),
+                _ => unreachable!("handled by the retiring pass"),
+            }
         }
-        // SAFETY: The queue owns the pass and its atomic receipt until
-        // dequeue. Shared jobs use the compositor directly above.
-        unsafe { (self.0.perform)(context, step, value) }
+        0
     }
 
     fn conflicts(self, index: u32, access: Access) -> bool {
         // SAFETY: All scans finish before the first retirement.
-        let pass = unsafe { (self.0.at)(index) };
+        let pass = unsafe { self.at(index).cast() };
         let mut previous = ptr::null();
         loop {
             // SAFETY: The queued pass retains each chunk until release.
@@ -299,7 +347,7 @@ impl<'a> Pending<'a> {
         access.wait(
             self.count(),
             // SAFETY: All read-only queries precede retirement.
-            |index| unsafe { (self.0.output)(index) },
+            |index| unsafe { (*self.at(index)).output.sid },
             |index, access| self.conflicts(index, access),
             || self.retire(),
         );
@@ -333,7 +381,8 @@ impl<'a> Pending<'a> {
     // controller removes the oldest pass before releasing its storage.
     fn retire(self) {
         // SAFETY: Only this retirement can remove the front entry.
-        let context = unsafe { (self.0.at)(0) };
+        let record = unsafe { self.at(0) };
+        let context = record.cast();
         let pass = Pass {
             pending: self,
             context,
@@ -344,9 +393,12 @@ impl<'a> Pending<'a> {
                 // SAFETY: The acquired receipt belongs to the locked front
                 // pass. Its descriptor and buffers survive post-sync.
                 unsafe {
-                    let submission = (self.0.submission)(context);
                     self.queue()
-                        .finish(submission.commands, value, submission.post)
+                        .finish(
+                            (&raw const (*record).submitted).cast(),
+                            value,
+                            (*record).post_sync,
+                        )
                         .into()
                 }
             }
@@ -458,40 +510,11 @@ impl Pass<'_> {
         }
     }
 }
-/// # Safety
-/// Enter with the compiler lock and the queue described by Pending::locked.
-/// A non-null ticket remains live until all of its jobs finish.
-// SAFETY: Sole production drain entry in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pending_drain(ops: &Ops, ticket: *const c_void) {
-    // SAFETY: The caller retains the queue under the compiler lock.
-    let pending = unsafe { Pending::locked(ops) };
-    while pending.count() != 0 {
-        // SAFETY: Read the live ticket only while the queue has jobs.
-        if !ticket.is_null() && !unsafe { (ops.outstanding)(ticket) } {
-            break;
-        }
-        pending.retire();
-    }
-}
 
 /// # Safety
-/// Enter with the compiler lock and the queue described by Pending::locked.
-// SAFETY: Sole production storage wait entry in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pending_wait(ops: &Ops, access: Access) {
-    // SAFETY: The caller retains the queue and all wrapper chunks.
-    unsafe { Pending::locked(ops) }.wait(access);
-}
-
-/// # Safety
-/// Enter with the compiler lock and the queue described by Pending::locked.
-// SAFETY: Sole production idle query in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pending_idle(ops: &Ops, handle: u32) -> bool {
-    // SAFETY: No removals or wrapper mutations occur during this scan.
-    let pending = unsafe { Pending::locked(ops) };
-    Access::idle(handle, pending.count(), |index, access| {
-        pending.conflicts(index, access)
-    })
+/// The pass stays in the locked queue with its eight-byte-aligned receipt
+/// slot. All accesses to a shared receipt are atomic after publication.
+unsafe fn receipt(pass: *mut Record) -> u64 {
+    // SAFETY: The compositor publishes this same slot with release ordering.
+    unsafe { AtomicU64::from_ptr(&raw mut (*pass).receipt).load(Acquire) }
 }

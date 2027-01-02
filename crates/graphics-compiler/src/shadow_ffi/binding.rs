@@ -2,7 +2,7 @@
 //! The owner retains the cache pin or the uncached allocation, never both.
 
 use super::storage::{Cache, Hold};
-use super::{CopyOps, transfer};
+use super::transfer;
 use crate::pass::Texture;
 use crate::pass_ffi::pending::Pending;
 use crate::resources::{Access, retirement};
@@ -323,8 +323,7 @@ impl Shadows {
     /// may unwind, reenter, retain a temporary or retire this recording.
     pub(crate) unsafe fn copy(
         self,
-        pass: *mut c_void,
-        ops: &CopyOps,
+        ticket: bool,
         pending: Pending<'_>,
         error: *mut c_char,
         capacity: usize,
@@ -344,16 +343,15 @@ impl Shadows {
             // SAFETY: Sample the live queue for this copy, after any waits
             // performed for earlier slots. Both BOs belong to this pass.
             let (state, entry) = unsafe {
-                let status = (ops.status)(pass);
                 let src = (*slot).source.bo;
                 let dst = (*slot).destination.bo;
                 (
                     CopyState {
                         destination: (*dst).handle,
-                        pending: status.pending,
+                        pending: pending.count(),
                         levels: (*slot).levels,
-                        ticket: status.ticket,
-                        queued_compute: status.queued_compute,
+                        ticket,
+                        queued_compute: pending.queue().queued_compute(),
                         destination_clean: (*dst).no_sync,
                         source_clean: (*src).no_sync,
                     },
@@ -361,25 +359,13 @@ impl Shadows {
                 )
             };
             let remaining = state.execute(
-                |index| {
-                    // SAFETY: The locked queue retains this reader until
-                    // the later storage wait. Acquire its receipt first.
-                    let reader = unsafe { (ops.reader)(index) };
-                    let views = if reader.receipt == 0 {
-                        // SAFETY: An unpublished job still owns its views.
-                        unsafe { reader.views.read() }
-                    } else {
-                        0
-                    };
-                    (reader, views)
-                },
-                // SAFETY: The unpublished reader retains its initialized
-                // destination prefix for the duration of this scan.
-                |reader, view| unsafe {
-                    (*(*reader.slots.add(view as usize)).destination.bo).handle
-                },
+                // SAFETY: The locked queue retains every reader until
+                // the storage wait. Inspect only unpublished readers.
+                |index| unsafe { pending.reader(index) },
+                // SAFETY: The active prefix retains initialized destinations.
+                |(_, slots), view| unsafe { (*(*slots.add(view as usize)).destination.bo).handle },
                 // SAFETY: Acquisition and submission retain the live reader.
-                |reader, step, value| unsafe { pending.retire_step(reader.pass, step, value) },
+                |(pass, _), step, value| unsafe { pending.retire_step(pass, step, value) },
                 || {
                     // SAFETY: Copy the source identity before retiring any
                     // conflicting job. Never borrow an earlier pass across it.

@@ -30,6 +30,7 @@ fn xr_scale(value: f64) -> f64 {
 /// The native owner of a pending pass retains the same mf_submit_cl layout.
 #[cfg(not(test))]
 #[repr(transparent)]
+#[derive(Clone, Copy)]
 pub struct RenderCommands(pub(crate) SubmitCl);
 
 #[cfg(not(test))]

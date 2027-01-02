@@ -7,10 +7,16 @@ use super::{
     Buffer, Descriptor, File, Fixture, Pass, Read, begin_pass, create_buffer, diagnostic, end_pass,
     mfrp_pipeline_create,
 };
-use crate::pass_ffi::{FixtureInput, fixture_complete, fixture_draw};
+use crate::pass_ffi::{
+    FixtureInput, fixture_complete, fixture_draw,
+    pending::{
+        self,
+        tickets::{self, Ticket},
+    },
+};
 use crate::shadow_ffi::Shadows;
-use core::ffi::{CStr, c_char, c_int, c_void};
-use core::ptr::{self, NonNull};
+use core::ffi::{CStr, c_char, c_void};
+use core::ptr::NonNull;
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use pectin_graphics_compositor::compiler::{
     self,
@@ -21,13 +27,6 @@ use pectin_graphics_v3d::compiler::shared as queue;
 type Ptr = *mut c_void;
 const W: u32 = 1280;
 const H: u32 = 720;
-
-#[repr(C)]
-struct Ticket {
-    outstanding: AtomicU32,
-    failed: AtomicU32,
-    fault: AtomicU32,
-}
 
 static TICKET: Ticket = Ticket {
     outstanding: AtomicU32::new(0),
@@ -52,11 +51,6 @@ const _: () = {
 unsafe extern "C" {
     fn setprogname(name: *const c_char);
     fn pectin_shared_fields(pass: Ptr) -> Fields;
-    fn pectin_shared_count() -> u32;
-    fn mfrp_pass_share(pass: Ptr, surface: *const c_void);
-    fn mfrp_enqueue(pass: Ptr, ticket: *mut Ticket);
-    fn mfrp_finish(ticket: *mut Ticket) -> c_int;
-    fn mfrp_wait_resource(handle: u32);
 }
 
 pub(super) fn open() -> Option<Fixture> {
@@ -73,23 +67,16 @@ pub(super) fn open() -> Option<Fixture> {
     Some(fixture)
 }
 
-fn ticket() -> *mut Ticket {
-    ptr::from_ref(&TICKET).cast_mut()
-}
-
 fn pending() -> u32 {
-    // SAFETY: A single atomic load from the process-global queue.
-    unsafe { pectin_shared_count() }
+    tickets::count()
 }
 
 fn finish() -> bool {
-    // SAFETY: The ticket stays live through the locked drain.
-    unsafe { mfrp_finish(ticket()) != 0 }
+    tickets::finish(&TICKET)
 }
 
 fn wait_resource(image: &Image) {
-    // SAFETY: The backing allocation lives until process exit.
-    unsafe { mfrp_wait_resource(image.handle()) };
+    tickets::wait_resource(image.handle());
 }
 
 fn submit_before(dst: &Image, read: &Image) {
@@ -173,9 +160,9 @@ impl Work<'_> {
         // array and compiled clip pipeline remain valid across all submissions.
         let drawn = unsafe {
             if mode == Mode::Share {
-                mfrp_pass_share(pass, target.surface());
+                pending::share(pass, target.surface());
             }
-            mfrp_enqueue(pass, ticket());
+            tickets::enqueue(pass, &TICKET);
             fixture_draw(
                 pass,
                 self.pipeline.as_ptr(),

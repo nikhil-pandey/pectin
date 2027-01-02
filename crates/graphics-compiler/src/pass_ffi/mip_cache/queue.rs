@@ -1,22 +1,19 @@
 //! Real render submission and retirement. Only the six IOKit queue
 //! operations are scripted, using the compiler's actual in-flight count.
 use super::{Fixture, Pass, Ptr, RGBA8_UNORM, Surface, Texture, mip, pending::Output};
-use crate::pass_ffi::Buffer;
+use crate::pass_ffi::{
+    Buffer,
+    pending::{
+        self,
+        tickets::{self, Ticket},
+    },
+};
 use crate::resources::{Access, Client};
 use core::cell::Cell;
-use core::ffi::c_int;
 use core::ptr;
-use core::sync::atomic::{AtomicU32, Ordering::SeqCst};
+use core::sync::atomic::Ordering::SeqCst;
 use pectin_graphics_layout::image::format::BGRA8_UNORM;
 use pectin_graphics_layout::transfer::{Buffer as Bo, raster_surface};
-
-#[repr(C)]
-#[derive(Default)]
-struct Ticket {
-    outstanding: AtomicU32,
-    failed: AtomicU32,
-    fault: AtomicU32,
-}
 
 #[repr(C)]
 struct Bounds([i32; 4]);
@@ -26,17 +23,9 @@ const _: () = {
     assert!(size_of::<Bounds>() == 16 && align_of::<Bounds>() == 4);
 };
 
-// SAFETY: mfcs.h owns these entry points. Each ticket has the native
-// three-word layout and its fields support atomic updates through retirement.
+// SAFETY: The fixture adapter installs a checked surface and store region.
 unsafe extern "C" {
     fn pectin_mip_target(pass: Ptr, surface: Surface, bounds: Bounds);
-    fn mfrp_track_output(pass: Ptr, output: Output);
-    fn mfrp_enqueue(pass: Ptr, ticket: &Ticket);
-    fn mfrp_finish(ticket: &Ticket) -> c_int;
-    safe fn mfrp_wait_resource(handle: u32);
-    safe fn mfrp_wait_writes(handle: u32, va: u32);
-    safe fn mfrp_wait_surface(handle: u32, sid: u32);
-    safe fn mfrp_desktop_barrier();
 }
 
 impl Ticket {
@@ -45,9 +34,7 @@ impl Ticket {
     }
 
     fn finish(&self) -> bool {
-        // SAFETY: All retained passes for this ticket have been published.
-        // It remains stationary until the synchronous drain returns.
-        unsafe { mfrp_finish(self) != 0 }
+        tickets::finish(self)
     }
 }
 
@@ -103,8 +90,8 @@ impl Pass {
         // is static and the calling scope retains its ticket through finish.
         unsafe {
             pectin_mip_target(pass.raw, surface, Bounds([3, 4, 31, 17]));
-            mfrp_track_output(pass.raw, Output::scripted(sid, handle));
-            mfrp_enqueue(pass.raw, ticket);
+            pending::track_output(pass.raw, Output::scripted(sid, handle));
+            tickets::enqueue(pass.raw, ticket);
         }
         pass
     }
@@ -146,7 +133,7 @@ impl Fixture<'_> {
         // SAFETY: Publish exactly one initialized pass into the next free
         // slot. Its allocation and ticket survive until the matching wait.
         unsafe {
-            mfrp_enqueue(pass.raw, ticket);
+            tickets::enqueue(pass.raw, ticket);
             ticket.outstanding.fetch_add(1, SeqCst);
             *pass.receipt = receipt;
             *self.globals.waiting.add(index as usize) = pass.raw;
@@ -163,9 +150,9 @@ impl Fixture<'_> {
             pass.wrap(Client::new(10 + n, 0, 256, false, false, false));
             self.publish(&pass, &tickets[usize::from(n == 2)], u64::from(n + 1));
         }
-        mfrp_wait_resource(99);
+        tickets::wait_resource(99);
         assert_eq!((mip::state().completed, self.count()), (0, 3));
-        mfrp_wait_resource(11);
+        tickets::wait_resource(11);
         assert_eq!(
             (mip::state().completed, self.count(), self.pending_renders()),
             (2, 1, 1)
@@ -242,7 +229,7 @@ impl Fixture<'_> {
         wait(4096, true); // the first match cannot hide a later alias
         assert_eq!(self.count(), 0);
         self.reader(&ticket, true);
-        mfrp_wait_resource(22); // CPU access stays exclusive
+        tickets::wait_resource(22); // CPU access stays exclusive
         assert!(ticket.finish());
         assert_eq!(
             (ticket.count(), self.count(), self.pending_renders()),
@@ -293,10 +280,10 @@ impl Fixture<'_> {
         assert_eq!(state.waited_handle, 40);
         Pass::desktop(&ticket, 41, 3).submit();
         assert_eq!((marks(2), ticket.count()), (2, 3));
-        mfrp_wait_resource(32);
+        tickets::wait_resource(32);
         assert_eq!((marks(2), ticket.count()), (4, 1));
         mip::update(|s| s.failed_receipt = s.completed + 1);
-        mfrp_desktop_barrier();
+        tickets::desktop_barrier();
         assert_eq!((marks(3), MARKS.get().invalid), (2, 1));
         assert!(!ticket.finish());
         assert_eq!(
@@ -333,7 +320,7 @@ impl Fixture<'_> {
             }
             assert_eq!(mip::state().checked_copies, before.checked_copies);
             mip::update(|s| s.copy_fails = fail);
-            mfrp_desktop_barrier();
+            tickets::desktop_barrier();
             assert_eq!(mip::state().checked_copies, before.checked_copies + levels);
             assert_eq!(ticket.finish(), !fail);
         }
@@ -391,7 +378,7 @@ impl Fixture<'_> {
             let binning = matches!(usage, VertexBuffer | VertexTexture);
             assert_eq!(ticket.count(), if waits { 1 } else { 2 });
             assert_eq!(mip::state().waited_writers - before, u32::from(binning));
-            mfrp_desktop_barrier();
+            tickets::desktop_barrier();
             assert!(ticket.finish());
             assert_eq!(ticket.count(), 0);
         }
@@ -411,11 +398,11 @@ impl Fixture<'_> {
             first.buffer(&vertices, !writes);
             second.buffer(&vertices, true);
             first.submit();
-            mfrp_wait_writes(60, 60 * 16384);
+            tickets::wait_writes(60, 60 * 16384);
             assert_eq!(ticket.count(), u32::from(!writes));
             second.submit();
             assert_eq!(ticket.count(), 2 - u32::from(writes));
-            mfrp_desktop_barrier();
+            tickets::desktop_barrier();
             assert!(ticket.finish());
         }
 
@@ -437,9 +424,9 @@ impl Fixture<'_> {
             let ticket = Ticket::default();
             Pass::desktop(&ticket, 50, 5).submit();
             assert_eq!(ticket.count(), 1);
-            mfrp_wait_surface(99, if same { 5 } else { 6 });
+            tickets::wait_surface(99, if same { 5 } else { 6 });
             assert_eq!(ticket.count(), u32::from(!same));
-            mfrp_desktop_barrier();
+            tickets::desktop_barrier();
             assert!(ticket.finish());
         }
 

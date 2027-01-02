@@ -20,7 +20,6 @@ struct mf_device;
 struct mf_compute_pipeline;
 struct nir_shader;
 struct pectin_pending_ops;
-struct pectin_access;
 
 /* The adapter owns this immutable table. Rust attaches the caller's user
  * client or installs a fixture backend under the same compiler lock. */

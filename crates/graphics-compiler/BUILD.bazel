@@ -53,6 +53,7 @@ COMPILER_SRCS = [
     "src/pass_ffi/draw/state.rs",
     "src/pass_ffi/finish.rs",
     "src/pass_ffi/pending.rs",
+    "src/pass_ffi/pending/tickets.rs",
     "src/pass_ffi/record.rs",
     "src/pass_ffi/start.rs",
     "src/pass_ffi/window.rs",

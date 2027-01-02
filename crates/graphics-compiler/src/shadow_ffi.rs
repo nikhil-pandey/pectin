@@ -11,8 +11,7 @@ pub(crate) mod storage;
 mod transfer;
 
 use crate::shadow::JobView;
-use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::MaybeUninit;
 
 pub(crate) type Views = [MaybeUninit<JobView>; 32];
 
@@ -32,36 +31,3 @@ pub(crate) fn fixture_views(prefix: &[JobView], check: impl FnOnce(&[JobView])) 
     // a partially populated table of job copies or texture units.
     check(unsafe { active(&slots, prefix.len() as u32) });
 }
-
-#[repr(C)]
-struct Status {
-    pending: u32,
-    ticket: bool,
-    queued_compute: bool,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy)]
-struct Reader {
-    pass: *mut c_void,
-    receipt: u64,
-    views: *const u32,
-    slots: *const binding::Render,
-}
-
-#[repr(C)]
-pub(crate) struct CopyOps {
-    status: unsafe extern "C" fn(*mut c_void) -> Status,
-    reader: unsafe extern "C" fn(u32) -> Reader,
-}
-
-const _: () = {
-    assert!(size_of::<Status>() == 8 && align_of::<Status>() == 4);
-    assert!(offset_of!(Status, pending) == 0 && offset_of!(Status, ticket) == 4);
-    assert!(offset_of!(Status, queued_compute) == 5);
-    assert!(size_of::<Reader>() == 32 && align_of::<Reader>() == 8);
-    assert!(offset_of!(Reader, pass) == 0 && offset_of!(Reader, receipt) == 8);
-    assert!(offset_of!(Reader, views) == 16 && offset_of!(Reader, slots) == 24);
-    assert!(size_of::<CopyOps>() == 16 && align_of::<CopyOps>() == 8);
-    assert!(offset_of!(CopyOps, status) == 0 && offset_of!(CopyOps, reader) == 8);
-};

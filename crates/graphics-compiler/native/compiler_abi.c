@@ -79,9 +79,6 @@ static struct mf_iokit g_kio;
 /* Read errors and timings from the active IOKit backend, which may be supplied by the caller. */
 static struct mf_iokit *g_kio_used;
 static const struct pectin_pending_ops rp_pending_ops;
-static void rp_drain_locked(void);
-static void rp_wait_handle_locked(uint32_t handle);
-static void rp_wait_access_locked(uint32_t handle, uint32_t va, bool shared_read);
 static struct mf_device g_dev;
 static const struct pectin_render_queue rp_queue = { .device = &g_dev, .client = &g_kio_used };
 static bool g_inited, g_ok;
@@ -3295,64 +3292,8 @@ rp_damage(void *data)
    };
 }
 
-void
-mfrp_pass_share(struct mfrp_pass *ps, const void *surface)
-{
-   ps->share = surface;
-}
-
-/* Keep the atomic accesses next to their native owners. The compositor
- * can publish a shared receipt while another thread holds g_lock. */
-static uint64_t
-rp_retire_step(void *context, uint8_t step, uint64_t value)
-{
-   _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
-                  "Rust render retirement status");
-   struct mfrp_pass *ps = context;
-   switch (step) {
-   case RP_RETIRE_CLEAR_FAULT:
-      __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
-      break;
-   case RP_RETIRE_RECEIPT: return __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
-   case RP_RETIRE_READ_FAULT: return __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
-   case RP_RETIRE_FAIL: {
-      uint32_t none = PECTIN_FAULT_NONE;
-      __atomic_compare_exchange_n(&ps->ticket->fault, &none, (uint32_t)value, false,
-                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED);
-      __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
-      break;
-   }
-   case RP_RETIRE_DEQUEUE:
-      --in_flight_count;
-      memmove(in_flight, in_flight + 1, in_flight_count * sizeof(in_flight[0]));
-      __atomic_sub_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
-      __atomic_sub_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
-      break;
-   default: abort();
-   }
-   return 0;
-}
-
-static void
-rp_drain_locked(void)
-{
-   pectin_pending_drain(&rp_pending_ops, NULL);
-}
-
-void
-mfrp_desktop_barrier(void)
-{
-   if (!in_flight_count) return;
-   pthread_mutex_lock(&g_lock);
-   rp_drain_locked();
-   pthread_mutex_unlock(&g_lock);
-}
-
-static uint32_t
-rp_pending_output(uint32_t index)
-{
-   return in_flight[index]->output.sid;
-}
+_Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_FAULT_OTHER == 4,
+               "Rust render retirement status");
 
 static struct pectin_chunk
 rp_next_chunk(void *data, const void *previous, bool waits)
@@ -3366,18 +3307,6 @@ rp_next_chunk(void *data, const void *previous, bool waits)
    return (struct pectin_chunk){c, c->bo, c->used};
 }
 
-static uint32_t
-rp_pending_count(void)
-{
-   return in_flight_count;
-}
-
-static void *
-rp_pending_at(uint32_t index)
-{
-   return in_flight[index];
-}
-
 static struct pectin_cache_targets
 rp_cache_targets(void *pass)
 {
@@ -3385,102 +3314,17 @@ rp_cache_targets(void *pass)
    return (struct pectin_cache_targets){&ps->rts, ps->nrt, ps->output.sid};
 }
 
-static bool
-rp_outstanding(const void *data)
-{
-   const struct mfrp_ticket *ticket = data;
-   return __atomic_load_n(&ticket->outstanding, __ATOMIC_RELAXED) != 0;
-}
-
-static struct pectin_submission
-rp_submission(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_submission){&ps->submitted, ps->post_sync};
-}
-
 static const struct pectin_pending_ops rp_pending_ops = {
-   .count = rp_pending_count, .server = rp_window_server, .at = rp_pending_at, .output = rp_pending_output,
-   .chunk = rp_next_chunk, .perform = rp_retire_step, .storage = &rp_storage_ops,
-   .queue = &rp_queue, .targets = rp_cache_targets,
-   .submission = rp_submission,
-   .damage = rp_damage, .outstanding = rp_outstanding,
+   .count = &in_flight_count, .server = rp_window_server, .slots = &in_flight,
+   .chunk = rp_next_chunk, .storage = &rp_storage_ops,
+   .queue = &rp_queue, .targets = rp_cache_targets, .damage = rp_damage,
+#if PECTIN_GRAPHICS_DIAGNOSTICS
+   .diagnostics = true,
+#endif
 };
-
-static void
-rp_wait_storage_locked(struct pectin_access access)
-{
-   pectin_pending_wait(&rp_pending_ops, access);
-}
-
-static void
-rp_wait_access_locked(uint32_t handle, uint32_t va, bool shared_read)
-{
-   rp_wait_storage_locked((struct pectin_access){handle, va, 0, shared_read});
-}
-
-static void
-rp_wait_handle_locked(uint32_t handle)
-{
-   rp_wait_access_locked(handle, 0, false);
-}
-
-void
-mfrp_wait_resource(uint32_t handle)
-{
-   if (!handle || !in_flight_count) return;
-   pthread_mutex_lock(&g_lock);
-   rp_wait_handle_locked(handle);
-   pthread_mutex_unlock(&g_lock);
-}
-
-int
-mfrp_resource_idle(uint32_t handle)
-{
-   if (!handle || !in_flight_count) return true;
-   pthread_mutex_lock(&g_lock);
-   const bool idle = pectin_pending_idle(&rp_pending_ops, handle);
-   pthread_mutex_unlock(&g_lock);
-   return idle;
-}
-
-void
-mfrp_wait_surface(uint32_t handle, uint32_t sid)
-{
-   if (!in_flight_count) return;
-   pthread_mutex_lock(&g_lock);
-   rp_wait_storage_locked((struct pectin_access){.handle = handle, .surface_id = sid});
-   pthread_mutex_unlock(&g_lock);
-}
-
-void
-mfrp_wait_writes(uint32_t handle, uint32_t va)
-{
-   if (!handle || !in_flight_count) return;
-   pthread_mutex_lock(&g_lock);
-   rp_wait_access_locked(handle, va, true);
-   pthread_mutex_unlock(&g_lock);
-}
-
-void
-mfrp_enqueue(struct mfrp_pass *pass, struct mfrp_ticket *ticket)
-{
-   pass->ticket = ticket;
-}
 
 _Static_assert(PECTIN_FAULT_TIMEOUT == 1 && PECTIN_FAULT_PAGE == 2 && PECTIN_FAULT_MEMORY == 3,
                "Rust mfrp_metal_error fault values");
-
-int
-mfrp_finish(struct mfrp_ticket *ticket)
-{
-   if (__atomic_load_n(&ticket->outstanding, __ATOMIC_ACQUIRE)) {
-      pthread_mutex_lock(&g_lock);
-      pectin_pending_drain(&rp_pending_ops, ticket);
-      pthread_mutex_unlock(&g_lock);
-   }
-   return !__atomic_load_n(&ticket->failed, __ATOMIC_ACQUIRE);
-}
 
 void
 mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,
@@ -3494,60 +3338,6 @@ mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t 
       v3d_load_tiled_image(rows, pitch, image, s.stride, tiling, 1, padded, &box);
    else
       v3d_store_tiled_image(image, s.stride, rows, pitch, tiling, 1, padded, &box);
-}
-
-static struct pectin_copy_status
-rp_copy_status(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   return (struct pectin_copy_status){
-      .pending = in_flight_count, .ticket = ps->ticket != NULL,
-      .queued_compute = g_kio_used && g_kio_used->queued_compute,
-   };
-}
-
-static struct pectin_copy_reader
-rp_copy_reader(uint32_t index)
-{
-   struct mfrp_pass *prior = in_flight[index];
-   const uint64_t receipt = __atomic_load_n(&prior->receipt, __ATOMIC_ACQUIRE);
-   return (struct pectin_copy_reader){prior, receipt, &prior->nshadow, prior->shadow};
-}
-
-void
-mfrp_track_output(struct mfrp_pass *ps, struct mfrp_output output)
-{
-   pectin_track_output(&ps->output, output, ps->nrt, &ps->rts[0].surf.bo);
-}
-
-static void
-rp_in_flight(struct mfrp_pass *ps)
-{
-   __atomic_add_fetch(&ps->ticket->outstanding, 1u, __ATOMIC_RELEASE);
-   in_flight[in_flight_count] = ps;
-   ++in_flight_count;
-   __atomic_add_fetch(&g_kio_used->render_pending, 1u, __ATOMIC_RELAXED);
-}
-
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-static void
-rp_fail_ticket(void *data)
-{
-   const struct mfrp_pass *ps = data;
-   __atomic_store_n(&ps->ticket->failed, 1, __ATOMIC_RELEASE);
-}
-
-#endif
-
-static void
-rp_publish_submission(void *data, const struct mf_submit_cl *commands)
-{
-   struct mfrp_pass *ps = data;
-   ps->submitted = *commands;
-   rp_in_flight(ps);
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-   if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
-#endif
 }
 
 #ifdef PECTIN_DEPTH_STENCIL_TEST
@@ -4048,15 +3838,6 @@ mfrp_ws_bound_draws(struct mfrp_pass *ps, mfrp_ws_lookup lookup, void *ctx)
    (void)pectin_bound_draws(&bounds);
 }
 
-const struct pectin_completion_ops pectin_completion_ops = {
-   .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
-   .submit = rp_in_flight,
-   .publish = rp_publish_submission,
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-   .fail_ticket = rp_fail_ticket,
-#endif
-};
-
 #ifdef PECTIN_DEPTH_STENCIL_TEST
 /* Decode the independent Mesa 7.1 specification after the encoder finishes.
  * Keep generated packet names out of the rest of this translation unit. */
@@ -4101,11 +3882,6 @@ pectin_depth_unpack(const uint8_t *bytes, bool store)
 }
 #endif
 
-#if defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_SHARED_JOBS_TEST)
-_Static_assert(sizeof(struct mfrp_ticket) == 12 && offsetof(struct mfrp_ticket, failed) == 4 &&
-               offsetof(struct mfrp_ticket, fault) == 8, "render ticket");
-#endif
-
 #ifdef PECTIN_SHARED_JOBS_TEST
 struct pectin_shared_fields {
    struct pectin_pass_shadows shadows;
@@ -4119,12 +3895,6 @@ struct pectin_shared_fields
 pectin_shared_fields(struct mfrp_pass *ps)
 {
    return (struct pectin_shared_fields){rp_pass_shadows(ps), &ps->writes_memory, &ps->receipt};
-}
-
-uint32_t
-pectin_shared_count(void)
-{
-   return rp_pending_count();
 }
 #endif
 

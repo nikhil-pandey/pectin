@@ -15,7 +15,7 @@ pub(crate) struct State {
     pub(super) scratch: *mut *mut Buffer,
     initialized: *mut bool,
     pub(crate) ready: *mut bool,
-    pub(super) stream: *mut *mut c_void,
+    pub(crate) stream: *mut *mut c_void,
     client: *mut *mut c_void,
     iokit: *mut c_void,
     pub(crate) pending: &'static Ops,

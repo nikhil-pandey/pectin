@@ -10,7 +10,7 @@ use core::sync::atomic::{AtomicU64, Ordering};
 /// # Safety
 /// The aligned shared receipt must be live and writable through this store.
 pub(crate) unsafe fn deliver(receipt: Receipt, value: u64) {
-    // SAFETY: mfcs.c's rp_retire_step uses the matching acquire load. End this
+    // SAFETY: The compiler queue uses the matching acquire load. End this
     // borrow at the release store, after which the owner may free its pass.
     unsafe { AtomicU64::from_ptr(receipt.as_ptr()).store(value, Ordering::Release) }
 }

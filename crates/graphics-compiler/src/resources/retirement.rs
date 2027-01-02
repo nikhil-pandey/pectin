@@ -1,6 +1,6 @@
 //! Completion and storage dependencies of submitted Metal passes.
-//! The compiler lock spans each operation. Native code owns pass storage
-//! and atomic publication. Rust V3D waits and finishes cache maintenance.
+//! The compiler lock spans each operation. The pending queue owns ticket
+//! publication. V3D waits for the GPU and finishes cache maintenance.
 
 use super::{Access, Binding};
 

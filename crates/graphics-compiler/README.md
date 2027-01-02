@@ -371,8 +371,8 @@ all mip levels, dirty masks, shared base views and the initialized prefixes used
 [Shadow copies](src/shadow_ffi/transfer.rs) use the same [image layout](../graphics-layout/src/image.rs)
 and [TFU encoder](../graphics-layout/src/transfer.rs) as V3D. The [render shadow table](src/shadow_ffi/binding.rs)
 supplies the active slots and the count of completed copies for filling, checking receipts and releasing pins.
-A clean hit needs no raster source. For a dirty slot, native code acquires each earlier reader's receipt before
-Rust inspects unpublished views. A storage wait can retire earlier passes, so Rust reads the pinned entry's dirty
+A clean hit needs no raster source. For a dirty slot, the compiler acquires each earlier reader's receipt before
+inspecting unpublished views. A storage wait can retire earlier passes, so Rust reads the pinned entry's dirty
 levels after that wait. A mip chain synchronizes its source once when required, then submits selected levels in
 order. A failed queued submission stores a zero receipt. An encoding failure leaves that receipt untouched.
 Both stop the copy at the first failed level. Rust reports the error before recording elapsed time.
@@ -461,7 +461,7 @@ colors only after the previous job has been destroyed. A final job checks visibi
 and publishes timing and cache updates only after readback. Rust holds the compiler lock and owns the
 [V3D submission](../graphics-v3d/src/job_ffi/finish.rs) while encoding. The
 [queue](../graphics-v3d/src/iokit/compiler.rs) reads the active client's timings and status directly.
-The native adapter lends the pass fields and retains a copy of each accepted asynchronous submission.
+The [pass record](src/pass_ffi/record.rs) retains a copy of each accepted asynchronous submission.
 Split diagnostics use the draw and buffer counts saved before mirror preparation. Final encoding failures
 use the current buffer count. Only a failed submission reads the backend status for its error message.
 Rust logs the final job with the pass still live, then releases an unqueued pass under the lock. A shared pass
@@ -470,7 +470,9 @@ remains queued even while the compositor has yet to publish its receipt.
 The [pending queue](src/pass_ffi/pending.rs) applies the same [dependency rules](src/resources/retirement.rs)
 to render and compute work. A storage wait finds the newest conflict before retiring jobs in submission order
 through that pass. Each retirement checks all queued copies, resolves the render receipt and publishes any fault
-before removing the pass and releasing its storage. A ticket wait stops when that ticket has no outstanding jobs.
+before removing the pass and releasing its storage. The [command buffer ticket](src/pass_ffi/pending/tickets.rs)
+records the first fault and publishes failure before dropping the last outstanding reference. A ticket wait stops
+when that ticket has no outstanding jobs.
 
 WindowServer passes join [compositor jobs](../graphics-compositor/src/entry_ffi.rs) directly under the compiler
 lock. When checking eligibility, the native pipeline lock gates access to the translated stages. Rust combines
@@ -478,8 +480,8 @@ both atomic read-only flags with the fixed-position flag and texture masks in on
 A declined join still flushes earlier work before the pass waits for its inputs. An accepted part keeps
 its job and receipt until retirement. Retirement and shadow copies both acquire the receipt, force submission
 if needed and acquire it again. The compositor can publish a receipt while another thread holds the compiler lock.
-The compiler skips the shadow views of a reader whose receipt has already been published. The native adapter
-loads the receipt with acquire ordering while the compiler lock keeps the reader alive.
+The compiler skips the shadow views of a reader whose receipt has already been published. The compiler lock
+keeps each reader alive through the acquire load of its receipt.
 
 Output registration assigns a surface ID only to a matching first attachment. Queueing checks the current
 job target against the tracked output. Submission and completion mark scanout damage under the same Metal

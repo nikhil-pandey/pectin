@@ -10,33 +10,15 @@ use crate::pass::{
 };
 use crate::render::draw::trace;
 use crate::resources::{self, Binding, FinishStep, Step};
-use crate::shadow_ffi::CopyOps;
 use core::ffi::{c_char, c_int, c_void};
-use core::mem::offset_of;
 use core::ptr;
+use core::sync::atomic::Ordering::Release;
 use pectin_graphics_v3d::compiler as v3d;
 use std::io::Write;
 
-#[repr(C)]
-struct Ops {
-    submit: unsafe extern "C" fn(*mut c_void),
-    copies: CopyOps,
-    publish: unsafe extern "C" fn(*mut c_void, &v3d::RenderCommands),
-    fail_ticket: Option<unsafe extern "C" fn(*mut c_void)>,
-}
-
 const _: () = {
     assert!(size_of::<v3d::RenderCommands>() == 568 && align_of::<v3d::RenderCommands>() == 8);
-    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, submit) == 0 && offset_of!(Ops, copies) == 8);
-    assert!(offset_of!(Ops, publish) == 24 && offset_of!(Ops, fail_ticket) == 32);
 };
-
-// SAFETY: The locked pending queue and diagnostic hooks have the checked
-// layout in mfcs_pass.h and remain live throughout the process.
-unsafe extern "C" {
-    static pectin_completion_ops: Ops;
-}
 
 // mfv3d_device_abi.c checks the four frame counter reasons against mfv3d.h.
 #[repr(u32)]
@@ -61,7 +43,6 @@ struct Completion {
     job: *mut c_void,
     width: u32,
     height: u32,
-    ops: &'static Ops,
     pending: pending::Pending<'static>,
     pass: pending::Pass<'static>,
     reason: Reason,
@@ -82,8 +63,6 @@ impl Completion {
     /// lock. Lend an exclusive diagnostic and retain all GPU resources through
     /// completion. The pass can be released only after its last operation.
     unsafe fn new(context: *mut c_void, reason: Reason, error: *mut c_char, size: usize) -> Self {
-        // SAFETY: The table and its pending queue have process lifetime.
-        let ops = unsafe { &pectin_completion_ops };
         // SAFETY: The recording pass outlives each wait on earlier jobs.
         let pending = unsafe { pending::Pending::locked(startup::state().pending) };
         let record = context.cast::<Record>();
@@ -102,7 +81,6 @@ impl Completion {
             job,
             width,
             height,
-            ops,
             pending,
             pass,
             reason,
@@ -242,8 +220,7 @@ impl Completion {
         unsafe {
             let shadows = (startup::state().pending.storage.shadows)(self.record.cast());
             shadows.copy(
-                self.record.cast(),
-                &self.ops.copies,
+                !(*self.record).ticket.is_null(),
                 self.pending,
                 self.error,
                 self.size,
@@ -486,6 +463,27 @@ impl Completion {
         }
     }
 
+    fn submission_timing(&self) -> Option<(u64, u64)> {
+        if !self.pending.diagnostics() {
+            return None;
+        }
+        let traced = v3d::tracing();
+        // Diagnostic builds sample this clock even with tracing disabled.
+        let _ = v3d::now_ns();
+        if !traced {
+            return None;
+        }
+        self.pending.drain();
+        let start = v3d::now_ns();
+        if !self.pass.copies() {
+            // SAFETY: Only a queued pass with a live ticket reaches this
+            // step. A diagnostic copy failure does not set a device fault.
+            unsafe { (*(*self.record).ticket).failed.store(1, Release) };
+        }
+        let end = v3d::now_ns();
+        Some((end.wrapping_sub(start), end))
+    }
+
     fn submit(&self, share: bool) -> bool {
         // SAFETY: The encoder keeps this surface until pass end. Waiting
         // for earlier jobs cannot replace the recording's destination.
@@ -528,7 +526,7 @@ impl Completion {
                 Step::TrackShared => {
                     // SAFETY: MakeRoom reserved capacity. Publish the ticket
                     // and queue entry after marking the accepted part's output.
-                    unsafe { (self.ops.submit)(self.record.cast()) };
+                    unsafe { self.pending.publish(self.record) };
                     true
                 }
                 Step::CanQueue => {
@@ -568,24 +566,7 @@ impl Completion {
                     unsafe { self.pending.queue().submit(&self.commands) }
                 }
                 Step::SubmitAsync => {
-                    let timing = self.ops.fail_ticket.and_then(|fail_ticket| {
-                        let traced = v3d::tracing();
-                        // Diagnostic builds sample the submission clock even
-                        // when the per-frame trace flag is currently off.
-                        let _ = v3d::now_ns();
-                        if !traced {
-                            return None;
-                        }
-                        self.pending.drain();
-                        let start = v3d::now_ns();
-                        if !self.pass.copies() {
-                            // SAFETY: The ticket belongs to this queued pass.
-                            unsafe { fail_ticket(self.record.cast()) };
-                        }
-                        let end = v3d::now_ns();
-                        Some((end.wrapping_sub(start), end))
-                    });
-
+                    let timing = self.submission_timing();
                     let queue = self.pending.queue();
                     // SAFETY: This unshared pass owns its post-sync and
                     // receipt slots until publication, including on failure.
@@ -604,7 +585,17 @@ impl Completion {
                         true
                     });
                     // SAFETY: All writes are now recorded. Publish once.
-                    unsafe { (self.ops.publish)(self.record.cast(), &self.commands) };
+                    unsafe {
+                        (*self.record).submitted = self.commands;
+                        self.pending.publish(self.record);
+                        let state = startup::state();
+                        if self.pending.diagnostics() && !(*state.stream).is_null() {
+                            (state.log)(
+                                c"mfrp: submitted with %u pending renders".as_ptr(),
+                                self.pending.count(),
+                            );
+                        }
+                    }
                     if let Some((copies, start)) = timing {
                         // SAFETY: The published receipt stays live under the lock.
                         unsafe { queue.wait(receipt) };

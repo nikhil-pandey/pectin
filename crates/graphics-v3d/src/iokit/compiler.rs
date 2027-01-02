@@ -34,6 +34,34 @@ const _: () = {
 
 impl RenderQueue {
     /// # Safety
+    /// Hold the compiler lock with an active client and a newly queued pass.
+    pub unsafe fn add_render(&self) {
+        // SAFETY: The locked client remains live during this atomic update.
+        unsafe { (**self.client).render_pending.fetch_add(1, Relaxed) };
+    }
+
+    /// # Safety
+    /// Hold the compiler lock while retiring one previously queued pass.
+    pub unsafe fn remove_render(&self) {
+        // SAFETY: The same client retains this pass's pending reference.
+        unsafe { (**self.client).render_pending.fetch_sub(1, Relaxed) };
+    }
+
+    /// # Safety
+    /// Hold the compiler lock with an active client through retirement.
+    pub unsafe fn clear_fault(&self) {
+        // SAFETY: The client owns a live atomic fault slot.
+        unsafe { (**self.client).last_fault.store(0, Relaxed) };
+    }
+
+    /// # Safety
+    /// Hold the compiler lock with an active client through retirement.
+    pub unsafe fn last_fault(&self) -> u32 {
+        // SAFETY: No other thread can replace the active client.
+        unsafe { (**self.client).last_fault.load(Relaxed) }
+    }
+
+    /// # Safety
     /// Hold the compiler lock so the active client cannot be replaced.
     pub unsafe fn queued_compute(&self) -> bool {
         // SAFETY: A non-null slot retains the client's queue capability.
