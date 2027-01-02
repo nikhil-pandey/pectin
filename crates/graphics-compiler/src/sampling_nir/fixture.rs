@@ -14,8 +14,7 @@ pub(crate) struct Fixture {
 }
 
 // SAFETY: compiler_abi.c supplies the private builder with the exact layout
-// checked in mfcs_sample.h. The serializer in mfv3d_shader_abi.c returns a
-// malloc buffer or null on failure.
+// checked in mfcs_sample.h.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
     fn pectin_texture_fixture_create(name: *const c_char, fragment: bool) -> Fixture;
@@ -51,8 +50,6 @@ unsafe extern "C" {
     ) -> Ptr;
     #[cfg(any(native_texture_test, native_variant_test))]
     pub(crate) fn pectin_texture_fixture_source(tex: Ptr, source: u32, value: Def<'_>);
-    fn pectin_nir_serialize(shader: Ptr, size: &mut usize) -> Ptr;
-    fn free(allocation: Ptr);
 }
 
 impl Fixture {
@@ -88,17 +85,10 @@ impl Fixture {
 /// # Safety
 /// Keep the complete, idle shader live for the duration of serialization.
 pub(crate) unsafe fn serialize(shader: Ptr) -> Vec<u8> {
-    let mut len = 0;
-    // SAFETY: The caller pins the shader. Mesa writes the length of the
-    // initialized malloc buffer on success and returns null on failure.
-    let bytes = unsafe { pectin_nir_serialize(shader, &mut len) };
-    assert!(!bytes.is_null() && len != 0 && len <= isize::MAX as usize);
-    // SAFETY: Copy the initialized blob before releasing its allocation.
-    unsafe {
-        let data = core::slice::from_raw_parts(bytes.cast(), len).to_vec();
-        free(bytes);
-        data
-    }
+    // SAFETY: The caller keeps the shader idle for this synchronous read.
+    let bytes = unsafe { pectin_graphics_v3d::compiler::serialize_nir(shader) }.unwrap();
+    assert!(!bytes.is_empty() && bytes.len() <= isize::MAX as usize);
+    bytes.to_vec()
 }
 
 impl Drop for Fixture {

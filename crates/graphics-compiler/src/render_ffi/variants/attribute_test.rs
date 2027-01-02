@@ -30,8 +30,7 @@ const _: () = {
 };
 
 // SAFETY: compiler_abi.c owns the two private jobs and Mesa's inline
-// builders. Both shaders have independent ralloc ownership. V3D returns
-// one malloc allocation for each successful serialization.
+// builders. Both shaders have independent ralloc ownership.
 unsafe extern "C" {
     fn pectin_fixture_device() -> Scratch;
     fn pectin_attribute_create(name: *const c_char, fragment: bool) -> Scratch;
@@ -53,7 +52,6 @@ unsafe extern "C" {
     fn pectin_attribute_store(b: Scratch, variable: Scratch, value: Def<'_>, mask: u32);
     fn pectin_attribute_fetch<'a>(b: Scratch, target: Def<'a>, component: u32) -> Def<'a>;
     fn pectin_attribute_vector<'a>(b: Scratch, values: &mut [Def<'a>; 4], count: u32) -> Def<'a>;
-    fn pectin_nir_serialize(shader: Scratch, size: &mut usize) -> Scratch;
     fn ralloc_free(allocation: Scratch);
     fn free(allocation: Scratch);
 }
@@ -130,16 +128,13 @@ impl Shader {
 }
 
 fn serialize(shader: Scratch) -> (Vec<u8>, (u64, bool)) {
-    let mut size = 0;
     let mut discard = false;
     // SAFETY: Both jobs are idle. Read discard only for fragment shaders.
-    // Copy the entire initialized blob before freeing the returned buffer.
     unsafe {
-        let data = pectin_nir_serialize(shader, &mut size);
-        assert!(!data.is_null() && size != 0 && size <= isize::MAX as usize);
-        let bytes = core::slice::from_raw_parts(data.cast(), size).to_vec();
+        let data = pectin_graphics_v3d::compiler::serialize_nir(shader).unwrap();
+        assert!(!data.is_empty() && data.len() <= isize::MAX as usize);
+        let bytes = data.to_vec();
         let outputs = pectin_attribute_outputs(shader, &mut discard);
-        free(data);
         (bytes, (outputs, discard))
     }
 }

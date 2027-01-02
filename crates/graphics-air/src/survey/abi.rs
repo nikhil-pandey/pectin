@@ -12,21 +12,18 @@ use pectin_graphics_v3d::diagnostic::{Context, Draw, Job, Pipeline, Surface};
 use std::ffi::{CString, OsStr};
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
-use std::{io, slice, vec::Vec};
+use std::{io, vec::Vec};
 
 type Raw = *mut c_void;
 
 // SAFETY: libc owns each FILE from fopen through fclose. The compiler and
-// Mesa write to the same stream synchronously. The serializer in
-// mfv3d_shader_abi.c returns a malloc buffer or null on failure.
+// Mesa write to the same stream synchronously.
 unsafe extern "C" {
     fn fopen(path: *const c_char, mode: *const c_char) -> Raw;
     fn fwrite(bytes: *const u8, width: usize, count: usize, stream: Raw) -> usize;
     fn fclose(stream: Raw) -> c_int;
-    fn free(ptr: Raw);
     fn ralloc_free(shader: Raw);
     fn nir_print_shader(shader: Raw, stream: Raw);
-    fn pectin_nir_serialize(shader: Raw, len: &mut usize) -> Raw;
     fn pectin_air_survey_output(
         dev: Raw,
         stage: i32,
@@ -124,16 +121,9 @@ impl<'a> Shader<'a> {
     }
 
     pub fn serialize(&self) -> Option<Vec<u8>> {
-        let mut len = 0;
-        // SAFETY: The serializer borrows this shader and returns ownership
-        // of a fresh allocation containing len initialized bytes.
-        let data = NonNull::new(unsafe { pectin_nir_serialize(self.shader.as_ptr(), &mut len) })?;
-        // SAFETY: The allocation is intact through the copy, then released once.
-        unsafe {
-            let bytes = slice::from_raw_parts(data.as_ptr().cast(), len).to_vec();
-            free(data.as_ptr());
-            Some(bytes)
-        }
+        // SAFETY: This command owns the complete shader until drop.
+        let bytes = unsafe { pectin_graphics_v3d::compiler::serialize_nir(self.shader.as_ptr()) }?;
+        Some(bytes.to_vec())
     }
 
     fn companion(device: &'a Context, fragment: bool) -> Self {

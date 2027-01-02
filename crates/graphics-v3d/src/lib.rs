@@ -66,6 +66,8 @@ pub mod compiler {
         AirCache, ComputeStage, Fragment, LenderInputs, VertexStages, VertexWork, compatible,
         inputs_equal, release_compute_pipeline, release_render_pipeline, write_cache_behind,
     };
+    #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
+    pub use crate::shader::serialization::serialize_nir;
 }
 #[cfg(not(test))]
 pub mod compositor;

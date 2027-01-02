@@ -165,27 +165,8 @@ impl crate::diagnostic::Context {
     /// Supply trusted NIR bytes from this version of Mesa. Consume the
     /// returned ralloc root exactly once unless deserialization fails.
     pub unsafe fn deserialize(&self, bytes: &[u8]) -> *mut c_void {
-        type Reader = [MaybeUninit<u64>; 4];
-        // SAFETY: Mesa owns the reader layout and checks its size and
-        // alignment in fixture_abi.c. The input stays live until return.
-        unsafe extern "C" {
-            fn blob_reader_init(reader: &mut Reader, bytes: *const u8, size: usize);
-            fn nir_deserialize(
-                parent: *mut c_void,
-                options: *const c_void,
-                reader: &mut Reader,
-            ) -> *mut c_void;
-        }
-        let mut reader = [MaybeUninit::uninit(); 4];
-        // SAFETY: Only the freshly initialized reader is passed to Mesa.
-        // A null parent leaves ownership with the caller.
-        unsafe {
-            blob_reader_init(&mut reader, bytes.as_ptr(), bytes.len());
-            nir_deserialize(
-                core::ptr::null_mut(),
-                mf_nir_options(self.as_ptr()),
-                &mut reader,
-            )
-        }
+        // SAFETY: The diagnostic supplies trusted bytes and the device
+        // provides static compiler options for the returned shader.
+        unsafe { crate::shader::serialization::deserialize(mf_nir_options(self.as_ptr()), bytes) }
     }
 }

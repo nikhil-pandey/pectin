@@ -194,9 +194,6 @@ void pectin_dot_store(nir_builder *b, nir_def *value, nir_def *slot, nir_def *of
 }
 
 #elif defined(PECTIN_GPU_TEST)
-#include "util/blob.h"
-_Static_assert(sizeof(struct blob_reader) == 32 && _Alignof(struct blob_reader) == 8, "NIR reader");
-
 ENTRY(imm_vec2);
 ENTRY(imm_vec4);
 ENTRY(load_global_invocation_id);

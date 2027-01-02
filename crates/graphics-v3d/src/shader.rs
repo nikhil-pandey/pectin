@@ -12,6 +12,8 @@ mod mesa;
 #[cfg(not(test))]
 mod nir;
 #[cfg(not(test))]
+pub(crate) mod serialization;
+#[cfg(not(test))]
 mod sys;
 
 #[cfg(not(test))]

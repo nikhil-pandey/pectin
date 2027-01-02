@@ -21,7 +21,6 @@
 #include "broadcom/qpu/qpu_disasm.h"
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir_builder.h"
-#include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
 #include "util/half_float.h"
 #include "util/mesa-blake3.h"
@@ -117,28 +116,15 @@ mf_nir_options(struct mf_device *unused)
    return &pectin_v3d71_options;
 }
 
-void *
-pectin_nir_serialize(nir_shader *s, size_t *size)
-{
-   struct blob b;
-   blob_init(&b);
-   nir_serialize(&b, s, false);
-   if (b.out_of_memory) {
-      blob_finish(&b);
-      return NULL;
-   }
-   void *data;
-   blob_finish_get_buffer(&b, &data, size);
-   return data;
-}
-
-void
-pectin_nir_replace(nir_shader *s, const void *data, size_t size)
-{
-   struct blob_reader reader;
-   blob_reader_init(&reader, data, size);
-   nir_shader_replace(s, nir_deserialize(NULL, s->options, &reader));
-}
+_Static_assert(sizeof(struct blob) == 32 && _Alignof(struct blob) == 8 &&
+               offsetof(struct blob, data) == 0 && offsetof(struct blob, allocated) == 8 &&
+               offsetof(struct blob, size) == 16 && offsetof(struct blob, fixed_allocation) == 24 &&
+               offsetof(struct blob, out_of_memory) == 25, "NIR storage");
+_Static_assert(sizeof(struct blob_reader) == 32 && _Alignof(struct blob_reader) == 8, "NIR reader");
+_Static_assert(sizeof(nir_shader) >= 152 && _Alignof(nir_shader) == 8 &&
+               offsetof(nir_shader, options) == 40 && sizeof(((nir_shader *)0)->options) == 8 &&
+               offsetof(nir_shader, info.outputs_written) == 144 &&
+               sizeof(((nir_shader *)0)->info.outputs_written) == 8, "NIR shader prefix");
 
 uint32_t
 pectin_nir_debug(nir_shader *s, bool dump)
@@ -148,12 +134,6 @@ pectin_nir_debug(nir_shader *s, bool dump)
       v3d_process_debug_variable();
    }
    return v3d_mesa_debug;
-}
-
-uint64_t
-pectin_nir_outputs(nir_shader *s)
-{
-   return s->info.outputs_written;
 }
 
 int

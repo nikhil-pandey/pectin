@@ -178,6 +178,10 @@ the pixels before any draw reads them, as in the C workload at `80058580`.
 The [prepared shader workload](src/shader/nir/prepared_test.rs) counts misses in the same Rust
 closure that runs each preparation pass. It compares serialized fragments across two devices,
 overwrites seven bytes at payload offset eight and checks the repaired shader.
+The [NIR serializer](src/shader/serialization.rs) transfers Mesa's detached buffer to the same
+owner used by the shader cache. The AIR survey and compiler comparisons borrow those bytes before
+releasing the buffer. Cache hits and newly prepared shaders both deserialize with the original
+shader's compiler options before replacing its contents.
 The compute case clones its NIR before either copy is prepared. The [shared builder](src/nir_builder.rs)
 creates Mesa shader roots directly for this workload, the offline command lists, byte-dot selection and
 the GPU diagnostic. The [native fixture](native/fixture_abi.c) checks the returned builder layout and

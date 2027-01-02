@@ -3,12 +3,30 @@
 #![allow(unsafe_code, reason = "Mesa NIR ownership and iterators")]
 
 use super::mesa::{Compiler, digest, ralloc_free};
+use super::serialization;
 use super::sys::{Array, Bytes};
 use super::{FragmentKey, Inputs, Samples, Stage, Targets};
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{NonNull, null, null_mut};
+
+// Mesa 26.3.2 compiler/nir/nir.h and compiler/shader_info.h. Only read
+// the checked fields. Mesa owns every list, flag and bitfield in between.
+#[repr(C)]
+struct ShaderPrefix {
+    _variables: [MaybeUninit<u64>; 5],
+    options: *const c_void,
+    _info: [MaybeUninit<u64>; 12],
+    outputs_written: u64,
+}
+
+const _: () = {
+    assert!(size_of::<ShaderPrefix>() == 152 && align_of::<ShaderPrefix>() == 8);
+    assert!(
+        offset_of!(ShaderPrefix, options) == 40 && offset_of!(ShaderPrefix, outputs_written) == 144
+    );
+};
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -68,9 +86,7 @@ unsafe extern "C" {
     fn v3d_optimize_nir(compiler: *mut c_void, nir: *mut c_void);
     fn pectin_nir_debug(nir: *mut c_void, dump: bool) -> u32;
     fn pectin_nir_stage(nir: *mut c_void) -> i32;
-    fn pectin_nir_outputs(nir: *mut c_void) -> u64;
-    fn pectin_nir_serialize(nir: *mut c_void, size: *mut usize) -> *mut u8;
-    fn pectin_nir_replace(nir: *mut c_void, data: *const u8, size: usize);
+    fn nir_shader_replace(destination: *mut c_void, source: *mut c_void);
     fn pectin_nir_separate(nir: *mut c_void);
     fn pectin_nir_varyings(nir: *mut c_void);
     fn pectin_nir_initializers(nir: *mut c_void);
@@ -357,9 +373,13 @@ impl Nir {
         unsafe { pectin_nir_stage(self.raw()) }
     }
 
+    fn outputs(&self) -> u64 {
+        // SAFETY: Mesa initializes this shader's output mask before use.
+        unsafe { (*self.raw().cast::<ShaderPrefix>()).outputs_written }
+    }
+
     pub fn point_size(&self) -> bool {
-        // SAFETY: Read a live shader's VARYING_SLOT_PSIZ output bit.
-        unsafe { pectin_nir_outputs(self.raw()) & (1 << 12) != 0 }
+        self.outputs() & (1 << 12) != 0
     }
 
     pub fn debug(&mut self, dump: bool) -> u32 {
@@ -368,10 +388,8 @@ impl Nir {
     }
 
     pub fn serialize(&self) -> Option<Bytes> {
-        let mut len = 0;
-        // SAFETY: blob_finish_get_buffer transfers a malloc allocation
-        // containing len serialized bytes. On failure the bridge returns null.
-        unsafe { Bytes::take(pectin_nir_serialize(self.raw(), &mut len), len) }
+        // SAFETY: No pass mutates this shader during the synchronous borrow.
+        unsafe { serialization::serialize(self.raw()) }
     }
 
     pub fn stored(&mut self, compiler: &Compiler<'_>, prepare: impl FnOnce(&mut Self)) {
@@ -396,7 +414,13 @@ impl Nir {
         // Re-deserialize on a miss too, so that both paths key the same program.
         // SAFETY: The input is either this shader's just-serialized NIR or its
         // checked private cache entry for this build, stage and device.
-        unsafe { pectin_nir_replace(self.raw(), bytes.as_ptr(), bytes.len()) };
+        // The existing shader supplies its static compiler options. Mesa
+        // consumes the new root while retaining the original shader address.
+        unsafe {
+            let options = (*self.raw().cast::<ShaderPrefix>()).options;
+            let source = serialization::deserialize(options, &bytes);
+            nir_shader_replace(self.raw(), source);
+        }
     }
 
     pub fn render(&mut self) {
@@ -482,7 +506,7 @@ impl Nir {
         // SAFETY: nir_shader_replace preserves the root's address. These
         // intrinsics passes borrow the exclusive prepared shader synchronously.
         unsafe {
-            let outputs = pectin_nir_outputs(s);
+            let outputs = self.outputs();
             let key = targets.key(outputs, samples);
             if !samples.msaa && outputs & (1 << 3) != 0 {
                 pectin_nir_sample_mask(s);
