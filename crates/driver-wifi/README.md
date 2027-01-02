@@ -110,8 +110,8 @@ The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until 
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff, four for time and sleep, twelve for interrupts, locks and waits, and one boot parser.
-The native station adds its C++ constructor, fifteen Skywalk and two WCL imports. The debug station adds 37 BSD,
+imports for this handoff, four for time and sleep, fourteen for interrupts, locks and waits, and one boot parser.
+The native station adds its C++ constructor, fifteen Skywalk and two WCL imports. The debug station adds 35 BSD,
 thread and locking imports. The build checks both groups independently of the full synthetic ABI inspection.
 
 [DAT1](src/dat1_ffi.rs) follows `drivers/wifi/sdio_bcm2712_dat1.cpp` at `db5d1616`. The interrupt latches
@@ -153,8 +153,14 @@ return code, then proceeds with the next notification as before.
 
 The [packet path](src/skywalk_packet.rs) returns failed RX allocations to their pool and assembles up to eight
 TX fragments. The [kernel adapter](src/skywalk_ffi.rs) accesses the packet buffers on the owning worker.
-The station sends the populated prefix through the radio, then hands the result to Rust for completion.
-A blocked send leaves the packet in its ring. Native Wi-Fi imports 15 Skywalk methods from XNU.
+The [four transmit rings](src/skywalk.rs) and bounded 64-packet pass follow `wifi_native_skywalk.hpp` and
+`wifi_native_boot.cpp` at `284415f8`. Both the main loop and the scan loop use that same worker. Producers append
+under the endpoint lock. The worker locks only for selection and removal. It keeps the selected packet at the
+head through assembly, radio submission and completion. A blocked send leaves the packet in its ring.
+
+The worker publishes the transmit count with a relaxed atomic store. The registry reads it with a relaxed
+atomic load outside the endpoint lock. Neither side relies on the counter to publish any other state, and
+the transmit and receive totals remain independent snapshots.
 
 The [packet fixture](src/tests/skywalk.rs) checks RX transfers and cleanup, fragment offsets, retry and completion.
 The [queue fixture](src/tests.rs) checks priority and ring limits. The [WCL fixture](src/tests/wcl.rs)
