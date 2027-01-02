@@ -110,13 +110,6 @@ unsafe extern "C" {
     safe static pectin_shader_ops: Ops;
 }
 
-// Stationary storage for Mesa's private builder, traversal and debug state.
-// Only the native adapter initializes or accesses the contents.
-#[repr(C)]
-struct PassCursor([u64; 18]);
-
-const _: () = assert!(size_of::<PassCursor>() == 144 && align_of::<PassCursor>() == 8);
-
 // SAFETY: These declarations correspond to Mesa's nir.h, v3d_compiler.h
 // and the generated-builder accessors in mfv3d_shader_abi.c. Unless noted,
 // a pass borrows one valid exclusive shader and retains no caller storage.
@@ -140,12 +133,6 @@ unsafe extern "C" {
     fn pectin_nir_locations(nir: *mut c_void);
     fn pectin_nir_lower_io(nir: *mut c_void);
     fn pectin_nir_scalar(nir: *mut c_void);
-    fn pectin_shader_pass_begin(
-        nir: Raw,
-        cursor: *mut PassCursor,
-        intrinsics: bool,
-    ) -> *mut Builder;
-    fn pectin_shader_pass_next(cursor: *mut PassCursor, changed: bool) -> Option<NonNull<c_void>>;
     fn pectin_nir_gather(nir: *mut c_void);
     fn pectin_nir_explicit(nir: *mut c_void) -> bool;
     fn pectin_nir_shared_types(nir: *mut c_void);
@@ -160,21 +147,72 @@ unsafe extern "C" {
     ) -> *mut c_void;
 }
 
-/// # Safety
-/// The shader must remain exclusive. The visitor may insert instructions
-/// or remove the current one, and must return whether it made changes.
-/// It may only use the builder and instruction during that visit.
-unsafe fn visit(shader: Raw, intrinsics: bool, mut visitor: impl FnMut(&mut Builder, Raw) -> bool) {
-    let mut storage = MaybeUninit::<PassCursor>::uninit();
-    let cursor = storage.as_mut_ptr();
-    let mut changed = false;
-    // SAFETY: Begin initializes this stationary cursor. Each visit finishes
-    // before advancing and retains no instruction. The terminal advance
-    // performs Mesa's pass cleanup exactly once, including a skipped pass.
-    unsafe {
-        let builder = pectin_shader_pass_begin(shader, cursor, intrinsics);
-        while let Some(instruction) = pectin_shader_pass_next(cursor, changed) {
-            changed = visitor(&mut *builder, instruction.as_ptr());
+// Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}. The NIR_PASS
+// macro retains the original metadata, validation, clone and print hooks.
+// Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+#[derive(Clone, Copy)]
+#[repr(u32)]
+pub enum NirMetadata {
+    None = 0,
+    ControlFlow = 0x83,
+    All = !8,
+}
+
+/// Mesa's intrinsic pass always preserves control flow in these shaders.
+/// Instruction passes select the metadata appropriate to their edits.
+#[derive(Clone, Copy)]
+pub enum NirPass {
+    Intrinsics,
+    Instructions(NirMetadata),
+}
+
+type Visitor = unsafe extern "C" fn(*mut Builder, Raw, Raw) -> bool;
+
+// SAFETY: The pinned nir_builder.h callbacks take the same builder, a
+// pointer to the visited instruction or intrinsic, and the caller's data.
+// mfv3d_shader_abi.c invokes Mesa's macros with the checked metadata values.
+unsafe extern "C" {
+    fn pectin_shader_instructions(
+        shader: Raw,
+        callback: Visitor,
+        preserved: NirMetadata,
+        data: Raw,
+    ) -> bool;
+    fn pectin_shader_intrinsics(shader: Raw, callback: Visitor, data: Raw) -> bool;
+}
+
+impl NirPass {
+    /// # Safety
+    /// Hold an exclusive, valid Mesa shader for this synchronous traversal.
+    /// The visitor may edit or remove only the current instruction, insert
+    /// instructions at a valid cursor, and report whether it made changes.
+    /// Do not retain the builder or instruction, reenter this visit or unwind.
+    pub unsafe fn run<F>(self, shader: Raw, mut visit: F) -> bool
+    where
+        F: FnMut(&mut Builder, Raw) -> bool,
+    {
+        /// # Safety
+        /// Called only by Mesa for one live instruction while run owns F.
+        unsafe extern "C" fn invoke<F: FnMut(&mut Builder, Raw) -> bool>(
+            builder: *mut Builder,
+            instruction: Raw,
+            data: Raw,
+        ) -> bool {
+            // SAFETY: Mesa lends the function's private builder and calls
+            // synchronously with this exact visitor, one instruction at a time.
+            unsafe { (&mut *data.cast::<F>())(&mut *builder, instruction) }
+        }
+        let data = (&raw mut visit).cast();
+        // SAFETY: The borrowed shader and visitor stay live until the full
+        // traversal, metadata updates and validation hooks are complete.
+        unsafe {
+            match self {
+                Self::Intrinsics => pectin_shader_intrinsics(shader, invoke::<F>, data),
+                Self::Instructions(metadata) => {
+                    pectin_shader_instructions(shader, invoke::<F>, metadata, data)
+                }
+            }
         }
     }
 }

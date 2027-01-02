@@ -1,5 +1,5 @@
-//! Drive mutable Mesa passes on a stationary per-job shader cursor.
-//! Mesa validation, debug hooks and metadata handling use V3D’s native/nir_cursor.h.
+//! The compiler selects the live stage and lowering context. Mesa's
+//! instruction and intrinsic passes own iteration and validation.
 //!
 //! Adapted from Mesa 26.3.2 src/compiler/nir/nir.h and nir_builder.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
@@ -7,14 +7,14 @@
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 #![allow(
     unsafe_code,
-    reason = "Synchronous Mesa cursor with private job storage"
+    reason = "Borrow live shader and builder records from Mesa"
 )]
 
 use crate::sampling_nir::{Alu, lower};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
-use pectin_graphics_v3d::compiler::Builder;
+use pectin_graphics_v3d::compiler::{Builder, NirPass};
 
 type Ptr = *mut c_void;
 
@@ -42,6 +42,11 @@ pub(crate) unsafe fn shared(shader: Ptr) -> u32 {
 // SAFETY: Mesa nir.h and ralloc.h. A clone with no parent is a new root
 // and must be released once after all users of that graph have returned.
 unsafe extern "C" {
+    // compiler_abi.c applies the matching Mesa NIR_PASS macro synchronously.
+    pub(crate) fn pectin_cs_cleanup_pass(
+        shader: Ptr,
+        pass: crate::compiler::variant::CleanupPass,
+    ) -> bool;
     pub(crate) fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
     pub(crate) fn ralloc_free(shader: Ptr);
 }
@@ -149,71 +154,57 @@ pub(crate) unsafe fn instructions(implementation: Ptr) -> impl Iterator<Item = P
 #[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Kind {
-    Compute,
-    Fragment,
-    Vertex,
-    Partial,
-    Place,
-    Pack,
-    Config,
-    Values,
-    Xr,
-    Point,
-    Base,
+    Fragment = 1,
+    Vertex = 2,
+    Xr = 8,
+    Point = 9,
+    Base = 10,
 }
 
-pub(crate) type Open = for<'a> unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass<'a>>);
+pub(crate) type Open = unsafe extern "C" fn(Ptr, Kind, &mut MaybeUninit<Pass>);
 
 #[repr(C)]
-struct Ops {
-    next: unsafe extern "C" fn(Ptr, bool) -> Option<NonNull<c_void>>,
-    finish: unsafe extern "C" fn(Ptr) -> bool,
-}
-
-#[repr(C)]
-pub(crate) struct Pass<'a> {
-    cursor: Ptr,
-    ops: &'a Ops,
-    pub(crate) alu: Alu<'a>,
+pub(crate) struct Pass {
+    shader: Ptr,
     pub(crate) context: *const c_void,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, next) == 0 && offset_of!(Ops, finish) == 8);
-    assert!(size_of::<Pass>() == 32 && align_of::<Pass>() == 8);
-    assert!(offset_of!(Pass, cursor) == 0 && offset_of!(Pass, ops) == 8);
-    assert!(offset_of!(Pass, alu) == 16 && offset_of!(Pass, context) == 24);
+    assert!(size_of::<Pass>() == 16 && align_of::<Pass>() == 8);
+    assert!(offset_of!(Pass, shader) == 0 && offset_of!(Pass, context) == 8);
 };
 
-impl Pass<'_> {
+impl Pass {
     /// # Safety
-    /// Visit only the current instruction with this job's builder. Each
-    /// visit must finish before requesting the next item, including when
-    /// it fails. No callbacks or definitions may escape the traversal.
-    /// The visitor must not reenter this cursor or unwind through Mesa.
-    pub(crate) unsafe fn run(self, mut visit: impl FnMut(Ptr) -> bool) -> bool {
-        let mut changed = false;
-        // SAFETY: The native job and cursor stay live through finish.
-        // next accounts for the previous edit before entering another
-        // function. Neither errors nor a successful edit end the pass early.
-        while let Some(instr) = unsafe { (self.ops.next)(self.cursor, changed) } {
-            changed = visit(instr.as_ptr());
+    /// Supply a private clone for a complete intrinsic traversal.
+    pub(crate) unsafe fn intrinsics(shader: Ptr) -> Self {
+        Self {
+            shader,
+            context: core::ptr::null(),
         }
-        // SAFETY: Every function has now reported its progress. Complete
-        // the original Mesa debug envelope even for an empty or skipped pass.
-        unsafe { (self.ops.finish)(self.cursor) }
+    }
+
+    /// # Safety
+    /// Only operate on an intrinsic pass. Each visit may use the builder
+    /// for the current function, edit the instruction, and return progress.
+    /// No builder or instruction handle may escape its visit.
+    pub(crate) unsafe fn run(self, mut visit: impl for<'a> FnMut(Alu<'a>, Ptr) -> bool) -> bool {
+        // SAFETY: Mesa owns each function's builder and visits only linked
+        // intrinsics. The builder borrow expires before the next instruction.
+        unsafe {
+            NirPass::Intrinsics.run(self.shader, |builder, instruction| {
+                visit(Alu::borrow(builder), instruction)
+            })
+        }
     }
 }
 
 /// # Safety
-/// Choose a kind supported by this job. Hold its private shader and
-/// cursor exclusively for 'a. Run the returned pass once before any other
-/// use of the job. Interpret context only as the selected kind's table.
-pub(crate) unsafe fn begin<'a>(open: Open, job: Ptr, kind: Kind) -> Pass<'a> {
+/// The render job must own the selected shader and its stage tables
+/// exclusively. Interpret context only as the selected kind's table.
+pub(crate) unsafe fn begin(open: Open, job: Ptr, kind: Kind) -> Pass {
     let mut pass = MaybeUninit::uninit();
-    // SAFETY: The matching native entry initializes a stationary cursor,
-    // stage tables and all synchronous operations before returning.
+    // SAFETY: The matching adapter supplies the two original pointers.
     unsafe {
         open(job, kind, &mut pass);
         pass.assume_init()
@@ -224,10 +215,10 @@ pub(crate) unsafe fn begin<'a>(open: Open, job: Ptr, kind: Kind) -> Pass<'a> {
 /// The requested texture stage must own a private clone and an initialized
 /// lowering context, retained exclusively through the entire traversal.
 pub(crate) unsafe fn textures(open: Open, job: Ptr, kind: Kind) -> bool {
-    // SAFETY: Texture stages supply the matching lowering context and builder
-    // for the same acquisition, consumed by this single traversal.
+    // SAFETY: Texture stages supply the matching lowering context for
+    // the same acquisition, consumed by this single traversal.
     unsafe {
         let pass = begin(open, job, kind);
-        lower::run(pass.context, pass)
+        lower::run(pass.shader, &*pass.context.cast())
     }
 }

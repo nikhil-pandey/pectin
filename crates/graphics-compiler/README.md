@@ -15,7 +15,7 @@ The [argument buffer fixture](src/pipeline_test/argument_buffer.rs) adds the com
 variant compilation. It checks the actual offline submission logs and the
 [AIR reflection tree](../graphics-air/src/reflect/argument_buffer.rs). The [clip fixture](src/pipeline_test/clip.rs)
 compiles paired vertex and fragment stages, examines visibility commands and simulates GPU counter updates.
-The [configuration fixture](src/pipeline_test/config.rs) forces deferred translation with `RP_LARGE_FUNCTION=0`
+The [configuration fixture](src/pipeline_test/config.rs) sets the Rust specialization threshold to zero
 and observes priority changes on a real detached Darwin utility thread. The compiler adapter checks the
 Mach thread info layout and the sizes of the stack frames borrowed by the native Mesa callbacks.
 
@@ -39,8 +39,8 @@ rows. The [packing comparison](src/compiler_ffi/creation/parity.rs) still checks
 Rust checks backend readiness before opening an exclusive dump or allocating a template. Regular, linked and
 OpenCL kernels share one [AIR translation](../graphics-air/src/llvm/translate.rs) under the compiler lock.
 Rust rejects a non-kernel before scanning resources and releases its shader before freeing the private allocation.
-The native adapter checks the size and alignment of the Mesa cursor used by the resource scan. Rust calls
-Mesa directly to print a shader when requested.
+The native adapter checks the Mesa layouts used by the resource scan.
+Rust calls Mesa directly to print a shader when requested.
 
 [Compute dispatch](src/compiler_ffi.rs) waits for conflicting render work before resolving each planned box
 through the [variant cache](src/compiler_ffi/cache.rs). A cache miss inserts the full key before lowering.
@@ -141,7 +141,7 @@ The [flush workload](src/sampling_nir/lower/workload/flush.rs) compares cloned s
 partial replacements, failure flags and diagnostics as well as the serialized store and loop instructions.
 
 [Pipeline queries](src/compiler_ffi/metadata.rs) borrow the immutable prefix of the compute pipeline.
-Rust owns the entire pipeline and variant records. The native pass cursor borrows only the
+Rust owns the entire pipeline and variant records. Mesa lends each instruction to its
 [shader and lowering context](src/coarsen_ffi/passes.rs) during a traversal. Rust reads the published
 [AIR record](../graphics-air/src/nir/interface.rs) and usage scan directly for properties, threadgroup buffers,
 tile planning and argument bindings. A missing binding leaves the caller's output untouched. Render stages
@@ -297,6 +297,9 @@ publishes its read-only flag independently before the translator scans the priva
 
 With rasterization disabled, translation reuses the vertex position output or creates it before writing
 `(-3, -3, -3, 1)`. This preserves vertex buffer writes while keeping the primitives outside the view volume.
+The [specializer](src/render_ffi/variants/fragment.rs) uses a 250-instruction threshold for production
+field discovery. Each compiler owns a private clone of the immutable template. Cache keys include the
+configuration prefix and the original pipeline digest. The native adapter supplies Mesa's pass macros.
 The [template driver](src/render_ffi/translation/storage.rs) packs both render stages and specialized fragments
 through the [V3D serializer](../graphics-v3d/src/shader/serialization.rs). Each stage embeds its own Mesa blob
 and retains the original shader's compiler options. A failed serialization retains the live shader.
@@ -330,13 +333,12 @@ Rust reports the selected mode and instruction counts after the workers join. A 
 that matches the actual inputs uses its worker's elapsed time. Other nonlayered variants report the time
 spent borrowing or compiling the final vertex program on the calling thread.
 
-The [Rust shader pass](src/nir_ffi.rs) visits mutable Mesa instructions through the
-[compiler adapter](native/nir_pass.h). It shares a [native cursor](../graphics-v3d/native/nir_cursor.h)
-with V3D’s [half conversion passes](../graphics-v3d/src/shader/nir.rs).
-Each function starts with its own builder. The cursor saves
-the next block before entering it and the next instruction before an edit. After every function it
-reports the accumulated progress to Mesa. The original validation, debug printing, clone and
-serialization hooks bracket the whole traversal, including a pass that makes no changes.
+The [Rust shader pass](src/nir_ffi.rs) and [V3D](../graphics-v3d/src/shader/nir.rs)
+share Mesa's instruction and intrinsic visitor interfaces. Each function gets its own builder.
+Mesa saves the next block before entering the current block and the next instruction before each edit.
+The [native adapter](../graphics-v3d/native/mfv3d_shader_abi.c) invokes Mesa's `NIR_PASS` macro once per pass.
+This keeps per-function metadata and progress reporting inside the original validation, debug printing,
+clone and serialization hooks, including passes that make no changes.
 
 [Fragment specialization](src/render_ffi/variants/fragment.rs) revisits constant buffer loads after each
 folding round. Partial replacements preserve the access flags, range and scalar alignment of unknown lanes.

@@ -115,14 +115,11 @@ fn check_inputs(project: &Path, renderer: &Path, compiler: &Path) -> Result<()> 
     inputs.push(recipe.clone());
     inputs.push(archives.clone());
     inputs.retain(|p| p.exists());
-    // The two adapters depend on the same Mesa traversal.
-    let cursor = project.join("crates/graphics-v3d/native/nir_cursor.h");
-    inputs.push(cursor.clone());
     inputs.push(project.join("crates/graphics-v3d/native/program_layout.h"));
     check_archive(renderer, &inputs, " to avoid renderer ABI mismatch")?;
 
     let native = project.join("crates/graphics-compiler/native");
-    let mut inputs = vec![recipe, archives, native.join("compiler_abi.c"), cursor];
+    let mut inputs = vec![recipe, archives, native.join("compiler_abi.c")];
     for entry in fs::read_dir(&native)? {
         let entry = entry?;
         if entry.file_name().to_string_lossy().ends_with("_pass.h") {

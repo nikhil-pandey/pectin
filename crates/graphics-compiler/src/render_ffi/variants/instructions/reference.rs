@@ -66,15 +66,15 @@ pub(in crate::render_ffi::variants) unsafe fn expected(
     // before the cursor advances, retaining only its newly created output.
     unsafe {
         let pass = nir_ffi::begin(open, job, kind);
-        let ops = (*pass.context.cast::<Source<'_>>()).ops;
-        let b = pass.alu;
-        pass.run(|instr| {
+        let context = pass.context;
+        pass.run(|b, instr| {
+            let ops = (*context.cast::<Source<'_>>()).ops;
             let intrinsic = CStr::from_ptr((ops.intrinsic)(instr)).to_bytes();
             if matches!(kind, Kind::Base) {
                 if intrinsic != b"load_base_vertex" {
                     return false;
                 }
-                (ops.before)(b.nir, instr);
+                b.before(instr);
                 (ops.replace)(instr, b.parameter(0, 1));
                 return true;
             }
@@ -105,7 +105,7 @@ pub(in crate::render_ffi::variants) unsafe fn expected(
                 if !(ops.target)(instr, &mut target) || target != 0 {
                     return false;
                 }
-                (ops.before)(b.nir, instr);
+                b.before(instr);
                 let component = (ops.component)(instr);
                 (ops.tile)(instr, fetch(b, component));
                 return true;
@@ -130,7 +130,7 @@ pub(in crate::render_ffi::variants) unsafe fn expected(
                 invalid = true;
                 return false;
             }
-            (ops.before)(b.nir, instr);
+            b.before(instr);
             if packed.is_none() {
                 packed = (ops.output)(b.nir, 4);
             }

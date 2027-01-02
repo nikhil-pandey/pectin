@@ -10,8 +10,6 @@ pub(crate) use bindings::Bindings;
 mod cache;
 #[cfg(any(native_pipeline_test, native_mfcs_test))]
 pub(crate) use cache::destroy_pipeline;
-#[cfg(any(native_texture_test, native_coarsen_test))]
-pub(crate) use cache::operations as fixture_operations;
 #[cfg(test)]
 pub(crate) use creation::parity;
 mod creation;

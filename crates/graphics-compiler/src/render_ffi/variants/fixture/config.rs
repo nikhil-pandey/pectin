@@ -1,33 +1,13 @@
 //! The configuration workload retains the compiler's actual translation,
 //! variant and field operations. Only native Mesa storage stays opaque.
-use super::super::{Fields, config_key, ensure, values_key};
-use super::{Context, Entry, Frame, Pipeline, VariantKey, ops};
+use super::super::{config_key, ensure, values_key};
+use super::{CompileJob, Context, Entry, Pipeline, VariantKey, ops};
 use crate::pass_ffi::ConfigState;
 use crate::render_ffi::pipeline::{PipelineStorage, pthread_self};
 use crate::schedule::{Translation, Variant};
 use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr;
-
-const _: () = {
-    assert!(size_of::<Frame<1032>>() == 1032 && align_of::<Frame<1032>>() == 8);
-    assert!(size_of::<Frame<32>>() == 32 && align_of::<Frame<32>>() == 8);
-};
-
-// SAFETY: Private native entries prepare the opaque rp_fragment and
-// save/restore its owner's packed blob without transferring the allocation.
-unsafe extern "C" {
-    fn pectin_fixture_fragment(
-        storage: *mut Frame<1032>,
-        pipeline: Pipeline,
-        key: &VariantKey,
-        fields: &mut *const Fields,
-        count: &mut u32,
-        cacheable: &mut bool,
-    ) -> *mut *mut c_void;
-    fn pectin_fixture_save(pipeline: Pipeline, saved: *mut Frame<32>, hide: bool);
-    fn pectin_fixture_restore(pipeline: Pipeline, saved: *const Frame<32>);
-}
 
 pub(crate) fn now_us() -> u64 {
     (ops().lenders.now)()
@@ -49,7 +29,7 @@ impl Configuration {
     }
 
     pub(crate) fn ensure(&self, error: &mut [u8]) -> bool {
-        let mut job = MaybeUninit::<Frame<1776>>::uninit();
+        let mut job = MaybeUninit::<CompileJob>::uninit();
         // SAFETY: The native job stays on this stack through the last wait.
         unsafe {
             ensure(
@@ -133,30 +113,22 @@ impl Configuration {
         hide: Option<bool>,
         inspect: impl FnOnce(*mut c_void) -> T,
     ) -> T {
-        let mut saved = MaybeUninit::<Frame<32>>::uninit();
-        let mut frame = MaybeUninit::<Frame<1032>>::uninit();
-        let mut fields = ptr::null();
-        let (mut count, mut cacheable) = (0, false);
-        // SAFETY: The compiler borrows each stationary struct through the
-        // final call. Save and restore even the non-hidden configurations.
+        let pipeline = self.0.pipeline.cast::<PipelineStorage>();
+        // SAFETY: The fixture exclusively controls the template. Preserve
+        // the full blob, including opaque padding, across the cache probe.
         unsafe {
-            if let Some(hide) = hide {
-                pectin_fixture_save(self.0.pipeline, saved.as_mut_ptr(), hide);
-            }
-            let shader = pectin_fixture_fragment(
-                frame.as_mut_ptr(),
-                self.0.pipeline,
-                key,
-                &mut fields,
-                &mut count,
-                &mut cacheable,
-            );
-            ops()
-                .fragments
-                .specialize(frame.as_mut_ptr().cast(), key, cacheable, &*fields, count);
-            let result = inspect(*shader);
-            if hide.is_some() {
-                pectin_fixture_restore(self.0.pipeline, saved.as_ptr());
+            let packed = &raw mut (*pipeline).prefix.fs.packed;
+            let saved = hide.map(|hide| {
+                let blob = packed.read();
+                if hide {
+                    pectin_graphics_v3d::compiler::Blob::initialize(packed);
+                }
+                blob
+            });
+            let shader = ops().fragments.specialize(self.0.pipeline, key);
+            let result = inspect(shader);
+            if let Some(blob) = saved {
+                packed.write(blob);
             }
             result
         }

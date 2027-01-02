@@ -41,7 +41,6 @@ struct Ops<'a> {
     target: unsafe extern "C" fn(Scratch, &mut u64) -> bool,
     component: unsafe extern "C" fn(Scratch) -> u32,
     color: unsafe extern "C" fn(Scratch, Variable, &mut MaybeUninit<Color<'a>>),
-    before: unsafe extern "C" fn(Scratch, Scratch),
     after: unsafe extern "C" fn(Scratch, Scratch),
     replace: unsafe extern "C" fn(Scratch, Def<'a>),
     rewrite_after: unsafe extern "C" fn(Def<'a>, Def<'a>),
@@ -71,14 +70,14 @@ const _: () = {
             && offset_of!(Color, bits) == 13
             && offset_of!(Color, base) == 14
     );
-    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, intrinsic) == 0 && offset_of!(Ops, variable) == 8);
     assert!(offset_of!(Ops, location) == 16 && offset_of!(Ops, point) == 24);
     assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, component) == 40);
-    assert!(offset_of!(Ops, color) == 48 && offset_of!(Ops, before) == 56);
-    assert!(offset_of!(Ops, after) == 64 && offset_of!(Ops, replace) == 72);
-    assert!(offset_of!(Ops, rewrite_after) == 80 && offset_of!(Ops, tile) == 88);
-    assert!(offset_of!(Ops, output) == 96 && offset_of!(Ops, store) == 104);
+    assert!(offset_of!(Ops, color) == 48);
+    assert!(offset_of!(Ops, after) == 56 && offset_of!(Ops, replace) == 64);
+    assert!(offset_of!(Ops, rewrite_after) == 72 && offset_of!(Ops, tile) == 80);
+    assert!(offset_of!(Ops, output) == 88 && offset_of!(Ops, store) == 96);
     assert!(size_of::<Source>() == 16 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, ops) == 0 && offset_of!(Source, mask) == 8);
 };
@@ -98,7 +97,7 @@ impl<'a> Ops<'a> {
             let name = CStr::from_ptr((self.intrinsic)(instr)).to_bytes();
             match (kind, name) {
                 (Kind::Base, b"load_base_vertex") => {
-                    (self.before)(b, instr);
+                    alu.before(instr);
                     (self.replace)(instr, alu.base_vertex());
                 }
                 (Kind::Point, b"load_deref") => {
@@ -123,7 +122,7 @@ impl<'a> Ops<'a> {
                         return false;
                     }
                     let component = (self.component)(instr);
-                    (self.before)(b, instr);
+                    alu.before(instr);
                     (self.tile)(instr, alu.xr_load(component));
                 }
                 (Kind::Xr, b"store_deref") => {
@@ -146,7 +145,7 @@ impl<'a> Ops<'a> {
                         state.invalid = true;
                         return false;
                     }
-                    (self.before)(b, instr);
+                    alu.before(instr);
                     let output = *state
                         .packed
                         .get_or_insert_with(|| (self.output)(b, COLOR_ZERO).expect("XR output"));
@@ -176,15 +175,21 @@ pub(super) unsafe fn lower(open: Open, job: Scratch, kind: Kind) -> (bool, bool)
     assert!(matches!(kind, Kind::Base | Kind::Point | Kind::Xr));
     // SAFETY: These three kinds supply the same immutable render source.
     let pass = unsafe { nir_ffi::begin(open, job, kind) };
-    // SAFETY: The source is disjoint from cursor and shader storage.
-    let source = unsafe { &*pass.context.cast::<Source<'_>>() };
+    let pass_context = pass.context;
+    // SAFETY: The stage's immutable source is disjoint from the shader.
+    let source = unsafe { &*pass_context.cast::<Source<'_>>() };
     let mut state = Xr {
         mask: source.mask,
         ..Xr::default()
     };
-    let alu = pass.alu;
     // SAFETY: Each visited intrinsic belongs to the selected shader. This
     // pass alone owns any output, including across function boundaries.
-    unsafe { pass.run(|instr| source.ops.visit(alu, instr, kind, &mut state)) };
+    unsafe {
+        pass.run(|alu, instr| {
+            (*pass_context.cast::<Source<'_>>())
+                .ops
+                .visit(alu, instr, kind, &mut state)
+        })
+    };
     (state.invalid, state.packed.is_some())
 }

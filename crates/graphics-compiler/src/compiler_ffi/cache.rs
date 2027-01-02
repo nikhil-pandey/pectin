@@ -12,7 +12,7 @@ use crate::coarsen_ffi::{
 };
 use crate::compiler::pipeline::{self, Cache};
 use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Variant};
-use crate::nir_ffi::ShaderPrefix;
+use crate::nir_ffi::{ShaderPrefix, pectin_cs_cleanup_pass};
 use crate::sampling_nir::lower::Lower;
 use crate::texture::{access::Fetches, tmu::Unit};
 use core::cell::Cell;
@@ -102,16 +102,9 @@ unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
     unsafe { destroy_pipeline(pipeline) };
 }
 
-// SAFETY: compiler_abi.c supplies the fixed Mesa pass table and writes
-// the packed explicit-layout bit on a private shader.
+// SAFETY: compiler_abi.c writes the explicit-layout bit on a private shader.
 unsafe extern "C" {
-    static pectin_cs_cache_ops: Ops;
     fn pectin_variant_explicit(shader: *mut c_void);
-}
-
-pub(crate) fn operations() -> &'static Ops {
-    // SAFETY: The table is immutable and contains only static callbacks.
-    unsafe { &pectin_cs_cache_ops }
 }
 
 pub(super) struct Request {
@@ -126,13 +119,6 @@ pub(super) struct Request {
     writes: u32,
 }
 
-#[repr(C)]
-pub(crate) struct Ops {
-    pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
-    open: crate::nir_ffi::Open,
-    log: unsafe extern "C" fn(*const c_char, ...),
-}
-
 const _: () = {
     assert!(size_of::<Node>() == 696 && align_of::<Node>() == 8);
     assert!(offset_of!(Node, us_per_group) == 0 && offset_of!(Node, peak_us) == 4);
@@ -140,9 +126,6 @@ const _: () = {
     assert!(offset_of!(Node, program) == 576 && offset_of!(Node, units) == 640);
     assert!(offset_of!(Node, fetches) == 672 && offset_of!(Node, unit_count) == 680);
     assert!(offset_of!(Node, compiled) == 684 && offset_of!(Node, next) == 688);
-    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, cleanup) == 0);
-    assert!(offset_of!(Ops, open) == 8 && offset_of!(Ops, log) == 16);
 };
 
 impl Request {
@@ -182,14 +165,13 @@ impl Request {
         node: *mut Node,
         wide: &'a Cell<u32>,
         forbidden: u32,
-        ops: &Ops,
     ) -> Context<'a> {
         // SAFETY: The template is immutable. Only this job owns the new
         // Mesa root and the three disjoint output fields of the fresh node.
         unsafe {
             let shader =
                 crate::nir_ffi::nir_shader_clone(ptr::null_mut(), (*self.pipeline).template);
-            (ops.cleanup)(shader, CleanupPass::LowerReturns);
+            pectin_cs_cleanup_pass(shader, CleanupPass::LowerReturns);
             let lower = Lower::compute(
                 key,
                 &mut (*node).units,
@@ -206,14 +188,7 @@ impl Request {
     /// # Safety
     /// The compiler lock pins this freshly inserted entry. The backend has
     /// consumed the shader and initialized the program fields on success.
-    unsafe fn publish(
-        &self,
-        ops: &Ops,
-        key: &VariantKey,
-        node: *mut Node,
-        uneven: bool,
-        ok: bool,
-    ) -> bool {
+    unsafe fn publish(&self, key: &VariantKey, node: *mut Node, uneven: bool, ok: bool) -> bool {
         let [x, y, z] = key.local;
         // SAFETY: Only this request can publish the result. A failed node
         // stays linked, so lookup can reject the same key without recompiling.
@@ -231,7 +206,7 @@ impl Request {
                     y,
                     z,
                 );
-                (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+                (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
             }
             return false;
         }
@@ -246,7 +221,7 @@ impl Request {
         // are C unsigned ints and all strings remain terminated through logging.
         unsafe {
             let (shared, instructions) = (*node).program.counts();
-            (ops.log)(
+            (startup::state().log)(
                 c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
                 u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
@@ -263,9 +238,9 @@ impl Request {
     /// Keep the node even on failure. The cursor retains the private
     /// shader clone until Compile or Discard.
     /// All callbacks are synchronous, never unwind and retain no temporaries.
-    pub(super) unsafe fn resolve(self, key: &VariantKey, ops: &Ops) -> bool {
+    pub(super) unsafe fn resolve(self, key: &VariantKey) -> bool {
         // SAFETY: The locked request transfers its shader to the backend.
-        unsafe { self.resolve_with(key, ops, |target| target.compile()) }
+        unsafe { self.resolve_with(key, |target| target.compile()) }
     }
 
     /// # Safety
@@ -275,7 +250,6 @@ impl Request {
     pub(super) unsafe fn resolve_with(
         self,
         key: &VariantKey,
-        ops: &Ops,
         mut compile: impl FnMut(ComputeStage) -> bool,
     ) -> bool {
         let mut job = MaybeUninit::<Context<'_>>::uninit();
@@ -344,8 +318,8 @@ impl Request {
                     // SAFETY: The node owns a fresh clone through all edits.
                     // Texture lowering starts only after its context is ready.
                     unsafe {
-                        cursor.write(self.clone_variant(key, node, &wide, forbidden, ops));
-                        crate::nir_ffi::textures(ops.open, context, crate::nir_ffi::Kind::Compute)
+                        cursor.write(self.clone_variant(key, node, &wide, forbidden));
+                        (*cursor).textures()
                     }
                 }
                 Cache::Discard => {
@@ -354,9 +328,9 @@ impl Request {
                     unsafe {
                         crate::nir_ffi::ralloc_free((*cursor).shader);
                         if (*cursor).lower.failed() {
-                            (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                            (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                         } else {
-                            (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+                            (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
                         }
                     }
                     true
@@ -368,7 +342,7 @@ impl Request {
                 }
                 Cache::Pack => {
                     // SAFETY: The shared clone is exclusively owned until Compile.
-                    unsafe { Edit::Pack.run(ops.open, context) }
+                    unsafe { Edit::Pack.run(context) }
                 }
                 Cache::Compile => {
                     // SAFETY: All lowering and packing has completed. Validate
@@ -378,7 +352,6 @@ impl Request {
                             (*cursor).shader,
                             (*node).unit_count,
                             (*self.pipeline).template,
-                            ops.cleanup,
                         )
                     };
                     record_setup(0, now_ns().wrapping_sub(start));
@@ -397,7 +370,7 @@ impl Request {
                         #[cfg(all(native_pipeline_test, feature = "comparison"))]
                         crate::pipeline_test::partial_groups::capture(&target);
                         let compiled = compile(target);
-                        self.publish(ops, key, node, uneven, compiled)
+                        self.publish(key, node, uneven, compiled)
                     }
                 }
             },
@@ -421,13 +394,13 @@ impl Request {
                 let cleanup = |pass| {
                     // SAFETY: Each synchronous pass operates on this clone
                     // between graph walks, with all borrowed handles dropped.
-                    unsafe { (ops.cleanup)(shader, pass) }
+                    unsafe { pectin_cs_cleanup_pass(shader, pass) }
                 };
                 variant.prepare(|step| {
                     match step.stage {
                         Stage::Partial => {
                             // SAFETY: The untouched clone retains its original ID loads.
-                            return unsafe { Edit::Partial(whole).run(ops.open, context) };
+                            return unsafe { Edit::Partial(whole).run(context) };
                         }
                         Stage::Hoist => {
                             Cleanup::Hoist.run(cleanup);
@@ -464,7 +437,7 @@ impl Request {
                             unsafe {
                                 (*fields).shared = placement.total;
                                 pectin_variant_explicit(shader);
-                                return Edit::Place(&placement).run(ops.open, context);
+                                return Edit::Place(&placement).run(context);
                             }
                         }
                         Stage::Image => {

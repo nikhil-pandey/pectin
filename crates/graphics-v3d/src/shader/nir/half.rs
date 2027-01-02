@@ -2,7 +2,7 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_defines.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Definition, Nir, PassCursor, Raw, visit};
+use super::{Definition, Nir, NirMetadata, NirPass, Raw};
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -86,15 +86,12 @@ unsafe extern "C" {
     static nir_op_infos: [Opcode; OPCODES];
     safe static pectin_half_ops: HalfOps;
     fn nir_def_instr_noninline(def: *const Definition) -> *const Instruction;
-    fn nir_lower_bit_size(
+    fn pectin_shader_widen(
         shader: Raw,
         callback: unsafe extern "C" fn(*const Instruction, Raw) -> u32,
-        data: Raw,
-    ) -> bool;
+    );
     fn pectin_half_next_use(alu: *const Operation, previous: *mut Raw) -> *const Operation;
     fn pectin_half_set_exact(alu: *mut Operation);
-    fn pectin_widen_begin(shader: Raw, pass: *mut PassCursor) -> bool;
-    fn pectin_widen_end(pass: *mut PassCursor, changed: bool);
 }
 
 // Borrowed views for one synchronous callback or conversion visit. Each
@@ -298,21 +295,13 @@ unsafe extern "C" fn width(instruction: *const Instruction, _data: Raw) -> u32 {
 /// # Safety
 /// Keep this shader valid and exclusive through all three passes.
 pub(super) unsafe fn lower(shader: Raw) {
-    let mut scope = MaybeUninit::<PassCursor>::uninit();
-    let pass = scope.as_mut_ptr();
-    // SAFETY: Visit in Mesa's original order. A skipped bit-size pass
-    // opens no debug scope. Otherwise close the same stationary scope once.
+    let exact = NirPass::Instructions(NirMetadata::All);
+    // SAFETY: Mesa owns each complete traversal and visits the bit-size
+    // callback synchronously between the two exactness passes.
     unsafe {
-        visit(shader, false, |_, instruction| {
-            mark_exact(instruction, false)
-        });
-        if pectin_widen_begin(shader, pass) {
-            let changed = nir_lower_bit_size(shader, width, null_mut());
-            pectin_widen_end(pass, changed);
-        }
-        visit(shader, false, |_, instruction| {
-            mark_exact(instruction, true)
-        });
+        exact.run(shader, |_, instruction| mark_exact(instruction, false));
+        pectin_shader_widen(shader, width);
+        exact.run(shader, |_, instruction| mark_exact(instruction, true));
     }
 }
 

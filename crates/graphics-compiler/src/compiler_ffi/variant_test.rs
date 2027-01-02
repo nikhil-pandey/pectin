@@ -95,7 +95,7 @@ impl Cache {
                 self.error.len(),
                 &mut output,
             );
-            request.reference(key, cache::operations(), |shader, mask| {
+            request.reference(key, |shader, mask| {
                 assert!(!cached, "reference cache hit attempted to compile again");
                 self.capture.record(shader, mask);
             })
@@ -116,7 +116,7 @@ impl Cache {
                 self.error.len(),
                 &mut entry,
             );
-            request.resolve_with(key, cache::operations(), |target| {
+            request.resolve_with(key, |target| {
                 assert!(!cached, "cache hit attempted to compile again");
                 let (shader, mask) = target.into_capture();
                 self.capture.record(shader, mask);

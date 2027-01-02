@@ -183,7 +183,7 @@ link_pipeline_fixture pipeline_test
 link_pipeline_fixture pipeline_comparison -DPECTIN_COMPILER_COMPARISON
 # Manual split-pass captures require a directory of shader inputs.
 link_pipeline_fixture split_pass -DPECTIN_COMPILER_COMPARISON
-link_pipeline_fixture config_test -DPECTIN_COMPILER_COMPARISON -DPECTIN_CONFIG_TEST -DRP_LARGE_FUNCTION=0
+link_pipeline_fixture config_test -DPECTIN_COMPILER_COMPARISON -DPECTIN_CONFIG_TEST
 rm -rf config-cache prepared-cache
 reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do

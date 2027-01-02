@@ -46,7 +46,6 @@ const _: () = {
 // SAFETY: compiler_abi.c verifies the scalar and variable layouts and
 // exports the addresses of the inline operations from Mesa's nir.h.
 unsafe extern "C" {
-    fn pectin_fixture_clone_vertex(pipeline: Ptr) -> Ptr;
     safe static pectin_fixture_narrow: u32;
     safe static pectin_sample_inline_scalar_resolved: unsafe extern "C" fn(Def<'_>, u32) -> Scalar;
     safe static pectin_sample_inline_scalar_is_alu: unsafe extern "C" fn(Scalar) -> bool;
@@ -275,7 +274,7 @@ pub(super) unsafe fn amplification(pipeline: NonNull<c_void>) -> (f64, f64) {
     // SAFETY: The deserialized vertex shader is private to this call. Run
     // Mesa's folding pass before reading it, then free the clone exactly once.
     unsafe {
-        let shader = pectin_fixture_clone_vertex(pipeline.as_ptr());
+        let shader = crate::render_ffi::variants::clone_vertex(pipeline.as_ptr());
         nir_opt_constant_folding(shader);
         let values = (position_channel(shader, 0), position_channel(shader, 1));
         ralloc_free(shader);

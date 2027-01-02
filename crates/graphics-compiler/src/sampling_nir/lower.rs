@@ -488,16 +488,15 @@ unsafe fn visit<'a>(ctx: &'a Lower<'a>, alu: Alu<'a>, instr: Ptr) -> bool {
 /// diagnostic span and unit table (capacity, or 24 slots for zero).
 /// The count names the initialized prefix. All inputs remain private
 /// through completion of the pass, including the final Mesa validation.
-pub(crate) unsafe fn run<'a>(
-    context: *const core::ffi::c_void,
-    pass: crate::nir_ffi::Pass<'a>,
-) -> bool {
-    // SAFETY: The selected pass supplies the matching lowering context,
-    // builder and stage. No borrowed definitions escape a visit.
+pub(crate) unsafe fn run(shader: Ptr, ctx: &Lower<'_>) -> bool {
+    use pectin_graphics_v3d::compiler::{NirMetadata, NirPass};
+
+    // SAFETY: The selected stage retains the context. Each instruction
+    // gets its function's private builder. No operand escapes the visit.
     unsafe {
-        let ctx = &*context.cast::<Lower<'a>>();
-        let alu = pass.alu;
-        pass.run(|instr| visit(ctx, alu, instr));
-        !ctx.failed.get()
+        NirPass::Instructions(NirMetadata::None).run(shader, |builder, instr| {
+            visit(ctx, Alu::borrow(builder), instr)
+        });
     }
+    !ctx.failed.get()
 }

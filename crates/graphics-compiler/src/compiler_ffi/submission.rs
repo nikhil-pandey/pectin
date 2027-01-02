@@ -39,7 +39,7 @@ impl Submission {
                 capacity,
                 self.variants[index as usize].as_ptr(),
             );
-            request.resolve(key, cache::operations())
+            request.resolve(key)
         }
     }
 

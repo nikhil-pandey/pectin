@@ -9,11 +9,11 @@ mod reference;
 
 use super::{Builder, Def, Emit, Instr, Kind, Read, coarsen, passes::Context};
 use crate::compiler::{BUFFERS, Placement, variant};
-use crate::nir_ffi::{self, Kind as Pass, Open};
 use crate::sampling_nir::{Alu, instruction, lower::Inputs};
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler::{NirMetadata, NirPass};
 
 // SAFETY: compiler_abi.c exposes the pinned Mesa inline index readers.
 // Only shared-memory loads and stores have these indices.
@@ -111,29 +111,24 @@ pub(crate) enum Edit<'a> {
 
 impl Edit<'_> {
     /// # Safety
-    /// Supply cs_open_pass and its exclusive live variant job. The shader
+    /// Supply the exclusive live variant job. The shader
     /// must have valid SSA sources and a fixed threadgroup layout for Place.
     /// Hold the job's error buffer and lock until the whole pass finishes.
-    pub(crate) unsafe fn run(self, open: Open, job: *mut c_void) -> bool {
-        let kind = match self {
-            Self::Partial(_) => Pass::Partial,
-            Self::Place(_) => Pass::Place,
-            Self::Pack => Pass::Pack,
+    pub(crate) unsafe fn run(self, job: *mut c_void) -> bool {
+        let pass = match self {
+            Self::Partial(_) => NirPass::Intrinsics,
+            Self::Place(_) | Self::Pack => NirPass::Instructions(NirMetadata::ControlFlow),
         };
-        // SAFETY: Each pass lends the stationary builder until the cursor finishes.
-        let pass = unsafe { nir_ffi::begin(open, job, kind) };
-        let alu = pass.alu;
-        let builder = Builder(
-            NonNull::new(pass.alu.nir).expect("Mesa builder"),
-            PhantomData,
-        );
-        let b = Emit { builder };
         let mut unresolved = false;
         // SAFETY: Each visit borrows one live instruction. The saved next
         // instruction survives replacement or removal of the current one.
         // Every operand comes from this same shader and no handle escapes.
         unsafe {
-            pass.run(|raw| {
+            let shader = (*job.cast::<Context<'_>>()).shader;
+            pass.run(shader, |builder, raw| {
+                let alu = Alu::borrow(builder);
+                let builder = Builder(NonNull::new(alu.nir).expect("Mesa builder"), PhantomData);
+                let b = Emit { builder };
                 let instr = Instr(NonNull::new(raw).expect("Mesa instruction"), PhantomData);
                 match self {
                     Self::Partial(whole) => {

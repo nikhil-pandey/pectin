@@ -2,7 +2,8 @@
 //! original Mesa operand tests and byte ranges independently of the
 //! compiler's partial-ID, offset-slot and packed-word calculations.
 use super::{
-    Access, Builder, Edit, Emit, Inputs, Instr, Open, Pass, instruction, nir_ffi, offsets,
+    Access, Alu, Builder, Context, Edit, Emit, Inputs, Instr, NirMetadata, NirPass, instruction,
+    offsets,
 };
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -10,27 +11,24 @@ use core::ptr::NonNull;
 
 impl Edit<'_> {
     /// # Safety
-    /// Supply an exclusive variant clone with the native pass cursor and
+    /// Supply an exclusive variant clone with a live shader and
     /// all original SSA operands intact. A placement table must cover all
     /// 31 four-byte threadgroup parameters.
-    pub(crate) unsafe fn reference(self, open: Open, job: *mut c_void) -> bool {
-        let kind = match self {
-            Self::Partial(_) => Pass::Partial,
-            Self::Place(_) => Pass::Place,
-            Self::Pack => Pass::Pack,
+    pub(crate) unsafe fn reference(self, job: *mut c_void) -> bool {
+        let pass = match self {
+            Self::Partial(_) => NirPass::Intrinsics,
+            Self::Place(_) | Self::Pack => NirPass::Instructions(NirMetadata::ControlFlow),
         };
-        // SAFETY: The selected compute cursor retains its private builder
-        // for the duration of this traversal.
-        let pass = unsafe { nir_ffi::begin(open, job, kind) };
-        let alu = pass.alu;
-        let builder = Builder(NonNull::new(pass.alu.nir).expect("builder"), PhantomData);
-        let b = Emit { builder };
         let mut left = 0;
         // SAFETY: Each instruction is linked when visited. Read operands
         // before removal and modify only that instruction. Mesa's name
         // strings are static and terminated for all intrinsic instructions.
         unsafe {
-            pass.run(|raw| {
+            let shader = (*job.cast::<Context<'_>>()).shader;
+            pass.run(shader, |builder, raw| {
+                let alu = Alu::borrow(builder);
+                let builder = Builder(NonNull::new(alu.nir).expect("Mesa builder"), PhantomData);
+                let b = Emit { builder };
                 let instr = Instr(NonNull::new(raw).expect("linked instruction"), PhantomData);
                 let fields = instr.fields();
                 if fields.ty != 4 || fields.name.is_empty() {

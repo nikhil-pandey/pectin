@@ -49,15 +49,4 @@ enum {
    CS_DCE, CS_CONVERT_TO_LCSSA, CS_DIVERGENCE_ANALYSIS, CS_REMOVE_DEAD_VARIABLES, CS_ALGEBRAIC, CS_LOWER_RETURNS,
 };
 
-struct pectin_nir_pass;
-struct pectin_cs_cache_ops {
-   bool (*cleanup)(void *, uint8_t pass);
-   void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
-   void (*log)(const char *, ...);
-};
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 24 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 0 && offsetof(struct pectin_cs_cache_ops, open) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, log) == 16,
-               "pectin_cs_cache_ops");
-
 #endif

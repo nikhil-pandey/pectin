@@ -28,7 +28,6 @@ unsafe extern "C" {
         ty: *const c_void,
         name: *const c_char,
     ) -> Handle;
-    fn nir_progress(progress: bool, implementation: Handle, preserved: u32) -> bool;
     safe fn abort() -> !;
 }
 
@@ -233,7 +232,7 @@ impl Ops {
             let mut builder = (self.builder_at)((self.after_impl)(entry));
             let value = (self.imm_vec4)(&mut builder, -3.0, -3.0, -3.0, 1.0);
             (self.store_var)(&mut builder, position, value, 0xf);
-            nir_progress(true, entry, 0x83);
+            crate::nir_ffi::nir_progress(true, entry, crate::nir_ffi::pectin_nir_control_flow);
         }
     }
 }

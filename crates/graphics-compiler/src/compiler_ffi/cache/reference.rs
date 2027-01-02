@@ -3,8 +3,8 @@
 //! Keep the list, failure timing, diagnostics and shader edits independent
 //! of pipeline::request and Variant::prepare.
 use super::{
-    CleanupPass, Edit, Entry, Node, Ops, Request, ShaderPrefix, VariantKey, now_ns,
-    pectin_variant_explicit, pipeline, record_setup, snprintf,
+    CleanupPass, Edit, Entry, Node, Request, ShaderPrefix, VariantKey, now_ns,
+    pectin_cs_cleanup_pass, pectin_variant_explicit, pipeline, record_setup, snprintf, startup,
 };
 use crate::coarsen_ffi::{analysis, passes};
 use crate::compiler::{image_end, place};
@@ -51,7 +51,6 @@ impl Request {
     pub(in crate::compiler_ffi) unsafe fn reference(
         self,
         key: &VariantKey,
-        ops: &Ops,
         capture: impl FnOnce(*mut c_void, u32),
     ) -> Entry {
         // SAFETY: The complete keys have a checked, padding-free layout.
@@ -95,12 +94,12 @@ impl Request {
         let wide = Cell::new(0);
         // SAFETY: The reference owns this fresh node and clone and retains
         // all of the bindings until the last shader pass has finished.
-        let mut job = unsafe { self.clone_variant(key, node, &wide, mask, ops) };
+        let mut job = unsafe { self.clone_variant(key, node, &wide, mask) };
         let cursor = ptr::from_mut(&mut job);
         let context = cursor.cast();
         // SAFETY: The shader and metadata belong to this private job.
         let fields = unsafe {
-            let ok = nir_ffi::textures(ops.open, context, nir_ffi::Kind::Compute);
+            let ok = (*cursor).textures();
             let shader = (*cursor).shader;
             let prefix = shader.cast::<ShaderPrefix>();
             let info = &(*(*cursor).pipeline).info;
@@ -116,7 +115,7 @@ impl Request {
             };
             if !ok {
                 nir_ffi::ralloc_free(fields.shader);
-                (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                 return ptr::null_mut();
             }
             fields
@@ -125,16 +124,12 @@ impl Request {
         // while it runs every pass. Rejecting a variant releases only its
         // shader and keeps the failed cache record linked for the next hit.
         unsafe {
-            if !self.prepare_reference(key, ops, context, &fields) {
+            if !self.prepare_reference(key, context, &fields) {
                 nir_ffi::ralloc_free(fields.shader);
                 return ptr::null_mut();
             }
-            *fields.uneven = analysis::uneven(
-                fields.shader,
-                (*node).unit_count,
-                (*self.pipeline).template,
-                ops.cleanup,
-            );
+            *fields.uneven =
+                analysis::uneven(fields.shader, (*node).unit_count, (*self.pipeline).template);
             record_setup(0, now_ns().wrapping_sub(start));
             capture(fields.shader, wide.get());
             (*node).compiled = true;
@@ -155,7 +150,7 @@ impl Request {
                 c""
             };
             let (shared, instructions) = (*node).program.counts();
-            (ops.log)(
+            (startup::state().log)(
                 c"mfcs: %s variant #%u: local %ux%ux%u%s%s (ib %ux%u, shared %u B, tmu %u) -> %u QPU instructions%s".as_ptr(),
                 self.name, *self.count, x, y, z, bounded.as_ptr(), coarsened.as_ptr(),
                 u32::from(key.width), u32::from(key.height), shared, (*node).unit_count, instructions, loops.as_ptr(),
@@ -167,19 +162,18 @@ impl Request {
     unsafe fn prepare_reference(
         &self,
         key: &VariantKey,
-        ops: &Ops,
         context: *mut c_void,
         fields: &Fields,
     ) -> bool {
         use CleanupPass::*;
         // SAFETY: The clone is live through preparation. Each complete
         // traversal drops its handles before the next cleanup can run.
-        let cleanup = |pass| unsafe { (ops.cleanup)(fields.shader, pass) };
+        let cleanup = |pass| unsafe { pectin_cs_cleanup_pass(fields.shader, pass) };
         // SAFETY: All inputs come from the current key and the native
         // fields of the same private shader. No passes run concurrently.
         unsafe {
             if key.local != key.whole {
-                Edit::Partial(key.whole).reference(ops.open, context);
+                Edit::Partial(key.whole).reference(context);
             }
             if fields.pixel_bytes != 0 && key.width != 0 && key.height != 0 {
                 *fields.shared = image_end(
@@ -217,7 +211,7 @@ impl Request {
                         y,
                         z,
                     );
-                    (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+                    (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
                     return false;
                 }
                 *fields.physical = [256, 1, 1];
@@ -227,7 +221,7 @@ impl Request {
             if fields.flush {
                 let size = (*fields.physical).into_iter().map(u32::from).product();
                 if !passes::flush(context, size, cleanup) {
-                    (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
+                    (startup::state().log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                     return false;
                 }
             }
@@ -235,19 +229,19 @@ impl Request {
                 let layout = place(*fields.shared, &key.lengths);
                 *fields.shared = layout.total;
                 pectin_variant_explicit(fields.shader);
-                if !Edit::Place(&layout).reference(ops.open, context) {
+                if !Edit::Place(&layout).reference(context) {
                     snprintf(
                         self.error,
                         self.capacity,
                         c"%s: a threadgroup buffer offset was not resolved".as_ptr(),
                         self.name,
                     );
-                    (ops.log)(c"mfcs: %s".as_ptr(), self.error);
+                    (startup::state().log)(c"mfcs: %s".as_ptr(), self.error);
                     return false;
                 }
             }
             if *fields.shared > 0 {
-                Edit::Pack.reference(ops.open, context);
+                Edit::Pack.reference(context);
             }
         }
         true

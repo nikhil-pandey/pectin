@@ -2,7 +2,7 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Builder, Definition, Nir, Raw, pectin_shader_ops, visit};
+use super::{Builder, Definition, Nir, NirPass, Raw, pectin_shader_ops};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::null_mut;
 
@@ -55,10 +55,10 @@ unsafe extern "C" {
 
 impl Nir {
     pub(super) fn lower(&mut self, pass: Pass) {
-        // SAFETY: The exclusive shader remains live through the terminal
-        // advance. Only intrinsics reach this visitor. No handle escapes.
+        // SAFETY: The exclusive shader remains live throughout the pass.
+        // Only intrinsics reach this visitor. No handle escapes.
         unsafe {
-            visit(self.raw(), true, |builder, instruction| {
+            NirPass::Intrinsics.run(self.raw(), |builder, instruction| {
                 pass.lower(builder, instruction)
             });
         }

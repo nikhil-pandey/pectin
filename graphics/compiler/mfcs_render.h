@@ -46,12 +46,8 @@ _Static_assert(sizeof(struct pectin_compile_options) == 16 && _Alignof(struct pe
                offsetof(struct pectin_compile_options, stencil) == 2 && offsetof(struct pectin_compile_options, targets) == 4 &&
                offsetof(struct pectin_compile_options, first) == 8 && offsetof(struct pectin_compile_options, outputs) == 12, "variant options");
 enum {
-   RP_CLONE_FS = 0, RP_PACK_XR = 1, RP_XR_PACKED = 2, RP_CLEAN_XR = 3,
-   RP_LOWER_FS = 4, RP_VALIDATE_FS = 5, RP_LOWER_STENCIL = 6, RP_FLIP_POINTS = 7,
-   RP_CLONE_VS = 8, RP_LOWER_POINT_SIZE = 9, RP_LOWER_VS = 10, RP_PREPARE_VS = 11,
-   RP_FREE_FS = 12, RP_FREE_VS = 13, RP_COMPILE_LAYER_FS = 14, RP_COMPILE_LAYER_VS = 15,
-   RP_START_CS = 16, RP_COMPILE_FS = 17, RP_JOIN_CS = 18, RP_RUN_CS = 19,
-   RP_VS_STARTED = 20, RP_JOIN_VS = 21, RP_STOP_VS_TIMER = 22,
+   RP_VALIDATE_FS = 5, RP_PREPARE_VS = 11, RP_START_CS = 16,
+   RP_JOIN_CS = 18, RP_VS_STARTED = 20, RP_JOIN_VS = 21,
 };
 struct pectin_compile_stats {
    uint64_t start, fragment, coordinate, parallel;
@@ -96,12 +92,11 @@ _Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4
 _Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
                "fragment specialization");
 
-/* The caller owns the private shader and executes each step synchronously.
- * Read reports a cache hit, pack reports success and NIR passes report progress. */
+/* The caller lends its private shader for one synchronous Mesa pass. */
 enum {
-   RP_FS_READ = 0, RP_FS_CLONE = 1, RP_FS_CONFIG = 2, RP_FS_VALUES = 3, RP_FS_CONSTANT_FOLDING = 4,
+   RP_FS_CLONE = 1, RP_FS_CONSTANT_FOLDING = 4,
    RP_FS_DEAD_CF = 5, RP_FS_REMOVE_PHIS = 6, RP_FS_COPY_PROP = 7, RP_FS_DCE = 8, RP_FS_ALGEBRAIC = 9,
-   RP_FS_CSE = 10, RP_FS_PACK = 11, RP_FS_STORE = 12, RP_FS_FINISH = 13,
+   RP_FS_CSE = 10,
 };
 
 /* Serialized stage sizes precede the two native mf_air_info records.

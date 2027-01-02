@@ -8,7 +8,7 @@ pub(super) mod reference;
 
 use super::{Ctx, Graph, Read};
 use crate::coarsen;
-use crate::compiler::variant::{Cleanup, CleanupPass};
+use crate::compiler::variant::Cleanup;
 use crate::compiler::{Access, Usage};
 use crate::nir_ffi;
 use crate::sampling_nir::instruction::{self, Texture};
@@ -20,7 +20,6 @@ use core::ptr::NonNull;
 use pectin_graphics_v3d::compiler::Builder as NirBuilder;
 
 type Context = *mut c_void;
-type Apply = unsafe extern "C" fn(Context, CleanupPass) -> bool;
 
 pub(super) enum Mode {
     Full = 0,
@@ -206,28 +205,23 @@ pub(crate) unsafe fn scan(shader: Context, buffers: u32) -> Usage {
 /// # Safety
 /// Supply the exclusively owned shader after lowering, its final texture
 /// count and the immutable template. Cleanup operates on a private clone.
-pub(crate) unsafe fn uneven(
-    shader: Context,
-    units: u32,
-    template: Context,
-    cleanup: Apply,
-) -> bool {
+pub(crate) unsafe fn uneven(shader: Context, units: u32, template: Context) -> bool {
     // SAFETY: Validate the finished variant before cloning its template.
     unsafe {
         pectin_cs_validate_variant(shader, units);
-        divergence(template, cleanup)
+        divergence(template)
     }
 }
 
 /// # Safety
 /// Retain the immutable template until cloning is complete. Each cleanup
 /// must synchronously operate on the fresh, exclusive shader.
-unsafe fn divergence(template: Context, cleanup: Apply) -> bool {
+unsafe fn divergence(template: Context) -> bool {
     // SAFETY: Only this scan owns the clone. LCSSA and divergence metadata
     // are complete before the walk and no graph handles survive teardown.
     unsafe {
         let shader = nir_ffi::nir_shader_clone(core::ptr::null_mut(), template);
-        Cleanup::Divergence.run(|pass| cleanup(shader, pass));
+        Cleanup::Divergence.run(|pass| nir_ffi::pectin_cs_cleanup_pass(shader, pass));
         let uneven = nir_ffi::functions(shader).any(|implementation| {
             let mut cursor = Cursor::new(implementation, Mode::Divergence);
             coarsen::control(&cursor.graph(), None, false).0.uneven

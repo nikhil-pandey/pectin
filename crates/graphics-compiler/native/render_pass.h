@@ -103,7 +103,6 @@ struct rp_render_ops {
    bool (*target)(nir_instr *, uint64_t *);
    uint32_t (*component)(nir_instr *);
    void (*color)(nir_instr *, const nir_variable *, struct rp_color_source *);
-   void (*before)(nir_builder *, nir_instr *);
    void (*after)(nir_builder *, nir_instr *);
    void (*replace)(nir_instr *, nir_def *);
    void (*rewrite_after)(nir_def *, nir_def *);
@@ -115,7 +114,7 @@ static const struct rp_render_ops rp_render_ops = {
    .intrinsic = rp_render_intrinsic, .variable = rp_render_variable, .location = rp_render_location,
    .point = rp_point_input,
    .target = rp_tile_target, .component = rp_tile_component, .color = rp_color_source,
-   .before = pectin_nir_before, .after = rp_after, .replace = rp_replace_def,
+   .after = rp_after, .replace = rp_replace_def,
    .rewrite_after = rp_rewrite_after, .tile = rp_rewrite_tile, .output = rp_word_output, .store = rp_store_word,
 };
 
@@ -124,14 +123,14 @@ struct rp_render_source {
    uint32_t mask;
 };
 
-_Static_assert(sizeof(struct rp_render_ops) == 112 && _Alignof(struct rp_render_ops) == 8 &&
+_Static_assert(sizeof(struct rp_render_ops) == 104 && _Alignof(struct rp_render_ops) == 8 &&
                offsetof(struct rp_render_ops, intrinsic) == 0 && offsetof(struct rp_render_ops, variable) == 8 &&
                offsetof(struct rp_render_ops, location) == 16 && offsetof(struct rp_render_ops, point) == 24 &&
                offsetof(struct rp_render_ops, target) == 32 && offsetof(struct rp_render_ops, component) == 40 &&
-               offsetof(struct rp_render_ops, color) == 48 && offsetof(struct rp_render_ops, before) == 56 &&
-               offsetof(struct rp_render_ops, after) == 64 && offsetof(struct rp_render_ops, replace) == 72 &&
-               offsetof(struct rp_render_ops, rewrite_after) == 80 && offsetof(struct rp_render_ops, tile) == 88 &&
-               offsetof(struct rp_render_ops, output) == 96 && offsetof(struct rp_render_ops, store) == 104,
+               offsetof(struct rp_render_ops, color) == 48 &&
+               offsetof(struct rp_render_ops, after) == 56 && offsetof(struct rp_render_ops, replace) == 64 &&
+               offsetof(struct rp_render_ops, rewrite_after) == 72 && offsetof(struct rp_render_ops, tile) == 80 &&
+               offsetof(struct rp_render_ops, output) == 88 && offsetof(struct rp_render_ops, store) == 96,
                "rp_render_ops");
 _Static_assert(sizeof(struct rp_render_source) == 16 && _Alignof(struct rp_render_source) == 8 &&
                offsetof(struct rp_render_source, ops) == 0 && offsetof(struct rp_render_source, mask) == 8,

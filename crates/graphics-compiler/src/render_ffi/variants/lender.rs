@@ -140,7 +140,7 @@ impl Context<'_> {
                     match step {
                         CloneFragment => {
                             let key = &(*entry.cast::<VariantStorage>()).key;
-                            ops.fragments.compile(job, self.pipeline, entry, key);
+                            ops.fragments.compile(job, self.pipeline, key);
                         }
                         PackXr => {
                             let Ok(output) = instructions::run(ops.open, job, Kind::Xr) else {
@@ -151,8 +151,11 @@ impl Context<'_> {
                         XrPacked => return packed,
                         CleanXr => ops.attributes.clean_xr(job),
                         FlipPoints => return instructions::run(ops.open, job, Kind::Point).is_ok(),
+                        FreeFragment => nir_ffi::ralloc_free((*job.cast::<super::CompileJob>()).fs),
+                        FreeVertex => nir_ffi::ralloc_free((*job.cast::<super::CompileJob>()).vs),
                         CloneVertex => {
-                            (ops.compile)(job, step);
+                            (*job.cast::<super::CompileJob>()).vs =
+                                super::clone_vertex(self.pipeline);
                             ops.attributes.lower_returns(job);
                             return instructions::run(ops.open, job, Kind::Base).is_ok();
                         }

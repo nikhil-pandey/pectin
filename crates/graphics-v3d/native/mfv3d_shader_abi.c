@@ -21,12 +21,12 @@
 #include "broadcom/qpu/qpu_disasm.h"
 #include "compiler/glsl_types.h"
 #include "compiler/nir/nir_builder.h"
+#include "compiler/nir/nir_serialize.h"
 #include "util/blob.h"
 #include "util/half_float.h"
 #include "util/mesa-blake3.h"
 #include "util/ralloc.h"
 #include "nir_options.h"
-#include "nir_cursor.h"
 #include "program_layout.h"
 
 #define SIZE(type, bytes) _Static_assert(sizeof(struct type) == (bytes), #type)
@@ -463,47 +463,32 @@ PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
 PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
-/* The Rust caller provides stationary opaque storage for one complete
- * iteration. The final advance closes the pass, even on an empty shader. */
-_Static_assert(sizeof(struct pectin_nir_cursor) == 144 && _Alignof(struct pectin_nir_cursor) == 8,
-               "Rust shader pass cursor storage");
+/* Mesa 26.3.2 nir.h and nir_builder.h supply the pass macros, including
+ * debug validation and safe traversal of editable control-flow lists. */
+_Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0 &&
+               nir_metadata_control_flow == 0x83 && (uint32_t)nir_metadata_all == ~8u,
+               "Rust NIR pass metadata");
 
-nir_builder *
-pectin_shader_pass_begin(nir_shader *s, struct pectin_nir_cursor *pass, bool intrinsics)
-{
-   pectin_nir_start(pass, s, intrinsics, intrinsics ? nir_metadata_control_flow : nir_metadata_all,
-                    intrinsics ? "after nir_shader_intrinsics_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__) :
-                                 "after nir_shader_instructions_pass in " __FILE__ ":" NIR_STRINGIZE(__LINE__));
-   return &pass->builder;
-}
-
-nir_instr *
-pectin_shader_pass_next(struct pectin_nir_cursor *pass, bool changed)
-{
-   nir_instr *instr = pectin_nir_next(pass, changed);
-   if (!instr)
-      pectin_nir_finish(pass);
-   return instr;
-}
-
-/* The Rust caller runs nir_lower_bit_size directly, inside Mesa's normal
- * validation and debug envelope. Skipping the pass opens no debug scope. */
 bool
-pectin_widen_begin(nir_shader *s, struct pectin_nir_cursor *pass)
+pectin_shader_instructions(nir_shader *s, nir_instr_pass_cb visit, nir_metadata preserved, void *data)
 {
-   *pass = (struct pectin_nir_cursor){
-      .shader = s, .name = "nir_lower_bit_size",
-      .when = "after nir_lower_bit_size in " __FILE__ ":" NIR_STRINGIZE(__LINE__),
-   };
-   pectin_nir_setup(pass);
-   return !pass->skipped;
+   bool progress = false;
+   NIR_PASS(progress, s, nir_shader_instructions_pass, visit, preserved, data);
+   return progress;
+}
+
+bool
+pectin_shader_intrinsics(nir_shader *s, nir_intrinsic_pass_cb visit, void *data)
+{
+   bool progress = false;
+   NIR_PASS(progress, s, nir_shader_intrinsics_pass, visit, nir_metadata_control_flow, data);
+   return progress;
 }
 
 void
-pectin_widen_end(struct pectin_nir_cursor *pass, bool changed)
+pectin_shader_widen(nir_shader *s, nir_lower_bit_size_callback width)
 {
-   pass->progress = changed;
-   pectin_nir_finish(pass);
+   NIR_PASS(_, s, nir_lower_bit_size, width, NULL);
 }
 
 PASS(shared_types, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_get_natural_size_align_bytes)

@@ -143,13 +143,56 @@ type State = *const c_void;
 type Entry = *mut c_void;
 type Scratch = *mut c_void;
 
-// compiler_abi.c checks each opaque stack frame against Mesa and the SDK.
-#[repr(C, align(8))]
-struct Frame<const N: usize>([MaybeUninit<u8>; N]);
+// The job owns the source, lowering and worker records. Keep
+// those fields in place until the last worker joins. Never borrow the
+// whole frame while one of its disjoint outputs is being initialized.
+#[repr(C)]
+struct CompileJob {
+    source: [MaybeUninit<u64>; 2],
+    lower: [MaybeUninit<u64>; 18],
+    pipeline: Pipeline,
+    variant: Entry,
+    fs: Scratch,
+    vs: Scratch,
+    samples: [MaybeUninit<u8>; 55],
+    coordinate: [MaybeUninit<u64>; 12],
+    coordinate_thread: Runner,
+    vertex: [MaybeUninit<u64>; 24],
+    fs_us: u64,
+    start: u64,
+    attributes: pectin_graphics_v3d::compiler::Builder,
+}
 
 const _: () = {
-    assert!(size_of::<Frame<1776>>() == 1776 && align_of::<Frame<1776>>() == 8);
+    assert!(size_of::<CompileJob>() == 600 && align_of::<CompileJob>() == 8);
+    assert!(offset_of!(CompileJob, source) == 0);
+    assert!(offset_of!(CompileJob, lower) == 16 && offset_of!(CompileJob, pipeline) == 160);
+    assert!(offset_of!(CompileJob, variant) == 168 && offset_of!(CompileJob, fs) == 176);
+    assert!(offset_of!(CompileJob, vs) == 184 && offset_of!(CompileJob, samples) == 192);
+    assert!(
+        offset_of!(CompileJob, coordinate) == 248
+            && offset_of!(CompileJob, coordinate_thread) == 344
+    );
+    assert!(offset_of!(CompileJob, vertex) == 352 && offset_of!(CompileJob, fs_us) == 544);
+    assert!(offset_of!(CompileJob, start) == 552 && offset_of!(CompileJob, attributes) == 560);
 };
+
+/// # Safety
+/// Retain the packed stage and its original compiler options. Each
+/// compiler gets a private Mesa reader and owns the returned graph.
+unsafe fn clone_template(stage: *const super::NativeStage) -> Scratch {
+    // SAFETY: Translation packed this immutable template before publication.
+    unsafe { (*stage).packed.deserialize((*stage).options) }
+}
+
+/// # Safety
+/// Retain the translated pipeline until the clone has been deserialized.
+/// Transfer the graph to the compiler or release it after inspection.
+pub(crate) unsafe fn clone_vertex(pipeline: Pipeline) -> Scratch {
+    let p = pipeline.cast::<PipelineStorage>();
+    // SAFETY: The vertex template stays immutable for the pipeline lifetime.
+    unsafe { clone_template(&raw const (*p).prefix.vs) }
+}
 
 struct Shader {
     io: ShaderIo,
@@ -646,7 +689,7 @@ impl Context<'_> {
             FindFields => {
                 // SAFETY: The translator owns the unpublished fields and
                 // reuses its private job for prediction only after this walk.
-                unsafe { ops.fragments.find_fields(job, self.pipeline) };
+                unsafe { ops.fragments.find_fields(self.pipeline) };
                 true
             }
             Predict => self.predict(&mut prediction),
@@ -842,7 +885,7 @@ impl Draw {
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage: c_int) -> u32 {
     let ops = lifetime::creation().variants;
-    let mut job = MaybeUninit::<Frame<1776>>::uninit();
+    let mut job = MaybeUninit::<CompileJob>::uninit();
     let mut error = [0; 256];
     let context = Context {
         jobs: lifetime::creation().lifetime.jobs,
@@ -891,7 +934,7 @@ pub(crate) unsafe fn ensure(
 /// before reusing the private stack frame for another queued job.
 pub(super) unsafe extern "C" fn worker(_: *mut c_void) -> *mut c_void {
     let creation = lifetime::creation();
-    let mut job = MaybeUninit::<Frame<1776>>::uninit();
+    let mut job = MaybeUninit::<CompileJob>::uninit();
     loop {
         let (pipeline, entry) = creation.lifetime.jobs.queue().receive();
         // SAFETY: Pop transferred the pipeline reference and queued

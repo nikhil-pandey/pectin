@@ -43,7 +43,6 @@
 #include "compiler/nir/nir_format_convert.h"
 #include "util/blend.h"
 #include "util/box.h"
-#include "util/mesa-blake3.h"
 #include "util/half_float.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
@@ -523,8 +522,6 @@ const uint32_t pectin_store_shared_op = nir_intrinsic_store_shared;
 const uint32_t pectin_texture_load_workgroup_size = nir_intrinsic_load_workgroup_size;
 const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
-#include "nir_pass.h"
-
 _Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
                offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
                offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
@@ -637,16 +634,6 @@ pectin_fixture_merge_sources(nir_builder *b, unsigned *predecessors)
 }
 #endif
 
-/* The Rust job retains the pipeline and key after this prefix. */
-struct variant_context {
-   struct pectin_nir_cursor cursor;
-   nir_shader *s;
-   struct lower_ctx lc;
-};
-_Static_assert(sizeof(struct variant_context) == 296 && _Alignof(struct variant_context) == 8 &&
-               offsetof(struct variant_context, cursor) == 0 && offsetof(struct variant_context, s) == 144 &&
-               offsetof(struct variant_context, lc) == 152, "compute variant cursor");
-
 _Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
 
 /* Mesa exposes these operations inline. The Rust flush builder owns the
@@ -675,8 +662,8 @@ _Static_assert(CS_PARAM_TG == 4384 && MFCS_PARAM_UBO == 31 && MFCS_MAX_TG_BUFFER
                "threadgroup parameter layout");
 
 /* Mesa's NIR_PASS macro owns validation, clone and debug hooks. */
-static bool
-cs_cleanup_pass(void *shader, uint8_t pass)
+bool
+pectin_cs_cleanup_pass(void *shader, uint8_t pass)
 {
    nir_shader *s = shader;
    bool progress = false;
@@ -716,25 +703,6 @@ pectin_variant_explicit(nir_shader *s)
    s->info.shared_memory_explicit_layout = true;
 }
 
-static void
-cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
-{
-   struct variant_context *ctx = context;
-   switch (kind) {
-   case PECTIN_NIR_COMPUTE:
-      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_none, &ctx->lc);
-      break;
-   case PECTIN_NIR_PARTIAL:
-      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, true, nir_metadata_control_flow, NULL);
-      break;
-   case PECTIN_NIR_PLACE:
-   case PECTIN_NIR_PACK:
-      PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->s, false, nir_metadata_control_flow, NULL);
-      break;
-   default: abort();
-   }
-}
-
 /* Mesa packs resource counts and workgroup flags into shader_info. */
 void
 pectin_cs_validate_variant(nir_shader *s, uint32_t units)
@@ -744,10 +712,6 @@ pectin_cs_validate_variant(nir_shader *s, uint32_t units)
    s->info.workgroup_size_variable = false;
    nir_validate_shader(s, "mfcs");
 }
-
-const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
-   .cleanup = cs_cleanup_pass, .open = cs_open_pass, .log = logf_,
-};
 
 #if defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(V3D_MAX_WG == 256, "workgroup fixture size");
@@ -1023,18 +987,6 @@ PIPELINE_FIELD(share_next, PIPELINE_COND + 5568);
 #undef PIPELINE_FIELD
 #undef PIPELINE_COND
 
-/* Applications and WindowServer keep many specialized PSOs. Retain their
- * immutable translation in Mesa's compact form between variant builds.
- * Pack before publishing RP_X_DONE. Each compiler gets a private reader. */
-
-static nir_shader *
-rp_clone_template(const struct rp_stage *stage)
-{
-   struct blob_reader reader;
-   blob_reader_init(&reader, stage->packed.data, stage->packed.size);
-   return nir_deserialize(NULL, stage->options, &reader);
-}
-
 static const struct pectin_lifetime_ops rp_lifetime_ops;
 
 static uint64_t
@@ -1073,14 +1025,6 @@ _Static_assert(sizeof(struct mf_air_varyings) == 4100 && _Alignof(struct mf_air_
                sizeof(struct mf_air_constants) == 2064 && _Alignof(struct mf_air_constants) == 8 &&
                offsetof(struct mf_air_constants, set) == 0 && offsetof(struct mf_air_constants, value) == 16,
                "AIR translation inputs");
-struct rp_air_cache {
-   struct mf_device *device;
-   const uint8_t *digest;
-};
-_Static_assert(sizeof(struct rp_air_cache) == 16 && _Alignof(struct rp_air_cache) == 8 &&
-               offsetof(struct rp_air_cache, device) == 0 && offsetof(struct rp_air_cache, digest) == 8,
-               "AIR cache key");
-
 /* Mesa 26.3.2 inline builders and bitfields used by the Rust translator.
  * Adapted from graphics/compiler/mfcs.c at 9dd5442. */
 _Static_assert(sizeof(nir_cursor) == 16 && _Alignof(nir_cursor) == 8 &&
@@ -1108,47 +1052,17 @@ rp_writes_memory(const nir_shader *shader)
    return shader->info.writes_memory;
 }
 
-struct rp_fragment {
-   struct pectin_nir_cursor cursor;
-   const struct mfrp_pipeline *p;
-   const struct rp_key *key;
-   struct rp_stage stage;
-   uint8_t digest[32];
-};
-
-_Static_assert(sizeof(struct rp_fragment) == 1032 && _Alignof(struct rp_fragment) == 8 &&
-               offsetof(struct rp_fragment, cursor) == 0 && offsetof(struct rp_fragment, p) == 144 &&
-               offsetof(struct rp_fragment, key) == 152 && offsetof(struct rp_fragment, stage) == 160 &&
-               offsetof(struct rp_fragment, digest) == 1000, "Rust fragment stage storage");
-
 _Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8 &&
                _Alignof(nir_const_value) == 8 && sizeof(enum gl_access_qualifier) == 4 &&
                sizeof(nir_metadata) == 4, "fragment load and metadata");
 
-static struct rp_air_cache
-rp_configuration_digest(void *data)
-{
-   struct rp_fragment *ctx = data;
-   struct mesa_blake3 h;
-   _mesa_blake3_init(&h);
-   _mesa_blake3_update(&h, "configuration", 13);
-   _mesa_blake3_update(&h, ctx->p->digest, sizeof(ctx->p->digest));
-   _mesa_blake3_update(&h, ctx->key->fs_config, ctx->key->fs_config_size);
-   _mesa_blake3_final(&h, ctx->digest);
-   return (struct rp_air_cache){&g_dev, ctx->digest};
-}
-
 static bool
-rp_fragment_step(void *data, uint8_t step)
+rp_fragment_step(nir_shader *s, uint8_t step)
 {
-   struct rp_fragment *ctx = data;
-   struct rp_stage *stage = &ctx->stage;
-   nir_shader *s = stage->tmpl;
    bool progress = false;
    switch (step) {
    case RP_FS_CLONE:
-      stage->tmpl = rp_clone_template(&ctx->p->fs);
-      NIR_PASS(_, stage->tmpl, nir_lower_returns);
+      NIR_PASS(_, s, nir_lower_returns);
       break;
    case RP_FS_CONSTANT_FOLDING: NIR_PASS(progress, s, nir_opt_constant_folding); break;
    case RP_FS_DEAD_CF: NIR_PASS(progress, s, nir_opt_dead_cf); break;
@@ -1161,10 +1075,6 @@ rp_fragment_step(void *data, uint8_t step)
    }
    return progress;
 }
-
-#ifndef RP_LARGE_FUNCTION
-#define RP_LARGE_FUNCTION 250   /* LLVM instructions */
-#endif
 
 struct rp_cs_job {
    struct pectin_vertex_work work;
@@ -1235,7 +1145,6 @@ rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached)
 
 struct rp_compile_job {
    struct rp_render_source source;
-   struct pectin_nir_cursor cursor;
    struct lower_ctx lower;
    struct mfrp_pipeline *p;
    struct rp_variant *v;
@@ -1245,10 +1154,17 @@ struct rp_compile_job {
    pthread_t coordinate_thread;
    struct rp_vs_job vertex;
    uint64_t fs_us, t0;
-   struct rp_fragment fragment;
    nir_builder attributes;
 };
-_Static_assert(sizeof(struct rp_compile_job) == 1776 && _Alignof(struct rp_compile_job) == 8,
+_Static_assert(sizeof(struct rp_compile_job) == 600 && _Alignof(struct rp_compile_job) == 8 &&
+               offsetof(struct rp_compile_job, source) == 0 &&
+               offsetof(struct rp_compile_job, lower) == 16 && offsetof(struct rp_compile_job, p) == 160 &&
+               offsetof(struct rp_compile_job, v) == 168 && offsetof(struct rp_compile_job, fs) == 176 &&
+               offsetof(struct rp_compile_job, vs) == 184 && offsetof(struct rp_compile_job, ms) == 192 &&
+               offsetof(struct rp_compile_job, coordinate) == 248 &&
+               offsetof(struct rp_compile_job, coordinate_thread) == 344 &&
+               offsetof(struct rp_compile_job, vertex) == 352 && offsetof(struct rp_compile_job, fs_us) == 544 &&
+               offsetof(struct rp_compile_job, t0) == 552 && offsetof(struct rp_compile_job, attributes) == 560,
                "render variant compilation frame");
 
 static struct pectin_fragment_target
@@ -1268,59 +1184,13 @@ rp_fragment_target(void *storage, bool layered)
 
 #include "attribute_pass.h"
 
-struct rp_fragment_source {
-   void *context;
-   struct rp_field (*fields)[RP_MAX_FIELDS];
-   uint32_t *count;
-   uint32_t instructions, threshold;
-   bool cacheable;
-   nir_shader **shader, **installed;
-};
-
-_Static_assert(sizeof(struct rp_fragment_source) == 56 && _Alignof(struct rp_fragment_source) == 8 &&
-               offsetof(struct rp_fragment_source, context) == 0 && offsetof(struct rp_fragment_source, fields) == 8 &&
-               offsetof(struct rp_fragment_source, count) == 16 && offsetof(struct rp_fragment_source, instructions) == 24 &&
-               offsetof(struct rp_fragment_source, threshold) == 28 && offsetof(struct rp_fragment_source, cacheable) == 32 &&
-               offsetof(struct rp_fragment_source, shader) == 40 && offsetof(struct rp_fragment_source, installed) == 48,
-               "rp_fragment_source");
-
-static struct rp_fragment_source
-rp_begin_fragment(void *storage, struct mfrp_pipeline *p, const struct rp_variant *v)
-{
-   /* Field discovery can precede the first compile on this stack. */
-   struct rp_compile_job *job = storage;
-   job->fragment = (struct rp_fragment){ .p = p, .key = v ? &v->key : NULL };
-   return (struct rp_fragment_source){
-      &job->fragment, &p->field, &p->nfields, p->fs.info.instructions, RP_LARGE_FUNCTION, p->cacheable,
-      &job->fragment.stage.tmpl, &job->fs,
-   };
-}
-
-static void
-rp_open_fragment(void *context, uint8_t kind, struct pectin_nir_pass *pass)
-{
-   struct rp_fragment *ctx = context;
-   if (kind != PECTIN_NIR_CONFIG && kind != PECTIN_NIR_VALUES)
-      abort();
-   PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->stage.tmpl, true, nir_metadata_control_flow, NULL);
-}
-
 struct pectin_fragment_ops {
-   struct rp_fragment_source (*begin)(void *, struct mfrp_pipeline *, const struct rp_variant *);
-   bool (*apply)(void *, uint8_t);
-   struct rp_air_cache (*digest)(void *);
-   void (*open)(void *, uint8_t, struct pectin_nir_pass *);
+   bool (*apply)(nir_shader *, uint8_t);
 };
+_Static_assert(sizeof(struct pectin_fragment_ops) == 8 && _Alignof(struct pectin_fragment_ops) == 8 &&
+               offsetof(struct pectin_fragment_ops, apply) == 0, "pectin_fragment_ops");
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 32 && _Alignof(struct pectin_fragment_ops) == 8 &&
-               offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
-               offsetof(struct pectin_fragment_ops, digest) == 16 && offsetof(struct pectin_fragment_ops, open) == 24,
-               "pectin_fragment_ops");
-
-static const struct pectin_fragment_ops rp_fragment_ops = {
-   .begin = rp_begin_fragment, .apply = rp_fragment_step,
-   .open = rp_open_fragment, .digest = rp_configuration_digest,
-};
+static const struct pectin_fragment_ops rp_fragment_ops = { .apply = rp_fragment_step };
 
 static void
 rp_vertex_prepared(void *storage)
@@ -1341,6 +1211,20 @@ rp_vertex_target(void *storage)
    };
 }
 
+/* The selected render stage lends its shader and original binding table.
+ * Rust invokes Mesa's instruction or intrinsic pass on that shader. */
+enum {
+   PECTIN_NIR_FRAGMENT = 1, PECTIN_NIR_VERTEX = 2,
+   PECTIN_NIR_XR = 8, PECTIN_NIR_POINT = 9, PECTIN_NIR_BASE = 10,
+};
+struct pectin_nir_pass {
+   nir_shader *shader;
+   const void *context;
+};
+_Static_assert(sizeof(struct pectin_nir_pass) == 16 && _Alignof(struct pectin_nir_pass) == 8 &&
+               offsetof(struct pectin_nir_pass, shader) == 0 && offsetof(struct pectin_nir_pass, context) == 8,
+               "render instruction inputs");
+
 static void
 rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 {
@@ -1355,7 +1239,7 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
          .tmu_forbidden_mask = key->raster_fragment_mask, .tex_mem_base = RP_UBO_FS_TEX,
          .tex_param_base = MFCS_MAX_TEXTURES, .err = v->err, .err_size = sizeof(v->err),
       };
-      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, false, nir_metadata_none, &job->lower);
+      *pass = (struct pectin_nir_pass){job->fs, &job->lower};
       break;
    case PECTIN_NIR_VERTEX:
       job->lower = (struct lower_ctx){
@@ -1363,19 +1247,19 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
          .ubo = true, .unbound_zero = true, .mip_used = &v->mip_used, .mip_slot_base = MFCS_MAX_TEXTURES,
          .tex_mem_base = RP_UBO_VS_TEX, .tex_param_base = 0, .err = v->err, .err_size = sizeof(v->err),
       };
-      PECTIN_NIR_PASS(pass, &job->cursor, job->vs, false, nir_metadata_none, &job->lower);
+      *pass = (struct pectin_nir_pass){job->vs, &job->lower};
       break;
    case PECTIN_NIR_XR:
       job->source = (struct rp_render_source){ &rp_render_ops, job->p->color[0].write_mask };
-      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, true, nir_metadata_control_flow, &job->source);
+      *pass = (struct pectin_nir_pass){job->fs, &job->source};
       break;
    case PECTIN_NIR_POINT:
       job->source = (struct rp_render_source){ .ops = &rp_render_ops };
-      PECTIN_NIR_PASS(pass, &job->cursor, job->fs, true, nir_metadata_control_flow, &job->source);
+      *pass = (struct pectin_nir_pass){job->fs, &job->source};
       break;
    case PECTIN_NIR_BASE:
       job->source = (struct rp_render_source){ .ops = &rp_render_ops };
-      PECTIN_NIR_PASS(pass, &job->cursor, job->vs, true, nir_metadata_control_flow, &job->source);
+      *pass = (struct pectin_nir_pass){job->vs, &job->source};
       break;
    default: abort();
    }
@@ -1385,23 +1269,17 @@ static bool
 rp_compile_step(void *context, uint8_t step)
 {
    struct rp_compile_job *job = context;
-   struct mfrp_pipeline *p = job->p;
    switch (step) {
    case RP_VALIDATE_FS:
       job->fs->info.num_textures = 0;
       job->fs->info.num_images = 0;
       nir_validate_shader(job->fs, "mfrp fs");
       break;
-   case RP_CLONE_VS:
-      job->vs = rp_clone_template(&p->vs);
-      break;
    case RP_PREPARE_VS:
       job->vs->info.num_textures = 0;
       job->vs->info.num_images = 0;
       nir_validate_shader(job->vs, "mfrp vs");
       break;
-   case RP_FREE_FS: ralloc_free(job->fs); break;
-   case RP_FREE_VS: ralloc_free(job->vs); break;
    case RP_START_CS:
       job->coordinate.work = (struct pectin_vertex_work){
          .dev = &g_dev, .source = nir_shader_clone(NULL, job->vs), .output = &job->coordinate.cs,
@@ -1820,45 +1698,14 @@ const uint32_t pectin_fixture_narrow = nir_op_u2u16;
 _Static_assert(sizeof(nir_scalar) == 16 && offsetof(nir_scalar, def) == 0 &&
                offsetof(nir_scalar, comp) == 8 && sizeof(((nir_scalar *)0)->comp) == 4, "NIR scalar");
 
-nir_shader *
-pectin_fixture_clone_vertex(const struct mfrp_pipeline *pipeline)
-{
-   return rp_clone_template(&pipeline->vs);
-}
-
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
 _Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
 #ifdef PECTIN_CONFIG_TEST
-_Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
 _Static_assert(THREAD_EXTENDED_INFO == 5 && THREAD_EXTENDED_INFO_COUNT == 28 &&
                sizeof(thread_extended_info_data_t) == 112 &&
                offsetof(thread_extended_info_data_t, pth_curpri) == 36, "compiler priority");
 
-nir_shader **
-pectin_fixture_fragment(struct rp_fragment *ctx, const struct mfrp_pipeline *p, const struct rp_key *key,
-                        const struct rp_field (**fields)[RP_MAX_FIELDS], uint32_t *count, bool *cacheable)
-{
-   *ctx = (struct rp_fragment){ .p = p, .key = key };
-   *fields = &p->field;
-   *count = p->nfields;
-   *cacheable = p->cacheable;
-   return &ctx->stage.tmpl;
-}
-
-void
-pectin_fixture_save(struct mfrp_pipeline *p, struct blob *saved, bool hide)
-{
-   *saved = p->fs.packed;
-   if (hide)
-      blob_init(&p->fs.packed);
-}
-
-void
-pectin_fixture_restore(struct mfrp_pipeline *p, const struct blob *saved)
-{
-   p->fs.packed = *saved;
-}
 #endif
 
 /* The partial-group interpreter owns its shader clones. These views use

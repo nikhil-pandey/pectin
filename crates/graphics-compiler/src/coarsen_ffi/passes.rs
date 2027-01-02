@@ -11,7 +11,6 @@ use crate::sampling_nir::lower::{Inputs, Lower};
 use crate::sampling_nir::{Alu, instruction};
 use core::ffi::c_void;
 use core::marker::PhantomData;
-use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 use pectin_graphics_air::compiler::Info;
 use pectin_graphics_v3d::compiler::Builder as MesaBuilder;
@@ -22,23 +21,21 @@ pub(crate) mod workload;
 type Job = *mut c_void;
 // The compiler and its fixtures lend this variant only while holding
 // the shader exclusively. The lowering context borrows its binding arrays.
-#[repr(C)]
 pub(crate) struct Context<'a> {
-    cursor: [MaybeUninit<u64>; 18],
     pub(crate) shader: Job,
     pub(crate) lower: Lower<'a>,
     pub(crate) pipeline: *const Pipeline,
     key: *const crate::compiler::prepare::VariantKey,
 }
 
-const _: () = {
-    // The native traversal borrows only the prefix before pipeline.
-    assert!(offset_of!(Context, cursor) == 0 && align_of::<Context>() == 8);
-    assert!(offset_of!(Context, shader) == 144 && offset_of!(Context, lower) == 152);
-    assert!(offset_of!(Context, pipeline) == 296);
-};
-
 impl<'a> Context<'a> {
+    /// # Safety
+    /// Retain this private clone and all its tables through texture lowering.
+    pub(crate) unsafe fn textures(&self) -> bool {
+        // SAFETY: This lowering context belongs to the selected compute shader.
+        unsafe { crate::sampling_nir::lower::run(self.shader, &self.lower) }
+    }
+
     pub(crate) fn new(
         shader: Job,
         lower: Lower<'a>,
@@ -46,7 +43,6 @@ impl<'a> Context<'a> {
         key: &'a crate::compiler::prepare::VariantKey,
     ) -> Self {
         Self {
-            cursor: [MaybeUninit::new(0); 18],
             shader,
             lower,
             pipeline,
@@ -152,13 +148,7 @@ impl Store {
 }
 
 #[cfg(any(native_texture_test, native_coarsen_test))]
-/// # Safety
-/// Supply one private shader. No original instructions or definitions
-/// may remain borrowed across a cleanup that can replace them.
-pub(crate) unsafe fn cleanup(shader: Job, pass: CleanupPass) -> bool {
-    // SAFETY: Run the production Mesa pass under the exclusive shader borrow.
-    unsafe { (crate::compiler_ffi::fixture_operations().cleanup)(shader, pass) }
-}
+pub(super) use crate::nir_ffi::pectin_cs_cleanup_pass as cleanup;
 
 /// # Safety
 /// Supply a private compute shader. All deferred stores must retain

@@ -2,7 +2,9 @@
 //! on the calling thread's stack through worker joins. compiler_abi.c
 //! verifies the size and alignment of each opaque frame.
 
-use super::{Context, Entry, Frame, Ops, Pipeline, Request, VariantKey, VariantStorage, lifetime};
+use super::{
+    CompileJob, Context, Entry, Ops, Pipeline, Request, VariantKey, VariantStorage, lifetime,
+};
 use core::mem::MaybeUninit;
 use core::ptr;
 
@@ -28,7 +30,7 @@ pub(crate) unsafe fn program(entry: Entry) -> pectin_graphics_v3d::compiler::Fra
 /// Supply a retained, translated pipeline. Keep it alive for any subsequent
 /// observations of the returned variant.
 pub(crate) unsafe fn variant(pipeline: Pipeline, key: &VariantKey, error: &mut [u8]) -> Entry {
-    let mut job = MaybeUninit::<Frame<1776>>::uninit();
+    let mut job = MaybeUninit::<CompileJob>::uninit();
     Context {
         jobs: lifetime::creation().lifetime.jobs,
         pipeline,
