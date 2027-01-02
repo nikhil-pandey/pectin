@@ -73,6 +73,13 @@ pub fn checked(words: &[u32], tag: u32, capacity: u32, [id, requested]: [u32; 2]
     }
 }
 
+// Keep this store out of line. LLVM combines an inlined loop into a call
+// to the freestanding memcpy, which uses XNU's reserved x18 register.
+#[inline(never)]
+fn publish_word(chunk: &mut [MaybeUninit<u8>; 4], word: u32) {
+    *chunk = word.to_le_bytes().map(MaybeUninit::new);
+}
+
 // Keep the caller's 128 bytes untouched until the entire reply is valid.
 // A missing destination must not send a request.
 pub(crate) fn edid(
@@ -86,10 +93,9 @@ pub(crate) fn edid(
     if !property::single(&mut words, 0x30020, 4, true, send) {
         return false;
     }
-    // A whole-block copy calls the freestanding memcpy, which uses x18.
     // The destination has byte alignment. Publish one little-endian word at a time.
     for (chunk, word) in output.as_chunks_mut::<4>().0.iter_mut().zip(&words[7..39]) {
-        *chunk = word.to_le_bytes().map(MaybeUninit::new);
+        publish_word(chunk, *word);
     }
     true
 }

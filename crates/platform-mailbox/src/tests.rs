@@ -12,13 +12,19 @@ const SENTINEL: u32 = 0xcccc_cccc;
 
 #[test]
 fn queries() {
-    let revision = property::request(0x10002, 0, 0, |words| {
+    let firmware = |words: &mut [u32]| {
         assert_eq!(words, [28, 0, 0x10002, 4, 0, 0, 0]);
         words[4] = REPLY | 4;
         words[5] = 0xc04171;
         true
-    });
-    assert_eq!(revision, Some([0xc04171, 0]));
+    };
+    let mut revision = [0; 7];
+    assert!(property::single(&mut revision, 0x10002, 0, false, firmware));
+    assert_eq!((revision[4], revision[5]), (REPLY | 4, 0xc04171));
+    assert_eq!(
+        property::request(0x10002, 0, 0, firmware),
+        Some([0xc04171, 0])
+    );
 
     let mut rate = [0, 0, 0, 0, 0, 3, 2_400_000_000, 0, 0];
     assert!(property::single(&mut rate, 0x38002, 12, false, |words| {
