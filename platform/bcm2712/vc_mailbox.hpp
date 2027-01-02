@@ -157,10 +157,7 @@ bool parse_edid_full(const uint8_t *edid, uint32_t edid_len, EdidMode &out,
 const uint8_t *full_edid(uint32_t port) noexcept;
 
 bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept;
-bool set_clock_rate(uint32_t clk_id, uint32_t rate_hz, uint32_t skip_turbo,
-                    uint32_t *actual_hz = nullptr) noexcept;
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
-bool get_max_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept;
 bool get_temperature(uint32_t *out_millic) noexcept;
 bool get_board_mac(uint8_t out_mac[6]) noexcept;

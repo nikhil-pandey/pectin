@@ -8,7 +8,9 @@ exports_files(
 
 CHANNEL_SRCS = [
     "src/channel.rs",
+    "src/clock.rs",
     "src/lib.rs",
+    "src/property.rs",
     "src/transport.rs",
 ]
 
@@ -18,6 +20,7 @@ rust_library(
     crate_name = "pectin_platform_mailbox_channel",
     edition = "2024",
     visibility = [
+        "//crates/driver-display:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-gpu:__pkg__",
         "//crates/driver-rtc:__pkg__",

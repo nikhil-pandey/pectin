@@ -356,17 +356,8 @@ bool set_clock_state(uint32_t clk_id, uint32_t state) noexcept {
     return property::pectin_mailbox_clock(call_property, kTagSetClockState, clk_id, state, 0, nullptr);
 }
 
-bool set_clock_rate(uint32_t clk_id, uint32_t rate_hz, uint32_t skip_turbo,
-                    uint32_t *actual_hz) noexcept {
-    return property::pectin_mailbox_clock(call_property, kTagSetClockRate, clk_id, rate_hz, skip_turbo, actual_hz);
-}
-
 bool get_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept {
     return property::pectin_mailbox_clock(call_property, kTagGetClockRate, clk_id, 0, 0, out_hz);
-}
-
-bool get_max_clock_rate(uint32_t clk_id, uint32_t *out_hz) noexcept {
-    return property::pectin_mailbox_clock(call_property, kTagGetMaxClockRate, clk_id, 0, 0, out_hz);
 }
 
 bool get_clock_measured(uint32_t clk_id, uint32_t *out_hz) noexcept {

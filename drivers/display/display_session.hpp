@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 #pragma once
-#include "checked_clocks.hpp"
 #include "hdmi_access.hpp"
 #include "hvs_plane.hpp"
 #include "paired_start.hpp"
@@ -9,65 +8,8 @@
 
 namespace pectin::hdmi_kms::native {
 
-static constexpr checked_clocks::Ids clock_ids{
-    mbox::kClkM2mc, mbox::kClkPixelBvb, mbox::kClkDisp
-};
-
-enum class ClockPeer : uint8_t { untracked, native, firmware, paired };
-
-struct ClockBus {
-    uint32_t target_hz;
-    ClockPeer peer;
-    uint32_t peer_hz;
-    uint32_t minimum_hz[3]{}; // M2MC, PIXEL_BVB, DISP
-
-    static constexpr unsigned index(uint32_t id) noexcept {
-        return id == clock_ids.first ? 0 : id == clock_ids.second ? 1 : 2;
-    }
-
-    bool maximum(uint32_t id, uint32_t* hz) noexcept {
-        return mbox::get_max_clock_rate(id, hz);
-    }
-
-    bool rate(uint32_t id, uint32_t hz, uint32_t* returned) noexcept {
-        return mbox::set_clock_rate(id, hz, 0, returned);
-    }
-
-    bool enable(uint32_t id) noexcept {
-        return mbox::set_clock_state(id, 1);
-    }
-
-    bool reserve_firmware() noexcept {
-        constexpr uint32_t ids[]{clock_ids.first, clock_ids.second, clock_ids.third};
-        for (auto id : ids) {
-            uint32_t hz{};
-            if (!mbox::get_clock_rate(id, &hz) || !hz) return false;
-            minimum_hz[index(id)] = hz;
-        }
-        return true;
-    }
-
-    // Keep the shared clock stages out of line to fit the kernel image.
-    [[gnu::noinline]] checked_clocks::Prepared prepare() noexcept {
-        auto& floor = minimum_hz;
-        if (peer == ClockPeer::paired || peer == ClockPeer::native) {
-            // With a live native peer only its reservation is binding.
-            // Paired takeover must cover both before either may start.
-            const auto need = pectin_display_clock_floor(target_hz, peer_hz, peer == ClockPeer::paired);
-            floor[0] = need.first;
-            floor[1] = need.second;
-        }
-        return checked_clocks::prepare(clock_ids, {floor[0], floor[1], floor[2]}, *this,
-            [&](uint32_t m2mc, uint32_t disp) noexcept {
-                return pectin_display_clock_request(target_hz, peer_hz, m2mc, disp, peer == ClockPeer::firmware,
-                                                    {floor[0], floor[1], floor[2]});
-            });
-    }
-
-    [[gnu::noinline]] bool apply(const checked_clocks::Prepared& plan) noexcept {
-        return checked_clocks::apply(plan, *this).outcome == checked_clocks::Outcome::complete;
-    }
-};
+using display_link::ClockPeer;
+static_assert(mbox::kClkM2mc == 13 && mbox::kClkPixelBvb == 14 && mbox::kClkDisp == 16);
 
 static display_link::Storage storage(const BootTarget& target) noexcept {
     return {target.address, target.stride, target.slot, target.timing.height};
@@ -140,13 +82,12 @@ public:
         const auto other = port ^ 1u;
         const auto peer = state.firmware[other] ? ClockPeer::firmware :
                           state.rate[other] ? ClockPeer::native : ClockPeer::untracked;
-        ClockBus bus{t.link_hz(), peer, state.rate[other]};
-        if (peer == ClockPeer::firmware && !bus.reserve_firmware()) return false;
-        const auto plan = bus.prepare();
-        if (!plan.ready()) return false;
+        const auto* mailbox = mbox::board_channel();
+        const auto plan = pectin_display_prepare_clocks(mailbox, t.link_hz(), peer, state.rate[other]);
+        if (!plan.first) return false;
 
         if (before_program) before_program();
-        if (retire_output(port, out) && bus.apply(plan))
+        if (retire_output(port, out) && pectin_display_apply_clocks(mailbox, plan))
             start_output(port, t, hdmi, values, out);
         return true;
     }
@@ -193,11 +134,11 @@ bool set_boot_pair(uint32_t primary, const BootTarget (&targets)[2],
 
     const auto a = targets[0].timing.link_hz();
     const auto b = targets[1].timing.link_hz();
-    ClockBus bus{a, ClockPeer::paired, b};
-    const auto plan = bus.prepare();
-    const auto result = paired_start::run(plan.ready(),
+    const auto* mailbox = mbox::board_channel();
+    const auto plan = pectin_display_prepare_clocks(mailbox, a, ClockPeer::paired, b);
+    const auto result = paired_start::run(plan.first != 0,
         [&](unsigned i) noexcept { return retire_output(primary ^ i, results[i]); },
-        [&]() noexcept { return bus.apply(plan); },
+        [&]() noexcept { return pectin_display_apply_clocks(mailbox, plan); },
         [&](unsigned i) noexcept {
             start_output(primary ^ i, targets[i].timing, targets[i].hdmi, values[i], results[i]);
             return results[i].ok;

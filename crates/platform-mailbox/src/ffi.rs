@@ -4,12 +4,12 @@
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::sync::atomic::AtomicBool;
 
-use crate::clock::{self, Range, Rates};
+use crate::clock::{Range, Rates};
 use crate::decoder::{self, Report};
 use crate::display::{self, Diagnostic, Framebuffer, Settings};
 use crate::property;
 use crate::telemetry::{self, Startup, Telemetry};
-use pectin_platform_mailbox_channel::{Channel, Sender};
+use pectin_platform_mailbox_channel::{Channel, Sender, clock};
 
 const _: () = {
     assert!(size_of::<AtomicBool>() == 1 && align_of::<AtomicBool>() == 1);

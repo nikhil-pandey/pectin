@@ -2,11 +2,13 @@
 //! lock interval. A failed read never prevents later fields from updating.
 #![forbid(unsafe_code)]
 
-use crate::clock::{MAX_RATE, MEASURED, RATE, Range};
+use crate::clock::Range;
 use crate::property;
 use core::sync::atomic::{AtomicBool, Ordering::Acquire};
 pub(crate) use pectin_platform_mailbox_channel::temperature;
-use pectin_platform_mailbox_channel::{ARM, Sender, TEMPERATURE, V3D};
+use pectin_platform_mailbox_channel::{
+    ARM, MEASURED, RATE, Sender, TEMPERATURE, V3D, clock::MAX_RATE,
+};
 
 const CORE: u32 = 4;
 const EMMC2: u32 = 12;

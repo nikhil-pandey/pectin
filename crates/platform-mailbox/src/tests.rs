@@ -2,11 +2,11 @@
 //! Port of the mailbox and display property workloads in tests/drivers at 7c4949aa.
 //! Keep the expected wire words independent of the production encoders.
 
-use crate::clock::{self, Range, Rates};
+use crate::clock::{Range, Rates};
 use crate::{display, ffi, property, telemetry};
 use core::mem::MaybeUninit;
 use core::sync::atomic::AtomicBool;
-use pectin_platform_mailbox_channel::Simulated;
+use pectin_platform_mailbox_channel::{Simulated, clock};
 
 // Each fixture checks the outbound words in the simulated DMA buffer and
 // supplies its own firmware response before the matching FIFO completion.
@@ -304,7 +304,7 @@ fn display_clocks() {
             }),
         );
         let display = matches!(id, 13 | 14 | 16);
-        assert_eq!(display::clock(id), display);
+        assert_eq!(clock::display(id), display);
         assert_eq!(
             acknowledged(result, false),
             (!display, if display { SENTINEL } else { 648_000_000 })

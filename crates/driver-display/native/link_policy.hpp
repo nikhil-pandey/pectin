@@ -5,6 +5,7 @@
 
 namespace pectin {
 namespace hdmi_kms { struct ModeSetResult; }
+namespace mbox::property { struct Channel; }
 
 // Timing and register images borrowed by the mode setter. The native owner
 // stages these together and publishes them only after all builders succeed.
@@ -73,6 +74,7 @@ struct Storage {
     uint32_t stride, slot;
     uint16_t height;
 };
+enum class ClockPeer : uint8_t { untracked = 0, native = 1, firmware = 2, paired = 3 };
 struct Rates {
     uint32_t first, second, third;
 };
@@ -143,10 +145,10 @@ void pectin_display_channel(bool later, uint32_t index, hvs_layout::Channel*) no
 bool pectin_display_plane(const display_link::PlaneRequest*, plane_program::Image*) noexcept;
 bool pectin_display_storage_fits(display_link::Storage) noexcept;
 bool pectin_display_separate(display_link::Storage, display_link::Storage) noexcept;
-display_link::Rates pectin_display_clock_floor(uint32_t target, uint32_t peer, bool paired) noexcept;
-display_link::Rates pectin_display_clock_request(uint32_t target, uint32_t peer, uint32_t m2mc,
-                                                uint32_t disp, bool firmware, display_link::Rates floor) noexcept;
-uint8_t pectin_display_clock_status(uint8_t index, uint32_t hz, uint32_t minimum,
-                                    uint32_t first_max, uint32_t third_max) noexcept;
+// A zero first rate rejects preparation. Keep the HDMI lock across the
+// stop and apply stages. Each request separately acquires the mailbox lock.
+display_link::Rates pectin_display_prepare_clocks(const mbox::property::Channel*, uint32_t target,
+                                                   display_link::ClockPeer peer, uint32_t peer_hz) noexcept;
+bool pectin_display_apply_clocks(const mbox::property::Channel*, display_link::Rates) noexcept;
 }
 } // namespace pectin

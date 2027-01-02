@@ -1,10 +1,12 @@
-//! BCM2712 VideoCore property transport shared by the mailbox, RTC and sensor drivers.
+//! BCM2712 VideoCore property transport and shared clock requests.
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod channel;
+pub mod clock;
+pub mod property;
 mod transport;
 
 pub use channel::{Channel, Mailbox, Reply, Sender};

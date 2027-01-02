@@ -1,6 +1,7 @@
 # BCM2712 VideoCore mailbox
 
-[Property encoding](src/property.rs), [display validation](src/display.rs) and [clock policy](src/clock.rs)
+[Property encoding](../platform-mailbox-channel/src/property.rs), [display validation](src/display.rs)
+and [clock policy](src/clock.rs)
 serve the [native mailbox adapter](../../platform/bcm2712/vc_mailbox.cpp). Single tags, framebuffer negotiation,
 display selection and caller-built frames use the same [Rust property channel](../platform-mailbox-channel/README.md)
 as the RTC driver. The native caller passes a channel and specifies whether this thread already owns its lock.
@@ -20,7 +21,8 @@ The [startup probe and telemetry snapshot](src/telemetry.rs) take the lock separ
 A failed boot read leaves an existing revision or frequency limit intact. Missing live readings stay zero.
 The fan, sensors and thermal watchdog use a valid AVS monitor sample first, while startup and telemetry
 always request the firmware temperature. Only the native watchdog thread publishes thermal changes under
-the mailbox lock. The [clock request](src/clock.rs) also handles locked governor calls. It checks display
+the mailbox lock. The [clock request](../platform-mailbox-channel/src/clock.rs) also handles locked governor
+calls. It checks display
 clock identities and replies before returning an acknowledged rate to the caller.
 
 The [decoder clock request](src/decoder.rs) runs after the native owner claims both clocks and maps

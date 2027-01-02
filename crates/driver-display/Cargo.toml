@@ -10,4 +10,7 @@ crate-type = ["rlib", "staticlib"]
 
 [features]
 default = ["native"]
-native = []
+native = ["dep:pectin-platform-mailbox-channel"]
+
+[dependencies]
+pectin-platform-mailbox-channel = { path = "../platform-mailbox-channel", optional = true }

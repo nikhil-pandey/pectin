@@ -198,6 +198,9 @@ dependencies = [
 [[package]]
 name = "pectin-driver-display"
 version = "0.1.0"
+dependencies = [
+ "pectin-platform-mailbox-channel",
+]
 
 [[package]]
 name = "pectin-driver-ethernet"

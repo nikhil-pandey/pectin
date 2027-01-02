@@ -219,7 +219,6 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/board_mode.hpp",
     "//:drivers/display/board_planes.hpp",
     "//:drivers/display/board_timing.hpp",
-    "//:drivers/display/checked_clocks.hpp",
     "//:drivers/display/core_positions.hpp",
     "//:drivers/display/display_apertures.hpp",
     "//:drivers/display/display_hotplug.hpp",
@@ -246,6 +245,7 @@ _HDMI_KMS_HEADERS = [
     "//crates/driver-display:native/monitor.hpp",
     "//crates/driver-display:native/scanout_policy.hpp",
     "//crates/driver-display:native/sink.hpp",
+    "//crates/platform-mailbox-channel:native/channel.hpp",
 ]
 
 # The mode setter uses an ARM64 barrier. The fixture supplies all kernel services.

@@ -6,10 +6,6 @@ use crate::property;
 use core::mem::MaybeUninit;
 use pectin_platform_mailbox_channel::Sender;
 
-pub fn clock(id: u32) -> bool {
-    matches!(id, 13 | 14 | 16)
-}
-
 #[repr(C)]
 pub(crate) struct Settings {
     pub width: u32,
@@ -42,35 +38,6 @@ pub(crate) fn settings(sender: &Sender<'_>, index: u32) -> Option<Settings> {
         virtual_width: words[10],
         virtual_height: words[11],
     })
-}
-
-// The encoder emits exactly one tag with no padding. Requiring its original
-// position and capacity fixes the end word. A larger reported length is legal
-// and never determines which bytes to read.
-pub fn checked(words: &[u32], tag: u32, capacity: u32, [id, requested]: [u32; 2]) -> bool {
-    const EDID: u32 = 0x30020;
-    let required = if tag == EDID { 136 } else { 8 };
-    if !property::frame(words, tag, capacity, required) {
-        return false;
-    }
-    let [_, _, _, _, _, returned_id, value, ..] = words else {
-        return false;
-    };
-    if *returned_id != id {
-        return false;
-    }
-    if tag == EDID {
-        return capacity == 136 && *value == 0;
-    }
-    if id == 0 || capacity == 136 {
-        return false;
-    }
-    match tag {
-        0x38001 => value & 2 == 0 && (value ^ requested) & 1 == 0, // Exact state, present.
-        0x38002 => capacity >= 12 && *value != 0,                  // Firmware may adjust the rate.
-        0x30002 | 0x30004 => *value != 0,
-        _ => false,
-    }
 }
 
 // Keep this store out of line. LLVM combines an inlined loop into a call

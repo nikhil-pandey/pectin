@@ -5,6 +5,7 @@
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
+use crate::link::clocks::{self, Peer};
 use crate::link::completion::{self, ModeSetResult, Start, Waits};
 use crate::link::selection::{self, Setup};
 use crate::link::sink::{Phase, State, Step};
@@ -12,6 +13,7 @@ use crate::link::{
     self, AviImage, Axis, Channel, Plan, Plane, PlaneRequest, Raster, Rates, Request, Storage,
 };
 use crate::link::{phy, pipeline};
+use pectin_platform_mailbox_channel::Channel as Mailbox;
 
 #[repr(C)]
 pub struct Phy {
@@ -115,6 +117,9 @@ const _: () = {
     );
     assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
     assert!(offset_of!(Rates, second) == 4 && offset_of!(Rates, third) == 8);
+    assert!(size_of::<Peer>() == 1 && align_of::<Peer>() == 1);
+    assert!(Peer::Untracked as u8 == 0 && Peer::Native as u8 == 1);
+    assert!(Peer::Firmware as u8 == 2 && Peer::Paired as u8 == 3);
 };
 
 impl phy::Bus for Phy {
@@ -398,33 +403,26 @@ pub extern "C" fn pectin_display_separate(a: Storage, b: Storage) -> bool {
     link::separate(a, b)
 }
 
-// SAFETY: display_session.hpp passes scalar rates and receives a checked by-value layout.
+/// # Safety
+/// Supply the board's live synchronous property channel with the HDMI lock
+/// held and the mailbox lock free. Callbacks must not reenter or unwind.
+// SAFETY: display_session.hpp borrows the static board channel. A zero
+// first rate denotes rejection and cannot be a prepared M2MC request.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_clock_floor(target: u32, peer: u32, paired: bool) -> Rates {
-    link::clock_floor(target, peer, paired)
-}
-
-// SAFETY: Only frequencies and the firmware ownership flag cross the boundary.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_clock_request(
+pub unsafe extern "C" fn pectin_display_prepare_clocks(
+    mailbox: &Mailbox,
     target: u32,
-    peer: u32,
-    m2mc: u32,
-    disp: u32,
-    firmware: bool,
-    floor: Rates,
+    peer: Peer,
+    peer_hz: u32,
 ) -> Rates {
-    link::clock_request(target, peer, m2mc, disp, firmware, floor)
+    clocks::prepare(mailbox, target, peer, peer_hz).unwrap_or_default()
 }
 
-// SAFETY: checked_clocks.hpp checks the integer codes against its Status values.
+/// # Safety
+/// Keep the same channel and HDMI lock as during preparation. Supply that
+/// plan after stopping the affected outputs. Callbacks must not unwind.
+// SAFETY: display_session.hpp owns the reservation and serializes all writes.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_display_clock_status(
-    index: u8,
-    hz: u32,
-    minimum: u32,
-    first_max: u32,
-    third_max: u32,
-) -> u8 {
-    link::clock_status(index, hz, minimum, first_max, third_max) as u8
+pub unsafe extern "C" fn pectin_display_apply_clocks(mailbox: &Mailbox, plan: Rates) -> bool {
+    clocks::apply(mailbox, plan)
 }

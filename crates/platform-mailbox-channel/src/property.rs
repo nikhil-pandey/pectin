@@ -1,0 +1,106 @@
+// SPDX-License-Identifier: MIT
+//! Fixed property encoding and reply checks from properties.hpp and property_frame.hpp.
+//! Preserve partial replies in the original frame even when transport fails.
+#![forbid(unsafe_code)]
+
+const RESPONSE: u32 = 0x8000_0000;
+
+pub fn frame(words: &[u32], tag: u32, capacity: u32, required: u32) -> bool {
+    let [size, response, id, bytes, flags, data @ .., end] = words else {
+        return false;
+    };
+    tag != 0
+        && required <= capacity
+        && data.len() == capacity.div_ceil(4) as usize
+        && words.len() <= (u32::MAX / 4) as usize
+        && *size == words.len() as u32 * 4
+        && *response == RESPONSE
+        && *id == tag
+        && *bytes == capacity
+        && flags & RESPONSE != 0
+        && flags & !RESPONSE >= required
+        && *end == 0
+}
+
+pub fn single(
+    words: &mut [u32],
+    tag: u32,
+    request_bytes: u32,
+    checked: bool,
+    mut send: impl FnMut(&mut [u32]) -> bool,
+) -> bool {
+    let count = words.len();
+    let [size, response, id, bytes, flags, data @ .., end] = words else {
+        return false;
+    };
+    let capacity = data.len() as u32 * 4;
+    *size = count as u32 * 4;
+    *response = 0;
+    *id = tag;
+    *bytes = capacity;
+    *flags = request_bytes;
+    *end = 0;
+
+    let request = data.first_chunk::<2>().copied();
+    if !send(words) {
+        return false;
+    }
+    if !checked {
+        return true;
+    }
+    if capacity == 4 {
+        // Display count and ID require exactly one returned word. The
+        // clock and EDID validators intentionally accept longer replies.
+        return frame(words, tag, 4, 4) && matches!(words, [_, _, _, _, 0x8000_0004, ..]);
+    }
+    let Some(request) = request else {
+        return false;
+    };
+    request_bytes & RESPONSE == 0 && checked_display_reply(words, tag, capacity, request)
+}
+
+/// A one-word ID request with room for the ID and one result. Ordinary
+/// telemetry accepts a successful exchange even if no tag status was set.
+pub fn query(
+    tag: u32,
+    id: u32,
+    checked: bool,
+    send: impl FnMut(&mut [u32]) -> bool,
+) -> Option<u32> {
+    let mut words = [0, 0, 0, 0, 0, id, 0, 0];
+    single(&mut words, tag, 4, checked, send).then_some(words[6])
+}
+
+// The encoder emits exactly one tag with no padding. Requiring its original
+// position and capacity fixes the end word. A larger reported length is legal
+// and never determines which bytes to read.
+fn checked_display_reply(
+    words: &[u32],
+    tag: u32,
+    capacity: u32,
+    [id, requested]: [u32; 2],
+) -> bool {
+    const EDID: u32 = 0x30020;
+    let required = if tag == EDID { 136 } else { 8 };
+    if !frame(words, tag, capacity, required) {
+        return false;
+    }
+    let [_, _, _, _, _, returned_id, value, ..] = words else {
+        return false;
+    };
+    if *returned_id != id {
+        return false;
+    }
+    if tag == EDID {
+        return capacity == 136 && *value == 0;
+    }
+    if id == 0 || capacity == 136 {
+        return false;
+    }
+    match tag {
+        0x38001 => value & 2 == 0 && (value ^ requested) & 1 == 0, // Exact state, present.
+        0x38002 => capacity >= 12 && *value != 0,                  // Firmware may adjust the rate.
+        0x30002 | 0x30004 => *value != 0,
+        _ => false,
+    }
+}

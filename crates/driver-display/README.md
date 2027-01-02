@@ -106,6 +106,12 @@ and wait helpers at `7f3b66e4`. A null startup record requests shutdown. Even if
 all six samples miss, the driver drains and blanks, resets the active scaler channel, closes both PHY
 gates and retires the receiver configuration. It drops the clock reservation only after a confirmed stop.
 
+[Clock preparation and application](src/link/clocks.rs) follow `drivers/display/display_session.hpp` and
+`checked_clocks.hpp` at `7b7c7614`. The [shared VideoCore channel](../platform-mailbox-channel/README.md)
+checks the maximum and reserved rates before the notification callback. The driver requests M2MC, pixel BVB
+and display clocks in that order after shutdown. It skips a zero display-rate write but still enables the
+clock. A rejected request or changed rate stops the sequence without rolling back earlier writes.
+
 [Plane selection](src/link/selection.rs) preserves the DVP reset and HVS6 descriptor setup from
 `drivers/display/output_engine.hpp`, `descriptor_setup.hpp` and `hvs_layout.hpp` at `751833ff`. The reset
 uses a single snapshot and two 10 µs delays. Both ports share one scaler setup. Rust writes all ten

@@ -14,6 +14,7 @@
 #include "core_positions.hpp"
 // Preserve the native EDID, DDC and monitor layout checks from hotplug_host_test.cpp.
 #include "../../crates/driver-display/native/edid_modes.hpp"
+#include "../../crates/platform-mailbox-channel/native/channel.hpp"
 #include "display_hotplug.hpp"
 #include "scanout.hpp"
 
@@ -192,32 +193,62 @@ void MmioRegion::wr32(uint32_t off, uint32_t value) const noexcept {
 
 void kpi_IOSleep(unsigned) { programming(); }
 void pectin::udelay(uint32_t) noexcept { programming(); }
-bool mbox::get_max_clock_rate(uint32_t, uint32_t *hz) noexcept {
-    // Both read-only maximum queries precede the callback and shutdown.
-    assert(engine.held && !trace.callbacks && !trace.accesses);
-    *hz = clock_ceiling;
-    return true;
-}
 static unsigned clock_index(uint32_t id) {
     assert(id == mbox::kClkM2mc || id == mbox::kClkPixelBvb || id == mbox::kClkDisp);
     return id == mbox::kClkM2mc ? 0u : id == mbox::kClkPixelBvb ? 1u : 2u;
 }
-bool mbox::set_clock_state(uint32_t id, uint32_t state) noexcept {
-    programming();
-    assert(state == 1);
-    trace.enabled_clocks |= 1u << clock_index(id);
-    return true;
-}
-bool mbox::get_clock_rate(uint32_t, uint32_t *) noexcept {
-    assert(false); // No untracked peer in this model.
-    return false;
-}
-bool mbox::set_clock_rate(uint32_t id, uint32_t hz, uint32_t, uint32_t *actual) noexcept {
-    programming();
-    if (actual) *actual = hz;
-    trace.rates[clock_index(id)] = hz;
-    ++trace.clocks;
-    return true;
+
+// Echo each request through the same property channel as the mode setter.
+// The simulated firmware accepts the exact requested rate and enable state.
+const mbox::property::Channel *mbox::board_channel() noexcept {
+    static uint32_t message, owed, dma[9];
+    static constexpr property::Channel channel{
+        []() noexcept { return true; },
+        []() noexcept { return false; },
+        []() noexcept {},
+        []() noexcept -> uint64_t { return 0; },
+        []() noexcept { return message ? 0u : 0x40000000u; },
+        []() noexcept { const auto reply = message; message = 0; return reply; },
+        [](uint32_t request) noexcept {
+            const auto id = dma[5];
+            switch (dma[2]) {
+            case 0x30004: // Both maximum queries precede the callback and shutdown.
+                assert(engine.held && !trace.callbacks && !trace.accesses);
+                dma[6] = clock_ceiling;
+                break;
+            case 0x38001:
+                programming();
+                assert(dma[6] == 1);
+                trace.enabled_clocks |= 1u << clock_index(id);
+                break;
+            case 0x38002:
+                programming();
+                trace.rates[clock_index(id)] = dma[6];
+                ++trace.clocks;
+                break;
+            default:
+                assert(false); // No untracked peer in this model.
+            }
+            dma[1] = 0x80000000;
+            dma[4] = 0x80000008;
+            message = request;
+        },
+        []() noexcept { assert(false); },
+        [](uint64_t) noexcept { assert(false); },
+        &owed,
+        [](const uint32_t *words, uint32_t count) noexcept {
+            assert(count == 8 || count == 9);
+            std::memcpy(dma, words, count * sizeof(uint32_t));
+            return 0x06000000u;
+        },
+        []() noexcept {},
+        [](uint32_t *words, uint32_t count) noexcept {
+            assert(count == 8 || count == 9);
+            std::memcpy(words, dma, count * sizeof(uint32_t));
+        },
+        [](const char *, uint32_t, uint32_t) noexcept { assert(false); }
+    };
+    return &channel;
 }
 bool mbox::scdc_write(uint32_t output, uint8_t offset, uint8_t value) noexcept {
     programming();
