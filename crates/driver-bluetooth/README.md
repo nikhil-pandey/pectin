@@ -7,7 +7,6 @@ the shared radio CRC reader. Native code maps the pages and performs aligned dev
 The thread then configures the pins and power cycles the controller. It can make two attempts before registering
 the serial port.
 During each attempt, [Rust](src/boot.rs) runs the synchronous H4 exchange before the UART interrupt is enabled.
-The original C++ exchange at revision `d43c94f` remains available under `PECTIN_CPP_REFERENCE`.
 
 Rust starts at 115,200 baud, tries the 3 Mbps ROM download rate and enters the minidriver. It checks each record
 before requesting its payload through the [shared radio reader](../platform-firmware/src/radio.rs). Each read uses
@@ -31,8 +30,7 @@ of a packet that has already started on the wire. BlueTool probes share the same
 The [locked port](src/ffi/port.rs) borrows individual state fields and the 16 KiB receive and 8 KiB transmit
 [rings](src/ring.rs). The native allocations start uninitialized, so only counted slots can be read. Native
 callbacks access UART registers, uptime, wait channels and separate diagnostic counters. All borrows end before
-sleep, unlocking or registry publication. The original worker and queue operations from `9929916` remain in the
-driver under `PECTIN_CPP_REFERENCE`.
+sleep, unlocking or registry publication.
 
 The [session](src/session.rs) applies the [IOSerialFamily protocol](../driver-serial-stream/README.md) to each
 open, release, event and masked state change. It keeps the requested line settings for queries while UARTA runs
@@ -42,7 +40,12 @@ to five seconds. Without an interrupt, the worker polls every millisecond for th
 and every four milliseconds afterward. The BlueTool flag and byte totals remain in native storage because
 the driver logs them after unlocking.
 
-The [host framing fixture](../../tests/drivers/bluetooth_host_test.cpp) and
-[port model](../../tests/drivers/bluetooth_port_test.cpp) exercise the later H4 stream and worker.
-The [SDIO fixture](../../tests/wifi/test_wifi_sdio.cpp) checks the shared word reader and Bluetooth descriptor.
-Cold startup and pairing with Wi-Fi active remain part of final Pi verification.
+Run `bazelisk test //crates/driver-bluetooth:unit` for the [HCD descriptor](src/hcd/tests.rs) and
+[H4 framing cases](src/tests.rs). The latter pass packet fragments through the locked Rust port and check
+payload boundaries, chip queries, cancel replies and connection completions against recorded wire bytes.
+
+On AArch64, `//tests/drivers:bluetooth_port` compiles the [actual driver](../../drivers/bluetooth/bluetooth_cyw43455.cpp)
+with a [model UART and kernel](../../tests/drivers/bluetooth_port_test.cpp). It exercises IOSerialFamily callbacks,
+locking, worker wakeups, interrupted sessions and BlueTool. The driver includes an ARM64 hypervisor call even
+with the mock kernel. The [SDIO fixture](../../tests/wifi/test_wifi_sdio.cpp) checks the shared word reader and
+Bluetooth descriptor. Cold startup and pairing with Wi-Fi active remain part of final Pi verification.

@@ -14,3 +14,6 @@ mod hcd;
 mod port;
 mod ring;
 mod session;
+
+#[cfg(test)]
+mod tests;

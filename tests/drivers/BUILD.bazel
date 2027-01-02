@@ -310,62 +310,41 @@ cc_library(
     textual_hdrs = ["//:drivers/bluetooth/bluetooth_cyw43455.cpp"],
 )
 
-_BLUETOOTH_PORT_HEADERS = [
-    "bluetooth_mock/platform.hpp",
-    "bluetooth_mock/vc_mailbox.hpp",
-    "bluetooth_mock/vma2_kpi.hpp",
-    "//:drivers/bluetooth/bluetooth_cyw43455.hpp",
-    "//:drivers/ethernet/eth_rp1_macb.hpp",
-    "//:drivers/serial/stream.hpp",
-    "//:kernel/runtime/vmm_identity.hpp",
-    "//:platform/bcm2712/radio_boot_data.hpp",
-]
-
-_BLUETOOTH_PORT_COPTS = [
-    "-Itests/drivers/bluetooth_mock",
-    "-Idrivers/ethernet",
-    "-Ikernel/runtime",
-    "-Iplatform/bcm2712",
-]
-
-[
-    cc_test(
-        name = "bluetooth_" + suite + "_" + implementation,
-        size = "small",
-        srcs = [
-            "bluetooth_" + suite + "_test.cpp",
-            header,
-        ] + headers + (
-            ["//crates/driver-wifi:native/radio.hpp"] if suite == "port" and implementation == "rust" else []
-        ),
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Idrivers/bluetooth",
-        ] + copts,
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        # The driver compiles its ARM64 hypervisor call even with the mock kernel.
-        target_compatible_with = ["@platforms//cpu:aarch64"] if suite == "port" else [],
-        visibility = [
-            "//crates/driver-bluetooth:__pkg__",
-            "//crates/driver-serial-stream:__pkg__",
-        ],
-        deps = deps + (["//crates/driver-bluetooth"] if implementation == "rust" else []),
-    )
-    for suite, headers, copts, deps in [
-        ("host", [], [], []),
-        (
-            "port",
-            _BLUETOOTH_PORT_HEADERS,
-            _BLUETOOTH_PORT_COPTS,
-            [":bluetooth_port_source"],
-        ),
-    ]
-    for implementation, header in [
-        ("cpp", "//:drivers/bluetooth/h4.hpp"),
-        ("rust", "//crates/driver-bluetooth:native/h4.hpp"),
-    ]
-]
+cc_test(
+    name = "bluetooth_port",
+    size = "small",
+    srcs = [
+        "bluetooth_mock/platform.hpp",
+        "bluetooth_mock/vc_mailbox.hpp",
+        "bluetooth_mock/vma2_kpi.hpp",
+        "bluetooth_port_test.cpp",
+        "//:drivers/bluetooth/bluetooth_cyw43455.hpp",
+        "//:drivers/ethernet/eth_rp1_macb.hpp",
+        "//:drivers/serial/stream.hpp",
+        "//:kernel/runtime/vmm_identity.hpp",
+        "//:platform/bcm2712/radio_boot_data.hpp",
+        "//crates/driver-bluetooth:native/h4.hpp",
+        "//crates/driver-wifi:native/radio.hpp",
+    ],
+    copts = [
+        "-std=c++20",
+        "-UNDEBUG",
+        "-Itests/drivers/bluetooth_mock",
+        "-Idrivers/ethernet",
+        "-Ikernel/runtime",
+        "-Iplatform/bcm2712",
+    ],
+    # The driver compiles its ARM64 hypervisor call even with the mock kernel.
+    target_compatible_with = ["@platforms//cpu:aarch64"],
+    visibility = [
+        "//crates/driver-bluetooth:__pkg__",
+        "//crates/driver-serial-stream:__pkg__",
+    ],
+    deps = [
+        ":bluetooth_port_source",
+        "//crates/driver-bluetooth",
+    ],
+)
 
 [
     cc_test(

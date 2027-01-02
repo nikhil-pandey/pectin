@@ -38,7 +38,7 @@ rust_static_library(
 rust_test(
     name = "unit",
     size = "small",
-    srcs = BLUETOOTH_SRCS + ["src/hcd/tests.rs"],
+    srcs = BLUETOOTH_SRCS + ["src/hcd/tests.rs", "src/tests.rs"],
     crate_root = "src/lib.rs",
     edition = "2024",
     deps = [
@@ -64,9 +64,6 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:bluetooth_host_cpp",
-        "//tests/drivers:bluetooth_host_rust",
-        "//tests/drivers:bluetooth_port_cpp",
-        "//tests/drivers:bluetooth_port_rust",
+        "//tests/drivers:bluetooth_port",
     ],
 )

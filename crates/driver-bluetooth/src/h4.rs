@@ -92,6 +92,7 @@ pub fn bluetool_command<'a>(
 // payloads are opaque, even if they look like commands or completions.
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 pub struct H4Data {
     pub remaining: u16,
     pub header: u8,
@@ -132,6 +133,7 @@ impl H4Data {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+#[cfg_attr(test, derive(Default))]
 pub struct H4Commands {
     pub data: H4Data,
     pub header: u8,
@@ -171,6 +173,7 @@ impl H4Commands {
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct ChipReports {
     pub queries: u32,
     pub replies: u32,

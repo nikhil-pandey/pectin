@@ -7,4 +7,4 @@ use them directly. Each port applies its own queue thresholds. PL011 reports low
 full. Bluetooth reports it below a quarter full.
 
 Run `bazelisk test //crates/driver-serial-stream:tests` for the [PL011 checks](../driver-serial/src/tests.rs)
-and both [Bluetooth port](../../tests/drivers/bluetooth_port_test.cpp) implementations.
+and the AArch64 [Bluetooth port probe](../../tests/drivers/bluetooth_port_test.cpp).

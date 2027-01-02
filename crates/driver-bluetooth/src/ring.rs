@@ -6,7 +6,7 @@ use core::mem::{MaybeUninit, offset_of};
 pub const RX: usize = 16_384;
 pub const TX: usize = 8_192;
 
-// Only the native entry points construct these views. Keep the fields
+// Production views come from the native entry points. Keep the fields
 // private so no caller can move a cursor over uninitialized storage.
 #[repr(C)]
 pub struct Ring<'a, const N: usize> {
@@ -74,5 +74,20 @@ impl<const N: usize> Ring<'_, N> {
     pub fn truncate(&mut self, count: u32) {
         *self.count = self.count().min(count);
         *self.tail = self.head.wrapping_add(*self.count) % N as u32;
+    }
+}
+
+#[cfg(test)]
+impl<'a, const N: usize> Ring<'a, N> {
+    // Start empty so no initialized byte is required from the test's backing array.
+    pub fn empty(bytes: &'a mut [MaybeUninit<u8>; N], cursors: &'a mut [u32; 3]) -> Self {
+        *cursors = [0; 3];
+        let [head, tail, count] = cursors;
+        Self {
+            bytes,
+            head,
+            tail,
+            count,
+        }
     }
 }

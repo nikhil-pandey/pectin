@@ -18,6 +18,7 @@ const WRITABLE: u32 = state::TX_ENABLE
     | state::RTS;
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct Session {
     pub baud: u32,
     pub bits: u32,

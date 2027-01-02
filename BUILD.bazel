@@ -17,7 +17,6 @@ exports_files(
         "drivers/audio/hdmi_audio_bcm2712.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.cpp",
         "drivers/bluetooth/bluetooth_cyw43455.hpp",
-        "drivers/bluetooth/h4.hpp",
         "drivers/camera/cam_rp1_regs.hpp",
         "drivers/camera/cam_uvc_proto.hpp",
         "drivers/display/hdmi_kms_bcm2712.cpp",
