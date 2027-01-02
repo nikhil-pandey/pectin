@@ -10,6 +10,10 @@ extern crate std;
 mod apple;
 mod apple_ffi;
 #[cfg(target_os = "none")]
+mod backplane;
+#[cfg(target_os = "none")]
+mod backplane_ffi;
+#[cfg(target_os = "none")]
 mod boot_ffi;
 mod control;
 #[cfg(target_os = "none")]

@@ -1,4 +1,5 @@
 //! The boot descriptor, copied firmware tree and the single-board NVRAM format.
+#[cfg(any(test, target_os = "none"))]
 use core::mem::MaybeUninit;
 #[cfg(any(test, target_os = "none"))]
 use pectin_platform_firmware::property;
@@ -68,6 +69,7 @@ pub fn descriptor(data: &[u8; 32]) -> Option<Descriptor> {
     })
 }
 
+#[cfg(any(test, target_os = "none"))]
 fn valid_mac(mac: &[u8; 6]) -> bool {
     mac[0] & 1 == 0 && *mac != [0; 6]
 }
@@ -85,9 +87,11 @@ pub fn board_mac(tree: &[u8]) -> Option<[u8; 6]> {
     valid_mac(&mac).then_some(mac)
 }
 
+#[cfg(any(test, target_os = "none"))]
 pub const NVRAM_MAX: usize = 4096;
 
 /// Keep calibration entries in order, including repeated keys. Only macaddr is replaced.
+#[cfg(any(test, target_os = "none"))]
 pub fn nvram(out: &mut [MaybeUninit<u8>], input: &[u8], mac: &[u8; 6]) -> Option<u32> {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     if !(8..=NVRAM_MAX).contains(&out.len()) || input.len() > NVRAM_MAX || !valid_mac(mac) {

@@ -41,6 +41,12 @@ a pending event under the simple lock. The worker checks that event and register
 the same lock before blocking. The command worker alone drains the card, backs off on consecutive busy
 rearms and restores the card interrupt mask. Teardown drains the handler before freeing the lock.
 
+The [backplane](src/backplane.rs) owns F1 windows, the F2 FIFO, clock requests, CR4 and D11 resets
+and TCM sizing. The [image loader](src/backplane_ffi.rs) retains the checks in `wifi_cyw43455.cpp`
+and `cyw43455_firmware.cpp` at `e15c9aa1`. It verifies the chip, revision and interconnect before
+enumeration, restores the prior clock request on identification failure and checks each TCM write
+before releasing the processor. Rebuilding the card after a power cycle clears the window and core state.
+
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
 link down before submission. Only a failed association can retry, at most twice. Once associated, a failure

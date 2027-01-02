@@ -23,8 +23,6 @@ static_assert(offsetof(FirmwareDescriptor, crc32) == 16);
 extern "C" {
 bool pectin_wifi_map_firmware(IoMapping *, FirmwareDescriptor *) noexcept;
 void pectin_radio_copy_bytes(const IoMapping *, uint32_t, uint8_t *, uint32_t) noexcept;
-bool pectin_wifi_read_mac(uint8_t *) noexcept;
-uint32_t pectin_wifi_nvram(uint8_t *, uint32_t, const uint8_t *, uint32_t, const uint8_t *) noexcept;
 }
 
 } // namespace pectin::wifi

@@ -179,22 +179,21 @@ pub struct Cores {
     pub d11_count: u32,
 }
 
-const BASE: u32 = 0x1800_0000;
+pub(crate) const BASE: u32 = 0x1800_0000;
 const LIMIT: u32 = 0x1900_0000;
 const EROM_BYTES: u32 = 1024 * 4;
-const WINDOW_BYTES: u32 = 0x8000;
+pub(crate) const WINDOW_BYTES: u32 = 0x8000;
 const WINDOW_LOW: u32 = 0x1000a;
-const BACKPLANE_ADDRESS: u32 = 0x8000;
+pub(crate) const BACKPLANE_ADDRESS: u32 = 0x8000;
 
 /// Backplane::select and the aligned four-byte read in cyw43455_firmware.cpp.
 /// A failed window write invalidates the cached selection. A failed data
 /// transfer retains the selection that already reached the card.
-fn read_word<T>(
+pub(crate) fn select<T>(
     address: u32,
     window: &mut u32,
     host: &mut T,
     cmd52: &mut impl FnMut(&mut T, u32) -> Option<u32>,
-    cmd53: &mut impl FnMut(&mut T, &Transfer) -> Option<[u8; 4]>,
 ) -> Option<u32> {
     let offset = address & (WINDOW_BYTES - 1);
     let selected = address - offset;
@@ -206,6 +205,17 @@ fn read_word<T>(
         }
         *window = selected;
     }
+    Some(offset)
+}
+
+pub(crate) fn read_word<T>(
+    address: u32,
+    window: &mut u32,
+    host: &mut T,
+    cmd52: &mut impl FnMut(&mut T, u32) -> Option<u32>,
+    cmd53: &mut impl FnMut(&mut T, &Transfer) -> Option<[u8; 4]>,
+) -> Option<u32> {
+    let offset = select(address, window, host, cmd52)?;
     // EROM words are aligned and never span windows. Four bytes always
     // use byte mode and programmed I/O, even on a DMA-capable host.
     let plan = transfer(

@@ -583,18 +583,16 @@ bool attach(DebugStation &station, const uint8_t (&mac)[6]) noexcept {
 
 } // namespace
 
-bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
-                         IdentifyRadio identify) noexcept {
+bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor) noexcept {
     void *memory = kpi_IOMallocData(sizeof(DebugStation));
     if (!memory) return false;
     auto *station = new (memory) DebugStation;
-    WlanCores cores{};
     station->request_lock = kpi_IOLockAlloc();
     station->lock = kpi_IOSimpleLockAlloc();
     if (station->request_lock && station->lock && station->host.initialize(is_d0) &&
-        identify(station->host, station->bus, cores, true)) {
+        station->bus.identify(true)) {
         station->host.begin_firmware_probe();
-        if (start_radio(station->host, station->bus, cores, firmware, descriptor, station->link, station->mac) &&
+        if (start_radio(station->bus, firmware, descriptor, station->link, station->mac) &&
             station->link.prepare_station(input, input_sae, roam_started, station) && attach(*station, station->mac)) {
             klog("[pectin:wifi] wifi-debug ready (BSD interface " WIFI_DEBUG_IFNAME ")\n");
             return true;

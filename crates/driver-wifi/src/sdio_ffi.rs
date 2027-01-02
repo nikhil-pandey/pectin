@@ -4,10 +4,9 @@
     reason = "XNU time, IOKit device and DMA mappings and C++ radio ownership"
 )]
 
-use crate::sdio::{self, Command, Core, Cores};
+use crate::sdio::Transfer;
 use crate::sdio_host::{Bank, Bus, Event, Host, Payload};
-use core::mem::{MaybeUninit, offset_of};
-use core::slice;
+use core::mem::MaybeUninit;
 use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion, delay_us, log_words};
 
 // SAFETY: 26B131 imports declared by kernel/runtime/darwin_abi.hpp.
@@ -33,15 +32,6 @@ pub(crate) struct Kernel {
 pub(super) type Radio = Host<Kernel>;
 const _: () = {
     assert!(size_of::<Radio>() == 176 && align_of::<Radio>() == 8);
-    assert!(size_of::<Core>() == 12 && align_of::<Core>() == 4);
-    assert!(
-        offset_of!(Core, registers) == 0
-            && offset_of!(Core, wrapper) == 4
-            && offset_of!(Core, revision) == 8
-    );
-    assert!(size_of::<Cores>() == 52 && align_of::<Cores>() == 4);
-    assert!(offset_of!(Cores, arm_cr4) == 0 && offset_of!(Cores, sdio) == 12);
-    assert!(offset_of!(Cores, d11) == 24 && offset_of!(Cores, d11_count) == 48);
 };
 
 impl Kernel {
@@ -183,9 +173,9 @@ impl Bus for Kernel {
         Some(self.descriptor.physical)
     }
 
-    fn finish_read(&self, out: &mut [MaybeUninit<u8>]) {
+    fn finish_read(&self, out: &mut [MaybeUninit<u8>]) -> Option<()> {
         if out.len() > self.buffer.size {
-            return;
+            return None;
         }
         // SAFETY: Only called after TRANSFER_DONE. Order CPU reads after
         // device completion and stay within the same prepared allocation.
@@ -196,6 +186,7 @@ impl Bus for Kernel {
                 byte.write(src.add(i).read_volatile());
             }
         }
+        Some(())
     }
 
     fn log(&self, event: Event) {
@@ -314,94 +305,12 @@ pub unsafe extern "C" fn pectin_wifi_host_probe(host: &mut Radio) {
     host.begin_probe();
 }
 
-// SAFETY: The firmware worker reads the device selected during initialization.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_device(host: &Radio) -> u16 {
-    host.device
-}
-
-// SAFETY: The worker owns the initialized host and the separate output byte.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_read(
-    host: &mut Radio,
-    function: u32,
-    address: u32,
-    out: &mut MaybeUninit<u8>,
-) -> bool {
-    let Some(value) = host.read(function, address) else {
-        return false;
-    };
-    out.write(value);
-    true
-}
-
-// SAFETY: Only the worker issues commands on this initialized host.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_write(
-    host: &mut Radio,
-    function: u32,
-    address: u32,
-    value: u8,
-) -> bool {
-    host.write(function, address, value).is_some()
-}
-
-// SAFETY: The single command worker owns the initialized host.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_enable(host: &mut Radio, function: u32) -> bool {
-    host.enable(function).is_some()
-}
-
-// SAFETY: Backplane supplies a separate size-byte allocation, readable and
-// initialized for writes, exclusively writable for reads. It cannot overlap
-// the worker-owned host, device memory or the private ADMA2 bounce buffer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_transfer(
-    host: &mut Radio,
-    write: bool,
-    function: u32,
-    address: u32,
-    increment: bool,
-    blocks_mode: bool,
-    block_size: u32,
-    data: *mut u8,
-    size: usize,
-) -> bool {
-    if data.is_null() || size == 0 || size > isize::MAX as usize {
-        return false;
-    }
-    let command = Command {
-        write,
-        function,
-        address,
-        increment,
-        blocks_mode,
-    };
-    let bytes = if write {
-        // SAFETY: Native write sources remain initialized for this call.
-        Payload::Write(unsafe { slice::from_raw_parts(data, size) })
-    } else {
-        // SAFETY: A failed read can leave a partially initialized destination.
-        Payload::Read(unsafe { slice::from_raw_parts_mut(data.cast(), size) })
-    };
-    host.transfer(command, block_size, bytes).is_some()
-}
-
-// SAFETY: Backplane lends its initialized cache and output independently
-// of the worker's SDIO state. Discovery keeps partial results private.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_host_cores(
-    host: &mut Radio,
-    window: &mut u32,
-    erom: u32,
-    out: &mut Cores,
-) -> bool {
-    sdio::cores(out, window, erom, host, Radio::direct, |host, plan| {
+impl Radio {
+    pub(crate) fn word(&mut self, plan: &Transfer) -> Option<[u8; 4]> {
         let mut bytes = [MaybeUninit::new(0); 4];
-        host.execute(plan, Payload::Read(&mut bytes))?;
+        self.execute(plan, Payload::Read(&mut bytes))?;
         // SAFETY: All four bytes start initialized. The aligned PIO word
         // read replaces them with the result of the completed transfer.
         Some(unsafe { bytes.map(|byte| byte.assume_init()) })
-    })
-    .is_some()
+    }
 }

@@ -4,9 +4,6 @@
 
 namespace pectin::wifi {
 
-using IdentifyRadio = bool (*)(sdio::Bcm2712Host &, Backplane &, WlanCores &, bool) noexcept;
-
-bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
-                         IdentifyRadio identify) noexcept;
+bool start_debug_station(bool is_d0, const MmioRegion &firmware, const FirmwareDescriptor &descriptor) noexcept;
 
 } // namespace pectin::wifi

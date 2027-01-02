@@ -98,7 +98,7 @@ pub(crate) trait Bus {
     #[cfg(target_os = "none")]
     fn prepare_dma(&mut self, size: usize, source: Option<&[u8]>) -> Option<u64>;
     #[cfg(target_os = "none")]
-    fn finish_read(&self, buffer: &mut [core::mem::MaybeUninit<u8>]);
+    fn finish_read(&self, buffer: &mut [core::mem::MaybeUninit<u8>]) -> Option<()>;
 }
 
 // Each entry contains the register offset, mask, and bits to install.
@@ -591,7 +591,7 @@ impl<B: Bus> Host<B> {
                 return None;
             }
             if let Payload::Read(out) = data {
-                self.bus.finish_read(out);
+                self.bus.finish_read(out)?;
             }
             return Some(());
         }

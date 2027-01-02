@@ -29,8 +29,6 @@ struct PendingEapolReply {
     unsigned attempts;
 };
 
-using IdentifyChip = bool (*)(sdio::Bcm2712Host &, Backplane &, WlanCores &, bool) noexcept;
-
 struct NativeStation {
     sdio::Bcm2712Host host;
     sdio::Dat1Interrupt irq{host};
@@ -38,7 +36,6 @@ struct NativeStation {
     ControlLink radio{bus};
     MmioRegion firmware;
     FirmwareDescriptor descriptor{};
-    IdentifyChip identify{};
     Wpa2Supplicant wpa2;
     PendingEapolReply pending_eapol{};
     uint8_t last_join_request[kWclAssociateBytes]{};
@@ -708,10 +705,9 @@ void service_link_quality(NativeStation &station, int16_t rssi, uint64_t now) no
 
 bool start_firmware(NativeStation &station) noexcept {
     auto &endpoint = station.endpoint;
-    WlanCores cores{};
-    if (!station.identify(station.host, station.bus, cores, true)) return false;
+    if (!station.bus.identify(true)) return false;
     station.host.begin_firmware_probe();
-    if (!start_radio(station.host, station.bus, cores, station.firmware, station.descriptor, station.radio,
+    if (!start_radio(station.bus, station.firmware, station.descriptor, station.radio,
                      endpoint.address) ||
         !station.radio.prepare_station(receive_frame, nullptr, on_roam_started, &station)) return false;
     station.radio.send_during_scans([](void *context) noexcept {
@@ -975,8 +971,7 @@ void stop_mac80211_requests(StationEndpoint &station) noexcept {
 }
 
 bool start_native_station(bool is_d0, const MmioRegion &firmware,
-                          const FirmwareDescriptor &descriptor,
-                          IdentifyChip identify) noexcept {
+                          const FirmwareDescriptor &descriptor) noexcept {
     void *memory = kpi_IOMallocData(sizeof(NativeStation));
     if (!memory) return false;
     auto *station = new (memory) NativeStation;
@@ -985,7 +980,6 @@ bool start_native_station(bool is_d0, const MmioRegion &firmware,
     station->endpoint.lock = kpi_IOLockAlloc();
     station->firmware = firmware;
     station->descriptor = descriptor;
-    station->identify = identify;
     if (station->endpoint.lock && station->host.initialize(is_d0) && start_firmware(*station)) {
         int16_t noise = 0;
         if (station->radio.read_noise(noise)) station->endpoint.cached_noise = noise;

@@ -24,8 +24,8 @@ unsafe extern "C" {
     fn kpi_OSData_getBytesNoCopy(data: Object) -> *const u8;
     pub(super) fn kpi_OSObject_release(object: *const c_void);
     fn kpi_ml_io_map(physical: u64, bytes: u64) -> usize;
-    fn kpi_IOMallocData(bytes: usize) -> *mut MaybeUninit<u8>;
-    fn kpi_IOFreeData(address: *mut MaybeUninit<u8>, bytes: usize);
+    pub(super) fn kpi_IOMallocData(bytes: usize) -> *mut MaybeUninit<u8>;
+    pub(super) fn kpi_IOFreeData(address: *mut MaybeUninit<u8>, bytes: usize);
 }
 
 fn chosen<T>(name: &CStr, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
@@ -140,37 +140,26 @@ pub unsafe extern "C" fn pectin_radio_copy_bytes(
     unsafe { copy(image, offset, dest, size) };
 }
 
-/// # Safety
-/// Exclusively lend the six-byte output for this synchronous call.
-// SAFETY: Firmware upload owns the result until NVRAM packing completes.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_read_mac(out: &mut MaybeUninit<[u8; 6]>) -> bool {
-    let Some((address, size)) = chosen(c"firmware-fdt", firmware::tree_location) else {
-        return false;
-    };
+pub(super) fn board_mac() -> Option<[u8; 6]> {
+    let (address, size) = chosen(c"firmware-fdt", firmware::tree_location)?;
     let mut fdt = Mapping::default();
     if !fdt.map(address, size as usize, |start, bytes| {
         // SAFETY: tree_location checks the full padded span before mapping.
         unsafe { kpi_ml_io_map(start, bytes) }
     }) {
-        return false;
+        return None;
     }
     // SAFETY: The validated tree fits in this separate XNU allocation.
     // All bytes are copied before parsing and the address is returned by
     // value before freeing the buffer with its original size.
-    let address = unsafe {
+    unsafe {
         let buffer = kpi_IOMallocData(size as usize);
         if buffer.is_null() {
-            return false;
+            return None;
         }
         copy(&fdt, 0, buffer, size);
         let mac = copied_board_mac(ByteView::new(buffer.cast(), size as usize));
         kpi_IOFreeData(buffer, size as usize);
         mac
-    };
-    let Some(mac) = address else {
-        return false;
-    };
-    out.write(mac);
-    true
+    }
 }

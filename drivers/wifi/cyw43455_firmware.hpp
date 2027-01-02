@@ -1,38 +1,39 @@
 #pragma once
 
-#include "backplane.hpp"
 #include "sdio_bcm2712.hpp"
 #include "firmware.hpp"
 
 namespace pectin::wifi {
 
-inline constexpr uint32_t kEnumerationBase = 0x18000000u;
-inline constexpr uint32_t kEnumerationLimit = 0x19000000u;
-inline constexpr uint32_t kClockCsr = 0x1000eu;
+// The Rust card carries the window and discovered cores. Reconstruction
+// after a radio reset invalidates both before the next identification.
+struct CardStorage {
+    uint32_t window = 0xffffffffu;
+    uint32_t cores[13]{};
+};
+static_assert(sizeof(CardStorage) == 56 && alignof(CardStorage) == 4);
+static_assert(offsetof(CardStorage, window) == 0 && offsetof(CardStorage, cores) == 4);
 
 class Backplane {
 public:
     explicit Backplane(sdio::Bcm2712Host &host) noexcept : host_(host) {}
+    bool identify(bool keep_alp) noexcept;
+    bool upload(const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
+                uint8_t (&mac)[6], uint32_t &base) noexcept;
     bool read32(uint32_t address, uint32_t &value) noexcept;
     bool write32(uint32_t address, uint32_t value) noexcept;
-    bool transfer(sdio::Direction direction, uint32_t address, uint8_t *data, uint32_t size) noexcept;
     bool fifo(sdio::Direction direction, uint8_t *data, uint32_t size) noexcept;
     void renew_deadline() noexcept { host_.begin_firmware_probe(); }
-    bool read_cores(uint32_t erom, WlanCores &out) noexcept {
-        return host_.read_cores(window_, erom, out);
-    }
 
 private:
-    bool select(uint32_t address) noexcept;
     sdio::Bcm2712Host &host_;
-    uint32_t window_ = 0xffffffffu;
+    CardStorage card_{};
 };
 
 class ControlLink;
-bool start_radio(sdio::Bcm2712Host &host, Backplane &bus, const WlanCores &cores,
-                 const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
+bool start_radio(Backplane &bus, const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
                  ControlLink &link, uint8_t (&mac)[6]) noexcept;
-bool run_firmware_probe(sdio::Bcm2712Host &host, Backplane &bus, const WlanCores &cores,
-                        const MmioRegion &firmware, const FirmwareDescriptor &descriptor, bool scan, bool irq) noexcept;
+bool run_firmware_probe(sdio::Bcm2712Host &host, Backplane &bus, const MmioRegion &firmware,
+                        const FirmwareDescriptor &descriptor, bool scan, bool irq) noexcept;
 
 } // namespace pectin::wifi

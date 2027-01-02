@@ -6,12 +6,13 @@
 )]
 
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
-use core::slice;
 #[cfg(any(test, target_os = "none"))]
 use pectin_platform_firmware::FDT_MAX;
 
 use crate::control::{self, Glom, Header};
-use crate::firmware::{self, Descriptor};
+#[cfg(any(test, target_os = "none"))]
+use crate::firmware;
+use crate::firmware::Descriptor;
 use crate::station_ffi::ByteView;
 
 const _: () = {
@@ -54,35 +55,6 @@ pub(crate) unsafe fn copied_board_mac(copy: ByteView) -> Option<[u8; 6]> {
     // SAFETY: The caller lends the copy for this call. ByteView rejects null
     // for a nonempty tree without dereferencing the pointer.
     firmware::board_mac(unsafe { copy.as_slice() }?)
-}
-
-/// # Safety
-/// Supply separate input and output ranges, each in one allocation, and a
-/// six-byte address. Lend input and address read-only and output exclusively.
-// SAFETY: upload reserves adjacent non-overlapping 4096-byte scratch areas.
-// The packed output can be uninitialized on entry.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_nvram(
-    out: *mut MaybeUninit<u8>,
-    capacity: u32,
-    input: *const u8,
-    length: u32,
-    mac: &[u8; 6],
-) -> u32 {
-    if out.is_null()
-        || capacity as usize > firmware::NVRAM_MAX
-        || length as usize > firmware::NVRAM_MAX
-    {
-        return 0;
-    }
-    // SAFETY: The caller supplies the exclusive output allocation, alignment one.
-    let target = unsafe { slice::from_raw_parts_mut(out, capacity as usize) };
-    let input = ByteView::new(input, length as usize);
-    // SAFETY: A complete read initialized the input prefix.
-    let source = unsafe { input.as_slice() };
-    source
-        .and_then(|source| firmware::nvram(target, source, mac))
-        .unwrap_or(0)
 }
 
 // SAFETY: Native control code passes only byte counts by value.

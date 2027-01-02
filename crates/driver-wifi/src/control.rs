@@ -1,7 +1,7 @@
 //! SDPCM and BCDC framing. The driver owns FIFO reads and delivers validated frames.
 
 const HEADER: usize = 12;
-const BLOCK: u32 = 512;
+pub(super) const BLOCK: u32 = 512;
 const FIRST_READ: u32 = 64;
 const FRAME_LIMIT: u32 = 2048;
 pub const GLOM_LIMIT: u32 = 32768;

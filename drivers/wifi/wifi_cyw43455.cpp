@@ -46,70 +46,6 @@ bool Dat1Interrupt::wait(uint64_t deadline_abs) noexcept {
 } // namespace pectin::sdio
 
 namespace pectin::wifi {
-namespace {
-
-constexpr uint8_t kClockRequestOff = 0x20;
-constexpr uint8_t kAlpRequest = 0x08;
-constexpr uint8_t kAlpAvailable = 0x40;
-constexpr uint8_t kForceAlp = 0x01;
-constexpr uint32_t kChipCommonId = kEnumerationBase;
-constexpr uint32_t kChipCommonErom = kEnumerationBase + 0xfcu;
-
-bool alp_on(sdio::Bcm2712Host &host) noexcept {
-    uint8_t clock = 0;
-    if (!host.write(1, kClockCsr, kClockRequestOff | kAlpRequest)) return false;
-    const auto start = now_usec();
-    do {
-        if (!host.read(1, kClockCsr, clock)) return false;
-        if ((clock & 0x3fu) != (kClockRequestOff | kAlpRequest)) return false;
-        if (clock & kAlpAvailable) {
-            if (!host.write(1, kClockCsr, kClockRequestOff | kForceAlp)) return false;
-            udelay(65);
-            return true;
-        }
-        udelay(50);
-    } while (now_usec() - start < 15000u);
-    return false;
-}
-
-bool read_identity(Backplane &bus, WlanCores &cores) noexcept {
-    auto read = [&bus](uint32_t addr, uint32_t &value) {
-        return addr >= kEnumerationBase && addr < kEnumerationLimit && bus.read32(addr, value);
-    };
-    uint32_t id = 0;
-    if (!read(kChipCommonId, id)) return false;
-    const unsigned chip = id & 0xffffu;
-    const unsigned revision = (id >> 16) & 0x0fu;
-    const unsigned interconnect = id >> 28;
-    klog("[pectin:wifi] chipcommon id=%04x rev=%u interconnect=%u (raw=%08x)\n",
-         chip, revision, interconnect, id);
-    if (chip != 0x4345u || revision != 6u || interconnect != 1u) return false;
-
-    uint32_t erom = 0;
-    if (!read(kChipCommonErom, erom) || !bus.read_cores(erom, cores)) {
-        klog("[pectin:wifi] unreadable or incomplete AI EROM (PA=%08x)\n", erom);
-        return false;
-    }
-    klog("[pectin:wifi] EROM CR4 rev=%u regs=%08x wrapper=%08x SDIO rev=%u regs=%08x wrapper=%08x\n",
-         cores.arm_cr4.revision, cores.arm_cr4.registers, cores.arm_cr4.wrapper,
-         cores.sdio.revision, cores.sdio.registers, cores.sdio.wrapper);
-    return true;
-}
-
-bool identify_chip(sdio::Bcm2712Host &host, Backplane &bus, WlanCores &cores, bool keep_alp) noexcept {
-    uint8_t original = 0;
-    if (!host.read(1, kClockCsr, original)) return false;
-    const bool identified = alp_on(host) && read_identity(bus, cores);
-    if ((!identified || !keep_alp) && !host.write(1, kClockCsr, original & 0x3fu)) {
-        klog("[pectin:wifi] failed to restore backplane clock request\n");
-        return false;
-    }
-    if (!identified) klog("[pectin:wifi] ALP/backplane identification failed\n");
-    return identified;
-}
-
-}  // namespace
-
 void probe() noexcept {
     int enabled = 1;
     (void)kpi_PE_parse_boot_argn("pi5_wifi", &enabled, sizeof(enabled));
@@ -144,22 +80,21 @@ void probe() noexcept {
             klog("[pectin:wifi] choose one radio owner: pi5_wifi_native or pi5_wifi_debug\n");
             return;
         }
-        if (!run_firmware || !native::start_native_station(is_d0, firmware, descriptor, identify_chip))
+        if (!run_firmware || !native::start_native_station(is_d0, firmware, descriptor))
             klog("[pectin:wifi] native station initialization failed before IOKit start\n");
         return;
     }
 #endif
 #if !PECTIN_WIFI_NATIVE_RUNTIME
     if (debug == 1) {
-        if (!run_firmware || !start_debug_station(is_d0, firmware, descriptor, identify_chip))
+        if (!run_firmware || !start_debug_station(is_d0, firmware, descriptor))
             klog("[pectin:wifi] wifi-debug initialization failed; releasing WLAN pins\n");
         return;
     }
 #endif
     sdio::Bcm2712Host host;
     Backplane bus(host);
-    WlanCores cores{};
-    if (!host.initialize(is_d0) || !identify_chip(host, bus, cores, run_firmware)) {
+    if (!host.initialize(is_d0) || !bus.identify(run_firmware)) {
         klog("[pectin:wifi] SDIO probe stopped; releasing WLAN pins\n");
         return;
     }
@@ -171,7 +106,7 @@ void probe() noexcept {
     kpi_PE_parse_boot_argn("pi5_wifi_scan", &scan, sizeof(scan));
     kpi_PE_parse_boot_argn("pi5_wifi_irq", &irq, sizeof(irq));
     host.begin_firmware_probe();
-    if (run_firmware_probe(host, bus, cores, firmware, descriptor, scan == 1, irq == 1)) {
+    if (run_firmware_probe(host, bus, firmware, descriptor, scan == 1, irq == 1)) {
         klog("[pectin:wifi] firmware probe PASS; releasing WLAN pins\n");
     } else {
         klog("[pectin:wifi] firmware probe stopped; releasing WLAN pins\n");
