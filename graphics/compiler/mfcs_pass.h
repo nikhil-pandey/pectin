@@ -536,9 +536,6 @@ struct pectin_copy_ops {
 struct pectin_share {
    const void *surface;
    bool writes_memory, failed;
-#ifdef PECTIN_COMPILER_COMPARISON
-   bool callback;
-#endif
 };
 struct pectin_queue {
    struct pectin_pass_job job;
@@ -609,11 +606,7 @@ _Static_assert(sizeof(struct pectin_recording) == 144 && _Alignof(struct pectin_
 struct pectin_cache_mip;
 struct pectin_completion_ops {
    void (*prepare)(struct mfrp_pass *);
-#ifdef PECTIN_COMPILER_COMPARISON
-   bool (*submit)(void *, uint8_t);
-#else
    void (*submit)(struct mfrp_pass *);
-#endif
    struct pectin_copy_ops copies;
    struct pectin_share (*share)(void *);
    struct pectin_queue (*queue)(void *);
@@ -645,9 +638,6 @@ _Static_assert(sizeof(struct pectin_share) == 16 && _Alignof(struct pectin_share
                offsetof(struct pectin_share, surface) == 0 && offsetof(struct pectin_share, writes_memory) == 8 &&
                offsetof(struct pectin_share, failed) == 9,
                "pectin_share");
-#ifdef PECTIN_COMPILER_COMPARISON
-_Static_assert(offsetof(struct pectin_share, callback) == 10, "pectin_share fixture callback");
-#endif
 _Static_assert(sizeof(struct pectin_queue) == 40 && _Alignof(struct pectin_queue) == 8 &&
                offsetof(struct pectin_queue, job) == 0 && offsetof(struct pectin_queue, ticket) == 20 &&
                offsetof(struct pectin_queue, queued_compute) == 21 && offsetof(struct pectin_queue, output) == 24 &&

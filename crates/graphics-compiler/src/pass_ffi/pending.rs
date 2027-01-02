@@ -239,7 +239,6 @@ impl<'a> Pending<'a> {
         self.0.queue
     }
 
-    #[cfg(not(feature = "comparison"))]
     pub(super) fn submit_shared(self) {
         // SAFETY: The compiler lock serializes the pending queue. Enter
         // without the compositor lock. Each queued pass stays live through
@@ -256,13 +255,12 @@ impl<'a> Pending<'a> {
         step: retirement::Step,
         value: u64,
     ) -> u64 {
-        #[cfg(not(feature = "comparison"))]
         if matches!(step, retirement::Step::SubmitShared) {
             self.submit_shared();
             return 0;
         }
         // SAFETY: The queue owns the pass and its atomic receipt until
-        // dequeue. The comparison fixture supplies its own submission hook.
+        // dequeue. Shared jobs use the compositor directly above.
         unsafe { (self.0.perform)(context, step, value) }
     }
 

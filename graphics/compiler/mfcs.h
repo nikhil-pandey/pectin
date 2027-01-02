@@ -461,15 +461,6 @@ struct mfrp_output {
 };
 void mfrp_track_output(struct mfrp_pass *pass, struct mfrp_output output);
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Lets a pass join the compositor's open job on the same surface instead of running as its own job. 'call' takes the
- * pass's recorded job (mfws_call); 'submit' sends off whatever the compositor holds. Both are called under the
- * compiler lock, so they must not enter this backend. mfrp_pass_share names the surface for 'call' and promises that
- * the compositor's open job writes nothing the pass reads; 'surface' stays valid until the pass ends. */
-struct mf_job;
-void mfrp_set_shared_jobs(int (*call)(const void *surface, struct mf_job *part, uint64_t *receipt),
-                          void (*submit)(void));
-#endif
 /* Supply an mfws_surface through pass end. The compositor's open job must
  * write nothing this pass reads. Submission takes the compositor lock while
  * holding the compiler lock. The compositor cannot re-enter the compiler. */

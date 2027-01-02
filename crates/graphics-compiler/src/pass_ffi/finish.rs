@@ -22,8 +22,6 @@ struct Share {
     surface: *const c_void,
     writes_memory: bool,
     failed: bool,
-    #[cfg(feature = "comparison")]
-    callback: bool,
 }
 
 #[repr(C)]
@@ -93,9 +91,6 @@ struct Visibility {
 #[repr(C)]
 pub(super) struct Ops {
     prepare: unsafe extern "C" fn(*mut c_void),
-    #[cfg(feature = "comparison")]
-    submit: unsafe extern "C" fn(*mut c_void, Step) -> bool,
-    #[cfg(not(feature = "comparison"))]
     submit: unsafe extern "C" fn(*mut c_void),
     copies: CopyOps,
     share: unsafe extern "C" fn(*mut c_void) -> Share,
@@ -119,8 +114,6 @@ const _: () = {
     assert!(size_of::<Share>() == 16 && align_of::<Share>() == 8);
     assert!(offset_of!(Share, surface) == 0 && offset_of!(Share, writes_memory) == 8);
     assert!(offset_of!(Share, failed) == 9);
-    #[cfg(feature = "comparison")]
-    assert!(offset_of!(Share, callback) == 10);
     assert!(size_of::<Queue>() == 40 && align_of::<Queue>() == 8);
     assert!(offset_of!(Queue, job) == 0 && offset_of!(Queue, ticket) == 20);
     assert!(offset_of!(Queue, queued_compute) == 21 && offset_of!(Queue, output) == 24);
@@ -557,26 +550,14 @@ impl<'a> Native<'a> {
         if share && !resources::can_share(!s.surface.is_null(), s.writes_memory, s.failed) {
             return false;
         }
-        #[cfg(feature = "comparison")]
-        if share && !s.callback {
-            return false;
-        }
         resources::submit(share, |step| {
             match step {
-                #[cfg(feature = "comparison")]
-                Step::FlushEarlier | Step::Join | Step::TrackShared => {
-                    // SAFETY: The fixture retains its registered operations
-                    // and the complete recording under the compiler lock.
-                    unsafe { (self.ops.submit)(self.context, step) }
-                }
-                #[cfg(not(feature = "comparison"))]
                 Step::FlushEarlier => {
                     if !s.surface.is_null() {
                         self.pending.submit_shared();
                     }
                     true
                 }
-                #[cfg(not(feature = "comparison"))]
                 Step::Join => {
                     let r = &self.recording;
                     // SAFETY: The compiler lock is held and the compositor
@@ -592,7 +573,6 @@ impl<'a> Native<'a> {
                     }
                     joined
                 }
-                #[cfg(not(feature = "comparison"))]
                 Step::TrackShared => {
                     // SAFETY: MakeRoom reserved capacity. Publish the ticket
                     // and queue entry after marking the accepted part's output.

@@ -274,16 +274,6 @@ pub unsafe fn join(dst: *const c_void, part: *mut c_void, receipt: *mut u64) -> 
     }
 }
 
-#[cfg(feature = "compiler-test")]
-/// # Safety
-/// Same as join.
-// SAFETY: Unique mfws.h attachment entry for the shared-job fixture.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_call(dst: *const c_void, part: *mut c_void, receipt: *mut u64) -> i32 {
-    // SAFETY: The native caller retains all three inputs as for join.
-    unsafe { join(dst, part, receipt) }.into()
-}
-
 /// # Safety
 /// Enter unlocked.
 // SAFETY: Sole production endEncoding entry in mfws.h.

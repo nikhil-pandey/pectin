@@ -3195,20 +3195,6 @@ rp_damage(void *data)
    };
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static int (*g_call_job)(const void *surface, struct mf_job *part, uint64_t *receipt);
-static void (*g_submit_jobs)(void);
-
-void
-mfrp_set_shared_jobs(int (*call)(const void *surface, struct mf_job *part, uint64_t *receipt), void (*submit)(void))
-{
-   pthread_mutex_lock(&g_lock);
-   g_call_job = call;
-   g_submit_jobs = submit;
-   pthread_mutex_unlock(&g_lock);
-}
-#endif
-
 void
 mfrp_pass_share(struct mfrp_pass *ps, const void *surface)
 {
@@ -3228,11 +3214,6 @@ rp_retire_step(void *context, uint8_t step, uint64_t value)
       __atomic_store_n(&g_kio_used->last_fault, PECTIN_FAULT_NONE, __ATOMIC_RELAXED);
       break;
    case RP_RETIRE_RECEIPT: return __atomic_load_n(&ps->receipt, __ATOMIC_ACQUIRE);
-#ifdef PECTIN_COMPILER_COMPARISON
-   case RP_RETIRE_SUBMIT:
-      g_submit_jobs();
-      break;
-#endif
    case RP_RETIRE_READ_FAULT: return __atomic_load_n(&g_kio_used->last_fault, __ATOMIC_RELAXED);
    case RP_RETIRE_FAIL: {
       uint32_t none = PECTIN_FAULT_NONE;
@@ -3481,9 +3462,6 @@ rp_share_state(void *data)
    const struct mfrp_pass *ps = job->pass;
    return (struct pectin_share){
       .surface = ps->share, .writes_memory = ps->writes_memory, .failed = ps->failed,
-#ifdef PECTIN_COMPILER_COMPARISON
-      .callback = g_call_job != NULL,
-#endif
    };
 }
 
@@ -3544,30 +3522,6 @@ rp_publish_submission(void *data)
    if (g_log) logf_("mfrp: submitted with %u pending renders", (unsigned)in_flight_count);
 #endif
 }
-
-#ifdef PECTIN_COMPILER_COMPARISON
-static bool
-rp_submit_step(void *data, uint8_t step)
-{
-   struct rp_completion *job = data;
-   struct mfrp_pass *ps = job->pass;
-   switch (step) {
-   case RP_FLUSH_EARLIER:
-      if (ps->share && g_submit_jobs)
-         g_submit_jobs();
-      return true;
-   case RP_JOIN:
-      if (!g_call_job(ps->share, &ps->job, &ps->receipt))
-         return false;
-      ps->shared = true;
-      return true;
-   case RP_TRACK_SHARED:
-      rp_in_flight(ps);
-      return true;
-   default: abort();
-   }
-}
-#endif
 
 #ifdef PECTIN_COMPILER_COMPARISON
 static bool
@@ -4295,11 +4249,7 @@ rp_prepare_mirrors(struct mfrp_pass *ps)
 static const struct pectin_completion_ops rp_completion_ops = {
    .last_us = rp_last_job_us, .last_status = rp_last_kr, .log = logf_,
    .prepare = rp_prepare_mirrors, .copies = { .status = rp_copy_status, .reader = rp_copy_reader },
-#ifdef PECTIN_COMPILER_COMPARISON
-   .submit = rp_submit_step,
-#else
    .submit = rp_in_flight,
-#endif
    .share = rp_share_state, .queue = rp_queue_state, .pending = &rp_pending_ops, .recording = rp_recording,
    .publish = rp_publish_submission,
    .preserve = rp_preserve, .targets = rp_job_targets,

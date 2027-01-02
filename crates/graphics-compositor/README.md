@@ -266,8 +266,7 @@ counters after each draw. It keeps recovery and accounting in one test because t
 The [end-to-end workload](../../tests/graphics/test_mfws.c) links `//crates/graphics-compositor`, which enables
 `standalone` for the `mfws_init_backend` entry. The [shared-job fixture](../../tests/graphics/test_shared_jobs.c)
 uses `//crates/graphics-compiler:comparison`, which enables `compiler-test` on the full compositor for backend
-replacement and the native `mfws_call` registration hook. The production renderer embeds the compositor
-without these features.
+replacement. Render passes join and submit jobs through the same Rust calls in both archives.
 
 The [failure workload](src/drawing_ffi/failure_test.rs) links the production compositor adapter with the
 [offline V3D submission hook](../graphics-v3d/src/offline_ffi/failures.rs). The
