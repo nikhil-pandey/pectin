@@ -249,7 +249,7 @@ struct mfcs_pipeline *mfcs_pipeline_create_linked(const void *bitcode, size_t si
                                                   const struct mf_air_constants *constants,
                                                   const struct mfrp_linked_function *linked, unsigned linked_count,
                                                   char *err, size_t err_size);
-/* An OpenCL kernel (MTLComputePipelineDescriptor openCLModeEnabled): see mf_air_to_nir_linked. */
+/* OpenCL kernels (MTLComputePipelineDescriptor openCLModeEnabled) use the MF_AIR_CL_* bindings in air2nir.h. */
 struct mfcs_pipeline *mfcs_pipeline_create_opencl(const void *bitcode, size_t size, const char *name, char *err,
                                                   size_t err_size);
 

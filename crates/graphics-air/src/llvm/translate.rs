@@ -281,7 +281,10 @@ impl Translation<'_> {
 }
 
 /// # Safety
-/// Meet mf_air_to_nir_linked's contract with no linked functions.
+/// Supply a live device or null for offline compilation, readable bitcode,
+/// a terminated name and optional immutable function constants. The optional
+/// varying table, info record and diagnostic buffer must be disjoint and
+/// exclusively lent to the translator until it returns.
 // SAFETY: Sole implementation of the single-module entry in air2nir.h.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_air_to_nir(
@@ -316,42 +319,6 @@ unsafe extern "C" fn mf_air_to_nir(
     }
 }
 
-/// # Safety
-/// Supply a live device or null for offline compilation, readable bitcode,
-/// a C name and count live linked descriptors as in air2nir.h. Constants
-/// and linked inputs remain immutable. The optional initialized varying
-/// table, writable info record and diagnostic buffer of capacity bytes
-/// must be disjoint from the inputs and exclusively lent until return.
-// SAFETY: Sole implementation of the linked-module entry in air2nir.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_to_nir_linked(
-    device: Handle,
-    bitcode: *const u8,
-    size: usize,
-    name: *const c_char,
-    constants: Option<&Constants>,
-    linked: *const Linked,
-    count: u32,
-    opencl: bool,
-    vary: Option<&mut Varyings>,
-    info: *mut Info,
-    error: *mut c_char,
-    capacity: usize,
-) -> Handle {
-    let input = Input {
-        device,
-        bitcode,
-        size,
-        name,
-        constants,
-        linked,
-        count,
-        opencl,
-    };
-    // SAFETY: Forward the linked inputs and exclusive outputs unchanged.
-    unsafe { translate(input, vary, info, error, capacity) }
-}
-
 /// One unpublished compute or render stage lent by the native pipeline.
 /// Varyings belong to the pipeline and survive both render translations.
 #[repr(C)]
@@ -382,6 +349,46 @@ const _: () = {
 };
 
 impl Stage {
+    /// Translate a fixture without external functions or specialized constants.
+    /// Preserve the translator's partial metadata on failure.
+    ///
+    /// # Safety
+    /// Supply a live V3D device or null for offline compilation. Release
+    /// any non-null shader with ralloc_free after its last use.
+    #[cfg(any(feature = "compiler-test", native_module_test))]
+    pub unsafe fn translate_module(
+        device: Handle,
+        bytes: &[u8],
+        name: &CStr,
+        opencl: bool,
+        varyings: &mut Varyings,
+        error: &mut [u8],
+    ) -> (Handle, Info) {
+        let input = Input {
+            device,
+            bitcode: bytes.as_ptr(),
+            size: bytes.len(),
+            name: name.as_ptr(),
+            constants: None,
+            linked: core::ptr::null(),
+            count: 0,
+            opencl,
+        };
+        let mut info = core::mem::MaybeUninit::uninit();
+        // SAFETY: The caller retains the device and lends disjoint slices.
+        // translate initializes the entire info record before parsing.
+        unsafe {
+            let shader = translate(
+                input,
+                Some(varyings),
+                info.as_mut_ptr(),
+                error.as_mut_ptr().cast(),
+                error.len(),
+            );
+            (shader, info.assume_init())
+        }
+    }
+
     /// # Safety
     /// Keep the device, name, bitcode, selected constants and linked functions
     /// readable through translation. Lend disjoint writable info, shader and
@@ -420,7 +427,11 @@ struct Input<'a> {
 }
 
 /// # Safety
-/// Meet the input and output requirements of mf_air_to_nir_linked.
+/// Supply a live device or null for offline compilation, readable bitcode,
+/// a C name and count live linked descriptors as in air2nir.h. Constants
+/// and linked inputs remain immutable. The optional initialized varying
+/// table, writable info record and diagnostic buffer of capacity bytes
+/// must be disjoint from the inputs and exclusively lent until return.
 /// An empty descriptor array may use a null pointer.
 unsafe fn translate(
     input: Input<'_>,

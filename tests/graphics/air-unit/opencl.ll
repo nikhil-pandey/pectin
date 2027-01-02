@@ -1,4 +1,4 @@
-; An OpenCL kernel as Apple's OpenCL compiles it, for test_opencl.c: its arguments' air.location_index counts from 0.
+; An OpenCL kernel as Apple's OpenCL compiles it. Its arguments' air.location_index counts from 0.
 target triple = "air64_v29-apple-macosx27.2.0"
 
 declare i32 @air.get_global_offset.i32(i32)

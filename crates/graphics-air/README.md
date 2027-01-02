@@ -48,6 +48,13 @@ SSBO input unknown while V3D optimizes the shader. It substitutes each value bef
 compares the stored integer with the expected predicate for 64 cases. Both signs of zero, NaN and infinity
 are included at 16 and 32 bits.
 
+The [module workload](src/nir/module_workload.rs) in `:module_test` calls the translator directly with the
+[assembled bitcode inputs](../../tests/graphics/air-unit). The [bit and rounding cases](src/nir/module_workload/bits.rs)
+inspect scalar and vector stores, including the two 32-bit halves of each 64-bit result.
+[Texture reads](src/nir/module_workload/read.rs) compare coordinates, layers and levels for both sampler forms.
+The [OpenCL cases](src/nir/module_workload/opencl.rs) check Apple's buffer bindings and the level query.
+`PECTIN_AIR_MODULE_TEST` enables Mesa instruction accessors only in this executable.
+
 ## Following a shader
 
 1. [Module translation](src/llvm/translate.rs) resolves the entry again after LLVM edits that can invalidate

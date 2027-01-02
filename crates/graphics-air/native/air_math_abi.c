@@ -797,3 +797,90 @@ pectin_test_finish(nir_builder *b)
    free(s);
 }
 #endif
+
+#ifdef PECTIN_AIR_MODULE_TEST
+/* Borrow matching nodes in Mesa's function, block and instruction order.
+ * Passing NULL counts nodes. A bounded read returns capacity + 1 on overflow. */
+size_t
+pectin_test_instructions(nir_shader *shader, bool textures, void **out, size_t capacity)
+{
+   size_t n = 0;
+   nir_foreach_function_impl(impl, shader) {
+      nir_foreach_block(block, impl) {
+         nir_foreach_instr(instr, block) {
+            void *node;
+            if (textures) {
+               if (instr->type != nir_instr_type_tex)
+                  continue;
+               node = nir_instr_as_tex(instr);
+            } else {
+               if (instr->type != nir_instr_type_intrinsic)
+                  continue;
+               nir_intrinsic_instr *op = nir_instr_as_intrinsic(instr);
+               if (op->intrinsic != nir_intrinsic_store_ssbo)
+                  continue;
+               node = op;
+            }
+            if (out) {
+               if (n == capacity)
+                  return n + 1;
+               out[n] = node;
+            }
+            n++;
+         }
+      }
+   }
+   return n;
+}
+
+uint32_t
+pectin_test_texture_op(nir_tex_instr *tex)
+{
+   return tex->op;
+}
+
+nir_def *
+pectin_test_texture_source(nir_tex_instr *tex, uint32_t type)
+{
+   int i = nir_tex_instr_src_index(tex, (nir_tex_src_type)type);
+   return i < 0 ? NULL : tex->src[i].src.ssa;
+}
+
+nir_def *
+pectin_test_stored_value(nir_intrinsic_instr *store)
+{
+   return store->src[0].ssa;
+}
+
+bool
+pectin_test_constant(nir_def *def, uint32_t component, uint64_t *result)
+{
+   nir_scalar s = nir_scalar_resolved(def, component);
+   if (!nir_scalar_is_const(s))
+      return false;
+   *result = nir_scalar_as_uint(s);
+   return true;
+}
+
+/* Resolve the first stored component to its buffer load. Return both
+ * addresses in bytes and the source component for the Rust comparison. */
+bool
+pectin_test_buffer_access(nir_intrinsic_instr *store, uint64_t address[5])
+{
+   if (!nir_src_is_const(store->src[1]) || !nir_src_is_const(store->src[2]))
+      return false;
+   nir_scalar from = nir_scalar_resolved(store->src[0].ssa, 0);
+   if (nir_def_instr(from.def)->type != nir_instr_type_intrinsic)
+      return false;
+   nir_intrinsic_instr *load = nir_instr_as_intrinsic(nir_def_instr(from.def));
+   if ((load->intrinsic != nir_intrinsic_load_ubo && load->intrinsic != nir_intrinsic_load_ssbo) ||
+       !nir_src_is_const(load->src[0]) || !nir_src_is_const(load->src[1]))
+      return false;
+   address[0] = nir_src_as_uint(store->src[1]);
+   address[1] = nir_src_as_uint(store->src[2]);
+   address[2] = nir_src_as_uint(load->src[0]);
+   address[3] = nir_src_as_uint(load->src[1]);
+   address[4] = from.comp;
+   return true;
+}
+#endif

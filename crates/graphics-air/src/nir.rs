@@ -95,6 +95,27 @@ impl Def<'_> {
 mod air2nir;
 #[cfg(not(test))]
 pub(crate) mod atomic;
+#[cfg(any(
+    native_bc_test,
+    native_lower_test,
+    native_math_test,
+    native_module_test,
+    native_unordered_test,
+    native_unroll_test,
+))]
+fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
+    unsafe extern "C" {
+        fn glsl_type_singleton_init_or_ref();
+        fn glsl_type_singleton_decref();
+    }
+    // SAFETY: Each executable runs one comparison on its main thread.
+    unsafe { glsl_type_singleton_init_or_ref() };
+    let result = compare();
+    // SAFETY: The comparison returns only an exit status after all shaders drop.
+    unsafe { glsl_type_singleton_decref() };
+    result
+}
+
 #[cfg(native_bc_test)]
 mod bc_workload;
 #[cfg(all(not(test), feature = "comparison"))]
@@ -125,6 +146,8 @@ mod math;
 mod memory;
 #[cfg(not(test))]
 pub(crate) mod memory_call;
+#[cfg(native_module_test)]
+mod module_workload;
 #[cfg(not(test))]
 pub(crate) use memory::PrivateArray;
 #[cfg(not(test))]

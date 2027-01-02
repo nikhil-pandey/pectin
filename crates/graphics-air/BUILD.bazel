@@ -182,6 +182,21 @@ rust_static_library(
     rustc_flags = ["--cfg=native_math_test"],
 )
 
+# Local LLVM modules assembled by tests/graphics.sh for the translator.
+rust_static_library(
+    name = "module_test",
+    testonly = True,
+    srcs = AIR_SRCS + [
+        "src/nir/module_workload.rs",
+        "src/nir/module_workload/bits.rs",
+        "src/nir/module_workload/opencl.rs",
+        "src/nir/module_workload/read.rs",
+    ],
+    crate_name = "pectin_graphics_air_module_test",
+    edition = "2024",
+    rustc_flags = ["--cfg=native_module_test"],
+)
+
 rust_static_library(
     name = "unordered_test",
     testonly = True,

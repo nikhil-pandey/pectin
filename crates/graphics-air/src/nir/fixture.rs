@@ -10,8 +10,6 @@ use core::slice;
 // The test section of air_math_abi.c owns each shader and its serialized
 // bytes. The builder is the first field of that allocation.
 unsafe extern "C" {
-    fn glsl_type_singleton_init_or_ref();
-    fn glsl_type_singleton_decref();
     #[cfg(not(any(native_unordered_test, native_unroll_test)))]
     fn pectin_test_fragment(name: *const c_char, unstructured: bool) -> *mut c_void;
     #[cfg(not(native_unordered_test))]
@@ -27,14 +25,7 @@ unsafe extern "C" {
     fn pectin_test_finish(shader: *mut c_void);
 }
 
-pub(super) fn with_glsl(compare: impl FnOnce() -> i32) -> i32 {
-    // SAFETY: Each executable runs one comparison on its main thread.
-    unsafe { glsl_type_singleton_init_or_ref() };
-    let result = compare();
-    // SAFETY: The comparison returns only an exit status after all shaders drop.
-    unsafe { glsl_type_singleton_decref() };
-    result
-}
+pub(super) use super::with_glsl;
 
 #[cfg(any(native_lower_test, native_math_test))]
 pub(super) fn flags(b: Builder<'_>) -> u32 {

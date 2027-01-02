@@ -10,7 +10,7 @@ use core::{
     ptr::null,
 };
 
-// mf_air_to_nir_linked zeroes the entire record before translating the
+// The AIR entry zeroes the entire record before translating the
 // module. Only the current translator may access it until publication.
 #[repr(C)]
 pub struct Info {
@@ -49,6 +49,11 @@ pub struct Info {
 }
 
 impl Info {
+    #[cfg(feature = "compiler-test")]
+    pub fn buffer_mask(&self) -> u32 {
+        self.buffer_mask
+    }
+
     pub fn threadgroup_mask(&self) -> u32 {
         self.tg_buffer_mask
     }

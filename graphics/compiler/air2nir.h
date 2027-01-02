@@ -162,15 +162,10 @@ struct mf_air_linked_function {
    size_t size;
 };
 
-/* 'opencl': an OpenCL kernel, for which Apple's OpenCL binds these buffers of its own (MF_AIR_CL_*) and the
- * kernel's arguments after them, whose air.location_index counts from 0. */
+/* Apple's OpenCL binds these buffers before the kernel's arguments.
+ * The arguments' air.location_index starts at zero. */
 #define MF_AIR_CL_RANGE 0       /* uvec3 global offset, uint number of dimensions */
 #define MF_AIR_CL_IMAGES 2      /* per image argument: channel data type, channel order (CL_*) */
 #define MF_AIR_CL_ARGUMENTS 3
-struct nir_shader *mf_air_to_nir_linked(struct mf_device *dev, const void *bitcode, size_t size,
-                                        const char *name, const struct mf_air_constants *constants,
-                                        const struct mf_air_linked_function *linked, unsigned linked_count, bool opencl,
-                                        struct mf_air_varyings *varyings, struct mf_air_info *info,
-                                        char *err, size_t err_size);
 
 #endif

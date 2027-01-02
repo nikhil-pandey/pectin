@@ -19,7 +19,7 @@ metal_headers=(
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
-        //crates/graphics-air:math_test //crates/graphics-air:stitch_checker \
+        //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
         //crates/graphics-compiler:comparison //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:texture_access \
@@ -138,6 +138,11 @@ xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip -DPECTIN_AIR_NIR_TEST \
 
 # Assemble synthetic AIR modules with the same LLVM used by the driver.
 read -ra llvm_libs < "$out/llvm-static.libs"
+xcrun clang $CFLAGS -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip \
+    -DPECTIN_AIR_MODULE_TEST "$root/crates/graphics-air/native/air_math_abi.c" -o module_test \
+    bazel-bin/crates/graphics-air/libpectin_graphics_air_module_test.a \
+    "$out"/obj/{air_entry_abi,air_nir_abi,air2nir_passes,mfv3d_shader_abi}.o \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}" -framework IOKit
 # The Apple checker consumes a separately captured directory. Keep its
 # local LLVM link here so building it never requests a GPU or a capture.
 xcrun clang -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -o test_air_stitch \
@@ -148,6 +153,10 @@ reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do
     "$("$llvm_config" --bindir)/llvm-as" "$root/tests/graphics/air-unit/$name.ll" -o "$name.bc"
     reflection_modules+=("$name.bc")
+    if [[ $name == bits || $name == read || $name == opencl ]]; then
+        ./module_test "$name"
+        continue
+    fi
     compiler=("$out/lib/libmfv3d.a")
     if [[ $name == clip || $name == config || $name == argument_buffer || $name == partial_groups ]]; then
         compiler=("$compiler_comparison" "${renderer_native[@]}")
