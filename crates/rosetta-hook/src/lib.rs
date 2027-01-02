@@ -2,6 +2,9 @@
 //! behavior or other features missing on the Cortex-A76. The undefined marks
 //! used for EL1 emulation come from Cam396's Project Malum.
 
+// Only the freestanding assembly hook uses the emit_word ABI. Hosted workloads
+// call translate directly with their own checked instruction buffers.
+#![cfg(any(test, target_os = "none"))]
 #![no_std]
 #![deny(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn)]
@@ -12,12 +15,16 @@ extern crate std;
 
 #[cfg(not(test))]
 mod ffi;
-#[cfg(test)]
+#[cfg(all(test, rosetta_probe))]
+mod probe;
+#[cfg(all(test, not(rosetta_probe)))]
 mod tests;
 
 #[cfg(not(test))]
 use ffi::Code;
-#[cfg(test)]
+#[cfg(all(test, rosetta_probe))]
+use probe::Code;
+#[cfg(all(test, not(rosetta_probe)))]
 use tests::Code;
 
 // XMM0..15 live in v0..15. Rosetta borrows v24 and up for temporary values.

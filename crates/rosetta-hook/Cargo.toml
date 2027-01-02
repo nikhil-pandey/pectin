@@ -7,3 +7,6 @@ publish.workspace = true
 
 [lib]
 crate-type = ["staticlib"]
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(rosetta_probe)'] }

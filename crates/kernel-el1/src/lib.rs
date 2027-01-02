@@ -24,7 +24,10 @@ mod tests;
 #[cfg(not(target_os = "none"))]
 extern crate std;
 #[cfg(not(target_os = "none"))]
-mod host;
+pub use {
+    arithmetic::flags,
+    float::{Operands, Vector, registers, x86_operation},
+};
 
 #[cfg(target_os = "none")]
 mod context;

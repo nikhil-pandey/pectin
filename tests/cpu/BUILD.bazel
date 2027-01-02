@@ -1,5 +1,4 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
-load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 # As in tests/metal, tell Apple's toolchain to use the ASan definition
 # of _FORTIFY_SOURCE for this workload compiled with -Werror.
@@ -35,19 +34,26 @@ cc_library(
     deps = ["//kernel/translation:complex_float"],
 )
 
-cc_test(
-    name = "rosetta_hook_rust",
-    size = "medium",
-    srcs = ["rosetta_hook.c"],
+cc_library(
+    name = "rosetta_native",
+    testonly = True,
+    srcs = [
+        "rosetta_execute.S",
+        "rosetta_native.c",
+    ],
+    conlyopts = ["-std=c11"],
     copts = [
         "-O2",
         "-UNDEBUG",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
     ],
+    features = select({
+        ":sanitize": ["asan"],
+        "//conditions:default": [],
+    }),
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//crates/rosetta-hook:__pkg__"],
-    deps = [
-        "//crates/kernel-el1",
-        "//crates/rosetta-hook",
-        "//kernel/translation:x86_float",
-    ],
+    deps = ["//kernel/translation:x86_float"],
 )

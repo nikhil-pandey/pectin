@@ -22,6 +22,7 @@ On Apple Silicon, `bazelisk test //crates/kernel-el1:mac_test` runs these three 
 register snapshot. Both the trap and the jump target stay inside the native call. It restores the prior signal
 disposition, mask and floating-point state before returning to Rust.
 
-The [Rosetta hook workload](../../tests/cpu/rosetta_hook.c) uses the three hosted exports in
-[`host.rs`](src/host.rs). The [fast path](../../tests/cpu/fast_path.c) and
-[emulation](../../tests/cpu/emulation.c) workloads still use the C arithmetic headers as independent references.
+The [Rosetta hook workload](../rosetta-hook/src/probe.rs) calls the same Rust flag, instruction decoding and
+register functions through the test-only `//crates/kernel-el1:for_tests` library. The
+[fast path](../../tests/cpu/fast_path.c) and [emulation](../../tests/cpu/emulation.c) workloads still use the
+C arithmetic headers as independent references.

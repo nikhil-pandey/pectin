@@ -9,7 +9,6 @@ rust_static_library(
     ],
     crate_name = "pectin_rosetta_hook",
     edition = "2024",
-    visibility = ["//tests/cpu:__pkg__"],
 )
 
 rust_test(
@@ -23,22 +22,63 @@ rust_test(
     edition = "2024",
 )
 
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
+rust_test(
+    name = "probe",
+    size = "medium",
+    srcs = [
+        "src/lib.rs",
+        "src/probe.rs",
+        "src/probe/execution.rs",
+        "src/probe/native.rs",
+    ],
+    args = [
+        "--test-threads=1",
+        "--nocapture",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    rustc_flags = [
+        "--cfg=rosetta_probe",
+        "-Copt-level=2",
+    ] + select({
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    deps = ["//crates/kernel-el1:for_tests"] + select({
+        "@platforms//cpu:aarch64": ["//tests/cpu:rosetta_native"],
+        "//conditions:default": [],
+    }),
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":rosetta-hook", ":unit"],
+    targets = [
+        ":probe",
+        ":rosetta-hook",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":rosetta-hook", ":unit"],
+    targets = [
+        ":probe",
+        ":rosetta-hook",
+        ":unit",
+    ],
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":probe",
         ":rustfmt",
         ":unit",
-        "//tests/cpu:rosetta_hook_rust",
     ],
 )

@@ -1,3 +1,4 @@
+load("@rules_rs//rs:rust_library.bzl", "rust_library")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
@@ -11,7 +12,6 @@ EL1_SRCS = [
     "src/float.rs",
     "src/gic.rs",
     "src/hardware.rs",
-    "src/host.rs",
     "src/instructions.rs",
     "src/irq.rs",
     "src/kept_sites.rs",
@@ -35,11 +35,24 @@ rust_static_library(
         "@platforms//os:none": ["-Ccodegen-units=1"],
         "//conditions:default": [],
     }),
-    visibility = ["//tests/cpu:__pkg__"],
     deps = select({
         "@platforms//os:none": ["//crates/kernel-a76"],
         "//conditions:default": [],
     }),
+)
+
+# Only the value-level EL1 decisions are needed by the Rosetta workload.
+rust_library(
+    name = "for_tests",
+    testonly = True,
+    srcs = [
+        "src/arithmetic.rs",
+        "src/float.rs",
+        "src/lib.rs",
+    ],
+    crate_name = "pectin_kernel_el1",
+    edition = "2024",
+    visibility = ["//crates/rosetta-hook:__pkg__"],
 )
 
 rust_test(
@@ -102,6 +115,7 @@ rust_test(
 )
 
 CHECKS = [
+    ":for_tests",
     ":kernel-el1",
     ":unit",
 ] + select({
