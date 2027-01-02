@@ -16,7 +16,6 @@
 #include "board_planes.hpp"
 #include "../../crates/driver-display/native/edid.hpp"
 #include "../../crates/driver-display/native/storage.hpp"
-#include "text_console.hpp"
 #include "display_firmware_scanout.hpp"
 #include "hdmi_kms_bcm2712.hpp"
 #include "receiver_gate.hpp"
@@ -141,7 +140,6 @@ struct DisplayState {
 };
 
 DisplayState g_primary;
-TextConsole g_text_console;
 bool g_text_boot = false;   /* the booter selected the text console */
 DisplayState g_secondary;
 /* never held while something waits: WindowServer's main thread takes it for every swap */
@@ -930,15 +928,13 @@ void set_boot_console(IOService *platform, PE_Video &video) noexcept {
         kpi_IOPlatformExpert_setConsoleInfo(platform, &video, kPEGraphicsMode);
         return;
     }
-    g_text_console.move(&video, [platform](PE_Video *info, uint32_t operation) {
-        kpi_IOPlatformExpert_setConsoleInfo(platform, info, operation);
-    });
+    pectin_scanout_console(platform, &video, kpi_IOPlatformExpert_setConsoleInfo);
 }
 
 void stop_text_console() noexcept {
-    g_text_console.stop([](PE_Video *info, uint32_t operation) {
+    pectin_scanout_console_stop([](uint32_t operation) noexcept {
         if (auto *platform = kpi_IOService_getPlatform())
-            kpi_IOPlatformExpert_setConsoleInfo(platform, info, operation);
+            kpi_IOPlatformExpert_setConsoleInfo(platform, nullptr, operation);
     });
 }
 

@@ -5,6 +5,7 @@
 #![forbid(unsafe_code)]
 
 use crate::{hdr, link};
+use core::sync::atomic::{AtomicBool, Ordering};
 
 pub mod direct;
 #[cfg(test)]
@@ -1070,19 +1071,34 @@ impl Overscan {
     }
 }
 
-#[repr(C)]
-pub struct ConsoleMove {
-    release: u32,
-    text_mode: u32,
-    acquire: u32,
-}
+// Verbose boot handoff from drivers/display/text_console.hpp at 11c64203.
+// XNU resizes its character cache only when it acquires the screen. Reacquire
+// it after each move so the new columns are cleared and redrawn.
+pub struct TextConsole(AtomicBool);
 
-// XNU resizes its character cache only when it acquires the screen.
-pub const CONSOLE_MOVE: ConsoleMove = ConsoleMove {
-    release: 5,
-    text_mode: 2,
-    acquire: 4,
-};
+impl TextConsole {
+    const RELEASE: u32 = 5;
+
+    pub const fn new() -> Self {
+        Self(AtomicBool::new(false))
+    }
+
+    pub fn move_to<T>(&self, video: T, mut request: impl FnMut(Option<T>, u32)) {
+        const TEXT_MODE: u32 = 2;
+        const ACQUIRE: u32 = 4;
+        request(None, Self::RELEASE);
+        request(Some(video), TEXT_MODE);
+        request(None, ACQUIRE);
+        self.0.store(true, Ordering::Release);
+    }
+
+    // Only the first WindowServer presentation releases the text console.
+    pub fn stop(&self, release: impl FnOnce(u32)) {
+        if self.0.load(Ordering::Acquire) && self.0.swap(false, Ordering::AcqRel) {
+            release(Self::RELEASE);
+        }
+    }
+}
 
 // Night Shift and Color Filters are signed 32.32 matrices in linear light.
 #[repr(C)]

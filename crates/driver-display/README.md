@@ -35,6 +35,10 @@ and `drivers/display/sampling_grid.hpp` at that revision.
 The [native fixture](../../tests/drivers/scanout_host_test.cpp) checks wire offsets, input lengths, null buffers,
 unchanged outputs on rejection, volatile cursor uploads, framebuffer writes, atomic counters and wait callbacks.
 
+The [text console](src/scanout.rs) releases and reacquires XNU's screen when a verbose boot moves to another
+framebuffer. The first desktop presentation releases it once. The [console case](src/scanout/tests.rs) preserves
+the 240, 320 and 135-column screen changes from `tests/drivers/scanout_host_test.cpp` at `11c64203`.
+
 [Storage](src/storage.rs) allocates the contiguous, write-combining framebuffer and checks its segment and CPU
 mapping. The [native interface](native/storage.hpp) supplies the IOKit calls and store completion barrier.
 The [storage cases](src/storage/tests.rs) preserve the six failure traces, page rounding, release order and

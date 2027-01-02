@@ -4,6 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+struct PE_Video;
+namespace pectin { struct IOService; }
+
 // C ABI shared by the display headers. Buffers and state are borrowed only
 // for one call. The native caller keeps ownership of all mappings and locks.
 namespace pectin::display {
@@ -17,7 +20,6 @@ enum class Latch : uint8_t { pending, uncertain, confirmed };
 struct ScanoutArm { uint64_t address; uint32_t ptr0, ptr1; };
 static_assert(sizeof(ScanoutArm) == 16 && alignof(ScanoutArm) == 8);
 static_assert(offsetof(ScanoutArm, ptr0) == 8 && offsetof(ScanoutArm, ptr1) == 12);
-struct ConsoleMove { uint32_t release, text_mode, acquire; };
 
 enum class ConversionEvent : uint32_t {
     Rejected = 0, Copied = 1, Failed = 2, Expired = 3, Superseded = 4, Early = 5, OtherHeld = 6, Acquire = 7
@@ -25,7 +27,6 @@ enum class ConversionEvent : uint32_t {
 struct ConversionChange { bool invalid, early_swap, early_superseded, redraw; };
 static_assert(sizeof(ConversionEvent) == 4 && sizeof(ConversionChange) == 4 && alignof(ConversionChange) == 1);
 static_assert(sizeof(ScanoutOutput) == 16 && alignof(ScanoutOutput) == 4);
-static_assert(sizeof(ConsoleMove) == 12 && alignof(ConsoleMove) == 4);
 
 namespace scanout {
 struct Rect;
@@ -99,7 +100,9 @@ bool pectin_scanout_waiting(const AwaitedSwaps *swaps, uint32_t ticket) noexcept
 bool pectin_scanout_close(AwaitedSwaps *swaps, uint32_t ticket, uint32_t *displays) noexcept;
 void pectin_scanout_swapped(SurfaceDisplays *known, uint32_t surface, uint32_t display) noexcept;
 uint32_t pectin_scanout_find(const SurfaceDisplays *known, uint32_t surface) noexcept;
-void pectin_scanout_console(ConsoleMove *out) noexcept;
+void pectin_scanout_console(IOService *platform, PE_Video *video,
+                            int32_t (*request)(IOService *, PE_Video *, uint32_t)) noexcept;
+void pectin_scanout_console_stop(void (*release)(uint32_t) noexcept) noexcept;
 uint32_t pectin_scanout_matrix(uint64_t location, const tint::Matrix *matrix) noexcept;
 uint32_t pectin_scanout_filter(tint::Filter *filter) noexcept;
 bool pectin_scanout_contrast(uint32_t bits, uint32_t *out) noexcept;

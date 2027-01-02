@@ -503,7 +503,6 @@ cc_test(
         "//:drivers/display/scanout.hpp",
         "//:drivers/display/software_frame.hpp",
         "//:drivers/display/swap.hpp",
-        "//:drivers/display/text_console.hpp",
         "//:drivers/display/tint.hpp",
         "//:drivers/display/transfer.hpp",
         _DISPLAY_SCANOUT,

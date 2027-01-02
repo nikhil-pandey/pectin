@@ -4,6 +4,59 @@ use super::{Awaited, Picture, Receipts, Samples, channel, over, sleep_us, span, 
 mod hdr;
 mod planes;
 
+// Model XNU's cached screen width independently of the operation constants.
+#[test]
+fn text_console() {
+    struct Kernel {
+        columns: u32,
+        video: u32,
+        cleared: u32,
+        acquired: bool,
+        enabled: bool,
+        requests: u32,
+    }
+
+    impl Kernel {
+        fn request(&mut self, screen: Option<u32>, operation: u32) {
+            self.requests += 1;
+            if let Some(columns) = screen {
+                self.video = columns;
+            }
+            if operation == 5 {
+                self.acquired = false;
+                self.enabled = false;
+            }
+            if operation == 4 && !self.acquired {
+                self.acquired = true;
+                self.enabled = true;
+                self.columns = self.video;
+                self.cleared += 1;
+            }
+        }
+    }
+
+    let mut kernel = Kernel {
+        columns: 240,
+        video: 240,
+        cleared: 0,
+        acquired: true,
+        enabled: true,
+        requests: 0,
+    };
+    let console = super::TextConsole::new();
+    console.stop(|op| kernel.request(None, op));
+    assert!(kernel.requests == 0 && kernel.enabled);
+    console.move_to(320, |screen, op| kernel.request(screen, op));
+    assert!(kernel.enabled && kernel.columns == 320 && kernel.cleared == 1);
+    console.move_to(135, |screen, op| kernel.request(screen, op));
+    assert!(kernel.enabled && kernel.columns == 135 && kernel.cleared == 2);
+    console.stop(|op| kernel.request(None, op));
+    assert!(!kernel.enabled);
+    let before = kernel.requests;
+    console.stop(|op| kernel.request(None, op));
+    assert_eq!(kernel.requests, before);
+}
+
 #[test]
 fn desktop_pointer_word() {
     for revision in [0, 0x000c_0000] {

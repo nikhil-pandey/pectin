@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: MIT
 //! Synchronous calls from native/scanout_policy.hpp. Native ownership and
 //! locking extend across each call. No mapping or state borrow is retained.
-#![allow(unsafe_code, reason = "C linkage and scoped IOSurface row access")]
+#![allow(
+    unsafe_code,
+    reason = "C linkage, console requests and scoped IOSurface row access"
+)]
 
 use crate::scanout::direct::{Command, Framebuffer, Request, ScanoutBuffer};
 use crate::scanout::{self, *};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 const _: () = {
@@ -45,7 +49,6 @@ const _: () = {
     assert!(size_of::<Receipts>() == 12 && align_of::<Receipts>() == 4);
     assert!(size_of::<Awaited>() == 104 && align_of::<Awaited>() == 4);
     assert!(size_of::<SurfaceDisplays>() == 260 && align_of::<SurfaceDisplays>() == 4);
-    assert!(size_of::<ConsoleMove>() == 12 && align_of::<ConsoleMove>() == 4);
     assert!(size_of::<Matrix>() == 72 && align_of::<Matrix>() == 8);
     assert!(size_of::<ColorFilter>() == 136 && align_of::<ColorFilter>() == 8);
     assert!(offset_of!(ColorFilter, matrix) == 32 && offset_of!(ColorFilter, location) == 128);
@@ -600,12 +603,34 @@ pub unsafe extern "C" fn pectin_scanout_find(known: &SurfaceDisplays, surface: u
     known.find(surface)
 }
 
+static TEXT_CONSOLE: TextConsole = TextConsole::new();
+
 /// # Safety
-/// Supply an exclusive, aligned output until return.
-// SAFETY: TextConsole::move dispatches the three returned operations.
+/// Supply the live platform service, its writable PE_Video and the synchronous,
+/// non-throwing IOPlatformExpert::setConsoleInfo operation.
+// SAFETY: set_boot_console retains its service and video throughout the move.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_scanout_console(out: &mut MaybeUninit<ConsoleMove>) {
-    out.write(CONSOLE_MOVE);
+pub unsafe extern "C" fn pectin_scanout_console(
+    platform: *mut c_void,
+    video: *mut c_void,
+    request: unsafe extern "C" fn(*mut c_void, *mut c_void, u32) -> i32,
+) {
+    TEXT_CONSOLE.move_to(video, |info, operation| {
+        // SAFETY: Only text mode receives the caller's PE_Video. The release
+        // and acquire requests use null as required by the native interface.
+        unsafe { request(platform, info.unwrap_or(core::ptr::null_mut()), operation) };
+    });
+}
+
+/// # Safety
+/// Supply a live, non-throwing callback for the platform's release operation.
+// SAFETY: stop_text_console looks up the platform only after it wins the exchange.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_scanout_console_stop(release: unsafe extern "C" fn(u32)) {
+    TEXT_CONSOLE.stop(|operation| {
+        // SAFETY: The callback takes only the release code by value.
+        unsafe { release(operation) }
+    });
 }
 
 /// # Safety
