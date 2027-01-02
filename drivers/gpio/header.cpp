@@ -1,8 +1,6 @@
 #include "header.hpp"
 #include "controller.hpp"
 #include "../../crates/driver-gpio/native/requests.hpp"
-#include "../../crates/driver-i2c/native/transaction.hpp"
-#include "../../crates/driver-spi/native/ssi.hpp"
 #include "edges.hpp"
 #include "boot_device.hpp"
 #include "rp1.hpp"
@@ -12,6 +10,12 @@
 namespace pectin::header {
 extern "C" void kpi_IOService_detach(IOService *, IOService *);
 extern "C" uint32_t kpi_OSMetaClass_getClassSize(const OSMetaClass *);
+extern "C" void pectin_gpio_i2c_irq(OSObject *, void *, IOService *, int) noexcept;
+extern "C" void pectin_gpio_spi_irq(OSObject *, void *, IOService *, int) noexcept;
+extern "C" IOReturn pectin_gpio_i2c(const Bus *, uint32_t enabled, uint32_t clock, uint32_t rate,
+                                    const RP1Request *, RP1Reply *) noexcept;
+extern "C" IOReturn pectin_gpio_spi(const Bus *, uint32_t enabled, const IoMapping *rio,
+                                    uint32_t clock, uint32_t maximum, const RP1Request *, RP1Reply *) noexcept;
 Controller *board;
 
 bool Interrupts::prepare(uint64_t base) {
@@ -29,47 +33,6 @@ struct Connection { Interface port; bool closed, localUser; };
 Connection &connection(void *client) {
     auto *end=static_cast<uint8_t *>(client)+board->clientBytes;
     return *reinterpret_cast<Connection *>(end-sizeof(Connection));
-}
-
-void i2cInterrupt(OSObject *, void *, IOService *, int) {
-    auto &b = *board;
-    kpi_IOSimpleLockLock(b.edgeLock);
-    b.wire.wr32(i2c::kDwIcIntrMask, 0);
-    b.i2cIrq = true;
-    b.irq.acknowledge(kI2cVector);
-    kpi_thread_wakeup_prim(&b.i2cIrq, false, kThreadAwakened);
-    kpi_IOSimpleLockUnlock(b.edgeLock);
-}
-
-void spiInterrupt(OSObject *, void *, IOService *, int) {
-    auto &b = *board;
-    kpi_IOSimpleLockLock(b.edgeLock);
-    b.ssi.wr32(0x2c, 0);
-    b.spiIrq = true;
-    b.irq.acknowledge(kSpiVector);
-    kpi_thread_wakeup_prim(&b.spiIrq, false, kThreadAwakened);
-    kpi_IOSimpleLockUnlock(b.edgeLock);
-}
-
-void waitBusIrq(MmioRegion &reg, uint32_t maskOff, uint32_t rawOff, bool &flag,
-                uint32_t mask, uint64_t remUs) {
-    uint64_t nowAbs = 0, deltaAbs = 0;
-    kpi_clock_get_uptime(&nowAbs);
-    kpi_nanoseconds_to_absolutetime(remUs * 1000ull, &deltaAbs);
-    int waitRes = 0;
-    {
-        EdgeGuard guard;
-        flag = false;
-        reg.wr32(maskOff, mask);
-        if ((reg.rd32(rawOff) & mask) != 0u) {
-            reg.wr32(maskOff, 0);
-            return;
-        }
-        waitRes = kpi_assert_wait_deadline(&flag, 0, nowAbs + deltaAbs);
-    }
-    if (waitRes == kThreadWaiting) (void)kpi_thread_block(nullptr);
-    EdgeGuard guard;
-    reg.wr32(maskOff, 0);
 }
 
 Inventory inventory(const Controller &b, Interface port) {
@@ -97,34 +60,13 @@ IOReturn dispatch(void *client, unsigned op, const RP1Request &r, RP1Reply &out)
     }
     if (op==RP1I2CTransfer) {
         if (!c.i2cHz) return kIOReturnOffline;
-        auto wait=[&b](uint32_t mask, uint64_t remUs){
-            if (b.irq.enabled & bit(kI2cVector))
-                waitBusIrq(b.wire, i2c::kDwIcIntrMask, i2c::kDwIcRawIntrStat, b.i2cIrq, mask, remUs);
-        };
-        const auto result = i2c::transferResult(b.wire, now_usec, c.busClock, c.i2cHz, n,
-                                                r.bytes, r.writeCount, out.bytes, r.readCount, wait);
-        if (result.status == i2c::Result::noDevice) return kIOReturnNoDevice;
-        if (result.status != i2c::Result::success) return kIOReturnIOError;
-        out.count = result.count;
-        out.hz = result.hz;
-        return kIOReturnSuccess;
+        return pectin_gpio_i2c(&b.wire, b.irq.enabled, c.busClock, c.i2cHz, &r, &out);
     }
     if (op==RP1SPITransfer) {
         if (!c.spiHz[n]) return kIOReturnOffline;
         for (auto *d=c.targets;d;d=d->next)
             if (d->spi && d->address==n && d->mode!=r.mode) return kIOReturnBadArgument;
-        auto select=[&pins,n](bool on){ pins.set(8-n,!on); };
-        auto wait=[&b](uint32_t mask, uint64_t remUs){
-            if (b.irq.enabled & bit(kSpiVector))
-                waitBusIrq(b.ssi, 0x2c, 0x34, b.spiIrq, mask, remUs);
-        };
-        const auto result = spi::exchangeResult(b.ssi, now_usec, select, {c.busClock, r.hz, c.spiHz[n]},
-                                                r.mode, n, r.bytes, out.bytes, r.writeCount, wait);
-        if (result.status == spi::StatusCode::badArgument) return kIOReturnBadArgument;
-        if (result.status != spi::StatusCode::success) return kIOReturnIOError;
-        out.hz = result.hz;
-        out.count = result.count;
-        return kIOReturnSuccess;
+        return pectin_gpio_spi(&b.ssi, b.irq.enabled, &pins.rio.mapping(), c.busClock, c.spiHz[n], &r, &out);
     }
     if (op==RP1Claim) {
         auto io=pins.registers();
@@ -421,22 +363,23 @@ void start() noexcept {
     c.resolve();
     b.claims.reserved=c.reserved;
     if (c.i2cHz) {
-        if (!b.wire.map(base+0x74000,0x1000) || b.wire.rd32(0xfc)!=0x44570140u) c.i2cHz=0;
+        if (!b.wire.io.map(base+0x74000,0x1000) || b.wire.io.rd32(0xfc)!=0x44570140u) c.i2cHz=0;
         else for (unsigned i=2;i<=3;++i) pins.mux(i,3,RP1PullUp);
     }
     if (c.spiHz[0] || c.spiHz[1]) {
-        if (!b.ssi.map(base+0x50000,0x130) || b.ssi.rd32(8)!=0) c.spiHz[0]=c.spiHz[1]=0;
+        if (!b.ssi.io.map(base+0x50000,0x130) || b.ssi.io.rd32(8)!=0) c.spiHz[0]=c.spiHz[1]=0;
         else {
             for (unsigned i=0;i<2;++i) if (c.spiHz[i]) pins.mux(8-i,5,RP1PullUp,true,true);
             for (unsigned i=9;i<=11;++i) pins.mux(i,0,RP1NoPull,false,false,true);
         }
     }
     b.edgeLock=kpi_IOSimpleLockAlloc();
+    b.wire.lock=b.ssi.lock=b.edgeLock;
     if (c.interruptMap && b.edgeLock && !pins.control.rd32(0x11c) &&
         !pins.control.rd32(0x120) && b.irq.prepare(base)) {
         b.irq.route(0,gpioInterrupt,nullptr);
-        if (c.i2cHz) b.irq.route(kI2cVector, i2cInterrupt, nullptr);
-        if (c.spiHz[0] || c.spiHz[1]) b.irq.route(kSpiVector, spiInterrupt, nullptr);
+        if (c.i2cHz) b.irq.route(kI2cVector, pectin_gpio_i2c_irq, &b.wire);
+        if (c.spiHz[0] || c.spiHz[1]) b.irq.route(kSpiVector, pectin_gpio_spi_irq, &b.ssi);
         pectin_header_serial(&c.uarts, c.flow, b.irq.nub, &b.irq.enabled, &b.clocks.mapping(),
                              &pins.control.mapping(), &pins.pads.mapping(), &pins.rio.mapping());
     } else c.uarts=0;

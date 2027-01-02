@@ -7,6 +7,10 @@
 #[cfg(not(target_os = "none"))]
 extern crate std;
 
+#[cfg(target_os = "none")]
+mod bus;
+#[cfg(target_os = "none")]
+mod controller;
 mod events;
 mod ffi;
 #[cfg(target_os = "none")]

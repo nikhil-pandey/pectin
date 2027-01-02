@@ -1,23 +1,32 @@
 //! DesignWare APB SSI exchanges for the RP1 expansion header.
 #![no_std]
-#![deny(unsafe_code)]
-#![deny(unsafe_op_in_unsafe_fn)]
-#![deny(clippy::undocumented_unsafe_blocks)]
+#![cfg_attr(not(test), forbid(unsafe_code))]
+#![cfg_attr(
+    test,
+    deny(
+        unsafe_code,
+        unsafe_op_in_unsafe_fn,
+        clippy::undocumented_unsafe_blocks
+    )
+)]
 
-#[cfg(not(target_os = "none"))]
+#[cfg(test)]
 extern crate std;
 
-mod ffi;
-mod ssi;
+pub mod ssi;
 
 #[cfg(test)]
 mod tests;
 
-#[cfg(target_os = "none")]
-#[panic_handler]
-#[allow(unsafe_code, reason = "Freestanding kernel panic trap")]
-fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
-    // SAFETY: The kernel cannot unwind. Trap without accessing memory and
-    // trap again if resumed. The driver build rejects reachable panic code.
-    unsafe { core::arch::asm!("2: brk #0", "b 2b", options(noreturn, nostack)) }
-}
+use core::mem::offset_of;
+use ssi::{Rates, StatusCode, Transfer};
+
+const _: () = {
+    assert!(size_of::<Rates>() == 12 && align_of::<Rates>() == 4);
+    assert!(offset_of!(Rates, source) == 0 && offset_of!(Rates, requested) == 4);
+    assert!(offset_of!(Rates, maximum) == 8);
+    assert!(size_of::<StatusCode>() == 4 && StatusCode::Failed as u32 == 2);
+    assert!(size_of::<Transfer>() == 12 && align_of::<Transfer>() == 4);
+    assert!(offset_of!(Transfer, status) == 0 && offset_of!(Transfer, hz) == 4);
+    assert!(offset_of!(Transfer, count) == 8);
+};

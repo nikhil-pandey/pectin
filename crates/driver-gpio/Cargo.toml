@@ -13,4 +13,7 @@ default = ["native"]
 native = []
 
 [target.'cfg(target_os = "none")'.dependencies]
+pectin-driver-i2c = { path = "../driver-i2c" }
+pectin-driver-spi = { path = "../driver-spi" }
+pectin-kernel-iokit = { path = "../kernel-iokit", default-features = false, features = ["registration"] }
 pectin-platform-rp1 = { path = "../platform-rp1", default-features = false }

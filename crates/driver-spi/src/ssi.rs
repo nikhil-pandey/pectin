@@ -76,7 +76,9 @@ pub fn exchange(
     rx: &mut [MaybeUninit<u8>],
 ) -> Transfer {
     let div = divisor(rates.source, rates.requested);
-    if rates.requested > rates.maximum || div == 0 {
+    // divisor already rejects a zero source. Keep its nonzero precondition
+    // visible across the crate boundary so division needs no panic runtime.
+    if rates.requested > rates.maximum || div == 0 || rates.source == 0 {
         return Transfer {
             status: StatusCode::BadArgument,
             ..Transfer::FAILED

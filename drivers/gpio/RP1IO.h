@@ -1,5 +1,6 @@
 #pragma once
 #include <stdint.h>
+#include <stddef.h>
 
 // IOServiceOpen type 0. IOConnectCallStructMethod with one complete request
 // and one complete reply. Addresses and GPIO numbers are never MMIO offsets.
@@ -34,3 +35,15 @@ typedef struct {
     uint32_t interrupts, rising, falling;
     uint8_t bytes[RP1MaxBytes];
 } RP1Reply;
+
+#ifdef __cplusplus
+static_assert(sizeof(RP1Request) == 296 && alignof(RP1Request) == 4);
+static_assert(sizeof(RP1Reply) == 304 && alignof(RP1Reply) == 4);
+static_assert(offsetof(RP1Reply, version) == 0 && offsetof(RP1Reply, reserved) == 4);
+static_assert(offsetof(RP1Reply, claimed) == 8 && offsetof(RP1Reply, i2cHz) == 12);
+static_assert(offsetof(RP1Reply, spiMask) == 16 && offsetof(RP1Reply, level) == 20);
+static_assert(offsetof(RP1Reply, edges) == 24 && offsetof(RP1Reply, hz) == 28);
+static_assert(offsetof(RP1Reply, count) == 32 && offsetof(RP1Reply, interrupts) == 36);
+static_assert(offsetof(RP1Reply, rising) == 40 && offsetof(RP1Reply, falling) == 44);
+static_assert(offsetof(RP1Reply, bytes) == 48);
+#endif

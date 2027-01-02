@@ -3,6 +3,8 @@ load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 GPIO_SRCS = [
+    "src/bus.rs",
+    "src/controller.rs",
     "src/events.rs",
     "src/ffi.rs",
     "src/interrupts.rs",
@@ -12,7 +14,12 @@ GPIO_SRCS = [
 ]
 
 GPIO_DEPS = select({
-    "@platforms//os:none": ["//crates/platform-rp1:startup"],
+    "@platforms//os:none": [
+        "//crates/driver-i2c",
+        "//crates/driver-spi",
+        "//crates/kernel-iokit:registration",
+        "//crates/platform-rp1:startup",
+    ],
     "//conditions:default": [],
 })
 

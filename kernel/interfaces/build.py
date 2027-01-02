@@ -533,7 +533,7 @@ RTC_IMPORTS = IOKIT_IMPORTS | frozenset({
 })
 # Header interrupt routing and RP1 UARTs. PL011 shares the registration
 # lock with the other IOKit owners and has no driver logging calls.
-GPIO_IMPORTS = frozenset({
+HEADER_IRQ_IMPORTS = frozenset({
     "kpi_IOLockAlloc",
     "kpi_IOLockFree",
     "kpi_IOLockLock",
@@ -543,7 +543,18 @@ GPIO_IMPORTS = frozenset({
     "kpi_IOService_registerInterrupt",
     "kpi_IOService_unregisterInterrupt",
 })
-SERIAL_IMPORTS = GPIO_IMPORTS | (IOKIT_IMPORTS - {"kpi_IOLog"}) | frozenset({
+GPIO_IMPORTS = HEADER_IRQ_IMPORTS | frozenset({
+    "kpi_IOSimpleLockLock",
+    "kpi_IOSimpleLockUnlock",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_assert_wait_deadline",
+    "kpi_clock_get_uptime",
+    "kpi_ml_set_interrupts_enabled",
+    "kpi_nanoseconds_to_absolutetime",
+    "kpi_thread_block",
+    "kpi_thread_wakeup_prim",
+})
+SERIAL_IMPORTS = HEADER_IRQ_IMPORTS | (IOKIT_IMPORTS - {"kpi_IOLog"}) | frozenset({
     "kpi_IOFreeData",
     "kpi_IOMallocData",
     "kpi_IORS232SerialStreamSync_ctor",
@@ -785,7 +796,7 @@ def build_rust_objects(
     """Link and inspect the Rust entry points used by this driver configuration."""
     crates = (
         "driver-audio", "driver-camera", "driver-display", "driver-gpu", "driver-hevc",
-        "driver-i2c", "driver-nvme", "driver-sdhci", "driver-spi", "driver-storage",
+        "driver-nvme", "driver-sdhci", "driver-storage",
         "driver-usb", "driver-wifi", "kernel-iokit", "kernel-runtime", "platform-mailbox",
     )
     # The native Wi-Fi and diagnostic builds use different subsets of the ABI.

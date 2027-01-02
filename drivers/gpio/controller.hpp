@@ -48,6 +48,13 @@ struct Service {
     IOService *node;
     CustomMetaClass type;
 };
+struct Bus {
+    MmioRegion io;
+    IOSimpleLock *lock;
+    bool pending;
+};
+static_assert(sizeof(Bus) == 32 && alignof(Bus) == 8);
+static_assert(offsetof(Bus, io) == 0 && offsetof(Bus, lock) == 16 && offsetof(Bus, pending) == 24);
 struct Controller {
     Interrupts irq;
     IOSimpleLock *edgeLock;
@@ -57,8 +64,8 @@ struct Controller {
     Config config;
     IOLock *lock;
     Claims claims;
-    MmioRegion wire, ssi, clocks;
-    bool i2cIrq, spiIrq;
+    Bus wire, ssi;
+    MmioRegion clocks;
     Service gpio, i2c, spi;
     CustomMetaClass clientClass, peripheralClass;
     uint64_t *clientMethods;

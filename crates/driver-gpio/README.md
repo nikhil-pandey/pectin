@@ -9,7 +9,13 @@ The [native driver](../../drivers/gpio/header.cpp) owns client lifetimes, locks 
 under the service lock. The [interrupt handler](../../drivers/gpio/edges.hpp) lends one event record under the edge
 lock for [sampling, clearing and counting](src/events.rs). The [register callbacks](../../drivers/gpio/controller.hpp)
 use the mapped Bank 0 windows and the volatile accessors and barriers in
-[MmioRegion](../../kernel/runtime/vma2_kpi.hpp). Single reads, writes and SPI chip selects stay in the native driver.
+[MmioRegion](../../kernel/runtime/vma2_kpi.hpp). Single GPIO reads and writes stay in the native driver.
+
+The [I²C and SPI bus interfaces](src/bus.rs) borrow the mapped DesignWare registers. SPI drives its active-low
+chip select through the RIO set and clear aliases. Each routed bus uses its own pending flag as the XNU wait
+channel. The IRQ receives that bus as its context. A waiter holds the shared edge lock across mask installation,
+the raw-status check and enrollment, then releases it before blocking. An unrouted bus keeps polling under
+the same transfer deadline.
 
 [Header interrupts](src/interrupts.rs) share the startup archive's RP1 routing state. The startup thread registers
 the handler and enables the IOService vector before routing the level interrupt. A failed route disables the vector

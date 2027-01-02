@@ -218,6 +218,9 @@ dependencies = [
 name = "pectin-driver-gpio"
 version = "0.1.0"
 dependencies = [
+ "pectin-driver-i2c",
+ "pectin-driver-spi",
+ "pectin-kernel-iokit",
  "pectin-platform-rp1",
 ]
 

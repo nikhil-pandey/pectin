@@ -54,6 +54,7 @@ rust_library(
     visibility = [
         "//crates/driver-bluetooth:__pkg__",
         "//crates/driver-ethernet:__pkg__",
+        "//crates/driver-gpio:__pkg__",
         "//crates/driver-nvram:__pkg__",
         "//crates/driver-power:__pkg__",
         "//crates/driver-rtc:__pkg__",
