@@ -2,7 +2,9 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_defines.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Definition, Nir, NirMetadata, NirPass, Operand, Raw, traversal::Instruction};
+use super::{
+    Definition, Nir, NirMetadata, NirOptimization, NirPass, Operand, Raw, traversal::Instruction,
+};
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -80,10 +82,6 @@ unsafe extern "C" {
     static nir_op_infos: [Opcode; OPCODES];
     safe static pectin_half_ops: HalfOps;
     fn nir_def_instr_noninline(def: *const Definition) -> *const Instruction;
-    fn pectin_shader_widen(
-        shader: Raw,
-        callback: unsafe extern "C" fn(*const Instruction, Raw) -> u32,
-    );
     safe static pectin_pass_nir_src_is_if: unsafe extern "C" fn(*const Operand) -> bool;
     safe static pectin_pass_nir_src_use_instr:
         unsafe extern "C" fn(*const Operand) -> *const Instruction;
@@ -339,7 +337,7 @@ fn floating(ty: u8) -> bool {
 
 /// # Safety
 /// Mesa supplies one live instruction for the duration of this callback.
-unsafe extern "C" fn width(instruction: *const Instruction, _data: Raw) -> u32 {
+pub(super) unsafe extern "C" fn width(instruction: *const Instruction, _data: Raw) -> u32 {
     // SAFETY: Mesa can rewrite previous operands during lowering. Read
     // this instruction's current widths only during the callback.
     let Some(alu) = (unsafe { Alu::from_instruction(instruction) }) else {
@@ -361,7 +359,7 @@ pub(super) unsafe fn lower(shader: Raw) {
     // bit-size lowering, which calls width only on live instructions.
     unsafe {
         exact.run(shader, |_, instruction| mark_exact(instruction, false));
-        pectin_shader_widen(shader, width);
+        NirOptimization::WidenHalf.run(shader);
         exact.run(shader, |_, instruction| mark_exact(instruction, true));
     }
 }

@@ -1,5 +1,5 @@
 //! NIR pass ordering and conversion traversal. Rust owns editable walks.
-//! The native adapter instantiates Mesa's lowering macros and generated builders.
+//! The native adapter checks the layouts and exposes Mesa's inline functions.
 #![allow(unsafe_code, reason = "Mesa NIR ownership and iterators")]
 
 use super::builder::Builder;
@@ -108,6 +108,15 @@ struct Operand {
     def: *mut Definition,
 }
 
+// Mesa 26.3.2 src/compiler/nir/nir_builder_opcodes_h.py, © 2015 Broadcom.
+// SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct Stream {
+    _unused: i32,
+    id: u32,
+}
+
 #[repr(C)]
 struct Ops {
     deref: unsafe extern "C" fn(&mut Builder, Raw) -> Raw,
@@ -121,8 +130,8 @@ struct Ops {
     select: unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw) -> Raw,
     copy: unsafe extern "C" fn(&mut Builder, Raw, Raw),
     store: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32),
-    emit: unsafe extern "C" fn(&mut Builder),
-    end: unsafe extern "C" fn(&mut Builder),
+    emit: unsafe extern "C" fn(&mut Builder, Stream) -> Raw,
+    end: unsafe extern "C" fn(&mut Builder, Stream) -> Raw,
     float_imm: unsafe extern "C" fn(&mut Builder, f64, u32) -> Raw,
     channel: unsafe extern "C" fn(&mut Builder, Raw, u32) -> Raw,
     vector: unsafe extern "C" fn(&mut Builder, *mut Raw, u32) -> Raw,
@@ -144,6 +153,7 @@ const _: () = {
     assert!(offset_of!(Definition, uses) == 0);
     assert!(size_of::<Definition>() == 24 && align_of::<Definition>() == 8);
     assert!(offset_of!(Definition, components) == 20 && offset_of!(Definition, bits) == 21);
+    assert!(size_of::<Stream>() == 8 && align_of::<Stream>() == 4 && offset_of!(Stream, id) == 4);
     assert!(size_of::<Ops>() == 192 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, primitive_id) == 40 && offset_of!(Ops, copy) == 72);
     assert!(offset_of!(Ops, end) == 96 && offset_of!(Ops, float_imm) == 104);
@@ -165,22 +175,9 @@ unsafe extern "C" {
     fn v3d_optimize_nir(compiler: *mut c_void, nir: *mut c_void);
     fn pectin_nir_debug(dump: bool) -> u32;
     fn nir_shader_replace(destination: *mut c_void, source: *mut c_void);
-    fn pectin_nir_varyings(nir: *mut c_void);
-    fn pectin_nir_initializers(nir: *mut c_void);
-    fn pectin_nir_temporaries(nir: *mut c_void);
-    fn pectin_nir_split_copies(nir: *mut c_void);
-    fn pectin_nir_lower_copies(nir: *mut c_void);
-    fn pectin_nir_system(nir: *mut c_void);
-    fn pectin_nir_elements(nir: *mut c_void);
     fn nir_assign_io_var_locations(shader: Raw, mode: u32);
-    fn pectin_nir_lower_io(nir: *mut c_void);
-    fn pectin_nir_scalar(nir: *mut c_void);
     safe static pectin_pass_nir_shader_get_entrypoint: unsafe extern "C" fn(Raw) -> Raw;
     fn nir_shader_gather_info(shader: Raw, entry: Raw);
-    fn pectin_nir_shared_types(nir: *mut c_void);
-    fn pectin_nir_shared_io(nir: *mut c_void);
-    fn pectin_nir_zero_shared(nir: *mut c_void, size: u32);
-    fn pectin_nir_compute_values(nir: *mut c_void);
 }
 
 // Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}. See traversal.rs
@@ -321,22 +318,22 @@ impl Nir {
         // across these synchronous NIR passes. No internal references escape.
         unsafe {
             self.separate();
-            pectin_nir_varyings(s);
-            pectin_nir_initializers(s);
+            NirOptimization::LowerVaryings.run(s);
+            NirOptimization::LowerInitializers.run(s);
             if self.stage() == Stage::Vertex.mesa_stage() {
                 // Vertex inputs and outputs share VPM space, so stores must
                 // follow loads. Split whole clip-array copies for SSA.
-                pectin_nir_temporaries(s);
+                NirOptimization::LowerOutputTemporaries.run(s);
                 NirOptimization::LowerGlobals.run(s);
-                pectin_nir_split_copies(s);
+                NirOptimization::SplitCopies.run(s);
             }
             NirOptimization::LowerVariables.run(s);
-            pectin_nir_system(s);
-            pectin_nir_elements(s);
+            NirOptimization::LowerSystemValues.run(s);
+            NirOptimization::LowerIoArrays.run(s);
             if self.stage() == Stage::Fragment.mesa_stage() {
                 NirOptimization::RemoveDeadOutputs.run(s);
                 self.assign_locations();
-                pectin_nir_lower_io(s);
+                NirOptimization::LowerIo.run(s);
             } else {
                 // v3d_compile lowers vertex IO itself.
                 self.assign_locations();
@@ -350,7 +347,7 @@ impl Nir {
         // SAFETY: Each synchronous pass consumes its own traversal before
         // the next one starts. All operate on the same exclusive root.
         unsafe {
-            pectin_nir_scalar(s);
+            NirOptimization::Scalarize.run(s);
             half::lower(s);
             v3d_optimize_nir(null_mut(), s);
             self.gather();
@@ -366,21 +363,21 @@ impl Nir {
         unsafe {
             self.separate();
             if (*info).workgroup_flags & ShaderPrefix::EXPLICIT_LAYOUT == 0 {
-                pectin_nir_shared_types(s);
+                NirOptimization::LowerSharedTypes.run(s);
             }
-            pectin_nir_shared_io(s);
+            NirOptimization::LowerSharedIo.run(s);
             let shared = (*info).shared;
             let fixed = (*info).workgroup_flags & ShaderPrefix::VARIABLE_SIZE == 0;
             if shared != 0 && fixed && !(*info).workgroup.contains(&0) {
                 // The GPU clears each workgroup in 16-byte stores.
                 let size = shared.wrapping_add(15) & !15;
                 (*info).shared = size;
-                pectin_nir_zero_shared(s, size);
+                NirOptimization::ZeroShared(size).run(s);
             }
-            pectin_nir_compute_values(s);
+            NirOptimization::LowerComputeValues.run(s);
             self.lower(Pass::GroupBase);
             NirOptimization::LowerVariables.run(s);
-            pectin_nir_system(s);
+            NirOptimization::LowerSystemValues.run(s);
         }
         self.stored(compiler, Self::optimize);
     }

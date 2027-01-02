@@ -167,7 +167,11 @@ layer output once per vertex. Odd triangles in a strip take the layer from input
 use input 0. The [builder storage](src/shader/builder.rs) is shared with offline shader construction.
 The [variable walk](src/shader/nir/variables.rs) shares Mesa's declaration order across fragment input prediction,
 layer forwarding and the compiler's output passes. The [native adapter](native/mfv3d_shader_abi.c) checks variable
-offsets and exposes Mesa's inline GLSL accessors, builders and stream macros.
+offsets and exposes Mesa's inline GLSL accessors and generated builders. Rust supplies stream zero to
+both geometry operations. The [pass driver](src/shader/nir/optimization.rs) uses Mesa's pass names and
+the [shared validation hooks](src/shader/nir/traversal.rs) for every
+[original V3D lowering call](https://github.com/nikhil-pandey/pectin/blob/e719208e/crates/graphics-v3d/native/mfv3d_shader_abi.c).
+Mesa calls Rust directly for the varying slot count and half-precision width selection.
 
 The [half conversion pass](src/shader/nir/half.rs) follows each use in Mesa list order, including repeated
 operands of the same instruction. It skips branch conditions and filters exactness flags through the opcode table.
@@ -180,13 +184,6 @@ The stage, workgroup dimensions, shared-memory flags and output mask follow the
 Input locations are assigned before outputs. Compute shaders with a fixed, nonzero workgroup size round
 nonempty shared storage to 16 bytes before Mesa emits the GPU clear.
 
-### Existing diagnostic concurrency concern
-
-With `MF_DUMP_NIR` enabled, [Mesa 26.3.2](../../third_party/mesa/build.sh) refreshes the process-wide
-`v3d_mesa_debug` value in `src/broadcom/common/v3d_debug.c`. This non-atomic write can coincide with reads
-by other compiler workers. The native adapter retains the existing debug readout. The shader port leaves
-this separate synchronization issue open.
-
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](https://github.com/nikhil-pandey/pectin/blob/fb070438/crates/graphics-v3d/native/mfv3d_job_abi.c)
 at `fb070438`. ARM64 uses one fused multiply-add
@@ -194,6 +191,13 @@ for `value * 510 + 384`. Intel rounds the product and sum separately. Both then 
 The two forms can yield different codes at half steps. The [RGB9E5 packer](src/job/rgb9e5.rs)
 preserves Mesa's unsigned clamps, shared exponent carry and upward rounding at half steps.
 The [host workload](src/device_test/render_clear.rs) uses the original Mesa inline packer for its expected words.
+
+### Existing diagnostic concurrency concern
+
+With `MF_DUMP_NIR` enabled, [Mesa 26.3.2](../../third_party/mesa/build.sh) refreshes the process-wide
+`v3d_mesa_debug` value in `src/broadcom/common/v3d_debug.c`. This non-atomic write can coincide with reads
+by other compiler workers. The native adapter retains the existing debug readout. The shader port leaves
+this separate synchronization issue open.
 
 ## Native consumers
 

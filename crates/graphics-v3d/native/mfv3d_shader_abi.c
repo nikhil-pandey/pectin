@@ -1,6 +1,5 @@
-/* Mesa 26.3.2's NIR builders, traversal macros, packed bitfields and SDK
- * structures have no C ABI. Keep their representations behind this file.
- * See crates/graphics-v3d/src/shader.rs for the matching LP64 records. */
+/* Mesa 26.3.2 inline addresses, generated constants, LP64 checks and
+ * host SDK adapters. Rust owns NIR traversal, pass order and validation. */
 #include "mfv3d.h"
 #include <dirent.h>
 #include <dispatch/dispatch.h>
@@ -402,12 +401,6 @@ _Static_assert(sizeof(struct pectin_half_ops) == 32 && _Alignof(struct pectin_ha
                offsetof(struct pectin_half_ops, from_half) == 24,
                "NIR half helpers");
 
-static unsigned
-type_size_vec4(const struct glsl_type *type, bool bindless)
-{
-   return glsl_count_attribute_slots(type, false);
-}
-
 _Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_instr) == 8 &&
                offsetof(nir_intrinsic_instr, instr) == 0 && offsetof(nir_intrinsic_instr, def) == 32 &&
                offsetof(nir_intrinsic_instr, intrinsic) == 56 && offsetof(nir_intrinsic_instr, src) == 112 &&
@@ -416,18 +409,19 @@ _Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_inst
 _Static_assert(sizeof(nir_io_semantics) == 8 && _Alignof(nir_io_semantics) == 4,
                "NIR output semantics");
 
-/* One NIR_PASS per entry point. The Rust pipeline orders these calls. */
-#define PASS(name, ...) \
-   void pectin_nir_##name(nir_shader *s) { NIR_PASS(_, s, __VA_ARGS__); }
+_Static_assert(sizeof(nir_lower_io_options) == 4 && sizeof(nir_address_format) == 4 &&
+               nir_address_format_32bit_offset == 9 && nir_var_mem_shared == (1u << 24),
+               "NIR shared and varying IO");
+_Static_assert(sizeof(nir_lower_sysvals_to_varyings_options) == 1 &&
+               _Alignof(nir_lower_sysvals_to_varyings_options) == 1 &&
+               sizeof(nir_lower_compute_system_values_options) == 16 &&
+               _Alignof(nir_lower_compute_system_values_options) == 4 &&
+               offsetof(nir_lower_compute_system_values_options, num_workgroups) == 4,
+               "NIR system value options");
+_Static_assert(__builtin_types_compatible_p(__typeof__(&nir_assign_io_var_locations),
+                                           void (*)(nir_shader *, nir_variable_mode)),
+               "NIR location assignment");
 
-PASS(initializers, nir_lower_variable_initializers, nir_var_shader_out)
-PASS(temporaries, nir_lower_io_vars_to_temporaries, nir_shader_get_entrypoint(s), nir_var_shader_out)
-PASS(split_copies, nir_split_var_copies)
-PASS(lower_copies, nir_lower_var_copies)
-PASS(system, nir_lower_system_values)
-PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
-PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
-PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
 /* Mesa 26.3.2 nir.h and nir_builder.h. Rust walks the lists and
  * preserves NIR_PASS ordering. Bind the inline helpers and the validators
  * selected by the same NDEBUG setting as the other Mesa passes. */
@@ -478,36 +472,6 @@ const uint32_t *const pectin_pass_debug = NULL;
 #endif
 simple_mtx_t *const pectin_pass_mutex = &nir_print_lock;
 
-void
-pectin_shader_widen(nir_shader *s, nir_lower_bit_size_callback width)
-{
-   NIR_PASS(_, s, nir_lower_bit_size, width, NULL);
-}
-
-PASS(shared_types, nir_lower_vars_to_explicit_types, nir_var_mem_shared, glsl_get_natural_size_align_bytes)
-PASS(shared_io, nir_lower_explicit_io, nir_var_mem_shared, nir_address_format_32bit_offset)
-#undef PASS
-
-void
-pectin_nir_varyings(nir_shader *s)
-{
-   const struct nir_lower_sysvals_to_varyings_options opts = { .frag_coord = true, .point_coord = true };
-   NIR_PASS(_, s, nir_lower_sysvals_to_varyings, &opts);
-}
-
-void
-pectin_nir_zero_shared(nir_shader *s, uint32_t size)
-{
-   NIR_PASS(_, s, nir_zero_initialize_shared_memory, size, 16u);
-}
-
-void
-pectin_nir_compute_values(nir_shader *s)
-{
-   const struct nir_lower_compute_system_values_options opts = { .has_base_workgroup_id = false };
-   NIR_PASS(_, s, nir_lower_compute_system_values, &opts);
-}
-
 /* Both LP64 targets pack mode in data bits 0–25, interpolation in 39–41,
  * location_frac in 42–43 and compact in bit 44. */
 _Static_assert(offsetof(nir_shader, variables.head_sentinel.next) == 8 &&
@@ -530,10 +494,11 @@ _Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
                offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1,
                "NIR definition width and channels");
 
-/* The two stream operations are variadic macros. The remaining entries
- * are addresses of Mesa's actual static inline builders. */
-static void emit_vertex(nir_builder *b) { nir_emit_vertex(b, 0); }
-static void end_primitive(nir_builder *b) { nir_end_primitive(b, 0); }
+/* The generated Mesa builders take an index record by value. */
+_Static_assert(sizeof(struct _nir_emit_vertex_indices) == 8 && _Alignof(struct _nir_emit_vertex_indices) == 4 &&
+               offsetof(struct _nir_emit_vertex_indices, stream_id) == 4 &&
+               sizeof(struct _nir_end_primitive_indices) == 8 && _Alignof(struct _nir_end_primitive_indices) == 4 &&
+               offsetof(struct _nir_end_primitive_indices, stream_id) == 4, "NIR geometry stream");
 
 const struct pectin_shader_ops {
    __typeof__(&nir_build_deref_var) deref;
@@ -547,8 +512,8 @@ const struct pectin_shader_ops {
    __typeof__(&nir_bcsel) select;
    __typeof__(&nir_copy_deref) copy;
    __typeof__(&nir_store_var) store;
-   void (*emit)(nir_builder *);
-   void (*end)(nir_builder *);
+   __typeof__(&_nir_build_emit_vertex) emit;
+   __typeof__(&_nir_build_end_primitive) end;
    __typeof__(&nir_imm_floatN_t) float_imm;
    __typeof__(&nir_channel) channel;
    __typeof__(&nir_vec) vector;
@@ -562,7 +527,7 @@ const struct pectin_shader_ops {
 } pectin_shader_ops = {
    nir_build_deref_var, nir_build_deref_array_imm, nir_load_deref, nir_imm_int, nir_u2u32,
    nir_load_primitive_id, nir_iand_imm, nir_i2b, nir_bcsel, nir_copy_deref, nir_store_var,
-   emit_vertex, end_primitive, nir_imm_floatN_t, nir_channel, nir_vec, nir_umin_imm,
+   _nir_build_emit_vertex, _nir_build_end_primitive, nir_imm_floatN_t, nir_channel, nir_vec, nir_umin_imm,
    nir_iadd, nir_load_base_workgroup_id, nir_def_replace, nir_src_rewrite, nir_def_rewrite_uses_after,
    nir_intrinsic_store_output, nir_intrinsic_load_rasterization_samples_amd, nir_intrinsic_load_workgroup_id,
 };

@@ -5,10 +5,7 @@
 //! src/compiler/shader_info.h, Copyright © 2016 Intel Corporation.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 use super::variables::{copy_qualifiers, move_layer};
-use super::{
-    Definition, Nir, NirOptimization, pectin_nir_elements, pectin_nir_lower_copies,
-    pectin_nir_scalar, pectin_nir_system, pectin_shader_ops, v3d_optimize_nir,
-};
+use super::{Definition, Nir, NirOptimization, Stream, pectin_shader_ops, v3d_optimize_nir};
 use crate::shader::builder::{Builder, glsl_array_type, glsl_type_builtin_uint};
 use core::ffi::{CStr, c_void};
 use core::mem::{MaybeUninit, offset_of};
@@ -155,6 +152,7 @@ impl Nir {
                 let odd = (ops.to_bool)(&mut builder, parity);
                 layer = (ops.select)(&mut builder, odd, second, layer);
             }
+            let stream = Stream { _unused: 0, id: 0 };
             for vertex in 0..vertices {
                 for &(input, output) in &pairs[..count] {
                     // Preserve Clang's destination-before-source instruction order.
@@ -164,20 +162,20 @@ impl Nir {
                     (ops.copy)(&mut builder, dst, src);
                 }
                 (ops.store)(&mut builder, layer_output, layer, 1);
-                (ops.emit)(&mut builder);
+                (ops.emit)(&mut builder, stream);
             }
-            (ops.end)(&mut builder);
+            (ops.end)(&mut builder, stream);
         }
 
         // SAFETY: Construction is complete. No builder handle is used again.
         unsafe {
             owner.separate();
-            pectin_nir_lower_copies(gs);
-            pectin_nir_elements(gs);
+            NirOptimization::LowerCopies.run(gs);
+            NirOptimization::LowerIoArrays.run(gs);
             owner.assign_locations();
             NirOptimization::LowerVariables.run(gs);
-            pectin_nir_system(gs);
-            pectin_nir_scalar(gs);
+            NirOptimization::LowerSystemValues.run(gs);
+            NirOptimization::Scalarize.run(gs);
             v3d_optimize_nir(null_mut(), gs);
             owner.gather();
         }
