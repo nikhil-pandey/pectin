@@ -3,7 +3,7 @@ use super::{
     Buffer, Draw, Info, Inputs, Renderer, Stream, client, commands, geometry, pass, texture,
 };
 #[cfg(feature = "fixed-test")]
-use super::{Commands, Pass};
+use super::{Commands, Pass, desktop};
 use crate::fixed_draw_ffi::pectin_mesh;
 use crate::fixed_geometry::Quad;
 use crate::fixed_pass::Target;

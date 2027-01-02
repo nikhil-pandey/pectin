@@ -87,11 +87,12 @@ adds the same weight as in the original collector.
 [Layer placement](src/layer.rs) tries vertex strides in the original order. Only complete
 records are read, including unaligned arguments. Positive-only unit coordinates may be texture coordinates,
 so the normalized quad path requires a negative edge. Menu glyphs keep top-down placement. Rust also
-chooses whether to skip, fill or draw an image and prepares the [quad uniforms](../../graphics/metal/desktop_gpu.h).
+chooses whether to skip, fill or draw an image and prepares the [quad uniforms](src/fixed_desktop.rs).
 The [pass planner](src/desktop/pass.rs) clips solid layers and selects when to flush or reuse a target.
 An empty clip succeeds before GPU address checks. A target change or 24 dependencies ends a shared pass.
 A full-screen quad skips the initial load and blends only over previous draws in a reused pass.
-The native caller holds the resources, issues pass changes and owns synchronization and command emission.
+The Metal encoder retains the surfaces and their GPU addresses. Rust records the quads, submits the batch
+and adds the elapsed time for successful submissions.
 
 The [layer workload](src/layer_ffi/tests.rs) exercises the [Rust sampler](src/texture/choice.rs), binding
 order, inline masks, color selection, unaligned quads and placement. The [desktop workload](src/desktop_ffi/tests.rs)
@@ -792,7 +793,7 @@ Pi checks for live bindings, deferred replay and rendered output.
 
 ### Fixed-function render lists
 
-[Fixed draws](src/fixed_draw.rs) follow [draw.h](../../graphics/metal/renderer/draw.h) at `1082000a`.
+[Fixed draws](src/fixed_draw.rs) follow [draw.h](https://github.com/nikhil-pandey/pectin/blob/a5fffc732262e515e17514cb8f219472dc5b8238/graphics/metal/renderer/draw.h) at `1082000a`.
 The allocator accounts for alignment padding even when a request fails. [Shader state](src/fixed_commands.rs)
 reserves coordinate, vertex and fragment uniforms in order before the 32-byte-aligned record. The
 V3D 7.1.10 draw-index layout keeps the implicit varying flag out of the primitive ID field. Each uniform list writes the

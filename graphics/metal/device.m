@@ -108,7 +108,7 @@ extern void CFRelease(void *cf);
 extern void *IOSurfaceCopyValue(void *buffer, void *key);
 extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 
-#include "desktop_gpu.h"
+#include "../../crates/graphics-metal/native/desktop.h"
 #include "../../crates/graphics-metal/native/fixed_texture.h"
 #include "renderer/display.h"
 #include "../../crates/graphics-metal/native/texture_choice.h"

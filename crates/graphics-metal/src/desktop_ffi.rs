@@ -5,9 +5,8 @@
 )]
 
 use crate::bitmap::{Bitmap, Clip, Coverage};
-use crate::desktop::pass::{self, Current, Plan, Solid, Step};
+use crate::desktop::pass::{self, Solid};
 use crate::desktop::{self, Action, Image, Layer, Pipeline, Quad};
-use crate::fixed_pass::Target;
 use crate::layer::Layer as Area;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
@@ -16,7 +15,7 @@ use core::mem::{align_of, offset_of, size_of};
 mod tests;
 
 impl Bitmap {
-    fn image(self) -> Image {
+    pub(crate) fn image(self) -> Image {
         Image {
             address: self.base.addr(),
             pitch: self.pitch,
@@ -43,16 +42,6 @@ struct DesktopLayer {
 }
 
 const _: () = {
-    assert!(size_of::<Current>() == 56 && align_of::<Current>() == 8);
-    assert!(offset_of!(Current, target) == 0 && offset_of!(Current, dependencies) == 40);
-    assert!(offset_of!(Current, draws) == 44 && offset_of!(Current, active) == 48);
-    assert!(size_of::<Step>() == 4 && size_of::<Plan>() == 28 && align_of::<Plan>() == 4);
-    assert!(offset_of!(Plan, window) == 0 && offset_of!(Plan, alpha) == 16);
-    assert!(
-        offset_of!(Plan, step) == 20
-            && offset_of!(Plan, load) == 24
-            && offset_of!(Plan, blend) == 25
-    );
     assert!(size_of::<Solid>() == 48 && align_of::<Solid>() == 8);
     assert!(offset_of!(Solid, area) == 0 && offset_of!(Solid, rgba) == 32);
     assert!(size_of::<Bitmap>() == 48 && align_of::<Bitmap>() == 8);
@@ -82,20 +71,7 @@ extern "C" fn pectin_metal_desktop_size(width: usize, height: usize) -> bool {
     desktop::screen(width, height)
 }
 
-// SAFETY: Unique native/desktop_pass.h definition, using copied state only.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_desktop_pass(
-    current: Current,
-    output: Target,
-    area: Area,
-    clip: Clip,
-    source: u32,
-    offset: u32,
-) -> Plan {
-    current.plan(output, area, clip, source, offset)
-}
-
-// SAFETY: Unique native/desktop_pass.h definition, using copied fields only.
+// SAFETY: Unique native/desktop.h definition, using copied fields only.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_metal_desktop_solid(area: Area, clip: Clip, bgra: u32) -> Solid {
     pass::solid(area, clip, bgra)
@@ -139,22 +115,4 @@ unsafe fn desktop_action(layer: &DesktopLayer) -> Action {
         quad: layer.quad,
     }
     .action(shader)
-}
-
-// SAFETY: Unique native/desktop.h symbol. Bitmap addresses are only compared.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_metal_desktop_quad(
-    source: Bitmap,
-    alpha: Coverage,
-    target: Bitmap,
-    area: Area,
-) -> Quad {
-    desktop::quad(
-        source.image(),
-        alpha.base.addr(),
-        alpha.pitch,
-        target.image(),
-        [area.width, area.height],
-    )
-    .unwrap_or_default()
 }

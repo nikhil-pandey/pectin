@@ -95,9 +95,9 @@ impl Layer {
 }
 
 // The generated pectin_programs.h assigns these slots in shader recipe order.
-// desktop_gpu.h checks them against the table actually used for drawing.
+// native/desktop.h checks them against the table actually used for drawing.
 #[repr(i32)]
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 pub(crate) enum Pipeline {
     #[default]
     Unsupported = -1,

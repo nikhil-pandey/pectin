@@ -548,7 +548,7 @@ fn desktop_inputs() {
         };
         // SAFETY: The planner only compares addresses and writes the separate
         // input record. These synthetic pointers are never dereferenced.
-        unsafe { pectin_test_desktop_input(input, source, coverage, target, area) }
+        unsafe { desktop::input(input, source, coverage, target, area) }
     };
     let source = Bitmap {
         base: core::ptr::without_provenance_mut(0x10000),
@@ -590,7 +590,7 @@ fn desktop_inputs() {
                     }
             );
             assert_eq!(
-                input.pipeline,
+                input.pipeline as i32,
                 if byte {
                     4
                 } else if half {
@@ -671,7 +671,7 @@ fn output() {
         bottom: 32,
     };
     // SAFETY: Fully clipped layers accept a null input and an inactive pass.
-    assert!(unsafe { pectin_test_desktop_draw(&mut pass, bitmap, 1, 2, null(), 3, 4, area, clip) });
+    assert!(unsafe { desktop::draw(&mut pass, bitmap, [1, 2], null(), [3, 4], area, clip) });
     assert!(!pass.active);
 }
 

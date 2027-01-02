@@ -5,7 +5,7 @@ use crate::bitmap::Clip;
 use crate::fixed_pass::Target;
 use crate::layer::Layer;
 
-#[repr(C)]
+#[derive(Default)]
 pub(crate) struct Current {
     pub target: Target,
     pub dependencies: u32,
@@ -13,7 +13,6 @@ pub(crate) struct Current {
     pub active: bool,
 }
 
-#[repr(u32)]
 pub(crate) enum Step {
     Skip,
     Reject,
@@ -22,7 +21,6 @@ pub(crate) enum Step {
     Append,
 }
 
-#[repr(C)]
 pub(crate) struct Plan {
     pub window: [u32; 4],
     pub alpha: u32,
@@ -32,7 +30,7 @@ pub(crate) struct Plan {
 }
 
 impl Current {
-    pub fn plan(&self, output: Target, area: Layer, clip: Clip, source: u32, offset: u32) -> Plan {
+    pub fn plan(&self, output: Target, area: &Layer, clip: Clip, source: u32, offset: u32) -> Plan {
         let mut plan = Plan {
             window: [0; 4],
             alpha: 0,

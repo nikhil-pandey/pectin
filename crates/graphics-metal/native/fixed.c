@@ -6,7 +6,7 @@
 #include <CommonCrypto/CommonDigest.h>
 #include <math.h>
 
-#include "desktop_gpu.h"
+#include "desktop.h"
 #include "fixed_texture.h"
 #include "../../../graphics/compiler/bc67.h"
 #include "../../../graphics/compiler/pvrtc.h"
@@ -63,12 +63,6 @@ _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR 
    _Static_assert(offsetof(Pectin##type, field) == offset, #type "." #field)
 
 #ifdef PECTIN_FIXED_TEST
-LAYOUT(DesktopPass, 24, 8);
-FIELD(DesktopPass, active, 8);
-FIELD(DesktopPass, elapsed, 16);
-LAYOUT(DesktopInput, 28, 4);
-FIELD(DesktopInput, alpha_offset, 4);
-FIELD(DesktopInput, constants, 8);
 LAYOUT(Display, 80, 8);
 FIELD(Display, index, 0);
 FIELD(Display, mode, 8);
@@ -92,9 +86,6 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
 
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
 #ifdef PECTIN_FIXED_TEST
-ENTRY(desktop_input);
-ENTRY(desktop_draw);
-ENTRY(desktop_flush);
 ENTRY(refresh_display);
 ENTRY(display_back);
 

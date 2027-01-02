@@ -16,7 +16,6 @@ layout!(Upload, 4, 2, count = 2);
 // SAFETY: The native adapter checks these SDK and generated table layouts.
 // All borrowed storage remains owned by this single-threaded workload.
 unsafe extern "C" {
-    safe static pectin_test_desktop_flush: unsafe extern "C" fn(&mut DesktopPass);
     safe static pectin_test_uploads: &'static [Upload; 29];
     safe static pectin_test_code: *const u8;
     safe static pectin_test_code_bytes: usize;
@@ -355,22 +354,14 @@ fn desktop(mut ctx: Renderer, client: &Client) {
     // SAFETY: The desktop planner borrows no pixels. The pass and four
     // separate mappings stay live through the final synchronous flush.
     unsafe {
-        assert!(pectin_test_desktop_input(
-            &mut input,
-            target,
-            alpha,
-            target,
-            area()
-        ));
+        assert!(desktop::input(&mut input, target, alpha, target, area()));
         for i in 0..25 {
-            assert!(pectin_test_desktop_draw(
+            assert!(desktop::draw(
                 &mut pass,
                 target,
-                0x9000000,
-                10,
+                [0x9000000, 10],
                 &input,
-                0xa000000,
-                20 + i,
+                [0xa000000, 20 + i],
                 area(),
                 clip(0)
             ));
@@ -378,21 +369,19 @@ fn desktop(mut ctx: Renderer, client: &Client) {
             assert_eq!(client.batches.get(), i / 24);
         }
         assert_eq!((ctx.pass.draws, pass.elapsed), (1, 17));
-        assert!(pectin_test_desktop_draw(
+        assert!(desktop::draw(
             &mut pass,
             target,
-            0xb000000,
-            11,
+            [0xb000000, 11],
             &input,
-            0xa000000,
-            20,
+            [0xa000000, 20],
             area(),
             clip(1)
         ));
         assert!(ctx.pass.target.load);
         assert_eq!((client.batches.get(), pass.elapsed), (2, 34));
         client.fail_dispatch.set(true);
-        pectin_test_desktop_flush(&mut pass);
+        desktop::flush(&mut pass);
     }
     assert_eq!((client.batches.get(), pass.elapsed), (3, 34));
     assert!(!ctx.pass.active && !pass.active);

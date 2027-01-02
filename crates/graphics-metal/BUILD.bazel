@@ -36,6 +36,7 @@ DEVICE_SRCS = [
     "src/fixed_client.rs",
     "src/fixed_commands.rs",
     "src/fixed_compute.rs",
+    "src/fixed_desktop.rs",
     "src/fixed_draw.rs",
     "src/fixed_draw_ffi.rs",
     "src/fixed_geometry.rs",
