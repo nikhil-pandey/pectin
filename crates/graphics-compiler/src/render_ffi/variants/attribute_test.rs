@@ -1,11 +1,18 @@
 //! Pre-optimization vertex, fragment and XR comparisons from
-//! tests/graphics/test_attributes_nir.c at 1666b124.
-use super::{Ops, Scratch, attributes, instructions};
-use crate::nir_ffi::Kind;
-use crate::sampling_nir::{Alu, Def};
-use core::ffi::{CStr, c_char};
-use core::mem::offset_of;
-use pectin_graphics_v3d::compiler::OfflineDevice;
+//! tests/graphics/test_attributes_nir.c at 1666b124 and compiler_abi.c at a0a00731.
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h,nir_builder_opcodes_h.py}.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+
+use super::{Scratch, attributes, instructions};
+use crate::nir_ffi::{Kind, ShaderPrefix, nir_shader_clone, pectin_glsl_vector_type, ralloc_free};
+use crate::sampling_nir::{
+    Alu, Def,
+    imageblock::{pectin_ib_f2f32, pectin_ib_store_var},
+    instruction::pectin_nir_stage,
+};
+use core::ffi::CStr;
+use pectin_graphics_v3d::compiler::{Builder, OfflineDevice, serialize_nir, set_variable_location};
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -16,84 +23,59 @@ enum Type {
     Half,
 }
 
-#[repr(C)]
-struct Graphs {
-    original: Scratch,
-    clone: Scratch,
-    reference: Scratch,
-    lowered: Scratch,
-    ops: &'static Ops,
-}
-
-const _: () = {
-    assert!(size_of::<Graphs>() == 40 && offset_of!(Graphs, ops) == 32);
-};
-
-// SAFETY: compiler_abi.c owns the two private jobs and Mesa's inline
-// builders. Both shaders have independent ralloc ownership.
+// SAFETY: compiler_abi.c checks the stages and base types and provides
+// Mesa's inline builder addresses. The device storage belongs to this process.
 unsafe extern "C" {
     fn pectin_fixture_device() -> Scratch;
-    fn pectin_attribute_create(name: *const c_char, fragment: bool) -> Scratch;
-    fn pectin_attribute_builder<'a>(pair: Scratch) -> Alu<'a>;
-    fn pectin_attribute_clone(pair: Scratch, mask: u32) -> Graphs;
-    fn pectin_attribute_outputs(shader: Scratch, discard: &mut bool) -> u64;
-    fn pectin_attribute_variable(
-        b: Scratch,
-        output: bool,
-        location: u32,
-        ty: Type,
-        channels: u32,
-    ) -> Scratch;
-    fn pectin_attribute_vertex<'a>(b: Scratch) -> Def<'a>;
-    fn pectin_attribute_base<'a>(b: Scratch) -> Def<'a>;
-    fn pectin_attribute_load<'a>(b: Scratch, variable: Scratch) -> Def<'a>;
-    fn pectin_attribute_half<'a>(b: Scratch, value: Def<'a>) -> Def<'a>;
-    fn pectin_attribute_float<'a>(b: Scratch, value: Def<'a>) -> Def<'a>;
-    fn pectin_attribute_store(b: Scratch, variable: Scratch, value: Def<'_>, mask: u32);
-    fn pectin_attribute_fetch<'a>(b: Scratch, target: Def<'a>, component: u32) -> Def<'a>;
-    fn pectin_attribute_vector<'a>(b: Scratch, values: &mut [Def<'a>; 4], count: u32) -> Def<'a>;
-    fn ralloc_free(allocation: Scratch);
-    fn free(allocation: Scratch);
+    safe static pectin_sample_inline_load_vertex_id:
+        for<'a> unsafe extern "C" fn(Alu<'a>) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_load_base_vertex:
+        for<'a> unsafe extern "C" fn(Alu<'a>) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_f2f16:
+        for<'a> unsafe extern "C" fn(Alu<'a>, Def<'a>) -> Option<Def<'a>>;
 }
 
-struct Shader(Scratch);
+struct Shader(Builder);
 
 impl Shader {
     fn new(name: &CStr, fragment: bool) -> Self {
-        // SAFETY: The offline device is live, and Mesa copies the name.
-        Self(unsafe { pectin_attribute_create(name.as_ptr(), fragment) })
+        let stage = if fragment { 4 } else { 0 };
+        // SAFETY: The device and GLSL types stay live for the entire
+        // workload. Mesa copies the name into the new shader's arena.
+        Self(unsafe { Builder::for_stage(pectin_fixture_device(), stage, name) })
     }
 
-    fn builder(&self) -> Alu<'_> {
-        // SAFETY: No traversal starts until construction finishes. The
-        // stationary builder belongs to this job.
-        unsafe { pectin_attribute_builder(self.0) }
+    fn builder(&mut self) -> Alu<'_> {
+        // SAFETY: The exclusive borrow keeps this builder stationary.
+        unsafe { Alu::borrow(&mut self.0) }
     }
 
     fn lower(self, kind: Kind, variant: u32, step: u32) -> usize {
         let mask = if matches!(kind, Kind::Xr) { step } else { 0 };
-        // SAFETY: The original builder is no longer borrowed. Its shader
-        // and the clone receive disjoint builders and traversal state.
-        let graphs = unsafe { pectin_attribute_clone(self.0, mask) };
-        // SAFETY: Each stage selects the same initialized shader in both
-        // jobs. Complete each pass before acquiring the next cursor.
+        let reference = self.0.shader();
+        // SAFETY: No shader pointers escape construction. A null parent
+        // gives the independent clone its own ralloc root.
+        let lowered = unsafe { nir_shader_clone(core::ptr::null_mut(), reference) };
+        assert!(!lowered.is_null());
+        // SAFETY: Complete each pass on its private shader before starting
+        // another. The reference and production graphs never alias.
         unsafe {
             match kind {
                 Kind::Base => {
-                    instructions::expected(graphs.reference, kind, 0);
-                    instructions::run(graphs.lowered, kind, 0).unwrap();
-                    attributes::reference::point(graphs.reference);
-                    attributes::point(graphs.lowered);
+                    instructions::expected(reference, kind, 0);
+                    instructions::run(lowered, kind, 0).unwrap();
+                    attributes::reference::point(reference);
+                    attributes::point(lowered);
                 }
                 Kind::Point => {
-                    attributes::reference::stencil(graphs.reference, step);
-                    attributes::stencil(graphs.lowered, step);
-                    instructions::expected(graphs.reference, kind, 0);
-                    instructions::run(graphs.lowered, kind, 0).unwrap();
+                    attributes::reference::stencil(reference, step);
+                    attributes::stencil(lowered, step);
+                    instructions::expected(reference, kind, 0);
+                    instructions::run(lowered, kind, 0).unwrap();
                 }
                 Kind::Xr => {
-                    let expected = instructions::expected(graphs.reference, kind, mask);
-                    let result = instructions::lower(graphs.lowered, kind, mask);
+                    let expected = instructions::expected(reference, kind, mask);
+                    let result = instructions::lower(lowered, kind, mask);
                     assert_eq!(
                         result, expected,
                         "XR output state mismatch variant={variant} mask={mask}"
@@ -102,8 +84,8 @@ impl Shader {
                 _ => unreachable!(),
             }
         }
-        let (expected, original) = serialize(graphs.reference);
-        let (actual, port) = serialize(graphs.lowered);
+        let (expected, original) = serialize(reference);
+        let (actual, port) = serialize(lowered);
         let stage = if matches!(kind, Kind::Base) {
             "vertex"
         } else {
@@ -115,47 +97,67 @@ impl Shader {
             expected.len(),
             actual.len()
         );
-        // SAFETY: Both serializations have copied their bytes. The shader
-        // roots are independent. The pair itself was allocated with calloc.
+        // SAFETY: Both serializations have copied their bytes. This is
+        // the last use of each independent shader root.
         unsafe {
-            ralloc_free(graphs.reference);
-            ralloc_free(graphs.lowered);
-            free(self.0);
+            ralloc_free(reference);
+            ralloc_free(lowered);
         }
         expected.len()
     }
 }
 
 fn serialize(shader: Scratch) -> (Vec<u8>, (u64, bool)) {
-    let mut discard = false;
-    // SAFETY: Both jobs are idle. Read discard only for fragment shaders.
+    // SAFETY: Both passes are complete. Read discard only in a fragment shader.
     unsafe {
-        let data = pectin_graphics_v3d::compiler::serialize_nir(shader).unwrap();
+        let data = serialize_nir(shader).unwrap();
         assert!(!data.is_empty() && data.len() <= isize::MAX as usize);
-        let bytes = data.to_vec();
-        let outputs = pectin_attribute_outputs(shader, &mut discard);
-        (bytes, (outputs, discard))
+        let info = shader.cast::<ShaderPrefix>();
+        let discard = pectin_nir_stage(shader) == 4 && (*info).fragment_flags & 1 != 0;
+        (data.to_vec(), ((*info).outputs_written, discard))
+    }
+}
+
+fn variable(b: Alu<'_>, output: bool, location: u32, ty: Type, channels: u32) -> Scratch {
+    let name = if output { c"out" } else { c"input" };
+    // SAFETY: Each case selects a supported scalar or vector. Mesa borrows
+    // the builder's shader and owns this new variable through serialization.
+    unsafe {
+        let builder = &*b.nir.cast::<Builder>();
+        let ty = pectin_glsl_vector_type(ty as u32, channels);
+        let var = builder.varying(!output, ty, name.as_ptr());
+        set_variable_location(var, location as i32);
+        if output {
+            (*builder.shader().cast::<ShaderPrefix>()).outputs_written |= 1 << location;
+        }
+        var
     }
 }
 
 fn output<'a>(b: Alu<'a>, location: u32, ty: Type, channels: u32, value: Def<'a>) {
     // SAFETY: Each case supplies a matching SSA vector and output type.
     unsafe {
-        let variable = pectin_attribute_variable(b.nir, true, location, ty, channels);
-        pectin_attribute_store(b.nir, variable, value, (1 << channels) - 1);
+        let variable = variable(b, true, location, ty, channels);
+        pectin_ib_store_var(b.nir, variable, value, (1 << channels) - 1);
     }
 }
 
 fn vertex(variant: u32, sample: u32, size: f32) -> usize {
-    let shader = Shader::new(c"attributes", false);
+    let mut shader = Shader::new(c"attributes", false);
     let b = shader.builder();
     // SAFETY: All three system values are scalar vertex inputs. Preserve
     // both separate base-vertex loads, including their original order.
     let id = unsafe {
-        let mut id = pectin_attribute_vertex(b.nir);
+        let mut id = pectin_sample_inline_load_vertex_id(b).expect("vertex ID");
         if variant & 1 != 0 {
-            id = b.iadd(id, pectin_attribute_base(b.nir));
-            id = b.isub(id, pectin_attribute_base(b.nir));
+            id = b.iadd(
+                id,
+                pectin_sample_inline_load_base_vertex(b).expect("base vertex"),
+            );
+            id = b.isub(
+                id,
+                pectin_sample_inline_load_base_vertex(b).expect("base vertex"),
+            );
         }
         id
     };
@@ -167,7 +169,7 @@ fn vertex(variant: u32, sample: u32, size: f32) -> usize {
         if position == 3 {
             // SAFETY: Widening and narrowing keep the vector shape.
             output(b, 0, Type::Half, channels, unsafe {
-                pectin_attribute_half(b.nir, value)
+                pectin_sample_inline_f2f16(b, value).expect("half conversion")
             });
         } else {
             output(b, 0, Type::Float, channels, value);
@@ -180,7 +182,7 @@ fn vertex(variant: u32, sample: u32, size: f32) -> usize {
             1 => output(b, 12, Type::Float, 1, value),
             // SAFETY: This is the live scalar from the same vertex builder.
             2 => output(b, 12, Type::Half, 1, unsafe {
-                pectin_attribute_half(b.nir, value)
+                pectin_sample_inline_f2f16(b, value).expect("half conversion")
             }),
             3 => output(b, 12, Type::Float, 2, b.vec2(value, value)),
             _ => unreachable!(),
@@ -190,7 +192,7 @@ fn vertex(variant: u32, sample: u32, size: f32) -> usize {
 }
 
 fn fragment(variant: u32, step: u32) -> usize {
-    let shader = Shader::new(c"attributes", true);
+    let mut shader = Shader::new(c"attributes", true);
     let b = shader.builder();
     let coord = variant >> 3;
     let mut color = b.imm_vec4(0., 0., 0., 1.);
@@ -201,13 +203,10 @@ fn fragment(variant: u32, step: u32) -> usize {
         // SAFETY: The declared input remains linked across both loads.
         // Only a half input needs widening before selecting its first lanes.
         let value = unsafe {
-            let input = pectin_attribute_variable(b.nir, false, location, ty, channels);
-            let sum = b.fadd(
-                pectin_attribute_load(b.nir, input),
-                pectin_attribute_load(b.nir, input),
-            );
+            let input = variable(b, false, location, ty, channels);
+            let sum = b.fadd(attributes::load(b, input), attributes::load(b, input));
             if coord == 4 {
-                pectin_attribute_float(b.nir, sum)
+                pectin_ib_f2f32(b.nir, sum).expect("coordinate widening")
             } else {
                 sum
             }
@@ -246,7 +245,7 @@ enum Xr {
 
 fn xr(variant: Xr, mask: u32) -> usize {
     use Xr::*;
-    let shader = Shader::new(c"BGR10_XR", true);
+    let mut shader = Shader::new(c"BGR10_XR", true);
     let b = shader.builder();
     let count = match variant {
         Rgb => 3,
@@ -257,18 +256,21 @@ fn xr(variant: Xr, mask: u32) -> usize {
     // only the selected prefix to Mesa. Partial and repeated stores keep
     // the same fragment output linked throughout.
     unsafe {
-        let mut lanes = core::array::from_fn(|i| {
-            pectin_attribute_fetch(b.nir, b.imm_int(i32::from(variant == Other)), i as u32)
+        let mut lanes: [_; 4] = core::array::from_fn(|i| {
+            Some(b.tile_component(b.imm_int(i32::from(variant == Other)), i as u32))
         });
-        let color = pectin_attribute_vector(b.nir, &mut lanes, count);
+        let color = b.vector(&mut lanes[..count as usize]);
         let (ty, value) = match variant {
-            Half => (Type::Half, pectin_attribute_half(b.nir, color)),
+            Half => (
+                Type::Half,
+                pectin_sample_inline_f2f16(b, color).expect("half conversion"),
+            ),
             Uint => (Type::Uint, b.f2u32(color)),
             _ => (Type::Float, color),
         };
         let location = if variant == Other { 5 } else { 4 };
-        let out = pectin_attribute_variable(b.nir, true, location, ty, count);
-        pectin_attribute_store(
+        let out = variable(b, true, location, ty, count);
+        pectin_ib_store_var(
             b.nir,
             out,
             value,
@@ -279,7 +281,7 @@ fn xr(variant: Xr, mask: u32) -> usize {
             },
         );
         if variant == Repeat {
-            pectin_attribute_store(b.nir, out, b.imm_vec4(-1., 0.5, 1.5, 0.), 15);
+            pectin_ib_store_var(b.nir, out, b.imm_vec4(-1., 0.5, 1.5, 0.), 15);
         }
     }
     shader.lower(Kind::Xr, variant as u32, mask)

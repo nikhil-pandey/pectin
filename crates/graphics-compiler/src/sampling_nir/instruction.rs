@@ -41,7 +41,7 @@ const _: () = {
 // SAFETY: The AIR adapter checks the builder and texture record offsets.
 // V3D and the compiler expose the two packed fields via their native headers.
 unsafe extern "C" {
-    fn pectin_nir_stage(shader: Ptr) -> i32;
+    pub(crate) fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
     pub(crate) safe static pectin_sample_inline_before_impl: unsafe extern "C" fn(Ptr) -> Cursor;
     pub(crate) safe static pectin_sample_inline_after_impl: unsafe extern "C" fn(Ptr) -> Cursor;

@@ -60,7 +60,7 @@ unsafe fn at_exit(shader: Scratch) -> Builder {
 
 /// # Safety
 /// Borrow a linked variable belonging to the builder's active shader.
-unsafe fn load<'a>(alu: Alu<'a>, output: Scratch) -> Def<'a> {
+pub(super) unsafe fn load<'a>(alu: Alu<'a>, output: Scratch) -> Def<'a> {
     // SAFETY: The load inserts its SSA definition at the active cursor.
     unsafe {
         let value = pectin_ib_load_var(alu.nir, output).expect("attribute load");

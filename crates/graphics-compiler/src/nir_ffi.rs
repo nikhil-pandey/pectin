@@ -55,6 +55,7 @@ const _: () = {
 // SAFETY: compiler_abi.c exports the inline GLSL accessors. The shader
 // owns the interned type object through all uses of its layout.
 unsafe extern "C" {
+    pub(crate) safe static pectin_glsl_vector_type: unsafe extern "C" fn(u32, u32) -> *const c_void;
     pub(crate) safe static pectin_glsl_vector_elements: unsafe extern "C" fn(*const c_void) -> u32;
     pub(crate) safe static pectin_glsl_bit_size: unsafe extern "C" fn(*const c_void) -> u32;
 }

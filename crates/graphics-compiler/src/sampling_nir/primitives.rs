@@ -406,10 +406,18 @@ const PARAMETER_UBO: i32 = 31;
 
 impl<'a> Alu<'a> {
     pub(crate) fn tile_word(self, target: Def<'a>) -> Def<'a> {
-        require(target.shape() == (1, 32));
-        // SAFETY: A scalar render target selects one 32-bit word at component zero.
-        unsafe { pectin_sample_tile(self, 1, 32, target, Tile::default()) }
-            .expect("Mesa returned null for tile_word")
+        self.tile_component(target, 0)
+    }
+
+    pub(crate) fn tile_component(self, target: Def<'a>, component: u32) -> Def<'a> {
+        require(target.shape() == (1, 32) && component < 4);
+        let indices = Tile {
+            component,
+            ..Tile::default()
+        };
+        // SAFETY: Each selected tile component yields one 32-bit scalar.
+        unsafe { pectin_sample_tile(self, 1, 32, target, indices) }
+            .expect("Mesa returned null for tile load")
     }
 
     pub(crate) fn constants(self, constants: [[u8; 8]; 16], components: u8, bits: u8) -> Def<'a> {

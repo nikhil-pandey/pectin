@@ -414,6 +414,11 @@ SAMPLE_INLINE(scalar_as_float);
 #endif
 SAMPLE_INLINE(intrinsic_get_var);
 SAMPLE_INLINE(intrinsic_component);
+#ifdef PECTIN_ATTRIBUTE_TEST
+SAMPLE_INLINE(load_vertex_id);
+SAMPLE_INLINE(load_base_vertex);
+SAMPLE_INLINE(f2f16);
+#endif
 #undef SAMPLE_INLINE
 
 typedef struct _nir_load_tlb_color_brcm_indices sample_tile;
@@ -1285,104 +1290,13 @@ pectin_fixture_device(void)
 #endif
 
 #ifdef PECTIN_ATTRIBUTE_TEST
-/* Mesa owns these two graphs. Both compile jobs use the real render cursor
- * and attribute operations, with the same source stage and color mask. */
+/* Vertex and fragment declarations used by the offline attribute shaders. */
+_Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_FRAGMENT == 4, "attribute stages");
 _Static_assert(GLSL_TYPE_UINT == 0 && GLSL_TYPE_INT == 1 && GLSL_TYPE_FLOAT == 2 && GLSL_TYPE_FLOAT16 == 3,
                "attribute value types");
 _Static_assert(VARYING_SLOT_VAR0 == 32 && FRAG_RESULT_DATA1 == 5 && FRAG_RESULT_DEPTH == 0,
                "attribute locations");
 
-struct pectin_attribute_pair {
-   nir_builder builder;
-   struct rp_compile_job original, clone;
-   struct mfrp_pipeline pipeline;
-   struct rp_variant variant;
-};
-
-struct pectin_attribute_graphs {
-   struct rp_compile_job *original, *clone;
-   nir_shader *reference, *lowered;
-   const struct pectin_variant_ops *ops;
-};
-_Static_assert(sizeof(struct pectin_attribute_graphs) == 40 && offsetof(struct pectin_attribute_graphs, ops) == 32,
-               "attribute shader ownership");
-
-struct pectin_attribute_pair *
-pectin_attribute_create(const char *name, bool fragment)
-{
-   struct pectin_attribute_pair *pair = calloc(1, sizeof(*pair));
-   if (!pair) abort();
-   pair->builder = nir_builder_init_simple_shader(fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_VERTEX,
-                                                             mf_nir_options(&g_dev), "%s", name);
-   return pair;
-}
-
-nir_builder *
-pectin_attribute_builder(struct pectin_attribute_pair *pair)
-{
-   return &pair->builder;
-}
-
-struct pectin_attribute_graphs
-pectin_attribute_clone(struct pectin_attribute_pair *pair, uint32_t mask)
-{
-   nir_shader *shader = pair->builder.shader;
-   nir_shader *clone = nir_shader_clone(NULL, shader);
-   if (!clone) abort();
-   pair->pipeline.color[0].write_mask = mask;
-   pair->original.p = pair->clone.p = &pair->pipeline;
-   pair->original.v = pair->clone.v = &pair->variant;
-   if (shader->info.stage == MESA_SHADER_FRAGMENT) {
-      pair->original.fs = shader;
-      pair->clone.fs = clone;
-   } else {
-      pair->original.vs = shader;
-      pair->clone.vs = clone;
-   }
-   return (struct pectin_attribute_graphs){&pair->original, &pair->clone, shader, clone, &rp_variant_ops};
-}
-
-uint64_t
-pectin_attribute_outputs(nir_shader *shader, bool *discard)
-{
-   *discard = shader->info.stage == MESA_SHADER_FRAGMENT && shader->info.fs.uses_discard;
-   return shader->info.outputs_written;
-}
-
-nir_variable *
-pectin_attribute_variable(nir_builder *b, bool output, uint32_t location, uint32_t type, uint32_t channels)
-{
-   nir_variable *v = nir_variable_create(b->shader, output ? nir_var_shader_out : nir_var_shader_in,
-                                         glsl_vector_type(type, channels), output ? "out" : "input");
-   v->data.location = location;
-   if (output)
-      b->shader->info.outputs_written |= BITFIELD64_BIT(location);
-   return v;
-}
-
-nir_def *pectin_attribute_vertex(nir_builder *b) { return nir_load_vertex_id(b); }
-nir_def *pectin_attribute_base(nir_builder *b) { return nir_load_base_vertex(b); }
-nir_def *pectin_attribute_load(nir_builder *b, nir_variable *v) { return nir_load_var(b, v); }
-nir_def *pectin_attribute_half(nir_builder *b, nir_def *v) { return nir_f2f16(b, v); }
-nir_def *pectin_attribute_float(nir_builder *b, nir_def *v) { return nir_f2f32(b, v); }
-
-void
-pectin_attribute_store(nir_builder *b, nir_variable *out, nir_def *value, unsigned mask)
-{
-   nir_store_var(b, out, value, mask);
-}
-
-nir_def *
-pectin_attribute_vector(nir_builder *b, nir_def **values, unsigned count)
-{
-   return nir_vec(b, values, count);
-}
-
-nir_def *
-pectin_attribute_fetch(nir_builder *b, nir_def *target, unsigned component)
-{
-   return nir_load_tlb_color_brcm(b, 1, 32, target, .base = 0, .component = component);
-}
 #endif
 
 #ifdef PECTIN_PIPELINE_TEST
