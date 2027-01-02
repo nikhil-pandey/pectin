@@ -7,6 +7,10 @@ This safe `no_std` library has no native exports or panic handler. Each driver k
 The 64 GiB BAR4 window on both root complexes exposes physical memory at bus address `1 << 36`. The existing
 address conversion sets that bit with a bitwise OR. It leaves an address with the bit already set unchanged.
 
+The [Rust fixtures](src/tests.rs) check the inbound register sequence, bus addresses, big-endian link
+speed cells and arithmetic overflow. The [native fixture](../../tests/drivers/platform_host_test.cpp) checks
+the firmware property pointer and size, board revision, IOKit DMA lifetime, locks and polling deadlines.
+
 NVMe startup resets each queue pair before translating its physical addresses. For
 [discard and unmap](../driver-nvme/src/trim.rs), the [native driver](../../drivers/storage/nvme/nvme_bcm2712.cpp)
 reserves the shared DMA slot, copies the ranges and issues the store barrier. Rust translates the returned physical

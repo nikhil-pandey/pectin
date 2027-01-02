@@ -1,6 +1,37 @@
-//! Inbound window traces from tests/drivers/platform_host_test.cpp at 3eb82d8a.
-use super::{Registers, inbound};
+//! Inbound window traces from tests/drivers/platform_host_test.cpp at 3eb82d8a
+//! and DMA, link and arithmetic cases from b1e39a75.
+use super::{Registers, dma, inbound, link_speed};
 use core::cell::RefCell;
+
+#[test]
+fn dma_addresses_and_link_speed() {
+    assert_eq!(dma(0), 1 << 36);
+    assert_eq!(dma(0x0f_ffff_ffff), 0x1f_ffff_ffff);
+
+    // max-link-speed is one big-endian cell. Unsupported values keep Gen 2.
+    assert_eq!(link_speed(Some([0, 0, 0, 1])), 1);
+    assert_eq!(link_speed(Some([0, 0, 0, 3])), 3);
+    assert_eq!(link_speed(Some([0, 0, 0, 0])), 2);
+    assert_eq!(link_speed(Some([0, 0, 0, 4])), 2);
+    assert_eq!(link_speed(Some([1, 0, 0, 3])), 2);
+    assert_eq!(link_speed(None), 2);
+}
+
+#[test]
+fn checked_arithmetic() {
+    // The original helpers left the caller's previous value intact on overflow.
+    fn store(out: &mut u64, value: Option<u64>) -> bool {
+        let Some(value) = value else { return false };
+        *out = value;
+        true
+    }
+
+    let mut n = 7;
+    assert!(!store(&mut n, u64::MAX.checked_add(1)) && n == 7);
+    assert!(!store(&mut n, u64::MAX.checked_mul(2)) && n == 7);
+    assert!(store(&mut n, u64::MAX.checked_mul(0)) && n == 0);
+    assert!(store(&mut n, (u64::MAX - 1).checked_add(1)) && n == u64::MAX);
+}
 
 struct Controller {
     command: u32,

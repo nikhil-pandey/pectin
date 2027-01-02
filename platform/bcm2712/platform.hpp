@@ -26,21 +26,6 @@ inline void configure_bcm2712_inbound_dma(MmioRegion &controller) noexcept {
     dsb_sy();
 }
 
-// Leave the caller's previous value intact on arithmetic overflow.
-constexpr bool checked_add_u64(uint64_t x, uint64_t y, uint64_t &result) noexcept {
-    uint64_t sum;
-    if (__builtin_add_overflow(x, y, &sum)) return false;
-    result = sum;
-    return true;
-}
-
-constexpr bool checked_mul_u64(uint64_t x, uint64_t y, uint64_t &result) noexcept {
-    uint64_t product;
-    if (__builtin_mul_overflow(x, y, &product)) return false;
-    result = product;
-    return true;
-}
-
 template<class Ready>
 bool wait_us_until(uint64_t budget, uint32_t interval, Ready &&ready) noexcept {
     const auto began = now_usec();

@@ -52,12 +52,8 @@ void inbound(Registers &regs) noexcept {
 
 } // namespace pcie
 
-inline uint64_t phys_to_bcm2712_dma(uint64_t physical) noexcept {
-    return rp1::pectin_rp1_dma(physical);
-}
-
 inline uint64_t phys_to_rp1_dma(uint64_t physical) noexcept {
-    return phys_to_bcm2712_dma(physical);
+    return rp1::pectin_rp1_dma(physical);
 }
 
 } // namespace pectin::platform
