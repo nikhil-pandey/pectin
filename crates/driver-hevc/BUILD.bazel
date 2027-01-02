@@ -14,7 +14,6 @@ exports_files(
 
 HEVC_SRCS = [
     "src/address.rs",
-    "src/bus.rs",
     "src/engine.rs",
     "src/ffi.rs",
     "src/identity.rs",
@@ -23,7 +22,15 @@ HEVC_SRCS = [
     "src/probe.rs",
     "src/session.rs",
     "src/submission.rs",
-]
+] + select({
+    "@platforms//cpu:aarch64": ["src/bus.rs"],
+    "//conditions:default": [],
+})
+
+BUS_DEPS = select({
+    "@platforms//cpu:aarch64": ["//crates/kernel-io-pages"],
+    "//conditions:default": [],
+})
 
 rust_static_library(
     name = "driver-hevc",
@@ -39,9 +46,8 @@ rust_static_library(
     deps = [
         "//crates/hevc-layout",
         "//crates/hevc-registers",
-        "//crates/kernel-io-pages",
         "//crates/platform-firmware",
-    ],
+    ] + BUS_DEPS,
 )
 
 rust_test(
@@ -53,9 +59,8 @@ rust_test(
     deps = [
         "//crates/hevc-layout:for_tests",
         "//crates/hevc-registers:for_tests",
-        "//crates/kernel-io-pages",
         "//crates/platform-firmware",
-    ],
+    ] + BUS_DEPS,
 )
 
 rust_clippy_test(
