@@ -17,7 +17,7 @@ At `f9ad0b0`, [platform-firmware](../crates/platform-firmware/src/fdt.rs) took o
 parser from Wi-Fi. A [firmware tree](../crates/platform-firmware/native/tree.hpp) lends its data pointer and
 byte length. Fan and LED discovery, both HEVC identity operations and four RP1 operations read it directly.
 The [native Wi-Fi adapter](../crates/driver-wifi/native/board.hpp) still serves C++ users. The separate
-pre-MMU console and USB shim retain their original native reader.
+pre-MMU console and USB shim retained their own reader until `77c7f53b`.
 
 See [host integration after `3d268fa`](rust-migration.md#host-integration-after-3d268fa),
 [storage, networking and graphics after `fb64a6e`](rust-migration.md#storage-networking-and-graphics-after-fb64a6e),
@@ -45,6 +45,30 @@ resets the window. The [Ethernet queue initializer](../crates/driver-ethernet/sr
 all four allocation calls, conditional mapping of the complete set and parked queues. Native code owns DMA mappings
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
+
+## Stage 1 and driver workloads through df9f083f
+
+[Stage 1](../crates/platform-rp1/src/stage1.rs) at `77c7f53b` closes the early boot dependency on the RP1
+comparison headers removed at `cc7d1f28`. The driver and shim reuse the same endpoint implementation.
+The [firmware USB reader](../crates/platform-firmware/src/usb.rs)
+supplies the shared DWC3 tuning. Six tree variants, MSI-X rollback and 256 inbound window traces moved to Rust.
+The ARM64 helper link with branch stubs uses 4,944 bytes. Inspection found no undefined symbols, reachable
+panic calls or X18 use in those helpers. The [three larger Stage 1 links](rust-migration.md#stage-1-and-native-workloads)
+also include assembly and splash data.
+
+The [H4 workload](../crates/driver-bluetooth/src/tests.rs) keeps partial replies, cancellations and completions.
+Five IOSerialFamily probes retain the native port interface. Ethernet, CSI and USB camera assembly matched
+the previous production builds. The SD bus workloads retain 256 capability combinations, command, capacity
+and frequency sweeps. The optimized Rust host frame for `start::pass` changed from 480 to 464 bytes after
+extracting the control value. The generated driver assembly remained unchanged. Temperature, camera, link,
+transfer and card behavior all need the final board pass.
+
+[Device memory](../crates/kernel-el1/src/qemu/device_memory.rs) uses volatile byte copies to keep the
+compiler from bringing in a helper that clobbers W18. [EL2 entry](../crates/kernel-el2/src/qemu_entry.rs)
+retains the 2 KiB vector table. [Fast path predictions](../crates/kernel-el1/src/qemu/fast_path/reference.rs)
+cover 19,998 register cases independently. The [emulation image](../crates/kernel-el1/src/qemu/emulation.rs)
+keeps all 30 console messages. Test-only assertion formatting may use X18. Production EL1 stayed byte-identical
+against `3eb82d8a` with the same compiler. No guest or host workload ran.
 
 ## Mailbox and expansion header
 
@@ -533,9 +557,8 @@ The table already counts these functions.
   DMA mappings, volatile stores, barriers and mbuf effects native. Both worker probes take the
   [appropriate ring lock](issues/fixed/121-ethernet-ring-locks.md) separately. Check the
   [linear copy](issues/open/122-ethernet-copy.md) before treating the fallback as verified.
-  The [ring and link fixture](../tests/drivers/ethernet_host_test.cpp) now submits through the production
-  entry point. Standalone slot, checksum and negotiated-mode assertions use direct Rust coverage.
-  The original C++ comparison still covers link changes and packet chains.
+  The [Rust workload](../crates/driver-ethernet/src/tests.rs) covers link changes and queue setup.
+  The [descriptor fixture](../tests/drivers/ethernet_descriptors_test.cpp) retains stores, fences and packet release.
   Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
 - **Bluetooth firmware handoff.** At `c19d85db` [Rust](../crates/driver-bluetooth/src/hcd.rs) computes
@@ -573,16 +596,12 @@ The table already counts these functions.
 
 ### Early boot and CPU support
 
-- **Stage 1.** [`space`, `token` and `boot_console`](../kernel/shim/console.cpp) and
-  [`select`](../platform/bcm2712/console.hpp) decide the console route and boot requests. The
-  [firmware tree](../platform/bcm2712/firmware_tree.hpp) still reaches the native
-  [`find_fdt_property`](../drivers/wifi/wifi_board_fdt.hpp) here. [`boot_usb_bridge`](../kernel/shim/usb_bridge.cpp)
-  still calls [`discover`](../platform/bcm2712/rp1_endpoint.hpp) and packs a four-byte-aligned window.
-  Isolate route selection and window arithmetic only after demonstrating a freestanding pre-MMU link with the
-  same register return convention and alignment. Keep PCIe access and barriers native. Test serial and quiet
-  boots, both USB controllers and a USB root device. The later [USB driver](../drivers/usb/apple_usb.cpp)
-  already calls Rust through [the PCI bridge](../drivers/usb/apple_usb_bridge.hpp). Its
-  [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
+- **Stage 1.** [Console selection](../crates/platform-rp1/src/console.rs) and bounded [boot arguments](../crates/platform-rp1/src/boot.rs)
+  feed the [pre-MMU helpers](../crates/platform-rp1/src/stage1.rs). The assembly caller receives the UART
+  route and flags in X0 and X1. USB uses four-byte-aligned window stores. Volatile PCIe loads and stores keep
+  the original barriers. Check serial and quiet boots, both USB controllers and a USB root device. The later
+  [USB driver](../drivers/usb/apple_usb.cpp) calls Rust through [the PCI bridge](../drivers/usb/apple_usb_bridge.hpp).
+  Its [DMA callbacks](../drivers/usb/apple_usb_dma.cpp) own physical mappings and cache maintenance.
 - **Shared C headers.** [Rust arithmetic](../crates/kernel-el1/src/arithmetic.rs) handles FlagM results,
   translated AXFLAG, load extension and integer rounding. [Rust IRQ policy](../crates/kernel-el1/src/irq.rs)
   handles ownership. [Scalar](../crates/kernel-el1/src/float.rs) and [complex](../crates/kernel-el1/src/complex.rs)

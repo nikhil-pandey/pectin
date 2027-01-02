@@ -28,4 +28,4 @@ using the device wait for setup to release the mutex and handle failure correctl
 - [`mfws.c`](../../../graphics/compositor/mfws.c)
 - [`runtime_ffi.rs`](../../../crates/graphics-compositor/src/runtime_ffi.rs)
 - [`runtime.rs`](../../../crates/graphics-compositor/src/runtime.rs)
-- [`runtime_parity.c`](../../../tests/graphics/runtime_parity.c)
+- [`runtime_parity.c`](https://github.com/nikhil-pandey/pectin/blob/6c7d26588ef18f67694303b5bfefc2f0f904dc55/tests/graphics/runtime_parity.c)

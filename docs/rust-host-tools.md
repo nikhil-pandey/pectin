@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `df9f083f` all 58 runtime trees, 22 fixed entries and 192 exact exclusions resolve. Eight original C
+comparisons sit inside these trees and are excluded. The GPU diagnostic sits outside. Stage 1, the shared USB
+reader and receipt delivery are runtime inputs. The CPU workload files and compositor expectations are
+excluded. This inspection did not create a runtime receipt.
+
 At `3af8a84c` all 58 runtime roots, 22 fixed entries and 165 exact exclusions resolve. The [Pi tools](../crates/tools-pi/)
 are outside the runtime trees. They add no registry dependencies. Test-only Apple Silicon instruction,
 AIR, display, bus, Metal and compositor modules stay outside the key. The [fragment implementation](../crates/graphics-metal/src/fragment/blend.rs)
@@ -464,7 +469,7 @@ that generates a driver linker script ([P084](issues/fixed/084-wifi-generator-ke
 runtime key because the installer generates fresh drive settings even on a cache hit.
 
 At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 native files, 37 Rust test sources, the hosted
-[EL1](../crates/kernel-el1/src/host.rs) and former EL2 comparison modules and the
+[EL1](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/crates/kernel-el1/src/host.rs) and former EL2 comparison modules and the
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
 `tests.rs` modules, the [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) and

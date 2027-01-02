@@ -21,7 +21,7 @@ Native apps are unaffected.
 
 The [build](../tools/rosetta/adapt.py) links the [Rust hook](../crates/rosetta-hook/src/lib.rs) with the
 [assembly entry point](../tools/rosetta/hook.S). [Rust checks](../crates/rosetta-hook/src/tests.rs) cover parity
-and register borrowing. The [ARM64 host probe](../tests/cpu/rosetta_hook.c) compares the emitted
+and register borrowing. The [ARM64 host probe](../crates/rosetta-hook/src/probe.rs) compares the emitted
 instructions with the shim. See the [CPU and hook verification record](rust-migration.md#cpu-and-hook-verification-evidence)
 for the checks on the signed translators and Intel apps still due for the Rust port.
 

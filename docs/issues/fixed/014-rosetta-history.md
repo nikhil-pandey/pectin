@@ -20,4 +20,4 @@ translators and exercise Intel applications, including the EL1 emulation path.
 
 - [`hook.c`](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tools/rosetta/hook.c)
 - [`lib.rs`](../../../crates/rosetta-hook/src/lib.rs)
-- [`rosetta_hook.c`](../../../tests/cpu/rosetta_hook.c)
+- [`rosetta_hook.c`](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/cpu/rosetta_hook.c)

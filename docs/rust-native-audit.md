@@ -30,6 +30,26 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## HEVC and compositor workloads through df9f083f
+
+The [provider workload](../crates/hevc-videotoolbox/src/provider_test.rs) replaces the C provider and constructor
+comparison with 22 independently derived report values, 192 plane bytes including padding and five registration
+names. The [framework fixture](../tests/hevc/provider_framework.c) checks native allocation, class records and
+logging. The ELF link retained its initializer and nine lookup symbols. Real VideoToolbox registration, callbacks
+and playback remain open.
+
+[Compositor coverage](../crates/graphics-compositor/src/unit.rs) now includes batch and storage operations,
+plane uploads, 1,667,952 stage and validation combinations, 98,352 pipeline keys, 4,121 cache calls and
+98,304 parameter variants. The next three clients moved 2,400 publications, 119 pictures, 48 uploads,
+338 receipt cases, 121 delimiters, 40 failures and 128 snapshots. [Receipt delivery](../crates/graphics-compositor/src/receipt_ffi.rs)
+keeps the release store paired with the AIR owner's acquire load. These counts describe compiled cases.
+The ten removed clients accounted for 38 comparison exports. Seven still linked at `df9f083f`. The Darwin
+standalone compositor preserved 91 project definitions and 68 imports.
+
+At `6c7d2658` the ARM64 and Intel renderer inspection links in both modes referenced 294 of 314 project names.
+The restricted bundles exported only the principal device class. Dynamic lookup leaves Apple framework binding
+and the full macOS build open.
+
 ## Metal and compositor workloads through 3af8a84c
 
 The [Apple AIR checker](../crates/graphics-air/src/test_air_stitch.rs) reads the original capture format.
@@ -53,8 +73,8 @@ and both Darwin architectures. Their outstanding dependencies still require revi
 
 [HEVC bitstream](../crates/hevc-bitstream/) owns the context emitter, 1,536 scalar context comparisons
 and decoder state checks. The twelve scripted inputs retain all 214 bytes. CABAC still uses the shared
-HM table. The native headers keep ABI layout checks. The [provider](../tests/hevc/provider_reference.c)
-still compares the two remaining HEVC originals.
+HM table. The native headers keep ABI layout checks. The [provider](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/hevc/provider_reference.c)
+compared the two remaining HEVC originals until `23f21195`.
 
 [VideoToolbox](../crates/hevc-videotoolbox/) now owns the V3D client, software and guarded SAND workloads.
 Keep the [native software mock](../tests/hevc/software_framework.c) for process symbol lookup and real
@@ -729,7 +749,7 @@ preparation and submission. The [adapter](../crates/graphics-compositor/src/draw
 the buffer slot after waits and sets `no_sync` on a new buffer because only the GPU writes it. Rust updates
 the [crop](../crates/graphics-compositor/src/params.rs) only after successful submission. C owns the V3D
 surfaces and command storage. Its old `blur_capacity` and `copy_blur` remain dormant. The
-[parameter workload](../tests/graphics/params_parity.c) still calls `pectin_blur_crop`.
+[parameter workload](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/graphics/params_parity.c) still calls `pectin_blur_crop`.
 
 At `016c216`, [batch completion](../crates/graphics-compositor/src/flight.rs) moved the picture check and
 upload accounting into Rust. It updates picture history and emits any requested trace before skipping a repeat.
@@ -738,7 +758,7 @@ The [Rust adapter](../crates/graphics-compositor/src/flight_ffi.rs) checks
 missing buffers and marks zero bytes as one. [`mfws.c`](../graphics/compositor/mfws.c) keeps `same_picture_locked`,
 `ring_usage` and `encode_batch` under `#if 0`. It still holds the lock, reads client bytes in `hash_bytes`,
 and provides trace and failure reporting callbacks. Only the
-[recording](../tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons
+[recording](https://github.com/nikhil-pandey/pectin/blob/6c7d26588ef18f67694303b5bfefc2f0f904dc55/tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons
 call `pectin_remember_picture` and `pectin_compact_used`. A replay with a simulated device and encoder
 matched the original on 86,016 batches across all 24 slots. Each run destroyed the recording exactly once.
 

@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Stage 1 and native workloads](rust-migration.md#stage-1-and-native-workloads).**
+At `6c7d2658` both feature selections covered 55 packages and 133 LLVM units each on Linux ARM64 and Darwin
+Intel, 134 on Darwin ARM64. All six scans found zero direct Rust calls through Rust C exports and zero named
+Rust candidates at the inspected indirect calls. The probe, provider and compositor are included. The Darwin
+builds linked 74 executables per architecture and feature selection without undefined symbols. SDK-dependent
+Pi probes were checked separately as IR. Function tables, framework registration and dynamic lookup still
+need runtime tracing.
+
+The hosted and freestanding driver archives each define the same 499 names after `pectin_camera_layout` left.
+Both synthetic links select 452 functions and one datum. Stage 1 calls two Rust entry points from assembly.
+The header and USB users share Rust discovery without a new C export. The hosted Rosetta probe calls EL1
+directly. The emulation fixture at `f49c352f` supplies Rust functions directly for its simulated memory faults.
+Ten compositor clients moved by `df9f083f`, reducing the comparison archive from 169 to 131 exports.
+
 **January 2, 2027 · [Mailbox and graphics workloads](rust-migration.md#mailbox-and-graphics-workloads).**
 At `d3a24cc5` the default and all-feature LLVM scans covered all 55 packages. Each Linux ARM64 and Darwin Intel
 pass covered 129 units and each Darwin ARM64 pass covered 130. The extra units include the standalone AIR
@@ -348,7 +362,7 @@ All original C and C++ implementations remain in place.
 | Hosted EL1 | `pectin_a76_instruction`, `pectin_claim_locally`, `pectin_owner_of`, `pectin_extend_load`, `pectin_scalar_access` | [EL1 unit suite](../crates/kernel-el1/BUILD.bazel) |
 | Hosted EL2 | `pectin_power_request`, `pectin_wake_result`, `pectin_should_report` | [EL2 unit suite](../crates/kernel-el2/BUILD.bazel) |
 
-The [C platform reference](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](../crates/kernel-el1/src/host.rs)
+The [C platform reference](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) still builds. Seven [hosted EL1 functions](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/crates/kernel-el1/src/host.rs)
 serve the arithmetic and floating-point comparisons. No hosted EL2 exports remain. The [V3D fixture](../tests/graphics/job_parity.c)
 uses `mf_job_touches` and `mf_job_cover`. Neither name appears in the production hosted archives.
 
@@ -1025,7 +1039,7 @@ and `pectin_finish_batch` from production. Through `3a24ab7` the comparison arch
 
 At `95d3cf0`, production dropped `pectin_begin_pooled`, `pectin_raster_plan`,
 `pectin_render_draw`, `pectin_same_target`, `pectin_stages`, `pectin_validate_target` and `mf_job_call`.
-[Native fixtures](../tests/graphics/BUILD.bazel) still exercise these operations.
+The [compositor unit](../crates/graphics-compositor/src/unit.rs) now covers stage and validation directly.
 
 At `5fd91ac`, production dropped `pectin_draw_record`, `pectin_hash_draw`, `pectin_cover` and `pectin_ws_failed_job`.
 At `2e85b38`, `pectin_submit_before` became the native entry point for independent work. Target switching,
@@ -1148,7 +1162,7 @@ had 422 native imports from Rust and 370 in the opposite direction.
 | --- | ---: | ---: | --- |
 | graphics-air | 42 | 262 | [AIR translation](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) drops five imports. Rust calls `pectin_air_input_value` for a planned input. |
 | graphics-compiler | 176 | 0 | [Pass layout](../crates/graphics-compiler/src/pass.rs) shares stencil pitch with Metal. The native pass implementation retains `pectin_pass_pitch`. |
-| graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](../tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons retain them. |
+| graphics-compositor | 71 | 15 | [Batch closure](../graphics/compositor/mfws.c) drops `pectin_remember_picture` and `pectin_compact_used`. [Recording](https://github.com/nikhil-pandey/pectin/blob/6c7d26588ef18f67694303b5bfefc2f0f904dc55/tests/graphics/recording_parity.c) and [ring](https://github.com/nikhil-pandey/pectin/blob/b7ba5dcbca54c9bb5bf7fb3261a636d1e081bab8/tests/graphics/rings_parity.c) comparisons retain them. |
 | graphics-v3d | 85 | 87 | [Device timing](../crates/graphics-v3d/src/device_ffi.rs) drops `mf_perf_trace`. The native compiler and compositor still call it. |
 | graphics-metal device | 32 | 0 | [Texture allocation](../graphics/metal/device.m) replaces `pectin_metal_image` and `pectin_metal_mip_chain` with `pectin_metal_texture_image` and `pectin_metal_texture_mips`. |
 | hevc-videotoolbox | 9 | 6 | [Provider registration](../crates/hevc-videotoolbox/native/provider_spi.c) is unchanged. |
@@ -1312,7 +1326,7 @@ implementation of the same symbol. Check the **actual link** and each test confi
 | Retirement unit | Route at `9c4c52b` | Change to check and remaining consumer |
 | --- | --- | --- |
 | [HEVC layout](rust-retirement.md#hevc) | [Engine](../crates/hevc-videotoolbox/src/engine_kernel.rs) → `hfe_sizes` → [commands](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/ffi.rs). The engine repeats the 44-byte output layout. | The engine and driver now use the [shared layout](../crates/hevc-layout/) directly. The [layout checks](../tests/hevc/commands_layout.c) and command parity tests keep the host ABI. |
-| [HEVC provider](rust-retirement.md#hevc) | [Provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) declares nine [`mhe_*`](../crates/hevc-videotoolbox/src/engine_ffi.rs), six [`mhs_*`](../crates/hevc-videotoolbox/src/software_ffi.rs) and [`sand_convert`](../crates/hevc-videotoolbox/src/sand_ffi.rs) in the same crate. | Use typed internal calls where possible. Keep the callback signatures for copied clients, nested frame delivery and teardown. [Provider parity](../tests/hevc/provider_parity.c) supplies scripted symbols in [a separate target](../crates/hevc-videotoolbox/BUILD.bazel). |
+| [HEVC provider](rust-retirement.md#hevc) | [Provider](../crates/hevc-videotoolbox/src/provider_ffi.rs) declares nine [`mhe_*`](../crates/hevc-videotoolbox/src/engine_ffi.rs), six [`mhs_*`](../crates/hevc-videotoolbox/src/software_ffi.rs) and [`sand_convert`](../crates/hevc-videotoolbox/src/sand_ffi.rs) in the same crate. | Use typed internal calls where possible. Keep the callback signatures for copied clients, nested frame delivery and teardown. [Provider parity](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/hevc/provider_parity.c) supplies scripted symbols in [a separate target](../crates/hevc-videotoolbox/BUILD.bazel). |
 | [V3D teardown](rust-retirement.md#graphics-and-diagnostics) | [Device finish](../crates/graphics-v3d/src/device_ffi.rs) redeclares [`mf_shader_cache_free`](../crates/graphics-v3d/src/shader/sys.rs). | Call the Rust cache owner directly in the full build. Preserve the drain before freeing the compiler and the [host stub](../tests/graphics/device_mesa.c) where the shader module is excluded. |
 | [GPU diagnostic](rust-retirement.md#graphics-and-diagnostics) | [Device harness](../crates/tools-gpu-test/src/ffi/device.rs) imports `mf_bo_{create,destroy}`, `mf_surface_init_{raster,uif}`, `mf_surface_uif_size_fmt` and `mf_tfu_raster_to_uif` from Rust V3D. | Share the Rust operations behind the diagnostic. Keep the public V3D ABI for Metal, the compiler and native fixtures. Check offline command dumps and live device readback separately. |
 
@@ -1720,7 +1734,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 
 | Consumer at `9c4c52b` | What the test actually needs |
 | --- | --- |
-| [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
+| [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
 | [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
 | [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |

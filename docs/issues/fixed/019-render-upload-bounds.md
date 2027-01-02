@@ -19,5 +19,5 @@ reservation covers the copy or fails before allocation.
 ## Code and checks
 
 - [`resources.rs`](../../../crates/graphics-compiler/src/resources.rs)
-- [`upload_parity.c`](../../../tests/graphics/upload_parity.c)
+- [Upload bounds](../../../crates/graphics-compositor/src/compositor/tests.rs)
 - [`mfcs.c`](../../../graphics/compiler/mfcs.c)

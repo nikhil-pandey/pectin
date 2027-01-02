@@ -6,7 +6,7 @@
 | --- | --- |
 | Confirmed | Host only |
 
-The [provider comparison](../../../tests/hevc/provider_parity.c) invokes the worker callbacks published by
+The [provider comparison](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/hevc/provider_parity.c) invokes the worker callbacks published by
 the C and Rust providers. The [engine table](../../../media/hevc/src/engine.h) takes a `void *` software
 session. The [software decoder](../../../media/hevc/src/software.h) takes a `struct mhs *`. The Rust fixture
 placed the decoder functions directly in the table. Calling them through a different function type is
@@ -16,7 +16,7 @@ The [scripted provider](../../../crates/hevc-videotoolbox/src/provider_test.rs) 
 with the engine signatures. They recover the opaque session pointer before calling the decoder.
 The [comparison table](../../../crates/hevc-videotoolbox/src/comparison/client.rs) preserves the
 `struct kept *` parameter types throughout. The [production engine](../../../crates/hevc-videotoolbox/src/engine_ffi.rs)
-calls the Rust software session directly. The [C reference](../../../media/hevc/src/provider.c) already
+calls the Rust software session directly. The [C reference](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/media/hevc/src/provider.c) already
 uses matching adapters.
 
 ## Verification

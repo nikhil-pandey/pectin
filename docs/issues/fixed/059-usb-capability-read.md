@@ -38,7 +38,7 @@ Each mapping was 1 MiB. Apple's cached capability register and the first headers
 The 26B131 driver started at offset `0x7ab4` after masking and advanced by `0x378` per header. Both walks
 crossed the mapping at `0x1001e4`. The last logged request before the same data abort was at `0x20027c`.
 
-With tracing removed, [Stage 1](../../../kernel/shim/usb_bridge.cpp) populated the PCI range from live
+With tracing removed, [Stage 1](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/kernel/shim/usb_bridge.cpp) populated the PCI range from live
 [RP1 discovery](../../../platform/bcm2712/rp1_endpoint.hpp). On Apple silicon, replaying both layouts gave
 the expected 2 MiB ranges. A down link and out-of-range windows left the length zero. The RP1, USB, device
 tree and fileset suites passed. The injected kernelcache matched the earlier `2685fa3` build byte for byte.

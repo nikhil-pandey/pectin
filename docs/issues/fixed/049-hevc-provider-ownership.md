@@ -18,7 +18,7 @@ registration, pixel-buffer access, decode output and balanced unlocks on cleanup
 
 ## Code and checks
 
-- [`provider.c`](../../../media/hevc/src/provider.c)
+- [`provider.c`](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/media/hevc/src/provider.c)
 - [`provider.rs`](../../../crates/hevc-videotoolbox/src/provider.rs)
 - [`provider_ffi.rs`](../../../crates/hevc-videotoolbox/src/provider_ffi.rs)
-- [`provider_parity.c`](../../../tests/hevc/provider_parity.c)
+- [`provider_parity.c`](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/hevc/provider_parity.c)
