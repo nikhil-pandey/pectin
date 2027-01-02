@@ -1,13 +1,16 @@
 # Pectin RP1 GPIO
 
 The [request policy](src/requests.rs) checks each controller's operations, caller permissions and the fields of the
-[public request](../../drivers/gpio/RP1IO.h). The [pin policy](src/pins.rs) selects claimable pins and derives the
-mux and pad values. [Edge accounting](src/events.rs) runs under the native bank lock.
+[public request](../../drivers/gpio/RP1IO.h). The [pin code](src/pins.rs) checks availability, records ownership and
+saves a fresh register sample before changing the mux. It gates the pad during changes and restores the saved state
+on release. RIO set and clear aliases preserve unrelated pins.
 
-The [native driver](../../drivers/gpio/header.cpp) owns client identities, interrupts and register access.
-[Bank and Claims](../../drivers/gpio/pins.hpp) save and restore each pin's state and use the RP1 set and clear aliases
-to preserve unrelated outputs.
+The [native driver](../../drivers/gpio/header.cpp) owns client lifetimes, locks and mappings. It lends the claim table
+under the service lock. The [interrupt handler](../../drivers/gpio/edges.hpp) lends one event record under the edge
+lock for [sampling, clearing and counting](src/events.rs). The [register callbacks](../../drivers/gpio/controller.hpp)
+use the mapped Bank 0 windows and the volatile accessors and barriers in
+[MmioRegion](../../kernel/runtime/vma2_kpi.hpp). Single reads, writes and SPI chip selects stay in the native driver.
 
-Run `bazelisk test //crates/driver-gpio:tests` for [request and permission checks](src/tests.rs) and the
-[native register probe](../../tests/drivers/header_pins.cpp). Live GPIO17 checks remain in the
-[final Pi pass](../../docs/rust-migration.md#phase-13-expansion-header).
+Run `bazelisk test //crates/driver-gpio:tests` for [request, permission and register cases](src/tests.rs).
+The register model and pin operations come from `tests/drivers/header_pins.cpp` and `drivers/gpio/pins.hpp`
+at `8e46d352`. Live GPIO17 checks remain in the [final Pi pass](../../docs/rust-migration.md#phase-13-expansion-header).

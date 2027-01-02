@@ -21,10 +21,9 @@ inline void gpioInterrupt(OSObject *,void *,IOService *,int) {
         const unsigned n=__builtin_ctz(pending);
         pending &= pending-1;
         auto &record=b.events[n];
-        auto edges=b.bank.edges(n);
-        b.bank.clear(n);
-        record = pectin_gpio_record_edges(record, edges);
-        if (edges) kpi_thread_wakeup_prim(&record,false,kThreadAwakened);
+        auto io=b.bank.registers();
+        if (pectin_gpio_capture_edges(&io,n,&record))
+            kpi_thread_wakeup_prim(&record,false,kThreadAwakened);
     }
     b.irq.acknowledge(0);
     kpi_IOSimpleLockUnlock(b.edgeLock);
@@ -33,7 +32,7 @@ inline void watch(unsigned n, bool enable) {
     auto &b=*board;
     EdgeGuard guard;
     auto &io=b.bank.control;
-    auto ctrl=b.bank.ctrl(n);
+    const auto ctrl=8*n+4;
     auto flags=io.rd32(ctrl)&~(3u<<20);
     if (!enable) {
         io.wr32(0x311c,bit(n));
@@ -51,6 +50,7 @@ inline void releasePin(unsigned n,void *client) {
     auto &b=*board;
     if (b.claims.owner[n]!=client) return;
     if (b.watched&bit(n)) watch(n,false);
-    b.claims.release(b.bank,n,client);
+    auto io=b.bank.registers();
+    pectin_gpio_release(&b.claims,&io,n,client);
 }
 } // namespace pectin::header

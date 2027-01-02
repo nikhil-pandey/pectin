@@ -1,6 +1,8 @@
 //! RP1 edge counts and collection under the native bank lock.
 #![forbid(unsafe_code)]
 
+use crate::pins::{Pin, Registers};
+
 // RP1Edge in drivers/gpio/RP1IO.h.
 const FALLING: u32 = 1;
 const RISING: u32 = 2;
@@ -18,14 +20,18 @@ pub struct Collection {
 }
 
 impl Events {
-    pub fn record(mut self, edges: u32) -> Self {
+    /// Clear the sampled pin before updating counters. Only a nonempty
+    /// sample wakes waiters, even when a counter has already saturated.
+    pub fn capture(&mut self, io: &mut impl Registers, pin: Pin) -> bool {
+        let edges = pin.edges(io);
+        pin.clear(io);
         if edges & RISING != 0 {
             self.rising = self.rising.saturating_add(1);
         }
         if edges & FALLING != 0 {
             self.falling = self.falling.saturating_add(1);
         }
-        self
+        edges != 0
     }
 
     /// Immediate reads and expired waits consume even an empty record.

@@ -143,9 +143,11 @@ IOReturn dispatch(void *client, unsigned op, const RP1Request &r, RP1Reply &out)
         out.count = result.count;
         return kIOReturnSuccess;
     }
-    if (op==RP1Claim)
-        return claims.claim(pins,n,client,r.bias,r.direction,r.level) ?
+    if (op==RP1Claim) {
+        auto io=pins.registers();
+        return pectin_gpio_claim(&claims,&io,n,client,r.bias,r.direction,r.level) ?
                kIOReturnSuccess : kIOReturnExclusiveAccess;
+    }
     if (claims.owner[n]!=client) return kIOReturnNotOpen;
     switch (op) {
         case RP1Read: out.level=pins.read(n); break;
@@ -422,8 +424,9 @@ void start() noexcept {
     c=plan;
     // A firmware owner may already be driving a pad independently of
     // pinctrl. Never take it away, even if a controller node requests it.
+    const auto io=pins.registers();
     for (unsigned i=0;i<pinCount;++i) {
-        if (pins.available(i)) continue;
+        if (pectin_gpio_available(&io,i)) continue;
         if (i<2 && !(c.uarts&bit(1))) continue;
         if ((uartPins(0,false)&bit(i)) && uartlog::g_uart.physical==uartlog::headerPA) continue;
         c.reserve(bit(i));

@@ -1,22 +1,66 @@
 //! C linkage for the RP1 GPIO adapters in native/.
 #![allow(
     unsafe_code,
-    reason = "C linkage, a borrowed RP1 request header and the kernel panic trap"
+    reason = "C linkage, borrowed RP1 state, native MMIO callbacks and the kernel panic trap"
 )]
 
+use core::ffi::c_void;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::events::{Collection, Events};
-use crate::pins::{self, Mux};
+use crate::pins::{Claims, Pin, Region, Register, Registers};
 use crate::requests::{self, Inventory, RequestHeader};
+
+// A stack-local descriptor for one operation. The three region pointers
+// refer to live MmioRegion objects owned by the native controller.
+#[repr(C)]
+struct PinRegisters {
+    control: *const c_void,
+    pads: *const c_void,
+    rio: *const c_void,
+    read: unsafe extern "C" fn(*const c_void, u32) -> u32,
+    write: unsafe extern "C" fn(*const c_void, u32, u32),
+}
+
+impl PinRegisters {
+    fn address(&self, register: Register) -> (*const c_void, u32) {
+        let (region, offset) = register.address();
+        let context = match region {
+            Region::Control => self.control,
+            Region::Pads => self.pads,
+            Region::Rio => self.rio,
+        };
+        (context, offset)
+    }
+}
+
+impl Registers for PinRegisters {
+    fn read(&self, register: Register) -> u32 {
+        let (region, offset) = self.address(register);
+        // SAFETY: Bank::registers lends the mapped regions for this call.
+        // Checked pins bound aligned reads to control 0x11c, pads 0x70 and
+        // RIO 0x04. MmioRegion::rd32 performs a volatile load then dmb ld.
+        unsafe { (self.read)(region, offset) }
+    }
+
+    fn write(&mut self, register: Register, value: u32) {
+        let (region, offset) = self.address(register);
+        // SAFETY: The driver maps 0x4000 bytes each for control and RIO
+        // (including aliases through 0x3004) and 0x80 for pads. Register
+        // offsets are aligned. wr32 brackets its store with dmb st and dsb sy.
+        unsafe { (self.write)(region, offset, value) }
+    }
+}
 
 const _: () = {
     assert!(size_of::<Events>() == 8 && align_of::<Events>() == 4);
     assert!(offset_of!(Events, rising) == 0 && offset_of!(Events, falling) == 4);
     assert!(size_of::<Collection>() == 8 && align_of::<Collection>() == 4);
     assert!(offset_of!(Collection, edges) == 0 && offset_of!(Collection, ready) == 4);
-    assert!(size_of::<Mux>() == 8 && align_of::<Mux>() == 4);
-    assert!(offset_of!(Mux, control) == 0 && offset_of!(Mux, pad) == 4);
+    assert!(size_of::<PinRegisters>() == 40 && align_of::<PinRegisters>() == 8);
+    assert!(offset_of!(PinRegisters, control) == 0 && offset_of!(PinRegisters, pads) == 8);
+    assert!(offset_of!(PinRegisters, rio) == 16 && offset_of!(PinRegisters, read) == 24);
+    assert!(offset_of!(PinRegisters, write) == 32);
     assert!(size_of::<Inventory>() == 20 && align_of::<Inventory>() == 4);
     assert!(offset_of!(Inventory, reserved) == 0 && offset_of!(Inventory, claimed) == 4);
     assert!(offset_of!(Inventory, i2c_hz) == 8 && offset_of!(Inventory, spi_mask) == 12);
@@ -45,10 +89,20 @@ pub extern "C" fn pectin_gpio_inventory(
     requests::inventory(port, reserved, claimed, enabled, i2c_hz, [spi0_hz, spi1_hz])
 }
 
-// SAFETY: The interrupt handler passes both counters and the sampled edge bits by value.
+/// # Safety
+/// Lend a live Bank::registers descriptor and a disjoint, initialized
+/// event record exclusively under the native edge lock for this call.
+// SAFETY: gpioInterrupt holds the lock through the sample, clear and wakeup.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpio_record_edges(events: Events, edges: u32) -> Events {
-    events.record(edges)
+unsafe extern "C" fn pectin_gpio_capture_edges(
+    io: &mut PinRegisters,
+    number: u32,
+    events: &mut Events,
+) -> bool {
+    let Some(pin) = Pin::new(number) else {
+        return false;
+    };
+    events.capture(io, pin)
 }
 
 // SAFETY: Only the counter snapshot and wait flag cross the ABI. The wait address stays native.
@@ -57,33 +111,65 @@ pub extern "C" fn pectin_gpio_collect_edges(events: Events, wait: bool) -> Colle
     events.collect(wait)
 }
 
-// SAFETY: The caller passes scalar masks and a presence flag. The client stays native.
+/// # Safety
+/// Lend a live Bank::registers descriptor with synchronous callbacks
+/// and all three mappings valid until return.
+// SAFETY: The native driver samples the mapped bank before publication.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpio_claim_mask(
-    pin: u32,
-    has_client: bool,
-    reserved: u32,
-    used: u32,
-) -> u32 {
-    pins::claim_mask(pin, has_client, reserved, used)
+unsafe extern "C" fn pectin_gpio_available(io: &PinRegisters, number: u32) -> bool {
+    Pin::new(number).is_some_and(|pin| pin.available(io))
 }
 
-// SAFETY: The control word and output-enable state are copied from the saved pin.
+/// # Safety
+/// Lend the initialized Bank::registers descriptor exclusively for the
+/// call. Its mappings and callbacks must remain valid until return.
+// SAFETY: The native driver configures the reserved bus and UART pins at startup.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpio_pin_available(control: u32, enabled: bool) -> bool {
-    pins::pin_available(control, enabled)
-}
-
-// SAFETY: Only sampled register values and scalar settings cross this fixed-layout ABI.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_gpio_mux(
-    control: u32,
-    pad: u32,
+unsafe extern "C" fn pectin_gpio_mux_pin(
+    io: &mut PinRegisters,
+    number: u32,
     function: u32,
     bias: u32,
+    output: bool,
+    high: bool,
     fast: bool,
-) -> Mux {
-    pins::mux(control, pad, function, bias, fast)
+) {
+    if let Some(pin) = Pin::new(number) {
+        pin.mux(io, function, bias, output.then_some(high), fast);
+    }
+}
+
+/// # Safety
+/// Lend disjoint, initialized Claims and Bank::registers exclusively
+/// under the service lock. Keep the mappings live and callbacks synchronous.
+// SAFETY: dispatch holds the lock. The callbacks only touch mapped IO
+// and the client identity is stored in the controller without dereferencing.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpio_claim(
+    claims: &mut Claims,
+    io: &mut PinRegisters,
+    number: u32,
+    client: *mut c_void,
+    bias: u32,
+    output: bool,
+    high: bool,
+) -> bool {
+    claims.claim(io, number, client, bias, output.then_some(high))
+}
+
+/// # Safety
+/// Lend disjoint, initialized Claims and Bank::registers exclusively
+/// under the service lock. Keep the mappings live and callbacks synchronous.
+// SAFETY: releasePin stops any watch before lending the ownership table.
+// The callbacks only access mapped IO, leaving that table exclusively borrowed.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_gpio_release(
+    claims: &mut Claims,
+    io: &mut PinRegisters,
+    number: u32,
+    client: *mut c_void,
+) {
+    claims.release(io, number, client);
 }
 
 // SAFETY: The native Interface has a fixed u8 representation. Both inputs are copied.

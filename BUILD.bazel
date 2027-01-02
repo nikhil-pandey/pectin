@@ -24,8 +24,6 @@ exports_files(
         "drivers/ethernet/eth_rp1_macb.hpp",
         "drivers/ethernet/gem.hpp",
         "drivers/ethernet/interface.hpp",
-        "drivers/gpio/RP1IO.h",
-        "drivers/gpio/pins.hpp",
         "drivers/i2c/designware.hpp",
         "drivers/serial/stream.hpp",
         "drivers/storage/boot_device.cpp",

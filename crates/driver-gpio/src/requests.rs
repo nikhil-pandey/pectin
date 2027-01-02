@@ -3,7 +3,7 @@
 
 use crate::pins::{PIN_COUNT, PULL_DOWN};
 
-// Operation numbers and limits in RP1IO.h and pins.hpp.
+// Operation numbers and limits in RP1IO.h and pins.rs.
 const INVENTORY: u32 = 0;
 const CLAIM: u32 = 1;
 const WRITE: u32 = 3;

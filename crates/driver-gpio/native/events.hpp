@@ -17,7 +17,7 @@ static_assert(sizeof(EdgeCollection) == 8 && alignof(EdgeCollection) == 4);
 static_assert(offsetof(EdgeCollection, edges) == 0 && offsetof(EdgeCollection, ready) == 4);
 
 extern "C" {
-Controller::Events pectin_gpio_record_edges(Controller::Events events, uint32_t edges) noexcept;
+bool pectin_gpio_capture_edges(PinRegisters *, uint32_t pin, Controller::Events *) noexcept;
 EdgeCollection pectin_gpio_collect_edges(Controller::Events events, bool wait) noexcept;
 }
 

@@ -1,7 +1,6 @@
 #pragma once
 
 #include "RP1IO.h"
-#include "pins.hpp"
 #include <stddef.h>
 
 namespace pectin::header {
@@ -19,7 +18,7 @@ static_assert(offsetof(Inventory, interrupts) == 16);
 // Keep the operation numbers and the borrowed header in sync with requests.rs.
 static_assert(RP1Inventory == 0 && RP1Claim == 1 && RP1Read == 2 && RP1Write == 3);
 static_assert(RP1Release == 4 && RP1Edges == 5 && RP1I2CTransfer == 6 && RP1SPITransfer == 7 && RP1Watch == 8);
-static_assert(RP1Version == 1 && RP1MaxBytes == 256 && pinCount == 28);
+static_assert(RP1Version == 1 && RP1MaxBytes == 256);
 static_assert(RP1Input == 0 && RP1Output == 1 && RP1NoPull == 0 && RP1PullUp == 1 && RP1PullDown == 2);
 static_assert(alignof(RP1Request) == 4 && offsetof(RP1Request, bytes) == 40);
 static_assert(offsetof(RP1Request, version) == 0 && offsetof(RP1Request, target) == 4);

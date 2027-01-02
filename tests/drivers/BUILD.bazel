@@ -3,25 +3,6 @@ load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
-cc_test(
-    name = "header_pins",
-    size = "small",
-    srcs = [
-        "header_pins.cpp",
-        "//:drivers/gpio/RP1IO.h",
-        "//:drivers/gpio/pins.hpp",
-        "//crates/driver-gpio:native/pin_policy.hpp",
-        "//crates/driver-gpio:native/requests.hpp",
-    ],
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Idrivers/gpio",
-    ],
-    visibility = ["//crates/driver-gpio:__pkg__"],
-    deps = ["//crates/driver-gpio"],
-)
-
 # The host workloads need the release's slot constants, never its kernel
 # addresses. Generate them from the checked-in profile without a kernel image.
 genrule(
