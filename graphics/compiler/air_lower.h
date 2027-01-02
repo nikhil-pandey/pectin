@@ -79,55 +79,6 @@ bool mf_air_texture_call(nir_builder *b, LLVMValueRef inst, uint32_t nargs, bool
 
 #endif
 
-#ifdef PECTIN_AIR_POINTER_TEST
-/* Imageblock argument metadata belongs to the translator. The optional
- * size and base definitions and all results belong to the current shader. */
-struct mf_air_imageblock {
-   nir_def *size, *base;
-   const uint32_t *offsets, *targets;
-   uint32_t members, pixel_bytes, texture_mask;
-};
-enum mf_air_imageblock_status {
-   MF_IB_OTHER,
-   MF_IB_VALUE,
-   MF_IB_SHARED,
-   MF_IB_NULL,
-   MF_IB_STORE,
-   MF_IB_NO_ARGUMENT,
-   MF_IB_OPERANDS,
-   MF_IB_VARIABLE,
-   MF_IB_MEMBER,
-   MF_IB_CONFLICT,
-   MF_IB_COORD,
-   MF_IB_INTEGER,
-   MF_IB_SAMPLE,
-   MF_IB_ARITY,
-   MF_IB_PIXEL,
-   MF_IB_TEXTURE,
-   MF_IB_SLICE,
-};
-struct mf_air_imageblock_result {
-   nir_def *value;
-   uint32_t status, detail, slot, min_w, min_h;
-};
-_Static_assert(sizeof(struct mf_air_imageblock) == 48 && _Alignof(struct mf_air_imageblock) == 8 &&
-               offsetof(struct mf_air_imageblock, base) == 8 && offsetof(struct mf_air_imageblock, offsets) == 16 &&
-               offsetof(struct mf_air_imageblock, targets) == 24 && offsetof(struct mf_air_imageblock, members) == 32 &&
-               offsetof(struct mf_air_imageblock, pixel_bytes) == 36 &&
-               offsetof(struct mf_air_imageblock, texture_mask) == 40, "AIR imageblock metadata");
-_Static_assert(sizeof(struct mf_air_imageblock_result) == 32 && _Alignof(struct mf_air_imageblock_result) == 8 &&
-               offsetof(struct mf_air_imageblock_result, status) == 8 &&
-               offsetof(struct mf_air_imageblock_result, detail) == 12 &&
-               offsetof(struct mf_air_imageblock_result, slot) == 16 &&
-               offsetof(struct mf_air_imageblock_result, min_w) == 20 &&
-               offsetof(struct mf_air_imageblock_result, min_h) == 24, "AIR imageblock result");
-
-struct mf_air_imageblock_result mf_air_imageblock_call(nir_builder *b, LLVMValueRef inst, uint32_t count, bool int64,
-                                                       const struct mf_air_imageblock *block,
-                                                       mf_air_texture_lookup lookup);
-
-#endif
-
 /* Tile functions share published lane values across calls in one shader.
  * Start with a zeroed state and supply the uniform argument mask. */
 struct mf_air_publication {

@@ -118,7 +118,7 @@ static struct blob call_graph(LLVMValueRef inst, unsigned mode, bool rust) {
 
 static unsigned call_checks;
 
-static void compare_arithmetic(LLVMValueRef inst) {
+void compare_arithmetic(LLVMValueRef inst) {
     bool saved = t_int64;
     for (unsigned mode = 0; mode < 6; mode++) {
         t_int64 = mode == 1 || mode == 4;

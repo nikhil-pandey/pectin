@@ -75,6 +75,22 @@ impl Type {
     }
 }
 
+// The original shape probe runs narrow, then wide, before each call.
+pub(crate) fn wide_shape(value: Value<'_>) -> (bool, u32, u32, bool) {
+    let ty = Type::of(value);
+    let (supported, width, bits, float) = ty.shape(true);
+    (
+        supported,
+        width,
+        if matches!(ty.kind, 1 | 2 | 8) {
+            bits
+        } else {
+            32
+        },
+        float,
+    )
+}
+
 pub(super) fn compare_shape(value: Value<'_>) {
     let expected = Type::of(value);
     let actual = value.value_type().unwrap();

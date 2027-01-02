@@ -36,16 +36,6 @@ _Static_assert(sizeof(LLVMLinkage) == 4 && LLVMExternalLinkage == 0 && LLVMLinkO
                LLVMWeakODRLinkage == 6 && LLVMInternalLinkage == 8 && LLVMPrivateLinkage == 9,
                "LLVM global linkage");
 
-/* Individual operations exposed only by the comparison archive. The module
- * remains live while specialization writes a bounded diagnostic on failure. */
-struct mf_air_constants;
-bool mf_air_specialize(LLVMModuleRef module, const struct mf_air_constants *values,
-                       uint64_t declared[2], char *error, size_t size);
-bool mf_air_static_init_evaluated(LLVMModuleRef module);
-/* An active predicate removes two metadata entries from the writable array.
- * Return 1 for present, 0 for absent, or -1 if the predicate did not fold. */
-int mf_air_fc_predicate(LLVMValueRef *ops, unsigned *count, unsigned at);
-
 /* AIR interface plans in air2nir/interface.rs. Supply the metadata stage
  * index from air2nir::stage and the OpenCL flag. All other fields start at zero. */
 struct mf_air_interface {
@@ -87,8 +77,6 @@ _Static_assert(sizeof(struct mf_air_io_plan) == 32 && _Alignof(struct mf_air_io_
                "AIR interface plan");
 
 #ifdef PECTIN_AIR_POINTER_TEST
-/* An integer attribute or the initializer left by a folded constructor. */
-bool mf_air_integer_expression(LLVMValueRef value, int64_t *out);
 bool mf_air_sqrt_feeds_compare(LLVMValueRef root);
 
 /* For emulated 32-lane SIMD groups, all threads must reach a barrier equally

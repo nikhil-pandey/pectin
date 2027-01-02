@@ -20,10 +20,4 @@ nir_def *mf_air_remainder(nir_builder *b, nir_def *x, nir_def *y, nir_def **quot
 /* The sign of the gamma function at x as an integer (lgamma_r). */
 nir_def *mf_air_gamma_sign(nir_builder *b, nir_def *x);
 
-/* Code run only where 'cond' holds, whether the control flow is structured already or still one nir_block per
- * LLVM block (before nir_lower_goto_ifs), where it is a block that jumps to a join block. mf_if_end continues
- * after it, with what mf_if_begin returned. */
-nir_block *mf_if_begin(nir_builder *b, nir_def *cond);
-void mf_if_end(nir_builder *b, nir_block *join);
-
 #endif

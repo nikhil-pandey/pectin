@@ -38,18 +38,10 @@ pub(crate) fn allocate(shared_size: u32, min_w: u32, min_h: u32, pixel_bytes: u3
     }
 }
 
-// mf_air_imageblock_status in air_lower.h. The translator formats diagnostics.
+// Keep the original imageblock failure codes for the standalone comparisons.
 #[repr(u32)]
 pub(crate) enum Status {
     Other,
-    #[cfg(feature = "comparison")]
-    Value,
-    #[cfg(feature = "comparison")]
-    Shared,
-    #[cfg(feature = "comparison")]
-    Null,
-    #[cfg(feature = "comparison")]
-    Store,
     NoArgument = 5,
     Operands,
     Variable,

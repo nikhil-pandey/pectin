@@ -11,11 +11,12 @@ use core::slice;
 // bytes. The builder is the first field of that allocation.
 unsafe extern "C" {
     #[cfg(not(any(native_unordered_test, native_unroll_test)))]
-    fn pectin_test_fragment(name: *const c_char, unstructured: bool) -> *mut c_void;
+    fn pectin_test_simple(name: *const c_char, fragment: bool, unstructured: bool) -> *mut c_void;
     #[cfg(not(native_unordered_test))]
     fn pectin_test_serialize(
         shader: *mut c_void,
         op: *const c_char,
+        lower_gotos: bool,
         length: &mut usize,
     ) -> *const u8;
     #[cfg(native_lower_test)]
@@ -25,6 +26,7 @@ unsafe extern "C" {
     fn pectin_test_finish(shader: *mut c_void);
 }
 
+#[cfg(not(native_reflection_test))]
 pub(super) use super::with_glsl;
 
 #[cfg(any(native_lower_test, native_math_test))]
@@ -43,12 +45,17 @@ impl Shader {
         Self(NonNull::new(raw).expect("Mesa compute shader"))
     }
 
-    #[cfg(not(any(native_unordered_test, native_unroll_test)))]
+    #[cfg(not(any(native_unordered_test, native_unroll_test, native_reflection_test)))]
     pub(super) fn fragment(name: &'static CStr, unstructured: bool) -> Self {
+        Self::simple(name, true, unstructured)
+    }
+
+    #[cfg(not(any(native_unordered_test, native_unroll_test)))]
+    pub(super) fn simple(name: &'static CStr, fragment: bool, unstructured: bool) -> Self {
         // SAFETY: The comparison holds the GLSL singleton and the static name
         // is terminated. Only this owner releases the resulting allocation.
-        let raw = unsafe { pectin_test_fragment(name.as_ptr(), unstructured) };
-        Self(NonNull::new(raw).expect("Mesa fragment shader"))
+        let raw = unsafe { pectin_test_simple(name.as_ptr(), fragment, unstructured) };
+        Self(NonNull::new(raw).expect("Mesa shader"))
     }
 
     #[cfg(native_lower_test)]
@@ -67,7 +74,9 @@ impl Shader {
         let op = label.map_or(core::ptr::null(), CStr::as_ptr);
         // SAFETY: The shader is exclusive and len writable. A null label
         // omits validation when the reference was checked before its passes.
-        let bytes = unsafe { pectin_test_serialize(self.0.as_ptr(), op, &mut len) };
+        let bytes = unsafe {
+            pectin_test_serialize(self.0.as_ptr(), op, !cfg!(native_reflection_test), &mut len)
+        };
         if bytes.is_null() || len == 0 || len > isize::MAX as usize {
             return None;
         }

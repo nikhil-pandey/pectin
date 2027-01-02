@@ -127,6 +127,7 @@ pub(crate) mod calls;
     native_lower_test,
     native_math_test,
     native_bc_test,
+    native_reflection_test,
     native_unordered_test,
     native_unroll_test
 ))]
@@ -137,6 +138,8 @@ mod imageblock;
 mod instruction;
 #[cfg(not(test))]
 pub(crate) mod interface;
+#[cfg(native_reflection_test)]
+pub(crate) mod reflection;
 #[cfg(not(test))]
 pub(crate) use instruction::vector_width;
 #[cfg(native_lower_test)]

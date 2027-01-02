@@ -631,16 +631,41 @@ struct test_shader {
 };
 
 nir_builder *
-pectin_test_fragment(const char *name, bool unstructured)
+pectin_test_simple(const char *name, bool fragment, bool unstructured)
 {
    static const nir_shader_compiler_options options = {0};
    struct test_shader *s = calloc(1, sizeof(*s));
    if (!s)
       return NULL;
-   s->builder = nir_builder_init_simple_shader(MESA_SHADER_FRAGMENT, &options, "%s", name);
+   mesa_shader_stage stage = fragment ? MESA_SHADER_FRAGMENT : MESA_SHADER_COMPUTE;
+   s->builder = nir_builder_init_simple_shader(stage, &options, "%s", name);
    s->builder.impl->structured = !unstructured;
    blob_init(&s->bytes);
    return &s->builder;
+}
+
+/* The independent AIR image store uses Mesa format values directly. */
+_Static_assert(GLSL_SAMPLER_DIM_SUBPASS == 9 &&
+               PIPE_FORMAT_R32_UINT == 13 && PIPE_FORMAT_R32G32_UINT == 14 &&
+               PIPE_FORMAT_R32G32B32_UINT == 15 && PIPE_FORMAT_R32G32B32A32_UINT == 16 &&
+               PIPE_FORMAT_R32G32B32A32_SINT == 20 &&
+               PIPE_FORMAT_R32_FLOAT == 21 && PIPE_FORMAT_R32G32_FLOAT == 22 &&
+               PIPE_FORMAT_R32G32B32_FLOAT == 23 && PIPE_FORMAT_R32G32B32A32_FLOAT == 24 &&
+               PIPE_FORMAT_R16_UINT == 45 && PIPE_FORMAT_R16G16_UINT == 46 &&
+               PIPE_FORMAT_R16G16B16_UINT == 47 && PIPE_FORMAT_R16G16B16A16_UINT == 48 &&
+               PIPE_FORMAT_R16_FLOAT == 53 && PIPE_FORMAT_R16G16_FLOAT == 54 &&
+               PIPE_FORMAT_R16G16B16_FLOAT == 55 && PIPE_FORMAT_R16G16B16A16_FLOAT == 56,
+               "AIR fixture image formats");
+
+void
+pectin_test_image_store(nir_builder *b, value const *src, uint32_t slot, uint32_t dim,
+                        bool array, uint32_t format, uint32_t type)
+{
+   nir_image_store(b, src[0], src[1], src[2], src[3], src[4],
+                   .image_dim = dim, .image_array = array, .format = format, .src_type = type);
+   if (slot + 1 > b->shader->info.num_images)
+      b->shader->info.num_images = slot + 1;
+   b->shader->info.writes_memory = true;
 }
 
 void
@@ -772,10 +797,11 @@ pectin_test_flags(nir_builder *b)
 }
 
 const void *
-pectin_test_serialize(nir_builder *b, const char *op, size_t *length)
+pectin_test_serialize(nir_builder *b, const char *op, bool lower_gotos, size_t *length)
 {
-   /* Mesa cannot serialize gotos. Follow the translator's multi-block path. */
-   if (!b->impl->structured) {
+   /* The standalone lowering tests follow the multi-block path. The AIR
+    * reflection comparison takes a snapshot before any lowering passes. */
+   if (lower_gotos && !b->impl->structured) {
       nir_goto(b, b->impl->end_block);
       nir_lower_goto_ifs(b->shader);
       nir_lower_vars_to_ssa(b->shader);

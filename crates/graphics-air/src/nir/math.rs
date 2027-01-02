@@ -359,7 +359,7 @@ unsafe fn loop_end(b: Builder<'_>, state: &Loop) {
 // Direct probes of the arithmetic builders and balanced control-flow operations.
 #[cfg(feature = "comparison")]
 mod comparison {
-    use super::{Builder, Def, Pred, if_begin, if_end};
+    use super::{Builder, Def};
     use crate::math;
     use core::ffi::{CStr, c_char, c_void};
     use core::ptr::null_mut;
@@ -432,25 +432,6 @@ mod comparison {
     #[unsafe(no_mangle)]
     unsafe extern "C" fn mf_air_gamma_sign<'a>(b: Builder<'a>, x: Def<'a>) -> Def<'a> {
         math::gamma_sign(b, x)
-    }
-
-    /// # Safety
-    /// Supply an exclusive builder and a scalar predicate in the same shader.
-    /// Pair with mf_if_end before leaving the enclosing control flow.
-    // SAFETY: Sole definition of air_math.h's mf_if_begin.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_if_begin<'a>(b: Builder<'a>, cond: Pred<'a>) -> *mut c_void {
-        // SAFETY: The fixture supplies the matching builder and control-flow state.
-        unsafe { if_begin(b, cond) }
-    }
-
-    /// # Safety
-    /// Supply the builder and join from the innermost open mf_if_begin.
-    // SAFETY: Sole definition of air_math.h's mf_if_end.
-    #[unsafe(no_mangle)]
-    unsafe extern "C" fn mf_if_end(b: Builder<'_>, join: *mut c_void) {
-        // SAFETY: The fixture supplies the matching builder and control-flow state.
-        unsafe { if_end(b, join) }
     }
 }
 

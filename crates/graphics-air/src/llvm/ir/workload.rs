@@ -9,6 +9,7 @@ use core::slice;
 use std::ffi::CString;
 
 mod analysis;
+pub(crate) use analysis::wide_shape;
 mod flow;
 mod pointer;
 
@@ -20,6 +21,7 @@ unsafe extern "C" {
         buffer: &mut Handle,
         error: &mut *mut c_char,
     ) -> c_int;
+    fn LLVMPrintValueToString(value: Handle) -> *mut c_char;
     fn LLVMDisposeMessage(message: *mut c_char);
     fn LLVMGetBufferStart(buffer: Handle) -> *const u8;
     fn LLVMGetBufferSize(buffer: Handle) -> usize;
@@ -35,11 +37,11 @@ unsafe extern "C" {
 }
 
 // The remaining native comparisons in tests/graphics/reflect/fixtures.c
-// borrow the given module synchronously. Only specialization edits clones.
+// borrow the given calls synchronously.
 unsafe extern "C" {
-    fn pectin_test_specialization(module: Handle);
-    fn pectin_test_call(inst: Value<'_>, arithmetic: bool);
-    fn pectin_test_totals(counts: &mut [u32; 5]);
+    fn pectin_test_call(inst: Value<'_>);
+    fn compare_arithmetic(inst: Value<'_>);
+    fn pectin_test_totals(counts: &mut [u32; 3]);
 }
 
 impl Module {
@@ -83,7 +85,23 @@ impl Module {
     }
 }
 
+impl Value<'_> {
+    pub(crate) fn identity(self) -> usize {
+        self.0.addr()
+    }
+}
+
 impl<'m> Instruction<'m> {
+    pub(crate) fn text(self) -> std::string::String {
+        // SAFETY: LLVM returns an owned terminated message. Copy it before release.
+        unsafe {
+            let message = LLVMPrintValueToString(self.value().0);
+            let text = CStr::from_ptr(message).to_string_lossy().into_owned();
+            LLVMDisposeMessage(message);
+            text
+        }
+    }
+
     fn incoming(self) -> impl Iterator<Item = Value<'m>> {
         assert_eq!(self.opcode(), opcode::PHI);
         // SAFETY: Only immutable phi instructions pass the check.
@@ -131,7 +149,12 @@ impl<'m> Function<'m> {
             self.compare_value(inst.value(), counts);
             if inst.opcode() == opcode::CALL {
                 // SAFETY: These probes inspect a verified call and borrow its module.
-                unsafe { pectin_test_call(inst.value(), arithmetic) };
+                unsafe { pectin_test_call(inst.value()) };
+                counts.imageblock += nir::reflection::compare_imageblock(inst);
+                if arithmetic {
+                    // SAFETY: The fixture only reads calls from arithmetic_cases.
+                    unsafe { compare_arithmetic(inst.value()) };
+                }
             }
             for operand in inst.operands() {
                 analysis::compare_shape(operand);
@@ -146,6 +169,8 @@ struct Counts {
     lookups: usize,
     instructions: usize,
     globals: usize,
+    constants: usize,
+    imageblock: usize,
     pointers: usize,
     orders: usize,
     uniformity: usize,
@@ -154,8 +179,7 @@ struct Counts {
 impl Counts {
     fn compare(&mut self, module: &Module) {
         let bytes = module.bytes();
-        // SAFETY: The specialization probes work on independent module clones.
-        unsafe { pectin_test_specialization(module.module) };
+        self.constants += super::specialize::workload::compare(module);
         reflect::compare(bytes, None, 128);
         reflect::compare(bytes, Some(c"missing"), 128);
         self.lookups += 2;
@@ -188,13 +212,19 @@ impl Counts {
     }
 
     fn report(self, modules: usize) {
-        let mut totals = [0; 5];
-        // SAFETY: The fixture writes exactly five uint32_t counters.
+        let mut totals = [0; 3];
+        // SAFETY: The fixture writes exactly three uint32_t counters.
         unsafe { pectin_test_totals(&mut totals) };
-        let [constants, simd, imageblock, calls, textures] = totals;
-        std::println!("PASS AIR function constant specialization matched for {constants} cases");
+        let [simd, calls, textures] = totals;
+        std::println!(
+            "PASS AIR function constant specialization matched for {} cases",
+            self.constants
+        );
         std::println!("PASS AIR SIMD lowering matched for {simd} calls");
-        std::println!("PASS AIR imageblock lowering matched for {imageblock} calls");
+        std::println!(
+            "PASS AIR imageblock lowering matched for {} calls",
+            self.imageblock
+        );
         std::println!("PASS AIR arithmetic dispatch matched for {calls} calls");
         std::println!("PASS AIR texture lowering matched for {textures} calls");
         std::println!(
