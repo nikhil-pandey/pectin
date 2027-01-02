@@ -1,19 +1,22 @@
-//! Fixed renderer records used by the macOS host workloads. The checked
-//! function pointers in native/fixed.c name the inline production encoders.
-use super::{Bindings, Layout, Range, Stream, pectin_mesh, pectin_quad};
-use crate::bitmap::{Bitmap, Clip, Coverage};
-use crate::fixed_geometry::{Quad, Stage};
-use crate::fixed_pass::{Batch, Target};
+//! Checked renderer records shared by the host workload and live Pi scene.
+//! The two executables link separate native objects and IOKit connections.
+use super::{Layout, Stream, pectin_mesh};
+use crate::fixed_geometry::Quad;
+use crate::fixed_pass::Target;
 use crate::fixed_texture::Texture;
-use crate::layer::Layer;
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr::{null, null_mut};
 
-#[path = "fixed_test/draw.rs"]
-mod draw;
-#[path = "fixed_test/encoders.rs"]
-mod encoders;
+#[repr(C)]
+#[derive(Default)]
+struct Info {
+    ident: [u32; 7],
+    version: u32,
+    revision: u32,
+    other: [u32; 17],
+    counters: [u64; 4],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -100,40 +103,6 @@ struct Draw {
     blend: i32,
 }
 
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-struct Span {
-    data: *const u8,
-    bytes: usize,
-    offset: usize,
-}
-
-#[repr(C)]
-struct MeshInput {
-    constants: [u32; 44],
-    has_uv: bool,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct DesktopPass {
-    engine: *mut Renderer,
-    active: bool,
-    elapsed: u64,
-}
-
-#[repr(C)]
-#[derive(Default)]
-struct DesktopInput {
-    pipeline: i32,
-    alpha_offset: u32,
-    width: u32,
-    height: u32,
-    pitch: u32,
-    flags: u32,
-    alpha_pitch: u32,
-}
-
 macro_rules! layout {
     ($ty:ty, $size:literal, $alignment:literal, $($field:ident = $offset:literal),+) => {
         const _: () = {
@@ -194,33 +163,13 @@ layout!(
     write_depth = 74,
     blend = 76
 );
-layout!(Span, 24, 8, bytes = 8, offset = 16);
-layout!(MeshInput, 180, 4, has_uv = 176);
-layout!(DesktopPass, 24, 8, active = 8, elapsed = 16);
-layout!(
-    DesktopInput,
-    28,
-    4,
-    alpha_offset = 4,
-    width = 8,
-    height = 12,
-    pitch = 16,
-    flags = 20,
-    alpha_pitch = 24
-);
+layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
 
-#[path = "fixed_test/display.rs"]
-mod display;
-#[path = "fixed_test/resources.rs"]
-mod resources;
-
-// SAFETY: These immutable addresses are initialized by native/fixed.c with
-// the actual inline functions. The layouts above and the native headers
-// check both sides of each call. The caller retains all pointed-to storage.
+// SAFETY: native/fixed.c publishes immutable addresses of the real inline
+// encoders and checks the borrowed records against the same native headers.
 unsafe extern "C" {
+    safe static pectin_test_initialize: unsafe extern "C" fn(&mut Renderer, u32, &Info) -> bool;
     safe static pectin_test_draw: unsafe extern "C" fn(&mut Renderer, Draw) -> i32;
-    safe static pectin_test_shader_state:
-        unsafe extern "C" fn(&mut Renderer, &Draw, &mut u32) -> bool;
     safe static pectin_test_sampler: unsafe extern "C" fn(
         &mut Renderer,
         Texture,
@@ -233,40 +182,13 @@ unsafe extern "C" {
     ) -> bool;
     safe static pectin_test_begin_pass: unsafe extern "C" fn(&mut Renderer, Target) -> bool;
     safe static pectin_test_clip: unsafe extern "C" fn(&mut Renderer, u32, u32, u32, u32);
-    safe static pectin_test_batch: unsafe extern "C" fn(&mut Renderer) -> Batch;
-    safe static pectin_test_mesh_input: unsafe extern "C" fn(*const u8, usize) -> MeshInput;
     safe static pectin_test_draw_quad:
         unsafe extern "C" fn(&mut Renderer, i32, Quad, Inputs, u32, i32) -> bool;
-    safe static pectin_test_stage_mesh:
-        unsafe extern "C" fn(&mut Renderer, Span, bool, usize, usize, Span, u32, &mut u32) -> Stage;
-    safe static pectin_test_desktop_input:
-        unsafe extern "C" fn(&mut DesktopInput, Bitmap, Coverage, Bitmap, Layer) -> bool;
-    safe static pectin_test_desktop_draw: unsafe extern "C" fn(
-        &mut DesktopPass,
-        Bitmap,
-        u32,
-        u32,
-        *const DesktopInput,
-        u32,
-        u32,
-        Layer,
-        Clip,
-    ) -> bool;
-    fn pectin_test_saxpy(ctx: &Renderer, inputs: &Inputs, output: *mut Bindings, range: *mut Range);
-    fn puts(message: *const c_char) -> i32;
 }
 
-fn report(message: &CStr) {
-    // SAFETY: The NUL-terminated string remains readable throughout puts.
-    unsafe { puts(message.as_ptr()) };
-}
-
-// SAFETY: This archive supplies the only entry point in the host executable.
-#[unsafe(export_name = "main")]
-extern "C" fn fixed_renderer() -> i32 {
-    encoders::run();
-    draw::run();
-    resources::run();
-    display::run();
-    0
-}
+#[cfg(feature = "fixed-test")]
+#[path = "fixed_test/host.rs"]
+mod host;
+#[cfg(feature = "fixed-scene")]
+#[path = "fixed_test/scene.rs"]
+mod scene;

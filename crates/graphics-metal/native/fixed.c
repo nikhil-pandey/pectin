@@ -1,7 +1,8 @@
-#ifdef PECTIN_FIXED_TEST
+#if defined(PECTIN_FIXED_TEST) || defined(PECTIN_FIXED_SCENE)
 /* The fixed renderer emits Mesa packets in static inline functions. Publish
  * their actual addresses and check the records borrowed by the Rust workload. */
 #include <IOKit/IOKitLib.h>
+#ifdef PECTIN_FIXED_TEST
 #include <CommonCrypto/CommonDigest.h>
 #include <math.h>
 
@@ -57,6 +58,14 @@ extern __typeof__(IOConnectUnmapMemory64) pectin_test_display_release;
 #define IOConnectMapMemory64 pectin_test_display_acquire
 #define IOConnectUnmapMemory64 pectin_test_display_release
 #include "renderer/display.h"
+#else
+#include "renderer/geometry.h"
+#include "renderer/pass.h"
+#include "renderer/texture.h"
+_Static_assert(PECTIN_GPU_INFO == 0 && PECTIN_SYNC_BUFFER == 7 && PECTIN_SUBMIT_TFU == 4, "scene methods");
+_Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR == 3 && PECTIN_QUAD_MASK == 4,
+               "scene pipeline indices");
+#endif
 
 #define LAYOUT(type, bytes, alignment) \
    _Static_assert(sizeof(Pectin##type) == bytes && _Alignof(Pectin##type) == alignment, #type)
@@ -109,6 +118,11 @@ FIELD(Draw, cull, 72);
 FIELD(Draw, depth, 73);
 FIELD(Draw, write_depth, 74);
 FIELD(Draw, blend, 76);
+LAYOUT(GpuInfo, 136, 8);
+FIELD(GpuInfo, ver, 28);
+FIELD(GpuInfo, iprev, 32);
+FIELD(GpuInfo, fb_blits, 104);
+#ifdef PECTIN_FIXED_TEST
 LAYOUT(MeshInput, 180, 4);
 FIELD(MeshInput, has_uv, 176);
 FIELD(MeshUniforms, model, 64);
@@ -120,10 +134,6 @@ FIELD(DesktopPass, elapsed, 16);
 LAYOUT(DesktopInput, 28, 4);
 FIELD(DesktopInput, alpha_offset, 4);
 FIELD(DesktopInput, constants, 8);
-LAYOUT(GpuInfo, 136, 8);
-FIELD(GpuInfo, ver, 28);
-FIELD(GpuInfo, iprev, 32);
-FIELD(GpuInfo, fb_blits, 104);
 LAYOUT(ClearState, 56, 8);
 FIELD(ClearState, tiles, 24);
 FIELD(ClearState, disabled, 48);
@@ -145,6 +155,7 @@ _Static_assert(PECTIN_FRAMEBUFFER_INFO == 9 && PECTIN_FRAMEBUFFER_VA == 10 &&
                "display memory types");
 _Static_assert(sizeof(pectin_uploads) / sizeof(*pectin_uploads) == 29, "resident programs");
 _Static_assert(sizeof(CC_LONG) == 4 && CC_SHA256_DIGEST_LENGTH == 32, "CommonCrypto SHA-256");
+#endif
 _Static_assert(kIOMapAnywhere == 1 && PECTIN_SUBMIT_CL == 5 && PECTIN_SUBMIT_BATCH == 11, "user client");
 _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH_LIT == 6 &&
                PECTIN_MESH_TEXTURE == 7 && PECTIN_MESH_SAMPLER == 8 && PECTIN_PIPELINE_COUNT == 9,
@@ -152,18 +163,22 @@ _Static_assert(PECTIN_QUAD_SOLID == 0 && PECTIN_QUAD_SAMPLER == 5 && PECTIN_MESH
 
 #define ENTRY(name) __typeof__(&pectin_##name) const pectin_test_##name = pectin_##name
 ENTRY(draw);
-ENTRY(shader_state);
 ENTRY(sampler);
 ENTRY(begin_pass);
 ENTRY(clip);
+ENTRY(draw_quad);
+ENTRY(initialize);
+#ifdef PECTIN_FIXED_SCENE
+ENTRY(allocate);
+ENTRY(end_pass);
+#else
+ENTRY(shader_state);
 ENTRY(batch);
 ENTRY(mesh_input);
-ENTRY(draw_quad);
 ENTRY(stage_mesh);
 ENTRY(desktop_input);
 ENTRY(desktop_draw);
 ENTRY(desktop_flush);
-ENTRY(initialize);
 ENTRY(upload_programs);
 ENTRY(import);
 ENTRY(compute);
@@ -181,6 +196,8 @@ void pectin_test_saxpy(const PectinRenderer *ctx, const PectinBindings *bindings
    *out = pectin_fixed_bindings(ctx, bindings);
    *range = pectin_fixed_range(&pectin_cs_saxpy_f32);
 }
+
+#endif
 
 #else
 /* Mesa's private V3D compiler keys, NIR passes and program metadata.

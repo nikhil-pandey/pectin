@@ -57,20 +57,6 @@ static inline void pectin_reference(PectinRenderer *ctx, uint32_t handle) {
         &ctx->pass.dependencies, ctx->pass.dependency_count, handle);
 }
 
-#ifdef PECTIN_METAL_PASS_COMPARISON
-// The fixed pipeline fixture fills its own six mesh vertices.
-PectinFixedAllocation pectin_metal_fixed_vertices(PectinFixedStream *, size_t count, size_t stride);
-
-static inline void *pectin_vertices(PectinRenderer *ctx, size_t count, size_t stride, uint32_t *gpu) {
-    PectinFixedStream stream = pectin_vertex_stream(ctx);
-    const PectinFixedAllocation block = pectin_metal_fixed_vertices(&stream, count, stride);
-    ctx->pass.vertex_bytes = stream.used;
-    if (!block.valid) return NULL;
-    *gpu = block.address;
-    return ctx->vertices.cpu + block.start;
-}
-#endif
-
 static inline bool pectin_draw_quad(PectinRenderer *ctx, int pipe, PectinQuad q,
                                      PectinBindings bindings, uint32_t handle, int blend) {
     if (!ctx || !ctx->pass.active) return false;

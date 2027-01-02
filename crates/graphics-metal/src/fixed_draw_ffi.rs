@@ -8,7 +8,7 @@ use crate::fixed_compute::{Compute, Dispatch};
 use crate::fixed_draw::{Allocation, Draw, Layout, Packets, State, Stream, Uniform};
 use core::{mem::offset_of, slice};
 
-#[cfg(feature = "fixed-test")]
+#[cfg(any(feature = "fixed-test", feature = "fixed-scene"))]
 #[path = "fixed_test.rs"]
 mod fixed_test;
 

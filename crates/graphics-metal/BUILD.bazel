@@ -115,13 +115,17 @@ rust_static_library(
     deps = ["//crates/graphics-layout"],
 )
 
-# Comparison workloads inspect selected operations that have no native production caller.
+# Live IOKit connection and BGRA output, isolated from the host mocks.
 rust_static_library(
-    name = "comparison",
+    name = "fixed_scene",
     testonly = True,
-    srcs = DEVICE_SRCS,
-    crate_features = ["comparison"],
-    crate_name = "pectin_graphics_metal_comparison",
+    srcs = DEVICE_SRCS + [
+        "src/fixed_test.rs",
+        "src/fixed_test/scene.rs",
+        "src/fixed_test/scene/pixels.rs",
+    ],
+    crate_features = ["fixed-scene"],
+    crate_name = "pectin_graphics_metal_fixed_scene",
     crate_root = "src/device.rs",
     edition = "2024",
     rustc_flags = DEVICE_FLAGS,
@@ -137,6 +141,7 @@ rust_static_library(
         "src/fixed_test/display.rs",
         "src/fixed_test/draw.rs",
         "src/fixed_test/encoders.rs",
+        "src/fixed_test/host.rs",
         "src/fixed_test/resources.rs",
     ],
     crate_features = ["fixed-test"],
@@ -218,9 +223,9 @@ rust_test(
 rust_clippy_test(
     name = "clippy",
     targets = [
-        ":comparison",
         ":device",
         ":device_unit",
+        ":fixed_scene",
         ":fixed_test",
         ":graphics-metal",
         ":metallib",
@@ -232,9 +237,9 @@ rust_clippy_test(
 rustfmt_test(
     name = "rustfmt",
     targets = [
-        ":comparison",
         ":device",
         ":device_unit",
+        ":fixed_scene",
         ":fixed_test",
         ":graphics-metal",
         ":metallib",

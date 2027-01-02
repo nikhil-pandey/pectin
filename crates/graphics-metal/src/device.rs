@@ -6,11 +6,11 @@
     clippy::undocumented_unsafe_blocks
 )]
 
-#[cfg(any(test, panic = "unwind"))]
+#[cfg(any(test, panic = "unwind", feature = "fixed-scene"))]
 extern crate std;
 
 // Keep the hosted panic runtime and its thread-local storage out of the ARM64e slice.
-#[cfg(all(not(test), panic = "abort"))]
+#[cfg(all(not(test), panic = "abort", not(feature = "fixed-scene")))]
 #[panic_handler]
 #[allow(
     unsafe_code,

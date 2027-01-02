@@ -6,16 +6,6 @@ use core::sync::atomic::{AtomicPtr, Ordering::Relaxed};
 
 #[repr(C)]
 #[derive(Default)]
-struct Info {
-    ident: [u32; 7],
-    version: u32,
-    revision: u32,
-    other: [u32; 17],
-    counters: [u64; 4],
-}
-
-#[repr(C)]
-#[derive(Default)]
 struct Clear {
     commands: Buffer,
     tiles: Buffer,
@@ -28,14 +18,12 @@ struct Upload {
     count: u16,
 }
 
-layout!(Info, 136, 8, version = 28, revision = 32, counters = 104);
 layout!(Clear, 56, 8, tiles = 24, disabled = 48);
 layout!(Upload, 4, 2, count = 2);
 
 // SAFETY: The native adapter checks these SDK and generated table layouts.
 // All borrowed storage remains owned by this single-threaded workload.
 unsafe extern "C" {
-    safe static pectin_test_initialize: unsafe extern "C" fn(&mut Renderer, u32, &Info) -> bool;
     safe static pectin_test_import: unsafe extern "C" fn(u32, u32, &mut u32, &mut u32) -> bool;
     safe static pectin_test_compute:
         unsafe extern "C" fn(&mut Renderer, bool, Inputs, u32, &[u32; 3], &mut u64) -> bool;

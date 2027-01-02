@@ -8,7 +8,10 @@ use crate::transfer::TfuJob;
 use pectin_graphics_layout::{PAGE_BYTES, align, blocks};
 
 #[repr(C)]
-#[cfg_attr(feature = "fixed-test", derive(Clone, Copy))]
+#[cfg_attr(
+    any(feature = "fixed-test", feature = "fixed-scene"),
+    derive(Clone, Copy)
+)]
 pub(crate) struct Texture {
     pub width: u32,
     pub height: u32,

@@ -821,9 +821,15 @@ The [draw workload](src/fixed_test/draw.rs) in `//crates/graphics-metal:fixed_te
 It calls the grid, uniform writer and storage comparison directly. The [native adapter](native/fixed.c)
 exposes the inline packet encoders and generated program records used by the plug-in.
 [Job coverage](../graphics-v3d/src/device_test/coverage.rs) checks all four grid fields against independent
-expectations. Only comparison builds provide individual vertex reservations to native fixtures.
-The [fixed scene probe](../../tests/pi/build-fixed.sh) fills its own six mesh vertices. Build it locally
-and defer execution until the final hardware pass.
+expectations.
+
+The [fixed scene](src/fixed_test/scene.rs) shares the host workload's checked renderer records. Its separate
+`//crates/graphics-metal:fixed_scene` archive uses real IOKit calls and reserves six mesh vertices directly
+in Rust. The [pixel checks](src/fixed_test/scene/pixels.rs) preserve the independent expectations and single-byte
+tolerance from [the original probe](https://github.com/nikhil-pandey/pectin/blob/542aa2db/tests/pi/fixed.c).
+The nine output frames contain 64 × 64 BGRA pixels each. A final clipped pass checks all surrounding pixels
+without writing another frame. [Build the probe](../../tests/pi/build-fixed.sh) locally and defer execution
+until the final hardware pass.
 
 The [resource workload](src/fixed_test/resources.rs) retains the [original failures and fingerprints](https://github.com/nikhil-pandey/pectin/blob/a6b5d726/tests/graphics/test_resources.c).
 Its simulated IOKit client checks the seven allocation and mapping steps, the 29 resident program uploads,

@@ -159,16 +159,3 @@ extern "C" fn pectin_metal_fixed_mesh(
 ) -> MeshDraw {
     fixed_geometry::mesh_draw(address, first, count, texture)
 }
-
-/// # Safety
-/// Lend the exclusive initialized vertex cursor of the fixed pipeline fixture.
-// SAFETY: Only tests/pi/fixed.c allocates vertex space without staging it.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_fixed_vertices(
-    stream: &mut Stream,
-    count: usize,
-    stride: usize,
-) -> Allocation {
-    stream.vertices(count, stride)
-}
