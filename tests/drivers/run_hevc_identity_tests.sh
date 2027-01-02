@@ -4,6 +4,8 @@ here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 root="$here/../.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Firmware and its mutations stay outside Bazel's inputs and shared cache.
+# With --binaries, pass the directory containing the driver-hevc unit binary.
 if test "${1:-}" = --binaries; then
     binaries=$2
     shift
@@ -11,17 +13,14 @@ else
     (
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
-            --symlink_prefix="$work/bazel-" --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
-            --cxxopt=-O1 --cxxopt=-g --features=asan --features=ubsan \
-            //tests/drivers:hevc_identity_cpp //tests/drivers:hevc_identity_rust
+            --symlink_prefix="$work/bazel-" //crates/driver-hevc:unit
     )
-    binaries="$work/bazel-bin/tests/drivers"
+    binaries="$work/bazel-bin/crates/driver-hevc"
 fi
 expect() {  # expect <accepted|refused> <device tree> <what>
-    for implementation in cpp rust; do
-        identity="$binaries/hevc_identity_$implementation"
-        [ "$("$identity" "$2")" = "$1" ] || { echo "FAIL $implementation $3: not $1"; exit 1; }
-    done
+    PECTIN_HEVC_DTB="$2" PECTIN_HEVC_EXPECTED="$1" \
+        "$binaries/unit" --ignored --exact identity::tests::firmware_tree ||
+        { echo "FAIL $3: not $1"; exit 1; }
 }
 for base in "${2%/*}"/bcm2712*rpi-*.dtb; do expect accepted "$base" "${base##*/}"; done
 dtb="$work/other.dtb"

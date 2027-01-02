@@ -25,9 +25,13 @@ the session after each wake and receive a copy of the last matching nonzero seri
 
 Run `bazelisk test //crates/driver-hevc:tests //crates/hevc-bitstream:tests //crates/hevc-layout:tests`
 for the Rust checks and command workloads.
-The [identity script](../../tests/drivers/run_hevc_identity_tests.sh) uses local firmware trees. Optimized macOS
-checks build the driver with the same abort strategy as the layout library. Rust rejects linking that library
-into an unwinding archive on both Apple targets.
+The [identity script](../../tests/drivers/run_hevc_identity_tests.sh) supplies local firmware and its mutations
+to the [board fixture](src/identity/tests.rs) outside Bazel. It checks each BCM2712 board and rejects another
+chip, a missing board identifier, a disabled decoder and a different interrupt. These observations alone never
+authorize register access or DMA.
+
+Optimized macOS builds use the same abort strategy for the driver and the layout library. The Rust test
+harness uses the unwinding variants of both the layout and register libraries.
 
 The kernel build checks the reachable driver code for runtime dependencies and reserved register use. Live mappings,
 decode, seek, failures and teardown remain in the [final Pi pass](../../docs/rust-retirement.md#hevc).

@@ -34,6 +34,7 @@ rust_library(
     crate_name = "pectin_hevc_layout",
     edition = "2024",
     visibility = [
+        "//crates/driver-hevc:__pkg__",
         "//crates/hevc-bitstream:__pkg__",
         "//crates/hevc-registers:__pkg__",
         "//crates/hevc-videotoolbox:__pkg__",

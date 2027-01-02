@@ -24,7 +24,10 @@ rust_library(
     srcs = REGISTER_SRCS,
     crate_name = "pectin_hevc_registers",
     edition = "2024",
-    visibility = ["//crates/hevc-bitstream:__pkg__"],
+    visibility = [
+        "//crates/driver-hevc:__pkg__",
+        "//crates/hevc-bitstream:__pkg__",
+    ],
     deps = ["//crates/hevc-layout:for_tests"],
 )
 

@@ -456,37 +456,6 @@ _BLUETOOTH_PORT_COPTS = [
     ]
 ]
 
-# The local HEVC identity script supplies each firmware tree and its mutations
-# at runtime. Neither the trees nor the Raspberry Pi firmware enter Bazel.
-[
-    cc_binary(
-        name = "hevc_identity_" + implementation,
-        testonly = True,
-        srcs = [
-            "hevc_identity_test.cpp",
-            "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/firmware_tree.hpp",
-            "//:platform/bcm2712/identity_guard.hpp",
-            "//drivers/video:hevc_probe.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-Idrivers/video",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
-        deps = ["//crates/driver-hevc"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", [
-            "//crates/driver-hevc:native/identity.hpp",
-            "//crates/platform-firmware:native/tree.hpp",
-        ]),
-    ]
-]
-
 [
     cc_test(
         name = "gpu_host_" + implementation,
@@ -776,35 +745,35 @@ cc_test(
             "//:platform/bcm2712/cooling.hpp",
             "//:platform/bcm2712/firmware_tree.hpp",
             "//:platform/bcm2712/header_config.hpp",
-            "//:platform/bcm2712/identity_guard.hpp",
             "//:platform/bcm2712/pcie.hpp",
             "//:platform/bcm2712/rp1_interrupts.hpp",
             "//:platform/bcm2712/rp1_msi.hpp",
             "//:platform/bcm2712/rp1_targets.hpp",
+            "//crates/driver-hevc:native/identity.hpp",
             "//crates/driver-power:native/led_policy.hpp",
             "//crates/driver-usb:native/usb.hpp",
             "//crates/platform-firmware:native/tree.hpp",
-            "//drivers/video:hevc_probe.hpp",
         ] + _KPI_HEADERS + headers,
         copts = _KPI_COPTS + [
             "-Icrates/driver-wifi/native",
             "-Idrivers/audio",
             "-Idrivers/storage",
             "-Idrivers/usb",
-            "-Idrivers/video",
             "-Idrivers/wifi",
             "-Iplatform/bcm2712",
         ],
         local_defines = defines,
         target_compatible_with = _APPLE_SILICON,
-        deps = ["//crates/driver-power"] + deps,
+        deps = [
+            "//crates/driver-hevc",
+            "//crates/driver-power",
+        ] + deps,
     )
     for implementation, headers, defines, deps in [
         ("cpp", ["//:drivers/storage/partition_map.hpp"], ["PECTIN_CPP_REFERENCE"], []),
         (
             "rust",
             _SDHCI_FIXTURE + _SDHCI_NATIVE + [
-                "//crates/driver-hevc:native/identity.hpp",
                 "//crates/driver-sdhci:native/card_layout.hpp",
                 "//crates/driver-sensors:native/cooling_policy.hpp",
                 "//crates/driver-storage:native/boot.hpp",
@@ -815,7 +784,6 @@ cc_test(
             ],
             ["PECTIN_RUST_BOARD", "PECTIN_RUST_RP1", "PECTIN_RUST_WIFI"],
             [
-                "//crates/driver-hevc",
                 "//crates/driver-sdhci",
                 "//crates/driver-sensors",
                 "//crates/driver-storage",

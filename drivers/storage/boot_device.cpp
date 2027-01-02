@@ -7,7 +7,7 @@
 #else
 #include "../../crates/driver-storage/native/boot.hpp"
 #endif
-#include "identity_guard.hpp"
+#include "../../crates/driver-hevc/native/identity.hpp"
 #include "cooling.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
 #include "header_config.hpp"

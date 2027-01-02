@@ -5,6 +5,9 @@
 use crate::probe::{self, CLOCKS, CODEC, ISP, MMU2};
 use pectin_platform_firmware::{Properties, Tree};
 
+#[cfg(test)]
+mod tests;
+
 #[derive(Clone, Copy, PartialEq)]
 #[repr(u8)]
 enum Kind {

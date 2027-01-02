@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 config_setting(
     name = "macos_release",
@@ -12,18 +12,20 @@ exports_files(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+HEVC_SRCS = [
+    "src/address.rs",
+    "src/engine.rs",
+    "src/ffi.rs",
+    "src/identity.rs",
+    "src/lib.rs",
+    "src/probe.rs",
+    "src/session.rs",
+    "src/submission.rs",
+]
+
 rust_static_library(
     name = "driver-hevc",
-    srcs = [
-        "src/address.rs",
-        "src/engine.rs",
-        "src/ffi.rs",
-        "src/identity.rs",
-        "src/lib.rs",
-        "src/probe.rs",
-        "src/session.rs",
-        "src/submission.rs",
-    ],
+    srcs = HEVC_SRCS,
     crate_name = "pectin_driver_hevc",
     edition = "2024",
     # Match the shared HEVC layout library in optimized macOS host checks.
@@ -39,14 +41,27 @@ rust_static_library(
     ],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = HEVC_SRCS + ["src/identity/tests.rs"],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    deps = [
+        "//crates/hevc-layout:for_tests",
+        "//crates/hevc-registers:for_tests",
+        "//crates/platform-firmware",
+    ],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":driver-hevc"],
+    targets = [":driver-hevc", ":unit"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":driver-hevc"],
+    targets = [":driver-hevc", ":unit"],
 )
 
 test_suite(
@@ -54,5 +69,6 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":unit",
     ],
 )
