@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `f0c38987`](rust-migration.md#original-c-source-removal).**
+**January 2, 2027 · [through `b86840be`](rust-migration.md#driver-transfers-and-graphics-workloads).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,12 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+Through `b86840be` the Ethernet and camera C++ comparisons, standalone tint, fixed scene and 11 other C
+workloads have moved since `f0c38987`. The [ledger](rust-migration.md#driver-transfers-and-graphics-workloads)
+records each replacement. The Metal comparison archive, vertex export, tint state ABI and original I²C
+header have no callers. Keep the Darwin Ethernet SDK assertions, live DMA barriers, shared Metal headers
+and remaining reflection comparisons.
 
 At `509ea608` the GPU launcher lost its last C consumer. At `e221780c` the compiler shared its production
 adapter with the remaining comparisons. [Job, color, fixed renderer and AIR workloads](rust-native-audit.md#offline-references-and-shared-compiler)
@@ -414,7 +420,7 @@ still sequences shadow copies. The independent `shadow_acquire_step` callback re
 | [Monitor identity](../crates/driver-display/src/tests.rs), [scanout](../crates/driver-display/src/scanout/tests.rs) and [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) | Six more Rust tests and extended tint checks retired eight hosted exports for EDID identity, plane words, redraw state, color transforms and HDR and SDR pointers. The [display suite](../tests/drivers/run_display_properties.sh) runs all 18 Rust cases. | Keep the [hot-plug](../tests/drivers/hotplug_host_test.cpp), [scanout](../tests/drivers/scanout_host_test.cpp) and [HDR](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/drivers/hdr_test.cpp) fixtures for reference calculations, records, callbacks and uploads. |
 | [Audio formats](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/hdmi_formats_test.cpp) and [Ethernet](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/tests/drivers/ethernet_host_test.cpp) | Speaker layout checks use `pectin_audio_rates`. Mode checks keep carrier up and use `pectin_ethernet_link_change`. This retires `pectin_audio_has_speakers` and `pectin_ethernet_negotiated`. | Both C++ references retain the standalone calculations. The Rust path exercises production EDID parsing and link decisions. Verify audio output and cable events on the Pi. |
 | [Clock reply parsing](../crates/driver-rtc/src/mailbox.rs) | The [fixture](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/drivers/rtc_rust.hpp) now sends ten GET cases through `pectin_rtc_sample` and six SET cases through `pectin_rtc_update`. This replaces `pectin_rtc_response`. | The C++ reference retains its null checks. [Rust](../crates/driver-rtc/src/tests.rs) checks absent frames directly. The callback models the two null inputs as failed transfers. |
-| [IMX219 standby](../crates/driver-camera/src/tests.rs) | The direct Rust test replaced `pectin_camera_standby`. It checks address `0x10`, successful standby and interruption at each of 34 writes. | [The C++ sensor mock](../tests/drivers/cam_rp1_host_test.cpp) remains a reference. Verify live startup and recovery on the Pi. |
+| [IMX219 standby](../crates/driver-camera/src/tests.rs) | The direct Rust test replaced `pectin_camera_standby`. It checks address `0x10`, successful standby and interruption at each of 34 writes. | [The C++ sensor mock](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) remains a reference. Verify live startup and recovery on the Pi. |
 | [GPU address lookup](../crates/driver-gpu/src/tests.rs) | Direct Rust tests cover two indexed slots and invalid 64-bit ranges. The [native fixture](../tests/drivers/gpu_host_test.cpp) replaced `pectin_gpu_resolve` with production `pectin_gpu_endpoints`. Hosted and freestanding GPU archives now expose the same 20 names. | Keep the 24,000 native table mutation cycles, slot pointer comparisons and authorization checks. Live allocation, submission and completion remain open. |
 | [Board identity fixture](../tests/drivers/keystore_identity_test.cpp) | [Rust](../crates/kernel-keystore/src/sha256.rs) and the C++ reference run the same three known answers directly. Removed the hosted `pectin_keystore_sha256_init`, `pectin_keystore_sha256_update` and `pectin_keystore_sha256_final` exports. | Six shared identity groups still exercise `derive_keys`. The [adapter](../crates/kernel-keystore/native/identity.hpp) checks input and output layouts and uses the production interface. Live board identity remains open. |
 
@@ -426,7 +432,7 @@ GPU diagnostic. Shared test and production files still affect the key.
 
 **All 18 hosted helpers identified at `062db75` have lost their last callers.** At `ccd8cfe`, the
 [camera tests](../crates/driver-camera/src/tests.rs) took over the last two. The original
-[native camera workload](../tests/drivers/cam_rp1_host_test.cpp) still runs in the C++ reference build.
+[native camera workload](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) still runs in the C++ reference build.
 The Rust-linked fixture calls the [production probe](../crates/driver-camera/native/rp1.hpp) for a failed
 transfer followed by a successful IMX219 identification. Its YUY2 checks still use the C++ color calculation.
 

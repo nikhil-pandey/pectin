@@ -30,6 +30,26 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Fixed scene and module fixtures
+
+At `698d70e2` the [packet and texture checks](../crates/graphics-metal/src/fixed_test/encoders.rs) use the
+freestanding Mesa packers and shared BC and PVRTC decoders. Rust owns the five Apple GPU fingerprints,
+4,096 blocks per BC format and both PVRTC widths. The unordered AIR comparison keeps the V3D optimizer.
+At `d9e3ec39` the [tint workload](../crates/graphics-compositor/src/tint_test.rs) linked with the rebuilt
+Rust standard library under both thread and address sanitizers. Both Darwin slices linked the fixture.
+The separate Objective-C caller used dynamic lookup for IOKit.
+
+At `36aaa3e2` Rust retained 12 integer kernels, two rounding kernels, 14 read cases and OpenCL checks.
+The Linux link used LLVM 23, Mesa and the real pass adapter. At `74b0318d` and `b86840be` the compiler
+fixtures kept the production and comparison selections separate. Both cross-links resolved Pectin symbols
+with dynamic lookup for external libraries. Twelve focused Bazel targets built in all three profiles.
+The reflection runner calls the remaining native comparisons until those sections move.
+
+At `9a339f87` both Darwin architectures retained all 205 production Metal exports. The [Rust scene](../crates/graphics-metal/src/fixed_test/scene.rs)
+and original C probe import the same nine IOKit names. The cross-link allowed only those names to be resolved
+by the missing framework. The [normal build](../tests/pi/build-fixed.sh) still links IOKit and CoreFoundation.
+Both mock and hardware archives built among seven focused Bazel targets in each profile. No scene or workload ran.
+
 ## Offline references and shared compiler
 
 At `509ea608` the independent GPU reference retained 13 jobs and 11 programs. The Linux ARM64 binaries
@@ -162,7 +182,7 @@ The [binary16 blend](../crates/graphics-metal/src/fragment/blend.rs) rounds each
 at the original conversion points. The peak includes masked color components. The three component operations
 and source-over predicate have [native rasterizer callers](../graphics/metal/device.m). The last
 `PECTIN_METAL_RENDER_REFERENCE` branches and the fragment comparison selector are gone. The draw workload
-still checks both grid variants and the [fixed Pi probe](../tests/pi/fixed.c) still uses the pass interface.
+still checks both grid variants and the [fixed Pi probe](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/pi/fixed.c) still uses the pass interface.
 The inspection links resolved all 191 Metal-prefixed imports. Native display, draw and resource fixture links
 used the existing IOKit declarations because the cross SDK lacks the framework. Neither device was exercised.
 
@@ -372,7 +392,7 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
    [GPU tool](../crates/tools-gpu-test/native/build.sh), [CPU tool](../crates/tools-cpu-translate/BUILD.bazel)
    and [EL1 link](../kernel/translation/el1.py). Include both Wi-Fi configurations from the
    [driver build](../kernel/interfaces/build.py) for the crate headers.
-2. Include [PVRTC](../tests/graphics/test_pvrtc.c), [DVFS](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) with
+2. Include [PVRTC](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_pvrtc.c), [DVFS](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) with
    `PECTIN_RUST_POWER` and [hosted identity](../tests/drivers/keystore_identity_test.cpp) with the Rust adapter.
    Count only files in the first command. Give selected definitions precedence over comparisons.
 3. Walk libclang cursors for named function, function template, method, constructor and destructor definitions.

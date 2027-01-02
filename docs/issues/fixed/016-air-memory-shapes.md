@@ -22,4 +22,4 @@ one-bit loads and split stores with the original shader output.
 
 - [`memory.rs`](../../../crates/graphics-air/src/air2nir/pointer/memory.rs)
 - [`builtins.rs`](../../../crates/graphics-air/src/air2nir/pointer/builtins.rs)
-- [`test_opencl.c`](../../../tests/graphics/test_opencl.c)
+- [`test_opencl.c`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_opencl.c)

@@ -23,4 +23,4 @@ diagnostics on unsupported inputs and no UBSan or Mesa validation failure.
 
 - [`instruction.rs`](../../../crates/graphics-air/src/air2nir/instruction.rs)
 - [`constants.rs`](../../../crates/graphics-air/src/air2nir/constants.rs)
-- [`test_bits.c`](../../../tests/graphics/test_bits.c)
+- [`test_bits.c`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_bits.c)

@@ -46,6 +46,24 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Ethernet ownership and camera transfers
+
+At `d1d7cff2` the [DMA operations](../crates/driver-ethernet/src/ffi/descriptor.rs) use individual volatile
+words. Both ARM64 configurations preserved the RX status, high and reserved writes, store barrier, low
+address and second barrier. TX writes the status last and commits behind a store barrier. The direct
+[fixture](../crates/driver-ethernet/src/ffi/descriptor/tests.rs) keeps both snapshots for 512 receive slots,
+the wrapped submissions and eight-slot release order. The native probe still checks the Darwin SDK.
+
+At `542aa2db` five sensor records, two modes and 12 strings matched the previous ARM64 bytes in both modes.
+GPIO and UVC objects stayed identical. Removing the old DesignWare header retained offsets `0x30` and `0x34`.
+At `594a223f` the [Rust camera workload](../crates/driver-camera/src/ffi/tests.rs) took over rejected RAW10
+widths, YUY2 statistics and EP0 requests. The bridge object and conversion, control and initialization code
+matched in both modes. Native packed record assertions remain in the actual bridge.
+
+At `9a339f87` both synthetic links selected 453 of 498 names with 645 branch sites and executable sizes
+of 534,340 and 534,500 bytes. Eight ARM64 Darwin fixture executables linked, including Ethernet and startup.
+Native Wi-Fi and final kernel images still require the private kernelcache.
+
 ## Board startup and pin operations
 
 At `1c288223` Rust took over the page planner checks, five startup cases and both add-on slots.
@@ -245,7 +263,7 @@ The [RP1 driver](../drivers/camera/cam_rp1_csi.cpp) passes a controller and cloc
 standby, IMX219 mode lookup, layout calculation and control initialization. It distinguishes failed
 startup from normal shutdown. The driver retains the port lock, power, clocks, pin multiplexing, MMIO,
 barriers, DMA ownership, interrupts and logging. The old sensor dispatch table has no production consumer.
-The [comparison](../tests/drivers/cam_rp1_host_test.cpp) still requests layout separately.
+The [comparison](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) still requests layout separately.
 
 Both archive groups expose 17 camera names. CSI and UVC select 16 together. The native reference object
 matched the earlier build byte for byte. The [combined driver results](rust-ffi.md#current-interfaces)
@@ -262,7 +280,7 @@ cover both diagnostic settings. Reference board checks remain open.
 | [Ethernet](../drivers/ethernet/) | 7 | 82 | 12 | 0 |
 | [GPIO](../drivers/gpio/) | 7 | 44 | 3 | 0 |
 | [GPU](../drivers/gpu/) | 16 | 171 | 23 | 0 |
-| [I²C](../drivers/i2c/) | 2 | 1 | 3 | 0 |
+| [I²C](https://github.com/nikhil-pandey/pectin/tree/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c) | 2 | 1 | 3 | 0 |
 | [NVRAM](../drivers/nvram/) | 2 | 8 | 0 | 0 |
 | [Power](../drivers/power/) | 8 | 28 | 33 | 0 |
 | [RTC](../drivers/rtc/) | 3 | 19 | 31 | 0 |
@@ -478,7 +496,7 @@ The table already counts these functions.
 
 - **Camera.** At `8c2e527`, [three direct Rust cases](../crates/driver-camera/src/tests.rs) took over IMX219
   exposure and gain, D-PHY rate lookup and UVC string checks. Six hosted exports retired. The
-  [native fixture](../tests/drivers/cam_rp1_host_test.cpp) still checks the device interface and uses the
+  [native fixture](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) still checks the device interface and uses the
   [original BT.601 calculation](../drivers/camera/cam_rp1_regs.hpp) for comparison.
   At `cf7bfa2`, the standby test moved to Rust, checking address `0x10` and failure at each sensor write.
   At `ccd8cfe`, [I²C and NV12](rust-retirement.md#remaining-hosted-driver-helpers) moved to direct Rust cases.
@@ -495,7 +513,7 @@ The table already counts these functions.
   calls the shared PCIe conversion directly. The driver retains the barriers and publishes the sequence.
   At `44f1d53` the same crate starts the D-PHY and CSI receiver and arms the first slot. If sensor
   stream-on fails, it stops the channel and PHY. Only a live stream also clears status and masks interrupts.
-  Check [camera fixtures](../tests/drivers/cam_rp1_host_test.cpp)
+  Check [camera fixtures](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp)
   and a live CAM0 stream through stop and restart.
 - **HEVC.** At `2c8fd2e`, the [kernel service](../drivers/video/hevc_service.cpp) began using the
   [driver](../crates/driver-hevc/README.md) for sizing, FIFO validation and both register lists. Host
@@ -625,7 +643,7 @@ The table already counts these functions.
   [appropriate ring lock](issues/fixed/121-ethernet-ring-locks.md) separately. Check the
   [linear copy](issues/open/122-ethernet-copy.md) before treating the fallback as verified.
   The [Rust workload](../crates/driver-ethernet/src/tests.rs) covers link changes and queue setup.
-  The [descriptor fixture](../tests/drivers/ethernet_descriptors_test.cpp) retains stores, fences and packet release.
+  The [descriptor fixture](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/ethernet_descriptors_test.cpp) retains stores, fences and packet release.
   Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
 - **Bluetooth firmware handoff.** At `c19d85db` [Rust](../crates/driver-bluetooth/src/hcd.rs) computes

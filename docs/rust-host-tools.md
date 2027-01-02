@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `b86840be` all 58 roots, 22 fixed inputs and 264 exclusions resolve. Keep both fixed-scene executables,
+camera and Ethernet fixture code, tint checks and standalone compiler and AIR workloads out of the runtime
+fingerprint. Changes to the live pin, camera, transfer and tint paths remain visible.
+
 At `f0c38987` all 58 roots, 22 fixed inputs and 242 exclusions resolve. All 38 original C files are gone.
 Render lists, fixed Metal resources and passes, AIR and color references stay out of the runtime fingerprint.
 The [GPU reference](../crates/tools-gpu-test/src/reference.rs) is outside the runtime roots.

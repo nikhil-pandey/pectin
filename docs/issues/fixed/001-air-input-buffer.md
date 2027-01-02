@@ -20,8 +20,8 @@ Both runs used the same workloads, patched Mesa, LLVM 23.1 and host integration.
 
 | Workload | C allocations leaked | C bytes leaked | Rust leaks reported |
 | --- | ---: | ---: | ---: |
-| [OpenCL](../../../tests/graphics/test_opencl.c) | 2 | 4,906 | 0 |
-| [Bit operations](../../../tests/graphics/test_bits.c) | 14 | 124,838 | 0 |
+| [OpenCL](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_opencl.c) | 2 | 4,906 | 0 |
+| [Bit operations](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_bits.c) | 14 | 124,838 | 0 |
 | **Total** | **16** | **129,744** | **0** |
 
 These are cumulative leaked bytes across the two workloads. Peak memory, bytes saved per frame and compilation

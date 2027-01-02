@@ -23,5 +23,5 @@ reserved slots and masks untouched and valid shader output stays the same.
 
 - [`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c)
 - [`interface.rs`](../../../crates/graphics-air/src/air2nir/interface.rs)
-- [`test_opencl.c`](../../../tests/graphics/test_opencl.c)
-- [`test_argument_buffer.c`](../../../tests/graphics/test_argument_buffer.c)
+- [`test_opencl.c`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_opencl.c)
+- [`test_argument_buffer.c`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_argument_buffer.c)

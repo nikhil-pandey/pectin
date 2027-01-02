@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Driver transfers and graphics workloads](rust-migration.md#driver-transfers-and-graphics-workloads).**
+At `d9e3ec39` each Linux ARM64 and Intel Darwin LLVM scan covered 149 units. ARM64 Darwin covered 150.
+All six scans covered 55 packages and found zero direct Rust calls through C exports. The indirect candidate
+`mock::YES` remains four bytes of data. A last-component match on `run` paired private test entry points
+with different Rust functions in the unroll and render modules. Each Darwin configuration linked 74 executables
+with no unresolved symbols. Stored callback verification remains open.
+
+The tint loop now calls Objective-C once per requested conversion. Its shared 40-byte record and the
+`pectin_tint_begin` and `pectin_tint_next` entries are gone. Later ports removed `mf_air_to_nir_linked`,
+`mf_air_reflect`, `mf_air_reflection_free` and `pectin_metal_fixed_vertices`. At `9a339f87` both synthetic
+drivers selected 452 functions and one data symbol. There were 645 branch sites, 47 callback roots and
+no literal reentry paths. Wi-Fi registry metadata still associates four storage callbacks.
+
 **January 2, 2027 · [Original C source removal](rust-migration.md#original-c-source-removal).**
 At `181c0545` all 26 hosted and freestanding archives agreed on 498 names. Each synthetic link used 452
 functions and one data symbol with 646 branch sites. Static tracing found no literal Rust reentry from
@@ -395,7 +408,7 @@ symbols still use dynamic lookup in these links. These checks cannot resolve eve
 
 Across the four links, native renderer objects import 223 of 252 project names defined in the two
 graphics archives. The 29 others also appear in offline workloads, diagnostics or retained sources.
-These include the [AIR translator](../tests/graphics/test_opencl.c), [offline device](../tests/graphics/test_grid.c),
+These include the [AIR translator](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_opencl.c), [offline device](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_grid.c),
 [GPU launcher](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/tools/graphics/gpu_test/gpu_test.c) and [compositor](../tests/graphics/test_mfws.c).
 [Mesa](../crates/graphics-v3d/src/device_ffi.rs) also receives the DRM callback by address.
 Keep archive membership separate from the bundle's only public definition, the Metal device class.
@@ -969,7 +982,7 @@ functions. The native V3D fragment compiler still reports input slots to `pectin
 At `326ed9a`, [variant selection](../crates/graphics-compiler/src/render_ffi/variants.rs) brought
 production exports to 133 and comparison exports to 217. The compiler object imports 105 `pectin_*`
 names with diagnostics off and 108 with them on. Polls borrow only the lookup operations. The
-[clip](../tests/graphics/test_clip.c), [argument buffer](../tests/graphics/test_argument_buffer.c)
+[clip](../tests/graphics/test_clip.c), [argument buffer](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_argument_buffer.c)
 and [configuration](../tests/graphics/test_config.c) probes select the comparison archive.
 
 The compiler scan at `326e738` found 27 roots and 273 possible pairs, up from 251 pairs as more
@@ -1041,7 +1054,7 @@ At `0c05c51`, [control flow](../crates/graphics-air/src/llvm/ir/flow.rs) began u
 resolver for branch conditions and phi inputs. At `d8f74af`,
 [instruction dispatch](../crates/graphics-air/src/air2nir/emit.rs)
 removed ten native imports and confined 16 standalone helpers to the comparison archive. The production,
-comparison and import counts became 34, 71 and 21. The [unordered comparison](../tests/graphics/test_unordered.c)
+comparison and import counts became 34, 71 and 21. The [unordered comparison](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/graphics/test_unordered.c)
 still exercises the same floating-point builder through the comparison archive.
 
 At `6ef7242`, [memory and address lowering](../crates/graphics-air/src/air2nir/emit/memory.rs)
@@ -1410,7 +1423,7 @@ decisions that can move together from native side effects the current caller mus
 
 | Unit | Path at `9c4c52b` | Action and constraint |
 | --- | --- | --- |
-| [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](../drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
+| [Header I²C](rust-retirement.md#drivers-and-platform) | [Rust transfer](../crates/driver-i2c/src/transaction.rs) → [timing callback](../crates/driver-i2c/native/transaction.hpp) → [`compute_dw_i2c_timing`](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/drivers/i2c/designware.hpp) → [`pectin_i2c_timing`](../crates/driver-i2c/src/ffi.rs) | Call `timing::compute` in Rust. Check both callback layouts and header transactions. [Camera initialization](../crates/driver-camera/native/rp1.hpp) independently requests standard and fast timings. Keep that ABI while it does. |
 | [Clock and mailbox](rust-retirement.md#drivers-and-platform) | [Rust clock](../crates/driver-rtc/src/clock.rs) → [register callbacks](../crates/driver-rtc/native/rtc_policy.hpp) → [firmware](../drivers/rtc/rtc_bcm2712.cpp) → [mailbox](../platform/bcm2712/vc_mailbox.cpp) → Rust request, reply and FIFO helpers | Move frame decisions together. Keep the lock, DMA copies, interrupt wait and failure logging in order. Commit clock history only after a successful write. |
 | [GPU submission](rust-retirement.md#drivers-and-platform) | `pectin_gpu_command_spans` → [locked endpoint lookup](../drivers/gpu/v3d71_hw.cpp) → [`pectin_gpu_lookup` and `pectin_gpu_contains`](../crates/driver-gpu/native/memory.hpp) | Keep containment separate from authorization. Compare direct and queued submissions, implicit endpoints, pin counts and rejection paths before combining lookups. |
 | [EL1](rust-retirement.md#cpu-and-rosetta) | [Rust memory access](../crates/kernel-el1/src/memory.rs) → [`el1_scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) → [`scalar_access`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/scalar.h) → Rust `resolve` | Compare split accesses and faults. Resolve both parts before writing. Keep address translation, interrupt masking and fault recovery inside their hardware boundaries. |

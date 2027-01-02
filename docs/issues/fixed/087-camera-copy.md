@@ -23,7 +23,7 @@ On December 28, 2026, the full 26B131 and synthetic driver builds at `53dfe21` p
 on Apple silicon running macOS 27.3 (26C62). Both camera objects retained the same 22 exports. Each contained
 2,808 instructions, including the 48-byte copy helper. Neither contained `memcpy` or used x18.
 
-The [camera workload](../../../tests/drivers/cam_rp1_host_test.cpp) passed against C++ and Rust in default,
+The [camera workload](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/cam_rp1_host_test.cpp) passed against C++ and Rust in default,
 release and native sanitizer builds. It checks control replies and reassembles two 460,800-byte frames using
 65,536-byte and 5,120-byte transfers.
 Live streaming and [DMA slot reuse](../open/076-camera-frame-ownership.md) still need verification on the Pi.
