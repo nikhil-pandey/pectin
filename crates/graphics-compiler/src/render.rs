@@ -587,11 +587,10 @@ pub fn target_factor(format: u32, factor: u8) -> u8 {
     V3D.get(usize::from(factor)).copied().unwrap_or(u8::MAX)
 }
 
-#[repr(C)]
 pub struct ShaderIo {
-    writes_layer: bool,
-    writes_point_size: bool,
-    reads_point_coord: bool,
+    pub(super) writes_layer: bool,
+    pub(super) writes_point_size: bool,
+    pub(super) reads_point_coord: bool,
 }
 
 #[repr(C)]
@@ -797,10 +796,6 @@ const _: () = {
     assert!(offset_of!(DrawTarget, blend) == 0);
     assert!(offset_of!(DrawTarget, factors) == 1);
     assert!(offset_of!(DrawTarget, write_mask) == 7);
-    assert!(size_of::<ShaderIo>() == 3 && align_of::<ShaderIo>() == 1);
-    assert!(offset_of!(ShaderIo, writes_layer) == 0);
-    assert!(offset_of!(ShaderIo, writes_point_size) == 1);
-    assert!(offset_of!(ShaderIo, reads_point_coord) == 2);
     assert!(size_of::<Primitive>() == 4 && align_of::<Primitive>() == 1);
     assert!(offset_of!(Primitive, kind) == 0);
     assert!(offset_of!(Primitive, layer_prim) == 1);

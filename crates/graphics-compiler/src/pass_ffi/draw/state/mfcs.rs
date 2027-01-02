@@ -43,10 +43,10 @@ impl DrawState {
         // SAFETY: Both the pipeline and draw state are borrowed for this
         // call, and any queued work receives a copy of the computed key.
         unsafe {
-            crate::render_ffi::variants::capture_ready(
-                self.state.pipeline.cast_mut(),
+            crate::render_ffi::variants::poll_pipeline(
                 core::ptr::from_ref(&self.state).cast(),
-                error,
+                error.as_mut_ptr().cast(),
+                error.len(),
             )
         }
     }
@@ -137,15 +137,9 @@ impl DrawState {
     }
 
     pub(crate) fn bounds(&mut self, enabled: u8, min: f32, max: f32) {
-        // mfcs_render.h checks these absolute offsets. The production
-        // projection leaves this portion of the configuration opaque.
         self.state.depth_bounds = enabled;
-        for (offset, value) in [(9648, min), (9652, max)] {
-            let start = offset - offset_of!(State, config);
-            for (i, byte) in value.to_ne_bytes().into_iter().enumerate() {
-                self.state.config[start + i].write(byte);
-            }
-        }
+        self.state.depth_bounds_min.write(min);
+        self.state.depth_bounds_max.write(max);
     }
 
     pub(crate) fn upload(&mut self, vertex: bool, slot: usize, bytes: &[f32]) {

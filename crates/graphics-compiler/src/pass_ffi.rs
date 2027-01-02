@@ -17,6 +17,7 @@ pub(crate) use draw::state::config::ConfigState;
 pub(crate) use draw::state::mfcs::DrawState;
 #[cfg(native_pipeline_test)]
 pub(crate) use draw::state::{FixtureInput, fixture_draw};
+pub(crate) use draw::state::{Stage as StageBindings, State as DrawRecord};
 mod finish;
 #[cfg(native_mip_cache)]
 mod mip_cache;

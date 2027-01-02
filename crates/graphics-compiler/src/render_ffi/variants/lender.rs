@@ -2,7 +2,7 @@
 //! early prediction has only fragment input slots. The final decision
 //! compares the compiled V3D fragment programs after both workers finish.
 
-use super::{Context, Entry, Lookup, Scratch, VariantStorage, instructions, snprintf};
+use super::{Context, Entry, Scratch, VariantStorage, instructions, snprintf};
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
 use core::mem::offset_of;
@@ -73,16 +73,15 @@ const _: () = {
 
 #[repr(C)]
 pub(super) struct Lenders {
-    pub(super) lookup: &'static Lookup,
     predict: unsafe extern "C" fn(Scratch, &Prediction, compile::Prediction) -> bool,
     target: unsafe extern "C" fn(Scratch, bool) -> Target,
     pub(super) now: extern "C" fn() -> u64,
 }
 
 const _: () = {
-    assert!(size_of::<Lenders>() == 32 && align_of::<Lenders>() == 8);
-    assert!(offset_of!(Lenders, lookup) == 0 && offset_of!(Lenders, predict) == 8);
-    assert!(offset_of!(Lenders, target) == 16 && offset_of!(Lenders, now) == 24);
+    assert!(size_of::<Lenders>() == 24 && align_of::<Lenders>() == 8);
+    assert!(offset_of!(Lenders, predict) == 0);
+    assert!(offset_of!(Lenders, target) == 8 && offset_of!(Lenders, now) == 16);
 };
 
 impl Context<'_> {
@@ -127,7 +126,7 @@ impl Context<'_> {
         let mut packed = false;
         let start = Cell::new(0);
         let mut elapsed = 0;
-        let jobs = self.lookup.jobs;
+        let jobs = self.jobs;
         let result = compile::run(
             options,
             |step, layer| {
@@ -243,7 +242,7 @@ impl Context<'_> {
         elapsed: u64,
     ) {
         use compile::Outcome::*;
-        let jobs = self.lookup.jobs;
+        let jobs = self.jobs;
         // SAFETY: The retained pipeline's name and the entry's serial
         // stay immutable. Only this thread writes the 256-byte diagnostic
         // before publication. Lowering has already terminated any error.

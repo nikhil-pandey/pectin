@@ -90,7 +90,7 @@ use crate::pass::Diagnostic;
 
 // SAFETY: compiler_abi.c calls Mesa's architecture-specific half-float conversion.
 unsafe extern "C" {
-    fn pectin_cs_half_to_float(value: u16) -> f32;
+    pub(crate) fn pectin_cs_half_to_float(value: u16) -> f32;
 }
 
 /// # Safety

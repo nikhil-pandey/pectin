@@ -17,10 +17,10 @@ use super::{
     pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
     translation,
 };
-use crate::compiler_ffi::snprintf;
+use crate::compiler_ffi::{calloc, free, pectin_cs_half_to_float, snprintf};
 use crate::pass::BindingStatus;
 use crate::pass::Texture;
-use crate::pass_ffi::{Buffer, copy_fragment_value};
+use crate::pass_ffi::{Buffer, DrawRecord, StageBindings, copy_fragment_value};
 use crate::render::stage::{self, KeyState, Samplers, StageStatus, VariantKey};
 use crate::render::{Primitive, ShaderIo};
 use crate::schedule::{self, Action, Request, Translation, Variant, compile};
@@ -51,28 +51,37 @@ unsafe fn values_key(
     })
 }
 
-#[repr(C)]
 struct StageInputs<'a> {
     texture_mask: u32,
     sampler_mask: u32,
     inline_count: u32,
-    dimensions: &'a [MaybeUninit<u8>; SLOTS],
-    inline_bits: &'a [MaybeUninit<u64>; INLINE],
+    dimensions: [MaybeUninit<u8>; SLOTS],
+    inline_bits: [MaybeUninit<u64>; INLINE],
     textures: &'a [MaybeUninit<Texture>; SLOTS],
     samplers: &'a [MaybeUninit<Sampler>; SLOTS],
 }
 
-const _: () = {
-    assert!(size_of::<StageInputs>() == 48 && align_of::<StageInputs>() == 8);
-    assert!(
-        offset_of!(StageInputs, texture_mask) == 0 && offset_of!(StageInputs, sampler_mask) == 4
-    );
-    assert!(
-        offset_of!(StageInputs, inline_count) == 8 && offset_of!(StageInputs, dimensions) == 16
-    );
-    assert!(offset_of!(StageInputs, inline_bits) == 24 && offset_of!(StageInputs, textures) == 32);
-    assert!(offset_of!(StageInputs, samplers) == 40);
-};
+impl<'a> StageInputs<'a> {
+    /// # Safety
+    /// Supply a translated, published stage and matching stage bindings.
+    /// Retain the immutable texture and sampler slots through the key build.
+    unsafe fn read(stage: *const super::NativeStage, bindings: *const StageBindings) -> Self {
+        // SAFETY: AIR initializes every metadata word. Keep unbound Metal
+        // slots opaque until the texture or sampler mask selects them.
+        unsafe {
+            let info = &(*stage).info;
+            Self {
+                texture_mask: (*stage).tex_mask,
+                sampler_mask: (*stage).smp_mask,
+                inline_count: info.inline_sampler_count(),
+                dimensions: info.texture_dimensions().map(MaybeUninit::new),
+                inline_bits: info.inline_sampler_bits().map(MaybeUninit::new),
+                textures: &(*bindings).textures,
+                samplers: &(*bindings).samplers,
+            }
+        }
+    }
+}
 
 /// # Safety
 /// Both stages and all their arrays remain immutable and live until return.
@@ -85,7 +94,6 @@ unsafe fn key(
     stages: &[StageInputs<'_>; 2],
     texture_samplers: &[u32; SLOTS],
     samplers: Option<&mut MaybeUninit<Samplers>>,
-    half_to_float: extern "C" fn(u16) -> f32,
 ) -> StageStatus {
     let key = output.write(VariantKey::new(state.raster_mask, stages[1].texture_mask));
     key.prepare(
@@ -95,8 +103,8 @@ unsafe fn key(
             let input = &stages[index];
             // SAFETY: Only declared inline words are decoded during this call.
             let inline = unsafe {
-                inline_samplers(input.inline_bits, input.inline_count, |bits| {
-                    half_to_float(bits)
+                inline_samplers(&input.inline_bits, input.inline_count, |bits| {
+                    pectin_cs_half_to_float(bits)
                 })
             };
             stage.prepare(
@@ -118,11 +126,16 @@ unsafe fn key(
 }
 
 /// # Safety
-/// Lend the initialized key exclusively. Keep the disjoint 64-byte input
-/// live and immutable, with its first min(size, 64) bytes initialized.
-unsafe fn config_key(key: &mut VariantKey, size: u8, config: &[MaybeUninit<u8>; 64], stencil: u8) {
+/// Lend an initialized key and retain the disjoint draw record with all
+/// bytes of the selected configuration prefix initialized.
+unsafe fn config_key(key: &mut VariantKey, state: State) {
+    let state = state.cast::<DrawRecord>();
     // SAFETY: configure visits only the declared, capacity-limited prefix.
-    key.configure(size, stencil, |i| unsafe { config[i].assume_init() });
+    unsafe {
+        key.configure((*state).fs_config_size, (*state).stencil_step, |i| {
+            (*state).fs_config[i].assume_init()
+        });
+    }
 }
 
 type Pipeline = *mut c_void;
@@ -138,7 +151,6 @@ const _: () = {
     assert!(size_of::<Frame<1776>>() == 1776 && align_of::<Frame<1776>>() == 8);
 };
 
-#[repr(C)]
 struct Shader {
     io: ShaderIo,
     topology: u8,
@@ -153,35 +165,37 @@ struct Shader {
     name: *const c_char,
 }
 
-const _: () = {
-    assert!(size_of::<Shader>() == 48 && align_of::<Shader>() == 8);
-    assert!(offset_of!(Shader, io) == 0);
-    assert!(offset_of!(Shader, topology) == 3);
-    assert!(offset_of!(Shader, vertex_only) == 4);
-    assert!(offset_of!(Shader, vs_tex) == 8);
-    assert!(offset_of!(Shader, vs_smp) == 12);
-    assert!(offset_of!(Shader, fs_tex) == 16);
-    assert!(offset_of!(Shader, fs_smp) == 20);
-    assert!(offset_of!(Shader, tmu_tex) == 24);
-    assert!(offset_of!(Shader, tmu_smp) == 28);
-    assert!(offset_of!(Shader, texture_samplers) == 32 && offset_of!(Shader, name) == 40);
-};
-
-#[repr(C)]
-struct Config {
-    bytes: *const [MaybeUninit<u8>; 64],
-    size: u8,
-    stencil: u8,
+impl Shader {
+    /// # Safety
+    /// Keep the translated pipeline alive and immutable through key selection.
+    unsafe fn read(pipeline: Pipeline) -> Self {
+        let p = pipeline.cast::<PipelineStorage>();
+        // SAFETY: Publication freezes the pipeline's stage metadata, masks
+        // and name before either a draw or a prediction can inspect them.
+        unsafe {
+            let vs = &raw const (*p).prefix.vs;
+            let fs = &raw const (*p).prefix.fs;
+            Self {
+                io: ShaderIo {
+                    writes_layer: (*vs).info.writes_layer(),
+                    writes_point_size: (*vs).info.writes_point_size(),
+                    reads_point_coord: (*fs).info.reads_point_coord(),
+                },
+                topology: (*p).topology_class,
+                vertex_only: (*p).prefix.vertex_only,
+                vs_tex: (*vs).tex_mask,
+                vs_smp: (*vs).smp_mask,
+                fs_tex: (*fs).tex_mask,
+                fs_smp: (*fs).smp_mask,
+                tmu_tex: (*fs).tmu_tex_mask,
+                tmu_smp: (*fs).tmu_smp_mask,
+                texture_samplers: &raw const (*fs).tmu_tex_smp,
+                name: (*p).prefix.name.as_ptr(),
+            }
+        }
+    }
 }
 
-const _: () = {
-    assert!(size_of::<Config>() == 16 && align_of::<Config>() == 8);
-    assert!(offset_of!(Config, bytes) == 0);
-    assert!(offset_of!(Config, size) == 8);
-    assert!(offset_of!(Config, stencil) == 9);
-};
-
-#[repr(C)]
 struct Values {
     fields: *const Fields,
     buffers: *const [MaybeUninit<Buffer>; crate::compiler::BUFFERS],
@@ -191,15 +205,27 @@ struct Values {
     enabled: bool,
 }
 
-const _: () = {
-    assert!(size_of::<Values>() == 40 && align_of::<Values>() == 8);
-    assert!(offset_of!(Values, fields) == 0);
-    assert!(offset_of!(Values, buffers) == 8);
-    assert!(offset_of!(Values, wanted) == 16);
-    assert!(offset_of!(Values, versions) == 24);
-    assert!(offset_of!(Values, count) == 32);
-    assert!(offset_of!(Values, enabled) == 36);
-};
+impl Values {
+    /// # Safety
+    /// Retain the translated pipeline and live draw state through use.
+    /// Only access the demand counters under the pipeline mutex.
+    unsafe fn read(pipeline: Pipeline, state: State) -> Self {
+        let p = pipeline.cast::<PipelineStorage>();
+        let state = state.cast::<DrawRecord>();
+        // SAFETY: Translation published the immutable field set. Take
+        // only raw addresses of the two separately locked outputs.
+        unsafe {
+            Self {
+                fields: &raw const (*p).field,
+                buffers: &raw const (*state).fs.buffers,
+                count: (*p).nfields,
+                enabled: (*state).fs_values != 0,
+                wanted: &raw mut (*p).wanted,
+                versions: &raw mut (*p).nvalue_variants,
+            }
+        }
+    }
+}
 
 #[repr(C)]
 pub(crate) struct Draw {
@@ -236,29 +262,8 @@ const _: () = {
 };
 
 #[repr(C)]
-struct Lookup {
-    jobs: &'static lifetime::Jobs,
-    shader: unsafe extern "C" fn(Pipeline) -> Shader,
-    stages: unsafe extern "C" fn(Pipeline, State, Scratch, *mut [StageInputs<'_>; 2]) -> u32,
-    half_to_float: extern "C" fn(u16) -> f32,
-    config: unsafe extern "C" fn(State) -> Config,
-}
-
-const _: () = {
-    assert!(size_of::<Lookup>() == 40 && align_of::<Lookup>() == 8);
-    assert!(offset_of!(Lookup, jobs) == 0);
-    assert!(offset_of!(Lookup, shader) == 8);
-    assert!(offset_of!(Lookup, stages) == 16);
-    assert!(offset_of!(Lookup, half_to_float) == 24);
-    assert!(offset_of!(Lookup, config) == 32);
-};
-
-#[repr(C)]
 pub(crate) struct Ops {
     lenders: &'static lender::Lenders,
-    prediction: unsafe extern "C" fn(*mut Scratch) -> *mut [Texture; SLOTS],
-    free_prediction: unsafe extern "C" fn(Scratch),
-    values: unsafe extern "C" fn(Pipeline, State) -> Values,
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> compile::Options,
     compile: unsafe extern "C" fn(Scratch, compile::Step) -> bool,
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
@@ -271,26 +276,23 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
-    assert!(offset_of!(Ops, prediction) == 8);
-    assert!(offset_of!(Ops, free_prediction) == 16);
-    assert!(offset_of!(Ops, values) == 24);
-    assert!(offset_of!(Ops, begin) == 32);
-    assert!(offset_of!(Ops, compile) == 40);
-    assert!(offset_of!(Ops, vertex) == 48);
-    assert!(offset_of!(Ops, stats) == 56);
-    assert!(offset_of!(Ops, wait) == 64);
-    assert!(offset_of!(Ops, templates) == 72);
-    assert!(offset_of!(Ops, fragments) == 80);
-    assert!(offset_of!(Ops, attributes) == 88);
-    assert!(offset_of!(Ops, open) == 96);
+    assert!(offset_of!(Ops, begin) == 8);
+    assert!(offset_of!(Ops, compile) == 16);
+    assert!(offset_of!(Ops, vertex) == 24);
+    assert!(offset_of!(Ops, stats) == 32);
+    assert!(offset_of!(Ops, wait) == 40);
+    assert!(offset_of!(Ops, templates) == 48);
+    assert!(offset_of!(Ops, fragments) == 56);
+    assert!(offset_of!(Ops, attributes) == 64);
+    assert!(offset_of!(Ops, open) == 72);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
 // buffer for the whole request. Workers never report to a draw buffer.
 struct Context<'a> {
-    lookup: &'a Lookup,
+    jobs: &'a lifetime::Jobs,
     pipeline: Pipeline,
     error: *mut c_char,
     size: usize,
@@ -316,7 +318,7 @@ impl Context<'_> {
     /// expired. Only a claimed or completed entry may survive unlock.
     unsafe fn entries(&self) -> impl Iterator<Item = (Entry, &VariantKey)> {
         // SAFETY: The caller pins the list until all key borrows expire.
-        unsafe { self.lookup.jobs.entries(self.pipeline) }
+        unsafe { self.jobs.entries(self.pipeline) }
     }
 
     // The caller holds the pipeline lock through the last use of the
@@ -329,7 +331,7 @@ impl Context<'_> {
 
     fn status(&self, entry: Entry) -> (Variant, bool) {
         // SAFETY: The locked pipeline pins the selected entry.
-        unsafe { self.lookup.jobs.status(entry) }
+        unsafe { self.jobs.status(entry) }
     }
 
     /// # Safety
@@ -371,7 +373,7 @@ impl Context<'_> {
         };
         let (state, _) = self.status(entry);
         let mut wait_start = 0;
-        let jobs = self.lookup.jobs;
+        let jobs = self.jobs;
         let ready = schedule::schedule_variant(state, mode, destroyed, |step| {
             use schedule::VariantStep::*;
             match step {
@@ -468,13 +470,29 @@ impl Context<'_> {
         output: &mut MaybeUninit<VariantKey>,
         original: Option<&mut MaybeUninit<Samplers>>,
     ) -> bool {
-        let mut stages = MaybeUninit::uninit();
-        // SAFETY: Translation is complete. Exactly one of the draw state
-        // and prediction supplies live stage bindings, immutable until return.
-        let raster_mask =
-            unsafe { (self.lookup.stages)(self.pipeline, state, prediction, stages.as_mut_ptr()) };
-        // SAFETY: The callback initialized both views, including empty stages.
-        let stages = unsafe { stages.assume_init() };
+        // SAFETY: A translated pipeline supplies both stages. The draw
+        // state or the prediction allocation lends two live binding sets.
+        let (stages, raster_mask) = unsafe {
+            let p = self.pipeline.cast::<PipelineStorage>();
+            let (vs, fs, mask) = if state.is_null() {
+                let pair = prediction.cast::<StageBindings>();
+                (pair.cast_const(), pair.add(1).cast_const(), 0)
+            } else {
+                let draw = state.cast::<DrawRecord>();
+                (
+                    &raw const (*draw).vs,
+                    &raw const (*draw).fs,
+                    (*draw).raster_fragment_mask,
+                )
+            };
+            (
+                [
+                    StageInputs::read(&raw const (*p).prefix.vs, vs),
+                    StageInputs::read(&raw const (*p).prefix.fs, fs),
+                ],
+                mask,
+            )
+        };
         let inputs = KeyState {
             raster_mask,
             tmu_textures: shader.tmu_tex,
@@ -485,16 +503,7 @@ impl Context<'_> {
         };
         // SAFETY: Read only selected texture handles, dimensions, sampler
         // flags, bound descriptors and the declared inline sampler prefix.
-        let binding = unsafe {
-            key(
-                output,
-                inputs,
-                &stages,
-                &*shader.texture_samplers,
-                original,
-                self.lookup.half_to_float,
-            )
-        };
+        let binding = unsafe { key(output, inputs, &stages, &*shader.texture_samplers, original) };
         if !matches!(binding.status, BindingStatus::Ready) {
             let texture =
                 &stages[usize::from(binding.fragment)].textures[usize::from(binding.slot)];
@@ -527,21 +536,15 @@ impl Context<'_> {
             // SAFETY: Only a successful draw key uses the initialized config
             // prefix. The descriptor and key scratch are disjoint.
             unsafe {
-                let config = (self.lookup.config)(state);
-                config_key(
-                    output.assume_init_mut(),
-                    config.size,
-                    &*config.bytes,
-                    config.stencil,
-                );
+                config_key(output.assume_init_mut(), state);
             }
         }
         true
     }
 
-    fn predict(&self, ops: &Ops, output: &mut MaybeUninit<VariantKey>) -> bool {
+    fn predict(&self, output: &mut MaybeUninit<VariantKey>) -> bool {
         // SAFETY: Prediction starts after translation is published.
-        let shader = unsafe { (self.lookup.shader)(self.pipeline) };
+        let shader = unsafe { Shader::read(self.pipeline) };
         if !stage::predictable(
             shader.vs_tex,
             shader.vs_smp,
@@ -552,16 +555,22 @@ impl Context<'_> {
         ) {
             return false;
         }
-        let mut bindings = ptr::null_mut();
-        // SAFETY: On success the allocator returns the exclusive, zeroed
-        // fragment textures inside a fresh pair of stage bindings.
-        let Some(textures) = (unsafe { (ops.prediction)(&mut bindings).as_mut() }) else {
+        // SAFETY: calloc reserves two complete binding records. All-zero
+        // texture records are valid empty bindings; write only the fragment
+        // textures selected by the prediction before building the key.
+        let bindings = unsafe { calloc(2, size_of::<StageBindings>()) };
+        if bindings.is_null() {
             return false;
-        };
-        stage::predict_bindings(shader.fs_tex, textures);
+        }
+        // SAFETY: The private second record has the checked Metal layout.
+        unsafe {
+            let fs = bindings.cast::<StageBindings>().add(1);
+            let textures = (&raw mut (*fs).textures).cast::<[Texture; SLOTS]>();
+            stage::predict_bindings(shader.fs_tex, &mut *textures);
+        }
         let mut error = [0; 64];
         let prediction = Context {
-            lookup: self.lookup,
+            jobs: self.jobs,
             pipeline: self.pipeline,
             error: error.as_mut_ptr(),
             size: error.len(),
@@ -569,15 +578,15 @@ impl Context<'_> {
         let primitive = shader.io.predict(shader.topology);
         let ok = prediction.build(ptr::null(), bindings, &shader, &primitive, output, None);
         // SAFETY: No stage borrow survives construction of the owned key.
-        unsafe { (ops.free_prediction)(bindings) };
+        unsafe { free(bindings) };
         ok
     }
 
-    fn values(&self, ops: &Ops, state: State, general: &VariantKey) -> Entry {
+    fn values(&self, state: State, general: &VariantKey) -> Entry {
         let mut specialized = *general;
-        // SAFETY: The translated pipeline and draw are retained. The native
-        // views name demand counters but do not read them before locking.
-        let inputs = unsafe { (ops.values)(self.pipeline, state) };
+        // SAFETY: The translated pipeline and draw are retained. Only the
+        // addresses of demand counters are taken before locking.
+        let inputs = unsafe { Values::read(self.pipeline, state) };
         if !inputs.enabled {
             return ptr::null_mut();
         }
@@ -608,8 +617,7 @@ impl Context<'_> {
         if matches!(action, Action::Queue) {
             // SAFETY: The job copies the complete key before publication.
             unsafe {
-                self.lookup
-                    .jobs
+                self.jobs
                     .enqueue(self.pipeline, ptr::from_ref(&specialized).cast())
             };
         }
@@ -641,7 +649,7 @@ impl Context<'_> {
                 unsafe { ops.fragments.find_fields(job, self.pipeline) };
                 true
             }
-            Predict => self.predict(ops, &mut prediction),
+            Predict => self.predict(&mut prediction),
             CompilePrediction => {
                 // A draw may already have claimed this key since publication.
                 self.request(
@@ -738,7 +746,7 @@ impl Context<'_> {
 
     fn poll(&self, state: State, output: &mut MaybeUninit<VariantKey>) -> Action {
         // SAFETY: draw_ready invokes lookup only after a successful translation.
-        let shader = unsafe { (self.lookup.shader)(self.pipeline) };
+        let shader = unsafe { Shader::read(self.pipeline) };
         let primitive = shader.io.predict(shader.topology);
         if !self.build(state, ptr::null_mut(), &shader, &primitive, output, None) {
             return Action::Failed;
@@ -762,12 +770,12 @@ impl Draw {
     /// Supply a nonempty draw with a retained pipeline, immutable bindings
     /// and disjoint writable scratch. Keep all inputs live through selection.
     pub(crate) unsafe fn prepare(&self, ops: &Ops) -> bool {
-        let context = self.context(ops);
+        let context = self.context();
         if !context.ensure(ops, self.job) {
             return false;
         }
         // SAFETY: Translation is complete and the draw retains the pipeline.
-        let shader = unsafe { (ops.lenders.lookup.shader)(self.pipeline) };
+        let shader = unsafe { Shader::read(self.pipeline) };
         let primitive = shader.io.primitive(
             self.metal,
             shader.vertex_only,
@@ -801,9 +809,9 @@ impl Draw {
         }
     }
 
-    fn context<'a>(&self, ops: &'a Ops) -> Context<'a> {
+    fn context(&self) -> Context<'static> {
         Context {
-            lookup: ops.lenders.lookup,
+            jobs: lifetime::creation().lifetime.jobs,
             pipeline: self.pipeline,
             error: self.error,
             size: self.size,
@@ -814,11 +822,11 @@ impl Draw {
     /// Supply the same draw after successful preparation, before the global
     /// lock is acquired. A specialized miss must precede the general request.
     pub(crate) unsafe fn select(&self, ops: &Ops, specialized: bool) -> bool {
-        let context = self.context(ops);
+        let context = self.context();
         // SAFETY: Preparation initialized the draw's key for this subdraw.
         let key = unsafe { (*self.key).assume_init_ref() };
         let entry = if specialized {
-            context.values(ops, self.state, key)
+            context.values(self.state, key)
         } else {
             context.request(ops, Request::Draw, key, ptr::null_mut(), self.job)
         };
@@ -837,7 +845,7 @@ unsafe extern "C" fn mfrp_pipeline_unsampled_textures(pipeline: Pipeline, stage:
     let mut job = MaybeUninit::<Frame<1776>>::uninit();
     let mut error = [0; 256];
     let context = Context {
-        lookup: ops.lenders.lookup,
+        jobs: lifetime::creation().lifetime.jobs,
         pipeline,
         error: error.as_mut_ptr(),
         size: error.len(),
@@ -869,7 +877,7 @@ pub(crate) unsafe fn ensure(
     job: Scratch,
 ) -> bool {
     Context {
-        lookup: ops.lenders.lookup,
+        jobs: lifetime::creation().lifetime.jobs,
         pipeline,
         error,
         size,
@@ -911,7 +919,7 @@ unsafe fn work(
     job: Scratch,
 ) {
     let worker = Context {
-        lookup: ops.lenders.lookup,
+        jobs: lifetime::creation().lifetime.jobs,
         pipeline,
         error: ptr::null_mut(),
         size: 0,
@@ -941,52 +949,21 @@ unsafe fn work(
 }
 
 /// # Safety
-/// Retain any supplied pipeline and the selected draw bindings. The separate
-/// error span has a writable first byte even for a zero formatting limit.
-// SAFETY: Sole nonblocking poll entry declared in mfcs_render.h.
+/// Retain the draw state and selected resources through this nonblocking
+/// query. The separate error span must have at least one writable byte.
+// SAFETY: Sole implementation of Metal's nonblocking query from mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_pipeline_ready(
-    lookup: &Lookup,
-    pipeline: Pipeline,
-    state: State,
-    error: *mut c_char,
-    size: usize,
-) -> i32 {
-    // SAFETY: Forward the caller's unchanged lookup and draw bindings.
-    unsafe { poll_pipeline(lookup, pipeline, state, error, size) }
-}
-
-#[cfg(native_mfcs_test)]
-/// # Safety
-/// Retain the pipeline and state, including any selected bindings, until
-/// return. No native pipeline or queue locks may be held on entry.
-pub(crate) unsafe fn capture_ready(pipeline: Pipeline, state: State, error: &mut [u8; 512]) -> i32 {
-    // SAFETY: The native variant table is immutable and has process lifetime.
-    unsafe extern "C" {
-        static pectin_mfcs_lookup: &'static Lookup;
-    }
-    // SAFETY: The caller retains all draw data. The error span is disjoint.
-    unsafe {
-        poll_pipeline(
-            pectin_mfcs_lookup,
-            pipeline,
-            state,
-            error.as_mut_ptr().cast(),
-            error.len(),
-        )
-    }
+unsafe extern "C" fn mfrp_draw_ready(state: State, error: *mut c_char, size: usize) -> c_int {
+    // SAFETY: Metal retains the inputs and lends the output synchronously.
+    unsafe { poll_pipeline(state, error, size) }
 }
 
 /// # Safety
-/// The lookup table must match the live pipeline and draw records. Supply
-/// a separate writable error buffer with at least one byte.
-unsafe fn poll_pipeline(
-    lookup: &Lookup,
-    pipeline: Pipeline,
-    state: State,
-    error: *mut c_char,
-    size: usize,
-) -> i32 {
+/// Keep the state, any selected pipeline and bindings live through the poll.
+/// Enter without locks and supply a writable error buffer of at least one byte.
+pub(crate) unsafe fn poll_pipeline(state: State, error: *mut c_char, size: usize) -> i32 {
+    // SAFETY: Every draw supplies the pipeline field, which may be null.
+    let pipeline = unsafe { (*state.cast::<DrawRecord>()).pipeline.cast_mut() };
     use schedule::PollStep::*;
     // SAFETY: The native entry always requires a writable first byte.
     unsafe { error.write(0) };
@@ -997,8 +974,9 @@ unsafe fn poll_pipeline(
         };
         return -1;
     }
+    let jobs = lifetime::creation().lifetime.jobs;
     let context = Context {
-        lookup,
+        jobs,
         pipeline,
         error,
         size,
@@ -1009,7 +987,6 @@ unsafe fn poll_pipeline(
         unsafe { context.translation_error() };
     }
     context.unlock();
-    let jobs = lookup.jobs;
     let mut output = MaybeUninit::uninit();
     let key = &raw mut output;
     schedule::draw_ready(

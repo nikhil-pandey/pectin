@@ -308,8 +308,9 @@ the complete native AIR records, including padding, followed by the vertex and f
 Rust inserts each variant under the pipeline mutex. Its key and serial stay fixed while the compiling
 thread fills its [V3D program storage](../graphics-v3d/src/shader/ffi.rs). The same mutex guards the runner
 identity, completion and any diagnostic. Only successful variants release initialized V3D programs.
-A poll rejects a missing pipeline before locking. It can inspect an existing key and enqueue a copy of a
-missing one. It has no wait or compile callbacks.
+A poll rejects a missing pipeline before locking. It reads the [draw bindings](src/pass_ffi/draw/state.rs)
+and translated AIR metadata directly, checks existing keys, and can enqueue a copy of a missing key.
+The poll uses only the scheduling operations and never waits for compilation.
 A draw checks for an already compiled fragment specialization before requesting the general key. A draw or
 prediction can claim queued work under the pipeline lock. The owner releases the lock before compiling and
 keeps a private native job alive until both the coordinate and vertex workers have joined, including when

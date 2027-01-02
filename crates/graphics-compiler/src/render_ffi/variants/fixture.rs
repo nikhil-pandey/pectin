@@ -30,7 +30,7 @@ pub(crate) unsafe fn program(entry: Entry) -> pectin_graphics_v3d::compiler::Fra
 pub(crate) unsafe fn variant(pipeline: Pipeline, key: &VariantKey, error: &mut [u8]) -> Entry {
     let mut job = MaybeUninit::<Frame<1776>>::uninit();
     Context {
-        lookup: ops().lenders.lookup,
+        jobs: lifetime::creation().lifetime.jobs,
         pipeline,
         error: error.as_mut_ptr().cast(),
         size: error.len(),

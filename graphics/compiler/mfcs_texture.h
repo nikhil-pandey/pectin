@@ -31,19 +31,6 @@ struct pectin_sampler_state {
    uint8_t min_linear, mag_linear, wrap_s, wrap_t, border, mip_filter, max_aniso, swizzle[4];
 };
 
-struct pectin_key_stage {
-   uint32_t tex_mask, smp_mask, inline_count;
-   const uint8_t *dimensions;
-   const uint64_t *inline_bits;
-   const struct mfcs_texture *textures;
-   const struct mfcs_sampler *samplers;
-};
-_Static_assert(sizeof(struct pectin_key_stage) == 48 && _Alignof(struct pectin_key_stage) == 8 &&
-               offsetof(struct pectin_key_stage, tex_mask) == 0 && offsetof(struct pectin_key_stage, smp_mask) == 4 &&
-               offsetof(struct pectin_key_stage, inline_count) == 8 && offsetof(struct pectin_key_stage, dimensions) == 16 &&
-               offsetof(struct pectin_key_stage, inline_bits) == 24 && offsetof(struct pectin_key_stage, textures) == 32 &&
-               offsetof(struct pectin_key_stage, samplers) == 40, "render variant stage");
-
 _Static_assert(MFCS_MAX_TEXTURES == 16 && MFCS_MAX_SAMPLERS == 16, "fragment binding slots");
 _Static_assert(sizeof(struct fmt_desc) == 32 && _Alignof(struct fmt_desc) == 4 &&
                offsetof(struct fmt_desc, mtl) == 0 && offsetof(struct fmt_desc, id) == 4 &&

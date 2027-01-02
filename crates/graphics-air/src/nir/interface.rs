@@ -75,6 +75,18 @@ impl Info {
         }
     }
 
+    pub fn writes_layer(&self) -> bool {
+        self.writes_layer
+    }
+
+    pub fn writes_point_size(&self) -> bool {
+        self.writes_point_size
+    }
+
+    pub fn reads_point_coord(&self) -> bool {
+        self.reads_point_coord
+    }
+
     pub fn vertex_input_mask(&self) -> u32 {
         self.vertex_input_mask
     }

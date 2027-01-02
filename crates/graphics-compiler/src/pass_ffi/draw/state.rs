@@ -15,17 +15,17 @@ pub(crate) mod config;
 pub(crate) mod mfcs;
 
 #[repr(C)]
-pub(super) struct Stage {
-    pub(super) buffers: Buffers,
-    pub(super) textures: Textures,
-    samplers: [MaybeUninit<Sampler>; SLOTS],
+pub(crate) struct Stage {
+    pub(crate) buffers: Buffers,
+    pub(crate) textures: Textures,
+    pub(crate) samplers: [MaybeUninit<Sampler>; SLOTS],
 }
 
 #[repr(C)]
-pub(super) struct State {
-    pipeline: *const c_void,
-    pub(super) vs: Stage,
-    pub(super) fs: Stage,
+pub(crate) struct State {
+    pub(crate) pipeline: *const c_void,
+    pub(crate) vs: Stage,
+    pub(crate) fs: Stage,
     viewport: [f64; 6],
     has_scissor: u8,
     scissor: [u32; 4],
@@ -43,14 +43,19 @@ pub(super) struct State {
     depth_slope: f32,
     clamp: [MaybeUninit<u8>; 8],
     depth_bounds: u8,
-    config: [MaybeUninit<u8>; 83],
-    pub(super) used: *const super::Buffer,
-    pub(super) used_count: u32,
+    depth_bounds_min: MaybeUninit<f32>,
+    depth_bounds_max: MaybeUninit<f32>,
+    pub(crate) raster_fragment_mask: u32,
+    pub(crate) fs_config_size: u8,
+    pub(crate) fs_config: [MaybeUninit<u8>; 64],
+    pub(crate) fs_values: u8,
+    pub(crate) used: *const super::Buffer,
+    pub(crate) used_count: u32,
     visibility: u32,
     fill_mode: u8,
     provoking_last: u8,
     other: [MaybeUninit<u8>; 11],
-    stencil_step: u8,
+    pub(crate) stencil_step: u8,
 }
 
 #[repr(C)]
@@ -209,6 +214,7 @@ pub(super) struct Inputs {
 const _: () = {
     assert!(size_of::<Stage>() == 4752 && align_of::<Stage>() == 8);
     assert!(offset_of!(Stage, buffers) == 0 && offset_of!(Stage, textures) == 1488);
+    assert!(offset_of!(Stage, samplers) == 4432 && offset_of!(State, pipeline) == 0);
     assert!(size_of::<State>() == 9760 && align_of::<State>() == 8);
     assert!(offset_of!(State, vs) == 8 && offset_of!(State, fs) == 4760);
     assert!(offset_of!(State, viewport) == 9512 && offset_of!(State, has_scissor) == 9560);
@@ -220,6 +226,14 @@ const _: () = {
         offset_of!(State, stencil_ref_front) == 9600 && offset_of!(State, stencil_ref_back) == 9604
     );
     assert!(offset_of!(State, depth_bias) == 9628 && offset_of!(State, depth_slope) == 9632);
+    assert!(
+        offset_of!(State, depth_bounds_min) == 9648 && offset_of!(State, depth_bounds_max) == 9652
+    );
+    assert!(
+        offset_of!(State, raster_fragment_mask) == 9656
+            && offset_of!(State, fs_config_size) == 9660
+    );
+    assert!(offset_of!(State, fs_config) == 9661 && offset_of!(State, fs_values) == 9725);
     assert!(offset_of!(State, used) == 9728 && offset_of!(State, used_count) == 9736);
     assert!(offset_of!(State, depth_bounds) == 9644 && offset_of!(State, visibility) == 9740);
     assert!(offset_of!(State, fill_mode) == 9744 && offset_of!(State, provoking_last) == 9745);

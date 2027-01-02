@@ -4,16 +4,9 @@
 use super::State;
 use crate::pass_ffi::Buffer;
 use core::ffi::c_void;
-use core::mem::offset_of;
 use core::ptr;
 
 pub(crate) struct ConfigState(State);
-
-// The production view leaves these draw fields opaque. compiler_abi.c
-// verifies all three absolute offsets against the actual Metal descriptor.
-const SIZE: usize = 9660 - offset_of!(State, config);
-const CONFIG: usize = 9661 - offset_of!(State, config);
-const VALUES: usize = 9725 - offset_of!(State, config);
 
 impl ConfigState {
     pub(crate) fn new(pipeline: *const c_void) -> Self {
@@ -29,14 +22,14 @@ impl ConfigState {
     }
 
     pub(crate) fn configure(&mut self, size: u8, bytes: [u8; 4]) {
-        self.0.config[SIZE].write(size);
+        self.0.fs_config_size = size;
         for (i, byte) in bytes.into_iter().enumerate() {
-            self.0.config[CONFIG + i].write(byte);
+            self.0.fs_config[i].write(byte);
         }
     }
 
     pub(crate) fn values(&mut self, enabled: bool) {
-        self.0.config[VALUES].write(enabled.into());
+        self.0.fs_values = enabled.into();
     }
 
     pub(crate) fn bind(&mut self, data: *const c_void, size: u32, inline: bool) {

@@ -41,7 +41,7 @@ impl Configuration {
     /// reading fields, predicting a key or preparing a fragment.
     pub(crate) unsafe fn retained(pipeline: Pipeline) -> Self {
         Self(Context {
-            lookup: ops().lenders.lookup,
+            jobs: super::lifetime::creation().lifetime.jobs,
             pipeline,
             error: ptr::null_mut(),
             size: 0,
@@ -64,7 +64,7 @@ impl Configuration {
 
     pub(crate) fn predicted_key(&self) -> Option<VariantKey> {
         let mut key = MaybeUninit::uninit();
-        if !self.0.predict(ops(), &mut key) {
+        if !self.0.predict(&mut key) {
             return None;
         }
         // SAFETY: Prediction initialized every byte of this key.
@@ -76,8 +76,7 @@ impl Configuration {
         // owns the complete configuration array, including the unused tail.
         unsafe {
             let mut key = core::mem::zeroed();
-            let config = (self.0.lookup.config)(state.raw());
-            config_key(&mut key, config.size, &*config.bytes, config.stencil);
+            config_key(&mut key, state.raw());
             key
         }
     }
@@ -87,7 +86,7 @@ impl Configuration {
         // SAFETY: The lock pins the number of selected versions. The
         // translated stage owns its constant field count and the counter.
         let counts = unsafe {
-            let inputs = (ops().values)(self.0.pipeline, state.raw());
+            let inputs = super::super::Values::read(self.0.pipeline, state.raw());
             (inputs.count, *inputs.versions)
         };
         self.0.unlock();
@@ -100,7 +99,7 @@ impl Configuration {
         // SAFETY: The field table is published and the caller retains the
         // initialized prefix of each selected buffer until return.
         unsafe {
-            let inputs = (ops().values)(self.0.pipeline, state.raw());
+            let inputs = super::super::Values::read(self.0.pipeline, state.raw());
             values_key(key, &*inputs.fields, inputs.count, &*inputs.buffers)
         }
     }
@@ -109,7 +108,7 @@ impl Configuration {
     /// Borrow initialized bindings and their selected bytes through the
     /// synchronous lookup. The asynchronous job gets an owned key.
     pub(crate) unsafe fn select(&self, state: &ConfigState, general: &VariantKey) -> Entry {
-        self.0.values(ops(), state.raw(), general)
+        self.0.values(state.raw(), general)
     }
 
     pub(crate) fn variants(&self) -> (usize, bool) {

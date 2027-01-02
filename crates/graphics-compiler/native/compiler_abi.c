@@ -1513,81 +1513,7 @@ static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .jobs = &rp_pipeline_jobs, .registry_lock = &g_rp_share_lock, .registry = &g_rp_share,
 };
 
-static struct pectin_shader_io
-rp_shader_io(const struct mfrp_pipeline *p)
-{
-   return (struct pectin_shader_io){
-      .writes_layer = p->vs.info.writes_layer,
-      .writes_point_size = p->vs.info.writes_point_size,
-      .reads_point_coord = p->fs.info.reads_point_coord,
-   };
-}
-
-static struct pectin_key_stage
-rp_key_stage(const struct rp_stage *stage, const struct mfrp_stage_bindings *bindings)
-{
-   return (struct pectin_key_stage){
-      .tex_mask = stage->tex_mask, .smp_mask = stage->smp_mask, .inline_count = stage->info.inline_sampler_count,
-      .dimensions = stage->info.texture_dim, .inline_bits = stage->info.inline_sampler_bits,
-      .textures = bindings->textures, .samplers = bindings->samplers,
-   };
-}
-
-static struct pectin_variant_shader
-rp_variant_shader(const struct mfrp_pipeline *p)
-{
-   return (struct pectin_variant_shader){
-      .io = rp_shader_io(p), .topology = p->topology_class, .vertex_only = p->vertex_only,
-      .vs_tex = p->vs.tex_mask, .vs_smp = p->vs.smp_mask, .fs_tex = p->fs.tex_mask, .fs_smp = p->fs.smp_mask,
-      .tmu_tex = p->fs.tmu_tex_mask, .tmu_smp = p->fs.tmu_smp_mask, .texture_samplers = p->fs.tmu_tex_smp,
-      .name = p->name,
-   };
-}
-
-static struct mfcs_texture *
-rp_prediction_bindings(void **storage)
-{
-   struct mfrp_stage_bindings *stages = calloc(2, sizeof(*stages));
-   *storage = stages;
-   return stages ? stages[1].textures : NULL;
-}
-
-static uint32_t
-rp_variant_stages(const struct mfrp_pipeline *p, const struct mfrp_draw_state *st, void *storage,
-                  struct pectin_key_stage *out)
-{
-   const struct mfrp_stage_bindings *stages = storage;
-   out[0] = rp_key_stage(&p->vs, st ? &st->vs : &stages[0]);
-   out[1] = rp_key_stage(&p->fs, st ? &st->fs : &stages[1]);
-   return st ? st->raster_fragment_mask : 0;
-}
-
-static struct pectin_variant_config
-rp_variant_config(const struct mfrp_draw_state *st)
-{
-   return (struct pectin_variant_config){
-      .bytes = st->fs_config, .size = st->fs_config_size, .stencil = st->stencil_step,
-   };
-}
-
-static struct pectin_variant_values
-rp_variant_values(struct mfrp_pipeline *p, const struct mfrp_draw_state *st)
-{
-   return (struct pectin_variant_values){
-      .fields = p->field, .buffers = st->fs.buffers, .count = p->nfields, .enabled = st->fs_values,
-      .wanted = p->wanted, .versions = &p->nvalue_variants,
-   };
-}
-
-/* Polling can inspect the published list and enqueue a copy of a missing
- * key. It has no access to the compiler, wait or translation callbacks. */
-static const struct pectin_variant_lookup rp_variant_lookup = {
-   .jobs = &rp_pipeline_jobs, .shader = rp_variant_shader, .stages = rp_variant_stages,
-   .half_to_float = _mesa_half_to_float, .config = rp_variant_config,
-};
-
 #ifdef PECTIN_COMPILER_COMPARISON
-const struct pectin_variant_lookup *const pectin_mfcs_lookup = &rp_variant_lookup;
 #ifdef __APPLE__
 _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_info_data_t) == 372 &&
                _Alignof(task_vm_info_data_t) == 4 && offsetof(task_vm_info_data_t, phys_footprint) == 144 &&
@@ -1596,29 +1522,15 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 
 static const struct pectin_lender_ops rp_lenders = {
-   .lookup = &rp_variant_lookup,
    .predict = rp_predict_vertex, .target = rp_fragment_target, .now = rp_now_us,
 };
 
 static const struct pectin_variant_ops rp_variant_ops = {
-   .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
-   .values = rp_variant_values,
+   .lenders = &rp_lenders,
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
    .wait = rp_wait_locked, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
-
-/* Whether the variant a draw with 'st' needs is compiled (1), still being or
- * waiting to be compiled (0: its compile is queued now if nobody started it),
- * or failed to compile (-1, the reason in err). A caller that must not wait
- * (WindowServer's frame) asks before mfrp_draw, which would compile it on the
- * spot or wait for it. With no compile thread a queued variant is compiled
- * at its draw: 1. */
-int
-mfrp_draw_ready(const struct mfrp_draw_state *st, char *err, size_t err_size)
-{
-   return pectin_pipeline_ready(&rp_variant_lookup, st->pipeline, st, err, err_size);
-}
 
 /* ---- passes ---------------------------------------------------------------- */
 
@@ -1909,9 +1821,6 @@ _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
 _Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
 #ifdef PECTIN_CONFIG_TEST
 _Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
-_Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
-               offsetof(struct mfrp_draw_state, fs_config) == 9661 &&
-               offsetof(struct mfrp_draw_state, fs_values) == 9725, "draw configuration");
 _Static_assert(THREAD_EXTENDED_INFO == 5 && THREAD_EXTENDED_INFO_COUNT == 28 &&
                sizeof(thread_extended_info_data_t) == 112 &&
                offsetof(thread_extended_info_data_t, pth_curpri) == 36, "compiler priority");
