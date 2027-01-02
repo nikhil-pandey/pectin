@@ -1,18 +1,12 @@
 //! The test and compiler devices share one backend but allocate separately.
 use super::{Ptr, Run};
-use core::ffi::{CStr, c_char, c_int, c_void};
+use crate::compiler_ffi::startup::{initialize_backend, set_cache_directory};
+use core::ffi::CStr;
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Buffer as Bo;
 use pectin_graphics_v3d::compiler::{
     create_buffer, destroy_buffer, initialize, mfcs, offline_backend,
 };
-
-// SAFETY: The native compiler retains the backend and copies any
-// supplied cache path.
-unsafe extern "C" {
-    fn mfcs_init_backend(ops: *const c_void, backend: Ptr) -> c_int;
-    fn mfcs_set_shader_cache_dir(directory: *const c_char) -> c_int;
-}
 
 impl Run {
     pub(super) fn open(hardware: bool, cache: Option<&CStr>) -> Option<Self> {
@@ -30,13 +24,15 @@ impl Run {
         let device = mfcs::device_storage();
         // SAFETY: Initialize the idle test device once before the compiler.
         // Both keep the matching table and backend until process exit.
-        if !unsafe { initialize(device, ops, backend) && mfcs_init_backend(ops, backend) != 0 } {
+        if !unsafe {
+            initialize(device, ops, backend) && initialize_backend(ops, backend).is_some()
+        } {
             println!("FAIL: device init");
             return None;
         }
         if let Some(dir) = cache
             // SAFETY: The argument remains terminated and live for the call.
-            && unsafe { mfcs_set_shader_cache_dir(dir.as_ptr()) } == 0
+            && !unsafe { set_cache_directory(dir) }
         {
             println!(
                 "FAIL: cannot use shader cache directory {}",

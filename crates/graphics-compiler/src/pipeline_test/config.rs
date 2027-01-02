@@ -6,19 +6,18 @@ mod priority;
 use super::{
     Descriptor, Fixture, diagnostic, mfrp_pipeline_create, mfrp_pipeline_destroy, nir, variant,
 };
+use crate::compiler_ffi::startup::set_cache_directory;
 use crate::pass_ffi::ConfigState;
 use crate::render_ffi::variants::fixture::Configuration;
-use core::ffi::{c_char, c_int, c_void};
+use core::ffi::{c_int, c_void};
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_v3d::compiler::{AirCache, write_cache_behind};
 
 type Ptr = *mut c_void;
 
-// SAFETY: The compiler borrows the terminated directory name synchronously.
-// unistd.h accepts an unsigned microsecond count for each call to usleep.
+// SAFETY: unistd.h accepts an unsigned microsecond count for each call to usleep.
 unsafe extern "C" {
-    fn mfcs_set_shader_cache_dir(dir: *const c_char) -> c_int;
     safe fn usleep(microseconds: u32) -> c_int;
 }
 
@@ -202,7 +201,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
     write_cache_behind();
     for round in 0..3 {
         // SAFETY: The directory is a static NUL-terminated relative path.
-        if round == 1 && unsafe { mfcs_set_shader_cache_dir(c"config-cache".as_ptr()) } == 0 {
+        if round == 1 && !unsafe { set_cache_directory(c"config-cache") } {
             eprintln!("no cache directory");
             return false;
         }

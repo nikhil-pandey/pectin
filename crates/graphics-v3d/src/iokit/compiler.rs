@@ -14,6 +14,12 @@ use core::mem::offset_of;
 #[cfg(all(feature = "compiler-test", feature = "hosted"))]
 pub mod mip;
 
+/// The compiler identifies its active IOKit client by table address, including
+/// when a fixture supplies an independently opened user client.
+pub fn iokit_operations() -> *const c_void {
+    core::ptr::from_ref(ffi::IOKIT.table).cast()
+}
+
 #[repr(C)]
 pub struct RenderQueue {
     device: *mut Device,

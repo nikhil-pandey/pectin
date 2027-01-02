@@ -35,6 +35,7 @@ COMPILER_SRCS = [
     "src/compiler_ffi/cache.rs",
     "src/compiler_ffi/creation.rs",
     "src/compiler_ffi/metadata.rs",
+    "src/compiler_ffi/startup.rs",
     "src/compiler_ffi/tile.rs",
     "src/lib.rs",
     "src/nir_ffi.rs",

@@ -22,7 +22,7 @@ mod shared;
 mod split;
 mod targets;
 
-use crate::compiler_ffi::Bindings;
+use crate::compiler_ffi::{Bindings, startup::initialize_backend};
 use crate::pass::creation::Descriptor as Pass;
 use crate::render_ffi::Descriptor;
 #[cfg(feature = "comparison")]
@@ -35,13 +35,6 @@ use std::fs::File;
 use std::io::Read;
 
 type Dimensions = [u32; 3];
-
-// SAFETY: mfcs.h supplies the synchronous backend entry. The private device
-// has static storage in compiler_abi.c and only this process uses it.
-unsafe extern "C" {
-    fn mfcs_init_backend(ops: *const c_void, backend: *mut c_void) -> c_int;
-    fn pectin_fixture_device() -> *mut c_void;
-}
 
 // SAFETY: Mutex references come from live native pass and pipeline storage.
 #[cfg(feature = "comparison")]
@@ -105,11 +98,7 @@ impl Fixture {
     fn initialize((ops, backend): (*const c_void, *mut c_void)) -> Option<Self> {
         // SAFETY: Each binary initializes the native globals once. The
         // supplied backend and matching table have process lifetime.
-        if unsafe { mfcs_init_backend(ops, backend) } == 0 {
-            return None;
-        }
-        // SAFETY: Only the initialized device is used below.
-        let device = NonNull::new(unsafe { pectin_fixture_device() })?;
+        let device = unsafe { initialize_backend(ops, backend) }?;
         Some(Self {
             #[cfg(feature = "comparison")]
             backend,

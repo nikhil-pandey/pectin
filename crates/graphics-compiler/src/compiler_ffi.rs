@@ -16,6 +16,7 @@ mod metadata;
 pub(crate) use metadata::Argument;
 #[cfg(native_mfcs_test)]
 pub(crate) use metadata::Pipeline;
+pub(crate) mod startup;
 mod tile;
 #[cfg(native_variant_test)]
 mod variant_test;
@@ -25,6 +26,7 @@ use crate::pass_ffi::pending::{self, Pending};
 use crate::shadow_ffi::Output;
 use core::cell::Cell;
 use core::ffi::{CStr, c_char, c_int, c_void};
+use pectin_graphics_v3d::compiler::{now_ns, record_compute};
 
 // SAFETY: stdlib.h and stdio.h. All variadic arguments follow C promotion.
 unsafe extern "C" {
@@ -70,7 +72,7 @@ unsafe fn submit_slice(launch: &Selected, slice: Slice) -> Option<u64> {
 
 use crate::compiler::Usage;
 
-use crate::compiler::pipeline::Properties;
+use crate::compiler::pipeline::{self, Properties};
 
 const _: () = {
     use core::mem::offset_of;
@@ -526,141 +528,4 @@ impl Locked {
         }
         .run(self.pending, self.queued, driver)
     }
-}
-
-use crate::compiler::pipeline;
-use pectin_graphics_v3d::compiler::{now_ns, record_compute};
-
-#[repr(C)]
-struct Backend {
-    ops: *const c_void,
-    backend: *mut c_void,
-    device: *mut c_void,
-    scratch: *mut *mut pectin_graphics_layout::transfer::Buffer,
-    connection: u32,
-    supplied: bool,
-    initialized: *mut bool,
-    ready: *mut bool,
-    stream: *mut *mut c_void,
-    client: *mut *mut c_void,
-    iokit: *const c_void,
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Backend>() == 80 && align_of::<Backend>() == 8);
-    assert!(offset_of!(Backend, ops) == 0 && offset_of!(Backend, backend) == 8);
-    assert!(offset_of!(Backend, device) == 16 && offset_of!(Backend, scratch) == 24);
-    assert!(offset_of!(Backend, connection) == 32 && offset_of!(Backend, supplied) == 36);
-    assert!(offset_of!(Backend, initialized) == 40 && offset_of!(Backend, ready) == 48);
-    assert!(offset_of!(Backend, stream) == 56 && offset_of!(Backend, client) == 64);
-    assert!(offset_of!(Backend, iokit) == 72);
-};
-
-/// # Safety
-/// Hold the compiler lock over the device, pending queue, status flags and
-/// slots for the scratch BO, diagnostic stream and active IOKit client.
-/// The IOKit operations table identifies a matching native client.
-/// Supply either a matching backend and immutable operations table or exclusive
-/// IOKit client storage with a borrowed connection. Keep the backend, connection
-/// and any log live while the device uses them. Callbacks must return normally
-/// without retaining the setup record or reentering the compiler.
-// SAFETY: Sole implementation of pectin_cs_initialize in mfcs_dispatch.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_initialize(
-    setup: &Backend,
-    log: unsafe extern "C" fn(*const c_char, ...),
-    queue: &pending::Ops,
-) -> bool {
-    use pectin_graphics_v3d::compiler as v3d;
-    // SAFETY: Both flags have static storage and are protected by the lock.
-    let (initialized, ready) = unsafe { (*setup.initialized, *setup.ready) };
-    compiler::initialize(
-        setup.supplied,
-        initialized,
-        ready,
-        || {
-            // SAFETY: The old device remains live through the drain and all
-            // shadow releases. No new work can enter under the compiler lock.
-            let pending = unsafe { Pending::locked(queue) };
-            pending.drain();
-            pending.cache().clear();
-        },
-        || {
-            // SAFETY: The lock protects the slots throughout setup. Consume
-            // getenv's C string immediately and keep a successful stream open.
-            // The caller owns any explicitly supplied connection.
-            let ok = unsafe {
-                *setup.initialized = true;
-                if (*setup.stream).is_null() {
-                    let path = getenv(c"MFCS_LOG".as_ptr());
-                    if !path.is_null() {
-                        *setup.stream = fopen(path, c"a".as_ptr());
-                    }
-                }
-                *setup.client = if setup.ops == setup.iokit {
-                    setup.backend
-                } else {
-                    core::ptr::null_mut()
-                };
-                if setup.supplied {
-                    v3d::initialize(setup.device, setup.ops, setup.backend)
-                } else {
-                    v3d::initialize_iokit(
-                        setup.device,
-                        setup.backend,
-                        setup.connection,
-                        *setup.stream,
-                    )
-                }
-            };
-            if !ok {
-                return false;
-            }
-            // SAFETY: The new device owns this mapped BO. Preserve its slot
-            // even if mapping failed, as in finish_init_locked.
-            unsafe {
-                let bo = v3d::create_buffer(
-                    setup.device,
-                    compiler::SCRATCH_BYTES,
-                    c"mfcs_scratch",
-                    true,
-                )
-                .cast::<pectin_graphics_layout::transfer::Buffer>();
-                *setup.scratch = bo;
-                if bo.is_null() || (*bo).map.is_null() {
-                    log(c"mfcs: scratch BO allocation failed".as_ptr());
-                    return false;
-                }
-            }
-            true
-        },
-        |ok| {
-            // SAFETY: The compiler lock still protects the status slot. The
-            // logger consumes an unsigned connection and a terminated string.
-            unsafe {
-                *setup.ready = ok;
-                if !setup.supplied {
-                    let status = if ok { c"ready" } else { c"failed" };
-                    log(
-                        c"mfcs: init conn 0x%x -> %s".as_ptr(),
-                        setup.connection,
-                        status.as_ptr(),
-                    );
-                }
-            }
-        },
-        || {
-            // SAFETY: The borrowed device is ready and retains its own copy
-            // of the directory. The logger consumes a static C string.
-            unsafe {
-                let status = if v3d::use_user_cache(setup.device) {
-                    c"enabled"
-                } else {
-                    c"unavailable"
-                };
-                log(c"mfcs: disk cache %s".as_ptr(), status.as_ptr());
-            }
-        },
-    )
 }

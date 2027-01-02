@@ -110,42 +110,10 @@ logf_(const char *fmt, ...)
    fflush(g_log);
 }
 
-int
-mfcs_set_shader_cache_dir(const char *dir)
-{
-   pthread_mutex_lock(&g_lock);
-   const int ok = g_ok && mf_device_set_shader_cache_dir(&g_dev, dir);
-   pthread_mutex_unlock(&g_lock);
-   return ok;
-}
-
-static int
-cs_initialize(struct pectin_cs_backend setup)
-{
-   pthread_mutex_lock(&g_lock);
-   setup.device = &g_dev;
-   setup.scratch = &g_scratch;
-   setup.initialized = &g_inited;
-   setup.ready = &g_ok;
-   setup.stream = &g_log;
-   setup.client = &g_kio_used;
-   setup.iokit = &mf_iokit_ops;
-   const bool ok = pectin_cs_initialize(&setup, logf_, &rp_pending_ops);
-   pthread_mutex_unlock(&g_lock);
-   return ok;
-}
-
-int
-mfcs_init(uint32_t conn)
-{
-   return cs_initialize((struct pectin_cs_backend){.ops = &mf_iokit_ops, .backend = &g_kio, .conn = conn});
-}
-
-int
-mfcs_init_backend(const struct mf_backend_ops *ops, void *backend)
-{
-   return cs_initialize((struct pectin_cs_backend){.ops = ops, .backend = backend, .supplied = true});
-}
+const struct pectin_cs_state pectin_cs_state = {
+   .lock = &g_lock, .device = &g_dev, .scratch = &g_scratch, .initialized = &g_inited, .ready = &g_ok,
+   .stream = &g_log, .client = &g_kio_used, .iokit = &g_kio, .pending = &rp_pending_ops, .log = logf_,
+};
 
 /* ---- pipelines and variants ------------------------------------------------ */
 
@@ -2786,7 +2754,7 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || \
+#if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_OPEN_PASSES_TEST) || \
     defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *

@@ -113,10 +113,6 @@ struct mf_device {
 
 bool mf_device_init(struct mf_device *dev, const struct mf_backend_ops *ops, void *backend);
 void mf_device_finish(struct mf_device *dev);
-/* Keep compiled QPU programs in a private directory (created if needed) and in
- * memory, so the same shader is compiled once rather than in every process.
- * Programs are only reused for the same input, compiler build and GPU. */
-bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
 
 struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);
 void mf_bo_destroy(struct mf_device *dev, struct mf_bo *bo);

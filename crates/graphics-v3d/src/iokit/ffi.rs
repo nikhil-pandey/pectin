@@ -295,10 +295,8 @@ unsafe fn query(ctx: *mut c_void, param: u32) -> Option<u64> {
     info.param(param)
 }
 
-// SAFETY: The immutable callback table matches mfv3d.h and is uniquely
-// exported as declared by mfv3d_iokit.h.
-#[unsafe(no_mangle)]
-static mf_iokit_ops: BackendOps = BackendOps {
+// This immutable table identifies the built-in IOKit backend.
+static IOKIT_OPS: BackendOps = BackendOps {
     bo_alloc: Some(bo_alloc),
     bo_alloc_ex: Some(bo_alloc_ex),
     bo_free: Some(bo_free),
@@ -313,13 +311,13 @@ static mf_iokit_ops: BackendOps = BackendOps {
 #[cfg(test)]
 pub(super) fn check_tfu_callback() {
     assert_eq!(
-        mf_iokit_ops.submit_tfu.unwrap() as *const (),
+        IOKIT_OPS.submit_tfu.unwrap() as *const (),
         submit_tfu as *const ()
     );
 }
 
 pub(crate) const IOKIT: Builtin = Builtin {
-    table: &mf_iokit_ops,
+    table: &IOKIT_OPS,
     allocate,
     release,
     param: query,

@@ -931,15 +931,6 @@ pub(crate) unsafe fn disassemble(dev: *mut Device, shader: &Shader, out: Ptr) {
 
 /// # Safety
 /// Lend a live device and a null or terminated directory string.
-// SAFETY: Unique mfv3d.h private-directory configuration.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_device_set_shader_cache_dir(dev: *mut Device, dir: *const c_char) -> bool {
-    // SAFETY: Forward the borrowed device and optional directory.
-    unsafe { set_cache_directory(dev, dir) }
-}
-
-/// # Safety
-/// Lend a live device and a null or terminated directory string.
 pub(crate) unsafe fn set_cache_directory(dev: *mut Device, dir: *const c_char) -> bool {
     // SAFETY: The device remains live and the directory is copied before return.
     unsafe {

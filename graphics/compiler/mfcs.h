@@ -24,7 +24,6 @@
 extern "C" {
 #endif
 
-struct mf_backend_ops;
 struct mf_air_constants;
 
 #define MFCS_MAX_BUFFERS 31   /* Metal [[buffer(n)]] */
@@ -125,11 +124,6 @@ struct mfcs_pipeline;
 
 /* Attach to the user client the Metal plug-in opened (BO handles are shared). */
 int mfcs_init(uint32_t conn);
-/* Tests: any libmfv3d backend. */
-int mfcs_init_backend(const struct mf_backend_ops *ops, void *backend);
-/* Keep compiled shaders in 'dir' (mfcs_init() uses the process's Darwin user
- * cache directory). Returns 0 if the directory cannot be used. */
-int mfcs_set_shader_cache_dir(const char *dir);
 /* Queue cache writes in the background for every device in this process.
  * Entries still queued when the process ends are lost. */
 void mfcs_write_cache_behind(void);

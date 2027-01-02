@@ -32,8 +32,6 @@ struct mf_iokit {
    uint32_t wait_timeout_us;   /* WAIT_SEQNO timeout for synchronous submits (default 2 s) */
 };
 
-extern const struct mf_backend_ops mf_iokit_ops;
-
 /* Use a user client someone else opened (e.g. the Metal stand-in's), so BO
  * handles are shared with it; close does not close the connection. */
 bool mf_iokit_attach(struct mf_iokit *k, uint32_t conn, FILE *log);

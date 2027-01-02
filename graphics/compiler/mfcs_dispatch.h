@@ -2,6 +2,7 @@
 #ifndef PECTIN_MFCS_DISPATCH_H
 #define PECTIN_MFCS_DISPATCH_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -21,32 +22,28 @@ struct nir_shader;
 struct pectin_pending_ops;
 struct pectin_access;
 
-/* The compiler lock protects the device and scratch slot throughout setup.
- * An explicit backend replaces the borrowed connection and retains its ops. */
-struct mf_backend_ops;
+/* The adapter owns this immutable table. Rust attaches the caller's user
+ * client or installs a fixture backend under the same compiler lock. */
 struct mf_bo;
 struct mf_iokit;
-struct pectin_cs_backend {
-   const struct mf_backend_ops *ops;
-   void *backend;
+struct pectin_cs_state {
+   pthread_mutex_t *lock;
    struct mf_device *device;
    struct mf_bo **scratch;
-   uint32_t conn;
-   bool supplied;
    bool *initialized, *ready;
    FILE **stream;
-   struct mf_iokit **client;
-   const struct mf_backend_ops *iokit;
+   struct mf_iokit **client, *iokit;
+   const struct pectin_pending_ops *pending;
+   void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_cs_backend) == 80 && _Alignof(struct pectin_cs_backend) == 8 &&
-               offsetof(struct pectin_cs_backend, ops) == 0 && offsetof(struct pectin_cs_backend, backend) == 8 &&
-               offsetof(struct pectin_cs_backend, device) == 16 && offsetof(struct pectin_cs_backend, scratch) == 24 &&
-               offsetof(struct pectin_cs_backend, conn) == 32 && offsetof(struct pectin_cs_backend, supplied) == 36 &&
-               offsetof(struct pectin_cs_backend, initialized) == 40 && offsetof(struct pectin_cs_backend, ready) == 48 &&
-               offsetof(struct pectin_cs_backend, stream) == 56 && offsetof(struct pectin_cs_backend, client) == 64 &&
-               offsetof(struct pectin_cs_backend, iokit) == 72, "pectin_cs_backend");
-bool pectin_cs_initialize(const struct pectin_cs_backend *, void (*log)(const char *, ...),
-                          const struct pectin_pending_ops *);
+_Static_assert(sizeof(struct pectin_cs_state) == 80 && _Alignof(struct pectin_cs_state) == 8 &&
+               offsetof(struct pectin_cs_state, lock) == 0 && offsetof(struct pectin_cs_state, device) == 8 &&
+               offsetof(struct pectin_cs_state, scratch) == 16 && offsetof(struct pectin_cs_state, initialized) == 24 &&
+               offsetof(struct pectin_cs_state, ready) == 32 && offsetof(struct pectin_cs_state, stream) == 40 &&
+               offsetof(struct pectin_cs_state, client) == 48 && offsetof(struct pectin_cs_state, iokit) == 56 &&
+               offsetof(struct pectin_cs_state, pending) == 64 && offsetof(struct pectin_cs_state, log) == 72,
+               "compiler_ffi/startup.rs");
+extern const struct pectin_cs_state pectin_cs_state;
 
 struct pectin_cs_usage {
    uint32_t buf_used_mask, buf_write_mask;

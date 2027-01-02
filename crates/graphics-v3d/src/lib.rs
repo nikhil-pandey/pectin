@@ -33,7 +33,7 @@ pub mod compiler {
     //! Rust interfaces for the Metal render compiler.
     pub use crate::compositor::{
         cover_job, create_buffer, destroy_buffer, destroy_job, has_room, initialize,
-        initialize_iokit, use_user_cache,
+        initialize_iokit, set_cache_directory, use_user_cache,
     };
     pub use crate::compute_ffi::{Dispatch as ComputeDispatch, run_slice};
     pub use crate::device_ffi::record_compute;
@@ -42,9 +42,9 @@ pub mod compiler {
         record_setup, record_shadow_hit, record_shadow_miss, record_shadow_tfu, record_sync,
         tracing,
     };
-    pub use crate::iokit::compiler::RenderQueue;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::iokit::compiler::mip;
+    pub use crate::iokit::compiler::{RenderQueue, iokit_operations};
     #[cfg(native_shared_jobs)]
     pub use crate::iokit::shared;
     pub use crate::job::draw::VertexBuffer;

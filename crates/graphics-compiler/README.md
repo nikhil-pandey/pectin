@@ -19,8 +19,9 @@ The [configuration fixture](src/pipeline_test/config.rs) forces deferred transla
 and observes priority changes on a real detached Darwin utility thread. The compiler adapter checks the
 Mach thread info layout and the sizes of the stack frames borrowed by the native Mesa callbacks.
 
-[Device initialization](src/compiler_ffi.rs) drains old jobs and clears shadows before replacing an explicit
-backend. A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
+[Device initialization](src/compiler_ffi/startup.rs) drains old jobs and clears shadows before replacing an explicit
+backend. The compiler fixtures install a backend and configure a private shader cache directly in Rust.
+A borrowed IOKit connection caches the first setup result. Under the compiler lock, Rust opens the
 optional append log, identifies the IOKit client by its native operations table and publishes the scratch buffer
 before reporting readiness. Only a successful borrowed connection setup enables the user cache.
 
