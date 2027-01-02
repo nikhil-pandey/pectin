@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Driver and decoder workloads](rust-migration.md#driver-and-decoder-workloads).**
+At `64ee9148` the new power workloads called `pectin_dvfs_format` and `pectin_pmic_sample` via their C ABI.
+At `d70ea55f` the [residency check](../crates/driver-power/src/dvfs_ffi.rs) calls the table formatter
+and the [rail check](../crates/driver-power/src/pmic_ffi.rs) shares a private Rust operation with the
+native entry. The six Linux ARM64, Darwin ARM64 and Darwin Intel scans then covered 127 units in 55 packages
+each, finding no direct calls through C exports or named functions passed to the checked indirect calls.
+Dynamic registration and live callback dispatch remain open.
+
+The [software](../crates/hevc-videotoolbox/src/software_test.rs) and [kernel](../crates/hevc-videotoolbox/src/kernel_test.rs)
+workloads removed 20 comparison exports. SAND no longer needs the standalone `sand_convert` archive.
+The decoder’s ten comparison exports left with its archive at `e74cdd40`. The production provider still
+uses framework callbacks. The compositor dropped the three stream comparison exports and the damage
+workload’s `pectin_damage_region`. The native lock adapter remains.
+
 **January 2, 2027 · Linux ARM64 through `93653ac9`.** Each of the six default and all-feature
 [LLVM scans](#checking-direct-calls-in-llvm-ir) covered 125 units from 55 packages. Linux ARM64, Darwin
 ARM64 and Darwin Intel yielded no direct Rust calls through C exports and no named Rust function passed
@@ -17,6 +31,13 @@ and IOKit replies. The remaining provider comparison supplies its own engine sym
 [production imports](../crates/hevc-videotoolbox/src/platform.rs) remain native.
 
 ### Driver and firmware interfaces
+
+At `520eb57e` all 26 hosted and 26 freestanding archives agree on 499 names. Both synthetic links select
+452 names, including one data symbol, and contain 644 direct branches. Static inspection of the normal
+link found no route from the 47 detected callbacks back to a Rust export. Live dispatch is unverified.
+Moving [HDMI formats](../crates/driver-audio/src/format/tests.rs) removed `pectin_audio_fitting_rates`,
+`pectin_audio_packets_per_second` and `pectin_audio_fits_link`. The USB callbacks now pass scalar PCI
+fields to Rust, which owns the configuration storage. The public Apple hook signatures are unchanged.
 
 At `7dae6379` the 26 hosted archives and 26 freestanding archives each supply **502 names**.
 The volume workload calls [Rust](../crates/driver-audio/src/volume/tests.rs) directly. Only the native
@@ -255,7 +276,7 @@ Only ARM64 also registers the image callback with dyld. The two
 [AIR pointer routines](../crates/graphics-air/src/air2nir/pointer.rs) passed as function values
 use the Rust calling convention.
 
-The [engine](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c) and [software](../tests/hevc/software_parity.c) fixtures
+The [engine](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/hevc/engine_parity.c) and [software](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/hevc/software_parity.c) fixtures
 deliberately reenter the implementation from native callbacks. Keep those comparisons independent.
 
 On ARM64 the AIR, compiler and compositor adapters contained 108, 699 and 170 native definitions
@@ -1030,8 +1051,8 @@ the [copy interface](../crates/graphics-metal/native/copy.h)
 added three more. ARM64 and Intel each imported 46 Metal functions with and without diagnostics.
 
 At `4d2a62c`, the Metal device imported 66 operations including [blur](../crates/graphics-metal/native/blur.h).
-The [integral fixture](../tests/graphics/test_integral.c) uses the production table builder. The half
-check runs [in Rust](../crates/graphics-metal/src/integral/tests.rs) without a comparison export.
+The [integral fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_integral.c) uses the production table builder. The half
+check runs [in Rust](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/graphics-metal/src/integral/tests.rs) without a comparison export.
 At `9f76064`, [raster setup](../crates/graphics-metal/native/window.h) brought the count to 67.
 At `d543941`, [vertex inputs](../crates/graphics-metal/native/projection.h) replaced source lookup and
 geometry selection with one call. Geometry is available separately only to the comparison fixture.
@@ -1675,7 +1696,7 @@ Sanitizers covered native callers. Rust instrumentation remained open.
 | Consumer at `9c4c52b` | What the test actually needs |
 | --- | --- |
 | [CPU programs](../tests/cpu/BUILD.bazel) | [Ten hosted EL1 exports](../crates/kernel-el1/src/host.rs) cover three IRQ and load decisions, three flag and rounding helpers and four floating-point helpers. [Three hosted EL2 exports](../crates/kernel-el2/) cover power, wake and reporting. The CPU and Rosetta comparisons use these C entry points. The live images have separate entry paths. |
-| [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](../crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
+| [HEVC tests](../tests/hevc/BUILD.bazel) | The [decoder library](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/BUILD.bazel) excludes ten decoder exports and `pace_{seen,took,wants}`. The native tests use the static library and the separate `contexts` target exposes `pectin_test_contexts`. The direct [pacing case](../crates/hevc-bitstream/src/pace/tests.rs) omits the extra 4,096 pictures in the comparison. Keep that workload and the scripted provider and session targets accounted for. |
 | [V3D fixtures](../crates/graphics-v3d/BUILD.bazel) and [AIR fixtures](../crates/graphics-air/BUILD.bazel) | Trace `backend_test`, `iokit_test`, `reflect_test` and `bc_test` separately. The [queue](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c) reads `pectin_v3d_writer_count` only in the test build. Retain the private state check, NIR comparisons and the native stream ThreadSanitizer run. |
 | [Metal packaging](rust-retirement.md#metal) | At the baseline `slice_rust` called `pectin_test_metal_{page,segment,slice}` through a test-only archive. The production `prepare-slice` executable used safe Rust directly. Moving fixture assertions to Rust can retire all three exports independently of the Objective-C device interface. |
 | [Driver workloads](#hosted-helpers) | The [power cases](../crates/driver-power/src/tests.rs) exercise Rust directly. At `2425270` the [RTC formatter](../crates/driver-rtc/src/tests.rs) and [firmware simulation](../crates/driver-rtc/src/tests/firmware.rs) also use ordinary Rust calls. The native fixture checks the ABI. |

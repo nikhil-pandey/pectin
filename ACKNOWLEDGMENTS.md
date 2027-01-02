@@ -5,7 +5,7 @@ Special thanks to **Cam396** for showing how to adapt an Apple kernelcache for R
 The Rust ports retain that credit for the parts derived from Project Malum. Pectin's
 [EL1 controller](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/controller.c) and [exception shim](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/el1_shim.c)
 now live in [kernel-el1](crates/kernel-el1/src/), the [resident EL2 code](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/shim/el2.c) in
-[kernel-el2](crates/kernel-el2/src/) and the [Rosetta instruction hook](tools/rosetta/hook.c) in
+[kernel-el2](crates/kernel-el2/src/) and the [Rosetta instruction hook](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tools/rosetta/hook.c) in
 [rosetta-hook](crates/rosetta-hook/src/). These translations of the C sources at `735551f` retain the
 assembly entry points, interrupt and firmware interfaces, and floating-point emulation marks.
 

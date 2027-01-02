@@ -39,7 +39,7 @@ production flags and synthetic kernel bindings branches to the next controller o
 before calling `pectin_usb_prepare_handoff`. The
 [linked 26B131 driver](../../rust-migration.md#phase-15-usb-ethernet-and-bluetooth) retained that check.
 
-The [controller](../../../tests/drivers/usb_controller_test.cpp) and [bridge](../../../tests/drivers/usb_bridge_test.cpp)
+The [controller](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/usb_controller_test.cpp) and [bridge](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/usb_bridge_test.cpp)
 workloads passed for both implementations in optimized and native sanitizer builds. The controller workload
 checks all 256 lengths at probe time. Only the temporary mock exercised `bring_up` directly.
 

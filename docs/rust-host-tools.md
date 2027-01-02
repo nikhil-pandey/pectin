@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `520eb57e` the [selector](../crates/tools-installer/src/source_key.rs) contains 58 runtime trees,
+22 fixed entries and 154 exact exclusions. Every entry resolved in the committed tree. Retiring the
+comparison-only decoder crate removed one tree. Ten of the 11 remaining original C files are excluded
+explicitly. The GPU diagnostic is outside these roots. This is a static check of inputs only.
+
 At `93653ac9` all 22 fixed entries, 59 source roots and 150 exact exclusions resolve in the Git tree.
 Removed comparison inputs leave the list as their Rust workloads move into test-only files. The audit
 checked file selection statically. It did not generate a runtime or compare installed receipts.
@@ -457,7 +462,7 @@ At `2e7bbfa`, [`NON_RUNTIME_SOURCES`](../tools/prepare/prepare.py) excludes 84 n
 [GPU diagnostic module](../crates/graphics-v3d/src/diagnostic.rs) by exact path. Only the
 [standalone GPU tool](../crates/tools-gpu-test/README.md) links that diagnostic. The test sources include separate
 `tests.rs` modules, the [HDR](../crates/driver-display/src/scanout/tests/hdr.rs) and
-[RTC](../crates/driver-rtc/src/tests/firmware.rs) fixtures and the [CABAC comparison](../crates/hevc-decoder/src/contexts.rs).
+[RTC](../crates/driver-rtc/src/tests/firmware.rs) fixtures and the [CABAC comparison](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/src/contexts.rs).
 The [HDR implementation](../crates/driver-display/src/hdr.rs), files with inline tests, the shared
 [decoder](../crates/hevc-bitstream/src/emit.rs) and [table](../media/hevc/lib/cabac.h) remain covered.
 
@@ -551,7 +556,7 @@ At `d0e4610`, both Intel settings of the 26B131 key read 1,258 distinct files. B
 `air_entry_abi.c`, `compositor_abi.c`, `mfcs.c` and the polled NVMe implementation. Neither reads
 `air2nir.c`, `mfws.c` or `block_io.hpp`. The Metal freshness check follows the new compositor adapter.
 
-At `077932b`, the last production caller of [the block comparison header](../drivers/storage/block_io.hpp)
+At `077932b`, the last production caller of [the block comparison header](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/block_io.hpp)
 moved to Rust. The installer excludes that header and [the direct block cases](../crates/driver-block/src/block/tests.rs).
 Keep [the NVMe request adapter](../crates/driver-nvme/src/ffi/request.rs) and the shared block implementation
 in both source keys. Recheck the fingerprints on the next installer run.

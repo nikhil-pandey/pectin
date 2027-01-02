@@ -19,7 +19,7 @@ and repeated open and close. Confirm that failure leaves no partially published 
 
 ## Code and checks
 
-- [`software.c`](../../../media/hevc/src/software.c)
+- [`software.c`](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/media/hevc/src/software.c)
 - [`software_ffi.rs`](../../../crates/hevc-videotoolbox/src/software_ffi.rs)
 - [`framework.rs`](../../../crates/hevc-videotoolbox/src/framework.rs)
-- [`software_parity.c`](../../../tests/hevc/software_parity.c)
+- [`software_parity.c`](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/hevc/software_parity.c)

@@ -46,6 +46,26 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Driver ownership through 520eb57e
+
+- The seven [HDMI rate records](../crates/driver-audio/src/format.rs) matched the 42 integer fields in
+  Clang’s previous table. Compile-time checks cover the seven dividers and all four link clocks.
+  [Packet restoration](../crates/driver-audio/src/loan.rs) holds two nine-word arrays and metadata in
+  one 80-byte record. Whole-array copies introduced a freestanding `memcpy` using x18, so the Rust owner
+  copies changed words in a bounded loop. The driver initializes the output array before lending it to
+  Rust. Both diagnostic builds passed the reserved-register check.
+- The [control channel](../crates/platform-mailbox-channel/src/channel/simulation.rs) supplies simulated
+  PMIC replies to the [power tests](../crates/driver-power/src/tests.rs). The [LED discovery cases](../crates/driver-power/src/led/tests.rs)
+  and [HEVC identity cases](../crates/driver-hevc/src/identity/tests.rs) use local firmware outside Bazel.
+  Both startup-disk workloads link the Rust discovery operations. The SDHCI fixture now lends the full
+  [scripted card](../tests/drivers/sdhci_fixture.hpp) required by the existing inspector.
+- [Block and GPT](../crates/driver-block/) checks include callback spans, the independent checksum and
+  exact repair bytes. The native tests keep IOKit descriptor traversal and vtable coverage.
+- The [USB bridge](../crates/driver-usb/src/bridge.rs) owns both PCI configuration spaces and their
+  immutable write mask. A byte comparison matched 512 initial bytes, 256 mask bytes and the complete
+  Stage 1 USB object. The kernel-facing hooks kept their signatures. The [shared offsets](../drivers/usb/apple_usb_bridge.hpp)
+  and device mappings remain native. Hardware verification is pending.
+
 ## Driver branches after 8b9bac3b
 
 The [26B131 build](../kernel/interfaces/build.py) and the host workloads select no comparison configuration
@@ -335,13 +355,11 @@ The table already counts these functions.
   [included entry points](../drivers/display/hdmi_kms_entrypoints.inc) count with the driver.
 - **Audio.** [Rust stream setup](../crates/driver-audio/src/format.rs) validates the clock recovery parameters,
   rounds CTS and computes the MAI control, channel mask and map, packet and recovery words.
-  [The native caller](../drivers/audio/hdmi_audio_bcm2712.cpp) retains register programming, the original
-  [clock calculations](../drivers/display/hdmi_packets.hpp) for comparison and
-  [compile-time PCM rate checks](../drivers/audio/hdmi_audio_format.hpp). At `1157536`, the
+  [The native caller](../drivers/audio/hdmi_audio_bcm2712.cpp) retains register programming. At `1157536`, the
   [IOAudioFamily adapter](../drivers/audio/hdmi_audio_iokit.cpp) began checking stream identity before passing
   format and rate decisions, speaker counts and buffer bounds to Rust. Keep the device clock, register waits,
   DMA ownership and engine callbacks native. Run the
-  [formats](../tests/drivers/hdmi_formats_test.cpp) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
+  [formats](../crates/driver-audio/src/format/tests.rs) and [packet slot](../tests/drivers/hdmi_audio_slot_test.cpp)
   workloads, then check live rate changes and teardown. The formats fixture exercises speaker layouts through
   the production [rate parser](../crates/driver-audio/src/sink.rs) after retiring `pectin_audio_has_speakers`.
 
@@ -377,7 +395,7 @@ The table already counts these functions.
   Both passes use the same cursor. The native driver still supplies physical segments.
   Keep descriptor traversal and page-table publication native. [`phase`, `run` and
   `isolate`](../drivers/video/hevc_engine.cpp) synchronize hardware and interrupts. The
-  [identity test](../tests/drivers/hevc_identity_test.cpp) cannot establish live mapping and decode parity.
+  [identity test](../crates/driver-hevc/src/identity/tests.rs) cannot establish live mapping and decode parity.
   Check seek, failure and session teardown on the Pi.
 - **GPU.** [Rust address resolution](../crates/driver-gpu/src/memory.rs) checks the indexed buffer and byte
   range. [Submission](../crates/driver-gpu/src/submission.rs) validates command, transfer and compute endpoints
@@ -473,7 +491,7 @@ The table already counts these functions.
   exports for the 256 current-limit inputs and the CRC-32 vector. The
   [native card fixture](../tests/drivers/sdhci_host_test.cpp) checks the negotiated limit independently.
   Test media and repaired headers still use the
-  [original checksum](../drivers/storage/sdhci/card_layout.hpp) for comparison.
+  [original checksum](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/storage/sdhci/card_layout.hpp) for comparison.
   At `647777a`, [the partition code](../crates/driver-block/src/gpt/card.rs) took over the complete inspection,
   including backup eligibility, reconstruction, comparison with the recorded GPT-order UUID and read-back.
   The [controller adapter](../crates/driver-sdhci/native/card_layout.hpp) still copies the verified header

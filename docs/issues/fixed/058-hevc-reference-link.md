@@ -8,7 +8,7 @@
 
 On December 27, 2026, the default Bazel run on Apple silicon with macOS 27.3 (26C62) passed 85 checks.
 The linker rejected [engine_parity](../../../tests/hevc/BUILD.bazel) because both the C decoder's
-[emit.c](../../../media/hevc/lib/emit.c) and the [Rust commands archive](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/ffi.rs)
+[emit.c](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/media/hevc/lib/emit.c) and the [Rust commands archive](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/ffi.rs)
 defined `_hfe_registers`.
 
 The [test-only decoder reference](../../../media/hevc/lib/BUILD.bazel) now compiles the C definition as

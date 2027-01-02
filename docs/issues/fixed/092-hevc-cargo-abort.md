@@ -16,9 +16,9 @@ RUSTFLAGS=-Cpanic=abort cargo build --locked --offline --workspace --lib --relea
 ```
 
 The [VideoToolbox package](../../../crates/hevc-videotoolbox/Cargo.toml) enabled the `library` feature of
-both [commands](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/Cargo.toml) and [decoder](../../../crates/hevc-decoder/Cargo.toml).
+both [commands](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/Cargo.toml) and [decoder](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/Cargo.toml).
 In this configuration the embedded [commands](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/hevc-commands/src/lib.rs) and
-[decoder](../../../crates/hevc-decoder/src/lib.rs) relied on [VideoToolbox](../../../crates/hevc-videotoolbox/src/lib.rs)
+[decoder](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/src/lib.rs) relied on [VideoToolbox](../../../crates/hevc-videotoolbox/src/lib.rs)
 to supply the handler. Cargo also built both crates as standalone static libraries in the same workspace
 invocation. Those archives then lacked their own handler.
 

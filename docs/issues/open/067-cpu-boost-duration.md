@@ -25,7 +25,7 @@ cycles executed or energy consumed. In another minute with only endpoint reads, 
 
 ## What explains the delay
 
-The [original governor](../../../drivers/power/cpu_dvfs_governor.hpp) samples the busiest core every 100 ms.
+The [original governor](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/drivers/power/cpu_dvfs_governor.hpp) samples the busiest core every 100 ms.
 Above 50% load, a boost from a lower level to the ceiling applies a multiplier of 50 to the next interval.
 The [Rust port](../../../crates/driver-power/src/dvfs.rs) at `fd68bd3` retains the rule and
 [defaults](../../../crates/driver-power/native/dvfs_policy.hpp). The hardware recording predates that port.
@@ -46,5 +46,5 @@ parameters does not establish equivalent behavior under XNU.
 3. Compare time at each frequency, input latency, completion time, clock changes, temperature and board input
    energy for the same work. [VDD_CORE](../../cooling.md#power-readings) alone cannot measure total board energy.
    If shorter holds reduce time at 2,400 MHz without saving energy, investigate idle states and wakeups before
-   changing the default. Keep the [existing policy checks](../../../tests/drivers/cpu_dvfs_host_test.cpp) separate
+   changing the default. Keep the [existing policy checks](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) separate
    from the hardware comparison.

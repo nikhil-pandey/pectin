@@ -21,7 +21,7 @@ demonstrated on that boot.
 
 The [policy](../../../platform/bcm2712/clock_policy.hpp) enters the hot state at 82°C and clears it at
 or below 72°C. Its ARM cap only reduces requests above 2,400 MHz. The governor owns ARM clock changes
-while active. The [existing governor checks](../../../tests/drivers/cpu_dvfs_host_test.cpp) explicitly
+while active. The [existing governor checks](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) explicitly
 expect the stock ceiling to stay unchanged. The mailbox suite and both C++ and Rust governor suites passed
 on Apple silicon. These checks cover the policy arithmetic. They do not exercise watchdog write failures.
 [Raspberry Pi firmware](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#frequency-management-and-thermal-control)

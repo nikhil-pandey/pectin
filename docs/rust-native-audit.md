@@ -30,6 +30,30 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Decoder and graphics workloads through e74cdd40
+
+[HEVC bitstream](../crates/hevc-bitstream/) owns the context emitter, 1,536 scalar context comparisons
+and decoder state checks. The twelve scripted inputs retain all 214 bytes. CABAC still uses the shared
+HM table. The native headers keep ABI layout checks. The [provider](../tests/hevc/provider_reference.c)
+still compares the two remaining HEVC originals.
+
+[VideoToolbox](../crates/hevc-videotoolbox/) now owns the V3D client, software and guarded SAND workloads.
+Keep the [native software mock](../tests/hevc/software_framework.c) for process symbol lookup and real
+pthread callbacks. The macOS timing tool still needs the CoreVideo link. No timing or image comparison
+has run since the move.
+
+The [damage workload](../crates/graphics-compositor/src/damage_ffi/tests.rs) uses a private table and the
+production geometry. It does not check the device lock. The [command stream](../crates/graphics-compositor/src/stream_ffi/tests.rs)
+retains four recording threads and native lock and semaphore storage. The macOS graphics runner needs
+`nightly-2026-12-21` with `rust-src` to rebuild the standard library for sanitizer instrumentation.
+The Linux ARM64 TSan and ASan/UBSan links succeeded. The Darwin inspection links used Rust target
+sanitizer runtimes. Native Xcode sanitizer links remain unverified.
+
+[Integral image checks](../crates/graphics-metal/src/integral_ffi/tests.rs) and
+[stitching](../crates/graphics-air/src/stitch/ffi/tests.rs) now live beside their Rust implementations.
+The synthetic stitch workload keeps a native LLVM mock and independent expected metadata and reply records.
+The remaining NIR and reflection comparisons still need their independent outputs.
+
 ## Source removal after 8b9bac3b
 
 Through `93653ac9`, the [revised inventory](rust-migration.md#native-source-removal-and-direct-rust-workloads)
@@ -207,7 +231,7 @@ git ls-tree -r --name-only 78de17a | rg '\.S$'
    [GPU tool](../crates/tools-gpu-test/native/build.sh), [CPU tool](../crates/tools-cpu-translate/BUILD.bazel)
    and [EL1 link](../kernel/translation/el1.py). Include both Wi-Fi configurations from the
    [driver build](../kernel/interfaces/build.py) for the crate headers.
-2. Include [PVRTC](../tests/graphics/test_pvrtc.c), [DVFS](../tests/drivers/cpu_dvfs_host_test.cpp) with
+2. Include [PVRTC](../tests/graphics/test_pvrtc.c), [DVFS](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) with
    `PECTIN_RUST_POWER` and [hosted identity](../tests/drivers/keystore_identity_test.cpp) with the Rust adapter.
    Count only files in the first command. Give selected definitions precedence over comparisons.
 3. Walk libclang cursors for named function, function template, method, constructor and destructor definitions.
@@ -704,7 +728,7 @@ matched the original on 86,016 batches across all 24 slots. Each run destroyed t
 | [Grid](../graphics/v3d/grid.h) and [buffer metadata](../graphics/v3d/mfv3d.h) → `graphics-v3d` | 4 | [V3D](../crates/graphics-v3d/src/job/render.rs) calls `Grid::new` directly with budget 255. [Metal](../crates/graphics-metal/src/fixed_pass.rs) calls the same [layout code](../crates/graphics-layout/src/lib.rs) directly with 256. Only comparisons use `pectin_grid`. Preserve height-first ties and byte-sized dimensions in [draw tests](../tests/graphics/test_draw.c). Preserve `mf_bo_wrote` mapping zero bytes to one and the 64-bit mask limit in `mf_skip_pre_sync` and `mf_render_needs_wait`. Replay [wait checks](../tests/graphics/test_mfws.c). |
 | [mfws.c](../graphics/compositor/mfws.c) → [graphics-compositor](../crates/graphics-compositor/src/) | 100 | Initialization through `go_dead` (16), shader creation and waits (10), held targets through `flush_locked` (19), pooled surfaces and uploads (17), draws through `mfws_onepass_pair` (13), scanout and clears (15), submission and stats (10). Replay [failed submissions](../tests/graphics/test_compositor_failures.c) against `submission_failed`. Keep client reads in `hash_bytes` native where texels can be unwritten. |
 | Headers included by `mfws.c` in its directory | 56 | [Color builders](../graphics/compositor/color_nir.h) (17) expose inline Mesa operations. Review `pipeline_settings`, `copy_surface_planes`, `blur_region` and `normalise` across `pipeline.h`, `upload.h`, `geometry.h` and `stage.h`. The remaining headers are `display.h`, `draw_plan.h`, `mfws.h`, `params.h`, `storage.h` and `validation.h`. Preserve optional-field reads and the existing [parity workloads](../tests/graphics/BUILD.bazel). |
-| [Damage](../graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](../tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
+| [Damage](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/graphics/compositor/stage_damage.inc) → `graphics-compositor` | 6 | The [Rust state machine](../crates/graphics-compositor/src/damage.rs) handles lookup, invalidation, recording, regions, triangle draws and consumption. Both paths passed the [damage workload](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_damage.c) for clipping, seed changes, full conversion and resetting before conversion. The fixture does not exhaust the 96-rectangle limit. |
 | [WindowServer glue](../graphics/compositor/mfws_glue.inc) and four headers used by `device.m` | 37 | Split the 26 glue functions at `rv_gpu_fmt`, `rv_cprog_pack`, `rv_gpu_area` and `rv_gpu_try`. Move format, color and eligibility rules with the 11 helpers in `fragment_blend.h`, `fragment_inputs.h`, `image_inputs.h` and `hdr_backdrop_match.h`. Keep Objective-C texture ownership in `graphics-metal` and preserve flush order when a draw leaves the GPU path. |
 
 ## Metal headers
@@ -792,7 +816,7 @@ at the baseline included these distinct interfaces.
 | --- | ---: | --- |
 | [graphics-air](../crates/graphics-air/native/) | 242 | `air_math_abi.c` (208) and `air_nir_abi.c` (34) expose inline builders and generated opcodes. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
 | [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). Keep `pectin_v3d_draw_info` with private Mesa records. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
-| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](../tests/graphics/test_stream.c) and priority on a live desktop. |
+| [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |
 | [kernel-el1](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/kernel-el1/native/el1_bindings.c) and [tools-cpu-translate](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/crates/tools-cpu-translate/native/host_abi.c) | 23 | At the baseline, EL1 (18) and host (5) both called [a76.h](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/kernel/translation/a76.h) through `el1_instruction` and `a76_kernel_instruction`. Both now call [kernel-a76](../crates/kernel-a76/src/lib.rs) directly. Neither C file contributes code to the production links. Keep the [platform comparison](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/cpu/platform.c) and [CPU harness](../tests/cpu/run.py). |
@@ -812,7 +836,7 @@ the function body. Many wrappers still perform work around that call. Review tho
 
 At `78de17a`, the seven extra definitions included `default_params`, `cap_index`, `collapse_to_endpoints` and
 `append_dec` in [DVFS](../crates/driver-power/native/dvfs_policy.hpp). At `2ee8a6b`, the
-[native fixture](../tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
+[native fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/drivers/cpu_dvfs_host_test.cpp) and [Rust cases](../crates/driver-power/src/tests.rs)
 stopped needing these four wrappers. The [identity workload](../tests/drivers/keystore_identity_test.cpp)
 has since dropped the other three wrappers. The C++ reference and
 [Rust unit test](../crates/kernel-keystore/src/sha256.rs) run the same three fixed vectors directly.
@@ -840,7 +864,7 @@ include a source file or extract part of it. Check those consumers before retire
 | Compositor `stream.c` | 22 | `graphics-compositor`. The offline suite still runs ThreadSanitizer on the C implementation. |
 | Metal `packaging/slice.*`, `shaders/compile.cpp`, `shaders/recipes.hpp` | 36 | `graphics-metal`. Preserve the original tools and headers for [shader and slice comparisons](#current-comparison-consumers). |
 | V3D `mfv3d_*.c` and `mfv3d_cl.h` | 172 | `graphics-v3d`. [Bazel](../graphics/v3d/BUILD.bazel) extracts shader reference fragments and exposes the job source. [Queue tests](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/tests/graphics/test_queue.c) inspect internal state. |
-| HEVC `lib/` (68), `src/` (122) and `plugin/` (2) | 192 | `hevc-commands`, `hevc-decoder`, `hevc-videotoolbox`. Keep the duplicate `hfe_check_fifo` source accounted for under both consumers. [Contexts](../tests/hevc/contexts.c) includes `emit.c` directly. [The Makefile](../Makefile) still compares headers and runs C fixtures. |
+| HEVC `lib/` (68), `src/` (122) and `plugin/` (2) | 192 | `hevc-commands`, `hevc-decoder`, `hevc-videotoolbox`. Keep the duplicate `hfe_check_fifo` source accounted for under both consumers. [Contexts](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/hevc/contexts.c) includes `emit.c` directly. [The Makefile](../Makefile) still compares headers and runs C fixtures. |
 | GPU `gpu_test.c` (27) and Rosetta `hook.c` (12) | 39 | `tools-gpu-test` and `rosetta-hook`. Compare offline logs and command dumps, then live GPU results. Verify the optional translator image and translated applications when the Apple package is available. |
 
 ### Current comparison consumers
@@ -888,9 +912,9 @@ These changes follow `9c4c52b`. The counts above stay tied to the original audit
   also calls the layout and register libraries through [driver-hevc](../crates/driver-hevc/).
   The [engine comparison](../tests/hevc/BUILD.bazel) links the original C layout for the C engine. [Direct Rust cases](../crates/hevc-layout/src/tests.rs) exercise stripe and
   row boundaries alongside the existing C, Rust ABI and parity targets.
-- **HEVC contexts.** At `861b610`, [separate processes](../tests/hevc/contexts_parity.sh) replaced the
-  `pectin_test_contexts` bridge. The [C fixture](../tests/hevc/contexts.c) and
-  [Rust emitter](../crates/hevc-decoder/src/contexts.rs) matched all 491,520 bytes from 1,536 CABAC cases.
+- **HEVC contexts.** At `861b610`, [separate processes](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/hevc/contexts_parity.sh) replaced the
+  `pectin_test_contexts` bridge. The [C fixture](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/hevc/contexts.c) and
+  [Rust emitter](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/crates/hevc-decoder/src/contexts.rs) matched all 491,520 bytes from 1,536 CABAC cases.
   [Make](../Makefile) checks the Rust output against the existing digest.
 
 ## Assembly
