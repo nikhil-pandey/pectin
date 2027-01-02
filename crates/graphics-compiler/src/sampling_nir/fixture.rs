@@ -7,9 +7,10 @@
 pub(crate) mod workgroup;
 
 use super::{Alu, Def, Ptr};
+use crate::nir_ffi::ShaderPrefix;
 use core::cell::UnsafeCell;
 use core::ffi::{CStr, c_char};
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::offset_of;
 #[cfg(any(native_texture_test, native_variant_test))]
 use pectin_graphics_air::compiler::TextureInstruction;
 use pectin_graphics_v3d::compiler::Builder;
@@ -20,28 +21,11 @@ pub(crate) struct Fixture {
     builder: UnsafeCell<Builder>,
 }
 
-#[repr(C, align(8))]
-struct ShaderPrefix {
-    _header: [MaybeUninit<u8>; 364],
-    shared: u32,
-    _flags: [MaybeUninit<u8>; 8],
-    workgroup: [u16; 3],
-}
-
-const _: () = {
-    assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
-    assert!(offset_of!(ShaderPrefix, shared) == 364);
-    assert!(offset_of!(ShaderPrefix, workgroup) == 376);
-};
-
 // SAFETY: compiler_abi.c checks these shader fields and the inline
 // operations. V3D verifies the builder returned by value from Mesa.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
-    fn ralloc_free(shader: Ptr);
     safe static pectin_sample_inline_validate_shader: unsafe extern "C" fn(Ptr, *const c_char);
-    #[cfg(any(native_coarsen_test, native_texture_test))]
-    fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
     #[cfg(any(native_coarsen_test, native_texture_test))]
     safe static pectin_sample_inline_shader_get_entrypoint: unsafe extern "C" fn(Ptr) -> Ptr;
     #[cfg(any(native_coarsen_test, native_texture_test))]
@@ -237,7 +221,7 @@ impl Fixture {
         // SAFETY: The source is a complete compute shader. The clone has
         // an independent ralloc root and a fresh builder on its entrypoint.
         unsafe {
-            let shader = nir_shader_clone(core::ptr::null_mut(), self.shader(None));
+            let shader = crate::nir_ffi::nir_shader_clone(core::ptr::null_mut(), self.shader(None));
             let entry = pectin_sample_inline_shader_get_entrypoint(shader);
             Self {
                 builder: UnsafeCell::new(pectin_sample_inline_builder_create(entry)),
@@ -292,7 +276,7 @@ impl Drop for Fixture {
     fn drop(&mut self) {
         // SAFETY: Every borrowed definition has expired. This shader
         // owns the complete ralloc tree and the Rust builder owns no memory.
-        unsafe { ralloc_free(self.shader(None)) }
+        unsafe { crate::nir_ffi::ralloc_free(self.shader(None)) }
     }
 }
 

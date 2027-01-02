@@ -299,12 +299,6 @@ _Static_assert(sizeof(struct mfcs_properties) == 24 && _Alignof(struct mfcs_prop
                offsetof(struct mfcs_properties, reported) == 8 && offsetof(struct mfcs_properties, execution_width) == 12 &&
                offsetof(struct mfcs_properties, imageblock) == 16, "compute pipeline properties");
 
-uint32_t
-mfcs_pipeline_static_shared(const struct mfcs_pipeline *p)
-{
-   return p ? p->tmpl->info.shared_size : 0;
-}
-
 /* ---- texture lowering (raw memory) -------------------------------------- */
 
 struct lower_ctx {
@@ -621,11 +615,11 @@ const uint32_t pectin_texture_image_store = nir_intrinsic_image_store;
 
 #include "nir_pass.h"
 
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(sizeof(nir_shader) >= 384 && _Alignof(nir_shader) == 8 &&
                offsetof(nir_shader, info.shared_size) == 364 && sizeof(((nir_shader *)0)->info.shared_size) == 4 &&
                offsetof(nir_shader, info.workgroup_size) == 376 && sizeof(((nir_shader *)0)->info.workgroup_size) == 6,
-               "fixture compute metadata");
+               "compute metadata");
+#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0, "fixture progress");
 _Static_assert(GLSL_SAMPLER_DIM_MS == 8 && nir_type_float16 == 144 && nir_texop_texture_samples == 12,
                "TMU probe fields");

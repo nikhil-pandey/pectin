@@ -3,7 +3,8 @@
 //!
 //! Adapted from Mesa 26.3.2 src/compiler/nir/nir.h and nir_builder.h.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
-//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+//! Mesa src/compiler/shader_info.h, Copyright © 2016 Intel Corporation.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
 #![allow(
     unsafe_code,
     reason = "Synchronous Mesa cursor with private job storage"
@@ -15,6 +16,36 @@ use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
 
 type Ptr = *mut c_void;
+
+#[repr(C, align(8))]
+pub(crate) struct ShaderPrefix {
+    _header: [MaybeUninit<u8>; 364],
+    pub(crate) shared: u32,
+    _flags: [MaybeUninit<u8>; 8],
+    pub(crate) workgroup: [u16; 3],
+}
+
+const _: () = {
+    assert!(size_of::<ShaderPrefix>() == 384 && align_of::<ShaderPrefix>() == 8);
+    assert!(offset_of!(ShaderPrefix, shared) == 364);
+    assert!(offset_of!(ShaderPrefix, workgroup) == 376);
+};
+
+/// # Safety
+/// Retain the live, immutable Mesa compute template.
+pub(crate) unsafe fn shared(shader: Ptr) -> u32 {
+    // SAFETY: The adapter asserts the field offset and width.
+    unsafe { (*shader.cast::<ShaderPrefix>()).shared }
+}
+
+// SAFETY: Mesa nir.h and ralloc.h. A clone with no parent is a new root
+// and must be released once after all users of that graph have returned.
+unsafe extern "C" {
+    #[cfg(any(native_coarsen_test, native_texture_test))]
+    pub(crate) fn nir_shader_clone(parent: Ptr, shader: Ptr) -> Ptr;
+    #[cfg(any(native_coarsen_test, native_texture_test, native_variant_test))]
+    pub(crate) fn ralloc_free(shader: Ptr);
+}
 
 #[repr(C)]
 struct Function {

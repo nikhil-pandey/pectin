@@ -67,12 +67,10 @@ use crate::tmu_ffi::ComputeResources;
 use crate::compiler::prepare::{self, VariantKey};
 use crate::pass::Diagnostic;
 
-// SAFETY: compiler_abi.c retains the native shadow operations, reads
-// Mesa's live template metadata and calls its architecture-specific
-// inline half-float conversion.
+// SAFETY: compiler_abi.c retains the native shadow operations and
+// calls Mesa's architecture-specific inline half-float conversion.
 unsafe extern "C" {
     static pectin_shadow_ops: acquisition::Ops;
-    pub(crate) fn mfcs_pipeline_static_shared(pipeline: *mut c_void) -> u32;
     fn pectin_cs_half_to_float(value: u16) -> f32;
 }
 
@@ -131,7 +129,7 @@ pub(crate) unsafe fn dispatch_compute(
             let (info, bindings) = unsafe { (&(*pipeline).metadata.info, &*source) };
             let shared = if info.threadgroup_mask() != 0 {
                 // SAFETY: The pipeline retains its live Mesa template.
-                unsafe { mfcs_pipeline_static_shared(pipeline.cast()) }
+                unsafe { (*pipeline).metadata.static_shared() }
             } else {
                 0
             };

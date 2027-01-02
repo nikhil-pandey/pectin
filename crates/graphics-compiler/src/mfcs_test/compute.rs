@@ -32,7 +32,7 @@ impl Compute {
 
     pub(super) fn static_shared(&self) -> u32 {
         // SAFETY: The pipeline owns its live Mesa shader template.
-        unsafe { crate::compiler_ffi::mfcs_pipeline_static_shared(self.0.as_ptr()) }
+        unsafe { self.metadata().static_shared() }
     }
 
     pub(super) fn set_exact(pipeline: Option<&Self>, mask: u32) {

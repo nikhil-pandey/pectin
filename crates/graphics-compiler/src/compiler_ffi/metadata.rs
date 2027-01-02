@@ -85,6 +85,24 @@ unsafe extern "C" fn mfcs_pipeline_properties(
     properties(p, requested, width, height)
 }
 
+impl Pipeline {
+    /// # Safety
+    /// Retain the immutable shader template for this pipeline.
+    pub(crate) unsafe fn static_shared(&self) -> u32 {
+        // SAFETY: The pipeline keeps its template and shared-size field live.
+        unsafe { crate::nir_ffi::shared(self.template) }
+    }
+}
+
+/// # Safety
+/// Supply a published pipeline or null. Keep its template live during the query.
+// SAFETY: Sole Metal static memory query declared by mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfcs_pipeline_static_shared(p: Option<&Pipeline>) -> u32 {
+    // SAFETY: A non-null prefix owns a live Mesa template.
+    p.map_or(0, |pipeline| unsafe { pipeline.static_shared() })
+}
+
 #[cfg(native_mfcs_test)]
 impl Pipeline {
     pub(crate) fn max_threads(&self) -> u32 {
