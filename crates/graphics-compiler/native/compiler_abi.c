@@ -2464,7 +2464,7 @@ rp_window_server(void)
 }
 
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
-#if defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST)
+#if defined(PECTIN_OPEN_PASSES_TEST) || defined(PECTIN_PIPELINE_TEST) || defined(PECTIN_DEPTH_STENCIL_TEST)
 /* Lend the actual compiler storage to the offline Rust fixture. */
 struct mf_device *
 pectin_fixture_device(void)
@@ -3602,13 +3602,36 @@ rp_preserve(void *data)
    return state;
 }
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Called with g_lock held, before the next draw makes its texture copies. */
-static int
-rp_split(struct mfrp_pass *ps, enum mf_rp_end reason, char *err, size_t err_size)
+#ifdef PECTIN_DEPTH_STENCIL_TEST
+_Static_assert(sizeof(struct rp_completion) == 632 && _Alignof(struct rp_completion) == 8,
+               "render split frame");
+_Static_assert(MF_FORMAT_D16 == 7 && MF_TILING_UIF_NO_XOR == 1 && MFCS_TEX_2D_ARRAY == 3,
+               "depth and stencil formats");
+
+FILE *
+pectin_depth_ready(void)
 {
-   struct rp_completion job = {.pass = ps, .reason = reason, .err = err, .err_size = err_size};
-   return pectin_test_split(ps->prepare_split != NULL, &job, &rp_completion_ops);
+   g_ok = true;
+   return stderr;
+}
+
+const struct mf_zs_target *
+pectin_depth_state(const struct mfrp_pass *ps, struct mf_bo **scratch, const uint8_t **list,
+                   uint32_t *capacity, uint32_t *format)
+{
+   *scratch = ps->zs_scratch[1];
+   *list = ps->job.indirect.base;
+   *capacity = ps->job.indirect.size;
+   *format = ps->zs_fmt;
+   return ps->job.zs;
+}
+
+const struct pectin_completion_ops *
+pectin_depth_split(struct rp_completion *job, struct mfrp_pass *ps, char *err, size_t size, bool *prepare)
+{
+   *job = (struct rp_completion){.pass = ps, .reason = MF_RP_BARRIER, .err = err, .err_size = size};
+   *prepare = ps->prepare_split != NULL;
+   return &rp_completion_ops;
 }
 #endif
 
@@ -4311,3 +4334,47 @@ mfrp_pass_end_mip(struct mfrp_pass *ps, const struct mfcs_texture *root, uint64_
    pthread_mutex_unlock(&g_lock);
    return ok;
 }
+
+#ifdef PECTIN_DEPTH_STENCIL_TEST
+/* Decode the independent Mesa 7.1 specification after the encoder finishes.
+ * Keep generated packet names out of the rest of this translation unit. */
+#define __gen_user_data void
+#define __gen_address_type uint32_t
+#define __gen_address_offset(reloc) (*(reloc))
+#define __gen_emit_reloc(cl, reloc)
+#define __gen_unpack_address(cl, s, e) (__gen_unpack_uint(cl, s, e) << (31 - (e - s)))
+#include "broadcom/common/v3d_macros.h"
+#include "broadcom/cle/v3dx_pack.h"
+
+_Static_assert(V3D71_TILE_COORDINATES_IMPLICIT_opcode == 125 && V3D71_TILE_COORDINATES_IMPLICIT_length == 1 &&
+               V3D71_END_OF_LOADS_opcode == 26 && V3D71_END_OF_LOADS_length == 1 &&
+               V3D71_END_OF_TILE_MARKER_opcode == 27 && V3D71_CLEAR_RENDER_TARGETS_opcode == 25 &&
+               V3D71_LOAD_TILE_BUFFER_GENERAL_opcode == 30 && V3D71_LOAD_TILE_BUFFER_GENERAL_length == 13 &&
+               V3D71_STORE_TILE_BUFFER_GENERAL_opcode == 29 && V3D71_STORE_TILE_BUFFER_GENERAL_length == 13,
+               "V3D 7.1 tile list opcodes and sizes");
+_Static_assert(Z == 9 && STENCIL == 10 && V3D_OUTPUT_IMAGE_FORMAT_D32F == 40 &&
+               V3D_OUTPUT_IMAGE_FORMAT_D16 == 42 && V3D_OUTPUT_IMAGE_FORMAT_S8 == 44 &&
+               V3D_MEMORY_FORMAT_RASTER == 0 && V3D_MEMORY_FORMAT_UIF_NO_XOR == 4 &&
+               V3D_MEMORY_FORMAT_UIF_XOR == 5 && V3D_DECIMATE_MODE_SAMPLE_0 == 0 &&
+               V3D_DECIMATE_MODE_ALL_SAMPLES == 3, "V3D 7.1 depth and stencil fields");
+
+struct pectin_depth_transfer {
+   uint32_t buffer, format, address, memory, stride, decimate;
+};
+_Static_assert(sizeof(struct pectin_depth_transfer) == 24, "unpacked depth transfer");
+
+struct pectin_depth_transfer
+pectin_depth_unpack(const uint8_t *bytes, bool store)
+{
+   if (store) {
+      struct V3D71_STORE_TILE_BUFFER_GENERAL op;
+      V3D71_STORE_TILE_BUFFER_GENERAL_unpack(bytes, &op);
+      return (struct pectin_depth_transfer){op.buffer_to_store, op.output_image_format, op.address,
+                                            op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
+   }
+   struct V3D71_LOAD_TILE_BUFFER_GENERAL op;
+   V3D71_LOAD_TILE_BUFFER_GENERAL_unpack(bytes, &op);
+   return (struct pectin_depth_transfer){op.buffer_to_load, op.input_image_format, op.address,
+                                         op.memory_format, op.height_in_ub_or_stride, op.decimate_mode};
+}
+#endif

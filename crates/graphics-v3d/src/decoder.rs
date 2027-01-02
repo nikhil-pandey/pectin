@@ -49,13 +49,14 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_validate_submit(
         dev: *mut Device,
-        submit: &SubmitCl,
+        submit: *const SubmitCl,
         bos: *const *mut Buffer,
         count: u32,
-        stats: &mut Stats,
+        stats: *mut Stats,
         log: *mut c_void,
         astc: &[Block; 14],
     ) -> u32;
+    #[cfg(any(native_command_list, feature = "diagnostic"))]
     fn mf_clif_dump(
         dev: *mut Device,
         submit: &SubmitCl,
@@ -67,35 +68,52 @@ unsafe extern "C" {
 }
 
 /// # Safety
+/// Retain the device, each listed buffer and its mapping until return. Lend
+/// the submitted fields of the idle job, and writable statistics and FILE
+/// storage or null. Unused submission slots may be uninitialized.
+pub(crate) unsafe fn validate_record(
+    dev: *mut Device,
+    submit: *const SubmitCl,
+    bos: &[*mut Buffer],
+    stats: *mut Stats,
+    log: *mut c_void,
+) -> u32 {
+    let astc = core::array::from_fn(|i| block(ASTC_4X4 + i as u32));
+    // SAFETY: The count is the exact length of the caller's live buffer slice.
+    unsafe {
+        pectin_validate_submit(
+            dev,
+            submit,
+            bos.as_ptr(),
+            bos.len() as u32,
+            stats,
+            log,
+            &astc,
+        )
+    }
+}
+
+/// # Safety
 /// Retain the device, each listed buffer and its mapping until return.
 /// Provide an idle submission and an optional writable FILE. The decoder
 /// checks command bounds and residency, including deliberately missing BOs.
+#[cfg(any(native_command_list, feature = "diagnostic"))]
 pub(crate) unsafe fn validate(
     dev: *mut Device,
     submit: &SubmitCl,
     bos: &[*mut Buffer],
     log: *mut c_void,
 ) -> (u32, Stats) {
-    let astc = core::array::from_fn(|i| block(ASTC_4X4 + i as u32));
     let mut stats = Stats::default();
-    // SAFETY: The count is the exact length of the caller's live buffer slice.
-    let errors = unsafe {
-        pectin_validate_submit(
-            dev,
-            submit,
-            bos.as_ptr(),
-            bos.len() as u32,
-            &mut stats,
-            log,
-            &astc,
-        )
-    };
+    // SAFETY: The command owner retains the inputs and lends exclusive statistics.
+    let errors = unsafe { validate_record(dev, submit, bos, &mut stats, log) };
     (errors, stats)
 }
 
 /// # Safety
 /// Lend a complete idle job, its submission and a live writable FILE.
 /// All job buffers must remain mapped until the decoder returns.
+#[cfg(any(native_command_list, feature = "diagnostic"))]
 pub(crate) unsafe fn dump(job: &crate::job::render::Job, submit: &SubmitCl, out: *mut c_void) {
     // SAFETY: The command encoder owns this bounded list of initialized buffers.
     unsafe { mf_clif_dump(job.dev, submit, job.bos.as_ptr(), job.bo_count, out, true) };

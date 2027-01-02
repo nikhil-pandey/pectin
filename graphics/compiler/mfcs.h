@@ -327,10 +327,6 @@ void mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *que
  * (0) or failed to translate (-1). */
 uint32_t mfrp_debug_pipeline_state(struct mfrp_pipeline *p, int *translated);
 
-/* Depth32Float_Stencil8 allocation pitch in bytes, given sample dimensions. */
-uint32_t mfrp_zs_pitch(uint32_t width, uint32_t height);
-/* Stencil8 allocation pitch in bytes (the image is UIF S8), given sample dimensions. */
-uint32_t mfrp_s8_pitch(uint32_t width, uint32_t height);
 /* Copy the w x h samples at (x, y) of a width x height Stencil8 image to (load) or from linear
  * rows 'pitch' bytes apart. */
 void mfrp_s8_move(void *image, uint32_t width, uint32_t height, uint32_t x, uint32_t y, uint32_t w, uint32_t h,

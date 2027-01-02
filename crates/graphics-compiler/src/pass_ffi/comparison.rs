@@ -3,25 +3,13 @@
 use super::{Textures, compute_params, params, render_params};
 use super::{binding_plan, finish};
 use crate::pass::creation::{Descriptor, Surface};
-use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture, V3d};
+use crate::pass::{Attachment, Diagnostic, Formats, Pass, Target, Texture};
 use crate::render::{self, Color, DrawTarget, MetalStencil, raster};
 use crate::resources::{self, Job, Step, retirement};
 use crate::resources::{Access, Binding, Pools, Store};
 use core::ffi::c_void;
 use core::mem::offset_of;
 use pectin_graphics_layout::binding::Texture as TextureBinding;
-
-// SAFETY: Unique value-only implementations of the Metal pitch API in mfcs.h.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_zs_pitch(width: u32, height: u32) -> u32 {
-    V3d.stencil_pitch(width, height, true)
-}
-
-// SAFETY: Width and height are passed by value as declared in mfcs.h.
-#[unsafe(no_mangle)]
-extern "C" fn mfrp_s8_pitch(width: u32, height: u32) -> u32 {
-    V3d.stencil_pitch(width, height, false)
-}
 
 /// # Safety
 /// The caller lends one aligned, initialized mfcs_texture exclusively for
@@ -546,19 +534,6 @@ unsafe extern "C" fn pectin_test_copy_shadows(context: *mut c_void, ops: &finish
 unsafe extern "C" fn pectin_test_submit_render(context: *mut c_void, ops: &finish::Ops) -> bool {
     // SAFETY: All borrowed pass storage remains live through the operation.
     unsafe { finish::Native::new(context, ops) }.submit(false)
-}
-
-/// # Safety
-/// The offline fixture supplies the same locked job as pectin_complete_pass.
-// SAFETY: Comparison-only isolated operation in mfcs_pass.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_split(
-    prepare: bool,
-    context: *mut c_void,
-    ops: &finish::Ops,
-) -> bool {
-    // SAFETY: All borrowed pass storage remains live through the operation.
-    unsafe { finish::Native::new(context, ops) }.split(prepare)
 }
 
 // SAFETY: Unique scalar implementation matching mfcs_pass.h.

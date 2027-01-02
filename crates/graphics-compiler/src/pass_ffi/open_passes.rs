@@ -101,7 +101,9 @@ extern "C" fn run() -> c_int {
     // the stable pool array or null for WindowServer, which this test rejects.
     let pools = NonNull::new(unsafe { pectin_open_pass_pools() }.cast_mut())
         .expect("expected application pools");
-    let color = device.color_buffer().expect("color allocation");
+    let color = device
+        .buffer(64 * 1024, c"color")
+        .expect("color allocation");
     let (handle, offset) = color.binding();
     Fixture {
         pools,

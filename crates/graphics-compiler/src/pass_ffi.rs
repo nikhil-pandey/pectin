@@ -8,6 +8,8 @@ mod bounds;
 #[cfg(feature = "comparison")]
 mod comparison;
 mod counters;
+#[cfg(native_depth_stencil)]
+pub(crate) mod depth_stencil;
 mod draw;
 #[cfg(native_config_test)]
 pub(crate) use draw::state::config::ConfigState;

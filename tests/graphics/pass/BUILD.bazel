@@ -15,7 +15,6 @@ cc_test(
     local_defines = [
         "mf_format_cpp=reference_mf_format_cpp",
         "mf_format_tlb_resolvable=reference_mf_format_tlb_resolvable",
-        "mf_surface_uif_size_fmt=reference_mf_surface_uif_size_fmt",
     ],
     visibility = ["//crates/graphics-compiler:__pkg__"],
     deps = [

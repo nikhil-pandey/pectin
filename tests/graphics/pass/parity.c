@@ -36,7 +36,7 @@ mf_format_tlb_resolvable(enum mf_format format)
    return format != MF_FORMAT_R32F && format != MF_FORMAT_BGR10_XR;
 }
 
-uint32_t
+static uint32_t
 mf_surface_uif_size_fmt(uint32_t width, uint32_t height, enum mf_format format)
 {
    return ((width * mf_format_cpp(format) + 63u) & ~63u) * ((height + 15u) & ~15u);

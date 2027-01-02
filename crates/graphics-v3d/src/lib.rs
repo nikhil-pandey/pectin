@@ -65,7 +65,11 @@ pub mod compositor;
 mod compute;
 #[cfg(any(not(test), native_device_test))]
 mod compute_ffi;
-#[cfg(any(native_command_list, all(feature = "diagnostic", not(test))))]
+#[cfg(any(
+    native_command_list,
+    all(feature = "diagnostic", not(test)),
+    all(feature = "compiler-test", feature = "hosted", not(test))
+))]
 mod decoder;
 mod device;
 mod device_ffi;

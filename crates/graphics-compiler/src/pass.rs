@@ -113,7 +113,11 @@ impl Pass {
 
 // The native mfrp_attachment is shared by color, resolve, depth and stencil.
 #[repr(C)]
-#[cfg_attr(any(native_open_passes, native_pipeline_test), derive(Default))]
+#[cfg_attr(
+    any(native_open_passes, native_pipeline_test, native_depth_stencil),
+    derive(Default)
+)]
+#[cfg_attr(native_depth_stencil, derive(Clone, Copy))]
 pub struct Attachment {
     pixel_format: u32,
     handle: u32,

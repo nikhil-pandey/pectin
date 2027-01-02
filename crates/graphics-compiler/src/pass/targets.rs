@@ -59,6 +59,11 @@ impl Color {
 }
 
 impl Aspect {
+    #[cfg(native_depth_stencil)]
+    pub(crate) fn fields(self) -> (Surface, u32, bool, bool) {
+        (self.surface, self.layer_stride, self.load, self.store)
+    }
+
     pub(crate) fn invalidations(
         pair: &[Self; 2],
         scratch: &[*mut core::ffi::c_void; 2],

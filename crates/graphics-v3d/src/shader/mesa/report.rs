@@ -1,6 +1,8 @@
 //! V3D compiler diagnostics and disassembly from mfv3d_shader_abi.c at
 //! 1d9bf3dc. Mesa retains the packed instruction and stage-specific layouts.
-use super::{Compiler, Log, Program, Shader, Stage, Uniforms, fprintf, ralloc_free};
+use super::{Compiler, Log, Program, Stage, fprintf};
+#[cfg(any(feature = "diagnostic", native_command_list))]
+use super::{Shader, Uniforms, ralloc_free};
 use core::ffi::{c_char, c_void};
 use core::mem::{offset_of, size_of};
 
@@ -38,6 +40,7 @@ const _: () = {
 unsafe extern "C" {
     fn pectin_shader_fields(data: *const c_void, fragment: bool, fields: *mut Fields);
     fn pectin_qpu_signals(info: *const c_void, bytes: *const u8, count: u32, out: *mut Signals);
+    #[cfg(any(feature = "diagnostic", native_command_list))]
     fn v3d_qpu_disasm(info: *const c_void, word: u64) -> *const c_char;
     fn printf(format: *const c_char, ...) -> i32;
     fn fflush(file: *mut c_void) -> i32;
@@ -190,6 +193,7 @@ impl<'a> Report<'a> {
 /// # Safety
 /// Borrow a live device info, writable FILE and uploaded shader with aligned,
 /// readable instruction words and uniform arrays for the duration of the call.
+#[cfg(any(feature = "diagnostic", native_command_list))]
 pub(in crate::shader) unsafe fn disassemble(
     info: *const c_void,
     shader: &Shader,

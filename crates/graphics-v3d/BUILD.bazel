@@ -167,7 +167,10 @@ rust_library(
     rust_library(
         name = name,
         testonly = comparison,
-        srcs = V3D_SRCS + (["src/offline_ffi/compiler.rs"] if comparison else []),
+        srcs = V3D_SRCS + ([
+            "src/decoder.rs",
+            "src/offline_ffi/compiler.rs",
+        ] if comparison else []),
         crate_features = ["hosted"] + (["compiler-test"] if comparison else []),
         crate_name = "pectin_graphics_v3d",
         edition = "2024",

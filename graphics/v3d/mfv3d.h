@@ -193,22 +193,6 @@ struct mf_render_pipeline {
  * Read the layer from input 1 to select vertex i as Metal requires. */
 enum { MF_GS_PRIM_POINTS = 0, MF_GS_PRIM_LINES = 1, MF_GS_PRIM_TRIANGLES = 2, MF_GS_PRIM_TRIANGLE_STRIP = 3 };
 
-/* Compile a VS/FS pair. Both NIR shaders are consumed (ralloc-freed).
- * The VS is compiled twice: once as coordinate shader, once as render VS.
- * 'swap_rb' asks the FS to write BGRA render targets. */
-bool mf_pipeline_compile(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
-                         uint32_t num_vattrs, const uint8_t *vattr_components,
-                         bool swap_rb, bool blend, struct mf_render_pipeline *out,
-                         FILE *log);
-/* General 3D pipeline compilation: supports depth-only passes (no color write),
- * 32-bit TMU returns (required for D32F/D24S8/D16/R32F/R32UI sampling via bitmask),
- * and RGBA16F/RGBA8/BGRA8 targets. */
-bool mf_pipeline_compile_3d(struct mf_device *dev, struct nir_shader *vs, struct nir_shader *fs,
-                            uint32_t num_vattrs, const uint8_t *vattr_components,
-                            bool swap_rb, bool blend, bool depth_only, uint32_t tex_32bit_mask,
-                            struct mf_render_pipeline *out, FILE *log);
-void mf_pipeline_destroy(struct mf_device *dev, struct mf_render_pipeline *p);
-
 /* Compute pipeline (V3D 7.1 CSD). */
 struct mf_compute_pipeline {
    struct mf_shader cs;
@@ -219,17 +203,9 @@ struct mf_compute_pipeline {
    uint32_t spill_size_per_thread;
 };
 
-/* Compile a MESA_SHADER_COMPUTE NIR shader (consumed / ralloc-freed). */
-bool mf_compute_compile(struct mf_device *dev, struct nir_shader *cs, uint32_t tex_32bit_mask,
-                        struct mf_compute_pipeline *out, FILE *log);
-void mf_compute_destroy(struct mf_device *dev, struct mf_compute_pipeline *p);
-
 /* NIR options the V3D back end expects (same as v3dv). */
 struct nir_shader_compiler_options;
 const struct nir_shader_compiler_options *mf_nir_options(struct mf_device *dev);
-
-/* Disassemble a compiled shader. */
-void mf_shader_disasm(struct mf_device *dev, const struct mf_shader *sh, FILE *out);
 
 /* ------------------------------------------------------------------------ */
 /* Textures / render targets                                                */
@@ -439,7 +415,6 @@ bool mf_miptree_layout(struct mf_miptree *mt, uint32_t width, uint32_t height, e
 /* Lay out a single-level UIF texture in caller-allocated storage.
  * mf_surface_uif_size computes the allocation for RGBA8. */
 uint32_t mf_surface_uif_size(uint32_t width, uint32_t height);
-uint32_t mf_surface_uif_size_fmt(uint32_t width, uint32_t height, enum mf_format fmt);
 void mf_surface_init_uif(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,
                          uint32_t width, uint32_t height, enum mf_format fmt);
 void mf_surface_init_raster(struct mf_surface *s, struct mf_bo *bo, uint32_t offset,

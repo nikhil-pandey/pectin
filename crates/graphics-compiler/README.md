@@ -28,8 +28,10 @@ The [Metal renderer archive](../../graphics/build.sh) links AIR, the compiler, c
 The compiler already uses the hosted runtime. Its AIR and V3D dependencies use the same runtime to avoid a second
 [panic handler](../../docs/issues/fixed/091-graphics-layout-panic.md). The standalone compositor and command-list
 workloads retain their separate archives. Compiler comparisons include the mip layout used by the mip cache fixture.
-The [depth and stencil fixture](../../tests/graphics/test_depth_stencil.c) uses the
-[comparison pitch queries](src/pass_ffi/comparison.rs). Production uses the shared Rust layout directly.
+The [depth and stencil fixture](src/pass/creation/depth_stencil.rs) uses the shared Rust layout directly.
+It compares independent UIF sample addresses with Mesa's tiled transfers. The
+[native adapter](src/pass_ffi/depth_stencil.rs) checks the submitted lists with the independent command
+decoder and reads each requested load and store through Mesa's V3D 7.1 packet unpackers.
 
 [Compute creation](src/compiler_ffi/creation.rs) borrows a packed AIR constant table or packs just the selected
 scalar words or raw rows during creation. The standalone packing entry is available to comparison builds.

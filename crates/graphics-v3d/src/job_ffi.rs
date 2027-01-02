@@ -33,13 +33,6 @@ extern "C" fn mf_format_block(format: u32) -> pectin_graphics_layout::image::Blo
 }
 
 // SAFETY: Unique mfv3d.h export with scalar arguments.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_surface_uif_size_fmt(width: u32, height: u32, format: u32) -> u32 {
-    job::uif_size(width, height, format)
-}
-
-// SAFETY: Unique mfv3d.h export with scalar arguments.
 #[unsafe(no_mangle)]
 extern "C" fn mf_surface_uif_size(width: u32, height: u32) -> u32 {
     job::uif_size(width, height, job::format::RGBA8_UNORM)

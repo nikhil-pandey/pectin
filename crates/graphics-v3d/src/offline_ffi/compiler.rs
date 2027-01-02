@@ -4,7 +4,7 @@ use super::{Offline, initialize, mf_offline_ops};
 use crate::abi::{Buffer, Device, SubmitCl};
 use crate::device_ffi;
 use crate::job::render::Job;
-use core::ffi::c_void;
+use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use std::boxed::Box;
@@ -102,7 +102,7 @@ pub unsafe fn finish_tile_lists(job: *mut c_void) -> Option<Vec<u8>> {
 
 pub struct OfflineDevice {
     device: NonNull<Device>,
-    _backend: Box<MaybeUninit<Offline>>,
+    backend: Box<MaybeUninit<Offline>>,
 }
 
 impl OfflineDevice {
@@ -124,39 +124,58 @@ impl OfflineDevice {
                 return None;
             }
         }
-        Some(Self {
-            device,
-            _backend: backend,
-        })
+        Some(Self { device, backend })
     }
 
-    pub fn color_buffer(&self) -> Option<OfflineColor<'_>> {
+    pub fn buffer(&self, bytes: u32, name: &CStr) -> Option<OfflineBuffer<'_>> {
         // SAFETY: The single-threaded fixture owns this live device. Its
         // backend publishes the allocation only after initializing the map.
         let buffer = unsafe {
-            device_ffi::allocate_buffer(self.device.as_ptr(), 64 * 1024, c"color".as_ptr(), true)
+            device_ffi::allocate_buffer(self.device.as_ptr(), bytes, name.as_ptr(), true)
         };
-        Some(OfflineColor {
+        Some(OfflineBuffer {
             owner: self,
             buffer: NonNull::new(buffer)?,
         })
+    }
+
+    /// # Safety
+    /// Finish the render pass first and retain all referenced mappings.
+    /// Serialize access to the device and lend a writable FILE or null.
+    pub unsafe fn validate_last(&self, log: *mut c_void) -> u32 {
+        // SAFETY: Initialization zeroed all log slots. The last published
+        // submission and all resident BOs stay idle through validation.
+        unsafe {
+            let state = self.backend.assume_init_ref();
+            let count = state.buffers.bo_count as usize;
+            let bos = &state.buffers.bos[..count];
+            let last = state.cl_count.checked_sub(1).expect("render submission");
+            let submit = state.cl[last as usize].as_ptr();
+            crate::decoder::validate_record(
+                self.device.as_ptr(),
+                submit,
+                bos,
+                core::ptr::null_mut(),
+                log,
+            )
+        }
     }
 }
 
 impl Drop for OfflineDevice {
     fn drop(&mut self) {
-        // SAFETY: The last color allocation has been dropped, every pass is
+        // SAFETY: The last private allocation has been dropped, every pass is
         // retired and the backend is still live until this method returns.
         unsafe { device_ffi::finish(self.device.as_ptr()) }
     }
 }
 
-pub struct OfflineColor<'a> {
+pub struct OfflineBuffer<'a> {
     owner: &'a OfflineDevice,
     buffer: NonNull<Buffer>,
 }
 
-impl OfflineColor<'_> {
+impl OfflineBuffer<'_> {
     pub fn binding(&self) -> (u32, u32) {
         // SAFETY: The offline backend does not mutate the handle or address
         // after publication, and the owner keeps this allocation live.
@@ -169,7 +188,7 @@ impl OfflineColor<'_> {
     }
 }
 
-impl Drop for OfflineColor<'_> {
+impl Drop for OfflineBuffer<'_> {
     fn drop(&mut self) {
         // SAFETY: The fixture ends all passes using this private allocation
         // before dropping its owner. The backend still belongs to the device.

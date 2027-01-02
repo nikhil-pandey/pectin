@@ -704,7 +704,6 @@ struct mf_bo *pectin_test_wrap(struct pectin_wrappers, struct pectin_access, uin
 struct mf_bo *pectin_test_wrap_buffer(struct pectin_wrappers, const struct mfcs_buffer *, bool read_only);
 bool pectin_test_copy_shadows(void *context, const struct pectin_completion_ops *ops);
 bool pectin_test_submit_render(void *context, const struct pectin_completion_ops *ops);
-bool pectin_test_split(bool prepare, void *context, const struct pectin_completion_ops *ops);
 #endif
 
 /* Individual decisions and callback scripts in the pass comparison. */

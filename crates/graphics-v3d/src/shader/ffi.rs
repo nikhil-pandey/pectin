@@ -63,16 +63,6 @@ pub unsafe fn release_render_pipeline(device: Ptr, pipeline: Ptr) {
 }
 
 /// # Safety
-/// Supply an exclusive initialized pipeline and its live device, after GPU
-/// use ends. Any borrowed pair must remain owned by its lender.
-// SAFETY: Unique render destructor with mfv3d.h's ABI.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_pipeline_destroy(dev: *mut Device, out: *mut RenderPipeline) {
-    // SAFETY: The caller returns the exclusive initialized pipeline.
-    unsafe { destroy_pipeline(dev, &mut *out) }
-}
-
-/// # Safety
 /// Return an exclusive live pipeline after GPU use. Keep any lender alive.
 pub(crate) unsafe fn destroy_pipeline(dev: *mut Device, p: &mut RenderPipeline) {
     // SAFETY: The exclusive record owns each non-null resource exactly once
@@ -479,28 +469,6 @@ pub unsafe fn compile_compositor(
     ok.then(|| unsafe { (*out).fs.qpu_count })
 }
 
-macro_rules! render_export {
-    ($name:ident, $($param:ident : $ty:ty),* => $targets:expr) => {
-        /// # Safety
-        /// Follow compile's transfer and device contract. Both shaders are
-        /// consumed. Pass readable attribute and format arrays for their counts.
-        // SAFETY: Unique mfv3d.h render entry point with the declared arguments.
-        #[unsafe(no_mangle)]
-        unsafe extern "C" fn $name(dev: *mut Device, vs: Ptr, fs: Ptr, count: u32, attrs: *const u8,
-            $($param:$ty,)* out: *mut RenderPipeline, log: Ptr) -> bool {
-            // SAFETY: Array lengths and transferred roots come directly from
-            // the native caller. These forms have no prediction callback.
-            unsafe { compile(dev, vs, fs, count, attrs, $targets, null_mut(), NO_PREDICTION, out, log) }
-        }
-    };
-}
-
-render_export!(mf_pipeline_compile, swap: bool, blend: bool =>
-    Targets { swap, blend, ..Targets::default() });
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
-render_export!(mf_pipeline_compile_3d, swap: bool, blend: bool, depth_only: bool, mask: u32 =>
-    Targets { swap, blend, depth_only, mask, ..Targets::default() });
-
 /// A fragment root and the private target storage lent by mfcs_render.h.
 /// Only the NIR root is transferred. The compiler owns the stage output.
 #[repr(C)]
@@ -881,22 +849,6 @@ pub unsafe fn release_compute_pipeline(device: Ptr, pipeline: Ptr) {
 }
 
 /// # Safety
-/// Transfer a compute shader and lend a live device, optional writable
-/// log and disjoint output record for the call.
-// SAFETY: Sole definition matching mfv3d.h's compute compiler.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_compute_compile(
-    dev: *mut Device,
-    cs: Ptr,
-    mask: u32,
-    out: *mut ComputePipeline,
-    log: Ptr,
-) -> bool {
-    // SAFETY: The caller transfers its shader and lends disjoint storage.
-    unsafe { compile_compute(dev, cs, mask, out, log) }
-}
-
-/// # Safety
 /// Transfer a compute NIR root built for this device. Lend live device,
 /// log and disjoint writable output records until return.
 pub(crate) unsafe fn compile_compute(
@@ -953,15 +905,6 @@ pub(crate) unsafe fn compile_compute(
 }
 
 /// # Safety
-/// Supply the exclusive pipeline and its device after the last GPU use.
-// SAFETY: Unique mfv3d.h compute destructor.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_compute_destroy(dev: *mut Device, out: *mut ComputePipeline) {
-    // SAFETY: The caller returns the exclusive initialized pipeline.
-    unsafe { destroy_compute(dev, &mut *out) }
-}
-
-/// # Safety
 /// Return an exclusive live compute pipeline after GPU use.
 pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) {
     // SAFETY: Each allocation is owned by this pipeline and cleared on release.
@@ -975,16 +918,10 @@ pub(crate) unsafe fn destroy_compute(dev: *mut Device, p: &mut ComputePipeline) 
 /// # Safety
 /// Borrow a live device, an uploaded shader with its mapped BO and program
 /// data, and a writable FILE. The command words must be naturally aligned.
+#[cfg(feature = "diagnostic")]
 pub(crate) unsafe fn disassemble(dev: *mut Device, shader: &Shader, out: Ptr) {
     // SAFETY: The disassembler borrows those records for this call only.
     unsafe { super::mesa::disassemble((*dev).devinfo.cast(), shader, out) };
-}
-
-// SAFETY: Unique mfv3d.h disassembler.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_shader_disasm(dev: *mut Device, shader: *const Shader, out: Ptr) {
-    // SAFETY: The caller lends the uploaded shader, device and stream.
-    unsafe { disassemble(dev, &*shader, out) };
 }
 
 /// # Safety

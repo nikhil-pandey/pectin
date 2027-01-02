@@ -17,6 +17,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::{ManuallyDrop, size_of_val};
 use core::ptr::{NonNull, null_mut};
 use core::slice;
+#[cfg(any(feature = "diagnostic", native_command_list))]
 pub(super) use report::disassemble;
 
 // SAFETY: Mesa 26.3.2 v3d_compiler.h, ralloc.h and blake3.h. The native ABI

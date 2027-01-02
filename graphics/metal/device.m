@@ -1628,7 +1628,7 @@ static NSUInteger rv_kind_mtl(uint8_t k) {
     static const NSUInteger m[8] = { 2u, 0u, 1u, 3u, 7u, 5u, 4u, 6u };   /* MTLTextureType */
     return k < 8 ? m[k] : 2u;
 }
-/* A Stencil8 texture the driver allocated holds UIF S8 images (mfrp_s8_pitch), not rows. */
+/* A driver-allocated Stencil8 texture stores UIF S8 images. */
 static BOOL rv_tex_s8_uif(PectinV3DTexture *t) {
     PectinV3DTexture *root = rv_tex_root(t);
     return root && root->_pixelFormat == 253 && !root->_parentBuf && !root->_iosurface;

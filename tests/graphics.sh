@@ -21,7 +21,8 @@ metal_headers=(
         //crates/graphics-air:bc_nir_test //crates/graphics-air:comparison //crates/graphics-air:lower_test \
         //crates/graphics-air:math_test //crates/graphics-air:module_test //crates/graphics-air:stitch_checker \
         //crates/graphics-air:survey_test //crates/graphics-air:unordered_test //crates/graphics-air:unroll_nir_test \
-        //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test //crates/graphics-compiler:open_passes \
+        //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
+        //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
         //crates/graphics-compiler:texture_access \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
@@ -78,10 +79,15 @@ bazel-bin/crates/graphics-metal/device_unit
 # The comparison compiler enables the mip layout entry used by mip_cache.
 for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
-    if [[ $name == open_passes ]]; then
-        input=(-DPECTIN_OPEN_PASSES_TEST -DPECTIN_COMPILER_COMPARISON
+    case "$name" in
+        depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
+        open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
+        *) fixture= ;;
+    esac
+    if [[ -n $fixture ]]; then
+        input=("-D$fixture" -DPECTIN_COMPILER_COMPARISON
             "$root/crates/graphics-compiler/native/compiler_abi.c")
-        archive=bazel-bin/crates/graphics-compiler/libpectin_graphics_open_passes.a
+        archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$name.a"
     else
         input=("$root/tests/graphics/test_$name.c")
         archive="$compiler_comparison"

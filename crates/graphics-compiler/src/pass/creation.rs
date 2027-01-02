@@ -4,7 +4,11 @@
 use super::{Attachment, Diagnostic, Formats, MAX_LAYERS, Pass, Status, Target, error};
 use core::mem::offset_of;
 
+#[cfg(native_depth_stencil)]
+pub(crate) mod depth_stencil;
+
 #[repr(C)]
+#[cfg_attr(native_depth_stencil, derive(Clone, Copy, Default))]
 pub(crate) struct Descriptor {
     color: [Attachment; 8],
     depth: Attachment,
