@@ -232,27 +232,6 @@ cc_test(
     ],
 )
 
-# Verify the live GPU wire layouts alongside IOKit construction and publication.
-cc_test(
-    name = "gpu_service",
-    size = "small",
-    srcs = [
-        "gpu_service_test.cpp",
-        "//:drivers/display/transfer.hpp",
-        "//crates/driver-display:native/scanout_policy.hpp",
-        "//drivers/gpu:completion.hpp",
-        "//drivers/gpu:service_class.hpp",
-        "//drivers/gpu:v3d71_hw.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS + ["-Idrivers/gpu"],
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/driver-gpu:__pkg__"],
-    deps = [
-        "//crates/kernel-iokit",
-        "//drivers/gpu:jobs",
-    ],
-)
-
 # The slot workload includes the driver and provides both log sinks. Extract
 # the production dispatch macro without pulling in the physical UART.
 genrule(

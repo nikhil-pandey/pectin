@@ -22,7 +22,7 @@
 #include "display_bcm2712.hpp"
 #include "v3d71_hw.hpp"
 #include "../../crates/driver-gpu/native/submission.hpp"
-#include "service_class.hpp"
+#include "../../crates/driver-gpu/native/service.hpp"
 #include "vc_mailbox.hpp"
 #include "hevc_guard.hpp"
 #include "hevc_service.hpp"
@@ -39,12 +39,13 @@ inline constexpr uint32_t kSvcInstanceSize = 0x400u;
 inline constexpr uint32_t kUcInstanceSize  = 0x200u;
 inline constexpr uint32_t kUcTaskOffset    = 0x180u;
 
-ServiceClass<kSgxInstanceSize> profilerNode{};
-ServiceClass<kSgxInstanceSize> scaler{};
-ServiceClass<kSvcInstanceSize> accelerator{};
-ServiceClass<kUcInstanceSize> clients{};
-Publication live{};
+struct ServiceClass {
+    CustomMetaClass type;
+    uint64_t *methods;
+};
+ServiceClass profilerNode{}, scaler{}, accelerator{}, clients{};
 
+static_assert(kUcTaskOffset == 0x180 && kUcInstanceSize == 0x200);
 static_assert(kUcTaskOffset + sizeof(task_t) <= kUcInstanceSize);
 inline task_t &client_task(void *self) noexcept {
     auto *storage = static_cast<uint8_t *>(self);
@@ -107,20 +108,12 @@ static_assert(kMaxTrackedClients == 64 && sizeof(ClientUsage) == 40 && alignof(C
 static_assert(offsetof(ClientUsage, svc) == 0 && offsetof(ClientUsage, owner) == 8);
 static_assert(offsetof(ClientUsage, gpu_ns) == 16 && offsetof(ClientUsage, last_ns) == 24);
 static_assert(offsetof(ClientUsage, dirty) == 32);
-extern "C" void pectin_gpu_register_client(ClientUsage *, void *) noexcept;
 extern "C" void pectin_gpu_remove_client(ClientUsage *, uintptr_t) noexcept;
 extern "C" void pectin_gpu_account_time(ClientUsage *, uintptr_t, uint64_t, uint64_t) noexcept;
 extern "C" void pectin_gpu_collect_usage(ClientUsage *, void *,
                                          void (*)(void *, void *, uint64_t, uint64_t) noexcept) noexcept;
 IOLock *g_client_lock = nullptr;
 ClientUsage *g_client_usage = nullptr;
-
-void track_client_add(void *self) noexcept {
-    if (!g_client_lock || !g_client_usage) return;
-    kpi_IOLockLock(g_client_lock);
-    pectin_gpu_register_client(g_client_usage, self);
-    kpi_IOLockUnlock(g_client_lock);
-}
 
 void track_client_remove(void *self) noexcept {
     if (!g_client_lock || !g_client_usage) return;
@@ -213,10 +206,8 @@ void uc_dtor_d0(void *self) noexcept {
 
 bool uc_initWithTask4(void *self, task_t task, void *security, uint32_t type,
                       OSDictionary *props) noexcept {
-    if (!kpi_IOUserClient_initWithTask4(self, task, security, type, props)) return false;
-    client_task(self) = task;
-    track_client_add(self);
-    return true;
+    const ClientInit init{task, security, type, props, g_client_lock, g_client_usage};
+    return pectin_gpu_initialize_client(self, &init);
 }
 
 IOReturn uc_clientClose(void *self) noexcept {
@@ -481,9 +472,8 @@ void svc_dtor_noop(void *) noexcept {}
 
 IOReturn svc_newUserClient5(void *self, task_t owning_task, void *security_id, uint32_t type,
                             OSDictionary *properties, IOUserClient **handler) noexcept {
-    return clients.open(static_cast<IOService *>(self), handler, [&](IOService *client) {
-        return uc_initWithTask4(client, owning_task, security_id, type, properties);
-    });
+    const ClientInit init{owning_task, security_id, type, properties, g_client_lock, g_client_usage};
+    return pectin_gpu_open_client(clients.type.as_meta(), clients.methods, self, handler, &init);
 }
 
 IOReturn svc_newUserClient4(void *self, task_t owning_task, void *security_id, uint32_t type,
@@ -520,7 +510,8 @@ bool define_classes(const OSMetaClass *base_meta, bool &hasNode, bool &hasScaler
     }
     if (mod) kpi_OSMetaClass_postModLoad(mod);
 
-    return clients.prepare(kpi_vtable_IOUserClient, kpi::kVtableSlotsIOUserClient, [](auto *methods) {
+    return pectin_gpu_prepare_service(&clients.methods, kpi_vtable_IOUserClient,
+                                      kpi::kVtableSlotsIOUserClient, [](auto *methods) {
         g_uc_base_dtor = reinterpret_cast<DtorFn>(methods[kpi::kSlotDtorD1]);
         set_vslot(methods, kpi::kSlotDtorD1, uc_dtor_d1);
         set_vslot(methods, kpi::kSlotDtorD0, uc_dtor_d0);
@@ -569,11 +560,16 @@ bool publish_node(IOService *node, IOService *parent) noexcept {
     return true;
 }
 
+void construct_service(void *instance, const OSMetaClass *meta) noexcept {
+    kpi_IOService_ctor(static_cast<IOService *>(instance), meta);
+}
+
 // SPDisplaysReporter looks up an sgx parent by name and reads its child's properties.
 IOService *profiler_parent(IOService *resources, uint32_t cores) noexcept {
-    if (!profilerNode.prepare(kpi_vtable_IOService, kpi::kVtableSlotsIOService,
-                              [](auto *m) { permanent_methods(m, sgx_getMetaClass); })) return resources;
-    auto *sgx = profilerNode.create(kpi_IOService_ctor);
+    if (!pectin_gpu_prepare_service(&profilerNode.methods, kpi_vtable_IOService, kpi::kVtableSlotsIOService,
+                                    [](auto *m) { permanent_methods(m, sgx_getMetaClass); })) return resources;
+    auto *sgx = pectin_gpu_create_service(profilerNode.type.as_meta(), profilerNode.methods,
+                                            kSgxInstanceSize, construct_service);
     if (!sgx || !kpi_IOService_init(sgx, nullptr)) return resources;
     kpi_IORegistryEntry_setName(sgx, "sgx", nullptr);
     kpi_IORegistryEntry_setPropStr(sgx, "IOClass", "PectinPi5SGXNode");
@@ -592,9 +588,10 @@ IOService *profiler_parent(IOService *resources, uint32_t cores) noexcept {
  * virtual machine. This one only says so and cannot be opened.
  * Unlike Apple: PectinMetal keeps the work itself on the GPU. */
 void publish_scaler(IOService *resources) noexcept {
-    if (!scaler.prepare(kpi_vtable_IOService, kpi::kVtableSlotsIOService,
-                        [](auto *m) { permanent_methods(m, scaler_getMetaClass); })) return;
-    auto *node = scaler.create(kpi_IOService_ctor);
+    if (!pectin_gpu_prepare_service(&scaler.methods, kpi_vtable_IOService, kpi::kVtableSlotsIOService,
+                                    [](auto *m) { permanent_methods(m, scaler_getMetaClass); })) return;
+    auto *node = pectin_gpu_create_service(scaler.type.as_meta(), scaler.methods,
+                                            kSgxInstanceSize, construct_service);
     if (!node || !kpi_IOService_init(node, nullptr)) return;
     kpi_IORegistryEntry_setName(node, "AppleM2ScalerParavirtDriver", nullptr);
     if (OSDictionary *can = kpi_OSDictionary_withCapacity(1u)) {
@@ -616,14 +613,15 @@ IOService *publish_accelerator() noexcept {
     const auto base = accelerator_base();
     bool hasNode = false, hasScaler = false;
     if (!define_classes(base.meta, hasNode, hasScaler)) return nullptr;
-    if (!accelerator.prepare(base.table, base.slots, [](auto *m) {
+    if (!pectin_gpu_prepare_service(&accelerator.methods, base.table, base.slots, [](auto *m) {
         permanent_methods(m, svc_getMetaClass);
         set_vslot(m, kpi::kSlotNewUserClient4, svc_newUserClient4);
         set_vslot(m, kpi::kSlotNewUserClient5, svc_newUserClient5);
         set_vslot(m, kpi::kSlotConfigureReport, svc_configureReport);
         set_vslot(m, kpi::kSlotUpdateReport, svc_updateReport);
     })) return nullptr;
-    auto *svc = accelerator.create(base.construct);
+    auto *svc = pectin_gpu_create_service(accelerator.type.as_meta(), accelerator.methods,
+                                           kSvcInstanceSize, base.construct);
     if (!svc || !kpi_IOService_init(svc, nullptr)) return nullptr;
     v3d::DeviceInfo gpu{};
     v3d::query_info(gpu);
@@ -650,7 +648,19 @@ IOService *publish_accelerator() noexcept {
 } // namespace
 
 bool register_service() noexcept {
-    if (!v3d::is_online() || !live.install(publish_accelerator)) return false;
+    if (!v3d::is_online()) return false;
+    switch (pectin_gpu_claim_service()) {
+    case Claim::Build: {
+        auto *service = publish_accelerator();
+        pectin_gpu_finish_service(service);
+        if (!service) return false;
+        break;
+    }
+    case Claim::Published:
+        break;
+    case Claim::Unavailable:
+        return false;
+    }
     update_perf_stats();
     return true;
 }
@@ -672,7 +682,7 @@ static void publish_entry_classes(uint64_t now) noexcept {
     if (x0 == ~0ULL) return;
     const uint64_t classes[] = {now, x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13};
     if (OSData *data = kpi_OSData_withBytes(classes, sizeof(classes))) {
-        kpi_IORegistryEntry_setPropObj(live.current(), "PectinEL2Classes",
+        kpi_IORegistryEntry_setPropObj(pectin_gpu_current_service(), "PectinEL2Classes",
                                        reinterpret_cast<OSObject *>(data));
         kpi_OSObject_release(reinterpret_cast<const OSObject *>(data));
     }
@@ -680,7 +690,7 @@ static void publish_entry_classes(uint64_t now) noexcept {
 #endif
 
 void update_perf_stats() noexcept {
-    if (!live.current()) return;
+    if (!pectin_gpu_current_service()) return;
     static uint64_t prev_us = 0;
     const uint64_t now = now_usec();
     if (now <= prev_us) return;
@@ -753,7 +763,7 @@ void update_perf_stats() noexcept {
     put_u64("V3DJobTimeouts", cur.timeouts);
     put_u64("V3DJobPageFaults", cur.page_faults);
     put_u64("V3DJobOutOfMemory", cur.out_of_memory);
-    kpi_IORegistryEntry_setPropObj(live.current(), "PerformanceStatistics",
+    kpi_IORegistryEntry_setPropObj(pectin_gpu_current_service(), "PerformanceStatistics",
                                    reinterpret_cast<OSObject *>(dict));
     kpi_OSObject_release(reinterpret_cast<const OSObject *>(dict));
     publish_client_usage();

@@ -9,7 +9,8 @@ use core::ffi::{c_char, c_void};
 use core::mem::offset_of;
 use core::ptr;
 
-const PREFIX: usize = 2;
+use crate::table::duplicate;
+
 const META_SLOTS: u32 = 30;
 const ALLOC: usize = 21;
 
@@ -27,30 +28,6 @@ const _: () = {
 
 type Allocate = unsafe extern "C" fn(usize) -> *mut c_void;
 type Construct = unsafe extern "C" fn(*mut c_void, *const c_char, *const c_void, u32);
-
-// The source starts at the signed top adjustment and type information.
-// Preserve both words, then return the first virtual method to the caller.
-unsafe fn duplicate(
-    original: *const u64,
-    count: u32,
-    allocate: impl FnOnce(usize) -> *mut c_void,
-) -> *mut u64 {
-    let words = count as usize + PREFIX;
-    let copy = allocate(words * size_of::<u64>()).cast::<u64>();
-    if copy.is_null() {
-        return ptr::null_mut();
-    }
-    // SAFETY: The native caller supplies the complete table including
-    // its prefix. The new aligned allocation is disjoint and boot-owned.
-    unsafe {
-        // A variable-sized bulk copy pulls in a toolchain memcpy that
-        // clobbers XNU's reserved x18. Keep the table transfer word-wise.
-        for index in 0..words {
-            copy.add(index).write_volatile(original.add(index).read());
-        }
-        copy.add(PREFIX)
-    }
-}
 
 /// # Safety
 /// Supply the complete table and its verified 26B131 method count. Lend a

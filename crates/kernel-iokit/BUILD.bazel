@@ -17,6 +17,7 @@ DMA_SRCS = [
     "src/segment.rs",
     "src/storage.rs",
     "src/storage_ffi.rs",
+    "src/table.rs",
 ]
 
 rust_library(
@@ -26,6 +27,7 @@ rust_library(
     edition = "2024",
     visibility = [
         "//crates/driver-audio:__pkg__",
+        "//crates/driver-gpu:__pkg__",
         "//crates/driver-nvme:__pkg__",
         "//crates/driver-sdhci:__pkg__",
     ],

@@ -18,9 +18,11 @@ mod registration;
 mod segment;
 mod storage;
 mod storage_ffi;
+mod table;
 
-// Driver dependencies use only the Rust DMA interface. The kernel archive
+// Driver dependencies use the Rust interfaces directly. The kernel archive
 // alone supplies registration, native entry points and the panic handler.
 pub use mmio::Mapping;
 pub use segment::physical_segment;
 pub use storage_ffi::{DeviceDmaRegion, Operations, UncachedDmaRegion};
+pub use table::duplicate as clone_vtable;

@@ -210,6 +210,9 @@ version = "0.1.0"
 [[package]]
 name = "pectin-driver-gpu"
 version = "0.1.0"
+dependencies = [
+ "pectin-kernel-iokit",
+]
 
 [[package]]
 name = "pectin-driver-hevc"

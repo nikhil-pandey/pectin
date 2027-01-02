@@ -3,11 +3,13 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 GPU_SRCS = [
     "src/ffi.rs",
+    "src/ffi/service.rs",
     "src/lib.rs",
     "src/memory.rs",
     "src/performance.rs",
     "src/queue.rs",
     "src/recovery.rs",
+    "src/service.rs",
     "src/submission.rs",
 ]
 
@@ -16,12 +18,14 @@ rust_static_library(
     srcs = GPU_SRCS,
     crate_name = "pectin_driver_gpu",
     edition = "2024",
+    deps = ["//crates/kernel-iokit:dma"],
 )
 
 rust_test(
     name = "unit",
     size = "small",
     srcs = GPU_SRCS + [
+        "src/ffi/service/tests.rs",
         "src/tests.rs",
         "src/tests/allocation.rs",
         "src/tests/diagnostics.rs",
@@ -29,6 +33,7 @@ rust_test(
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = ["//crates/kernel-iokit:dma"],
 )
 
 rust_clippy_test(
@@ -47,6 +52,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:gpu_service",
     ],
 )

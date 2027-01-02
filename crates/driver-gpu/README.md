@@ -96,8 +96,13 @@ and QPU instructions. The production driver does not run these diagnostics.
 
 The [Rust page table cases](src/tests.rs) use the production volatile stores for all 4,096 split
 positions, rollback, guard and cleanup. Completion cases exercise the full batch and snapshot path.
-Run `bazelisk test //crates/driver-gpu:tests` on Apple silicon. The
-[service fixture](../../tests/drivers/gpu_service_test.cpp) checks IOKit construction, release and publication
-with synthetic KPI slots. Its compile-time assertions cover job layouts, reply codes and screen membership.
+
+The [service](src/service.rs) claims registration once and publishes a fully initialized accelerator to the
+statistics reader. The [IOKit boundary](src/ffi/service.rs) copies methods through the kernel crate, constructs
+the instance and installs the task after superclass initialization. Only a started client reaches the reply slot.
+The [Rust fixture](src/ffi/service/tests.rs) supplies allocation, construction, release and publication cases.
+The [native declarations](native/service.hpp) check job layouts, reply codes and screen membership when compiling
+the driver. Run `bazelisk test //crates/driver-gpu:tests` to exercise the hosted cases.
+
 Buffer reuse, cache visibility, live statistics and [recovery](src/recovery.rs) await the
 [final Pi pass](../../docs/rust-retirement.md#display-gpu-and-media).

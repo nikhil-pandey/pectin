@@ -5,6 +5,8 @@
     reason = "C linkage, native storage and synchronous hardware callbacks"
 )]
 
+mod service;
+
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
@@ -553,15 +555,6 @@ pub unsafe extern "C" fn pectin_gpu_queue_reply(
     // after the output borrow ends, even if the scalar buffers overlap.
     let unfinished = (!done).then(|| unsafe { sequence.read() });
     status.wait_result(unfinished)
-}
-
-/// # Safety
-/// The caller holds the client lock and lends the initialized 64-slot table
-/// exclusively. The service remains live until removal under the same lock.
-// SAFETY: track_client_add passes the original opaque IOService pointer.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_gpu_register_client(clients: &mut Clients, service: *mut c_void) {
-    performance::register(clients, service);
 }
 
 /// # Safety
