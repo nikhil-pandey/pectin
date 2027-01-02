@@ -13,6 +13,7 @@ exports_files(
 DMA_SRCS = [
     "src/dma.rs",
     "src/lib.rs",
+    "src/lifetime_mutex.rs",
     "src/mmio.rs",
     "src/segment.rs",
     "src/storage.rs",

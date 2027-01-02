@@ -35,7 +35,6 @@ exports_files(
         "platform/bcm2712/hdmi_access.hpp",
         "platform/bcm2712/header_config.hpp",
         "platform/bcm2712/io_sync.hpp",
-        "platform/bcm2712/lifetime_mutex.hpp",
         "platform/bcm2712/pcie.hpp",
         "platform/bcm2712/platform.hpp",
         "platform/bcm2712/rp1_targets.hpp",

@@ -43,6 +43,14 @@ such as the fan controller's. SDHCI uses the same register accessors for both ho
 Native clients still using precomputed pages keep their mapping callbacks.
 Live device access and cache visibility await the final Pi pass.
 
+## Shared display lock
+
+[Lock publication](src/lifetime_mutex.rs) follows `platform/bcm2712/lifetime_mutex.hpp` at `d5565395`.
+Audio and display use one [native pointer slot](../../platform/bcm2712/hdmi_access.hpp). A successful
+compare-exchange publishes the lock for the boot. A competing creator frees only its private candidate.
+Failed allocation retries the acquire load once. The display guard enters and leaves the published
+lock in C++. Audio acquires a Rust guard that releases it on the same thread.
+
 ## Class registration and logging
 
 [Method tables](src/class.rs) preserve both Itanium prefix words. The OSMetaClass clone has 30 slots,

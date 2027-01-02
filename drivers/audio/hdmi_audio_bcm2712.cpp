@@ -73,7 +73,7 @@ constexpr LinkIo link_io{
     [](uint32_t ms) noexcept { kpi_IOSleep(ms); },
     [](uint32_t us) noexcept { kpi_IODelay(us); },
     &g_boot, log_message,
-    platform::dsb_sy, kpi_ml_io_map,
+    platform::dsb_sy, kpi_ml_io_map, &hdmi_access::mutex,
 };
 
 } // namespace
@@ -188,26 +188,20 @@ bool prepare() noexcept {
 }
 
 bool offered_rates(LpcmRates &out) noexcept {
-    hdmi_access::Guard lock;
-    const uint32_t state = current_generation();
-    return lock && pectin_audio_offered_rates(&link_io, state, &out);
+    return pectin_audio_offered_rates(&link_io, &out);
 }
 
 bool start(const StreamFormat &format) noexcept {
-    hdmi_access::Guard lock;
-    if (!lock) return false;
     return pectin_audio_start(&link_io, &g_running, &g_session, &kPorts, &g_route, &g_buffer,
                               &format, &g_dma_irq_enabled);
 }
 
 bool stop() noexcept {
-    hdmi_access::Guard lock;
-    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_route.config, Action::stop);
+    return pectin_audio_finish(&link_io, &g_running, &g_session, &g_route, Action::stop);
 }
 
 bool stop_transport() noexcept {
-    hdmi_access::Guard lock;
-    return lock && pectin_audio_finish(&link_io, g_running, &g_session, g_route.config, Action::transport);
+    return pectin_audio_finish(&link_io, &g_running, &g_session, &g_route, Action::transport);
 }
 
 Deadline poll_watchdog(Watchdog &watchdog, const TimerTick &tick) noexcept {

@@ -11,6 +11,7 @@
 #include <stdint.h>
 
 namespace pectin { struct IoMapping; }
+namespace pectin::hdmi_access { struct Mutex; }
 
 namespace pectin::platform {
 struct StorageOps;
@@ -89,6 +90,7 @@ struct LinkIo {
     void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
     void (*barrier)() noexcept;
     uintptr_t (*map_pages)(uint64_t, uint64_t);
+    const hdmi_access::Mutex *mutex;
 };
 
 struct Running {
@@ -125,7 +127,7 @@ static_assert(sizeof(Deadline) == 8 && alignof(Deadline) == 4);
 static_assert(offsetof(Deadline, interval_ms) == 0 && offsetof(Deadline, present) == 4);
 
 static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
-static_assert(sizeof(LinkIo) == 112 && alignof(LinkIo) == 8);
+static_assert(sizeof(LinkIo) == 120 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
 static_assert(offsetof(LinkIo, phy) == 16 && offsetof(LinkIo, rate) == 24);
 static_assert(offsetof(LinkIo, packet) == 32 && offsetof(LinkIo, dma) == 40);
@@ -133,6 +135,7 @@ static_assert(offsetof(LinkIo, clock) == 48 && offsetof(LinkIo, generation) == 5
 static_assert(offsetof(LinkIo, sleep_ms) == 64 && offsetof(LinkIo, delay_us) == 72);
 static_assert(offsetof(LinkIo, boot) == 80 && offsetof(LinkIo, log) == 88);
 static_assert(offsetof(LinkIo, barrier) == 96 && offsetof(LinkIo, map_pages) == 104);
+static_assert(offsetof(LinkIo, mutex) == 112);
 static_assert(sizeof(Running) == 16 && alignof(Running) == 4);
 static_assert(offsetof(Running, state) == 0 && offsetof(Running, rm) == 4);
 static_assert(offsetof(Running, vco) == 8 && offsetof(Running, gate_mask) == 12);
@@ -187,7 +190,7 @@ void pectin_audio_invalidate(const LinkIo *) noexcept;
 bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length) noexcept;
 Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
-bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, LpcmRates *) noexcept;
+bool pectin_audio_offered_rates(const LinkIo *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 uint32_t pectin_audio_channel(uint32_t state) noexcept;
 bool pectin_audio_prepare(const LinkIo *, DmaRoute *, platform::UncachedDmaRegion *,
@@ -199,7 +202,7 @@ bool pectin_audio_acknowledge(const LinkIo *) noexcept;
 bool pectin_audio_start(const LinkIo *, Running *, Session *, const PortRegisters (*)[2],
                         const DmaRoute *, const platform::UncachedDmaRegion *, const StreamFormat *,
                         const bool *irq) noexcept;
-bool pectin_audio_finish(const LinkIo *, Running, Session *, uint32_t config, Action) noexcept;
+bool pectin_audio_finish(const LinkIo *, const Running *, Session *, const DmaRoute *, Action) noexcept;
 bool pectin_audio_clip(uint32_t *ring, const uint8_t *mix, uint8_t *pcm, uint32_t first, uint32_t count,
                        const AudioFormat *format, StreamFormat stream) noexcept;
 void pectin_audio_erase(uint32_t *ring, uint32_t first, uint32_t count) noexcept;

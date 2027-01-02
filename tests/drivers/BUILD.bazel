@@ -215,7 +215,6 @@ _AUDIO_SLOT_HEADERS = [
     "hdmi_audio_mock/platform.hpp",
     "//:drivers/display/core_positions.hpp",
     "//:platform/bcm2712/hdmi_access.hpp",
-    "//:platform/bcm2712/lifetime_mutex.hpp",
 ]
 
 cc_test(
@@ -339,7 +338,6 @@ _HDMI_KMS_HEADERS = [
     "//:drivers/display/word_wait.hpp",
     "//:platform/bcm2712/hdmi_access.hpp",
     "//:platform/bcm2712/io_sync.hpp",
-    "//:platform/bcm2712/lifetime_mutex.hpp",
     "//:platform/bcm2712/vc_mailbox.hpp",
     "//crates/driver-display:native/edid.hpp",
     "//crates/driver-display:native/edid_modes.hpp",
@@ -364,7 +362,10 @@ _HDMI_KMS_HEADERS = [
         ],
         local_defines = injection,
         target_compatible_with = ["@platforms//cpu:aarch64"],
-        deps = ["//crates/driver-display"] + source_deps,
+        deps = [
+            "//crates/driver-display",
+            "//crates/kernel-iokit",
+        ] + source_deps,
     )
     for suffix, sources, injection, source_deps in [
         ("", ["//:drivers/display/hdmi_kms_bcm2712.cpp"], [], []),

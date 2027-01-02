@@ -111,6 +111,12 @@ register independently of the display lock. As at `946fdc6f`, the device barrier
 accesses and the engine checks its running flag after acknowledgement. Whether a pending interrupt can
 overlap the stop or reset writes still needs verification on the Pi.
 
+Audio and display share the [HDMI lock slot](../../platform/bcm2712/hdmi_access.hpp) from
+`d5565395`. Rust holds the [IOKit guard](../kernel-iokit/src/lifetime_mutex.rs) through rate
+enumeration, startup and both stop paths. It borrows the session only after acquiring the lock,
+including when two callers race to allocate the first lock. If allocation fails, enumeration still
+loads the sink generation. No stream registers or protected fields are accessed on that path.
+
 The [session](src/link/session.rs) owns the active-low clock gate, packet and DMA shutdown flags from
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `cec6be16`. It restores only a gate this stream opened.
 An engine stop may succeed with a pending packet once the transport is down. A failed channel reset

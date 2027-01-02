@@ -14,6 +14,7 @@ use crate::transport::{Deadline, Watchdog};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use pectin_kernel_iokit::{LifetimeMutex, LockGuard};
 #[cfg(target_os = "none")]
 use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion};
 #[cfg(not(target_os = "none"))]
@@ -35,6 +36,7 @@ struct LinkIo {
     log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
     map_pages: unsafe extern "C" fn(u64, u64) -> usize,
+    mutex: &'static LifetimeMutex,
 }
 
 #[repr(C)]
@@ -66,7 +68,7 @@ const _: () = {
     assert!(offset_of!(BootSink, port) == 520 && offset_of!(BootSink, revision) == 524);
     assert!(offset_of!(BootSink, name) == 528 && offset_of!(BootSink, rates) == 560);
     assert!(size_of::<AtomicU32>() == 4 && align_of::<AtomicU32>() == 4);
-    assert!(size_of::<LinkIo>() == 112 && align_of::<LinkIo>() == 8);
+    assert!(size_of::<LinkIo>() == 120 && align_of::<LinkIo>() == 8);
     assert!(offset_of!(LinkIo, hdmi) == 0 && offset_of!(LinkIo, mai) == 8);
     assert!(offset_of!(LinkIo, phy) == 16 && offset_of!(LinkIo, rate) == 24);
     assert!(offset_of!(LinkIo, packet) == 32 && offset_of!(LinkIo, dma) == 40);
@@ -75,6 +77,7 @@ const _: () = {
     assert!(size_of::<Shape>() == 4);
     assert!(offset_of!(LinkIo, boot) == 80 && offset_of!(LinkIo, log) == 88);
     assert!(offset_of!(LinkIo, barrier) == 96 && offset_of!(LinkIo, map_pages) == 104);
+    assert!(offset_of!(LinkIo, mutex) == 112);
     assert!(size_of::<Running>() == 16 && align_of::<Running>() == 4);
     assert!(offset_of!(Running, state) == 0 && offset_of!(Running, rm) == 4);
     assert!(offset_of!(Running, vco) == 8 && offset_of!(Running, gate_mask) == 12);
@@ -92,6 +95,12 @@ const _: () = {
 };
 
 impl LinkIo {
+    fn lock(&self) -> Option<LockGuard<'_>> {
+        // SAFETY: Only ordinary, non-recursive stream operations acquire the
+        // shared display lock. The native slot and IOLock live for the boot.
+        unsafe { self.mutex.acquire() }
+    }
+
     fn mapping(&self, bank: Bank) -> *mut Mapping {
         match bank {
             Bank::Hdmi => self.hdmi,
@@ -312,20 +321,25 @@ unsafe extern "C" fn pectin_audio_poll(
 }
 
 /// # Safety
-/// Lend live link mappings and a separate writable output under the display
-/// lock. Keep the current sink rates readable after the final generation check.
-// SAFETY: offered_rates excludes display mode changes until this call returns.
+/// Call without holding the display lock. Lend live link mappings and a
+/// separate writable output. Keep the current sink rates readable.
+// SAFETY: The work loop or engine setup supplies the rate record.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_offered_rates(
     io: &LinkIo,
-    state: u32,
-    out: &mut MaybeUninit<LpcmRates>,
+    out: *mut MaybeUninit<LpcmRates>,
 ) -> bool {
+    // As in hdmi_audio_bcm2712.cpp at d5565395, sample the generation
+    // even when the initial lock allocation failed.
+    let lock = io.lock();
+    let state = io.generation();
+    let Some(_guard) = lock else { return false };
     let link = Link { io, state };
     let Some(filtered) = link.offered_rates(|| io.rates()) else {
         return false;
     };
-    let offered = out.write(LpcmRates::default());
+    // SAFETY: The caller lends the output exclusively for this write.
+    let offered = unsafe { &mut *out }.write(LpcmRates::default());
     // Whole-record copies reach a freestanding memcpy that uses XNU's x18.
     for (row, input) in offered.rates.iter_mut().zip(&filtered.rates) {
         *row = *input;
@@ -448,12 +462,12 @@ unsafe extern "C" fn pectin_audio_dma_frame(
 }
 
 /// # Safety
-/// Hold the display lock and exclusively lend the aligned, initialized
-/// session. Its original all-zero storage is valid for every field
+/// Call without holding the display lock. Protect the aligned, initialized
+/// session with that lock. Its original all-zero storage is valid for every field
 /// (integer, boolean or array). Preserve the contents between calls.
 /// Retain the boot port, revision, DMA route and pinned descriptor. Keep
-/// the format and IRQ flag readable until the first callback. Lend the previous running
-/// snapshot and storage to replace it before acquisition.
+/// the format and IRQ flag readable through the first stream probe. Lend
+/// the previous running snapshot and storage to replace it before acquisition.
 /// For a valid ring, keep all mappings live and disjoint. The ring must
 /// provide MAX_BYTES plus 32 aligned descriptor bytes with no competing
 /// writers on acquisition. An invalid ring pointer is never accessed.
@@ -464,19 +478,25 @@ unsafe extern "C" fn pectin_audio_dma_frame(
 unsafe extern "C" fn pectin_audio_start(
     io: &LinkIo,
     running: *mut Running,
-    session: &mut Session,
+    session: *mut Session,
     ports: &[Port; 2],
-    route: &Route,
-    region: &UncachedDmaRegion,
+    route: *const Route,
+    region: *const UncachedDmaRegion,
     format: *const StreamFormat,
     irq: *const bool,
 ) -> bool {
+    let Some(_guard) = io.lock() else {
+        return false;
+    };
     // hdmi_audio_bcm2712.cpp at 47c71a1b acquires the generation before
     // reading the boot port, stream format and pinned buffer.
     let state = io.generation();
     let Some(port) = ports.get(io.port() as usize) else {
         return false;
     };
+    // SAFETY: Borrow protected storage only after acquiring the shared lock.
+    // The session is exclusive and both prepared descriptors remain stable.
+    let (session, route, region) = unsafe { (&mut *session, &*route, &*region) };
     #[cfg(target_os = "none")]
     let ring_valid = region.descriptor.is_some() && region.physical != 0 && region.address != 0;
     #[cfg(not(target_os = "none"))]
@@ -531,17 +551,21 @@ unsafe extern "C" fn pectin_audio_start(
 }
 
 /// # Safety
-/// Exclusively lend the initialized session under the display lock. Keep all
-/// mappings live and exclude callback access to the borrowed session.
+/// Call without holding the display lock. Protect the initialized session,
+/// stream and route with that lock. Keep all mappings live and exclude
+/// callback access to the borrowed session.
 // SAFETY: The owner retains the pinned buffer even after a failed reset.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_finish(
     io: &LinkIo,
-    running: Running,
-    session: &mut Session,
-    config: u32,
+    running: *const Running,
+    session: *mut Session,
+    route: *const Route,
     action: u32,
 ) -> bool {
+    let Some(_guard) = io.lock() else {
+        return false;
+    };
     // Decode the fixed-width Action from native/format.hpp before
     // granting access to the stream or its channel.
     let action = match action {
@@ -549,6 +573,9 @@ unsafe extern "C" fn pectin_audio_finish(
         1 => Action::Transport,
         _ => return false,
     };
+    // SAFETY: The guard excludes other users of the session. Copy the
+    // stream and route before any register or logging callbacks.
+    let (running, session, config) = unsafe { (running.read(), &mut *session, (*route).config) };
     Playback::new(io, running).finish(session, config, action)
 }
 

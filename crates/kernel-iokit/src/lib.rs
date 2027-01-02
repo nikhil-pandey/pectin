@@ -12,6 +12,7 @@ pub mod class;
 mod dma;
 #[cfg(feature = "native")]
 mod ffi;
+mod lifetime_mutex;
 mod mmio;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 mod registration;
@@ -22,6 +23,7 @@ mod table;
 
 // Driver dependencies use the Rust interfaces directly. The kernel archive
 // alone supplies native entry points and the panic handler.
+pub use lifetime_mutex::{LifetimeMutex, LockGuard};
 pub use mmio::Mapping;
 #[cfg(any(feature = "registration", all(feature = "native", target_os = "none")))]
 pub use registration::{log_word, with_module};
