@@ -6,6 +6,10 @@ generation check keeps an old service from ejecting a replacement card. A live c
 format even for a capacity count query with no output. Ejection powers down the slot under its
 lock and the native owner updates registry properties after releasing the lock.
 
+[Tuning](src/ffi/bus.rs) borrows the controller's live IOKit mapping. It accesses Host Control 1
+as a 32-bit register at `0x28` and Host Control 2 as a 16-bit register at `0x3e`. The native slot
+owner checks both offsets and keeps the mapping stable during each command.
+
 The [controller](../../drivers/storage/sdhci/sdhci_bcm2712.cpp) waits for a card-detect interrupt or poll
 timeout. [Hotplug detection](src/card.rs) waits 150 ms after an insertion, then checks five samples 5 ms
 apart. Removal needs three independent absence readings 10 ms apart. An unavailable GPIO cannot confirm

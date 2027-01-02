@@ -3,6 +3,8 @@
 #include <stdint.h>
 #include "command.hpp"
 
+namespace pectin { struct IoMapping; }
+
 namespace pectin::sdhci {
 struct RetryOps;
 struct StartOps;
@@ -33,8 +35,7 @@ struct Tuning {
 struct Tuner {
     void *context;
     const command::Callbacks *commands;
-    uint16_t (*read_control2)(void *) noexcept;
-    void (*write_control2)(void *, uint16_t) noexcept;
+    const IoMapping *registers;
     uint64_t (*deadline)(void *, uint64_t) noexcept;
     bool (*expired)(void *, uint64_t) noexcept;
 };
@@ -44,8 +45,6 @@ struct Card {
     const Tuner *tuner;
     void (*log_capabilities)(void *, Capabilities) noexcept;
     bool (*time_left)(void *, const char *) noexcept;
-    uint32_t (*read_control1)(void *) noexcept;
-    void (*write_control1)(void *, uint32_t) noexcept;
     uint32_t (*prepare_clock)(void *) noexcept;
     bool (*start_clock)(void *, uint32_t, uint32_t) noexcept;
     const RetryOps *retry;
@@ -65,26 +64,23 @@ static_assert(sizeof(Selection) == 16 && alignof(Selection) == 8);
 static_assert(offsetof(Selection, name) == 0 && offsetof(Selection, mhz) == 8);
 static_assert(sizeof(Tuning) == 8 && alignof(Tuning) == 4);
 static_assert(offsetof(Tuning, loops) == 0 && offsetof(Tuning, tuned) == 4);
-static_assert(sizeof(Tuner) == 48 && alignof(Tuner) == 8);
+static_assert(sizeof(Tuner) == 40 && alignof(Tuner) == 8);
 static_assert(offsetof(Tuner, context) == 0 && offsetof(Tuner, commands) == 8);
-static_assert(offsetof(Tuner, read_control2) == 16 && offsetof(Tuner, write_control2) == 24);
-static_assert(offsetof(Tuner, deadline) == 32 && offsetof(Tuner, expired) == 40);
-static_assert(sizeof(Card) == 120 && alignof(Card) == 8);
+static_assert(offsetof(Tuner, registers) == 16);
+static_assert(offsetof(Tuner, deadline) == 24 && offsetof(Tuner, expired) == 32);
+static_assert(sizeof(Card) == 104 && alignof(Card) == 8);
 static_assert(offsetof(Card, context) == 0 && offsetof(Card, tuner) == 8);
 static_assert(offsetof(Card, log_capabilities) == 16 && offsetof(Card, time_left) == 24);
-static_assert(offsetof(Card, read_control1) == 32 && offsetof(Card, write_control1) == 40);
-static_assert(offsetof(Card, prepare_clock) == 48 && offsetof(Card, start_clock) == 56);
-static_assert(offsetof(Card, retry) == 64 && offsetof(Card, blocks) == 72);
-static_assert(offsetof(Card, bounce) == 80 && offsetof(Card, snapshot) == 88);
-static_assert(offsetof(Card, matches) == 96 && offsetof(Card, log_tuning) == 104);
-static_assert(offsetof(Card, start) == 112);
+static_assert(offsetof(Card, prepare_clock) == 32 && offsetof(Card, start_clock) == 40);
+static_assert(offsetof(Card, retry) == 48 && offsetof(Card, blocks) == 56);
+static_assert(offsetof(Card, bounce) == 64 && offsetof(Card, snapshot) == 72);
+static_assert(offsetof(Card, matches) == 80 && offsetof(Card, log_tuning) == 88);
+static_assert(offsetof(Card, start) == 96);
 
 template<class Port>
-constexpr Tuner make_tuner(Port &port, const command::Callbacks &commands) {
+constexpr Tuner make_tuner(Port &port, const command::Callbacks &commands, const IoMapping &registers) {
     return {
-        &port, &commands,
-        [](void *p) noexcept { return static_cast<Port *>(p)->read_control2(); },
-        [](void *p, uint16_t value) noexcept { static_cast<Port *>(p)->write_control2(value); },
+        &port, &commands, &registers,
         [](void *p, uint64_t us) noexcept { return static_cast<Port *>(p)->deadline(us); },
         [](void *p, uint64_t end) noexcept { return static_cast<Port *>(p)->expired(end); },
     };
@@ -98,8 +94,6 @@ constexpr Card make_card(Port &card, const Tuner &tuner, const RetryOps &retry, 
         &card, &tuner,
         [](void *p, Capabilities caps) noexcept { static_cast<Port *>(p)->log_capabilities(caps); },
         [](void *p, const char *stage) noexcept { return static_cast<Port *>(p)->time_left(stage); },
-        [](void *p) noexcept { return static_cast<Port *>(p)->read_control1(); },
-        [](void *p, uint32_t value) noexcept { static_cast<Port *>(p)->write_control1(value); },
         [](void *p) noexcept { return static_cast<Port *>(p)->prepare_clock(); },
         [](void *p, uint32_t hz, uint32_t control) noexcept {
             return static_cast<Port *>(p)->start_clock(hz, control);

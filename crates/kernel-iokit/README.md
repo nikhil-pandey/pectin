@@ -31,8 +31,11 @@ and refusal to replace a live descriptor from `crates/driver-display/src/storage
 The system barrier precedes publication of the framebuffer address and size.
 
 Build or run `//crates/kernel-iokit:unit` for the [six DMA outcomes](src/dma/tests.rs) and existing
-[scanout cases](src/storage/tests.rs). The [IOKit probe](../../tests/drivers/kpi.cpp) uses the synthetic
-kernel interface on Apple silicon. Live device access and cache visibility await the final Pi pass.
+[scanout cases](src/storage/tests.rs). The [mapping fixture](src/mmio/tests.rs) covers empty and overflowing
+requests, a page-crossing map, register widths and failed replacement. SDHCI uses the same
+[register accessors](src/mmio.rs) for both host controls. Native clients still using precomputed pages
+keep their mapping callbacks and other native devices retain their inline register accessors.
+Live device access and cache visibility await the final Pi pass.
 
 ## Class registration and logging
 

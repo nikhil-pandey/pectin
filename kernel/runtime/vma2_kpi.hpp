@@ -85,12 +85,11 @@ inline void complete_storage(IOStorageCompletion *completion, IOReturn status,
 // ml_io_map maps whole pages. Device register offsets are relative to the
 // requested physical byte, even when the device starts inside a page.
 class MmioRegion {
-    volatile uint8_t *base_ = nullptr;
-    size_t size_ = 0;
+    IoMapping mapping_{};
 
     template<class Word>
     Word load(uint32_t offset) const noexcept {
-        Word value = *reinterpret_cast<volatile Word *>(base_ + offset);
+        Word value = *reinterpret_cast<volatile Word *>(mapping_.base + offset);
         __asm__ volatile("dmb ld" ::: "memory");
         return value;
     }
@@ -98,26 +97,27 @@ class MmioRegion {
     template<class Word>
     void store(uint32_t offset, Word value) const noexcept {
         __asm__ volatile("dmb st" ::: "memory");
-        *reinterpret_cast<volatile Word *>(base_ + offset) = value;
+        *reinterpret_cast<volatile Word *>(mapping_.base + offset) = value;
         __asm__ volatile("dsb sy" ::: "memory");
     }
 
 public:
     bool map(uint64_t address, size_t bytes) noexcept {
-        return map_pages(IoPages::covering(address, bytes), bytes);
+        return pectin_iokit_map(&mapping_, address, bytes, kpi_ml_io_map);
     }
 
     bool map_pages(const IoPages &pages, size_t bytes) noexcept {
         if (!pages.length) return false;
         const auto mapped = kpi_ml_io_map(pages.start, pages.length);
         if (!mapped) return false;
-        base_ = reinterpret_cast<volatile uint8_t *>(mapped + pages.displacement);
-        size_ = bytes;
+        mapping_.base = reinterpret_cast<volatile uint8_t *>(mapped + pages.displacement);
+        mapping_.bytes = bytes;
         return true;
     }
 
-    bool valid() const noexcept { return size_ != 0; }
-    volatile uint8_t *raw() const noexcept { return base_; }
+    constexpr const IoMapping &mapping() const noexcept { return mapping_; }
+    bool valid() const noexcept { return mapping_.bytes != 0; }
+    volatile uint8_t *raw() const noexcept { return mapping_.base; }
     uint16_t rd16(uint32_t off) const noexcept { return load<uint16_t>(off); }
     uint32_t rd32(uint32_t off) const noexcept { return load<uint32_t>(off); }
     void wr16(uint32_t off, uint16_t v) const noexcept { store(off, v); }

@@ -6,20 +6,21 @@ namespace pectin {
 
 struct IoPages {
     uint64_t start, length, displacement;
-
-    static IoPages covering(uint64_t physical, size_t bytes) noexcept;
 };
 
 static_assert(sizeof(IoPages) == 24 && alignof(IoPages) == 8);
 static_assert(offsetof(IoPages, start) == 0 && offsetof(IoPages, length) == 8);
 static_assert(offsetof(IoPages, displacement) == 16);
 
-extern "C" IoPages pectin_iokit_covering(uint64_t physical, size_t bytes, uint64_t mask) noexcept;
+struct IoMapping {
+    volatile uint8_t *base = nullptr;
+    size_t bytes = 0;
+};
 
-inline IoPages IoPages::covering(uint64_t physical, size_t bytes) noexcept {
-    constexpr uint64_t mask = kHostPageSize - 1;
-    static_assert((kHostPageSize & mask) == 0);
-    return pectin_iokit_covering(physical, bytes, mask);
-}
+static_assert(kHostPageSize == 16384);
+static_assert(sizeof(IoMapping) == 16 && alignof(IoMapping) == 8);
+static_assert(offsetof(IoMapping, base) == 0 && offsetof(IoMapping, bytes) == 8);
+
+extern "C" bool pectin_iokit_map(IoMapping *, uint64_t, size_t, decltype(&kpi_ml_io_map)) noexcept;
 
 } // namespace pectin

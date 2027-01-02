@@ -2,6 +2,8 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{align_of, offset_of, size_of};
 
+use pectin_kernel_iokit::Mapping;
+
 use super::command::Callbacks;
 use super::retry::{Ops, Transfer};
 use crate::bus::{self, Capabilities, Health, Port, Tuning};
@@ -17,8 +19,7 @@ pub struct Selection {
 pub struct Tuner<'a> {
     context: *mut c_void,
     commands: &'a Callbacks,
-    read_control2: unsafe extern "C" fn(*mut c_void) -> u16,
-    write_control2: unsafe extern "C" fn(*mut c_void, u16),
+    registers: *const Mapping,
     deadline: unsafe extern "C" fn(*mut c_void, u64) -> u64,
     expired: unsafe extern "C" fn(*mut c_void, u64) -> bool,
 }
@@ -29,8 +30,6 @@ pub struct Card<'a> {
     pub(super) tuner: &'a Tuner<'a>,
     log_capabilities: unsafe extern "C" fn(*mut c_void, Capabilities),
     time_left: unsafe extern "C" fn(*mut c_void, *const c_char) -> bool,
-    read_control1: unsafe extern "C" fn(*mut c_void) -> u32,
-    write_control1: unsafe extern "C" fn(*mut c_void, u32),
     prepare_clock: unsafe extern "C" fn(*mut c_void) -> u32,
     start_clock: unsafe extern "C" fn(*mut c_void, u32, u32) -> bool,
     pub(super) retry: &'a Ops<'a>,
@@ -51,19 +50,18 @@ const _: () = {
     assert!(offset_of!(Selection, name) == 0 && offset_of!(Selection, mhz) == 8);
     assert!(size_of::<Tuning>() == 8 && align_of::<Tuning>() == 4);
     assert!(offset_of!(Tuning, loops) == 0 && offset_of!(Tuning, tuned) == 4);
-    assert!(size_of::<Tuner>() == 48 && align_of::<Tuner>() == 8);
+    assert!(size_of::<Tuner>() == 40 && align_of::<Tuner>() == 8);
     assert!(offset_of!(Tuner, context) == 0 && offset_of!(Tuner, commands) == 8);
-    assert!(offset_of!(Tuner, read_control2) == 16 && offset_of!(Tuner, write_control2) == 24);
-    assert!(offset_of!(Tuner, deadline) == 32 && offset_of!(Tuner, expired) == 40);
-    assert!(size_of::<Card>() == 120 && align_of::<Card>() == 8);
+    assert!(offset_of!(Tuner, registers) == 16);
+    assert!(offset_of!(Tuner, deadline) == 24 && offset_of!(Tuner, expired) == 32);
+    assert!(size_of::<Card>() == 104 && align_of::<Card>() == 8);
     assert!(offset_of!(Card, context) == 0 && offset_of!(Card, tuner) == 8);
     assert!(offset_of!(Card, log_capabilities) == 16 && offset_of!(Card, time_left) == 24);
-    assert!(offset_of!(Card, read_control1) == 32 && offset_of!(Card, write_control1) == 40);
-    assert!(offset_of!(Card, prepare_clock) == 48 && offset_of!(Card, start_clock) == 56);
-    assert!(offset_of!(Card, retry) == 64 && offset_of!(Card, blocks) == 72);
-    assert!(offset_of!(Card, bounce) == 80 && offset_of!(Card, snapshot) == 88);
-    assert!(offset_of!(Card, matches) == 96 && offset_of!(Card, log_tuning) == 104);
-    assert!(offset_of!(Card, start) == 112);
+    assert!(offset_of!(Card, prepare_clock) == 32 && offset_of!(Card, start_clock) == 40);
+    assert!(offset_of!(Card, retry) == 48 && offset_of!(Card, blocks) == 56);
+    assert!(offset_of!(Card, bounce) == 64 && offset_of!(Card, snapshot) == 72);
+    assert!(offset_of!(Card, matches) == 80 && offset_of!(Card, log_tuning) == 88);
+    assert!(offset_of!(Card, start) == 96);
 };
 
 impl bus::Tuner for Tuner<'_> {
@@ -73,12 +71,12 @@ impl bus::Tuner for Tuner<'_> {
 
     fn read_control2(&self) -> u16 {
         // SAFETY: The live card owns the mapped 16-bit Host Control 2.
-        unsafe { (self.read_control2)(self.context) }
+        unsafe { (*self.registers).read16(0x3e) }
     }
 
     fn write_control2(&self, value: u16) {
         // SAFETY: The native mapping stays exclusive across the read and write.
-        unsafe { (self.write_control2)(self.context, value) }
+        unsafe { (*self.registers).write16(0x3e, value) }
     }
 
     fn deadline(&self, us: u64) -> u64 {
@@ -116,12 +114,12 @@ impl Port for Card<'_> {
 
     fn read_control1(&self) -> u32 {
         // SAFETY: The paired mapping supports this complete 32-bit register read.
-        unsafe { (self.read_control1)(self.context) }
+        unsafe { (*self.tuner.registers).read32(0x28) }
     }
 
     fn write_control1(&self, value: u32) {
         // SAFETY: The native owner writes back the same 32-bit register.
-        unsafe { (self.write_control1)(self.context, value) }
+        unsafe { (*self.tuner.registers).write32(0x28, value) }
     }
 
     fn prepare_clock(&self) -> u32 {

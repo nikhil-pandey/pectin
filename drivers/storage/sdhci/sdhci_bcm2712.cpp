@@ -503,8 +503,6 @@ bool enable_1v8_signaling(uint32_t clk) noexcept {
 struct TuningPort : CardPort {
     uint32_t rd32(unsigned offset) const { return g_ctl.mmio.rd32(offset); }
     void wr32(unsigned offset, uint32_t value) const { g_ctl.mmio.wr32(offset, value); }
-    uint16_t read_control2() const { return g_ctl.mmio.rd16(kRegHostCtl2_16); }
-    void write_control2(uint16_t value) const { g_ctl.mmio.wr16(kRegHostCtl2_16, value); }
     uint64_t deadline(uint64_t us) const { return Deadline(us).end; }
     bool expired(uint64_t end) const { return Deadline::reached(end); }
 };
@@ -737,8 +735,6 @@ struct CardBus : TuningPort {
     }
     bool time_left(const char *name) const { return pass_budget_ok(name); }
 
-    uint32_t read_control1() const { return g_ctl.mmio.rd32(kRegHostCtl1); }
-    void write_control1(uint32_t value) const { g_ctl.mmio.wr32(kRegHostCtl1, value); }
     uint32_t prepare_clock() const {
         gate_clock();
         return g_ctl.base_clock_hz;
@@ -841,7 +837,8 @@ constexpr StartOps kStartOps{
 // serializes this stateless port and its controller, including verification.
 CardBus g_card_port;
 constexpr auto kCommands = command::callbacks(g_card_port);
-constexpr auto kTuner = bus::make_tuner(g_card_port, kCommands);
+static_assert(kRegHostCtl1 == 0x28 && kRegHostCtl2_16 == 0x3e);
+constexpr auto kTuner = bus::make_tuner(g_card_port, kCommands, g_ctl.mmio.mapping());
 constexpr auto kCard = bus::make_card(g_card_port, kTuner, kRetryOps, kStartOps);
 
 void begin_card_pass(bool allow_uhs_1v8) noexcept {

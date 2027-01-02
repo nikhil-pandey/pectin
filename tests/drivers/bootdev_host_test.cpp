@@ -39,7 +39,12 @@ static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {
 
     fixture::Card slot{work};
     const auto commands = command::callbacks(slot);
-    const auto tuner = bus::make_tuner(slot, commands);
+    // The PIO probe never changes mode. Preserve the fixture's initial
+    // Host Control 1 and Host Control 2 values in its register window.
+    alignas(4) uint8_t controls[64]{};
+    put(controls + 0x3e, uint16_t{0xffff});
+    const IoMapping registers{controls, sizeof controls};
+    const auto tuner = bus::make_tuner(slot, commands, registers);
     auto retry = slot.retry_ops();
     auto engine = *retry.engine;
     engine.block = [](const RetryRequest *request, uint32_t block) noexcept {

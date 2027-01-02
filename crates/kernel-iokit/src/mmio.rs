@@ -1,0 +1,104 @@
+//! Device mappings and register widths from kernel/runtime/vma2_kpi.hpp
+//! at 5a21a21e. Failed replacement leaves the old mapping installed.
+#![allow(
+    unsafe_code,
+    reason = "Borrowed device register access and ARM barriers"
+)]
+
+#[repr(C)]
+#[derive(Default)]
+pub struct Mapping {
+    base: *mut u8,
+    bytes: usize,
+}
+
+const _: () = {
+    assert!(size_of::<Mapping>() == 16 && align_of::<Mapping>() == 8);
+    assert!(
+        core::mem::offset_of!(Mapping, base) == 0 && core::mem::offset_of!(Mapping, bytes) == 8
+    );
+};
+
+#[cfg(feature = "native")]
+impl Mapping {
+    pub(super) fn map(
+        &mut self,
+        address: u64,
+        bytes: usize,
+        map_pages: impl FnOnce(u64, u64) -> usize,
+    ) -> bool {
+        let pages = pectin_kernel_io_pages::IoPages::covering(address, bytes, 16383);
+        if pages.length == 0 {
+            return false;
+        }
+        let mapped = map_pages(pages.start, pages.length);
+        if mapped == 0 {
+            return false;
+        }
+        self.base = mapped.wrapping_add(pages.displacement as usize) as *mut u8;
+        self.bytes = bytes;
+        true
+    }
+}
+
+impl Mapping {
+    unsafe fn load<T: Copy>(&self, offset: usize) -> T {
+        // SAFETY: The caller selects a naturally aligned, readable register
+        // within the live device mapping with the specified integer width.
+        let value = unsafe { self.base.wrapping_add(offset).cast::<T>().read_volatile() };
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: Match the native post-load device barrier. Keep memory
+        // effects visible to the compiler on both sides of the instruction.
+        unsafe {
+            core::arch::asm!("dmb ld", options(nostack, preserves_flags))
+        };
+        value
+    }
+
+    unsafe fn store<T>(&self, offset: usize, value: T) {
+        // SAFETY: The caller owns this register write and supplies the
+        // verified width. Order prior stores and complete this store before
+        // continuing, exactly as in the native device interface.
+        unsafe {
+            #[cfg(target_arch = "aarch64")]
+            core::arch::asm!("dmb st", options(nostack, preserves_flags));
+            self.base
+                .wrapping_add(offset)
+                .cast::<T>()
+                .write_volatile(value);
+            #[cfg(target_arch = "aarch64")]
+            core::arch::asm!("dsb sy", options(nostack, preserves_flags));
+        }
+    }
+
+    /// # Safety
+    /// Keep the mapping live and supply a readable aligned 16-bit register.
+    pub unsafe fn read16(&self, offset: usize) -> u16 {
+        // SAFETY: The caller establishes the load contract for u16.
+        unsafe { self.load(offset) }
+    }
+
+    /// # Safety
+    /// Keep the mapping live and supply a readable aligned 32-bit register.
+    pub unsafe fn read32(&self, offset: usize) -> u32 {
+        // SAFETY: The caller establishes the load contract for u32.
+        unsafe { self.load(offset) }
+    }
+
+    /// # Safety
+    /// Hold exclusive access to this aligned, writable 16-bit register.
+    pub unsafe fn write16(&self, offset: usize, value: u16) {
+        // SAFETY: The caller establishes the store contract for u16.
+        unsafe { self.store(offset, value) }
+    }
+
+    /// # Safety
+    /// Hold exclusive access to this aligned, writable 32-bit register.
+    pub unsafe fn write32(&self, offset: usize, value: u32) {
+        // SAFETY: The caller establishes the store contract for u32.
+        unsafe { self.store(offset, value) }
+    }
+}
+
+#[cfg(test)]
+mod tests;

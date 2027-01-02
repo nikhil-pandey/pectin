@@ -66,10 +66,6 @@ struct Card {
     bool expired(uint64_t) const { return false; }
     void log_capabilities(bus::Capabilities) {}
     void log_tuning(bus::Mode, unsigned, bus::Tuning, bool) {}
-    uint16_t read_control2() const { return 0xffff; }
-    void write_control2(uint16_t) {}
-    uint32_t read_control1() const { return 0; }
-    void write_control1(uint32_t) {}
     uint32_t prepare_clock() { return 200000000; }
     bool start_clock(uint32_t, uint32_t) { return true; }
 };

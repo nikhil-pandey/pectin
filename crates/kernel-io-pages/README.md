@@ -8,8 +8,8 @@ native entry points and panic handler in its own static archive.
 the complete pages to map and the displacement of the requested byte in the first page. A zero length
 rejects an empty request, address overflow or a rounded range covering the full address space.
 
-Rust checks the four original 16 KiB page cases at compile time. The [native fixture](../../tests/drivers/kpi.cpp)
-also checks them through the IOKit adapter and exercises register widths and mapping failures.
+Rust checks the four original 16 KiB page cases at compile time. The [mapping fixture](../kernel-iokit/src/mmio/tests.rs)
+also checks them directly and exercises register widths and mapping failures.
 
 [RP1](../platform-rp1/src/msi.rs) maps the host first and verifies the endpoint before planning the
 MSI-X table, bridge and interrupt controller. The native mapper checks each range in that order, retaining

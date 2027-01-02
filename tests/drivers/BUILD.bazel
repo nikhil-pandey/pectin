@@ -56,16 +56,6 @@ cc_test(
     deps = ["//crates/platform-rp1"],
 )
 
-cc_test(
-    name = "kpi_rust",
-    size = "small",
-    srcs = ["kpi.cpp"] + _KPI_HEADERS,
-    copts = _KPI_COPTS,
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/kernel-iokit:__pkg__"],
-    deps = ["//crates/kernel-iokit"],
-)
-
 _STORAGE_COPTS = _KPI_COPTS + [
     "-Idrivers/display",
     "-Idrivers/ethernet",

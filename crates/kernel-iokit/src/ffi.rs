@@ -1,12 +1,23 @@
 //! C linkage for native/pages.hpp.
 #![allow(unsafe_code, reason = "C linkage and the kernel panic trap")]
 
-use pectin_kernel_io_pages::IoPages;
+use crate::Mapping;
 
-// SAFETY: All arguments are scalars. Both sides check the IoPages layout returned by value.
+/// # Safety
+/// Lend a private mapping and the synchronous XNU page mapper. A nonzero
+/// return from the mapper must cover the requested pages for the boot.
+// SAFETY: The native owner publishes the region after successful mapping.
 #[unsafe(no_mangle)]
-pub extern "C" fn pectin_iokit_covering(physical: u64, bytes: usize, mask: u64) -> IoPages {
-    IoPages::covering(physical, bytes, mask)
+unsafe extern "C" fn pectin_iokit_map(
+    mapping: &mut Mapping,
+    address: u64,
+    bytes: usize,
+    map_pages: unsafe extern "C" fn(u64, u64) -> usize,
+) -> bool {
+    // SAFETY: The callback accepts an aligned base and complete 16 KiB pages.
+    mapping.map(address, bytes, |start, length| unsafe {
+        map_pages(start, length)
+    })
 }
 
 #[cfg(target_os = "none")]
