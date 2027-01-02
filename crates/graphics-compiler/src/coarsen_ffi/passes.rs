@@ -13,6 +13,7 @@ use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
+use pectin_graphics_air::compiler::Info;
 use pectin_graphics_v3d::compiler::Builder as MesaBuilder;
 
 #[cfg(native_texture_test)]
@@ -116,7 +117,8 @@ impl Store {
     unsafe fn input<'a>(
         self,
         builder: &'a mut MesaBuilder,
-        context: &Context<'_>,
+        ctx: &Lower<'_>,
+        info: &Info,
         physical: u32,
     ) -> Input<'a> {
         // SAFETY: The pipeline owns the immutable AIR record. Only the
@@ -126,8 +128,8 @@ impl Store {
                 Alu::borrow(builder),
                 Inputs::new(self.0.as_ptr()),
                 physical,
-                context.lower.image_width(),
-                &(*context.pipeline).info,
+                ctx.image_width(),
+                info,
             )
         }
     }
@@ -305,18 +307,38 @@ impl Ops {
         &self,
         job: Job,
         physical: u32,
+        cleanup: impl FnMut(CleanupPass) -> bool,
+    ) -> bool {
+        // SAFETY: The job lends the immutable pipeline metadata and owns
+        // the clone and its active lowering context until cleanup finishes.
+        unsafe {
+            let context = &*job.cast::<Context<'_>>();
+            Self::lower_stores(
+                context.shader,
+                &context.lower,
+                &(*context.pipeline).info,
+                physical,
+                cleanup,
+            )
+        }
+    }
+
+    /// # Safety
+    /// As for flush, lend the private shader with its five-operand stores,
+    /// original binding table and disjoint diagnostic through the last edit.
+    unsafe fn lower_stores(
+        shader: Job,
+        ctx: &Lower<'_>,
+        info: &Info,
+        physical: u32,
         mut cleanup: impl FnMut(CleanupPass) -> bool,
     ) -> bool {
         cleanup(CleanupPass::ConstantFolding);
         cleanup(CleanupPass::Algebraic);
-        // SAFETY: Folding is complete. Collect all original stores before
-        // any replacements can change the graph or introduce new writes.
-        let context = unsafe { &*job.cast::<Context<'_>>() };
         // SAFETY: The private compute shader owns one live entry point.
-        let entry = unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(context.shader) };
+        let entry = unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader) };
         // SAFETY: No edits begin before collection returns.
         let stores = unsafe { Store::collect(entry) };
-        let ctx = &context.lower;
         let result = flushes(
             stores,
             // SAFETY: Inspect the slot before removing the original store.
@@ -327,7 +349,7 @@ impl Ops {
                 // A fresh builder is positioned just before the store.
                 let mut builder = unsafe { nir_ffi::pectin_sample_inline_builder_create(entry) };
                 // SAFETY: No operands survive the synchronous replacement.
-                let input = unsafe { store.input(&mut builder, context, physical) };
+                let input = unsafe { store.input(&mut builder, ctx, info, physical) };
                 if !input.bind(ctx, slot, format).lower() {
                     return false;
                 }

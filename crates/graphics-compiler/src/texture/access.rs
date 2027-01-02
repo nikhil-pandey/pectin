@@ -50,6 +50,7 @@ pub struct Texture {
 #[repr(C)]
 #[derive(Clone, Copy)]
 #[cfg_attr(native_texture_test, derive(Default))]
+#[cfg_attr(native_variant_test, derive(PartialEq))]
 pub(crate) struct Fetches {
     base: u32,
     other: u32,

@@ -768,28 +768,6 @@ cs_cleanup_pass(void *shader, uint8_t pass)
    return progress;
 }
 
-#ifdef PECTIN_TEXTURE_TEST
-void *
-pectin_fixture_job(nir_shader *s)
-{
-   struct fixture_job {
-      struct variant_context context;
-      struct mfcs_pipeline pipeline;
-   } *job = calloc(1, sizeof(*job));
-   if (!job)
-      abort();
-   job->context.s = s;
-   job->context.p = &job->pipeline;
-   return &job->context;
-}
-
-void
-pectin_fixture_job_free(void *job)
-{
-   free(job);
-}
-#endif
-
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 /* Independent Mesa names for the sixteen AIR tags and the unsupported format. */
 const uint32_t pectin_fixture_slice_formats[] = {
@@ -800,22 +778,6 @@ const uint32_t pectin_fixture_slice_formats[] = {
    PIPE_FORMAT_R8G8B8A8_UNORM,
 };
 _Static_assert(sizeof(pectin_fixture_slice_formats) == 17 * sizeof(uint32_t), "imageblock fixture formats");
-
-void
-pectin_fixture_flush(void *job, const uint8_t *formats, unsigned width, unsigned base, unsigned pixel_bytes,
-                     char *error, size_t size)
-{
-   struct variant_context *ctx = job;
-   ctx->p->info.imageblock_shared_base = base;
-   ctx->p->info.imageblock_pixel_bytes = pixel_bytes;
-   ctx->lc = (struct lower_ctx){.tex_fmt = formats, .ib_w = width, .err = error, .err_size = size};
-}
-
-bool
-pectin_fixture_flush_failed(void *job)
-{
-   return ((struct variant_context *)job)->lc.failed;
-}
 #endif
 
 static void
@@ -984,20 +946,6 @@ pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
 #endif
 
 #ifdef PECTIN_VARIANT_TEST
-/* The offline workload supplies its own template, key and compile operation. */
-struct mfcs_pipeline *
-pectin_variant_new(nir_shader *shader, uint32_t buffers, uint32_t base, uint32_t bytes, uint32_t exact)
-{
-   struct mfcs_pipeline *pipeline = calloc(1, sizeof(*pipeline));
-   if (!pipeline)
-      abort();
-   *pipeline = (struct mfcs_pipeline){
-      .tmpl = shader, .exact_tex_mask = exact,
-      .info = {.tg_buffer_mask = buffers, .imageblock_shared_base = base, .imageblock_pixel_bytes = bytes},
-   };
-   return pipeline;
-}
-
 /* The reference reads the lowering result directly and mutates the
  * original shader fields independently of the dispatch step adapter. */
 struct pectin_cs_fixture_fields {
@@ -1030,32 +978,6 @@ void
 pectin_variant_explicit(nir_shader *s)
 {
    s->info.shared_memory_explicit_layout = true;
-}
-
-struct pectin_variant_state {
-   struct rp_unit units[MF_CS_MAX_TEXTURES];
-   struct compute_fetches fetches;
-   uint32_t count;
-   bool uneven;
-};
-_Static_assert(sizeof(struct pectin_variant_state) == 48 && sizeof(struct rp_unit) == 2 &&
-               offsetof(struct pectin_variant_state, fetches) == 32 &&
-               offsetof(struct pectin_variant_state, count) == 40 &&
-               offsetof(struct pectin_variant_state, uneven) == 44, "variant observations");
-
-struct pectin_variant_state
-pectin_variant_state(const struct variant *v)
-{
-   struct pectin_variant_state state = {.fetches = v->fetches, .count = v->nunits, .uneven = v->uneven};
-   memcpy(state.units, v->units, sizeof(state.units));
-   return state;
-}
-
-struct variant *
-pectin_variant_head(const struct mfcs_pipeline *p, uint32_t *count)
-{
-   *count = p->nvariants;
-   return p->variants;
 }
 
 _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type_float32 == 160,

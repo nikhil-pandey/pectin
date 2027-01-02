@@ -1,26 +1,9 @@
 //! Run the original deferred-store scan and the production flush pass on
 //! separate shaders. Earlier replacements survive an error in a later slice.
-use super::{CleanupPass, Context, Job, Ops, Store};
+use super::{CleanupPass, Info, Job, Lower, Ops, Store};
 use crate::nir_ffi;
 use crate::texture::format::{self, reference::flush};
 use core::ffi::CStr;
-
-// SAFETY: The fixture creates private variant storage, retains the format
-// keys and diagnostic span only until destruction and never frees the shader.
-unsafe extern "C" {
-    fn pectin_fixture_job(shader: Job) -> Job;
-    fn pectin_fixture_job_free(job: Job);
-    fn pectin_fixture_flush(
-        job: Job,
-        formats: &[u8; 16],
-        width: u32,
-        base: u32,
-        pixel_bytes: u32,
-        error: &mut [u8; 128],
-        size: usize,
-    );
-    fn pectin_fixture_flush_failed(job: Job) -> bool;
-}
 
 #[derive(PartialEq)]
 pub(crate) struct Status {
@@ -54,39 +37,44 @@ impl Config<'_> {
         let mut keys = [0; 16];
         keys[3] = self.key;
         let mut error = [0; 128];
-        // SAFETY: Both arrays and the shader stay at fixed addresses until
-        // after the last pass and the job owns all remaining context data.
+        let ctx = Lower::flush_fixture(&keys, self.width, &mut error);
+        let info = Info::compute_fixture(0, 64, 24);
+        // SAFETY: The arrays and shader stay stationary until after the
+        // last pass. Each path modifies its own clone.
         unsafe {
-            let job = pectin_fixture_job(shader);
-            pectin_fixture_flush(job, &keys, self.width, 64, 24, &mut error, 128);
-            let status = if actual {
-                let ok =
-                    Ops::fixture().flush(job, self.physical, |pass| Ops::cleanup(shader, pass));
+            if actual {
+                let ok = Ops::lower_stores(shader, &ctx, &info, self.physical, |pass| {
+                    Ops::cleanup(shader, pass)
+                });
                 Status {
                     ok,
-                    failed: pectin_fixture_flush_failed(job),
+                    failed: ctx.failed(),
                     error: CStr::from_bytes_until_nul(&error)
                         .unwrap()
                         .to_string_lossy()
                         .into_owned(),
                 }
             } else {
-                self.reference(job, shader, &keys)
-            };
-            pectin_fixture_job_free(job);
-            status
+                self.reference(shader, &ctx, &info, &keys)
+            }
         }
     }
 
-    unsafe fn reference(&self, job: Job, shader: Job, keys: &[u8; 16]) -> Status {
+    unsafe fn reference(
+        &self,
+        shader: Job,
+        ctx: &Lower<'_>,
+        info: &Info,
+        keys: &[u8; 16],
+    ) -> Status {
         use CleanupPass::*;
         // SAFETY: The fixture retains this private clone and the real variant
         // context. Complete folding before retaining any instruction handles.
-        let (context, entry, stores) = unsafe {
+        let (entry, stores) = unsafe {
             Ops::cleanup(shader, ConstantFolding);
             Ops::cleanup(shader, Algebraic);
             let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
-            (&*job.cast::<Context<'_>>(), entry, Store::collect(entry))
+            (entry, Store::collect(entry))
         };
         if !stores.is_empty() {
             for store in stores {
@@ -103,8 +91,8 @@ impl Config<'_> {
                 // reference emits its own pixel loop into the private shader.
                 let valid = unsafe {
                     let mut builder = nir_ffi::pectin_sample_inline_builder_create(entry);
-                    let input = store.input(&mut builder, context, self.physical);
-                    flush::emit(&input.bind(&context.lower, slot, format), self.named)
+                    let input = store.input(&mut builder, ctx, info, self.physical);
+                    flush::emit(&input.bind(ctx, slot, format), self.named)
                 };
                 if !valid {
                     return Status::error("imageblock flush: unsupported slice format");

@@ -49,6 +49,19 @@ pub struct Info {
 }
 
 impl Info {
+    /// The synthetic compiler fixtures supply only threadgroup and tile metadata.
+    #[cfg(feature = "compiler-test")]
+    pub fn compute_fixture(buffers: u32, base: u32, pixel_bytes: u32) -> Self {
+        Self {
+            tg_buffer_mask: buffers,
+            imageblock_shared_base: base,
+            imageblock_pixel_bytes: pixel_bytes,
+            // SAFETY: As on AIR entry, zero initializes only integer, boolean
+            // and fixed-array fields, including the empty binding table.
+            ..unsafe { core::mem::zeroed() }
+        }
+    }
+
     pub fn stage(&self) -> i32 {
         self.stage
     }

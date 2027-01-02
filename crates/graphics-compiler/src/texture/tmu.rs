@@ -175,7 +175,7 @@ pub(crate) struct Instruction {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
-#[cfg_attr(native_texture_test, derive(PartialEq))]
+#[cfg_attr(any(native_texture_test, native_variant_test), derive(PartialEq))]
 pub(crate) struct Unit {
     pub(crate) texture: u8,
     pub(crate) sampler: u8,

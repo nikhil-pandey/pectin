@@ -17,9 +17,9 @@ pub(crate) struct Pipeline {
 #[repr(C)]
 pub(super) struct Storage {
     pub(super) metadata: Pipeline,
-    exact: u32,
+    pub(super) exact: u32,
     pub(super) variants: *mut c_void,
-    count: u32,
+    pub(super) count: u32,
 }
 
 /// # Safety

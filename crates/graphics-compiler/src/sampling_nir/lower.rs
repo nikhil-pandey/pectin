@@ -19,6 +19,7 @@ use core::cell::Cell;
 use core::mem::offset_of;
 
 #[repr(C)]
+#[cfg_attr(native_texture_test, derive(Default))]
 pub(crate) struct Lower<'a> {
     formats: Option<&'a [u8; SLOTS]>,
     swizzles: Option<&'a [u32; SLOTS]>,
@@ -100,6 +101,21 @@ const _: () = {
 };
 
 impl<'a> Lower<'a> {
+    #[cfg(native_texture_test)]
+    pub(crate) fn flush_fixture(formats: &'a [u8; SLOTS], width: u32, error: &'a mut [u8]) -> Self {
+        Self {
+            formats: Some(formats),
+            image: [width, 0],
+            error: error.as_mut_ptr(),
+            size: error.len(),
+            ..Self::default()
+        }
+    }
+
+    #[cfg(native_texture_test)]
+    pub(crate) fn failed(&self) -> bool {
+        self.failed.get()
+    }
     pub(crate) fn fail(&self, message: core::fmt::Arguments<'_>) -> bool {
         // SAFETY: Each stage retains a disjoint writable diagnostic span.
         unsafe { crate::pass_ffi::report(self.error, self.size, message) };

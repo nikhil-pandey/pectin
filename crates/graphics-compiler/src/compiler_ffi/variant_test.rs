@@ -1,40 +1,31 @@
 //! Compare the complete compute variant before V3D compilation, including
 //! failed cache entries. Based on tests/graphics/test_variant_nir.c at 678702a4.
-use super::{VariantKey, cache, free};
+use super::{Pipeline, Usage, VariantKey, cache, free, metadata::Storage};
 use crate::compiler::variant;
 use crate::sampling_nir::fixture::{pectin_fixture_device, serialize};
 use crate::texture::format;
 use core::ffi::{CStr, c_void};
-use core::mem::offset_of;
 use core::ptr;
+use pectin_graphics_air::compiler::Info;
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
 mod inputs;
 
 type Ptr = *mut c_void;
 
-#[derive(PartialEq)]
-#[repr(C)]
-struct State {
-    units: [[u8; 2]; 16],
-    fetches: [u32; 2],
-    count: u32,
-    uneven: bool,
-}
-
-const _: () = {
-    assert!(size_of::<State>() == 48 && align_of::<State>() == 4);
-    assert!(offset_of!(State, units) == 0 && offset_of!(State, fetches) == 32);
-    assert!(offset_of!(State, count) == 40 && offset_of!(State, uneven) == 44);
-};
-
-// SAFETY: compiler_abi.c lends a stationary request context and its native
-// operations. The independent reference uses the same pipeline and key
-// layouts. Each compiled shader clone is a separate Mesa ralloc root.
-unsafe extern "C" {
-    fn pectin_variant_new(shader: Ptr, buffers: u32, base: u32, bytes: u32, exact: u32) -> Ptr;
-    fn pectin_variant_state(entry: Ptr) -> State;
-    fn pectin_variant_head(pipeline: Ptr, count: &mut u32) -> Ptr;
+/// # Safety
+/// Retain both compiled cache entries through the complete observation.
+unsafe fn same_state(a: Ptr, b: Ptr) -> bool {
+    // SAFETY: Successful lookups return live nodes in separate caches.
+    // Compare every unit, including the unused slots, and both fetch masks.
+    unsafe {
+        let a = &*a.cast::<cache::Node>();
+        let b = &*b.cast::<cache::Node>();
+        a.units == b.units
+            && a.fetches == b.fetches
+            && a.unit_count == b.unit_count
+            && a.uneven == b.uneven
+    }
 }
 
 #[derive(Default, PartialEq)]
@@ -60,7 +51,7 @@ impl Capture {
 }
 
 struct Cache {
-    pipeline: Ptr,
+    pipeline: Box<Storage>,
     error: [u8; 512],
     capture: Capture,
 }
@@ -68,10 +59,18 @@ struct Cache {
 impl Cache {
     fn new(shader: Ptr, buffers: u32, imageblock: bool) -> Self {
         let (base, bytes) = if imageblock { (512, 4) } else { (0, 0) };
-        // SAFETY: check retains the shared immutable template until both
-        // caches and all captures have been released.
-        let pipeline =
-            unsafe { pectin_variant_new(shader, buffers, base, bytes, 0xffff & !(1 << 3)) };
+        // The two caches share the immutable template throughout this case.
+        let pipeline = Box::new(Storage {
+            metadata: Pipeline {
+                template: shader,
+                info: Info::compute_fixture(buffers, base, bytes),
+                name: [0; 128],
+                usage: Usage::default(),
+            },
+            exact: 0xffff & !(1 << 3),
+            variants: ptr::null_mut(),
+            count: 0,
+        });
         Self {
             pipeline,
             error: [0; 512],
@@ -92,7 +91,7 @@ impl Cache {
         unsafe {
             let mut cursor = cache::Cursor::new();
             let request = cursor.request(
-                self.pipeline,
+                (&raw mut *self.pipeline).cast(),
                 key,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
@@ -115,7 +114,7 @@ impl Cache {
         unsafe {
             let mut cursor = cache::Cursor::new();
             let request = cursor.request(
-                self.pipeline,
+                (&raw mut *self.pipeline).cast(),
                 key,
                 self.error.as_mut_ptr().cast(),
                 self.error.len(),
@@ -132,15 +131,10 @@ impl Cache {
     }
 
     fn finish(self) {
-        let mut count = 0;
-        // SAFETY: Both lookups are complete. A successful or failed node
-        // belongs to this pipeline and owns no hardware resources.
-        unsafe {
-            let head = pectin_variant_head(self.pipeline, &mut count);
-            assert_eq!(count, 1);
-            free(head);
-            free(self.pipeline);
-        }
+        assert_eq!(self.pipeline.count, 1);
+        // SAFETY: Both lookups are complete. The single calloc-allocated
+        // node owns no hardware resources, even on a successful capture.
+        unsafe { free(self.pipeline.variants) };
     }
 }
 
@@ -171,10 +165,7 @@ impl Counts {
         let bytes = original.capture.bytes.len();
         // SAFETY: Successful lookups return live nodes. Observe every
         // texture unit, including unused slots, before either cache is freed.
-        let states = a.is_null()
-            || (!b.is_null()
-                && bytes != 0
-                && unsafe { pectin_variant_state(a) == pectin_variant_state(b) });
+        let states = a.is_null() || (!b.is_null() && bytes != 0 && unsafe { same_state(a, b) });
         assert!(
             a.is_null() == b.is_null()
                 && original.message() == port.message()
