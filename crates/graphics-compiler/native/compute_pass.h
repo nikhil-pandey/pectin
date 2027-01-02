@@ -31,10 +31,10 @@ static struct wg_context *
 cs_workgroup(void *storage, bool entry)
 {
    struct variant_context *ctx = storage;
-   ctx->scan.workgroup = (struct wg_context){
+   ctx->workgroup = (struct wg_context){
       .shader = ctx->s, .impl = entry ? nir_shader_get_entrypoint(ctx->s) : NULL,
    };
-   return &ctx->scan.workgroup;
+   return &ctx->workgroup;
 }
 
 static void
@@ -42,7 +42,7 @@ cs_finish_hoist(void *storage, uint32_t shared)
 {
    struct variant_context *ctx = storage;
    ctx->s->info.shared_size = shared;
-   nir_progress(true, ctx->scan.workgroup.impl, nir_metadata_none);
+   nir_progress(true, ctx->workgroup.impl, nir_metadata_none);
 }
 
 static void
@@ -80,34 +80,12 @@ static void
 cs_finish_guard(void *storage, nir_def *predicate)
 {
    struct variant_context *ctx = storage;
-   struct wg_context *wg = &ctx->scan.workgroup;
+   struct wg_context *wg = &ctx->workgroup;
    nir_push_if(&wg->at, predicate);
    nir_cf_reinsert(&wg->extracted, wg->at.cursor);
    nir_pop_if(&wg->at, NULL);
    nir_progress(true, wg->impl, nir_metadata_none);
 }
-
-struct pectin_ib_flush {
-   nir_builder *alu;
-   const struct ib_scalar_ops *scalars;
-   nir_def *dst_size, *member, *origin, *lod;
-   uint32_t format, physical, width, base, pixel_bytes;
-   bool coherent;
-};
-
-_Static_assert(sizeof(struct pectin_ib_flush) == 72 && _Alignof(struct pectin_ib_flush) == 8, "pectin_ib_flush");
-_Static_assert(offsetof(struct pectin_ib_flush, alu) == 0, "alu");
-_Static_assert(offsetof(struct pectin_ib_flush, scalars) == 8, "scalars");
-_Static_assert(offsetof(struct pectin_ib_flush, dst_size) == 16, "dst_size");
-_Static_assert(offsetof(struct pectin_ib_flush, member) == 24, "member");
-_Static_assert(offsetof(struct pectin_ib_flush, origin) == 32, "origin");
-_Static_assert(offsetof(struct pectin_ib_flush, lod) == 40, "lod");
-_Static_assert(offsetof(struct pectin_ib_flush, format) == 48, "format");
-_Static_assert(offsetof(struct pectin_ib_flush, physical) == 52, "physical");
-_Static_assert(offsetof(struct pectin_ib_flush, width) == 56, "width");
-_Static_assert(offsetof(struct pectin_ib_flush, base) == 60, "base");
-_Static_assert(offsetof(struct pectin_ib_flush, pixel_bytes) == 64, "pixel_bytes");
-_Static_assert(offsetof(struct pectin_ib_flush, coherent) == 68, "coherent");
 
 /* Mesa exposes these operations inline. The Rust flush builder owns the
  * widening decision, pixel loop and all control flow. */
@@ -131,65 +109,6 @@ IB_INLINE(load_var);
 IB_INLINE(jump);
 #undef IB_INLINE
 
-/* The Rust pass collects all original stores before emitting replacements. */
-static const struct lower_ctx *
-cs_begin_flushes(void *storage)
-{
-   struct variant_context *ctx = storage;
-   nir_block *block = nir_start_block(nir_shader_get_entrypoint(ctx->s));
-   ctx->scan.walk = (struct shader_scan){ .block = block, .instruction = nir_block_first_instr(block) };
-   return &ctx->lc;
-}
-
-static nir_intrinsic_instr *
-cs_next_flush(void *storage)
-{
-   struct variant_context *ctx = storage;
-   nir_instr *instr;
-   while ((instr = scan_next_instruction(&ctx->scan.walk))) {
-      if (is_ib_flush(instr))
-         return nir_instr_as_intrinsic(instr);
-   }
-   return NULL;
-}
-
-static uint32_t
-cs_flush_slot(nir_intrinsic_instr *in)
-{
-   return nir_src_as_uint(in->src[0]);
-}
-
-static void
-cs_flush_input(void *storage, nir_intrinsic_instr *in, uint32_t physical, struct pectin_ib_flush *out)
-{
-   struct variant_context *ctx = storage;
-   nir_builder *b = &ctx->scan.workgroup.at;
-   *b = nir_builder_at(nir_before_instr(&in->instr));
-   *out = (struct pectin_ib_flush){
-      .alu = b,
-      .scalars = &ib_scalars,
-      .dst_size = in->src[1].ssa, .member = in->src[2].ssa,
-      .origin = in->src[3].ssa, .lod = in->src[4].ssa,
-      .format = nir_intrinsic_format(in),
-      .physical = physical, .width = ctx->lc.ib_w,
-      .base = ctx->p->info.imageblock_shared_base, .pixel_bytes = ctx->p->info.imageblock_pixel_bytes,
-      .coherent = is_parallel_ib_flush(&in->instr),
-   };
-}
-
-static void
-cs_remove_flush(nir_intrinsic_instr *in)
-{
-   nir_instr_remove(&in->instr);
-}
-
-static void
-cs_finish_flushes(void *storage)
-{
-   struct variant_context *ctx = storage;
-   nir_progress(true, nir_shader_get_entrypoint(ctx->s), nir_metadata_none);
-}
-
 struct pectin_cs_passes {
    const struct wg_operations *workgroup;
    const struct ib_hoist_ops *hoisting;
@@ -198,29 +117,18 @@ struct pectin_cs_passes {
    void (*coarsen_failed)(void *);
    void (*guard)(void *, struct cs_guard *);
    void (*finish_guard)(void *, nir_def *);
-   const struct lower_ctx *(*flushes)(void *);
-   nir_intrinsic_instr *(*next)(void *);
-   uint32_t (*slot)(nir_intrinsic_instr *);
-   void (*input)(void *, nir_intrinsic_instr *, uint32_t, struct pectin_ib_flush *);
-   void (*remove)(nir_intrinsic_instr *);
-   void (*finish_flushes)(void *);
 };
 
-_Static_assert(sizeof(struct pectin_cs_passes) == 104 && _Alignof(struct pectin_cs_passes) == 8 &&
+_Static_assert(sizeof(struct pectin_cs_passes) == 56 && _Alignof(struct pectin_cs_passes) == 8 &&
                offsetof(struct pectin_cs_passes, workgroup) == 0 && offsetof(struct pectin_cs_passes, hoisting) == 8 &&
                offsetof(struct pectin_cs_passes, context) == 16 && offsetof(struct pectin_cs_passes, finish_hoist) == 24 &&
                offsetof(struct pectin_cs_passes, coarsen_failed) == 32 && offsetof(struct pectin_cs_passes, guard) == 40 &&
-               offsetof(struct pectin_cs_passes, finish_guard) == 48 && offsetof(struct pectin_cs_passes, flushes) == 56 &&
-               offsetof(struct pectin_cs_passes, next) == 64 && offsetof(struct pectin_cs_passes, slot) == 72 &&
-               offsetof(struct pectin_cs_passes, input) == 80 && offsetof(struct pectin_cs_passes, remove) == 88 &&
-               offsetof(struct pectin_cs_passes, finish_flushes) == 96,
+               offsetof(struct pectin_cs_passes, finish_guard) == 48,
                "pectin_cs_passes");
 
 static const struct pectin_cs_passes cs_passes = {
    .workgroup = &wg_ops, .hoisting = &hoist_ops, .context = cs_workgroup, .finish_hoist = cs_finish_hoist,
    .coarsen_failed = cs_coarsen_failed, .guard = cs_begin_guard, .finish_guard = cs_finish_guard,
-   .flushes = cs_begin_flushes, .next = cs_next_flush, .slot = cs_flush_slot, .input = cs_flush_input,
-   .remove = cs_remove_flush, .finish_flushes = cs_finish_flushes,
 };
 
 _Static_assert(CS_PARAM_TG == 4384 && MFCS_PARAM_UBO == 31 && MFCS_MAX_TG_BUFFERS == 31,

@@ -97,9 +97,9 @@ unsafe extern "C" fn mfcs_pipeline_destroy(pipeline: *mut c_void) {
 
 /// Mesa lowering and traversal fields for one locked variant request.
 #[repr(C, align(8))]
-pub(super) struct Cursor([MaybeUninit<u8>; 568]);
+pub(super) struct Cursor(MaybeUninit<crate::coarsen_ffi::passes::Context<'static>>);
 
-const _: () = assert!(size_of::<Cursor>() == 568 && align_of::<Cursor>() == 8);
+const _: () = assert!(size_of::<Cursor>() == 536 && align_of::<Cursor>() == 8);
 
 // SAFETY: compiler_abi.c supplies the fixed Mesa pass table and initializes
 // the retained native cursor for the duration of this lookup only.
@@ -122,7 +122,7 @@ pub(super) fn operations() -> &'static Ops {
 
 impl Cursor {
     pub(super) fn new() -> Self {
-        Self([MaybeUninit::new(0); 568])
+        Self(MaybeUninit::zeroed())
     }
 
     /// # Safety

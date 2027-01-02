@@ -114,6 +114,14 @@ impl<'a> Inputs<'a> {
         )
     }
 
+    pub(crate) fn is_flush(&self) -> bool {
+        // SAFETY: Only image_store provides the image-dimension index.
+        unsafe {
+            (*self.instruction.cast::<Header>()).operation == pectin_texture_image_store
+                && pectin_sample_inline_intrinsic_image_dim(self.instruction) == 9
+        }
+    }
+
     pub(crate) fn ubo_index(&self) -> Option<u64> {
         // SAFETY: Check the generated operation before reading any operands.
         if unsafe { (*self.instruction.cast::<Header>()).operation } != pectin_texture_load_ubo {

@@ -14,6 +14,7 @@ pub(crate) use lifetime::{create_render_pipeline, destroy_render_pipeline};
 mod translation;
 pub(crate) mod variants;
 
+use crate::compiler_ffi::{Argument, argument};
 use crate::render;
 
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -359,6 +360,66 @@ impl PipelinePrefix {
                 (*pipeline).fs.read_only.load(Ordering::Relaxed),
             )
         }
+    }
+}
+
+/// # Safety
+/// Retain the selected translated stage and lend disjoint output for a
+/// successful lookup. A failed query leaves the output untouched.
+pub(crate) unsafe fn render_argument(
+    pipeline: *const c_void,
+    stage: c_int,
+    index: u32,
+    output: *mut Argument,
+) -> c_int {
+    let p = pipeline.cast::<PipelinePrefix>();
+    // SAFETY: Only the selected stage needs to have been published.
+    unsafe {
+        let info = if stage == 0 {
+            &(*p).vs.info
+        } else {
+            &(*p).fs.info
+        };
+        argument(info, index, output)
+    }
+}
+
+/// # Safety
+/// Uphold render_argument's stage lifetime and output requirements.
+// SAFETY: Sole implementation of the render resource query in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_pipeline_arg_resource(
+    pipeline: *const c_void,
+    stage: c_int,
+    index: u32,
+    output: *mut Argument,
+) -> c_int {
+    // SAFETY: The encoder retains the pipeline throughout the query.
+    unsafe { render_argument(pipeline, stage, index, output) }
+}
+
+#[cfg(all(native_pipeline_test, feature = "comparison"))]
+/// # Safety
+/// Retain a synchronously translated pipeline until inspection completes.
+pub(crate) unsafe fn published_stages<T>(
+    pipeline: *const c_void,
+    inspect: impl FnOnce(
+        &pectin_graphics_air::compiler::Info,
+        &pectin_graphics_air::compiler::Info,
+        u32,
+        u32,
+    ) -> T,
+) -> T {
+    let p = pipeline.cast::<PipelinePrefix>();
+    // SAFETY: Both AIR records and fragment masks are immutable after
+    // publication. The references are scoped to this inspection.
+    unsafe {
+        inspect(
+            &(*p).vs.info,
+            &(*p).fs.info,
+            (*p).fs.tex_mask,
+            (*p).fs.smp_mask,
+        )
     }
 }
 

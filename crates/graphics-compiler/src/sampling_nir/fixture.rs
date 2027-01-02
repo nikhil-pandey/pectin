@@ -11,7 +11,9 @@ use crate::nir_ffi::ShaderPrefix;
 #[cfg(native_texture_test)]
 use crate::nir_ffi::nir_progress;
 #[cfg(any(native_coarsen_test, native_texture_test))]
-use crate::nir_ffi::pectin_sample_inline_builder_create;
+use crate::nir_ffi::{
+    pectin_sample_inline_builder_create, pectin_sample_inline_shader_get_entrypoint,
+};
 use core::cell::UnsafeCell;
 use core::ffi::CStr;
 use core::mem::offset_of;
@@ -29,8 +31,6 @@ pub(crate) struct Fixture {
 // operations. V3D verifies the builder returned by value from Mesa.
 unsafe extern "C" {
     pub(crate) fn pectin_fixture_device() -> Ptr;
-    #[cfg(any(native_coarsen_test, native_texture_test))]
-    safe static pectin_sample_inline_shader_get_entrypoint: unsafe extern "C" fn(Ptr) -> Ptr;
     #[link_name = "pectin_fixture_slice_formats"]
     pub(crate) safe static MESA_SLICE_FORMATS: [u32; 17];
     #[cfg(any(native_texture_test, native_variant_test))]

@@ -107,6 +107,10 @@ impl<'a> Lower<'a> {
         false
     }
 
+    pub(crate) fn image_width(&self) -> u32 {
+        self.image[0]
+    }
+
     pub(crate) fn format(&self, slot: u32) -> Option<&'static format::Format> {
         self.formats
             .and_then(|keys| keys.get(slot as usize))

@@ -1,26 +1,20 @@
 //! Offline split-pass captures from tests/graphics/test_mfrp_split.c at
 //! 0a6d2191. Preserve the command and validation files for each submission.
 use super::{
-    Descriptor, Fixture, Pass, argument_buffer::pectin_fixture_stages, begin_pass, diagnostic,
-    end_pass, mfrp_pipeline_create, mfrp_pipeline_destroy, offline_backend,
+    Descriptor, Fixture, Pass, begin_pass, diagnostic, end_pass, mfrp_pipeline_create,
+    mfrp_pipeline_destroy, offline_backend,
 };
 use crate::compiler::BUFFERS;
 use crate::pass::Texture;
-use crate::pass_ffi::{Buffer, FixtureInput, fixture_draw};
-use core::ffi::{c_int, c_void};
-use core::ptr;
+use crate::pass_ffi::{Buffer, FixtureInput, Record, fixture_draw};
+use crate::render_ffi::published_stages;
+use core::ffi::c_int;
 use pectin_graphics_v3d::compiler::capture;
 use std::ffi::{CString, OsString};
 use std::fs;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-
-// SAFETY: The adapter samples the live job count and optional depth stride
-// before end_pass consumes the recording.
-unsafe extern "C" {
-    fn pectin_split_job_count(pass: *mut c_void, depth_stride: *mut u32) -> u32;
-}
 
 struct Shader {
     name: CString,
@@ -139,13 +133,12 @@ impl Case {
         let masks = if self.layered {
             [1, 0]
         } else {
-            let (mut vs, mut fs) = (ptr::null(), ptr::null());
-            let (mut textures, mut samplers) = (0, 0);
-            // SAFETY: Creation published both stages. Copy their masks before
-            // releasing the pipeline, with no borrows held across a draw.
-            let [v, f] = unsafe {
-                pectin_fixture_stages(pipeline, &mut vs, &mut fs, &mut textures, &mut samplers);
-                [(*vs).buffer_mask(), (*fs).buffer_mask()]
+            // SAFETY: Synchronous creation published both stages. Copy
+            // their masks before releasing the pipeline or drawing.
+            let [v, f, textures] = unsafe {
+                published_stages(pipeline, |vs, fs, textures, _| {
+                    [vs.buffer_mask(), fs.buffer_mask(), textures]
+                })
             };
             println!(
                 "pipeline {vertex} + {fragment}: vertex buffers 0x{v:x}, fragment buffers 0x{f:x}, fragment textures 0x{textures:x}"
@@ -222,21 +215,21 @@ impl Case {
             }
             drawn += 1;
         }
-        let mut stride = 0;
-        let depth = if self.layered {
-            &raw mut stride
-        } else {
-            ptr::null_mut()
-        };
         let mut us = 0;
         // SAFETY: Read private fields before consuming the pass. The final
         // submission completes synchronously before capture releases the log.
-        let (jobs, ok, captured) = unsafe {
-            let jobs = pectin_split_job_count(pass, depth);
+        let (jobs, stride, ok, captured) = unsafe {
+            let record = pass.cast::<Record>();
+            let stride = if self.layered {
+                (*record).zs[0].layer_stride
+            } else {
+                0
+            };
+            let jobs = (*record).njobs;
             let ok = end_pass(pass, &mut us, &mut error);
             let captured = capture::finish();
             mfrp_pipeline_destroy(pipeline);
-            (jobs, ok, captured)
+            (jobs, stride, ok, captured)
         };
         if !ok {
             eprintln!("FAIL pass end: {}", diagnostic(&error));

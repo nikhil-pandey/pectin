@@ -3,7 +3,7 @@
 
 use super::{Configuration, Ptr, usleep};
 use crate::pipeline_test::{
-    pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
+    pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock, translation_slots,
 };
 use crate::render_ffi::variants::fixture::now_us;
 use crate::schedule::Translation;
@@ -90,17 +90,15 @@ pub(super) unsafe fn check(pipeline: Ptr, owner: &Configuration, error: &mut [u8
     if !unsafe { pectin_fixture_start(translate, ptr::from_ref(&slow).cast_mut().cast()) } {
         return false;
     }
-    let (mut lock, mut cond) = (ptr::null_mut(), ptr::null_mut());
-    let (mut state, mut message) = (ptr::null(), ptr::null());
     // SAFETY: Wait on the pipeline's condition under its own mutex. Each
     // wakeup reacquires it before observing the translation state again.
     unsafe {
-        pectin_fixture_translation(pipeline, &mut lock, &mut cond, &mut state, &mut message);
-        pthread_mutex_lock(lock);
-        while state.read() != Translation::Running as c_int {
-            pthread_cond_wait(cond, lock);
+        let slots = translation_slots(pipeline);
+        pthread_mutex_lock(slots.lock);
+        while slots.state.read() != Translation::Running as c_int {
+            pthread_cond_wait(slots.condition, slots.lock);
         }
-        pthread_mutex_unlock(lock);
+        pthread_mutex_unlock(slots.lock);
     }
     let translated = owner.ensure(error);
     while !slow.done.load(Ordering::Acquire) {

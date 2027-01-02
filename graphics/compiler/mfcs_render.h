@@ -356,9 +356,6 @@ _Static_assert(sizeof(struct pectin_creation_ops) == 56 && _Alignof(struct pecti
                offsetof(struct pectin_creation_ops, count_translation) == 32 &&
                offsetof(struct pectin_creation_ops, refused) == 40 && offsetof(struct pectin_creation_ops, templates) == 48,
                "pectin_creation_ops");
-struct mf_air_info;
-int pectin_render_arg_resource(const struct mf_air_info *vertex, const struct mf_air_info *fragment, int stage,
-                               uint32_t index, struct mfcs_arg_resource *out);
 
 struct pectin_color_plan {
    struct mfrp_color_desc colors[MFRP_MAX_RTS];

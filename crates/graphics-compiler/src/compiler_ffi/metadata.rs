@@ -153,7 +153,7 @@ unsafe extern "C" fn mfcs_pipeline_reads_addresses(p: Option<&Pipeline>) -> c_in
 
 /// # Safety
 /// Provide separate writable output for a present resource.
-unsafe fn argument(info: &Info, index: u32, output: *mut Argument) -> c_int {
+pub(crate) unsafe fn argument(info: &Info, index: u32, output: *mut Argument) -> c_int {
     let Some((offset, buffer, slot, sampler)) = info.argument_resource(index) else {
         return 0;
     };
@@ -181,20 +181,4 @@ unsafe extern "C" fn mfcs_pipeline_arg_resource(
 ) -> c_int {
     // SAFETY: The caller supplies the selected binding's storage.
     unsafe { argument(&p.info, index, output) }
-}
-
-/// # Safety
-/// Retain the selected translated stage and lend disjoint output on success.
-// SAFETY: Sole render resource query declared in mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_render_arg_resource(
-    vertex: *const Info,
-    fragment: *const Info,
-    stage: c_int,
-    index: u32,
-    output: *mut Argument,
-) -> c_int {
-    let info = if stage == 0 { vertex } else { fragment };
-    // SAFETY: The selected stage has published its initialized AIR record.
-    unsafe { argument(&*info, index, output) }
 }

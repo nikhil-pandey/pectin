@@ -177,44 +177,7 @@ is_ib_flush(const nir_instr *instr)
           nir_intrinsic_image_dim(in) == GLSL_SAMPLER_DIM_SUBPASS;
 }
 
-static bool
-is_parallel_ib_flush(const nir_instr *instr)
-{
-   if (!is_ib_flush(instr))
-      return false;
-   return (nir_intrinsic_access(nir_instr_as_intrinsic(instr)) & ACCESS_COHERENT) != 0;
-}
-
 #include "mfcs_coarsen.h"
-
-/* Deferred flush collection walks one compute entry point. */
-struct shader_scan {
-   nir_shader *shader;
-   nir_function *function;
-   nir_block *block;
-   nir_instr *instruction;
-};
-
-static nir_instr *
-scan_next_instruction(struct shader_scan *scan)
-{
-   while (scan->block) {
-      if (scan->instruction) {
-         nir_instr *instr = scan->instruction;
-         scan->instruction = nir_instr_next(instr);
-         return instr;
-      }
-      scan->block = nir_block_cf_tree_next(scan->block);
-      if (scan->block)
-         scan->instruction = nir_block_first_instr(scan->block);
-   }
-   return NULL;
-}
-
-struct cs_scan {
-   struct shader_scan walk;
-   struct wg_context workgroup;
-};
 
 /* The resource scan borrows wg_ops only to walk control-flow nodes.
  * Its private context never opens any of the mutable builder cursors. */
@@ -444,9 +407,8 @@ SAMPLE_INLINE(load_local_invocation_id);
 SAMPLE_INLINE(load_workgroup_id);
 SAMPLE_INLINE(ine_imm);
 #endif
-#if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST)
 SAMPLE_INLINE(shader_get_entrypoint);
-#endif
+SAMPLE_INLINE(intrinsic_format);
 #ifdef PECTIN_TEXTURE_TEST
 SAMPLE_INLINE(ieq);
 SAMPLE_INLINE(i2i16);
@@ -569,10 +531,6 @@ _Static_assert(sizeof(struct pectin_texture_usage) == 80 && _Alignof(struct pect
                offsetof(struct pectin_texture_usage, tmu_samplers) == 12 &&
                offsetof(struct pectin_texture_usage, pairs) == 16, "pectin_texture_usage");
 
-_Static_assert(sizeof(struct shader_scan) == 32 && _Alignof(struct shader_scan) == 8 &&
-               offsetof(struct shader_scan, shader) == 0 && offsetof(struct shader_scan, function) == 8 &&
-               offsetof(struct shader_scan, block) == 16 && offsetof(struct shader_scan, instruction) == 24,
-               "texture scan cursor");
 _Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 8 &&
                offsetof(struct lower_ctx, tex_fmt) == 0 && offsetof(struct lower_ctx, tex_swz) == 8 &&
                offsetof(struct lower_ctx, smp) == 16 && offsetof(struct lower_ctx, ubo) == 24 &&
@@ -737,10 +695,13 @@ struct variant_context {
    nir_shader *s;
    struct lower_ctx lc;
    uint32_t tex32;
-   struct cs_scan scan;
+   struct wg_context workgroup;
    char *err;
    size_t err_size;
 };
+
+_Static_assert(ACCESS_COHERENT == 1 && sizeof(enum pipe_format) == 4, "deferred image store");
+const struct ib_scalar_ops *const pectin_ib_scalars = &ib_scalars;
 
 #include "compute_pass.h"
 
@@ -936,7 +897,12 @@ const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
-_Static_assert(sizeof(struct variant_context) == 568 && _Alignof(struct variant_context) == 8,
+_Static_assert(sizeof(struct variant_context) == 536 && _Alignof(struct variant_context) == 8 &&
+               offsetof(struct variant_context, cursor) == 0 && offsetof(struct variant_context, p) == 144 &&
+               offsetof(struct variant_context, key) == 152 && offsetof(struct variant_context, v) == 160 &&
+               offsetof(struct variant_context, s) == 168 && offsetof(struct variant_context, lc) == 176 &&
+               offsetof(struct variant_context, tex32) == 320 && offsetof(struct variant_context, workgroup) == 328 &&
+               offsetof(struct variant_context, err) == 520 && offsetof(struct variant_context, err_size) == 528,
                "compute variant cursor");
 
 struct pectin_cs_request
@@ -1262,12 +1228,6 @@ rp_clone_template(const struct rp_stage *stage)
    struct blob_reader reader;
    blob_reader_init(&reader, stage->packed.data, stage->packed.size);
    return nir_deserialize(NULL, stage->options, &reader);
-}
-
-int
-mfrp_pipeline_arg_resource(const struct mfrp_pipeline *p, int stage, uint32_t i, struct mfcs_arg_resource *out)
-{
-   return pectin_render_arg_resource(&p->vs.info, &p->fs.info, stage, i, out);
 }
 
 static const struct pectin_lifetime_ops rp_lifetime_ops;
@@ -2737,37 +2697,12 @@ pectin_fixture_clip_slot(unsigned distance, unsigned component)
    return v3d_slot_from_slot_and_component(VARYING_SLOT_CLIP_DIST0 + distance, component).slot_and_component;
 }
 
-#ifdef PECTIN_SPLIT_PASS_TEST
-uint32_t
-pectin_split_job_count(const struct mfrp_pass *ps, uint32_t *depth_stride)
-{
-   if (depth_stride)
-      *depth_stride = ps->zs[0].layer_stride;
-   return ps->njobs;
-}
-#endif
-
-/* Synchronous stages are published before inspection. Deferred translation
- * exposes only the synchronization objects and state protected by the lock. */
-void
-pectin_fixture_stages(const struct mfrp_pipeline *p, const struct mf_air_info **vs,
-                      const struct mf_air_info **fs, uint32_t *textures, uint32_t *samplers)
-{
-   *vs = &p->vs.info;
-   *fs = &p->fs.info;
-   *textures = p->fs.tex_mask;
-   *samplers = p->fs.smp_mask;
-}
-
-void
-pectin_fixture_translation(struct mfrp_pipeline *p, pthread_mutex_t **lock, pthread_cond_t **cond,
-                           const int **state, const char **error)
-{
-   *lock = &p->lock;
-   *cond = &p->cond;
-   *state = &p->xlate;
-   *error = p->xlate_err;
-}
+/* Fixture threads use the pipeline's actual mutex and condition variable.
+ * The state and error are inspected only while holding that mutex. */
+const size_t pectin_translation_layout[4] = {
+   offsetof(struct mfrp_pipeline, lock), offsetof(struct mfrp_pipeline, cond),
+   offsetof(struct mfrp_pipeline, xlate), offsetof(struct mfrp_pipeline, xlate_err),
+};
 #endif
 #endif
 

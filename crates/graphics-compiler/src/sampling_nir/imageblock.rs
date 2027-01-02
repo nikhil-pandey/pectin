@@ -2,7 +2,9 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h,nir_builder_opcodes_h.py}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Alu, Builder, Def, Pred, Ptr};
+use super::{
+    Alu, Builder, Def, Pred, Ptr, lower::Inputs, primitives::pectin_sample_inline_intrinsic_access,
+};
 use crate::coarsen::hoist;
 use crate::coarsen_ffi::hoist::ScalarOps;
 use core::ffi::{CStr, c_char, c_void};
@@ -48,6 +50,8 @@ unsafe extern "C" {
     safe static pectin_ib_store_var: unsafe extern "C" fn(Ptr, Ptr, Def<'_>, u32);
     safe static pectin_ib_load_var:
         unsafe extern "C" fn(Ptr, Ptr) -> Option<core::ptr::NonNull<c_void>>;
+    static pectin_ib_scalars: *const c_void;
+    safe static pectin_sample_inline_intrinsic_format: unsafe extern "C" fn(Ptr) -> u32;
     pub(crate) safe static pectin_ib_jump: unsafe extern "C" fn(Ptr, Jump);
 }
 
@@ -150,7 +154,6 @@ impl<'a> Alu<'a> {
     }
 }
 
-#[repr(C)]
 pub(crate) struct Input<'a> {
     alu: Alu<'a>,
     scalars: &'a ScalarOps<Def<'a>>,
@@ -172,29 +175,48 @@ const _: () = {
     assert!(offset_of!(SharedIndices, access) == 8 && offset_of!(SharedIndices, align_mul) == 12);
     assert!(offset_of!(SharedIndices, align_offset) == 16);
     assert!(size_of::<Jump>() == 4);
-    assert!(size_of::<Input>() == 72 && align_of::<Input>() == 8);
-    assert!(offset_of!(Input, alu) == 0);
-    assert!(offset_of!(Input, scalars) == 8);
-    assert!(offset_of!(Input, dst_size) == 16);
-    assert!(offset_of!(Input, member) == 24);
-    assert!(offset_of!(Input, origin) == 32);
-    assert!(offset_of!(Input, lod) == 40);
-    assert!(offset_of!(Input, format) == 48);
-    assert!(offset_of!(Input, physical) == 52);
-    assert!(offset_of!(Input, width) == 56);
-    assert!(offset_of!(Input, base) == 60);
-    assert!(offset_of!(Input, pixel_bytes) == 64);
-    assert!(offset_of!(Input, coherent) == 68);
 };
 
-// The native cursor lends only its NIR handles and shader metadata. Bind
-// the selected format through the same table as ordinary texture stores.
+// Bind the selected format through the same table as ordinary texture stores.
 pub(crate) struct Flush<'a> {
     pub(crate) builder: Builder<'a>,
     input: Input<'a>,
 }
 
 impl<'a> Input<'a> {
+    /// # Safety
+    /// Supply an original imageblock store with five linked sources. Keep
+    /// the private shader and builder live and exclusive until emission ends.
+    pub(crate) unsafe fn from_store(
+        alu: Alu<'a>,
+        store: Inputs<'a>,
+        physical: u32,
+        width: u32,
+        info: &pectin_graphics_air::compiler::Info,
+    ) -> Self {
+        const COHERENT: u32 = 1;
+        let instr = store.raw();
+        // SAFETY: This store owns the generated format and access indices.
+        // The same immutable scalar reader serves hoisting and slice stores.
+        unsafe {
+            alu.before(instr);
+            Self {
+                alu,
+                scalars: &*pectin_ib_scalars.cast::<ScalarOps<Def<'a>>>(),
+                dst_size: store.value(1),
+                member: store.value(2),
+                origin: store.value(3),
+                lod: store.value(4),
+                format: pectin_sample_inline_intrinsic_format(instr),
+                physical,
+                width,
+                base: info.imageblock_shared_base(),
+                pixel_bytes: info.imageblock_pixel_bytes(),
+                coherent: pectin_sample_inline_intrinsic_access(instr) & COHERENT != 0,
+            }
+        }
+    }
+
     pub(crate) fn bind(
         self,
         ctx: &'a super::lower::Lower<'a>,

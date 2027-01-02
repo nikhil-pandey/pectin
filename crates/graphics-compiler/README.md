@@ -118,8 +118,8 @@ operations select the swizzle on each input. The
 [pass driver](src/coarsen_ffi/passes.rs) visits the original stores in order and stops on the first missing
 format or unsupported slice. Only a completed, nonempty flush invalidates metadata and runs final cleanup.
 The [Rust imageblock builder](src/sampling_nir/imageblock.rs) emits the shared load, widens narrow lanes and
-constructs each pixel loop. [Mesa](native/compute_pass.h) owns the shared scalar reader, inline functions and
-storage for the live flush operands. The driver runs each cleanup pass between walks so no instruction handles
+constructs each pixel loop. Rust reads the five original operands on demand and preserves the access flags
+that select parallel execution. The driver runs each cleanup pass between walks so no instruction handles
 survive dead code elimination.
 The [hoist workload](src/sampling_nir/lower/workload/hoist.rs) compares 9,450 pairs of compute shaders.
 Its [reference traversal](src/coarsen_ffi/hoist/reference.rs) reads the live graph after each edit. It

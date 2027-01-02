@@ -4,71 +4,53 @@
 use super::{
     Descriptor, Fixture, KernelOptions, Pass, begin_pass, create_pipeline, destroy_pipeline,
     diagnostic, dispatch_compute, end_pass, mfrp_pipeline_create, mfrp_pipeline_destroy, nir,
-    pectin_fixture_translation, pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock,
-    variant,
+    pthread_cond_wait, pthread_mutex_lock, pthread_mutex_unlock, translation_slots, variant,
 };
 use crate::compiler_ffi::{Argument, Bindings};
 use crate::pass_ffi::{Buffer, FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
+use crate::render_ffi::{published_stages, render_argument};
 use crate::schedule::Translation;
 use core::ffi::{CStr, c_int, c_void};
 use core::ptr::{self, NonNull};
-use pectin_graphics_air::compiler::{Info, check_argument_buffer};
+use pectin_graphics_air::compiler::check_argument_buffer;
 use pectin_graphics_v3d::compiler::submitted_buffers;
 
 const MAX_JOB_BOS: usize = 64;
 type Ptr = *mut c_void;
 
-// SAFETY: The private native adapter retains both stages and lends the
-// pipeline's pthread state until destruction. mfcs.h describes the resource query.
-unsafe extern "C" {
-    fn mfrp_pipeline_arg_resource(pipeline: Ptr, stage: c_int, i: u32, out: &mut Argument)
-    -> c_int;
-    pub(super) fn pectin_fixture_stages(
-        pipeline: Ptr,
-        vs: &mut *const Info,
-        fs: &mut *const Info,
-        textures: &mut u32,
-        samplers: &mut u32,
-    );
-
-}
-
 /// # Safety
 /// Retain the synchronously translated pipeline through the snapshot.
 unsafe fn stages(pipeline: Ptr) -> (bool, bool, u32, u32) {
-    let (mut vs, mut fs) = (ptr::null(), ptr::null());
-    let (mut textures, mut samplers) = (0, 0);
-    // SAFETY: Both Info records have been published and are immutable.
+    // SAFETY: Both stages and masks are published and immutable.
     unsafe {
-        pectin_fixture_stages(pipeline, &mut vs, &mut fs, &mut textures, &mut samplers);
-        (
-            (*vs).reads_addresses(),
-            (*fs).reads_addresses(),
-            textures,
-            samplers,
-        )
+        published_stages(pipeline, |vs, fs, textures, samplers| {
+            (
+                vs.reads_addresses(),
+                fs.reads_addresses(),
+                textures,
+                samplers,
+            )
+        })
     }
 }
 
 /// # Safety
 /// Keep a live deferred pipeline and its condition variable until unlock.
 unsafe fn rejects_addresses(pipeline: Ptr) -> bool {
-    let (mut lock, mut cond) = (ptr::null_mut(), ptr::null_mut());
-    let (mut state, mut error) = (ptr::null(), ptr::null());
     // SAFETY: Use the pipeline's own mutex for every state and error read.
     // The condition wait returns with the same mutex held.
     unsafe {
-        pectin_fixture_translation(pipeline, &mut lock, &mut cond, &mut state, &mut error);
-        pthread_mutex_lock(lock);
+        let slots = translation_slots(pipeline);
+        pthread_mutex_lock(slots.lock);
         let result = loop {
-            let current = state.read();
+            let current = slots.state.read();
             if current == Translation::Done as c_int || current == Translation::Failed as c_int {
                 break current;
             }
-            pthread_cond_wait(cond, lock);
+            pthread_cond_wait(slots.condition, slots.lock);
         };
-        let message = CStr::from_ptr(error).to_string_lossy();
+        let message = CStr::from_ptr(slots.error).to_string_lossy();
         let rejected = result == Translation::Failed as c_int
             && message.contains("addresses in an argument buffer");
         if !rejected {
@@ -77,7 +59,7 @@ unsafe fn rejects_addresses(pipeline: Ptr) -> bool {
                 line!()
             );
         }
-        pthread_mutex_unlock(lock);
+        pthread_mutex_unlock(slots.lock);
         rejected
     }
 }
@@ -230,7 +212,7 @@ pub(super) fn run(fixture: &Fixture) -> bool {
         // SAFETY: Each query borrows the published pipeline and initialized
         // disjoint output. Failed queries leave that output unchanged.
         let lookup = |stage, index, out: &mut Argument| unsafe {
-            mfrp_pipeline_arg_resource(pipeline, stage, index, out) != 0
+            render_argument(pipeline, stage, index, out) != 0
         };
         for (i, want) in expected.iter().enumerate() {
             check!(

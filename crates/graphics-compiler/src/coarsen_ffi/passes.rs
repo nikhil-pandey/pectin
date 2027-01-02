@@ -4,18 +4,103 @@
 use super::{Builder, Ctx, Def, Emit, apply_coarsening, hoist};
 use crate::compiler::prepare::{FlushResult, flushes};
 use crate::compiler::variant::{self, CleanupPass};
+use crate::compiler_ffi::Pipeline;
+use crate::nir_ffi;
 use crate::sampling_nir::imageblock::Input;
-use crate::sampling_nir::lower::Lower;
+use crate::sampling_nir::lower::{Inputs, Lower};
+use crate::sampling_nir::{Alu, instruction};
 use core::ffi::c_void;
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler::Builder as MesaBuilder;
 
 #[cfg(native_texture_test)]
 pub(crate) mod workload;
 
 type Job = *mut c_void;
-type Store = NonNull<c_void>;
+// The compiler and its fixtures lend this variant only while holding
+// the shader exclusively. The lowering context borrows its binding arrays.
+#[repr(C)]
+pub(crate) struct Context<'a> {
+    cursor: [MaybeUninit<u64>; 18],
+    pipeline: *const Pipeline,
+    key: *const crate::compiler::prepare::VariantKey,
+    variant: Job,
+    shader: Job,
+    lower: Lower<'a>,
+    mask: u32,
+    workgroup: [MaybeUninit<u64>; 24],
+    error: *mut u8,
+    capacity: usize,
+}
+
+const _: () = {
+    assert!(size_of::<Context>() == 536 && align_of::<Context>() == 8);
+    assert!(offset_of!(Context, cursor) == 0 && offset_of!(Context, pipeline) == 144);
+    assert!(offset_of!(Context, key) == 152 && offset_of!(Context, variant) == 160);
+    assert!(offset_of!(Context, shader) == 168 && offset_of!(Context, lower) == 176);
+    assert!(offset_of!(Context, mask) == 320 && offset_of!(Context, workgroup) == 328);
+    assert!(offset_of!(Context, error) == 520 && offset_of!(Context, capacity) == 528);
+};
+
+#[derive(Clone, Copy)]
+struct Store(NonNull<c_void>);
+
+impl Store {
+    /// # Safety
+    /// Keep the entry point live until each distinct store is consumed.
+    /// No graph edits may begin before the entire walk is complete.
+    unsafe fn collect(entry: Job) -> Vec<Self> {
+        // SAFETY: Only an intrinsic can be an image store. Test the
+        // dimension before reading any of its five original operands.
+        unsafe {
+            nir_ffi::instructions(entry)
+                .filter(|&instr| instruction::tag(instr) == instruction::INTRINSIC)
+                .filter(|&instr| Inputs::new(instr).is_flush())
+                .map(|instr| Self(NonNull::new(instr).expect("linked store")))
+                .collect()
+        }
+    }
+
+    /// # Safety
+    /// The original slice store and constant texture slot must remain linked.
+    unsafe fn slot(self) -> u32 {
+        // SAFETY: AIR lowering emits the slot at source zero of every flush.
+        unsafe { Inputs::new(self.0.as_ptr()) }
+            .constant(0)
+            .expect("imageblock slot")
+    }
+
+    /// # Safety
+    /// Supply the store's private shader and a fresh builder for its entry
+    /// point. Retain all operands through the final use of the result.
+    unsafe fn input<'a>(
+        self,
+        builder: &'a mut MesaBuilder,
+        context: &Context<'_>,
+        physical: u32,
+    ) -> Input<'a> {
+        // SAFETY: The pipeline owns the immutable AIR record. Only the
+        // current builder mutates this shader before its store is removed.
+        unsafe {
+            Input::from_store(
+                Alu::borrow(builder),
+                Inputs::new(self.0.as_ptr()),
+                physical,
+                context.lower.image_width(),
+                &(*context.pipeline).info,
+            )
+        }
+    }
+
+    /// # Safety
+    /// Consume a linked original store after all its operands have expired.
+    unsafe fn remove(self) {
+        // SAFETY: An image store has no result definition.
+        unsafe { instruction::remove(self.0.as_ptr(), None) };
+    }
+}
 
 #[repr(C)]
 struct Guard<'a> {
@@ -33,26 +118,17 @@ pub(crate) struct Ops {
     coarsen_failed: unsafe extern "C" fn(Job),
     guard: for<'a> unsafe extern "C" fn(Job, &mut MaybeUninit<Guard<'a>>),
     finish_guard: unsafe extern "C" fn(Job, Def<'_>),
-    flushes: unsafe extern "C" fn(Job) -> *const c_void,
-    next: unsafe extern "C" fn(Job) -> Option<Store>,
-    slot: unsafe extern "C" fn(Store) -> u32,
-    input: for<'a> unsafe extern "C" fn(Job, Store, u32, &mut MaybeUninit<Input<'a>>),
-    remove: unsafe extern "C" fn(Store),
-    finish_flushes: unsafe extern "C" fn(Job),
 }
 
 const _: () = {
     assert!(size_of::<Guard<'_>>() == 24 && align_of::<Guard<'_>>() == 8);
     assert!(offset_of!(Guard<'_>, builder) == 0 && offset_of!(Guard<'_>, id) == 8);
     assert!(offset_of!(Guard<'_>, limit) == 16);
-    assert!(size_of::<Ops>() == 104 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, workgroup) == 0 && offset_of!(Ops, hoisting) == 8);
     assert!(offset_of!(Ops, context) == 16 && offset_of!(Ops, finish_hoist) == 24);
     assert!(offset_of!(Ops, coarsen_failed) == 32 && offset_of!(Ops, guard) == 40);
-    assert!(offset_of!(Ops, finish_guard) == 48 && offset_of!(Ops, flushes) == 56);
-    assert!(offset_of!(Ops, next) == 64 && offset_of!(Ops, slot) == 72);
-    assert!(offset_of!(Ops, input) == 80 && offset_of!(Ops, remove) == 88);
-    assert!(offset_of!(Ops, finish_flushes) == 96);
+    assert!(offset_of!(Ops, finish_guard) == 48);
 };
 
 #[cfg(any(native_texture_test, native_coarsen_test))]
@@ -202,9 +278,8 @@ impl Ops {
 
     /// # Safety
     /// Keep the private job, its immutable variant key and all original
-    /// stores live until each is lowered or the scan finishes. The input
-    /// callback must fill a complete input with live slice-store sources,
-    /// the native sample and imageblock tables and an exclusive builder.
+    /// stores live until each is lowered or the scan finishes. Each slice
+    /// store must supply all five original operands and a constant slot.
     /// The lowering context retains the stage's format and sampler tables
     /// and an exclusive, writable diagnostic span through the final edit.
     pub(crate) unsafe fn flush(
@@ -215,32 +290,30 @@ impl Ops {
     ) -> bool {
         cleanup(CleanupPass::ConstantFolding);
         cleanup(CleanupPass::Algebraic);
-        // SAFETY: The cursor is initialized after folding. Native callbacks
-        // read the live lower_ctx and mutate only disjoint graph storage.
-        let ctx = unsafe { &*(self.flushes)(job).cast::<Lower<'_>>() };
-        // SAFETY: The native cursor enumerates each original store once.
-        // Collect all handles before graph changes can affect traversal.
-        let stores = core::iter::from_fn(|| unsafe { (self.next)(job) }).collect();
+        // SAFETY: Folding is complete. Collect all original stores before
+        // any replacements can change the graph or introduce new writes.
+        let context = unsafe { &*job.cast::<Context<'_>>() };
+        // SAFETY: The private compute shader owns one live entry point.
+        let entry = unsafe { nir_ffi::pectin_sample_inline_shader_get_entrypoint(context.shader) };
+        // SAFETY: No edits begin before collection returns.
+        let stores = unsafe { Store::collect(entry) };
+        let ctx = &context.lower;
         let result = flushes(
             stores,
-            // SAFETY: Inspect the source only before removing this store.
-            |store| unsafe { (self.slot)(store) },
+            // SAFETY: Inspect the slot before removing the original store.
+            |store| unsafe { store.slot() },
             |slot| ctx.format(slot),
             |store, slot, format| {
-                let mut input = MaybeUninit::uninit();
-                // SAFETY: The selected store is still linked. The descriptor
-                // is static and the cursor is private to this replacement.
-                unsafe { (self.input)(job, store, physical, &mut input) };
-                // SAFETY: The callback initialized the entire input. All
-                // handles expire before removal changes the instruction list.
-                if !unsafe { input.assume_init() }
-                    .bind(ctx, slot, format)
-                    .lower()
-                {
+                // SAFETY: The store is still linked in this implementation.
+                // A fresh builder is positioned just before the store.
+                let mut builder = unsafe { nir_ffi::pectin_sample_inline_builder_create(entry) };
+                // SAFETY: No operands survive the synchronous replacement.
+                let input = unsafe { store.input(&mut builder, context, physical) };
+                if !input.bind(ctx, slot, format).lower() {
                     return false;
                 }
                 // SAFETY: Each original store is replaced at most once.
-                unsafe { (self.remove)(store) };
+                unsafe { store.remove() };
                 true
             },
         );
@@ -249,7 +322,7 @@ impl Ops {
             FlushResult::Done => {
                 // SAFETY: Every original store was replaced and all graph
                 // handles expired before invalidating the shader metadata.
-                unsafe { (self.finish_flushes)(job) };
+                unsafe { nir_ffi::nir_progress(true, entry, 0) };
                 cleanup(CleanupPass::LowerVarsToSsa);
                 cleanup(CleanupPass::DeadCode);
                 cleanup(CleanupPass::RemoveDeadVariables);

@@ -1,8 +1,9 @@
 //! Run the original deferred-store scan and the production flush pass on
 //! separate shaders. Earlier replacements survive an error in a later slice.
-use super::{CleanupPass, Job, Ops};
+use super::{CleanupPass, Context, Job, Ops, Store};
+use crate::nir_ffi;
 use crate::texture::format::{self, reference::flush};
-use core::{ffi::CStr, mem::MaybeUninit};
+use core::ffi::CStr;
 
 // SAFETY: The fixture creates private variant storage, retains the format
 // keys and diagnostic span only until destruction and never frees the shader.
@@ -79,46 +80,42 @@ impl Config<'_> {
 
     unsafe fn reference(&self, job: Job, shader: Job, keys: &[u8; 16]) -> Status {
         use CleanupPass::*;
-        let ops = Ops::fixture();
         // SAFETY: The fixture retains this private clone and the real variant
         // context. Complete folding before retaining any instruction handles.
-        let (ctx, stores) = unsafe {
+        let (context, entry, stores) = unsafe {
             Ops::cleanup(shader, ConstantFolding);
             Ops::cleanup(shader, Algebraic);
-            let ctx = &*(ops.flushes)(job).cast::<super::Lower<'_>>();
-            (
-                ctx,
-                core::iter::from_fn(|| (ops.next)(job)).collect::<Vec<_>>(),
-            )
+            let entry = nir_ffi::pectin_sample_inline_shader_get_entrypoint(shader);
+            (&*job.cast::<Context<'_>>(), entry, Store::collect(entry))
         };
         if !stores.is_empty() {
             for store in stores {
                 // SAFETY: Removing earlier stores does not invalidate the
                 // remaining distinct handles. The slot is a scalar constant.
-                let slot = unsafe { (ops.slot)(store) };
+                let slot = unsafe { store.slot() };
                 let Some(format) = keys.get(slot as usize).and_then(|&k| format::from_key(k))
                 else {
                     return Status::error(format!(
                         "texture {slot} (write): no texture bound or unsupported pixel format"
                     ));
                 };
-                let mut input = MaybeUninit::uninit();
-                // SAFETY: The native projection fills all fields while the
-                // five original operands are still live in this private shader.
+                // SAFETY: The original operands remain linked while the
+                // reference emits its own pixel loop into the private shader.
                 let valid = unsafe {
-                    (ops.input)(job, store, self.physical, &mut input);
-                    flush::emit(&input.assume_init().bind(ctx, slot, format), self.named)
+                    let mut builder = nir_ffi::pectin_sample_inline_builder_create(entry);
+                    let input = store.input(&mut builder, context, self.physical);
+                    flush::emit(&input.bind(&context.lower, slot, format), self.named)
                 };
                 if !valid {
                     return Status::error("imageblock flush: unsupported slice format");
                 }
                 // SAFETY: The replacement completed. No operand borrow survived.
-                unsafe { (ops.remove)(store) };
+                unsafe { store.remove() };
             }
             // SAFETY: All captured handles have expired. Publish changes and
             // run the original post-lowering passes in order.
             unsafe {
-                (ops.finish_flushes)(job);
+                nir_ffi::nir_progress(true, entry, 0);
                 Ops::cleanup(shader, LowerVarsToSsa);
                 Ops::cleanup(shader, DeadCode);
                 Ops::cleanup(shader, RemoveDeadVariables);

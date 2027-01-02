@@ -35,10 +35,10 @@ pub(crate) unsafe fn mapped_grid() -> *const [u32; 3] {
     unsafe { (**startup::state().scratch).map.cast() }
 }
 
-#[cfg(all(native_pipeline_test, feature = "comparison"))]
-pub(crate) use metadata::Argument;
+pub(crate) use metadata::Pipeline;
 #[cfg(native_mfcs_test)]
-pub(crate) use metadata::{Pipeline, set_exact_sampling};
+pub(crate) use metadata::set_exact_sampling;
+pub(crate) use metadata::{Argument, argument};
 pub(crate) mod startup;
 mod submission;
 mod tile;

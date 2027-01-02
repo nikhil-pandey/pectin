@@ -342,7 +342,7 @@ unsafe extern "C" {
         for<'a> unsafe extern "C" fn(Alu<'a>, f64, u32) -> Option<Def<'a>>;
     safe static pectin_sample_inline_imm_intN_t:
         for<'a> unsafe extern "C" fn(Alu<'a>, u64, u32) -> Option<Def<'a>>;
-    safe static pectin_sample_inline_intrinsic_access: unsafe extern "C" fn(Ptr) -> u32;
+    pub(super) safe static pectin_sample_inline_intrinsic_access: unsafe extern "C" fn(Ptr) -> u32;
     safe static pectin_sample_inline_intrinsic_range_base: unsafe extern "C" fn(Ptr) -> u32;
     safe static pectin_sample_inline_intrinsic_range: unsafe extern "C" fn(Ptr) -> u32;
     safe static pectin_sample_ubo:

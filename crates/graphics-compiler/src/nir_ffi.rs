@@ -87,6 +87,8 @@ unsafe extern "C" {
     safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
     safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
     fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_shader_get_entrypoint:
+        unsafe extern "C" fn(Ptr) -> Ptr;
     pub(crate) safe static pectin_sample_inline_builder_create:
         unsafe extern "C" fn(Ptr) -> Builder;
     pub(crate) safe static pectin_nir_control_flow: u32;
