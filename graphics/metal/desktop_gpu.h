@@ -1,5 +1,5 @@
 #pragma once
-#include "../../crates/graphics-metal/native/bitmap.h"
+#include "../../crates/graphics-metal/native/desktop.h"
 #include "renderer/geometry.h"
 #include "renderer/pass.h"
 
@@ -10,9 +10,6 @@ typedef struct {
     uint32_t alpha_offset;
     PectinQuadUniforms constants;
 } PectinDesktopInput;
-
-#ifndef PECTIN_METAL_RENDER_REFERENCE
-#include "desktop.h"
 
 _Static_assert(PECTIN_QUAD_BGRA == 1 && PECTIN_QUAD_HALF == 2 && PECTIN_QUAD_XR == 3 && PECTIN_QUAD_MASK == 4,
                "Desktop fixed shader slots");
@@ -28,48 +25,6 @@ static inline bool pectin_desktop_input(PectinDesktopInput *input, PectinBitmap 
     };
     return true;
 }
-#else
-static inline bool pectin_desktop_input(PectinDesktopInput *input, PectinBitmap src,
-                                        PectinCoverage alpha, PectinBitmap dst, PectinLayer area) {
-    if (dst.format != 80 || dst.pitch % 4 || area.width < 4 || area.height < 4) return false;
-    unsigned unit = 4;
-    int pipe;
-    uint32_t plane = 0;
-    switch (src.format) {
-        case 80: case 81:
-            pipe = PECTIN_QUAD_BGRA;
-            break;
-        case 115:
-            pipe = PECTIN_QUAD_HALF;
-            unit = 8;
-            break;
-        case 1: case 10: case 11:
-            pipe = PECTIN_QUAD_MASK;
-            unit = 1;
-            break;
-        case 550: case 551: {
-            const uintptr_t start = (uintptr_t)src.base, mask = (uintptr_t)alpha.base;
-            if (mask <= start) return false;
-            // Keep the existing single-plane dispatch above the offset limit.
-            if (mask - start < 64 * 1024 * 1024) plane = (uint32_t)(mask - start);
-            pipe = PECTIN_QUAD_XR;
-            break;
-        }
-        case 554: case 555:
-            pipe = PECTIN_QUAD_XR;
-            break;
-        default: return false;
-    }
-    if (src.pitch % unit) return false;
-    *input = (PectinDesktopInput){
-        .pipeline = pipe, .alpha_offset = plane,
-        .constants = {.w = (uint32_t)src.width, .h = (uint32_t)src.height,
-                      .pitchU32 = (uint32_t)(src.pitch / unit), .flags = plane != 0,
-                      .pitch1Bytes = (uint32_t)alpha.pitch}
-    };
-    return true;
-}
-#endif
 
 typedef struct {
     PectinRenderer *engine;
@@ -84,37 +39,4 @@ static inline void pectin_desktop_flush(PectinDesktopPass *pass) {
     pass->active = false;
 }
 
-#ifndef PECTIN_METAL_RENDER_REFERENCE
 #include "../../crates/graphics-metal/native/desktop_pass.h"
-#else
-static inline bool pectin_desktop_draw(PectinDesktopPass *pass, PectinBitmap target,
-                                       uint32_t dst, uint32_t target_handle,
-                                       const PectinDesktopInput *input, uint32_t src, uint32_t source_handle,
-                                       PectinLayer area, PectinClip clip) {
-    if (clip.right > target.width) clip.right = target.width;
-    if (clip.bottom > target.height) clip.bottom = target.height;
-    if (clip.left >= clip.right || clip.top >= clip.bottom) return true;
-    if (!dst || !src) return false;
-
-    const bool full = !area.x && !area.y && area.width == target.width && area.height == target.height &&
-                      !clip.left && !clip.top && clip.right == target.width && clip.bottom == target.height;
-    const PectinRenderTarget output = {
-        .address = dst, .handle = target_handle, .width = target.width, .height = target.height,
-        .pitch = target.pitch, .clear = 0xff000000, .load = !full,
-    };
-    PectinRenderer *ctx = pass->engine;
-    if (!pectin_same_storage(ctx->pass.target, output) || ctx->pass.dependency_count >= 24)
-        pectin_desktop_flush(pass);
-    if (!pass->active || !ctx->pass.active) {
-        if (!pectin_begin_pass(ctx, output)) return false;
-        pass->active = true;
-    }
-    pectin_clip(ctx, clip.left, clip.top, clip.right - clip.left, clip.bottom - clip.top);
-
-    const PectinQuad quad = {area.x, area.y, area.width, area.height, 0, 0, 1, 1, 1, 1, 1, 1};
-    const PectinBindings bindings = {
-        (const uint32_t *)&input->constants, {src, input->alpha_offset ? src + input->alpha_offset : 0}
-    };
-    return pectin_draw_quad(ctx, input->pipeline, quad, bindings, source_handle, !full || ctx->pass.draws);
-}
-#endif

@@ -7,15 +7,48 @@
 use crate::layer::{self, Layer, Point, Source};
 use core::mem::{MaybeUninit, offset_of};
 
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy, Default)]
 #[repr(C)]
 struct Bytes {
     base: *const u8,
     bytes: usize,
 }
 
+#[derive(Default)]
+#[repr(C)]
+struct Arguments {
+    slots: [Bytes; 16],
+    first: Bytes,
+    mask: u32,
+}
+
+impl Arguments {
+    // Inline bindings shadow buffer slots 0..7. Record those bindings
+    // separately in bits 16..23 of the frame diagnostic.
+    fn bind(&mut self, index: u32, data: Bytes, immediate: bool) {
+        if data.base.is_null() {
+            return;
+        }
+        let Some(slot) = self.slots.get_mut(index as usize) else {
+            return;
+        };
+        if self.first.base.is_null() {
+            self.first = data;
+        }
+        *slot = data;
+        self.mask |= 1 << (index + if immediate { 16 } else { 0 });
+    }
+}
+
 const _: () = {
     assert!(size_of::<Bytes>() == 16 && align_of::<Bytes>() == 8);
     assert!(offset_of!(Bytes, base) == 0 && offset_of!(Bytes, bytes) == 8);
+    assert!(size_of::<Arguments>() == 280 && align_of::<Arguments>() == 8);
+    assert!(offset_of!(Arguments, slots) == 0 && offset_of!(Arguments, first) == 256);
+    assert!(offset_of!(Arguments, mask) == 272);
     assert!(size_of::<Layer>() == 32 && align_of::<Layer>() == 8);
     assert!(offset_of!(Layer, x) == 0 && offset_of!(Layer, y) == 8);
     assert!(offset_of!(Layer, width) == 16 && offset_of!(Layer, height) == 24);
@@ -27,6 +60,20 @@ const _: () = {
     assert!(offset_of!(Source, y) == 32 && offset_of!(Source, positioned) == 40);
     assert!(offset_of!(Source, offscreen) == 41 && offset_of!(Source, constrained) == 42);
 };
+
+/// # Safety
+/// Lend the initialized argument collector exclusively for this call.
+/// The native encoder retains each binding until its last use.
+// SAFETY: Unique native/layer.h definition. Binding pointers are only copied.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_argument(
+    args: &mut Arguments,
+    index: u32,
+    data: Bytes,
+    immediate: bool,
+) {
+    args.bind(index, data, immediate);
+}
 
 impl Bytes {
     /// # Safety

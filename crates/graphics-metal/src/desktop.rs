@@ -21,6 +21,7 @@ fn widget_axis(extent: usize) -> bool {
 }
 
 #[repr(u32)]
+#[cfg_attr(test, derive(Debug, PartialEq))]
 pub(crate) enum Action {
     Skip,
     Image,

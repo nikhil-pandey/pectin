@@ -12,6 +12,9 @@ use crate::layer::Layer as Area;
 use core::ffi::{CStr, c_char};
 use core::mem::{align_of, offset_of, size_of};
 
+#[cfg(test)]
+mod tests;
+
 impl Bitmap {
     fn image(self) -> Image {
         Image {
@@ -112,6 +115,13 @@ unsafe extern "C" fn pectin_metal_fill_shader(name: *const c_char) -> bool {
 // SAFETY: Unique native/desktop.h symbol. The encoder retains its fragment name.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_metal_desktop_action(layer: DesktopLayer) -> Action {
+    // SAFETY: The native caller retains the shader name for this decision.
+    unsafe { desktop_action(&layer) }
+}
+
+/// # Safety
+/// A non-null shader must be a readable, immutable C string through return.
+unsafe fn desktop_action(layer: &DesktopLayer) -> Action {
     let shader = if layer.shader.is_null() {
         &[][..]
     } else {

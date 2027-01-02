@@ -4,7 +4,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Included after graphics/metal/texture_choice.h defines the native collector.
+#include "bitmap.h"
+
+// QuartzCore binds its main color attachment to fragment slot 3. Other
+// fragment slots compete by area with a bias for IOSurface-backed data.
+// The 32x32 BGRA noise table is only excluded from fragment slots.
+typedef enum {
+    PECTIN_PRIMARY, PECTIN_FRAGMENT, PECTIN_REFERENCED, PECTIN_VERTEX
+} PectinBindingKind;
+
+typedef struct {
+    void *chosen, *empty;
+    size_t samples;
+    uint64_t score;
+    const char *label;
+} PectinChoice;
+
 _Static_assert(PECTIN_PRIMARY == 0 && PECTIN_FRAGMENT == 1 && PECTIN_REFERENCED == 2 && PECTIN_VERTEX == 3,
                "Metal desktop texture binding order");
 _Static_assert(sizeof(PectinChoice) == 40 && _Alignof(PectinChoice) == 8 &&

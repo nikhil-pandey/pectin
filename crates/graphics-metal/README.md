@@ -78,12 +78,12 @@ The [transfer tests](src/transfer/tests.rs) use the same [pixel formats](src/pix
 
 ### Desktop layers
 
-The [texture collector](../../graphics/metal/texture_choice.h) passes a bounded image and optional coverage
+The [texture collector](native/texture_choice.h) passes a bounded image and optional coverage
 plane to Rust. Sampling includes the extra right-edge icon probe. A black binding stays available if no
 later group supplies visible content. Equal fragment scores keep the first texture. IOSurface backing
 adds the same weight as in the original collector.
 
-[Layer placement](../../graphics/metal/layer.h) tries vertex strides in the original order. Only complete
+[Layer placement](src/layer.rs) tries vertex strides in the original order. Only complete
 records are read, including unaligned arguments. Positive-only unit coordinates may be texture coordinates,
 so the normalized quad path requires a negative edge. Menu glyphs keep top-down placement. Rust also
 chooses whether to skip, fill or draw an image and prepares the [quad uniforms](../../graphics/metal/desktop_gpu.h).
@@ -92,10 +92,11 @@ An empty clip succeeds before GPU address checks. A target change or 24 dependen
 A full-screen quad skips the initial load and blends only over previous draws in a reused pass.
 The native caller holds the resources, issues pass changes and owns synchronization and command emission.
 
-The [graphics suite](../../tests/graphics.sh) builds the layers, desktop, draw and resources cases with
-the remaining native branches and the device archive. Both layer planners use the [Rust sampler](src/texture/choice.rs).
-A separate draw link uses the Rust V3D grid with the original desktop inputs. Compare desktop fills, icon
-placement, widgets and planar XR on the reference Pi.
+The [layer workload](src/layer_ffi/tests.rs) exercises the [Rust sampler](src/texture/choice.rs), binding
+order, inline masks, color selection, unaligned quads and placement. The [desktop workload](src/desktop_ffi/tests.rs)
+checks fills, banners, widget edges and offscreen placement. The [graphics suite](../../tests/graphics.sh)
+also builds native draw and resource cases with generated Metal programs and the Rust fixed renderer.
+Compare desktop fills, icon placement, widgets and planar XR on the reference Pi.
 
 ### Display mappings
 
@@ -108,8 +109,8 @@ to the nearest pixel before clipping it to the display.
 The [native adapter](native/display.h) supplies synchronous IOKit callbacks by value. The [Rust boundary](src/display_ffi.rs)
 passes back the CPU pointer without accessing its contents. The kernel can reuse an existing mapping for the same
 memory type. Unmapping a rejected result could revoke a buffer another presenter still uses.
-The [display fixture](../../tests/graphics/test_display.c) uses the same IOKit substitutes for the device archive and
-the retained `PECTIN_METAL_RENDER_REFERENCE` path. Live changes on both displays remain open for Pi verification.
+The [display fixture](../../tests/graphics/test_display.c) supplies IOKit substitutes to check the device archive
+and the native publication of new mappings. Live changes on both displays remain open for Pi verification.
 
 ### Device capabilities and pipeline creation
 
@@ -134,7 +135,7 @@ Only a decrease in the WindowServer AIR level cancels queued compilation.
 
 Metal function constants keep their packed size, including sizes above the 16-byte value slot. The separate
 128-entry index cache keeps the low word even if saving the full value failed. Objective-C owns allocation,
-all byte copies and the descriptor methods. The two native comparison switches remain independent.
+all byte copies and the descriptor methods.
 Check [capabilities](../../tests/metal/caps_host_test.m), [pipeline errors](../../tests/metal/p4_host_test.m),
 [archives](../../tests/metal/reflection_host_test.m) and [specialization](../../tests/metal/ws_fn_test.m)
 against a signed bundle. Caller-specific behavior and live rendering remain open on the reference Pi.
@@ -324,8 +325,8 @@ stores, resolves and layered output on the 8 GB Pi 5.
 The encoder uses the draw decisions translated from
 [device.m](../../graphics/metal/device.m) at `3d268fa`. The [draw adapter](src/draw_ffi.rs) borrows shader names
 for one call. The [classifier](src/draw.rs) reads QuartzCore stage tokens and maps the
-[image names](../../graphics/compositor/image_inputs.h) and [blend tokens](../../graphics/compositor/fragment_blend.h)
-to the codes used by the built-in renderer. Application pipelines use the same grammar to identify generic fragments.
+[image names and blend tokens](src/fragment.rs) to the [native rasterizer codes](native/fragment.h).
+Application pipelines use the same grammar to identify generic fragments.
 
 WindowServer offers eligible draws to AIR first. If AIR declines, the encoder ends the pass before following the
 planned built-in, skip or legacy path. A solid fill or procedural rim can join a pass on the same target while it
@@ -339,12 +340,13 @@ runs, Objective-C reads the configuration again and copies the selected function
 Rust resolves image inputs, vertex color, texture operations and Porter-Duff factors. Objective-C still owns
 the color opcode bytes and optional clamp and unbounded flags.
 
-The [offline suite](../../tests/graphics.sh) runs the existing [blend](../../tests/graphics/test_blend.c),
-[image](../../tests/graphics/test_image_inputs.c) and [fragment](../../tests/graphics/test_fragment_inputs.c)
-checks against C and the [comparison entries](src/draw_ffi/comparison.rs). Only that archive exposes
-the seven individual queries. The CPU rasterizer continues to perform pixel arithmetic in native code.
+The [fragment workloads](src/draw_ffi/tests.rs) call Rust directly with the macOS 27.2.1 image codes,
+shader tokens, active image records, blend factors and expected pixel values. The CPU rasterizer lends
+the matrix and pixel storage to [Rust](src/fragment/blend.rs) for additive blending and RGBA transforms.
+The pinned stable compiler lacks a stable binary16 type. The conversion uses the rounding algorithm from
+[V3D](../graphics-v3d/src/job/target.rs) and retains high NaN payload bits for the native half conversions.
+Products, running sums and bias each round to binary16. Masked channels still contribute to the peak.
 A temporary replay matched 1,048,576 draw routes and configurations, including 75,960 requiring AIR.
-Both ARM64 and Intel device objects import 41 Metal operations from the production archive.
 
 The [late store planner](src/attachment.rs) distinguishes an unknown action in the descriptor from one set after
 the pass starts. A late unknown color action keeps the samples and clears the resolve. An unknown depth or
@@ -355,9 +357,8 @@ pass accepts the change.
 Both signed bundles passed all 34 [Metal host checks](../../tests/metal.sh). Temporary comparisons used the
 [102 WindowServer records](../../tests/graphics/mfcs/qcrp_pi_constants.txt) with and without a vertex descriptor.
 All 1,632 classifications across eight environment settings and 2,506,752 draw routes matched. Another 400
-classifications matched across eight SkyLight vertex and 25 fragment names. The
-[image](../../tests/graphics/test_image_inputs.c) and [blend](../../tests/graphics/test_blend.c) workloads also
-passed with name lookup routed through Rust. Simulated pass calls matched 10,240 color, 256 depth and 256 stencil
+classifications matched across eight SkyLight vertex and 25 fragment names. The original image and blend workloads
+also passed with name lookup routed through Rust. Simulated pass calls matched 10,240 color, 256 depth and 256 stencil
 changes, including errors and state before and after each call. A relocatable Intel link resolved all 23 Metal
 imports. Intel execution, live pass ordering and rendered output on the 8 GB Pi 5 remain open.
 
@@ -530,13 +531,12 @@ ARM64 when both multipliers carry different NaN payloads.
 A temporary replay under AddressSanitizer and UndefinedBehaviorSanitizer matched 524,288 dispatches
 per profile, including 104,537 GPU submissions at a simulated boundary. Another 65,536 blur commands
 matched the reference vertex bytes with competing quiet and signaling NaNs, infinities and zeros.
-The retained HDR matcher appears only in the native comparison build's dependency lists on ARM64
-and Intel. Live captures, blur rendering and dirty-output recovery on the 8 GB Pi 5 remain open.
+Live captures, blur rendering and dirty-output recovery on the 8 GB Pi 5 remain open.
 
 ### Buffer placement and texture reuse
 
 The [heap planner](src/heap.rs) ports the buffer ranges in [device.m](../../graphics/metal/device.m)
-and the [texture cache](../../graphics/metal/heap_cache.h) at `cb2c523`. An automatic buffer takes the first
+and the texture cache in `graphics/metal/heap_cache.h` at `cb2c523`. An automatic buffer takes the first
 256-byte-aligned gap. A placement request checks the supplied length at its original offset and leaves the
 automatic ranges untouched. A zero-length request still creates a four-byte buffer. The
 [storage adapter](src/heap_ffi.rs) grows only the locked range array and keeps its old allocation on failure.
@@ -549,7 +549,8 @@ Only matching single-level textures inherit the old content generation.
 The [native adapter](native/heap.h) keeps the original heap layout. Objective-C holds the heap lock for
 each mutation, including the diagnostic count snapshot. It unlocks before submitting outstanding work,
 invalidating the buffer and freeing the mapping. After each eviction the planner recomputes the budget.
-The [original cache workload](../../tests/graphics/test_heap_cache.c) still uses the retained C header.
+The [cache workload](src/heap/tests.rs) checks page rounding, mapping and cache state, resizing,
+byte and entry limits, peak frame usage and handle reuse with two overlapping frames.
 
 ### Argument buffers and vertex records
 
@@ -760,7 +761,7 @@ declines a missing mapping before submission. It draws one instance, keeps the s
 and the lifetime of the native pass remain with the caller.
 
 The [fragment configuration copy](src/recording_ffi/bytes.rs) takes up to 49 bytes, excluding the tail padding of
-[FragmentShaderConfig](../../graphics/compositor/fragment_inputs.h). Application draws prefer inline bytes from
+[FragmentShaderConfig](native/fragment.h). Application draws prefer inline bytes from
 fragment slot zero, then use the mapped buffer at the current offset. An out-of-range mapped prefix leaves the size
 zero. WindowServer lends its already selected source. Both encoders keep their original shader gates and copy timing.
 
@@ -777,8 +778,7 @@ one use count, in that order. Completion and abandonment release the use count f
 [ahead](../../tests/metal/ahead_host_test.m) and [deferred](../../tests/metal/deferred_test.m) workloads cover
 timing and resource lifetimes on a signed bundle.
 
-The [offline suite](../../tests/graphics.sh) still selects `PECTIN_METAL_RENDER_REFERENCE` for standalone
-header fixtures. Removing the render and texture switches from `device.m` preserved the four ARM64 and Intel
+Removing the render and texture switches from `device.m` preserved the four ARM64 and Intel
 production objects byte for byte with diagnostics on and off, before moving CPU row copies and texture
 table operations to Rust. On ARM64 Linux the default, release and native sanitizer profiles each passed
 all nine compatible Metal checks. Temporary comparisons against the original code matched 988,672 attribute
@@ -807,8 +807,9 @@ and [V3D jobs](../graphics-v3d/src/job/render.rs) call the shared [grid](../grap
 directly with respective limits of 256 and 255 supertiles. A 16×16 frame of tiles therefore uses 16 rows
 in the fixed-function pass and eight in a V3D job.
 
-The [draw workload](../../tests/graphics/test_draw.c) can select the original pass with the comparison
-grid. [Job parity](../../tests/graphics/job_parity.c) checks all four grid fields. Only comparison builds
+The [draw workload](../../tests/graphics/test_draw.c) checks both the original C grid and the Rust V3D grid,
+with the same fixed renderer in both builds. [Job parity](../../tests/graphics/job_parity.c) checks all four grid
+fields. Only comparison builds
 provide individual vertex reservations, uniform writes, storage equality and projection to native fixtures.
 The [fixed scene probe](../../tests/pi/build-fixed.sh) fills its own six mesh vertices. Build it locally
 and defer execution until the final hardware pass.

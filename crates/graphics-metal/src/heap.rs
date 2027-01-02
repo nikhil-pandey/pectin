@@ -2,6 +2,9 @@
 //! graphics/metal/{device.m,heap_cache.h} at cb2c523.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 const ALIGN: usize = 256;
 pub(crate) const ENTRIES: usize = 256;
 
@@ -208,9 +211,10 @@ impl Cache {
         })
     }
 
-    pub(crate) fn reuse(&mut self, texture: Texture) -> (bool, Memory) {
+    // A miss reports the size the native allocator must request.
+    fn take(&mut self, texture: &Texture) -> (bool, Memory) {
         let bytes = texture.allocation();
-        let Some(index) = self.select(&texture, bytes + texture.bytes / 2) else {
+        let Some(index) = self.select(texture, bytes + texture.bytes / 2) else {
             return (
                 false,
                 Memory {
@@ -219,7 +223,14 @@ impl Cache {
                 },
             );
         };
-        let mut memory = self.remove(index);
+        (true, self.remove(index))
+    }
+
+    pub(crate) fn reuse(&mut self, texture: Texture) -> (bool, Memory) {
+        let (found, mut memory) = self.take(&texture);
+        if !found {
+            return (false, memory);
+        }
         memory.before = self.acquire(memory.bytes, memory.handle);
         // Only a matching single-level texture inherits the old picture.
         if memory.width as usize != texture.width
@@ -232,10 +243,14 @@ impl Cache {
         (true, memory)
     }
 
+    fn limit(&self, size: u64) -> u64 {
+        self.peak.max(size).saturating_sub(self.used)
+    }
+
     // Return at most one eviction. The caller must unlock to submit work
     // and free that allocation, then check the current budget again.
     pub(crate) fn keep(&mut self, size: u64, memory: Memory) -> (Action, Option<Memory>) {
-        let limit = self.peak.max(size).saturating_sub(self.used);
+        let limit = self.limit(size);
         if memory.bytes > limit {
             return (Action::Reject, None);
         }

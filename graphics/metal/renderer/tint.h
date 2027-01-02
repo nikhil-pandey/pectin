@@ -11,7 +11,7 @@
 enum rv_again { RV_AGAIN_DONE, RV_AGAIN_LATER, RV_AGAIN_FAILED };
 typedef enum rv_again (*PectinTintDraw)(void *context, unsigned display, uint32_t surface);
 
-#if defined(PECTIN_METAL_RENDER_REFERENCE) || defined(PECTIN_TINT_REFERENCE)
+#ifdef PECTIN_TINT_REFERENCE
 // Hands the back buffer over after an attempt to draw in it. `drawn`: from mfws_draw_alone. `holds`: the surface whose
 // conversion the compositor can continue in that buffer. While macOS draws, nothing was sent to the GPU and both stay
 // as they were. Otherwise macOS converts its next picture whole.

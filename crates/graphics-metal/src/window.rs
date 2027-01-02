@@ -237,7 +237,7 @@ impl Raster {
 
 // RV_IN_SRC through RV_IN_DFA. Constants, shapes and the destination do not
 // require an image, even when they occur in the second slot of a mix.
-fn textured(input: i32) -> bool {
+pub(crate) fn textured(input: i32) -> bool {
     (1..=16).contains(&input)
 }
 

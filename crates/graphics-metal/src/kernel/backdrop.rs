@@ -1,4 +1,4 @@
-//! The measured quarter-weight capture from graphics/compositor/hdr_backdrop_match.h.
+//! The measured quarter-weight capture from graphics/compositor/hdr_backdrop_match.h at 0b0f89f6.
 
 use super::{HDR, Plan, Surfaces, Textures, Vertices, copy, finite};
 use crate::math_ffi::affine64;

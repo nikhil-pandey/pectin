@@ -11,7 +11,7 @@ metal_headers=(
     -I"$out/generated" -I"$root/graphics/metal" -I"$root/graphics/metal/freestanding"
     -I"$out/../mesa/src" -I"$out/mesa-build/src/broadcom/cle"
 )
-for name in packets blend fragment_inputs image_inputs heap_cache diagnostics bc67 pvrtc; do
+for name in packets diagnostics bc67 pvrtc; do
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" -o "$name"
     "./$name"
@@ -39,11 +39,12 @@ v3d_comparison=(bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a
 
 # Exercise scanout damage tracking on a private table.
 bazel-bin/crates/graphics-compositor/unit
-# Exercise the shared grid with the original pass and desktop input planner.
-# Its standalone C entry is confined to the V3D comparison backend.
+# The fixed renderer and its native workload use the same Metal archive
+# for both grid variants. Only the V3D comparison backend exports pectin_grid.
+metal_comparison=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-    -DPECTIN_RUST_V3D_GRID -DPECTIN_METAL_RENDER_REFERENCE "${metal_headers[@]}" \
-    "$root/tests/graphics/test_draw.c" bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
+    -DPECTIN_RUST_V3D_GRID "${metal_headers[@]}" "$root/tests/graphics/test_draw.c" \
+    "${metal_comparison[@]}" bazel-bin/crates/graphics-compositor/libpectin_graphics_compositor_comparison.a \
     -o draw_grid_rust
 ./draw_grid_rust
 xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address "$root/tests/graphics/test_texture_access.c" \
@@ -72,21 +73,13 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
     diff -rq "$capture/native" "$capture/rust"
 )
 
-# The unit binary checks half components, integral images, pixel conversion,
-# clipped blits, triangle coverage, depth and texture transfers. Both layer planners use
-# the device archive to sample the same bounded texture mappings.
+# Exercise the portable heap, layer, fragment, pixel, raster and transfer workloads.
+# The native cases also check IOKit calls, shader bytes and generated packets.
 bazel-bin/crates/graphics-metal/device_unit
-for name in display layers desktop draw resources; do
-    reference=(-DPECTIN_METAL_RENDER_REFERENCE)
-    if [[ $name == layers ]]; then
-        reference+=(-Wl,-dead_strip "$out/lib/libpectin_graphics_metal_device.a")
-    fi
-    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address \
-        "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${reference[@]}" -o "$name"
-    "./$name"
+for name in display draw resources; do
     encoder=("$out/lib/libpectin_graphics_metal_device.a")
     if [[ $name == draw || $name == resources ]]; then
-        encoder=(-DPECTIN_METAL_PASS_COMPARISON bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a)
+        encoder=("${metal_comparison[@]}")
     fi
     xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
         "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" "${encoder[@]}" -o "${name}_rust"
@@ -110,14 +103,6 @@ done
     bazelisk test --lockfile_mode=error --config=release --config=sanitize \
         //crates/graphics-compositor:stream_test //crates/graphics-v3d:iokit_test
 )
-
-# Run the same fragment assertions against the individual Rust decisions.
-for name in blend image_inputs fragment_inputs; do
-    xcrun clang -std=c11 -O2 -Wall -Werror -fsanitize=undefined,address -Wl,-dead_strip \
-        -DPECTIN_METAL_FRAGMENT_COMPARISON "${metal_headers[@]}" "$root/tests/graphics/test_$name.c" \
-        bazel-bin/crates/graphics-metal/libpectin_graphics_metal_comparison.a -o "${name}_rust"
-    "./${name}_rust"
-done
 
 # Both fixtures include mfws.c. Keep the recovery clock and shader expression
 # checks private, with one V3D backend and the same native adapters.

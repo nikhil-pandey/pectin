@@ -18,7 +18,7 @@ typedef struct {
     bool valid;
 } PectinHeapBuffer;
 
-/* Match the existing Objective-C ivar layout in graphics/metal/heap_cache.h. */
+/* Keep the existing Objective-C heap ivar layout and oldest-first entry order. */
 enum { rv_heap_cache_max = 256 };
 struct rv_heap_mem {
     uint64_t bytes, map;

@@ -48,7 +48,15 @@ unsafe extern "C" fn pectin_metal_consider(
 /// The owner supplies stable mappings containing initialized samples.
 // SAFETY: Sole native/texture_choice.h definition. No storage escapes the call.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_metal_sample_texture(mut image: Bitmap, alpha: Coverage) -> usize {
+unsafe extern "C" fn pectin_metal_sample_texture(image: Bitmap, alpha: Coverage) -> usize {
+    // SAFETY: The native caller supplies both live mappings through return.
+    unsafe { sample_texture(image, alpha) }
+}
+
+/// # Safety
+/// The image and coverage mappings must contain the initialized samples
+/// described by their lengths and stay readable through the last load.
+pub(crate) unsafe fn sample_texture(mut image: Bitmap, alpha: Coverage) -> usize {
     if !image.bounds() {
         return 0;
     }

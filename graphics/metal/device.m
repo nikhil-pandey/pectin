@@ -117,8 +117,8 @@ extern uint32_t IOSurfaceGetPixelFormat(void *buffer);
 #include "renderer/compute.h"
 #include "renderer/texture.h"
 #include "renderer/display.h"
-#include "texture_choice.h"
-#include "desktop.h"
+#include "../../crates/graphics-metal/native/texture_choice.h"
+#include "../../crates/graphics-metal/native/layer.h"
 #include "../../kernel/runtime/addon_slot.h"
 #include "encoder/mesh.h"
 #include "../../crates/graphics-metal/native/raster.h"
@@ -1897,7 +1897,7 @@ static PectinCoverage texture_coverage(PectinV3DTexture *tex) {
 }
 
 static NSUInteger pectin_sample_nz(PectinV3DTexture *tex) {
-    return tex ? pectin_sample_content(texture_bitmap(tex), texture_coverage(tex)) : 0;
+    return tex ? pectin_metal_sample_texture(texture_bitmap(tex), texture_coverage(tex)) : 0;
 }
 
 static void composite_texture(PectinBitmap target, PectinV3DTexture *texture,
@@ -1993,9 +1993,7 @@ enum { RV_TF_NONE = 0, RV_TF_LUMC = 1 /* luminance_curve ("crv", 57) */, RV_TF_C
        RV_TF_CM3NB = 11 /* "c33" (generic 18): color_matrix_3x3 without bias or vertex alpha */,
        RV_TF_CM4 = 13, /* premultiplied RGBA with bias */
        RV_TF_DFF = 12 /* "dff" (generic 60): ShaderUtils::sdf_fill - antialiased SDF solid fill */ };
-#include "fragment_blend.h"
-#include "fragment_inputs.h"
-#include "image_inputs.h"
+#include "../../crates/graphics-metal/native/fragment.h"
 /* QuartzCore blur/downsample fragment shaders (DownsampleBlurUniforms {float2 off[8]; half4 w[2]} /
  * NarrowBlurUniforms {float2 off[8]; half4 w[2]; half divide_alpha}), tap layouts read from their AIR:
  *   DS4    sum_k w[k] S(uv + off[k]), k < 4
@@ -2091,7 +2089,7 @@ typedef struct {
 } RvRaster;
 
 static inline int rv_source_over(const RvRaster *r) {
-    return fragment_source_over(r->sRGB, r->dRGB, r->opRGB, r->sA, r->dA, r->opA);
+    return pectin_metal_source_over(r->sRGB, r->dRGB, r->opRGB, r->sA, r->dA, r->opA);
 }
 
 static inline float rv_floorf(float v) { return __builtin_floorf(v); }
@@ -2291,7 +2289,7 @@ static uint32_t rv_texfn(const RvRaster *R, uint32_t s, uint32_t ma256, uint32_t
         }
         case RV_TF_CM4: {
             float out[4];
-            transform_rgba(R->hk, (float[]){c[0], c[1], c[2], a}, out);
+            pectin_metal_transform_rgba(R->hk, (float[]){c[0], c[1], c[2], a}, out);
             return rv_pack_f4(out[2], out[1], out[0], out[3]);
         }
         case RV_TF_CM3: {
@@ -2998,7 +2996,7 @@ static void rv_raster_tri(RvRaster *R, const RvVert *a, const RvVert *b, const R
                 float src[4], out[4];
                 memcpy(d, pixel, sizeof(d));
                 fragment_input(R, 0, u0 + i * du0x, v0 + i * dv0x, pu0, pv0, d, src);
-                transform_rgba(R->hk, src, out);
+                pectin_metal_transform_rgba(R->hk, src, out);
                 for (int c = 0; c < 4; ++c)
                     if (R->wmask & (8u >> c)) d[c] = out[c];
                 memcpy(pixel, d, sizeof(d));
@@ -3024,7 +3022,7 @@ static void rv_raster_tri(RvRaster *R, const RvVert *a, const RvVert *b, const R
                     }
                 }
                 for (int c = 0; c < 4; ++c) src[c] = (__fp16)(src[c] * tint[c]) * weight;
-                add_extended(d, src, R->wmask);
+                pectin_metal_add_extended(d, src, R->wmask);
                 memcpy(pixel, d, sizeof(d));
             }
             continue;
@@ -3082,7 +3080,7 @@ static void rv_raster_tri(RvRaster *R, const RvVert *a, const RvVert *b, const R
                     uint32_t src = rv_pack_premul(c4);
                     uint32_t dpx = rv_dst_read(R, row, px, py);
                     uint32_t out = R->blendFn == RV_BF_VCM ? rv_vcm_sover(R, src, dpx)
-                                 : R->blendFn == RV_BF_ADC ? add_channels(src, dpx)
+                                 : R->blendFn == RV_BF_ADC ? pectin_metal_add_channels(src, dpx)
                                  : R->blendFn == RV_BF_DRK ? rv_blend_drk(src, dpx) : rv_blend(R, src, dpx);
                     if (R->wmask != 15u) out = rv_apply_wmask(R->wmask, out, dpx);
                     rv_dst_write(R, row, px, py, out);
@@ -3360,7 +3358,7 @@ static void rv_raster_tri(RvRaster *R, const RvVert *a, const RvVert *b, const R
             uint32_t out = R->blendFn == RV_BF_VCM ? rv_vcm_sover(R, src, dpx)
                          : R->blendFn == RV_BF_CDG ? rv_blend_cdg(src, dpx)
                          : R->blendFn == RV_BF_DRK ? rv_blend_drk(src, dpx)
-                         : R->blendFn == RV_BF_ADC ? add_channels(src, dpx)
+                         : R->blendFn == RV_BF_ADC ? pectin_metal_add_channels(src, dpx)
                          : R->plusD ? rv_blend_plusd(src, dpx) : rv_blend(R, src, dpx);
             if (R->wmask != 15u) out = rv_apply_wmask(R->wmask, out, dpx);
             rv_dst_write(R, row, px, py, out);
@@ -4938,7 +4936,7 @@ static void rv_heap_release_range(PectinV3DHeap *h, NSUInteger off) {
     rv_heap_unlock(&h->_lock);
 }
 /* QuartzCore takes every blur and shadow surface from a heap and releases it after use. The heap
- * keeps that memory (rv_heap_cache_limit) because a new BO is zeroed and mapped by the kernel.
+ * keeps that memory within the heap budget because a new BO is zeroed and mapped by the kernel.
  * The contents of a new heap texture are undefined in Metal, so nothing has to be cleared.
  * GPU work that still uses the memory needs no wait here. The queues order work by BO handle,
  * as for a texture that is drawn again, and the BO stays mapped. */
@@ -7786,8 +7784,8 @@ static void consider_textures(PectinChoice *best, PectinBindingKind kind,
         PectinV3DTexture *t = textures[i];
         if (!t || t == target || !t->_contents) continue;
         const bool shared = t->_iosurface != NULL;
-        if (!pectin_layer_candidate(kind, t->_width, t->_height, t->_pixelFormat, shared)) continue;
-        if (pectin_consider(best, kind, t, pectin_sample_nz(t), t->_width * t->_height, shared)) return;
+        if (!pectin_metal_layer_candidate(kind, t->_width, t->_height, t->_pixelFormat, shared)) continue;
+        if (pectin_metal_consider(best, kind, t, pectin_sample_nz(t), t->_width * t->_height, shared)) return;
     }
 }
 
@@ -7904,9 +7902,9 @@ static int gPectinPresentSeq = 0;
     PectinArguments vertex = {0}, fragment = {0};
     for (unsigned i = 0; i < 16; ++i) {
         const bool vi = i < 8 && _vertexData[i].length, fi = i < 8 && _fragmentData[i].length;
-        pectin_argument(&vertex, i, vi ? (PectinBytes){pectin_inline_bytes(&_vertexData[i]), _vertexData[i].length} :
+        pectin_metal_argument(&vertex, i, vi ? (PectinBytes){pectin_inline_bytes(&_vertexData[i]), _vertexData[i].length} :
                         pectin_bound_bytes(_vbufs[i], _voffs[i]), vi);
-        pectin_argument(&fragment, i, fi ? (PectinBytes){pectin_inline_bytes(&_fragmentData[i]), _fragmentData[i].length} :
+        pectin_metal_argument(&fragment, i, fi ? (PectinBytes){pectin_inline_bytes(&_fragmentData[i]), _fragmentData[i].length} :
                         pectin_bound_bytes(_fbufs[i], _foffs[i]), fi);
     }
     const uint32_t vbm = vertex.mask, fbm = fragment.mask;
@@ -7932,18 +7930,18 @@ static int gPectinPresentSeq = 0;
         // Slot 1 typically carries an origin. Scan it after the other inline slots.
         static const uint8_t order[] = {0, 2, 3, 4, 5, 6, 7, 1, 8, 9, 10, 11, 12, 13, 14, 15};
         for (unsigned k = 0; !gotQuad && k < sizeof order; ++k)
-            gotQuad = pectin_layer_quad(vertex.slots[order[k]], canvasWidth, canvasHeight, &quad);
+            gotQuad = pectin_metal_layer_quad(vertex.slots[order[k]], canvasWidth, canvasHeight, &quad);
         if (src && src->_width <= 64 && src->_height <= 64 &&
             (quad.width > 3 * src->_width || quad.height > 3 * src->_height)) gotQuad = NO;
     }
     const char *fn = (_pso && _pso->_fragName) ? [_pso->_fragName UTF8String] : "-";
-    const bool isOffscreen = !pectin_desktop_size(texture_bitmap(_colorTex));
+    const bool isOffscreen = !pectin_metal_desktop_size(_colorTex->_width, _colorTex->_height);
     BOOL gotOrigin = NO;
     NSUInteger origX = 0, origY = 0;
     PectinPoint point;
-    if (pectin_layer_origin(vertex.slots[1], &point)) {
+    if (pectin_metal_layer_origin(vertex.slots[1], &point)) {
         // An offscreen backing store records the window origin on its clear pass.
-        if (isOffscreen && !src && pectin_fill_shader(fn)) {
+        if (isOffscreen && !src && pectin_metal_fill_shader(fn)) {
             _colorTex->_offX = point.x;
             _colorTex->_offY = point.y;
             _colorTex->_hasOffOrigin = YES;
@@ -7966,7 +7964,7 @@ static int gPectinPresentSeq = 0;
     else if (src) {
         PectinSource source = {src->_width, src->_height, src->_pixelFormat, origX, origY, gotOrigin,
                                isOffscreen, _hasScissor || _hasVp};
-        destination = pectin_place_layer(source, canvasWidth, canvasHeight, destination);
+        destination = pectin_metal_place_layer(source, canvasWidth, canvasHeight, destination);
     }
     dx = destination.x;
     dy = destination.y;
@@ -8000,7 +7998,7 @@ static int gPectinPresentSeq = 0;
         .area = destination, .x = origX, .y = origY, .samples = srcNz, .bound = src != nil,
         .surface = src && src->_iosurface, .origin = gotOrigin, .quad = gotQuad, .shader = fn,
     };
-    const PectinLayerAction action = pectin_desktop_action(layer);
+    const PectinLayerAction action = pectin_metal_desktop_action(layer);
     if (action == PECTIN_IMAGE_LAYER) {
         const PectinBitmap target = layer.target;
         const PectinClip clip = {clipX0, clipY0, clipX1, clipY1};
@@ -8024,7 +8022,7 @@ static int gPectinPresentSeq = 0;
         if (!queued) composite_texture(target, src, destination, clip, true);
     } else if (action == PECTIN_FILL_LAYER) {
         uint32_t fillBgra = 0xFF000000u;
-        if (fragment.first.base && fragment.first.bytes >= 16) (void)pectin_layer_color(fragment.first, &fillBgra);
+        if (fragment.first.base && fragment.first.bytes >= 16) (void)pectin_metal_layer_color(fragment.first, &fillBgra);
         const PectinDesktopSolid fill = pectin_metal_desktop_solid(
             destination, (PectinClip){clipX0, clipY0, clipX1, clipY1}, fillBgra);
         const PectinLayer area = fill.area;

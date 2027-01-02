@@ -1,16 +1,16 @@
 //! The Metal plug-in retains the pipeline and its shader names.
 #![allow(
     unsafe_code,
-    reason = "Metal shader names, active configuration bytes and synchronous native entries"
+    reason = "Metal shader names, configuration bytes and synchronous pixel borrows"
 )]
 
-#[cfg(feature = "comparison")]
-mod comparison;
+#[cfg(test)]
+mod tests;
 
 use crate::draw::{self, Air, Classification, Route, Shader};
-use crate::fragment;
+use crate::fragment::{self, blend};
 use core::ffi::{CStr, c_char};
-use core::mem::{align_of, offset_of, size_of};
+use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 
 const _: () = {
     assert!(size_of::<Classification>() == 15 && align_of::<Classification>() == 1);
@@ -115,4 +115,43 @@ extern "C" fn pectin_metal_draw_air(
     draws: u32,
 ) -> Air {
     shader.air(mode, prepared, required, same_pass, draws)
+}
+
+// SAFETY: Unique native/fragment.h symbol taking copied Metal blend factors.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_source_over(
+    src: u32,
+    dst: u32,
+    op: u32,
+    src_alpha: u32,
+    dst_alpha: u32,
+    op_alpha: u32,
+) -> bool {
+    crate::window::source_over([src, dst, op, src_alpha, dst_alpha, op_alpha])
+}
+
+// SAFETY: Unique native/fragment.h symbol taking two packed pixels.
+#[unsafe(no_mangle)]
+extern "C" fn pectin_metal_add_channels(src: u32, dst: u32) -> u32 {
+    blend::add_channels(src, dst)
+}
+
+/// # Safety
+/// Lend the initialized matrix and source, and a separate writable output.
+// SAFETY: Sole native/fragment.h transform. No borrowed storage escapes.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_transform_rgba(
+    columns: &[f32; 20],
+    src: &[f32; 4],
+    out: &mut MaybeUninit<[f32; 4]>,
+) {
+    out.write(blend::transform_rgba(columns, src));
+}
+
+/// # Safety
+/// Lend four aligned binary16 words exclusively and four separate source floats.
+// SAFETY: Sole native/fragment.h extended blend. Both pixels stay live until return.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_metal_add_extended(dst: &mut [u16; 4], src: &[f32; 4], mask: u32) {
+    blend::add_extended(dst, src, mask);
 }

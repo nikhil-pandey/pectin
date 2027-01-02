@@ -112,8 +112,7 @@ pub(crate) struct Classification {
     pub blur: Blur,
 }
 
-// graphics/compositor/image_inputs.h: the specialized name selects the same
-// RV_IN_* code as the generic shader's image function number.
+// A specialized name selects the same RV_IN_* code as a generic image function number.
 const SOURCE: u8 = 1;
 const ALPHA: u8 = 10;
 const WHITE: u8 = 18;
@@ -151,7 +150,7 @@ fn stages(name: &[u8]) -> Option<Stages<'_>> {
             b'A' | b'S' if matches!(suffix, [b'0'..=b'9']) => {}
             b'L' if matches!(suffix, [b'a'..=b'z', b'a'..=b'z']) => {}
             b'B' if blend == Blend::None => {
-                // graphics/compositor/fragment_blend.h, including the SDF input requirement.
+                // The SDF blend requires a preceding input.
                 blend = crate::fragment::blend_name(suffix);
                 if blend == Blend::None || (blend == Blend::Sdf && first) {
                     return None;

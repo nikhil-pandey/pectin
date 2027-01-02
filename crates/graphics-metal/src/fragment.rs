@@ -3,6 +3,8 @@
 //! graphics/compositor/{fragment_blend,fragment_inputs,image_inputs}.h at 3635872.
 #![forbid(unsafe_code)]
 
+pub(crate) mod blend;
+
 use crate::draw::{Blend, Fragment, Operation, Texture};
 use crate::window::{Raster, Reads};
 

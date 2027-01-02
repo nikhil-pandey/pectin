@@ -3,7 +3,7 @@
 
 use super::Buffer;
 
-// FragmentShaderConfig excludes its tail padding (fragment_inputs.h).
+// FragmentShaderConfig excludes its tail padding (native/fragment.h).
 // WindowServer already selected its start. Application draws consult
 // fragment slot zero, preferring inline bytes over a mapped buffer.
 pub(crate) fn fragment_config(

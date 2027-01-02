@@ -4,7 +4,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-// Included after graphics/metal/desktop.h defines the layer and action.
+#include "bitmap.h"
+
+// QuartzCore layer policy for the software compositor. The shader names
+// and cutoffs describe the current system's draws, not a Metal convention.
+typedef enum {
+    PECTIN_SKIP_LAYER, PECTIN_IMAGE_LAYER, PECTIN_FILL_LAYER
+} PectinLayerAction;
+
+typedef struct {
+    PectinBitmap target, source;
+    PectinLayer area;
+    size_t x, y, samples;
+    bool bound, surface, origin, quad;
+    const char *shader;
+} PectinDesktopLayer;
+
 _Static_assert(sizeof(PectinBitmap) == 48 && _Alignof(PectinBitmap) == 8 &&
                offsetof(PectinBitmap, base) == 0 && offsetof(PectinBitmap, pitch) == 8 &&
                offsetof(PectinBitmap, length) == 16 && offsetof(PectinBitmap, width) == 24 &&

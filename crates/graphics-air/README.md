@@ -71,9 +71,8 @@ send synchronous, non-throwing Objective-C messages. They must copy the names an
 Rust releases each local reference after its parent takes ownership. A failed member allocation produces a nil
 structure, as in the original. A failed AIR parse leaves the list untouched.
 
-Use the compiler comparison archive for a device built with `PECTIN_METAL_RENDER_REFERENCE` or the existing
-[argument buffer fixture](../../tests/graphics/test_argument_buffer.c). That archive and the standalone AIR
-builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
+The [argument buffer fixture](../../tests/graphics/test_argument_buffer.c) uses the compiler comparison
+archive. That archive and the standalone AIR builds keep `mf_air_reflect` and `mf_air_reflection_free` for native tree inspection. The production renderer
 uses `pectin_air_metal_reflect` and calls the Rust parser and destructor directly.
 
 The [stitching workload](src/stitch/ffi/tests.rs) supplies [synthetic metadata](src/stitch/ffi/tests/metadata.rs)

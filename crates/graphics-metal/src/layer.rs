@@ -3,6 +3,7 @@
 
 use crate::math_ffi::affine;
 
+#[cfg_attr(test, derive(Clone, Copy, Debug, PartialEq))]
 #[repr(C)]
 pub(crate) struct Layer {
     pub x: usize,
@@ -11,6 +12,7 @@ pub(crate) struct Layer {
     pub height: usize,
 }
 
+#[cfg_attr(test, derive(Clone, Copy))]
 #[repr(C)]
 pub(crate) struct Source {
     pub width: usize,
