@@ -5,10 +5,6 @@
 #endif
 
 namespace pectin::wifi {
-namespace {
-uint64_t probe_usec() noexcept { return now_usec(); }
-} // namespace
-
 ControlLink::~ControlLink() {
     pectin_wifi_link_close(&transport);
 }
@@ -64,88 +60,6 @@ void ControlLink::receive_event(ControlLink *link, ByteView body) noexcept {
     }
     ++state.scan.reports;
     if (state.scan.report) state.scan.report(state.scan.context, bss);
-}
-
-bool ControlLink::scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *context,
-                       ScanCompletion *completion, const EscanTarget *target) noexcept {
-    constexpr uint32_t up = 2, unsupported = static_cast<uint32_t>(-23);
-    // One scan can take most of the transport's time limit, and a worker pass can run several.
-    bus_.renew_deadline();
-    uint8_t value[4]{};
-    uint8_t events[16]{}; // Legacy event_msgs supports ESCAN_RESULT (69).
-    if (completion) *completion = {};
-    const bool version2 = iovar(kGetIovar, "scan_ver", value, sizeof(value));
-    if (!version2 && transport.firmware_status != unsupported) return false;
-    mem_zero(value, sizeof(value));
-    if ((!state.input && !exchange(up, true, nullptr, value, sizeof(value), false)) ||
-        !iovar(kGetIovar, "event_msgs", events, sizeof(events))) return false;
-    events[kEscanEvent / 8] |= 1u << (kEscanEvent % 8);
-    if (!iovar(kSetIovar, "event_msgs", events, sizeof(events)) ||
-        !iovar(kSetIovar, "mpc", value, sizeof(value))) return false;
-
-    // The owner has started the interrupt. The first wait below needs it armed.
-    if (dat1 && !dat1->rearm_after_drain()) return false;
-    state.scan.reports = state.scan.invalid = 0;
-    ++state.scan.id;
-    uint8_t request[kEscanTargetedBytes];
-    const EscanTarget passive{};
-    const unsigned bytes = targeted_escan(request, version2, state.scan.id, target ? *target : passive);
-    if (!bytes) return false;
-    struct ScanScope {
-        ControlLink &link;
-        ~ScanScope() {
-            link.state.scan.pending = false;
-            link.state.scan.report = nullptr;
-            link.state.scan.context = nullptr;
-        }
-    } scope{*this};
-    state.scan.report = report;
-    state.scan.context = context;
-    state.scan.pending = true;
-    if (!iovar(kSetIovar, "escan", request, bytes)) return false;
-    klog("[pectin:wifi] %s escan started (ABI=%u token=%04x)\n", target && target->active ? "active" : "passive",
-         version2 ? 2 : 1, state.scan.id);
-    constexpr uint64_t timeout_us = 6000000;
-    uint64_t uptime = 0, timeout_abs = 0;
-    kpi_clock_get_uptime(&uptime);
-    kpi_nanoseconds_to_absolutetime(timeout_us * 1000, &timeout_abs);
-    const auto start = probe_usec();
-    auto tx = TxRing::Idle;
-    while (state.scan.pending && probe_usec() - start < timeout_us) {
-        if (dat1 && !transport.mailbox.drain && tx != TxRing::More) {
-            uint64_t wake = uptime + timeout_abs;
-            if (tx == TxRing::Retry) {
-                // The firmware has no room. Its next frame can report some, but does not have to come soon.
-                uint64_t now = 0, pause = 0;
-                kpi_clock_get_uptime(&now);
-                kpi_nanoseconds_to_absolutetime(1000000, &pause);
-                wake = now + pause;
-            }
-            (void)dat1->wait(wake);
-        }
-        if (!pectin_wifi_link_service(worker())) return false;
-        tx = state.service && state.phase == Station::Connected ? state.service(state.context) : TxRing::Idle;
-        if (!transport.mailbox.drain && state.scan.pending && tx != TxRing::More) {
-            if (dat1) {
-                if (!dat1->rearm_after_drain()) return false;
-            } else {
-                kpi_IOSleep(2);
-            }
-        }
-    }
-    if (state.scan.pending) {
-        klog("[pectin:wifi] escan timed out (reports=%u invalid=%u)\n", state.scan.reports, state.scan.invalid);
-        return false;
-    }
-    if (completion) *completion = {true, state.scan.status};
-    klog("[pectin:wifi] %s escan complete (status=%u reports=%u invalid=%u strongest_dbm=%d chanspec=%04x)\n",
-         target && target->active ? "active" : "passive", state.scan.status, state.scan.reports, state.scan.invalid,
-         state.scan.strongest_rssi, state.scan.strongest_chanspec);
-    if (dat1 && !dat1->count()) {
-        klog("[pectin:wifi] no SDIO2 DAT1 interrupt observed\n");
-        return false;
-    }
-    return state.scan.status == kEventSuccess && !state.scan.invalid;
 }
 
 } // namespace pectin::wifi
@@ -352,10 +266,11 @@ bool ControlLink::join_native(ByteView ssid, ByteView rsn, const uint8_t *wanted
     if (target && target->channel_count > 0) {
         const EscanTarget targeted{false, target->channels, target->channel_count, nullptr, 0};
         for (unsigned attempt = 0; attempt < 2 && !scan_state.found; ++attempt)
-            (void)scan(nullptr, select_personal_bss, &scan_state, nullptr, &targeted);
+            (void)pectin_wifi_link_scan(worker(), {}, select_personal_bss, &scan_state, nullptr, &targeted);
     }
     // A full scan takes seconds. macOS can ask again if this one misses the network too.
-    if (!scan_state.found) (void)passive_scan(nullptr, select_personal_bss, &scan_state);
+    if (!scan_state.found)
+        (void)pectin_wifi_link_scan(worker(), {}, select_personal_bss, &scan_state, nullptr, nullptr);
     if (!scan_state.found || !station_join_chanspec(bss)) {
         last_join_fail_step_ = scan_state.found ? 4 : 3;
         klog("[pectin:wifi] no matching BSS for %s (requested=%012llx)\n",

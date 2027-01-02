@@ -20,7 +20,6 @@ public:
     bool identify(bool keep_alp) noexcept;
     bool upload(const MmioRegion &firmware, const FirmwareDescriptor &descriptor,
                 uint8_t (&mac)[6], uint32_t &base) noexcept;
-    void renew_deadline() noexcept { host_.begin_firmware_probe(); }
 
 private:
     friend class ControlLink;

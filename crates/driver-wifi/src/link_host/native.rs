@@ -23,7 +23,6 @@ type Report = unsafe extern "C" fn(Ptr, &ScanBss);
 struct Handles {
     owner: Ptr,
     link: Ptr,
-    irq: Ptr,
     selected: *mut StationBss,
     transport: *mut crate::link_ffi::Transport,
     events: *mut Events,
@@ -39,10 +38,10 @@ struct Target {
 }
 
 const _: () = {
-    assert!(size_of::<Handles>() == 48 && align_of::<Handles>() == 8);
+    assert!(size_of::<Handles>() == 40 && align_of::<Handles>() == 8);
     assert!(offset_of!(Handles, owner) == 0 && offset_of!(Handles, link) == 8);
-    assert!(offset_of!(Handles, irq) == 16 && offset_of!(Handles, selected) == 24);
-    assert!(offset_of!(Handles, transport) == 32 && offset_of!(Handles, events) == 40);
+    assert!(offset_of!(Handles, selected) == 16);
+    assert!(offset_of!(Handles, transport) == 24 && offset_of!(Handles, events) == 32);
     assert!(size_of::<Target>() == 40 && align_of::<Target>() == 8);
     assert!(offset_of!(Target, channels) == 0 && offset_of!(Target, count) == 8);
     assert!(offset_of!(Target, rank) == 16 && offset_of!(Target, report) == 24);
@@ -74,17 +73,6 @@ unsafe extern "C" {
         passphrase: bool,
         target: *mut Target,
     ) -> bool;
-    #[link_name = "_ZN6pectin4wifi11ControlLink4scanEPNS_4sdio13Dat1InterruptEPFvPvRKNS0_7ScanBssEES5_PNS1_14ScanCompletionEPKNS0_11EscanTargetE"]
-    fn scan(
-        link: Ptr,
-        irq: Ptr,
-        report: Option<Report>,
-        context: Ptr,
-        completion: Ptr,
-        target: *const c_void,
-    ) -> bool;
-    #[link_name = "_ZN6pectin4sdio13Dat1Interrupt5startEv"]
-    fn start(irq: Ptr) -> bool;
     #[cfg(native_wifi_cpp)]
     static pectin_link_eapol: unsafe extern "C" fn(ByteView) -> bool;
     #[cfg(native_wifi_cpp)]
@@ -152,8 +140,13 @@ pub(crate) unsafe fn receive(context: Ptr) {
     traffic.received.set(traffic.received.get() + 1);
 }
 
-unsafe extern "C" fn send_queued(context: Ptr) -> u8 {
-    // SAFETY: prepare_station installed this session's live traffic record.
+/// # Safety
+/// A non-null context must refer to this station's live traffic record.
+pub(crate) unsafe fn send_queued(context: Ptr) -> u8 {
+    if context.is_null() {
+        return 0;
+    }
+    // SAFETY: prepare installed this session's live traffic record.
     let traffic = unsafe { &*context.cast::<Traffic>() };
     let frame = [0; 1000];
     while traffic.queued.get() != 0 {
@@ -197,6 +190,7 @@ unsafe extern "C" fn report(context: Ptr, bss: &ScanBss) {
 
 pub(super) struct Link {
     handles: Handles,
+    irq: radio::Interrupt,
     pub traffic: Box<Traffic>,
 }
 
@@ -216,7 +210,11 @@ impl Link {
             received: Cell::new(0),
             last_sent_us: Cell::new(0),
         });
-        Self { handles, traffic }
+        Self {
+            handles,
+            traffic,
+            irq: radio::Interrupt::default(),
+        }
     }
 
     fn join(&self, target: Option<&mut Target>) -> bool {
@@ -284,7 +282,6 @@ impl Link {
             if queued != 0 {
                 let context = core::ptr::from_ref(self.traffic.as_ref()).cast_mut().cast();
                 assert!(pectin_link_worker(link).prepare(context));
-                (*self.handles.events).service = Some(send_queued);
             } else {
                 assert!(pectin_link_worker(link).prepare(null_mut()));
             }
@@ -300,23 +297,13 @@ impl Link {
     }
 
     pub fn start(&self) -> bool {
-        // SAFETY: The session owns the DAT1 object and its host.
-        radio::register() && unsafe { start(self.handles.irq) }
+        self.irq.start()
     }
 
     pub fn scan(&self) -> bool {
-        // SAFETY: This is passive_scan with the default null callback,
-        // context, completion and target. Both objects belong to this session.
-        unsafe {
-            scan(
-                self.handles.link,
-                self.handles.irq,
-                None,
-                null_mut(),
-                null_mut(),
-                null(),
-            )
-        }
+        // SAFETY: The session owns its interrupt state and its live worker
+        // through the synchronous passive scan.
+        unsafe { pectin_link_worker(self.handles.link).passive_scan(&self.irq) }
     }
 
     pub fn read_noise(&self) -> bool {

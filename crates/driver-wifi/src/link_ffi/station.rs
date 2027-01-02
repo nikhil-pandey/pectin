@@ -11,19 +11,19 @@ type Receive = unsafe extern "C" fn(Context, ByteView);
 type Authenticate = unsafe extern "C" fn(Context, u32, ByteView);
 type Roam = unsafe extern "C" fn(Context);
 type Service = unsafe extern "C" fn(Context) -> u8;
-type Report = unsafe extern "C" fn(Context, &ScanBss);
+pub(super) type Report = unsafe extern "C" fn(Context, &ScanBss);
 
 #[repr(C)]
-struct Scan {
-    report: Option<Report>,
-    context: Context,
-    id: u16,
-    pending: bool,
-    status: u32,
-    reports: u32,
-    invalid: u32,
-    strongest_rssi: i16,
-    strongest_chanspec: u16,
+pub(super) struct Scan {
+    pub(super) report: Option<Report>,
+    pub(super) context: Context,
+    pub(super) id: u16,
+    pub(super) pending: bool,
+    pub(super) status: u32,
+    pub(super) reports: u32,
+    pub(super) invalid: u32,
+    pub(super) strongest_rssi: i16,
+    pub(super) strongest_chanspec: u16,
 }
 
 #[repr(C)]
@@ -35,11 +35,11 @@ pub(crate) struct Events {
     auth: Option<Authenticate>,
     roam: Option<Roam>,
     pub(crate) service: Option<Service>,
-    context: Context,
+    pub(super) context: Context,
     pub(crate) phase: u8,
     sae: bool,
     sae_logs: u32,
-    scan: Scan,
+    pub(super) scan: Scan,
 }
 
 const _: () = {
@@ -56,6 +56,19 @@ const _: () = {
     assert!(offset_of!(Scan, invalid) == 28 && offset_of!(Scan, strongest_rssi) == 32);
     assert!(offset_of!(Scan, strongest_chanspec) == 34);
 };
+
+impl Events {
+    pub(super) fn receiving(&self) -> bool {
+        #[cfg(target_os = "none")]
+        {
+            self.input.is_some()
+        }
+        #[cfg(native_wifi_link)]
+        {
+            self.input
+        }
+    }
+}
 
 impl Active<'_> {
     fn configure(&mut self) -> bool {

@@ -54,7 +54,7 @@ struct LinkWorker;
 
 class ControlLink {
 public:
-    explicit ControlLink(Backplane &bus) noexcept : transport{&bus.host_.state_, &bus.card_}, bus_(bus) {}
+    explicit ControlLink(Backplane &bus) noexcept : transport{&bus.host_.state_, &bus.card_} {}
     ~ControlLink();
     ControlLink(const ControlLink &) = delete;
     ControlLink &operator=(const ControlLink &) = delete;
@@ -155,18 +155,11 @@ public:
     bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
         return exchange(command, command == kSetIovar, name, data, bytes, allow_short);
     }
-    bool passive_scan(sdio::Dat1Interrupt *dat1, ScanReport report = nullptr, void *context = nullptr,
-                      ScanCompletion *completion = nullptr) noexcept {
-        return scan(dat1, report, context, completion, nullptr);
-    }
-    bool scan(sdio::Dat1Interrupt *dat1, ScanReport report, void *context, ScanCompletion *completion,
-              const EscanTarget *target) noexcept;
 
 private:
     bool exchange(uint32_t command, bool set, const char *name, uint8_t *data,
                   uint32_t bytes, bool allow_short, ByteView selector = {}, uint32_t *read_bytes = nullptr) noexcept;
     static void receive_event(ControlLink *, ByteView body) noexcept;
-    Backplane &bus_;
     bool enable_sae_events() noexcept;
     void log_sae_configuration() noexcept;
     bool station_iovar(const char *name, uint32_t value) noexcept;
@@ -218,6 +211,14 @@ static_assert(kGetIovar == 262 && kSetIovar == 263 && kSetSsidEvent == 0 && kDea
 static_assert(kDeauthIndEvent == 6 && kDisassocIndEvent == 12 && kLinkEvent == 16 && kRoamEvent == 19);
 static_assert(kSdpcmDataChannel == 2 && kSdpcmEventChannel == 1 && unsigned(ControlLink::Station::Failed) == 5);
 static_assert(kPskSupEvent == 46 && unsigned(ControlLink::Station::Idle) == 0);
+static_assert(kEscanEvent == 69 && kEventSuccess == 0 && kEscanTargetedBytes == 1240);
+static_assert(unsigned(ControlLink::TxRing::Idle) == 0 && unsigned(ControlLink::TxRing::More) == 1);
+static_assert(unsigned(ControlLink::TxRing::Retry) == 2 && sizeof(ControlLink::TxRing) == 1);
+static_assert(sizeof(ControlLink::ScanCompletion) == 8 && alignof(ControlLink::ScanCompletion) == 4);
+static_assert(offsetof(ControlLink::ScanCompletion, received) == 0);
+static_assert(offsetof(ControlLink::ScanCompletion, firmware_status) == 4);
+extern "C" bool pectin_wifi_link_scan(LinkWorker, sdio::Dat1View, ControlLink::ScanReport, void *,
+                                      ControlLink::ScanCompletion *, const EscanTarget *) noexcept;
 extern "C" bool pectin_wifi_link_service(LinkWorker) noexcept;
 extern "C" bool pectin_wifi_link_prepare(LinkWorker, ControlLink::ReceiveData, ControlLink::ExternalAuth,
                                          ControlLink::RoamStarted, void *) noexcept;

@@ -41,6 +41,15 @@ bool pectin_wifi_dat1_wait(Dat1Filter *, uint64_t) noexcept;
 void pectin_wifi_dat1_wake(Dat1Filter *) noexcept;
 }
 
+// The worker lends the registration separately from the shared filter
+// while a scan waits for firmware events.
+struct Dat1View {
+    const Dat1Filter *filter;
+    Dat1Registration *registration;
+};
+static_assert(sizeof(Dat1View) == 16 && alignof(Dat1View) == 8);
+static_assert(offsetof(Dat1View, filter) == 0 && offsetof(Dat1View, registration) == 8);
+
 class Dat1Interrupt {
 public:
     explicit Dat1Interrupt(Bcm2712Host &host) noexcept : host_(host) {}
@@ -48,6 +57,7 @@ public:
     Dat1Interrupt(const Dat1Interrupt &) = delete;
     Dat1Interrupt &operator=(const Dat1Interrupt &) = delete;
 
+    Dat1View view() noexcept { return {&filter_, &registration_}; }
     bool start() noexcept;
     bool rearm_after_drain() noexcept;
     void pause() noexcept { pectin_wifi_dat1_pause(&filter_); }

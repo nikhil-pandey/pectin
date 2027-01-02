@@ -603,6 +603,7 @@ WIFI_BOOT_IMPORTS = frozenset({
     "kpi_clock_get_uptime",
     "kpi_ml_io_map",
     "kpi_ml_set_interrupts_enabled",
+    "kpi_nanoseconds_to_absolutetime",
     "kpi_thread_block",
     "kpi_thread_wakeup_prim",
 })

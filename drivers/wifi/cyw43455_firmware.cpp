@@ -97,7 +97,8 @@ namespace {
         klog("[pectin:wifi] SDIO2 DAT1 setup failed\n");
         return false;
     }
-    if (control.passive_scan(irq ? &dat1 : nullptr)) return true;
+    const auto interrupt = irq ? dat1.view() : sdio::Dat1View{};
+    if (pectin_wifi_link_scan(control.worker(), interrupt, nullptr, nullptr, nullptr, nullptr)) return true;
     klog("[pectin:wifi] passive scan probe failed\n");
     return false;
 }

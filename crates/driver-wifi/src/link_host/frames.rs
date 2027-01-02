@@ -5,7 +5,7 @@
 )]
 
 use crate::control::{Glom, Header};
-use crate::station_ffi::{BdcFrame, ByteView};
+use crate::station_ffi::{BdcFrame, ByteView, EscanTarget};
 use core::mem::{MaybeUninit, offset_of};
 
 const _: () = {
@@ -21,6 +21,8 @@ const _: () = {
 // SAFETY: test_wifi_link.cpp binds these exact function addresses and
 // checks both output layouts. A C++ reference is passed by address.
 unsafe extern "C" {
+    static pectin_link_escan:
+        unsafe extern "C" fn(*mut MaybeUninit<u8>, bool, u16, &EscanTarget) -> u32;
     static pectin_link_bdc: unsafe extern "C" fn(ByteView, &mut MaybeUninit<BdcFrame>) -> bool;
     static pectin_link_header: unsafe extern "C" fn(*mut u8, u16, u8);
     static pectin_link_bcdc: unsafe extern "C" fn(*mut u8, u32, u32, u16, bool);
@@ -126,4 +128,18 @@ pub(crate) fn parse_bdc(bytes: &[u8]) -> Option<crate::station::BdcFrame<'_>> {
         interface: bdc.interface,
         priority: bdc.priority,
     })
+}
+
+/// # Safety
+/// The caller supplies a full-size disjoint request and lends each target
+/// array and SSID immutably for the duration of the pack operation.
+pub(crate) unsafe fn pack_escan(
+    request: *mut MaybeUninit<u8>,
+    version2: bool,
+    id: u16,
+    target: &EscanTarget,
+) -> u32 {
+    // SAFETY: The C++ target is passed by reference and the checked record
+    // layout matches the view of the caller's arrays.
+    unsafe { pectin_link_escan(request, version2, id, target) }
 }

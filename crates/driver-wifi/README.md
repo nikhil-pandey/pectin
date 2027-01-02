@@ -12,9 +12,9 @@ against one [timed firmware model](src/link_host/firmware.rs). Both profiles exe
 scan timing, DAT1 registration, packet flow and halt reporting. The C++ profile uses its original SDPCM
 parsers and packers. The Rust profile calls [control](src/control.rs) directly.
 The [native fixture](../../tests/wifi/test_wifi_link.cpp) constructs the controller objects in dependency
-order, retains the class references and exposes the private interrupt state for the
-[virtual clock and FIFO](src/link_host/radio.rs). The [host bindings](src/link_host/native.rs) call the out-of-line
-driver methods through the Darwin and Linux C++ ABI.
+order and retains the class references. The [virtual clock, interrupt and FIFO](src/link_host/radio.rs) are
+entirely in Rust. The [host bindings](src/link_host/native.rs) call the remaining out-of-line driver methods
+through the Darwin and Linux C++ ABI.
 
 The [SDPCM link](src/link.rs) waits up to one second for version 4, acknowledges mailbox and frame indications,
 and remembers a firmware halt even if an ordinary command sees it first. Its [transport](src/link_ffi.rs) uses
@@ -41,6 +41,11 @@ reply by both command and request ID. The channel selector and output may share 
 a trailing zero only when the caller allows it and the destination has room. The worker erases the full padded
 PMK or key command immediately after the FIFO operation, including a failed write. Each service pass polls once
 and drains up to 64 frames.
+
+Each [scan](src/link_ffi/scan.rs) renews the card deadline, retains the six-second scan window and borrows its
+report context only through completion. The worker waits for DAT1 when available and polls every 2 ms otherwise.
+A blocked transmit gets another attempt after 1 ms. The interrupt latch and registration remain separate. The
+hosted fixture uses its original registration limit and advances the virtual clock to the next frame or deadline.
 
 The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
 borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
@@ -75,7 +80,7 @@ The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until 
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff, three for time and sleep, and twelve for interrupts, locks and waits.
+imports for this handoff, four for time and sleep, and twelve for interrupts, locks and waits.
 The native station adds fifteen Skywalk and two WCL imports.
 
 [DAT1](src/dat1_ffi.rs) follows `drivers/wifi/sdio_bcm2712_dat1.cpp` at `db5d1616`. The interrupt latches

@@ -233,25 +233,10 @@ pub unsafe extern "C" fn pectin_wifi_parse_bss(
 }
 
 /// # Safety
-/// Lend a separate writable request of 80 bytes for a null target, 1240
-/// otherwise. A target and its counted arrays must be aligned and initialized.
-/// Lend the arrays and each nonempty name immutably for this call.
-// SAFETY: The C++ overloads require a matching fixed-size request by reference.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_pack_escan(
-    request: *mut MaybeUninit<u8>,
-    version2: bool,
-    sync_id: u16,
-    target: Option<&EscanTarget>,
-) -> u32 {
-    // SAFETY: Native callers lend the fixed buffer and any target views.
-    unsafe { pack_escan(request, version2, sync_id, target) }
-}
-
-/// # Safety
 /// Lend PASSIVE_BYTES output slots without a target, or TARGETED_BYTES otherwise.
 /// For counts within the protocol limits, non-null arrays and names must be
 /// readable through the call and disjoint from the output.
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub(super) unsafe fn pack_escan(
     request: *mut MaybeUninit<u8>,
     version2: bool,

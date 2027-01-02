@@ -56,8 +56,11 @@ pub fn parse_firmware_event(frame: &[u8]) -> Option<FirmwareEvent<'_>> {
 
 pub const MAX_CHANNELS: usize = 400;
 pub const MAX_SSIDS: usize = 10;
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 const SSID_BYTES: usize = 36;
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub const PASSIVE_BYTES: usize = 80;
+#[cfg(any(test, target_os = "none", native_wifi_link))]
 pub const TARGETED_BYTES: usize = PASSIVE_BYTES + 2 * MAX_CHANNELS + SSID_BYTES * MAX_SSIDS;
 
 // A dynamic copy_from_slice can pull in the freestanding memcpy, which uses
@@ -77,6 +80,7 @@ fn put_bytes<T>(slots: &mut core::slice::IterMut<'_, T>, source: &[u8], byte: im
     }
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_escan<'a>(
     request: &mut [MaybeUninit<u8>],
     version2: bool,

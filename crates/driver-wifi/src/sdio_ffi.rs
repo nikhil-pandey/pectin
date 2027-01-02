@@ -13,7 +13,8 @@ use pectin_kernel_iokit::{Mapping, Operations, UncachedDmaRegion, delay_us, log_
 unsafe extern "C" {
     fn kpi_ml_io_map(address: u64, length: u64) -> usize;
     pub(super) fn kpi_IOSleep(ms: u32);
-    fn kpi_clock_get_uptime(time: &mut u64);
+    pub(super) fn kpi_clock_get_uptime(time: &mut u64);
+    pub(super) fn kpi_nanoseconds_to_absolutetime(ns: u64, absolute: &mut u64);
     fn kpi_absolutetime_to_nanoseconds(time: u64, ns: &mut u64);
 }
 

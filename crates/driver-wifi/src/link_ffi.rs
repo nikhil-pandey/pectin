@@ -20,6 +20,7 @@ use core::mem::{MaybeUninit, offset_of};
 
 mod command;
 mod receive;
+mod scan;
 mod station;
 pub(crate) use station::Events;
 

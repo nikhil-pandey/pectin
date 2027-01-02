@@ -146,7 +146,7 @@ impl Filter {
         pending
     }
 
-    fn rearm(&self, registration: &mut Registration, host: &mut Radio) -> bool {
+    pub(super) fn rearm(&self, registration: &mut Registration, host: &mut Radio) -> bool {
         let Some(bits) = host.read(0, INT_PENDING) else {
             return false;
         };
@@ -328,25 +328,35 @@ pub unsafe extern "C" fn pectin_wifi_dat1_rearm(
 // SAFETY: One registered worker waits on the filter until its absolute deadline.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pectin_wifi_dat1_wait(filter: &Filter, deadline: u64) -> bool {
-    let state = filter.locked(|| {
-        if filter.take() {
-            return None;
-        }
-        // SAFETY: Register the uninterruptible wait under the latch lock.
-        // The same event address remains valid until the worker resumes.
-        Some(unsafe { kpi_assert_wait_deadline(filter.event(), 0, deadline) })
-    });
-    match state {
-        None => true,
-        Some(WAITING) => {
-            // SAFETY: The wait is armed, the lock is released and interrupts
-            // are restored. A null continuation resumes this stack frame.
-            unsafe {
-                kpi_thread_block(None);
+    filter.wait(deadline)
+}
+
+impl Filter {
+    pub(super) fn count(&self) -> u32 {
+        self.count.load(Relaxed)
+    }
+
+    pub(super) fn wait(&self, deadline: u64) -> bool {
+        let state = self.locked(|| {
+            if self.take() {
+                return None;
             }
-            filter.locked(|| filter.take())
+            // SAFETY: Register the uninterruptible wait under the latch lock.
+            // The same event address remains valid until the worker resumes.
+            Some(unsafe { kpi_assert_wait_deadline(self.event(), 0, deadline) })
+        });
+        match state {
+            None => true,
+            Some(WAITING) => {
+                // SAFETY: The wait is armed, the lock is released and interrupts
+                // are restored. A null continuation resumes this stack frame.
+                unsafe {
+                    kpi_thread_block(None);
+                }
+                self.locked(|| self.take())
+            }
+            _ => false,
         }
-        _ => false,
     }
 }
 

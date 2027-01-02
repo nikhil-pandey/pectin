@@ -5,22 +5,6 @@
 namespace pectin::sdio {
 
 Bcm2712Host::~Bcm2712Host() = default;
-Dat1Interrupt::~Dat1Interrupt() = default;
-
-bool Dat1Interrupt::start() noexcept {
-    registration_.registered = true;
-    return rearm_after_drain();
-}
-
-bool Dat1Interrupt::rearm_after_drain() noexcept {
-    filter_.armed = registration_.registered;
-    return true;
-}
-
-extern "C" bool pectin_link_wait(bool *, uint32_t *, uint64_t) noexcept;
-bool Dat1Interrupt::wait(uint64_t deadline) noexcept {
-    return pectin_link_wait(&filter_.armed, &filter_.count, deadline);
-}
 
 } // namespace pectin::sdio
 
@@ -28,7 +12,6 @@ namespace pectin::wifi {
 
 struct Session {
     sdio::Bcm2712Host host;
-    sdio::Dat1Interrupt irq{host};
     Backplane bus{host};
     ControlLink link{bus};
     StationBss selected;
@@ -37,16 +20,15 @@ struct Session {
 struct Handles {
     Session *owner;
     ControlLink *link;
-    sdio::Dat1Interrupt *irq;
     StationBss *selected;
     LinkTransport *transport;
     ControlLink::Events *events;
 };
 
-static_assert(sizeof(Handles) == 48 && alignof(Handles) == 8);
+static_assert(sizeof(Handles) == 40 && alignof(Handles) == 8);
 static_assert(offsetof(Handles, owner) == 0 && offsetof(Handles, link) == 8 &&
-              offsetof(Handles, irq) == 16 && offsetof(Handles, selected) == 24);
-static_assert(offsetof(Handles, transport) == 32 && offsetof(Handles, events) == 40);
+              offsetof(Handles, selected) == 16);
+static_assert(offsetof(Handles, transport) == 24 && offsetof(Handles, events) == 32);
 using Target = ControlLink::JoinTarget;
 static_assert(sizeof(Target) == 40 && alignof(Target) == 8);
 static_assert(offsetof(Target, channels) == 0 && offsetof(Target, channel_count) == 8 &&
@@ -68,7 +50,7 @@ static_assert(kEscanV2Bytes == 80 && kEscanEvent == 69 && kSetSsidEvent == 0 &&
 
 extern "C" Handles pectin_link_open() noexcept {
     auto *session = new Session;
-    return {session, &session->link, &session->irq, &session->selected, &session->link.transport, &session->link.state};
+    return {session, &session->link, &session->selected, &session->link.transport, &session->link.state};
 }
 extern "C" void pectin_link_close(Session *session) noexcept { delete session; }
 
@@ -78,6 +60,11 @@ extern "C" LinkWorker pectin_link_worker(ControlLink *link) noexcept { return li
 // The reference profile binds the original constexpr functions directly.
 static_assert(sizeof(BdcFrame) == 24 && alignof(BdcFrame) == 8);
 static_assert(offsetof(BdcFrame, ethernet) == 0 && offsetof(BdcFrame, interface) == 16 && offsetof(BdcFrame, priority) == 17);
+static_assert(sizeof(EscanTarget) == 40 && alignof(EscanTarget) == 8);
+static_assert(offsetof(EscanTarget, active) == 0 && offsetof(EscanTarget, channels) == 8);
+static_assert(offsetof(EscanTarget, channel_count) == 16 && offsetof(EscanTarget, ssids) == 24);
+static_assert(offsetof(EscanTarget, ssid_count) == 32);
+extern "C" decltype(&targeted_escan) const pectin_link_escan = targeted_escan;
 extern "C" decltype(&parse_bdc) const pectin_link_bdc = parse_bdc;
 static_assert(sizeof(SdpcmHeader) == 8 && alignof(SdpcmHeader) == 2);
 static_assert(offsetof(SdpcmHeader, size) == 0 && offsetof(SdpcmHeader, channel) == 2);

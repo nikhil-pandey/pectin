@@ -931,7 +931,8 @@ void service_mac80211_scan(StationEndpoint &station, sdio::Dat1Interrupt *dat1) 
             }
         };
         ControlLink::ScanCompletion completion{};
-        const bool ok = station.radio->scan(dat1, report, &delivery, &completion, &target);
+        const auto interrupt = dat1 ? dat1->view() : sdio::Dat1View{};
+        const bool ok = pectin_wifi_link_scan(station.radio->worker(), interrupt, report, &delivery, &completion, &target);
         if (station.radio->read_noise(live_noise)) {
             kpi_IOLockLock(station.lock);
             station.cached_noise = live_noise;

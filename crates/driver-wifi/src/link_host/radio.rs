@@ -1,13 +1,9 @@
-//! The simulated bus, time source and DAT1 state used by cyw43455_link.cpp.
+//! The simulated bus, time source and DAT1 state used by the radio worker.
 //! One test thread owns the radio. No borrow spans a native driver call.
-#![allow(
-    unsafe_code,
-    reason = "native SDIO methods and synchronous FIFO buffers"
-)]
+#![allow(unsafe_code, reason = "initializing the synchronous FIFO buffers")]
 
 use super::firmware::Firmware;
 use core::cell::{Cell, RefCell};
-use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use std::thread_local;
 
@@ -41,7 +37,7 @@ pub(super) fn register() -> bool {
     true
 }
 
-pub(super) fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     CLOCK.get()
 }
 
@@ -50,50 +46,44 @@ fn advance(us: u64) -> u64 {
     now()
 }
 
-pub(super) fn renew() {
+pub(crate) fn renew() {
     with(|radio| radio.deadline = now() + TRANSPORT_LIMIT_US);
 }
 
-// SAFETY: These clock exports implement only tests/wifi/host/vma2_kpi.hpp.
-// The fixture advances virtual time only on waits and bus operations.
-#[unsafe(no_mangle)]
-extern "C" fn now_usec() -> u64 {
-    now()
-}
-#[unsafe(no_mangle)]
-extern "C" fn kpi_IOSleep(ms: u32) {
-    advance(ms.wrapping_mul(1000).into());
-}
-#[unsafe(no_mangle)]
-extern "C" fn kpi_clock_get_uptime(out: &mut MaybeUninit<u64>) {
-    out.write(now());
-}
-#[unsafe(no_mangle)]
-extern "C" fn kpi_nanoseconds_to_absolutetime(ns: u64, out: &mut MaybeUninit<u64>) {
-    out.write(ns / 1000);
+#[derive(Default)]
+pub(crate) struct Interrupt {
+    registered: Cell<bool>,
+    armed: Cell<bool>,
+    count: Cell<u32>,
 }
 
-// SAFETY: Dat1Interrupt::wait lends two disjoint initialized fields. The
-// C++ object remains live and no interrupt worker runs during the call.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_link_wait(armed: &mut bool, count: &mut u32, deadline: u64) -> bool {
-    assert!(*armed);
-    let next = with(|radio| radio.next_frame().unwrap_or(deadline).min(deadline));
-    CLOCK.set(now().max(next));
-    if next >= deadline {
-        return false;
+impl Interrupt {
+    pub fn start(&self) -> bool {
+        if !register() {
+            return false;
+        }
+        self.registered.set(true);
+        self.rearm()
     }
-    *armed = false;
-    *count += 1;
-    true
-}
 
-// SAFETY: The host replaces these non-virtual C++ methods on both LP64
-// targets. The Itanium ABI passes the owning class pointer first. It is
-// opaque here and all controller state lives in the thread-local fixture.
-#[unsafe(export_name = "_ZN6pectin4sdio11Bcm2712Host20begin_firmware_probeEv")]
-extern "C" fn begin_probe(_: *mut c_void) {
-    renew();
+    pub fn rearm(&self) -> bool {
+        self.armed.set(self.registered.get());
+        true
+    }
+
+    pub fn wait(&self, deadline: u64) {
+        assert!(self.armed.get());
+        let next = with(|radio| radio.next_frame().unwrap_or(deadline).min(deadline));
+        CLOCK.set(now().max(next));
+        if next < deadline {
+            self.armed.set(false);
+            self.count.set(self.count.get() + 1);
+        }
+    }
+
+    pub fn count(&self) -> u32 {
+        self.count.get()
+    }
 }
 
 pub(crate) struct Bus;
