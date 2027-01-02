@@ -211,11 +211,16 @@ fn dma_frame(source: u32, info: u32, base: u64, channels: u8) -> Option<u32> {
 pub struct Progress {
     pub advanced: bool,
     pub wrapped: bool,
+    pub present: bool,
+    pub frame: u32,
     pub elapsed_ns: u64,
 }
 
-pub fn progress(valid: bool, previous: u32, frame: u32, hz: u32) -> Progress {
-    let wrapped = valid && frame < previous;
+pub fn progress(present: bool, previous: u32, position: Option<u32>, hz: u32) -> Progress {
+    // A missing DMA position leaves the cursor unchanged. Only a failed
+    // link or clock check makes the monitor absent.
+    let frame = position.unwrap_or(previous);
+    let wrapped = frame < previous;
     // Frame zero is a wrap too, with no time to subtract from the sample.
     let elapsed_ns = if wrapped && hz != 0 {
         u64::from(frame) * 1_000_000_000 / u64::from(hz)
@@ -223,8 +228,10 @@ pub fn progress(valid: bool, previous: u32, frame: u32, hz: u32) -> Progress {
         0
     };
     Progress {
-        advanced: valid && frame != previous,
+        advanced: frame != previous,
         wrapped,
+        present,
+        frame,
         elapsed_ns,
     }
 }

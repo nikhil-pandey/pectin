@@ -47,6 +47,13 @@ each store runs between `dmb st` and `dsb sy`. Only the hosted slot fixture uses
 [scripted mappings](../../tests/drivers/hdmi_audio_mock/platform.hpp) to inject link changes and
 check the native lock and register trace.
 
+The [timer probe](src/link/dma.rs) follows `drivers/audio/hdmi_audio_iokit.cpp` at `5e5ade2b`.
+It checks presence against the current sink generation and checks the clock against the stream's
+saved generation. Both must succeed before reading the DMA cursor. A failed cursor read leaves
+the last frame unchanged while the link remains present. Rust returns the frame, wrap duration and
+presence in the original 16-byte progress record. The native work loop retains timestamp publication,
+the relaxed progress sample shared with the IRQ and watchdog rearming.
+
 The [DMA10 window](src/link/dma.rs) replaces `drivers/audio/{dma_window,hdmi_dma_route}.hpp`
 at `ebfacc23`. Compile-time checks bound the channel slot within the controller and verify the
 original base and extent. Preparation checks the acquired sink state before returning the channel

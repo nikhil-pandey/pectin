@@ -89,6 +89,17 @@ struct Running {
     uint32_t state, rm, vco, gate_mask;
 };
 
+struct FrameProgress {
+    bool advanced, wrapped, present;
+    uint32_t frame;
+    uint64_t elapsed_ns;
+};
+
+static_assert(sizeof(FrameProgress) == 16 && alignof(FrameProgress) == 8);
+static_assert(offsetof(FrameProgress, advanced) == 0 && offsetof(FrameProgress, wrapped) == 1);
+static_assert(offsetof(FrameProgress, present) == 2 && offsetof(FrameProgress, frame) == 4);
+static_assert(offsetof(FrameProgress, elapsed_ns) == 8);
+
 static_assert(sizeof(uint32_t) == 4 && alignof(uint32_t) == 4);
 static_assert(sizeof(LinkIo) == 104 && alignof(LinkIo) == 8);
 static_assert(offsetof(LinkIo, hdmi) == 0 && offsetof(LinkIo, mai) == 8);
@@ -166,8 +177,8 @@ void pectin_audio_invalidate(const LinkIo *) noexcept;
 bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length,
                             const uint8_t *saved, const size_t *saved_length,
                             void (*replace)(LpcmRates, const uint8_t *, size_t) noexcept) noexcept;
-bool pectin_audio_active(const LinkIo *, uint32_t state) noexcept;
-bool pectin_audio_clock(const LinkIo *, uint32_t state, uint32_t rm, uint32_t vco) noexcept;
+FrameProgress pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
+                                const uint32_t *previous, const uint32_t *hz) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, const LpcmRates *, LpcmRates *) noexcept;
 void pectin_audio_fault(const LinkIo *, bool active, const uint32_t *state) noexcept;
 DmaWindow pectin_audio_window(uint32_t state) noexcept;

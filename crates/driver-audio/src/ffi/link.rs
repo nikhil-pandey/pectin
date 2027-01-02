@@ -8,6 +8,7 @@ use crate::link::session::{self, Action, Report, Request, Session};
 use crate::link::{Bank, Link, Playback, Probe, Register, Registers, Running};
 use crate::link::{dma, notifications};
 use crate::sink::LpcmRates;
+use crate::transport::Progress;
 use core::ffi::c_char;
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{AtomicU32, Ordering};
@@ -237,19 +238,26 @@ unsafe extern "C" fn pectin_audio_reconnect(
 }
 
 /// # Safety
-/// Keep the HDMI bank mapped and all synchronous callbacks live through return.
-// SAFETY: The ready sink's current generation gates each status read.
+/// Retain the HDMI, PHY, rate manager and DMA mappings and the pinned ring
+/// base. Supply initialized stream, cursor and rate records on the work loop.
+// SAFETY: timer_tick polls a running stream before publishing the next frame.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_active(io: &LinkIo, state: u32) -> bool {
-    Link { io, state }.active()
-}
-
-/// # Safety
-/// Lend the active PHY and rate manager mappings for this stream.
-// SAFETY: The driver supplies the running stream's captured clock values.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_audio_clock(io: &LinkIo, state: u32, rm: u32, vco: u32) -> bool {
-    Link { io, state }.clock_matches(rm, vco)
+unsafe extern "C" fn pectin_audio_poll(
+    io: &LinkIo,
+    running: *const Running,
+    base: &u64,
+    previous: *const u32,
+    hz: *const u32,
+) -> Progress {
+    dma::poll(
+        io,
+        &super::RING,
+        // SAFETY: The driver retains the stream snapshot after the presence probe.
+        || unsafe { running.read() },
+        base,
+        // SAFETY: Sample work-loop state after the guarded register reads.
+        || unsafe { (previous.read(), hz.read()) },
+    )
 }
 
 /// # Safety

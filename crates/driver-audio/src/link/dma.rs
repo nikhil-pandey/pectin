@@ -4,9 +4,9 @@
 #![forbid(unsafe_code)]
 
 use super::packet::Slot;
-use super::{Bank, Link, Playback, Poll, Register, Registers, Wait};
+use super::{Bank, Link, Playback, Poll, Register, Registers, Running, Wait};
 use crate::stream::Plan;
-use crate::transport::{MAX_BYTES, Ring};
+use crate::transport::{self, MAX_BYTES, Progress, Ring};
 
 // DMA4 channel selection from drivers/audio/{hdmi_dma_route,dma_window}.hpp
 // at ebfacc23. The firmware mask and the mapping must use the same channel.
@@ -182,6 +182,36 @@ pub fn frame(io: &impl Registers, ring: &Ring, base: u64) -> Option<u32> {
     let source = io.read(SOURCE);
     let info = io.read(SOURCE_INFO);
     ring.position(source, info, base)
+}
+
+// timer_tick at 5e5ade2b probes presence on the latest generation, then
+// compares the clock against the generation captured at stream startup.
+pub fn poll(
+    io: &impl Registers,
+    ring: &Ring,
+    running: impl FnOnce() -> Running,
+    base: &u64,
+    timing: impl FnOnce() -> (u32, u32),
+) -> Progress {
+    let current = Link {
+        io,
+        state: io.generation(),
+    };
+    let present = current.active() && {
+        let stream = running();
+        Link {
+            io,
+            state: stream.state,
+        }
+        .clock_matches(stream.rm, stream.vco)
+    };
+    let position = if present {
+        frame(io, ring, *base)
+    } else {
+        None
+    };
+    let (previous, hz) = timing();
+    transport::progress(present, previous, position, hz)
 }
 
 // From dma10_irq_handler at 946fdc6f. Write one in the interrupt field and

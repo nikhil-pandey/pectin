@@ -31,8 +31,8 @@ bool start(const StreamFormat &format) noexcept;
 // stop requires a settled packet. The engine asks only whether transport stopped.
 bool stop() noexcept;
 bool stop_transport() noexcept;
-bool link_ok() noexcept;
-bool link_clock_unchanged() noexcept;
+struct FrameProgress;
+FrameProgress poll_progress(const uint32_t &previous, const uint32_t &hz) noexcept;
 bool dma_frame(uint32_t &frame) noexcept;
 void log_transport_state(bool hdmi_active) noexcept;
 // The IOAudioFamily callbacks validate the range and format before publication.

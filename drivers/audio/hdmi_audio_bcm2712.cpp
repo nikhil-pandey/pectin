@@ -131,12 +131,8 @@ void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept 
         cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
 }
 
-bool link_ok() noexcept {
-    return pectin_audio_active(&link_io, current_generation());
-}
-
-bool link_clock_unchanged() noexcept {
-    return pectin_audio_clock(&link_io, g_running.state, g_running.rm, g_running.vco);
+FrameProgress poll_progress(const uint32_t &previous, const uint32_t &hz) noexcept {
+    return pectin_audio_poll(&link_io, &g_running, &g_buffer.phys, &previous, &hz);
 }
 
 static void (*g_wrap_cb)(void *, uint64_t) noexcept = nullptr;

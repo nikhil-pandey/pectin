@@ -36,17 +36,10 @@ struct AvailableFormat {
     SampleRate rate;
 };
 enum class FormatChange : uint8_t { Unsupported, Unchanged, Busy, Apply };
-struct FrameProgress {
-    bool advanced, wrapped;
-    uint64_t elapsed_ns;
-};
 struct WatchdogSample {
     uint64_t now, last_progress, stall_interval;
     bool present;
 };
-static_assert(sizeof(FrameProgress) == 16 && alignof(FrameProgress) == 8);
-static_assert(offsetof(FrameProgress, advanced) == 0 && offsetof(FrameProgress, wrapped) == 1);
-static_assert(offsetof(FrameProgress, elapsed_ns) == 8);
 static_assert(sizeof(WatchdogSample) == 32 && alignof(WatchdogSample) == 8);
 static_assert(offsetof(WatchdogSample, now) == 0 && offsetof(WatchdogSample, last_progress) == 8);
 static_assert(offsetof(WatchdogSample, stall_interval) == 16 && offsetof(WatchdogSample, present) == 24);
@@ -56,7 +49,6 @@ static_assert(kMaxChannels == 8);
 extern "C" uint32_t pectin_audio_next_format(LpcmRates, uint32_t cursor, AvailableFormat *) noexcept;
 extern "C" FormatChange pectin_audio_change(LpcmRates, StreamFormat *,
                                            const AudioFormat *, const SampleRate *, bool timer_armed) noexcept;
-extern "C" FrameProgress pectin_audio_progress(bool valid, uint32_t previous, uint32_t frame, uint32_t hz) noexcept;
 extern "C" uint32_t pectin_audio_watchdog_ms(bool irq, const WatchdogSample *) noexcept;
 extern "C" bool pectin_audio_valid_buffer(const AudioFormat *, StreamFormat, uint32_t, uint32_t) noexcept;
 extern "C" uint32_t pectin_audio_speaker_channels(LpcmRates) noexcept;
@@ -292,10 +284,7 @@ void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
     if (__atomic_load_n(&g_running, __ATOMIC_ACQUIRE) == 0) return;
     auto *engine = reinterpret_cast<AudioEngine *>(target);
     const uint64_t now = kpi_mach_absolute_time();
-    uint32_t frame = g_last_polled_frame;
-    const bool present = link_ok() && link_clock_unchanged();
-    const bool valid = present && dma_frame(frame);
-    const auto progress = pectin_audio_progress(valid, g_last_polled_frame, frame, g_format.hz);
+    const auto progress = poll_progress(g_last_polled_frame, g_format.hz);
     if (progress.advanced) {
         __atomic_store_n(&g_last_progress, now, __ATOMIC_RELAXED);
         if (!irq_active() && progress.wrapped) {
@@ -304,18 +293,18 @@ void timer_tick(OSObject *target, IOTimerEventSource *timer) noexcept {
             uint64_t timestamp = now >= elapsed ? now - elapsed : now;
             kpi_IOAudioEngine_takeTimeStamp(engine, true, &timestamp);
         }
-        g_last_polled_frame = frame;
-        __atomic_store_n(&g_frame, frame, __ATOMIC_RELAXED);
+        g_last_polled_frame = progress.frame;
+        __atomic_store_n(&g_frame, progress.frame, __ATOMIC_RELAXED);
     }
     const uint64_t last_prog = __atomic_load_n(&g_last_progress, __ATOMIC_RELAXED);
-    const WatchdogSample sample{now, last_prog, g_stall_interval, present};
+    const WatchdogSample sample{now, last_prog, g_stall_interval, progress.present};
     const uint32_t interval_ms = pectin_audio_watchdog_ms(irq_active(), &sample);
     if (!interval_ms) {
-        stop_failed_stream(engine, present ? "DMA position stalled" : "HDMI link changed", present);
+        stop_failed_stream(engine, progress.present ? "DMA position stalled" : "HDMI link changed", progress.present);
         return;
     }
     if (kpi_IOTimerEventSource_setTimeoutMS(timer, interval_ms) != kIOReturnSuccess) {
-        stop_failed_stream(engine, "could not rearm watchdog", present);
+        stop_failed_stream(engine, "could not rearm watchdog", progress.present);
     }
 }
 

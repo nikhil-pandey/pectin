@@ -53,6 +53,7 @@ const _: () = {
     assert!(offset_of!(Route, dreq) == 0 && offset_of!(Route, config) == 4);
     assert!(size_of::<Progress>() == 16 && align_of::<Progress>() == 8);
     assert!(offset_of!(Progress, advanced) == 0 && offset_of!(Progress, wrapped) == 1);
+    assert!(offset_of!(Progress, present) == 2 && offset_of!(Progress, frame) == 4);
     assert!(offset_of!(Progress, elapsed_ns) == 8);
     assert!(size_of::<WatchdogSample>() == 32 && align_of::<WatchdogSample>() == 8);
     assert!(offset_of!(WatchdogSample, now) == 0 && offset_of!(WatchdogSample, last_progress) == 8);
@@ -128,17 +129,6 @@ pub unsafe extern "C" fn pectin_audio_change(
     timer_armed: bool,
 ) -> format::Change {
     format::change(sink, stream, format, rate, timer_armed)
-}
-
-// SAFETY: timer_tick supplies a snapshot of the DMA cursor and format by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_audio_progress(
-    valid: bool,
-    previous: u32,
-    frame: u32,
-    hz: u32,
-) -> Progress {
-    transport::progress(valid, previous, frame, hz)
 }
 
 /// # Safety
