@@ -2,7 +2,7 @@
 //! Both profiles exercise the native class against the same timed radio.
 
 mod firmware;
-mod native;
+pub(crate) mod native;
 pub(crate) mod radio;
 
 use firmware::{ALL_CHANNELS, Firmware};

@@ -99,7 +99,7 @@ bool matches_scan(const ScanDelivery &delivery, const ScanBss &bss) noexcept {
 void flush_pending_eapol(NativeStation &station) noexcept {
     auto &p = station.pending_eapol;
     if (!p.active) return;
-    const auto tx = station.radio.send_data({p.frame, p.frame_len});
+    const auto tx = pectin_wifi_link_send(&station.radio.transport, station.radio.station(), {p.frame, p.frame_len});
     if (tx == ControlLink::Tx::Blocked && ++p.attempts < 100u) return;
 
     if (p.action == Wpa2Supplicant::Action::SendM2) {
@@ -651,7 +651,8 @@ ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
     if (!endpoint.tx) return TxRing::Idle;
     // Without a connection, sending drops the packets, whatever the flow control says.
     const auto blocked = [&](AccessCategory category) {
-        return station.radio.station() == ControlLink::Station::Connected && station.radio.blocked(category);
+        return station.radio.station() == ControlLink::Station::Connected &&
+               pectin_wifi_link_blocked(&station.radio.transport, category);
     };
     bool more = false;
     for (unsigned n = 0; n < 64; ++n) {
@@ -666,7 +667,8 @@ ControlLink::TxRing service_tx_ring(NativeStation &station) noexcept {
                       static_cast<uint8_t>(Tx::Failed) == 2);
         uint8_t frame[kStationFrameMax];
         const auto bytes = pectin_wifi_skywalk_assemble(packet, &frame);
-        const auto tx = bytes ? station.radio.send_data({frame, bytes}, category) : Tx::Failed;
+        const auto tx = bytes ? pectin_wifi_link_send(&station.radio.transport, station.radio.station(),
+                                                      {frame, bytes}, category) : Tx::Failed;
         pectin_wifi_skywalk_finish(endpoint.tx, packet, static_cast<uint8_t>(tx));
         if (tx == Tx::Blocked) return TxRing::Retry;
         if (tx == Tx::Sent) {

@@ -22,31 +22,6 @@ const _: () = {
     assert!(core::mem::offset_of!(Card, window) == 0 && core::mem::offset_of!(Card, cores) == 4);
 };
 
-// SAFETY: The worker lends the sole radio and window and a disjoint frame.
-// Write sources are initialized including padding. Read buffers can be fresh.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_fifo(
-    host: &mut Radio,
-    card: &mut Card,
-    write: bool,
-    data: *mut u8,
-    size: u32,
-) -> bool {
-    let bytes = if size == 0 {
-        // Even an empty request selects the enumeration window.
-        Payload::Read(&mut [])
-    } else if data.is_null() {
-        return false;
-    } else if write {
-        // SAFETY: The control link supplies exactly size readable bytes.
-        Payload::Write(unsafe { slice::from_raw_parts(data, size as usize) })
-    } else {
-        // SAFETY: A failed request may initialize only a prefix of the frame.
-        Payload::Read(unsafe { slice::from_raw_parts_mut(data.cast(), size as usize) })
-    };
-    Backplane { host, card }.fifo(bytes).is_some()
-}
-
 fn identity(bus: &mut Backplane<'_>) -> Option<()> {
     let id = bus.read32(BASE)?;
     let chip = id & 0xffff;

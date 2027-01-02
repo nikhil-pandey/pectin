@@ -97,10 +97,33 @@ unsafe extern "C" {
     ) -> bool;
     #[link_name = "_ZN6pectin4sdio13Dat1Interrupt5startEv"]
     fn start(irq: Ptr) -> bool;
-    #[link_name = "_ZN6pectin4wifi11ControlLink9send_dataENS0_8ByteViewENS0_14AccessCategoryE"]
-    fn send_data(link: Ptr, data: ByteView, category: u8) -> u8;
-    #[link_name = "_ZNK6pectin4wifi11ControlLink7blockedENS0_14AccessCategoryE"]
-    fn blocked(link: Ptr, category: u8) -> bool;
+    #[cfg(native_wifi_cpp)]
+    static pectin_link_eapol: unsafe extern "C" fn(ByteView) -> bool;
+    #[cfg(native_wifi_cpp)]
+    static pectin_link_priority: unsafe extern "C" fn(u8, u8) -> bool;
+    #[cfg(native_wifi_cpp)]
+    static pectin_link_data: unsafe extern "C" fn(*mut u8, u16, u8, u8);
+}
+
+#[cfg(native_wifi_cpp)]
+pub(crate) fn eapol_frame(packet: &[u8]) -> bool {
+    // SAFETY: The reference examines only the borrowed Ethernet packet.
+    unsafe { pectin_link_eapol(packet.into()) }
+}
+
+#[cfg(native_wifi_cpp)]
+pub(crate) fn flow_stopped(flow: u8, category: u8) -> bool {
+    assert!(category < 4);
+    // SAFETY: C++ checks the codes and the category indexes the four-entry table.
+    unsafe { pectin_link_priority(flow, category) }
+}
+
+#[cfg(native_wifi_cpp)]
+pub(crate) fn pack_station_data(frame: &mut [u8; 16], size: u16, sequence: u8, category: u8) {
+    assert!(category < 4);
+    // SAFETY: The reference writes one complete SDPCM/BDC header and
+    // the access category indexes the four-entry priority table.
+    unsafe { pectin_link_data(frame.as_mut_ptr(), size, sequence, category) }
 }
 
 #[cfg(native_wifi_cpp)]
@@ -127,6 +150,7 @@ pub(super) const VOICE: u8 = 3;
 
 pub(super) struct Traffic {
     link: Ptr,
+    transport: *mut crate::link_ffi::Transport,
     pub queued: Cell<u32>,
     pub sent: Cell<u32>,
     pub received: Cell<u32>,
@@ -147,7 +171,10 @@ unsafe extern "C" fn send_queued(context: Ptr) -> u8 {
     while traffic.queued.get() != 0 {
         // SAFETY: ControlLink services this callback in its scan loop and
         // copies the packet synchronously. The native object is still live.
-        let result = unsafe { send_data(traffic.link, frame.as_slice().into(), BEST_EFFORT) };
+        let result = unsafe {
+            let station = pectin_link_station(traffic.link);
+            (*traffic.transport).send(station, &frame, BEST_EFFORT) as u8
+        };
         if result == BLOCKED {
             return 2; // Retry
         }
@@ -195,6 +222,7 @@ impl Link {
         unsafe { (*handles.transport).ready(0) };
         let traffic = Box::new(Traffic {
             link: handles.link,
+            transport: handles.transport,
             queued: Cell::new(0),
             sent: Cell::new(0),
             received: Cell::new(0),
@@ -316,12 +344,15 @@ impl Link {
 
     pub fn send(&self, packet: &[u8], category: u8) -> u8 {
         // SAFETY: The link copies the whole borrowed packet before return.
-        unsafe { send_data(self.handles.link, packet.into(), category) }
+        unsafe {
+            let station = pectin_link_station(self.handles.link);
+            (*self.handles.transport).send(station, packet, category) as u8
+        }
     }
 
     pub fn blocked(&self, category: u8) -> bool {
         // SAFETY: The live link reads only its current flow-control state.
-        unsafe { blocked(self.handles.link, category) }
+        unsafe { (*self.handles.transport).blocked(category) }
     }
 }
 

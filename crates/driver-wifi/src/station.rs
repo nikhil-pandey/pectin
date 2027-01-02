@@ -5,8 +5,6 @@
 
 use core::mem::MaybeUninit;
 
-use crate::control::pack_header;
-
 pub struct BdcFrame<'a> {
     pub ethernet: &'a [u8],
     pub interface: u8,
@@ -552,6 +550,7 @@ pub fn pack_ccmp_key<'a>(
 // macOS queues are ordered Best Effort, Background, Video, Voice.
 // Firmware precedence mapping from brcmf_map_prio_to_prec in Linux:
 // https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/net/wireless/broadcom/brcm80211/brcmfmac/cfg80211.c
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn flow_stopped(flow: u8, category: u8) -> bool {
     let precedence = match category {
         0 => 2,
@@ -563,9 +562,10 @@ pub fn flow_stopped(flow: u8, category: u8) -> bool {
     flow & (1 << precedence) != 0
 }
 
+#[cfg(any(test, target_os = "none", all(native_wifi_link, not(native_wifi_cpp))))]
 pub fn pack_station_data(frame: &mut [u8; 16], size: u16, sequence: u8, category: u8) {
     if let Some(header) = frame.first_chunk_mut() {
-        pack_header(header, size, sequence);
+        crate::control::pack_header(header, size, sequence);
     }
     frame[5] = 2; // SDPCM data
     frame[12] = 0x20; // BDC version 2, no checksum offload

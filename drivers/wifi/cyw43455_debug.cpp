@@ -261,7 +261,7 @@ void drain_output(DebugStation &station, bool ready) noexcept {
         ControlLink::Tx result = ControlLink::Tx::Failed;
         uint8_t frame[kStationFrameMax];
         if (ready && bytes >= 14 && bytes <= sizeof(frame) && !kpi_mbuf_copydata(mbuf, 0, bytes, frame))
-            result = station.link.send_data({frame, bytes});
+            result = pectin_wifi_link_send(&station.link.transport, station.link.station(), {frame, bytes});
         if (result == ControlLink::Tx::Blocked) return;
         {
             QueueGuard guard(station);
@@ -407,7 +407,7 @@ errno_t process(DebugStation &station, wifi_debug_request &request, bool admin_u
                 !same_bytes(frame.bytes + 6, station.mac, 6)) return 22;
             const auto end = now_usec() + 150000;
             do {
-                const auto result = station.link.send_data(frame);
+                const auto result = pectin_wifi_link_send(&station.link.transport, station.link.station(), frame);
                 if (result == ControlLink::Tx::Sent) {
                     log_eapol("TX", frame, ++station.eapol_tx);
                     return 0;

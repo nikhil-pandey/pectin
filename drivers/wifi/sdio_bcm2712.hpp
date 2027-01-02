@@ -6,7 +6,6 @@ namespace pectin::wifi { class Backplane; class ControlLink; }
 
 namespace pectin::sdio {
 
-enum class Direction : uint8_t { Read, Write };
 // Opaque Host<Kernel> in crates/driver-wifi/src/sdio_ffi.rs. Zeroed storage
 // admits cleanup even if the station fails before controller initialization.
 struct alignas(8) HostStorage {

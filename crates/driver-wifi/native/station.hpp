@@ -40,8 +40,6 @@ ByteView pectin_wifi_sae_event_body(ByteView) noexcept;
 void pectin_wifi_pack_sae_tx(uint8_t *, ByteView, const uint8_t *, uint8_t, uint32_t) noexcept;
 void pectin_wifi_pack_sae_result(uint8_t *, ByteView, const uint8_t *, const uint8_t *) noexcept;
 void pectin_wifi_pack_ccmp_key(uint8_t *, const uint8_t *, unsigned, const uint8_t *, const uint8_t *) noexcept;
-bool pectin_wifi_flow_stopped(uint8_t, uint8_t) noexcept;
-void pectin_wifi_pack_station_data(uint8_t *, uint16_t, uint8_t, uint8_t) noexcept;
 }
 
 inline bool unicast_bssid(const uint8_t *bssid) noexcept {
@@ -122,14 +120,6 @@ inline void pack_sae_result(uint8_t (&command)[60], ByteView ssid, const uint8_t
 inline void pack_ccmp_key(uint8_t (&out)[kWsecKeyBytes], const uint8_t *bssid, unsigned index,
                           const uint8_t *key, const uint8_t *rsc) noexcept {
     pectin_wifi_pack_ccmp_key(out, bssid, index, key, rsc);
-}
-
-inline bool flow_stopped(uint8_t flow, AccessCategory category) noexcept {
-    return pectin_wifi_flow_stopped(flow, static_cast<uint8_t>(category));
-}
-
-inline void pack_station_data(uint8_t *frame, uint16_t size, uint8_t sequence, AccessCategory category) noexcept {
-    pectin_wifi_pack_station_data(frame, size, sequence, static_cast<uint8_t>(category));
 }
 
 } // namespace pectin::wifi

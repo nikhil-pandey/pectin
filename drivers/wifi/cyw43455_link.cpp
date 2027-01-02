@@ -5,7 +5,6 @@
 #endif
 
 namespace pectin::wifi {
-using sdio::Direction;
 namespace {
 uint64_t probe_usec() noexcept { return now_usec(); }
 } // namespace
@@ -16,12 +15,12 @@ ControlLink::~ControlLink() {
 
 void ControlLink::update_credits(const SdpcmHeader &header) noexcept {
 #ifdef PECTIN_RUST_WIFI
-    credit_ = pectin_wifi_credit(sequence_, header.credit);
+    transport.flow.credit = pectin_wifi_credit(transport.flow.sequence, header.credit);
 #else
-    const auto advance = static_cast<uint8_t>(header.credit - sequence_);
-    credit_ = advance > 0x40u ? static_cast<uint8_t>(sequence_ + 2u) : header.credit;
+    const auto advance = static_cast<uint8_t>(header.credit - transport.flow.sequence);
+    transport.flow.credit = advance > 0x40u ? static_cast<uint8_t>(transport.flow.sequence + 2u) : header.credit;
 #endif
-    priority_flow_ = header.flow;
+    transport.flow.priority = header.flow;
 }
 
 void ControlLink::dispatch(ByteView body, unsigned channel) noexcept {
@@ -46,7 +45,7 @@ bool ControlLink::receive_glom(ByteView descriptor) noexcept {
         return false;
     }
     if (!transport.glom) transport.glom = static_cast<uint8_t *>(kpi_IOMallocData(kSdpcmGlomMaximum));
-    if (!transport.glom || !bus_.fifo(Direction::Read, transport.glom, sdpcm_round_block(glom.bytes)) ||
+    if (!transport.glom || !pectin_wifi_fifo(&transport, false, transport.glom, sdpcm_round_block(glom.bytes)) ||
         !validate_sdpcm_glom(transport.glom, glom, outer)) {
         klog("[pectin:wifi] SDPCM aggregate read or validation failed (bytes=%u frames=%u)\n",
              glom.bytes, glom.count);
@@ -65,7 +64,7 @@ bool ControlLink::receive_glom(ByteView descriptor) noexcept {
 }
 
 [[gnu::cold, clang::minsize]] bool ControlLink::receive(SdpcmHeader &header) noexcept {
-    if (!bus_.fifo(Direction::Read, transport.rx, kSdpcmFirstRead)) return false;
+    if (!pectin_wifi_fifo(&transport, false, transport.rx, kSdpcmFirstRead)) return false;
     header = {};
     if (load_le32(transport.rx) == 0) return true; // Empty FIFO indication.
     const unsigned limit = (transport.rx[5] & 15u) == kSdpcmControlChannel ? kControlRxMaximum : kSdpcmRxMaximum;
@@ -75,7 +74,7 @@ bool ControlLink::receive_glom(ByteView descriptor) noexcept {
         return false;
     }
     const unsigned tail = sdpcm_remaining(header.size, limit);
-    if (tail && !bus_.fifo(Direction::Read, transport.rx + kSdpcmFirstRead, tail)) return false;
+    if (tail && !pectin_wifi_fifo(&transport, false, transport.rx + kSdpcmFirstRead, tail)) return false;
     update_credits(header);
     if (header.channel == kSdpcmGlomChannel)
         return receive_glom({transport.rx + kSdpcmHeader, static_cast<size_t>(header.size - kSdpcmHeader)});
@@ -125,22 +124,22 @@ bool ControlLink::exchange(uint32_t command, bool set, const char *name, uint8_t
                 return true;
             }
         }
-        const auto credit = static_cast<uint8_t>(credit_ - sequence_);
+        const auto credit = static_cast<uint8_t>(transport.flow.credit - transport.flow.sequence);
         if (!sent && credit && credit < 0x80u && !(signals & (1u << 4))) {
             const uint32_t size = payload_offset + name_bytes + bytes;
             const uint32_t padded = size > kSdioF2Block ? sdpcm_round_block(size) : (size + 3u) & ~3u;
             mem_zero(frame, padded);
-            pack_sdpcm_control(frame, static_cast<uint16_t>(size), sequence_);
+            pack_sdpcm_control(frame, static_cast<uint16_t>(size), transport.flow.sequence);
             pack_bcdc(frame + kSdpcmHeader, command, name_bytes + bytes, request, set);
             if (name_bytes) mem_copy(frame + payload_offset, name, name_bytes);
             if (set && bytes) mem_copy(frame + payload_offset + name_bytes, data, bytes);
             if (!set && selector.count) mem_copy(frame + payload_offset + name_bytes, selector.bytes, selector.count);
-            const bool written = bus_.fifo(Direction::Write, frame, padded);
+            const bool written = pectin_wifi_fifo(&transport, true, frame, padded);
             if (command == 268u ||
                 (name_bytes == 9 && same_bytes(reinterpret_cast<const uint8_t *>(name),
                                                reinterpret_cast<const uint8_t *>("wsec_key"), 9))) erase_secret(frame, padded);
             if (!written) return false;
-            ++sequence_;
+            ++transport.flow.sequence;
             sent = true;
         }
         if (!transport.mailbox.drain) kpi_IOSleep(1);
@@ -861,28 +860,6 @@ bool ControlLink::service() noexcept {
         transport.mailbox.drain = header.size != 0;
     }
     return true;
-}
-
-bool ControlLink::blocked(AccessCategory category) const noexcept {
-    const auto credit = static_cast<uint8_t>(credit_ - sequence_);
-    return !credit || credit >= 0x80u || transport.mailbox.global_flow || flow_stopped(priority_flow_, category);
-}
-
-ControlLink::Tx ControlLink::send_data(ByteView packet, AccessCategory category) noexcept {
-    const bool eapol_ok = (station_ == Station::Joining || station_ == Station::Associated) && eapol_frame(packet);
-    if ((station_ != Station::Connected && !eapol_ok) ||
-        packet.count < 14 || packet.count > kStationFrameMax)
-        return Tx::Failed;
-    if (blocked(category)) return Tx::Blocked;
-    uint8_t frame[sdpcm_round_block(kStationFrameHead + kStationFrameMax)];
-    const unsigned size = static_cast<unsigned>(kStationFrameHead + packet.count);
-    const unsigned padded = size > kSdioF2Block ? sdpcm_round_block(size) : (size + 3u) & ~3u;
-    pack_station_data(frame, static_cast<uint16_t>(size), sequence_, category);
-    mem_copy(frame + kStationFrameHead, packet.bytes, packet.count);
-    mem_zero(frame + size, padded - size);
-    if (!bus_.fifo(Direction::Write, frame, padded)) return Tx::Failed;
-    ++sequence_;
-    return Tx::Sent;
 }
 
 } // namespace pectin::wifi

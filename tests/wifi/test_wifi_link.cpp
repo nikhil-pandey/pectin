@@ -55,7 +55,6 @@ static_assert(sizeof(ByteView) == 16 && alignof(ByteView) == 8 &&
 static_assert(sizeof(ScanBss) == 56 && alignof(ScanBss) == 8 &&
               offsetof(ScanBss, bssid) == 0 && offsetof(ScanBss, ssid) == 24);
 static_assert(sizeof(StationBss) == 290 && alignof(StationBss) == 2 && offsetof(StationBss, bssid) == 0);
-static_assert(unsigned(sdio::Direction::Read) == 0 && unsigned(sdio::Direction::Write) == 1);
 static_assert(unsigned(ControlLink::Station::Connected) == 3 && unsigned(ControlLink::Tx::Sent) == 0 &&
               unsigned(ControlLink::Tx::Blocked) == 1 && unsigned(ControlLink::TxRing::Idle) == 0 &&
               unsigned(ControlLink::TxRing::Retry) == 2);
@@ -81,6 +80,9 @@ extern "C" void pectin_link_tx_ring(ControlLink *link, ControlLink::ServiceTxRin
 #ifndef PECTIN_RUST_WIFI
 // In the C++ profile the header packer is a constexpr function.
 extern "C" decltype(&pack_sdpcm_control) const pectin_link_header = pack_sdpcm_control;
+extern "C" decltype(&eapol_frame) const pectin_link_eapol = eapol_frame;
+extern "C" decltype(&flow_stopped) const pectin_link_priority = flow_stopped;
+extern "C" decltype(&pack_station_data) const pectin_link_data = pack_station_data;
 #endif
 
 } // namespace pectin::wifi

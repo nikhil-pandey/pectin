@@ -7,7 +7,7 @@
 
 #[cfg(target_os = "none")]
 use crate::backplane::{Backplane, Card};
-use crate::link::Mailbox;
+use crate::link::{Flow, MAX_FRAME, Mailbox, Port, Tx};
 #[cfg(target_os = "none")]
 use crate::sdio_ffi::Radio;
 #[cfg(native_wifi_link)]
@@ -28,13 +28,18 @@ pub(crate) struct Transport {
     rx: *mut MaybeUninit<u8>,
     glom: *mut MaybeUninit<u8>,
     mailbox: Mailbox,
+    flow: Flow,
 }
 
 const _: () = {
-    assert!(size_of::<Transport>() == 48 && align_of::<Transport>() == 8);
+    assert!(size_of::<Transport>() == 56 && align_of::<Transport>() == 8);
     assert!(offset_of!(Transport, host) == 0 && offset_of!(Transport, card) == 8);
     assert!(offset_of!(Transport, tx) == 16 && offset_of!(Transport, rx) == 24);
     assert!(offset_of!(Transport, glom) == 32 && offset_of!(Transport, mailbox) == 40);
+    assert!(offset_of!(Transport, flow) == 48);
+    assert!(size_of::<Flow>() == 3 && align_of::<Flow>() == 1);
+    assert!(offset_of!(Flow, sequence) == 0 && offset_of!(Flow, credit) == 1);
+    assert!(offset_of!(Flow, priority) == 2);
     assert!(size_of::<Mailbox>() == 8 && align_of::<Mailbox>() == 4);
     assert!(offset_of!(Mailbox, core) == 0 && offset_of!(Mailbox, global_flow) == 4);
     assert!(offset_of!(Mailbox, drain) == 5 && offset_of!(Mailbox, halted) == 6);
@@ -47,6 +52,12 @@ impl crate::link::Port for Backplane<'_> {
     }
     fn write(&mut self, address: u32, value: u32) -> Option<()> {
         self.write32(address, value)
+    }
+    fn read_frame(&mut self, bytes: &mut [MaybeUninit<u8>]) -> bool {
+        self.fifo(crate::sdio_host::Payload::Read(bytes)).is_some()
+    }
+    fn write_frame(&mut self, bytes: &[u8]) -> bool {
+        self.fifo(crate::sdio_host::Payload::Write(bytes)).is_some()
     }
     fn now_us(&self) -> u64 {
         crate::sdio_host::Bus::now(&self.host.bus)
@@ -118,6 +129,32 @@ impl Transport {
         (&mut self.mailbox, crate::link_host::radio::Bus)
     }
 
+    pub(crate) fn blocked(&self, category: u8) -> bool {
+        self.flow.blocked(self.mailbox.global_flow, category)
+    }
+
+    pub(crate) fn send(&mut self, station: u8, packet: &[u8], category: u8) -> Tx {
+        let mut frame = [MaybeUninit::uninit(); MAX_FRAME];
+        let count = match self.flow.packet(
+            self.mailbox.global_flow,
+            station,
+            packet,
+            category,
+            &mut frame,
+        ) {
+            Ok(count) => count,
+            Err(result) => return result,
+        };
+        // SAFETY: A successful pack initialized the header, packet and
+        // explicit transfer padding. The stack frame outlives the FIFO call.
+        let bytes = unsafe { core::slice::from_raw_parts(frame.as_ptr().cast(), count) };
+        if !self.split().1.write_frame(bytes) {
+            return Tx::Failed;
+        }
+        self.flow.sequence = self.flow.sequence.wrapping_add(1);
+        Tx::Sent
+    }
+
     /// # Safety
     /// Start once on the radio worker after the host and card have been
     /// initialized. Keep both objects live and stationary until shutdown.
@@ -171,4 +208,56 @@ unsafe extern "C" fn pectin_wifi_link_close(transport: &mut Transport) {
     drop_buffer(transport.rx, RX);
     drop_buffer(transport.tx, TX);
     drop_buffer(transport.glom, GLOM);
+}
+
+// SAFETY: The station worker lends its initialized link and a disjoint
+// packet for a synchronous send. Neither the command nor scan loop holds
+// any Rust borrow of the transport across the station's transmit callback.
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wifi_link_send(
+    transport: &mut Transport,
+    station: u8,
+    packet: crate::station_ffi::ByteView,
+    category: u8,
+) -> Tx {
+    // SAFETY: The worker owns the initialized packet throughout submission.
+    let Some(bytes) = (unsafe { packet.as_slice() }) else {
+        return Tx::Failed;
+    };
+    transport.send(station, bytes, category)
+}
+
+// SAFETY: Only the native station worker reads this link while selecting
+// the next queued packet. The C++ caller supplies the access category by value.
+#[cfg(target_os = "none")]
+#[unsafe(no_mangle)]
+extern "C" fn pectin_wifi_link_blocked(transport: &Transport, category: u8) -> bool {
+    transport.blocked(category)
+}
+
+// SAFETY: C++ lends the transport and a disjoint buffer for one synchronous
+// FIFO access. Writes include initialized padding. Reads may begin uninitialized.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_wifi_fifo(
+    transport: &mut Transport,
+    write: bool,
+    data: *mut u8,
+    size: u32,
+) -> bool {
+    let (_, mut bus) = transport.split();
+    if size == 0 {
+        return bus.read_frame(&mut []);
+    }
+    if data.is_null() {
+        return false;
+    }
+    if write {
+        // SAFETY: The caller packed and padded all size bytes.
+        bus.write_frame(unsafe { core::slice::from_raw_parts(data, size as usize) })
+    } else {
+        // SAFETY: The caller reserved the full receive span. On failure
+        // only the bytes actually read may have been initialized.
+        bus.read_frame(unsafe { core::slice::from_raw_parts_mut(data.cast(), size as usize) })
+    }
 }

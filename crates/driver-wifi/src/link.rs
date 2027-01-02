@@ -4,6 +4,8 @@
 pub(crate) trait Port {
     fn read(&mut self, address: u32) -> Option<u32>;
     fn write(&mut self, address: u32, value: u32) -> Option<()>;
+    fn read_frame(&mut self, bytes: &mut [MaybeUninit<u8>]) -> bool;
+    fn write_frame(&mut self, bytes: &[u8]) -> bool;
     fn now_us(&self) -> u64;
     fn sleep_ms(&mut self, ms: u32);
     fn halted(&self, mailbox: u32);
@@ -62,5 +64,75 @@ impl Mailbox {
                 return false;
             }
         }
+    }
+}
+
+// The comparison profile still uses its own constexpr frame and priority
+// helpers. Production and the hosted Rust profile share station.rs directly.
+#[cfg(native_wifi_cpp)]
+use crate::link_host::native as profile;
+#[cfg(not(native_wifi_cpp))]
+use crate::station as profile;
+use core::mem::MaybeUninit;
+
+#[repr(C)]
+pub(crate) struct Flow {
+    pub sequence: u8,
+    pub credit: u8,
+    pub priority: u8,
+}
+
+#[derive(Clone, Copy)]
+#[repr(u8)]
+pub(crate) enum Tx {
+    Sent,
+    Blocked,
+    Failed,
+}
+
+pub(crate) const MAX_FRAME: usize = 1536;
+
+impl Flow {
+    pub fn blocked(&self, global: bool, category: u8) -> bool {
+        let credit = self.credit.wrapping_sub(self.sequence);
+        credit == 0 || credit >= 0x80 || global || profile::flow_stopped(self.priority, category)
+    }
+
+    /// Prepare the exact padded transfer. The caller advances the sequence
+    /// only after a successful FIFO write.
+    pub fn packet(
+        &self,
+        global: bool,
+        station: u8,
+        packet: &[u8],
+        category: u8,
+        frame: &mut [MaybeUninit<u8>; MAX_FRAME],
+    ) -> Result<usize, Tx> {
+        let authentication = matches!(station, 1 | 2) && profile::eapol_frame(packet);
+        if (station != 3 && !authentication) || !(14..=1514).contains(&packet.len()) {
+            return Err(Tx::Failed);
+        }
+        if self.blocked(global, category) {
+            return Err(Tx::Blocked);
+        }
+        let size = 16 + packet.len();
+        let padded = if size > 512 {
+            (size + 511) & !511
+        } else {
+            (size + 3) & !3
+        };
+        let mut header = [0; 16];
+        profile::pack_station_data(&mut header, size as u16, self.sequence, category);
+        let (head, rest) = frame.split_at_mut(16);
+        crate::station::copy_field(head, &header);
+        let Some((data, tail)) = rest.split_at_mut_checked(packet.len()) else {
+            return Err(Tx::Failed);
+        };
+        crate::station::copy_field(data, packet);
+        let Some(padding) = tail.get_mut(..padded - size) else {
+            return Err(Tx::Failed);
+        };
+        crate::station::copy_field(padding, &[0; 512]);
+        Ok(padded)
     }
 }

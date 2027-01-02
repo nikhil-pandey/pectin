@@ -14,7 +14,6 @@ namespace pectin {
 
 extern "C" {
 uint64_t now_usec() noexcept;
-void udelay(unsigned us) noexcept;
 void kpi_IOSleep(unsigned ms) noexcept;
 void kpi_clock_get_uptime(uint64_t *now) noexcept;
 void kpi_nanoseconds_to_absolutetime(uint64_t ns, uint64_t *absolute) noexcept;

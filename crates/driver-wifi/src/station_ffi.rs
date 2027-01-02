@@ -553,22 +553,3 @@ pub unsafe extern "C" fn pectin_wifi_pack_ccmp_key(
 ) {
     station::pack_ccmp_key(out, bssid, index, key, rsc);
 }
-
-// SAFETY: Flow control and access category are passed as ordinary bytes.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_flow_stopped(flow: u8, category: u8) -> bool {
-    station::flow_stopped(flow, category)
-}
-
-/// # Safety
-/// Lend the first 16 bytes of the transmit buffer exclusively for this call.
-// SAFETY: The worker reserves a complete SDPCM and BDC header before the data.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_pack_station_data(
-    frame: &mut MaybeUninit<[u8; 16]>,
-    size: u16,
-    sequence: u8,
-    category: u8,
-) {
-    station::pack_station_data(frame.write([0; 16]), size, sequence, category)
-}

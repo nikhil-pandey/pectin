@@ -15,15 +15,20 @@ struct LinkMailbox {
     bool global_flow{}, drain{}, halted{};
 };
 
+struct LinkFlow {
+    uint8_t sequence{}, credit = 4, priority{};
+};
+
 struct LinkTransport {
     sdio::HostStorage *host;
     CardStorage *card;
     uint8_t *tx{}, *rx{}, *glom{};
     LinkMailbox mailbox{};
+    LinkFlow flow{};
 };
 
 static_assert(kControlRxMaximum == 2112 && kControlFrameMax == 2560 && kSdpcmGlomMaximum == 32768);
-static_assert(sizeof(LinkTransport) == 48 && alignof(LinkTransport) == 8);
+static_assert(sizeof(LinkTransport) == 56 && alignof(LinkTransport) == 8);
 static_assert(offsetof(LinkTransport, host) == 0 && offsetof(LinkTransport, card) == 8);
 static_assert(offsetof(LinkTransport, tx) == 16 && offsetof(LinkTransport, rx) == 24);
 static_assert(offsetof(LinkTransport, glom) == 32 && offsetof(LinkTransport, mailbox) == 40);
@@ -31,6 +36,12 @@ static_assert(sizeof(LinkMailbox) == 8 && alignof(LinkMailbox) == 4);
 static_assert(offsetof(LinkMailbox, core) == 0 && offsetof(LinkMailbox, global_flow) == 4);
 static_assert(offsetof(LinkMailbox, drain) == 5 && offsetof(LinkMailbox, halted) == 6);
 
+static_assert(offsetof(LinkTransport, flow) == 48 && sizeof(LinkFlow) == 3 && alignof(LinkFlow) == 1);
+static_assert(offsetof(LinkFlow, sequence) == 0 && offsetof(LinkFlow, credit) == 1 && offsetof(LinkFlow, priority) == 2);
+static_assert(kStationFrameMax == 1514 && kStationFrameHead == 16 && kSdioF2Block == 512);
+static_assert(sdpcm_round_block(kStationFrameHead + kStationFrameMax) == 1536);
+
+extern "C" bool pectin_wifi_fifo(LinkTransport *, bool write, uint8_t *, uint32_t) noexcept;
 extern "C" bool pectin_wifi_link_ready(LinkTransport *, uint32_t core) noexcept;
 extern "C" bool pectin_wifi_link_poll(LinkTransport *, uint32_t *signals) noexcept;
 extern "C" void pectin_wifi_link_close(LinkTransport *) noexcept;
@@ -109,9 +120,6 @@ public:
     bool disconnect() noexcept;
     bool service() noexcept;
     bool has_rx_pending() const noexcept { return transport.mailbox.drain; }
-    Tx send_data(ByteView packet, AccessCategory category = AccessCategory::BestEffort) noexcept;
-    // The firmware takes no frame of this category for now.
-    bool blocked(AccessCategory category) const noexcept;
     Station station() const noexcept { return station_; }
     bool iovar(uint32_t command, const char *name, uint8_t *data, uint32_t bytes, bool allow_short = false) noexcept {
         return exchange(command, command == kSetIovar, name, data, bytes, allow_short);
@@ -163,10 +171,7 @@ private:
     ScanReport scan_report_ = nullptr;
     void *scan_context_ = nullptr;
     uint16_t scan_id_ = 0x1233;
-    uint8_t priority_flow_ = 0;
     uint32_t firmware_status_ = 0;
-    uint8_t sequence_ = 0;
-    uint8_t credit_ = 4;
     uint16_t request_ = 0;
     bool scan_pending_ = false;
     uint32_t scan_status_ = 0;
@@ -176,5 +181,13 @@ private:
     uint16_t strongest_chanspec_ = 0;
 
 };
+
+static_assert(unsigned(ControlLink::Station::Joining) == 1 && unsigned(ControlLink::Station::Associated) == 2 &&
+              unsigned(ControlLink::Station::Connected) == 3 && sizeof(ControlLink::Station) == 1);
+static_assert(unsigned(ControlLink::Tx::Sent) == 0 && unsigned(ControlLink::Tx::Blocked) == 1 &&
+              unsigned(ControlLink::Tx::Failed) == 2 && sizeof(ControlLink::Tx) == 1);
+extern "C" ControlLink::Tx pectin_wifi_link_send(LinkTransport *, ControlLink::Station, ByteView,
+                                                 AccessCategory = AccessCategory::BestEffort) noexcept;
+extern "C" bool pectin_wifi_link_blocked(const LinkTransport *, AccessCategory) noexcept;
 
 } // namespace pectin::wifi

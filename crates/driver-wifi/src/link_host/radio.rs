@@ -61,10 +61,6 @@ extern "C" fn now_usec() -> u64 {
     now()
 }
 #[unsafe(no_mangle)]
-extern "C" fn udelay(us: u32) {
-    advance(us.into());
-}
-#[unsafe(no_mangle)]
 extern "C" fn kpi_IOSleep(ms: u32) {
     advance(ms.wrapping_mul(1000).into());
 }
@@ -116,6 +112,28 @@ impl crate::link::Port for Bus {
         with(|radio| (time < radio.deadline).then_some(()))
     }
 
+    fn read_frame(&mut self, bytes: &mut [MaybeUninit<u8>]) -> bool {
+        let time = advance(50);
+        with(|radio| {
+            if time >= radio.deadline {
+                return false;
+            }
+            bytes.fill(MaybeUninit::new(0));
+            // SAFETY: The full FIFO request including padding was just zeroed.
+            radio.read(time, unsafe { bytes.assume_init_mut() });
+            true
+        })
+    }
+    fn write_frame(&mut self, bytes: &[u8]) -> bool {
+        let time = advance(50);
+        with(|radio| {
+            if time >= radio.deadline {
+                return false;
+            }
+            radio.command(time, bytes);
+            true
+        })
+    }
     fn now_us(&self) -> u64 {
         now()
     }
@@ -124,29 +142,4 @@ impl crate::link::Port for Bus {
     }
     fn halted(&self, _: u32) {}
     fn ready(&self, _: u32, _: u32) {}
-}
-
-#[unsafe(export_name = "_ZN6pectin4wifi9Backplane4fifoENS_4sdio9DirectionEPhj")]
-unsafe extern "C" fn fifo(_: *mut c_void, direction: u8, data: *mut u8, size: u32) -> bool {
-    let time = advance(50);
-    with(|radio| {
-        if time >= radio.deadline {
-            return false;
-        }
-        let size = size as usize;
-        if direction == 1 {
-            // SAFETY: ControlLink initializes the command or data frame and
-            // all transfer padding before handing it to the synchronous FIFO.
-            radio.command(time, unsafe { core::slice::from_raw_parts(data, size) });
-        } else {
-            // SAFETY: The live receive allocation covers the full request.
-            // Initialize even the padding before creating a Rust byte slice.
-            let bytes = unsafe {
-                data.write_bytes(0, size);
-                core::slice::from_raw_parts_mut(data, size)
-            };
-            radio.read(time, bytes);
-        }
-        true
-    })
 }
