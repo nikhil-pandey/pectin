@@ -42,8 +42,9 @@ callback timing and ownership. Its [Rust framework mock](src/software_test/frame
 The resolver compares all nine function addresses and three global addresses from `dlsym` with the test
 executable's exports. The test table and packed callback records hold Rust function pointers. Production
 retains the native framework ABI. The mock checks factory state on a separate thread and covers inline,
-deferred and background delivery. The [layout check](test_support/layout.rs) uses the SDK
-on macOS and provides each host's pthread mutex initializer for byte comparison with the Rust resolver.
+deferred and background delivery. [Rust assertions](src/software.rs) cover status values and timing records
+on every host. The [layout check](test_support/layout.rs) compares the constants and records with the macOS
+SDK and provides each host's pthread mutex initializer for byte comparison with the Rust resolver.
 
 The ARM64 [SAND workload](src/sand_test.rs) runs two passes of 4,000 random pictures. It reads each 8-bit
 or packed 10-bit sample independently, checks untouched stride padding and places the last byte of each

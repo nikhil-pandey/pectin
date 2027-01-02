@@ -7,7 +7,9 @@
 
 use super::{CFRelease, Kept, Sample, free, malloc};
 use crate::framework::{framework, symbol};
-use crate::software::{Deadline, MALFUNCTION, Time, Timing, decode_flags};
+use crate::software::{
+    BLOCK_SOURCE_VERSION, Deadline, MALFUNCTION, SHOULD_PROPAGATE, Time, Timing, decode_flags,
+};
 use crate::threads::{
     Condition, Mutex, pthread_cond_broadcast, pthread_cond_destroy, pthread_cond_init,
     pthread_mutex_destroy, pthread_mutex_init, pthread_mutex_lock, pthread_mutex_unlock,
@@ -408,7 +410,7 @@ pub(crate) unsafe fn give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bo
         ((*s).vt, Timing::new((*k).number), (*k).size)
     };
     let owner = BlockSource {
-        version: 0,
+        version: BLOCK_SOURCE_VERSION,
         allocate: None,
         free: unkeep,
         context: k.cast(),
@@ -451,7 +453,7 @@ pub(crate) unsafe fn give(s: *mut Session, k: *mut Kept, hidden: bool, reset: bo
     // complete inline before returning. The worker still holds its own sample.
     unsafe {
         if status == 0 && reset {
-            (vt.CMSetAttachment)(sample, *vt.reset, kCFBooleanTrue, 1);
+            (vt.CMSetAttachment)(sample, *vt.reset, kCFBooleanTrue, SHOULD_PROPAGATE);
         }
         Sample::retain(k).into_raw();
         if status == 0 {

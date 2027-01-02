@@ -117,26 +117,30 @@ fn kernel() {
     );
 }
 
-fn software() {
-    for header in [
-        "VideoToolbox/VideoToolbox.h",
-        "pthread.h",
-        "sys/time.h",
-        "time.h",
-    ] {
-        println!("#include <{header}>");
-    }
+fn videotoolbox() {
+    println!("#include <VideoToolbox/VideoToolbox.h>");
     for (name, expected) in [
-        ("kVTDecodeFrame_EnableAsynchronousDecompression", 1),
-        ("kVTDecodeFrame_DoNotOutputFrame", 2),
+        (
+            "kVTDecodeFrame_EnableAsynchronousDecompression",
+            software::ASYNCHRONOUS as i32,
+        ),
+        (
+            "kVTDecodeFrame_DoNotOutputFrame",
+            software::DO_NOT_OUTPUT as i32,
+        ),
         ("kVTVideoDecoderMalfunctionErr", software::MALFUNCTION),
-        ("kCMTimeFlags_Valid", 1),
-        ("kCMAttachmentMode_ShouldPropagate", 1),
-        ("kCMBlockBufferCustomBlockSourceVersion", 0),
+        ("kCMTimeFlags_Valid", software::VALID as i32),
+        (
+            "kCMAttachmentMode_ShouldPropagate",
+            software::SHOULD_PROPAGATE as i32,
+        ),
+        (
+            "kCMBlockBufferCustomBlockSourceVersion",
+            software::BLOCK_SOURCE_VERSION as i32,
+        ),
         ("sizeof(CMItemCount)", 8),
         ("sizeof(VTDecodeInfoFlags)", 4),
         ("sizeof(OSStatus)", 4),
-        ("sizeof(pthread_t)", 8),
     ] {
         check(name, expected);
     }
@@ -181,7 +185,17 @@ fn software() {
             ("refCon", 20),
         ],
     );
+}
 
+fn software() {
+    for header in ["pthread.h", "sys/time.h", "time.h"] {
+        println!("#include <{header}>");
+    }
+    println!("#ifdef __APPLE__");
+    videotoolbox();
+    println!("#endif");
+
+    check("sizeof(pthread_t)", 8);
     for (name, bytes) in [
         ("pthread_mutex_t", 64),
         ("pthread_cond_t", 48),

@@ -3,10 +3,12 @@
 
 // VTErrors.h and CMTime.h. Replay numbers provide unique presentation times even
 // when pictures arrive without timestamps from the outer decompression session.
-const ASYNCHRONOUS: u32 = 1;
-const DO_NOT_OUTPUT: u32 = 2;
+pub(crate) const ASYNCHRONOUS: u32 = 1;
+pub(crate) const DO_NOT_OUTPUT: u32 = 2;
 pub(crate) const MALFUNCTION: i32 = -12911;
-const VALID: u32 = 1;
+pub(crate) const VALID: u32 = 1;
+pub(crate) const SHOULD_PROPAGATE: u32 = 1;
+pub(crate) const BLOCK_SOURCE_VERSION: u32 = 0;
 
 #[derive(Default)]
 #[repr(C, packed(4))]
@@ -63,6 +65,11 @@ impl Deadline {
 // Match the CoreMedia assertions in test_support/layout.rs.
 const _: () = {
     use core::mem::{align_of, offset_of, size_of};
+    // The Linux fixture checks the same values and LP64 layouts as the
+    // macOS SDK assertions without redeclaring VideoToolbox in C.
+    assert!(ASYNCHRONOUS == 1 && DO_NOT_OUTPUT == 2 && MALFUNCTION == -12911);
+    assert!(VALID == 1 && SHOULD_PROPAGATE == 1 && BLOCK_SOURCE_VERSION == 0);
+    assert!(size_of::<isize>() == 8 && size_of::<u32>() == 4 && size_of::<i32>() == 4);
     assert!(size_of::<Time>() == 24 && align_of::<Time>() == 4);
     assert!(offset_of!(Time, value) == 0 && offset_of!(Time, scale) == 8);
     assert!(offset_of!(Time, flags) == 12 && offset_of!(Time, epoch) == 16);
