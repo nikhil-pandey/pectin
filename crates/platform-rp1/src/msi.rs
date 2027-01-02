@@ -1,6 +1,9 @@
 //! PCIe MSI windows and RP1 MSI-X setup from rp1_msi.{hpp,cpp} at fa7c578.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use pectin_kernel_io_pages::IoPages;
 
 use crate::endpoint::{Access, TABLE_OFFSET};

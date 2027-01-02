@@ -6,59 +6,6 @@
 using namespace pectin;
 using namespace pectin::platform;
 
-#ifdef PECTIN_RUST_RP1
-#define CHECK_PCIE(...) assert(__VA_ARGS__)
-#else
-#define CHECK_PCIE(...) static_assert(__VA_ARGS__)
-#endif
-
-struct Writes {
-    struct Entry { uint32_t offset, value; };
-    Entry items[18]{};
-    unsigned used{};
-    uint32_t command, control;
-
-    uint32_t rd32(uint32_t offset) const {
-        assert(offset == 4 || offset == 0x4008);
-        return offset == 4 ? command : control;
-    }
-    void wr32(uint32_t offset, uint32_t value) {
-        assert(used < 18);
-        items[used++] = {offset, value};
-    }
-};
-
-static void verify_windows() {
-    // Captured register sequence for BAR2 and the three extended windows.
-    constexpr Writes::Entry expected[] = {
-        {0x4034,16}, {0x4038,0}, {0x40b4,1},
-        {0x40d4,21}, {0x40d8,16}, {0x4110,0}, {0x410c,1},
-        {0x40dc,17}, {0x40e0,1}, {0x4118,1}, {0x4114,1},
-        {0x40e4,0xc000000f}, {0x40e8,0}, {0x4120,0}, {0x411c,0xc0000001}
-    };
-    for (unsigned command = 0; command < 8; ++command) {
-        for (unsigned aperture = 0; aperture < 32; ++aperture) {
-            Writes io{};
-            io.command = command | 0x400;
-            io.control = (aperture << 27) | 0xa051;
-            pcie::inbound(io);
-            unsigned pos = 0;
-            if ((command & 6) != 6) {
-                assert(io.items[pos].offset == 4 && io.items[pos].value == (io.command | 6));
-                ++pos;
-            }
-            const auto size = aperture < 19 ? 19 : aperture;
-            assert(io.items[pos].offset == 0x4008 && io.items[pos].value == ((size << 27) | 0xb051));
-            ++pos;
-            for (auto e : expected) {
-                assert(io.items[pos].offset == e.offset && io.items[pos].value == e.value);
-                ++pos;
-            }
-            assert(pos == io.used);
-        }
-    }
-}
-
 namespace pectin {
 struct IOBufferMemoryDescriptor {};
 struct IOLock {};
@@ -130,17 +77,16 @@ static void verify_buffers() {
 int main() {
     static_assert(!is_bcm2712_d0(0xd04170) && is_bcm2712_d0(0xd04171));
     static_assert(is_bcm2712_d0(0x180) && is_bcm2712_d0(0x1a0));
-    CHECK_PCIE(phys_to_bcm2712_dma(0) == 1ULL << 36);
-    CHECK_PCIE(phys_to_rp1_dma(0xfffffffff) == 0x1fffffffff);
+    assert(phys_to_bcm2712_dma(0) == 1ULL << 36);
+    assert(phys_to_rp1_dma(0xfffffffff) == 0x1fffffffff);
     {
         // max-link-speed is one big-endian cell. Out-of-range values keep Gen 2.
         constexpr uint8_t gen[][4] = {{0, 0, 0, 1}, {0, 0, 0, 3}, {0, 0, 0, 0}, {0, 0, 0, 4}, {1, 0, 0, 3}};
-        CHECK_PCIE(pcie::link_speed_limit(gen[0], 4) == 1 && pcie::link_speed_limit(gen[1], 4) == 3);
-        CHECK_PCIE(pcie::link_speed_limit(gen[2], 4) == 2 && pcie::link_speed_limit(gen[3], 4) == 2);
-        CHECK_PCIE(pcie::link_speed_limit(gen[4], 4) == 2 && pcie::link_speed_limit(gen[1], 8) == 2);
-        CHECK_PCIE(pcie::link_speed_limit(nullptr, 0) == 2);
+        assert(pcie::link_speed_limit(gen[0], 4) == 1 && pcie::link_speed_limit(gen[1], 4) == 3);
+        assert(pcie::link_speed_limit(gen[2], 4) == 2 && pcie::link_speed_limit(gen[3], 4) == 2);
+        assert(pcie::link_speed_limit(gen[4], 4) == 2 && pcie::link_speed_limit(gen[1], 8) == 2);
+        assert(pcie::link_speed_limit(nullptr, 0) == 2);
     }
-    verify_windows();
     verify_buffers();
     IOLock lock;
     { ScopedIoLock guard(&lock); ScopedIoLock empty(nullptr); assert(locks == 1); }
@@ -153,5 +99,5 @@ int main() {
     assert(wait_us_until(0, 0, []{ return true; }));
     assert(!wait_us_until(20, 5, []{ return false; }) && ticks == 20);
     assert(wait_us_until(10, 5, []{ return ticks == 30; }));
-    puts("PASS BCM2712 register traces, DMA lifetime, locks, overflow and timeouts");
+    puts("PASS BCM2712 link speed, DMA lifetime, locks, overflow and timeouts");
 }

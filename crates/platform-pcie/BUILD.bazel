@@ -1,5 +1,5 @@
 load("@rules_rs//rs:rust_library.bzl", "rust_library")
-load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rustfmt_test")
+load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
 rust_library(
     name = "platform-pcie",
@@ -13,12 +13,30 @@ rust_library(
     ],
 )
 
+rust_test(
+    name = "unit",
+    size = "small",
+    srcs = [
+        "src/lib.rs",
+        "src/tests.rs",
+    ],
+    crate_root = "src/lib.rs",
+    edition = "2024",
+    visibility = ["//crates/platform-rp1:__pkg__"],
+)
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":platform-pcie"],
+    targets = [
+        ":platform-pcie",
+        ":unit",
+    ],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":platform-pcie"],
+    targets = [
+        ":platform-pcie",
+        ":unit",
+    ],
 )

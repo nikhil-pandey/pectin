@@ -8,7 +8,7 @@ bazelisk --ignore_all_rc_files test --lockfile_mode=error --repo_env=ASPECT_TOOL
     --test_output=all --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \
     //crates/driver-gpio:unit //crates/driver-i2c:unit //crates/driver-serial:unit //crates/driver-spi:unit \
-    //tests/drivers:header_pins //tests/drivers:rp1_cpp //tests/drivers:rp1_rust
+    //tests/drivers:header_pins //crates/platform-rp1:unit
 bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
     --symlink_prefix=build/tests/header-bazel- --cxxopt=-Wall --cxxopt=-Wextra --cxxopt=-Werror \
     --cxxopt=-O1 --cxxopt=-g --cxxopt=-fno-omit-frame-pointer --features=asan --features=ubsan \

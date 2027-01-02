@@ -3,7 +3,7 @@
 # Raspberry Pi 5 bcm2712-rpi-5-b.dtb plus the /chosen bootargs and /chosen/bootloader nodes the
 # Pi firmware adds at boot (documented properties), compiled with dtc.
 #   sh tests/drivers/run_bootdev_tests.sh <kext build dir> <bcm2712-rpi-5-b.dtb>
-#   sh tests/drivers/run_bootdev_tests.sh --binary <bootdev_host_cpp or bootdev_host_rust> <bcm2712-rpi-5-b.dtb>
+#   sh tests/drivers/run_bootdev_tests.sh --binary <bootdev_host_rust> <bcm2712-rpi-5-b.dtb>
 # Needs Apple clang++ (host), Bazelisk and dtc. Firmware stays local.
 set -u
 H=$(cd "$(dirname "$0")" && pwd)
@@ -27,10 +27,7 @@ if test "${1:-}" != --binary; then
         sh "$H/run_bootdev_tests.sh" --binary "$W/bdtest" "$DTB"
     }
     crates="$W/bazel-bin/crates"
-    # Both disk selection implementations use the Rust HEVC and ACT LED probes.
-    run_bootdev -DPECTIN_CPP_REFERENCE "$crates/driver-hevc/libpectin_driver_hevc.a" \
-        "$crates/driver-power/libpectin_driver_power.a"
-    run_bootdev -DPECTIN_RUST_BOARD -DPECTIN_RUST_RP1 -DPECTIN_RUST_WIFI -I "$root/crates/driver-wifi/native" \
+    run_bootdev -DPECTIN_RUST_WIFI -I "$root/crates/driver-wifi/native" \
         "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
         "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_driver_sdhci.a" \
         "$crates/driver-sensors/libpectin_driver_sensors.a" \

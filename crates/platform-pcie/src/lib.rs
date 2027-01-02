@@ -2,6 +2,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 pub trait Registers {
     fn read(&self, offset: u32) -> u32;
     fn write(&self, offset: u32, value: u32);

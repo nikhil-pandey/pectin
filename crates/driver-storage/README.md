@@ -12,6 +12,11 @@ methods, return codes and output pointers. The [request fixture](../../tests/dri
 walks whole, split and clipped descriptors through their own `getPhysicalSegment` slots, including the
 `kIOMemoryMapperNone` requirement on wrapped descriptors.
 
+The [startup cases](src/firmware/tests.rs) exercise firmware parsing, partition selection and header targets.
+The [local startup suite](../../tests/drivers/run_bootdev_tests.sh) supplies real firmware and invokes the
+[SDHCI inspector](../driver-sdhci/src/ffi/inspect.rs) through the native disk probe. The original C++ startup
+parser and partition comparison are available at `1d1bf1e6`.
+
 ## Inspecting SD startup media
 
 [Card inspection](../driver-block/src/gpt/card.rs) owns partition classification and the optional GPT header repair.

@@ -2,11 +2,7 @@
 
 #include "boot_device.hpp"
 #include "hdmi_dma_route.hpp"
-#ifdef PECTIN_CPP_REFERENCE
-#include "partition_map.hpp"
-#else
 #include "../../crates/driver-storage/native/boot.hpp"
-#endif
 #include "../../crates/driver-hevc/native/identity.hpp"
 #include "cooling.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
@@ -25,15 +21,6 @@ namespace {
 
 inline constexpr uint32_t kFdtMaxSize = 0x100000u; /* Stage-1 records nothing larger */
 inline constexpr uint32_t kFdtHeaderSize = 40u;
-#ifdef PECTIN_CPP_REFERENCE
-inline constexpr uint32_t kFdtMagic = 0xd00dfeedu;
-inline constexpr uint32_t kFdtBeginNode = 1u;
-inline constexpr uint32_t kFdtEndNode = 2u;
-inline constexpr uint32_t kFdtProp = 3u;
-inline constexpr uint32_t kFdtNop = 4u;
-inline constexpr uint32_t kFdtEnd = 9u;
-inline constexpr uint32_t kMaxDepth = 16u;
-#endif
 
 /* Raspberry Pi BOOT_ORDER / /chosen/bootloader boot-mode codes. */
 inline constexpr uint32_t kBootModeSd = 1u;
@@ -42,45 +29,6 @@ inline constexpr uint32_t kBootModeRpiboot = 3u;
 inline constexpr uint32_t kBootModeUsbMsd = 4u;
 inline constexpr uint32_t kBootModeNvme = 6u;
 inline constexpr uint32_t kBootModeHttp = 7u;
-
-#ifdef PECTIN_CPP_REFERENCE
-/* GPT stores the first three GUID fields little-endian. */
-inline constexpr uint8_t kGptByteOrder[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
-inline constexpr char kPartUuidToken[] = "root=PARTUUID=";
-
-enum NodeKind : uint8_t { kOther = 0, kRoot, kChosen, kBootloader, kBootloaderUsb, kPower, kSoc, kHdmi0, kHdmi1, kAxi, kDma40, kEth,
-    kPcie2, kRp1, kI2C1, kSpi0, kTarget };
-
-struct HdmiAudioNode {
-    char compatible[20];
-    uint32_t dma_parent;
-    uint32_t dma_request;
-};
-
-struct Firmware {
-    bool have_boot_mode;
-    bool have_partition;
-    bool have_rsts, have_power_reset;
-    uint32_t rsts, power_reset;   /* PM_RSTS at boot, and why the power chip last reset */
-    bool have_usb;
-    uint32_t boot_mode;
-    uint32_t partition;
-    uint32_t usb_version;
-    uint32_t usb_port;
-    uint32_t usb_route;
-    uint32_t usb_lun;
-    bool recorded;          /* cmdline.txt named the startup partition */
-    bool record_malformed;  /* a root=PARTUUID= token was present but not a GPT GUID */
-    uint8_t canonical[16];  /* RFC 4122 byte order (uuid_parse) */
-    uint8_t gpt[16];        /* GPT on-disk byte order */
-    char text[37];          /* upper-case, as IOGUIDPartitionScheme publishes "UUID" */
-    HdmiAudioNode hdmi[2];
-    uint32_t dma40_phandle, dma40_cells, dma40_channel_mask;
-    bool dma40_compatible;
-    bool have_eth_mac;
-    uint8_t eth_mac[6];
-};
-#endif
 
 struct State : Firmware {
     bool fdt_ok;
@@ -94,28 +42,11 @@ struct State : Firmware {
 };
 State g{};
 
-#ifdef PECTIN_CPP_REFERENCE
-inline uint32_t be32(const uint8_t *p) noexcept {
-    return (static_cast<uint32_t>(p[0]) << 24) | (static_cast<uint32_t>(p[1]) << 16) |
-           (static_cast<uint32_t>(p[2]) << 8) | static_cast<uint32_t>(p[3]);
-}
-#endif
-
 inline uint64_t le64(const uint8_t *p) noexcept {
     uint64_t v = 0;
     for (uint32_t i = 0; i < 8u; ++i) v |= static_cast<uint64_t>(p[i]) << (8u * i);
     return v;
 }
-
-#ifdef PECTIN_CPP_REFERENCE
-bool str_eq(const char *a, const char *b) noexcept {
-    while (*a && *a == *b) {
-        ++a;
-        ++b;
-    }
-    return *a == *b;
-}
-#endif
 
 bool bytes_eq(const uint8_t *a, const uint8_t *b, size_t n) noexcept {
     for (size_t i = 0; i < n; ++i) {
@@ -132,18 +63,7 @@ void copy_str(char *dst, size_t dst_len, const char *src) noexcept {
 }
 
 void format_uuid(const uint8_t (&c)[16], char (&out)[37]) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    static constexpr char kHex[] = "0123456789ABCDEF";
-    size_t o = 0;
-    for (uint32_t i = 0; i < 16u; ++i) {
-        if (i == 4u || i == 6u || i == 8u || i == 10u) out[o++] = '-';
-        out[o++] = kHex[c[i] >> 4];
-        out[o++] = kHex[c[i] & 0xFu];
-    }
-    out[o] = '\0';
-#else
     pectin_storage_format_uuid(c, out);
-#endif
 }
 
 const char *boot_mode_name(uint32_t mode) noexcept {
@@ -158,228 +78,12 @@ const char *boot_mode_name(uint32_t mode) noexcept {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-/* cmdline.txt reaches /chosen "bootargs" (the firmware may prepend its own arguments). Like
- * Linux, the last root= token wins. */
-void parse_bootargs(const uint8_t *s, uint32_t len) noexcept {
-    constexpr uint32_t kTokLen = sizeof(kPartUuidToken) - 1u;
-    uint32_t i = 0;
-    while (i < len && s[i]) {
-        while (i < len && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r')) ++i;
-        const uint32_t start = i;
-        while (i < len && s[i] && s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r') ++i;
-        const uint32_t tok_len = i - start;
-        if (tok_len < kTokLen || !bytes_eq(s + start, reinterpret_cast<const uint8_t *>(kPartUuidToken), kTokLen)) {
-            continue;
-        }
-        char value[40]{};
-        const uint32_t vlen = tok_len - kTokLen;
-        uint8_t canonical[16]{};
-        bool ok = (vlen == 36u);
-        if (ok) {
-            mem_copy(value, s + start + kTokLen, vlen);
-            ok = kpi_uuid_parse(value, canonical) == 0;
-        }
-        if (ok) {
-            bool zero = true;
-            for (uint8_t b : canonical) zero = zero && b == 0u;
-            ok = !zero;
-        }
-        if (!ok) {
-            g.recorded = false;
-            g.record_malformed = true;
-            continue;
-        }
-        g.recorded = true;
-        g.record_malformed = false;
-        mem_copy(g.canonical, canonical, sizeof(canonical));
-    }
-    if (g.recorded) {
-        for (uint32_t k = 0; k < 16u; ++k) g.gpt[k] = g.canonical[kGptByteOrder[k]];
-        format_uuid(g.canonical, g.text);
-    }
-}
-
-void take_hdmi_prop(uint32_t port, const char *name, const uint8_t *val, uint32_t len) noexcept {
-    HdmiAudioNode &node = g.hdmi[port];
-    constexpr char expected[][20] = {"brcm,bcm2712-hdmi0", "brcm,bcm2712-hdmi1"};
-    constexpr size_t compatible_len = sizeof("brcm,bcm2712-hdmi0");
-    if (str_eq(name, "compatible") && len >= compatible_len &&
-        bytes_eq(val, reinterpret_cast<const uint8_t *>(expected[port]), compatible_len)) {
-        mem_copy(node.compatible, val, compatible_len);
-    } else if (str_eq(name, "dmas") && len == 8u) {
-        node.dma_parent = be32(val);
-        node.dma_request = be32(val + 4);
-    }
-}
-
-void take_dma40_prop(const char *name, const uint8_t *val, uint32_t len) noexcept {
-    constexpr char expected[] = "brcm,bcm2712-dma";
-    if (str_eq(name, "compatible") && len >= sizeof(expected)) {
-        g.dma40_compatible = bytes_eq(val, reinterpret_cast<const uint8_t *>(expected), sizeof(expected));
-    } else if (len == 4u) {
-        if (str_eq(name, "phandle")) g.dma40_phandle = be32(val);
-        else if (str_eq(name, "#dma-cells")) g.dma40_cells = be32(val);
-        else if (str_eq(name, "brcm,dma-channel-mask")) g.dma40_channel_mask = be32(val);
-    }
-}
-
-void take_prop(NodeKind kind, const char *name, const uint8_t *val, uint32_t len) noexcept {
-    const bool u32 = (len == 4u);
-    if (kind == kChosen && str_eq(name, "bootargs")) {
-        parse_bootargs(val, len);
-    } else if (kind == kBootloader && u32 && str_eq(name, "boot-mode")) {
-        g.boot_mode = be32(val);
-        g.have_boot_mode = true;
-    } else if (kind == kBootloader && u32 && str_eq(name, "partition")) {
-        g.partition = be32(val);
-        g.have_partition = true;
-    } else if (kind == kBootloader && u32 && (str_eq(name, "rsts") || str_eq(name, "pm_rsts"))) {
-        g.rsts = be32(val);
-        g.have_rsts = true;
-    } else if (kind == kPower && u32 && str_eq(name, "power_reset")) {
-        g.power_reset = be32(val);
-        g.have_power_reset = true;
-    } else if (kind == kBootloaderUsb && u32) {
-        g.have_usb = true;
-        if (str_eq(name, "usb-version")) g.usb_version = be32(val);
-        else if (str_eq(name, "root-hub-port-number")) g.usb_port = be32(val);
-        else if (str_eq(name, "route-string")) g.usb_route = be32(val);
-        else if (str_eq(name, "lun")) g.usb_lun = be32(val);
-    } else if (kind == kHdmi0 || kind == kHdmi1) {
-        take_hdmi_prop(kind == kHdmi1 ? 1u : 0u, name, val, len);
-    } else if (kind == kDma40) {
-        take_dma40_prop(name, val, len);
-    } else if (kind == kEth && len == 6u && (str_eq(name, "local-mac-address") || str_eq(name, "mac-address"))) {
-        if ((val[0] & 1u) == 0u && (val[0] | val[1] | val[2] | val[3] | val[4] | val[5]) != 0u) {
-            mem_copy(g.eth_mac, val, sizeof(g.eth_mac));
-            g.have_eth_mac = true;
-        }
-    }
-}
-
-void take_target_prop(header::Declaration &target, const char *key, const uint8_t *p, uint32_t len) noexcept {
-    if (str_eq(key, "compatible")) target.compatible = {p, len};
-    else if (str_eq(key, "reg")) target.reg = {p, len};
-    else if (str_eq(key, "status")) target.status = {p, len};
-    else if (str_eq(key, "spi-max-frequency")) target.frequency = {p, len};
-    else if (str_eq(key, "spi-cpha")) target.phase = true;
-    else if (str_eq(key, "spi-cpol")) target.polarity = true;
-    else if (str_eq(key, "spi-cs-high") || str_eq(key, "spi-3wire") ||
-             str_eq(key, "spi-lsb-first")) target.unsupported = true;
-}
-
-void finish_target(const header::Declaration &target, bool spi, header::Target *&targets) noexcept {
-    header::Target item{};
-    if (!target.decode(spi, item)) return;
-    auto *prev = targets;
-    while (prev && (prev->address != item.address || prev->spi != item.spi)) prev = prev->next;
-    if (prev) {
-        prev->compatible[0] = 0;
-        prev->hz = 0;
-        return;
-    }
-    auto *d = static_cast<header::Target *>(kpi_IOMallocData(sizeof(item)));
-    if (!d) return;
-    item.next = targets;
-    *d = item;
-    targets = d;
-}
-
-/* Bounds-checked walk of a flattened device tree (devicetree.org spec v17). */
-const char *walk_fdt(const uint8_t *b, uint32_t size,header::Target *&targets) noexcept {
-    header::Declaration target{};
-    if (size < kFdtHeaderSize || be32(b) != kFdtMagic) return "bad FDT magic";
-    const uint32_t total = be32(b + 4);
-    const uint32_t off_struct = be32(b + 8);
-    const uint32_t off_strings = be32(b + 12);
-    const uint32_t version = be32(b + 20);
-    const uint32_t size_strings = be32(b + 32);
-    const uint32_t size_struct = be32(b + 36);
-    if (total > size || version < 17u) return "unsupported FDT header";
-    if (off_struct > total || size_struct > total - off_struct || off_strings > total ||
-        size_strings > total - off_strings || (off_struct & 3u) != 0u) {
-        return "FDT blocks out of range";
-    }
-    const uint8_t *strings = b + off_strings;
-    const uint8_t *p = b + off_struct;
-    const uint8_t *end = p + size_struct;
-    NodeKind kinds[kMaxDepth]{};
-    uint32_t depth = 0;
-    while (p + 4 <= end) {
-        const uint32_t tok = be32(p);
-        p += 4;
-        if (tok == kFdtBeginNode) {
-            const uint8_t *name = p;
-            while (p < end && *p) ++p;
-            if (p >= end) return "unterminated FDT node name";
-            const uint32_t name_len = static_cast<uint32_t>(p - name);
-            p = name + ((name_len + 1u + 3u) & ~3u);
-            if (depth >= kMaxDepth) return "FDT nesting too deep";
-            const NodeKind parent = depth ? kinds[depth - 1u] : kOther;
-            NodeKind kind = kOther;
-            const char *n = reinterpret_cast<const char *>(name);
-            if (depth == 0u) kind = kRoot;
-            else if (parent == kRoot && str_eq(n, "chosen")) kind = kChosen;
-            else if (parent == kChosen && str_eq(n, "bootloader")) kind = kBootloader;
-            else if (parent == kBootloader && str_eq(n, "usb")) kind = kBootloaderUsb;
-            else if (parent == kChosen && str_eq(n, "power")) kind = kPower;
-            else if (parent == kRoot && str_eq(n, "soc@107c000000")) kind = kSoc;
-            else if (parent == kSoc && str_eq(n, "hdmi@7c701400")) kind = kHdmi0;
-            else if (parent == kSoc && str_eq(n, "hdmi@7c706400")) kind = kHdmi1;
-            else if (parent == kRoot && str_eq(n, "axi")) kind = kAxi;
-            else if (parent == kAxi && str_eq(n, "dma@10600")) kind = kDma40;
-            else if (parent==kAxi && str_eq(n,"pcie@1000120000")) kind=kPcie2;
-            else if (parent==kPcie2 && str_eq(n,"rp1")) kind=kRp1;
-            else if (parent==kRp1 && str_eq(n,"i2c@74000")) kind=kI2C1;
-            else if (parent==kRp1 && str_eq(n,"spi@50000")) kind=kSpi0;
-            else if (parent==kI2C1 || parent==kSpi0) {
-                kind=kTarget;
-                target={};
-            }
-            else if (str_eq(n, "ethernet@100000")) kind = kEth;
-            kinds[depth++] = kind;
-        } else if (tok == kFdtEndNode) {
-            if (depth == 0u) return "unbalanced FDT node end";
-            --depth;
-            if (depth && kinds[depth]==kTarget) {
-                finish_target(target, kinds[depth - 1] == kSpi0, targets);
-            }
-        } else if (tok == kFdtProp) {
-            if (p + 8 > end) return "truncated FDT property";
-            const uint32_t len = be32(p);
-            const uint32_t nameoff = be32(p + 4);
-            p += 8;
-            if (len > static_cast<uint32_t>(end - p)) return "FDT property runs past the block";
-            if (nameoff >= size_strings) return "FDT property name out of range";
-            const uint8_t *nm = strings + nameoff;
-            const uint8_t *nm_end = strings + size_strings;
-            const uint8_t *q = nm;
-            while (q < nm_end && *q) ++q;
-            if (q >= nm_end) return "unterminated FDT property name";
-            const auto *key=reinterpret_cast<const char *>(nm);
-            if (depth && kinds[depth-1]==kTarget) {
-                take_target_prop(target, key, p, len);
-            } else if (depth) take_prop(kinds[depth-1],key,p,len);
-            p += (len + 3u) & ~3u;
-        } else if (tok == kFdtNop) {
-            continue;
-        } else if (tok == kFdtEnd) {
-            return depth == 0u ? nullptr : "FDT ends inside a node";
-        } else {
-            return "unknown FDT token";
-        }
-    }
-    return "FDT has no end token";
-}
-#else
 const char *walk_fdt(const uint8_t *bytes, uint32_t size, header::Target *&targets) noexcept {
     auto allocate = []() noexcept {
         return static_cast<header::Target *>(kpi_IOMallocData(sizeof(header::Target)));
     };
     return pectin_storage_firmware(bytes, size, &g, kpi_uuid_parse, &targets, allocate);
 }
-#endif
 
 /* Copies the firmware FDT (recorded by Stage-1) into kernel memory and parses it. The FDT lies
  * below the EL2 stub in DRAM that XNU never manages (Stage-1 checks this), so nothing has
@@ -630,21 +334,10 @@ bool has_recorded_root() noexcept { return g.recorded; }
 bool booted_from_sd() noexcept { return g.have_boot_mode && g.boot_mode == kBootModeSd; }
 bool booted_from_usb() noexcept { return g.have_boot_mode && g.boot_mode == kBootModeUsbMsd; }
 
-#ifndef PECTIN_CPP_REFERENCE
 const uint8_t *recorded_gpt_uuid() noexcept { return g.recorded ? g.gpt : nullptr; }
-#else
-bool entry_is_recorded_root(const uint8_t *e) noexcept {
-    return g.recorded && storage::gpt::apfs(e) && bytes_eq(e + 16, g.gpt, 16u);
-}
-#endif
 
 bool publish_sd_before_root(bool has_apfs, bool holds_recorded_root) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (g.have_boot_mode && (g.boot_mode == kBootModeUsbMsd || g.boot_mode == kBootModeNvme)) return false;
-    return g.recorded ? holds_recorded_root : has_apfs;
-#else
     return pectin_storage_publish_sd(g.have_boot_mode ? g.boot_mode : 0, g.recorded, has_apfs, holds_recorded_root);
-#endif
 }
 
 OSDictionary *copy_root_media_matching(char *label, size_t label_len) noexcept {

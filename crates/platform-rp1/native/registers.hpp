@@ -9,7 +9,6 @@ struct IoPages;
 namespace pectin::rp1 {
 
 // The native driver keeps the configuration lock and owns the mappings.
-// Test register banks use the same synchronous accessors as the driver.
 struct Registers {
     void *context;
     uint32_t (*read)(void *, uint32_t) noexcept;

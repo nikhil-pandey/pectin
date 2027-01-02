@@ -22,31 +22,6 @@ cc_test(
     deps = ["//crates/driver-gpio"],
 )
 
-[
-    cc_test(
-        name = "rp1_" + implementation,
-        size = "small",
-        srcs = [
-            "rp1_test.cpp",
-            "//:platform/bcm2712/pcie.hpp",
-            "//:platform/bcm2712/rp1_endpoint.hpp",
-            "//:platform/bcm2712/rp1_msi.hpp",
-        ] + headers,
-        copts = [
-            "-std=c++20",
-            "-UNDEBUG",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else [],
-        visibility = ["//crates/platform-rp1:__pkg__"],
-        deps = ["//crates/platform-rp1"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/platform-rp1:native/registers.hpp"]),
-    ]
-]
-
 # The local suite supplies each board's private tree to the native console and DWC3 probes.
 cc_binary(
     name = "header_tree_native",
@@ -61,6 +36,9 @@ cc_binary(
         "//:platform/bcm2712/rp1_interrupts.hpp",
         "//:platform/bcm2712/rp1_msi.hpp",
         "//crates/driver-usb:native/usb.hpp",
+        "//crates/platform-firmware:native/tree.hpp",
+        "//crates/platform-rp1:native/firmware.hpp",
+        "//crates/platform-rp1:native/registers.hpp",
         "//kernel/shim:console.cpp",
     ],
     copts = [
@@ -107,28 +85,22 @@ _APPLE_SILICON = [
     "@platforms//os:macos",
 ]
 
-[
-    cc_test(
-        name = "platform_" + implementation,
-        size = "small",
-        srcs = [
-            "platform_host_test.cpp",
-            "//:platform/bcm2712/dma.hpp",
-            "//:platform/bcm2712/io_sync.hpp",
-            "//:platform/bcm2712/pcie.hpp",
-            "//:platform/bcm2712/platform.hpp",
-        ] + _KPI_HEADERS + headers,
-        copts = _KPI_COPTS + ["-Iplatform/bcm2712"],
-        local_defines = ["PECTIN_RUST_RP1"] if implementation == "rust" else [],
-        target_compatible_with = _APPLE_SILICON,
-        visibility = ["//crates/platform-rp1:__pkg__"],
-        deps = ["//crates/platform-rp1"] if implementation == "rust" else [],
-    )
-    for implementation, headers in [
-        ("cpp", []),
-        ("rust", ["//crates/platform-rp1:native/registers.hpp"]),
-    ]
-]
+cc_test(
+    name = "platform_rust",
+    size = "small",
+    srcs = [
+        "platform_host_test.cpp",
+        "//:platform/bcm2712/dma.hpp",
+        "//:platform/bcm2712/io_sync.hpp",
+        "//:platform/bcm2712/pcie.hpp",
+        "//:platform/bcm2712/platform.hpp",
+        "//crates/platform-rp1:native/registers.hpp",
+    ] + _KPI_HEADERS,
+    copts = _KPI_COPTS + ["-Iplatform/bcm2712"],
+    target_compatible_with = _APPLE_SILICON,
+    visibility = ["//crates/platform-rp1:__pkg__"],
+    deps = ["//crates/platform-rp1"],
+)
 
 [
     cc_test(
@@ -228,9 +200,10 @@ cc_library(
         testonly = True,
         srcs = [
             "nvstore_host_test.cpp",
-            "//:nvstore_headers",
             "//:kernel/runtime/keystore_identity.cpp",
             "//:kernel/runtime/nvstore_ean.cpp",
+            "//:nvstore_headers",
+            "//crates/platform-rp1:native/registers.hpp",
         ] + _KPI_HEADERS + headers,
         copts = _STORAGE_COPTS,
         local_defines = ["PECTIN_CPP_REFERENCE"] if implementation == "cpp" else [],
@@ -577,70 +550,57 @@ cc_test(
 
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
-[
-    cc_binary(
-        name = "bootdev_host_" + implementation,
-        testonly = True,
-        srcs = [
-            "bootdev_host_test.cpp",
-            "//:drivers/audio/dma_window.hpp",
-            "//:drivers/audio/hdmi_dma_route.hpp",
-            "//:drivers/storage/boot_device.cpp",
-            "//:drivers/storage/boot_device.hpp",
-            "//:drivers/usb/dwc3_tree.hpp",
-            "//:drivers/wifi/wifi_board_fdt.hpp",
-            "//:platform/bcm2712/console.hpp",
-            "//:platform/bcm2712/cooling.hpp",
-            "//:platform/bcm2712/firmware_tree.hpp",
-            "//:platform/bcm2712/header_config.hpp",
-            "//:platform/bcm2712/pcie.hpp",
-            "//:platform/bcm2712/rp1_interrupts.hpp",
-            "//:platform/bcm2712/rp1_msi.hpp",
-            "//:platform/bcm2712/rp1_targets.hpp",
-            "//crates/driver-hevc:native/identity.hpp",
-            "//crates/driver-power:native/led_policy.hpp",
-            "//crates/driver-usb:native/usb.hpp",
-            "//crates/platform-firmware:native/tree.hpp",
-        ] + _KPI_HEADERS + headers,
-        copts = _KPI_COPTS + [
-            "-Icrates/driver-wifi/native",
-            "-Idrivers/audio",
-            "-Idrivers/storage",
-            "-Idrivers/usb",
-            "-Idrivers/wifi",
-            "-Iplatform/bcm2712",
-        ],
-        local_defines = defines,
-        target_compatible_with = _APPLE_SILICON,
-        deps = [
-            "//crates/driver-hevc",
-            "//crates/driver-power",
-        ] + deps,
-    )
-    for implementation, headers, defines, deps in [
-        ("cpp", ["//:drivers/storage/partition_map.hpp"], ["PECTIN_CPP_REFERENCE"], []),
-        (
-            "rust",
-            _SDHCI_FIXTURE + _SDHCI_NATIVE + [
-                "//crates/driver-sdhci:native/card_layout.hpp",
-                "//crates/driver-sensors:native/cooling_policy.hpp",
-                "//crates/driver-storage:native/boot.hpp",
-                "//crates/driver-storage:native/storage.hpp",
-                "//crates/driver-wifi:native/board.hpp",
-                "//crates/platform-rp1:native/firmware.hpp",
-                "//crates/platform-rp1:native/registers.hpp",
-            ],
-            ["PECTIN_RUST_BOARD", "PECTIN_RUST_RP1", "PECTIN_RUST_WIFI"],
-            [
-                "//crates/driver-sdhci",
-                "//crates/driver-sensors",
-                "//crates/driver-storage",
-                "//crates/driver-wifi",
-                "//crates/platform-rp1",
-            ],
-        ),
-    ]
-]
+cc_binary(
+    name = "bootdev_host_rust",
+    testonly = True,
+    srcs = [
+        "bootdev_host_test.cpp",
+        "//:drivers/audio/dma_window.hpp",
+        "//:drivers/audio/hdmi_dma_route.hpp",
+        "//:drivers/storage/boot_device.cpp",
+        "//:drivers/storage/boot_device.hpp",
+        "//:drivers/usb/dwc3_tree.hpp",
+        "//:drivers/wifi/wifi_board_fdt.hpp",
+        "//:platform/bcm2712/console.hpp",
+        "//:platform/bcm2712/cooling.hpp",
+        "//:platform/bcm2712/firmware_tree.hpp",
+        "//:platform/bcm2712/header_config.hpp",
+        "//:platform/bcm2712/pcie.hpp",
+        "//:platform/bcm2712/rp1_interrupts.hpp",
+        "//:platform/bcm2712/rp1_msi.hpp",
+        "//:platform/bcm2712/rp1_targets.hpp",
+        "//crates/driver-hevc:native/identity.hpp",
+        "//crates/driver-power:native/led_policy.hpp",
+        "//crates/driver-sdhci:native/card_layout.hpp",
+        "//crates/driver-sensors:native/cooling_policy.hpp",
+        "//crates/driver-storage:native/boot.hpp",
+        "//crates/driver-storage:native/storage.hpp",
+        "//crates/driver-usb:native/usb.hpp",
+        "//crates/driver-wifi:native/board.hpp",
+        "//crates/platform-firmware:native/tree.hpp",
+        "//crates/platform-rp1:native/firmware.hpp",
+        "//crates/platform-rp1:native/registers.hpp",
+    ] + _KPI_HEADERS + _SDHCI_FIXTURE + _SDHCI_NATIVE,
+    copts = _KPI_COPTS + [
+        "-Icrates/driver-wifi/native",
+        "-Idrivers/audio",
+        "-Idrivers/storage",
+        "-Idrivers/usb",
+        "-Idrivers/wifi",
+        "-Iplatform/bcm2712",
+    ],
+    local_defines = ["PECTIN_RUST_WIFI"],
+    target_compatible_with = _APPLE_SILICON,
+    deps = [
+        "//crates/driver-hevc",
+        "//crates/driver-power",
+        "//crates/driver-sdhci",
+        "//crates/driver-sensors",
+        "//crates/driver-storage",
+        "//crates/driver-wifi",
+        "//crates/platform-rp1",
+    ],
+)
 
 _DISPLAY_COLOR_HEADERS = [
     "//:drivers/display/avi_image.hpp",

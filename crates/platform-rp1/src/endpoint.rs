@@ -1,6 +1,9 @@
 //! RP1 configuration cycles from platform/bcm2712/rp1_endpoint.hpp at fa7c578.
 #![forbid(unsafe_code)]
 
+#[cfg(test)]
+mod tests;
+
 use crate::pcie::Registers;
 
 const BUS_NUMBERS: u32 = 0x18;

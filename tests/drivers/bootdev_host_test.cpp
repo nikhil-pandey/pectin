@@ -9,14 +9,11 @@
 #include "boot_device.hpp"
 #include "header_config.hpp"
 #include "vma2_kpi.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-sdhci/native/card_layout.hpp"
 #include "sdhci_fixture.hpp"
-#endif
 
 using namespace pectin;
 
-#ifndef PECTIN_CPP_REFERENCE
 template<class T>
 static void put(uint8_t *p, T value) { memcpy(p, &value, sizeof value); }
 
@@ -64,7 +61,6 @@ static storage::gpt::Partitions inspect_disk(const uint8_t (&entry)[128]) {
     if (completed != prefixBlocks || outcome != Repair::None) abort();
     return disk;
 }
-#endif
 
 struct Fixture {
     const char *type;
@@ -213,13 +209,8 @@ int main(int argc, char **argv) {
         if (strcmp(guid, "-")) uuid_parse(guid, uniq); else uuid_generate(uniq);
         static const int order[16] = {3, 2, 1, 0, 5, 4, 7, 6, 8, 9, 10, 11, 12, 13, 14, 15};
         for (int k = 0; k < 16; ++k) { entry[k] = type[order[k]]; entry[16 + k] = uniq[order[k]]; }
-#ifdef PECTIN_CPP_REFERENCE
-        const bool holds = bootdev::entry_is_recorded_root(entry);
-        const bool early = bootdev::publish_sd_before_root(apfs != 0, holds);
-#else
         const auto disk = inspect_disk(entry);
         const bool early = bootdev::publish_sd_before_root(disk.hasApfs, disk.hasRoot);
-#endif
         printf("[harness] %s -> %s\n", argv[i], early ? "EARLY" : "DEFERRED");
     }
     free(fdt);
