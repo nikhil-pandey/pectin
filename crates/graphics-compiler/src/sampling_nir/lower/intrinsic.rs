@@ -91,7 +91,6 @@ impl<'a> Inputs<'a> {
         unsafe { CStr::from_ptr(self.info.name) }.to_bytes()
     }
 
-    #[cfg(native_pipeline_test)]
     pub(crate) fn raw(&self) -> Ptr {
         self.instruction
     }
@@ -108,12 +107,46 @@ impl<'a> Inputs<'a> {
         }
     }
 
-    #[cfg(native_pipeline_test)]
     pub(crate) fn value(&self, source: u32) -> Def<'a> {
         Def(
             NonNull::new(self.source(source).value).expect("linked intrinsic operand"),
             PhantomData,
         )
+    }
+
+    pub(crate) fn ubo_index(&self) -> Option<u64> {
+        // SAFETY: Check the generated operation before reading any operands.
+        if unsafe { (*self.instruction.cast::<Header>()).operation } != pectin_texture_load_ubo {
+            return None;
+        }
+        self.unsigned(0)
+    }
+
+    pub(crate) fn constant_load(&self) -> Option<crate::specialization::Load> {
+        let buffer = self.ubo_index()?;
+        let offset = self.unsigned(1)?;
+        // SAFETY: Every UBO load has a live embedded definition.
+        let def = unsafe { &raw mut (*self.instruction.cast::<Header>()).definition };
+        let (components, bits) = Def(NonNull::new(def.cast()).unwrap(), PhantomData).shape();
+        Some(crate::specialization::Load {
+            buffer,
+            offset,
+            bits,
+            components,
+        })
+    }
+
+    /// # Safety
+    /// Supply a linked UBO load in this private shader. No other handle
+    /// may retain its original buffer source beyond this operation.
+    pub(crate) unsafe fn remap(self, b: Alu<'a>, slot: u32) {
+        // SAFETY: The first source of a load is the buffer index. Mesa
+        // repairs the use lists when it replaces that source.
+        unsafe {
+            b.before(self.instruction);
+            let index = self.instruction.byte_add(size_of::<Header>());
+            instruction::pectin_sample_inline_src_rewrite(index, b.imm_int(slot as i32));
+        }
     }
 
     pub(crate) fn constant(&self, source: u32) -> Option<u32> {

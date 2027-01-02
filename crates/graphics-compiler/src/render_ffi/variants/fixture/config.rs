@@ -9,7 +9,7 @@ use core::mem::MaybeUninit;
 use core::ptr;
 
 const _: () = {
-    assert!(size_of::<Frame<1064>>() == 1064 && align_of::<Frame<1064>>() == 8);
+    assert!(size_of::<Frame<1032>>() == 1032 && align_of::<Frame<1032>>() == 8);
     assert!(size_of::<Frame<32>>() == 32 && align_of::<Frame<32>>() == 8);
 };
 
@@ -17,7 +17,7 @@ const _: () = {
 // save/restore its owner's packed blob without transferring the allocation.
 unsafe extern "C" {
     fn pectin_fixture_fragment(
-        storage: *mut Frame<1064>,
+        storage: *mut Frame<1032>,
         pipeline: Pipeline,
         key: &VariantKey,
         fields: &mut *const Fields,
@@ -48,7 +48,7 @@ impl Configuration {
     }
 
     pub(crate) fn ensure(&self, error: &mut [u8]) -> bool {
-        let mut job = MaybeUninit::<Frame<1808>>::uninit();
+        let mut job = MaybeUninit::<Frame<1776>>::uninit();
         // SAFETY: The native job stays on this stack through the last wait.
         unsafe {
             ensure(
@@ -134,7 +134,7 @@ impl Configuration {
         inspect: impl FnOnce(*mut c_void) -> T,
     ) -> T {
         let mut saved = MaybeUninit::<Frame<32>>::uninit();
-        let mut frame = MaybeUninit::<Frame<1064>>::uninit();
+        let mut frame = MaybeUninit::<Frame<1032>>::uninit();
         let mut fields = ptr::null();
         let (mut count, mut cacheable) = (0, false);
         // SAFETY: The compiler borrows each stationary struct through the

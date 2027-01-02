@@ -15,7 +15,7 @@ pub(crate) use config::*;
 struct Frame<const N: usize>([MaybeUninit<u8>; N]);
 
 const _: () = {
-    assert!(size_of::<Frame<1808>>() == 1808 && align_of::<Frame<1808>>() == 8);
+    assert!(size_of::<Frame<1776>>() == 1776 && align_of::<Frame<1776>>() == 8);
 };
 
 // SAFETY: The compiler publishes its actual immutable static operation
@@ -42,7 +42,7 @@ pub(crate) unsafe fn program(entry: Entry) -> pectin_graphics_v3d::compiler::Fra
 /// Supply a retained, translated pipeline. Keep it alive for any subsequent
 /// observations of the returned variant.
 pub(crate) unsafe fn variant(pipeline: Pipeline, key: &VariantKey, error: &mut [u8]) -> Entry {
-    let mut job = MaybeUninit::<Frame<1808>>::uninit();
+    let mut job = MaybeUninit::<Frame<1776>>::uninit();
     Context {
         lookup: ops().lenders.lookup,
         pipeline,

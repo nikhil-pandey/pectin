@@ -7,11 +7,11 @@ use super::{
 };
 use crate::nir_ffi::{self, Kind};
 use crate::pass::bindings;
-use crate::sampling_nir::Def;
-use crate::specialization::{self, Fields, Load};
+use crate::sampling_nir::{Alu, instruction, lower::Inputs};
+use crate::specialization::{self, Fields};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
-use core::ptr::{self, NonNull};
+use core::mem::offset_of;
+use core::ptr;
 use pectin_graphics_v3d::compiler::AirCache;
 
 #[repr(C)]
@@ -22,19 +22,14 @@ struct Source {
     instructions: u32,
     threshold: u32,
     cacheable: bool,
+    shader: *mut *mut c_void,
+    installed: *mut *mut c_void,
 }
 
 #[repr(C)]
 pub(super) struct Ops {
     begin: unsafe extern "C" fn(Scratch, Pipeline, Entry) -> Source,
     apply: unsafe extern "C" fn(Scratch, specialization::Step) -> bool,
-    next: unsafe extern "C" fn(
-        Scratch,
-        Option<&mut MaybeUninit<Load>>,
-        Option<&mut u32>,
-    ) -> Option<NonNull<c_void>>,
-    release: unsafe extern "C" fn(Scratch),
-    rewrite: unsafe extern "C" fn(Scratch, NonNull<c_void>, u32),
     digest: unsafe extern "C" fn(Scratch) -> AirCache,
     deserialize: unsafe extern "C" fn(Scratch, *const u8, usize),
     stage: unsafe extern "C" fn(Scratch) -> Template,
@@ -43,41 +38,57 @@ pub(super) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Source>() == 40 && align_of::<Source>() == 8);
+    assert!(size_of::<Source>() == 56 && align_of::<Source>() == 8);
     assert!(offset_of!(Source, context) == 0 && offset_of!(Source, fields) == 8);
     assert!(offset_of!(Source, count) == 16 && offset_of!(Source, instructions) == 24);
     assert!(offset_of!(Source, threshold) == 28 && offset_of!(Source, cacheable) == 32);
-    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Source, shader) == 40 && offset_of!(Source, installed) == 48);
+    assert!(size_of::<Ops>() == 56 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, apply) == 8);
-    assert!(offset_of!(Ops, next) == 16 && offset_of!(Ops, release) == 24);
-    assert!(offset_of!(Ops, rewrite) == 32 && offset_of!(Ops, digest) == 40);
-    assert!(offset_of!(Ops, deserialize) == 48 && offset_of!(Ops, stage) == 56);
-    assert!(offset_of!(Ops, open) == 64 && offset_of!(Ops, storage) == 72);
+    assert!(offset_of!(Ops, digest) == 16 && offset_of!(Ops, deserialize) == 24);
+    assert!(offset_of!(Ops, stage) == 32 && offset_of!(Ops, open) == 40);
+    assert!(offset_of!(Ops, storage) == 48);
 };
 
-#[repr(C)]
-struct Loads<'a> {
-    project: unsafe extern "C" fn(Scratch, &mut MaybeUninit<Load>) -> bool,
-    config: unsafe extern "C" fn(Scratch, Scratch, &specialization::Constants),
-    before: unsafe extern "C" fn(Scratch, Scratch),
-    load: unsafe extern "C" fn(Scratch, Scratch, u32) -> Option<Def<'a>>,
-    floating: unsafe extern "C" fn(Scratch, f64, u8) -> Option<Def<'a>>,
-    integer: unsafe extern "C" fn(Scratch, u32, u8) -> Option<Def<'a>>,
-    replace: unsafe extern "C" fn(Scratch, Scratch, *mut Option<Def<'a>>),
+impl Source {
+    /// # Safety
+    /// The compile job must own a finished private clone. Keep its stage
+    /// and output slots alive until every function has been visited.
+    unsafe fn install(&self) {
+        // SAFETY: Publish into this private job before starting the first
+        // function, even for a shader with no buffer loads. The walk saves
+        // each successor before inserting a constant ahead of the load.
+        unsafe {
+            let shader = *self.shader;
+            *self.installed = shader;
+            for implementation in nir_ffi::functions(shader) {
+                let mut builder = nir_ffi::pectin_sample_inline_builder_create(implementation);
+                let b = Alu::borrow(&mut builder);
+                for instr in nir_ffi::instructions(implementation) {
+                    if instruction::tag(instr) != instruction::INTRINSIC {
+                        continue;
+                    }
+                    let input = Inputs::new(instr);
+                    // The buffer index must be constant. The byte offset may be dynamic.
+                    if let Some(index) = input.ubo_index() {
+                        let index = index as u32;
+                        let slot = bindings::fragment_ubo(index);
+                        if slot != index {
+                            input.remap(b, slot);
+                        }
+                    }
+                }
+                // The original remap invalidates metadata even for unchanged functions.
+                nir_ffi::nir_progress(true, implementation, nir_ffi::pectin_nir_control_flow);
+            }
+        }
+    }
 }
-
-const _: () = {
-    assert!(size_of::<Loads>() == 56 && align_of::<Loads>() == 8);
-    assert!(offset_of!(Loads, project) == 0 && offset_of!(Loads, config) == 8);
-    assert!(offset_of!(Loads, before) == 16 && offset_of!(Loads, load) == 24);
-    assert!(offset_of!(Loads, floating) == 32 && offset_of!(Loads, integer) == 40);
-    assert!(offset_of!(Loads, replace) == 48);
-};
 
 impl Ops {
     /// # Safety
     /// Borrow a private fragment clone and its immutable key and fields.
-    /// Only Config and Values may use this generator and its operation table.
+    /// Only Config and Values may use this intrinsic cursor.
     unsafe fn replace_loads(
         &self,
         context: Scratch,
@@ -87,43 +98,42 @@ impl Ops {
         config: bool,
     ) -> bool {
         let kind = if config { Kind::Config } else { Kind::Values };
-        // SAFETY: Both kinds supply rp_load_ops and an intrinsic cursor.
+        // SAFETY: Both kinds visit only intrinsics in this private clone.
         let pass = unsafe { nir_ffi::begin(self.open, context, kind) };
-        let b = pass.alu.nir;
-        // SAFETY: The projection initializes one complete load on success.
-        // Emit only before that load. Its sources stay linked until the
-        // final replacement. Each inserted SSA definition belongs to b.
+        let b = pass.alu;
+        // SAFETY: The cursor saves the successor before each edit. Keep
+        // the current load linked until every replacement lane is built.
         unsafe {
-            let ops = &*pass.context.cast::<Loads<'_>>();
             pass.run(|instr| {
-                let mut load = MaybeUninit::uninit();
-                if !(ops.project)(instr, &mut load) {
+                let input = Inputs::new(instr);
+                let Some(load) = input.constant_load() else {
                     return false;
-                }
-                let load = load.assume_init();
-                if config {
+                };
+                let bits = load.bits;
+                let components = load.components;
+                let replacement = if config {
                     let Some(constants) = load.config(&key.config, key.config_size) else {
                         return false;
                     };
-                    (ops.config)(b, instr, &constants);
-                    return true;
-                }
-                let bits = load.bits;
-                let components = usize::from(load.components);
-                let Some(values) = load.values(fields, count, &key.values) else {
-                    return false;
-                };
-                (ops.before)(b, instr);
-                let mut lanes = [None; 16];
-                for (index, &value) in values[..components].iter().enumerate() {
-                    let lane = match value {
-                        specialization::ANY => (ops.load)(b, instr, index as u32),
-                        specialization::ONE_FLOAT => (ops.floating)(b, 1.0, bits),
-                        _ => (ops.integer)(b, u32::from(value == specialization::ONE_INT), bits),
+                    b.before(instr);
+                    b.constants(constants, components, bits)
+                } else {
+                    let Some(values) = load.values(fields, count, &key.values) else {
+                        return false;
                     };
-                    lanes[index] = Some(lane.expect("specialized UBO component"));
-                }
-                (ops.replace)(b, instr, lanes.as_mut_ptr());
+                    b.before(instr);
+                    let mut lanes = [None; 16];
+                    let lanes = &mut lanes[..usize::from(components)];
+                    for (index, lane) in lanes.iter_mut().enumerate() {
+                        *lane = Some(match values[index] {
+                            specialization::ANY => b.load_lane(&input, index, bits),
+                            specialization::ONE_FLOAT => b.float_lane(bits),
+                            value => b.integer_lane(value == specialization::ONE_INT, bits),
+                        });
+                    }
+                    b.vector(lanes)
+                };
+                instruction::remove(instr, Some(replacement));
                 true
             })
         }
@@ -142,19 +152,21 @@ impl Ops {
         if !scan {
             return;
         }
-        let mut load = MaybeUninit::uninit();
-        // SAFETY: The private clone stays immutable during enumeration,
-        // and the callback writes one complete load on success.
-        while unsafe { (self.next)(job, Some(&mut load), None) }.is_some() {
-            // SAFETY: The separate initialized fields and count are borrowed
-            // only while recording this load, between native callbacks.
-            unsafe {
-                load.assume_init_read()
-                    .record(&mut *source.fields, &mut *source.count);
+        // SAFETY: Field discovery owns the folded clone and the disjoint
+        // unpublished table. No handles survive disposal of the clone.
+        unsafe {
+            let shader = *source.shader;
+            for implementation in nir_ffi::functions(shader) {
+                for instr in nir_ffi::instructions(implementation) {
+                    if instruction::tag(instr) == instruction::INTRINSIC
+                        && let Some(load) = Inputs::new(instr).constant_load()
+                    {
+                        load.record(&mut *source.fields, &mut *source.count);
+                    }
+                }
             }
+            nir_ffi::ralloc_free(shader);
         }
-        // SAFETY: No cursor or load references survive the walk.
-        unsafe { (self.release)(source.context) };
     }
 
     /// # Safety
@@ -180,18 +192,9 @@ impl Ops {
                 *source.count,
             )
         };
-        let mut index = 0;
-        // SAFETY: The first index request installs this private clone.
-        // The cursor saves the next instruction before lending each load.
-        // Only rewrite that load, then finish the walk so Mesa receives
-        // the original metadata update even for an unchanged function.
-        while let Some(load) = unsafe { (self.next)(job, None, Some(&mut index)) } {
-            let slot = bindings::fragment_ubo(index);
-            if slot != index {
-                // SAFETY: The current load belongs to this job's builder.
-                unsafe { (self.rewrite)(source.context, load, slot) };
-            }
-        }
+        // SAFETY: Both cache hits and fresh specializations leave the
+        // private clone in the current stage's shader slot.
+        unsafe { source.install() };
     }
 
     /// # Safety

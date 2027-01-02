@@ -156,20 +156,12 @@ pub(crate) type Constants = [[u8; 8]; 16];
 pub(crate) type Values = [u8; 16];
 
 /// A UBO load with a constant buffer index and byte offset.
-#[repr(C)]
 pub(crate) struct Load {
-    buffer: u64,
-    offset: u64,
+    pub(crate) buffer: u64,
+    pub(crate) offset: u64,
     pub(crate) bits: u8,
     pub(crate) components: u8,
 }
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Load>() == 24 && align_of::<Load>() == 8);
-    assert!(offset_of!(Load, buffer) == 0 && offset_of!(Load, offset) == 8);
-    assert!(offset_of!(Load, bits) == 16 && offset_of!(Load, components) == 17);
-};
 
 impl Load {
     pub(crate) fn record(self, fields: &mut Fields, count: &mut u32) {

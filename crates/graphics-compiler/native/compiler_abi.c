@@ -187,29 +187,13 @@ is_parallel_ib_flush(const nir_instr *instr)
 
 #include "mfcs_coarsen.h"
 
-/* Resume the same function, block and instruction walk as nir_foreach_*.
- * Fragment field discovery and deferred flush collection are read-only. */
+/* Deferred flush collection walks one compute entry point. */
 struct shader_scan {
    nir_shader *shader;
    nir_function *function;
    nir_block *block;
    nir_instr *instruction;
 };
-
-static nir_function_impl *
-scan_next_function(struct shader_scan *scan)
-{
-   if (!scan->function)
-      scan->function = nir_foreach_function_with_impl_first(scan->shader);
-   else if (!nir_foreach_function_with_impl_next(&scan->function))
-      return NULL;
-   if (!scan->function)
-      return NULL;
-   nir_function_impl *impl = scan->function->impl;
-   scan->block = nir_start_block(impl);
-   scan->instruction = nir_block_first_instr(scan->block);
-   return impl;
-}
 
 static nir_instr *
 scan_next_instruction(struct shader_scan *scan)
@@ -446,13 +430,21 @@ SAMPLE_INLINE(foreach_function_with_impl_next);
 SAMPLE_INLINE(start_block);
 SAMPLE_INLINE(block_first_instr);
 SAMPLE_INLINE(instr_next);
+SAMPLE_INLINE(builder_create);
+SAMPLE_INLINE(build_imm);
+SAMPLE_INLINE(imm_floatN_t);
+SAMPLE_INLINE(imm_intN_t);
+SAMPLE_INLINE(vec);
+SAMPLE_INLINE(intrinsic_access);
+SAMPLE_INLINE(intrinsic_range);
+SAMPLE_INLINE(intrinsic_range_base);
+const uint32_t pectin_nir_control_flow = nir_metadata_control_flow;
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
 SAMPLE_INLINE(load_local_invocation_id);
 SAMPLE_INLINE(load_workgroup_id);
 SAMPLE_INLINE(ine_imm);
 #endif
 #if defined(PECTIN_TEXTURE_TEST) || defined(PECTIN_COARSEN_TEST)
-SAMPLE_INLINE(builder_create);
 SAMPLE_INLINE(shader_get_entrypoint);
 #endif
 #ifdef PECTIN_TEXTURE_TEST
@@ -1515,21 +1507,11 @@ struct rp_fragment {
    const struct rp_key *key;
    struct rp_stage stage;
    uint8_t digest[32];
-   struct shader_scan scan;
 };
 
-_Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8, "fragment constants");
-
-static bool
-rp_fragment_load(const nir_intrinsic_instr *in, struct pectin_fragment_load *load)
-{
-   if (in->intrinsic != nir_intrinsic_load_ubo || !nir_src_is_const(in->src[0]) || !nir_src_is_const(in->src[1]))
-      return false;
-   *load = (struct pectin_fragment_load){
-      nir_src_as_uint(in->src[0]), nir_src_as_uint(in->src[1]), in->def.bit_size, in->def.num_components,
-   };
-   return true;
-}
+_Static_assert(NIR_MAX_VEC_COMPONENTS == 16 && sizeof(nir_const_value) == 8 &&
+               _Alignof(nir_const_value) == 8 && sizeof(enum gl_access_qualifier) == 4 &&
+               sizeof(nir_metadata) == 4, "fragment load and metadata");
 
 static struct rp_air_cache
 rp_configuration_digest(void *data)
@@ -1706,12 +1688,14 @@ struct rp_fragment_source {
    uint32_t *count;
    uint32_t instructions, threshold;
    bool cacheable;
+   nir_shader **shader, **installed;
 };
 
-_Static_assert(sizeof(struct rp_fragment_source) == 40 && _Alignof(struct rp_fragment_source) == 8 &&
+_Static_assert(sizeof(struct rp_fragment_source) == 56 && _Alignof(struct rp_fragment_source) == 8 &&
                offsetof(struct rp_fragment_source, context) == 0 && offsetof(struct rp_fragment_source, fields) == 8 &&
                offsetof(struct rp_fragment_source, count) == 16 && offsetof(struct rp_fragment_source, instructions) == 24 &&
-               offsetof(struct rp_fragment_source, threshold) == 28 && offsetof(struct rp_fragment_source, cacheable) == 32,
+               offsetof(struct rp_fragment_source, threshold) == 28 && offsetof(struct rp_fragment_source, cacheable) == 32 &&
+               offsetof(struct rp_fragment_source, shader) == 40 && offsetof(struct rp_fragment_source, installed) == 48,
                "rp_fragment_source");
 
 static struct rp_fragment_source
@@ -1722,24 +1706,22 @@ rp_begin_fragment(void *storage, struct mfrp_pipeline *p, const struct rp_varian
    job->fragment = (struct rp_fragment){ .p = p, .key = v ? &v->key : NULL };
    return (struct rp_fragment_source){
       &job->fragment, &p->field, &p->nfields, p->fs.info.instructions, RP_LARGE_FUNCTION, p->cacheable,
+      &job->fragment.stage.tmpl, &job->fs,
    };
 }
 
-#include "fragment_pass.h"
-
 static void
-rp_release_fields(void *context)
+rp_open_fragment(void *context, uint8_t kind, struct pectin_nir_pass *pass)
 {
    struct rp_fragment *ctx = context;
-   ralloc_free(ctx->stage.tmpl);
+   if (kind != PECTIN_NIR_CONFIG && kind != PECTIN_NIR_VALUES)
+      abort();
+   PECTIN_NIR_PASS(pass, &ctx->cursor, ctx->stage.tmpl, true, nir_metadata_control_flow, NULL);
 }
 
 struct pectin_fragment_ops {
    struct rp_fragment_source (*begin)(void *, struct mfrp_pipeline *, const struct rp_variant *);
    bool (*apply)(void *, uint8_t);
-   nir_intrinsic_instr *(*next)(void *, struct pectin_fragment_load *, uint32_t *);
-   void (*release)(void *);
-   void (*rewrite)(void *, nir_intrinsic_instr *, uint32_t);
    struct rp_air_cache (*digest)(void *);
    void (*deserialize)(void *, const uint8_t *, size_t);
    struct rp_template_stage (*stage)(void *);
@@ -1747,17 +1729,14 @@ struct pectin_fragment_ops {
    const struct rp_template_storage *storage;
 };
 
-_Static_assert(sizeof(struct pectin_fragment_ops) == 80 && _Alignof(struct pectin_fragment_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_fragment_ops) == 56 && _Alignof(struct pectin_fragment_ops) == 8 &&
                offsetof(struct pectin_fragment_ops, begin) == 0 && offsetof(struct pectin_fragment_ops, apply) == 8 &&
-               offsetof(struct pectin_fragment_ops, next) == 16 && offsetof(struct pectin_fragment_ops, release) == 24 &&
-               offsetof(struct pectin_fragment_ops, rewrite) == 32 && offsetof(struct pectin_fragment_ops, digest) == 40 &&
-               offsetof(struct pectin_fragment_ops, deserialize) == 48 && offsetof(struct pectin_fragment_ops, stage) == 56 &&
-               offsetof(struct pectin_fragment_ops, open) == 64 && offsetof(struct pectin_fragment_ops, storage) == 72,
-               "pectin_fragment_ops");
+               offsetof(struct pectin_fragment_ops, digest) == 16 && offsetof(struct pectin_fragment_ops, deserialize) == 24 &&
+               offsetof(struct pectin_fragment_ops, stage) == 32 && offsetof(struct pectin_fragment_ops, open) == 40 &&
+               offsetof(struct pectin_fragment_ops, storage) == 48, "pectin_fragment_ops");
 
 static const struct pectin_fragment_ops rp_fragment_ops = {
-   .begin = rp_begin_fragment, .apply = rp_fragment_step, .next = rp_next_fragment_load,
-   .release = rp_release_fields, .rewrite = rp_rewrite_buffer,
+   .begin = rp_begin_fragment, .apply = rp_fragment_step,
    .open = rp_open_fragment, .digest = rp_configuration_digest, .deserialize = rp_deserialize_fragment,
    .stage = rp_fragment_stage, .storage = &rp_template_storage_ops,
 };
@@ -2527,7 +2506,7 @@ pectin_fixture_clone_vertex(const struct mfrp_pipeline *pipeline)
 #ifdef PECTIN_COMPILER_COMPARISON
 _Static_assert(MF_MAX_JOB_BOS == 64, "argument buffer job limit");
 _Static_assert(MF_ATTR_USHORT == 8 && MF_ATTR_UBYTE == 9 && MF_ATTR_UBYTE_SCALED == 10, "vertex formats");
-_Static_assert(sizeof(struct rp_compile_job) == 1808 && _Alignof(struct rp_compile_job) == 8,
+_Static_assert(sizeof(struct rp_compile_job) == 1776 && _Alignof(struct rp_compile_job) == 8,
                "offline variant compilation frame");
 
 const struct pectin_variant_ops *
@@ -2538,7 +2517,7 @@ pectin_fixture_variants(void)
 
 #ifdef PECTIN_CONFIG_TEST
 _Static_assert(RP_LARGE_FUNCTION == 0, "configuration fixture specializes every size");
-_Static_assert(sizeof(struct rp_fragment) == 1064 && _Alignof(struct rp_fragment) == 8 &&
+_Static_assert(sizeof(struct rp_fragment) == 1032 && _Alignof(struct rp_fragment) == 8 &&
                sizeof(struct blob) == 32 && _Alignof(struct blob) == 8, "offline fragment storage");
 _Static_assert(offsetof(struct mfrp_draw_state, fs_config_size) == 9660 &&
                offsetof(struct mfrp_draw_state, fs_config) == 9661 &&

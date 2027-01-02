@@ -334,6 +334,17 @@ const _: () = {
 unsafe extern "C" {
     safe static pectin_sample_tile:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32, Def<'a>, Tile) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_build_imm:
+        for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32, *const u64) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_vec:
+        for<'a> unsafe extern "C" fn(Alu<'a>, *mut Option<Def<'a>>, u32) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_imm_floatN_t:
+        for<'a> unsafe extern "C" fn(Alu<'a>, f64, u32) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_imm_intN_t:
+        for<'a> unsafe extern "C" fn(Alu<'a>, u64, u32) -> Option<Def<'a>>;
+    safe static pectin_sample_inline_intrinsic_access: unsafe extern "C" fn(Ptr) -> u32;
+    safe static pectin_sample_inline_intrinsic_range_base: unsafe extern "C" fn(Ptr) -> u32;
+    safe static pectin_sample_inline_intrinsic_range: unsafe extern "C" fn(Ptr) -> u32;
     safe static pectin_sample_ubo:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32, Def<'a>, Def<'a>, Ubo) -> Option<Def<'a>>;
     safe static pectin_sample_ssbo:
@@ -354,6 +365,65 @@ impl<'a> Alu<'a> {
         // SAFETY: A scalar render target selects one 32-bit word at component zero.
         unsafe { pectin_sample_tile(self, 1, 32, target, Tile::default()) }
             .expect("Mesa returned null for tile_word")
+    }
+
+    pub(crate) fn constants(self, constants: [[u8; 8]; 16], components: u8, bits: u8) -> Def<'a> {
+        require((1..=16).contains(&components) && matches!(bits, 8 | 16 | 32 | 64));
+        // Each Mesa nir_const_value is eight aligned bytes, even for narrow lanes.
+        let words = constants.map(u64::from_ne_bytes);
+        // SAFETY: Mesa copies the initialized prefix before returning.
+        unsafe {
+            pectin_sample_inline_build_imm(self, components.into(), bits.into(), words.as_ptr())
+        }
+        .expect("Mesa returned null for fragment constants")
+    }
+
+    pub(crate) fn vector(self, lanes: &mut [Option<Def<'a>>]) -> Def<'a> {
+        require((1..=16).contains(&lanes.len()) && lanes.iter().all(Option::is_some));
+        // SAFETY: The supplied prefix contains only live scalar definitions.
+        unsafe { pectin_sample_inline_vec(self, lanes.as_mut_ptr(), lanes.len() as u32) }
+            .expect("Mesa returned null for fragment vector")
+    }
+
+    pub(crate) fn float_lane(self, bits: u8) -> Def<'a> {
+        require(matches!(bits, 16 | 32));
+        // SAFETY: A recognized floating one always has half or single width.
+        unsafe { pectin_sample_inline_imm_floatN_t(self, 1.0, bits.into()) }
+            .expect("Mesa returned null for float lane")
+    }
+
+    pub(crate) fn integer_lane(self, one: bool, bits: u8) -> Def<'a> {
+        require(matches!(bits, 8 | 16 | 32));
+        // SAFETY: Both recognized integers fit any recorded field width.
+        unsafe { pectin_sample_inline_imm_intN_t(self, one.into(), bits.into()) }
+            .expect("Mesa returned null for integer lane")
+    }
+
+    /// # Safety
+    /// Supply a linked UBO load in this shader. The selected lane and bit
+    /// width must come from the load's live vector definition.
+    pub(crate) unsafe fn load_lane(
+        self,
+        input: &super::lower::Inputs<'a>,
+        lane: usize,
+        bits: u8,
+    ) -> Def<'a> {
+        let bytes = u32::from(bits / 8);
+        let address = self.iadd_imm(input.value(1), lane as u64 * u64::from(bytes));
+        let load = input.raw();
+        // SAFETY: All three generated indices exist for load_ubo. Keep
+        // the original range and only reduce alignment to one lane.
+        unsafe {
+            let indices = Ubo {
+                access: pectin_sample_inline_intrinsic_access(load),
+                align_mul: bytes,
+                range_base: pectin_sample_inline_intrinsic_range_base(load),
+                range: pectin_sample_inline_intrinsic_range(load),
+                ..Ubo::default()
+            };
+            pectin_sample_ubo(self, 1, bits.into(), input.value(0), address, indices)
+        }
+        .expect("Mesa returned null for specialized UBO component")
     }
 
     pub(super) fn ubo(

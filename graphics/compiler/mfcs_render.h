@@ -114,15 +114,6 @@ _Static_assert(sizeof(struct rp_field) == 4 && _Alignof(struct rp_field) == 2 &&
 _Static_assert(sizeof(struct rp_wanted) == 36 && _Alignof(struct rp_wanted) == 4 &&
                offsetof(struct rp_wanted, values) == 0 && offsetof(struct rp_wanted, draws) == 32, "rp_wanted");
 
-/* Constant UBO addresses extracted from the current Mesa instruction. */
-struct pectin_fragment_load {
-   uint64_t buffer, offset;
-   uint8_t bits, components;
-};
-_Static_assert(sizeof(struct pectin_fragment_load) == 24 && _Alignof(struct pectin_fragment_load) == 8 &&
-               offsetof(struct pectin_fragment_load, buffer) == 0 && offsetof(struct pectin_fragment_load, offset) == 8 &&
-               offsetof(struct pectin_fragment_load, bits) == 16 && offsetof(struct pectin_fragment_load, components) == 17,
-               "fragment load");
 _Static_assert(MFRP_MAX_CONFIG == 64 && RP_ANY == 0 && RP_ZERO == 1 && RP_ONE_FLOAT == 2 && RP_ONE_INT == 3,
                "fragment specialization");
 

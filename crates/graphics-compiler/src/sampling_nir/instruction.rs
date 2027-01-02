@@ -33,7 +33,7 @@ unsafe extern "C" {
     fn pectin_nir_stage(shader: Ptr) -> i32;
     fn pectin_sample_component(tex: *const TextureInstruction) -> u8;
     safe static pectin_sample_inline_before_instr: unsafe extern "C" fn(Ptr) -> Cursor;
-    safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(*mut TextureSource, Def<'_>);
+    pub(super) safe static pectin_sample_inline_src_rewrite: unsafe extern "C" fn(Ptr, Def<'_>);
     safe static pectin_sample_inline_imm_zero:
         for<'a> unsafe extern "C" fn(Alu<'a>, u32, u32) -> Option<Def<'a>>;
     safe static pectin_sample_inline_resize_vector:
@@ -57,7 +57,16 @@ pub(crate) unsafe fn tag(instr: Ptr) -> u8 {
     unsafe { *instr.cast::<u8>().add(24) }
 }
 
-impl Alu<'_> {
+impl<'a> Alu<'a> {
+    /// # Safety
+    /// The implementation and its shader must stay live while borrowed.
+    pub(crate) unsafe fn borrow(builder: &'a mut pectin_graphics_v3d::compiler::Builder) -> Self {
+        Self {
+            nir: (builder as *mut pectin_graphics_v3d::compiler::Builder).cast(),
+            shader: PhantomData,
+        }
+    }
+
     pub(super) fn shader_ptr(self) -> Ptr {
         // SAFETY: This builder borrows its active shader for the whole pass.
         unsafe { (*self.nir.cast::<MesaBuilder>()).shader }
@@ -75,7 +84,7 @@ impl Alu<'_> {
 
     /// # Safety
     /// The instruction must still be linked in this builder's shader.
-    pub(super) unsafe fn before(self, instr: Ptr) {
+    pub(crate) unsafe fn before(self, instr: Ptr) {
         // SAFETY: The cursor targets the live instruction supplied by the caller.
         unsafe {
             (*self.nir.cast::<MesaBuilder>()).cursor = pectin_sample_inline_before_instr(instr)
@@ -169,7 +178,7 @@ impl<'a> Texture<'a> {
             .source(if lod { 5 } else { 0 })
             .expect("missing texture source");
         // SAFETY: The entry begins with its nir_src. Mesa updates all links.
-        unsafe { pectin_sample_inline_src_rewrite(entry, value) }
+        unsafe { pectin_sample_inline_src_rewrite(entry.cast(), value) }
     }
 }
 
@@ -299,7 +308,7 @@ impl<'a> Builder<'a> {
 /// # Safety
 /// Supply an instruction and its replacement or an image store with
 /// no result. The caller relinquishes this instruction after removal.
-pub(super) unsafe fn remove(instruction: Ptr, result: Option<Def<'_>>) {
+pub(crate) unsafe fn remove(instruction: Ptr, result: Option<Def<'_>>) {
     // SAFETY: Both texture and intrinsic definitions begin at byte 32.
     // Stores have no definition. Mesa unlinks the instruction once.
     unsafe {

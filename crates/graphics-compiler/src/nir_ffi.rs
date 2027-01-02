@@ -14,6 +14,7 @@ use crate::sampling_nir::{Alu, lower};
 use core::ffi::c_void;
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::NonNull;
+use pectin_graphics_v3d::compiler::Builder;
 
 type Ptr = *mut c_void;
 
@@ -86,6 +87,10 @@ unsafe extern "C" {
     safe static pectin_sample_inline_block_first_instr: unsafe extern "C" fn(Ptr) -> Ptr;
     safe static pectin_sample_inline_instr_next: unsafe extern "C" fn(Ptr) -> Ptr;
     fn nir_block_cf_tree_next(block: Ptr) -> Ptr;
+    pub(crate) safe static pectin_sample_inline_builder_create:
+        unsafe extern "C" fn(Ptr) -> Builder;
+    pub(crate) safe static pectin_nir_control_flow: u32;
+    pub(crate) fn nir_progress(progress: bool, implementation: Ptr, preserved: u32) -> bool;
 }
 
 /// # Safety

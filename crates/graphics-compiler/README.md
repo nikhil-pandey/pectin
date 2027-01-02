@@ -313,8 +313,8 @@ serialization hooks bracket the whole traversal, including a pass that makes no 
 folding round. Partial replacements preserve the access flags, range and scalar alignment of unknown lanes.
 After installing the private clone, Rust maps constant fragment buffer indices to their slots in the shared
 draw table even when the byte offset is dynamic. Dynamic indices and the parameter block keep their slots.
-The [Mesa adapter](native/fragment_pass.h) inserts each immediate before its load and reports progress for
-every function, including those without a replacement.
+The [Rust builders](src/sampling_nir/primitives.rs) insert each immediate before its load. The remap
+reports progress to Mesa for every function, including those without a replacement.
 [Render instructions](src/render_ffi/variants/instructions.rs) replace base vertex reads, flip point coordinates
 and reuse one output for all valid XR stores. An invalid XR store fails the variant after the traversal.
 Rust checks the variable mode before reading its location and reads the tile component only for a constant
