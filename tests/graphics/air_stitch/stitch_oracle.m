@@ -1,4 +1,4 @@
-// Reference data for tests/test_air_stitch.c, from this Mac's Metal compiler.
+// Reference data for crates/graphics-air/src/test_air_stitch.rs, from this Mac's Metal compiler.
 //
 // For every [[stitchable]] function of the given Metal sources, and of the Metal that Core
 // Image generates for a set of CIKL kernels (Photo Booth's fishEye, color/warp/general

@@ -1,5 +1,5 @@
 // Function constants of every type a constant can have, named and indexed, required (used
-// directly) and optional (behind is_function_constant_defined), for tests/test_air_stitch.c.
+// directly) and optional (behind is_function_constant_defined), for crates/graphics-air/src/test_air_stitch.rs.
 #include <metal_stdlib>
 using namespace metal;
 

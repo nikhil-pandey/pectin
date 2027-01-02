@@ -1,3 +1,4 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
 
 # As in tests/metal, tell Apple's toolchain to use the ASan definition
@@ -7,38 +8,41 @@ config_setting(
     values = {"copt": "-fsanitize=address,undefined"},
 )
 
-[
-    cc_test(
-        name = workload + "_" + implementation,
-        size = "medium",
-        srcs = [workload + ".c"] + headers,
-        copts = ["-std=c11", "-O2", "-UNDEBUG", "-Wall", "-Wextra", "-Werror"] + flags,
-        features = select({
-            ":sanitize": ["asan"],
-            "//conditions:default": [],
-        }),
-        local_defines = ["PECTIN_RUST_EL1"] if implementation == "rust" else [],
-        target_compatible_with = ["@platforms//cpu:aarch64", "@platforms//os:macos"],
-        visibility = ["//crates/kernel-el1:__pkg__"],
-        deps = ["//kernel/translation:" + library] + deps,
-    )
-    for workload, library, headers, flags in [
-        ("arithmetic", "arithmetic_headers", [], ["-Wno-format"]),
-        ("complex_float", "complex_float", [], []),
-        ("x86_float", "x86_float", ["x86_host.h"], ["-Wno-format"]),
-    ]
-    for implementation, deps in [
-        ("c", []),
-        ("rust", ["//crates/kernel-el1"]),
-    ]
-]
+cc_library(
+    name = "mac_instructions",
+    testonly = True,
+    srcs = [
+        "complex_probe.c",
+        "mac_instructions.S",
+    ],
+    conlyopts = ["-std=c11"],
+    copts = [
+        "-O2",
+        "-UNDEBUG",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    features = select({
+        ":sanitize": ["asan"],
+        "//conditions:default": [],
+    }),
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:macos",
+    ],
+    visibility = ["//crates/kernel-el1:__pkg__"],
+    deps = ["//kernel/translation:complex_float"],
+)
 
 cc_test(
     name = "rosetta_hook_rust",
     size = "medium",
-    srcs = ["rosetta_hook.c", "x86_host.h"],
-    copts = ["-O2", "-UNDEBUG"],
-    local_defines = ["PECTIN_RUST_EL1"],
+    srcs = ["rosetta_hook.c"],
+    copts = [
+        "-O2",
+        "-UNDEBUG",
+    ],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//crates/rosetta-hook:__pkg__"],
     deps = [

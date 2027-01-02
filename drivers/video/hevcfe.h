@@ -124,7 +124,6 @@ struct hfe_slice {
     struct hfe_weight w[2][HFE_MAX_ACTIVE];
 };
 
-struct hfe_fifo { uint64_t *entry; uint32_t capacity, count; };
 struct hfe_write { uint32_t reg, value; };
 
 struct hfe_frame {              // one slot of the decoded picture buffer

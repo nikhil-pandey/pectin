@@ -6,25 +6,17 @@ exports_files(
 )
 
 cc_library(
-    name = "arithmetic_headers",
-    testonly = True,
-    hdrs = [
-        "flagm.h",
-        "rounding.h",
-    ],
-    includes = ["."],
-    visibility = ["//tests/cpu:__pkg__"],
-)
-
-cc_library(
     name = "x86_float",
     testonly = True,
     srcs = ["x86_float.S"],
-    hdrs = ["x86_float.h"],
+    hdrs = [
+        "flagm.h",
+        "rounding.h",
+        "x86_float.h",
+    ],
     includes = ["."],
     target_compatible_with = ["@platforms//cpu:aarch64"],
     visibility = ["//tests/cpu:__pkg__"],
-    deps = [":arithmetic_headers"],
 )
 
 cc_library(

@@ -49,14 +49,16 @@ unsafe extern "C" {
 }
 
 // SAFETY: The LLVM-C type and integer accessors borrow opaque handles.
-// The scripted metadata backend has only signed 64-bit values.
-#[cfg(not(test))]
+// The scripted metadata backend has only signed 64-bit values. The
+// Apple capture checker uses real LLVM even in the standalone test crate.
+#[cfg(any(not(test), feature = "comparison"))]
 unsafe extern "C" {
     fn LLVMTypeOf(value: Handle) -> Handle;
     fn LLVMGetIntTypeWidth(ty: Handle) -> u32;
     fn LLVMGetTypeContext(ty: Handle) -> Handle;
     fn LLVMInt64TypeInContext(context: Handle) -> Handle;
     fn LLVMConstTrunc(value: Handle, dest: Handle) -> Handle;
+    #[cfg(not(test))]
     fn LLVMConstIntGetZExtValue(value: Handle) -> u64;
 }
 
@@ -236,7 +238,7 @@ impl<'m> Value<'m> {
         // SAFETY: Both LLVM accessors require a representable value.
         // Truncating a wide ConstantInt to i64 in the same context yields
         // another ConstantInt with the low word used by release builds.
-        #[cfg(not(test))]
+        #[cfg(any(not(test), feature = "comparison"))]
         unsafe {
             let ty = LLVMTypeOf(self.0);
             if LLVMGetIntTypeWidth(ty) > 64 {

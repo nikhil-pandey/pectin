@@ -23,7 +23,7 @@ done
     bazelisk --ignore_all_rc_files build --lockfile_mode=error -c opt \
         --repo_env=ASPECT_TOOLS_TELEMETRY=-all --action_env=MACOSX_DEPLOYMENT_TARGET=15.0 \
         --symlink_prefix=build/tests/graphics/bazel- --@rules_rust//rust/settings:extra_rustc_flag=-Ctarget-cpu=cortex-a76 \
-        //crates/graphics-air:comparison //crates/graphics-compiler:comparison \
+        //crates/graphics-air:comparison //crates/graphics-air:stitch_checker //crates/graphics-compiler:comparison \
         //crates/graphics-compositor //crates/graphics-compositor:comparison //crates/graphics-compositor:unit \
         //crates/graphics-metal:comparison //crates/graphics-metal:device_unit \
         //crates/graphics-v3d:prepared_test
@@ -147,6 +147,11 @@ xcrun clang $CFLAGS -I"$llvm_inc" -Wl,-dead_strip "$root/tests/graphics/test_uno
 
 # Assemble synthetic AIR modules with the same LLVM used by the driver.
 read -ra llvm_libs < "$out/llvm-static.libs"
+# The Apple checker consumes a separately captured directory. Keep its
+# local LLVM link here so building it never requests a GPU or a capture.
+xcrun clang -mmacosx-version-min="$(sw_vers -productVersion)" -Wl,-dead_strip -o test_air_stitch \
+    bazel-bin/crates/graphics-air/libpectin_graphics_air_stitch_checker.a \
+    -L"$("$llvm_config" --libdir)" "${llvm_libs[@]}" "${libs[@]}"
 rm -rf config-cache prepared-cache
 reflection_modules=()
 for name in clip config bits grid partial_groups argument_buffer targets address_space read opencl; do

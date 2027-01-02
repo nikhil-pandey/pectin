@@ -39,16 +39,6 @@ pub(super) fn constant_type(name: &[u8]) -> (u32, u32) {
     (0, 0)
 }
 
-#[cfg(not(feature = "hosted"))]
-pub(super) fn type_size(data_type: u32) -> u32 {
-    for &(_, dt, bytes) in SCALARS {
-        if (dt..dt + 4).contains(&data_type) {
-            return bytes * (data_type - dt + 1);
-        }
-    }
-    0
-}
-
 const MEMORY: Error<'static> = Error::Constants(b"out of memory");
 const MALFORMED: Error<'static> = Error::Constants(b"malformed !air.function_constants entry");
 

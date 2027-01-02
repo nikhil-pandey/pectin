@@ -1,12 +1,12 @@
 //! LLVM Support expects these zstd symbols even though AIR has no zstd
 //! sections. Preserve the original failure values without touching buffers.
 #![cfg_attr(
-    not(test),
+    any(not(test), not(feature = "hosted")),
     allow(unsafe_code, reason = "Export the eight C names used by static LLVM")
 )]
-#![cfg_attr(test, forbid(unsafe_code))]
+#![cfg_attr(all(test, feature = "hosted"), forbid(unsafe_code))]
 
-#[cfg(test)]
+#[cfg(all(test, feature = "hosted"))]
 mod tests;
 
 use core::ffi::{c_char, c_int, c_uint, c_void};
@@ -17,16 +17,17 @@ const FAILURE: usize = usize::MAX;
 
 // Keep a single definition per stub. The host workload calls the same bodies
 // with the Rust ABI and cannot interpose on the test runner's own LLVM.
+// The standalone Apple checker still needs the real static LLVM imports.
 macro_rules! zstd_exports {
     ($($name:ident($($arg:tt : $ty:ty),*) -> $result:ty $body:block)*) => {
         $(
             // SAFETY: Signatures match mfcs_zstd_stubs.c at 8b9bac3b. Static LLVM
             // is the only native caller. No buffer is accessed or retained.
-            #[cfg(not(test))]
+            #[cfg(any(not(test), not(feature = "hosted")))]
             #[unsafe(no_mangle)]
             pub extern "C" fn $name($($arg: $ty),*) -> $result $body
 
-            #[cfg(test)]
+            #[cfg(all(test, feature = "hosted"))]
             #[allow(non_snake_case, reason = "Preserve the LLVM interface names")]
             fn $name($($arg: $ty),*) -> $result $body
         )*

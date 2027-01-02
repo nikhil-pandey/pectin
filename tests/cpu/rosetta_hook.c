@@ -3,7 +3,7 @@
 #ifdef __linux__
 #define _GNU_SOURCE
 #endif
-#include "x86_host.h"
+#include "x86_float.h"
 #include <assert.h>
 #ifdef __APPLE__
 #include <libkern/OSCacheControl.h>
@@ -16,6 +16,10 @@
 #include <sys/mman.h>
 #include <sys/ucontext.h>
 
+_Static_assert(X86None == 27 && sizeof(enum x86_operation) == 4, "x86 table in float.rs");
+uint32_t pectin_x86_operation(uint32_t);
+uint32_t pectin_float_registers(uint32_t, struct float_operands *, uint32_t, int,
+                               uint32_t (*)(enum x86_operation, uint32_t, uint64_t[2], uint32_t));
 uint32_t pectin_flagm_result(uint32_t, uint32_t, uint64_t, int);
 
 struct code { uint32_t *data; uint64_t size, capacity; };
@@ -75,7 +79,7 @@ static unsigned long check_marks(void) {
             assert(got == expected(w));
             if (got == w || w >> 10 == 0x1e224000 >> 10 || w >> 10 == 0x1e62c000 >> 10) continue;  // FCVT Sd, Sn or Dd, Dn
             ++changed;
-            assert(x86_operation(got) != X86None && x86_operation(w) == X86None);
+            assert(pectin_x86_operation(got) != X86None && pectin_x86_operation(w) == X86None);
         }
     }
     for (unsigned i = 0; i < 10000000; ++i) {
@@ -118,7 +122,7 @@ __asm__(".text\n.balign 4\n"
 static uint32_t emulate(uint32_t w, uint64_t v[32][2], uint32_t fpcr) {
     const uint64_t *d = v[w & 31], *n = v[w >> 5 & 31], *m = v[w >> 16 & 31];
     struct float_operands operands = {{d[0], d[1]}, {n[0], n[1]}, {m[0], m[1]}};
-    const uint32_t result = float_registers(w, &operands, fpcr, 1);
+    const uint32_t result = pectin_float_registers(w, &operands, fpcr, 1, x86_run);
     assert((result & 255) == ROUNDED_TO_VREG);
     memcpy(v[w & 31], operands.vd, 16);
     return result >> 8 & 255;

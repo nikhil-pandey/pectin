@@ -9,6 +9,7 @@
 #![deny(clippy::undocumented_unsafe_blocks)]
 
 mod arithmetic;
+#[cfg(target_os = "none")]
 mod complex;
 mod float;
 #[cfg(any(test, target_os = "none"))]

@@ -56,27 +56,75 @@ rust_test(
     deps = ["//crates/kernel-a76"],
 )
 
+config_setting(
+    name = "apple_silicon",
+    constraint_values = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:macos",
+    ],
+)
+
+config_setting(
+    name = "native_sanitize",
+    values = {"copt": "-fsanitize=address,undefined"},
+)
+
+rust_test(
+    name = "mac_test",
+    size = "medium",
+    srcs = [
+        "src/arithmetic.rs",
+        "src/complex.rs",
+        "src/float.rs",
+        "src/mac_test.rs",
+        "src/mac_test/arithmetic.rs",
+        "src/mac_test/complex_float.rs",
+        "src/mac_test/native.rs",
+        "src/mac_test/x86_float.rs",
+    ],
+    # The complex instruction probe temporarily changes the SIGILL disposition.
+    args = [
+        "--test-threads=1",
+        "--nocapture",
+    ],
+    crate_root = "src/mac_test.rs",
+    edition = "2024",
+    rustc_flags = ["-Copt-level=2"] + select({
+        # Let the C driver link the instrumented native probe's sanitizer runtimes.
+        ":native_sanitize": ["-Cdefault-linker-libraries=yes"],
+        "//conditions:default": [],
+    }),
+    target_compatible_with = [
+        "@platforms//cpu:aarch64",
+        "@platforms//os:macos",
+    ],
+    deps = ["//tests/cpu:mac_instructions"],
+)
+
+CHECKS = [
+    ":kernel-el1",
+    ":unit",
+] + select({
+    ":apple_silicon": [":mac_test"],
+    "//conditions:default": [],
+})
+
 rust_clippy_test(
     name = "clippy",
-    targets = [":kernel-el1", ":unit"],
+    targets = CHECKS,
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":kernel-el1", ":unit"],
+    targets = CHECKS,
 )
 
 test_suite(
     name = "tests",
     tests = [
         ":clippy",
+        ":mac_test",
         ":rustfmt",
         ":unit",
-        "//tests/cpu:arithmetic_c",
-        "//tests/cpu:arithmetic_rust",
-        "//tests/cpu:complex_float_c",
-        "//tests/cpu:complex_float_rust",
-        "//tests/cpu:x86_float_c",
-        "//tests/cpu:x86_float_rust",
     ],
 )

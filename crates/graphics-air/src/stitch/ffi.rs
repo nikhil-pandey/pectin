@@ -1,13 +1,14 @@
-//! Metal owns and frees the reflection reply. Its two entry points live
-//! alongside the standalone function-constant inspection API in air_stitch.h.
+//! Metal owns and frees the reflection reply. The two native entry points
+//! are declared in graphics/compiler/air_stitch.h.
 #![allow(
     unsafe_code,
     reason = "Metal supplies borrowed C arrays and frees the reply with free()"
 )]
 
+#[cfg(all(test, feature = "comparison"))]
+pub(crate) mod inspection;
+
 use super::constants::{self, Constant, LIMIT, WIDTH};
-#[cfg(not(feature = "hosted"))]
-use super::constants::{Declaration, NAME_MAX};
 use super::{Error, Module, OutOfMemory, reflection};
 use crate::storage::diagnostic;
 use core::ffi::{CStr, c_char, c_int, c_void};
@@ -82,17 +83,6 @@ impl Drop for Blob {
     }
 }
 
-#[cfg(not(feature = "hosted"))]
-#[repr(C)]
-#[cfg_attr(test, derive(Clone, Copy, Debug, Eq, PartialEq))]
-struct RawDeclaration {
-    name: [u8; NAME_MAX],
-    index: u32,
-    data_type: u32,
-    size: u32,
-    required: c_int,
-}
-
 #[repr(C)]
 struct RawConstant {
     name: *const c_char,
@@ -101,15 +91,6 @@ struct RawConstant {
     size: u32,
     bytes: *const u8,
 }
-
-#[cfg(not(feature = "hosted"))]
-const _: () = {
-    assert!(size_of::<RawDeclaration>() == 80 && align_of::<RawDeclaration>() == 4);
-    assert!(offset_of!(RawDeclaration, index) == 64);
-    assert!(offset_of!(RawDeclaration, data_type) == 68);
-    assert!(offset_of!(RawDeclaration, size) == 72);
-    assert!(offset_of!(RawDeclaration, required) == 76);
-};
 
 const _: () = {
     assert!(size_of::<RawConstant>() == 32 && align_of::<RawConstant>() == 8);
@@ -195,71 +176,6 @@ unsafe fn stitch(
             }
             0
         }
-        Err(error) => message.report(error),
-    }
-}
-
-// SAFETY: air_stitch.h uses unsigned for both the type and its byte count.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-extern "C" fn mf_air_fc_dt_size(data_type: u32) -> u32 {
-    constants::type_size(data_type)
-}
-
-/// # Safety
-/// The bitcode spans size readable, initialized bytes. Non-null out and
-/// err span max aligned records and err_size bytes respectively, writable
-/// exclusively for the call. Regions are disjoint, each in one allocation.
-// SAFETY: The native record layout matches mf_air_fc_decl in air_stitch.h.
-#[cfg(not(feature = "hosted"))]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_air_function_constant_decls(
-    bitcode: *const c_void,
-    size: usize,
-    out: *mut RawDeclaration,
-    max: c_int,
-    err: *mut c_char,
-    err_size: usize,
-) -> c_int {
-    // SAFETY: The caller supplies the buffers and lifetimes described above.
-    unsafe { read_declarations(bitcode, size, out, max, err, err_size) }
-}
-
-/// # Safety
-/// The input and output regions must satisfy the `mf_air_function_constant_decls` contract above.
-#[cfg(not(feature = "hosted"))]
-unsafe fn read_declarations(
-    bitcode: *const c_void,
-    size: usize,
-    out: *mut RawDeclaration,
-    max: c_int,
-    err: *mut c_char,
-    err_size: usize,
-) -> c_int {
-    // SAFETY: The diagnostic buffer is exclusively writable for this call.
-    let mut message = unsafe { diagnostic(err, err_size) };
-    // SAFETY: The caller lends the bitcode until the copy completes.
-    let Some(module) = (unsafe { parse(bitcode, size) }) else {
-        return message.report(Error::Constants(b"the AIR is not readable bitcode"));
-    };
-    let store = |index: usize, d: Declaration<'_>| {
-        if !out.is_null() && index < max.max(0) as usize && d.name.len() < NAME_MAX {
-            // SAFETY: index selects a live exclusive slot. The validated name
-            // fits with its NUL. Leave bytes past it unchanged, as snprintf does.
-            unsafe {
-                let record = out.add(index);
-                let name = (&raw mut (*record).name).cast::<u8>();
-                ptr::copy_nonoverlapping(d.name.as_ptr(), name, d.name.len());
-                name.add(d.name.len()).write(0);
-                (&raw mut (*record).index).write(d.index);
-                (&raw mut (*record).data_type).write(d.data_type);
-                (&raw mut (*record).size).write(d.size);
-                (&raw mut (*record).required).write(c_int::from(d.required));
-            }
-        }
-    };
-    match constants::declarations(&module, store) {
-        Ok(count) => count as c_int,
         Err(error) => message.report(error),
     }
 }

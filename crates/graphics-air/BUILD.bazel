@@ -159,11 +159,30 @@ rust_static_library(
     visibility = ["//tests/graphics/reflect:__pkg__"],
 )
 
+# Link this command with the graphics build's local LLVM archives. The
+# comparison feature selects real LLVM integer widths in the isolated reader.
+rust_static_library(
+    name = "stitch_checker",
+    testonly = True,
+    srcs = REFLECT_SRCS + [
+        "src/reflect_test.rs",
+        "src/stitch/ffi/inspection.rs",
+        "src/test_air_stitch.rs",
+        "src/zstd_stubs.rs",
+    ],
+    crate_features = ["comparison"],
+    crate_name = "pectin_graphics_air_stitch_checker",
+    crate_root = "src/reflect_test.rs",
+    edition = "2024",
+    rustc_flags = ["--cfg=test"],
+)
+
 rust_test(
     name = "stitch_test",
     size = "small",
     srcs = REFLECT_SRCS + [
         "src/reflect_test.rs",
+        "src/stitch/ffi/inspection.rs",
         "src/stitch/ffi/tests.rs",
         "src/stitch/ffi/tests/metadata.rs",
         "src/stitch/ffi/tests/reply.rs",
@@ -207,12 +226,12 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison", ":stitch_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":renderer", ":renderer_comparison", ":stitch_checker", ":stitch_test"],
 )
 
 rustfmt_test(
     name = "rustfmt",
-    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":stitch_test"],
+    targets = [":zstd_unit", ":bc_test", ":graphics-air", ":comparison", ":reflect_test", ":stitch_checker", ":stitch_test"],
 )
 
 test_suite(

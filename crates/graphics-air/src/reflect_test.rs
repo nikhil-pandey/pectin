@@ -8,3 +8,7 @@ mod metadata;
 mod reflect;
 mod stitch;
 mod storage;
+#[cfg(feature = "comparison")]
+mod test_air_stitch;
+#[cfg(feature = "comparison")]
+mod zstd_stubs;

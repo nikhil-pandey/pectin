@@ -1,8 +1,10 @@
 //! Serialize AIR stitching metadata for Metal's MTLStitchingReflectionDeserializer.
-//! See graphics/compiler/air_stitch.h and tests/graphics/test_air_stitch.c.
+//! See graphics/compiler/air_stitch.h and the Apple compiler checks in test_air_stitch.rs.
 
 pub(crate) mod constants;
 mod ffi;
+#[cfg(all(test, feature = "comparison"))]
+pub(crate) use ffi::inspection;
 mod types;
 
 use crate::llvm::{MAX_OPS, Module, Value};

@@ -1,11 +1,8 @@
-//! Host entry points for the arithmetic, floating-point and Rosetta workloads.
-#![allow(
-    unsafe_code,
-    reason = "C linkage for the host CPU workloads in tests/cpu"
-)]
+//! Host entry points used by the native Rosetta hook workload.
+#![allow(unsafe_code, reason = "C linkage for tests/cpu/rosetta_hook.c")]
 
 use crate::float::{Operands, Vector};
-use crate::{arithmetic, complex, float};
+use crate::{arithmetic, float};
 
 // SAFETY: The host archive alone provides this integer-only symbol.
 #[unsafe(no_mangle)]
@@ -13,22 +10,7 @@ extern "C" fn pectin_flagm_result(word: u32, nzcv: u32, reg: u64, translated: i3
     arithmetic::flags(word, nzcv, reg, translated != 0).unwrap_or(u32::MAX)
 }
 
-// SAFETY: Unique host export with the int result expected by arithmetic.c.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_is_rounding(word: u32) -> i32 {
-    i32::from(arithmetic::is_rounding(word))
-}
-
-/// # Safety
-/// The caller lends exclusive access to two initialized, aligned uint64_t
-/// words for the duration of the call.
-// SAFETY: The host workload passes the two halves of its private V0 snapshot.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_round_registers(word: u32, value: &mut [u64; 2], fpcr: u32) -> u32 {
-    arithmetic::round_registers(word, value, fpcr)
-}
-
-// SAFETY: Unique hosted export. x86_host.h checks the X86None discriminant.
+// SAFETY: Unique hosted export. rosetta_hook.c checks the X86None discriminant.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_x86_operation(word: u32) -> u32 {
     float::x86_operation(word).unwrap_or(27)
@@ -37,7 +19,7 @@ extern "C" fn pectin_x86_operation(word: u32) -> u32 {
 /// # Safety
 /// The caller lends an exclusive, initialized three-register snapshot and
 /// supplies x86_run from x86_float.S for this call.
-// SAFETY: Unique host symbol matching the declaration in x86_host.h.
+// SAFETY: Unique host symbol matching the declaration in rosetta_hook.c.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_float_registers(
     word: u32,
@@ -57,28 +39,4 @@ unsafe extern "C" fn pectin_float_registers(
             unsafe { run(operation, wide, values, control) }
         },
     )
-}
-
-// SAFETY: Unique hosted export matching enum complex_operation in complex_float.c.
-#[unsafe(no_mangle)]
-extern "C" fn pectin_complex_operation(word: u32) -> complex::Operation {
-    complex::operation(word)
-}
-
-/// # Safety
-/// The caller lends an exclusive, initialized three-register snapshot and
-/// supplies vector_run from complex_float.S for this call.
-// SAFETY: Unique host symbol matching the declaration in complex_float.c.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_complex_float(
-    word: u32,
-    operands: &mut Operands,
-    fpcr: u32,
-    run: unsafe extern "C" fn(u32, u32, &mut Vector, &Vector, &Vector, u32) -> u32,
-) -> u32 {
-    complex::registers(word, operands, fpcr, |operation, size, d, n, m, control| {
-        // SAFETY: vector_run accepts the decoded FADD or FMLA and size
-        // 1..=3. All three initialized snapshots are distinct and live.
-        unsafe { run(operation, size, d, n, m, control) }
-    })
 }

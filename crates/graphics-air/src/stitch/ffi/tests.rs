@@ -2,14 +2,17 @@
 //! The expected type numbers and records come from the original Metal
 //! format, independently of the Rust type tables and record builder.
 
+#[path = "inspection.rs"]
+mod inspection;
 #[path = "tests/metadata.rs"]
 mod metadata;
 #[path = "tests/reply.rs"]
 mod reply;
 
-use super::{RawConstant, RawDeclaration, constants, free, read_declarations, resolve, stitch};
+use super::{RawConstant, constants, free, resolve, stitch};
 use core::ffi::CStr;
 use core::ptr::null;
+use inspection::{RawDeclaration, read_declarations};
 use metadata::{Id, Metadata, NONE};
 use reply::Reply;
 
@@ -379,18 +382,7 @@ fn declarations(
         let mut actual = [UNTOUCHED; 4];
         let mut message = [0_u8; 192];
         assert!(max <= 4);
-        // SAFETY: Both outputs are separate from the readable bitcode.
-        // A nonpositive limit permits no writes to the declaration array.
-        let rc = unsafe {
-            read_declarations(
-                input.as_ptr().cast(),
-                input.len(),
-                actual.as_mut_ptr(),
-                max,
-                message.as_mut_ptr().cast(),
-                message.len(),
-            )
-        };
+        let rc = read_declarations(input, &mut actual, max, &mut message);
         let mut expected = [UNTOUCHED; 4];
         expected[..written.len()].copy_from_slice(written);
         assert_eq!(rc, count);
@@ -515,7 +507,7 @@ fn constants() {
         }
     }
     for (dt, expected) in sizes.into_iter().enumerate() {
-        assert_eq!(constants::type_size(dt as u32), expected);
+        assert_eq!(inspection::type_size(dt as u32), expected);
     }
 
     let m = Metadata::default();

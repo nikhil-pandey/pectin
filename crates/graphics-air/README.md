@@ -80,18 +80,22 @@ The [stitching workload](src/stitch/ffi/tests.rs) supplies [synthetic metadata](
 to the same [LLVM fixture](../../tests/graphics/reflect/llvm.c) as the reflection tree comparison.
 It checks [complete Metal replies](src/stitch/ffi/tests/reply.rs) against fixed lengths, offsets and fields,
 including the 64-member structure and final padding. The function-constant cases verify the records and
-diagnostics left after a failed lookup, including earlier writes and untouched bytes. The standalone
-[Apple comparison](../../tests/graphics/test_air_stitch.c) still reads the
-[compiler captures](../../tests/graphics/air_stitch/stitch_oracle.m). It ignores only uninitialized tail
-padding in Apple's output and separately checks the sorted function-constant dictionary.
+diagnostics left after a failed lookup, including earlier writes and untouched bytes.
+
+The [Apple comparison](src/test_air_stitch.rs) reads the directory written by the
+[capture tool](../../tests/graphics/air_stitch/stitch_oracle.m). The graphics suite links the
+`//crates/graphics-air:stitch_checker` archive with the host LLVM libraries. Run
+`build/tests/graphics/test_air_stitch <dir>` with an existing capture. The checker ignores only uninitialized
+tail padding in Apple's replies and separately checks the sorted function-constant dictionary. Both kinds
+of data must be present. The [declaration reader](src/stitch/ffi/inspection.rs) is shared with the synthetic
+workload. The checker uses real LLVM integer widths and the same zstd stubs as the renderer.
 
 ## Checking changes
 
 Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting, block compression,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
 compares NIR and exercises the V3D optimizer. It selects `//crates/graphics-air:comparison` when a test
-needs private lowering helpers. The standalone library exports the declaration reader and type-size lookup
-for the Apple comparison. The production renderer exposes stitching reflection and constant resolution.
+needs private lowering helpers. The production renderer exposes stitching reflection and constant resolution.
 The compiler's sampling and texel fixtures use `:renderer_comparison` to call the C block-decoder entry.
 Production code calls the Rust block decoder directly.
 

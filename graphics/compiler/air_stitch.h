@@ -11,8 +11,8 @@
  * carry every argument's name, size, alignment, element types, struct members, texture
  * kinds and address spaces). The format and the mapping were derived from Metal.framework's
  * deserializer (macOS 27.2) and are checked byte for byte against Apple's compiler output in
- * tests/graphics/test_air_stitch.c. AIR types the mapping does not know are an error (with the
- * reason), never a guess. */
+ * crates/graphics-air/src/test_air_stitch.rs. Unsupported AIR types return an error
+ * with a reason. */
 #ifndef AIR_STITCH_H
 #define AIR_STITCH_H
 
@@ -29,21 +29,6 @@ extern "C" {
 int mf_air_stitching_reflection(const void *bitcode, size_t size, const char *function,
                                 void **out, size_t *out_size, char *err, size_t err_size);
 
-/* The function constants a module declares (!air.function_constants), as Metal reports them
- * in -[MTLFunction functionConstantsDictionary]: name, index, MTLDataType, required. */
-#define MF_AIR_FC_NAME_MAX 64
-struct mf_air_fc_decl {
-   char name[MF_AIR_FC_NAME_MAX];
-   unsigned index;
-   unsigned data_type;   /* MTLDataType */
-   unsigned size;        /* bytes of the value (vectors packed) */
-   int required;
-};
-/* Returns the number of declarations (at most max are stored in out), or -1 with a reason. */
-int mf_air_function_constant_decls(const void *bitcode, size_t size, struct mf_air_fc_decl *out,
-                                   int max, char *err, size_t err_size);
-/* Value size of a MTLDataType a function constant can have; 0 for other types. */
-unsigned mf_air_fc_dt_size(unsigned data_type);
 /* One MTLFunctionConstantValues entry: by name (name non-NULL and non-empty) or by index. */
 struct mf_air_fc_value {
    const char *name;

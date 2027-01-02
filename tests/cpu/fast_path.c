@@ -1,6 +1,6 @@
 // Runs each instruction of the fast path at EL0 with random registers and compares all of them afterwards
-// with flagm.h, rounding.h and x86_float.h, which arithmetic.c checks against real instructions. Also checks when the
-// fast path has to leave an instruction to XNU.
+// with the independent flagm.h, rounding.h and x86_float.h references. Also checks when the fast path
+// has to leave an instruction to XNU.
 #include "flagm.h"
 #include "kept_sites.h"
 #include "rounding.h"

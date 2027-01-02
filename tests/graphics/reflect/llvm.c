@@ -18,11 +18,6 @@ OFFSET(LLVMOpaqueModule, visible, 24);
 OFFSET(LLVMOpaqueModule, constants, 32);
 OFFSET(LLVMOpaqueModule, live, 40);
 
-_Static_assert(sizeof(struct mf_air_fc_decl) == 80 && _Alignof(struct mf_air_fc_decl) == 4, "mf_air_fc_decl");
-OFFSET(mf_air_fc_decl, index, 64);
-OFFSET(mf_air_fc_decl, data_type, 68);
-OFFSET(mf_air_fc_decl, size, 72);
-OFFSET(mf_air_fc_decl, required, 76);
 _Static_assert(sizeof(struct mf_air_fc_value) == 32 && _Alignof(struct mf_air_fc_value) == 8, "mf_air_fc_value");
 OFFSET(mf_air_fc_value, index, 8);
 OFFSET(mf_air_fc_value, data_type, 12);
