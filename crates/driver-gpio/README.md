@@ -5,6 +5,10 @@ The [request policy](src/requests.rs) checks each controller's operations, calle
 saves a fresh register sample before changing the mux. It gates the pad during changes and restores the saved state
 on release. RIO set and clear aliases preserve unrelated pins.
 
+The [early console probe](src/console.rs) reads the Apple tree's UART range. It accepts only the debug or header
+UART with the expected register span and enabled transmitter. It records the mapping and physical address in the
+[native diagnostics state](../../platform/bcm2712/uart_log.hpp) before the first driver can log through it.
+
 The [native driver](../../drivers/gpio/header.cpp) owns client lifetimes, locks and mappings. It lends the claim table
 under the service lock. The [interrupt handler](../../drivers/gpio/edges.hpp) lends one event record under the edge
 lock for [sampling, clearing and counting](src/events.rs). The [register callbacks](../../drivers/gpio/controller.hpp)

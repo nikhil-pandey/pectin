@@ -19,8 +19,8 @@ pub(super) use pectin_kernel_iokit::log_words as log;
 unsafe extern "C" {
     #[link_name = "_ZN6pectin7bootdev4initEv"]
     pub(super) fn boot();
-    #[link_name = "_ZN6pectin6header7prepareEv"]
-    pub(super) fn prepare();
+    #[link_name = "_ZN6pectin7uartlog6g_uartE"]
+    static mut CONSOLE: pectin_driver_gpio::Console;
     #[link_name = "_ZN6pectin6header5startEv"]
     pub(super) fn pins();
     #[link_name = "_ZN6pectin3eth16prepare_boot_macEv"]
@@ -106,6 +106,12 @@ unsafe extern "C" {
     static pectin_startup_rtc: [u32; 9];
     static pectin_startup_nvram: [u32; 7];
     static pectin_startup_serial: [u32; 16];
+}
+
+pub(super) unsafe fn prepare() {
+    // SAFETY: Bootstrap exclusively owns uartlog::g_uart before native
+    // drivers can use its mapped port, physical address and private lock.
+    unsafe { pectin_driver_gpio::prepare_console(&raw mut CONSOLE) };
 }
 
 // SAFETY: The native header owns these disjoint fields. It calls once

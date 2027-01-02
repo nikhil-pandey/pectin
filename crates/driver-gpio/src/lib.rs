@@ -10,6 +10,8 @@ extern crate std;
 #[cfg(target_os = "none")]
 mod bus;
 #[cfg(target_os = "none")]
+mod console;
+#[cfg(target_os = "none")]
 mod controller;
 mod events;
 mod ffi;
@@ -18,6 +20,8 @@ pub mod interrupts;
 mod pins;
 mod requests;
 
+#[cfg(target_os = "none")]
+pub use console::{Console, prepare_console};
 pub use pins::{Pin, Region, Register, Registers};
 
 #[cfg(test)]

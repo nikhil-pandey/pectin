@@ -544,11 +544,18 @@ HEADER_IRQ_IMPORTS = frozenset({
     "kpi_IOService_unregisterInterrupt",
 })
 GPIO_IMPORTS = HEADER_IRQ_IMPORTS | frozenset({
+    "kpi_IOBSDRegistryEntryForDeviceTree",
+    "kpi_IORegistryEntry_copyProperty",
     "kpi_IOSimpleLockLock",
     "kpi_IOSimpleLockUnlock",
+    "kpi_OSData_getBytesNoCopy",
+    "kpi_OSData_getLength",
+    "kpi_OSMetaClassBase_metaCast",
+    "kpi_OSObject_release",
     "kpi_absolutetime_to_nanoseconds",
     "kpi_assert_wait_deadline",
     "kpi_clock_get_uptime",
+    "kpi_ml_io_map",
     "kpi_ml_set_interrupts_enabled",
     "kpi_nanoseconds_to_absolutetime",
     "kpi_thread_block",

@@ -4,6 +4,7 @@ load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_tes
 
 GPIO_SRCS = [
     "src/bus.rs",
+    "src/console.rs",
     "src/controller.rs",
     "src/events.rs",
     "src/ffi.rs",

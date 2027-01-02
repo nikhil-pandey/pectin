@@ -5,7 +5,6 @@
 
 namespace pectin::uartlog {
 inline constexpr uint64_t headerPA=0x1c00030000ULL;
-inline constexpr uint64_t debugPA=0x107d001000ULL;
 inline constexpr uint32_t kUartDr=0, kUartFr=0x18, kUartFrTxff=1u<<5;
 
 struct State {
@@ -14,25 +13,10 @@ struct State {
     volatile uint32_t lock;
 };
 inline State g_uart{};
+// driver-gpio/src/console.rs initializes this record before diagnostics.
+static_assert(sizeof(State) == 32 && alignof(State) == 8);
+static_assert(offsetof(State, port) == 0 && offsetof(State, physical) == 16 && offsetof(State, lock) == 24);
 inline bool ready() { return g_uart.physical != 0; }
-
-// Called once before any device driver can emit a direct diagnostic.
-inline void init() noexcept {
-    auto *node=kpi_IOBSDRegistryEntryForDeviceTree("/arm-io/uart0");
-    if (!node) return;
-    auto *reg=kpi_IORegistryEntry_copyProperty(node,"reg");
-    kpi_OSObject_release(reinterpret_cast<OSObject *>(node));
-    if (!reg) return;
-    const auto *data=reinterpret_cast<const OSData *>(reg);
-    uint64_t range[2]{};
-    if (kpi_OSMetaClassBase_metaCast(reg,"OSData") && kpi_OSData_getLength(data)==sizeof(range))
-        mem_copy(range,kpi_OSData_getBytesNoCopy(data),sizeof(range));
-    kpi_OSObject_release(reg);
-    const auto pa=range[0]+(1ULL<<36);
-    if ((pa==debugPA || pa==headerPA) && range[1]==4096 &&
-        g_uart.port.map(pa,0x100) && (g_uart.port.rd32(0x30)&0x101)==0x101)
-        g_uart.physical=pa;
-}
 
 inline bool transmit(MmioRegion &reg, char c) noexcept {
     if (reg.rd32(kUartFr) & kUartFrTxff) {

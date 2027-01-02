@@ -27,7 +27,6 @@ bool Interrupts::prepare(uint64_t base) {
     return nub != nullptr;
 }
 
-void prepare() noexcept { uartlog::init(); }
 namespace {
 struct Connection { Interface port; bool closed, localUser; };
 Connection &connection(void *client) {
