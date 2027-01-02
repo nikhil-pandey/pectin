@@ -112,6 +112,10 @@ impl<'a> Lower<'a> {
         }
     }
 
+    pub(crate) fn has_flush(&self) -> bool {
+        self.flush.get()
+    }
+
     #[cfg(native_texture_test)]
     pub(crate) fn failed(&self) -> bool {
         self.failed.get()

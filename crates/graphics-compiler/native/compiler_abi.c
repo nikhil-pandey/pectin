@@ -780,28 +780,11 @@ const uint32_t pectin_fixture_slice_formats[] = {
 _Static_assert(sizeof(pectin_fixture_slice_formats) == 17 * sizeof(uint32_t), "imageblock fixture formats");
 #endif
 
-static void
-apply_variant_step(void *data, struct pectin_cs_step step, uint32_t shared_bytes)
+/* Mesa declares the explicit-layout flag as a bitfield. */
+void
+pectin_variant_explicit(nir_shader *s)
 {
-   struct variant_context *ctx = data;
-   nir_shader *s = ctx->s;
-   switch (step.stage) {
-   case CS_IMAGE:
-      s->info.shared_size = step.image_end;
-      break;
-   case CS_WORKGROUP: {
-      _Static_assert(sizeof(s->info.workgroup_size) == sizeof(step.physical), "Mesa workgroup size ABI");
-      memcpy(s->info.workgroup_size, step.physical, sizeof(step.physical));
-      break;
-   }
-   case CS_PLACE: {
-      s->info.shared_size = shared_bytes;
-      s->info.shared_memory_explicit_layout = true;
-      break;
-   }
-   default:
-      abort();
-   }
+   s->info.shared_memory_explicit_layout = true;
 }
 
 /* Every byte participates in lookup, including sampler_key.pad_. */
@@ -861,23 +844,6 @@ cs_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
    }
 }
 
-static struct pectin_cs_program
-cs_describe_variant(void *context)
-{
-   const struct variant_context *ctx = context;
-   const struct mfcs_pipeline *p = ctx->p;
-   const struct variant_key *key = ctx->key;
-   const struct pectin_cs_variant variant = {
-      .local = {key->local[0], key->local[1], key->local[2]},
-      .whole = {key->whole[0], key->whole[1], key->whole[2]},
-      .base = p->info.imageblock_shared_base, .pixel_bytes = p->info.imageblock_pixel_bytes,
-      .width = key->ib_w, .height = key->ib_h,
-      .bounded = key->bounded, .coarsened = key->coarsened,
-      .flush = ctx->lc.has_ib_flush, .buffers = p->info.tg_buffer_mask != 0,
-   };
-   return (struct pectin_cs_program){variant, ctx->s, &ctx->s->info.shared_size};
-}
-
 /* Mesa packs the image count and workgroup flags. Validate the finished
  * variant before lending its immutable template for divergence analysis. */
 const nir_shader *
@@ -903,8 +869,7 @@ cs_compile_target(void *context, bool uneven)
 }
 
 const struct pectin_cs_cache_ops pectin_cs_cache_ops = {
-   .describe = cs_describe_variant,
-   .apply = apply_variant_step, .cleanup = cs_cleanup_pass, .passes = &cs_passes,
+   .cleanup = cs_cleanup_pass, .passes = &cs_passes,
    .target = cs_compile_target, .open = cs_open_pass, .lower = cs_lower_variant, .log = logf_,
 };
 
@@ -946,40 +911,6 @@ pectin_fixture_arm_jumps(nir_cf_node *node, bool alternate)
 #endif
 
 #ifdef PECTIN_VARIANT_TEST
-/* The reference reads the lowering result directly and mutates the
- * original shader fields independently of the dispatch step adapter. */
-struct pectin_cs_fixture_fields {
-   nir_shader *shader;
-   uint32_t *shared;
-   uint16_t (*physical)[3];
-   bool *uneven;
-   const uint32_t *mask;
-   bool flush;
-   uint32_t buffers, base, pixel_bytes;
-};
-_Static_assert(sizeof(struct pectin_cs_fixture_fields) == 56 && _Alignof(struct pectin_cs_fixture_fields) == 8 &&
-               offsetof(struct pectin_cs_fixture_fields, shader) == 0 && offsetof(struct pectin_cs_fixture_fields, shared) == 8 &&
-               offsetof(struct pectin_cs_fixture_fields, physical) == 16 && offsetof(struct pectin_cs_fixture_fields, uneven) == 24 &&
-               offsetof(struct pectin_cs_fixture_fields, mask) == 32 && offsetof(struct pectin_cs_fixture_fields, flush) == 40 &&
-               offsetof(struct pectin_cs_fixture_fields, buffers) == 44 && offsetof(struct pectin_cs_fixture_fields, base) == 48 &&
-               offsetof(struct pectin_cs_fixture_fields, pixel_bytes) == 52, "variant reference fields");
-
-struct pectin_cs_fixture_fields
-pectin_cs_fixture_fields(struct variant_context *ctx)
-{
-   const struct mf_air_info *info = &ctx->p->info;
-   return (struct pectin_cs_fixture_fields){
-      ctx->s, &ctx->s->info.shared_size, &ctx->s->info.workgroup_size, &ctx->v->uneven, &ctx->tex32,
-      ctx->lc.has_ib_flush, info->tg_buffer_mask, info->imageblock_shared_base, info->imageblock_pixel_bytes,
-   };
-}
-
-void
-pectin_variant_explicit(nir_shader *s)
-{
-   s->info.shared_memory_explicit_layout = true;
-}
-
 _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type_float32 == 160,
                "threadgroup offsets and imageblock format");
 

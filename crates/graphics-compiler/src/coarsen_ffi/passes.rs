@@ -25,12 +25,12 @@ type Job = *mut c_void;
 #[repr(C)]
 pub(crate) struct Context<'a> {
     cursor: [MaybeUninit<u64>; 18],
-    pipeline: *const Pipeline,
+    pub(crate) pipeline: *const Pipeline,
     key: *const crate::compiler::prepare::VariantKey,
     variant: Job,
-    shader: Job,
-    lower: Lower<'a>,
-    mask: u32,
+    pub(crate) shader: Job,
+    pub(crate) lower: Lower<'a>,
+    pub(crate) mask: u32,
     error: *mut u8,
     capacity: usize,
 }

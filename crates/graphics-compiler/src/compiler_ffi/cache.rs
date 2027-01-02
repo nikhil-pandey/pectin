@@ -5,9 +5,10 @@
 pub(super) mod reference;
 
 use super::{VariantKey, calloc, free, metadata::Storage, snprintf, startup};
-use crate::coarsen_ffi::{analysis, instructions::Edit};
+use crate::coarsen_ffi::{analysis, instructions::Edit, passes::Context};
 use crate::compiler::pipeline::{self, Cache};
-use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Step, Variant};
+use crate::compiler::variant::{Cleanup, CleanupPass, Stage, Variant};
+use crate::nir_ffi::ShaderPrefix;
 use crate::texture::{access::Fetches, tmu::Unit};
 use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
@@ -105,6 +106,7 @@ const _: () = assert!(size_of::<Cursor>() == 344 && align_of::<Cursor>() == 8);
 // the retained native cursor for the duration of this lookup only.
 unsafe extern "C" {
     static pectin_cs_cache_ops: Ops;
+    fn pectin_variant_explicit(shader: *mut c_void);
     fn pectin_cs_request(
         cursor: *mut Cursor,
         pipeline: *mut c_void,
@@ -158,16 +160,7 @@ pub(super) struct Request {
 }
 
 #[repr(C)]
-struct Program {
-    variant: Variant,
-    shader: *mut c_void,
-    shared: *const u32,
-}
-
-#[repr(C)]
 pub(crate) struct Ops {
-    describe: unsafe extern "C" fn(*mut c_void) -> Program,
-    apply: unsafe extern "C" fn(*mut c_void, Step, u32),
     pub(crate) cleanup: unsafe extern "C" fn(*mut c_void, CleanupPass) -> bool,
     pub(crate) passes: &'static crate::coarsen_ffi::passes::Ops,
     target: unsafe extern "C" fn(*mut c_void, bool) -> ComputeStage,
@@ -190,14 +183,10 @@ const _: () = {
     assert!(offset_of!(Request, error) == 48 && offset_of!(Request, capacity) == 56);
     assert!(offset_of!(Request, failed) == 64 && offset_of!(Request, exact) == 72);
     assert!(offset_of!(Request, writes) == 76);
-    assert!(size_of::<Program>() == 56 && align_of::<Program>() == 8);
-    assert!(offset_of!(Program, variant) == 0 && offset_of!(Program, shader) == 40);
-    assert!(offset_of!(Program, shared) == 48);
-    assert!(size_of::<Ops>() == 64 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, describe) == 0 && offset_of!(Ops, apply) == 8);
-    assert!(offset_of!(Ops, cleanup) == 16 && offset_of!(Ops, passes) == 24);
-    assert!(offset_of!(Ops, target) == 32 && offset_of!(Ops, open) == 40);
-    assert!(offset_of!(Ops, lower) == 48 && offset_of!(Ops, log) == 56);
+    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, cleanup) == 0 && offset_of!(Ops, passes) == 8);
+    assert!(offset_of!(Ops, target) == 16 && offset_of!(Ops, open) == 24);
+    assert!(offset_of!(Ops, lower) == 32 && offset_of!(Ops, log) == 40);
 };
 
 impl Request {
@@ -258,8 +247,8 @@ impl Request {
     /// immutable key. Current tracks the cursor or new record and output is
     /// an exclusive, disjoint slot. Lend a terminated name and separate
     /// diagnostic storage. The head and count remain writable through insertion.
-    /// Keep the node even on failure. Describe
-    /// lends the clone and its shared-size field until Compile or Discard.
+    /// Keep the node even on failure. The cursor retains the private
+    /// shader clone until Compile or Discard.
     /// All callbacks are synchronous, never unwind and retain no temporaries.
     pub(super) unsafe fn resolve(self, key: &VariantKey, ops: &Ops) -> bool {
         // SAFETY: The locked request transfers its shader to the backend.
@@ -277,6 +266,7 @@ impl Request {
         mut compile: impl FnMut(ComputeStage) -> bool,
     ) -> bool {
         let context = self.context;
+        let cursor = context.cast::<Context<'_>>();
         // SAFETY: The checked layout of VariantKey has no padding. The
         // comparison includes all explicit reserved bytes of sampler keys.
         let bytes = unsafe { &*ptr::from_ref(key).cast::<pipeline::Key>() };
@@ -351,7 +341,7 @@ impl Request {
                     // SAFETY: Lower always installs a clone. Release it once
                     // before reading the independent lower-context diagnostic.
                     unsafe {
-                        crate::nir_ffi::ralloc_free((ops.describe)(context).shader);
+                        crate::nir_ffi::ralloc_free((*cursor).shader);
                         if *self.failed {
                             (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);
                         } else {
@@ -363,7 +353,7 @@ impl Request {
                 Cache::HasShared => {
                     // SAFETY: All lowering passed. Read the final live shared
                     // size before deciding whether to pack the accesses.
-                    unsafe { *(ops.describe)(context).shared != 0 }
+                    unsafe { (*(*cursor).shader.cast::<ShaderPrefix>()).shared != 0 }
                 }
                 Cache::Pack => {
                     // SAFETY: The shared clone is exclusively owned until Compile.
@@ -386,16 +376,28 @@ impl Request {
                 }
             },
             || {
-                // SAFETY: Lower succeeded, so the active clone is live.
-                let program = unsafe { (ops.describe)(context) };
-                let local = program.variant.local;
-                let whole = program.variant.whole;
+                // SAFETY: The pipeline stays locked and its immutable metadata
+                // remains live. Read the flush flag after texture lowering.
+                let (shader, variant) = unsafe {
+                    let info = &(*(*cursor).pipeline).info;
+                    let variant = Variant::from_key(
+                        key,
+                        info.imageblock_shared_base(),
+                        info.imageblock_pixel_bytes(),
+                        (*cursor).lower.has_flush(),
+                        info.threadgroup_mask() != 0,
+                    );
+                    ((*cursor).shader, variant)
+                };
+                let fields = shader.cast::<ShaderPrefix>();
+                let local = variant.local;
+                let whole = variant.whole;
                 let cleanup = |pass| {
                     // SAFETY: Each synchronous pass operates on this clone
                     // between graph walks, with all borrowed handles dropped.
-                    unsafe { (ops.cleanup)(program.shader, pass) }
+                    unsafe { (ops.cleanup)(shader, pass) }
                 };
-                program.variant.prepare(|step| {
+                variant.prepare(|step| {
                     match step.stage {
                         Stage::Partial => {
                             // SAFETY: The untouched clone retains its original ID loads.
@@ -406,10 +408,7 @@ impl Request {
                             // SAFETY: Cleanup left a valid graph with no
                             // outstanding cursors. Read shared size before
                             // emitting any mailboxes.
-                            unsafe {
-                                ops.passes
-                                    .hoist(program.shader, &local, *program.shared, cleanup)
-                            };
+                            unsafe { ops.passes.hoist(shader, &local, (*fields).shared, cleanup) };
                             return true;
                         }
                         Stage::Guard => {
@@ -433,17 +432,22 @@ impl Request {
                         Stage::Place => {
                             // SAFETY: Read the current field after any mailbox
                             // created during hoisting and before placement.
-                            let placement = key.placement(unsafe { *program.shared });
+                            let placement = key.placement(unsafe { (*fields).shared });
                             // SAFETY: Set the explicit layout before opening the
                             // pass. Its offset table lives through all rewrites.
                             unsafe {
-                                (ops.apply)(context, step, placement.total);
+                                (*fields).shared = placement.total;
+                                pectin_variant_explicit(shader);
                                 return Edit::Place(&placement).run(ops.open, context);
                             }
                         }
-                        Stage::Image | Stage::Workgroup => {
-                            // SAFETY: Only native shader metadata changes here.
-                            unsafe { (ops.apply)(context, step, 0) };
+                        Stage::Image => {
+                            // SAFETY: The current request owns the clone exclusively.
+                            unsafe { (*fields).shared = step.image_end };
+                        }
+                        Stage::Workgroup => {
+                            // SAFETY: The checked Mesa field holds three 16-bit axes.
+                            unsafe { (*fields).workgroup = step.physical };
                         }
                     }
                     true

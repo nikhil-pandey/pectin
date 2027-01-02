@@ -64,34 +64,6 @@ _Static_assert(sizeof(struct pectin_cs_usage) == 32 && _Alignof(struct pectin_cs
                offsetof(struct pectin_cs_usage, bar_in_loop) == 28 &&
                offsetof(struct pectin_cs_usage, bar_if_phi) == 29, "pectin_cs_usage");
 
-/* A single synchronous driver owns the cloned shader throughout lowering. */
-struct pectin_cs_variant {
-   uint32_t local[3], whole[3];
-   uint32_t base, pixel_bytes;
-   uint16_t width, height;
-   bool bounded, coarsened, flush, buffers;
-};
-
-enum {
-   CS_PARTIAL, CS_IMAGE, CS_HOIST, CS_GUARD, CS_COARSEN, CS_WORKGROUP, CS_FLUSH, CS_PLACE,
-};
-struct pectin_cs_step {
-   uint32_t image_end;
-   uint16_t physical[3];
-   uint8_t stage;
-};
-
-_Static_assert(sizeof(struct pectin_cs_variant) == 40 && _Alignof(struct pectin_cs_variant) == 4 &&
-               offsetof(struct pectin_cs_variant, local) == 0 && offsetof(struct pectin_cs_variant, whole) == 12 &&
-               offsetof(struct pectin_cs_variant, base) == 24 && offsetof(struct pectin_cs_variant, pixel_bytes) == 28 &&
-               offsetof(struct pectin_cs_variant, width) == 32 && offsetof(struct pectin_cs_variant, height) == 34 &&
-               offsetof(struct pectin_cs_variant, bounded) == 36 && offsetof(struct pectin_cs_variant, coarsened) == 37 &&
-               offsetof(struct pectin_cs_variant, flush) == 38 && offsetof(struct pectin_cs_variant, buffers) == 39,
-               "pectin_cs_variant");
-_Static_assert(sizeof(struct pectin_cs_step) == 12 && _Alignof(struct pectin_cs_step) == 4 &&
-               offsetof(struct pectin_cs_step, image_end) == 0 && offsetof(struct pectin_cs_step, physical) == 4 &&
-               offsetof(struct pectin_cs_step, stage) == 10, "pectin_cs_step");
-
 /* Apply each pass synchronously to the private clone. Optimization passes
  * report progress so Rust can repeat the full sequence until stable. */
 enum {
@@ -122,13 +94,6 @@ struct pectin_cs_request {
    const bool *failed;
    uint32_t exact, writes;
 };
-/* Describe lends the clone and its live shared_size field. Placement reads
- * it after the flush mailbox and before rewriting shared buffer accesses. */
-struct pectin_cs_program {
-   struct pectin_cs_variant variant;
-   void *shader;
-   const uint32_t *shared;
-};
 /* The backend takes the NIR root and borrows the other fields. */
 struct pectin_cs_target {
    struct mf_device *device;
@@ -145,8 +110,6 @@ _Static_assert(sizeof(struct pectin_cs_target) == 40 && _Alignof(struct pectin_c
 struct pectin_cs_passes;
 struct pectin_nir_pass;
 struct pectin_cs_cache_ops {
-   struct pectin_cs_program (*describe)(void *);
-   void (*apply)(void *, struct pectin_cs_step, uint32_t shared_bytes);
    bool (*cleanup)(void *, uint8_t pass);
    const struct pectin_cs_passes *passes;
    struct pectin_cs_target (*target)(void *, bool);
@@ -161,14 +124,10 @@ _Static_assert(sizeof(struct pectin_cs_request) == 80 && _Alignof(struct pectin_
                offsetof(struct pectin_cs_request, error) == 48 && offsetof(struct pectin_cs_request, capacity) == 56 &&
                offsetof(struct pectin_cs_request, failed) == 64 && offsetof(struct pectin_cs_request, exact) == 72 &&
                offsetof(struct pectin_cs_request, writes) == 76, "pectin_cs_request");
-_Static_assert(sizeof(struct pectin_cs_program) == 56 && _Alignof(struct pectin_cs_program) == 8 &&
-               offsetof(struct pectin_cs_program, variant) == 0 && offsetof(struct pectin_cs_program, shader) == 40 &&
-               offsetof(struct pectin_cs_program, shared) == 48, "pectin_cs_program");
-_Static_assert(sizeof(struct pectin_cs_cache_ops) == 64 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, describe) == 0 && offsetof(struct pectin_cs_cache_ops, apply) == 8 &&
-               offsetof(struct pectin_cs_cache_ops, cleanup) == 16 && offsetof(struct pectin_cs_cache_ops, passes) == 24 &&
-               offsetof(struct pectin_cs_cache_ops, target) == 32 && offsetof(struct pectin_cs_cache_ops, open) == 40 &&
-               offsetof(struct pectin_cs_cache_ops, lower) == 48 && offsetof(struct pectin_cs_cache_ops, log) == 56,
+_Static_assert(sizeof(struct pectin_cs_cache_ops) == 48 && _Alignof(struct pectin_cs_cache_ops) == 8 &&
+               offsetof(struct pectin_cs_cache_ops, cleanup) == 0 && offsetof(struct pectin_cs_cache_ops, passes) == 8 &&
+               offsetof(struct pectin_cs_cache_ops, target) == 16 && offsetof(struct pectin_cs_cache_ops, open) == 24 &&
+               offsetof(struct pectin_cs_cache_ops, lower) == 32 && offsetof(struct pectin_cs_cache_ops, log) == 40,
                "pectin_cs_cache_ops");
 
 #endif

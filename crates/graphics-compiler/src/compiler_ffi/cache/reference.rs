@@ -3,18 +3,16 @@
 //! Keep the list, failure timing, diagnostics and shader edits independent
 //! of pipeline::request and Variant::prepare.
 use super::{
-    CleanupPass, Edit, Entry, Node, Ops, Request, VariantKey, now_ns, pipeline, record_setup,
-    snprintf,
+    CleanupPass, Context, Edit, Entry, Node, Ops, Request, ShaderPrefix, VariantKey, now_ns,
+    pectin_variant_explicit, pipeline, record_setup, snprintf,
 };
 use crate::coarsen_ffi::analysis;
 use crate::compiler::{image_end, place};
 use crate::nir_ffi;
 use crate::texture::format;
 use core::ffi::c_void;
-use core::mem::offset_of;
 use core::ptr;
 
-#[repr(C)]
 struct Fields {
     shader: *mut c_void,
     shared: *mut u32,
@@ -25,22 +23,6 @@ struct Fields {
     buffers: u32,
     base: u32,
     pixel_bytes: u32,
-}
-
-const _: () = {
-    assert!(size_of::<Fields>() == 56 && align_of::<Fields>() == 8);
-    assert!(offset_of!(Fields, shader) == 0 && offset_of!(Fields, shared) == 8);
-    assert!(offset_of!(Fields, physical) == 16 && offset_of!(Fields, uneven) == 24);
-    assert!(offset_of!(Fields, mask) == 32 && offset_of!(Fields, flush) == 40);
-    assert!(offset_of!(Fields, buffers) == 44 && offset_of!(Fields, base) == 48);
-    assert!(offset_of!(Fields, pixel_bytes) == 52);
-};
-
-// SAFETY: compiler_abi.c projects native fields in one exclusive job.
-// The explicit-layout flag is a Mesa bitfield and needs a native setter.
-unsafe extern "C" {
-    fn pectin_cs_fixture_fields(context: *mut c_void) -> Fields;
-    fn pectin_variant_explicit(shader: *mut c_void);
 }
 
 pub(in crate::compiler_ffi) fn forbidden(
@@ -118,7 +100,21 @@ impl Request {
         let fields = unsafe {
             assert!((ops.lower)(context, mask));
             let ok = nir_ffi::textures(ops.open, context, nir_ffi::Kind::Compute);
-            let fields = pectin_cs_fixture_fields(context);
+            let cursor = context.cast::<Context<'_>>();
+            let shader = (*cursor).shader;
+            let prefix = shader.cast::<ShaderPrefix>();
+            let info = &(*(*cursor).pipeline).info;
+            let fields = Fields {
+                shader,
+                shared: &raw mut (*prefix).shared,
+                physical: &raw mut (*prefix).workgroup,
+                uneven: &raw mut (*node).uneven,
+                mask: &raw const (*cursor).mask,
+                flush: (*cursor).lower.has_flush(),
+                buffers: info.threadgroup_mask(),
+                base: info.imageblock_shared_base(),
+                pixel_bytes: info.imageblock_pixel_bytes(),
+            };
             if !ok {
                 nir_ffi::ralloc_free(fields.shader);
                 (ops.log)(c"mfcs: %s: %s".as_ptr(), self.name, self.error);

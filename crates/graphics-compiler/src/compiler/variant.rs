@@ -131,7 +131,6 @@ pub(crate) fn forbidden(formats: &[u8; SLOTS], exact: u32, writes: u32, raster: 
     mask
 }
 
-#[repr(C)]
 #[cfg_attr(test, derive(Default))]
 pub(crate) struct Variant {
     pub(crate) local: Dimensions,
@@ -146,8 +145,6 @@ pub(crate) struct Variant {
     buffers: bool,
 }
 
-#[repr(u8)]
-#[derive(Clone, Copy)]
 pub(crate) enum Stage {
     Partial,
     Image,
@@ -159,24 +156,11 @@ pub(crate) enum Stage {
     Place,
 }
 
-#[repr(C)]
 pub(crate) struct Step {
-    image_end: u32,
-    physical: [u16; 3],
+    pub(crate) image_end: u32,
+    pub(crate) physical: [u16; 3],
     pub(crate) stage: Stage,
 }
-
-const _: () = {
-    assert!(size_of::<Variant>() == 40 && align_of::<Variant>() == 4);
-    assert!(offset_of!(Variant, local) == 0 && offset_of!(Variant, whole) == 12);
-    assert!(offset_of!(Variant, base) == 24 && offset_of!(Variant, pixel_bytes) == 28);
-    assert!(offset_of!(Variant, width) == 32 && offset_of!(Variant, height) == 34);
-    assert!(offset_of!(Variant, bounded) == 36 && offset_of!(Variant, coarsened) == 37);
-    assert!(offset_of!(Variant, flush) == 38 && offset_of!(Variant, buffers) == 39);
-    assert!(size_of::<Step>() == 12 && align_of::<Step>() == 4);
-    assert!(offset_of!(Step, image_end) == 0 && offset_of!(Step, physical) == 4);
-    assert!(offset_of!(Step, stage) == 10 && size_of::<Stage>() == 1);
-};
 
 impl Step {
     pub(crate) fn physical_size(&self) -> u32 {
@@ -185,6 +169,27 @@ impl Step {
 }
 
 impl Variant {
+    pub(crate) fn from_key(
+        key: &super::prepare::VariantKey,
+        base: u32,
+        pixel_bytes: u32,
+        flush: bool,
+        buffers: bool,
+    ) -> Self {
+        Self {
+            local: key.local,
+            whole: key.whole,
+            base,
+            pixel_bytes,
+            width: key.width,
+            height: key.height,
+            bounded: key.bounded != 0,
+            coarsened: key.coarsened != 0,
+            flush,
+            buffers,
+        }
+    }
+
     #[cfg(test)]
     pub(super) fn unit() -> Self {
         Self {
