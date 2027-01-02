@@ -30,6 +30,30 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Rendering workloads and shared jobs
+
+At `74bc40ed` the final AIR reflection texture checks moved into Rust. LLVM layout checks moved to the
+entry adapter at `41ae39be`. At `d685d46b` Rust records the 46 partial dispatches, including 16-lane
+barriers, all three result vectors, and untouched positions in each 65,536-element range. The previous
+`mf_compute_run` and submit shim are gone. The private capture in `parity.c` remains.
+
+At `25ba7658` Rust constructs the seven offline V3D jobs, including layered, clipped, resolve and point
+draws, and checks TFU layout, sampler fields, shader disassembly, truncated input and missing textures.
+The Rust decoder accepts the 14 ASTC block sizes directly. Setup failures stop before touching uninitialized
+job state. Mesa packet builders stay native. At `af085eaa` one Rust survey handles both original input
+modes. It writes the same six artifacts, including the version 1 MFAP header and serialized NIR, and stops
+on a failed begin, draw or end. LLVM transformations still use C++.
+
+At `c908691f` Rust records six S8 moves, 27 combined transfers, two splits, layers, D16 and standalone
+stencil. At `4f584496` the compiler calls the compositor's Rust join and submission functions in the
+comparison archive. The [workload](../crates/graphics-compiler/src/pass_ffi/finish.rs) no longer registers
+job callbacks. The independent retirement comparison still observes queue steps.
+
+Local ARM64 Linux links used Mesa and LLVM with host substitutions for unavailable platform services.
+The command list and shared jobs linked in three profiles. Partial groups, command lists, depth/stencil
+and shared jobs cross-linked on ARM64 and Intel Darwin with external lookup for host dependencies.
+The survey also built optimized Darwin archives. These checks did not run GPU commands or validate output.
+
 ## Compiler and preparation workloads
 
 The [AIR references](../crates/graphics-air/src/nir/reflection.rs) compare nine imageblock modes, including
@@ -126,7 +150,7 @@ January 2, 2027. The following evidence comes from local compilation, linking an
   used test declarations and a reduced SDK. Confirm the framework and signed bundle on macOS.
 - At `2fb17044` [scripted LLVM](../crates/graphics-air/src/llvm/scripted.rs) replaced the native mock.
   The combined workload contains 277 reflection comparisons including 130 diagnostic capacities.
-  The [assembled module fixture](../tests/graphics/reflect/fixtures.c) linked on ARM64 and Intel Darwin.
+  The [assembled module fixture](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/reflect/fixtures.c) linked on ARM64 and Intel Darwin.
   Dynamic lookup left 198 system, Mesa and LLVM names per slice, with no unresolved Pectin references.
 - At `212e2eec` [Metal logging](../crates/graphics-metal/src/diagnostics.rs) kept the existing paths,
   permissions, lazy process checks and truncation. Relaxed atomics replace unsynchronized shared counters.
@@ -664,7 +688,7 @@ handles all-null inputs and requests offset, candidate and non-null locals as ne
 [`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) owns the value cache, creates a fresh visited set per query,
 records the PHI and emits the loads at the current NIR cursor.
 
-Since `f9582e1`, the block emitter also writes [pointer PHI stores](../crates/graphics-air/src/nir/pointer.rs)
+Since `f9582e1`, the block emitter also writes [pointer PHI stores](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/crates/graphics-air/src/nir/pointer.rs)
 directly. For each reachable predecessor, C positions the builder and resolves the incoming value. Rust
 emits the stores before the next edge can move the cursor. C still handles scalar and aggregate stores.
 Only the [comparison archive](../crates/graphics-air/BUILD.bazel) exports `mf_air_query_pointer` and
@@ -676,10 +700,10 @@ input and output decisions. It walks argument and return metadata in order. The
 varying slots, interpolation, imageblock members and clip counts.
 It also caches [tile thread coordinates](../crates/graphics-air/src/air2nir/compute.rs) for the entry block.
 For each emitted binding, [`air2nir.c`](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) applies the
-[operation and layout](../graphics/compiler/air_analysis.h) to Mesa variables and the value cache before
+[operation and layout](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/graphics/compiler/air_analysis.h) to Mesa variables and the value cache before
 Rust inspects the next record. C still formats the first error. The old binding decisions remain under `#if 0`.
 On ARM64, 70 complete NIR graphs serialized just before SSA conversion matched byte for byte, including
-the SkyLight survey and both [`fc_null_fragment` options](../tests/graphics/test_air2nir_fc.c). A separate
+the SkyLight survey and both [`fc_null_fragment` options](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_air2nir_fc.c). A separate
 comparison with native ASan and UBSan matched 5,010 signatures, including 1,783 accepted inputs with
 serialized NIR and 3,227 rejections with the same diagnostics.
 
@@ -956,7 +980,7 @@ definitions, including seven from `mfws.h`. Count these at their source paths on
   reuse the pitch calculation with their existing S8 size callback. The separate layout crate keeps V3D
   exports and its [panic handler](issues/fixed/091-graphics-layout-panic.md) out of the compiler archive.
   Keep the [public pitch functions](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) for the Objective-C comparison and
-  [depth and stencil workload](../tests/graphics/test_depth_stencil.c). The
+  [depth and stencil workload](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_depth_stencil.c). The
   [pass fixture](../tests/graphics/pass/parity.c) calls `pectin_pass_pitch` directly. The comparison using
   the original and revised V3D, Metal and compiler archives matched 47,096 base images and 70,644 mip chains.
 - **Late store actions.** [Rust](../crates/graphics-metal/src/attachment.rs) decides whether to ignore, reject

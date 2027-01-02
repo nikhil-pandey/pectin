@@ -46,6 +46,26 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Interrupt routing and scanout
+
+At `a53dcd85` the [RP1 router](../crates/platform-rp1/src/msi.rs) restores the selection registers before
+publishing a route. It remasks and disables a failed readback. The native code owns the lock, mappings and
+hypervisor call. The five consumer objects were unchanged. The linked code fell by 80 bytes and BSS grew by four.
+
+At `e5c011b2` the [HEVC interrupt handler](../crates/driver-hevc/src/interrupt.rs) preserves all 21 reason
+IDs, startup reads, status acknowledgement, entropy phases, barriers and pending state under the lock.
+The native caller wakes the waiting thread after observing that state. Code and constants grew by 112 bytes
+and BSS grew by seven. At `11c64203` Rust took ownership of contiguous scanout preparation, segment queries,
+zeroing, publication and cleanup. The Rust comparison covers the same six rollback traces, four sizes and four
+mode ranges. Both display links selected 107 names. Code grew by 176 bytes with unchanged data and BSS.
+
+At `c908691f` both synthetic drivers combined 44 native units and 26 Rust archives. In configuration order
+they used 534,948 and 535,108 executable bytes, 74,112 and 74,128 read-only bytes and 24,849 and 24,857
+writable bytes. Eight ARM64 Darwin driver programs linked with no undefined symbols. At `3a0fe65a` the
+[console handoff](../crates/driver-display/src/scanout.rs) retained the platform sequence `5/null`,
+`2/PE_Video`, `4/null` with release on the successful transition. Both display links selected 108 names.
+Code grew by eight bytes with unchanged data and BSS. No driver ran.
+
 ## Shared bank and storage reports
 
 At `4835dde0` the [always-on bank](../crates/platform-bcm2712/src/aon.rs) replaced `aon_gpio.cpp`.
@@ -404,7 +424,7 @@ The table already counts these functions.
   Keep interrupt acknowledgement, timer scheduling and HID dispatch on the IOKit side.
 - **RP1 interrupts.** At `a49035a`, [MSI-X setup](../crates/platform-rp1/src/msi.rs) began planning
   three page ranges directly with [kernel-io-pages](../crates/kernel-io-pages/README.md). The live
-  [native adapter](../platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first
+  [native adapter](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first
   failed bank. Check interrupt routing and repeated setup on the reference board.
 - **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),

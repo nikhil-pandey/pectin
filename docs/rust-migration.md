@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#shared-gpio-and-compiler-workloads)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#interrupts-scanout-and-rendering-workloads)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `80058580`](#shared-gpio-and-compiler-workloads) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `4f584496`](#interrupts-scanout-and-rendering-workloads) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Eight still supply native interfaces. Rust and the CPU probes now cover the removed EL1 adapter. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,016 Rust files, including tests |
-| Local builds | At `f399247a` [Linux ARM64](#shared-gpio-and-compiler-workloads) built 350 targets per profile, 314 with nightly Rust ASan and 39 freestanding. Both synthetic drivers and eight ARM64 Darwin driver fixtures linked. Later ports have focused build checks. |
+| Rust workspace | 55 packages and 1,035 Rust files, including tests |
+| Local builds | At `c908691f` [Linux ARM64](#interrupts-scanout-and-rendering-workloads) built 353 targets per profile, 317 with nightly Rust ASan and 39 freestanding. Both synthetic drivers and eight ARM64 Darwin driver fixtures linked. Later ports have focused build checks. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | [497 names](rust-ffi.md#current-interfaces) in each of the hosted and freestanding sets. Both synthetic links select 452. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `c908691f` both sets supplied [504 names](rust-ffi.md#current-interfaces). Both synthetic links selected 459. No extra hosted driver exports remain. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -132,6 +132,12 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `80058580` · outside `tests/` | 15 | 59 | 352 | 1 | 1,016 |
 | `80058580` · under `tests/` | 29 | 26 | 51 | 71 | 0 |
 | `80058580` · all paths | 44 | 85 | 403 | 72 | 1,016 |
+| `4f584496` · outside `tests/` | 15 | 57 | 348 | 1 | 1,035 |
+| `4f584496` · under `tests/` | 23 | 25 | 46 | 71 | 0 |
+| `4f584496` · all paths | 38 | 82 | 394 | 72 | 1,035 |
+
+Through `4f584496` the tree lost 195 C and C++ files and 202 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 93,155 lines. Of the 120 remaining C and C++ files, 48 are under `tests/`.
 
 Through `80058580` the tree lost 186 C and C++ files and 193 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 90,183 lines. Of 129 remaining C and C++ files, 55 are under `tests/`.
@@ -223,6 +229,10 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Share the always-on GPIO bank between ACT and SD power, and issue NVMe report commands from Rust.
 - [x] Port register interference, byte-dot scheduling, prepared shader repair, clip and compiler configuration.
 - [x] Move the AIR flow, pointer, specialization, imageblock, arithmetic and SIMD comparisons into Rust.
+- [x] Route RP1 vectors and service HEVC phase interrupts in Rust.
+- [x] Move scanout allocation, rollback and text console ownership to Rust.
+- [x] Finish AIR reflection and port the shader survey, partial groups, depth, stencil and seven V3D job cases.
+- [x] Remove the comparison hooks for compositor job joins and submissions.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -679,7 +689,9 @@ flowchart TD
     DescriptorChecks --> ModuleChecks["22 · AIR and offline pipeline inputs<br/>Argument buffers and LLVM analysis"]
     ModuleChecks --> BankChecks["22 · SD power and ACT bank<br/>NVMe report commands"]
     BankChecks --> ShaderChecks["22 · AIR references and compiler settings<br/>Byte dots, intervals and shader cache"]
-    ShaderChecks --> Coverage["Remaining workloads and FFI review"]
+    ShaderChecks --> IRQChecks["22 · RP1 routes and HEVC interrupts<br/>Scanout storage and text console"]
+    IRQChecks --> PassChecks["22 · AIR survey, partial groups and stencil<br/>V3D command lists and shared jobs"]
+    PassChecks --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1505,6 +1517,8 @@ flowchart TD
     AIR --> ArithmeticCases[Serialized shader arithmetic and control flow]
     Device --> RenderCases[Render lists and offline GPU reference]
     AIR --> PassCases[Block compression, unroll and compiler pool]
+    Device --> JobChecks[Seven offline jobs and ASTC validation]
+    AIR --> SurveyChecks[Texture references and shader survey]
     Device --> CacheChecks[Shader preparation, interference and byte dots]
     AIR --> CallChecks[Pointer, imageblock, arithmetic and SIMD comparisons]
     Device --> SceneChecks[Fixed packets, textures and live scene]
@@ -1617,7 +1631,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -1774,7 +1788,7 @@ reproduced six open issues, including a deadlock in both HEVC engines under cont
   including the fishEye source generated locally by Core Image. The Intel slice was outside this run.
 - The [Apple compiler oracle](../tests/graphics/air_stitch/stitch_oracle.m) and
   [Rust comparison](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/tests/graphics/test_air_stitch.c) matched 31 stitching records and six function-constant
-  tables. [AIR translation](../tests/graphics/test_air2nir.c) compiled all 33 SkyLight functions to QPU code.
+  tables. [AIR translation](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_air2nir.c) compiled all 33 SkyLight functions to QPU code.
   The textured quad validated with zero errors.
 - `make test-graphics` passed with that SkyLight pipeline in the offline GPU comparison. The C and Rust logs
   and command dumps matched. The suite covered Mach priority and thread suspension, 131 shared jobs and cold
@@ -4197,7 +4211,7 @@ Neither the 36 hardware-dependent rows nor the two host-only retirements changed
 
 | Phase and revision | Source operation | Rust implementation | Retained boundary |
 | --- | --- | --- | --- |
-| 6 · `f9582e1` | [AIR pointer phi stores](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs), [record](../crates/graphics-air/src/nir/pointer.rs) and [lowering](../crates/graphics-air/src/air2nir/pointer/lower.rs) | Native lookup and NIR builder position. The standalone [pointer fixture](../crates/graphics-air/BUILD.bazel) retains the query and store exports. |
+| 6 · `f9582e1` | [AIR pointer phi stores](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | [Block walk](../crates/graphics-air/src/llvm/ir/flow.rs), [record](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/crates/graphics-air/src/nir/pointer.rs) and [lowering](../crates/graphics-air/src/air2nir/pointer/lower.rs) | Native lookup and NIR builder position. The standalone [pointer fixture](../crates/graphics-air/BUILD.bazel) retains the query and store exports. |
 | 7 · `229e0b4` | [Compositor draws and scanout](https://github.com/nikhil-pandey/pectin/blob/7231122977736e772723710c58f4d73f5a87c3bd/graphics/compositor/mfws.c) | [Capacity snapshot](../crates/graphics-compositor/src/draw_plan.rs), [shared check](../crates/graphics-compositor/src/draw_plan_ffi.rs), [blur allocation and fill order](../crates/graphics-compositor/src/drawing/render.rs) | Native frame and slot storage, command encoding and backend submission. The original blur implementation remains available. |
 | 11 · `e0cfc4c` | [RTC reads and writes](../drivers/rtc/rtc_bcm2712.cpp) | [Exchange and diagnostics](../crates/driver-rtc/src/mailbox.rs), [write decisions and history](../crates/driver-rtc/src/clock.rs) | IORTC lock, calendar and publication. The [mailbox](../platform/bcm2712/vc_mailbox.cpp) retains transport readiness, locking, DMA, waits and logging. |
 | 15 · `0e15e3b` | [Ethernet PHY polling](../drivers/ethernet/eth_rp1_macb.cpp) | [MDIO validity, sample interpretation and link changes](../crates/driver-ethernet/src/gem.rs) | Both status reads, conditional register reads, per-access locks, MAC and baud changes, TimeSync and XNU notifications |
@@ -5607,7 +5621,7 @@ Rust releases its borrow of the command list before registering a listener that 
 
 At `663e99d` Rust began driving [partial IDs, threadgroup offsets and packed shared access](../crates/graphics-compiler/src/coarsen_ffi/instructions.rs).
 At `11cd4b7` the separate vertex and fragment compiler exports left production. The
-[command-list fixture](../tests/graphics/test_v3d71_cl.c) still links the prepared comparison archive.
+[command-list fixture](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_v3d71_cl.c) still links the prepared comparison archive.
 
 All 378 targets built in each profile, 31 host graphics fixtures linked and the four partial Darwin
 links resolved all project names. Both direct Rust scans covered 116 units and found no direct pair.
@@ -6449,6 +6463,26 @@ and eight ARM64 Darwin driver workloads linked. EL1 has 388 bytes spare, EL2 occ
 built BL31. The largest synthetic Stage 1 image used 19,700 bytes with 4,876 spare. The
 [graphics builds](rust-native-audit.md#compiler-and-preparation-workloads) cover the subsequent comparisons.
 No workload ran. Signed images, native Wi-Fi, macOS integration and reference Pi checks remain open.
+
+### Interrupts, scanout and rendering workloads
+
+| Revision | Rust implementation | Native interface retained |
+| --- | --- | --- |
+| `a53dcd85` | [MSI routing](../crates/platform-rp1/src/msi.rs) | XNU lock, register access and HVC |
+| `74bc40ed`, `41ae39be` | [Texture reflection](../crates/graphics-air/src/nir/reflection/texture/reference.rs) | LLVM layout checks and generated Mesa operations |
+| `d685d46b` | [Partial compute groups](../crates/graphics-compiler/src/pipeline_test/partial_groups.rs) | Mesa compilation and command inspection |
+| `e5c011b2` | [HEVC phase interrupts](../crates/driver-hevc/src/interrupt.rs) | Register reads, locking, timestamps and wakeup |
+| `589975d5`, `25ba7658` | [Command lists](../crates/graphics-v3d/src/command_list.rs) and [decoder](../crates/graphics-v3d/src/decoder.rs) | Mesa builders and packet decoding |
+| `af085eaa` | [Shader survey](../crates/graphics-air/src/survey.rs) | LLVM passes and NIR serialization |
+| `11c64203`, `3a0fe65a` | [Storage](../crates/driver-display/src/storage.rs) and [console handoff](../crates/driver-display/src/scanout.rs) | IOKit allocation and platform console calls |
+| `c908691f` | [Depth and stencil cases](../crates/graphics-compiler/src/pass_ffi/depth_stencil.rs) | Private render pass and texture layouts |
+| `4f584496` | [Compositor joins](../crates/graphics-compiler/src/pass_ffi/finish.rs) and [submission](../crates/graphics-compiler/src/pass_ffi/pending.rs) | Native queue records |
+
+At `c908691f` each Linux ARM64 profile built 353 targets. Nightly Rust ASan built 317 and freestanding
+ARM64 built 39. Both [synthetic drivers](rust-driver-audit.md#interrupt-routing-and-scanout) and eight ARM64 Darwin
+driver workloads linked. All six [LLVM scans](rust-ffi.md#current-interfaces) covered 55 packages. The later
+console and [shared job changes](rust-native-audit.md#rendering-workloads-and-shared-jobs) have focused build checks.
+No workload ran. The private 26B131 kernelcache, full macOS integration and reference board checks remain open.
 
 ### Remaining native work and hardware gates
 

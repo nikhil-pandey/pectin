@@ -21,4 +21,4 @@ Compare the supported paths and run Mesa validation on the emitted graphs.
 ## Code and checks
 
 - [`texture.rs`](../../../crates/graphics-air/src/air2nir/texture.rs)
-- [`texture_parity.inc`](../../../tests/graphics/reflect/texture_parity.inc)
+- [`texture_parity.inc`](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/reflect/texture_parity.inc)

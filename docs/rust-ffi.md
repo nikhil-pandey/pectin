@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Interrupts, scanout and rendering workloads](rust-migration.md#interrupts-scanout-and-rendering-workloads).**
+At `c908691f` all 26 hosted and kernel archives agreed on 504 names. Each synthetic link selected 458
+functions and one data symbol, with 664 branches and 47 callback roots. Static tracing found no literal
+reentry. Four optimized metadata associations still need review. Default and all-feature LLVM scans
+covered 55 packages in 161 Linux ARM64, 161 Intel Darwin and 162 ARM64 Darwin units each. No direct pairs
+appeared. The sole indirect match was `mock::YES`, a data symbol. All four Darwin sets linked 74
+executables each with no undefined symbols. Stored callback behavior remains unverified.
+
+The render comparisons retired the prepared and stage wrappers, pitch helpers, `mf_air_to_nir`,
+`mf_compute_run`, six shader wrappers and the split export. At `4f584496` the comparison also retired
+`mfrp_set_shared_jobs`, `mfws_call`, `mfws_call_shared` and the step trampoline. Compiler cleanup and
+submission now share the renderer's Rust path. This does not cover other callbacks in native job tables.
+
 **January 2, 2027 · [Shared GPIO and compiler workloads](rust-migration.md#shared-gpio-and-compiler-workloads).**
 At `f399247a` all 26 hosted and kernel archives agreed on 497 names. Both synthetic links selected 451
 functions and one data symbol with 642 branch sites. Static tracing from 46 callback roots found no
@@ -1263,7 +1276,7 @@ had 422 native imports from Rust and 370 in the opposite direction.
 
 The Metal device object also stopped importing `mfrp_zs_pitch` and `mfrp_s8_pitch`. Both endpoints of
 that former call were native, so the totals above do not change for those two names. The
-[depth and stencil workload](../tests/graphics/test_depth_stencil.c) still calls both. The
+[depth and stencil workload](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/tests/graphics/test_depth_stencil.c) still calls both. The
 [shared Rust layout](../crates/graphics-layout/src/lib.rs) computes the Metal pitch directly. Pass
 comparisons can still supply their own size callback.
 
@@ -1493,7 +1506,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 | Fan, LED, two HEVC calls and four RP1 calls | [Tree view](../crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
 | [Card inspection](../crates/driver-block/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | At `d62631b`, the SD driver began calling retry directly. The one-sector header copy stays native for x18. Preserve the lock, DMA completion and read-back. |
 | [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](../crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
-| [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](../platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
+| [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
 | [Compute dispatch](../crates/graphics-compiler/src/compiler_ffi.rs) | [Parameter and view callbacks](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/graphics/compiler/mfcs.c) | Trace `pectin_compute_params` and `pectin_cs_texture` through the locked operation. |
 | [AIR](https://github.com/nikhil-pandey/pectin/blob/8b9bac3bbac87dfa93e84f08e6fde2ad459f5df3/graphics/compiler/air2nir.c) | Instruction emission and value lookup | Check constant tables, inline samplers, pointer offsets and stores. Preserve LLVM operand order and NIR builder state. |
 

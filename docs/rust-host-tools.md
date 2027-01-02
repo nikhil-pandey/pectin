@@ -378,6 +378,9 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `4f584496` all 58 roots, 22 fixed inputs and 298 exclusions resolve. Exclude the new comparison programs
+and fixture data. Keep the production interrupt, display and shared renderer sources in the key.
+
 At `80058580` all 58 roots, 22 fixed inputs and 281 exclusions resolve. The added AIR reference code,
 V3D workloads and comparison-only compiler configuration paths are excluded. The shared GPIO bank and
 NVMe reporting changes remain inputs to the runtime fingerprint.
