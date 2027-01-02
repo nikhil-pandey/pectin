@@ -73,8 +73,9 @@ fn assemble(project: &Path, flags: &[OsString]) -> io::Result<()> {
     // native V3D adapters from the renderer build.
     let mut link = clang();
     link.arg("-Wl,-dead_strip")
+        .arg("-DPECTIN_GPU_TEST")
         .arg(native.join("gpu_test_abi.c"))
-        .arg(native.join("gpu_nir_abi.c"))
+        .arg(project.join("crates/graphics-v3d/native/fixture_abi.c"))
         .arg(rust.join("libpectin_tools_gpu_test.a"));
     for adapter in ["device", "job", "shader", "iokit"] {
         link.arg(out.join(format!("obj/mfv3d_{adapter}_abi.o")));

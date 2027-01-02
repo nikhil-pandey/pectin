@@ -5,28 +5,28 @@
 )]
 
 use crate::abi::{Device, DeviceInfo};
+use crate::nir_builder::{Builder, Stage};
 use crate::shader::{ComputePipeline, Shader, ffi};
 use crate::{device_ffi, offline_ffi};
-use core::ffi::{c_char, c_void};
+use core::ffi::c_void;
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use std::boxed::Box;
 use std::{eprintln, println};
 
 type Raw = *mut c_void;
-type Builder = [MaybeUninit<u64>; 5];
 type Shift = unsafe extern "C" fn(&mut Builder, Raw, u32) -> Raw;
 type Pair = unsafe extern "C" fn(&mut Builder, Raw, Raw) -> Raw;
 type Dot = unsafe extern "C" fn(&mut Builder, Raw, Raw, Raw) -> Raw;
 
-// SAFETY: device_mesa.c checks the builder layout and binds immutable
+// SAFETY: fixture_abi.c checks the builder layout and binds immutable
 // addresses of the exact generated functions. All definitions stay in
 // their owning shader until the selection pass or compiler consumes it.
 unsafe extern "C" {
     fn glsl_type_singleton_init_or_ref();
     fn glsl_type_singleton_decref();
     fn ralloc_free(block: Raw);
-    fn pectin_dot_builder(b: &mut Builder, name: *const c_char, width: u32) -> Raw;
+    fn pectin_fixture_workgroup(b: &mut Builder, size: &[u32; 3]);
     fn pectin_dot_fold(shader: Raw) -> bool;
     fn pectin_dot_sources(user: Raw, opcode: u32, left: &mut Raw, right: &mut Raw) -> bool;
     fn pectin_dot_load(b: &mut Builder, slot: Raw, offset: Raw) -> Raw;
@@ -92,12 +92,12 @@ unsafe fn byte(b: &mut Builder, mut word: Raw, lane: u32, signed: bool) -> Raw {
 
 fn check(case: Variation, left: bool, right: bool) -> bool {
     use Variation::*;
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: The fresh builder owns one shader with live GLSL types.
     // Both inputs, the accumulator and its use belong to that shader.
     // Only inspect rewritten sources after a successful matching fold.
     unsafe {
-        let shader = pectin_dot_builder(b, c"byte_dot".as_ptr(), 0);
+        let b = &mut Builder::new(null_mut(), Stage::Compute, c"byte_dot");
+        let shader = b.shader();
         let x = pectin_dot_load_local_invocation_index(b);
         let y = pectin_dot_load_subgroup_invocation(b);
         let other = pectin_dot_iadd_imm(b, x, 23);
@@ -146,11 +146,12 @@ fn check(case: Variation, left: bool, right: bool) -> bool {
 }
 
 fn scheduled_shader() -> Raw {
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: All definitions belong to one fresh shader. Its eight-byte
     // input and sixteen-byte output strides match the SSBO alignments.
     unsafe {
-        let shader = pectin_dot_builder(b, c"signedness".as_ptr(), 16);
+        let b = &mut Builder::new(null_mut(), Stage::Compute, c"signedness");
+        pectin_fixture_workgroup(b, &[16, 1, 1]);
+        let shader = b.shader();
         let index = pectin_dot_load_local_invocation_index(b);
         let zero = pectin_dot_imm_int(b, 0);
         let offset = pectin_dot_ishl_imm(b, index, 3);

@@ -175,14 +175,16 @@ the pixels before any draw reads them, as in the C workload at `80058580`.
 The [prepared shader workload](src/shader/nir/prepared_test.rs) counts misses in the same Rust
 closure that runs each preparation pass. It compares serialized fragments across two devices,
 overwrites seven bytes at payload offset eight and checks the repaired shader.
-The compute case clones its NIR before either copy is prepared. The fixture uses Mesa's own
-inline builders and shader validation with the same flags as the driver.
+The compute case clones its NIR before either copy is prepared. The [shared builder](src/nir_builder.rs)
+creates Mesa shader roots directly for this workload, the offline command lists, byte-dot selection and
+the GPU diagnostic. The [native fixture](native/fixture_abi.c) checks the returned builder layout and
+exposes Mesa's inline operations and bitfields. Shader validation uses the same flags as the driver.
 
 The [packed byte-dot workload](src/byte_dot.rs) builds the 28 selection cases and checks the three
 scheduled signedness modes against the uploaded instructions. It calls the Rust offline device and
 compiler directly. The [interval workload](src/register_intervals.rs) compares the patched register
 allocator with an independent pairwise overlap check. Both use separate configurations of the
-[Mesa fixture](../../tests/graphics/device_mesa.c) for inline builders, private records and file-local
+[Mesa fixture](native/fixture_abi.c) for inline builders, private records and file-local
 allocator functions. Neither configuration is linked into the driver.
 
 The hosted renderer omits the standalone C calls for buffer destruction, compute submission, opening

@@ -6,9 +6,10 @@
 
 use super::Nir;
 use crate::abi::Device;
+use crate::nir_builder::{Builder, Stage};
 use crate::shader::{cache, ffi, mesa::Compiler, sys::Bytes};
 use crate::{device_ffi, offline_ffi};
-use core::ffi::{CStr, c_void};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 use std::boxed::Box;
@@ -18,37 +19,43 @@ use std::os::unix::fs::FileExt;
 
 const DIRECTORY: &CStr = c"prepared-cache";
 type Raw = *mut c_void;
-type Builder = [MaybeUninit<u64>; 5];
 type Immediate = unsafe extern "C" fn(&mut Builder, Raw, f64) -> Raw;
 
-// SAFETY: device_mesa.c checks the pinned builder size and binds the actual
+// SAFETY: fixture_abi.c checks the pinned builder size and binds the actual
 // inline helpers. All definitions and variables belong to one live NIR root.
 unsafe extern "C" {
-    fn pectin_prepared_builder(b: &mut Builder, device: *mut Device, kernel: bool) -> Raw;
-    fn pectin_prepared_variable(shader: Raw, input: bool) -> Raw;
+    fn pectin_fixture_variable(
+        shader: Raw,
+        name: *const c_char,
+        input: bool,
+        width: u32,
+        slot: u32,
+        interpolation: u32,
+    ) -> Raw;
     fn pectin_prepared_validate(shader: Raw);
-    safe static pectin_prepared_load_var: unsafe extern "C" fn(&mut Builder, Raw) -> Raw;
-    safe static pectin_prepared_store_var: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32);
+    safe static pectin_fixture_load_var: unsafe extern "C" fn(&mut Builder, Raw) -> Raw;
+    safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut Builder, Raw, Raw, u32);
     safe static pectin_prepared_fmul_imm: Immediate;
     safe static pectin_prepared_fadd_imm: Immediate;
     safe static pectin_prepared_fadd: unsafe extern "C" fn(&mut Builder, Raw, Raw) -> Raw;
 }
 
 fn fragment(compiler: &Compiler<'_>, scale: f32, prepared: &mut usize) -> Bytes {
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: The compiler keeps Mesa types and options alive. Transfer the
     // unique fragment root to Nir before appending the two vec4 variables.
     let mut shader = unsafe {
-        let raw = pectin_prepared_builder(b, compiler.device(), false);
+        let b = &mut Builder::new(compiler.device().cast(), Stage::Fragment, c"scaled");
+        let raw = b.shader();
         let owner = Nir::take(raw).unwrap();
-        let uv = pectin_prepared_variable(raw, true);
-        let color = pectin_prepared_variable(raw, false);
-        let input = pectin_prepared_load_var(b, uv);
+        // VARYING_SLOT_VAR0 and FRAG_RESULT_DATA0 with default interpolation.
+        let uv = pectin_fixture_variable(raw, c"uv".as_ptr(), true, 4, 32, u32::MAX);
+        let color = pectin_fixture_variable(raw, c"color".as_ptr(), false, 4, 4, u32::MAX);
+        let input = pectin_fixture_load_var(b, uv);
         let scaled = pectin_prepared_fmul_imm(b, input, scale.into());
         let identity = pectin_prepared_fmul_imm(b, input, 1.0);
         let sum = pectin_prepared_fadd(b, scaled, identity);
         let result = pectin_prepared_fadd_imm(b, sum, 0.0);
-        pectin_prepared_store_var(b, color, result, 0xf);
+        pectin_fixture_store_var(b, color, result, 0xf);
         owner
     };
     shader.stored(compiler, |shader| {
@@ -114,9 +121,11 @@ unsafe fn check(compiler: &Compiler<'_>, backend: *mut offline_ffi::Offline) {
     let repaired = fragment(compiler, 2.0, &mut prepared);
     assert!(prepared == 5 && *first == *repaired);
 
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: This fresh compute root transfers directly to its sole owner.
-    let kernel = unsafe { Nir::take(pectin_prepared_builder(b, compiler.device(), true)).unwrap() };
+    let kernel = unsafe {
+        let builder = Builder::new(compiler.device().cast(), Stage::Compute, c"kernel");
+        Nir::take(builder.shader()).unwrap()
+    };
     let copy = kernel.duplicate().unwrap();
     for mut shader in [kernel, copy] {
         shader.stored(compiler, |shader| {

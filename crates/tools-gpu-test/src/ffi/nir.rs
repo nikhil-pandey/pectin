@@ -7,19 +7,11 @@ mod stages;
 use super::device::Handle;
 use core::ffi::{CStr, c_char, c_void};
 use core::marker::PhantomData;
-use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 pub(crate) use stages::{GROUP_SIZE, Kernel, Shader};
 
-#[repr(u32)]
-#[derive(Clone, Copy)]
-enum Stage {
-    Vertex,
-    Fragment,
-    Compute,
-}
+use pectin_graphics_v3d::diagnostic::{NirBuilder as Storage, NirStage as Stage};
 
-#[repr(u32)]
 #[derive(Clone, Copy)]
 enum Slot {
     Position,
@@ -29,11 +21,6 @@ enum Slot {
     VaryingIn,
     Color,
 }
-
-// The adapter checks Mesa's actual size and alignment on each target.
-// Only Mesa reads these bytes, including any untouched padding.
-#[repr(C, align(8))]
-struct Storage([u8; 40]);
 
 type Scope<'a> = PhantomData<fn(&'a ()) -> &'a ()>;
 
@@ -54,27 +41,21 @@ handles!(Def, Variable, Shared, Base);
 
 const _: () = {
     assert!(size_of::<Storage>() == 40 && align_of::<Storage>() == 8);
-    assert!(size_of::<Stage>() == 4 && Stage::Compute as u32 == 2);
-    assert!(size_of::<Slot>() == 4 && Slot::Color as u32 == 5);
 };
 
-// SAFETY: gpu_nir_abi.c initializes the supplied stack storage and only
-// borrows names. Each operation uses the builder of the supplied shader.
+// SAFETY: fixture_abi.c borrows the initialized slot and each name.
+// Each operation uses the builder of the supplied shader.
 unsafe extern "C" {
-    fn pectin_gpu_shader(
-        device: Handle,
-        storage: *mut Storage,
-        stage: Stage,
+    fn pectin_fixture_variable<'a>(
+        shader: Handle,
         name: *const c_char,
-    ) -> Handle;
-    fn pectin_gpu_variable<'a>(
-        b: NonNull<Storage>,
-        slot: Slot,
+        input: bool,
         width: u32,
-        name: *const c_char,
+        slot: u32,
+        interpolation: u32,
     ) -> Option<Variable<'a>>;
     fn pectin_gpu_write<'a>(b: NonNull<Storage>, var: Variable<'a>, value: Def<'a>);
-    fn pectin_gpu_workgroup(b: NonNull<Storage>, size: &[u32; 3]);
+    fn pectin_fixture_workgroup(b: NonNull<Storage>, size: &[u32; 3]);
     fn pectin_gpu_store<'a>(b: NonNull<Storage>, slot: u32, offset: Def<'a>, value: Def<'a>);
     fn pectin_gpu_store_shared<'a>(
         b: NonNull<Storage>,
@@ -107,7 +88,7 @@ macro_rules! operations {
 
 operations! {
     read(var: Variable<'a>) -> Def = pectin_gpu_read;
-    sample(uv: Def<'a>) -> Def = pectin_gpu_sample;
+    sample(uv: Def<'a>) -> Def = pectin_fixture_sample;
     vec2(x: f32, y: f32) -> Def = pectin_gpu_vec2;
     float(x: f32) -> Def = pectin_gpu_float;
     channel(v: Def<'a>, i: u32) -> Def = pectin_gpu_channel;
@@ -132,8 +113,30 @@ operations! {
 impl<'a> Builder<'a> {
     fn variable(self, slot: Slot, width: u8, name: &'static CStr) -> Variable<'a> {
         assert!((2..=4).contains(&width));
-        // SAFETY: Mesa accepts these vector widths and the name is static.
-        unsafe { pectin_gpu_variable(self.0, slot, width.into(), name.as_ptr()) }.expect("variable")
+        // Mesa's attributes, varyings and fragment results use distinct
+        // location spaces. Only the fragment input overrides Mesa's defaults.
+        // UINT32_MAX preserves the interpolation set by nir_variable_create.
+        let (input, slot, interpolation) = match slot {
+            Slot::Position => (true, 15, u32::MAX),
+            Slot::Attribute => (true, 16, u32::MAX),
+            Slot::Clip => (false, 0, u32::MAX),
+            Slot::VaryingOut => (false, 32, u32::MAX),
+            Slot::VaryingIn => (true, 32, 1),
+            Slot::Color => (false, 4, u32::MAX),
+        };
+        // SAFETY: The builder owns this shader. Mesa accepts these widths
+        // and fixture_abi.c checks the location and interpolation constants.
+        unsafe {
+            pectin_fixture_variable(
+                self.0.as_ref().shader(),
+                name.as_ptr(),
+                input,
+                width.into(),
+                slot,
+                interpolation,
+            )
+        }
+        .expect("variable")
     }
 
     fn write(self, var: Variable<'a>, value: Def<'a>) {
@@ -144,7 +147,7 @@ impl<'a> Builder<'a> {
 
     fn workgroup(self, size: [u32; 3]) {
         // SAFETY: The adapter copies exactly three words into this shader.
-        unsafe { pectin_gpu_workgroup(self.0, &size) }
+        unsafe { pectin_fixture_workgroup(self.0, &size) }
     }
 
     fn store(self, slot: u32, offset: Def<'a>, value: Def<'a>) {
@@ -171,12 +174,11 @@ unsafe fn shader(
     name: &'static CStr,
     emit: impl for<'a> FnOnce(Builder<'a>),
 ) -> Handle {
-    let mut storage = MaybeUninit::<Storage>::uninit();
-    let slot = NonNull::from(&mut storage).cast::<Storage>();
-    // SAFETY: Mesa initializes the exclusive aligned slot. The scope bound
+    // SAFETY: The live device owns the compiler options. The scope bound
     // prevents emit from retaining a builder or its definitions after return.
-    let root = unsafe { pectin_gpu_shader(device, slot.as_ptr(), stage, name.as_ptr()) };
-    emit(Builder(slot, PhantomData));
+    let mut storage = unsafe { Storage::new(device, stage, name) };
+    let root = storage.shader();
+    emit(Builder(NonNull::from(&mut storage), PhantomData));
     root
 }
 

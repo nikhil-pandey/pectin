@@ -6,19 +6,15 @@ use super::{
 use crate::abi::Device;
 use crate::command_list::{Output, check};
 use crate::job::format::RGBA8_UNORM;
+use crate::nir_builder::{Builder, Stage};
 use core::ffi::c_char;
-use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
-type Builder = [MaybeUninit<u64>; 5];
-
-// SAFETY: The command-list fixture in device_mesa.c checks the builder layout.
+// SAFETY: The command-list fixture in fixture_abi.c checks the builder layout.
 // Each variable, instruction and definition stays inside a single live NIR root.
 unsafe extern "C" {
-    fn pectin_cl_builder(b: &mut Builder, dev: *mut Device, stage: u32, name: *const c_char)
-    -> Ptr;
     fn pectin_cl_append(b: &mut Builder, shader: Ptr);
-    fn pectin_cl_variable(
+    fn pectin_fixture_variable(
         shader: Ptr,
         name: *const c_char,
         input: bool,
@@ -26,14 +22,11 @@ unsafe extern "C" {
         slot: u32,
         interpolation: u32,
     ) -> Ptr;
-    fn pectin_cl_sample(b: &mut Builder, uv: Ptr) -> Ptr;
+    fn pectin_fixture_sample(b: &mut Builder, uv: Ptr) -> Ptr;
     fn nir_tex_instr_create(shader: Ptr, sources: u32) -> Ptr;
     fn pectin_cl_source(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool;
     fn pectin_cl_lod(tex: Ptr, shape: &mut [u32; 2]) -> Ptr;
     fn pectin_cl_constant(source: Ptr, value: &mut u32) -> bool;
-    safe static pectin_cl_vertex: u32;
-    safe static pectin_cl_fragment: u32;
-    safe static pectin_cl_compute: u32;
     safe static pectin_cl_pos: u32;
     safe static pectin_cl_uv: u32;
     safe static pectin_cl_position: u32;
@@ -44,8 +37,8 @@ unsafe extern "C" {
     safe static pectin_cl_default: u32;
     safe static pectin_cl_smooth: u32;
     safe static pectin_cl_flat: u32;
-    safe static pectin_cl_load_var: unsafe extern "C" fn(&mut Builder, Ptr) -> Ptr;
-    safe static pectin_cl_store_var: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, u32);
+    safe static pectin_fixture_load_var: unsafe extern "C" fn(&mut Builder, Ptr) -> Ptr;
+    safe static pectin_fixture_store_var: unsafe extern "C" fn(&mut Builder, Ptr, Ptr, u32);
     safe static pectin_cl_load_instance_id: unsafe extern "C" fn(&mut Builder) -> Ptr;
     safe static pectin_cl_load_local_invocation_index: unsafe extern "C" fn(&mut Builder) -> Ptr;
     safe static pectin_cl_imm_float: unsafe extern "C" fn(&mut Builder, f32) -> Ptr;
@@ -80,11 +73,11 @@ unsafe fn base_level(tex: Ptr, fetch: bool, lod: bool, value: Ptr) -> bool {
 /// # Safety
 /// Keep the offline device and Mesa types initialized until return.
 pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: The one-source instruction is never inserted. Its coordinates
     // and levels come from this same root, freed only after the last query.
     unsafe {
-        let root = pectin_cl_builder(b, dev, pectin_cl_compute, c"fetch_levels".as_ptr());
+        let b = &mut Builder::new(dev.cast(), Stage::Compute, c"fetch_levels");
+        let root = b.shader();
         let _shader = Nir::take(root).unwrap();
         let tex = nir_tex_instr_create(root, 1);
         let coords = pectin_cl_imm_ivec2(b, 0, 0);
@@ -102,29 +95,30 @@ pub(crate) unsafe fn texel_fetch(dev: *mut Device) {
 /// # Safety
 /// Supply a live device and consume the returned vertex root once.
 unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
-    let b = &mut [MaybeUninit::uninit(); 5];
     let mode = pectin_cl_default;
     // SAFETY: Slot names and interpolation modes come from Mesa. Each store
     // writes exactly the components declared on its destination variable.
     unsafe {
-        let vs = pectin_cl_builder(b, dev, pectin_cl_vertex, c"quad_vs".as_ptr());
-        let pos = pectin_cl_variable(vs, c"pos".as_ptr(), true, 2, pectin_cl_pos, mode);
-        let uv = pectin_cl_variable(vs, c"uv".as_ptr(), true, 2, pectin_cl_uv, mode);
+        let b = &mut Builder::new(dev.cast(), Stage::Vertex, c"quad_vs");
+        let vs = b.shader();
+        let pos = pectin_fixture_variable(vs, c"pos".as_ptr(), true, 2, pectin_cl_pos, mode);
+        let uv = pectin_fixture_variable(vs, c"uv".as_ptr(), true, 2, pectin_cl_uv, mode);
         let position =
-            pectin_cl_variable(vs, c"position".as_ptr(), false, 4, pectin_cl_position, mode);
-        let varying = pectin_cl_variable(vs, c"v_uv".as_ptr(), false, 2, pectin_cl_varying, mode);
-        let input = pectin_cl_load_var(b, pos);
+            pectin_fixture_variable(vs, c"position".as_ptr(), false, 4, pectin_cl_position, mode);
+        let varying =
+            pectin_fixture_variable(vs, c"v_uv".as_ptr(), false, 2, pectin_cl_varying, mode);
+        let input = pectin_fixture_load_var(b, pos);
         let x = pectin_cl_channel(b, input, 0);
         let y = pectin_cl_channel(b, input, 1);
         let z = pectin_cl_imm_float(b, 0.0);
         let w = pectin_cl_imm_float(b, 1.0);
         let value = pectin_cl_vec4(b, x, y, z, w);
-        pectin_cl_store_var(b, position, value, 15);
-        let value = pectin_cl_load_var(b, uv);
-        pectin_cl_store_var(b, varying, value, 3);
+        pectin_fixture_store_var(b, position, value, 15);
+        let value = pectin_fixture_load_var(b, uv);
+        pectin_fixture_store_var(b, varying, value, 3);
         if layered {
             pectin_cl_append(b, vs);
-            let layer = pectin_cl_variable(
+            let layer = pectin_fixture_variable(
                 vs,
                 c"layer".as_ptr(),
                 false,
@@ -133,14 +127,14 @@ unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
                 pectin_cl_flat,
             );
             let instance = pectin_cl_load_instance_id(b);
-            pectin_cl_store_var(b, layer, instance, 1);
+            pectin_fixture_store_var(b, layer, instance, 1);
         }
         if points {
             pectin_cl_append(b, vs);
             let size =
-                pectin_cl_variable(vs, c"point_size".as_ptr(), false, 1, pectin_cl_size, mode);
+                pectin_fixture_variable(vs, c"point_size".as_ptr(), false, 1, pectin_cl_size, mode);
             let seven = pectin_cl_imm_float(b, 7.0);
-            pectin_cl_store_var(b, size, seven, 1);
+            pectin_fixture_store_var(b, size, seven, 1);
         }
         vs
     }
@@ -149,11 +143,11 @@ unsafe fn vertex(dev: *mut Device, layered: bool, points: bool) -> Ptr {
 /// # Safety
 /// Supply a live device and consume the returned fragment root once.
 unsafe fn fragment(dev: *mut Device) -> Ptr {
-    let b = &mut [MaybeUninit::uninit(); 5];
     // SAFETY: The sampler takes the interpolated float2 and writes a float4.
     unsafe {
-        let fs = pectin_cl_builder(b, dev, pectin_cl_fragment, c"quad_fs".as_ptr());
-        let uv = pectin_cl_variable(
+        let b = &mut Builder::new(dev.cast(), Stage::Fragment, c"quad_fs");
+        let fs = b.shader();
+        let uv = pectin_fixture_variable(
             fs,
             c"v_uv".as_ptr(),
             true,
@@ -161,7 +155,7 @@ unsafe fn fragment(dev: *mut Device) -> Ptr {
             pectin_cl_varying,
             pectin_cl_smooth,
         );
-        let out = pectin_cl_variable(
+        let out = pectin_fixture_variable(
             fs,
             c"color".as_ptr(),
             false,
@@ -169,9 +163,9 @@ unsafe fn fragment(dev: *mut Device) -> Ptr {
             pectin_cl_color,
             pectin_cl_default,
         );
-        let coord = pectin_cl_load_var(b, uv);
-        let color = pectin_cl_sample(b, coord);
-        pectin_cl_store_var(b, out, color, 15);
+        let coord = pectin_fixture_load_var(b, uv);
+        let color = pectin_fixture_sample(b, coord);
+        pectin_fixture_store_var(b, out, color, 15);
         fs
     }
 }

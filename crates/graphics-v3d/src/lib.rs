@@ -90,6 +90,13 @@ mod job_ffi;
 #[cfg(native_device_test)]
 #[path = "device_test/packets.rs"]
 mod mesa_packets;
+#[cfg(any(
+    native_command_list,
+    native_prepared_test,
+    native_byte_dot,
+    all(feature = "diagnostic", not(test))
+))]
+mod nir_builder;
 mod offline;
 mod offline_ffi;
 #[cfg(native_device_test)]

@@ -28,7 +28,8 @@ uses the four native V3D adapter objects from the renderer build and the Mesa an
 
 The [shader programs](src/ffi/nir/stages.rs) choose all stages, attributes, varyings and compute operations.
 Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of its shader handles.
-The [Mesa adapter](native/gpu_nir_abi.c) checks the builder layout and supplies individual NIR operations.
+The [V3D builder](../graphics-v3d/src/nir_builder.rs) calls Mesa directly for initialization and deserialization.
+The [shared adapter](../graphics-v3d/native/fixture_abi.c) checks layouts and exposes the inline NIR operations.
 V3D takes ownership of the completed roots. Each job calls the independent
 [Rust command decoder](../graphics-v3d/src/decoder.rs) for its validation counts and CLIF dump.
 The decoder uses all 14 ASTC block sizes from the shared graphics layout and also checks the

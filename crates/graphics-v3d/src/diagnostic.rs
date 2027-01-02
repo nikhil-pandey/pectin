@@ -14,6 +14,7 @@ use core::ptr::NonNull;
 pub use crate::job::Surface as Image;
 pub use crate::job::format::{BGRA8_UNORM, D24S8, D32F};
 pub use crate::job::{RASTER, UIF_XOR};
+pub use crate::nir_builder::{Builder as NirBuilder, Stage as NirStage};
 pub use crate::tiling::transfer as tile;
 
 mod device;

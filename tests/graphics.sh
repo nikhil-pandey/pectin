@@ -64,7 +64,8 @@ bash "$root/crates/tools-gpu-test/native/build.sh"
 (
     capture="$(mktemp -d "$tests/gpu-parity.XXXXXX")"
     trap 'rm -rf "$capture"' EXIT
-    xcrun clang $CFLAGS -Wl,-dead_strip "$root"/crates/tools-gpu-test/native/gpu_{test,nir}_abi.c \
+    xcrun clang $CFLAGS -Wl,-dead_strip -DPECTIN_GPU_TEST \
+        "$root/crates/tools-gpu-test/native/gpu_test_abi.c" "$root/crates/graphics-v3d/native/fixture_abi.c" \
         bazel-bin/crates/tools-gpu-test/libpectin_gpu_reference.a "${v3d_native[@]}" \
         libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" \
         -framework IOKit -o "$capture/reference"
@@ -263,28 +264,28 @@ ASAN_OPTIONS=detect_container_overflow=0 ./shared_jobs
 
 # Count private preparation passes directly in the Rust shader cache workload.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_PREPARED_TEST \
-    "$root/tests/graphics/device_mesa.c" -o prepared \
+    "$root/crates/graphics-v3d/native/fixture_abi.c" -o prepared \
     bazel-bin/crates/graphics-v3d/libpectin_graphics_prepared_test.a "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./prepared
 
 # Link Mesa's patched register allocator in this executable only.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_INTERVAL_TEST \
-    "$root/tests/graphics/device_mesa.c" -o register_intervals \
+    "$root/crates/graphics-v3d/native/fixture_abi.c" -o register_intervals \
     bazel-bin/crates/graphics-v3d/libpectin_graphics_register_intervals.a \
     libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./register_intervals
 
 # The selection reference and scheduler share the Rust offline device.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -DPECTIN_BYTE_DOT_TEST \
-    "$root/tests/graphics/device_mesa.c" -o byte_dot \
+    "$root/crates/graphics-v3d/native/fixture_abi.c" -o byte_dot \
     bazel-bin/crates/graphics-v3d/libpectin_graphics_byte_dot.a "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./byte_dot
 
 # Decode the Rust jobs using the same Mesa CLIF and packet libraries.
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,-dead_strip \
-    -DPECTIN_COMMAND_LIST_TEST "$root/tests/graphics/device_mesa.c" -o v3d71_cl \
+    -DPECTIN_COMMAND_LIST_TEST "$root/crates/graphics-v3d/native/fixture_abi.c" -o v3d71_cl \
     bazel-bin/crates/graphics-v3d/libpectin_graphics_command_list.a "${v3d_native[@]}" \
     libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 ./v3d71_cl

@@ -1,4 +1,4 @@
-//! Compiler and cache lifetimes from tests/graphics/device_mesa.c.
+//! Compiler and cache lifetimes from the device comparison at e6314fdb.
 //! The real Mesa identity probe runs before any of these operations.
 use crate::abi::{Device, DeviceInfo};
 use core::cell::RefCell;

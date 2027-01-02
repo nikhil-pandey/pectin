@@ -210,6 +210,7 @@ rust_library(
         "src/diagnostic/device.rs",
         "src/diagnostic/pipeline.rs",
         "src/diagnostic/render.rs",
+        "src/nir_builder.rs",
         "src/tiling.rs",
     ],
     crate_features = ["diagnostic", "hosted"],
@@ -230,6 +231,7 @@ rust_static_library(
         "src/command_list/output.rs",
         "src/command_list/quad.rs",
         "src/command_list/targets.rs",
+        "src/nir_builder.rs",
         "src/tiling.rs",
     ],
     crate_features = ["hosted"],
@@ -243,7 +245,7 @@ rust_static_library(
 rust_static_library(
     name = "prepared_test",
     testonly = True,
-    srcs = V3D_SRCS + ["src/shader/nir/prepared_test.rs"],
+    srcs = V3D_SRCS + ["src/nir_builder.rs", "src/shader/nir/prepared_test.rs"],
     crate_features = ["hosted"],
     crate_name = "pectin_graphics_prepared_test",
     edition = "2024",
@@ -255,7 +257,7 @@ rust_static_library(
 rust_static_library(
     name = "byte_dot",
     testonly = True,
-    srcs = V3D_SRCS + ["src/byte_dot.rs"],
+    srcs = V3D_SRCS + ["src/byte_dot.rs", "src/nir_builder.rs"],
     crate_features = ["hosted"],
     crate_name = "pectin_graphics_byte_dot",
     edition = "2024",

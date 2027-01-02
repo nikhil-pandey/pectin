@@ -29,9 +29,8 @@ pub(crate) enum Format {
     DepthStencil = v3d::D24S8,
 }
 
-// SAFETY: gpu_nir_abi.c deserializes with the pinned Mesa version.
+// SAFETY: Mesa releases the shader trees that failed to form a pipeline.
 unsafe extern "C" {
-    fn pectin_gpu_deserialize(device: Handle, bytes: *const u8, size: usize) -> Handle;
     fn ralloc_free(data: Handle);
 }
 
@@ -174,9 +173,8 @@ impl Device {
         // verifies both stage ranges before Mesa reads them synchronously.
         // Deserialization returns independent ralloc trees.
         unsafe {
-            let vs = pectin_gpu_deserialize(self.context.as_ptr(), vertex.as_ptr(), vertex.len());
-            let fs =
-                pectin_gpu_deserialize(self.context.as_ptr(), fragment.as_ptr(), fragment.len());
+            let vs = self.context.deserialize(vertex);
+            let fs = self.context.deserialize(fragment);
             if vs.is_null() || fs.is_null() {
                 ralloc_free(vs);
                 ralloc_free(fs);
