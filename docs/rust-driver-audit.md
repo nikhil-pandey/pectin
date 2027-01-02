@@ -1,5 +1,12 @@
 # Native driver, board and kernel functions
 
+At `a5fffc73` [startup storage, EAN, GPIO and radio](rust-migration.md#startup-storage-radio-and-rendering)
+build into the runtime. The boot-media workload and Wi-Fi profiles no longer need native classes.
+The [firmware mapping](../crates/driver-storage/src/startup/tree.rs) reads aligned words before the load
+barrier and releases both IOKit objects. Firmware selection and EAN publication remain independent of
+the early PCI queries. The [mailbox owner](../crates/platform-mailbox-channel/src/channel/device.rs)
+keeps a single service lock and the interrupt wait ordering. Hardware verification remains deferred.
+
 At `78de17a` the 26B131 driver, early boot and CPU bindings still select **2,346 named C or C++ definitions**.
 Since that snapshot, [reviewed Rust ports](rust-migration.md#integration-and-test-record) have taken over
 radio firmware validation, UART queue operations, startup property collection,
@@ -14,7 +21,7 @@ now share A76 classification in Rust. The [display driver](#display-and-hdmi-aud
 and assembles monitor timings in Rust. The native mailbox caller still controls DDC transfers.
 
 At `f9ad0b0`, [platform-firmware](../crates/platform-firmware/src/fdt.rs) took over the bounded property
-parser from Wi-Fi. A [firmware tree](../crates/platform-firmware/native/tree.hpp) lends its data pointer and
+parser from Wi-Fi. A [firmware tree](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/platform-firmware/native/tree.hpp) lends its data pointer and
 byte length. Fan and LED discovery, both HEVC identity operations and four RP1 operations read it directly.
 The [native Wi-Fi adapter](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/crates/driver-wifi/native/board.hpp) still serves C++ users. The separate
 pre-MMU console and USB shim retained their own reader until `77c7f53b`.
@@ -93,7 +100,7 @@ The hosted build keeps the constructor and destructor of the real optional IO lo
 [Rust check](../crates/kernel-keystore/src/nvstore_host/locks.rs). Both return the object pointer on ARM64 Darwin.
 
 At `88951d6f` both [Wi-Fi profiles](../tests/wifi/BUILD.bazel) use the same virtual clock, radio,
-firmware and packet order. The remaining [C++ source](../tests/wifi/test_wifi_link.cpp) constructs
+firmware and packet order. The remaining [C++ source](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/tests/wifi/test_wifi_link.cpp) constructs
 and destroys the radio objects, accesses private DAT1 state and inline methods, and checks ABI constants.
 Both profiles linked on ARM64 Darwin and Linux, including sanitized native objects on Linux.
 
@@ -696,7 +703,7 @@ and NVMe matched their previous builds byte for byte. Full 26B131 integration an
 
 | Native owner | Rust operation | Native responsibilities retained |
 | --- | --- | --- |
-| [RP1 header](../drivers/gpio/header.cpp) | [Inventory](../crates/driver-gpio/src/requests.rs), [I²C reply](../crates/driver-i2c/src/transaction.rs), [SPI limits and reply](../crates/driver-spi/src/ssi.rs) | Firmware target lookup, locks, register access, IRQ waits, GPIO selection and IOKit results |
+| [RP1 header](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/gpio/header.cpp) | [Inventory](../crates/driver-gpio/src/requests.rs), [I²C reply](../crates/driver-i2c/src/transaction.rs), [SPI limits and reply](../crates/driver-spi/src/ssi.rs) | Firmware target lookup, locks, register access, IRQ waits, GPIO selection and IOKit results |
 | [HDMI](../drivers/audio/hdmi_audio_bcm2712.cpp) and [IOAudio](../drivers/audio/hdmi_audio_iokit.cpp) | [Clock readback, LPCM admission, MAI, InfoFrame and DMA routing](../crates/driver-audio/src/stream.rs), [format enumeration](../crates/driver-audio/src/format.rs) and [PCM frames](../crates/driver-audio/src/volume.rs) | DMA ownership, HDMI ordering, ring stores, callback synchronization and macOS format publication |
 | [V3D service](../drivers/gpu/v3d_service.cpp) | [Client lifetimes and time accounting](../crates/driver-gpu/src/performance.rs), [queue status and waits](../crates/driver-gpu/src/queue.rs) | Clock reads, client lock, retain and release, IORegistry objects and waits |
 | [Display adapter](../crates/driver-display/native/direct.hpp) | [Framebuffer and scanout requests, tint and acquisition replies](../crates/driver-display/src/scanout/direct.rs) | Task references, presentation locks, mapping, failure rollback and method dispatch |
@@ -755,7 +762,7 @@ cover both diagnostic settings. Reference board checks remain open.
 The 218 files with selected bodies include 45 that also supply separate comparison bodies. Another 55 files
 provide comparison bodies only. Two files fall outside the source lists and 42 have no counted body. A single
 definition containing a conditional branch counts once. For example, production `parse_bootargs` calls Rust and
-its C++ comparison lives inside the same function in [boot_device.cpp](../drivers/storage/boot_device.cpp).
+its C++ comparison lives inside the same function in [boot_device.cpp](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/storage/boot_device.cpp).
 The 554 comparison sites count *additional definitions*, including the nine C source files in these directories.
 The classification applies to these builds. Check other consumers before dropping a dependency on a shared header.
 
@@ -767,11 +774,11 @@ this audit. No test result or hardware milestone is implied.
 
 | Rust owner and source | Function-level change | Existing check and boundary |
 | --- | --- | --- |
-| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](../drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
+| `driver-bluetooth` and `driver-wifi` · [radio_boot_data.hpp](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/platform/bcm2712/radio_boot_data.hpp) | Move `valid_bluetooth_hcd_descriptor` and byte extraction in `copy_bytes` and `firmware_crc32` with their shared reader. Preserve the exact descriptor length, reserved word and partial final word. | [SDIO fixtures](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/tests/wifi/test_wifi_sdio.cpp) exercise both radios. Keep the aligned word loads in [`map_hcd`](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/bluetooth/bluetooth_cyw43455.cpp) and [`boot_bytes`](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/wifi/cyw43455_firmware.cpp). Never expose a device mapping as an ordinary slice. |
 | `driver-serial` · [queue.hpp](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/drivers/serial/queue.hpp) and [pl011.cpp](https://github.com/nikhil-pandey/pectin/blob/9c0f78a468312015225a284bb85b750f0f8e721e/drivers/serial/pl011.cpp) | Move `Queue::clear`, `push`, `pop`, `Port::receive` and `transmitting` as a unit with the existing Rust event and watermark decisions. Preserve 16-bit samples, byte returns, wrap and XON/XOFF. | [Header workload](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_test.cpp) exercises the queue. Keep the simple lock, interrupt masking and FIFO reads and writes in `pump`. Check flow control and interrupt-driven loopback on the Pi. |
 | `driver-wifi` · [wifi_native_skywalk.hpp](../drivers/wifi/wifi_native_skywalk.hpp) | Move the index changes in `PacketRing::push`, `front`, `pop` and the category selection in `PacketRings::waiting`, `next`. Preserve the empty slot and priority of unblocked traffic. | [Skywalk workload](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/tests/wifi/test_wifi_native_skywalk.cpp) covers full queues, blocking and retry. Keep packet pointers, ownership transfer and completion in [Skywalk](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/drivers/wifi/wifi_native_skywalk.cpp) and [`service_tx_ring`](../drivers/wifi/wifi_native_boot.cpp). |
-| `driver-storage` · [boot_device.cpp](../drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](../crates/driver-sdhci/src/bootdev_host/driver.rs) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
-| `kernel-keystore` · [nvstore_ean.cpp](../kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../crates/kernel-keystore/src/nvstore_host.rs) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
+| `driver-storage` · [boot_device.cpp](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/storage/boot_device.cpp) | Follow the Rust tree walk through its callbacks. Move field decoding in `take_prop`, `take_hdmi_prop`, `take_dma40_prop`, `take_target_prop` and duplicate handling in `finish_target`. Preserve missing properties, byte order, compatible strings and duplicate suppression. | [Boot device](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/driver-sdhci/src/bootdev_host/driver.rs) and [header trees](https://github.com/nikhil-pandey/pectin/blob/d3a24cc5613bc547845a15ab4863f06f45ec79c8/tests/drivers/header_tree_test.cpp) supply the inputs. Keep the mapping and list allocation native. Borrowed property bytes expire with the tree. |
+| `kernel-keystore` · [nvstore_ean.cpp](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp) | Extend the existing journal plans with the read length and padding in `ean_read_locked`, key reassignment in `ean_swap_locked` and slot removal in `ean_erase_locked`. Preserve the distinct missing-key results and the two output forms. | The [journal workload](../crates/kernel-keystore/src/nvstore_host.rs) exercises reads and swaps but stubs descriptor I/O. Keep `commit_locked`, copies, write ordering and freeing the old image under the current owner. Publish the new set only after a successful commit. |
 
 ## Next ports by subsystem
 
@@ -806,8 +813,8 @@ The table already counts these functions.
   writes PWM. On hardware compare clock changes, temperature, RPM and manual control together, including a
   missing tachometer. [Direct governor cases](../crates/driver-power/src/tests.rs) complement the native fixtures.
 - **GPIO and buses.** [Rust](../crates/driver-gpio/src/events.rs) counts rising and falling edges with saturation
-  and decides readiness and reply flags. [`gpioInterrupt`](../drivers/gpio/edges.hpp) and
-  [`collect`](../drivers/gpio/header.cpp) still own clearing, interrupt acknowledgement, record storage,
+  and decides readiness and reply flags. [`gpioInterrupt`](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/gpio/edges.hpp) and
+  [`collect`](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/gpio/header.cpp) still own clearing, interrupt acknowledgement, record storage,
   wait registration and wakeups under the existing locks. Check competing edges and timeout on a wired loopback.
   [I²C header transfers](../crates/driver-i2c/src/transaction.rs) call `timing::compute` directly in Rust.
   The [callback record](https://github.com/nikhil-pandey/pectin/blob/e41c679f664c777546f410b1e15c24f3cb9585fd/crates/driver-i2c/native/transaction.hpp) shrank from 48 to 40 bytes. The
@@ -1123,7 +1130,7 @@ The table already counts these functions.
   command execution and logging. It publishes cores only after successful enumeration. Returning the
   52-byte structure by value triggered a copy using the reserved x18 register. Keeping the original
   scratch record in the caller passed the freestanding checks.
-- **Wi-Fi.** [Native scan callbacks](../drivers/wifi/cyw43455_link.cpp) supply a candidate rank.
+- **Wi-Fi.** [Native scan callbacks](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/wifi/cyw43455_link.cpp) supply a candidate rank.
   [Rust](../crates/driver-wifi/src/station.rs) checks eligibility, breaks ties by signal strength and copies
   the selected BSS fields. A [bounded copy and borrowed scan record](issues/fixed/090-wifi-copy.md) keep
   generated code clear of the reserved x18 register. [Station reports](../crates/driver-wifi/src/reports.rs)

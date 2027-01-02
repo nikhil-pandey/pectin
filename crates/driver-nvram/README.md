@@ -7,7 +7,7 @@ virtual method indices and calls registration between the RTC and storage driver
 
 Registration copies the firmware bank from `/chosen` after validating its size. The service, class,
 table, lock and bank live for the boot. Read and write hold the lock for the checked range. Sync takes
-a locked snapshot and releases the lock before calling the [startup store](../../kernel/runtime/nvstore_ean.cpp).
+a locked snapshot and releases the lock before calling the [startup store](../../crates/kernel-keystore/src/ffi/store/transaction.rs).
 The controller preserves the original error handling. It reports snapshot allocation failure but still
 acknowledges sync if the journal reports a write failure. A successful return cannot confirm persistence.
 

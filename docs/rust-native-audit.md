@@ -1,5 +1,12 @@
 # Native code in graphics, media, tools and crate adapters
 
+Through `a5fffc73` the [compiler](../crates/graphics-compiler/README.md) owns draw encoding, the stride
+observation in the comparison fixture, pending queues, worker lifetime and diagnostics. Clang still checks
+shared layouts and supplies Mesa inline addresses. Both Darwin architectures linked the production and
+comparison paths. The [fixed shader workload](../crates/graphics-metal/src/fixed_test/draw.rs) dropped its
+C SAXPY adapter, and six builders use the checked Mesa instruction layouts. The Linux ARM64 comparison
+linked with sanitizers. These are compile and link checks only.
+
 At `72ed3a90` the [tiling operations](../crates/graphics-v3d/src/tiling.rs) serve Metal and diagnostics.
 The [decoder](../crates/graphics-v3d/src/decoder/unpack.rs) reads 19 independent generated Mesa records
 using checked layouts. The compiler fixtures read clip and variant fields directly. Shader file operations
@@ -1041,7 +1048,7 @@ both the remaining decisions and the native code that applies decisions already 
 | Render pipelines in the same file | 94 | `rp_lower_base_vertex` through `rp_predict_key`. Review `rp_validate_inputs`, `rp_restore_template`, `rp_compile_worker` and `rp_enqueue`. Move decisions on copied inputs. Keep Mesa mutations, pthread locks, wakeups and reference releases ordered around Rust scheduling. |
 | Render passes in the same file | 122 | `rp_window_server` through `mfrp_pass_end_mip`. Inspect `rp_pool_get`, `shadow_acquire_step`, `rp_submit_async`, `rp_draw_step` and `rp_cover_draw`. Preserve submission receipts, store marks on failure, copy completion and the distinction between uploaded and live vertex data. |
 | Compiler headers used by `mfcs.c`, excluding shared AIR and V3D | 63 | [Coarsening](https://github.com/nikhil-pandey/pectin/blob/1f10978b0bce3bd46f723ad30f2e8ce5d9471d4b/graphics/compiler/mfcs_coarsen.h) (35), [hoisting](https://github.com/nikhil-pandey/pectin/blob/e055d43d2b646c06758216031cec670494fa7287/graphics/compiler/mfcs_hoist.h) (9), [imageblocks](https://github.com/nikhil-pandey/pectin/blob/ebfacc236c6a00dcb442e0adf6eda501c1d5ed2f/graphics/compiler/mfcs_imageblock.h) (3), [sampling](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_sample.h) (12) and [TMU](https://github.com/nikhil-pandey/pectin/blob/f4c2102241bc7b5ffa1d71e93749c5acb64bc16b/graphics/compiler/mfcs_tmu.h) (4) expose Mesa operations. Check whether `wg_kind`, `ib_detail` and `texture_op` can return classifications by value. Keep private graph handles in callbacks. |
-| Other `mfcs.c` headers | 10 | [Dispatch](../graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
+| Other `mfcs.c` headers | 10 | [Dispatch](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/graphics/compiler/mfcs_dispatch.h) (2), [render](../graphics/compiler/mfcs_render.h) (3), [fetch](https://github.com/nikhil-pandey/pectin/blob/9d15ab384fde7e73fb19cb318de6970b9757e527/graphics/compiler/texel_fetch.h) (1) and [access](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/graphics/compiler/texture_access.h) (4). `base_copy_only` must read only active handles. Keep `cs_decay` under the existing compiler flags until slice traces match each architecture’s original rounding. ARM64 can fuse the multiply-add. Intel rounds twice. |
 
 The remaining eight selected compiler definitions are in [bc67.h](../graphics/compiler/bc67.h). Both Metal and the
 plug-in consume `bc_texel` and its helpers. The four [PVRTC helpers](../graphics/compiler/pvrtc.h) appear via

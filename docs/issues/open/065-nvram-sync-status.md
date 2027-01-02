@@ -7,8 +7,8 @@
 | Confirmed | Pending |
 
 When the store is persistent, [the controller](../../../crates/driver-nvram/src/controller.rs) snapshots the bank
-and calls `pectin_nv_ean_write` for `NVRM`. Its `sync` method reports an allocation failure for the snapshot,
-and preserves the original success return after the write. An [EAN I/O failure](../../../kernel/runtime/nvstore_ean.cpp)
+and calls `pectin_kernel_keystore::write` for `NVRM`. Its `sync` method reports an allocation failure for the snapshot,
+and preserves the original success return after the write. An [EAN I/O failure](../../../crates/kernel-keystore/src/ffi/store/transaction.rs)
 leaves the previous image in memory and makes the store read-only for that boot.
 
 On December 28, 2026 (UTC), inspection of the translated kernel matching the

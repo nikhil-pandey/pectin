@@ -13,6 +13,11 @@ under `crates/`. Create packages only as their first implementation lands. A ref
 comparison, production switch, 8 GB Pi 5 check and [final retirement](rust-retirement.md#verification-and-sign-off)
 are separate events. Record original paths and revisions when removing superseded C and C++.
 
+At `a5fffc73` all 58 source roots, 496 exclusions and 22 fixed inputs resolve. The
+[installer key](../crates/tools-installer/src/source_key.rs) excludes the moved Darwin startup workload,
+the shared hosted log formatter, the SD card fixture and both Wi-Fi station models. Production startup
+and transport changes still invalidate the source build.
+
 ## First port
 
 The pilot moved [BootArguments](../kernel/image.py) to [boot_args.rs](../crates/tools-image-builder/src/boot_args.rs).

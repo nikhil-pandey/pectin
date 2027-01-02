@@ -16,7 +16,7 @@ During the Wi-Fi port, the [ARM64 driver check](../../../kernel/interfaces/build
   at offset `0x48` to move the 56-byte scan record returned by `as_bss`. The selector now borrows
   that record in place for the duration of the call.
 
-The [native scan worker](../../../drivers/wifi/cyw43455_link.cpp) still ranks each matching access point
+The [native scan worker](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/drivers/wifi/cyw43455_link.cpp) still ranks each matching access point
 before selection and calls the selection callback only after copying the chosen record. The kernel checks
 are unchanged. The [x18 toolchain warning](../open/082-reserved-register.md) remains open.
 
@@ -28,5 +28,5 @@ objects selected 87 and 48 exports respectively. The [separate inspection object
 covered all 88 exports. None of the three objects contained `memcpy` or used x18.
 
 All six C++ and Rust Wi-Fi host fixture pairs passed with matching output. The
-[link tests](../../../tests/wifi/test_wifi_link.cpp) checked the BSSID of the selected access point
+[link tests](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/tests/wifi/test_wifi_link.cpp) checked the BSSID of the selected access point
 and scan retries. Joining and roaming on the Raspberry Pi 5 still need verification.

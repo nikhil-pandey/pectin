@@ -5,6 +5,20 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [Startup and radio](rust-migration.md#startup-storage-radio-and-rendering).**
+At `a5fffc73` the ten archives selected by the driver build exposed 252 hosted and 430 freestanding names.
+Both synthetic links selected 373 names and retained 372 functions at 842 branch sites. The static callback
+walk identified nine possible native paths back into Rust among 62 roots. These paths still require runtime
+verification. The [owner checks](../kernel/interfaces/build.py) inspect each startup dependency separately.
+The full Wi-Fi export set is checked independently of the debug link. The [firmware tree](../crates/platform-firmware/src/lib.rs)
+now borrows a slice without an unsafe adapter. Startup, NVRAM and EAN use Rust methods. XNU retains its
+eight redirected EAN operations. Native NVMe and SD notify the service after startup disk publication.
+
+At `a5fffc73` the default and all-feature LLVM scans each covered 181 Linux ARM64, 181 Darwin x86-64 and
+187 Darwin ARM64 units across 55 packages. None of the six scans found a direct Rust call through a C export,
+including when grouped by target. The indirect reference to `software_ffi::mock::YES` names four bytes of data.
+Each Darwin profile linked 74 Mach-O executables per architecture. Dynamic callbacks remain unverified.
+
 **January 2, 2027 · [Storage and serial](rust-migration.md#storage-providers-and-serial-publication).**
 At `7fc1ac74` the 16 archive targets exposed 347 hosted and 468 kernel names. Both synthetic configurations
 selected 422 names and retained 420 functions at 994 branch sites. Ten of 64 literal callback roots could
@@ -127,7 +141,7 @@ The kernel adds `pectin_darwin_iolog_tramp`, `pectin_audio_acknowledge` and `pec
 The two audio entries belong to the DMA interrupt path. Both modes selected 480 project functions, no data
 and two registration wrappers, with 1,099 branch sites. Eight of 70 literal callback roots reach the logger
 alone. The Rust RTC and NVRAM registration paths share class construction without calling the C exports.
-The remaining journal calls reach the [native storage owner](../kernel/runtime/nvstore_ean.cpp).
+The remaining journal calls reach the [native storage owner](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp).
 
 The six scans at `d5565395` found zero direct Rust calls through C exports across 55 packages. Each feature
 configuration covered 177 Linux ARM64, 177 Intel Darwin and 178 ARM64 Darwin units. The indirect candidate
@@ -141,7 +155,7 @@ wrappers and 1,098 branch sites. Eight of 71 literal callback roots reach only t
 worker now calls the [GPU reporter](../crates/driver-gpu/src/report.rs) directly.
 
 In the optimized scan, `pectin_storage_usb_open` shares a record with six storage operations. The
-[caller](../kernel/runtime/nvstore_ean.cpp) assigns the read, write and sync callbacks after the opener
+[caller](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp) assigns the read, write and sync callbacks after the opener
 returns. The [opener](../crates/driver-storage/src/apple_block.rs) populates only the common disk fields.
 ARM64 disassembly shows no indirect branch there. As with the recovery record and SD property queries,
 sharing storage does not establish a call path.
@@ -204,7 +218,7 @@ branch sites, plus the two registration wrappers outside the prefix count. The s
 from 58 callback roots all end at the logger, which calls XNU directly.
 
 All four additional optimized storage associations were false positives in both links. The
-[caller](../kernel/runtime/nvstore_ean.cpp) passes two generation numbers from offset 120 of its
+[caller](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp) passes two generation numbers from offset 120 of its
 state. The aggregate scan also followed unrelated fields of the enclosing object. The
 [recovery entry](../crates/kernel-keystore/src/ffi.rs) accepts only metadata, generations and a
 floor. Its 264 linked bytes had eight local branches, one return and no calls or indirect branches.
@@ -1574,7 +1588,7 @@ selected globals. The [driver and platform units](rust-retirement.md#drivers-and
 
 - Both retain `pectin_ethernet_capabilities`. The full link drops `pectin_wifi_pack_sae_tx` and
   `pectin_wifi_wcl_channel` after the native objects requested them. The release Wi-Fi tests contain a direct
-  branch to each. Preserve both callers when changing the [station](../crates/driver-wifi/native/station.hpp)
+  branch to each. Preserve both callers when changing the [station](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/driver-wifi/native/station.hpp)
   and [scan](https://github.com/nikhil-pandey/pectin/blob/873a302e276faf3eb7f3113f8415e2f6d4eadbe4/drivers/wifi/wifi_native_wcl_scan.cpp) interfaces.
 - Only `driver-wifi` changes its selected set. The full driver requests 81 names and the synthetic one 46.
   They share 45. Only the synthetic driver requests `pectin_wifi_dhcp_frame`. The builder also inspects
@@ -1655,7 +1669,7 @@ driver links before disconnecting an export. Keep compile-time checks and their 
 | `pectin_display_fits_vertical` | [Board timing](https://github.com/nikhil-pandey/pectin/blob/a5d53521405a3f4f5d28b64721807b3ec88dda46/drivers/display/board_timing.hpp) | The runtime branch of a `constexpr` wrapper can disappear when [Rust mode selection](../crates/driver-display/src/modes.rs) checks the full request. Check DTD rejection. |
 | `pectin_scanout_fits` | [`Rect::fits`](../drivers/display/scanout.hpp) | Check all native rectangle callers against the [Rust bounds check](../crates/driver-display/src/scanout.rs). |
 | `pectin_scanout_premultiply` | [Cursor](../drivers/display/cursor.hpp) | The [fixture](https://github.com/nikhil-pandey/pectin/blob/48ec83430658cc6ec91aa42a1fb15513ebb2dd0d/tests/drivers/scanout_host_test.cpp) uses constant assertions. The live Rust branch calls `pectin_scanout_cursor_pixel`. Compare alpha and tint together. |
-| `pectin_wifi_valid_ies` | [Scan wrapper](../crates/driver-wifi/native/station_scan.hpp) | Trace scan and join selectors. Keep the Rust validation used by [station parsing](../crates/driver-wifi/src/station.rs) and [Apple records](../crates/driver-wifi/src/apple.rs). |
+| `pectin_wifi_valid_ies` | [Scan wrapper](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/driver-wifi/native/station_scan.hpp) | Trace scan and join selectors. Keep the Rust validation used by [station parsing](../crates/driver-wifi/src/station.rs) and [Apple records](../crates/driver-wifi/src/apple.rs). |
 
 ## Metal bundle
 
@@ -1772,7 +1786,7 @@ A callback that performs I/O can itself enter Rust for a separate device operati
 
 | Caller | Native step | Destination or next check |
 | --- | --- | --- |
-| Fan, LED, two HEVC calls and four RP1 calls | [Tree view](../crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
+| Fan, LED, two HEVC calls and four RP1 calls | [Tree view](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/crates/platform-firmware/native/tree.hpp) | At this revision eight discovery calls passed a native lookup that returned to `pectin_wifi_fdt_property`. Share the bounded parser and distinguish absent from present empty properties. |
 | [Card inspection](../crates/driver-block/src/gpt/card.rs) | [Controller transfer](../drivers/storage/sdhci/sdhci_bcm2712.cpp) | At `d62631b`, the SD driver began calling retry directly. The one-sector header copy stays native for x18. Preserve the lock, DMA completion and read-back. |
 | [SDIO CIS and core discovery](../crates/driver-wifi/src/ffi.rs) | [Backplane reads](https://github.com/nikhil-pandey/pectin/blob/e15c9aa18fd58b4158e490924fdbc2975833e8a3/crates/driver-wifi/native/backplane.hpp) | Trace the CMD52 and CMD53 decisions in `pectin_wifi_direct` and `pectin_wifi_transfer`. Keep the bus transactions ordered. |
 | [MSI preparation](../crates/platform-rp1/src/msi.rs) | [Native map](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) | The mapping invokes `pectin_iokit_covering`. Preserve the first failure and the lifetime of each region. |
@@ -2020,7 +2034,7 @@ indirect calls and can combine mutually exclusive paths.
 
 The ordinary optimization flags gave 767 call sites for 460 Rust functions. Of 39 candidate callback
 interfaces, five appeared to reach Rust again. Exclude `pectin_keystore_recovery`. It borrows metadata
-pages and generations, and the [caller](../kernel/runtime/nvstore_ean.cpp) passes a field of a larger
+pages and generations, and the [caller](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp) passes a field of a larger
 record containing unrelated disk operations. Both builds identify these four other routes.
 
 | Entry | Candidate destinations | First operation to check |
@@ -2073,7 +2087,7 @@ At `077932b`, the 47 native units built at `-O0` and with production optimizatio
 `pectin_storage_issue`. [Requests](../crates/driver-nvme/src/ffi/request.rs) enter NVMe directly.
 [Interrupts and waits](../crates/driver-nvme/src/ffi/io.rs) share the drain operation. The optimized scan
 found four candidate pairs from [keystore recovery](../crates/kernel-keystore/src/ffi.rs) only. Its parameters
-are two metadata pages, two generation numbers and a floor. [The caller](../kernel/runtime/nvstore_ean.cpp)
+are two metadata pages, two generation numbers and a floor. [The caller](https://github.com/nikhil-pandey/pectin/blob/29bbbd5f2513faf490f5cc03646b8a90d7135769/kernel/runtime/nvstore_ean.cpp)
 passes a field beside the disk operations. None of the four functions is passed to recovery.
 The unoptimized scan and the separate scan of 35 address loads in the linked image found no candidates.
 
