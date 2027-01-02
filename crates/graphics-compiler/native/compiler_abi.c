@@ -3266,20 +3266,10 @@ struct pectin_fixture_vertex {
    bool read_only;
 };
 
-struct pectin_fixture_program {
-   const struct mf_render_pipeline *pipeline;
-   uint32_t instructions;
-   bool msaa, fragment, writes_z, writes_z_from_fep, disable_ez;
-};
-
 _Static_assert(sizeof(struct pectin_fixture_vertex) == 24 &&
                offsetof(struct pectin_fixture_vertex, attributes) == 8 &&
                offsetof(struct pectin_fixture_vertex, type) == 16 &&
                offsetof(struct pectin_fixture_vertex, read_only) == 22, "vertex observations");
-_Static_assert(sizeof(struct pectin_fixture_program) == 24 &&
-               offsetof(struct pectin_fixture_program, instructions) == 8 &&
-               offsetof(struct pectin_fixture_program, msaa) == 12 &&
-               offsetof(struct pectin_fixture_program, disable_ez) == 16, "program observations");
 
 struct pectin_fixture_vertex
 pectin_fixture_vertex(const struct mfrp_pipeline *p)
@@ -3287,16 +3277,6 @@ pectin_fixture_vertex(const struct mfrp_pipeline *p)
    return (struct pectin_fixture_vertex){
       p->name, p->nattrs, p->fs.info.render_target_mask, { p->attr_type[0], p->attr_type[1] },
       { p->attr_comps[0], p->attr_comps[1] }, p->color[0].write_mask, p->color[0].blend, p->fs.read_only,
-   };
-}
-
-struct pectin_fixture_program
-pectin_fixture_program(const struct rp_variant *v)
-{
-   const struct v3d_fs_prog_data *fs = (const void *)v->rp.fs.prog_data;
-   return (struct pectin_fixture_program){
-      &v->rp, v->rp.fs.qpu_count, v->rp.msaa, fs != NULL,
-      fs && fs->writes_z, fs && fs->writes_z_from_fep, fs && fs->disable_ez,
    };
 }
 

@@ -7,11 +7,14 @@ use super::{
 };
 use crate::pass_ffi::{FixtureInput, fixture_draw};
 use crate::render::stage::VariantKey;
+use crate::render_ffi::variants::fixture::program;
 use crate::shadow_ffi::storage::PassOps;
 use core::ffi::{CStr, c_char, c_int, c_void};
 use core::mem::offset_of;
 use core::ptr::{self, NonNull};
-use pectin_graphics_v3d::compiler::{Prediction, draw_packets, finish_tile_lists, inputs_equal};
+use pectin_graphics_v3d::compiler::{
+    FragmentProgram, Prediction, draw_packets, finish_tile_lists, inputs_equal,
+};
 
 type Ptr = *mut c_void;
 type Error = [u8; 256];
@@ -29,29 +32,15 @@ struct Vertex {
     read_only: bool,
 }
 
-#[repr(C)]
-struct Program {
-    pipeline: *const c_void,
-    instructions: u32,
-    msaa: bool,
-    fragment: bool,
-    writes_z: bool,
-    writes_z_from_fep: bool,
-    disable_ez: bool,
-}
-
 const _: () = {
     assert!(size_of::<Vertex>() == 24 && offset_of!(Vertex, attributes) == 8);
     assert!(offset_of!(Vertex, types) == 16 && offset_of!(Vertex, read_only) == 22);
-    assert!(size_of::<Program>() == 24 && offset_of!(Program, instructions) == 8);
-    assert!(offset_of!(Program, msaa) == 12 && offset_of!(Program, disable_ez) == 16);
 };
 
-// SAFETY: compiler_abi.c checks the two observations against its own
-// records. mfcs.h describes the pass-owned counter storage and results.
+// SAFETY: compiler_abi.c checks the vertex observation against its native
+// record. mfcs.h describes the pass-owned counter storage and results.
 unsafe extern "C" {
     fn pectin_fixture_vertex(pipeline: Ptr) -> Vertex;
-    fn pectin_fixture_program(variant: Ptr) -> Program;
     fn pectin_fixture_clip_slot(distance: u32, component: u32) -> u8;
     fn pectin_fixture_job(pass: Ptr, counter: &mut *mut Buffer) -> Ptr;
     fn pectin_fixture_storage(lock: &mut Ptr) -> *const PassOps;
@@ -80,18 +69,14 @@ impl Pipeline {
         self,
         key: &VariantKey,
         error: &mut Error,
-        check: impl FnOnce(Vertex, Program) -> bool,
+        check: impl FnOnce(Vertex, FragmentProgram) -> bool,
     ) -> bool {
         let pipeline = self.0.as_ptr();
         // SAFETY: The pipeline retains the compiled entry and both stages
         // through the check. No deferred translation can mutate the result.
         let matches = unsafe {
             let variant = variant(pipeline, key, error);
-            !variant.is_null()
-                && check(
-                    pectin_fixture_vertex(pipeline),
-                    pectin_fixture_program(variant),
-                )
+            !variant.is_null() && check(pectin_fixture_vertex(pipeline), program(variant))
         };
         if matches {
             self.release();

@@ -76,7 +76,7 @@ const _: () = {
 pub(super) struct Lenders {
     pub(super) lookup: &'static Lookup,
     key: unsafe extern "C" fn(Entry) -> *const VariantKey,
-    pipeline: unsafe extern "C" fn(Entry) -> *const c_void,
+    pub(super) pipeline: unsafe extern "C" fn(Entry) -> *const c_void,
     predict: unsafe extern "C" fn(Scratch, &Prediction, compile::Prediction) -> bool,
     target: unsafe extern "C" fn(Scratch, bool) -> Target,
     pub(super) now: extern "C" fn() -> u64,

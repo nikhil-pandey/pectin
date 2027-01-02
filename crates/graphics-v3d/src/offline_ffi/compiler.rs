@@ -1,15 +1,48 @@
 //! Lifetime of the compiler's offline test device. The caller provides native
 //! mf_device storage. Keep the large command log on the heap.
 use super::{Offline, initialize, mf_offline_ops};
-use crate::abi::{Buffer, Device, SubmitCl};
+use crate::abi::{Buffer, Device, FragmentData, SubmitCl};
 use crate::device_ffi;
 use crate::job::render::{Job, Target};
+use crate::shader::RenderPipeline;
 use core::ffi::{CStr, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::NonNull;
 use pectin_graphics_layout::transfer::Surface;
 use std::boxed::Box;
 use std::vec::Vec;
+
+/// The clip workload inspects the published render pipeline before release.
+pub struct FragmentProgram {
+    pub pipeline: *const c_void,
+    pub instructions: u32,
+    pub msaa: bool,
+    pub fragment: bool,
+    pub writes_z: bool,
+    pub writes_z_from_fep: bool,
+    pub disable_ez: bool,
+}
+
+impl FragmentProgram {
+    /// # Safety
+    /// Supply a live, published render pipeline with immutable stage data.
+    /// Keep it alive for any input checks using the returned pipeline pointer.
+    pub unsafe fn inspect(pipeline: *const c_void) -> Self {
+        // SAFETY: A non-null fragment allocation is the retained Mesa FS record.
+        let compiled = unsafe { &*pipeline.cast::<RenderPipeline>() };
+        // SAFETY: Missing fragment data is an observable result in this workload.
+        let fs = unsafe { compiled.fs.prog_data.cast::<FragmentData>().as_ref() };
+        Self {
+            pipeline,
+            instructions: compiled.fs.qpu_count,
+            msaa: compiled.msaa,
+            fragment: fs.is_some(),
+            writes_z: fs.is_some_and(|data| data.writes_z != 0),
+            writes_z_from_fep: fs.is_some_and(|data| data.writes_z_from_fep != 0),
+            disable_ez: fs.is_some_and(|data| data.disable_ez != 0),
+        }
+    }
+}
 
 fn backend() -> Box<MaybeUninit<Offline>> {
     let mut state = Box::<Offline>::new_uninit();

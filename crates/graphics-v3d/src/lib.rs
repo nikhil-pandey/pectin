@@ -56,8 +56,8 @@ pub mod compiler {
     pub use crate::offline_ffi::capture;
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::offline_ffi::compiler::{
-        OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists, offline_backend,
-        submitted_buffers,
+        FragmentProgram, OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists,
+        offline_backend, submitted_buffers,
     };
     #[cfg(native_mfcs_test)]
     pub use crate::offline_ffi::mfcs;
