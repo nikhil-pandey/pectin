@@ -6,6 +6,7 @@
 #include "../../crates/driver-hevc/native/identity.hpp"
 #include "cooling.hpp"
 #include "../../crates/driver-power/native/led_policy.hpp"
+#include "../../crates/platform-rp1/native/firmware.hpp"
 #include "header_config.hpp"
 #include "../../crates/driver-usb/native/usb.hpp"
 #include "pcie.hpp"
@@ -158,12 +159,10 @@ const char *read_firmware_fdt() noexcept {
         const firmware::Tree tree{copy, static_cast<uint32_t>(size)};
         g.fan_config=fan::discover(tree);
         g.act_led = led::pectin_led_discover(tree);
-        const auto speed = tree.get("/axi/pcie@1000110000", "max-link-speed");
-        g.pcie1_speed = platform::pcie::link_speed_limit(speed.bytes, speed.size);
-        constexpr auto rtc = "/soc@107c000000/rpi_rtc";
-        const auto charge = tree.get(rtc, "trickle-charge-microvolt");
-        g.have_rtc_charge = charge.size == 4 && firmware::text(tree.get(rtc, "compatible"), "raspberrypi,rpi-rtc");
-        if (g.have_rtc_charge) g.rtc_charge_uv = firmware::load_be32(charge.bytes);
+        const auto settings = rp1::pectin_rp1_board_settings(tree);
+        g.pcie1_speed = settings.pcie1_speed;
+        g.have_rtc_charge = settings.have_rtc_charge;
+        if (g.have_rtc_charge) g.rtc_charge_uv = settings.rtc_charge_uv;
         g.ports = header::discover(tree, targets);
     }
     if (!g.ports.valid) while (targets) {

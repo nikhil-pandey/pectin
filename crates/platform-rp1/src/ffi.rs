@@ -10,7 +10,7 @@ use pectin_kernel_io_pages::IoPages;
 use pectin_platform_firmware::{Tree, usb::Tuning};
 
 use crate::endpoint::{self, Endpoint};
-use crate::firmware;
+use crate::firmware::{self, BoardSettings};
 use crate::msi;
 use crate::pcie::{self, Registers};
 
@@ -38,20 +38,6 @@ impl Registers for Callbacks {
         // SAFETY: The same caller retains write ownership until return.
         unsafe { (self.write)(self.context, offset, value) }
     }
-}
-
-/// # Safety
-/// A non-null four-byte cell must be readable for the call.
-// SAFETY: pcie.hpp passes the firmware property's pointer and byte length.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_rp1_link_speed(cell: *const u8, size: u32) -> u32 {
-    let value = if size == 4 && !cell.is_null() {
-        // SAFETY: The validated property contains four bytes, with no alignment requirement.
-        Some(unsafe { cell.cast::<[u8; 4]>().read() })
-    } else {
-        None
-    };
-    pcie::link_speed(value)
 }
 
 // SAFETY: pcie.hpp passes and returns scalar addresses.
@@ -148,6 +134,21 @@ pub unsafe extern "C" fn pectin_rp1_program(
         level,
     }
     .program(table, bridge, mip)
+}
+
+const _: () = {
+    assert!(size_of::<BoardSettings>() == 12 && align_of::<BoardSettings>() == 4);
+    assert!(offset_of!(BoardSettings, pcie1_speed) == 0);
+    assert!(offset_of!(BoardSettings, have_rtc_charge) == 4);
+    assert!(offset_of!(BoardSettings, rtc_charge_uv) == 8);
+};
+
+/// # Safety
+/// Lend the initialized, immutable firmware copy for the entire call.
+// SAFETY: boot_device.cpp retains the copy and receives only scalar fields.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_rp1_board_settings(tree: Tree<'_>) -> BoardSettings {
+    firmware::board_settings(&tree)
 }
 
 /// # Safety

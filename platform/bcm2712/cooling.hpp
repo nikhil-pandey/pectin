@@ -1,5 +1,5 @@
 #pragma once
-#include "firmware_tree.hpp"
+#include <stdint.h>
 
 namespace pectin::fan {
 

@@ -17,8 +17,11 @@ pub const fn dma(physical: u64) -> u64 {
     DMA_BASE | physical
 }
 
-pub fn link_speed(cell: Option<[u8; 4]>) -> u32 {
-    cell.map(u32::from_be_bytes)
+/// The PCIe1 max-link-speed property is one big-endian cell. BCM2712
+/// accepts Gen 1 through Gen 3 and defaults to Gen 2.
+pub fn link_speed(cell: Option<&[u8]>) -> u32 {
+    cell.and_then(|bytes| bytes.try_into().ok())
+        .map(u32::from_be_bytes)
         .filter(|speed| (1..=3).contains(speed))
         .unwrap_or(2)
 }

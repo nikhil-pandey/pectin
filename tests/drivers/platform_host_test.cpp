@@ -78,12 +78,6 @@ int main() {
     static_assert(!is_bcm2712_d0(0xd04170) && is_bcm2712_d0(0xd04171));
     static_assert(is_bcm2712_d0(0x180) && is_bcm2712_d0(0x1a0));
     assert(phys_to_rp1_dma(0xfffffffff) == 0x1fffffffff);
-    // The native caller passes a pointer and size. Reject a malformed size
-    // before attempting to read a cell and accept a missing property.
-    constexpr uint8_t gen3[] = {0, 0, 0, 3};
-    assert(pcie::link_speed_limit(gen3, 4) == 3);
-    assert(pcie::link_speed_limit(gen3, 8) == 2);
-    assert(pcie::link_speed_limit(nullptr, 0) == 2);
     verify_buffers();
     IOLock lock;
     { ScopedIoLock guard(&lock); ScopedIoLock empty(nullptr); assert(locks == 1); }

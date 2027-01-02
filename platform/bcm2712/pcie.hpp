@@ -23,10 +23,6 @@ constexpr uint64_t dma_base = uint64_t{1} << 36;
 // with dtparam=pciex1_gen=<1..3>. BCM2712 supports up to Gen 3.
 constexpr uint32_t default_link_speed = 2;
 
-inline uint32_t link_speed_limit(const uint8_t *cell, uint32_t size) noexcept {
-    return rp1::pectin_rp1_link_speed(cell, size);
-}
-
 template<class Registers>
 void inbound(Registers &regs) noexcept {
     const auto io = rp1::registers(regs);

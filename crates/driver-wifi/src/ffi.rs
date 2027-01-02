@@ -5,10 +5,10 @@
     reason = "C linkage, synchronous bus reads, borrowed buffers and the kernel trap"
 )]
 
-use core::ffi::{CStr, c_char, c_void};
+use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
-use pectin_platform_firmware::{FDT_MAX, property, radio};
+use pectin_platform_firmware::{FDT_MAX, radio};
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
@@ -257,37 +257,6 @@ pub unsafe extern "C" fn pectin_wifi_firmware_descriptor(
     out: &mut MaybeUninit<Descriptor>,
 ) -> bool {
     publish(out, firmware::descriptor(data, address, capacity))
-}
-
-/// # Safety
-/// Lend the bounded tree and two NUL-terminated strings read-only and a separate,
-/// aligned writable size. Use any returned view only while the tree is live.
-// SAFETY: native/board.hpp passes the copied firmware tree and strings from
-// the caller or the tree. No pointer into the mapped device is borrowed.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_fdt_property(
-    tree: *const u8,
-    size: u32,
-    path: *const c_char,
-    key: *const c_char,
-    length: &mut u32,
-) -> *const u8 {
-    *length = 0;
-    if size as usize > FDT_MAX || path.is_null() || key.is_null() {
-        return core::ptr::null();
-    }
-    // SAFETY: Native callers supply two live terminated strings.
-    let path = unsafe { CStr::from_ptr(path) }.to_bytes();
-    // SAFETY: The property name is a live terminated string, too.
-    let key = unsafe { CStr::from_ptr(key) }.to_bytes();
-    let copy = ByteView::new(tree, size as usize);
-    // SAFETY: The caller holds this many bytes of the same immutable copy.
-    let tree = unsafe { copy.as_slice() };
-    let Some(value) = tree.and_then(|tree| property(tree, path, key)) else {
-        return core::ptr::null();
-    };
-    *length = value.len() as u32;
-    value.as_ptr()
 }
 
 /// # Safety

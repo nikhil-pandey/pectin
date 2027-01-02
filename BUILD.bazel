@@ -45,7 +45,6 @@ exports_files(
         "kernel/runtime/vmm_identity.hpp",
         "platform/bcm2712/cooling.hpp",
         "platform/bcm2712/dma.hpp",
-        "platform/bcm2712/firmware_tree.hpp",
         "platform/bcm2712/hdmi_access.hpp",
         "platform/bcm2712/header_config.hpp",
         "platform/bcm2712/io_sync.hpp",

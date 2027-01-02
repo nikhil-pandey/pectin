@@ -9,11 +9,14 @@ fn dma_addresses_and_link_speed() {
     assert_eq!(dma(0x0f_ffff_ffff), 0x1f_ffff_ffff);
 
     // max-link-speed is one big-endian cell. Unsupported values keep Gen 2.
-    assert_eq!(link_speed(Some([0, 0, 0, 1])), 1);
-    assert_eq!(link_speed(Some([0, 0, 0, 3])), 3);
-    assert_eq!(link_speed(Some([0, 0, 0, 0])), 2);
-    assert_eq!(link_speed(Some([0, 0, 0, 4])), 2);
-    assert_eq!(link_speed(Some([1, 0, 0, 3])), 2);
+    assert_eq!(link_speed(Some(&[0, 0, 0, 1])), 1);
+    assert_eq!(link_speed(Some(&[0, 0, 0, 0])), 2);
+    assert_eq!(link_speed(Some(&[0, 0, 0, 4])), 2);
+    assert_eq!(link_speed(Some(&[1, 0, 0, 3])), 2);
+    // The native fixture passed Gen 3 with lengths 4 and 8, then a missing cell.
+    let gen3 = [0, 0, 0, 3, 0, 0, 0, 0];
+    assert_eq!(link_speed(Some(&gen3[..4])), 3);
+    assert_eq!(link_speed(Some(&gen3)), 2);
     assert_eq!(link_speed(None), 2);
 }
 

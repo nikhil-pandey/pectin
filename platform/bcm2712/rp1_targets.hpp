@@ -1,5 +1,4 @@
 #pragma once
-#include "firmware_tree.hpp"
 #include "../../crates/platform-rp1/native/firmware.hpp"
 
 namespace pectin::header {

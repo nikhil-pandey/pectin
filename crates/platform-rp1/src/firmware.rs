@@ -1,4 +1,5 @@
-//! Firmware interrupt maps from rp1_interrupts.hpp at fa7c578.
+//! Firmware interrupt maps from rp1_interrupts.hpp at fa7c578 and board
+//! settings from drivers/storage/boot_device.cpp at 34b513bf.
 #![forbid(unsafe_code)]
 
 pub mod header;
@@ -7,11 +8,35 @@ use core::ffi::CStr;
 use pectin_platform_firmware::{Properties, cells};
 
 use crate::msi::{MESSAGE_ADDRESS, MIP_BASE, MIP_SIZE, MIP1_BASE, VECTOR_COUNT};
+use crate::pcie;
 
 const PCIE2: &CStr = c"/axi/pcie@1000120000";
 const RP1: &CStr = c"/axi/pcie@1000120000/rp1";
 const ADDRESS_HIGH: u32 = (MESSAGE_ADDRESS >> 32) as u32;
 const ADDRESS_LOW: u32 = MESSAGE_ADDRESS as u32;
+
+#[repr(C)]
+pub struct BoardSettings {
+    pub pcie1_speed: u32,
+    pub have_rtc_charge: bool,
+    pub rtc_charge_uv: u32,
+}
+
+pub fn board_settings(tree: &impl Properties) -> BoardSettings {
+    let pcie1_speed = pcie::link_speed(tree.get(c"/axi/pcie@1000110000", c"max-link-speed"));
+    let rtc = c"/soc@107c000000/rpi_rtc";
+    let charge: Option<&[u8; 4]> = tree
+        .get(rtc, c"trickle-charge-microvolt")
+        .and_then(|bytes| bytes.try_into().ok())
+        .filter(|_| tree.text(rtc, c"compatible", b"raspberrypi,rpi-rtc\0"));
+    BoardSettings {
+        pcie1_speed,
+        // A zero setting explicitly disables charging. A missing property
+        // leaves the firmware setting alone.
+        have_rtc_charge: charge.is_some(),
+        rtc_charge_uv: charge.map_or(0, |bytes| u32::from_be_bytes(*bytes)),
+    }
+}
 
 fn mip_registers(tree: &impl Properties, mip: &CStr, base: u64) -> bool {
     tree.cells(

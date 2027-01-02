@@ -17,7 +17,7 @@ if test "${1:-}" != --binary; then
         cd "$root"
         bazelisk --ignore_all_rc_files build --lockfile_mode=error --repo_env=ASPECT_TOOLS_TELEMETRY=-all \
             --symlink_prefix="$W/bazel-" -c opt //crates/driver-storage //crates/driver-hevc \
-            //crates/driver-power //crates/driver-sdhci //crates/driver-sensors //crates/driver-wifi //crates/platform-rp1
+            //crates/driver-power //crates/driver-sdhci //crates/driver-sensors //crates/platform-rp1
     )
     run_bootdev() {
         /usr/bin/clang++ -std=c++20 -O1 -g -fsanitize=address,undefined -w \
@@ -30,8 +30,7 @@ if test "${1:-}" != --binary; then
     run_bootdev \
         "$crates/driver-storage/libpectin_driver_storage.a" "$crates/driver-hevc/libpectin_driver_hevc.a" \
         "$crates/driver-power/libpectin_driver_power.a" "$crates/driver-sdhci/libpectin_driver_sdhci.a" \
-        "$crates/driver-sensors/libpectin_driver_sensors.a" \
-        "$crates/driver-wifi/libpectin_driver_wifi.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
+        "$crates/driver-sensors/libpectin_driver_sensors.a" "$crates/platform-rp1/libpectin_platform_rp1.a"
     exit 0
 fi
 cp "$2" "$W/bdtest" || exit 1

@@ -469,7 +469,6 @@ cc_binary(
         "//:drivers/storage/boot_device.cpp",
         "//:drivers/storage/boot_device.hpp",
         "//:platform/bcm2712/cooling.hpp",
-        "//:platform/bcm2712/firmware_tree.hpp",
         "//:platform/bcm2712/header_config.hpp",
         "//:platform/bcm2712/pcie.hpp",
         "//:platform/bcm2712/rp1_targets.hpp",
@@ -480,7 +479,6 @@ cc_binary(
         "//crates/driver-storage:native/boot.hpp",
         "//crates/driver-storage:native/storage.hpp",
         "//crates/driver-usb:native/usb.hpp",
-        "//crates/driver-wifi:native/board.hpp",
         "//crates/platform-firmware:native/tree.hpp",
         "//crates/platform-rp1:native/firmware.hpp",
         "//crates/platform-rp1:native/registers.hpp",
@@ -498,7 +496,6 @@ cc_binary(
         "//crates/driver-sdhci",
         "//crates/driver-sensors",
         "//crates/driver-storage",
-        "//crates/driver-wifi",
         "//crates/platform-rp1",
     ],
 )
