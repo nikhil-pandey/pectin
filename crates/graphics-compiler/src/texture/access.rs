@@ -19,6 +19,7 @@ pub(crate) const TEX_2D_MS: u8 = 6;
         test,
         native_pipeline_test,
         native_depth_stencil,
+        native_mfcs_test,
         native_mip_cache,
         native_texture_test
     ),

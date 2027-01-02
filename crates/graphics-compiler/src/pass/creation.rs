@@ -39,7 +39,7 @@ pub(crate) enum Surface {
 }
 
 impl Descriptor {
-    #[cfg(any(native_open_passes, native_pipeline_test))]
+    #[cfg(any(native_open_passes, native_pipeline_test, native_mfcs_test))]
     pub(crate) fn color_fixture(
         handle: u32,
         va: u32,
@@ -69,6 +69,24 @@ impl Descriptor {
             samples,
             layers: 0,
         }
+    }
+
+    #[cfg(native_mfcs_test)]
+    pub(crate) fn depth_bounds_fixture(
+        handle: u32,
+        va: u32,
+        width: u32,
+        height: u32,
+        pitch: u32,
+    ) -> Self {
+        let mut desc = Self::color_fixture(handle, va, 70, width, pitch, 0);
+        desc.height = height;
+        desc.color[0].height = height;
+        desc.color[0].clear[3] = 1.;
+        desc.depth.pixel_format = 252;
+        desc.depth.load = 2;
+        desc.depth.clear[0] = 0.5;
+        desc
     }
 
     #[cfg(native_split_pass)]

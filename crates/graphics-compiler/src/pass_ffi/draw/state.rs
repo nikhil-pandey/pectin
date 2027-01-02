@@ -11,6 +11,8 @@ use core::mem::{MaybeUninit, offset_of};
 
 #[cfg(native_config_test)]
 pub(crate) mod config;
+#[cfg(native_mfcs_test)]
+pub(crate) mod mfcs;
 
 #[repr(C)]
 pub(super) struct Stage {

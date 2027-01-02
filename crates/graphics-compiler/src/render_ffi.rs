@@ -1,6 +1,7 @@
 //! C exports for graphics/compiler/mfcs_render.h.
 #![allow(unsafe_code, reason = "C exports for the native Metal render pipeline")]
 
+
 mod lifetime;
 mod translation;
 pub(crate) mod variants;
@@ -323,9 +324,9 @@ pub(crate) struct Descriptor {
     pub(crate) defer_translation: u8,
 }
 
-#[cfg(native_pipeline_test)]
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
 impl Descriptor {
-    #[cfg(feature = "comparison")]
+    #[cfg(all(native_pipeline_test, feature = "comparison"))]
     pub(crate) fn select_stages(&mut self, vertex: &CStr, fragment: Option<&CStr>) {
         self.vs_name = vertex.as_ptr();
         self.fs_name = fragment.map_or(core::ptr::null(), CStr::as_ptr);
@@ -333,7 +334,7 @@ impl Descriptor {
         self.fs_size = fragment.map_or(0, |_| self.vs_size);
     }
 
-    #[cfg(native_split_pass)]
+    #[cfg(any(native_split_pass, native_mfcs_test))]
     pub(crate) fn split_fragment(&mut self, module: &[u8]) {
         self.fs_bitcode = module.as_ptr().cast();
         self.fs_size = module.len();

@@ -730,9 +730,6 @@ struct mf_cl_stats {
    uint32_t loads, stores;
    uint32_t load_addr[8], store_addr[8];
 };
-uint32_t mf_validate_submit(struct mf_device *dev, const struct mf_submit_cl *submit,
-                            struct mf_bo *const *bos, uint32_t bo_count,
-                            struct mf_cl_stats *stats, FILE *log);
 
 /* ------------------------------------------------------------------------ */
 /* Lightweight per-frame phase timing counters (WindowServer / diagnostics) */

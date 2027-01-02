@@ -137,7 +137,7 @@ rust_static_library(
         }) + (["--cfg=native_shared_jobs"] if name == "renderer_shared" else []),
         visibility = ["//crates/graphics-compiler:__pkg__"],
     )
-    for name, comparison in [("renderer", False), ("renderer_capture", True), ("renderer_comparison", True), ("renderer_shared", True)]
+    for name, comparison in [("renderer", False), ("renderer_capture", True), ("renderer_comparison", True), ("renderer_mfcs", True), ("renderer_shared", True)]
 ]
 
 rust_static_library(
@@ -300,7 +300,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_capture", ":renderer_comparison", ":renderer_shared", ":stream_test", ":tint_test", ":unit", ":window_test"],
+    targets = [":color_test", ":failure_test", ":graphics-compositor", ":renderer", ":renderer_capture", ":renderer_comparison", ":renderer_mfcs", ":renderer_shared", ":stream_test", ":tint_test", ":unit", ":window_test"],
 )
 
 rustfmt_test(

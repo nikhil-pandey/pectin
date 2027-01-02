@@ -117,7 +117,13 @@ impl Pass {
 // The native mfrp_attachment is shared by color, resolve, depth and stencil.
 #[repr(C)]
 #[cfg_attr(
-    any(test, native_open_passes, native_pipeline_test, native_depth_stencil),
+    any(
+        test,
+        native_open_passes,
+        native_pipeline_test,
+        native_depth_stencil,
+        native_mfcs_test
+    ),
     derive(Default)
 )]
 #[cfg_attr(any(test, native_depth_stencil), derive(Clone, Copy))]

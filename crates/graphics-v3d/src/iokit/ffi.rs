@@ -67,7 +67,7 @@ unsafe fn probe(client: &mut Client, log: *mut c_void) -> bool {
 /// Finish previous uses before reinitialization. Supply null or a writable
 /// FILE and keep the environment stable during the call.
 // SAFETY: Unique constructor declared by mfv3d_iokit.h.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool {
     // SAFETY: The caller supplies idle client storage and a borrowed log.
@@ -77,11 +77,7 @@ unsafe extern "C" fn mf_iokit_open(slot: *mut Client, log: *mut c_void) -> bool 
 /// # Safety
 /// As for mf_iokit_open, lend an exclusive unused client and null or a live
 /// writable FILE. Keep the environment stable during the probe.
-#[cfg(any(
-    not(feature = "hosted"),
-    feature = "compiler-test",
-    feature = "diagnostic"
-))]
+#[cfg(any(not(feature = "hosted"), native_mfcs_test, feature = "diagnostic"))]
 pub(crate) unsafe fn open(slot: *mut Client, log: *mut c_void) -> bool {
     // SAFETY: All client fields, including the atomic integers, accept zero.
     let client = unsafe {
@@ -129,7 +125,7 @@ pub(crate) unsafe fn attach(slot: *mut Client, conn: u32, log: *mut c_void) -> b
 /// # Safety
 /// Supply the exclusive client after all pending operations and mapping use end.
 // SAFETY: Unique destructor for mfv3d_iokit.h.
-#[cfg(any(not(feature = "hosted"), feature = "compiler-test"))]
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_iokit_close(client: &mut Client) {
     // SAFETY: The caller returns the idle client and its owned references.

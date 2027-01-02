@@ -126,10 +126,19 @@ tile planning and argument bindings. A missing binding leaves the caller's outpu
 share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's
 static shared size and texture instructions. The sampling override and mutable variants remain outside the borrow.
 
-The [compute workload](../../tests/graphics/test_mfcs.c) links the comparison archive for four individual
-queries. These return the advertised thread count, threadgroup buffer mask and size, and tile render
-target mask. The [device](../../graphics/metal/device.m) reads the aggregate properties and layouts.
-The other six metadata operations remain native entry points implemented by Rust.
+The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`. Link its archive
+with the [remaining native cases](../../tests/graphics/test_mfcs.c), the [compiler adapter](native/compiler_abi.c),
+the [packet decoder](../../tests/graphics/command_decoder.c) and the same renderer libraries as the other
+compiler fixtures. The native cases use the advertised thread count, threadgroup buffer mask and size,
+and tile render target mask individually. The [device](../../graphics/metal/device.m) reads the aggregate
+properties and layouts.
+
+`test_mfcs [--hw] [--cache directory] [air-directory]` uses `out/test/mfcs` when the directory is omitted.
+The other modes are `--rg16`, `--ci-replay directory`, `--rp directory` and `--rp-all [directory]`.
+The normal sequence starts with the WindowServer workload before other cases can start compiler threads.
+The [RG16Uint case](src/mfcs_test/render.rs) checks both halves of all 4,096 jump-flood seeds on hardware.
+The [depth-bounds cases](src/mfcs_test/depth.rs) compare pixels on hardware and validate the submitted
+packets offline, including the count and limits of bounded draws.
 
 [Compute properties](src/compiler/pipeline.rs) preserve the separate C and Metal limits. The C API reports
 256 threads for a null pipeline. Metal's built-in kernels instead allow 1024 threads with execution width 32

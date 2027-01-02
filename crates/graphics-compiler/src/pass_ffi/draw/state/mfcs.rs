@@ -1,0 +1,85 @@
+//! Build the same native draw records as the standalone Metal workload.
+use super::{Draw, State};
+use crate::pass::Texture;
+use crate::pass_ffi::Buffer;
+use core::ffi::{c_int, c_void};
+use core::mem::offset_of;
+
+type Ptr = *mut c_void;
+
+// SAFETY: The synchronous native entry borrows both records and their
+// live resource bindings. It writes only within the diagnostic capacity.
+unsafe extern "C" {
+    fn mfrp_draw(pass: Ptr, state: &State, draw: &Draw, error: *mut u8, capacity: usize) -> c_int;
+}
+
+pub(crate) struct DrawState {
+    state: State,
+    draw: Draw,
+}
+
+impl DrawState {
+    pub(crate) fn new(pipeline: Ptr, width: u32, height: u32, primitive: u8, count: u32) -> Self {
+        // SAFETY: The native records contain numbers, nullable pointers and
+        // optional storage. Zero disables the unbound slots and all flags.
+        let (mut state, mut draw): (State, Draw) = unsafe { core::mem::zeroed() };
+        state.pipeline = pipeline;
+        state.viewport = [0., 0., width.into(), height.into(), 0., 1.];
+        state.depth_compare = 7;
+        draw.primitive = primitive;
+        draw.vertex_count = count;
+        draw.instance_count = 1;
+        Self { state, draw }
+    }
+
+    pub(crate) fn texture(&mut self, slot: usize, texture: Texture) {
+        self.state.fs.textures[slot].write(texture);
+    }
+
+    pub(crate) fn depth(&mut self, compare: u8, write: u8) {
+        self.state.depth_compare = compare;
+        self.state.depth_write = write;
+    }
+
+    pub(crate) fn bounds(&mut self, enabled: u8, min: f32, max: f32) {
+        // mfcs_render.h checks these absolute offsets. The production
+        // projection leaves this portion of the configuration opaque.
+        self.state.depth_bounds = enabled;
+        for (offset, value) in [(9648, min), (9652, max)] {
+            let start = offset - offset_of!(State, config);
+            for (i, byte) in value.to_ne_bytes().into_iter().enumerate() {
+                self.state.config[start + i].write(byte);
+            }
+        }
+    }
+
+    pub(crate) fn upload(&mut self, vertex: bool, slot: usize, bytes: &[f32]) {
+        let stage = if vertex {
+            &mut self.state.vs
+        } else {
+            &mut self.state.fs
+        };
+        stage.buffers[slot].write(Buffer {
+            bytes: bytes.as_ptr().cast(),
+            bytes_len: size_of_val(bytes) as u32,
+            ..Buffer::default()
+        });
+    }
+
+    /// # Safety
+    /// Retain the pipeline, pass and complete contents of all bound
+    /// allocations, including the borrowed upload slices, through the draw.
+    pub(crate) unsafe fn submit(&self, pass: Ptr, error: &mut [u8]) -> bool {
+        // SAFETY: Both records and their borrowed data are live, the error
+        // output is disjoint, and the pass remains open until return.
+        unsafe {
+            mfrp_draw(
+                pass,
+                &self.state,
+                &self.draw,
+                error.as_mut_ptr(),
+                error.len(),
+            ) != 0
+        }
+    }
+}

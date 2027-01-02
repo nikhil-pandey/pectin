@@ -1,6 +1,7 @@
 //! Metal render pipeline state shared by compilation and draw encoding.
 #![forbid(unsafe_code)]
 
+
 pub(crate) mod attributes;
 pub(crate) mod draw;
 pub(crate) mod raster;
@@ -932,7 +933,7 @@ pub(crate) struct PipelineState {
     pub(crate) layout: [VertexLayout; 31],
 }
 
-#[cfg(native_pipeline_test)]
+#[cfg(any(native_pipeline_test, native_mfcs_test))]
 impl PipelineState {
     #[cfg(native_split_pass)]
     pub(crate) fn split_target(&mut self, layered: bool, color: Option<[u8; 7]>) {
@@ -956,7 +957,7 @@ impl PipelineState {
         }
     }
 
-    #[cfg(feature = "comparison")]
+    #[cfg(all(native_pipeline_test, feature = "comparison"))]
     pub(crate) fn vertex_fixture(&mut self, stride: u32, formats: [u8; 2], offset: u32) {
         self.has_vertex_desc = 1;
         self.layout[0] = VertexLayout {

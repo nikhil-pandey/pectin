@@ -28,9 +28,9 @@ pub(crate) struct Stats {
     pub sampler_max_lod: f32,
     pub sampler_aniso: bool,
     pub sampler_max_aniso: u32,
-    depth_bounds_draws: u32,
-    depth_bounds_min: f32,
-    depth_bounds_max: f32,
+    pub(crate) depth_bounds_draws: u32,
+    pub(crate) depth_bounds_min: f32,
+    pub(crate) depth_bounds_max: f32,
     pub(crate) loads: u32,
     pub(crate) stores: u32,
     pub(crate) load_addr: [u32; 8],
@@ -41,6 +41,8 @@ const _: () = {
     assert!(size_of::<Stats>() == 152 && align_of::<Stats>() == 8);
     assert!(offset_of!(Stats, called) == 32 && offset_of!(Stats, samplers) == 44);
     assert!(offset_of!(Stats, sampler_max_aniso) == 60 && offset_of!(Stats, load_addr) == 84);
+    assert!(offset_of!(Stats, depth_bounds_draws) == 64);
+    assert!(offset_of!(Stats, depth_bounds_min) == 68 && offset_of!(Stats, depth_bounds_max) == 72);
 };
 
 // SAFETY: Both functions borrow initialized command records for one call.

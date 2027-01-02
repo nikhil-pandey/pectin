@@ -174,6 +174,8 @@ rust_library(
         ] if comparison else []) + (["src/iokit/sys/shared.rs"] if name == "renderer_shared" else []) + (
             ["src/offline_ffi/capture.rs"] if name == "renderer_capture" else []
         ) + (
+            ["src/offline_ffi/mfcs.rs"] if name == "renderer_mfcs" else []
+        ) + (
             ["src/offline_ffi/window.rs"] if name == "renderer_window" else []
         ),
         crate_features = ["hosted"] + (["compiler-test"] if comparison else []),
@@ -182,6 +184,7 @@ rust_library(
         deps = ["//crates/graphics-layout"],
         rustc_flags = BACKEND_FLAGS + {
             "renderer_capture": ["--cfg=native_capture"],
+            "renderer_mfcs": ["--cfg=native_mfcs_test"],
             "renderer_shared": ["--cfg=native_shared_jobs"],
             "renderer_window": ["--cfg=native_window_test"],
         }.get(name, []),
@@ -190,7 +193,7 @@ rust_library(
             "//crates/graphics-compositor:__pkg__",
         ],
     )
-    for name, comparison in [("renderer", False), ("renderer_capture", True), ("renderer_comparison", True), ("renderer_shared", True), ("renderer_window", True)]
+    for name, comparison in [("renderer", False), ("renderer_capture", True), ("renderer_comparison", True), ("renderer_mfcs", True), ("renderer_shared", True), ("renderer_window", True)]
 ]
 
 # The standalone GPU diagnostic has its own hosted runtime.
@@ -355,7 +358,7 @@ rust_test(
 
 rust_clippy_test(
     name = "clippy",
-    targets = [":backend", ":byte_dot", ":command_list", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":register_intervals", ":renderer", ":renderer_capture", ":renderer_comparison", ":renderer_shared", ":renderer_window"],
+    targets = [":backend", ":byte_dot", ":command_list", ":device_test", ":diagnostic", ":failure_backend", ":graphics-v3d", ":iokit_test", ":offline_unit", ":packet_bindings", ":pipeline_target", ":prepared_test", ":register_intervals", ":renderer", ":renderer_capture", ":renderer_comparison", ":renderer_mfcs", ":renderer_shared", ":renderer_window"],
 )
 
 rustfmt_test(

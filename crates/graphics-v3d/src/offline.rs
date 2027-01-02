@@ -4,7 +4,6 @@
 
 use crate::device::PAGE_SIZE;
 
-pub(crate) const FIRST_ADDRESS: u32 = 0x0010_0000;
 pub(crate) const MAX_SUBMITS: usize = 2048;
 
 // The first four fields of mf_offline. A buffer token identifies a caller-owned
@@ -64,14 +63,27 @@ pub(crate) struct Identity {
     pub hub_ident3: u32,
 }
 
+#[cfg(any(
+    not(feature = "hosted"),
+    test,
+    feature = "diagnostic",
+    feature = "compiler-test",
+    native_byte_dot,
+    native_command_list,
+    native_prepared_test
+))]
 impl Identity {
+    pub const FIRST_ADDRESS: u32 = 0x0010_0000;
+
     // V3D 7.1.7, four slices with four QPUs each and 16 KiB of VPM.
     pub const PI5: Self = Self {
         core_ident0: (7 << 24) | 0x443356,
         core_ident1: (2 << 28) | (4 << 8) | (4 << 4) | 1,
         hub_ident3: 7 << 8,
     };
+}
 
+impl Identity {
     // enum drm_v3d_param in Mesa 26.3.2 include/drm-uapi/v3d_drm.h.
     pub fn param(&self, param: u32) -> Option<u64> {
         match param {

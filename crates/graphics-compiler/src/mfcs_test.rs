@@ -1,0 +1,149 @@
+//! Standalone AIR workload from tests/graphics/test_mfcs.c. The executable
+//! encodes offline unless --hw explicitly selects the V3D user client.
+#![allow(
+    unsafe_code,
+    reason = "Process-lifetime graphics device and synchronous native compiler descriptors"
+)]
+
+macro_rules! check {
+    ($run:expr, $ok:expr, $($reason:tt)+) => {
+        if !$ok {
+            println!("FAIL {}:{}: {}", file!(), line!(), format_args!($($reason)+));
+            $run.failed += 1;
+        }
+    };
+}
+
+mod depth;
+mod device;
+mod render;
+
+use core::ffi::{CStr, c_char, c_int, c_void};
+use pectin_graphics_v3d::compiler::mfcs;
+use std::ffi::{CString, OsStr};
+use std::os::unix::ffi::OsStrExt;
+use std::path::Path;
+
+type Ptr = *mut c_void;
+type Error = [u8; 512];
+
+struct Run {
+    device: Ptr,
+    backend: Ptr,
+    hardware: bool,
+    passed: i32,
+    failed: i32,
+}
+
+fn message(error: &Error) -> std::borrow::Cow<'_, str> {
+    CStr::from_bytes_until_nul(error)
+        .expect("compiler diagnostic")
+        .to_string_lossy()
+}
+
+fn read(path: &CStr) -> Option<Vec<u8>> {
+    std::fs::read(Path::new(OsStr::from_bytes(path.to_bytes()))).ok()
+}
+
+// Match the fixed path buffers in the capture readers, including truncation
+// by byte count. Paths and the command line need not be UTF-8.
+fn path<const N: usize>(directory: &CStr, suffix: &[u8]) -> CString {
+    let mut path = directory.to_bytes().to_vec();
+    path.push(b'/');
+    path.extend_from_slice(suffix);
+    path.truncate(N - 1);
+    CString::new(path).expect("capture path")
+}
+
+// SAFETY: These unported cases retain their original synchronous C entry
+// points. Only the main thread calls them. They borrow the path and AIR
+// bytes for the invocation and report their combined totals once.
+unsafe extern "C" {
+    fn test_ci_replay(dir: *const c_char) -> c_int;
+    fn test_rp(dir: *const c_char, all: c_int) -> c_int;
+    fn pectin_mfcs_cases(directory: *const c_char, air: *const u8, size: usize);
+    fn pectin_mfcs_tail(directory: *const c_char, passed: &mut c_int, failed: &mut c_int);
+}
+
+fn main(args: &[&CStr]) -> c_int {
+    let mut hardware = false;
+    let mut cache = None;
+    let mut remaining = args;
+    loop {
+        match remaining {
+            [flag, rest @ ..] if *flag == c"--hw" => {
+                hardware = true;
+                remaining = rest;
+            }
+            [flag, directory, rest @ ..] if *flag == c"--cache" => {
+                cache = Some(*directory);
+                remaining = rest;
+            }
+            _ => break,
+        }
+    }
+    let directory = remaining.first().copied().unwrap_or(c"out/test/mfcs");
+    let extra = remaining.get(1).copied();
+    let Some(mut run) = Run::open(hardware, cache) else {
+        return 1;
+    };
+    // SAFETY: Native readers retain no path and the device is initialized.
+    unsafe {
+        match directory.to_bytes() {
+            b"--rg16" => return render::rg16(&run),
+            b"--ci-replay" => return extra.map_or(2, |dir| test_ci_replay(dir.as_ptr())),
+            b"--rp-all" => return test_rp(extra.unwrap_or(c".").as_ptr(), 1),
+            b"--rp" => return extra.map_or(2, |dir| test_rp(dir.as_ptr(), 0)),
+            _ => {}
+        }
+    }
+    let filename = path::<1024>(directory, b"mfcs_kernels.air");
+    let Some(air) = read(&filename) else {
+        println!("FAIL: cannot read {}", filename.to_string_lossy());
+        return 1;
+    };
+
+    // The compile-thread limit must be set before any of the other cases
+    // can start workers. The storm is the first case in the native group.
+    // SAFETY: The main thread exclusively owns the initialized fixture.
+    unsafe { pectin_mfcs_cases(directory.as_ptr(), air.as_ptr(), air.len()) };
+    depth::run(&mut run, directory);
+    let (mut passed, mut failed) = (0, 0);
+    // SAFETY: Both totals are disjoint and all directory bytes stay live.
+    unsafe { pectin_mfcs_tail(directory.as_ptr(), &mut passed, &mut failed) };
+    drop(air);
+    run.passed += passed;
+    run.failed += failed;
+    let status = if run.failed == 0 { "PASSED" } else { "FAILED" };
+    if hardware {
+        println!(
+            "{status}: {} failure(s), {} checked case(s) passed on V3D",
+            run.failed, run.passed
+        );
+    } else {
+        // SAFETY: No further submissions use the compiler's offline backend.
+        let jobs = unsafe { mfcs::compute_count(run.backend) };
+        println!(
+            "{status}: {} failure(s); {jobs} CSD job(s) encoded offline (nothing executed)",
+            run.failed
+        );
+    }
+    c_int::from(run.failed != 0)
+}
+
+// SAFETY: The standalone workload provides the sole process entry point.
+// The platform supplies argc NUL-terminated arguments valid until exit.
+#[unsafe(export_name = "main")]
+unsafe extern "C" fn entry(argc: c_int, argv: *const *const c_char) -> c_int {
+    // SAFETY: Only read the initialized prefix and skip the executable name.
+    let args = unsafe { core::slice::from_raw_parts(argv, argc as usize) };
+    let args: Vec<_> = args
+        .iter()
+        .skip(1)
+        .map(|&arg| {
+            // SAFETY: Each argument ends in a NUL and outlives the workload.
+            unsafe { CStr::from_ptr(arg) }
+        })
+        .collect();
+    main(&args)
+}

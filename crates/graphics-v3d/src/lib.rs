@@ -59,6 +59,8 @@ pub mod compiler {
         OfflineDevice, clear_compute_submissions, draw_packets, finish_tile_lists, offline_backend,
         submitted_buffers,
     };
+    #[cfg(native_mfcs_test)]
+    pub use crate::offline_ffi::mfcs;
     pub use crate::shader::Inputs as Prediction;
     pub use crate::shader::ffi::{
         AirCache, ComputeStage, Fragment, LenderInputs, VertexStages, VertexWork, compatible,

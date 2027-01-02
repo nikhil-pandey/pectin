@@ -7,12 +7,14 @@
 
 #[cfg(native_capture)]
 pub mod capture;
+#[cfg(native_mfcs_test)]
+pub mod mfcs;
 #[cfg(native_window_test)]
 pub mod window;
 
 use crate::abi::{BackendOps, Buffer, Builtin, SubmitCl, SubmitCsd, SubmitTfu};
 use crate::device::PAGE_SIZE;
-use crate::offline::{Buffers, FIRST_ADDRESS, Identity, MAX_SUBMITS, record};
+use crate::offline::{Buffers, Identity, MAX_SUBMITS, record};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::ptr::null_mut;
@@ -238,7 +240,10 @@ use {
 
 // SAFETY: mfv3d_offline.h declares this unique, immutable callback table.
 // The device workload supplies a private table with Rust callbacks.
-#[cfg_attr(not(native_device_test), unsafe(no_mangle))]
+#[cfg_attr(
+    all(not(native_device_test), not(feature = "hosted")),
+    unsafe(no_mangle)
+)]
 #[allow(non_upper_case_globals, reason = "same table name as the native ABI")]
 static mf_offline_ops: BackendOps = BackendOps {
     bo_alloc: Some(bo_alloc),
@@ -262,7 +267,9 @@ pub(crate) const OFFLINE: Builtin = Builtin {
     sync: None,
     #[cfg(native_capture)]
     submit_cl: capture::submit,
-    #[cfg(not(native_capture))]
+    #[cfg(native_mfcs_test)]
+    submit_cl: mfcs::submit,
+    #[cfg(not(any(native_capture, native_mfcs_test)))]
     submit_cl: dispatch_cl,
     submit_tfu: dispatch_tfu,
 };
@@ -271,6 +278,7 @@ pub(crate) const OFFLINE: Builtin = Builtin {
 /// Lend aligned, exclusive storage for one mf_offline, possibly uninitialized.
 /// Release all live mappings before reinitializing it.
 // SAFETY: Export the sole constructor declared by mfv3d_offline.h.
+#[cfg(not(feature = "hosted"))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_offline_init(state: *mut Offline) {
     // SAFETY: The caller lends exclusive, idle backend storage.
@@ -279,12 +287,21 @@ unsafe extern "C" fn mf_offline_init(state: *mut Offline) {
 
 /// # Safety
 /// Lend one aligned writable backend without outstanding mappings.
+#[cfg(any(
+    not(feature = "hosted"),
+    test,
+    feature = "diagnostic",
+    feature = "compiler-test",
+    native_byte_dot,
+    native_command_list,
+    native_prepared_test
+))]
 pub(crate) unsafe fn initialize(state: *mut Offline) {
     // SAFETY: All fields accept zero bits. Initialize in place so no second
     // copy of the nearly 2 MiB command logs lives on the caller's stack.
     unsafe {
         state.write_bytes(0, 1);
-        (*state).buffers.next_va = FIRST_ADDRESS;
+        (*state).buffers.next_va = Identity::FIRST_ADDRESS;
         (*state).identity = Identity::PI5;
     }
 }

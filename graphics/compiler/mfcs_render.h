@@ -956,6 +956,8 @@ _Static_assert(sizeof(struct mfrp_draw_state) == 9760 && _Alignof(struct mfrp_dr
                offsetof(struct mfrp_draw_state, depth_bias) == 9628 &&
                offsetof(struct mfrp_draw_state, depth_slope) == 9632 &&
                offsetof(struct mfrp_draw_state, depth_bounds) == 9644 &&
+               offsetof(struct mfrp_draw_state, depth_bounds_min) == 9648 &&
+               offsetof(struct mfrp_draw_state, depth_bounds_max) == 9652 &&
                offsetof(struct mfrp_draw_state, used) == 9728 && offsetof(struct mfrp_draw_state, used_count) == 9736 &&
                offsetof(struct mfrp_draw_state, visibility) == 9740 &&
                offsetof(struct mfrp_draw_state, fill_mode) == 9744 &&

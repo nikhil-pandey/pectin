@@ -12,6 +12,8 @@ mod coarsen;
 mod coarsen_ffi;
 mod compiler;
 mod compiler_ffi;
+#[cfg(native_mfcs_test)]
+mod mfcs_test;
 mod nir_ffi;
 mod pass;
 mod pass_ffi;

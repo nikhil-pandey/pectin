@@ -87,11 +87,7 @@ unsafe extern "C" {
 }
 
 impl Client {
-    #[cfg(any(
-        not(feature = "hosted"),
-        feature = "compiler-test",
-        feature = "diagnostic"
-    ))]
+    #[cfg(any(not(feature = "hosted"), native_mfcs_test, feature = "diagnostic"))]
     pub(super) fn open(&mut self, report: impl FnOnce(Option<u32>)) -> bool {
         use core::ffi::c_char;
 

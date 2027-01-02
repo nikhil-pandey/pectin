@@ -27,7 +27,7 @@ Each [Rust builder](src/ffi/nir.rs) borrows one stack slot for the lifetime of i
 The [Mesa adapter](native/gpu_nir_abi.c) checks the builder layout and supplies individual NIR operations.
 V3D takes ownership of the completed roots. The [build](native/build.sh) links the four native V3D adapters and the
 [C command decoder](../../tests/graphics/command_decoder.c) into the diagnostic. Rust lends the decoder all 14 ASTC
-block sizes with each submission. Native callers retain the `mf_validate_submit` interface for the same decoder.
+block sizes with each submission, including the [depth bounds cases](../graphics-compiler/src/mfcs_test/depth.rs).
 
 After the build, `make test-graphics` [compares the offline output and CLIF files](../../tests/graphics.sh) with the
 [offline reference](src/reference.rs). The comparison translates `tools/graphics/gpu_test/gpu_test.c`

@@ -1,4 +1,4 @@
-/* test_mfcs.c - Metal compute pipelines from AIR (src/mfcs.c).
+/* Native cases called by crates/graphics-compiler/src/mfcs_test.rs.
  *
  *   test_mfcs <air-dir>        offline: translate + compile + encode every case
  *   test_mfcs --hw <air-dir>   on the Pi: run on V3D and check the results
@@ -33,32 +33,15 @@
 #include "mfcs_fill_buffer_air.h"
 #include "mfcs_copy_bytes_air.h"
 #include "mfv3d.h"
-#include "mfv3d_iokit.h"
-#include "mfv3d_offline.h"
 
 static struct mf_device g_tdev;   /* allocates the test's own BOs (same backend as mfcs) */
 static int g_hw, g_fail, g_pass;
 
-/* Offline (not --hw), with g_cl_check set: every render job submitted is validated (command_decoder.c)
- * and its statistics summed into g_cl_stats (test_depth_bounds checks the packets) */
-static struct mf_offline *g_off;
-static int g_cl_check;
-static struct mf_cl_stats g_cl_stats;
-static bool
-checked_submit_cl(void *ctx, const struct mf_submit_cl *s)
+void *
+pectin_mfcs_device(int hardware)
 {
-   if (g_cl_check && g_off) {
-      struct mf_cl_stats st;
-      const uint32_t e = mf_validate_submit(&g_tdev, s, g_off->bos, g_off->bo_count, &st, NULL);
-      g_cl_stats.errors += e;
-      g_cl_stats.draws += st.draws;
-      g_cl_stats.depth_bounds_draws += st.depth_bounds_draws;
-      if (st.depth_bounds_draws) {
-         g_cl_stats.depth_bounds_min = st.depth_bounds_min;
-         g_cl_stats.depth_bounds_max = st.depth_bounds_max;
-      }
-   }
-   return mf_offline_ops.submit_cl(ctx, s);
+   g_hw = hardware;
+   return &g_tdev;
 }
 
 #define CHECK(cond, ...)                                     \
@@ -4430,152 +4413,6 @@ test_barrier(const char *dir)
       printf("  render pass barriers: %d of %d match Metal's definition\n", same, ncases);
 }
 
-/* The depth bounds test: dbt_capture's cases - depth 0.2 / 0.8 stored in the left / right
- * half, then the case's bounds (mfrp_draw_state.depth_bounds) and two red draws. Offline each case
- * checks the jobs' packets (CFG_BITS' depth bounds test on for exactly the two bounded draws, with
- * the case's DEPTH_BOUNDS_TEST_LIMITS; none without bounds); with --hw the colour target is
- * compared with the reference GPU's. */
-static void
-test_depth_bounds(const char *dir)
-{
-   char path[1200], err[512];
-   size_t listn = 0;
-   snprintf(path, sizeof(path), "%s/dbt/cases.txt", dir);
-   char *list = read_file(path, &listn);
-   if (!list) {
-      printf("  (skipping depth bounds: no %s)\n", path);
-      return;
-   }
-   list = realloc(list, listn + 1);
-   list[listn] = 0;
-   size_t vbn = 0, fbn = 0;
-   snprintf(path, sizeof(path), "%s/dbt/dbt_vs.bc", dir);
-   void *vsbc = read_file(path, &vbn);
-   snprintf(path, sizeof(path), "%s/dbt/dbt_fs.bc", dir);
-   void *fsbc = read_file(path, &fbn);
-   struct mfrp_pipeline *rp = NULL;
-   if (vsbc && fsbc) {
-      struct mfrp_pipeline_desc d;
-      memset(&d, 0, sizeof(d));
-      d.vs_bitcode = vsbc; d.vs_size = vbn; d.vs_name = "dbt_vs";
-      d.fs_bitcode = fsbc; d.fs_size = fbn; d.fs_name = "dbt_fs";
-      d.rasterization_enabled = 1;
-      d.sample_count = 1;
-      d.depth_format = 252;
-      d.color[0] = (struct mfrp_color_desc){ .pixel_format = 70, .write_mask = 0xf };
-      rp = mfrp_pipeline_create(&d, err, sizeof(err));
-   }
-   CHECK(rp, "dbt pipeline: %s", vsbc && fsbc ? err : "no dbt_vs.bc / dbt_fs.bc");
-   int ncases = 0, ran = 0, same = 0;
-   char *save = NULL;
-   for (char *cn = strtok_r(list, "\n", &save); cn && rp; cn = strtok_r(NULL, "\n", &save)) {
-      if (!cn[0])
-         continue;
-      ncases++;
-      snprintf(path, sizeof(path), "%s/dbt/%s.txt", dir, cn);
-      size_t dl = 0;
-      char *desc = read_file(path, &dl);
-      unsigned w = 0, h = 0, set = 0, cmp = 0, wr = 0;
-      float mn = 0, mx = 0, zb = 0, zt = 0;
-      if (desc)
-         desc = realloc(desc, dl + 1), desc[dl] = 0;
-      const int got = desc ? sscanf(desc, "%u %u %u %f %f %u %u %f %f", &w, &h, &set, &mn, &mx, &cmp, &wr, &zb, &zt) : 0;
-      free(desc);
-      size_t ol = 0;
-      snprintf(path, sizeof(path), "%s/dbt/%s.out", dir, cn);
-      uint8_t *ref = read_file(path, &ol);
-      const int ok_case = got == 9 && w && h && ref && ol == (size_t)w * h * 4;
-      CHECK(ok_case, "dbt %s: incomplete case", cn);
-      if (!ok_case) {
-         free(ref);
-         continue;
-      }
-      const uint32_t pitch = (w * 4 + 63u) & ~63u;
-      struct mf_bo *cbo = mf_bo_create(&g_tdev, pitch * h, "dbt_c");
-      memset(cbo->map, 0x5a, (size_t)pitch * h);
-      struct mfrp_pass_desc pd;
-      memset(&pd, 0, sizeof(pd));
-      pd.width = w;
-      pd.height = h;
-      pd.color[0] = (struct mfrp_attachment){ .pixel_format = 70, .handle = cbo->handle, .va = cbo->offset, .width = w,
-                                              .height = h, .pitch = pitch, .load = 2, .store = 1, .clear = { 0, 0, 0, 1 } };
-      pd.depth = (struct mfrp_attachment){ .pixel_format = 252, .load = 2, .clear = { 0.5 } };
-      struct mfrp_draw_state st;
-      memset(&st, 0, sizeof(st));
-      st.pipeline = rp;
-      st.viewport[2] = w; st.viewport[3] = h; st.viewport[5] = 1.0;
-      st.depth_compare = 7;
-      st.depth_write = 1;
-      const struct mfrp_draw d6 = { .primitive = 3, .vertex_start = 0, .vertex_count = 6, .instance_count = 1 };
-      const float black[4] = { 0, 0, 0, 1 }, red[4] = { 1, 0, 0, 1 };
-      const float ql[4] = { -1, -1, 0, 1 }, qr[4] = { 0, -1, 1, 1 }, qb[4] = { -1, -1, 1, 0 }, qt[4] = { -1, 0, 1, 1 };
-      const float z2 = 0.2f, z8 = 0.8f;
-      memset(&g_cl_stats, 0, sizeof(g_cl_stats));
-      g_cl_check = 1;
-      struct mfrp_pass *ps = mfrp_pass_begin(&pd, err, sizeof(err));
-      int good = ps != NULL;
-      const float *quad[4] = { ql, qr, qb, qt }, *zs[4] = { &z2, &z8, &zb, &zt };
-      for (int k = 0; good && k < 4; k++) {
-         if (k == 2) {
-            st.depth_bounds = (uint8_t)set;
-            st.depth_bounds_min = mn;
-            st.depth_bounds_max = mx;
-            st.depth_compare = (uint8_t)cmp;
-            st.depth_write = (uint8_t)wr;
-         }
-         st.vs.buffers[0] = (struct mfcs_buffer){ .bytes = quad[k], .bytes_len = 16 };
-         st.vs.buffers[1] = (struct mfcs_buffer){ .bytes = zs[k], .bytes_len = 4 };
-         st.fs.buffers[0] = (struct mfcs_buffer){ .bytes = k < 2 ? black : red, .bytes_len = 16 };
-         good = mfrp_draw(ps, &st, &d6, err, sizeof(err));
-      }
-      if (ps && !good) {
-         mfrp_pass_abort(ps);
-         ps = NULL;
-      }
-      uint64_t us = 0;
-      good = ps && mfrp_pass_end(ps, &us, err, sizeof(err));
-      g_cl_check = 0;
-      CHECK(good, "dbt %s: %s", cn, err);
-      if (good)
-         ran++;
-      if (good && !g_hw) {
-         const uint32_t want = set ? 2 : 0;
-         CHECK(g_cl_stats.errors == 0, "dbt %s: %u validation error(s) in the jobs", cn, g_cl_stats.errors);
-         CHECK(g_cl_stats.depth_bounds_draws == want, "dbt %s: %u of %u draws with the depth bounds test (want %u)", cn,
-               g_cl_stats.depth_bounds_draws, g_cl_stats.draws, want);
-         CHECK(!set || (g_cl_stats.depth_bounds_min == mn && g_cl_stats.depth_bounds_max == mx),
-               "dbt %s: DEPTH_BOUNDS_TEST_LIMITS [%g, %g] (want [%g, %g])", cn, g_cl_stats.depth_bounds_min,
-               g_cl_stats.depth_bounds_max, mn, mx);
-         printf("  dbt %s: %u of %u draws bounded [%g, %g]\n", cn, g_cl_stats.depth_bounds_draws, g_cl_stats.draws,
-                g_cl_stats.depth_bounds_min, g_cl_stats.depth_bounds_max);
-      }
-      if (good && g_hw) {
-         size_t bad = 0;
-         for (unsigned y = 0; y < h; y++)
-            for (unsigned x = 0; x < w; x++) {
-               const uint8_t *gv = (const uint8_t *)cbo->map + y * pitch + x * 4, *av = ref + ((size_t)y * w + x) * 4;
-               if (memcmp(gv, av, 4) && bad++ < 3)
-                  printf("  dbt %s (%u,%u): V3D %u %u %u %u, Apple %u %u %u %u\n", cn, x, y, gv[0], gv[1], gv[2], gv[3],
-                         av[0], av[1], av[2], av[3]);
-            }
-         printf("  dbt %s: %zu of %u pixels differ\n", cn, bad, w * h);
-         CHECK(bad == 0, "dbt %s: differs from this Mac's GPU", cn);
-         if (bad == 0) {
-            same++;
-            g_pass++;
-         }
-      }
-      mf_bo_destroy(&g_tdev, cbo);
-      free(ref);
-   }
-   if (rp)
-      mfrp_pipeline_destroy(rp);
-   free(vsbc), free(fsbc), free(list);
-   printf("  depth bounds: %d of %d cases run%s\n", ran, ncases, g_hw ? "" : " (their output is compared with --hw)");
-   if (g_hw)
-      printf("  depth bounds: %d of %d match this Mac's GPU\n", same, ncases);
-}
-
 /* Compare quad lane order and both shuffle axes with the reference output. */
 static void
 test_quad_map(const char *dir)
@@ -4731,7 +4568,7 @@ now_us(void)
    clock_gettime(CLOCK_MONOTONIC, &ts);
    return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
 }
-static int
+int
 test_rp(const char *dir, int create_all)
 {
    char path[1024];
@@ -4880,7 +4717,7 @@ hexval(int c)
 {
    return c >= 'a' ? c - 'a' + 10 : c >= 'A' ? c - 'A' + 10 : c - '0';
 }
-static int
+int
 test_ci_replay(const char *dir)
 {
    char path[1200], line[20000];
@@ -5047,126 +4884,9 @@ test_ci_replay(const char *dir)
    return tests_ok == tests && !fails ? 0 : 1;
 }
 
-/* AIR from mfcs/rg16_capture.m. Match the unsigned reads and uint2
- * outputs of QuartzCore's jump flood, including high bits and Z/W. */
-static int
-test_rg16(void)
+void
+pectin_mfcs_cases(const char *dir, const void *bc, size_t n)
 {
-   char err[512] = {0};
-   struct mfrp_pipeline_desc d = { .rasterization_enabled = 1, .sample_count = 1,
-      .vs_name = "seed_vs", .fs_name = "seed_fs", .color = {{ .pixel_format = 63, .write_mask = 15 }} };
-   d.vs_bitcode = read_file("seed_vs.bc", &d.vs_size);
-   d.fs_bitcode = read_file("seed_fs.bc", &d.fs_size);
-   if (!d.vs_bitcode || !d.fs_bitcode) {
-      fprintf(stderr, "Run rg16_capture first in the current directory.\n");
-      return 2;
-   }
-   struct mfrp_pipeline *p = mfrp_pipeline_create(&d, err, sizeof(err));
-   struct mf_bo *src = mf_bo_create(&g_tdev, 16384, "seeds");
-   struct mf_bo *dst = mf_bo_create(&g_tdev, 16384, "jump");
-   if (!p || !src || !dst) {
-      fprintf(stderr, "RG16Uint setup failed %s\n", err);
-      return 1;
-   }
-   uint32_t *in = src->map, *out = dst->map;
-   for (unsigned i = 0; i < 4096; i++)
-      in[i] = i * 0x9e3779b9u;
-   struct mfrp_pass_desc pd = { .width = 64, .height = 64, .color = {{
-      .pixel_format = 63, .handle = dst->handle, .va = dst->offset, .width = 64,
-      .height = 64, .pitch = 256, .load = 2, .store = 1 }} };
-   struct mfrp_draw_state st = { .pipeline = p, .viewport = {0, 0, 64, 64, 0, 1}, .depth_compare = 7 };
-   st.fs.textures[3] = (struct mfcs_texture){ .handle = src->handle, .va = src->offset,
-      .width = 64, .height = 64, .pitch = 256, .pixel_format = 63 };
-   struct mfrp_draw dr = { .primitive = 4, .vertex_count = 4, .instance_count = 1 };
-   struct mfrp_pass *pass = mfrp_pass_begin(&pd, err, sizeof(err));
-   uint64_t us = 0;
-   if (pass && !mfrp_draw(pass, &st, &dr, err, sizeof(err))) {
-      mfrp_pass_abort(pass);
-      pass = NULL;
-   }
-   int ok = pass && mfrp_pass_end(pass, &us, err, sizeof(err));
-   if (!ok)
-      fprintf(stderr, "RG16Uint draw failed %s\n", err);
-   if (ok && g_hw) {
-      unsigned bad = 0;
-      for (unsigned i = 0; i < 4096; i++) {
-         uint32_t expected = (in[i] >> 16) | ((in[i] ^ 1u) << 16);
-         if (out[i] != expected && ++bad <= 3)
-            printf("pixel %u: got %08x expected %08x\n", i, out[i], expected);
-      }
-      printf("RG16Uint: %u of 4096 wrong (%llu us)\n", bad, (unsigned long long)us);
-      ok = bad == 0;
-   }
-   mfrp_pipeline_destroy(p);
-   mf_bo_destroy(&g_tdev, src);
-   mf_bo_destroy(&g_tdev, dst);
-   free((void *)d.vs_bitcode);
-   free((void *)d.fs_bitcode);
-   return !ok;
-}
-
-int
-main(int argc, char **argv)
-{
-   int ai = 1;
-   const char *cache_dir = NULL;
-   for (;;) {
-      if (argc > ai && !strcmp(argv[ai], "--hw")) {
-         g_hw = 1;
-         ai++;
-      } else if (argc > ai + 1 && !strcmp(argv[ai], "--cache")) {
-         /* keep compiled shaders in this directory (as the driver does) */
-         cache_dir = argv[ai + 1];
-         ai += 2;
-      } else {
-         break;
-      }
-   }
-   const char *dir = argc > ai ? argv[ai] : "out/test/mfcs";
-   static struct mf_offline off;
-   static struct mf_iokit kio;
-   const struct mf_backend_ops *ops;
-   void *backend;
-   if (g_hw) {
-      if (!mf_iokit_open(&kio, stdout)) {
-         printf("FAIL: cannot open the V3D user client\n");
-         return 1;
-      }
-      ops = &mf_iokit_ops;
-      backend = &kio;
-   } else {
-      mf_offline_init(&off);
-      static struct mf_backend_ops checked;
-      checked = mf_offline_ops;
-      checked.submit_cl = checked_submit_cl;
-      g_off = &off;
-      ops = &checked;
-      backend = &off;
-   }
-   if (!mf_device_init(&g_tdev, ops, backend) || !mfcs_init_backend(ops, backend)) {
-      printf("FAIL: device init\n");
-      return 1;
-   }
-   if (cache_dir && !mfcs_set_shader_cache_dir(cache_dir)) {
-      printf("FAIL: cannot use shader cache directory %s\n", cache_dir);
-      return 1;
-   }
-   if (!strcmp(dir, "--rg16"))
-      return test_rg16();
-   if (!strcmp(dir, "--ci-replay"))
-      return argc > ai + 1 ? test_ci_replay(argv[ai + 1]) : 2;
-   if (!strcmp(dir, "--rp-all"))
-      return test_rp(argc > ai + 1 ? argv[ai + 1] : ".", 1);
-   if (!strcmp(dir, "--rp"))
-      return argc > ai + 1 ? test_rp(argv[ai + 1], 0) : 2;
-   char path[1024];
-   snprintf(path, sizeof(path), "%s/mfcs_kernels.air", dir);
-   size_t n;
-   void *bc = read_file(path, &n);
-   if (!bc) {
-      printf("FAIL: cannot read %s\n", path);
-      return 1;
-   }
    test_ws_storm(dir);   /* first: the compile thread limit applies to threads started after it */
    test_buffers(bc, n);
    test_constants(bc, n);
@@ -5193,14 +4913,15 @@ main(int argc, char **argv)
    test_vertex_points(dir, "pa", "private arrays");
    test_vertex_points(dir, "fm", "fast math infinities and NaNs");
    test_barrier(dir);
-   test_depth_bounds(dir);
+   fflush(stdout);
+}
+
+void
+pectin_mfcs_tail(const char *dir, int *passed, int *failed)
+{
    test_cs_linked(dir);
    test_quad_map(dir);
-   free(bc);
-   if (g_hw)
-      printf("%s: %d failure(s), %d checked case(s) passed on V3D\n", g_fail ? "FAILED" : "PASSED", g_fail, g_pass);
-   else
-      printf("%s: %d failure(s); %u CSD job(s) encoded offline (nothing executed)\n", g_fail ? "FAILED" : "PASSED",
-             g_fail, off.csd_count);
-   return g_fail ? 1 : 0;
+   *passed = g_pass;
+   *failed = g_fail;
+   fflush(stdout);
 }

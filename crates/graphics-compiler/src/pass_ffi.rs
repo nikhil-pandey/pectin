@@ -13,6 +13,8 @@ pub(crate) mod depth_stencil;
 mod draw;
 #[cfg(native_config_test)]
 pub(crate) use draw::state::config::ConfigState;
+#[cfg(native_mfcs_test)]
+pub(crate) use draw::state::mfcs::DrawState;
 #[cfg(native_pipeline_test)]
 pub(crate) use draw::state::{FixtureInput, fixture_draw};
 mod finish;
@@ -317,7 +319,10 @@ use core::mem::offset_of;
 
 // The native adapter retains ownership of upload bytes and mapped storage.
 #[repr(C)]
-#[cfg_attr(any(native_pipeline_test, native_mip_cache), derive(Default))]
+#[cfg_attr(
+    any(test, native_pipeline_test, native_mfcs_test, native_mip_cache),
+    derive(Default)
+)]
 pub(crate) struct Buffer {
     pub(crate) handle: u32,
     pub(crate) va: u32,
