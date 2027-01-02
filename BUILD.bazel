@@ -20,8 +20,6 @@ exports_files(
         "drivers/display/hdmi_kms_bcm2712.cpp",
         "drivers/display/hdmi_kms_entrypoints.inc",
         "drivers/ethernet/eth_rp1_macb.hpp",
-        "drivers/ethernet/gem.hpp",
-        "drivers/ethernet/interface.hpp",
         "drivers/serial/stream.hpp",
         "drivers/storage/boot_device.cpp",
         "drivers/storage/boot_device.hpp",

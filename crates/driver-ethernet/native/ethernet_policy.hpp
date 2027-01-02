@@ -411,14 +411,7 @@ struct FlagChange {
     bool filter, engine, promiscuous, running;
 };
 
-struct Media {
-    int selected, mask, status, active, count;
-};
-
-struct MediaReport {
-    Media media;
-    int copyCount, result;
-};
+inline constexpr size_t addressOffset = 18; // ifr_addr.sa_data after interface name, length and family
 
 static_assert(sizeof(unsigned long) == 8 && sizeof(Operation) == 4);
 static_assert(sizeof(Request) == 12 && alignof(Request) == 4);
@@ -426,23 +419,13 @@ static_assert(offsetof(Request, pointerOffset) == 4 && offsetof(Request, pointer
 static_assert(sizeof(FlagChange) == 4 && alignof(FlagChange) == 1);
 static_assert(offsetof(FlagChange, engine) == 1 && offsetof(FlagChange, promiscuous) == 2);
 static_assert(offsetof(FlagChange, running) == 3);
-static_assert(sizeof(Media) == 20 && alignof(Media) == 4);
-static_assert(offsetof(Media, mask) == 4 && offsetof(Media, status) == 8);
-static_assert(offsetof(Media, active) == 12 && offsetof(Media, count) == 16);
-static_assert(sizeof(MediaReport) == 28 && alignof(MediaReport) == 4);
-static_assert(offsetof(MediaReport, copyCount) == 20 && offsetof(MediaReport, result) == 24);
 
 extern "C" {
 Request pectin_ethernet_decode(uint64_t command) noexcept;
 FlagChange pectin_ethernet_changes(bool running, bool promiscuous, uint16_t flags) noexcept;
-uint32_t pectin_ethernet_mtu(uint32_t value) noexcept;
-extern const int pectin_ethernet_capabilities[5];
-MediaReport pectin_ethernet_media(bool up, gem::Mode link, int32_t capacity) noexcept;
-}
-
-inline Request decode(unsigned long command) noexcept { return pectin_ethernet_decode(command); }
-inline FlagChange changes(bool running, bool promiscuous, uint16_t flags) noexcept {
-    return pectin_ethernet_changes(running, promiscuous, flags);
+uint32_t pectin_ethernet_mtu(const void *payload) noexcept;
+int pectin_ethernet_media(Request, void *payload, bool up, gem::Mode link,
+                          int (*copy)(const void *, uint64_t, size_t)) noexcept;
 }
 
 } // namespace pectin::eth::iface

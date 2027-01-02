@@ -134,14 +134,13 @@ pub struct Media {
     pub count: i32,
 }
 
-#[repr(C)]
 pub struct MediaReport {
     pub media: Media,
     pub copy_count: i32,
     pub result: i32,
 }
 
-/// The native adapter rejects negative counts before updating the packed record.
+/// The packed record adapter rejects negative counts before updating the packed record.
 /// A copyout error takes precedence over E2BIG for a short destination list.
 pub fn media(up: bool, link: Mode, capacity: i32) -> MediaReport {
     const AVAILABLE: i32 = CAPABILITIES.len() as i32;

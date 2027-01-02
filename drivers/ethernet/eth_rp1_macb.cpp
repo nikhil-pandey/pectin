@@ -15,7 +15,6 @@
 
 #include "eth_rp1_macb.hpp"
 #include "gem.hpp"
-#include "interface.hpp"
 #include "boot_device.hpp"
 #include "rp1.hpp"
 #include "rp1_msi.hpp"
@@ -895,7 +894,7 @@ void shutdown() noexcept {
 namespace {
 
 void configure_interface(DriverState &d, ifnet_t interface) noexcept {
-    const auto update = iface::changes(d.running, d.promisc, kpi_ifnet_flags(interface));
+    const auto update = iface::pectin_ethernet_changes(d.running, d.promisc, kpi_ifnet_flags(interface));
     if (update.filter) {
         d.promisc = update.promiscuous;
         apply_mac_link_config(d.speed_mbps, d.full_duplex, d.promisc);
@@ -910,12 +909,13 @@ void configure_interface(DriverState &d, ifnet_t interface) noexcept {
 errno_t macb_ioctl(ifnet_t interface, unsigned long command, void *payload) noexcept {
     if (!g_drv) return 19;
     auto &d = *g_drv;
-    const auto request = iface::decode(command);
+    const auto request = iface::pectin_ethernet_decode(command);
     switch (request.operation) {
         case iface::Operation::Delegate:
             return kpi_ether_ioctl(interface, static_cast<uint32_t>(command), payload);
         case iface::Operation::Media:
-            return iface::report(request, payload, d.link_up, {d.speed_mbps, d.full_duplex}, kpi_copyout);
+            return iface::pectin_ethernet_media(request, payload, d.link_up,
+                                                {d.speed_mbps, d.full_duplex}, kpi_copyout);
         case iface::Operation::Flags:
             configure_interface(d, interface);
             break;
@@ -926,7 +926,7 @@ errno_t macb_ioctl(ifnet_t interface, unsigned long command, void *payload) noex
             kpi_ifnet_set_lladdr(interface, d.mac, sizeof d.mac);
             break;
         case iface::Operation::Mtu:
-            if (const unsigned size = iface::mtu(payload)) {
+            if (const unsigned size = iface::pectin_ethernet_mtu(payload)) {
                 d.mtu = size;
                 kpi_ifnet_set_mtu(interface, size);
             } else return 22;

@@ -1,10 +1,11 @@
 //! C linkage for native/ethernet_policy.hpp. Native code owns the DMA rings.
 #![allow(
     unsafe_code,
-    reason = "C linkage, locked descriptor access and the kernel panic trap"
+    reason = "C linkage, packed ioctl records, locked descriptor access and the kernel panic trap"
 )]
 
 mod descriptor;
+mod ioctl;
 mod phy;
 mod queues;
 mod receive;
@@ -13,7 +14,7 @@ mod transmit;
 use core::mem::{align_of, offset_of, size_of};
 
 use crate::gem::{self, Mode};
-use crate::interface::{self, Checksum, FlagChange, Media, MediaReport, Operation, Request};
+use crate::interface::{self, Checksum, FlagChange, Media, Operation, Request};
 use crate::ring;
 
 const _: () = {
@@ -30,8 +31,6 @@ const _: () = {
     assert!(size_of::<Media>() == 20 && align_of::<Media>() == 4);
     assert!(offset_of!(Media, mask) == 4 && offset_of!(Media, status) == 8);
     assert!(offset_of!(Media, active) == 12 && offset_of!(Media, count) == 16);
-    assert!(size_of::<MediaReport>() == 28 && align_of::<MediaReport>() == 4);
-    assert!(offset_of!(MediaReport, copy_count) == 20 && offset_of!(MediaReport, result) == 24);
 };
 
 // SAFETY: The caller copies the full 64-bit mbuf packet length.
@@ -60,24 +59,6 @@ pub extern "C" fn pectin_ethernet_changes(
     flags: u16,
 ) -> FlagChange {
     interface::changes(running, promiscuous, flags)
-}
-
-// SAFETY: The native adapter copies the packed MTU field into a scalar.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_mtu(value: u32) -> u32 {
-    interface::mtu(value)
-}
-
-// SAFETY: The native adapter reads up to five immutable words during copyout.
-// Returning this array by value pulls in memcpy, which uses XNU's reserved x18.
-#[unsafe(no_mangle)]
-pub static pectin_ethernet_capabilities: [i32; 5] = interface::CAPABILITIES;
-
-// SAFETY: Only the checked media report crosses back to C++. The native
-// adapter retains the packed payload and the user-space list address.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_ethernet_media(up: bool, link: Mode, capacity: i32) -> MediaReport {
-    interface::media(up, link, capacity)
 }
 
 #[cfg(target_os = "none")]

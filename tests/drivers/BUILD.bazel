@@ -169,26 +169,6 @@ sh_test(
     for implementation in ["cpp", "rust"]
 ]
 
-# The interface workload checks Darwin's ioctl codes and struct layouts.
-cc_test(
-    name = "ethernet_interface",
-    size = "small",
-    srcs = [
-        "ethernet_interface_test.cpp",
-        "//:drivers/ethernet/gem.hpp",
-        "//:drivers/ethernet/interface.hpp",
-        "//crates/driver-ethernet:native/ethernet_policy.hpp",
-    ],
-    copts = [
-        "-std=c++20",
-        "-UNDEBUG",
-        "-Idrivers/ethernet",
-    ],
-    target_compatible_with = ["@platforms//os:macos"],
-    visibility = ["//crates/driver-ethernet:__pkg__"],
-    deps = ["//crates/driver-ethernet"],
-)
-
 # The port test includes the driver directly to run its worker with a mock UART.
 cc_library(
     name = "bluetooth_port_source",

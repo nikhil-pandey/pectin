@@ -63,6 +63,7 @@ enable masks, page allocation failures, receive budgets and the shared transmit 
 The [descriptor cases](src/ffi/descriptor/tests.rs) check the same volatile stores on either side of
 the ownership fences, ring wrap and packet release. They replace `tests/drivers/ethernet_descriptors_test.cpp`
 and the descriptor helpers in `native/ethernet_policy.hpp` at `181c0545`.
-The [interface probe](../../tests/drivers/ethernet_interface_test.cpp) uses Darwin SDK request codes,
-packed records, media flags and copy errors. Run the [full suite](../../tests/drivers/run_ethernet_tests.sh)
+The [interface cases](src/ffi/ioctl/tests.rs) use the production packed reads and writes for media and MTU
+requests. On macOS the [SDK check](src/ffi/ioctl/sdk.rs) also verifies the independent constants, offsets and
+sizes against the target headers as a build dependency. Run the [full suite](../../tests/drivers/run_ethernet_tests.sh)
 on macOS. Link negotiation and packet traffic remain in the final Pi pass.

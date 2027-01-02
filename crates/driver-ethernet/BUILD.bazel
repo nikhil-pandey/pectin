@@ -1,13 +1,35 @@
+load("@rules_cc//cc:cc_library.bzl", "cc_library")
+load("@rules_rs//rs:rust_binary.bzl", "rust_binary")
 load("@rules_rs//rs:rust_static_library.bzl", "rust_static_library")
 load("@rules_rust//rust:defs.bzl", "rust_clippy_test", "rust_test", "rustfmt_test")
 
-exports_files(
-    ["native/ethernet_policy.hpp"],
-    visibility = ["//tests/drivers:__pkg__"],
+# Check the independent Rust expectations against the target Darwin headers.
+rust_binary(
+    name = "ifnet_sdk",
+    testonly = True,
+    srcs = ["src/ffi/ioctl/sdk.rs"],
+    crate_root = "src/ffi/ioctl/sdk.rs",
+    edition = "2024",
+)
+
+genrule(
+    name = "ifnet_assertions",
+    testonly = True,
+    outs = ["ifnet_assertions.c"],
+    cmd = "$(location :ifnet_sdk) > $@",
+    tools = [":ifnet_sdk"],
+)
+
+cc_library(
+    name = "ifnet_layout",
+    testonly = True,
+    srcs = [":ifnet_assertions"],
+    target_compatible_with = ["@platforms//os:macos"],
 )
 
 ETHERNET_SRCS = [
     "src/ffi/descriptor.rs",
+    "src/ffi/ioctl.rs",
     "src/ffi/phy.rs",
     "src/ffi/queues.rs",
     "src/ffi/receive.rs",
@@ -25,7 +47,6 @@ rust_static_library(
     srcs = ETHERNET_SRCS,
     crate_name = "pectin_driver_ethernet",
     edition = "2024",
-    visibility = ["//tests/drivers:__pkg__"],
 )
 
 rust_test(
@@ -33,12 +54,18 @@ rust_test(
     size = "small",
     srcs = ETHERNET_SRCS + [
         "src/ffi/descriptor/tests.rs",
+        "src/ffi/ioctl/sdk.rs",
+        "src/ffi/ioctl/tests.rs",
         "src/gem/tests.rs",
         "src/ring/tests.rs",
         "src/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    deps = select({
+        "@platforms//os:macos": [":ifnet_layout"],
+        "//conditions:default": [],
+    }),
 )
 
 rust_clippy_test(
@@ -57,6 +84,5 @@ test_suite(
         ":clippy",
         ":rustfmt",
         ":unit",
-        "//tests/drivers:ethernet_interface",
     ],
 )
