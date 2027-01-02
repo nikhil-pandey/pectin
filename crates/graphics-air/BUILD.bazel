@@ -114,8 +114,8 @@ rust_static_library(
     visibility = ["//tests/graphics:__pkg__"],
 )
 
-# The compiler directly invokes AIR. Only the retained compiler fixtures
-# need the native block-decoder entry in a hosted renderer.
+# Compiler fixtures also exercise single-module translation and argument
+# buffer reflection on the hosted renderer.
 [
     rust_library(
         name = name,

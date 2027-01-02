@@ -52,9 +52,6 @@
 #include "util/box.h"
 #include "util/hash_table.h"
 #include "util/mesa-blake3.h"
-#ifdef PECTIN_COMPILER_COMPARISON
-#include "air_bc.h"
-#endif
 #include "util/half_float.h"
 
 #define MFCS_PARAM_UBO 31          /* NIR UBO index of mfcs' parameter block */
@@ -546,19 +543,6 @@ struct lower_ctx {
    bool failed;
 };
 
-#ifdef PECTIN_COMPILER_COMPARISON
-static nir_def *
-tex_mem_load(nir_builder *b, const struct lower_ctx *lc, unsigned ncomp, unsigned t, nir_def *addr,
-             unsigned align)
-{
-   if (lc->ubo)
-      return nir_load_ubo(b, ncomp, 32, nir_imm_int(b, (int)(lc->tex_mem_base + t)), addr, .align_mul = align,
-                          .align_offset = 0, .range_base = 0, .range = ~0u);
-   return nir_load_ssbo(b, ncomp, 32, nir_imm_int(b, MFCS_TEX_SSBO_BASE + (int)t), addr, .align_mul = align,
-                        .align_offset = 0);
-}
-#endif
-
 static nir_def *
 param(nir_builder *b, unsigned byte_off, unsigned ncomp)
 {
@@ -584,22 +568,12 @@ def_is_const_zero(const nir_def *d)
    return nir_instr_as_load_const(nir_def_instr(d))->value[0].u32 == 0;
 }
 
-/* Render stages' mip table: after the parameter slots, per table slot (rp_mip_slot) 16
+/* Render stages' mip table: after the parameter slots, per table slot 16
  * entries of 16 bytes - levels 0..14 as kernels have them (width, height, pitch, offset from
  * level 0; levels past the texture's last repeat it) and in entry 15 the last level. Filled by
  * mfrp_draw for the slots a variant uses. */
 #define RP_MIP_TABLE 768
 #define RP_MIP_SLOT_BYTES 256
-#ifdef PECTIN_COMPILER_COMPARISON
-/* Independent reference for tests/graphics/texel_reference.inc. */
-static inline unsigned
-rp_mip_slot(const struct lower_ctx *lc, unsigned t)
-{
-   const unsigned slot = lc->mip_slot_base + t;
-   *lc->mip_used |= 1u << slot;
-   return RP_MIP_TABLE + slot * RP_MIP_SLOT_BYTES;
-}
-#endif
 
 #include "mfcs_sample.h"
 
@@ -681,6 +655,18 @@ void
 pectin_texture_fixture_source(nir_tex_instr *tex, uint32_t source, nir_def *value)
 {
    tex->src[tex->num_srcs++] = nir_tex_src_for_ssa(source, value);
+}
+
+struct pectin_sample_info
+pectin_texture_fixture_info(const nir_tex_instr *tex)
+{
+   return sample_info(tex);
+}
+
+struct pectin_sample_sources
+pectin_texture_fixture_sources(nir_builder *b, nir_tex_instr *tex, bool comparison, bool level, bool bias)
+{
+   return sample_sources(b, tex, comparison, level, bias);
 }
 
 nir_instr *

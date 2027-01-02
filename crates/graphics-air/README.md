@@ -168,8 +168,8 @@ Run `bazel test --config=ci //crates/graphics-air:tests` for Clippy, formatting,
 reflection and stitching. The [graphics suite](../../tests/graphics.sh) also compiles shader fixtures,
 compares NIR and exercises the V3D optimizer. The `//crates/graphics-air:comparison` archive supplies the
 reflection executable's entry point. The production renderer exposes stitching reflection and constant resolution.
-The compiler's sampling and texel fixtures use `:renderer_comparison` to call the C block-decoder entry.
-Production code calls the Rust block decoder directly.
+The compiler's texture workloads and production lowering call the Rust block decoder directly.
+The hosted `:renderer_comparison` library also exposes single-module translation and argument buffer checks.
 
 The [native audit](../../docs/rust-native-audit.md#shader-translation-and-compilation) records which
 operations still depend on native code. The [migration record](../../docs/rust-migration.md#integration-and-test-record)

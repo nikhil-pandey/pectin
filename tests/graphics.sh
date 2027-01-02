@@ -24,7 +24,7 @@ metal_headers=(
         //crates/graphics-compiler:comparison //crates/graphics-compiler:config_test \
         //crates/graphics-compiler:depth_stencil //crates/graphics-compiler:open_passes \
         //crates/graphics-compiler:pipeline_comparison //crates/graphics-compiler:pipeline_test \
-        //crates/graphics-compiler:texel_nir //crates/graphics-compiler:texture_access \
+        //crates/graphics-compiler:texture_access //crates/graphics-compiler:texture_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
@@ -77,18 +77,22 @@ bazel-bin/crates/graphics-metal/device_unit
 
 # Exercise internal pass and cache operations with an offline GPU.
 # The comparison compiler enables the mip layout entry used by mip_cache.
-for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
+for name in mip_cache depth_stencil open_passes sampling_nir tmu_nir \
     attributes_nir variant_nir coarsen_nir imageblock_hoist_nir imageblock_flush_nir; do
     case "$name" in
         depth_stencil) fixture=PECTIN_DEPTH_STENCIL_TEST ;;
         open_passes) fixture=PECTIN_OPEN_PASSES_TEST ;;
-        texel_nir) fixture=PECTIN_TEXTURE_TEST ;;
+        sampling_nir) fixture=PECTIN_TEXTURE_TEST ;;
         *) fixture= ;;
     esac
     if [[ -n $fixture ]]; then
         input=("-D$fixture" -DPECTIN_COMPILER_COMPARISON
             "$root/crates/graphics-compiler/native/compiler_abi.c")
-        archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$name.a"
+        target="$name"
+        if [[ $name == sampling_nir ]]; then
+            target=texture_nir
+        fi
+        archive="bazel-bin/crates/graphics-compiler/libpectin_graphics_$target.a"
     else
         input=("$root/tests/graphics/test_$name.c")
         archive="$compiler_comparison"
@@ -98,6 +102,10 @@ for name in mip_cache depth_stencil open_passes sampling_nir texel_nir tmu_nir \
         "$archive" "${renderer_native[@]}" libdiagnostics.a \
         "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
     "./$name"
+    if [[ $name == sampling_nir ]]; then
+        ln -sf sampling_nir texel_nir
+        ./texel_nir
+    fi
 done
 
 # Exercise the stream with platform locks and the queue with scripted IOKit replies.

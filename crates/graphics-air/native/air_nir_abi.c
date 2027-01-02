@@ -1,5 +1,5 @@
 /* Give Mesa's inline builders C entry points for crates/graphics-air/src/nir.rs. */
-#include "air_bc.h"
+#include "compiler/nir/nir_builder.h"
 #include <stdlib.h>
 
 #define OP(name) nir_def *pectin_nir_bc_##name

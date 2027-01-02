@@ -13,7 +13,7 @@ crate-type = ["rlib", "staticlib"]
 hosted = []
 # The standalone stitch checker reads captured bitcode with real LLVM.
 comparison = []
-# The compiler's retained sampling and texel fixtures call the C block decoder.
+# The pipeline fixtures inspect single-module translation and argument buffers.
 compiler-test = []
 
 [lints.rust]

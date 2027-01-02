@@ -6,6 +6,7 @@ use crate::sampling_nir::{Builder, Def};
 use core::cell::Cell;
 
 mod read;
+pub(crate) mod sample;
 mod write;
 
 pub(crate) fn integer(format: &Format) -> bool {

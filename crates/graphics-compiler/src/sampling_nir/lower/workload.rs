@@ -4,6 +4,7 @@ use super::{Alu, Builder, Def, Ptr};
 use core::ffi::{CStr, c_char, c_void};
 use pectin_graphics_v3d::compiler::OfflineDevice;
 
+mod sample;
 mod texel;
 
 #[derive(Clone, Copy)]
@@ -129,10 +130,20 @@ impl<'a> Builder<'a> {
 
 // SAFETY: Sole process entry point in the offline texture workload.
 #[unsafe(export_name = "main")]
-extern "C" fn run() -> i32 {
+unsafe extern "C" fn run(argc: i32, argv: *const *const c_char) -> i32 {
+    if argc < 1 {
+        return 1;
+    }
+    // SAFETY: The process lends a terminated executable name for argv[0].
+    let path = unsafe { CStr::from_ptr(*argv) }.to_bytes();
+    let name = path.rsplit(|&c| c == b'/').next().unwrap();
     // SAFETY: This standalone process exclusively owns the global device.
     let Some(device) = (unsafe { OfflineDevice::open(pectin_fixture_device()) }) else {
         return 1;
     };
-    texel::run(device)
+    match name {
+        b"sampling_nir" => sample::run(device),
+        b"texel_nir" => texel::run(device),
+        _ => 1,
+    }
 }

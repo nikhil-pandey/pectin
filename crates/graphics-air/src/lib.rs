@@ -49,7 +49,7 @@ fn panic(_: &core::panic::PanicInfo<'_>) -> ! {
 
 #[cfg(not(test))]
 mod air2nir;
-#[cfg(any(not(test), feature = "compiler-test"))]
+#[cfg(not(test))]
 mod bc;
 #[cfg(native_bc_test)]
 mod bc_reference;
@@ -59,7 +59,7 @@ mod llvm;
 mod math;
 #[cfg(not(test))]
 mod metadata;
-#[cfg(any(not(test), feature = "compiler-test"))]
+#[cfg(not(test))]
 mod nir;
 #[cfg(all(not(test), any(feature = "hosted", native_reflection_test)))]
 mod reflect;

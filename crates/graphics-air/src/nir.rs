@@ -1,6 +1,6 @@
 //! Mesa exposes the NIR builders as C inline functions. Use opaque, scoped
 //! handles for the definitions belonging to this builder.
-#![allow(unsafe_code, reason = "Mesa generated NIR builders and air_bc.h")]
+#![allow(unsafe_code, reason = "Mesa generated NIR builders")]
 
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -80,14 +80,6 @@ builders! {
     vec4(x: Def<'a>, y: Def<'a>, z: Def<'a>, w: Def<'a>) -> Def;
 }
 
-// The BC expression recorder uses only 32-bit numbers.
-#[cfg(test)]
-impl Def<'_> {
-    fn float_width(self) -> bool {
-        true
-    }
-}
-
 #[cfg(not(test))]
 mod air2nir;
 #[cfg(not(test))]
@@ -163,32 +155,6 @@ pub(crate) mod texture;
 pub(crate) mod values;
 #[cfg(not(test))]
 pub(crate) use math::{Local, LocalType, MAX_COMPONENTS};
-
-/// # Safety
-/// Supply an exclusive builder and live 32-bit NIR definitions in its shader.
-/// As specified in air_bc.h, BC1/4 require two words and BC2/3/5 four.
-/// Both coordinate arguments must be scalar texel indices in 0..4.
-// SAFETY: Sole implementation of the mf_bc_texel declaration in air_bc.h.
-#[cfg(feature = "compiler-test")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mf_bc_texel(
-    b: *mut c_void,
-    kind: u32,
-    signed: bool,
-    block: *mut c_void,
-    x: *mut c_void,
-    y: *mut c_void,
-) -> *mut c_void {
-    crate::bc::texel(
-        Builder(b, PhantomData),
-        kind,
-        signed,
-        Def(block, PhantomData),
-        Def(x, PhantomData),
-        Def(y, PhantomData),
-    )
-    .0
-}
 
 /// # Safety
 /// Borrow one exclusive NIR builder and three live 32-bit definitions from
