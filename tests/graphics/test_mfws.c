@@ -32,20 +32,6 @@ pectin_window_device(void)
    return &g_dev;
 }
 
-static uint32_t
-tex_texel(int x, int y)
-{
-   /* B = 4x, G = 4y, R = (x^y)*4, A = 255 (opaque, so premultiplication is moot) */
-   return 0xff000000u | (uint32_t)(((x ^ y) * 4) & 0xff) << 16 | (uint32_t)((y * 4) & 0xff) << 8 |
-          (uint32_t)((x * 4) & 0xff);
-}
-
-static uint8_t
-mask_texel(int x, int y)
-{
-   return (uint8_t)((x * 4 + y) & 0xff);
-}
-
 static struct mfws_surface
 surf(const struct mf_bo *bo, uint32_t w, uint32_t h, uint32_t pitch, uint32_t bpp)
 {
@@ -83,15 +69,6 @@ pack(float r, float g, float b, float a)
       o |= (uint32_t)lrintf(f * 255.0f) << (8 * i);
    }
    return o;
-}
-
-static void
-unpack(uint32_t p, float *r, float *g, float *b, float *a)
-{
-   *b = (p & 0xff) / 255.0f;
-   *g = (p >> 8 & 0xff) / 255.0f;
-   *r = (p >> 16 & 0xff) / 255.0f;
-   *a = (p >> 24) / 255.0f;
 }
 
 static int
@@ -222,178 +199,15 @@ ref_pack_bgra(const float c[4])
 }
 
 int
-pectin_window_draws(bool hw, uint32_t conn, struct mf_offline *off, bool *offline_complete)
+pectin_window_draws(bool hw, uint32_t conn, struct mf_offline *off, struct mf_bo *target,
+                    struct mf_bo *tex, struct mf_bo *mask, uint32_t *ref, int queued)
 {
-   struct mf_bo *target = mf_bo_create(&g_dev, W * 4 * H, "target");
-   struct mf_bo *tex = mf_bo_create(&g_dev, TW * 4 * TH, "tex");
-   struct mf_bo *mask = mf_bo_create(&g_dev, TW * TH, "mask");
-   if (!target || !tex || !mask) {
-      printf("FAIL BO allocation\n");
-      return 2;
-   }
    uint32_t *tp = tex->map;
    uint8_t *mp = mask->map;
-   for (int y = 0; y < TH; y++)
-      for (int x = 0; x < TW; x++) {
-         tp[y * TW + x] = tex_texel(x, y);
-         mp[y * TW + x] = mask_texel(x, y);
-      }
-   const uint32_t bg = 0xff203040u;
    uint32_t *fb = target->map;
-   for (int i = 0; i < W * H; i++)
-      fb[i] = bg;
-   /* CPU reference */
-   uint32_t *ref = malloc(W * H * 4);
-   for (int i = 0; i < W * H; i++)
-      ref[i] = bg;
-
    struct mfws_surface dst = surf(target, W, H, W * 4, 4);
-   if (getenv("MFWS_PROBE")) {
-      /* COLOR draws at several places, optionally one job each */
-      const int ox[4] = { 0, 200, 400, 500 }, oy[4] = { 0, 200, 300, 40 };
-      for (int k = 0; k < 4; k++) {
-         struct mfws_vertex pv[4];
-         const float xs[4] = { 0, 64, 0, 64 }, ys[4] = { 0, 0, 64, 64 };
-         for (int i = 0; i < 4; i++)
-            pv[i] = (struct mfws_vertex){ xs[i] + ox[k], ys[i] + oy[k], 0.125f, 0.25f, 0.375f, 0.5f,
-                                          0.625f, 0.75f, 0.875f, 1.0f };
-         struct mfws_draw pd;
-         memset(&pd, 0, sizeof(pd));
-         pd.dst = dst; pd.fs = MFWS_FS_COLOR; pd.blend = k == 3;
-         pd.clip_x1 = W; pd.clip_y1 = H;
-         pd.verts = pv; pd.count = 4; pd.strip = 1;
-         mfws_draw(conn, &pd);
-         if (getenv("FLUSH_EACH"))
-            mfws_flush();
-      }
-      mfws_flush();
-      for (int k = 0; k < 4; k++) {
-         int n = 0;
-         for (int y = oy[k]; y < oy[k] + 64; y++)
-            for (int x = ox[k]; x < ox[k] + 64; x++)
-               n += close_px(fb[y * W + x], 0xffa0bfdfu, 2);
-         printf("probe %d at (%d,%d): %d of 4096 drawn, centre 0x%08x\n", k, ox[k], oy[k], n,
-                fb[(oy[k] + 32) * W + ox[k] + 32]);
-      }
-      printf("%s\n", mfws_stats());
-      return 0;
-   }
-   struct mfws_vertex v[4];
    struct mfws_draw d;
-   int queued = 0;
 
-   /* 1 COLOR, opaque, replace: red at (16,16)-(116,66) */
-   {
-      const float c[4] = { 1, 0, 0, 1 };
-      rect(v, 16, 16, 116, 66, 0, 0, 0, 0, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_COLOR; d.blend = 0;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 16; y < 66; y++) for (int x = 16; x < 116; x++) ref[y * W + x] = pack(1, 0, 0, 1);
-   }
-   /* 2 COLOR, premultiplied 50% white, src-over, clipped to x < 180 */
-   {
-      const float c[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
-      rect(v, 100, 40, 220, 100, 0, 0, 0, 0, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_COLOR; d.blend = 1;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = 180; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 40; y < 100; y++)
-         for (int x = 100; x < 180; x++) {
-            float r, g, b, a;
-            unpack(ref[y * W + x], &r, &g, &b, &a);
-            ref[y * W + x] = pack(0.5f + r * 0.5f, 0.5f + g * 0.5f, 0.5f + b * 0.5f, 0.5f + a * 0.5f);
-         }
-   }
-   /* 3 TEX, nearest, texel coordinates, 1:1 at (300,20) */
-   {
-      const float c[4] = { 1, 1, 1, 1 };
-      rect(v, 300, 20, 300 + TW, 20 + TH, 0, 0, TW, TH, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_TEX; d.blend = 1;
-      d.tex[0] = surf(tex, TW, TH, TW * 4, 4); d.tex[0].normalized = 0; d.tex[0].linear = 0;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 0; y < TH; y++) for (int x = 0; x < TW; x++) ref[(20 + y) * W + 300 + x] = tex_texel(x, y);
-   }
-   /* 4 TEX, normalized coordinates, linear, 1:1 texel-centred (exact) at (400,20), tinted 50% */
-   {
-      const float c[4] = { 0.5f, 0.5f, 0.5f, 0.5f };
-      rect(v, 400, 20, 400 + TW, 20 + TH, 0, 0, 1, 1, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_TEX; d.blend = 0;
-      d.tex[0] = surf(tex, TW, TH, TW * 4, 4); d.tex[0].normalized = 1; d.tex[0].linear = 1;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 0; y < TH; y++)
-         for (int x = 0; x < TW; x++) {
-            float r, g, b, a;
-            unpack(tex_texel(x, y), &r, &g, &b, &a);
-            ref[(20 + y) * W + 400 + x] = pack(r * 0.5f, g * 0.5f, b * 0.5f, a * 0.5f);
-         }
-   }
-   /* 5 TEX_ALPHA with an A8 texture (glyph style), colour = premultiplied green, src-over, triangle list */
-   {
-      const float c[4] = { 0, 1, 0, 1 };
-      struct mfws_vertex q[6];
-      rect(v, 20, 200, 20 + TW, 200 + TH, 0, 0, TW, TH, c);
-      q[0] = v[0]; q[1] = v[1]; q[2] = v[2]; q[3] = v[2]; q[4] = v[1]; q[5] = v[3];
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_TEX_ALPHA; d.blend = 1;
-      d.tex[0] = surf(mask, TW, TH, TW, 1); d.tex[0].normalized = 0; d.tex[0].linear = 0;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = q; d.count = 6; d.strip = 0;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 0; y < TH; y++)
-         for (int x = 0; x < TW; x++) {
-            float m = mask_texel(x, y) / 255.0f, r, g, b, a;
-            unpack(ref[(200 + y) * W + 20 + x], &r, &g, &b, &a);
-            ref[(200 + y) * W + 20 + x] = pack(r * (1 - m), m + g * (1 - m), b * (1 - m), m + a * (1 - m));
-         }
-   }
-   /* 6 TEX_MASK: image * mask.a, src-over */
-   {
-      const float c[4] = { 1, 1, 1, 1 };
-      rect(v, 120, 200, 120 + TW, 200 + TH, 0, 0, 1, 1, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_TEX_MASK; d.blend = 1;
-      d.tex[0] = surf(tex, TW, TH, TW * 4, 4); d.tex[0].normalized = 1; d.tex[0].linear = 0;
-      d.tex[1] = surf(mask, TW, TH, TW, 1); d.tex[1].normalized = 1; d.tex[1].linear = 0;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 0; y < TH; y++)
-         for (int x = 0; x < TW; x++) {
-            float m = mask_texel(x, y) / 255.0f, r, g, b, a, tr, tg, tb, ta;
-            unpack(tex_texel(x, y), &tr, &tg, &tb, &ta);
-            unpack(ref[(200 + y) * W + 120 + x], &r, &g, &b, &a);
-            ref[(200 + y) * W + 120 + x] =
-               pack(tr * m + r * (1 - m), tg * m + g * (1 - m), tb * m + b * (1 - m), ta * m + a * (1 - m));
-         }
-   }
-   /* 7 SHADOW_ALPHA */
-   {
-      const float c[4] = { 1, 1, 1, 1 };
-      rect(v, 220, 200, 220 + TW, 200 + TH, 0, 0, TW, TH, c);
-      memset(&d, 0, sizeof(d));
-      d.dst = dst; d.fs = MFWS_FS_SHADOW_ALPHA; d.blend = 1;
-      d.tex[0] = surf(mask, TW, TH, TW, 1); d.tex[0].normalized = 0; d.tex[0].linear = 0;
-      d.clip_x0 = 0; d.clip_y0 = 0; d.clip_x1 = W; d.clip_y1 = H;
-      d.verts = v; d.count = 4; d.strip = 1;
-      queued += mfws_draw(conn, &d); if (getenv("FLUSH_EACH")) mfws_flush();
-      for (int y = 0; y < TH; y++)
-         for (int x = 0; x < TW; x++) {
-            float m = mask_texel(x, y) / 255.0f, r, g, b, a;
-            unpack(ref[(200 + y) * W + 220 + x], &r, &g, &b, &a);
-            ref[(200 + y) * W + 220 + x] = pack(r * (1 - m), g * (1 - m), b * (1 - m), m + a * (1 - m));
-         }
-   }
    /* ---- stage model (QuartzCore stages, formats, blend state, write mask) ---- */
    struct mf_bo *rgba = mf_bo_create(&g_dev, TW * 4 * TH, "rgba");
    struct mf_bo *rg = mf_bo_create(&g_dev, TW * 2 * TH, "rg");
@@ -500,7 +314,7 @@ pectin_window_draws(bool hw, uint32_t conn, struct mf_offline *off, bool *offlin
       for (int x = 0; x < TW; x++) {
          cp[x] = 0xff000000u | (uint32_t)(((x * 3 + y) & 0xff)) << 16 | (uint32_t)((x * 4) & 0xff) << 8 |
                  (uint32_t)((255 - y * 4) & 0xff);
-         pp[x] = tex_texel(TW - 1 - x, y);
+         pp[x] = tp[y * TW + TW - 1 - x];
       }
    }
    for (int y = 0; y < TH; y++)
@@ -1983,43 +1797,5 @@ pectin_window_draws(bool hw, uint32_t conn, struct mf_offline *off, bool *offlin
       if (sb)
          g_fail++;
    }
-   if (!hw) {
-      *offline_complete = true;
-      return 0;
-   }
-   static const int regions[7][4] = { { 16, 16, 116, 66 }, { 100, 40, 180, 100 }, { 300, 20, 364, 84 },
-                                      { 400, 20, 464, 84 }, { 20, 200, 84, 264 }, { 120, 200, 184, 264 },
-                                      { 220, 200, 284, 264 } };
-   for (int r = 0; r < 7; r++) {
-      int n = 0, rb = 0;
-      uint32_t g0 = 0, w0 = 0;
-      for (int y = regions[r][1]; y < regions[r][3]; y++)
-         for (int x = regions[r][0]; x < regions[r][2]; x++) {
-            n++;
-            if (!close_px(fb[y * W + x], ref[y * W + x], 2)) {
-               if (!rb) { g0 = fb[y * W + x]; w0 = ref[y * W + x]; }
-               rb++;
-            }
-         }
-      printf("  draw %d: %d of %d wrong%s", r + 1, rb, n, rb ? "" : "\n");
-      if (rb)
-         printf(" (first: got 0x%08x want 0x%08x)\n", g0, w0);
-   }
-   int bad = 0;
-   for (int y = 0; y < H; y++)
-      for (int x = 0; x < W; x++) {
-         uint32_t got = fb[y * W + x], want = ref[y * W + x];
-         if (!close_px(got, want, 2)) {
-            if (bad < 12)
-               printf("  mismatch (%d,%d): got 0x%08x want 0x%08x\n", x, y, got, want);
-            bad++;
-         }
-      }
-   printf("%s: %d of %d pixels differ by more than 2\n", bad ? "FAIL" : "PASS", bad, W * H);
-   FILE *f = fopen("mfws-test.bgra", "wb");
-   if (f) {
-      fwrite(fb, 4, W * H, f);
-      fclose(f);
-   }
-   return (bad || g_fail) ? 1 : 0;
+   return 0;
 }

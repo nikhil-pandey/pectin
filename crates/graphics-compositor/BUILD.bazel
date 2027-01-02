@@ -147,6 +147,7 @@ rust_static_library(
         "src/drawing_ffi/window.rs",
         "src/drawing_ffi/window/blur.rs",
         "src/drawing_ffi/window/colors.rs",
+        "src/drawing_ffi/window/frame.rs",
         "src/drawing_ffi/window/hdr.rs",
         "src/drawing_ffi/window/offline.rs",
         "src/drawing_ffi/window/picture.rs",

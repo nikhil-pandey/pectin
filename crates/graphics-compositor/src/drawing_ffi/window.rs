@@ -2,6 +2,7 @@
 //! driver's allocation calls and the compositor, just like the hardware client.
 mod blur;
 mod colors;
+mod frame;
 mod hdr;
 mod offline;
 mod picture;
@@ -24,7 +25,16 @@ use std::{eprintln, println, vec::Vec};
 unsafe extern "C" {
     fn pectin_window_device() -> *mut c_void;
     fn pectin_window_failures() -> i32;
-    fn pectin_window_draws(hw: bool, conn: u32, off: *mut c_void, complete: *mut bool) -> i32;
+    fn pectin_window_draws(
+        hw: bool,
+        conn: u32,
+        off: *mut c_void,
+        target: *mut c_void,
+        tex: *mut c_void,
+        mask: *mut c_void,
+        expected: *mut u32,
+        queued: i32,
+    ) -> i32;
 }
 
 fn hardware(option: Option<&[u8]>) -> i32 {
@@ -42,7 +52,7 @@ fn hardware(option: Option<&[u8]>) -> i32 {
             Some(b"--short") => gpu.short_draws(),
             Some(b"--gradient") => gpu.gradient(),
             Some(b"--hdr") => gpu.hdr(),
-            _ => pectin_window_draws(true, conn, ptr::null_mut(), &mut false),
+            _ => gpu.full_draws(std::env::var_os("MFWS_PROBE").is_some()),
         }
     }
 }
@@ -81,10 +91,9 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
             return 1;
         }
         let alone = v3d::window::submissions(backend);
-        let mut complete = false;
-        let status = pectin_window_draws(false, 0, backend, &mut complete);
-        if !complete {
-            // Includes the successful MFWS_PROBE early exit.
+        let probe = std::env::var_os("MFWS_PROBE").is_some();
+        let status = gpu.full_draws(probe);
+        if status != 0 || probe {
             return status;
         }
         let total = v3d::window::submissions(backend);

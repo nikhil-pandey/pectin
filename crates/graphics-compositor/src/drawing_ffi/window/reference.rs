@@ -22,7 +22,7 @@ fn sat(v: f32) -> f32 {
     v.clamp(0., 1.)
 }
 
-fn unpack(word: u32, format: i32) -> Pixel {
+pub(super) fn unpack(word: u32, format: i32) -> Pixel {
     if format == 2 {
         return [
             xr10(word >> 20) / 255.,
@@ -38,7 +38,7 @@ fn unpack(word: u32, format: i32) -> Pixel {
     rgba
 }
 
-fn pack(mut pixel: Pixel, format: i32) -> u32 {
+pub(super) fn pack(mut pixel: Pixel, format: i32) -> u32 {
     if format == 2 {
         return (encode_xr10(pixel[0]) << 20)
             | (encode_xr10(pixel[1]) << 10)

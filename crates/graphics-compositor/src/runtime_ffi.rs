@@ -254,6 +254,10 @@ pub(crate) unsafe fn install_backend(
 // SAFETY: The adapter retains its own static copy of this checked text record.
 #[unsafe(no_mangle)]
 extern "C" fn pectin_ws_statistics() -> Report {
+    statistics()
+}
+
+pub(crate) fn statistics() -> Report {
     let statistics = runtime::statistics();
     statistics.report(runtime::dead())
 }
