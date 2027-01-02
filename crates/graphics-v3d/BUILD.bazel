@@ -22,13 +22,11 @@ cc_library(
 )
 
 exports_files(
-    ["native/mfv3d_job_abi.c"],
+    [
+        "native/mfv3d_job_abi.c",
+        "native/mfv3d_shader_abi.c",
+    ],
     visibility = ["//tests/graphics:__pkg__"],
-)
-
-exports_files(
-    ["native/mfv3d_shader_abi.c"],
-    visibility = ["//graphics/v3d:__pkg__"],
 )
 
 config_setting(
@@ -231,8 +229,7 @@ rust_test(
     deps = ["//crates/graphics-layout"],
 )
 
-# The host fixtures supply compiler and shader cache lifetimes. Exercise the
-# real fragment keys without linking the SDK or Mesa's generated NIR builders.
+# The host fixtures supply compiler and shader cache lifetimes for the C job comparisons.
 rust_static_library(
     name = "backend_test",
     testonly = True,
@@ -250,6 +247,7 @@ rust_test(
     srcs = BACKEND_SRCS + TEST_COMPILER + [
         "src/device_test.rs",
         "src/device_test/counters.rs",
+        "src/shader/tests.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
@@ -308,6 +306,5 @@ test_suite(
         "//tests/graphics:compute_parity",
         "//tests/graphics:draw_parity",
         "//tests/graphics:job_parity",
-        "//tests/graphics:shader_parity",
     ],
 )

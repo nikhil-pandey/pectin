@@ -29,11 +29,25 @@ cc_library(
     ],
 )
 
+# Complete Mesa's fragment key with the enum checked by the live shader adapter.
+genrule(
+    name = "shader_formats",
+    testonly = True,
+    srcs = ["//crates/graphics-v3d:native/mfv3d_shader_abi.c"],
+    outs = ["shader_formats.h"],
+    cmd = r"""
+        echo 'enum pipe_format {' > $@
+        sed -n 's/^CHECK_FORMAT(\([A-Z0-9_]*\), \([0-9]*\));/PIPE_FORMAT_\1 = \2,/p' $< >> $@
+        echo '};' >> $@
+    """,
+)
+
 cc_library(
     name = "device_mesa",
     testonly = True,
     srcs = [
         "device_mesa.c",
+        "shader_formats.h",
         "//crates/graphics-v3d:native/mfv3d_job_abi.c",
     ],
     copts = ["-UNDEBUG"],
@@ -43,6 +57,7 @@ cc_library(
         "//graphics/v3d:offline_headers",
         "@mesa//:device_probe",
         "@mesa//:drm_headers",
+        "@mesa//:shader_headers",
     ],
 )
 
@@ -112,21 +127,5 @@ cc_test(
         "//graphics/v3d:job_packets",
         "//graphics/v3d:offline_headers",
         "@mesa//:job_headers",
-    ],
-)
-
-cc_test(
-    name = "shader_parity",
-    size = "small",
-    srcs = ["shader_parity.c"],
-    copts = ["-UNDEBUG"],
-    visibility = ["//crates/graphics-v3d:__pkg__"],
-    deps = [
-        ":device_mesa",
-        "//crates/graphics-v3d:backend_test",
-        "//crates/graphics-v3d:device_abi",
-        "//graphics/v3d:offline_headers",
-        "//graphics/v3d:shader_headers",
-        "@mesa//:shader_headers",
     ],
 )

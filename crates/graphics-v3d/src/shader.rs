@@ -466,44 +466,10 @@ const _: () = {
     assert!(size_of::<Vpm>() == 28);
     assert!(size_of::<BaseKey>() == 12 && size_of::<VertexKey>() == 88);
     assert!(size_of::<GeometryKey>() == 80 && size_of::<FragmentKey>() == 296);
+    assert!(align_of::<FragmentKey>() == 4);
     assert!(offset_of!(FragmentKey, formats) == 28 && offset_of!(FragmentKey, logic_op) == 284);
     assert!(offset_of!(VertexKey, coord) == 84 && offset_of!(GeometryKey, coord) == 77);
 };
 
-/// # Safety
-/// The host fixture supplies eight format words, the sample state, and a
-/// disjoint writable v3d_fs_key. The comparison covers all bytes including padding.
-// SAFETY: The host-only symbol has the signature in tests/graphics/shader_parity.c.
-#[cfg(test)]
-#[allow(
-    unsafe_code,
-    reason = "C parity harness for private fragment key construction"
-)]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_test_fragment_key(
-    out: *mut FragmentKey,
-    written: u64,
-    mode: u32,
-    swap: bool,
-    depth_only: bool,
-    mask: u32,
-    formats: &[u32; 8],
-    n: u32,
-    samples: &Samples,
-) -> u8 {
-    let targets = Targets {
-        mode: match mode {
-            1 => Target::Unsigned,
-            2 => Target::Xr10,
-            _ => Target::Rgba,
-        },
-        swap,
-        depth_only,
-        mask,
-        formats: &formats[..n.min(8) as usize],
-        ..Targets::default()
-    };
-    // SAFETY: The output has the checked key size and alignment.
-    unsafe { out.write(targets.key(written, samples)) };
-    targets.clamp_mask()
-}
+#[cfg(native_device_test)]
+mod tests;

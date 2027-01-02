@@ -124,7 +124,7 @@ translate(const void *bc, size_t size, const char *name)
    struct mf_air_info info;
    char err[256] = "";
    /* The translator only takes the NIR options from the device, and they
-    * ignore it (mfv3d_shader.c: mf_nir_options), so NULL does. */
+    * ignore it (mfv3d_shader_abi.c: mf_nir_options), so NULL does. */
    nir_shader *s = mf_air_to_nir(NULL, bc, size, name, NULL, &v, &info, err, sizeof(err));
    if (!s)
       fprintf(stderr, "%s: %s\n", name, err);

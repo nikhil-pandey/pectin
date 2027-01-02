@@ -138,7 +138,7 @@ struct mf_device {
    const struct mf_backend_ops *ops;
    void *backend;
    bool has_draw_index_record;    /* 2712D0 / V3D 7.1.10+ shader record layout */
-   struct mf_shader_cache *shader_cache; /* compiled programs (mfv3d_shader.c) */
+   struct mf_shader_cache *shader_cache; /* compiled programs */
    struct mf_bo *csd_unif_bo;     /* reusable grow-only CSD uniform/state scratch BO */
    struct mf_bo *csd_shared_bo;   /* reusable grow-only CSD shared-memory scratch BO */
 };
@@ -156,9 +156,6 @@ bool mf_device_set_shader_cache_dir(struct mf_device *dev, const char *dir);
 void mf_shader_cache_write_behind(void);
 void *mf_air_cache_read(struct mf_device *dev, const uint8_t digest[32], size_t *n);
 void mf_air_cache_write(struct mf_device *dev, const uint8_t digest[32], const void *data, size_t n);
-/* Only the C device comparison calls this directly. The Rust device drains
- * and frees its cache during mf_device_finish. */
-void mf_shader_cache_free(struct mf_device *dev);
 
 struct mf_bo *mf_bo_create(struct mf_device *dev, uint32_t size, const char *name);
 struct mf_bo *mf_bo_create_ex(struct mf_device *dev, uint32_t size, const char *name, bool need_map);
@@ -992,8 +989,6 @@ enum mf_perf_kcall { MF_PERF_K_CL_SUBMIT, MF_PERF_K_WAIT, MF_PERF_K_CL_SYNC, MF_
 
 uint64_t mf_perf_now_ns(void);
 void mf_perf_record_setup(uint64_t air_ns, uint64_t variant_ns);
-void mf_perf_record_compile(uint64_t compiler_ns, uint64_t total_ns, bool cached, bool disk_hit,
-                            bool disk_attempt, bool stored);
 enum mf_rp_end { MF_RP_FINAL, MF_RP_LIST, MF_RP_RESOURCE, MF_RP_BARRIER };
 void mf_perf_record_sync(uint64_t ns, uint64_t synced_bytes, uint64_t skipped_bytes,
                          uint32_t calls, uint32_t skipped);
