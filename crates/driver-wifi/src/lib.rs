@@ -18,7 +18,12 @@ mod firmware;
 mod notifications;
 mod reports;
 mod reports_ffi;
+#[cfg(any(test, target_os = "none"))]
 mod sdio;
+#[cfg(target_os = "none")]
+mod sdio_ffi;
+#[cfg(any(test, target_os = "none"))]
+mod sdio_host;
 mod skywalk;
 #[cfg(target_os = "none")]
 mod skywalk_ffi;

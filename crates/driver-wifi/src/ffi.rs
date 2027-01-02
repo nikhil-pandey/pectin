@@ -1,11 +1,10 @@
-//! Synchronous C linkage for SDIO, backplane, firmware and control adapters.
+//! Synchronous C linkage for firmware and control adapters.
 //! No Rust reference outlives a call or spans native ownership of a DMA buffer.
 #![allow(
     unsafe_code,
-    reason = "C linkage, synchronous bus reads, borrowed buffers and the kernel trap"
+    reason = "C linkage, borrowed buffers and the kernel trap"
 )]
 
-use core::ffi::c_void;
 use core::mem::{MaybeUninit, align_of, offset_of, size_of};
 use core::slice;
 #[cfg(any(test, target_os = "none"))]
@@ -13,22 +12,9 @@ use pectin_platform_firmware::FDT_MAX;
 
 use crate::control::{self, Glom, Header};
 use crate::firmware::{self, Descriptor};
-use crate::sdio::{self, CisInfo, Core, Cores, Transfer};
 use crate::station_ffi::ByteView;
 
 const _: () = {
-    assert!(size_of::<CisInfo>() == 8 && align_of::<CisInfo>() == 2);
-    assert!(offset_of!(CisInfo, vendor) == 0 && offset_of!(CisInfo, device) == 2);
-    assert!(offset_of!(CisInfo, block_size) == 4 && offset_of!(CisInfo, has_identity) == 6);
-    assert!(size_of::<Core>() == 12 && align_of::<Core>() == 4);
-    assert!(offset_of!(Core, registers) == 0 && offset_of!(Core, wrapper) == 4);
-    assert!(offset_of!(Core, revision) == 8);
-    assert!(size_of::<Cores>() == 52 && align_of::<Cores>() == 4);
-    assert!(offset_of!(Cores, arm_cr4) == 0 && offset_of!(Cores, sdio) == 12);
-    assert!(offset_of!(Cores, d11) == 24 && offset_of!(Cores, d11_count) == 48);
-    assert!(size_of::<Transfer>() == 16 && align_of::<Transfer>() == 4);
-    assert!(offset_of!(Transfer, argument) == 0 && offset_of!(Transfer, block_size) == 4);
-    assert!(offset_of!(Transfer, blocks) == 8 && offset_of!(Transfer, mode) == 12);
     assert!(size_of::<Descriptor>() == 20 && align_of::<Descriptor>() == 4);
     assert!(offset_of!(Descriptor, bytes) == 0 && offset_of!(Descriptor, binary_bytes) == 4);
     assert!(offset_of!(Descriptor, nvram_bytes) == 8 && offset_of!(Descriptor, clm_bytes) == 12);
@@ -49,159 +35,6 @@ fn publish<T>(out: &mut MaybeUninit<T>, value: Option<T>) -> bool {
     } else {
         false
     }
-}
-
-// SAFETY: native/sdio.hpp passes only scalar values.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_cmd5_functions(r4: u32) -> u32 {
-    sdio::functions(r4)
-}
-
-// SAFETY: native/sdio.hpp passes the R4 word by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_cmd5_voltage(r4: u32) -> u32 {
-    sdio::voltage(r4)
-}
-
-// SAFETY: Both CCCR bytes are passed by value.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_ddr50(revision: u8, uhs: u8) -> bool {
-    sdio::ddr50(revision, uhs)
-}
-
-// SAFETY: Both clock rates are passed by value in Hz.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_wifi_clock(base: u32, hz: u32) -> u32 {
-    sdio::clock(base, hz)
-}
-
-/// # Safety
-/// Lend an aligned, exclusively writable argument word for the call.
-// SAFETY: The CMD52 adapter lends its local argument by reference.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_direct(
-    write: bool,
-    function: u32,
-    address: u32,
-    value: u8,
-    raw: bool,
-    out: &mut MaybeUninit<u32>,
-) -> bool {
-    publish(out, sdio::direct(write, function, address, value, raw))
-}
-
-/// # Safety
-/// Lend an aligned, exclusively writable Transfer for the call.
-// SAFETY: Bcm2712Host::transfer retains the data buffer, DMA descriptors and MMIO.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_transfer(
-    write: bool,
-    function: u32,
-    address: u32,
-    increment: bool,
-    blocks: bool,
-    block_size: u32,
-    size: usize,
-    dma: bool,
-    out: &mut MaybeUninit<Transfer>,
-) -> bool {
-    publish(
-        out,
-        sdio::transfer(
-            sdio::Command {
-                write,
-                function,
-                address,
-                increment,
-                blocks_mode: blocks,
-            },
-            block_size,
-            size,
-            dma,
-        ),
-    )
-}
-
-/// # Safety
-/// Lend three aligned, initialized card records read-only for this call.
-// SAFETY: The card probe owns all three records.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_matches_cis(
-    common: &CisInfo,
-    f1: &CisInfo,
-    f2: &CisInfo,
-) -> bool {
-    sdio::matches(common, f1, f2)
-}
-
-/// The native host executes already planned requests, including response
-/// checks and interrupt waits. Neither transaction re-enters the SDIO planner.
-#[repr(C)]
-pub struct Discovery {
-    host: *mut c_void,
-    cmd52: unsafe extern "C" fn(*mut c_void, u32, &mut u32) -> bool,
-    read_word: unsafe extern "C" fn(*mut c_void, &Transfer, *mut u8) -> bool,
-}
-
-const _: () = {
-    assert!(size_of::<Discovery>() == 24 && align_of::<Discovery>() == 8);
-    assert!(offset_of!(Discovery, host) == 0 && offset_of!(Discovery, cmd52) == 8);
-    assert!(offset_of!(Discovery, read_word) == 16);
-};
-
-impl Discovery {
-    fn direct(&self, argument: u32) -> Option<u32> {
-        let mut response = 0;
-        // SAFETY: The native probe keeps the host live and writes the R5
-        // response synchronously into this exclusive word.
-        unsafe { (self.cmd52)(self.host, argument, &mut response) }.then_some(response)
-    }
-
-    fn word(&self, plan: &Transfer) -> Option<[u8; 4]> {
-        let mut bytes = [0; 4];
-        if plan.blocks != 1 || plan.block_size != bytes.len() as u32 {
-            return None;
-        }
-        // SAFETY: The EROM reader supplies one four-byte PIO read. The host
-        // borrows the descriptor and writes only these bytes before returning.
-        unsafe { (self.read_word)(self.host, plan, bytes.as_mut_ptr()) }.then_some(bytes)
-    }
-}
-
-/// # Safety
-/// Lend a live exclusive SDIO host with synchronous, non-retaining callbacks
-/// and separate exclusive storage for the diagnostic address and card record.
-// SAFETY: Bcm2712Host::cis retains the host and both outputs through the call.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_cis(
-    probe: &Discovery,
-    function: u32,
-    address: &mut u32,
-    out: &mut MaybeUninit<CisInfo>,
-) -> bool {
-    publish(out, sdio::cis(function, address, |arg| probe.direct(arg)))
-}
-
-/// # Safety
-/// Keep the host and synchronous, non-retaining callbacks live throughout
-/// enumeration. Lend the initialized window and zeroed scratch record exclusively.
-/// Neither output may overlap the host or be accessed by the callbacks.
-// SAFETY: Backplane lends its cached window separately from the SDIO host.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_wifi_cores(
-    probe: &Discovery,
-    window: &mut u32,
-    erom: u32,
-    found: &mut Cores,
-) -> bool {
-    sdio::cores(
-        found,
-        window,
-        erom,
-        |arg| probe.direct(arg),
-        |plan| probe.word(plan),
-    )
-    .is_some()
 }
 
 #[cfg(any(test, target_os = "none"))]

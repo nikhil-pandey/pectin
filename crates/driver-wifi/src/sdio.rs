@@ -85,12 +85,14 @@ pub fn matches(common: &CisInfo, f1: &CisInfo, f2: &CisInfo) -> bool {
 pub fn cis(
     function: u32,
     address: &mut u32,
+    info: &mut CisInfo,
     mut cmd52: impl FnMut(u32) -> Option<u32>,
-) -> Option<CisInfo> {
+) -> Option<()> {
     let mut read = |addr| Some(cmd52(direct(false, 0, addr, 0, false)?)? as u8);
     let pointer = function.wrapping_mul(0x100) + 9;
     *address = u32::from_le_bytes([read(pointer)?, read(pointer + 1)?, read(pointer + 2)?, 0]);
-    tuples(*address, function, read)
+    *info = tuples(*address, function, read)?;
+    Some(())
 }
 
 /// Read only the fields used by the driver. Publish them only after an END tuple.
@@ -187,11 +189,12 @@ const BACKPLANE_ADDRESS: u32 = 0x8000;
 /// Backplane::select and the aligned four-byte read in cyw43455_firmware.cpp.
 /// A failed window write invalidates the cached selection. A failed data
 /// transfer retains the selection that already reached the card.
-fn read_word(
+fn read_word<T>(
     address: u32,
     window: &mut u32,
-    cmd52: &mut impl FnMut(u32) -> Option<u32>,
-    cmd53: &mut impl FnMut(&Transfer) -> Option<[u8; 4]>,
+    host: &mut T,
+    cmd52: &mut impl FnMut(&mut T, u32) -> Option<u32>,
+    cmd53: &mut impl FnMut(&mut T, &Transfer) -> Option<[u8; 4]>,
 ) -> Option<u32> {
     let offset = address & (WINDOW_BYTES - 1);
     let selected = address - offset;
@@ -199,7 +202,7 @@ fn read_word(
         *window = u32::MAX;
         for i in 0..3 {
             let byte = (selected >> (8 + i * 8)) as u8;
-            cmd52(direct(true, 1, WINDOW_LOW + i, byte, false)?)?;
+            cmd52(host, direct(true, 1, WINDOW_LOW + i, byte, false)?)?;
         }
         *window = selected;
     }
@@ -217,25 +220,34 @@ fn read_word(
         4,
         false,
     )?;
-    Some(u32::from_le_bytes(cmd53(&plan)?))
+    Some(u32::from_le_bytes(cmd53(host, &plan)?))
 }
 
-pub fn cores(
-    found: &mut Cores,
+// Publish the four records only after the end marker. Keeping each 12-byte
+// move separate avoids the freestanding memcpy that clobbers XNU's x18.
+#[inline(never)]
+fn publish_core(out: &mut Core, record: Core) {
+    *out = record;
+}
+
+pub fn cores<T>(
+    out: &mut Cores,
     window: &mut u32,
     erom: u32,
-    mut cmd52: impl FnMut(u32) -> Option<u32>,
-    mut cmd53: impl FnMut(&Transfer) -> Option<[u8; 4]>,
+    host: &mut T,
+    mut cmd52: impl FnMut(&mut T, u32) -> Option<u32>,
+    mut cmd53: impl FnMut(&mut T, &Transfer) -> Option<[u8; 4]>,
 ) -> Option<()> {
     if erom & 3 != 0 || !(BASE..=LIMIT - EROM_BYTES).contains(&erom) {
         return None;
     }
+    let mut found = Cores::default();
     let mut address = erom;
     let mut next = || {
         if address == erom + EROM_BYTES {
             return None;
         }
-        let word = read_word(address, window, &mut cmd52, &mut cmd53);
+        let word = read_word(address, window, host, &mut cmd52, &mut cmd53);
         address += 4;
         word
     };
@@ -251,6 +263,12 @@ pub fn cores(
                 {
                     return None;
                 }
+                publish_core(&mut out.arm_cr4, found.arm_cr4);
+                publish_core(&mut out.sdio, found.sdio);
+                let [first, second] = found.d11;
+                publish_core(&mut out.d11[0], first);
+                publish_core(&mut out.d11[1], second);
+                out.d11_count = found.d11_count;
                 return Some(());
             }
             1 => {

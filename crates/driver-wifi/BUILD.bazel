@@ -35,6 +35,7 @@ rust_test(
     srcs = WIFI_SRCS + [
         "src/tests.rs",
         "src/tests/board.rs",
+        "src/tests/controller.rs",
         "src/tests/frames.rs",
         "src/tests/protocol.rs",
         "src/tests/sdio.rs",
@@ -63,7 +64,6 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-bluetooth:unit",
-        "//tests/wifi:sdio_link_native",
     ] + [
         "//tests/wifi:" + suite + "_" + implementation
         for suite in [

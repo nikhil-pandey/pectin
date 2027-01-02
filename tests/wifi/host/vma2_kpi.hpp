@@ -14,21 +14,8 @@ namespace pectin {
 
 inline uint64_t test_clock_us = 0;
 
-// A test that reaches device registers supplies the device behind them.
-struct TestDevice {
-    virtual uint32_t read(uint64_t address, unsigned bytes) = 0;
-    virtual void write(uint64_t address, unsigned bytes, uint32_t value) = 0;
-};
-inline TestDevice *test_device = nullptr;
-
-struct MmioRegion {
-    uint64_t base = 0;
-    bool map(uint64_t address, uint64_t) noexcept { return (base = address) != 0; }
-    uint32_t rd32(uint32_t offset) const noexcept { return test_device->read(base + offset, 4); }
-    uint16_t rd16(uint32_t offset) const noexcept { return static_cast<uint16_t>(test_device->read(base + offset, 2)); }
-    void wr32(uint32_t offset, uint32_t value) const noexcept { test_device->write(base + offset, 4, value); }
-    void wr16(uint32_t offset, uint16_t value) const noexcept { test_device->write(base + offset, 2, value); }
-};
+struct IoMapping {};
+struct MmioRegion;
 
 template <class... Args> void klog(const char *, Args...) noexcept {}
 inline uint64_t now_usec() noexcept { return test_clock_us; }

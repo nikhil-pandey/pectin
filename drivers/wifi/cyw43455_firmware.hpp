@@ -19,7 +19,7 @@ public:
     bool fifo(sdio::Direction direction, uint8_t *data, uint32_t size) noexcept;
     void renew_deadline() noexcept { host_.begin_firmware_probe(); }
     bool read_cores(uint32_t erom, WlanCores &out) noexcept {
-        return discover_cores(host_.discovery(), window_, erom, out);
+        return host_.read_cores(window_, erom, out);
     }
 
 private:

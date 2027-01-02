@@ -5,6 +5,7 @@ use core::mem::MaybeUninit;
 use pectin_platform_firmware::radio::{copy_bytes, firmware_crc32};
 
 mod board;
+mod controller;
 mod frames;
 mod protocol;
 mod sdio;

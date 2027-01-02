@@ -78,7 +78,6 @@ SOURCES = [
     "nvstore_ean.cpp",
     "apple_usb.cpp",
     "apple_usb_dma.cpp",
-    "sdio_bcm2712.cpp",
     "sdio_bcm2712_dat1.cpp",
     "wifi_cyw43455.cpp",
     "cyw43455_firmware.cpp",
@@ -490,17 +489,20 @@ BLUETOOTH_IMPORTS = IOKIT_IMPORTS | frozenset({
     "kpi_vtable_IORS232SerialStreamSync",
     "kpi_vtable_OSMetaClass",
 })
-# Both the diagnostic and native stations validate the same two /chosen properties.
+# The diagnostic and native stations share the /chosen handoff and SDIO2 controller.
 WIFI_BOOT_IMPORTS = frozenset({
     "kpi_IOBSDRegistryEntryForDeviceTree",
     "kpi_IOFreeData",
     "kpi_IOLog",
     "kpi_IOMallocData",
     "kpi_IORegistryEntry_copyProperty",
+    "kpi_IOSleep",
     "kpi_OSData_getBytesNoCopy",
     "kpi_OSData_getLength",
     "kpi_OSMetaClassBase_metaCast",
     "kpi_OSObject_release",
+    "kpi_absolutetime_to_nanoseconds",
+    "kpi_clock_get_uptime",
     "kpi_ml_io_map",
 })
 # Native 26B131 Wi-Fi uses the stock WCL work-loop gate to post messages.

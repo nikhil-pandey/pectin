@@ -91,10 +91,15 @@ fn extended_command_fields() {
 }
 
 // The card supplies the three little-endian pointer bytes before the first tuple.
-fn read_cis(start: u32, function: u32, mut read: impl FnMut(u32) -> Option<u8>) -> Option<CisInfo> {
+fn read_cis_into(
+    start: u32,
+    function: u32,
+    info: &mut CisInfo,
+    mut read: impl FnMut(u32) -> Option<u8>,
+) -> Option<()> {
     let mut index = 0;
     let mut pointer = u32::MAX;
-    let result = cis(function, &mut pointer, |argument| {
+    let result = cis(function, &mut pointer, info, |argument| {
         let address = (argument >> 9) & MAX_ADDRESS;
         assert_eq!(argument, address << 9);
         if index < 3 {
@@ -109,6 +114,12 @@ fn read_cis(start: u32, function: u32, mut read: impl FnMut(u32) -> Option<u8>) 
     result
 }
 
+fn read_cis(start: u32, function: u32, read: impl FnMut(u32) -> Option<u8>) -> Option<CisInfo> {
+    let mut info = CisInfo::default();
+    read_cis_into(start, function, &mut info, read)?;
+    Some(info)
+}
+
 fn parse_cis(bytes: &[u8], function: u32) -> Option<CisInfo> {
     read_cis(1, function, |address| {
         bytes.get((address - 1) as usize).copied()
@@ -117,6 +128,20 @@ fn parse_cis(bytes: &[u8], function: u32) -> Option<CisInfo> {
 
 #[test]
 fn cis_tuples() {
+    // Truncated MANFID reports its pointer but leaves the old block size intact.
+    let mut previous = CisInfo {
+        block_size: 75,
+        ..CisInfo::default()
+    };
+    let truncated = [0x20, 4, 0, 0];
+    assert!(
+        read_cis_into(1, 0, &mut previous, |address| truncated
+            .get(address.checked_sub(1)? as usize)
+            .copied())
+        .is_none()
+    );
+    assert_eq!(previous.block_size, 75);
+
     let common = [
         0, 0x81, 1, 42, 0x20, 4, 0xd0, 2, 0xbf, 0xa9, 0x22, 4, 0, 0x40, 0, 0x32, 0xff,
     ];
@@ -197,17 +222,21 @@ fn cyw43455_identity() {
 
 // Reconstruct the word address from the CMD52 writes and CMD53 argument,
 // independently of the window cached by the driver.
-fn read_wlan_cores(erom: u32, mut read: impl FnMut(u32) -> Option<u32>) -> Option<Cores> {
+fn read_wlan_cores(
+    erom: u32,
+    found: &mut Cores,
+    mut read: impl FnMut(u32) -> Option<u32>,
+) -> Option<()> {
     let card_window = Cell::new(0);
     let index = Cell::new(0);
     let mut next = erom;
     let mut window = u32::MAX;
-    let mut found = Cores::default();
     cores(
-        &mut found,
+        found,
         &mut window,
         erom,
-        |argument| {
+        &mut (),
+        |_, argument| {
             let byte = index.get();
             assert!(byte < 3);
             assert_eq!(argument & !0xff, 0x9000_0000 | ((0x1000a + byte) << 9));
@@ -215,7 +244,7 @@ fn read_wlan_cores(erom: u32, mut read: impl FnMut(u32) -> Option<u32>) -> Optio
             index.set(byte + 1);
             Some(0)
         },
-        |plan| {
+        |_, plan| {
             assert_eq!(index.get(), 3);
             assert_eq!((plan.blocks, plan.block_size, plan.mode), (1, 4, 0x10));
             let offset = (plan.argument >> 9) & 0x7fff;
@@ -225,8 +254,7 @@ fn read_wlan_cores(erom: u32, mut read: impl FnMut(u32) -> Option<u32>) -> Optio
             next += 4;
             read(address).map(u32::to_le_bytes)
         },
-    )?;
-    Some(found)
+    )
 }
 
 #[test]
@@ -252,12 +280,13 @@ fn backplane_rom() {
         0x1000,
         0xf, // skip 64-bit address and explicit size
     ];
-    let discover = |rom: &[u32], erom| {
-        read_wlan_cores(erom, |address| {
+    let discover = |rom: &[u32], erom, out: &mut Cores| {
+        read_wlan_cores(erom, out, |address| {
             rom.get(((address - EROM) / 4) as usize).copied()
         })
     };
-    let found = discover(&rom, EROM).unwrap();
+    let mut found = Cores::default();
+    discover(&rom, EROM, &mut found).unwrap();
     assert_eq!(found.arm_cr4.registers, 0x1800_2000);
     assert_eq!(found.arm_cr4.wrapper, 0x1810_2000);
     assert_eq!(found.arm_cr4.revision, 10);
@@ -268,19 +297,20 @@ fn backplane_rom() {
     assert_eq!(found.d11[0].wrapper, 0x1810_1000);
     assert_eq!(found.d11[0].revision, 21);
 
-    assert!(discover(&rom, EROM + 1).is_none());
-    assert!(discover(&rom, 0x1900_0000 - 4).is_none());
+    assert!(discover(&rom, EROM + 1, &mut found).is_none());
+    assert!(discover(&rom, 0x1900_0000 - 4, &mut found).is_none());
     rom[17] = 0;
-    assert!(discover(&rom, EROM).is_none());
+    assert!(discover(&rom, EROM, &mut found).is_none());
     rom[17] = 0xf;
     rom[1] = 5;
-    assert!(discover(&rom, EROM).is_none());
+    assert!(discover(&rom, EROM, &mut found).is_none());
     rom[1] = 0x0a00_0001;
     rom[8] = 0x1900_4085;
-    assert!(discover(&rom, EROM).is_none());
+    assert!(discover(&rom, EROM, &mut found).is_none());
 
+    assert_eq!(found.sdio.wrapper, 0x1810_4000);
     let mut reads = 0;
-    let result = read_wlan_cores(EROM, |_| {
+    let result = read_wlan_cores(EROM, &mut found, |_| {
         reads += 1;
         Some(0)
     });

@@ -8,6 +8,26 @@
 #include "wifi_native_registry.hpp"
 #endif
 
+namespace pectin::sdio {
+
+extern "C" bool pectin_wifi_host_init(HostStorage *, IoMapping *, const platform::StorageOps *, bool) noexcept;
+extern "C" void pectin_wifi_host_release(HostStorage *) noexcept;
+extern "C" void pectin_wifi_host_probe(HostStorage *) noexcept;
+
+bool Bcm2712Host::initialize(bool is_d0) noexcept {
+    return pectin_wifi_host_init(&state_, &controller_, &platform::kStorageOps, is_d0);
+}
+
+Bcm2712Host::~Bcm2712Host() {
+    pectin_wifi_host_release(&state_);
+}
+
+void Bcm2712Host::begin_firmware_probe() noexcept {
+    pectin_wifi_host_probe(&state_);
+}
+
+} // namespace pectin::sdio
+
 namespace pectin::wifi {
 namespace {
 

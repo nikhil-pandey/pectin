@@ -2,8 +2,19 @@
 
 [SDIO](src/sdio.rs) plans commands and clocks, reads the card information tuples and enumerates the
 backplane. The [Rust fixtures](src/tests/sdio.rs) check fields, limits and device identities. The
-[native link fixture](../../tests/wifi/test_wifi_sdio_link.cpp) exercises the BCM2712 host against simulated
-registers, including voltage switching, restart and the results returned after a failed discovery.
+[controller workload](src/tests/controller.rs) exercises the [BCM2712 host](src/sdio_host.rs) against
+simulated registers, including voltage switching and restart. Both ports follow the driver and workload
+in `drivers/wifi/sdio_bcm2712.cpp` and `tests/wifi/test_wifi_sdio_link.cpp` at `6a2d43a1`. The bus cases
+keep the previous output after a failed discovery.
+
+The [kernel adapter](src/sdio_ffi.rs) gives the worker exclusive command state. The interrupt filter
+borrows only the stable controller mapping and can mask DAT1 during a command. The station must stay
+in place from initialization until interrupt teardown. A failed CMD11 forces a power cycle and suppresses
+further UHS offers on restart. The original delays and DDR50 selection follow the Raspberry Pi Linux
+[voltage switch](https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/drivers/mmc/core/core.c)
+and [Pi 5 device tree](https://github.com/raspberrypi/linux/blob/73f9ff1d14b6117a23b9e089aa1481598ac8eb66/arch/arm64/boot/dts/broadcom/bcm2712-rpi-5-b.dts).
+The controller retains programmed I/O for small, unaligned or unsupported DMA transfers and uses the
+same private 64 KiB ADMA2 buffer otherwise.
 
 [Board configuration](src/firmware.rs) reads the Wi-Fi alias and unicast address through the
 [shared tree reader](../platform-firmware/src/fdt.rs), then replaces the NVRAM template address while retaining
@@ -22,7 +33,8 @@ The [boot adapter](src/boot_ffi.rs) borrows each property under `/chosen` until 
 The Wi-Fi reservation ends at the Bluetooth HCD. Firmware CRC32 excludes the last word's padding, and the
 firmware tree is copied to RAM before parsing. [Mapping](../kernel-iokit/src/mmio.rs) performs aligned
 volatile loads with the same post-load barrier as the Bluetooth driver. Both Wi-Fi builds use ten XNU
-imports for this handoff. The native station adds fifteen Skywalk and two WCL imports.
+imports for this handoff and three time and sleep imports for SDIO. The native station adds fifteen
+Skywalk and two WCL imports.
 
 The [radio worker](../../drivers/wifi/wifi_native_boot.cpp) snapshots endpoint flags under the station lock.
 [Join policy](src/worker.rs) prefers a fresh request over a queued retry. A replacement reports the existing
