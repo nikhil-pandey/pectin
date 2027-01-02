@@ -90,7 +90,7 @@ impl Config<'_> {
                 // SAFETY: The original operands remain linked while the
                 // reference emits its own pixel loop into the private shader.
                 let valid = unsafe {
-                    let mut builder = nir_ffi::pectin_sample_inline_builder_create(entry);
+                    let mut builder = nir_ffi::create_builder(entry);
                     let input = store.input(&mut builder, ctx, info, self.physical);
                     flush::emit(&input.bind(ctx, slot, format), self.named)
                 };

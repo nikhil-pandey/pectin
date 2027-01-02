@@ -10,7 +10,7 @@ use super::{
     edges::{Control, abort},
     nodes::{pectin_sample_inline_cf_node_next, pectin_sample_inline_if_first_then_block},
 };
-use crate::nir_ffi::pectin_sample_inline_instr_next;
+use crate::nir_ffi::next_instruction;
 use crate::sampling_nir::{
     imageblock::{nir_pop_if, nir_push_if},
     instruction::{
@@ -183,7 +183,7 @@ impl<'a> Ctx<'a> {
             {
                 let mut current = begin.0.as_ptr();
                 while current != end.0.as_ptr() {
-                    current = pectin_sample_inline_instr_next(current);
+                    current = next_instruction(current);
                     if current.is_null() {
                         abort();
                     }

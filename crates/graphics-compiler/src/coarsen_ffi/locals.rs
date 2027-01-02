@@ -12,7 +12,7 @@ use super::{
     nodes::{pectin_sample_inline_cf_node_next, pectin_sample_inline_loop_first_block},
     ranges::pectin_sample_inline_after_phis,
 };
-use crate::nir_ffi::pectin_sample_inline_block_first_instr;
+use crate::nir_ffi::first_instruction;
 use crate::sampling_nir::{
     imageblock::{nir_local_variable_create, pectin_ib_load_var, pectin_ib_store_var},
     instruction::{self, pectin_sample_inline_builder_at},
@@ -264,7 +264,7 @@ impl<'a> Phis<'a> {
     pub(super) unsafe fn first(&self) -> Option<Def<'a>> {
         // SAFETY: Inspect only the current first instruction in this block.
         unsafe {
-            let instr = NonNull::new(pectin_sample_inline_block_first_instr(self.block))?;
+            let instr = NonNull::new(first_instruction(self.block))?;
             if instruction::tag(instr.as_ptr()) == 8 {
                 Instr(instr, PhantomData).definition()
             } else {

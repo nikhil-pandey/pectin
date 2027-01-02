@@ -99,16 +99,13 @@ _Static_assert(sizeof(int) == 4 && _Alignof(int) == 4 &&
 struct pectin_pipeline_jobs {
    pthread_mutex_t *mutex;
    pthread_cond_t *condition;
-   int32_t (*active)(void);
-   bool (*start)(pthread_t *, void *(*worker)(void *), void *arg, bool detached);
    void (*log)(const char *, ...);
 };
 _Static_assert(sizeof(pthread_t) == sizeof(uintptr_t) && _Alignof(pthread_t) == _Alignof(uintptr_t),
                "compiler worker identifier");
-_Static_assert(sizeof(struct pectin_pipeline_jobs) == 40 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
+_Static_assert(sizeof(struct pectin_pipeline_jobs) == 24 && _Alignof(struct pectin_pipeline_jobs) == 8 &&
                offsetof(struct pectin_pipeline_jobs, mutex) == 0 && offsetof(struct pectin_pipeline_jobs, condition) == 8 &&
-               offsetof(struct pectin_pipeline_jobs, active) == 16 && offsetof(struct pectin_pipeline_jobs, start) == 24 &&
-               offsetof(struct pectin_pipeline_jobs, log) == 32, "pectin_pipeline_jobs");
+               offsetof(struct pectin_pipeline_jobs, log) == 16, "pectin_pipeline_jobs");
 
 /* The pipeline lock lends the reference counts exclusively through unlock.
  * The registry pins its list and immutable keys. Lock the device only after
@@ -236,18 +233,16 @@ struct pectin_attribute_ops;
 struct pectin_fragment_ops;
 struct pectin_nir_pass;
 struct pectin_variant_ops {
-   void (*wait)(struct mfrp_pipeline *, pthread_t);
    const struct pectin_template_ops *templates;
    const struct pectin_fragment_ops *fragments;
    const struct pectin_attribute_ops *attributes;
    void (*open)(void *job, uint8_t kind, struct pectin_nir_pass *);
 };
-_Static_assert(sizeof(struct pectin_variant_ops) == 40 && _Alignof(struct pectin_variant_ops) == 8 &&
-               offsetof(struct pectin_variant_ops, wait) == 0 &&
-               offsetof(struct pectin_variant_ops, templates) == 8 &&
-               offsetof(struct pectin_variant_ops, fragments) == 16 &&
-               offsetof(struct pectin_variant_ops, attributes) == 24 &&
-               offsetof(struct pectin_variant_ops, open) == 32, "pectin_variant_ops");
+_Static_assert(sizeof(struct pectin_variant_ops) == 32 && _Alignof(struct pectin_variant_ops) == 8 &&
+               offsetof(struct pectin_variant_ops, templates) == 0 &&
+               offsetof(struct pectin_variant_ops, fragments) == 8 &&
+               offsetof(struct pectin_variant_ops, attributes) == 16 &&
+               offsetof(struct pectin_variant_ops, open) == 24, "pectin_variant_ops");
 
 /* All callbacks are synchronous on the drawing thread. Keep the pass and
  * its bindings live across compiler waits and splits. Stencil output uses

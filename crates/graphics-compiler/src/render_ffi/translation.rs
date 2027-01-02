@@ -13,7 +13,7 @@ use core::ffi::{c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr;
 use pectin_graphics_air::compiler::Varyings;
-use pectin_graphics_v3d::compiler::{AirCache, Builder, digest};
+use pectin_graphics_v3d::compiler::{AirCache, Builder, digest, monotonic_us};
 
 type Pipeline = *mut c_void;
 
@@ -50,20 +50,19 @@ pub(super) struct Ops {
     store_var: unsafe extern "C" fn(&mut Builder, *mut c_void, *mut c_void, u32),
     is_float: unsafe extern "C" fn(*const c_void) -> bool,
     writes_memory: unsafe extern "C" fn(*const c_void) -> bool,
-    pub(super) now: extern "C" fn() -> u64,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
 
 const _: () = {
     assert!(size_of::<Varyings>() == 4100 && align_of::<Varyings>() == 4);
     assert!(size_of::<Cursor>() == 16 && align_of::<Cursor>() == 8);
-    assert!(size_of::<Ops>() == 88 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 80 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, frontend) == 0 && offset_of!(Ops, entry) == 8);
     assert!(offset_of!(Ops, mark_position) == 16 && offset_of!(Ops, after_impl) == 24);
     assert!(offset_of!(Ops, builder_at) == 32 && offset_of!(Ops, imm_vec4) == 40);
     assert!(offset_of!(Ops, store_var) == 48 && offset_of!(Ops, is_float) == 56);
-    assert!(offset_of!(Ops, writes_memory) == 64 && offset_of!(Ops, now) == 72);
-    assert!(offset_of!(Ops, log) == 80);
+    assert!(offset_of!(Ops, writes_memory) == 64);
+    assert!(offset_of!(Ops, log) == 72);
 };
 
 impl Ops {
@@ -131,7 +130,7 @@ impl Source {
             start: 0,
             elapsed: 0,
         };
-        ctx.start = (ops.now)();
+        ctx.start = monotonic_us();
         // SAFETY: The translator exclusively owns the cache status until
         // publishing the stage pair under the pipeline lock.
         unsafe { (*self.pipeline.cast::<PipelineStorage>()).cacheable = false };
@@ -238,7 +237,7 @@ impl Context {
                 true
             }
             Step::StagesReady => {
-                self.elapsed = (ops.now)().wrapping_sub(self.start);
+                self.elapsed = monotonic_us().wrapping_sub(self.start);
                 // SAFETY: Read the initialized shader pointers only after
                 // restoration or the last frontend operation has completed.
                 unsafe { !(*p).prefix.vs.template.is_null() && !(*p).prefix.fs.template.is_null() }

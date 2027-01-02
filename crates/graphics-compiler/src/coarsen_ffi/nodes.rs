@@ -6,10 +6,7 @@ use super::{
     analysis::{Cursor, Mode},
     edges::{Control, Operand},
 };
-use crate::nir_ffi::{
-    pectin_sample_inline_block_first_instr, pectin_sample_inline_instr_next,
-    pectin_sample_inline_start_block,
-};
+use crate::nir_ffi::{first_instruction, next_instruction, start_block};
 use crate::sampling_nir::{instruction, lower::Inputs};
 use core::ffi::c_void;
 use core::marker::PhantomData;
@@ -102,7 +99,7 @@ pub(super) unsafe fn sites<'a>(
         let divergence = matches!((*cursor).mode, Mode::Divergence);
         let barriers = matches!((*cursor).mode, Mode::Barriers);
         let first = match parent {
-            None => pectin_sample_inline_start_block((*cursor).implementation),
+            None => start_block((*cursor).implementation),
             Some(parent) => {
                 let raw = parent.0.as_ptr();
                 match (*raw.cast::<Control>()).kind {
@@ -118,7 +115,7 @@ pub(super) unsafe fn sites<'a>(
         core::iter::from_fn(move || {
             loop {
                 if let Some(current) = NonNull::new(instruction) {
-                    instruction = pectin_sample_inline_instr_next(instruction);
+                    instruction = next_instruction(instruction);
                     let instr = Instr(current, PhantomData);
                     let mut fields = instr.fields();
                     fields.barriers = barriers;
@@ -129,8 +126,7 @@ pub(super) unsafe fn sites<'a>(
                 let ty = (*current.as_ptr()).kind as u8;
                 match ty {
                     0 if !divergence => {
-                        instruction =
-                            pectin_sample_inline_block_first_instr(current.as_ptr().cast());
+                        instruction = first_instruction(current.as_ptr().cast());
                     }
                     1 | 2 => {
                         let fields = Fields {

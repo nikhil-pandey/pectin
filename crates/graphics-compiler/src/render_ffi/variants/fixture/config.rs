@@ -10,7 +10,7 @@ use core::mem::MaybeUninit;
 use core::ptr;
 
 pub(crate) fn now_us() -> u64 {
-    (ops().templates.now)()
+    pectin_graphics_v3d::compiler::monotonic_us()
 }
 
 pub(crate) struct Configuration(Context<'static>);

@@ -620,7 +620,6 @@ pub struct VertexWork {
     prediction: Option<Inputs>,
     output: *mut Shader,
     log: Ptr,
-    now: extern "C" fn() -> u64,
     pub ok: bool,
     pub elapsed: u64,
 }
@@ -646,7 +645,7 @@ impl VertexWork {
     /// exclusive shader output through the synchronous compile. Publish
     /// results only after joining.
     pub unsafe fn run(&mut self) -> bool {
-        let start = (self.now)();
+        let start = crate::iokit::monotonic_us();
         // SAFETY: Both paths take the root and initialize the output even
         // on failure. Each worker owns its own copy of the prediction.
         self.ok = unsafe {
@@ -657,7 +656,7 @@ impl VertexWork {
             }
         };
         self.source = null_mut();
-        self.elapsed = (self.now)().wrapping_sub(start);
+        self.elapsed = crate::iokit::monotonic_us().wrapping_sub(start);
         self.ok
     }
 
@@ -690,12 +689,7 @@ impl VertexStages {
         }
     }
 
-    pub fn worker(
-        &self,
-        source: Ptr,
-        prediction: Option<Inputs>,
-        now: extern "C" fn() -> u64,
-    ) -> VertexWork {
+    pub fn worker(&self, source: Ptr, prediction: Option<Inputs>) -> VertexWork {
         VertexWork {
             dev: self.dev,
             source,
@@ -706,7 +700,6 @@ impl VertexStages {
                 self.coordinate
             },
             log: self.log,
-            now,
             ok: false,
             elapsed: 0,
         }

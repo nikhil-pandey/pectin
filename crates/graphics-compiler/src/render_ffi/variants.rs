@@ -293,7 +293,6 @@ const _: () = {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    wait: unsafe extern "C" fn(Pipeline, Runner),
     pub(super) templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
@@ -301,12 +300,11 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 40 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, wait) == 0);
-    assert!(offset_of!(Ops, templates) == 8);
-    assert!(offset_of!(Ops, fragments) == 16);
-    assert!(offset_of!(Ops, attributes) == 24);
-    assert!(offset_of!(Ops, open) == 32);
+    assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, templates) == 0);
+    assert!(offset_of!(Ops, fragments) == 8);
+    assert!(offset_of!(Ops, attributes) == 16);
+    assert!(offset_of!(Ops, open) == 24);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -431,18 +429,19 @@ impl Context<'_> {
                         );
                     }
                 }
-                BeginWait => wait_start = (ops.templates.now)(),
+                BeginWait => wait_start = pectin_graphics_v3d::compiler::monotonic_us(),
                 Wait => {
                     // SAFETY: A compiling entry cannot be detached while the
                     // wait drops the lock. Read its state only after reacquiring.
                     unsafe {
                         let node = entry.cast::<VariantStorage>();
-                        (ops.wait)(self.pipeline, (*node).runner);
+                        PipelineStorage::wait(self.pipeline, (*node).runner);
                         return (*node).state == Variant::Done as u32;
                     }
                 }
                 EndWait => {
-                    let ms = (ops.templates.now)().wrapping_sub(wait_start) / 1000;
+                    let ms = pectin_graphics_v3d::compiler::monotonic_us().wrapping_sub(wait_start)
+                        / 1000;
                     // SAFETY: The pipeline retains its name. The native logger
                     // consumes a terminated string and an unsigned long long.
                     unsafe {
@@ -751,7 +750,7 @@ impl Context<'_> {
                 // translation state observed under the reacquired mutex.
                 unsafe {
                     let p = self.pipeline.cast::<PipelineStorage>();
-                    (ops.wait)(self.pipeline, (*p).runner);
+                    PipelineStorage::wait(self.pipeline, (*p).runner);
                     PipelineStorage::translation(p)
                 }
             }

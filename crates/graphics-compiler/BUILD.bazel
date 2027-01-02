@@ -73,6 +73,7 @@ COMPILER_SRCS = [
     "src/render_ffi.rs",
     "src/render_ffi/lifetime.rs",
     "src/render_ffi/pipeline.rs",
+    "src/render_ffi/thread.rs",
     "src/render_ffi/translation.rs",
     "src/render_ffi/translation/stages.rs",
     "src/render_ffi/translation/storage.rs",

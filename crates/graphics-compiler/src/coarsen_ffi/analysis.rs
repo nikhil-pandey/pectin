@@ -28,7 +28,7 @@ pub(super) enum Mode {
 }
 
 // Scans use the implementation and mode. Transformations also lend the
-// shader and zeroed native cursor storage for the duration of each edit.
+// shader and scratch builders for the duration of each edit.
 pub(super) struct Cursor {
     shader: Context,
     pub(super) implementation: Context,

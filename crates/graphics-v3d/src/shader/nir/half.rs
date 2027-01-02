@@ -2,7 +2,7 @@
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_defines.h}.
 //! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
-use super::{Definition, Nir, NirMetadata, NirPass, Raw};
+use super::{Definition, Nir, NirMetadata, NirPass, Raw, traversal::Instruction};
 use core::ffi::{CStr, c_char};
 use core::marker::PhantomData;
 use core::mem::{MaybeUninit, offset_of};
@@ -12,13 +12,6 @@ use core::slice;
 const ALU: u8 = 0;
 const LOAD_CONST: u8 = 5;
 const OPCODES: usize = 452;
-
-#[repr(C)]
-struct Instruction {
-    _links: [MaybeUninit<u64>; 3],
-    tag: u8,
-    _flags: [MaybeUninit<u8>; 7],
-}
 
 #[repr(C)]
 struct Operation {
@@ -63,8 +56,6 @@ struct HalfOps {
 }
 
 const _: () = {
-    assert!(size_of::<Instruction>() == 32 && align_of::<Instruction>() == 8);
-    assert!(offset_of!(Instruction, tag) == 24);
     assert!(size_of::<Operation>() == 64 && align_of::<Operation>() == 8);
     assert!(offset_of!(Operation, def) == 32 && offset_of!(Operation, opcode) == 56);
     assert!(size_of::<Source>() == 48 && align_of::<Source>() == 8);
@@ -306,8 +297,8 @@ unsafe extern "C" fn width(instruction: *const Instruction, _data: Raw) -> u32 {
 /// Keep this shader valid and exclusive through all three passes.
 pub(super) unsafe fn lower(shader: Raw) {
     let exact = NirPass::Instructions(NirMetadata::All);
-    // SAFETY: Mesa owns each complete traversal and visits the bit-size
-    // callback synchronously between the two exactness passes.
+    // SAFETY: The two Rust traversals surround Mesa's synchronous
+    // bit-size lowering, which calls width only on live instructions.
     unsafe {
         exact.run(shader, |_, instruction| mark_exact(instruction, false));
         pectin_shader_widen(shader, width);

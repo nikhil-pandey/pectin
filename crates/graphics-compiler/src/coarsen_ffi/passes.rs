@@ -314,7 +314,7 @@ unsafe fn lower_stores(
         |store, slot, format| {
             // SAFETY: The store is still linked in this implementation.
             // A fresh builder is positioned just before the store.
-            let mut builder = unsafe { nir_ffi::pectin_sample_inline_builder_create(entry) };
+            let mut builder = unsafe { nir_ffi::create_builder(entry) };
             // SAFETY: No operands survive the synchronous replacement.
             let input = unsafe { store.input(&mut builder, ctx, info, physical) };
             if !input.bind(ctx, slot, format).lower() {

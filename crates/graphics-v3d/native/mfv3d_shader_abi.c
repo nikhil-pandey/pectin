@@ -463,27 +463,45 @@ PASS(elements, nir_lower_io_array_vars_to_elements_no_indirects, false)
 PASS(remove_dead, nir_remove_dead_variables, nir_var_shader_out, NULL)
 PASS(lower_io, nir_lower_io, nir_var_shader_in | nir_var_shader_out, type_size_vec4, 0)
 PASS(scalar, nir_lower_alu_to_scalar, NULL, NULL)
-/* Mesa 26.3.2 nir.h and nir_builder.h supply the pass macros, including
- * debug validation and safe traversal of editable control-flow lists. */
+/* Mesa 26.3.2 nir.h and nir_builder.h. Rust walks the lists and
+ * preserves NIR_PASS ordering. Bind the inline helpers and the validators
+ * selected by the same NDEBUG setting as the other Mesa passes. */
 _Static_assert(sizeof(nir_metadata) == 4 && nir_metadata_none == 0 &&
                nir_metadata_control_flow == 0x83 && (uint32_t)nir_metadata_all == ~8u,
                "Rust NIR pass metadata");
+_Static_assert(sizeof(nir_function) == 104 && _Alignof(nir_function) == 8 && offsetof(nir_function, impl) == 48 &&
+               nir_instr_type_intrinsic == 4, "NIR traversal");
+_Static_assert(sizeof(nir_shader) == 584 && offsetof(nir_shader, nir_pass_depth) == 572 &&
+               sizeof(((nir_shader *)0)->nir_pass_depth) == 4 && offsetof(nir_shader, nir_pass_recursed) == 576 &&
+               sizeof(((nir_shader *)0)->nir_pass_recursed) == 1, "NIR print state");
+_Static_assert(NIR_DEBUG_CLONE == 1 && NIR_DEBUG_SERIALIZE == 2 && NIR_DEBUG_EXTENDED_VALIDATION == 8 &&
+               NIR_DEBUG_INVALIDATE_METADATA == (1u << 23), "NIR pass debug flags");
 
-bool
-pectin_shader_instructions(nir_shader *s, nir_instr_pass_cb visit, nir_metadata preserved, void *data)
-{
-   bool progress = false;
-   NIR_PASS(progress, s, nir_shader_instructions_pass, visit, preserved, data);
-   return progress;
-}
+#define PASS_INLINE(name) __typeof__(&name) const pectin_pass_##name = name
+PASS_INLINE(nir_foreach_function_with_impl_first);
+PASS_INLINE(nir_foreach_function_with_impl_next);
+PASS_INLINE(nir_start_block);
+PASS_INLINE(nir_block_first_instr);
+PASS_INLINE(nir_instr_next);
+PASS_INLINE(nir_builder_create);
+PASS_INLINE(should_skip_nir);
+PASS_INLINE(should_print_nir);
+PASS_INLINE(simple_mtx_lock);
+PASS_INLINE(simple_mtx_unlock);
+PASS_INLINE(nir_metadata_set_validation_flag);
+PASS_INLINE(nir_metadata_check_validation_flag);
+PASS_INLINE(nir_metadata_require_most);
+PASS_INLINE(nir_validate_shader);
+PASS_INLINE(nir_validate_progress_setup);
+PASS_INLINE(nir_validate_progress_finish);
+#undef PASS_INLINE
 
-bool
-pectin_shader_intrinsics(nir_shader *s, nir_intrinsic_pass_cb visit, void *data)
-{
-   bool progress = false;
-   NIR_PASS(progress, s, nir_shader_intrinsics_pass, visit, nir_metadata_control_flow, data);
-   return progress;
-}
+#ifndef NDEBUG
+const uint32_t *const pectin_pass_debug = &nir_debug;
+#else
+const uint32_t *const pectin_pass_debug = NULL;
+#endif
+simple_mtx_t *const pectin_pass_mutex = &nir_print_lock;
 
 void
 pectin_shader_widen(nir_shader *s, nir_lower_bit_size_callback width)

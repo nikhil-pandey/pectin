@@ -46,6 +46,7 @@ pub mod compiler {
     #[cfg(all(feature = "compiler-test", feature = "hosted"))]
     pub use crate::iokit::compiler::mip;
     pub use crate::iokit::compiler::{RenderQueue, iokit_operations};
+    pub use crate::iokit::monotonic_us;
     #[cfg(native_shared_jobs)]
     pub use crate::iokit::shared;
     pub use crate::job::draw::VertexBuffer;
@@ -72,7 +73,7 @@ pub mod compiler {
     #[cfg(any(feature = "compiler-test", feature = "diagnostic"))]
     pub use crate::shader::serialization::serialize_nir;
     pub use crate::shader::serialization::{Blob, deserialize as deserialize_nir, shader_options};
-    pub use crate::shader::{Inputs as Prediction, NirAlu, NirMetadata, NirPass};
+    pub use crate::shader::{Inputs as Prediction, NirAlu, NirMetadata, NirPass, traversal};
 }
 #[cfg(not(test))]
 pub mod compositor;

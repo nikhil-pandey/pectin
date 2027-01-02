@@ -1,4 +1,4 @@
-//! Attribute passes borrow the same native NIR cursor through the last
+//! Attribute passes borrow each function's builder through the last
 //! store. No shader definitions survive the pass.
 
 #[cfg(native_attribute_test)]

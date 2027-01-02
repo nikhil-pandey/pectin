@@ -39,7 +39,7 @@ impl CompileJob {
         unsafe {
             (*job).fs = shader;
             for implementation in nir_ffi::functions(shader) {
-                let mut builder = nir_ffi::pectin_sample_inline_builder_create(implementation);
+                let mut builder = nir_ffi::create_builder(implementation);
                 let b = Alu::borrow(&mut builder);
                 for instr in nir_ffi::instructions(implementation) {
                     if instruction::tag(instr) != instruction::INTRINSIC {
@@ -74,7 +74,7 @@ impl Ops {
         count: u32,
         config: bool,
     ) -> bool {
-        // SAFETY: Mesa visits intrinsics on this private clone in order.
+        // SAFETY: The pass visits linked intrinsics on this private clone in order.
         // Keep the load linked through the last replacement lane.
         unsafe {
             nir_ffi::Pass::intrinsics(shader).run(|b, instr| {

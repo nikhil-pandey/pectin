@@ -20,7 +20,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <stdarg.h>
-#include <sys/sysctl.h>
 #include <time.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -362,12 +361,6 @@ SAMPLE_INLINE(intrinsic_src_type);
 SAMPLE_INLINE(alu_type_get_base_type);
 SAMPLE_INLINE(imm_ivec2);
 SAMPLE_INLINE(imm_ivec3);
-SAMPLE_INLINE(foreach_function_with_impl_first);
-SAMPLE_INLINE(foreach_function_with_impl_next);
-SAMPLE_INLINE(start_block);
-SAMPLE_INLINE(block_first_instr);
-SAMPLE_INLINE(instr_next);
-SAMPLE_INLINE(builder_create);
 SAMPLE_INLINE(build_imm);
 SAMPLE_INLINE(imm_floatN_t);
 SAMPLE_INLINE(imm_intN_t);
@@ -518,8 +511,6 @@ _Static_assert(sizeof(struct lower_ctx) == 144 && _Alignof(struct lower_ctx) == 
 _Static_assert(MFCS_PARAM_UBO == 31, "texture parameter UBO");
 _Static_assert(GLSL_SAMPLER_DIM_RECT == 4 && GLSL_SAMPLER_DIM_SUBPASS == 9 && MESA_SHADER_COMPUTE == 5 &&
                nir_instr_type_tex == 3 && nir_instr_type_intrinsic == 4, "texture instruction tags");
-_Static_assert(sizeof(nir_function) == 104 && _Alignof(nir_function) == 8 && offsetof(nir_function, impl) == 48,
-               "shader function implementation");
 _Static_assert(sizeof(nir_src) == 32 && _Alignof(nir_src) == 8 && offsetof(nir_src, ssa) == 24, "intrinsic source");
 _Static_assert(sizeof(nir_intrinsic_instr) == 112 && _Alignof(nir_intrinsic_instr) == 8 &&
                offsetof(nir_intrinsic_instr, instr) == 0 && offsetof(nir_intrinsic_instr, def) == 32 &&
@@ -1003,14 +994,6 @@ PIPELINE_FIELD(share_next, PIPELINE_COND + 5568);
 
 static const struct pectin_lifetime_ops rp_lifetime_ops;
 
-static uint64_t
-rp_now_us(void)
-{
-   struct timespec ts;
-   clock_gettime(CLOCK_MONOTONIC, &ts);
-   return (uint64_t)ts.tv_sec * 1000000u + (uint64_t)ts.tv_nsec / 1000u;
-}
-
 static const struct pectin_variant_ops rp_variant_ops;
 
 _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linked_function) &&
@@ -1090,29 +1073,13 @@ rp_fragment_step(nir_shader *s, uint8_t step)
    return progress;
 }
 
-/* 8 MiB: the compiler recurses over the shader's control flow (as
- * v3d_compile's own strategy threads) */
-static bool
-rp_thread_start(pthread_t *t, void *(*fn)(void *), void *arg, bool detached)
-{
-   pthread_attr_t attr;
-   if (pthread_attr_init(&attr) != 0)
-      return false;
-   pthread_attr_setstacksize(&attr, 8u << 20);
-   /* background compiles of predicted variants use idle CPU only: a draw
-    * that needs another variant compiles it on its own thread, at its own
-    * QoS, ahead of them */
-   if (detached)
-      pthread_attr_set_qos_class_np(&attr, QOS_CLASS_UTILITY, 0);
-   else
-      /* Inherit the compile thread’s QoS so helpers cannot outrank WindowServer. */
-      pthread_attr_set_qos_class_np(&attr, qos_class_self(), 0);
-   if (detached)
-      pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
-   const bool ok = pthread_create(t, &attr, fn, arg) == 0;
-   pthread_attr_destroy(&attr);
-   return ok;
-}
+/* The SDK defines the pthread attribute storage and QoS class values. */
+_Static_assert(sizeof(pthread_attr_t) <= 64 && _Alignof(pthread_attr_t) <= 8 &&
+               sizeof(qos_class_t) == 4 && sizeof(pthread_override_t) == 8, "compiler thread attributes");
+const qos_class_t pectin_compile_utility = QOS_CLASS_UTILITY;
+const qos_class_t pectin_compile_unspecified = QOS_CLASS_UNSPECIFIED;
+const qos_class_t pectin_compile_interactive = QOS_CLASS_USER_INTERACTIVE;
+const int pectin_compile_detached = PTHREAD_CREATE_DETACHED;
 
 /* Metal BGR10_XR uses B:G:R in bits 0:10:20 and has no alpha.
  * Use a single uint tile word. The AIR template stays format-independent
@@ -1198,32 +1165,10 @@ rp_open_pass(void *context, uint8_t kind, struct pectin_nir_pass *pass)
    }
 }
 
-/* Waits until something about p changes. The runner may be a compile thread, which gives way to all other work,
- * so it gets the caller's priority for that long. A thread without a QoS class has a fixed one that no class
- * reaches: WindowServer's drawing threads. */
-static void
-rp_wait_locked(struct mfrp_pipeline *p, pthread_t runner)
-{
-   const qos_class_t own = qos_class_self();
-   pthread_override_t raised = pthread_override_qos_class_start_np(
-      runner, own == QOS_CLASS_UNSPECIFIED ? QOS_CLASS_USER_INTERACTIVE : own, 0);
-   pthread_cond_wait(&p->cond, &p->lock);
-   if (raised)
-      pthread_override_qos_class_end_np(raised);
-}
-
 /* ---- background compiles ---------------------------------------------------- */
 
 static pthread_mutex_t g_rpq_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_rpq_cond = PTHREAD_COND_INITIALIZER;
-static int
-rp_active_cpus(void)
-{
-   int ncpu = 0;
-   size_t len = sizeof(ncpu);
-   return sysctlbyname("hw.activecpu", &ncpu, &len, NULL, 0) == 0 ? ncpu : 0;
-}
-
 struct pectin_template_ops {
    pthread_mutex_t *frontend;
    __typeof__(&nir_shader_get_entrypoint) entry;
@@ -1234,10 +1179,9 @@ struct pectin_template_ops {
    __typeof__(&nir_store_var) store_var;
    __typeof__(&rp_is_float) is_float;
    __typeof__(&rp_writes_memory) writes_memory;
-   uint64_t (*now)(void);
    void (*log)(const char *, ...);
 };
-_Static_assert(sizeof(struct pectin_template_ops) == 88 && _Alignof(struct pectin_template_ops) == 8 &&
+_Static_assert(sizeof(struct pectin_template_ops) == 80 && _Alignof(struct pectin_template_ops) == 8 &&
                offsetof(struct pectin_template_ops, frontend) == 0 && offsetof(struct pectin_template_ops, entry) == 8 &&
                offsetof(struct pectin_template_ops, mark_position) == 16 &&
                offsetof(struct pectin_template_ops, after_impl) == 24 &&
@@ -1246,14 +1190,14 @@ _Static_assert(sizeof(struct pectin_template_ops) == 88 && _Alignof(struct pecti
                offsetof(struct pectin_template_ops, store_var) == 48 &&
                offsetof(struct pectin_template_ops, is_float) == 56 &&
                offsetof(struct pectin_template_ops, writes_memory) == 64 &&
-               offsetof(struct pectin_template_ops, now) == 72 && offsetof(struct pectin_template_ops, log) == 80,
+               offsetof(struct pectin_template_ops, log) == 72,
                "template operations");
 
 static const struct pectin_template_ops rp_template_ops = {
    .frontend = &g_front_lock, .entry = nir_shader_get_entrypoint, .mark_position = rp_mark_position,
    .after_impl = nir_after_impl, .builder_at = nir_builder_at, .imm_vec4 = nir_imm_vec4,
    .store_var = nir_store_var, .is_float = rp_is_float, .writes_memory = rp_writes_memory,
-   .now = rp_now_us, .log = logf_,
+   .log = logf_,
 };
 
 const struct pectin_creation_ops pectin_render_creation = {
@@ -1264,7 +1208,6 @@ _Static_assert(sizeof(((struct mfrp_pipeline *)0)->xlate_err) == 256, "pipeline 
 
 static const struct pectin_pipeline_jobs rp_pipeline_jobs = {
    .mutex = &g_rpq_lock, .condition = &g_rpq_cond,
-   .active = rp_active_cpus, .start = rp_thread_start,
    .log = logf_,
 };
 
@@ -1281,7 +1224,7 @@ _Static_assert(TASK_VM_INFO == 22 && TASK_VM_INFO_COUNT == 93 && sizeof(task_vm_
 #endif
 
 static const struct pectin_variant_ops rp_variant_ops = {
-   .wait = rp_wait_locked, .templates = &rp_template_ops,
+   .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 

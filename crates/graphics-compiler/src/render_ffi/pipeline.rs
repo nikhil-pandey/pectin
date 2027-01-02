@@ -218,6 +218,22 @@ impl PipelineStorage {
     }
 
     /// # Safety
+    /// Hold the pipeline mutex with a live runner and no outstanding
+    /// borrows into the locked fields. Re-read their state after wakeup.
+    pub(super) unsafe fn wait(pipeline: *mut c_void, runner: Runner) {
+        let p = pipeline.cast::<Self>();
+        // SAFETY: The retained pipeline pins both synchronization objects
+        // throughout the temporary unlock inside pthread_cond_wait.
+        unsafe {
+            super::thread::wait(
+                runner,
+                (&raw mut (*p).cond).cast(),
+                (&raw mut (*p).lock).cast(),
+            )
+        };
+    }
+
+    /// # Safety
     /// Hold the pipeline mutex over the update and this broadcast.
     pub(super) unsafe fn notify(pipeline: *mut c_void) {
         let p = pipeline.cast::<Self>();

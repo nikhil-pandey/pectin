@@ -4,8 +4,8 @@
 
 use super::{
     Descriptor, deferred_names,
-    pipeline::{PipelineStorage, Runner, VariantStorage, pthread_self},
-    release_key, share_deferred, share_key, translation, variants,
+    pipeline::{PipelineStorage, VariantStorage, pthread_self},
+    release_key, share_deferred, share_key, thread, translation, variants,
 };
 use crate::compiler_ffi::{calloc, free, startup};
 use crate::pass_ffi::pending::Pending;
@@ -58,14 +58,10 @@ pub(crate) fn set_thread_limit(limit: u32) {
     THREAD_LIMIT.store(limit, Ordering::Relaxed);
 }
 
-type Thread = unsafe extern "C" fn(*mut c_void) -> *mut c_void;
-
 #[repr(C)]
 pub(super) struct Jobs {
     mutex: *mut c_void,
     condition: *mut c_void,
-    active: unsafe extern "C" fn() -> i32,
-    pub(super) start: unsafe extern "C" fn(*mut Runner, Thread, *mut c_void, bool) -> bool,
     pub(super) log: unsafe extern "C" fn(*const c_char, ...),
 }
 
@@ -83,10 +79,9 @@ pub(super) struct Creation {
 }
 
 const _: () = {
-    assert!(size_of::<Jobs>() == 40 && align_of::<Jobs>() == 8);
+    assert!(size_of::<Jobs>() == 24 && align_of::<Jobs>() == 8);
     assert!(offset_of!(Jobs, mutex) == 0 && offset_of!(Jobs, condition) == 8);
-    assert!(offset_of!(Jobs, active) == 16 && offset_of!(Jobs, start) == 24);
-    assert!(offset_of!(Jobs, log) == 32);
+    assert!(offset_of!(Jobs, log) == 16);
     assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, registry_lock) == 8);
     assert!(offset_of!(Ops, registry) == 16);
@@ -319,16 +314,6 @@ impl Jobs {
     }
 
     /// # Safety
-    /// The worker must accept the argument and retain any required
-    /// storage until its last access on the detached utility thread.
-    unsafe fn detach(&self, worker: Thread, argument: *mut c_void) -> bool {
-        let mut thread = MaybeUninit::uninit();
-        // SAFETY: The native pthread setup writes the thread ID only
-        // on success. A detached thread needs no later join.
-        unsafe { (self.start)(thread.as_mut_ptr(), worker, argument, true) }
-    }
-
-    /// # Safety
     /// Transfer a fresh retained node. The queue mutex protects both
     /// counts and the list while assigning a worker and signalling it.
     unsafe fn publish(&self, job: *mut Job) -> bool {
@@ -340,15 +325,12 @@ impl Jobs {
                     // Only a queue with no idle worker needs a fresh limit.
                     let setting = super::integer_setting(c"MFRP_COMPILE_THREADS").unwrap_or(0);
                     let configured = THREAD_LIMIT.load(Ordering::Relaxed);
-                    schedule::thread_limit(setting, configured, || {
-                        // SAFETY: The native CPU query borrows no queue state.
-                        unsafe { (self.active)() }
-                    })
+                    schedule::thread_limit(setting, configured, thread::active_cpus)
                 },
                 || {
                     // SAFETY: The new worker uses only static state and must
                     // acquire the queue mutex before popping its first job.
-                    unsafe { self.detach(variants::worker, ptr::null_mut()) }
+                    unsafe { thread::spawn(variants::worker, ptr::null_mut(), true).is_some() }
                 },
             )
         };
@@ -360,9 +342,12 @@ impl Jobs {
 #[cfg(native_config_test)]
 /// # Safety
 /// Retain the configuration fixture's data until its worker signals exit.
-pub(crate) unsafe fn detach(worker: Thread, data: *mut c_void) -> bool {
+pub(crate) unsafe fn detach(
+    worker: unsafe extern "C" fn(*mut c_void) -> *mut c_void,
+    data: *mut c_void,
+) -> bool {
     // SAFETY: The fixture uses the same utility thread setup as production.
-    unsafe { creation().lifetime.jobs.detach(worker, data) }
+    unsafe { thread::spawn(worker, data, true).is_some() }
 }
 
 impl Creation {

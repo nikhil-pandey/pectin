@@ -10,7 +10,7 @@ use crate::coarsen_ffi::{
     nodes::nir_instr_move,
     ranges::{pectin_sample_inline_after_instr, pectin_sample_inline_before_cf_node},
 };
-use crate::nir_ffi::{pectin_sample_inline_block_first_instr, pectin_sample_inline_instr_next};
+use crate::nir_ffi::{first_instruction, next_instruction};
 use crate::sampling_nir::{
     Alu,
     instruction::{
@@ -104,9 +104,9 @@ pub(super) unsafe fn promote(flush: Instr<'_>, guard: Option<Flow<'_>>, before: 
             assert_eq!((*block).parent, node);
             assert_eq!((*node).kind, 1);
             let cursor = pectin_sample_inline_before_cf_node(node.cast());
-            let mut current = pectin_sample_inline_block_first_instr(block.cast());
+            let mut current = first_instruction(block.cast());
             while !current.is_null() {
-                let next = pectin_sample_inline_instr_next(current);
+                let next = next_instruction(current);
                 nir_instr_move(cursor, current);
                 current = next;
             }

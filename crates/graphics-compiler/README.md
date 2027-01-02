@@ -1,7 +1,7 @@
 # Metal compiler
 
 The Rust compiler plans dispatches, prepares render passes and manages texture reuse. Its
-[native adapter](native/compiler_abi.c) owns the compiler locks, Mesa objects, thread attributes and
+[native adapter](native/compiler_abi.c) owns the compiler locks, Mesa objects, SDK constants and
 diagnostic sinks. These operations share one translation unit and device. The production build links the
 adapter from `libair2nir.a`. Tests that inspect private state include the adapter directly. They used to
 include another copy in `graphics/compiler/mfcs.c` at `0666e381`. The independent shader references,
@@ -266,8 +266,10 @@ reference under the pipeline lock and releases that lock before publication to t
 
 The [compile queue](src/schedule_ffi.rs) holds the list, thread count and idle count under one pthread mutex.
 Rust signals the condition while holding the mutex, including after a failed worker start. A worker releases
-the mutex before freeing its job or locking a pipeline. The native thread setup still selects the 8 MiB
-stack and utility priority for detached work. Each worker owns one checked compile frame across jobs.
+the mutex before freeing its job or locking a pipeline. The [thread setup](src/render_ffi/thread.rs) gives
+each compiler thread an 8 MiB stack for recursive shader processing. Detached workers run at utility
+priority. Joinable helpers inherit the compiling thread's QoS. The SDK supplies the QoS classes and
+detached state. Each worker owns one checked compile frame across jobs.
 
 Cancellation detaches the queue before inspecting the jobs. A draw may already have taken over compilation.
 Each detached job still drops its reference. The last creator unlinks the pipeline before dropping its own
@@ -320,8 +322,9 @@ A draw checks for an already compiled fragment specialization before requesting 
 prediction can claim queued work under the pipeline lock. The owner releases the lock before compiling and
 keeps the private shader and program slots alive until both the coordinate and vertex workers have joined, including when
 fragment compilation fails. Rust publishes translation and variant results under the pipeline lock. Publication
-wakes waiters only after the result and any diagnostic are ready. Native waits temporarily raise the compiling
-thread's priority and restore it after waking.
+wakes waiters only after the result and any diagnostic are ready. While waiting on the pipeline condition,
+Rust requests the caller's QoS for the compiling thread and ends a successful override on wakeup. A caller
+without a QoS class requests user-interactive priority, preserving WindowServer's fixed-priority path.
 
 [Vertex shader reuse](src/render_ffi/variants/lender.rs) searches that same list twice. When V3D predicts
 fragment inputs, it lends the slots to a synchronous Rust closure before compiling. A matching vertex program
@@ -335,12 +338,12 @@ Rust reports the selected mode and instruction counts after the workers join. A 
 that matches the actual inputs uses its worker's elapsed time. Other nonlayered variants report the time
 spent borrowing or compiling the final vertex program on the calling thread.
 
-The [Rust shader pass](src/nir_ffi.rs) and [V3D](../graphics-v3d/src/shader/nir.rs)
-share Mesa's instruction and intrinsic visitor interfaces. Each function gets its own builder.
-Mesa saves the next block before entering the current block and the next instruction before each edit.
-The [native adapter](../graphics-v3d/native/mfv3d_shader_abi.c) invokes Mesa's `NIR_PASS` macro once per pass.
-This keeps per-function metadata and progress reporting inside the original validation, debug printing,
-clone and serialization hooks, including passes that make no changes.
+The [Rust shader pass](src/nir_ffi.rs) and V3D share one [instruction walk](../graphics-v3d/src/shader/nir/traversal.rs).
+Each function gets its own builder. Rust saves the next block before entering the current block and the next instruction
+before each edit. Rust reports progress and preserved metadata per function. Each pass retains Mesa's validation,
+debug printing, clone and serialization hooks, including passes that make no changes.
+The [native adapter](../graphics-v3d/native/mfv3d_shader_abi.c) exposes Mesa's inline functions and checks the
+instruction tags, debug masks and print state.
 
 [Fragment specialization](src/render_ffi/variants/fragment.rs) revisits constant buffer loads after each
 folding round. Partial replacements preserve the access flags, range and scalar alignment of unknown lanes.

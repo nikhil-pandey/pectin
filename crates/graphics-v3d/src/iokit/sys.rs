@@ -319,8 +319,8 @@ pub(super) fn monotonic() -> Timespec {
     time
 }
 
-/// Read CLOCK_MONOTONIC in microseconds for compositor timings. Truncate
-/// each timestamp before subtraction, as in the original compositor.
+/// Read CLOCK_MONOTONIC for compiler and compositor timings. Truncate
+/// each timestamp to microseconds before subtraction.
 #[cfg(not(test))]
 pub fn monotonic_us() -> u64 {
     let time = monotonic();

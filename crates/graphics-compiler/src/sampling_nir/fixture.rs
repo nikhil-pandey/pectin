@@ -11,9 +11,7 @@ use crate::nir_ffi::ShaderPrefix;
 #[cfg(native_texture_test)]
 use crate::nir_ffi::nir_progress;
 #[cfg(any(native_coarsen_test, native_texture_test))]
-use crate::nir_ffi::{
-    pectin_sample_inline_builder_create, pectin_sample_inline_shader_get_entrypoint,
-};
+use crate::nir_ffi::{create_builder, pectin_sample_inline_shader_get_entrypoint};
 use core::cell::UnsafeCell;
 use core::ffi::CStr;
 #[cfg(any(native_texture_test, native_variant_test))]
@@ -202,7 +200,7 @@ impl Fixture {
             let shader = crate::nir_ffi::nir_shader_clone(core::ptr::null_mut(), self.shader(None));
             let entry = pectin_sample_inline_shader_get_entrypoint(shader);
             Self {
-                builder: UnsafeCell::new(pectin_sample_inline_builder_create(entry)),
+                builder: UnsafeCell::new(create_builder(entry)),
             }
         }
     }
@@ -219,7 +217,7 @@ impl Fixture {
         // stays in place through every callback and metadata update.
         unsafe {
             for implementation in crate::nir_ffi::functions(self.shader(None)) {
-                let mut builder = pectin_sample_inline_builder_create(implementation);
+                let mut builder = create_builder(implementation);
                 let alu = Alu {
                     nir: (&raw mut builder).cast(),
                     shader: core::marker::PhantomData,

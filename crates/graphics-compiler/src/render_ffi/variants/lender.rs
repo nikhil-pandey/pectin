@@ -7,7 +7,7 @@ use super::{
     instructions, snprintf,
 };
 use crate::compiler_ffi::startup;
-use crate::render_ffi::lifetime::Jobs;
+use crate::render_ffi::thread;
 use crate::schedule::{VertexStep, compile};
 use core::cell::Cell;
 use core::mem::MaybeUninit;
@@ -15,12 +15,6 @@ use core::ptr;
 use pectin_graphics_v3d::compiler::{
     self as v3d, Fragment, LenderInputs, Prediction, VertexOutput, VertexStages, VertexWork,
 };
-
-// SAFETY: The SDK's pthread_t is shared with the pipeline's runner identity.
-// A private non-detached helper can be joined exactly once.
-unsafe extern "C" {
-    fn pthread_join(thread: Runner, result: *mut Scratch) -> core::ffi::c_int;
-}
 
 #[derive(Default)]
 struct Timings {
@@ -59,18 +53,14 @@ impl Worker {
     /// Lend a fresh, stationary task slot. Retain its output, device and
     /// stream until finish returns. On launch failure run it here or release
     /// the unpublished clone before reusing the slot.
-    unsafe fn launch(&mut self, jobs: &Jobs, work: VertexWork) -> bool {
-        let mut id = MaybeUninit::uninit();
-        // SAFETY: Only successful pthread creation publishes the initialized
-        // task to a helper and writes a joinable thread ID.
+    unsafe fn launch(&mut self, work: VertexWork) -> bool {
+        // SAFETY: A successful launch publishes the initialized task to
+        // one helper. A failed launch leaves the entire task with us.
         unsafe {
             self.slot.write(work);
-            if !(jobs.start)(id.as_mut_ptr(), compile_vertex, self.slot.cast(), false) {
-                return false;
-            }
-            self.thread = Some(id.assume_init());
+            self.thread = thread::spawn(compile_vertex, self.slot.cast(), false);
         }
-        true
+        self.thread.is_some()
     }
 
     /// # Safety
@@ -81,7 +71,7 @@ impl Worker {
         // access to the task result and initialized output slot.
         unsafe {
             if let Some(thread) = self.thread.take() {
-                pthread_join(thread, ptr::null_mut());
+                thread::join(thread);
             } else {
                 (*self.slot).run();
             }
@@ -120,9 +110,9 @@ impl Context<'_> {
 
     // The calling frame owns all shader and thread storage through both joins.
     // Only the Borrow step can consume a completed lender after the search.
-    pub(super) fn compile(&self, ops: &super::Ops, job: Scratch, entry: Entry) {
+    pub(super) fn compile(&self, ops: &Ops, job: Scratch, entry: Entry) {
         crate::render_ffi::lifetime::count_compile();
-        let now = ops.templates.now;
+        let now = v3d::monotonic_us;
         let mut time = Timings {
             start: now(),
             ..Timings::default()
@@ -218,7 +208,7 @@ impl Context<'_> {
                         CompileLayerVertex => return vertex.layered(layer),
                         StartCoordinate => {
                             let clone = nir_ffi::nir_shader_clone(ptr::null_mut(), (*frame).vs);
-                            return coordinate.launch(jobs, vertex.worker(clone, None, now));
+                            return coordinate.launch(vertex.worker(clone, None));
                         }
                         RunCoordinate | JoinCoordinate => {
                             return coordinate.finish(&mut time.coordinate);
@@ -258,10 +248,8 @@ impl Context<'_> {
                                                     ptr::null_mut(),
                                                     (*frame).vs,
                                                 );
-                                                predicted.launch(
-                                                    jobs,
-                                                    vertex.worker(clone, Some(*inputs), now),
-                                                )
+                                                predicted
+                                                    .launch(vertex.worker(clone, Some(*inputs)))
                                             }
                                             compile::Prediction::FreeClone => {
                                                 (*predicted.slot).cancel();
@@ -323,7 +311,7 @@ impl Context<'_> {
         // SAFETY: Reporting reads the joined job and writes the private
         // diagnostic before publication wakes any waiting draws.
         unsafe {
-            self.report(ops, entry, options, result, time);
+            self.report(entry, options, result, time);
             jobs.publish_compile(self.pipeline, entry, ok);
         }
     }
@@ -333,7 +321,6 @@ impl Context<'_> {
     /// and both programs must stay live for a successful compilation.
     unsafe fn report(
         &self,
-        ops: &Ops,
         entry: Entry,
         options: compile::Options,
         result: compile::Outcome,
@@ -386,7 +373,7 @@ impl Context<'_> {
             let node = entry.cast::<VariantStorage>();
             let (vs, gs, fs, spill) = (*node).program.counts();
             let units = (*node).nunits;
-            let ms = (ops.templates.now)().wrapping_sub(time.start) / 1000;
+            let ms = v3d::monotonic_us().wrapping_sub(time.start) / 1000;
             let points = if options.points != 0 {
                 c" (points)"
             } else {

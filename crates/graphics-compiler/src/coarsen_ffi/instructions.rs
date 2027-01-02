@@ -1,5 +1,5 @@
 //! Straight-line edits on the private compute clone. Each pass uses the
-//! workgroup builder operations while the Mesa cursor owns the traversal.
+//! workgroup builder operations during V3D's Rust instruction walk.
 //! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_intrinsics_indices_h.py}.
 //! Copyright © 2014 Connor Abbott, © 2018 Red Hat, © 2020 Valve Corporation.
 //! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt and third_party/licenses/mesa-runtime.txt.
