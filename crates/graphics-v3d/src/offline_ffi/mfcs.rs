@@ -3,6 +3,7 @@
 use super::{Offline, dispatch_cl};
 use crate::abi::{Device, SubmitCl};
 use crate::decoder;
+pub use crate::device_ffi::shadow_frame;
 use crate::iokit::{Client, ffi};
 use core::ffi::c_void;
 use std::boxed::Box;

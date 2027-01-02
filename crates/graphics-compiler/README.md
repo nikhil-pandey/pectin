@@ -157,6 +157,9 @@ packets offline, including the count and limits of bounded draws.
 The [geometry captures](src/mfcs_test/geometry.rs) read the emitted vertex stride and the number of jobs
 ended by barriers, including a barrier with no intervening draw. The private-array and non-finite cases
 compare RGBA32Float pixels bit for bit. The depth-state comparison retains the one-row slope exception.
+The [swizzle cases](src/mfcs_test/textures/swizzle.rs) check reads and compute and fragment samples using
+the formats and samplers in [swz_cases.h](../../tests/graphics/mfcs/swz_cases.h). The same fragment pipeline
+draws 32 textures in three frames. The last frame must miss the cache only for the changed generation.
 The [texture types](src/mfcs_test/textures/types.rs) use the sampler order from
 [tt_cases.h](../../tests/graphics/mfcs/tt_cases.h) and pack tight captures into 64-byte rows with 256-byte
 level alignment. The [comparison](src/mfcs_test/textures/types/compare.rs) checks written texels, read and

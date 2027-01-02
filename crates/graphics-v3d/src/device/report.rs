@@ -15,8 +15,8 @@ pub(crate) struct Snapshot {
     csd_top_us: u64,
     csd_top_name: [u8; 64],
     shadow_tfu_us: u64,
-    shadow_hits: u32,
-    shadow_misses: u32,
+    pub(crate) shadow_hits: u32,
+    pub(crate) shadow_misses: u32,
     mfrp_us: u64,
     mfrp_passes: u32,
     mfrp_pad: u32,
@@ -76,6 +76,8 @@ const _: () = {
     assert!(offset_of!(Snapshot, csd_top_us) == 16);
     assert!(offset_of!(Snapshot, csd_top_name) == 24);
     assert!(offset_of!(Snapshot, shadow_tfu_us) == 88);
+    assert!(offset_of!(Snapshot, shadow_hits) == 96);
+    assert!(offset_of!(Snapshot, shadow_misses) == 100);
     assert!(offset_of!(Snapshot, mfrp_us) == 104);
     assert!(offset_of!(Snapshot, mfws_us) == 120);
     assert!(offset_of!(Snapshot, sync_us) == 136);

@@ -10,6 +10,7 @@ use crate::render_ffi::Descriptor;
 use crate::texture::Sampler;
 use core::ffi::{CStr, c_char};
 
+mod swizzle;
 mod types;
 
 struct Input<'a> {
@@ -120,6 +121,13 @@ fn differences(
 }
 
 pub(super) fn run(run: &mut Run, directory: &CStr) {
+    swizzle::run(
+        run,
+        Section {
+            directory,
+            folder: "swz",
+        },
+    );
     types::run(
         run,
         Section {

@@ -226,6 +226,7 @@ const NON_RUNTIME_SOURCES: &[&str] = &[
     "crates/graphics-compiler/src/mfcs_test/mip.rs",
     "crates/graphics-compiler/src/mfcs_test/render.rs",
     "crates/graphics-compiler/src/mfcs_test/textures.rs",
+    "crates/graphics-compiler/src/mfcs_test/textures/swizzle.rs",
     "crates/graphics-compiler/src/mfcs_test/textures/types.rs",
     "crates/graphics-compiler/src/mfcs_test/textures/types/compare.rs",
     "crates/graphics-compiler/src/mfcs_test/threadgroup.rs",

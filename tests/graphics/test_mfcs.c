@@ -12,7 +12,6 @@
 #include <math.h>
 #include <mach/mach.h>
 #include "mfcs/qcrp_pattern.h"
-#include "mfcs/swz_cases.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -66,15 +65,6 @@ read_file(const char *path, size_t *size)
    return p;
 }
 
-static struct mfcs_pipeline *
-make(const void *bc, size_t n, const char *name)
-{
-   char err[512];
-   struct mfcs_pipeline *p = mfcs_pipeline_create(bc, n, name, NULL, err, sizeof(err));
-   CHECK(p, "%s: %s", name, err);
-   return p;
-}
-
 /* MFCS_DUMP_DIR: V3D's output of a --hw case as <dir>/<sec>.<case>.<what> (raw bytes, as the GPU
  * wrote them), to study a difference to Apple's output offline */
 static void
@@ -90,17 +80,6 @@ dump_v3d(const char *sec, const char *name, const char *what, const void *p, siz
       fwrite(p, 1, n, f);
       fclose(f);
    }
-}
-
-static bool
-run(struct mfcs_pipeline *p, const char *what, const struct mfcs_bindings *b, uint32_t gx, uint32_t gy,
-    uint32_t tx, uint32_t ty, const uint32_t *grid)
-{
-   char err[512];
-   const uint32_t tgs[3] = { gx, gy, 1 }, tpg[3] = { tx, ty, 1 };
-   int ok = mfcs_dispatch(p, b, tgs, tpg, grid, err, sizeof(err));
-   CHECK(ok, "%s: %s", what, err);
-   return ok;
 }
 
 static unsigned
@@ -839,249 +818,10 @@ test_qc_render(const char *dir)
       printf("  QuartzCore render pipelines: all %d drawn match Apple's GPU\n", same);
 }
 
-/* Texture channel swizzles (DIR/swz/ from tests/graphics/mfcs/swz_capture.m): a texture
- * made with MTLTextureDescriptor.swizzle (or a view made with one) read by a compute kernel,
- * sampled by a compute kernel (4 samplers, partly outside the texture: border colours are
- * swizzled too) and sampled by a fragment function, on the TMU path (V3D texture state channel
- * selects composed with the format's) and on the memory path (RGBA16Unorm, linear RGBA32F: in
- * the shader). With --hw the output is compared with Apple's. */
-/* Reuse 32 unchanged shadows across frames. Updating one generation must invalidate only that entry. */
-static void
-test_shadow_working_set(struct mfrp_pipeline *pf)
-{
-   enum { N = 32, W = 64, H = 64 };
-   char err[512];
-   struct mf_bo *tb[N];
-   const uint32_t pitch = W * 4;
-   for (int i = 0; i < N; i++) {
-      tb[i] = mf_bo_create(&g_tdev, pitch * H, "shws_tex");
-      memset(tb[i]->map, i, pitch * H);
-   }
-   struct mf_bo *ob = mf_bo_create(&g_tdev, 16 * 16 * 16, "shws_out");
-   struct mfcs_perf_frame pfm;
-   mfcs_perf_take(&pfm);
-   uint32_t hits[3] = { 0 }, misses[3] = { 0 };
-   int bad = 0;
-   for (int frame = 0; frame < 3; frame++) {
-      for (int i = 0; i < N; i++) {
-         struct mfrp_draw_state st;
-         memset(&st, 0, sizeof(st));
-         st.pipeline = pf;
-         st.fs.textures[0] = (struct mfcs_texture){ .handle = tb[i]->handle, .va = tb[i]->offset, .width = W, .height = H,
-                                                    .pitch = pitch, .pixel_format = 80,
-                                                    .gen = 1000 + i + (frame == 2 && i == 5 ? 500 : 0) };
-         st.fs.samplers[0] = (struct mfcs_sampler){ .valid = 1, .normalized = 1 };
-         st.viewport[2] = 16; st.viewport[3] = 16; st.viewport[5] = 1.0;
-         st.depth_compare = 7;
-         struct mfrp_pass_desc pd;
-         memset(&pd, 0, sizeof(pd));
-         pd.width = 16;
-         pd.height = 16;
-         pd.color[0] = (struct mfrp_attachment){ .pixel_format = 125, .handle = ob->handle, .va = ob->offset, .width = 16,
-                                                 .height = 16, .pitch = 16 * 16, .load = 2, .store = 1 };
-         const struct mfrp_draw dr = { .primitive = 3, .vertex_count = 3, .instance_count = 1 };
-         struct mfrp_pass *ps = mfrp_pass_begin(&pd, err, sizeof(err));
-         uint64_t us = 0;
-         if (ps && !mfrp_draw(ps, &st, &dr, err, sizeof(err))) {
-            mfrp_pass_abort(ps);
-            ps = NULL;
-         }
-         if (!(ps && mfrp_pass_end(ps, &us, err, sizeof(err))) && bad++ < 2)
-            CHECK(0, "shadow working set: draw: %s", err);
-      }
-      mfcs_perf_take(&pfm);
-      hits[frame] = pfm.shadow_hits;
-      misses[frame] = pfm.shadow_misses;
-   }
-   printf("  shadow cache, %d textures per frame: frame 1 h=%u m=%u, frame 2 (unchanged) h=%u m=%u, frame 3 (one "
-          "changed) h=%u m=%u\n", N, hits[0], misses[0], hits[1], misses[1], hits[2], misses[2]);
-   CHECK(!bad && misses[0] == N && hits[1] == N && misses[1] == 0 && hits[2] == N - 1 && misses[2] == 1,
-         "shadow cache: a frame of %d unchanged textures missed (h=%u m=%u, then h=%u m=%u)", N, hits[1], misses[1],
-         hits[2], misses[2]);
-   if (!bad)
-      g_pass++;
-   for (int i = 0; i < N; i++) {
-      mfcs_invalidate_bo(tb[i]->handle);
-      mf_bo_destroy(&g_tdev, tb[i]);
-   }
-   mf_bo_destroy(&g_tdev, ob);
-}
-
-static void
-test_swizzle(const char *dir)
-{
-   char path[1200], err[512];
-   size_t listn = 0;
-   snprintf(path, sizeof(path), "%s/swz/cases.txt", dir);
-   char *list = read_file(path, &listn);
-   if (!list) {
-      printf("  (skipping texture swizzles: no %s)\n", path);
-      return;
-   }
-   list = realloc(list, listn + 1);
-   list[listn] = 0;
-   size_t bn[4] = { 0 };
-   void *bc[4];
-   static const char *fn[4] = { "swz_read", "swz_sample", "swz_vs", "swz_fs" };
-   for (int i = 0; i < 4; i++) {
-      snprintf(path, sizeof(path), "%s/swz/%s.bc", dir, fn[i]);
-      bc[i] = read_file(path, &bn[i]);
-      CHECK(bc[i], "no %s", path);
-   }
-   struct mfcs_pipeline *pr = bc[0] ? make(bc[0], bn[0], "swz_read") : NULL;
-   struct mfcs_pipeline *psm = bc[1] ? make(bc[1], bn[1], "swz_sample") : NULL;
-   struct mfrp_pipeline *pf = NULL;
-   if (bc[2] && bc[3]) {
-      struct mfrp_pipeline_desc d;
-      memset(&d, 0, sizeof(d));
-      d.vs_bitcode = bc[2]; d.vs_size = bn[2]; d.vs_name = "swz_vs";
-      d.fs_bitcode = bc[3]; d.fs_size = bn[3]; d.fs_name = "swz_fs";
-      d.rasterization_enabled = 1;
-      d.sample_count = 1;
-      d.color[0] = (struct mfrp_color_desc){ .pixel_format = 125, .write_mask = 0xf };
-      pf = mfrp_pipeline_create(&d, err, sizeof(err));
-      CHECK(pf, "swz_vs + swz_fs: %s", err);
-   }
-   int ncases = 0, ran = 0, same = 0;
-   int kinds[3] = { 0 }, kinds_ok[3] = { 0 };
-   char *save = NULL;
-   for (char *cn = strtok_r(list, "\n", &save); cn; cn = strtok_r(NULL, "\n", &save)) {
-      if (!cn[0])
-         continue;
-      ncases++;
-      snprintf(path, sizeof(path), "%s/swz/%s.txt", dir, cn);
-      size_t dl = 0;
-      char *desc = read_file(path, &dl);
-      char kind[16] = { 0 };
-      unsigned pfmt = 0, w = 0, h = 0, swz = 0, ow = 0, oh = 0;
-      int smp = 0;
-      if (desc)
-         desc = realloc(desc, dl + 1), desc[dl] = 0;
-      const int got = desc ? sscanf(desc, "%15s %u %u %u %x %d %u %u", kind, &pfmt, &w, &h, &swz, &smp, &ow, &oh) : 0;
-      free(desc);
-      CHECK(got == 8 && smp >= 0 && smp < (int)SWZ_NSMP, "%s: bad description", cn);
-      if (got != 8 || smp < 0 || smp >= (int)SWZ_NSMP)
-         continue;
-      const int k = !strcmp(kind, "read") ? 0 : !strcmp(kind, "sample") ? 1 : 2;
-      unsigned bpp = 0;
-      for (unsigned i = 0; i < SWZ_NFMT; i++)
-         if (kSwzFmt[i].pf == pfmt)
-            bpp = kSwzFmt[i].bpp;
-      size_t tl = 0, rl = 0;
-      snprintf(path, sizeof(path), "%s/swz/%s.tex", dir, cn);
-      uint8_t *texels = read_file(path, &tl);
-      snprintf(path, sizeof(path), "%s/swz/%s.ref", dir, cn);
-      float *ref = read_file(path, &rl);
-      CHECK(bpp && texels && tl == (size_t)w * h * bpp && ref && rl == (size_t)ow * oh * 16, "%s: incomplete case", cn);
-      if (!bpp || !texels || tl != (size_t)w * h * bpp || !ref || rl != (size_t)ow * oh * 16) {
-         free(texels);
-         free(ref);
-         continue;
-      }
-      kinds[k]++;
-      const uint32_t pitch = (w * bpp + 63u) & ~63u;
-      struct mf_bo *tb = mf_bo_create(&g_tdev, pitch * h, "swz_tex");
-      for (unsigned y = 0; y < h; y++)
-         memcpy((uint8_t *)tb->map + (size_t)y * pitch, texels + (size_t)y * w * bpp, (size_t)w * bpp);
-      const struct mfcs_texture mt = { .handle = tb->handle, .va = tb->offset, .width = w, .height = h, .pitch = pitch,
-                                       .pixel_format = pfmt, .swizzle = swz };
-      const struct mfcs_sampler ms = { .valid = 1, .min_linear = (uint8_t)kSwzSmp[smp].linear,
-                                       .mag_linear = (uint8_t)kSwzSmp[smp].linear, .addr_s = (uint8_t)kSwzSmp[smp].addr,
-                                       .addr_t = (uint8_t)kSwzSmp[smp].addr, .normalized = 1,
-                                       .border = (uint8_t)kSwzSmp[smp].border };
-      struct mf_bo *ob = mf_bo_create(&g_tdev, (ow * oh * 16 + 255u) & ~255u, "swz_out");
-      memset(ob->map, 0, ow * oh * 16);
-      int good = 0;
-      if (k < 2 && (k ? psm : pr)) {
-         struct mfcs_bindings b;
-         memset(&b, 0, sizeof(b));
-         b.textures[0] = mt;
-         b.buffers[0] = (struct mfcs_buffer){ .handle = ob->handle, .va = ob->offset, .size = ow * oh * 16 };
-         const uint32_t n[2] = { ow, oh };
-         if (k) {
-            b.buffers[1] = (struct mfcs_buffer){ .bytes = n, .bytes_len = 8 };
-            b.samplers[0] = ms;
-         }
-         const uint32_t grid[3] = { ow, oh, 1 };
-         good = run(k ? psm : pr, cn, &b, (ow + 3) / 4, (oh + 3) / 4, 4, 4, grid);
-      } else if (k == 2 && pf) {
-         struct mfrp_draw_state st;
-         memset(&st, 0, sizeof(st));
-         st.pipeline = pf;
-         st.fs.textures[0] = mt;
-         st.fs.samplers[0] = ms;
-         st.viewport[2] = ow; st.viewport[3] = oh; st.viewport[5] = 1.0;
-         st.depth_compare = 7;
-         struct mfrp_pass_desc pd;
-         memset(&pd, 0, sizeof(pd));
-         pd.width = ow;
-         pd.height = oh;
-         pd.color[0] = (struct mfrp_attachment){ .pixel_format = 125, .handle = ob->handle, .va = ob->offset, .width = ow,
-                                                 .height = oh, .pitch = ow * 16, .load = 2, .store = 1 };
-         const struct mfrp_draw dr = { .primitive = 3, .vertex_count = 3, .instance_count = 1 };
-         struct mfrp_pass *ps = mfrp_pass_begin(&pd, err, sizeof(err));
-         uint64_t us = 0;
-         if (ps && !mfrp_draw(ps, &st, &dr, err, sizeof(err))) {
-            mfrp_pass_abort(ps);
-            ps = NULL;
-         }
-         good = ps && mfrp_pass_end(ps, &us, err, sizeof(err));
-         CHECK(good, "%s: draw: %s", cn, err);
-      }
-      if (good)
-         ran++;
-      if (good && g_hw) {
-         const float *g = (const float *)ob->map;
-         int bad = 0;
-         double worst = 0;
-         dump_v3d("swz", cn, "out", g, (size_t)ow * oh * 16);
-         for (unsigned i = 0; i < ow * oh * 4; i++) {
-            const double e = fabs((double)g[i] - (double)ref[i]);
-            double tol = k == 0 ? 1e-3 + 1e-3 * fabs((double)ref[i]) : 4e-3 + 3e-3 * fabs((double)ref[i]);
-            /* Allow for bilinear weight rounding on non-power-of-two textures. */
-            if (k != 0 && kSwzSmp[smp].linear)
-               tol += 1.0 / 512.0;
-            if (e / tol > worst)
-               worst = e / tol;
-            if (!(e <= tol) && bad++ < 3)
-               printf("  %s pixel (%u,%u).%u: V3D %g, Apple %g\n", cn, i / 4 % ow, i / 4 / ow, i % 4, g[i], ref[i]);
-         }
-         CHECK(!bad, "%s: %d channels differ from Apple's GPU (worst %.2f x tolerance)", cn, bad, worst);
-         if (!bad) {
-            same++;
-            kinds_ok[k]++;
-            g_pass++;
-         }
-      }
-      mf_bo_destroy(&g_tdev, ob);
-      mf_bo_destroy(&g_tdev, tb);
-      free(texels);
-      free(ref);
-   }
-   if (pf)
-      test_shadow_working_set(pf);
-   if (pr)
-      mfcs_pipeline_destroy(pr);
-   if (psm)
-      mfcs_pipeline_destroy(psm);
-   if (pf)
-      mfrp_pipeline_destroy(pf);
-   for (int i = 0; i < 4; i++)
-      free(bc[i]);
-   free(list);
-   printf("  texture swizzles: %d of %d cases run (%d reads, %d compute samples, %d fragment samples)%s\n", ran, ncases,
-          kinds[0], kinds[1], kinds[2], g_hw ? "" : " (their output is compared with --hw)");
-   if (g_hw)
-      printf("  texture swizzles: %d of %d match Apple's GPU (reads %d/%d, compute samples %d/%d, fragment samples %d/%d)%s\n",
-             same, ran, kinds_ok[0], kinds[0], kinds_ok[1], kinds[1], kinds_ok[2], kinds[2],
-             same == ran && ran == ncases ? ": all" : "");
-}
-
 void
 pectin_mfcs_render_cases(const char *dir, int *passed, int *failed)
 {
    test_qc_render(dir);
-   test_swizzle(dir);
    *passed = g_pass;
    *failed = g_fail;
    fflush(stdout);

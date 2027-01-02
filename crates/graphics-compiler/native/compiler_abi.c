@@ -3423,7 +3423,8 @@ struct perf_times {
 };
 _Static_assert(sizeof(struct mfcs_perf_frame) == 168 && _Alignof(struct mfcs_perf_frame) == 8 &&
                offsetof(struct mfcs_perf_frame, csd_top_us) == 16 && offsetof(struct mfcs_perf_frame, csd_top_name) == 24 &&
-               offsetof(struct mfcs_perf_frame, shadow_tfu_us) == 88 && offsetof(struct mfcs_perf_frame, mfrp_us) == 104 &&
+               offsetof(struct mfcs_perf_frame, shadow_tfu_us) == 88 && offsetof(struct mfcs_perf_frame, shadow_hits) == 96 &&
+               offsetof(struct mfcs_perf_frame, shadow_misses) == 100 && offsetof(struct mfcs_perf_frame, mfrp_us) == 104 &&
                offsetof(struct mfcs_perf_frame, mfws_us) == 120 && offsetof(struct mfcs_perf_frame, sync_us) == 136 &&
                offsetof(struct mfcs_perf_frame, sync_skipped) == 164, "mfcs_perf_frame");
 _Static_assert(sizeof(struct perf_times) == 32 && _Alignof(struct perf_times) == 8, "perf_times");
@@ -3498,17 +3499,21 @@ perf_caller_offset(uintptr_t address)
    return dladdr((void *)address, &di) && di.dli_fbase ? address - (uintptr_t)di.dli_fbase : address;
 }
 
+static const struct perf_io frame_io = {perf_enabled, perf_open, close, perf_write, perf_sample, perf_caller_offset};
+#define MFCS_FRAME_IO (&frame_io)
+#else
+#define MFCS_FRAME_IO NULL
+#endif
+
+#ifdef PECTIN_COMPILER_COMPARISON
+/* The standalone workload reads the same counters directly in Rust. */
+const struct perf_io *const pectin_mfcs_frame_io = MFCS_FRAME_IO;
 #endif
 
 void
 mfcs_perf_take(struct mfcs_perf_frame *out)
 {
-#if PECTIN_GRAPHICS_DIAGNOSTICS
-   static const struct perf_io io = {perf_enabled, perf_open, close, perf_write, perf_sample, perf_caller_offset};
-   pectin_perf_take(out, &io);
-#else
-   pectin_perf_take(out, NULL);
-#endif
+   pectin_perf_take(out, MFCS_FRAME_IO);
 }
 
 static struct rp_chunk *

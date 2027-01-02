@@ -215,6 +215,7 @@ COMPARISON_BACKENDS = {
             "src/mfcs_test/mip.rs",
             "src/mfcs_test/render.rs",
             "src/mfcs_test/textures.rs",
+            "src/mfcs_test/textures/swizzle.rs",
             "src/mfcs_test/textures/types.rs",
             "src/mfcs_test/textures/types/compare.rs",
             "src/mfcs_test/threadgroup.rs",

@@ -684,12 +684,7 @@ impl report::Output for FrameIo {
     }
 }
 
-/// # Safety
-/// Supply optional exclusive storage for one mfcs_perf_frame and optionally
-/// lend the immutable synchronous diagnostics table defined in mfcs.c.
-// SAFETY: mfcs_perf_take forwards its optional result and static table.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_perf_take(out: *mut report::Snapshot, io: Option<&FrameIo>) {
+fn frame_counters(io: Option<&FrameIo>) -> Counters {
     let mut counters = core::mem::MaybeUninit::uninit();
     // SAFETY: The local slot is exclusive and take_counters always initializes
     // every field when its output is non-null.
@@ -709,6 +704,28 @@ unsafe extern "C" fn pectin_perf_take(out: *mut report::Snapshot, io: Option<&Fr
             session.record(&counters, io);
         });
     }
+    counters
+}
+
+#[cfg(native_mfcs_test)]
+pub fn shadow_frame() -> (u32, u32) {
+    // SAFETY: compiler_abi.c publishes its immutable diagnostics table
+    // for the life of the process, or null in a release build.
+    unsafe extern "C" {
+        static pectin_mfcs_frame_io: Option<&'static FrameIo>;
+    }
+    // SAFETY: The shared report lock serializes callback delivery.
+    let frame = frame_counters(unsafe { pectin_mfcs_frame_io }).snapshot();
+    (frame.shadow_hits, frame.shadow_misses)
+}
+
+/// # Safety
+/// Supply optional exclusive storage for one mfcs_perf_frame and optionally
+/// lend the immutable synchronous diagnostics table defined in compiler_abi.c.
+// SAFETY: mfcs_perf_take forwards its optional result and static table.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn pectin_perf_take(out: *mut report::Snapshot, io: Option<&FrameIo>) {
+    let counters = frame_counters(io);
     if !out.is_null() {
         // SAFETY: The caller supplies one complete slot, possibly uninitialized.
         unsafe { out.write(counters.snapshot()) }
