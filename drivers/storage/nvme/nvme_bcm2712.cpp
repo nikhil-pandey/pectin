@@ -317,11 +317,11 @@ void cleanup_driver(NvmeDriver *drv) noexcept {
     kpi_IOFreeData(drv, sizeof(NvmeDriver));
 }
 
-bool admin_command(NvmeDriver &d, protocol::AdminRequest request, uint64_t timeout_us,
+bool admin_command(NvmeDriver &d, protocol::CacheRequest request, uint64_t timeout_us,
                    uint32_t *value = nullptr) noexcept {
     QueuePort port{d, d.admin_q, timeout_us};
     const auto admin = port.admin();
-    return protocol::pectin_nvme_admin(&admin, request, d.scratch_dma.phys, value) == protocol::Outcome::success;
+    return protocol::pectin_nvme_admin(&admin, request, value) == protocol::Outcome::success;
 }
 
 
@@ -727,13 +727,12 @@ const protocol::Operations io_operations{
 bool sample_health_locked(NvmeDriver &d, uint64_t timeout_us) noexcept {
     if (d.needs_reset) return false;
     const uint64_t now = now_usec();
-    const bool refresh = now >= d.health.next_us;
-    if (!d.health.sample(now, d.info.smart, [&]() -> const uint8_t * {
-        if (!admin_command(d, protocol::AdminRequest::health, timeout_us)) return nullptr;
-        platform::dsb_ld();
-        return d.scratch_dma.as<const uint8_t>();
-    })) return false;
-    if (refresh && g_prov_inst) {
+    QueuePort port{d, d.admin_q, timeout_us};
+    const auto admin = port.admin();
+    const auto sample = smart::pectin_nvme_sample(&admin, d.scratch_dma.phys, d.scratch_dma.as<const uint8_t>(),
+                                                  platform::dsb_ld, now, &d.health, &d.info.smart);
+    if (sample == smart::Sample::unavailable) return false;
+    if (sample == smart::Sample::refreshed && g_prov_inst) {
         const auto &h = d.info.smart;
         if (h.temperature_k > 273 && h.temperature_k < 400)
             kpi_IORegistryEntry_setPropU64(g_prov_inst, "SMARTTemperatureC", h.temperature_k - 273u, 32u);
@@ -745,13 +744,10 @@ bool sample_health_locked(NvmeDriver &d, uint64_t timeout_us) noexcept {
 }
 
 bool nvme_identify_and_smart(NvmeDriver &d) noexcept {
-    const Report report{d.scratch_dma.as<const uint8_t>()};
-    if (!admin_command(d, protocol::AdminRequest::controller, 2000000ULL)) return false;
-    smart::snapshot(d.controller_id, report);
-    report.controller(d.info);
-    if (!admin_command(d, protocol::AdminRequest::first_namespace, 2000000ULL) ||
-        !report.first_namespace(d.info)) return false;
-    smart::snapshot(d.namespace_id, report);
+    QueuePort port{d, d.admin_q, 2000000ULL};
+    const auto admin = port.admin();
+    if (!pectin_nvme_identify(&admin, d.scratch_dma.phys, d.scratch_dma.as<const uint8_t>(),
+                              &d.info, &d.controller_id, &d.namespace_id)) return false;
     sample_health_locked(d, 1000000ULL);
     return true;
 }
@@ -1151,7 +1147,7 @@ IOReturn blk_setWriteCacheState(void *, bool enable) noexcept {
     if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
     if (!g_nvme->info.supports_vwc) return kIOReturnUnsupported;
     platform::ScopedIoLock guard(g_nvme->lock);
-    const auto request = enable ? protocol::AdminRequest::enable_cache : protocol::AdminRequest::disable_cache;
+    const auto request = enable ? protocol::CacheRequest::enable : protocol::CacheRequest::disable;
     if (!admin_command(*g_nvme, request, 1000000ULL)) return kIOReturnIOError;
     g_nvme->write_cache = enable;
     return kIOReturnSuccess;
@@ -1573,7 +1569,7 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
     }
     setup_host_memory(*drv);
     uint32_t cache = 0;
-    if (drv->info.supports_vwc && admin_command(*drv, protocol::AdminRequest::read_cache, 1000000ULL, &cache))
+    if (drv->info.supports_vwc && admin_command(*drv, protocol::CacheRequest::read, 1000000ULL, &cache))
         drv->write_cache = cache & 1;
 
     drv->online = true;

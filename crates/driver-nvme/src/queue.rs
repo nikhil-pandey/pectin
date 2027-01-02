@@ -102,28 +102,21 @@ impl Command {
     }
 }
 
-// Standalone commands selected by the native controller. Only Identify
-// and the SMART log need the physical address of the scratch DMA page.
+// Only write-cache commands are selected by the native caller. Keep the
+// original selector values now that Rust issues Identify and SMART directly.
 #[repr(u32)]
-pub enum AdminRequest {
-    Controller,
-    FirstNamespace,
-    Health,
-    EnableCache,
-    DisableCache,
-    ReadCache,
+pub enum CacheRequest {
+    Enable = 3,
+    Disable = 4,
+    Read = 5,
 }
 
-impl AdminRequest {
-    pub fn command(self, physical: u64) -> Command {
-        use pectin_platform_pcie::dma;
+impl CacheRequest {
+    pub fn command(self) -> Command {
         match self {
-            Self::Controller => Command::identify(false, dma(physical)),
-            Self::FirstNamespace => Command::identify(true, dma(physical)),
-            Self::Health => Command::health(dma(physical)),
-            Self::EnableCache => Command::write_cache(true),
-            Self::DisableCache => Command::write_cache(false),
-            Self::ReadCache => Command::write_cache_state(),
+            Self::Enable => Command::write_cache(true),
+            Self::Disable => Command::write_cache(false),
+            Self::Read => Command::write_cache_state(),
         }
     }
 }

@@ -1,4 +1,4 @@
-// Check the native argument layouts, DMA snapshots and queue callbacks against Rust.
+// Check native IOKit arguments and queue callbacks against Rust.
 #include "../../crates/driver-nvme/native/nvme.hpp"
 #include <cassert>
 #include <cstring>
@@ -93,29 +93,6 @@ static void smart_requests() {
     assert(decode(1, a, r) == kIOReturnBadArgument);
 }
 
-static void smart_sampling() {
-    using namespace pectin::nvme;
-    SmartHealth summary{};
-    smart::HealthLog log{};
-    uint8_t dma[512]{};
-    unsigned reads = 0;
-    auto fetch = [&]() -> const uint8_t * { return ++reads == 2 ? nullptr : dma; };
-    dma[0] = 2;
-    dma[1] = 42;
-    dma[2] = 1;
-    dma[47] = 0x80;
-    dma[511] = 0xa5;
-    assert(log.sample(0, summary, fetch) && summary.critical_warning == 2 && summary.temperature_k == 298);
-    assert(!memcmp(log.bytes, dma, sizeof dma));
-    memset(dma, 0, sizeof dma);
-    assert(log.sample(29999999, summary, fetch) && reads == 1 && log.bytes[47] == 0x80 && log.bytes[511] == 0xa5);
-    assert(!log.sample(30000000, summary, fetch));
-    assert(!log.sample(59999999, summary, fetch) && reads == 2);
-    dma[5] = 13;
-    assert(log.sample(60000000, summary, fetch) && reads == 3 && summary.pct_used == 13);
-    assert(!summary.critical_warning && !memcmp(log.bytes, dma, sizeof dma));
-}
-
 static void commands() {
     constexpr uint64_t page = 0x1122334455667000ULL;
     const auto trim = deallocate(page);
@@ -200,61 +177,6 @@ static void polled(unsigned depth) {
     uint16_t seen = 0;
     Outcome result{};
     assert(reap(seen, result) && seen == id && result == Outcome::device_error);
-}
-
-static void reports() {
-    uint8_t bytes[4096]{};
-    pectin::nvme::ControllerInfo info{};
-    const pectin::nvme::Report page{bytes};
-    memcpy(bytes + 4, " S1   ", 6);
-    memset(bytes + 24, 'X', 40);
-    bytes[25] = 0xff;
-    bytes[64] = 'R';
-    bytes[77] = 1;
-    bytes[273] = 2;
-    bytes[276] = 3;
-    bytes[520] = 4;
-    bytes[525] = 1;
-    bytes[333] = 1;
-    bytes[336] = 8;
-    page.controller(info);
-    assert(!strcmp(info.serial, " S1") && !strcmp(info.firmware, "R"));
-    assert(strlen(info.model) == 40 && info.model[1] == ' ');
-    assert(info.supports_vwc && info.supports_trim);
-    assert(info.hmpre_pages == 512 && info.hmmin_pages == 3);
-    assert(info.hmminds_pages == 256 && info.hmmaxd == 8);
-    assert(info.max_transfer_bytes == 8192);
-    for (unsigned mdts = 0; mdts <= 255; ++mdts) {
-        bytes[77] = mdts;
-        page.controller(info);
-        const auto bound = mdts && mdts < 9 ? 4096u << mdts : 2097152u;
-        assert(info.max_transfer_bytes == bound);
-    }
-    for (unsigned min = 0; min < 16; ++min)
-        assert(Timing::decode(0, 0xfff0ffffu | (min << 16)).supports_pages == (min == 0));
-    memset(bytes, 0, sizeof bytes);
-    bytes[26] = 0x1f;
-    bytes[190] = 12;
-    assert(!page.first_namespace(info));
-    bytes[4] = 7;
-    for (unsigned n = 0; n < 256; n++) {
-        bytes[190] = n;
-        assert(page.first_namespace(info) == (n >= 9 && n <= 16));
-        if (n >= 9 && n <= 16) assert(info.sector_bytes == 1u << n);
-    }
-    assert(info.total_blocks == 7ULL << 32);
-    bytes[1] = 44;
-    bytes[2] = 1;
-    bytes[39] = 0x80;
-    bytes[40] = 99;
-    bytes[48] = 7;
-    bytes[112] = 4;
-    bytes[128] = 3;
-    bytes[160] = 2;
-    const auto smart = page.health();
-    assert(smart.valid && smart.temperature_k == 300 && smart.avail_spare_thresh == 7);
-    assert(smart.data_units_read == 1ULL << 63 && smart.data_units_written == 7);
-    assert(smart.power_cycles == 4 && smart.power_on_hours == 3 && smart.media_errors == 2);
 }
 
 static void startup() {
@@ -358,9 +280,7 @@ static void startup() {
 
 int main() {
     smart_requests();
-    smart_sampling();
     startup();
-    reports();
     commands();
     polled(16);
     polled(2);

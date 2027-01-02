@@ -1,7 +1,7 @@
 //! Synchronous admin queue access. The cursor is ordinary host memory.
 //! Native code owns the DMA slots, interrupt wait and both doorbells.
 
-use crate::queue::{AdminPort, AdminQueue, AdminRequest, Clock, Command, Cursor, Outcome, Reply};
+use crate::queue::{AdminPort, AdminQueue, CacheRequest, Clock, Command, Cursor, Outcome, Reply};
 use core::ffi::c_void;
 use core::mem::offset_of;
 
@@ -21,10 +21,9 @@ pub(super) struct Admin {
 }
 
 const _: () = {
-    assert!(size_of::<AdminRequest>() == 4 && align_of::<AdminRequest>() == 4);
-    assert!(AdminRequest::Controller as u32 == 0 && AdminRequest::FirstNamespace as u32 == 1);
-    assert!(AdminRequest::Health as u32 == 2 && AdminRequest::EnableCache as u32 == 3);
-    assert!(AdminRequest::DisableCache as u32 == 4 && AdminRequest::ReadCache as u32 == 5);
+    assert!(size_of::<CacheRequest>() == 4 && align_of::<CacheRequest>() == 4);
+    assert!(CacheRequest::Enable as u32 == 3);
+    assert!(CacheRequest::Disable as u32 == 4 && CacheRequest::Read as u32 == 5);
     assert!(size_of::<Admin>() == 88 && align_of::<Admin>() == 8);
     assert!(offset_of!(Admin, context) == 0 && offset_of!(Admin, cursor) == 8);
     assert!(offset_of!(Admin, depth) == 16 && offset_of!(Admin, stride) == 20);
@@ -105,17 +104,14 @@ impl AdminPort for Admin {
 /// queue mappings and matching geometry through this synchronous command.
 /// Callbacks must not unwind, retain arguments or re-enter the admin queue.
 /// Pass a native request variant and a disjoint result word or null.
-/// For Identify and Health, retain the controller's prepared scratch page
-/// at the given physical address through DMA completion.
-// SAFETY: Sole standalone entry for the native admin port in nvme.hpp.
+// SAFETY: The native write-cache operations use the serialized admin port.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_nvme_admin(
     admin: &Admin,
-    request: AdminRequest,
-    physical: u64,
+    request: CacheRequest,
     output: *mut u32,
 ) -> Outcome {
-    admin.execute(&mut request.command(physical), |value| {
+    admin.execute(&mut request.command(), |value| {
         if !output.is_null() {
             // SAFETY: The optional word stays writable until this call returns.
             unsafe { output.write(value) };

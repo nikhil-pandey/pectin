@@ -8,7 +8,11 @@ mod admin;
 mod host_memory;
 mod io;
 mod polled;
+mod reports;
 mod request;
+
+#[cfg(test)]
+pub(crate) use reports::{sample, stored};
 
 use admin::Admin;
 use core::ffi::c_void;
@@ -16,7 +20,7 @@ use core::mem::{align_of, offset_of, size_of};
 use io::{Operations, Queue};
 
 use crate::controller::{self, QueueAddresses, Timing};
-use crate::identify::{self, Controller, Namespace, Report, SmartHealth};
+use crate::identify::{self, Report};
 use crate::queue::{Command, Consumed, Cursor, Outcome};
 use crate::smart::{self, Request};
 use crate::trim::{self, Extent, Range};
@@ -96,38 +100,6 @@ const _: () = {
     assert!(size_of::<Consumed>() == 8 && align_of::<Consumed>() == 4);
     assert!(offset_of!(Consumed, head) == 0 && offset_of!(Consumed, wrapped) == 2);
     assert!(offset_of!(Consumed, outcome) == 4);
-    assert!(size_of::<Controller>() == 24 && align_of::<Controller>() == 4);
-    assert!(offset_of!(Controller, rtd3e_us) == 0 && offset_of!(Controller, hmpre_pages) == 4);
-    assert!(
-        offset_of!(Controller, hmmin_pages) == 8 && offset_of!(Controller, hmminds_pages) == 12
-    );
-    assert!(offset_of!(Controller, hmmaxd) == 16 && offset_of!(Controller, supports_trim) == 18);
-    assert!(
-        offset_of!(Controller, supports_vwc) == 19
-            && offset_of!(Controller, max_transfer_bytes) == 20
-    );
-    assert!(
-        size_of::<Namespace>() == 16
-            && align_of::<Namespace>() == 8
-            && offset_of!(Namespace, sector_bytes) == 8
-    );
-    assert!(size_of::<SmartHealth>() == 48 && align_of::<SmartHealth>() == 8);
-    assert!(offset_of!(SmartHealth, valid) == 0 && offset_of!(SmartHealth, critical_warning) == 1);
-    assert!(
-        offset_of!(SmartHealth, temperature_k) == 2 && offset_of!(SmartHealth, avail_spare) == 4
-    );
-    assert!(
-        offset_of!(SmartHealth, avail_spare_thresh) == 5 && offset_of!(SmartHealth, pct_used) == 6
-    );
-    assert!(
-        offset_of!(SmartHealth, data_units_read) == 8
-            && offset_of!(SmartHealth, data_units_written) == 16
-    );
-    assert!(
-        offset_of!(SmartHealth, power_cycles) == 24
-            && offset_of!(SmartHealth, power_on_hours) == 32
-    );
-    assert!(offset_of!(SmartHealth, media_errors) == 40);
     assert!(size_of::<Request>() == 16 && align_of::<Request>() == 8);
     assert!(
         offset_of!(Request, destination) == 0
@@ -291,49 +263,6 @@ pub unsafe extern "C" fn pectin_nvme_revision(version: u32, output: &mut [u8; 16
 }
 
 /// # Safety
-/// Supply a completed 4096-byte DMA page and three separate initialized
-/// output arrays of 21, 41 and 9 bytes. Lend the outputs exclusively without
-/// overlapping the page, and prevent page reuse through the call.
-// SAFETY: nvme_identify_and_smart owns the completed page and ControllerInfo.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_controller(
-    bytes: *const u8,
-    serial: &mut [u8; 21],
-    model: &mut [u8; 41],
-    firmware: &mut [u8; 9],
-) -> Controller {
-    Report(|offset| {
-        // SAFETY: Controller fields end at byte 525. Each read is a volatile byte.
-        unsafe { bytes.add(offset).read_volatile() }
-    })
-    .controller(serial, model, firmware)
-}
-
-/// # Safety
-/// Supply a completed 4096-byte Identify Namespace page, stable until return.
-// SAFETY: The caller owns the page until the next admin command.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_first_namespace(bytes: *const u8) -> Namespace {
-    Report(|offset| {
-        // SAFETY: The format nibble bounds the last byte read to offset 190.
-        unsafe { bytes.add(offset).read_volatile() }
-    })
-    .first_namespace()
-}
-
-/// # Safety
-/// Supply a stable initialized 512-byte snapshot for this call.
-// SAFETY: HealthLog snapshots the completed page under the controller lock.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_smart_health(bytes: *const u8) -> SmartHealth {
-    Report(|offset| {
-        // SAFETY: The final low counter spans offsets 160 through 167.
-        unsafe { bytes.add(offset).read_volatile() }
-    })
-    .health()
-}
-
-/// # Safety
 /// Non-null scalar and inline inputs must cover their declared counts and
 /// stay readable for this call. The scalar must be aligned for u64.
 // SAFETY: nvme.hpp passes the kernel's IOExternalMethodArguments buffers.
@@ -366,14 +295,6 @@ pub unsafe extern "C" fn pectin_nvme_decode(
         output_count,
         has_output,
     )
-}
-
-/// # Safety
-/// Lend the aligned, initialized next-sample deadline exclusively for the call.
-// SAFETY: The controller lock serializes HealthLog access.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pectin_nvme_sample_due(now: u64, next_us: &mut u64) -> bool {
-    smart::sample_due(now, next_us)
 }
 
 #[cfg(target_os = "none")]

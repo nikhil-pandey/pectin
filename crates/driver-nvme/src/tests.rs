@@ -7,7 +7,7 @@ use crate::controller::{fatal, settled, shut_down, shutdown, shutdown_ms};
 use crate::host_memory::{plan, usable};
 use crate::io;
 use crate::pages::{LIST_CAPACITY, PAGE_SIZE, Pages, second, uses_list};
-use crate::queue::{AdminRequest, Command, Outcome, decode_status, doorbell, lost_queue};
+use crate::queue::{CacheRequest, Command, Outcome, decode_status, doorbell, lost_queue};
 
 #[test]
 fn commands() {
@@ -108,13 +108,13 @@ fn commands() {
     }
     const { features() }
     features();
-    let enable = AdminRequest::EnableCache.command(0);
+    let enable = CacheRequest::Enable.command();
     assert_eq!(
         (enable.word[0], enable.word[10], enable.word[11]),
         (9, 6, 1)
     );
-    assert_eq!(AdminRequest::DisableCache.command(0).word[11], 0);
-    let get = AdminRequest::ReadCache.command(0);
+    assert_eq!(CacheRequest::Disable.command().word[11], 0);
+    let get = CacheRequest::Read.command();
     assert_eq!((get.word[0], get.word[10]), (10, 6));
 }
 

@@ -100,11 +100,43 @@ pub fn decode(
     }
 }
 
-pub fn sample_due(now: u64, next_us: &mut u64) -> bool {
-    if now < *next_us {
-        return false;
+#[repr(C)]
+pub struct HealthLog {
+    pub bytes: [u8; 512],
+    pub next_us: u64,
+    pub available: bool,
+}
+
+#[repr(u32)]
+#[derive(PartialEq)]
+pub enum Sample {
+    Unavailable,
+    Cached,
+    Refreshed,
+}
+
+impl HealthLog {
+    // A failed fetch also defers the next attempt. Keep the old bytes and
+    // summary but do not make them available while the last attempt failed.
+    pub fn sample<R: Fn(usize) -> u8>(
+        &mut self,
+        now: u64,
+        fetch: impl FnOnce() -> Option<Report<R>>,
+    ) -> Sample {
+        if now < self.next_us {
+            return if self.available {
+                Sample::Cached
+            } else {
+                Sample::Unavailable
+            };
+        }
+        self.next_us = now.wrapping_add(30_000_000);
+        let page = fetch();
+        self.available = page.is_some();
+        let Some(page) = page else {
+            return Sample::Unavailable;
+        };
+        page.snapshot(&mut self.bytes);
+        Sample::Refreshed
     }
-    // A failed fetch also defers the next attempt.
-    *next_us = now.wrapping_add(30_000_000);
-    true
 }

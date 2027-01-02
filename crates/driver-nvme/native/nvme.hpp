@@ -14,11 +14,10 @@ constexpr uint32_t max_bytes = page_size * list_capacity;
 constexpr uint32_t admin_depth = 32, io_depth = 64;
 
 enum Register : uint32_t { cap_low = 0, cap_high = 4, version = 8, config = 0x14, status = 0x1c };
-enum class AdminRequest : uint32_t { controller, first_namespace, health, enable_cache, disable_cache, read_cache };
-static_assert(sizeof(AdminRequest) == 4 && alignof(AdminRequest) == 4);
-static_assert(uint32_t(AdminRequest::controller) == 0 && uint32_t(AdminRequest::first_namespace) == 1);
-static_assert(uint32_t(AdminRequest::health) == 2 && uint32_t(AdminRequest::enable_cache) == 3);
-static_assert(uint32_t(AdminRequest::disable_cache) == 4 && uint32_t(AdminRequest::read_cache) == 5);
+enum class CacheRequest : uint32_t { enable = 3, disable = 4, read = 5 };
+static_assert(sizeof(CacheRequest) == 4 && alignof(CacheRequest) == 4);
+static_assert(uint32_t(CacheRequest::enable) == 3);
+static_assert(uint32_t(CacheRequest::disable) == 4 && uint32_t(CacheRequest::read) == 5);
 enum class Outcome : uint32_t { success, device_error, no_retry, out_of_sync, timeout };
 
 struct alignas(64) Command {
@@ -401,7 +400,7 @@ PollResult poll(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32_
 }
 
 // The owner lends the scratch DMA page for Identify and SMART requests.
-extern "C" Outcome pectin_nvme_admin(const Admin *, AdminRequest, uint64_t, uint32_t *) noexcept;
+extern "C" Outcome pectin_nvme_admin(const Admin *, CacheRequest, uint32_t *) noexcept;
 
 // The owner serializes this cursor and keeps both rings live until return.
 template<auto port>
@@ -435,23 +434,20 @@ Admin admin_port(Port &port, Cursor &cursor, uint32_t depth, uint16_t id, uint32
 
 namespace pectin::nvme {
 
-struct ControllerFields {
-    uint32_t rtd3e_us, hmpre_pages, hmmin_pages, hmminds_pages;
-    uint16_t hmmaxd;
-    bool supports_trim, supports_vwc;
-    uint32_t max_transfer_bytes;
-};
-struct Namespace {
-    uint64_t total_blocks;
-    uint32_t sector_bytes;
-};
-
-static_assert(sizeof(ControllerFields) == 24 && alignof(ControllerFields) == 4);
-static_assert(offsetof(ControllerFields, rtd3e_us) == 0 && offsetof(ControllerFields, hmpre_pages) == 4);
-static_assert(offsetof(ControllerFields, hmmin_pages) == 8 && offsetof(ControllerFields, hmminds_pages) == 12);
-static_assert(offsetof(ControllerFields, hmmaxd) == 16 && offsetof(ControllerFields, supports_trim) == 18);
-static_assert(offsetof(ControllerFields, supports_vwc) == 19 && offsetof(ControllerFields, max_transfer_bytes) == 20);
-static_assert(sizeof(Namespace) == 16 && alignof(Namespace) == 8 && offsetof(Namespace, sector_bytes) == 8);
+static_assert(sizeof(ControllerInfo) == 192 && alignof(ControllerInfo) == 8);
+static_assert(offsetof(ControllerInfo, online) == 0 && offsetof(ControllerInfo, pcie_gen) == 1);
+static_assert(offsetof(ControllerInfo, pcie_width) == 2 && offsetof(ControllerInfo, revision_id) == 3);
+static_assert(offsetof(ControllerInfo, vendor_id) == 4 && offsetof(ControllerInfo, device_id) == 6);
+static_assert(offsetof(ControllerInfo, subsys_vendor_id) == 8 && offsetof(ControllerInfo, subsys_id) == 10);
+static_assert(offsetof(ControllerInfo, link_status) == 12 && offsetof(ControllerInfo, nvme_version) == 16);
+static_assert(offsetof(ControllerInfo, sector_bytes) == 20 && offsetof(ControllerInfo, total_blocks) == 24);
+static_assert(offsetof(ControllerInfo, max_transfer_bytes) == 32);
+static_assert(offsetof(ControllerInfo, hmpre_pages) == 36 && offsetof(ControllerInfo, hmmin_pages) == 40);
+static_assert(offsetof(ControllerInfo, hmminds_pages) == 44 && offsetof(ControllerInfo, hmmaxd) == 48);
+static_assert(offsetof(ControllerInfo, hmb_bytes) == 56 && offsetof(ControllerInfo, rtd3e_us) == 64);
+static_assert(offsetof(ControllerInfo, supports_trim) == 68 && offsetof(ControllerInfo, supports_vwc) == 69);
+static_assert(offsetof(ControllerInfo, model) == 70 && offsetof(ControllerInfo, serial) == 111);
+static_assert(offsetof(ControllerInfo, firmware) == 132 && offsetof(ControllerInfo, smart) == 144);
 static_assert(sizeof(SmartHealth) == 48 && alignof(SmartHealth) == 8);
 static_assert(offsetof(SmartHealth, valid) == 0 && offsetof(SmartHealth, critical_warning) == 1);
 static_assert(offsetof(SmartHealth, temperature_k) == 2 && offsetof(SmartHealth, avail_spare) == 4);
@@ -460,38 +456,9 @@ static_assert(offsetof(SmartHealth, data_units_read) == 8 && offsetof(SmartHealt
 static_assert(offsetof(SmartHealth, power_cycles) == 24 && offsetof(SmartHealth, power_on_hours) == 32);
 static_assert(offsetof(SmartHealth, media_errors) == 40);
 
-extern "C" {
-void pectin_nvme_revision(uint32_t, char (*)[16]) noexcept;
-ControllerFields pectin_nvme_controller(const volatile uint8_t *, char (*)[21], char (*)[41], char (*)[9]) noexcept;
-Namespace pectin_nvme_first_namespace(const volatile uint8_t *) noexcept;
-SmartHealth pectin_nvme_smart_health(const volatile uint8_t *) noexcept;
-}
-
-struct Report {
-    const volatile uint8_t *bytes;
-
-    void controller(ControllerInfo &result) const noexcept {
-        const auto info = pectin_nvme_controller(bytes, &result.serial, &result.model, &result.firmware);
-        result.rtd3e_us = info.rtd3e_us;
-        result.hmpre_pages = info.hmpre_pages;
-        result.hmmin_pages = info.hmmin_pages;
-        result.hmminds_pages = info.hmminds_pages;
-        result.hmmaxd = info.hmmaxd;
-        result.supports_trim = info.supports_trim;
-        result.supports_vwc = info.supports_vwc;
-        result.max_transfer_bytes = info.max_transfer_bytes;
-    }
-
-    bool first_namespace(ControllerInfo &result) const noexcept {
-        const auto ns = pectin_nvme_first_namespace(bytes);
-        result.total_blocks = ns.total_blocks;
-        if (!ns.sector_bytes) return false;
-        result.sector_bytes = ns.sector_bytes;
-        return true;
-    }
-
-    SmartHealth health() const noexcept { return pectin_nvme_smart_health(bytes); }
-};
+extern "C" void pectin_nvme_revision(uint32_t, char (*)[16]) noexcept;
+extern "C" bool pectin_nvme_identify(const protocol::Admin *, uint64_t, const volatile uint8_t *,
+                                     ControllerInfo *, uint8_t (*)[4096], uint8_t (*)[4096]) noexcept;
 
 namespace smart {
 
@@ -510,7 +477,6 @@ static_assert(offsetof(Request, destination) == 0 && offsetof(Request, size) == 
 
 extern "C" Request pectin_nvme_decode(uint32_t, uint32_t, const uint64_t *, uint32_t, const void *,
                                      uint32_t, bool) noexcept;
-extern "C" bool pectin_nvme_sample_due(uint64_t, uint64_t *) noexcept;
 
 inline IOReturn decode(uint32_t selector, const IOExternalMethodArguments &a, Request &out) noexcept {
     if (a.asyncWakePort || a.structureInputDescriptor || a.structureOutputDescriptor ||
@@ -524,28 +490,18 @@ inline IOReturn decode(uint32_t selector, const IOExternalMethodArguments &a, Re
     return out.read == Read::warning || out.destination ? kIOReturnSuccess : kIOReturnBadArgument;
 }
 
-template<unsigned N>
-inline void snapshot(uint8_t (&output)[N], Report dma) noexcept {
-    for (unsigned i = 0; i < N; ++i) output[i] = dma.bytes[i];
-}
-
 struct HealthLog {
     uint8_t bytes[health_size];
     uint64_t next_us;
     bool available;
-
-    template<class Fetch>
-    bool sample(uint64_t now, SmartHealth &summary, Fetch fetch) noexcept {
-        if (!pectin_nvme_sample_due(now, &next_us)) return available;
-        const auto *page = fetch();
-        available = page != nullptr;
-        if (available) {
-            snapshot(bytes, Report{page});
-            summary = Report{bytes}.health();
-        }
-        return available;
-    }
 };
+static_assert(sizeof(HealthLog) == 528 && alignof(HealthLog) == 8);
+static_assert(offsetof(HealthLog, bytes) == 0 && offsetof(HealthLog, next_us) == 512);
+static_assert(offsetof(HealthLog, available) == 520);
+
+enum class Sample : uint32_t { unavailable = 0, cached = 1, refreshed = 2 };
+extern "C" Sample pectin_nvme_sample(const protocol::Admin *, uint64_t, const volatile uint8_t *,
+                                     void (*)() noexcept, uint64_t, HealthLog *, SmartHealth *) noexcept;
 
 } // namespace smart
 } // namespace pectin::nvme

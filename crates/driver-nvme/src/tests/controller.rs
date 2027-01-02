@@ -4,11 +4,13 @@
 use core::cell::Cell;
 
 use crate::controller::{QueueAddresses, Startup, start, timing};
-use crate::identify::Report;
+use crate::ffi::{sample, stored};
+use crate::identify::{ControllerInfo, Report, SmartHealth};
 use crate::io::Entry;
 use crate::polled::{self, Admission, Poller, Request, State};
 use crate::queue::{AdminPort, AdminQueue, Command, Consumed, Cursor, Outcome, Reply};
 use crate::request::Mapping;
+use crate::smart::{HealthLog, Sample};
 
 struct Device {
     depth: u32,
@@ -247,6 +249,50 @@ fn polled() {
     }
 }
 
+// SMART snapshots and the controller assignments from nvme_host_test.cpp
+// at 594a223f. A failed fetch on the second attempt suppresses cached reads.
+#[test]
+fn smart_sampling() {
+    let mut summary = SmartHealth::default();
+    let mut log = HealthLog {
+        bytes: [0; 512],
+        next_us: 0,
+        available: false,
+    };
+    let mut dma = [0; 512];
+    let reads = Cell::new(0);
+    let read = |now, log: &mut HealthLog, summary: &mut SmartHealth, dma: &[u8; 512]| {
+        sample(now, log, summary, || {
+            reads.set(reads.get() + 1);
+            (reads.get() != 2).then(|| stored(dma))
+        })
+    };
+    dma[0] = 2;
+    dma[1] = 42;
+    dma[2] = 1;
+    dma[47] = 0x80;
+    dma[511] = 0xa5;
+    assert!(read(0, &mut log, &mut summary, &dma) == Sample::Refreshed);
+    assert_eq!((summary.critical_warning, summary.temperature_k), (2, 298));
+    assert_eq!(log.bytes, dma);
+    dma.fill(0);
+    assert!(read(29_999_999, &mut log, &mut summary, &dma) == Sample::Cached);
+    assert_eq!(
+        (reads.get(), log.bytes[47], log.bytes[511]),
+        (1, 0x80, 0xa5)
+    );
+    assert!(read(30_000_000, &mut log, &mut summary, &dma) == Sample::Unavailable);
+    assert!(read(59_999_999, &mut log, &mut summary, &dma) == Sample::Unavailable);
+    assert_eq!(reads.get(), 2);
+    dma[5] = 13;
+    assert!(read(60_000_000, &mut log, &mut summary, &dma) == Sample::Refreshed);
+    assert_eq!(
+        (reads.get(), summary.pct_used, summary.critical_warning),
+        (3, 13, 0)
+    );
+    assert_eq!(log.bytes, dma);
+}
+
 #[test]
 fn reports() {
     let mut bytes = [0u8; 4096];
@@ -261,21 +307,46 @@ fn reports() {
     bytes[525] = 1;
     bytes[333] = 1;
     bytes[336] = 8;
-    let mut serial = [0; 21];
-    let mut model = [0; 41];
-    let mut firmware = [0; 9];
-    let info = Report(|i| bytes[i]).controller(&mut serial, &mut model, &mut firmware);
-    assert_eq!(&serial[..4], b" S1\0");
-    assert_eq!(&firmware[..2], b"R\0");
-    assert_eq!(model.iter().position(|&ch| ch == 0), Some(40));
-    assert_eq!(model[1], b' ');
+    let mut info = ControllerInfo {
+        online: false,
+        pcie_gen: 0,
+        pcie_width: 0,
+        revision_id: 0,
+        vendor_id: 0,
+        device_id: 0,
+        subsys_vendor_id: 0,
+        subsys_id: 0,
+        link_status: 0,
+        nvme_version: 0,
+        sector_bytes: 0,
+        total_blocks: 0,
+        max_transfer_bytes: 0,
+        hmpre_pages: 0,
+        hmmin_pages: 0,
+        hmminds_pages: 0,
+        hmmaxd: 0,
+        hmb_bytes: 0,
+        rtd3e_us: 0,
+        supports_trim: false,
+        supports_vwc: false,
+        model: [0; 41],
+        serial: [0; 21],
+        firmware: [0; 9],
+        smart: SmartHealth::default(),
+    };
+    let mut snapshot = [0; 4096];
+    stored(&bytes).controller(&mut info, &mut snapshot);
+    assert_eq!(&info.serial[..4], b" S1\0");
+    assert_eq!(&info.firmware[..2], b"R\0");
+    assert_eq!(info.model.iter().position(|&ch| ch == 0), Some(40));
+    assert_eq!(info.model[1], b' ');
     assert!(info.supports_vwc && info.supports_trim);
     assert_eq!((info.hmpre_pages, info.hmmin_pages), (512, 3));
     assert_eq!((info.hmminds_pages, info.hmmaxd), (256, 8));
     assert_eq!(info.max_transfer_bytes, 8192);
     for mdts in 0..=u8::MAX {
         bytes[77] = mdts;
-        let info = Report(|i| bytes[i]).controller(&mut serial, &mut model, &mut firmware);
+        stored(&bytes).controller(&mut info, &mut snapshot);
         let bound = if (1..9).contains(&mdts) {
             4096 << mdts
         } else {
@@ -294,6 +365,7 @@ fn reports() {
     bytes[26] = 0x1f;
     bytes[190] = 12;
     assert_eq!(Report(|i| bytes[i]).first_namespace().sector_bytes, 0);
+    assert!(!stored(&bytes).save_namespace(&mut info, &mut snapshot));
     bytes[4] = 7;
     for exponent in 0..=u8::MAX {
         bytes[190] = exponent;
@@ -305,8 +377,16 @@ fn reports() {
         };
         assert_eq!(ns.sector_bytes, size);
         assert_eq!(ns.total_blocks, 7 << 32);
+        assert_eq!(
+            stored(&bytes).save_namespace(&mut info, &mut snapshot),
+            size != 0
+        );
+        if size != 0 {
+            assert_eq!(info.sector_bytes, size);
+        }
     }
 
+    assert_eq!(info.total_blocks, 7 << 32);
     bytes[1] = 44;
     bytes[2] = 1;
     bytes[39] = 0x80;
@@ -315,7 +395,8 @@ fn reports() {
     bytes[112] = 4;
     bytes[128] = 3;
     bytes[160] = 2;
-    let smart = Report(|i| bytes[i]).health();
+    let mut smart = SmartHealth::default();
+    stored(&bytes).health(&mut smart);
     assert!(smart.valid);
     assert_eq!((smart.temperature_k, smart.avail_spare_thresh), (300, 7));
     assert_eq!(

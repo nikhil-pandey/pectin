@@ -36,25 +36,44 @@ pub fn revision(version: u32, output: &mut [u8; 16]) {
     push(0);
 }
 
+// The native owner fills in the link and version before Identify. Discovery
+// mutates only the report fields and preserves everything else.
 #[repr(C)]
-pub struct Controller {
-    pub rtd3e_us: u32,
+pub struct ControllerInfo {
+    pub online: bool,
+    pub pcie_gen: u8,
+    pub pcie_width: u8,
+    pub revision_id: u8,
+    pub vendor_id: u16,
+    pub device_id: u16,
+    pub subsys_vendor_id: u16,
+    pub subsys_id: u16,
+    pub link_status: u16,
+    pub nvme_version: u32,
+    pub sector_bytes: u32,
+    pub total_blocks: u64,
+    pub max_transfer_bytes: u32,
     pub hmpre_pages: u32,
     pub hmmin_pages: u32,
     pub hmminds_pages: u32,
     pub hmmaxd: u16,
+    pub hmb_bytes: u64,
+    pub rtd3e_us: u32,
     pub supports_trim: bool,
     pub supports_vwc: bool,
-    pub max_transfer_bytes: u32,
+    pub model: [u8; 41],
+    pub serial: [u8; 21],
+    pub firmware: [u8; 9],
+    pub smart: SmartHealth,
 }
 
-#[repr(C)]
 pub struct Namespace {
     pub total_blocks: u64,
     pub sector_bytes: u32,
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub struct SmartHealth {
     pub valid: bool,
     pub critical_warning: u8,
@@ -77,6 +96,8 @@ impl<R: Fn(usize) -> u8> Report<R> {
         core::array::from_fn(|i| (self.0)(offset + i))
     }
 
+    // Keep each text field's extent visible to the DMA bounds check.
+    #[inline(always)]
     fn text(&self, offset: usize, output: &mut [u8]) {
         let mut end = output.len().saturating_sub(1);
         while end != 0 && matches!((self.0)(offset + end - 1), 0 | b' ') {
@@ -96,25 +117,40 @@ impl<R: Fn(usize) -> u8> Report<R> {
         }
     }
 
-    pub fn controller(
-        &self,
-        serial: &mut [u8; 21],
-        model: &mut [u8; 41],
-        firmware: &mut [u8; 9],
-    ) -> Controller {
-        self.text(4, serial);
-        self.text(24, model);
-        self.text(64, firmware);
-        Controller {
-            rtd3e_us: u32::from_le_bytes(self.little(88)),
-            hmpre_pages: u32::from_le_bytes(self.little(272)),
-            hmmin_pages: u32::from_le_bytes(self.little(276)),
-            hmminds_pages: u32::from_le_bytes(self.little(332)),
-            hmmaxd: u16::from_le_bytes(self.little(336)),
-            supports_trim: u16::from_le_bytes(self.little(520)) & 4 != 0,
-            supports_vwc: (self.0)(525) & 1 != 0,
-            max_transfer_bytes: pages::transfer_limit((self.0)(77)),
+    pub fn snapshot(&self, destination: &mut [u8]) {
+        for (offset, byte) in destination.iter_mut().enumerate() {
+            *byte = (self.0)(offset);
         }
+    }
+
+    // Retain the complete Identify response for SMART clients before reading
+    // the selected controller fields from the DMA page a second time.
+    pub fn controller(&self, info: &mut ControllerInfo, snapshot: &mut [u8; 4096]) {
+        self.snapshot(snapshot);
+        self.text(4, &mut info.serial);
+        self.text(24, &mut info.model);
+        self.text(64, &mut info.firmware);
+        info.rtd3e_us = u32::from_le_bytes(self.little(88));
+        info.hmpre_pages = u32::from_le_bytes(self.little(272));
+        info.hmmin_pages = u32::from_le_bytes(self.little(276));
+        info.hmminds_pages = u32::from_le_bytes(self.little(332));
+        info.hmmaxd = u16::from_le_bytes(self.little(336));
+        info.supports_trim = u16::from_le_bytes(self.little(520)) & 4 != 0;
+        info.supports_vwc = (self.0)(525) & 1 != 0;
+        info.max_transfer_bytes = pages::transfer_limit((self.0)(77));
+    }
+
+    pub fn save_namespace(&self, info: &mut ControllerInfo, snapshot: &mut [u8; 4096]) -> bool {
+        let namespace = self.first_namespace();
+        // An invalid format still publishes the block count. Leave the
+        // previous sector size and namespace snapshot untouched on failure.
+        info.total_blocks = namespace.total_blocks;
+        if namespace.sector_bytes == 0 {
+            return false;
+        }
+        info.sector_bytes = namespace.sector_bytes;
+        self.snapshot(snapshot);
+        true
     }
 
     pub fn first_namespace(&self) -> Namespace {
@@ -132,20 +168,20 @@ impl<R: Fn(usize) -> u8> Report<R> {
         }
     }
 
-    pub fn health(&self) -> SmartHealth {
+    // Write directly to the driver's summary. Returning a temporary here
+    // pulls in a freestanding memcpy using XNU's reserved x18 (P100).
+    pub fn health(&self, summary: &mut SmartHealth) {
+        summary.valid = true;
+        summary.critical_warning = (self.0)(0);
+        summary.temperature_k = u16::from_le_bytes(self.little(1));
+        summary.avail_spare = (self.0)(3);
+        summary.avail_spare_thresh = (self.0)(4);
+        summary.pct_used = (self.0)(5);
         // Publish the low 64 bits of the 128-bit counters.
-        SmartHealth {
-            valid: true,
-            critical_warning: (self.0)(0),
-            temperature_k: u16::from_le_bytes(self.little(1)),
-            avail_spare: (self.0)(3),
-            avail_spare_thresh: (self.0)(4),
-            pct_used: (self.0)(5),
-            data_units_read: u64::from_le_bytes(self.little(32)),
-            data_units_written: u64::from_le_bytes(self.little(48)),
-            power_cycles: u64::from_le_bytes(self.little(112)),
-            power_on_hours: u64::from_le_bytes(self.little(128)),
-            media_errors: u64::from_le_bytes(self.little(160)),
-        }
+        summary.data_units_read = u64::from_le_bytes(self.little(32));
+        summary.data_units_written = u64::from_le_bytes(self.little(48));
+        summary.power_cycles = u64::from_le_bytes(self.little(112));
+        summary.power_on_hours = u64::from_le_bytes(self.little(128));
+        summary.media_errors = u64::from_le_bytes(self.little(160));
     }
 }

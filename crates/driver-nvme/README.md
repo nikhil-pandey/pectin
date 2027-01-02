@@ -2,9 +2,17 @@
 
 The [controller](src/controller.rs) configures the two queue pairs. Startup and standalone admin commands share
 the [synchronous admin queue](src/queue.rs). Each admin command has one owner through completion.
-The native caller selects Identify, SMART or a write cache operation. Rust builds and tags its private
-command, converting the scratch page address for Identify and SMART. Native code retains the page and
-snapshots the completed data before issuing the next transfer.
+The native caller selects discovery, health sampling or a write cache operation. Rust builds and tags each
+command. The [report adapter](src/ffi/reports.rs) takes the scratch page address from the native owner
+and submits both Identify commands through the same admin queue. Each has a two-second deadline.
+The [Identify reader](src/identify.rs) saves all 4,096 bytes before decoding controller fields. For a
+namespace it updates the block count first and only saves the page if the sector size is valid.
+
+The [SMART log](src/smart.rs) retains the complete 512-byte snapshot. A failed read keeps the previous
+bytes and summary but marks the log unavailable until a successful refresh. The 30-second sampling
+interval starts before the attempt. The driver checks the reset flag and supplies the load barrier
+after a successful command. Rust reads each DMA byte separately, then decodes the saved copy.
+Only fresh samples update the registry. IOKit arguments and user-space copies stay with the driver.
 
 Controller capability decoding checks the 4 KiB page requirement with the doorbell stride and timeout.
 Startup polls status every 100 µs. Shutdown uses 1 ms intervals and the controller's reported exit time
@@ -72,12 +80,15 @@ tracks whether the interrupt consumer can run during polled I/O.
 
 The [Rust cases](src/tests.rs) cover command words, shutdown, host memory, physical page lists, completion
 status and retries. The [controller cases](src/tests/controller.rs) check startup failures, Identify and SMART
-reports, queue wrap and polled completions. The [native fixture](../../tests/drivers/nvme_host_test.cpp) checks
-the production IOKit argument handling, volatile DMA snapshots, returned structures, trim and queue callbacks.
+reports, queue wrap and polled completions. They include the controller assignments and successful, cached,
+failed and retried SMART samples from `nvme_host_test.cpp` at `594a223f`.
+The [native fixture](../../tests/drivers/nvme_host_test.cpp) checks the production IOKit argument handling,
+trim, queue callbacks and startup. The [native headers](native/nvme.hpp) and Rust adapter check the
+controller and log layouts at compile time.
 
 Run `bazelisk test //crates/driver-nvme:tests //crates/driver-storage:tests` for the existing host workloads.
 Keep the [freestanding instruction checks](../../kernel/interfaces/build.py) enabled. Initializing the batch
-with a nonzero result or copying a returned polled request can pull in a
-[copy that uses x18](../../docs/issues/fixed/100-nvme-command-copy.md). Initialize both records in place.
+with a nonzero result or copying a returned polled request or SMART summary can pull in a
+[copy that uses x18](../../docs/issues/fixed/100-nvme-command-copy.md). Initialize these records in place.
 Verify live controller reset, sustained I/O, trim and completion ownership in the
 [final Pi pass](../../docs/rust-migration.md#final-pi-verification).
