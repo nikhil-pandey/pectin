@@ -5,6 +5,25 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [GPU services and compiler ownership](rust-migration.md#gpu-services-and-compiler-ownership).**
+At `f23cd53f` 26 archive pairs shared 529 project names. The kernel set adds the assembly logger and
+`pectin_audio_acknowledge`. Both synthetic links selected 485 functions and one data symbol plus the two
+registration wrappers. There were 1,103 and 1,104 branch sites with diagnostics off and on respectively.
+The nine XNU imports in the GPU object were present in the preceding native service object in both builds.
+The [driver linker](../kernel/interfaces/build.py) requires their exact set. Registering a client now calls
+[Rust accounting](../crates/driver-gpu/src/performance.rs) directly. The GPU and IOKit archives share the
+ordinary Rust table copy.
+
+Seven of 70 literal callback roots reach the assembly logger, which branches to XNU. The unoptimized
+aggregate scan associated SDHCI ejection with three identity readers. The [eject path](../drivers/storage/sdhci/sdhci_bcm2712.cpp)
+passes false and returns before those reads. The four optimized recovery associations below were rechecked
+in both new images. Each recovery routine still had eight local branches, one return and no calls.
+
+At `47f6b16a` all six default and all-feature LLVM scans across 55 packages found zero direct Rust calls
+through C exports. They covered 177 Linux ARM64, 177 Intel Darwin and 178 ARM64 Darwin units per feature set.
+The only indirect candidate was the four-byte `mock::YES` flag. All four Darwin configurations linked 74
+executables each without undefined symbols. Dynamic callback verification remains open.
+
 **January 2, 2027 · [Block services and compiler captures](rust-migration.md#block-services-and-compiler-captures).**
 At `b785e3d1` 26 hosted and kernel archive pairs shared 526 project names. Only the freestanding set
 adds the assembly logger. Both synthetic links selected 481 functions and one data symbol with 1,065
@@ -1911,7 +1930,7 @@ The unoptimized scan and the separate scan of 35 address loads in the linked ima
 At the baseline each of the three [host profiles](rust-migration.md#validation-at-f9007ad) passed 271 targets.
 The **164 external targets** comprised 58 matched native and Rust pairs, 46 parity targets and two single
 checks. The release [`texture_access`](https://github.com/nikhil-pandey/pectin/blob/8d8e538c2a1b663e9c849b82127b9189f8b888c3/tests/graphics/test_texture_access.c) binary contains
-`pectin_base_copy`, `pectin_raster_reads` and `pectin_record_fetch`. [`gpu_service`](../tests/drivers/gpu_service_test.cpp)
+`pectin_base_copy`, `pectin_raster_reads` and `pectin_record_fetch`. [`gpu_service`](https://github.com/nikhil-pandey/pectin/blob/52fa48dac0846fc685eb860e32ca7a2225597fbc/tests/drivers/gpu_service_test.cpp)
 checks a native class. The other targets were 44 Clippy, 44 rustfmt and 19 unit targets containing 95 Rust tests.
 Sanitizers covered native callers. Rust instrumentation remained open.
 

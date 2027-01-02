@@ -102,7 +102,8 @@ Thank you to the ravynOS community and the developers of the open-source project
   The adapter preserves Mesa validation and metadata handling while Rust selects and processes instructions.
   See the [archive pin](third_party/mesa/build.sh) and [Mesa MIT notices](third_party/licenses/mesa.txt).
 - [AIR graph storage](crates/graphics-air/src/llvm/graph.rs) uses the Mesa 26.3.2 builder and shader layouts from
-  `src/compiler/nir/nir_builder.h` and `src/compiler/shader_info.h` and the pointer table entry layout from
+  `src/compiler/nir/nir_builder.h` and `src/compiler/shader_info.h` (Copyright © 2016 Intel Corporation)
+  and the pointer table entry layout from
   `src/util/hash_table.h` by Eric Anholt, Copyright © 2009,2012 Intel Corporation. See the
   [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
 - The [Rust binning commands](crates/graphics-v3d/src/job/pack.rs) and [job setup](crates/graphics-v3d/src/job/setup.rs)

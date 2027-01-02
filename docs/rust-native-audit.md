@@ -30,6 +30,22 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Builders and compiler state
+
+At `d9791e32` dropping `rings.h`, `validation.h`, `geometry.h` and `stage.h` preserved identical compositor
+libraries in all four Darwin builds. The renderer source list followed at `3ed04540`.
+The [Metal builder](../crates/graphics-metal/src/nir.rs) and [AIR primitives](../crates/graphics-air/src/nir/primitives.rs)
+use 26 and 15 verified Mesa ALU opcode values respectively. Packed fields and generated inline operations still
+need the native headers. The [RGB9E5 packer](../crates/graphics-v3d/src/job/rgb9e5.rs) preserves the Mesa
+bit clamps, exponent carry and tie handling. The original reference remains a test-only input.
+The [Mesa runtime notices](../third_party/licenses/mesa-runtime.txt) contain the header authors' credits.
+Packaged notice execution and signed bundle verification remain open.
+
+The [compiler](../crates/graphics-compiler/src/compiler_ffi/startup.rs) locks the original stationary device
+and owns cache setup. Both Darwin layouts place the program at byte 576 of a 696-byte variant. The pipeline
+occupies 896 bytes. Production, configuration, capture and variant links had no unresolved project symbols
+at `be58736a`. The variant workload retains its independent cache order.
+
 ## Compiler client and compositor interfaces
 
 At `b8243b0d` [the Rust client](../crates/graphics-compiler/src/mfcs_test.rs) took over the remaining
@@ -1110,8 +1126,8 @@ at the baseline included these distinct interfaces.
 
 | Owner | Definitions | Keep at the interface and inspect separately |
 | --- | ---: | --- |
-| [graphics-air](../crates/graphics-air/native/) | 242 | `air_math_abi.c` (208) and `air_nir_abi.c` (34) expose inline builders and generated opcodes. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
-| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Device (5), job (8), shader (81) and IOKit (0, layout checks). At `f4190e5c` [Rust](../crates/graphics-v3d/src/job/draw/records.rs) replaced `pectin_v3d_draw_info`. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
+| [graphics-air](../crates/graphics-air/native/) | 242 | At the baseline `air_math_abi.c` (208) and `air_nir_abi.c` (34) exposed builders and opcodes. The latter left at `47f6b16a`. Inspect `pectin_air_children`, `pectin_air_optimize` and `pectin_air_zero_undef64` for decisions separable from Mesa traversal. Compare serialized NIR before optimization. |
+| [graphics-v3d](../crates/graphics-v3d/native/) | 94 | Baseline device (5), job (8), shader (81) and IOKit (0, layout checks). The job adapter left at `25bb6a18`. At `f4190e5c` [Rust](../crates/graphics-v3d/src/job/draw/records.rs) replaced `pectin_v3d_draw_info`. Preserve [per-architecture rounding](rust-migration.md#v3d-verification-evidence) in `pectin_v3d_xr_scale`. [Rust file checks](../crates/graphics-v3d/src/shader/files.rs) now cover permissions, symlink handling and atomic rename. Check concurrent writers and teardown. |
 | [graphics-compositor](../crates/graphics-compositor/native/stream_abi.c) | 19 | Keep native lock initializers. Rust handles scheduling, startup and synchronization. Check [stream behavior](https://github.com/nikhil-pandey/pectin/blob/dafd44e77a4f32e9f4eb5e983038793a9e5455db/tests/graphics/test_stream.c) and priority on a live desktop. |
 | [graphics-metal](../crates/graphics-metal/native/) | 56 | Host compiler (9) and NIR builders (47) at the baseline. Rust now selects stage keys and maps uniform IDs. Keep private Mesa field access and generated builders native. Preserve the [29 program hashes](../graphics/metal/shaders/programs.sha256). |
 | [hevc-videotoolbox](../crates/hevc-videotoolbox/native/provider_spi.c) | 3 | `mhp_image_name`, `log_note` and `install` use dyld, the SDK log encoder and constructor. Preserve the pinned class records, constants and callback layouts. Session logic is in Rust. The Intel slice omits this provider. |

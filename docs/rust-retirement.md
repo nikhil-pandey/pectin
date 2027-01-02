@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `9325baf2`](rust-migration.md#block-services-and-compiler-captures).**
+**January 2, 2027 · [through `b836665d`](rust-migration.md#gpu-services-and-compiler-ownership).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,12 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [GPU and compiler ports](rust-migration.md#gpu-services-and-compiler-ownership) removed two
+C++ workloads, the GPU service template, three C adapters and four unused compositor headers.
+The GPU unit target now owns the class cases. The IOKit unit owns mapping and metaclass checks.
+Metal no longer enumerates the retired headers or builder objects. Keep the packed Mesa field checks,
+the device comparison against Mesa and the native service and DMA ordering checks. No Pi sign-off changed.
 
 Through `9325baf2` the [block and capture ports](rust-migration.md#block-services-and-compiler-captures)
 removed the native compiler client and NVMe service fixture. The storage script now uses the four Rust unit

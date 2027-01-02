@@ -378,6 +378,11 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `b836665d` all 458 exclusions under 58 roots and 22 fixed inputs resolved. The installer skips the
+GPU class, IOKit and HDMI cases. It tracks the production method table and service code. The Metal
+renderer tracks [program layout checks](../crates/graphics-v3d/native/program_layout.h) in place of
+the former job adapter and drops the four retired compositor headers.
+
 At `9325baf2` all 58 roots, 22 fixed inputs and 452 exclusions exist. The compiler draws, comparisons
 and NVMe media fixture are excluded. The SD and NVMe service methods, NIR builder, shader passes,
 audio packet, DMA and session logic remain production inputs.

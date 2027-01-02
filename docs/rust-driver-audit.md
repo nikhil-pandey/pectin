@@ -46,6 +46,28 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## GPU classes, mapping and HDMI transport
+
+The [method table](../crates/kernel-iokit/src/table.rs) preserves both Itanium prefix words. The kernel
+constructor still receives cleared 64-byte storage before the override at slot 21 of 30. A variable-length
+copy in `f947adb6` pulled in a toolchain routine that used reserved register w18. Word stores in `5a21a21e`
+kept the register check intact. [SDHCI](../crates/driver-sdhci/src/ffi/bus.rs) now shares the mapping
+with IOKit. Host Control 1 at 0x28 stays 32-bit, Host Control 2 at 0x3e stays 16-bit. Failed replacements
+leave the old mapping live. The card and tuner records shrank to 104 and 40 bytes.
+
+The [GPU boundary](../crates/driver-gpu/src/ffi/service.rs) calls XNU directly, installs the task only
+after superclass initialization and registers usage under the existing lock. A failed open preserves the
+reply and releases a constructed client once. The [native owner](../drivers/gpu/v3d_service.cpp) installs
+classes between the one-time claim and release store. The poller reads the completed instance with acquire
+ordering. The native layout assertions cover TFU, CSD, display ranges and return codes.
+
+The [packet cases](../crates/driver-audio/src/link/tests/packet.rs) preserve 3,360 retry and failure
+iterations. The [event matrix](../crates/driver-audio/src/link/tests/events.rs) covers all occurrences of
+six cancellation events across 56 configurations. The ring sweep drives 28 PCM and 36 surround configurations
+through setup and shutdown. DMA channel 10 acknowledges bit 2 before the timestamp callback. The display lock
+does not exclude that interrupt. The shared [MMIO store](../crates/kernel-iokit/src/mmio.rs) retains DMB ST
+and DSB SY. Check concurrent stop and acknowledgement on the Pi during the final pass.
+
 ## Block services and audio
 
 The [NVMe table](../crates/driver-nvme/src/ffi/media.rs) takes its live controller from the native
