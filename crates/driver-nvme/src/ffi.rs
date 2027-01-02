@@ -7,6 +7,7 @@
 mod admin;
 mod host_memory;
 mod io;
+mod media;
 mod polled;
 mod reports;
 mod request;

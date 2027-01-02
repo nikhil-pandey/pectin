@@ -7,7 +7,7 @@ includes only chunks that finish both operations. The [NVMe driver](../driver-nv
 loop directly for buffered and raw I/O. Its native mapping check still uses `pectin_storage_direct`.
 
 The [portable block cases](../driver-block/src/block/tests.rs) verify alignment and geometry directly.
-The [media fixture](../../tests/drivers/media_host_test.cpp) also checks the installed IOBlockStorageDevice
+The [media fixture](../driver-nvme/src/ffi/media/tests.rs) also checks the installed IOBlockStorageDevice
 methods, return codes and output pointers. The [request fixture](../kernel-iokit/src/segment/tests.rs)
 walks whole, split and clipped descriptors through their own `getPhysicalSegment` slots, including the
 `kIOMemoryMapperNone` requirement on wrapped descriptors.

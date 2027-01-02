@@ -7,6 +7,7 @@ NVME_SRCS = [
     "src/ffi/admin.rs",
     "src/ffi/host_memory.rs",
     "src/ffi/io.rs",
+    "src/ffi/media.rs",
     "src/ffi/polled.rs",
     "src/ffi/reports.rs",
     "src/ffi/request.rs",
@@ -39,12 +40,14 @@ rust_test(
     name = "unit",
     size = "small",
     srcs = NVME_SRCS + [
+        "src/ffi/media/tests.rs",
         "src/ffi/smart/tests.rs",
         "src/tests.rs",
         "src/tests/controller.rs",
     ],
     crate_root = "src/lib.rs",
     edition = "2024",
+    visibility = ["//crates/driver-storage:__pkg__"],
     deps = [
         "//crates/driver-block",
         "//crates/kernel-iokit:dma",

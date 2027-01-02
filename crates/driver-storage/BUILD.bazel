@@ -53,7 +53,7 @@ test_suite(
         ":rustfmt",
         ":unit",
         "//crates/driver-block:tests",
+        "//crates/driver-nvme:unit",
         "//crates/kernel-iokit:unit",
-        "//tests/drivers:media_rust",
     ],
 )

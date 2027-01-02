@@ -14,7 +14,6 @@
 #include "storage_props.hpp"
 #include "vma2_kpi.hpp"
 #include "power_plane.hpp"
-#include "media.hpp"
 #include "rp1_msi.hpp"
 
 namespace pectin::nvme {
@@ -1069,20 +1068,37 @@ void prov_systemWillShutdown(void *self, uint32_t specifier) noexcept {
     kpi_IOService_systemWillShutdown(static_cast<IOService *>(self), specifier);
 }
 
-storage::Media describe_nvme(void *) noexcept {
-    const auto *disk = g_nvme;
-    return {
-        "NVMe", disk && disk->info.model[0] ? disk->info.model : "BCM2712 NVMe",
-        disk && disk->info.firmware[0] ? disk->info.firmware : "1.4", "BCM2712 PCIe1 NVMe",
-        disk ? disk->info.total_blocks : 0, disk ? disk->info.sector_bytes : 0,
-        disk != nullptr, disk && disk->online, disk && disk->info.supports_vwc
-    };
-}
+// The Rust IOBlockStorageDevice methods use the verified 26B131 table.
+static_assert(kpi::kVtableSlotsIOBlockStorageDevice == 326);
+static_assert(kpi::kSlotBlkDoEjectMedia == 272);
+static_assert(kpi::kSlotBlkDoFormatMedia == 273);
+static_assert(kpi::kSlotBlkDoGetFormatCapacities == 274);
+static_assert(kpi::kSlotBlkDoLockUnlockMedia == 275);
+static_assert(kpi::kSlotBlkDoSynchronizeCache == 276);
+static_assert(kpi::kSlotBlkGetVendorString == 277);
+static_assert(kpi::kSlotBlkGetProductString == 278);
+static_assert(kpi::kSlotBlkGetRevisionString == 279);
+static_assert(kpi::kSlotBlkGetAdditionalInfo == 280);
+static_assert(kpi::kSlotBlkReportBlockSize == 281);
+static_assert(kpi::kSlotBlkReportEjectability == 282);
+static_assert(kpi::kSlotBlkReportLockability == 283);
+static_assert(kpi::kSlotBlkReportMaxValidBlock == 284);
+static_assert(kpi::kSlotBlkReportMediaState == 285);
+static_assert(kpi::kSlotBlkReportPollRequirements == 286);
+static_assert(kpi::kSlotBlkReportRemovability == 287);
+static_assert(kpi::kSlotBlkReportWriteProtection == 288);
+static_assert(kpi::kSlotBlkGetWriteCacheState == 289);
+static_assert(kpi::kSlotBlkSetWriteCacheState == 290);
+static_assert(kpi::kSlotBlkDoAsyncReadWrite == 291);
+static_assert(kpi::kSlotBlkDoSynchronize == 296);
 
-IOReturn blk_doSynchronizeCache(void *) noexcept {
-    if (!g_nvme || !g_nvme->online) return kIOReturnNotReady;
-    return protocol::pectin_nvme_synchronize({g_nvme, &io_operations}) ? kIOReturnSuccess : kIOReturnIOError;
-}
+const protocol::MediaSource media_source{
+    []() noexcept -> protocol::MediaController {
+        auto *disk = g_nvme;
+        return {disk, disk ? &disk->info : nullptr, disk && disk->online};
+    },
+    &io_operations,
+};
 
 // IONVMeBlockStorageDevice: the volatile write cache, switched with Set Features.
 IOReturn blk_getWriteCacheState(void *, bool *enabled) noexcept {
@@ -1277,7 +1293,7 @@ bool raw_write(const storage::RawDiskRef &ref, uint64_t lba, uint32_t nblks, con
 
 bool raw_sync_cache(const storage::RawDiskRef &ref) noexcept {
     if (ref.index != kNvmeRawDiskMagic || ref.attach_gen != kNvmeRawAttachGen) return false;
-    return blk_doSynchronizeCache(nullptr) == kIOReturnSuccess;
+    return g_nvme && g_nvme->online && protocol::pectin_nvme_synchronize({g_nvme, &io_operations});
 }
 
 bool pcie1_mdio_write(MmioRegion &rc, uint8_t regad, uint16_t wrdata) noexcept {
@@ -1657,7 +1673,7 @@ bool pcie1_bringup_link(MmioRegion &rc) noexcept {
     set_vslot(g_blk_vptr, kpi::kSlotDtorD1, dtor_noop);
     set_vslot(g_blk_vptr, kpi::kSlotDtorD0, dtor_noop);
     set_vslot(g_blk_vptr, kpi::kSlotGetMetaClass, blk_getMetaClass);
-    storage::BlockService<describe_nvme, blk_doSynchronizeCache>::install(g_blk_vptr);
+    protocol::pectin_nvme_install_media(g_blk_vptr, &media_source);
     set_vslot(g_blk_vptr, kpi::kSlotBlkDoAsyncReadWrite, blk_doAsyncReadWrite);
     set_vslot(g_blk_vptr, kpi::kSlotBlkDoDiscard, blk_doDiscard);
     set_vslot(g_blk_vptr, kpi::kSlotBlkGetWriteCacheState, blk_getWriteCacheState);

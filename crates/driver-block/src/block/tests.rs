@@ -110,7 +110,7 @@ fn addresses() {
     }
 }
 
-// media_host_test.cpp::check also checks the adapter's output pointers,
+// driver-nvme's media fixture also checks the adapter's output pointers,
 // flags and callbacks for each combination of attached, present and cache.
 #[test]
 fn media_geometry() {

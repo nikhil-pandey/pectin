@@ -25,7 +25,6 @@ exports_files(
         "drivers/serial/stream.hpp",
         "drivers/storage/boot_device.cpp",
         "drivers/storage/boot_device.hpp",
-        "drivers/storage/media.hpp",
         "kernel/interfaces/26B131.json",
         "kernel/interfaces/bindings.py",
         "kernel/runtime/darwin_abi.hpp",

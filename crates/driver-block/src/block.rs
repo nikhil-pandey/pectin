@@ -135,14 +135,12 @@ pub fn direct(address: u64, write: bool) -> bool {
     address & mask == 0
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Measurement {
     pub value: u64,
     pub valid: bool,
 }
 
-#[repr(u8)]
 pub enum Query {
     Capacity,
     Sector,

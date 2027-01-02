@@ -264,6 +264,24 @@ static_assert(offsetof(IoQueue, context) == 0 && offsetof(IoQueue, operations) =
 
 extern "C" bool pectin_nvme_synchronize(IoQueue) noexcept;
 
+struct MediaController {
+    void *context;
+    const ControllerInfo *info;
+    bool online;
+};
+struct MediaSource {
+    MediaController (*current)() noexcept;
+    const Operations *operations;
+};
+
+static_assert(sizeof(MediaController) == 24 && alignof(MediaController) == 8);
+static_assert(offsetof(MediaController, context) == 0 && offsetof(MediaController, info) == 8);
+static_assert(offsetof(MediaController, online) == 16);
+static_assert(sizeof(MediaSource) == 16 && alignof(MediaSource) == 8);
+static_assert(offsetof(MediaSource, current) == 0 && offsetof(MediaSource, operations) == 8);
+
+extern "C" void pectin_nvme_install_media(uint64_t *methods, const MediaSource *source) noexcept;
+
 using Copy = bool (*)(const void *, uint64_t, uint64_t) noexcept;
 
 struct Buffer {

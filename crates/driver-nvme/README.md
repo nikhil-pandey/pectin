@@ -51,6 +51,11 @@ The [adapter](src/ffi/io.rs) keeps the driver as the callback context across thi
 publishes the result, wakes blocked callers and resumes the original slot attempt before dropping the lock.
 If startup or the host memory command fails, the driver goes offline and the claim fails.
 
+[Block service methods](src/ffi/media.rs) use the native controller lookup on each query and issue the same
+Rust flush command as raw I/O. The driver verifies the 26B131 slot numbers and overrides the two default
+cache methods after installation. The [fixture](src/ffi/media/tests.rs) uses the same slot declarations
+with Rust methods. It checks 16 combinations of attachment, presence, cache support and block count.
+
 [Trim](src/trim.rs) and raw I/O share an auxiliary DMA page. The controller that published a range list keeps
 that page reserved through command submission, including a failed slot claim. The native driver performs the
 raw copies and barriers and returns the page after the last chunk or first failure.

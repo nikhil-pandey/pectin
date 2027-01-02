@@ -322,22 +322,6 @@ cc_test(
     ],
 )
 
-# Media checks the installed IOBlockStorageDevice methods. Descriptor
-# dispatch lives in kernel-iokit:unit and chunking in driver-block:unit.
-cc_test(
-    name = "media_rust",
-    size = "small",
-    srcs = [
-        "media_host_test.cpp",
-        "//:drivers/storage/media.hpp",
-        "//crates/driver-storage:native/storage.hpp",
-    ] + _KPI_HEADERS,
-    copts = _KPI_COPTS + ["-Idrivers/storage"],
-    target_compatible_with = _APPLE_SILICON,
-    visibility = ["//crates/driver-storage:__pkg__"],
-    deps = ["//crates/driver-storage"],
-)
-
 # Run these with run_bootdev_tests.sh --binary and local firmware. No
 # firmware tree or overlay enters the build graph or the shared cache.
 cc_binary(

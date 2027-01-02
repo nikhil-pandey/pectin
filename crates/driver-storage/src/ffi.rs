@@ -11,16 +11,13 @@ use core::{ptr, slice};
 use crate::boot;
 use crate::firmware::target::{Target, TargetList};
 use crate::firmware::{self, Firmware, HdmiAudioNode, Mapping};
-use pectin_driver_block::block::{self, Measurement, Query};
+use pectin_driver_block::block;
 
 const _: () = {
     assert!(size_of::<Mapping>() == 32 && align_of::<Mapping>() == 8);
     assert!(offset_of!(Mapping, base) == 0 && offset_of!(Mapping, length) == 8);
     assert!(offset_of!(Mapping, offset) == 16 && offset_of!(Mapping, bytes) == 20);
     assert!(offset_of!(Mapping, words) == 24);
-    assert!(Query::Capacity as u8 == 0 && Query::Sector as u8 == 1 && Query::LastBlock as u8 == 2);
-    assert!(size_of::<Measurement>() == 16 && align_of::<Measurement>() == 8);
-    assert!(offset_of!(Measurement, value) == 0 && offset_of!(Measurement, valid) == 8);
     assert!(size_of::<HdmiAudioNode>() == 28 && align_of::<HdmiAudioNode>() == 4);
     assert!(
         offset_of!(HdmiAudioNode, compatible) == 0 && offset_of!(HdmiAudioNode, dma_parent) == 20
@@ -59,17 +56,6 @@ const _: () = {
 #[unsafe(no_mangle)]
 pub extern "C" fn pectin_storage_direct(address: u64, write: bool) -> bool {
     block::direct(address, write)
-}
-
-// SAFETY: media.hpp passes a valid Query discriminant and initialized disk dimensions.
-#[unsafe(no_mangle)]
-pub extern "C" fn pectin_storage_geometry(
-    blocks: u64,
-    sector: u32,
-    attached: bool,
-    query: Query,
-) -> Measurement {
-    block::geometry(blocks, sector, attached, query)
 }
 
 // SAFETY: apple_block_raw.cpp passes both byte counts by value.

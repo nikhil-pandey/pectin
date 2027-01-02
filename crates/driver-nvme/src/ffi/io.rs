@@ -273,8 +273,12 @@ impl Port for Queue<'_> {
 /// drained controller until finish. Its startup callbacks must satisfy
 /// pectin_nvme_start. A pending wait lends its immutable completion table,
 /// queue geometry and IRQ lock until wait resumes, as in pectin_nvme_reap.
-// SAFETY: blk_doSynchronizeCache holds the controller through completion.
+// SAFETY: raw_sync_cache holds the controller through completion.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_nvme_synchronize(queue: Queue<'_>) -> bool {
-    io::command(&queue, &mut Command::flush())
+    synchronize(&queue)
+}
+
+pub(super) fn synchronize(queue: &Queue<'_>) -> bool {
+    io::command(queue, &mut Command::flush())
 }
