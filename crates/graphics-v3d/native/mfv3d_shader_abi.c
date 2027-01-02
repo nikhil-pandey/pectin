@@ -328,18 +328,15 @@ _Static_assert(LC_UUID == 0x1b && sizeof(struct load_command) == 8 &&
                offsetof(struct load_command, cmdsize) == 4 && sizeof(struct uuid_command) == 24 &&
                offsetof(struct uuid_command, uuid) == 8, "Mach-O UUID command");
 
-const uint8_t *
-pectin_shader_commands(uint32_t *count)
-{
-   Dl_info info;
-   if (!dladdr((const void *)&pectin_shader_commands, &info) || !info.dli_fbase)
-      return NULL;
-   const struct mach_header_64 *mh = info.dli_fbase;
-   if (mh->magic != MH_MAGIC_64)
-      return NULL;
-   *count = mh->ncmds;
-   return (const void *)(mh + 1);
-}
+_Static_assert(MH_MAGIC_64 == 0xfeedfacf && sizeof(struct mach_header_64) == 32 &&
+               offsetof(struct mach_header_64, magic) == 0 && offsetof(struct mach_header_64, ncmds) == 16 &&
+               sizeof(((struct mach_header_64 *)0)->ncmds) == 4, "Mach-O header");
+_Static_assert(sizeof(Dl_info) == 32 && _Alignof(Dl_info) == 8 &&
+               offsetof(Dl_info, dli_fbase) == 8 && sizeof(((Dl_info *)0)->dli_fbase) == 8, "dladdr");
+#ifndef __APPLE__
+/* The Linux comparison links a Mach-O fixture through a dladdr macro. */
+__typeof__(&dladdr) const pectin_shader_dladdr = dladdr;
+#endif
 
 /* File flags, mode_t and errno come from the host headers. */
 const struct pectin_shader_file_options {
@@ -411,49 +408,28 @@ pectin_shader_unlink(DIR *dir, const char *name)
    return !unlinkat(dirfd(dir), name, 0) || errno == ENOENT;
 }
 
-/* Keep pthread storage and dispatch queue attributes in their defining SDK. */
-struct pectin_shader_sync {
-   pthread_mutex_t lock;
-   pthread_cond_t done;
-   dispatch_queue_t writer;
-};
-
-/* The allocation stays stationary. Rust borrows the three opaque objects
- * until the last compiler returns and the writer queue has drained. */
-struct pectin_shader_handles {
-   pthread_mutex_t *lock;
-   pthread_cond_t *done;
-   dispatch_queue_t writer;
-};
-_Static_assert(sizeof(struct pectin_shader_handles) == 24 && _Alignof(struct pectin_shader_handles) == 8,
-               "shader handles");
-_Static_assert(offsetof(struct pectin_shader_handles, lock) == 0 &&
-               offsetof(struct pectin_shader_handles, done) == 8 &&
-               offsetof(struct pectin_shader_handles, writer) == 16, "shader handle fields");
-
-struct pectin_shader_sync *
-pectin_shader_sync_create(struct pectin_shader_handles *out)
+/* Rust allocates the lock, condition and writer together. The mutex
+ * storage checks also run in the standalone device and queue builds. */
+_Static_assert(sizeof(pthread_cond_t) <= 48 && _Alignof(pthread_cond_t) == 8, "cache condition");
+#ifdef __APPLE__
+_Static_assert(sizeof(dispatch_queue_t) == 8 && sizeof(dispatch_queue_attr_t) == 8 &&
+               sizeof(dispatch_object_t) == 8 && DISPATCH_QUEUE_SERIAL == NULL &&
+               sizeof(dispatch_qos_class_t) == 4 && QOS_CLASS_UTILITY == 0x11, "cache writer");
+#else
+/* The non-Darwin comparison headers can supply dispatch as macros. */
+dispatch_queue_t
+pectin_shader_writer(const char *label)
 {
-   struct pectin_shader_sync *sync = calloc(1, sizeof(*sync));
-   if (!sync)
-      return NULL;
-   if (pthread_mutex_init(&sync->lock, NULL)) {
-      free(sync);
-      return NULL;
-   }
-   if (pthread_cond_init(&sync->done, NULL)) {
-      pthread_mutex_destroy(&sync->lock);
-      free(sync);
-      return NULL;
-   }
-   sync->writer = dispatch_queue_create("pectin.shader-cache", dispatch_queue_attr_make_with_qos_class(
-                                             DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
-   *out = (struct pectin_shader_handles){&sync->lock, &sync->done, sync->writer};
-   return sync;
+   return dispatch_queue_create(label, dispatch_queue_attr_make_with_qos_class(
+                                         DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
 }
 
-#ifndef __APPLE__
-/* The non-Darwin comparison headers can supply dispatch as macros. */
+void
+pectin_shader_release(dispatch_queue_t queue)
+{
+   dispatch_release(queue);
+}
+
 void
 pectin_shader_async(dispatch_queue_t queue, void *arg, void (*work)(void *))
 {
@@ -466,16 +442,6 @@ pectin_shader_drain(dispatch_queue_t queue, void *arg, void (*work)(void *))
    dispatch_sync_f(queue, arg, work);
 }
 #endif
-
-void
-pectin_shader_sync_free(struct pectin_shader_sync *s)
-{
-   if (s->writer)
-      dispatch_release(s->writer);
-   pthread_cond_destroy(&s->done);
-   pthread_mutex_destroy(&s->lock);
-   free(s);
-}
 
 /* QSTATS follows the selected native build, independently of which
  * Rust workload or Metal slice requests the shader log. */

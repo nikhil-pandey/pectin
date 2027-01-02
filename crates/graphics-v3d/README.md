@@ -166,6 +166,12 @@ Tile setup reads the CLE prefetch distance in bytes. Render and compute spill si
 in the same device. The restored shader cache reconstructs both uniform pointers before any draw reads
 them. Rust borrows the active program records for draw encoding, input prediction and shader reporting.
 
+The [cache owner](src/shader/sys.rs) gets the loaded image UUID from dyld. The mutex and condition
+stay in one allocation until the last compiler returns and the serial writer drains. A failed writer
+queue leaves the memory cache available. The [SDK checks](native/mfv3d_shader_abi.c) cover the Mach-O
+header, pthread storage and utility queue attributes. The Linux comparison supplies its image and
+dispatch operations through header macros.
+
 The [layer geometry pass](src/shader/nir/geometry.rs) moves the vertex shader's layer output to the
 highest free generic varying. It forwards other outputs in declaration order and restores the flat
 layer output once per vertex. Odd triangles in a strip take the layer from input 1. Other primitives

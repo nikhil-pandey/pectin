@@ -3,19 +3,17 @@
 #![allow(unsafe_code, reason = "malloc, pthread and SDK lifetimes are native")]
 
 use core::ffi::{CStr, c_char, c_void};
-use core::mem::{ManuallyDrop, align_of, size_of};
+use core::mem::{ManuallyDrop, MaybeUninit, align_of, size_of};
 use core::ops::{Deref, DerefMut};
 use core::ptr::{NonNull, null_mut};
 use core::slice;
 
-// SAFETY: stdlib.h and mfv3d_shader_abi.c. Objects allocated by libc must
-// return to free. The queue and pthread handles are opaque to Rust.
+// SAFETY: stdlib.h and time.h. Objects allocated by libc return to free.
 unsafe extern "C" {
     fn calloc(count: usize, size: usize) -> *mut c_void;
     fn free(p: *mut c_void);
     fn getenv(key: *const c_char) -> *const c_char;
     fn strtod(value: *const c_char, end: *mut *const c_char) -> f64;
-    fn pectin_shader_commands(count: *mut u32) -> *const u8;
     fn time(result: *mut i64) -> i64;
 }
 
@@ -40,16 +38,46 @@ pub(super) fn cache_limit() -> u64 {
     128 << 20
 }
 
+// Only dli_fbase is needed. The fixture may leave the other fields unwritten.
+#[repr(C)]
+struct Image {
+    path: *const c_char,
+    base: *const u8,
+    symbol: *const c_char,
+    address: *const c_void,
+}
+
+const _: () = {
+    assert!(size_of::<Image>() == 32 && align_of::<Image>() == 8);
+    assert!(core::mem::offset_of!(Image, base) == 8);
+};
+
+// SAFETY: dlfcn.h. Non-Apple comparison builds select the image provider
+// through the header. The adapter checks Dl_info and mach-o/loader.h.
+unsafe extern "C" {
+    #[cfg(target_vendor = "apple")]
+    fn dladdr(address: *const c_void, image: *mut Image) -> i32;
+    #[cfg(not(target_vendor = "apple"))]
+    static pectin_shader_dladdr: unsafe extern "C" fn(*const c_void, *mut Image) -> i32;
+}
+
 pub(super) fn image_uuid() -> Option<[u8; 16]> {
-    let mut count = 0;
-    // SAFETY: The SDK adapter returns the load commands of this loaded image,
-    // or null. dyld has validated all count commands and keeps them mapped
-    // while the plug-in is executing. No image pointer escapes this call.
+    let mut image = MaybeUninit::<Image>::uninit();
+    // SAFETY: The function belongs to this image. On success dladdr returns
+    // its mapped base, and dyld has validated the header and load commands.
+    // The comparison image supplies the same prefix. No pointer escapes.
     unsafe {
-        let mut command = pectin_shader_commands(&mut count);
-        if command.is_null() {
+        #[cfg(not(target_vendor = "apple"))]
+        let dladdr = pectin_shader_dladdr;
+        if dladdr(image_uuid as *const c_void, image.as_mut_ptr()) == 0 {
             return None;
         }
+        let base = (*image.as_ptr()).base;
+        if base.is_null() || base.cast::<u32>().read_unaligned() != 0xfeedfacf {
+            return None;
+        }
+        let count = base.add(16).cast::<u32>().read_unaligned();
+        let mut command = base.add(32);
         for _ in 0..count {
             let [kind, size] = command.cast::<[u32; 2]>().read_unaligned();
             if kind == 0x1b {
@@ -184,87 +212,128 @@ use crate::abi::Device;
 use core::cell::UnsafeCell;
 use core::sync::atomic::{AtomicPtr, Ordering};
 
-#[repr(C)]
-struct Handles {
-    lock: *mut c_void,
-    done: *mut c_void,
+// pthread objects must stay at their original addresses from init through
+// destroy. The adapter checks their maximum sizes and alignments.
+struct Synchronization {
+    lock: UnsafeCell<MaybeUninit<[u64; 8]>>,
+    done: UnsafeCell<MaybeUninit<[u64; 6]>>,
     writer: *mut c_void,
 }
 
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Handles>() == 24 && align_of::<Handles>() == 8);
-    assert!(offset_of!(Handles, lock) == 0 && offset_of!(Handles, done) == 8);
-    assert!(offset_of!(Handles, writer) == 16);
-};
-
-// SAFETY: mfv3d_shader_abi.c owns the opaque objects. Signatures match
-// pthread.h and dispatch/queue.h. The non-Darwin comparison headers can
-// implement the two dispatch operations as macros.
+// SAFETY: pthread.h and dispatch/queue.h. Only the non-Darwin comparison
+// build needs the header's dispatch macros.
 unsafe extern "C" {
-    fn pectin_shader_sync_create(handles: *mut Handles) -> *mut c_void;
-    fn pectin_shader_sync_free(sync: *mut c_void);
+    fn pthread_mutex_init(lock: *mut c_void, attr: *const c_void) -> i32;
+    fn pthread_mutex_destroy(lock: *mut c_void) -> i32;
+    fn pthread_cond_init(done: *mut c_void, attr: *const c_void) -> i32;
+    fn pthread_cond_destroy(done: *mut c_void) -> i32;
     fn pthread_mutex_lock(lock: *mut c_void) -> i32;
     fn pthread_mutex_unlock(lock: *mut c_void) -> i32;
     fn pthread_cond_wait(done: *mut c_void, lock: *mut c_void) -> i32;
     fn pthread_cond_broadcast(done: *mut c_void) -> i32;
+    #[cfg(target_vendor = "apple")]
+    fn dispatch_queue_attr_make_with_qos_class(
+        attr: *mut c_void,
+        class: u32,
+        priority: i32,
+    ) -> *mut c_void;
+    #[cfg(target_vendor = "apple")]
+    fn dispatch_queue_create(label: *const c_char, attr: *mut c_void) -> *mut c_void;
+    #[cfg(not(target_vendor = "apple"))]
+    fn pectin_shader_writer(label: *const c_char) -> *mut c_void;
+    #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_release")]
+    fn dispatch_release(queue: *mut c_void);
     #[cfg_attr(not(target_vendor = "apple"), link_name = "pectin_shader_async")]
     fn dispatch_async_f(
         queue: *mut c_void,
         arg: *mut c_void,
         callback: unsafe extern "C" fn(*mut c_void),
     );
+}
 
+fn writer_queue() -> *mut c_void {
+    let label = c"pectin.shader-cache".as_ptr();
+    #[cfg(target_vendor = "apple")]
+    // SAFETY: NULL selects DISPATCH_QUEUE_SERIAL. The SDK checks the utility
+    // service class and accepts relative priority zero. The label is static.
+    unsafe {
+        let attrs = dispatch_queue_attr_make_with_qos_class(null_mut(), 0x11, 0);
+        dispatch_queue_create(label, attrs)
+    }
+    #[cfg(not(target_vendor = "apple"))]
+    // SAFETY: The fixture's queue macro receives the same static label.
+    unsafe {
+        pectin_shader_writer(label)
+    }
 }
 
 pub(super) struct Storage {
-    owner: NonNull<c_void>,
-    handles: Handles,
+    sync: Heap<Synchronization>,
     state: UnsafeCell<State>,
 }
 
 impl Storage {
     pub fn new() -> Option<Self> {
-        let mut handles = core::mem::MaybeUninit::uninit();
-        // SAFETY: Each call receives exclusive output storage. Failure
-        // cleans up the native allocation and leaves the output unread.
-        let owner = NonNull::new(unsafe { pectin_shader_sync_create(handles.as_mut_ptr()) })?;
+        let mut sync = Heap::new(Synchronization {
+            lock: UnsafeCell::new(MaybeUninit::zeroed()),
+            done: UnsafeCell::new(MaybeUninit::zeroed()),
+            writer: null_mut(),
+        })
+        .ok()?;
+        // SAFETY: Both objects have unique aligned storage on the heap.
+        // Unwind successful initializations before freeing on failure.
+        unsafe {
+            if pthread_mutex_init(sync.lock.get().cast(), core::ptr::null()) != 0 {
+                return None;
+            }
+            if pthread_cond_init(sync.done.get().cast(), core::ptr::null()) != 0 {
+                pthread_mutex_destroy(sync.lock.get().cast());
+                return None;
+            }
+        }
+        // A null writer still permits the in-memory cache and its waiters.
+        sync.writer = writer_queue();
         Some(Self {
-            owner,
-            // SAFETY: Success initializes all three pointers. A null
-            // writer still permits the in-memory cache and its waiters.
-            handles: unsafe { handles.assume_init() },
+            sync,
             state: UnsafeCell::new(State::default()),
         })
     }
 
     // None requests another go after a pending compilation has finished.
     pub fn until<T>(&self, mut action: impl FnMut(&mut State) -> Option<T>) -> T {
-        let handles = &self.handles;
+        let lock = self.sync.lock.get().cast();
         // SAFETY: All State access is serialized by this mutex. The borrow
         // cannot escape the callback and ends before each wait or unlock.
         unsafe {
-            pthread_mutex_lock(handles.lock);
+            pthread_mutex_lock(lock);
             loop {
                 if let Some(result) = action(&mut *self.state.get()) {
-                    pthread_mutex_unlock(handles.lock);
+                    pthread_mutex_unlock(lock);
                     return result;
                 }
-                pthread_cond_wait(handles.done, handles.lock);
+                pthread_cond_wait(self.sync.done.get().cast(), lock);
             }
         }
     }
 
     pub fn notify(&self) {
         // SAFETY: The handle outlives all waiting compilers.
-        unsafe { pthread_cond_broadcast(self.handles.done) };
+        unsafe { pthread_cond_broadcast(self.sync.done.get().cast()) };
     }
 }
 
 impl Drop for Storage {
     fn drop(&mut self) {
-        // SAFETY: The owning cache either never became public or is drained.
-        unsafe { pectin_shader_sync_free(self.owner.as_ptr()) }
+        // SAFETY: The cache either never became public or is drained. No
+        // compiler still holds the lock or waits on the condition. Heap frees
+        // their stationary allocation after both pthread objects are destroyed.
+        unsafe {
+            if !self.sync.writer.is_null() {
+                dispatch_release(self.sync.writer);
+            }
+            pthread_cond_destroy(self.sync.done.get().cast());
+            pthread_mutex_destroy(self.sync.lock.get().cast());
+        }
     }
 }
 
@@ -327,7 +396,7 @@ impl Published<'_> {
         }) else {
             return false;
         };
-        let writer = self.storage.handles.writer;
+        let writer = self.storage.sync.writer;
         if writer.is_null() {
             return false;
         }
@@ -364,8 +433,8 @@ pub(crate) unsafe fn free_cache(dev: *mut Device) {
     // allocation and cannot enqueue more writes. Drain before taking ownership.
     unsafe {
         let raw = (*dev).shader_cache.cast::<Cache>();
-        if !raw.is_null() {
-            let writer = (*raw).storage.handles.writer;
+        if let Some(cache) = raw.as_ref() {
+            let writer = cache.storage.sync.writer;
             if !writer.is_null() {
                 dispatch_sync_f(writer, null_mut(), drained);
             }
