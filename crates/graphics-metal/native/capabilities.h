@@ -5,6 +5,17 @@
 #include <stdint.h>
 
 typedef struct {
+    void *device;
+    bool window_server, proceed;
+} PectinDeviceAdmission;
+_Static_assert(sizeof(PectinDeviceAdmission) == 16 && _Alignof(PectinDeviceAdmission) == 8 &&
+               offsetof(PectinDeviceAdmission, device) == 0 && offsetof(PectinDeviceAdmission, window_server) == 8 &&
+               offsetof(PectinDeviceAdmission, proceed) == 9, "Metal device admission");
+const char *pectin_metal_hdr_videos(void);
+PectinDeviceAdmission pectin_metal_device_start(uint32_t port, const char *bundle, const char *desktop,
+                                                const char *apps, const char *application);
+
+typedef struct {
     uint32_t feature_profile, read_write_textures, argument_buffers, argument_samplers;
     uint32_t linear_alignment, surface_alignment, constant_alignment, texture_buffer_width;
     uint32_t viewports, threads_per_axis;

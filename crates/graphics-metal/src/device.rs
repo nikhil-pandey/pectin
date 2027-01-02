@@ -60,6 +60,7 @@ mod kernel;
 mod kernel_ffi;
 mod layer;
 mod layer_ffi;
+mod loader;
 mod math_ffi;
 mod metallib;
 mod metallib_ffi;
@@ -74,6 +75,8 @@ mod recording;
 mod recording_ffi;
 mod sampling;
 mod sampling_ffi;
+#[cfg(not(test))]
+mod startup;
 mod surface;
 mod surface_ffi;
 mod texture;

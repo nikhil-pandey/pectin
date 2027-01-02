@@ -7,7 +7,7 @@ use core::slice;
 
 static LOGS: Logs = Logs::new();
 
-struct Darwin;
+pub(crate) struct Darwin;
 
 // SAFETY: LP64 signatures used by the freestanding Metal device. In particular,
 // Darwin arm64 passes the creation mode in the variadic part of open.

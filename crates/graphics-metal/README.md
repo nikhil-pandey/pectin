@@ -100,6 +100,12 @@ checks fills, banners, widget edges and offscreen placement. The [graphics suite
 also builds native draw and resource cases with generated Metal programs and the Rust fixed renderer.
 Compare desktop fills, icon placement, widgets and planar XR on the reference Pi.
 
+[Device admission](src/startup.rs) preserves the WindowServer and application opt-outs. WindowServer
+checks the shared add-on bundle directly. Applications check the list path first. Both pass the accelerator
+port to the factory from the [kernel add-on contract](../../kernel/runtime/addon_slot.h).
+Before admission, the first device request checks QuartzCore's option names before selecting GPU tone mapping
+for HDR video. A name mismatch keeps QuartzCore's existing settings and emits the original log message.
+
 ### Display mappings
 
 The [display planner](src/display.rs) checks one BGRA8 or BGR10A2 word per pixel and permits row padding.

@@ -137,7 +137,6 @@ extern int snprintf(char *str, size_t size, const char *fmt, ...);
 extern int open(const char *path, int oflag, ...);
 extern long write(int fd, const void *buf, size_t count);
 extern int close(int fd);
-extern int access(const char *path, int mode);
 extern int getpid(void);
 extern uint64_t clock_gettime_nsec_np(int clock_id);
 #define RV_CLOCK_UPTIME_RAW 8
@@ -337,7 +336,6 @@ static id pectin_stub_signature(SEL sel) {
 /* Unsupported application selectors fail the command buffer. Use the Metal protocol
  * signature to preserve the calling convention for structure arguments and results.
  * WindowServer retains the default selector handling. */
-extern void *dlopen(const char *path, int mode);
 extern void *dlsym(void *handle, const char *sym);
 static id rv_app_signature(SEL sel) {
     /* libobjc's protocol lookups, found at run time (the plug-in links against a fixed export list) */
@@ -11791,56 +11789,24 @@ extern id dispatch_data_create(const void *buffer, size_t size, id queue, id des
 }
 @end
 
-/* An add-on's device for WindowServer or an app (kernel hook: addon_slot.h). Nil without one, or when it declines. */
-static id rv_addon_device(const char *symbol, mach_port_t port) {
-    void *bundle = dlopen(ADDON_DESKTOP_BUNDLE, 5 /* RTLD_LAZY | RTLD_LOCAL */);
-    id (*make)(uint32_t) = bundle ? (id (*)(uint32_t))dlsym(bundle, symbol) : NULL;
-    return make ? make(port) : nil;
-}
-
-/* The kernel announces a scaler that processes HDR, without which QuartzCore offers no HDR modes, but nothing
- * can use it. QuartzCore's own setting makes it adapt HDR videos on the GPU. */
-static void rv_hdr_videos_on_gpu(void) {
-    static int done;
-    if (__atomic_exchange_n(&done, 1, __ATOMIC_ACQ_REL)) return;
-    const char *(*option)(unsigned) = (const char *(*)(unsigned))dlsym((void *)-2, "CAGetDebugOptionEnvVariableName");
-    const char *(*value)(unsigned) = (const char *(*)(unsigned))dlsym((void *)-2, "CAGetDebugValueEnvVariableName");
-    void (*setOption)(unsigned, unsigned) = (void (*)(unsigned, unsigned))dlsym((void *)-2, "CASetDebugOption");
-    void (*setValue)(unsigned, unsigned) = (void (*)(unsigned, unsigned))dlsym((void *)-2, "CASetDebugValue");
-    if (!option || !value || !setOption || !setValue) return;
-    const unsigned forced = 62, which = 65, gpu = 2;
-    const char *a = option(forced), *b = value(which);
-    if (!a || strcmp(a, "CA_FORCE_PREFERRED_TONEMAP_ACCELERATOR") || !b || strcmp(b, "CA_PREFERRED_TONEMAP_ACCELERATOR")) {
-        pectin_public_log("QuartzCore has no setting for HDR videos on the GPU");
-        return;
-    }
-    setValue(which, gpu);
-    setOption(forced, 1);
-}
-
 @implementation PectinV3DDevice
 PECTIN_RESOLVE_FALLBACK
 - (instancetype)initWithAcceleratorPort:(mach_port_t)port { return [self initWithAcceleratorPort:port options:0]; }
 - (instancetype)initWithAcceleratorPort:(mach_port_t)port options:(uint64_t)opts {
     (void)opts;
-    rv_hdr_videos_on_gpu();
-    const char *prog = getprogname();
-    if (prog && strcmp(prog, "WindowServer") == 0) {
-        if (getenv("PECTIN_NO_METAL_WS")) { return nil; }
-        id addon = rv_addon_device(ADDON_DESKTOP_SYMBOL, port);
-        if (addon) return addon;
+    const char *warning = pectin_metal_hdr_videos();
+    if (warning) pectin_public_log(warning);
+    const PectinDeviceAdmission start = pectin_metal_device_start(
+        port, ADDON_DESKTOP_BUNDLE, ADDON_DESKTOP_SYMBOL, ADDON_APPS_LIST, ADDON_APP_SYMBOL);
+    // Before super init, _MTLDevice dealloc would dispatch_release null ivars.
+    if (!start.proceed) return start.device;
+    if (start.window_server) {
         gDev.isWindowServer = 1;
         gIsWindowServer = 1;
         /* One pipeline compile can use three cores. Leave time for WindowServer to render. */
         mfrp_set_compile_threads(1);
         /* These threads draw. They must not wait for the disk to keep a shader. */
         mfcs_write_cache_behind();
-    } else {
-        /* Apps can opt out with PECTIN_NO_METAL_APP.
-         * Do NOT call [self release] before [super init], as -[_MTLDevice dealloc] calls dispatch_release() on NULL ivars. */
-        if (getenv("PECTIN_NO_METAL_APP")) return nil;
-        id addon = access(ADDON_APPS_LIST, 0 /* F_OK */) == 0 ? rv_addon_device(ADDON_APP_SYMBOL, port) : nil;
-        if (addon) return addon;
     }
     gDev.useHwBo = (!gDev.isWindowServer && !getenv("PECTIN_CPU_ONLY")) ? 1 : 0;
     self = [super init];

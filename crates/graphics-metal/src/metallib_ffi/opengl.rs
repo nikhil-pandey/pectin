@@ -1,6 +1,7 @@
 //! AppleMetalOpenGLRenderer submits packed AIR or fixed-function state.
 //! Resolve the matched GLD and LLVM pair in the application process, as in
 //! graphics/metal/opengl.h at 8c58c720. Never use the host compiler's LLVM.
+use crate::loader::Library;
 use crate::objc::Object;
 use core::cell::UnsafeCell;
 use core::ffi::{c_char, c_void};
@@ -31,11 +32,9 @@ struct Compiler {
     buffer_dispose: Dispose,
 }
 
-// Darwin dlfcn.h, os/lock.h and objc/message.h. The SDK declares objc_msgSend
+// Darwin os/lock.h and objc/message.h. The SDK declares objc_msgSend
 // without arguments and requires a cast to the method's calling convention.
 unsafe extern "C" {
-    fn dlopen(path: *const c_char, mode: i32) -> Handle;
-    fn dlsym(library: Handle, symbol: *const c_char) -> *mut c_void;
     fn os_unfair_lock_lock(lock: *mut u32);
     fn os_unfair_lock_unlock(lock: *mut u32);
     fn objc_getClass(name: *const c_char) -> Object;
@@ -47,27 +46,14 @@ impl Compiler {
     /// Call once under the process-wide GLD lock. Both 32023 libraries
     /// and their initialize routine must remain loaded for process life.
     unsafe fn load() -> Option<Self> {
-        const LAZY_LOCAL: i32 = 0x1 | 0x4;
         let plugin_path = c"/System/Library/Extensions/AppleMetalOpenGLRenderer.bundle/Contents/PlugIns/libGLDPlugin32023.dylib";
         let llvm_path = c"/System/Library/PrivateFrameworks/GPUCompiler.framework/Versions/32023/Libraries/libLLVM.dylib";
         // SAFETY: Both names are terminated. Preserve both opens and the
         // original process-lifetime handles, including on partial failure.
-        let (plugin, llvm) = unsafe {
-            (
-                dlopen(plugin_path.as_ptr(), LAZY_LOCAL),
-                dlopen(llvm_path.as_ptr(), LAZY_LOCAL),
-            )
-        };
+        let (plugin, llvm) = unsafe { (Library::open(plugin_path), Library::open(llvm_path)) };
         macro_rules! symbol {
             ($library:ident, $name:literal, $signature:ty) => {{
-                if $library.is_null() {
-                    return None;
-                }
-                // SAFETY: The handle remains open and the name is terminated.
-                let address = unsafe { dlsym($library, $name.as_ptr()) };
-                if address.is_null() {
-                    return None;
-                }
+                let address = $library.symbol($name)?;
                 // SAFETY: Each entry uses the corresponding GLD or LLVM C
                 // signature in the original plug-in's 32023 symbol table.
                 unsafe { transmute::<*mut c_void, $signature>(address) }
