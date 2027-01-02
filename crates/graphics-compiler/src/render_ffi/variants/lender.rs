@@ -119,6 +119,7 @@ impl Context<'_> {
     // The native job owns all shader and thread storage through both joins.
     // Only the Borrow step can consume a completed lender after the search.
     pub(super) fn compile(&self, ops: &super::Ops, job: Scratch, entry: Entry) {
+        crate::render_ffi::lifetime::count_compile();
         // SAFETY: The lock was released after claiming the variant. The
         // private job is reused only after every started worker has joined.
         let options = unsafe { (ops.begin)(job, self.pipeline, entry) };

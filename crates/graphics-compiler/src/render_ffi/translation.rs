@@ -4,9 +4,11 @@
 
 pub(super) mod storage;
 
+use super::pipeline::PipelineStorage;
 use super::{
     Constants, Descriptor, OwnedKey, fixed_position, release_key, render_inputs, share_key,
 };
+use crate::compiler_ffi::startup;
 use crate::render::{InputError, InputStatus, ShaderInputs, templates::Step};
 use crate::texture::tmu::{DRAW_UNITS, Usage};
 use crate::tmu_ffi::scan;
@@ -39,15 +41,6 @@ struct Context {
 }
 
 #[repr(C)]
-struct Fields {
-    start: u64,
-    name: *const c_char,
-    vertex: *const *mut c_void,
-    fragment: *const *mut c_void,
-    vertex_only: *mut bool,
-}
-
-#[repr(C)]
 struct Position {
     entry: NonNull<c_void>,
     variable: Option<NonNull<c_void>>,
@@ -75,8 +68,7 @@ struct Inspection {
 
 #[repr(C)]
 pub(super) struct Ops {
-    begin: unsafe extern "C" fn(Pipeline) -> Fields,
-    lock: unsafe extern "C" fn(),
+    frontend: *mut c_void,
     digest: unsafe extern "C" fn(&Context, &OwnedKey) -> AirCache,
     position: unsafe extern "C" fn(Pipeline) -> Position,
     create_position: unsafe extern "C" fn(Pipeline, *const c_char) -> NonNull<c_void>,
@@ -88,10 +80,8 @@ pub(super) struct Ops {
     hash: unsafe extern "C" fn(*const Descriptor, *mut u8),
     publish: unsafe extern "C" fn(&Context, &Usage, &Usage, &Usage),
     stage: unsafe extern "C" fn(&Context, bool) -> Stage,
-    unlock: unsafe extern "C" fn(),
     empty: unsafe extern "C" fn(Pipeline),
     read_only: unsafe extern "C" fn(Pipeline),
-    release: unsafe extern "C" fn(Pipeline),
     now: extern "C" fn() -> u64,
     log: unsafe extern "C" fn(*const c_char, ...),
 }
@@ -104,10 +94,6 @@ const _: () = {
     assert!(offset_of!(Context, fs_constants) == 4128 && offset_of!(Context, error) == 4136);
     assert!(offset_of!(Context, size) == 4144 && offset_of!(Context, start) == 4152);
     assert!(offset_of!(Context, elapsed) == 4160);
-    assert!(size_of::<Fields>() == 40 && align_of::<Fields>() == 8);
-    assert!(offset_of!(Fields, start) == 0 && offset_of!(Fields, name) == 8);
-    assert!(offset_of!(Fields, vertex) == 16 && offset_of!(Fields, fragment) == 24);
-    assert!(offset_of!(Fields, vertex_only) == 32);
     assert!(size_of::<Position>() == 16 && align_of::<Position>() == 8);
     assert!(offset_of!(Position, entry) == 0 && offset_of!(Position, variable) == 8);
     assert!(size_of::<Validation>() == 48 && align_of::<Validation>() == 8);
@@ -119,19 +105,50 @@ const _: () = {
     assert!(offset_of!(Inspection, fixed) == 16 && offset_of!(Inspection, buffers) == 24);
     assert!(offset_of!(Inspection, first) == 28);
     assert!(offset_of!(Inspection, textures) == 32 && offset_of!(Inspection, samplers) == 40);
-    assert!(size_of::<Ops>() == 152 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, begin) == 0 && offset_of!(Ops, lock) == 8);
-    assert!(offset_of!(Ops, digest) == 16);
-    assert!(offset_of!(Ops, position) == 24 && offset_of!(Ops, create_position) == 32);
-    assert!(offset_of!(Ops, write_position) == 40 && offset_of!(Ops, inputs) == 48);
-    assert!(offset_of!(Ops, float_input) == 56);
-    assert!(offset_of!(Ops, append) == 64 && offset_of!(Ops, inspect) == 72);
-    assert!(offset_of!(Ops, hash) == 80);
-    assert!(offset_of!(Ops, publish) == 88 && offset_of!(Ops, stage) == 96);
-    assert!(offset_of!(Ops, unlock) == 104 && offset_of!(Ops, empty) == 112);
-    assert!(offset_of!(Ops, read_only) == 120 && offset_of!(Ops, release) == 128);
-    assert!(offset_of!(Ops, now) == 136 && offset_of!(Ops, log) == 144);
+    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, frontend) == 0);
+    assert!(offset_of!(Ops, digest) == 8);
+    assert!(offset_of!(Ops, position) == 16 && offset_of!(Ops, create_position) == 24);
+    assert!(offset_of!(Ops, write_position) == 32 && offset_of!(Ops, inputs) == 40);
+    assert!(offset_of!(Ops, float_input) == 48);
+    assert!(offset_of!(Ops, append) == 56 && offset_of!(Ops, inspect) == 64);
+    assert!(offset_of!(Ops, hash) == 72);
+    assert!(offset_of!(Ops, publish) == 80 && offset_of!(Ops, stage) == 88);
+    assert!(offset_of!(Ops, empty) == 96);
+    assert!(offset_of!(Ops, read_only) == 104);
+    assert!(offset_of!(Ops, now) == 112 && offset_of!(Ops, log) == 120);
 };
+
+impl Ops {
+    /// # Safety
+    /// Keep the failed pipeline and its terminated diagnostic live.
+    pub(super) unsafe fn refused(&self, pipeline: Pipeline, error: *const c_char) {
+        // SAFETY: Both arguments are retained C strings. The native logger
+        // consumes them synchronously before either stage is released.
+        unsafe {
+            let p = pipeline.cast::<PipelineStorage>();
+            (self.log)(
+                c"mfrp: pipeline %s refused: %s".as_ptr(),
+                (*p).prefix.name.as_ptr(),
+                error,
+            );
+        }
+    }
+}
+
+/// # Safety
+/// The translator exclusively owns both shader slots, including on failure.
+pub(super) unsafe fn release(pipeline: Pipeline) {
+    let p = pipeline.cast::<PipelineStorage>();
+    // SAFETY: Each non-null graph is an independent ralloc root. Both slots
+    // are cleared before the next observer can dispose of the pipeline.
+    unsafe {
+        crate::nir_ffi::ralloc_free((*p).prefix.vs.template);
+        crate::nir_ffi::ralloc_free((*p).prefix.fs.template);
+        (*p).prefix.vs.template = ptr::null_mut();
+        (*p).prefix.fs.template = ptr::null_mut();
+    }
+}
 
 impl Source {
     /// # Safety
@@ -168,15 +185,15 @@ impl Source {
             start: 0,
             elapsed: 0,
         };
-        // SAFETY: Start timing after packing both tables. The retained
-        // pipeline lends its name and shader slots throughout translation.
-        let fields = unsafe { (ops.begin)(self.pipeline) };
-        ctx.start = fields.start;
+        ctx.start = (ops.now)();
+        // SAFETY: The translator exclusively owns the cache status until
+        // publishing the stage pair under the pipeline lock.
+        unsafe { (*self.pipeline.cast::<PipelineStorage>()).cacheable = false };
         let mut cache = None;
         d.stages().translate(&d.state, |step| {
             // SAFETY: The context and packed tables stay live until all
             // shader operations and any cache writes have returned.
-            unsafe { ctx.step(d, ops, &fields, &mut cache, step) }
+            unsafe { ctx.step(d, ops, &mut cache, step) }
         })
     }
 }
@@ -221,10 +238,10 @@ impl Context {
         &mut self,
         d: &Descriptor,
         ops: &Ops,
-        fields: &Fields,
         cache: &mut Option<AirCache>,
         step: Step,
     ) -> bool {
+        let p = self.pipeline.cast::<PipelineStorage>();
         match step {
             Step::DiskKey => {
                 // SAFETY: Both names and any constants are live for the disk key.
@@ -251,12 +268,12 @@ impl Context {
             }
             Step::Hit => {
                 // SAFETY: The pipeline retains its terminated name until release.
-                unsafe { (ops.log)(c"mfrp: AIR disk hit %s".as_ptr(), fields.name) };
+                unsafe { (ops.log)(c"mfrp: AIR disk hit %s".as_ptr(), (*p).prefix.name.as_ptr()) };
                 true
             }
             Step::Lock => {
                 // SAFETY: Only the cache miss path enters the frontend.
-                unsafe { (ops.lock)() };
+                unsafe { startup::pthread_mutex_lock(ops.frontend) };
                 true
             }
             Step::NullFragment => {
@@ -264,19 +281,19 @@ impl Context {
                 // fragment module leave the fragment slot empty and exclusive.
                 unsafe {
                     (ops.empty)(self.pipeline);
-                    !(*fields.fragment).is_null()
+                    !(*p).prefix.fs.template.is_null()
                 }
             }
             Step::Unlock => {
                 // SAFETY: This same thread locked the frontend before AIR.
-                unsafe { (ops.unlock)() };
+                unsafe { startup::pthread_mutex_unlock(ops.frontend) };
                 true
             }
             Step::StagesReady => {
                 self.elapsed = (ops.now)().wrapping_sub(self.start);
                 // SAFETY: Read the initialized shader pointers only after
                 // restoration or the last frontend operation has completed.
-                unsafe { !(*fields.vertex).is_null() && !(*fields.fragment).is_null() }
+                unsafe { !(*p).prefix.vs.template.is_null() && !(*p).prefix.fs.template.is_null() }
             }
             Step::Vertex | Step::Fragment => {
                 // SAFETY: The frontend lock covers both calls. The returned
@@ -292,7 +309,7 @@ impl Context {
                 // Only the translator can append to this pipeline's attributes.
                 unsafe {
                     let vertex_only = matches!(step, Step::ValidateVertexOnly);
-                    *fields.vertex_only = vertex_only;
+                    (*p).prefix.vertex_only = vertex_only;
                     if vertex_only {
                         // Keep vertex buffer writes while moving every primitive
                         // outside the view volume for disabled rasterization.
@@ -356,7 +373,7 @@ impl Context {
             Step::Release => {
                 // SAFETY: Successful restoration owns both temporary graphs.
                 // The packed templates remain live after releasing them.
-                unsafe { (ops.release)(self.pipeline) };
+                unsafe { release(self.pipeline) };
                 true
             }
             Step::PackFailed => {

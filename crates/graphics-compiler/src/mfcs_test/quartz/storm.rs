@@ -6,17 +6,6 @@ use crate::render_ffi::{cancel_queued, integer_setting, set_thread_limit};
 use core::ffi::c_int;
 use core::ptr::null_mut;
 
-// SAFETY: The native query locks the queue when counting pending jobs.
-// Each output is optional and exclusive.
-unsafe extern "C" {
-    fn mfrp_debug_counts(
-        translations: Option<&mut u64>,
-        compiles: Option<&mut u64>,
-        queued: Option<&mut u32>,
-        threads: Option<&mut u32>,
-    );
-}
-
 fn counts(
     translations: Option<&mut u64>,
     compiles: Option<&mut u64>,
@@ -24,7 +13,14 @@ fn counts(
     threads: Option<&mut u32>,
 ) {
     // SAFETY: The optional references are disjoint for this complete call.
-    unsafe { mfrp_debug_counts(translations, compiles, queued, threads) }
+    unsafe {
+        crate::render_ffi::debug_counts(
+            translations.map_or(null_mut(), core::ptr::from_mut),
+            compiles.map_or(null_mut(), core::ptr::from_mut),
+            queued.map_or(null_mut(), core::ptr::from_mut),
+            threads.map_or(null_mut(), core::ptr::from_mut),
+        )
+    }
 }
 
 fn footprint() -> (u64, u64) {

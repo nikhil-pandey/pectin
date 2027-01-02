@@ -135,7 +135,7 @@ Rust owns the entire pipeline and variant records. The native pass cursor borrow
 [shader and lowering context](src/coarsen_ffi/passes.rs) during a traversal. Rust reads the published
 [AIR record](../graphics-air/src/nir/interface.rs) and usage scan directly for properties, threadgroup buffers,
 tile planning and argument bindings. A missing binding leaves the caller's output untouched. Render stages
-share the same lookup through a native projection of their AIR records. Mesa still supplies the live shader's
+share the same lookup using their published AIR records. Mesa still supplies the live shader's
 static shared size and texture instructions. Rust sets the sampling override outside this borrow before dispatch.
 
 The standalone [compute and render workload](src/mfcs_test.rs) uses `:mfcs_test`. Link its archive

@@ -35,8 +35,8 @@ const _: () = {
 // address of its process-wide pthread mutex. All pointees live until exit.
 unsafe extern "C" {
     static pectin_cs_state: State;
-    fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
-    fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
+    pub(crate) fn pthread_mutex_lock(lock: *mut c_void) -> c_int;
+    pub(crate) fn pthread_mutex_unlock(lock: *mut c_void) -> c_int;
 }
 
 pub(crate) fn state() -> &'static State {

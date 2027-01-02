@@ -12,7 +12,7 @@ mod fragment;
 mod instructions;
 mod lender;
 
-use super::{Descriptor, lifetime, translation};
+use super::{lifetime, pipeline::PipelineStorage, translation};
 use crate::compiler_ffi::snprintf;
 use crate::pass::BindingStatus;
 use crate::pass::Texture;
@@ -253,8 +253,6 @@ pub(crate) struct Ops {
     vertex: unsafe extern "C" fn(Scratch) -> lender::VertexTarget,
     stats: unsafe extern "C" fn(*const c_void) -> lender::Stats,
     wait: unsafe extern "C" fn(Pipeline, Entry) -> Translation,
-    descriptor: unsafe extern "C" fn(Pipeline) -> *const Descriptor,
-    discard: unsafe extern "C" fn(Pipeline, *const c_char),
     templates: &'static translation::Ops,
     fragments: &'static fragment::Ops,
     attributes: &'static attributes::Ops,
@@ -262,7 +260,7 @@ pub(crate) struct Ops {
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 128 && align_of::<Ops>() == 8);
+    assert!(size_of::<Ops>() == 112 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, lenders) == 0);
     assert!(offset_of!(Ops, prediction) == 8);
     assert!(offset_of!(Ops, free_prediction) == 16);
@@ -273,12 +271,10 @@ const _: () = {
     assert!(offset_of!(Ops, vertex) == 56);
     assert!(offset_of!(Ops, stats) == 64);
     assert!(offset_of!(Ops, wait) == 72);
-    assert!(offset_of!(Ops, descriptor) == 80);
-    assert!(offset_of!(Ops, discard) == 88);
-    assert!(offset_of!(Ops, templates) == 96);
-    assert!(offset_of!(Ops, fragments) == 104);
-    assert!(offset_of!(Ops, attributes) == 112);
-    assert!(offset_of!(Ops, open) == 120);
+    assert!(offset_of!(Ops, templates) == 80);
+    assert!(offset_of!(Ops, fragments) == 88);
+    assert!(offset_of!(Ops, attributes) == 96);
+    assert!(offset_of!(Ops, open) == 104);
 };
 
 // Created only by entries that retain the pipeline and a disjoint error
@@ -605,11 +601,12 @@ impl Context<'_> {
         use schedule::TranslationStep::*;
         let mut error = [0; 256];
         let mut prediction = MaybeUninit::uninit();
+        lifetime::count_translation();
         let source = translation::Source {
             pipeline: self.pipeline,
             // SAFETY: Only the translator may access the retained descriptor
-            // before publication. The native getter counts this translation.
-            descriptor: unsafe { (ops.descriptor)(self.pipeline) },
+            // before publication. The worker retains the pipeline throughout.
+            descriptor: unsafe { (*self.pipeline.cast::<PipelineStorage>()).ddesc },
             error: error.as_mut_ptr(),
             size: error.len(),
         };
@@ -638,9 +635,12 @@ impl Context<'_> {
                 true
             }
             Discard => {
-                // SAFETY: Native cleanup logs before releasing the two graphs.
+                // SAFETY: The translator owns both graphs. Log before release.
                 // The diagnostic stays alive through the following publication.
-                unsafe { (ops.discard)(self.pipeline, source.error) };
+                unsafe {
+                    ops.templates.refused(self.pipeline, source.error);
+                    translation::release(self.pipeline);
+                }
                 true
             }
             PublishFailure | PublishSuccess => {

@@ -1098,9 +1098,6 @@ _Static_assert(sizeof(struct mfrp_linked_function) == sizeof(struct mf_air_linke
 /* deferred pipelines with the same description (mfrp_pipeline_desc.defer_translation) */
 static pthread_mutex_t g_rp_share_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct mfrp_pipeline *g_rp_share;
-/* Counters exposed by mfrp_debug_counts. */
-static uint64_t g_rp_ntranslations, g_rp_ncompiles;
-
 /* Store the translated stage pair without pointers or descriptor addresses. */
 struct rp_disk_pair {
    struct pectin_template_header header;
@@ -1612,7 +1609,6 @@ rp_compile_step(void *context, uint8_t step)
 static struct pectin_compile_options
 rp_begin_compile(void *storage, struct mfrp_pipeline *p, struct rp_variant *v)
 {
-   __atomic_fetch_add(&g_rp_ncompiles, 1, __ATOMIC_RELAXED);
    const struct rp_key *key = &v->key;
    struct rp_compile_job *job = storage;
    *job = (struct rp_compile_job){ .p = p, .v = v, .t0 = rp_now_us() };
@@ -1752,13 +1748,6 @@ rp_free_job(struct rp_job *job)
 
 /* ---- deferred translation ------------------------------------------------ */
 
-static void
-rp_discard_templates(struct mfrp_pipeline *p, const char *error)
-{
-   rp_creation_refused(p, error);
-   rp_release_templates(p);
-}
-
 uint32_t
 mfrp_pipeline_unsampled_textures(struct mfrp_pipeline *p, int stage)
 {
@@ -1781,19 +1770,18 @@ rp_disk_digest(const struct rp_translate_context *ctx, const struct pectin_pipel
 }
 
 static const struct pectin_template_ops rp_template_ops = {
-   .begin = rp_template_fields, .lock = rp_lock_frontend, .digest = rp_disk_digest,
+   .frontend = &g_front_lock, .digest = rp_disk_digest,
    .position = rp_vertex_position,
    .create_position = rp_create_position, .write_position = rp_write_position, .inputs = rp_shader_inputs,
    .float_input = rp_float_input, .append = rp_append_attribute,
    .inspect = rp_inspect_templates, .hash = rp_vertex_digest,
    .publish = rp_publish_masks, .stage = rp_air_stage,
-   .unlock = rp_unlock_frontend, .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
-   .release = rp_release_templates, .now = rp_now_us, .log = logf_,
+   .empty = rp_empty_fragment, .read_only = rp_publish_read_only,
+   .now = rp_now_us, .log = logf_,
 };
 
 const struct pectin_creation_ops pectin_render_creation = {
-   .lifetime = &rp_lifetime_ops, .count_translation = rp_count_translation,
-   .refused = rp_creation_refused, .templates = &rp_template_ops,
+   .lifetime = &rp_lifetime_ops, .templates = &rp_template_ops,
 };
 
 static struct pectin_pipeline_fields
@@ -1831,26 +1819,6 @@ static const struct pectin_lifetime_ops rp_lifetime_ops = {
    .jobs = &rp_pipeline_jobs, .lock_registry = rp_lock_registry, .unlock_registry = rp_unlock_registry,
    .retire = rp_retire_variant,
 };
-
-void
-mfrp_debug_counts(uint64_t *translations, uint64_t *compiles, uint32_t *queued, uint32_t *threads)
-{
-   if (translations)
-      *translations = __atomic_load_n(&g_rp_ntranslations, __ATOMIC_RELAXED);
-   if (compiles)
-      *compiles = __atomic_load_n(&g_rp_ncompiles, __ATOMIC_RELAXED);
-   if (queued) {
-      pthread_mutex_lock(&g_rpq_lock);
-      const uint32_t n = pectin_compile_pending(&g_rpq);
-      pthread_mutex_unlock(&g_rpq_lock);
-      *queued = n;
-   }
-   if (threads) {
-      pthread_mutex_lock(&g_rpq_lock);
-      *threads = g_rpq_threads;
-      pthread_mutex_unlock(&g_rpq_lock);
-   }
-}
 
 static struct pectin_shader_io
 rp_shader_io(const struct mfrp_pipeline *p)
@@ -1918,13 +1886,6 @@ rp_variant_values(struct mfrp_pipeline *p, const struct mfrp_draw_state *st)
    };
 }
 
-static const struct mfrp_pipeline_desc *
-rp_worker_descriptor(const struct mfrp_pipeline *p)
-{
-   rp_count_translation();
-   return p->ddesc;
-}
-
 /* Polling can inspect the published list and enqueue a copy of a missing
  * key. It has no access to the compiler, wait or translation callbacks. */
 static const struct pectin_variant_lookup rp_variant_lookup = {
@@ -1950,8 +1911,7 @@ static const struct pectin_variant_ops rp_variant_ops = {
    .lenders = &rp_lenders, .prediction = rp_prediction_bindings, .free_prediction = free,
    .values = rp_variant_values, .claim = rp_claim_runner,
    .begin = rp_begin_compile, .compile = rp_compile_step, .vertex = rp_vertex_target, .stats = rp_compile_stats,
-   .wait = rp_wait_runner, .descriptor = rp_worker_descriptor,
-   .discard = rp_discard_templates, .templates = &rp_template_ops,
+   .wait = rp_wait_runner, .templates = &rp_template_ops,
    .fragments = &rp_fragment_ops, .attributes = &rp_attribute_ops, .open = rp_open_pass,
 };
 

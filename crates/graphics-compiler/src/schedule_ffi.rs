@@ -40,9 +40,7 @@ const _: () = {
 
 /// # Safety
 /// Hold the queue lock and lend a finite list of live jobs until return.
-// SAFETY: Unique definition matching mfcs_render.h.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_compile_pending(queue: &Queue) -> u32 {
+pub(crate) unsafe fn pending(queue: &Queue) -> u32 {
     let mut cursor = queue.head;
     let mut count = 0u32;
     while !cursor.is_null() {

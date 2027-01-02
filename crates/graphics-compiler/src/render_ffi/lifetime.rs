@@ -15,7 +15,7 @@ use crate::schedule_ffi::{Job, Queue};
 use core::ffi::{c_char, c_int, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::ptr::{self, NonNull};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 type Pipeline = *mut c_void;
 type Entry = *mut c_void;
@@ -131,8 +131,6 @@ pub(super) struct Ops {
 #[repr(C)]
 struct Creation {
     lifetime: &'static Ops,
-    count_translation: unsafe extern "C" fn(),
-    refused: unsafe extern "C" fn(Pipeline, *const c_char),
     templates: &'static translation::Ops,
 }
 
@@ -152,9 +150,8 @@ const _: () = {
     assert!(size_of::<Ops>() == 32 && align_of::<Ops>() == 8);
     assert!(offset_of!(Ops, jobs) == 0 && offset_of!(Ops, lock_registry) == 8);
     assert!(offset_of!(Ops, unlock_registry) == 16 && offset_of!(Ops, retire) == 24);
-    assert!(size_of::<Creation>() == 32 && align_of::<Creation>() == 8);
-    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, count_translation) == 8);
-    assert!(offset_of!(Creation, refused) == 16 && offset_of!(Creation, templates) == 24);
+    assert!(size_of::<Creation>() == 16 && align_of::<Creation>() == 8);
+    assert!(offset_of!(Creation, lifetime) == 0 && offset_of!(Creation, templates) == 8);
 };
 
 impl Ops {
@@ -482,6 +479,63 @@ fn creation() -> &'static Creation {
     unsafe { &pectin_render_creation }
 }
 
+static TRANSLATIONS: AtomicU64 = AtomicU64::new(0);
+static COMPILES: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn count_translation() {
+    TRANSLATIONS.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(super) fn count_compile() {
+    COMPILES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// # Safety
+/// Enter without the queue lock. Each non-null slot must be writable.
+pub(crate) unsafe fn debug_counts(
+    translations: *mut u64,
+    compiles: *mut u64,
+    queued: *mut u32,
+    threads: *mut u32,
+) {
+    let jobs = creation().lifetime.jobs;
+    // SAFETY: Each optional result is written independently. Preserve
+    // the two separate locked snapshots and the original publication order.
+    unsafe {
+        if !translations.is_null() {
+            translations.write(TRANSLATIONS.load(Ordering::Relaxed));
+        }
+        if !compiles.is_null() {
+            compiles.write(COMPILES.load(Ordering::Relaxed));
+        }
+        if !queued.is_null() {
+            (jobs.lock)();
+            let n = crate::schedule_ffi::pending(&*jobs.queue);
+            (jobs.unlock)(false);
+            queued.write(n);
+        }
+        if !threads.is_null() {
+            (jobs.lock)();
+            threads.write(*jobs.threads);
+            (jobs.unlock)(false);
+        }
+    }
+}
+
+/// # Safety
+/// Provide writable result slots or null, without holding the queue lock.
+// SAFETY: Sole implementation of the Metal diagnostic entry in mfcs.h.
+#[unsafe(no_mangle)]
+unsafe extern "C" fn mfrp_debug_counts(
+    translations: *mut u64,
+    compiles: *mut u64,
+    queued: *mut u32,
+    threads: *mut u32,
+) {
+    // SAFETY: Forward the caller's four independent output slots.
+    unsafe { debug_counts(translations, compiles, queued, threads) };
+}
+
 /// # Safety
 /// Enter without the pipeline lock and retain the creator's reference.
 /// Translation writes the texture masks outside the lock until publication.
@@ -629,7 +683,7 @@ pub(crate) unsafe fn create_render_pipeline(
                     // SAFETY: Translation exclusively owns both unpublished stages.
                     // Count once, immediately before starting the synchronous work.
                     return unsafe {
-                        (ops.count_translation)();
+                        count_translation();
                         source.translate(ops.templates)
                     };
                 }
@@ -637,7 +691,7 @@ pub(crate) unsafe fn create_render_pipeline(
                     // SAFETY: The failed pipeline and terminated error remain live
                     // through logging. Teardown then consumes this unpublished owner.
                     unsafe {
-                        (ops.refused)(fresh, error);
+                        ops.templates.refused(fresh, error);
                         ops.lifetime.destroy(fresh);
                     }
                 }

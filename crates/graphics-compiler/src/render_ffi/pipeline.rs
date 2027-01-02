@@ -42,8 +42,8 @@ const MUTEX_WORDS: usize = if cfg!(all(
 // references, translation status and the translation diagnostic.
 #[repr(C)]
 pub(super) struct PipelineStorage {
-    prefix: PipelinePrefix,
-    cacheable: bool,
+    pub(super) prefix: PipelinePrefix,
+    pub(super) cacheable: bool,
     digest: [u8; 32],
     color: [Color; 8],
     rt_fmt: [u32; 8],
@@ -73,7 +73,7 @@ pub(super) struct PipelineStorage {
     refs: References,
     xlate: c_int,
     runner: *mut c_void,
-    ddesc: *mut Descriptor,
+    pub(super) ddesc: *mut Descriptor,
     pub(super) dconst: [Constants; 2],
     pub(super) dname: Names,
     xlate_err: [c_char; 256],
