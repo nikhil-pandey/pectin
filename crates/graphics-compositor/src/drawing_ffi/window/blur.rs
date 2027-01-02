@@ -1,6 +1,6 @@
 //! Cropped half-float blur timing and white-strip coverage comparisons.
 use super::offline::Gpu;
-use super::picture::{Picture, Texture, ref_draw};
+use super::picture::{Picture, Texture};
 use super::{entry_ffi, v3d};
 use crate::drawing_ffi::Source;
 use core::ptr::{from_ref, null};
@@ -12,7 +12,7 @@ fn reference(picture: &Picture) -> [u32; SIDE * SIDE] {
     let mut result = [0; SIDE * SIDE];
     // SAFETY: Both callers supply a full 64 by 64 rectangle with one live
     // texture. The CPU reference completes all accesses before returning.
-    unsafe { ref_draw(result.as_mut_ptr(), SIDE as i32, 0, picture) };
+    unsafe { super::reference::draw(result.as_mut_ptr(), SIDE as i32, 0, picture) };
     result
 }
 

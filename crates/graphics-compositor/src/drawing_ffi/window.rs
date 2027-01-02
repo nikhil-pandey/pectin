@@ -5,6 +5,8 @@ mod colors;
 mod hdr;
 mod offline;
 mod picture;
+mod reference;
+mod sampling;
 mod scanout;
 mod uploads;
 

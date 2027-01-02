@@ -67,12 +67,6 @@ const _: () = {
     assert!(offset_of!(Picture, blur_off) == 460 && offset_of!(Picture, sdf_k) == 744);
 };
 
-// SAFETY: The CPU reference borrows the picture and all active texture
-// descriptors synchronously and writes only the requested rectangle.
-unsafe extern "C" {
-    pub(super) fn ref_draw(pixels: *mut u32, pitch: i32, format: i32, picture: &Picture);
-}
-
 impl Picture {
     /// # Safety
     /// Supply the active source slots indicated by the reference texture
