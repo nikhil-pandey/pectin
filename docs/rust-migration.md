@@ -20,7 +20,7 @@
    test expectation, hash or ABI.
 5. **Preserve the tests and run them against Rust.** Keep existing fixtures, inputs, assertions and hardware probes.
    Change only the wiring needed to exercise the replacement. Preserve implementation-specific checks in Rust when
-   the original test cannot reach them through the public interface. Keep native comparisons available for verification.
+   the original test cannot reach them through the public interface. Preserve the independent checks when moving a comparison.
 6. **Maximize legitimate cache reuse.** Pin toolchains, declare precise inputs, keep actions deterministic and share
    eligible results through BuildBuddy. **No PR gate may populate a shared cache**, including same-repository PRs,
    retries and merge checks on untrusted revisions. Only trusted post-merge builds may publish shared results.
@@ -31,10 +31,10 @@
    Apple media, firmware, local inputs and lab data out of Git and shared build services.
 9. **Use safe Rust by default.** Keep algorithms, parsers, state machines and policy free of `unsafe`. Only a verified
    interface requirement can justify an exception. Follow the [Rust safety rules](#rust-safety) before adding one.
-10. **Preserve all C and C++ files and implementations at their original paths for upstream adoption.** Apply
-    [Phase 22](rust-retirement.md) with every port. Keep comparison headers, fragments, test sources and branches
-    in mixed files even after retirement. Only wrappers and declarations added solely for the Rust migration may
-    be removed once unused. Keep their files.
+10. **Remove superseded C and C++ with each port.** Apply [Phase 22](rust-retirement.md) to every consumer,
+    including tests. Move existing workloads to Rust, retaining independent expectations and verified ABI checks.
+    Remove obsolete implementations, comparison branches, fixtures, headers, exports and dependencies together.
+    Keep provenance, licensing and the last source revision in the file map. Record hardware evidence separately.
 11. **Run all Pi hardware checks last.** Complete the entire code migration, host checks and production integration
     first. Record pending workloads as you port each component. Keep hardware-dependent sign-off open until the
     [final Pi pass](../tests/pi/README.md#reference-board-verification-matrix).
@@ -329,7 +329,7 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [ ] Compare the three offline tools against the original artwork, local Metal archives and HM-16.22 header.
 - [ ] Reduce remaining native compiler and Metal operations. Verify the complete signed bundle on macOS.
 - [ ] **Run the [Phase 22 work order](rust-retirement.md#work-order) with every port.** Check both driver links,
-      comparison targets, packaging, installer fingerprints and notices. Keep all C and C++ implementations.
+      comparison targets, packaging, installer fingerprints and notices. Remove code after the last caller moves.
 - [ ] Trace the [remaining callback paths](rust-ffi.md#rust-through-native-code-and-back) through their native
       owners. Keep failure and ownership checks on each route.
 - [ ] Recheck both GPU launchers with UBSan on the [Mesa decoder](issues/open/086-mesa-packet-shift.md)
@@ -366,8 +366,8 @@ Only start these checks after completing all code migration and host validation.
       real production callers. Bazel builds, lints and tests every crate on its supported targets.
 - [ ] The installer, manual build and runtime verifier agree on source inputs, image layout, signatures and notices.
 - [ ] Each hardware-dependent port has evidence on the reference board. No production path selects a deprecated
-      implementation or silently falls back to it. All C and C++ files and original implementations remain in
-      place for upstream changes. The [retirement record](rust-retirement.md) identifies comparisons and dormant code.
+      implementation or silently falls back to it. Superseded C and C++ have left the tree.
+      The [retirement record](rust-retirement.md) names each remaining native dependency and its caller.
 
 ### Baseline and counting rules
 
@@ -420,7 +420,7 @@ The [system checklist](#system-checklist) shows the individual components and th
 flowchart TD
     Pectin[Pectin Rust migration] --> Deprecate["22 · Continuous deprecation<br/>Trace consumers with every port"]
     Deprecate --> Inventory["22 · Check actual imports, tests and installer inputs"]
-    Inventory --> Cleanup["Retire obsolete dependencies and selectors<br/>Keep C and C++ in place for upstream"]
+    Inventory --> Cleanup["Move test workloads to Rust<br/>Remove obsolete dependencies and code"]
     Pectin --> C["1–9 · C implementations<br/>38 of 38 wired and host verified"]
     Inventory --> HostReview["22 · 38 originals outside production<br/>33 comparison files and 5 dormant"]
     HostReview --> Mixed["Reduce portable work in crate adapters<br/>Verify the signed Metal bundle"]
@@ -879,9 +879,9 @@ Limit changes there to preserving existing behavior, integrating verified ports 
 [upstream Pectin](https://github.com/Cosmo/pectin). Put new Pectin features in the owning crate even when the
 original implementation still lives in a legacy directory. Keep feature work separate from behavior-preserving ports.
 
-Keep the upstream C and C++ implementations in their current locations. Update build rules, tests, documentation
-and packaging as their consumers move. For example, the [GPU diagnostic](../crates/tools-gpu-test/) can own the
-Rust workload while [the original C source](../tools/graphics/gpu_test/gpu_test.c) stays available for comparison.
+Keep the source path and revision for [upstream comparisons](rust-retirement.md#work-order). Update build rules,
+tests, documentation and packaging as consumers move. For example, the [GPU diagnostic](../crates/tools-gpu-test/)
+owns the Rust workload while [the C source](../tools/graphics/gpu_test/gpu_test.c) still has comparison callers.
 
 Keep LLVM, Mesa and Trusted Firmware-A integration in
 `third_party/`, including Mesa's compatibility headers and patches. Resolve published Rust dependencies through Cargo
@@ -907,12 +907,11 @@ can contain several roles.
 | Active | A production caller, build tool or supported installation path still selects the operation. Identify the caller and the work left to port. |
 | Required adapter | A named consumer needs a verified ABI, platform or toolchain interface. Document the boundary and keep it working. |
 | Comparison | Only an explicit comparison or test uses the old implementation. Keep the workload isolated from production and record what it checks. |
-| Dormant | No current consumer selects the implementation. Keep it in place for future upstream changes. |
+| Dormant | No consumer selects the implementation. Confirm coverage and remove it once the replacement is complete. |
 
 After host parity, switch verified callers and check the resulting artifacts. Drop obsolete build selectors, link
-inputs and exports as their last users move. A wrapper or declaration added solely to connect Pectin’s Rust port
-may be removed once no production, test or tool needs it. Keep the file, the original C or C++ implementation and
-all comparison headers in place for upstream changes. A mixed file may still ship for a required adapter.
+inputs and exports as their last users move. Remove superseded implementations and migration-only wrappers
+when no production, test or tool needs them. Keep the necessary parts of a mixed file until their users move.
 
 Record [final retirement](rust-retirement.md#verification-and-sign-off) per operation after consumer review.
 
@@ -1528,10 +1527,10 @@ flowchart TD
 
 Each destination is relative to `crates/`. Each row tracks the mapped operations, including those in mixed files.
 Check both consumers of a shared destination. **Retired** records
-[Phase 22 sign-off](rust-retirement.md#verification-and-sign-off). The original source stays at its listed path.
+[Phase 22 sign-off](rust-retirement.md#verification-and-sign-off). A removed path identifies the source in Git history.
 Document any boundary change before implementing it.
 
-| Phase | Existing source | Rust destination | Reviewed | Host | Production wiring | Target | Retired |
+| Phase | Original source | Rust destination | Reviewed | Host | Production wiring | Target | Retired |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `media/hevc/src/pace.c` | `hevc-bitstream/src/pace.rs` | ✓ | ✓ | ✓ | — | — |
 | 2 | `drivers/video/hevc_layout.c` | `hevc-layout/src/lib.rs` | ✓ | ✓ | ✓ | — | — |
@@ -2626,8 +2625,8 @@ The December 28, 2026 checks below ran on Linux ARM64. Target checks remain open
    the correct architecture. Keep signing and packaging in their current sequence. Update manual and installer builds
    together. Recheck notices and signatures, then run the applicable runtime verification.
 6. **Deprecate as consumers move.** Follow [Phase 22](#phase-22--continuous-deprecation) throughout the port. Retire
-   obsolete production dependencies and selection flags. Recheck the artifacts and keep the original C and C++
-   implementations in place.
+   obsolete production dependencies and selection flags. Recheck the artifacts and remove superseded C and C++
+   once all workloads have a Rust owner.
 7. **Schedule target verification.** Defer every Pi workload until all ports and host checks are complete.
    During the final pass, record the macOS build, boot drive and relevant peripherals on the 8 GB Pi 5.
    Check other boards when available. Record final retirement separately.

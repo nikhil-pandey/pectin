@@ -4,16 +4,16 @@
 [Graphics](#graphics-and-diagnostics) · [CPU](#cpu-and-rosetta) ·
 [Drivers](#drivers-and-platform) · [Metal](#metal) · [Sign-off](#verification-and-sign-off)
 
-**Keep every C and C++ implementation in place for future [upstream Pectin](https://github.com/Cosmo/pectin)
-changes.** This includes headers, included fragments, test fixtures and comparison branches in mixed files.
-Retire a dependency when the last caller moves. A migration-only wrapper or declaration can go once unused.
+**Remove superseded C and C++ after moving their last consumers.** This covers comparison branches, headers,
+fragments, tools and test fixtures. Keep the workloads, independent expected results and interface obligations.
+Use the last revision and original path to reconcile future [upstream changes](https://github.com/Cosmo/pectin).
 Record hardware evidence and final retirement separately.
 Use the [four native roles](rust-migration.md#phase-22--continuous-deprecation) per operation. A file may still
 contain active code, a required adapter and a comparison after one of its operations has moved to Rust.
 
 ## Work order
 
-Close an operation through its last caller. Keep the original C and C++ sources at their upstream paths.
+Close an operation through its last caller. Include test, tool, packaging and installer callers.
 The [file map](rust-migration.md#migration-order-and-file-map) tracks the 38 original C paths. Use the
 following order inside the larger driver, graphics and host-tool maps.
 
@@ -45,7 +45,7 @@ neither one.
    Run the [component workloads](../tests/pi/README.md#reference-board-verification-matrix) on the same verified
    image. Close individual rows as their evidence becomes available. A missing device blocks only its own checks.
 
-When upstream changes a retained operation, trace its callers again. Compare the new behavior with the Rust owner,
+When upstream changes a ported operation, trace its callers again. Compare the new behavior with the Rust owner,
 record the upstream revision and relevant notices, and rerun the affected checks before adopting it. Do not
 re-enable a retired path as a production fallback.
 
@@ -636,9 +636,8 @@ signed bundle. Keep their host verification separate from execution of those inp
 
 ## Verification and sign-off
 
-Apply the [port checklist](rust-migration.md#verification-checklist-for-each-port) to each operation. Keep the
-original source, comparison headers and fixtures at their paths. A declaration or wrapper introduced solely
-for this migration can go when the last production, test and tool caller has moved.
+Apply the [port checklist](rust-migration.md#verification-checklist-for-each-port) to each operation. Remove source after
+its last consumer moves. Keep each independent check and identify which verification remains open.
 
 1. **Trace consumers.** Record the source and revision, Rust owner, selected build flags, last native caller and
    comparison workloads. Check direct includes, generated fragments, callback tables, assembly, shared layouts,
@@ -682,4 +681,4 @@ for this migration can go when the last production, test and tool caller has mov
    applicable checks have passed review. Split a mixed row if its operations advance separately. Update the
    [roadmap](rust-migration.md#migration-roadmap), [system checklist](rust-migration.md#system-checklist),
    file maps, evidence and [issue links](issues/README.md#updating-the-tracker) in the same change. Preserve the
-   original row, source and history even after sign-off.
+   original row, source revision and history even after sign-off.

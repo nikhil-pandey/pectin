@@ -43,123 +43,6 @@ inline void kext_delay_us(uint32_t us) noexcept {
 
 using KextI2c = DwI2cMaster<MmioBusAdapter, void (*)(uint32_t) noexcept>;
 
-#ifdef PECTIN_CPP_REFERENCE
-/* Extensible per-sensor operation hooks */
-struct CamSensorOps {
-    SensorId id;
-    I2cStatus (*init_mode)(KextI2c &i2c, uint32_t mode_idx, bool test_pattern,
-                           CamModeSpec &out_mode) noexcept;
-    I2cStatus (*set_stream)(KextI2c &i2c, bool on) noexcept;
-    I2cStatus (*set_exposure)(KextI2c &i2c, uint32_t lines, uint16_t vts) noexcept;
-    I2cStatus (*set_analog_gain)(KextI2c &i2c, uint32_t gain_x256) noexcept;
-};
-
-/* --- IMX219 (Raspberry Pi Camera Module v2 / v2.1) full ops --- */
-I2cStatus imx219_init_mode_op(KextI2c &i2c, uint32_t mode_idx, bool test_pattern,
-                              CamModeSpec &out_mode) noexcept {
-    const uint32_t idx = (mode_idx < 2u) ? mode_idx : 0u;
-    out_mode = kImx219Modes[idx];
-    return imx219_configure_mode(i2c, out_mode, test_pattern);
-}
-
-I2cStatus imx219_set_stream_op(KextI2c &i2c, bool on) noexcept {
-    return i2c.write_reg16_u8(kImx219I2cAddr, kImx219RegModeSelect, on ? 1u : 0u);
-}
-
-I2cStatus imx219_set_exposure_op(KextI2c &i2c, uint32_t lines, uint16_t vts) noexcept {
-    const uint16_t clamped = imx219_clamp_exposure(lines, vts);
-    return i2c.write_reg16_u16be(kImx219I2cAddr, kImx219RegExposure, clamped);
-}
-
-I2cStatus imx219_set_gain_op(KextI2c &i2c, uint32_t gain_x256) noexcept {
-    const uint8_t reg = imx219_gain_x256_to_reg(gain_x256);
-    return i2c.write_reg16_u8(kImx219I2cAddr, kImx219RegAnalogGain, reg);
-}
-
-/* --- OV5647 (v1) / IMX708 (v3) / IMX477 (HQ) / IMX296 (GS) structured hooks --- */
-I2cStatus sensor_mode_staged_op(KextI2c &, uint32_t, bool, CamModeSpec &) noexcept {
-    /* Mode PLL tables for v1/v3/HQ/GS will be promoted once verified on live sensors. */
-    return I2cStatus::InvalidArg;
-}
-
-I2cStatus ov5647_set_stream_op(KextI2c &i2c, bool on) noexcept {
-    if (on) {
-        (void)i2c.write_reg16_u8(0x36u, 0x4800u, 0x04u);
-        (void)i2c.write_reg16_u8(0x36u, 0x4202u, 0x00u);
-        return i2c.write_reg16_u8(0x36u, 0x0100u, 0x01u);
-    }
-    (void)i2c.write_reg16_u8(0x36u, 0x4202u, 0x0Fu);
-    (void)i2c.write_reg16_u8(0x36u, 0x4800u, 0x25u);
-    return i2c.write_reg16_u8(0x36u, 0x0100u, 0x00u);
-}
-
-I2cStatus ov5647_set_exposure_op(KextI2c &i2c, uint32_t lines, uint16_t) noexcept {
-    const uint32_t exp16 = (lines & 0xFFFFu) << 4;
-    I2cStatus st = i2c.write_reg16_u8(0x36u, 0x3500u, static_cast<uint8_t>((exp16 >> 16) & 0x0Fu));
-    if (st != I2cStatus::Ok) return st;
-    st = i2c.write_reg16_u8(0x36u, 0x3501u, static_cast<uint8_t>((exp16 >> 8) & 0xFFu));
-    if (st != I2cStatus::Ok) return st;
-    return i2c.write_reg16_u8(0x36u, 0x3502u, static_cast<uint8_t>(exp16 & 0xFFu));
-}
-
-I2cStatus ov5647_set_gain_op(KextI2c &i2c, uint32_t gain_x256) noexcept {
-    const uint16_t g = static_cast<uint16_t>((gain_x256 >> 4) & 0x03FFu);
-    return i2c.write_reg16_u16be(0x36u, 0x350Au, (g < 16u) ? 16u : g);
-}
-
-I2cStatus imx708_477_set_stream_op(KextI2c &i2c, bool on) noexcept {
-    return i2c.write_reg16_u8(0x1Au, 0x0100u, on ? 1u : 0u);
-}
-
-I2cStatus imx708_477_set_exposure_op(KextI2c &i2c, uint32_t lines, uint16_t vts) noexcept {
-    const uint16_t clamped = imx219_clamp_exposure(lines, vts);
-    return i2c.write_reg16_u16be(0x1Au, 0x0202u, clamped);
-}
-
-I2cStatus imx708_477_set_gain_op(KextI2c &i2c, uint32_t gain_x256) noexcept {
-    /* IMX477/IMX708: gain = 1024 / (1024 - reg), max reg = 978 (22.26x) */
-    uint16_t reg = 0u;
-    if (gain_x256 > 256u) {
-        const uint32_t d = (262144u + (gain_x256 / 2u)) / gain_x256;
-        reg = (d < 1024u) ? static_cast<uint16_t>(1024u - d) : 0u;
-        if (reg > 978u) reg = 978u;
-    }
-    return i2c.write_reg16_u16be(0x1Au, 0x0204u, reg);
-}
-
-I2cStatus imx296_set_stream_op(KextI2c &i2c, bool on) noexcept {
-    /* IMX296_CTRL00 @ 0x3000: BIT(0) = STANDBY (1 = standby, 0 = active) */
-    return i2c.write_reg16_u8(0x1Au, 0x3000u, on ? 0x00u : 0x01u);
-}
-
-I2cStatus imx296_noop_ctrl_op(KextI2c &, uint32_t, uint16_t) noexcept {
-    return I2cStatus::InvalidArg;
-}
-
-I2cStatus imx296_noop_gain_op(KextI2c &, uint32_t) noexcept {
-    return I2cStatus::InvalidArg;
-}
-
-inline constexpr CamSensorOps kSensorOpsTable[] = {
-    { SensorId::Imx219, imx219_init_mode_op, imx219_set_stream_op,
-      imx219_set_exposure_op, imx219_set_gain_op },
-    { SensorId::Ov5647, sensor_mode_staged_op, ov5647_set_stream_op,
-      ov5647_set_exposure_op, ov5647_set_gain_op },
-    { SensorId::Imx708, sensor_mode_staged_op, imx708_477_set_stream_op,
-      imx708_477_set_exposure_op, imx708_477_set_gain_op },
-    { SensorId::Imx477, sensor_mode_staged_op, imx708_477_set_stream_op,
-      imx708_477_set_exposure_op, imx708_477_set_gain_op },
-    { SensorId::Imx296, sensor_mode_staged_op, imx296_set_stream_op,
-      imx296_noop_ctrl_op, imx296_noop_gain_op },
-};
-
-const CamSensorOps *find_sensor_ops(SensorId id) noexcept {
-    for (const auto &op : kSensorOpsTable) {
-        if (op.id == id) return &op;
-    }
-    return nullptr;
-}
-#endif
 
 /* Per-port runtime state (allocated on heap, zero .bss bloat) */
 struct CamPortState {
@@ -176,9 +59,6 @@ struct CamPortState {
     IOSimpleLock *irq_lock;
     uint32_t port_index;
     SensorProbeResult probe;
-#ifdef PECTIN_CPP_REFERENCE
-    const CamSensorOps *ops;
-#endif
     CamModeSpec active_mode;
     uint32_t dphy_version;
     uint8_t dphy_hsfreq_code;
@@ -365,20 +245,9 @@ void probe_single_port_locked(CamDriverState &s, uint32_t port) noexcept {
     }
 
     /* 4. Auto-probe all 5 official Pi camera sensors */
-#ifndef PECTIN_CPP_REFERENCE
     const bool found = probe_known_sensors(i2c, ps.probe, /*enter_standby=*/true);
-#else
-    const bool found = probe_known_sensors(i2c, ps.probe);
-#endif
     ps.probed = true;
     if (found && ps.probe.entry) {
-#ifdef PECTIN_CPP_REFERENCE
-        ps.ops = find_sensor_ops(ps.probe.id);
-        /* Ensure detected sensor is cleanly in standby */
-        if (ps.ops && ps.ops->set_stream) {
-            (void)ps.ops->set_stream(i2c, false);
-        }
-#endif
         vlog("[pectin:camera] %s: FOUND %s (id_reg=0x%04x addr=0x%02x lanes=%u link=%uMHz%s%s) "
              "DPHY=0x%08x gpio_before=(pwr=0x%x sda=0x%x scl=0x%x)\n",
              cfg.name, ps.probe.entry->model_label, ps.probe.raw_id_reg, ps.probe.entry->i2c_addr,
@@ -397,11 +266,9 @@ void probe_single_port_locked(CamDriverState &s, uint32_t port) noexcept {
     }
 }
 
-#ifndef PECTIN_CPP_REFERENCE
 CameraReceiver camera_receiver(CamPortState &ps) noexcept {
     return {camera_bus(ps.mipicfg_mmio), camera_bus(ps.dphy_mmio, kext_delay_us), camera_bus(ps.csi2_mmio)};
 }
-#endif
 
 bool stop_capture_locked(CamDriverState &s, uint32_t port) noexcept {
     if (port >= kNumCamPorts) return false;
@@ -410,28 +277,10 @@ bool stop_capture_locked(CamDriverState &s, uint32_t port) noexcept {
 
     if (ps.streaming) {
         /* Stop sensor stream first so D-PHY returns cleanly to LP-11 */
-#ifndef PECTIN_CPP_REFERENCE
         MmioBusAdapter i2c_bus{&ps.i2c_mmio};
         KextI2c i2c(i2c_bus, kext_delay_us, kRp1ClkSysHz);
         const auto receiver = camera_receiver(ps);
         pectin_camera_receiver_stop(&receiver, 0u, /*streaming=*/true, &i2c.master, ps.probe.id);
-#else
-        if (ps.ops && ps.ops->set_stream) {
-            MmioBusAdapter i2c_bus{&ps.i2c_mmio};
-            KextI2c i2c(i2c_bus, kext_delay_us, kRp1ClkSysHz);
-            if (i2c.init(false)) {
-                (void)ps.ops->set_stream(i2c, false);
-            }
-        }
-        /* Retire channel 0 before masking interrupts */
-        MmioBusAdapter csi2_bus{&ps.csi2_mmio};
-        csi2_stop_channel(csi2_bus, 0u);
-        ps.csi2_mmio.wr32(kCsi2IrqMask, 0u);
-        ps.csi2_mmio.wr32(kCsi2Status, 0xFFFFFFFFu);
-        ps.mipicfg_mmio.wr32(kMipiCfgInte, 0u);
-        MmioBusAdapter dphy_bus{&ps.dphy_mmio};
-        dphy_stop_rx(dphy_bus);
-#endif
         platform::dsb_sy();
         ps.streaming = false;
     }
@@ -443,11 +292,7 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
     if (port >= kNumCamPorts) return false;
     const CamPortConfig &cfg = kCamPorts[port];
     CamPortState &ps = s.ports[port];
-#ifndef PECTIN_CPP_REFERENCE
     if (!ps.probed || !ps.probe.entry || !ps.probe.entry->full_mode_init_ready) {
-#else
-    if (!ps.probed || !ps.probe.entry || !ps.ops || !ps.probe.entry->full_mode_init_ready) {
-#endif
         vlog("[pectin:camera] %s: start_capture unavailable (probed=%u id=%u)\n",
              cfg.name, ps.probed ? 1u : 0u, static_cast<uint32_t>(ps.probe.id));
         return false;
@@ -468,42 +313,25 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
         vlog("[pectin:camera] %s: I2C init failed before mode config\n", cfg.name);
         return false;
     }
-#ifndef PECTIN_CPP_REFERENCE
     constexpr size_t mode_count = sizeof(kImx219Modes) / sizeof(kImx219Modes[0]);
     const auto configured = pectin_camera_configure(&i2c.master, ps.probe.id, kImx219Modes, mode_count,
                                                      mode_idx, test_pattern);
     const I2cStatus m_st = configured.status;
-#else
-    CamModeSpec mode{};
-    const I2cStatus m_st = ps.ops->init_mode(i2c, mode_idx, test_pattern, mode);
-#endif
     if (m_st != I2cStatus::Ok) {
         vlog("[pectin:camera] %s: sensor init_mode(%u) failed (st=%u abrt=0x%x)\n",
              cfg.name, mode_idx, static_cast<uint32_t>(m_st), i2c.last_abort_source());
         return false;
     }
-#ifndef PECTIN_CPP_REFERENCE
     const auto &mode = kImx219Modes[configured.index];
-#endif
     ps.active_mode = mode;
 
     /* 2. Compute 64-byte cache-safe stride & allocate ping-pong uncached DMA buffers */
-#ifndef PECTIN_CPP_REFERENCE
     const auto [stride, frame_bytes] = configured.layout;
     if (!frame_bytes) {
-#else
-    const uint32_t stride = compute_csi_packed_stride(mode.width, mode.bpp);
-    uint64_t frame_bytes_u64 = 0ULL;
-    if (!platform::checked_mul_u64(stride, mode.height, frame_bytes_u64) ||
-        frame_bytes_u64 == 0ULL || frame_bytes_u64 > (16ULL * 1024ULL * 1024ULL)) {
-#endif
         vlog("[pectin:camera] %s: invalid frame size (%ux%u stride=%u)\n",
              cfg.name, mode.width, mode.height, stride);
         return false;
     }
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t frame_bytes = static_cast<uint32_t>(frame_bytes_u64);
-#endif
     for (uint32_t i = 0; i < kRingBufCount; ++i) {
         if (!ps.ring[i].valid() || ps.ring[i].size_bytes < frame_bytes) {
             if (!ps.ring[i].alloc(frame_bytes, 4096u)) {
@@ -521,7 +349,6 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
 
     /* 3. Start RP1 D-PHY into LP-11 BEFORE enabling sensor streaming */
     enable_mipi_cfg_clock(s, cfg);
-#ifndef PECTIN_CPP_REFERENCE
     const auto receiver = camera_receiver(ps);
     const CameraSetup setup{
         {ps.ring[0].phys, stride, frame_bytes},
@@ -530,49 +357,19 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
     };
     const auto [dma0, ch_ctrl, ready] = pectin_camera_receiver_start(&receiver, &setup, &ps.dphy_hsfreq_code);
     if (!ready) {
-#else
-    ps.mipicfg_mmio.wr32(kMipiCfgCfg, kMipiCfgSelCsi);
-    ps.mipicfg_mmio.wr32(kMipiCfgInte, kMipiCfgIntCsiDma | kMipiCfgIntCsiHost);
-
-    MmioBusAdapter dphy_bus{&ps.dphy_mmio};
-    if (!dphy_start_rx(dphy_bus, kext_delay_us, ps.probe.entry->mipi_lanes,
-                       ps.probe.entry->link_freq_mhz, ps.dphy_hsfreq_code)) {
-#endif
         vlog("[pectin:camera] %s: D-PHY start failed (lanes=%u freq=%uMHz)\n",
              cfg.name, ps.probe.entry->mipi_lanes, ps.probe.entry->link_freq_mhz);
         return false;
     }
 
-#ifdef PECTIN_CPP_REFERENCE
-    /* 4. Arm the first buffer. Completion processing owns subsequent buffers. */
-    MmioBusAdapter csi2_bus{&ps.csi2_mmio};
-    csi2_stop_channel(csi2_bus, 0u);
-    ps.csi2_mmio.wr32(kCsi2IrqMask, kCsi2IrqMaskAll);
-    ps.csi2_mmio.wr32(kCsi2Ctrl, kCsi2CtrlEopIsEol);
-    ps.csi2_mmio.wr32(kCsi2Qos, 0u);
-    ps.csi2_mmio.wr32(kCsi2Status, 0xFFFFFFFFu);
-
-    const uint64_t dma0 = platform::phys_to_rp1_dma(ps.ring[0].phys);
-    const uint32_t ch_ctrl = csi2_start_channel_and_arm(
-        csi2_bus, 0u, mode.mipi_dt, mode.width, mode.height, dma0, stride, frame_bytes);
-#endif
     platform::dsb_sy();
 
     /* 5. Enable sensor streaming (LP-11 -> HS transition) */
-#ifndef PECTIN_CPP_REFERENCE
     const I2cStatus s_st = pectin_camera_stream_on(&i2c.master, ps.probe.id);
-#else
-    const I2cStatus s_st = ps.ops->set_stream(i2c, true);
-#endif
     if (s_st != I2cStatus::Ok) {
         vlog("[pectin:camera] %s: sensor stream_on failed (st=%u abrt=0x%x)\n",
              cfg.name, static_cast<uint32_t>(s_st), i2c.last_abort_source());
-#ifndef PECTIN_CPP_REFERENCE
         pectin_camera_receiver_stop(&receiver, 0u, /*streaming=*/false);
-#else
-        csi2_stop_channel(csi2_bus, 0u);
-        dphy_stop_rx(dphy_bus);
-#endif
         return false;
     }
 
@@ -585,7 +382,6 @@ bool start_capture_locked(CamDriverState &s, uint32_t port, uint32_t mode_idx,
 
 bool advance_frame_isr(CamPortState &ps) noexcept {
     if (!ps.streaming) return false;
-#ifndef PECTIN_CPP_REFERENCE
     static_assert(kRingBufCount == 2u);
     const auto bus = camera_bus(ps.csi2_mmio);
     const CameraRing ring{
@@ -601,21 +397,6 @@ bool advance_frame_isr(CamPortState &ps) noexcept {
     };
     const auto [completed, next, advanced] = pectin_camera_advance(&bus, &ring);
     if (!advanced) return false;
-#else
-    const uint32_t st = ps.csi2_mmio.rd32(kCsi2Status);
-    const uint32_t fe_bits = csi2_status_irq_fe(0u) | csi2_status_irq_fe_ack(0u);
-    if ((st & fe_bits) == 0u) return false;
-
-    /* Clear latched channel 0 status bits and flip ping-pong buffer */
-    ps.csi2_mmio.wr32(kCsi2Status, st & csi2_status_irq_ch_mask(0u));
-    platform::dsb_ld();
-
-    const uint32_t completed = ps.active_buf_idx;
-    const uint32_t next = (completed + 1u) % kRingBufCount;
-    MmioBusAdapter csi2_bus{&ps.csi2_mmio};
-    csi2_program_dma_buffer(csi2_bus, 0u, platform::phys_to_rp1_dma(ps.ring[next].phys),
-                            ps.stride_bytes, ps.frame_bytes);
-#endif
     platform::dsb_sy();
 
     ps.ready_buf_idx = completed;
@@ -836,7 +617,6 @@ bool wait_completed_frame(uint32_t port, uint64_t prev_seq, uint64_t deadline_us
     }
 }
 
-#ifndef PECTIN_CPP_REFERENCE
 static bool set_sensor_control(uint32_t port, CameraControl control, uint32_t value) noexcept {
     if (!g_cam || port >= kNumCamPorts) return false;
     platform::ScopedIoLock guard(g_cam->lock);
@@ -854,36 +634,6 @@ bool set_exposure_lines(uint32_t port, uint32_t lines) noexcept {
 bool set_analog_gain_x256(uint32_t port, uint32_t gain_x256) noexcept {
     return set_sensor_control(port, CameraControl::Gain, gain_x256);
 }
-#else
-bool set_exposure_lines(uint32_t port, uint32_t lines) noexcept {
-    if (!g_cam || port >= kNumCamPorts) return false;
-    platform::ScopedIoLock guard(g_cam->lock);
-    CamPortState &ps = g_cam->ports[port];
-    if (!ps.mmio_mapped || !ps.ops || !ps.ops->set_exposure || !ps.power_on) return false;
-    MmioBusAdapter i2c_bus{&ps.i2c_mmio};
-    KextI2c i2c(i2c_bus, kext_delay_us, kRp1ClkSysHz);
-    if (!ps.i2c_ready) {
-        if (!i2c.init(false)) return false;
-        ps.i2c_ready = true;
-    }
-    const uint16_t vts = ps.active_mode.vts_default ? ps.active_mode.vts_default : 1763u;
-    return ps.ops->set_exposure(i2c, lines, vts) == I2cStatus::Ok;
-}
-
-bool set_analog_gain_x256(uint32_t port, uint32_t gain_x256) noexcept {
-    if (!g_cam || port >= kNumCamPorts) return false;
-    platform::ScopedIoLock guard(g_cam->lock);
-    CamPortState &ps = g_cam->ports[port];
-    if (!ps.mmio_mapped || !ps.ops || !ps.ops->set_analog_gain || !ps.power_on) return false;
-    MmioBusAdapter i2c_bus{&ps.i2c_mmio};
-    KextI2c i2c(i2c_bus, kext_delay_us, kRp1ClkSysHz);
-    if (!ps.i2c_ready) {
-        if (!i2c.init(false)) return false;
-        ps.i2c_ready = true;
-    }
-    return ps.ops->set_analog_gain(i2c, gain_x256) == I2cStatus::Ok;
-}
-#endif
 
 void dump_diagnostics(uint32_t port) noexcept {
     if (!g_cam || port >= kNumCamPorts) return;

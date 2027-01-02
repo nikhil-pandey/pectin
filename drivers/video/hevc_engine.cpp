@@ -3,9 +3,7 @@
 #include "hevc_irq_bus.hpp"
 #include "vc_mailbox.hpp"
 #include "vma2_kpi.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-hevc/native/engine.hpp"
-#endif
 namespace pectin::hevc { extern uint32_t identity_valid; }
 
 // Start-up, ownership, IOMMU2 and interrupt rules were tested on the
@@ -25,11 +23,6 @@ constexpr uint32_t single=1u<<31, cap=0x8000000fu;
 constexpr uint32_t debug_c0=0x20804774u, misc_c0=0x80003ffcu;
 constexpr uint32_t enabled_hevc=0x44u, latch=0x11u;
 constexpr uint64_t ram_end=16ull<<30;
-#ifdef PECTIN_CPP_REFERENCE
-constexpr bool is_bcm2712_board(uint32_t rev) noexcept {
-    return ((rev & (1u << 23)) != 0u) && (((rev >> 12) & 0xfu) == 4u);
-}
-#endif
 constexpr uint64_t phase_limit=500000000ull;    // ns. A picture needs a few ms
 
 enum : uint32_t { cold, running, dead_state };
@@ -97,18 +90,7 @@ bool translating() noexcept {
 bool flush(Reg reg,uint32_t value,uint32_t request,uint32_t busy,uint32_t expected) noexcept {
     write(reg,value);
     hw::bus::barrier();
-#ifndef PECTIN_CPP_REFERENCE
     return pectin_hevc_flush(reg,request,busy,expected,hw::bus::read,hw::bus::usec);
-#else
-    const uint64_t start=hw::bus::usec();
-    for (;;) {
-        const auto late=hw::bus::usec()-start>=50;      // before the read it judges
-        const auto v=read(reg);
-        if ((v&~(busy|request))!=expected) return false;    // includes every fault bit
-        if (!(v&busy)) return v==expected;
-        if (late) return false;
-    }
-#endif
 }
 // Shared cache first, then IOMMU2, which this also enables the first time.
 bool translate() noexcept {
@@ -246,20 +228,12 @@ bool usable() noexcept {
 bool suitable() noexcept {
     mbox::Telemetry t;
     mbox::query_telemetry(t);
-#ifndef PECTIN_CPP_REFERENCE
     return pectin_hevc_telemetry(t.board_rev,t.temp_millic,t.throttled).suitable;
-#else
-    return is_bcm2712_board(t.board_rev);
-#endif
 }
 bool healthy() noexcept {
     mbox::Telemetry t;
     mbox::query_telemetry(t);
-#ifndef PECTIN_CPP_REFERENCE
     return pectin_hevc_telemetry(t.board_rev,t.temp_millic,t.throttled).healthy;
-#else
-    return is_bcm2712_board(t.board_rev) && t.temp_millic && t.temp_millic<75000u && !(t.throttled&0xffffu);
-#endif
 }
 bool start() noexcept {
     if (!usable()) return false;

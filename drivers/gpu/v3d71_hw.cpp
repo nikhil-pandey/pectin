@@ -1718,18 +1718,6 @@ bool owner_can_reference_bo_locked(const BoEntry &bo, uintptr_t owner, bool allo
 
 // The address index proves containment only. Every path still applies
 // the client's access policy before using the handle or submitting work.
-#ifdef PECTIN_CPP_REFERENCE
-const BoEntry *job_buffer(uintptr_t owner, uint64_t address, uint64_t bytes, bool display) noexcept {
-    const auto *bo = g.addresses->resolve(g.bos, address, bytes);
-    return bo && owner_can_reference_bo_locked(*bo, owner, display) ? bo : nullptr;
-}
-
-bool validate_cl_job_locked(const ClJobReq &req, uintptr_t owner) noexcept {
-    return command_spans(req, [owner](uint32_t address, uint32_t bytes) {
-        return job_buffer(owner, address, bytes, false) != nullptr;
-    });
-}
-#else
 bool validate_job_locked(const Endpoints &job, uintptr_t owner,
                          uint32_t *handles = nullptr, uint32_t *count = nullptr) noexcept {
     const auto table = g.addresses->table(g.bos);
@@ -1745,7 +1733,6 @@ bool validate_job_locked(const Endpoints &job, uintptr_t owner,
 bool validate_cl_job_locked(const ClJobReq &req, uintptr_t owner) noexcept {
     return validate_job_locked(req, owner);
 }
-#endif
 
 } // namespace
 
@@ -1763,12 +1750,7 @@ bool submit_tfu(const TfuJobReq &req, uintptr_t owner, uint64_t *elapsed_us) noe
     if (!g.online) return false;
     kpi_IOLockLock(g.hw_lock);
     kpi_IOLockLock(g.lock);
-#ifdef PECTIN_CPP_REFERENCE
-    const bool valid = job_buffer(owner, req.iia, 16, true) &&
-                       job_buffer(owner, req.ioa, 16, true);
-#else
     const bool valid = validate_job_locked(req, owner);
-#endif
     if (valid) direct_begin_locked(owner);
     kpi_IOLockUnlock(g.lock);
     uint64_t dt = 0;
@@ -1914,14 +1896,7 @@ bool submit_csd(const CsdJobReq &req, uintptr_t owner, uint64_t *elapsed_us) noe
     if (!g.online) return false;
     kpi_IOLockLock(g.hw_lock);
     kpi_IOLockLock(g.lock);
-#ifdef PECTIN_CPP_REFERENCE
-    const uint64_t code_va = static_cast<uint64_t>(req.cfg[5]) & ~0x7ULL;
-    const uint64_t unif_va = static_cast<uint64_t>(req.cfg[6]);
-    bool ok = job_buffer(owner, code_va, 8, false) != nullptr;
-    if (ok && unif_va != 0ULL) ok = job_buffer(owner, unif_va, 4, false) != nullptr;
-#else
     bool ok = validate_job_locked(req, owner);
-#endif
     if (ok) direct_begin_locked(owner);
     kpi_IOLockUnlock(g.lock);
     if (ok) {
@@ -1973,12 +1948,10 @@ struct QueuedJob {
     uint32_t bo_handles[kV2MaxJobBos];
 };
 
-#ifndef PECTIN_CPP_REFERENCE
 QueueWork queue_work(const QueuedJob &job) noexcept {
     return {job.type == kJobCl ? &job.cl : nullptr, &job.bo_handles, job.owner, job.bo_count,
             job.private_memory, job.type == kJobCsd, job.cancelled, (job.flags & kV2FlagCacheSync) != 0};
 }
-#endif
 
 // mem_copy and mem_zero work byte by byte. These run for every job, also with the queue locked.
 using JobWord = uint64_t __attribute__((may_alias));
@@ -2065,27 +2038,6 @@ void unpin_locked(const QueuedJob &j) noexcept {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-struct SyncSpan {
-    void *kvaddr;
-    size_t size;
-    bool post_sync;
-};
-
-/* Only skip cache maintenance for GPU-private tile scratch that does not overlap command streams. */
-inline bool is_pure_tile_scratch(const BoEntry &bo, const QueuedJob &job) noexcept {
-    if (job.type != kJobCl || bo.kind != kBoKindAlloc) return false;
-    const bool matches_q =
-        (job.cl.qma != 0u && bo.gpu_va == job.cl.qma) ||
-        (job.cl.qts != 0u && bo.gpu_va == job.cl.qts);
-    if (!matches_q) return false;
-    const uint64_t bo_start = bo.gpu_va;
-    const uint64_t bo_end = bo_start + bo.size_bytes;
-    if (job.cl.bcl_start >= bo_start && job.cl.bcl_start < bo_end) return false;
-    if (job.cl.rcl_start >= bo_start && job.cl.rcl_start < bo_end) return false;
-    return true;
-}
-#endif
 
 // Both engines use the same address space and cache. Dispatch only adjacent
 // disjoint jobs. Wait for both completion bits before cleaning or unpinning.
@@ -2164,46 +2116,6 @@ void worker_thread(void *) noexcept {
              * running GPU job. BOs stay pinned until unpin_locked() below. */
             if (!job.cancelled && g.online && (job.flags & kV2FlagCacheSync)) {
                 kpi_IOLockLock(g.lock);
-#ifdef PECTIN_CPP_REFERENCE
-                for (uint32_t i = 0; i < job.bo_count; ++i) {
-                    BoEntry *bo = find_bo_locked(job.bo_handles[i]);
-                    if (!bo || !bo->kvaddr || !bo->size_bytes) continue;
-                    bool dup = false;
-                    for (uint32_t j = 0; j < nspans; ++j) {
-                        if (spans[j].kvaddr == bo->kvaddr) {
-                            dup = true;
-                            break;
-                        }
-                    }
-                    if (dup) continue;
-                    if (g.d4_opt_enabled) {
-                        if (!bo->cpu_mapped) {
-                            g.d4_skipped_syncs += 2u;
-                            g.d4_skipped_bytes += static_cast<uint64_t>(bo->size_bytes) * 2u;
-                            continue;
-                        }
-                        if (is_pure_tile_scratch(*bo, job)) {
-                            if (bo->tile_scratch_cleaned) {
-                                g.d4_skipped_syncs += 2u;
-                                g.d4_skipped_bytes += static_cast<uint64_t>(bo->size_bytes) * 2u;
-                                continue;
-                            }
-                            bo->tile_scratch_cleaned = true;
-                            g.d4_skipped_syncs += 1u;
-                            g.d4_skipped_bytes += bo->size_bytes;
-                            spans[nspans].kvaddr = bo->kvaddr;
-                            spans[nspans].size = bo->size_bytes;
-                            spans[nspans].post_sync = false;
-                            ++nspans;
-                            continue;
-                        }
-                    }
-                    spans[nspans].kvaddr = bo->kvaddr;
-                    spans[nspans].size = bo->size_bytes;
-                    spans[nspans].post_sync = true;
-                    ++nspans;
-                }
-#else
                 static_assert(kMaxBos <= UINT16_MAX);
                 for (uint32_t i = 0; i < job.bo_count; ++i) {
                     const BoEntry *bo = find_bo_locked(job.bo_handles[i]);
@@ -2222,7 +2134,6 @@ void worker_thread(void *) noexcept {
                 for (uint32_t i = 0; i < nspans; ++i) {
                     if (!spans[i].post_sync) g.bos[spans[i].slot].tile_scratch_cleaned = true;
                 }
-#endif
                 kpi_IOLockUnlock(g.lock);
                 for (uint32_t i = 0; i < nspans; ++i) {
                     cpu_cache_clean_inv(spans[i].kvaddr, spans[i].size);
@@ -2274,26 +2185,12 @@ void worker_thread(void *) noexcept {
                         kpi_IOLockLock(q.lock);
                         if (q.count > 0u) {
                             const QueuedJob &cand = q.storage->ring[q.head];
-#ifdef PECTIN_CPP_REFERENCE
-                            const bool cand_has_bcl = cand.type == kJobCl &&
-                                cand.cl.bcl_start != 0u && cand.cl.bcl_end > cand.cl.bcl_start;
-                            const bool disjoint_tile =
-                                !cur_has_bcl || (cand_has_bcl &&
-                                cand.cl.qma != job.cl.qma && cand.cl.qts != job.cl.qts);
-                            const bool bin = cand_has_bcl && cand.cl.qma && cand.cl.qts && disjoint_tile;
-                            const bool compute = cand.type == kJobCsd && job.private_memory &&
-                                cand.private_memory && pectin_disjoint_jobs(job.bo_handles, job.bo_count,
-                                                                          cand.bo_handles, cand.bo_count);
-                            if ((bin || compute) && !cand.cancelled && cand.owner == job.owner &&
-                                (cand.flags & kV2FlagCacheSync) == 0u && g.mappings.idle()) {
-#else
                             const auto current = queue_work(job);
                             const auto next = queue_work(cand);
                             const auto overlap = pectin_gpu_overlap(&current, &next);
                             if (overlap != Overlap::None && g.mappings.idle()) {
                                 const bool compute = overlap == Overlap::Compute;
                                 const bool bin = overlap == Overlap::Bin;
-#endif
                                 copy_job(pref, cand);
                                 pop_job_locked();
                                 q.prefetched_owner = pref.owner;
@@ -2470,20 +2367,6 @@ void worker_thread(void *) noexcept {
         const JobFault fault = ok ? JobFault::None : g.fault != JobFault::None ? g.fault : JobFault::Other;
         if (!ok && !job.cancelled) __atomic_add_fetch(&g.faults[unsigned(fault)], paired ? 2 : 1, __ATOMIC_RELAXED);
         kpi_IOLockLock(q.lock);
-#ifdef PECTIN_CPP_REFERENCE
-        q.storage->history.retire(job.seqno, ok, job.cancelled, fault);
-        if (paired) {
-            q.storage->history.retire(pref.seqno, ok, false, fault);
-            if (ok) ++q.storage->paired;
-            q.prefetched_owner = 0;
-        }
-        __atomic_store_n(&q.completed_atomic, paired ? pref.seqno : job.seqno, __ATOMIC_RELEASE);
-        q.running_owner = 0u;
-        if (!ok && !job.cancelled) {
-            q.last_failed = paired ? pref.seqno : job.seqno;
-            q.failed_jobs += paired ? 2 : 1;
-        }
-#else
         QueueCounters counters{q.last_failed, q.failed_jobs, q.storage->paired};
         const FinishedJobs finished{job.seqno, paired ? pref.seqno : 0, paired, ok, job.cancelled, fault};
         q.storage->history.finish(finished, counters);
@@ -2493,7 +2376,6 @@ void worker_thread(void *) noexcept {
         q.running_owner = 0u;
         q.last_failed = counters.last_failed;
         q.failed_jobs = counters.failed_jobs;
-#endif
         if (q.seqno_waiters > 0u) {
             kpi_IOLockWakeup(q.lock, &q.storage->history.completed, /*oneThread=*/false);
         }
@@ -2509,19 +2391,6 @@ void worker_thread(void *) noexcept {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-// Transfer endpoints need references even if the caller omitted them.
-// Resolve once per endpoint. Existing explicit references keep their order.
-bool include_endpoint(QueuedJob &job, uint32_t address, uint32_t bytes, bool display) noexcept {
-    const auto *buffer = job_buffer(job.owner, address, bytes, display);
-    if (!buffer) return false;
-    for (uint32_t i = 0; i < job.bo_count; ++i)
-        if (job.bo_handles[i] == buffer->handle) return true;
-    if (job.bo_count == kV2MaxJobBos) return false;
-    job.bo_handles[job.bo_count++] = buffer->handle;
-    return true;
-}
-#endif
 
 /* written: bytes at the start of each listed buffer that the CPU has written (PectinQueuedCl::sync_bytes) */
 V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nullptr) noexcept {
@@ -2534,26 +2403,12 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
     BoEntry *pinned[kV2MaxJobBos];   /* includes any implicit transfer endpoints */
     kpi_IOLockLock(g.lock);
     bool valid = false;
-#ifdef PECTIN_CPP_REFERENCE
-    if (job.type == kJobCl) {
-        valid = command_spans(job.cl, [&](uint32_t address, uint32_t bytes) {
-            return include_endpoint(job, address, bytes, false);
-        });
-    } else if (job.type == kJobTfu) {
-        valid = include_endpoint(job, job.tfu.iia, 16, true) &&
-                include_endpoint(job, job.tfu.ioa, 16, true);
-    } else if (job.type == kJobCsd) {
-        valid = include_endpoint(job, job.csd.cfg[5] & ~7u, 8, false) &&
-                (!job.csd.cfg[6] || include_endpoint(job, job.csd.cfg[6], 4, false));
-    }
-#else
     const auto validate = [&](const Endpoints &endpoints) {
         return validate_job_locked(endpoints, job.owner, job.bo_handles, &job.bo_count);
     };
     if (job.type == kJobCl) valid = validate(job.cl);
     else if (job.type == kJobTfu) valid = validate(job.tfu);
     else if (job.type == kJobCsd) valid = validate(job.csd);
-#endif
     job.private_memory = job.bo_count != 0;
     uint32_t held = 0u;   /* counted one by one: a handle may be listed more than once */
     for (; valid && held < job.bo_count; ++held) {
@@ -2608,14 +2463,9 @@ V2Result queue_job(QueuedJob &job, uint64_t *seqno, const uint32_t *written = nu
 void snapshot_locked(QueueStatus &st, uint64_t seq) noexcept {
     st.submitted = q.submitted;
     st.completed = q.storage->history.completed;
-#ifdef PECTIN_CPP_REFERENCE
-    st.outcome = q.storage->history.result(seq);
-    st.fault = q.storage->history.fault(q.last_failed);
-#else
     const auto result = q.storage->history.snapshot(seq, q.last_failed);
     st.outcome = result.outcome;
     st.fault = result.fault;
-#endif
     st.last_failed = q.last_failed;
     st.failed_jobs = q.failed_jobs;
     st.queued = q.count;

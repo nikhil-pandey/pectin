@@ -1,18 +1,10 @@
 #include "controller.hpp"
 #include "rp1.hpp"
-#ifdef PECTIN_CPP_REFERENCE
-#include "line.hpp"
-#else
 #include "../../crates/driver-serial/native/line.hpp"
-#endif
 
 namespace pectin::header {
 namespace {
 using namespace serial;
-#ifdef PECTIN_CPP_REFERENCE
-constexpr unsigned txStop=8, rxStop=16, anyRestart=0x400;
-constexpr unsigned hardwareFlow=kPdRs232SRts|kPdRs232SCts;
-#else
 IOReturn serialResult(Status status) {
     switch (status) {
         case Status::success: return kIOReturnSuccess;
@@ -24,7 +16,6 @@ IOReturn serialResult(Status status) {
     }
     return kIOReturnError;
 }
-#endif
 
 struct Port {
     alignas(8) uint8_t base[256]; // IORS232SerialStreamSync, size checked before construction
@@ -32,102 +23,15 @@ struct Port {
     IOSimpleLock *lock;
     Line line;
     Queue tx,rx;
-#ifdef PECTIN_CPP_REFERENCE
-    unsigned vector, flags, flow;
-    bool wired, paused, throttled;
-    uint8_t xon,xoff,urgent;
-    bool controlPending, awaitingTx;
-#else
     unsigned vector, flags;
     Flow flow;
 
     Locked locked() {
         return {{&line,&tx,&rx,&flags,&flow},serial::registers(io)};
     }
-#endif
 
     bool active() const { return flags&kPdSActive; }
     void wake() { kpi_thread_wakeup_prim(this,false,kThreadAwakened); }
-#ifdef PECTIN_CPP_REFERENCE
-    void control() {
-        uint32_t value=active() ? 0x301 : 0;
-        if (wired && active()) {
-            if (flow&kPdRs232SCts) value|=1u<<15;
-            if (flow&kPdRs232SRts) value|=1u<<14;
-            else if (flags&kPdRs232SRts) value|=1u<<11;
-        }
-        io.wr32(0x30,value);
-    }
-    void program() {
-        const auto d=line.divisor();
-        io.wr32(0x30,0);
-        io.wr32(0x24,d>>6);
-        io.wr32(0x28,d&63);
-        io.wr32(0x2c,line.format());
-        control();
-    }
-    void receive(uint8_t c) {
-        if (flow&txStop) {
-            if (c==xoff) { paused=true; return; }
-            if (c==xon) { paused=false; return; }
-            if (flow&anyRestart) paused=false;
-        }
-        rx.push(c);
-    }
-    bool transmitting() const { return (flags&kPdSTxEnable) && !paused && tx.count; }
-    void pump(bool txInterrupt=false) {
-        if (!active()) return;
-        // Bound the hard interrupt even with a continuously active peer.
-        if (flags&kPdSRxEnable) {
-            for (unsigned i=0;i<64 && rx.count<Queue::capacity && !(io.rd32(0x18)&16);++i) {
-                unsigned sample=io.rd32(0);
-                if (sample&0xf00) io.wr32(4,0);
-                if (sample&0xf00) rx.push(sample);
-                else receive(sample);
-            }
-        }
-        if ((!throttled && (flow&rxStop) && rx.count>=Queue::capacity*3/4) ||
-            (throttled && (!(flow&rxStop) || rx.count<=Queue::capacity/4))) {
-            throttled=!throttled;
-            urgent=throttled ? xoff : xon;
-            controlPending=true;
-        }
-        // The RP1 PL011 has 32 FIFO entries. Only prime an idle transmitter
-        // or service its own threshold interrupt. Refilling from every RX
-        // callback starves receive service on a busy PCIe link.
-        if (txInterrupt || !awaitingTx) {
-            for (unsigned i=0;i<16 && (controlPending || transmitting()) && !(io.rd32(0x18)&32);++i) {
-                io.wr32(0,controlPending ? urgent : tx.pop());
-                controlPending=false;
-            }
-        }
-        unsigned mask=wired ? 2 : 0;
-        if ((flags&kPdSRxEnable) && rx.count<Queue::capacity) mask|=0x7d0; // receive, timeout and errors
-        awaitingTx=transmitting() || controlPending;
-        if (awaitingTx) mask|=32;
-        io.wr32(0x38,mask);
-    }
-    uint32_t state() const {
-        auto result=flags|tx.flags()|(rx.flags()>>7);
-        if (active()) {
-            auto fr=io.rd32(0x18);
-            if (wired && (fr&1)) result|=kPdRs232SCts;
-            if (tx.count || controlPending || (fr&8)) result|=kPdSTxBusy;
-        }
-        return result;
-    }
-    void stop() {
-        flags &= kPdSAcquired;
-        io.wr32(0x38,0);
-        control();
-        io.wr32(0x44,0x7ff);
-        io.wr32(0x2c,0);
-        tx.clear();
-        rx.clear();
-        throttled=paused=controlPending=awaitingTx=false;
-        wake();
-    }
-#else
     void initialStop() {
         // Routing can deliver an IRQ here, before the first guarded acquire.
         // Keep the original inactive reset native and never lend the port
@@ -142,7 +46,6 @@ struct Port {
         flow.throttled=flow.paused=flow.controlPending=flow.awaitingTx=false;
         wake();
     }
-#endif
 };
 
 // All queue changes (including the ISR) hold the same simple lock. Enroll
@@ -154,22 +57,14 @@ struct Guard {
     void take() { previous=kpi_ml_set_interrupts_enabled(false); kpi_IOSimpleLockLock(p.lock); }
     void drop() { kpi_IOSimpleLockUnlock(p.lock); kpi_ml_set_interrupts_enabled(previous); }
     ~Guard() { drop(); }
-#ifdef PECTIN_CPP_REFERENCE
-    bool wait(bool drain=false) {
-#else
     bool wait(uint64_t drain=0) {
-#endif
         uint64_t deadline=0;
         if (drain) {
             // PL011 interrupts at a FIFO threshold, not when the shifter
             // empties. Only a client waiting for drain needs a timed wake.
             uint64_t delta;
             kpi_clock_get_uptime(&deadline);
-#ifdef PECTIN_CPP_REFERENCE
-            kpi_nanoseconds_to_absolutetime(20000000000ull/p.line.rate+100000,&delta);
-#else
             kpi_nanoseconds_to_absolutetime(drain,&delta);
-#endif
             deadline+=delta;
         }
         constexpr int abortSafe=2, interrupted=2;
@@ -186,14 +81,10 @@ void interrupt(OSObject *,void *arg,IOService *,int) {
     kpi_IOSimpleLockLock(p.lock);
     const auto pending=p.io.rd32(0x40);
     p.io.wr32(0x44,pending);
-#ifdef PECTIN_CPP_REFERENCE
-    p.pump(pending&32);
-#else
     if (p.active()) {
         auto view=p.locked();
         pectin_serial_pump(&view,pending&32);
     }
-#endif
     board->irq.acknowledge(p.vector);
     p.wake();
     kpi_IOSimpleLockUnlock(p.lock);
@@ -205,182 +96,18 @@ IOReturn acquire(void *self,bool sleep) {
         if (!sleep) return kIOReturnExclusiveAccess;
         if (!g.wait()) return kIOReturnAborted;
     }
-#ifdef PECTIN_CPP_REFERENCE
-    p.flags=kPdSAcquired;
-    p.line={230400,16,1,2,false};
-    p.flow=0;
-    p.xon=0x11;
-    p.xoff=0x13;
-#else
     auto view=p.locked();
     pectin_serial_acquire(&view);
-#endif
     return kIOReturnSuccess;
 }
 IOReturn release(void *self) {
     Guard g(self);
-#ifdef PECTIN_CPP_REFERENCE
-    g.p.stop();
-#else
     auto view=g.p.locked();
     pectin_serial_stop(&view);
     g.p.wake();
-#endif
     g.p.flags=0;
     return kIOReturnSuccess;
 }
-#ifdef PECTIN_CPP_REFERENCE
-uint32_t get(void *self) { Guard g(self); return g.p.state(); }
-IOReturn set(void *self,unsigned value,unsigned mask) {
-    Guard g(self);
-    auto &p=g.p;
-    if (!(p.flags&kPdSAcquired)) return kIOReturnNotOpen;
-    mask &= kPdSTxEvent|kPdSRxEvent|kPdSTxEnable|kPdSRxEnable|(p.wired ? kPdRs232SRts : 0u);
-    p.flags=(p.flags&~mask)|(mask&value);
-    if (mask&kPdRs232SRts) p.control();
-    p.pump();
-    p.wake();
-    return kIOReturnSuccess;
-}
-IOReturn watchState(void *self,unsigned *value,unsigned mask) {
-    if (!value || !mask) return kIOReturnBadArgument;
-    Guard g(self);
-    auto &p=g.p;
-    const auto desired=*value;
-    for (;;) {
-        *value=p.state();
-        if (!p.active()) return kIOReturnNotOpen;
-        if ((~(*value^desired))&mask) return kIOReturnSuccess;
-        const bool drain=(mask&kPdSTxBusy) && !p.tx.count && !p.controlPending && (*value&kPdSTxBusy);
-        if (!g.wait(drain)) return kIOReturnAborted;
-    }
-}
-
-IOReturn execute(void *self,unsigned event,unsigned value) {
-    Guard g(self);
-    auto &p=g.p;
-    if (!(p.flags&kPdSAcquired)) return kIOReturnNotOpen;
-    auto next=p.line;
-    switch (event) {
-        case kPdEActive:
-            if (!value) { p.stop(); return kIOReturnSuccess; }
-            if (!p.active()) {
-                p.flags|=kPdSActive;
-                p.io.wr32(0x34,0); // 1/8 FIFO thresholds
-                p.program();
-            }
-            break;
-        case kPdETxqFlush: p.tx.clear(); break;
-        case kPdERxqFlush:
-            p.rx.clear();
-            for (unsigned i=0;i<64 && !(p.io.rd32(0x18)&16);++i) (void)p.io.rd32(0);
-            break;
-        case kPdEDataRate: next.rate=value; break;
-        case kPdEDataSize: next.bits=value; break;
-        case kPdEDataIntegrity: next.parity=value; break;
-        case kPdRs232EStopBits: next.stops=value; break;
-        case kPdRs232ELineBreak: next.sendBreak=value; break;
-        case kPdEFlowControl:
-            if (value&~(txStop|rxStop|anyRestart|(p.wired ? hardwareFlow : 0))) return kIOReturnUnsupported;
-            p.flow=value;
-            if (!(value&txStop)) p.paused=false;
-            p.control();
-            break;
-        case kPdRs232EXonByte: p.xon=value; break;
-        case kPdRs232EXoffByte: p.xoff=value; break;
-        default: return kIOReturnUnsupported;
-    }
-    if (!next.valid()) return kIOReturnBadArgument;
-    if (next.rate!=p.line.rate || next.format()!=p.line.format()) {
-        if ((p.io.rd32(0x18)&8) && !p.line.sendBreak) return kIOReturnBusy;
-        p.line=next;
-        p.program();
-    }
-    p.pump();
-    p.wake();
-    return kIOReturnSuccess;
-}
-IOReturn request(void *self,unsigned event,unsigned *v) {
-    if (!v) return kIOReturnBadArgument;
-    Guard g(self);
-    auto &p=g.p;
-    switch (event) {
-        case kPdEActive: *v=p.active(); break;
-        case kPdETxqSize: case kPdERxqSize: *v=Queue::capacity; break;
-        case kPdETxqAvailable: *v=Queue::capacity-p.tx.count; break;
-        case kPdERxqAvailable: *v=p.rx.count; break;
-        case kPdEDataRate: case kPdERxDataRate: *v=p.line.rate; break;
-        case kPdEDataSize: case kPdERxDataSize: *v=p.line.bits; break;
-        case kPdEDataIntegrity: case kPdERxDataIntegrity: *v=p.line.parity; break;
-        case kPdRs232EStopBits: case kPdRs232ERxStopBits: *v=p.line.stops; break;
-        case kPdEFlowControl: *v=p.flow; break;
-        case kPdRs232EXonByte: *v=p.xon; break;
-        case kPdRs232EXoffByte: *v=p.xoff; break;
-        default: return kIOReturnUnsupported;
-    }
-    return kIOReturnSuccess;
-}
-IOReturn send(void *self,uint8_t *bytes,unsigned size,unsigned *done,bool sleep) {
-    if (!done || (size && !bytes)) return kIOReturnBadArgument;
-    Guard g(self);
-    auto &p=g.p;
-    *done=0;
-    while (*done<size) {
-        if (!p.active()) return kIOReturnNotOpen;
-        if (p.tx.count==Queue::capacity) {
-            if (!sleep) break;
-            if (!g.wait()) return kIOReturnAborted;
-            continue;
-        }
-        while (*done<size && p.tx.count<Queue::capacity) p.tx.push(bytes[(*done)++]);
-        p.pump();
-        p.wake();
-    }
-    return kIOReturnSuccess;
-}
-IOReturn readBytes(void *self,uint8_t *bytes,unsigned size,unsigned *done,unsigned minimum) {
-    if (!done || (size && !bytes) || minimum>size) return kIOReturnBadArgument;
-    Guard g(self);
-    auto &p=g.p;
-    *done=0;
-    for (;;) {
-        if (!p.active()) return kIOReturnNotOpen;
-        while (*done<size && p.rx.event()==kPdEValidDataByte) bytes[(*done)++]=p.rx.pop();
-        p.pump();
-        if (*done>=minimum || (p.rx.count && p.rx.event()!=kPdEValidDataByte)) return kIOReturnSuccess;
-        if (!p.rx.count && !g.wait()) return kIOReturnAborted;
-    }
-}
-uint32_t nextEvent(void *self) {
-    Guard g(self);
-    return g.p.rx.event();
-}
-IOReturn dequeue(void *self,unsigned *event,unsigned *value,bool sleep) {
-    if (!event || !value) return kIOReturnBadArgument;
-    Guard g(self);
-    auto &rx=g.p.rx;
-    while (sleep && !rx.count) {
-        if (!g.p.active()) return kIOReturnNotOpen;
-        if (!g.wait()) return kIOReturnAborted;
-    }
-    *event=rx.event();
-    *value=0;
-    if (rx.count) {
-        if (rx.bytes[rx.first]&0x800) rx.bytes[rx.first]&=~0x800;
-        else *value=rx.pop();
-        g.p.pump();
-    }
-    return kIOReturnSuccess;
-}
-IOReturn enqueue(void *self,unsigned event,unsigned value,bool sleep) {
-    if (event==kPdEDelay && sleep) {
-        kpi_IOSleep(value/1000+(value%1000!=0));
-        return kIOReturnSuccess;
-    }
-    return execute(self,event,value);
-}
-
-#else
 uint32_t get(void *self) {
     Guard g(self);
     const auto view=g.p.locked();
@@ -480,7 +207,6 @@ IOReturn enqueue(void *self,unsigned event,unsigned value,bool sleep) {
     return execute(self,event,value);
 }
 
-#endif
 const OSMetaClass *meta(void *) { return board->serialClass.as_meta(); }
 OSObject *noFactory(const OSMetaClass *) { return nullptr; }
 void freePort(void *) {} // permanently attached platform device
@@ -523,11 +249,7 @@ bool publish(unsigned i) {
         kpi_IOFreeData(p,sizeof(Port));
         return false;
     }
-#ifdef PECTIN_CPP_REFERENCE
-    p->wired=b.config.flow&bit(i);
-#else
     p->flow.wired=b.config.flow&bit(i);
-#endif
     p->vector=i+1;
     auto *svc=reinterpret_cast<IOService *>(p);
     kpi_IORS232SerialStreamSync_ctor(p,b.serialClass.as_meta());
@@ -541,23 +263,13 @@ bool publish(unsigned i) {
     kpi_IORegistryEntry_setPropStr(svc,"IOTTYSuffix",name+4);
     kpi_IORegistryEntry_setPropStr(svc,"compatible","arm,pl011-axi");
     kpi_IORegistryEntry_setPropU64(svc,"RP1RegisterOffset",uartOffset(i),32);
-#ifdef PECTIN_CPP_REFERENCE
-    kpi_IORegistryEntry_setPropU64(svc,"GPIOPinMask",uartPins(i,p->wired),32);
-    if (!b.irq.route(p->vector,interrupt,p)) return false;
-    p->stop();
-#else
     kpi_IORegistryEntry_setPropU64(svc,"GPIOPinMask",uartPins(i,p->flow.wired),32);
     if (!b.irq.route(p->vector,interrupt,p)) return false;
     p->initialStop();
-#endif
     auto pin=txPin(i), alt=i ? 2u : 4u;
     b.bank.mux(pin,alt,RP1NoPull);
     b.bank.mux(pin+1,alt,RP1PullUp);
-#ifdef PECTIN_CPP_REFERENCE
-    if (p->wired) {
-#else
     if (p->flow.wired) {
-#endif
         b.bank.mux(pin+2,alt,RP1PullUp);
         b.bank.mux(pin+3,alt,RP1NoPull);
     }

@@ -43,25 +43,6 @@ void *g_prov_instance = nullptr;
 IOService *g_boot_fb = nullptr;
 uint32_t g_display_count = 1u;
 /* Logical display mode table (for TimingElements + sel=23 set_digital_out_mode) */
-#ifndef PECTIN_RUST_DISPLAY
-struct DisplayModeEntry {
-    uint32_t timing_id;
-    uint32_t width;
-    uint32_t height;
-    uint32_t refresh_mhz;
-    uint16_t h_blank;
-    uint16_t h_fp;
-    uint16_t h_sw;
-    uint16_t v_blank;
-    uint16_t v_fp;
-    uint16_t v_sw;
-    uint32_t pclk_hz;
-    uint8_t flags;
-    uint8_t vic;
-    bool preferred;
-};
-
-#endif
 inline constexpr uint32_t kMaxModes = 32u;
 inline constexpr uint32_t kTimingIdBase = 1000u;
 inline constexpr uint32_t kColorIdBase  = 100u;
@@ -797,30 +778,12 @@ void mfb_get_display_size(const void *self, uint32_t *w, uint32_t *h) noexcept {
 }
 
 uint32_t compute_dpi_u32(DisplayState &d) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     return pectin_display_dpi(d.logical_w ? d.logical_w : d.fb.width, d.has_edid ? d.edid_mode.width_cm : 0u);
-#else
-    const uint32_t w = d.logical_w ? d.logical_w : d.fb.width;
-    if (d.has_edid && d.edid_mode.width_cm > 0u) {
-        const uint32_t dpi = (w * 254u) / (d.edid_mode.width_cm * 100u);
-        if (dpi >= 48u && dpi <= 320u) return dpi;
-    }
-    return 96u;
-#endif
 }
 
 /* Pure-integer IEEE-754 binary32 encoder (-mgeneral-regs-only safe, no FP regs). */
 uint32_t u32_to_f32_bits(uint32_t v) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     return pectin_display_float_bits(v);
-#else
-    if (v == 0u) return 0u;
-    uint32_t msb = 31u;
-    while (msb > 0u && ((v >> msb) & 1u) == 0u) --msb;
-    const uint32_t exp = msb + 127u;
-    uint32_t mant = (msb > 23u) ? (v >> (msb - 23u)) : (v << (23u - msb));
-    return (exp << 23) | (mant & 0x7FFFFFu);
-#endif
 }
 
 void dict_set_str(OSDictionary *d, const char *key, const char *val) noexcept {
@@ -862,7 +825,6 @@ OSDictionary *make_color_point_dict(uint32_t x16, uint32_t y16, uint32_t gamma16
     return pt;
 }
 
-#ifdef PECTIN_RUST_DISPLAY
 static_assert(kMaxModes == 32 && mbox::kEdidMaxTimings == 32 && mbox::kEdidFlagHasDtd == 2);
 static_assert(sizeof(mbox::EdidTiming) == 28 && alignof(mbox::EdidTiming) == 4);
 static_assert(offsetof(mbox::EdidTiming, refresh_mhz) == 4 && offsetof(mbox::EdidTiming, h_blank) == 8);
@@ -872,53 +834,14 @@ static_assert(offsetof(mbox::EdidTiming, hdr_peak) == 27);
 ModeLimits mode_limits(const DisplayState &d) noexcept {
     return {d.timing_id_base, d.edid_mode.max_tmds_mhz, d.has_edid, d.edid_mode.scdc_supported};
 }
-#endif
 
 void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_mhz, bool preferred,
                       const mbox::EdidTiming *dtd = nullptr) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     d.mode_count = pectin_display_add_mode(d.modes, d.mode_count, mode_limits(d), {w, h}, refresh_mhz,
                                            preferred, dtd);
-#else
-    if (w < 640u || w > 4096u || h < 480u || h > 2160u) return;
-    // Never hide the active scanout. Check optional modes on initial
-    // publication and on later extensions of the same EDID base.
-    if (!preferred && dtd && dtd->pclk_hz) {
-        if ((dtd->flags & mbox::kEdidFlagHasDtd) &&
-            !raster_image::fits_vertical({dtd->height, dtd->v_blank, dtd->v_fp, dtd->v_sw})) return;
-        if (d.has_edid && !display_guard::permits(dtd->pclk_hz, d.edid_mode.max_tmds_mhz,
-                                                  d.edid_mode.scdc_supported)) return;
-    }
-    if (refresh_mhz < 23000u || refresh_mhz > 240000u) refresh_mhz = 60000u;
-    for (uint32_t i = 0; i < d.mode_count; ++i) {
-        const uint32_t diff = (d.modes[i].refresh_mhz > refresh_mhz)
-            ? (d.modes[i].refresh_mhz - refresh_mhz) : (refresh_mhz - d.modes[i].refresh_mhz);
-        if (d.modes[i].width == w && d.modes[i].height == h && diff < 300u) return;
-    }
-    if (d.mode_count >= kMaxModes) return;
-    DisplayModeEntry e{};
-    e.timing_id = d.timing_id_base + d.mode_count;
-    e.width = w;
-    e.height = h;
-    e.refresh_mhz = refresh_mhz;
-    e.preferred = preferred;
-    if (dtd && (dtd->flags & mbox::kEdidFlagHasDtd)) {
-        e.h_blank = dtd->h_blank;
-        e.h_fp = dtd->h_fp;
-        e.h_sw = dtd->h_sw;
-        e.v_blank = dtd->v_blank;
-        e.v_fp = dtd->v_fp;
-        e.v_sw = dtd->v_sw;
-        e.pclk_hz = dtd->pclk_hz;
-        e.flags = dtd->flags;
-        e.vic = dtd->vic;
-    }
-    d.modes[d.mode_count++] = e;
-#endif
 }
 
 [[gnu::cold, clang::minsize]] void build_display_mode_table(DisplayState &d) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     const auto &edid = d.edid_mode;
     d.mode_count = pectin_display_modes(d.modes, mode_limits(d), {d.fb.width, d.fb.height}, d.fixed_timing,
                                         d.kms_active ? &d.active_kms_timing : nullptr, {edid.width, edid.height},
@@ -927,73 +850,8 @@ void add_display_mode(DisplayState &d, uint32_t w, uint32_t h, uint32_t refresh_
     d.active_color_id = !d.fixed_timing && d.fb.hdr_white ? kColorIdHdr : kColorIdBase;
     d.logical_w = d.fb.width;
     d.logical_h = d.fb.height;
-#else
-    d.mode_count = 0u;
-    const mbox::EdidTiming *pref_dtd = nullptr;
-    uint32_t pref_hz = 60000u;
-    if (d.kms_active && d.active_kms_timing.width == d.fb.width &&
-        d.active_kms_timing.height == d.fb.height && d.active_kms_timing.pclk_hz) {
-        pref_dtd = &d.active_kms_timing;
-        pref_hz = pref_dtd->refresh_mhz;
-    } else if (d.has_edid) {
-        if (d.edid_mode.width == d.fb.width && d.edid_mode.height == d.fb.height &&
-            d.edid_mode.refresh_mhz >= 23000u) {
-            pref_hz = d.edid_mode.refresh_mhz;
-        }
-        for (uint32_t i = 0; i < d.edid_mode.timing_count; ++i) {
-            const auto &t = d.edid_mode.timings[i];
-            if (t.width == d.fb.width && t.height == d.fb.height &&
-                (!t.pclk_hz || display_guard::permits(t.pclk_hz, d.edid_mode.max_tmds_mhz,
-                                                     d.edid_mode.scdc_supported))) {
-                pref_dtd = &t;
-                if (t.refresh_mhz >= 23000u) pref_hz = t.refresh_mhz;
-                break;
-            }
-        }
-    }
-    /* Index 0 (ID timing_id_base) is always the active native/boot resolution. */
-    add_display_mode(d, d.fb.width, d.fb.height, pref_hz, true, pref_dtd);
-    if (d.fixed_timing) {
-        d.active_timing_id = d.timing_id_base;
-        d.active_color_id = kColorIdBase;
-        d.logical_w = d.fb.width;
-        d.logical_h = d.fb.height;
-        return;
-    }
-    /* Add all real EDID timings (resolutions + refresh rates) reported by the monitor. */
-    if (d.has_edid && d.edid_mode.timing_count > 0u) {
-        for (uint32_t i = 0; i < d.edid_mode.timing_count; ++i) {
-            const auto &t = d.edid_mode.timings[i];
-            add_display_mode(d, t.width, t.height, t.refresh_mhz, false, &t);
-        }
-    } else {
-        /* Headless fallback modes only when no EDID is available. */
-        static constexpr struct { uint32_t w, h; } kFallbackModes[] = {
-            {1920u, 1080u}, {1600u, 900u}, {1280u, 720u}, {1024u, 768u},
-        };
-        for (const auto &m : kFallbackModes) {
-            if (m.w <= d.fb.width && m.h <= d.fb.height) {
-                add_display_mode(d, m.w, m.h, 60000u, false);
-            }
-        }
-    }
-    d.active_timing_id = d.timing_id_base;
-    d.active_color_id = d.fb.hdr_white ? kColorIdHdr : kColorIdBase;
-    d.logical_w = d.fb.width;
-    d.logical_h = d.fb.height;
-#endif
 }
 
-#ifndef PECTIN_RUST_DISPLAY
-/* How bright a display that shows HDR gets, as an EDID code. 0: it does not, or not at this pixel clock. */
-uint8_t hdr_peak(const mbox::EdidMode &mode, uint32_t pclk_hz) noexcept {
-    mbox::EdidTiming t{};
-    t.pclk_hz = pclk_hz;
-    t.hdr_peak = mode.hdr.peak ? mode.hdr.peak : hdr::usual_peak;
-    return mode.is_hdmi && mode.hdr.ready() && pclk_hz &&
-           display_guard::permits(t.link_hz(), mode.max_tmds_mhz, mode.scdc_supported) ? t.hdr_peak : 0u;
-}
-#endif
 
 /* macOS sets how bright SDR content is on an HDR display, in 1 / 65536 of 100 nits. In SDR modes the
  * same parameter is a factor of at most one. */
@@ -1046,28 +904,10 @@ void tint_shown(const DisplayState &d, uint32_t sid, uint32_t id) noexcept {
 bool parse_boot_res_arg(uint32_t &out_w, uint32_t &out_h) noexcept {
     char buf[32]{};
     if (!kpi_PE_parse_boot_argn("pi5_res", buf, static_cast<int>(sizeof(buf) - 1u))) return false;
-#ifdef PECTIN_RUST_DISPLAY
     const auto mode = pectin_display_boot_mode(buf);
     if (!mode.w) return false;
     out_w = mode.w;
     out_h = mode.h;
-#else
-    uint32_t w = 0u, h = 0u;
-    uint32_t i = 0u;
-    while (buf[i] >= '0' && buf[i] <= '9') {
-        w = w * 10u + static_cast<uint32_t>(buf[i] - '0');
-        ++i;
-    }
-    if (buf[i] != 'x' && buf[i] != 'X') return false;
-    ++i;
-    while (buf[i] >= '0' && buf[i] <= '9') {
-        h = h * 10u + static_cast<uint32_t>(buf[i] - '0');
-        ++i;
-    }
-    if (w < 640u || w > 3840u || h < 480u || h > 2160u) return false;
-    out_w = w;
-    out_h = h;
-#endif
     return true;
 }
 
@@ -1160,7 +1000,6 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     // Validate the arriving display before allocating or disturbing either
     // output. Paired starts also check both receivers before their first stop.
     const auto *sink = incoming ? incoming : (d.has_edid ? &d.edid_mode : nullptr);
-#ifdef PECTIN_RUST_DISPLAY
     auto timing = requested;
     const auto layout = pectin_display_admit(&timing, sink);
     if (!layout.frame_bytes) return false;
@@ -1168,21 +1007,6 @@ bool kms_apply_mode(DisplayState &d, const mbox::EdidTiming &requested,
     const bool scdc_ok = layout.scdc;
     const uint32_t stride = layout.stride;
     const uint32_t frame_bytes = layout.frame_bytes;
-#else
-    const bool is_hdmi = !sink || sink->is_hdmi;
-    const bool scdc_ok = sink && sink->scdc_supported;
-    auto timing = requested;
-    // Another display may have taken the place of the one that was shown HDR.
-    if (timing.hdr_peak) timing.hdr_peak = sink ? hdr_peak(*sink, timing.pclk_hz) : 0u;
-    if (timing.width < 640u || timing.width > 4096u ||
-        timing.height < 480u || timing.height > 2160u || timing.pclk_hz < 25000000u ||
-        !display_guard::permits(timing.link_hz(), sink ? sink->max_tmds_mhz : 0u, scdc_ok)) {
-        return false;
-    }
-    const uint32_t stride = (timing.width * 4u + 63u) & ~63u;
-    const uint32_t frame_bytes = stride * timing.height;
-    if (frame_bytes == 0u || frame_bytes > (36u * 1024u * 1024u)) return false;
-#endif
 
     ScanoutStorage &kms_fb = d.secondary ? g_kms_fb1 : g_kms_fb0;
     ScanoutStorage &kms_fb_retired = d.secondary ? g_kms_fb1_retired : g_kms_fb0_retired;
@@ -1398,7 +1222,6 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
     DisplayChange admission(d);
     if (!admission.owned) return kIOReturnBusy;
     if (d.blocked()) return kIOReturnIOError;
-#ifdef PECTIN_RUST_DISPLAY
     static_assert(kColorIdHdr == 101u && kMaxModes == 32u);
     const auto *sink = d.has_edid ? &d.edid_mode : nullptr;
     const ModeRequest request{{d.fb.width, d.fb.height}, d.active_refresh_mhz, arg0, arg1, d.mode_count, d.fixed_timing};
@@ -1420,78 +1243,6 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
         if (action == ModeStatus::unsupported) return kIOReturnUnsupported;
         if (action == ModeStatus::program && !kms_apply_mode(d, t)) return kIOReturnIOError;
     }
-#else
-    uint32_t color_id = arg0;
-    uint32_t timing_id = arg1;
-    const DisplayModeEntry *chosen = nullptr;
-    for (uint32_t i = 0; i < d.mode_count; ++i) {
-        if (d.modes[i].timing_id == timing_id) {
-            chosen = &d.modes[i];
-            break;
-        }
-    }
-    if (!chosen) {
-        for (uint32_t i = 0; i < d.mode_count; ++i) {
-            if (d.modes[i].timing_id == arg0) {
-                chosen = &d.modes[i];
-                timing_id = arg0;
-                color_id = arg1;
-                break;
-            }
-        }
-    }
-    if (!chosen) {
-        klog("[pectin:disp] set_digital_out_mode(0x%x, 0x%x) -> not found (modes=%u)\n",
-             arg0, arg1, d.mode_count);
-        return kIOReturnBadArgument;
-    }
-
-    if (d.fixed_timing && (chosen->width != d.fb.width || chosen->height != d.fb.height)) {
-        return kIOReturnUnsupported;
-    }
-
-    /* Native BCM2712 HDMI KMS hardware modeset whenever resolution or refresh rate changes. */
-    const uint32_t hz_diff = (chosen->refresh_mhz > d.active_refresh_mhz)
-        ? (chosen->refresh_mhz - d.active_refresh_mhz)
-        : (d.active_refresh_mhz - chosen->refresh_mhz);
-    const uint8_t peak = color_id == kColorIdHdr && d.has_edid ? hdr_peak(d.edid_mode, chosen->pclk_hz) : 0u;
-    if (color_id == kColorIdHdr && !peak) return kIOReturnUnsupported;
-    const bool need_kms = !d.fixed_timing && hdmi_kms::is_supported() &&
-                          (chosen->width != d.fb.width || chosen->height != d.fb.height || hz_diff >= 500u ||
-                           (color_id != 0u && (d.fb.hdr_white != 0u) != (peak != 0u)));
-    if (need_kms) {
-        mbox::EdidTiming t;
-        mem_zero(&t, sizeof(t));
-        bool have_timing = false;
-        if ((chosen->flags & mbox::kEdidFlagHasDtd) &&
-            chosen->pclk_hz >= 25000000u && chosen->pclk_hz <= 600000000u &&
-            chosen->h_blank > (chosen->h_fp + chosen->h_sw) &&
-            chosen->v_blank > (chosen->v_fp + chosen->v_sw)) {
-            t.width = chosen->width;
-            t.height = chosen->height;
-            t.refresh_mhz = chosen->refresh_mhz;
-            t.h_blank = chosen->h_blank;
-            t.h_fp = chosen->h_fp;
-            t.h_sw = chosen->h_sw;
-            t.v_blank = chosen->v_blank;
-            t.v_fp = chosen->v_fp;
-            t.v_sw = chosen->v_sw;
-            t.pclk_hz = chosen->pclk_hz;
-            t.flags = chosen->flags;
-            t.vic = chosen->vic;
-            have_timing = true;
-        } else {
-            mbox::compute_cvt_rb_timing(
-                chosen->width, chosen->height, (chosen->refresh_mhz + 500u) / 1000u, t);
-            have_timing = (t.pclk_hz >= 25000000u && t.pclk_hz <= 600000000u);
-        }
-        t.hdr_peak = peak;
-        if (have_timing && display_guard::permits(t.link_hz(), d.has_edid ? d.edid_mode.max_tmds_mhz : 0u,
-                                                  d.has_edid && d.edid_mode.scdc_supported)) {
-            if (!kms_apply_mode(d, t)) return kIOReturnIOError;
-        } else return kIOReturnUnsupported;
-    }
-#endif
 
     if (d.fb_lock) kpi_IOLockLock(d.fb_lock);
     const bool size_changed = (d.logical_w != chosen->width || d.logical_h != chosen->height);
@@ -1572,12 +1323,8 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
         dict_set_subdict(disp_attr, "DefaultWhitePoint", make_color_point_dict(c[6], c[7], 0x10000u));
         dict_set_bool(disp_attr, "DefaultColorSpaceIsSRGB", !own_colors || (m.features & 0x04u) != 0u);
         dict_set_bool(disp_attr, "SupportsStandby", true);
-#ifdef PECTIN_RUST_DISPLAY
         const bool hdr = d.has_edid && pectin_display_hdr(&m, 0u).ready &&
                          hdmi_kms::is_supported() && !d.fixed_timing;
-#else
-        const bool hdr = d.has_edid && m.is_hdmi && m.hdr.ready() && hdmi_kms::is_supported() && !d.fixed_timing;
-#endif
         dict_set_bool(disp_attr, "SupportsPQEOTF", hdr);
         dict_set_bool(disp_attr, "SupportsBT2020YCC", hdr);
         dict_set_bool(disp_attr, "SupportsHDRStaticMetadataType1", hdr);
@@ -1656,12 +1403,8 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
      * A resolution lists the HDR colors only when they fit through the cable: macOS does not check that. */
     bool any_hdr = false;
     const auto shows_hdr = [&](const DisplayModeEntry &m) {
-#ifdef PECTIN_RUST_DISPLAY
         return d.has_edid && !d.fixed_timing && hdmi_kms::is_supported() &&
                pectin_display_hdr(&d.edid_mode, m.pclk_hz).peak != 0u;
-#else
-        return d.has_edid && !d.fixed_timing && hdmi_kms::is_supported() && hdr_peak(d.edid_mode, m.pclk_hz) != 0u;
-#endif
     };
     for (uint32_t i = 0; i < d.mode_count; ++i) any_hdr = any_hdr || shows_hdr(d.modes[i]);
     OSArray *color_arr = kpi_OSArray_withCapacity(1u);
@@ -1677,50 +1420,10 @@ IOReturn apply_digital_out_mode(DisplayState &d, uint32_t arg0, uint32_t arg1) n
     if (timing_arr) {
         for (uint32_t i = 0; i < d.mode_count; ++i) {
             const auto &m = d.modes[i];
-#ifdef PECTIN_RUST_DISPLAY
             IOAVVideoTimingData td{};
             static_assert(sizeof(td) == 20 * sizeof(uint32_t) && alignof(IOAVVideoTimingData) == alignof(uint32_t));
             pectin_display_ioav_timing(&m, d.has_edid ? &d.edid_mode.scan : nullptr,
                                        reinterpret_cast<uint32_t *>(&td));
-#else
-            const uint32_t refresh_16_16 =
-                static_cast<uint32_t>((static_cast<uint64_t>(m.refresh_mhz) << 16) / 1000ULL);
-            const bool has_dtd = (m.flags & mbox::kEdidFlagHasDtd) != 0u &&
-                                 m.h_blank > (m.h_fp + m.h_sw) && m.v_blank > (m.v_fp + m.v_sw);
-            const uint32_t h_fp = has_dtd ? m.h_fp : 48u;
-            const uint32_t h_sw = has_dtd ? m.h_sw : 32u;
-            const uint32_t h_bp = has_dtd ? static_cast<uint32_t>(m.h_blank - m.h_fp - m.h_sw) : 80u;
-            const uint32_t v_fp = has_dtd ? m.v_fp : 3u;
-            const uint32_t v_sw = has_dtd ? m.v_sw : 5u;
-            const uint32_t v_bp = has_dtd ? static_cast<uint32_t>(m.v_blank - m.v_fp - m.v_sw) : 23u;
-            const uint32_t h_total = m.width + h_fp + h_sw + h_bp;
-            const uint32_t v_total = m.height + v_fp + v_sw + v_bp;
-            const uint32_t pclk_hz = (has_dtd && m.pclk_hz > 0u) ? m.pclk_hz : static_cast<uint32_t>(
-                (static_cast<uint64_t>(h_total) * v_total * m.refresh_mhz) / 1000ULL);
-            IOAVVideoTimingData td;
-            mem_zero(&td, sizeof(td));
-            auto *tw = reinterpret_cast<uint32_t *>(&td);
-            tw[0]  = 0u;      /* interlaced = false */
-            tw[1]  = h_total;
-            tw[2]  = m.width;
-            tw[3]  = h_sw;
-            tw[4]  = h_bp;
-            tw[5]  = h_fp;
-            tw[6]  = static_cast<uint32_t>((static_cast<uint64_t>(v_total) * refresh_16_16) / 1000ULL);
-            tw[7]  = (!has_dtd || (m.flags & mbox::kEdidFlagHPos)) ? 1u : 0u;
-            tw[8]  = 0u;      /* h_pixel_rep */
-            tw[9]  = v_total;
-            tw[10] = m.height;
-            tw[11] = v_sw;
-            tw[12] = v_bp;
-            tw[13] = v_fp;
-            tw[14] = refresh_16_16;
-            tw[15] = (has_dtd && (m.flags & mbox::kEdidFlagVPos)) ? 1u : 0u;
-            tw[16] = 0u;      /* v_pixel_rep */
-            tw[17] = pclk_hz;
-            if (d.has_edid)
-                tw[19] = uint32_t(d.edid_mode.scan.timing((m.flags & mbox::kEdidFlagPreferred) != 0u, m.vic));
-#endif
             IOAVVideoTimingElement *te = kpi_IOAVVideoTimingElement_withData(&td, 2u, 4u);
             if (!te) continue;
             auto *raw = reinterpret_cast<uint8_t *>(te);
@@ -3064,41 +2767,10 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
      * upgrades each connected display from the bootloader's 1080p cap to its real preferred EDID
      * mode (e.g. 2560x1080, dual 2560x2160 PBP = 5120x2160 5K2K, 3840x2160 4K60, or >60 Hz). */
     if (hdmi_kms::is_supported() && g_primary.has_edid && g_primary.edid_mode.timing_count > 0u) {
-#ifdef PECTIN_RUST_DISPLAY
         const hotplug::Boot request{{g_primary.fb.width, g_primary.fb.height},
                                     {boot_w, boot_h}, has_boot_res, g_secondary_prepared};
         mbox::EdidTiming target{};
         const bool need_boot_kms = hotplug::pectin_display_boot_timing(&request, &g_primary.edid_mode, &target);
-#else
-        mbox::EdidTiming target;
-        mem_zero(&target, sizeof(target));
-        bool have_target = false;
-        if (has_boot_res && !g_secondary_prepared) {
-            for (uint32_t i = 0u; i < g_primary.edid_mode.timing_count; ++i) {
-                const auto &t = g_primary.edid_mode.timings[i];
-                if (t.width == boot_w && t.height == boot_h && (t.flags & mbox::kEdidFlagHasDtd)) {
-                    target = t;
-                    have_target = true;
-                    break;
-                }
-            }
-            if (!have_target) {
-                mbox::compute_cvt_rb_timing(boot_w, boot_h, 60u, target);
-                have_target = (target.pclk_hz >= 25000000u && target.pclk_hz <= 600000000u);
-            }
-        } else {
-            const auto &pref = g_primary.edid_mode.timings[0];
-            if ((pref.flags & mbox::kEdidFlagHasDtd) && pref.pclk_hz >= 25000000u && pref.pclk_hz <= 600000000u) {
-                target = pref;
-                have_target = true;
-            }
-        }
-        const uint32_t hz_diff = (target.refresh_mhz > 60000u) ? (target.refresh_mhz - 60000u)
-                                                               : (60000u - target.refresh_mhz);
-        const bool force_dual_kms = g_secondary_prepared;
-        const bool need_boot_kms = have_target &&
-            (force_dual_kms || target.width != g_primary.fb.width || target.height != g_primary.fb.height || hz_diff >= 500u);
-#endif
         // Rate admission belongs in boot_pair or kms_apply_mode. Both
         // firmware outputs must stay reserved if either target is denied.
         if (need_boot_kms) {
@@ -3136,22 +2808,12 @@ static bool boot_pair(const mbox::EdidTiming &first, bool copy_console) noexcept
     }
     if (!paired && g_secondary_prepared && hdmi_kms::is_supported() && g_secondary.has_edid &&
         g_secondary.edid_mode.timing_count > 0u) {
-#ifdef PECTIN_RUST_DISPLAY
         const hotplug::Boot request{
             .current = {g_secondary.fb.width, g_secondary.fb.height},
             .secondary = true, .captured = g_boot_scanouts_valid,
         };
         mbox::EdidTiming pref{};
         const bool need_sec_kms = hotplug::pectin_display_boot_timing(&request, &g_secondary.edid_mode, &pref);
-#else
-        const auto &pref = g_secondary.edid_mode.timings[0];
-        const uint32_t hz_diff = (pref.refresh_mhz > 60000u) ? (pref.refresh_mhz - 60000u)
-                                                             : (60000u - pref.refresh_mhz);
-        const bool need_sec_kms = (pref.flags & mbox::kEdidFlagHasDtd) &&
-            pref.pclk_hz >= 25000000u && pref.pclk_hz <= 600000000u &&
-            display_guard::permits(pref.pclk_hz, g_secondary.edid_mode.max_tmds_mhz, g_secondary.edid_mode.scdc_supported) &&
-            (!g_boot_scanouts_valid || pref.width != g_secondary.fb.width || pref.height != g_secondary.fb.height || hz_diff >= 500u);
-#endif
         if (need_sec_kms) {
             if (!g_secondary.fb_lock) g_secondary.fb_lock = kpi_IOLockAlloc();
             if (kms_apply_mode(g_secondary, pref, ModeChange::Boot)) {
@@ -3258,51 +2920,20 @@ bool scanout_latched_locked(DisplayState &d) noexcept {
         d.scan_pending = false;
         return true;
     };
-#ifdef PECTIN_RUST_DISPLAY
     const auto latch = pectin_scanout_latch(g_hvs_d0, d.hvs_ch, kHvs6DlistOff, d.scan_address,
                                             d.scan_arm_frcnt, [](uint32_t offset) noexcept {
         return g_hvs.rd32(offset);
     });
     return latch != Latch::pending && retire(latch == Latch::confirmed);
-#else
-    /* a disabled display channel (DPMS off, mode change) scans nothing out: the armed list is
-     * taken when it starts again, and no buffer can tear until then. (INIT/RUN/EOF are phases of a
-     * running channel and do not count.) */
-    if (((g_hvs.rd32(hvs_status_reg(d.hvs_ch)) >> 13) & 3u) == 0u) { /* SCALER6_DISPX_STATUS_MODE_DISABLED */
-        return retire(false);
-    }
-    const uint32_t lact = g_hvs.rd32(hvs_dl_reg(d.hvs_ch)) & 0xfffu;
-    const uint32_t armed = g_hvs.rd32(hvs_lptrs_reg(d.hvs_ch)) & 0xfffu;
-    if (lact == armed) {
-        const uint32_t base = kHvs6DlistOff + lact * 4u;
-        const auto pointer = base + hvs::pointer_word(g_hvs.rd32(base)) * 4u;
-        const uint32_t low = g_hvs.rd32(pointer + 4u);
-        if (low == static_cast<uint32_t>(d.scan_address)) {
-            const uint64_t high = g_hvs.rd32(pointer) & 0xffu;
-            // Keep the existing reuse decision. Count only a verified
-            // 40-bit address with the same list still active.
-            return retire(((high << 32) | low) == d.scan_address &&
-                          (g_hvs.rd32(hvs_dl_reg(d.hvs_ch)) & 0xfffu) == lact);
-        }
-    }
-    if (((hvs_frame_count(d) - d.scan_arm_frcnt) & 0x3fu) >= 2u) return retire(false);
-    return false;
-#endif
 }
 
 void scanout_arm_locked(DisplayState &d, uint32_t idx, Raster layout = {}) noexcept {
     if (d.blocked()) return;
     d.scan_layout = layout;
-#ifdef PECTIN_RUST_DISPLAY
     const auto arm = pectin_scanout_arm(idx, d.fb.phys_addr, d.scan1.phys, d.hvs_primary[5]);
     const uint64_t pa = arm.address;
     d.hvs_primary[5] = arm.ptr0;
     d.hvs_primary[6] = arm.ptr1;
-#else
-    const uint64_t pa = scan_phys(d, idx);
-    d.hvs_primary[5] = (d.hvs_primary[5] & ~0xffu) | static_cast<uint32_t>((pa >> 32) & 0xffu); /* PTR0 upper addr */
-    d.hvs_primary[6] = static_cast<uint32_t>(pa & 0xffffffffu);                                 /* PTR1 */
-#endif
     asm volatile("dsb sy" ::: "memory");
     commit_planes_locked(d); /* new list: primary plane (this buffer) + cursor plane, armed in LPTRS */
     d.scan_front = idx;
@@ -3640,33 +3271,21 @@ void direct_show_locked(DisplayState &d, bool good) noexcept {
 /* A picture that only waits for its GPU job: let it be shown before anything else happens to the buffers.
  * Gives present_lock up while it waits. */
 void direct_settle_locked(DisplayState &d) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     if (!pectin_scanout_waiting_for_job(d.direct_state, d.direct_seq, nullptr)) return;
-#else
-    if (d.direct_state != 3u) return;
-#endif
     const uint64_t seq = d.direct_seq;
     kpi_IOLockUnlock(d.present_lock);
     v3d::QueueStatus st;
     const bool done = v3d::wait_seqno(seq, 1000000ULL, st);
     kpi_IOLockLock(d.present_lock);
-#ifdef PECTIN_RUST_DISPLAY
     if (pectin_scanout_waiting_for_job(d.direct_state, d.direct_seq, &seq))
         direct_show_locked(d, done && st.outcome == v3d::JobOutcome::Succeeded);
-#else
-    if (d.direct_state == 3u && d.direct_seq == seq) direct_show_locked(d, done && st.outcome == v3d::JobOutcome::Succeeded);
-#endif
 }
 
 /* May the picture on the screen be drawn again, or does macOS have a newer one? The caller holds present_lock. */
 bool may_draw_again_locked(const DisplayState &d, uint32_t sid) noexcept {
     const uint32_t display = d.secondary ? 1u : 0u;
     kpi_IOLockLock(g_swaps_lock);
-#ifdef PECTIN_RUST_DISPLAY
     const bool shown = pectin_scanout_may_draw_again(&g_tints.display[display], &g_awaited, sid);
-#else
-    const bool shown = g_tints.stale(display) && g_tints.display[display].surface == sid && !g_awaited.drawing(sid);
-#endif
     kpi_IOLockUnlock(g_swaps_lock);
     return shown && tint::free(d.direct_state, now_usec() - d.direct_time);
 }
@@ -4225,16 +3844,9 @@ void hp_log_id(const char *what, uint32_t port, const hotplug::EdidId &id) noexc
 /* Before the first successful full DDC read, a firmware-driven monitor can acquire EDID
  * only from its known connector. Otherwise probe the last port first. */
 bool hp_probe(hotplug::EdidId &id, uint32_t &port, uint32_t st_out[2]) noexcept {
-#ifdef PECTIN_RUST_DISPLAY
     const auto plan = hotplug::pectin_display_schedule(&g_mon, nullptr, false, g_hp_port, g_hp_boot_port_known);
     for (uint32_t k = 0; k < plan.count; ++k) {
         const uint32_t p = plan.ports[k];
-#else
-    const bool first_edid_on_known_port = g_hp_boot_port_known && g_mon.awaiting_first_edid();
-    const uint32_t port_count = first_edid_on_known_port ? 1u : 2u;
-    for (uint32_t k = 0; k < port_count; ++k) {
-        const uint32_t p = (g_hp_port + k) & 1u;
-#endif
         uint8_t head[32];
         uint32_t st = 0u;
         const mbox::DdcProbe r = mbox::probe_ddc(p, head, &st);
@@ -4386,7 +3998,6 @@ bool hvs_output_running() noexcept {
 
 enum class ConnectKind : uint8_t { kFresh, kSwap, kFirstEdid };
 
-#ifdef PECTIN_RUST_DISPLAY
 static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t len) noexcept {
     return hotplug::pectin_display_changed(
         hotplug::Record::from(d.has_edid ? d.edid_raw : nullptr, d.edid_len),
@@ -4404,7 +4015,6 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     }
     return false;
 }
-#endif
 
 /* Reads the EDID and (re)configures scanout for it. Returns false if the monitor cannot be
  * driven yet (no EDID, or the firmware gave no framebuffer): macOS stays at "no display". */
@@ -4433,7 +4043,6 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
 
     uint32_t boot_w = 0u, boot_h = 0u;
     (void)parse_boot_res_arg(boot_w, boot_h);
-#ifdef PECTIN_RUST_DISPLAY
     const uint32_t old_port = g_primary.port;
     const hotplug::Scanout input{
         {boot_w, boot_h}, {g_primary.fb.width, g_primary.fb.height},
@@ -4445,23 +4054,6 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     const bool port_switched = plan.port_switched;
     bool realloc = plan.replace;
     if (plan.check_hvs && !hvs_output_running()) {
-#else
-    hotplug::Mode cand[4];
-    const uint32_t n = hotplug::scanout_candidates(boot_w, boot_h, mode.width, mode.height, cand);
-    const uint32_t old_port = g_primary.port;
-    const bool port_switched = (kind != ConnectKind::kFirstEdid && port != old_port);
-    /* the firmware chose the mode of a display it brought up itself: keep it */
-    bool realloc = port_switched || (kind != ConnectKind::kFirstEdid && n > 0u &&
-                   hotplug::needs_new_scanout(g_primary.fb_is_firmware, g_primary.fb.width, g_primary.fb.height, cand[0]));
-    // Matching dimensions alone cannot authorize the old refresh rate.
-    // Use the existing EDID timing selection when the link limit changed.
-    if (!realloc && kind != ConnectKind::kFirstEdid && g_primary.fb_dram && g_primary.kms_active &&
-        !display_guard::permits(g_primary.active_kms_timing.pclk_hz, mode.max_tmds_mhz, mode.scdc_supported)) {
-        if (!mode.timing_count) return false;
-        realloc = true;
-    }
-    if (!realloc && kind != ConnectKind::kFirstEdid && g_primary.fb_is_firmware && !hvs_output_running()) {
-#endif
         /* same size, but the firmware stopped its HDMI output while the monitor was away */
         klog("[pectin:hotplug] framebuffer %ux%u is the right size but no HVS6 channel runs: new framebuffer\n",
              g_primary.fb.width, g_primary.fb.height);
@@ -4502,48 +4094,11 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
                 }
             }
             g_primary.port = port;
-#ifdef PECTIN_RUST_DISPLAY
             kms_ok = hp_try_modes(g_primary, mode,
                                   {.stage = hotplug::TimingStage::primary, .boot = {boot_w, boot_h}});
-#else
-            mbox::EdidTiming target;
-            mem_zero(&target, sizeof(target));
-            if (boot_w >= 640u && boot_h >= 480u) {
-                bool have_target = false;
-                for (uint32_t i = 0u; i < mode.timing_count; ++i) {
-                    if (mode.timings[i].width == boot_w && mode.timings[i].height == boot_h &&
-                        (mode.timings[i].flags & mbox::kEdidFlagHasDtd)) {
-                        target = mode.timings[i];
-                        have_target = true;
-                        break;
-                    }
-                }
-                if (!have_target) {
-                    mbox::compute_cvt_rb_timing(boot_w, boot_h, 60u, target);
-                    have_target = (target.pclk_hz >= 25000000u && target.pclk_hz <= 600000000u);
-                }
-                if (have_target && display_guard::permits(target.pclk_hz, mode.max_tmds_mhz, mode.scdc_supported)) {
-                    kms_ok = kms_apply_mode(g_primary, target, ModeChange::Hotplug, &mode);
-                }
-            } else {
-                /* Try preferred EDID timing first, then lower valid EDID timings, then 1920x1080 CVT-RB. */
-                for (uint32_t i = 0u; i < mode.timing_count && !kms_ok; ++i) {
-                    const auto &t = mode.timings[i];
-                    if ((t.flags & mbox::kEdidFlagHasDtd) && t.pclk_hz >= 25000000u && t.pclk_hz <= 600000000u &&
-                        display_guard::permits(t.pclk_hz, mode.max_tmds_mhz, mode.scdc_supported)) {
-                        kms_ok = kms_apply_mode(g_primary, t, ModeChange::Hotplug, &mode);
-                    }
-                }
-            }
-#endif
             if (g_primary.blocked()) return false;
             if (!kms_ok && g_primary.fb_dram) {
-#ifdef PECTIN_RUST_DISPLAY
                 kms_ok = hp_try_modes(g_primary, mode, {.stage = hotplug::TimingStage::fallback});
-#else
-                mbox::compute_cvt_rb_timing(1920u, 1080u, 60u, target);
-                kms_ok = kms_apply_mode(g_primary, target, ModeChange::Hotplug, &mode);
-#endif
                 // Do not publish a rejected replacement or reauthorize audio.
                 // The monitor will retry through its existing no-scanout state.
                 if (!kms_ok) return false;
@@ -4594,28 +4149,17 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     }
 
     if (g_primary.fb_lock) kpi_IOLockLock(g_primary.fb_lock);
-#ifdef PECTIN_RUST_DISPLAY
     const bool new_monitor = hp_edid_changed(g_primary, raw, len);
-#else
-    bool new_monitor = !g_primary.has_edid || len != g_primary.edid_len;
-    for (uint32_t i = 0; !new_monitor && i < len; ++i) new_monitor = raw[i] != g_primary.edid_raw[i];
-#endif
     mem_copy(g_primary.edid_raw, raw, len);
     g_primary.edid_len = len;
     mem_copy(&g_primary.edid_mode, &mode, sizeof(mode));
     g_primary.has_edid = true;
     /* same monitor on the same framebuffer: keep the mode table (and a scaled mode the user chose) */
-#ifdef PECTIN_RUST_DISPLAY
     const hotplug::Publication update{new_monitor, realloc, false};
     const uint32_t base = hotplug::pectin_display_rebuild(&update, kTimingIdBase, &g_hp_mode_list_gen);
     const bool rebuild = base != 0u;
     if (rebuild) {
         g_primary.timing_id_base = base;
-#else
-    const bool rebuild = new_monitor || realloc;
-    if (rebuild) {
-        g_primary.timing_id_base = kTimingIdBase + 32u * ((++g_hp_mode_list_gen) & 7u);
-#endif
         build_display_mode_table(g_primary);
     }
     if (g_primary.fb_lock) kpi_IOLockUnlock(g_primary.fb_lock);
@@ -4633,22 +4177,12 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     return true;
 }
 
-#ifndef PECTIN_RUST_DISPLAY
-// With no monitor here, the one on the add-on's card stands in for it: this port runs at its size with nothing
-// plugged in. Not when the desktop has that size already, so that pulling a cable changes nothing.
-[[gnu::cold, clang::minsize]] bool addon_stands_in(const DisplayState &d, const hotplug::Monitor &monitor) noexcept {
-    const uint8_t *e = g_addon_edid;
-    if (d.secondary || !e || !d.fb_dram || !addon_watching() || !hdmi_kms::is_supported()) return false;
-    return monitor.stand_in() || hotplug::edid_width(e) != d.fb.width || hotplug::edid_height(e) != d.fb.height;
-}
-#endif
 
 [[gnu::cold, clang::minsize]] void poll_dual_connector(DisplayState &d, hotplug::Monitor &monitor, uint32_t interval) noexcept {
     DisplayChange admission(d);
     if (!admission.owned || d.blocked()) return;
     uint8_t head[32];
     const bool present = mbox::probe_ddc(d.port, head) == mbox::DdcProbe::kEdid;
-#ifdef PECTIN_RUST_DISPLAY
     const uint8_t *addon = nullptr;
     hotplug::Mode desktop{};
     if (!present && !d.secondary && g_addon_edid && d.fb_dram && addon_watching() && hdmi_kms::is_supported()) {
@@ -4662,16 +4196,6 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
     const uint32_t id_port = observation.id_port;
     const bool stand_in = observation.stand_in;
     const bool confirm_base = observation.confirm_base;
-#else
-    const bool stand_in = !present && addon_stands_in(d, monitor);
-    const uint32_t id_port = d.port + (stand_in ? hotplug::kStandInPorts : 0u);
-    const auto id = present || stand_in ? hotplug::edid_id_from(stand_in ? g_addon_edid : head, id_port) : hotplug::EdidId{};
-    auto event = monitor.on_probe(id.valid, id, interval);
-    const bool confirm_base = event == hotplug::Event::kNone && present && !d.secondary &&
-                              !g_edid_from_ddc && d.has_edid && d.edid_len == 128u &&
-                              monitor.state == hotplug::State::kConnected &&
-                              monitor.ok_streak >= hotplug::Monitor::kConnectConfirm;
-#endif
     if (event == hotplug::Event::kNone && !confirm_base) return;
     auto *service = static_cast<IOService *>(d.mfb_instance);
     uint8_t raw[256];
@@ -4695,13 +4219,8 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
             monitor.ok_streak = 0u;
             return;
         }
-#ifdef PECTIN_RUST_DISPLAY
         const bool same_base = !hotplug::pectin_display_changed(
             {d.edid_raw, nullptr}, {len >= 128u ? raw : nullptr, nullptr});
-#else
-        bool same_base = len >= 128u;
-        for (uint32_t i = 0; same_base && i < 128u; ++i) same_base = d.edid_raw[i] == raw[i];
-#endif
         if (same_base) {
             g_edid_from_ddc = true;
             monitor.connected(id);
@@ -4752,49 +4271,13 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
         /* KMS-owned output (works identically on C0 and D0, including standby port first-connect):
          * always re-train PHY/PLL, AVI InfoFrame, and HDMI 2.0 SCDC (>340 MHz) on reconnect so
          * active HDMI->DP adapters and late-plugged 2nd monitors come up cleanly without reboot. */
-#ifdef PECTIN_RUST_DISPLAY
         const bool new_edid = hp_edid_changed(d, raw, len);
-#else
-        bool new_edid = !d.has_edid || len != d.edid_len;
-        for (uint32_t i = 0u; !new_edid && i < len; ++i) new_edid = (raw[i] != d.edid_raw[i]);
-#endif
         const uint32_t old_w = d.fb.width;
         const uint32_t old_h = d.fb.height;
         const bool was_kms = d.kms_active;
 
-#ifdef PECTIN_RUST_DISPLAY
         const bool kms_ok = hp_try_modes(d, mode, {.stage = hotplug::TimingStage::dual, .changed = new_edid},
                                          was_kms ? &d.active_kms_timing : nullptr);
-#else
-        bool keep_current = was_kms && !new_edid;
-        if (was_kms && !keep_current) {
-            for (uint32_t i = 0u; i < mode.timing_count; ++i) {
-                if (mode.timings[i].width == d.active_kms_timing.width &&
-                    mode.timings[i].height == d.active_kms_timing.height) {
-                    keep_current = true;
-                    break;
-                }
-            }
-        }
-        bool kms_ok = false;
-        if (keep_current && display_guard::permits(d.active_kms_timing.pclk_hz, mode.max_tmds_mhz, mode.scdc_supported)) {
-            kms_ok = kms_apply_mode(d, d.active_kms_timing, ModeChange::Hotplug, &mode);
-        }
-        if (!kms_ok) {
-            for (uint32_t i = 0u; i < mode.timing_count && !kms_ok; ++i) {
-                const auto &t = mode.timings[i];
-                if ((t.flags & mbox::kEdidFlagHasDtd) && t.pclk_hz >= 25000000u && t.pclk_hz <= 600000000u &&
-                    display_guard::permits(t.pclk_hz, mode.max_tmds_mhz, mode.scdc_supported)) {
-                    kms_ok = kms_apply_mode(d, t, ModeChange::Hotplug, &mode);
-                }
-            }
-        }
-        if (!kms_ok) {
-            mbox::EdidTiming fb_t{};
-            mbox::compute_cvt_rb_timing(1920u, 1080u, 60u, fb_t);
-            kms_ok = kms_apply_mode(d, fb_t, ModeChange::Hotplug, &mode);
-        }
-#endif
         if (!kms_ok) {
             failed(incoming_id);
             return;
@@ -4806,18 +4289,12 @@ static bool hp_edid_changed(const DisplayState &d, const uint8_t *raw, uint32_t 
         if (!d.cursor_memory.valid() || !d.hvs_cursor_ready) {
             hvs_cursor_init(d);
         }
-#ifdef PECTIN_RUST_DISPLAY
         const hotplug::Publication update{
             new_edid, !was_kms, d.secondary, {old_w, old_h}, {d.fb.width, d.fb.height},
         };
         const uint32_t base = hotplug::pectin_display_rebuild(&update, kTimingIdBase, &g_hp_mode_list_gen);
         if (base) {
             d.timing_id_base = base;
-#else
-        if (!was_kms || new_edid || d.fb.width != old_w || d.fb.height != old_h) {
-            d.timing_id_base = (d.secondary ? (kTimingIdBase + 256u) : kTimingIdBase) +
-                               32u * ((++g_hp_mode_list_gen) & 7u);
-#endif
             build_display_mode_table(d);
         }
     } else {
@@ -4874,14 +4351,6 @@ uint32_t hp_sleep_or_hpd(uint32_t ms) noexcept {
     return dt_ms ? static_cast<uint32_t>(dt_ms) : 1u;
 }
 
-#ifndef PECTIN_RUST_DISPLAY
-bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
-    if (m.state == hotplug::State::kNoScanout) return false;
-    if (m.fail_streak != 0u) return false;
-    if (m.state == hotplug::State::kAbsent && m.ok_streak != 0u) return false;
-    return m.ok_streak != 1u; // another monitor, seen once
-}
-#endif
 
 [[gnu::cold, clang::minsize]] void hp_thread(void *) noexcept {
     setup_hdmi_hpd_irq();
@@ -4893,19 +4362,10 @@ bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
     hotplug::Monitor per_port[2];
     bool dual_started = false;
     for (;;) {
-#ifdef PECTIN_RUST_DISPLAY
         const auto plan = hotplug::pectin_display_schedule(dual_started ? &per_port[0] : &g_mon,
                                                            dual_started ? &per_port[1] : nullptr,
                                                            g_hpd_irq_enabled);
         const uint32_t interval = plan.interval_ms;
-#else
-        const bool settled = dual_started
-            ? (hp_monitor_settled(per_port[0]) && hp_monitor_settled(per_port[1]))
-            : hp_monitor_settled(g_mon);
-        const uint32_t interval = (g_hpd_irq_enabled && settled)
-            ? 15000u
-            : (dual_started ? hotplug::Monitor::kPollAbsentMs : g_mon.poll_interval_ms());
-#endif
         const uint32_t elapsed = hp_sleep_or_hpd(interval);
         DisplayWatchGuard guard;
         if (g_notify_lock) {
@@ -4917,20 +4377,10 @@ bool hp_monitor_settled(const hotplug::Monitor &m) noexcept {
             if (!dual_started) {
                 const bool pri_conn = __atomic_load_n(&g_primary.digital_out_state, __ATOMIC_ACQUIRE) != 0u;
                 const bool sec_conn = __atomic_load_n(&g_secondary.digital_out_state, __ATOMIC_ACQUIRE) != 0u;
-#ifdef PECTIN_RUST_DISPLAY
                 hotplug::pectin_display_boot(
                     &per_port[g_primary.port], pri_conn, g_primary.has_edid,
                     g_primary.has_edid ? hotplug::edid_id_from(g_primary.edid_raw, g_primary.port) : hotplug::EdidId{},
                     !g_edid_from_ddc);
-#else
-                per_port[g_primary.port].boot(
-                    pri_conn, g_primary.has_edid,
-                    g_primary.has_edid ? hotplug::edid_id_from(g_primary.edid_raw, g_primary.port) : hotplug::EdidId{});
-                if (pri_conn && g_primary.has_edid && !g_edid_from_ddc) {
-                    // Require fresh confirmations before acquiring the first direct record.
-                    per_port[g_primary.port].ok_streak = 0u;
-                }
-#endif
                 per_port[g_secondary.port].boot(
                     sec_conn, g_secondary.has_edid,
                     g_secondary.has_edid ? hotplug::edid_id_from(g_secondary.edid_raw, g_secondary.port) : hotplug::EdidId{});

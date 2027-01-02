@@ -81,10 +81,9 @@ of platform integration. Document new tools in the [tools index](docs/tools.md).
 
 Treat `drivers/`, `graphics/`, `kernel/`, `media/`, `platform/` and `tools/` as legacy. Limit changes there to
 preserving existing behavior, wiring verified ports and bringing in changes from upstream Pectin.
-Run [Phase 22](docs/rust-retirement.md) with every port. **Keep all C and C++ files and implementations at their
-original paths for upstream changes**, including comparison headers, fragments and deprecated code. After the last
-consumer moves, drop obsolete dependencies and selectors. Wrappers or declarations added solely for the Rust
-migration may then be removed from the retained files.
+Run [Phase 22](docs/rust-retirement.md) with every port. Move existing test workloads to Rust along with the code.
+Once the last consumer moves, remove superseded C and C++ implementations, fixtures, headers, wrappers, selectors
+and dependencies. Record the original path and revision for upstream comparisons. Track Pi verification separately.
 
 Follow the language's filename conventions and nearby examples, such as `snake_case` for C++ and `UpperCamelCase` for Swift types and their files. When a custom identifier is genuinely needed, use `pectin` for the project and C++ namespace, `Pectin` for globally registered classes, `PECTIN_` for environment variables and `pectin_` for boot arguments. Trace callers and persistent identifiers before renaming inherited symbols.
 

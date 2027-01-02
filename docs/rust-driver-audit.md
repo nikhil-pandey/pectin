@@ -46,6 +46,24 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## Driver branches after 8b9bac3b
+
+The [26B131 build](../kernel/interfaces/build.py) and the host workloads select no comparison configuration
+in these 22 translation units. Removing the unused branches dropped 5,595 lines net. The preprocessed ARM64
+code matched before and after in all four combinations of EL2 diagnostics and native Wi-Fi selection, ignoring
+blank lines and the source locations reported by `MUST` in `hevc_engine.cpp`. The failure property and log still
+use the current line number. This comparison checks source selection only. A full native Wi-Fi build requires
+the private kernelcache to generate its registry slots.
+
+| Files at `8b9bac3b` | Rust owners | Remaining native work |
+| --- | --- | --- |
+| `cam_rp1_csi.cpp`, `cam_uvc_bridge.cpp`, `hevc_engine.cpp`, `hevc_service.cpp` | `driver-camera`, `driver-hevc` | Device ownership, DMA, interrupts and IOKit |
+| `display_bcm2712.cpp`, `v3d71_hw.cpp`, `v3d_service.cpp` | `driver-display`, `driver-gpu` | Register programming, synchronization and application buffers |
+| `eth_rp1_macb.cpp`, `wifi_cyw43455.cpp`, `wifi_native_boot.cpp`, `wifi_native_join_worker.cpp` | `driver-ethernet`, `driver-wifi` | Network interfaces, firmware and workers |
+| `apple_block_raw.cpp`, `nvme_bcm2712.cpp`, `sdhci_bcm2712.cpp`, `apple_usb_dma.cpp` | `driver-block`, `driver-nvme`, `driver-sdhci`, `driver-usb` | Mappings, controller access, request lifetimes and completion |
+| `header.cpp`, `pl011.cpp`, `rp1_msi.cpp`, `vc_mailbox.cpp` | Header bus crates, `driver-serial`, `platform-rp1`, mailbox and power crates | Discovery, hardware transactions and interrupts |
+| `act_led.cpp`, `fan_rp1.cpp`, `smc_pi5.cpp` | `driver-power`, `driver-sensors` | GPIO, PWM and sensor registration |
+
 ## Driver operations after 0eccb923
 
 The [build record](rust-migration.md#firmware-commands-driver-workers-and-iosurface-textures) covers

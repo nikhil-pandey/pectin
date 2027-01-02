@@ -5,9 +5,6 @@
 
 namespace pectin::rp1::msi {
 namespace {
-#ifndef PECTIN_RUST_RP1
-constexpr unsigned tableOffset = 0x410000, apbsOffset = 0x108000;
-#endif
 constexpr uint64_t spiRelaySet = 0x77770008;
 constinit MmioRegion bridge, table, mip;
 unsigned count;
@@ -21,7 +18,6 @@ bool prepare(uint64_t base) {
     platform::ScopedIoLock held(lock);
     if (count) return window == base;
     MmioRegion host;
-#ifdef PECTIN_RUST_RP1
     if (!host.map(platform::kPcie2RcBase, 0x10000)) return false;
     const auto rc = registers(host), routes = registers(table), source = registers(bridge);
     const auto entries = pectin_rp1_prepare(&rc, &routes, &source, base, header::source(5), kHostPageSize - 1,
@@ -31,35 +27,6 @@ bool prepare(uint64_t base) {
                    mip.map_pages(*controller, mipSize);
         });
     if (!entries) return false;
-#else
-    if (!host.map(platform::kPcie2RcBase, 0x10000) ||
-        (host.rd32(platform::kPcieMiscPcieStatus) & platform::kPcieLinkReady) != platform::kPcieLinkReady)
-        return false;
-    const auto buses = host.rd32(platform::kPcieBusNumbers);
-    if (buses && buses != pci::defaultBuses) return false;
-    rp1::Access endpoint(host);
-    const auto cap = endpoint.msix();
-    if (!cap) return false;
-    const auto control = endpoint.read(cap);
-    if ((control & (pci::msixEnabled | pci::msixFunctionMask)) || endpoint.read(cap + pci::msixTable))
-        return false;
-    const unsigned entries = ((control >> 16) & pci::msixSizeMask) + 1;
-    const auto bar0 = endpoint.read(pci::bar0) & pci::barAddress;
-    const auto bar1 = endpoint.read(pci::bar1) & pci::barAddress;
-    if (entries <= header::source(5) || entries > vectorCount ||
-        bar1 != host.rd32(platform::kPcieWin0PciLo) || host.rd32(platform::kPcieWin0PciHi) ||
-        bar0 - bar1 != tableOffset || (host.rd32(platform::kPcieWin0BaseLimit) >> 20) < (tableOffset >> 20) ||
-        !table.map(base + tableOffset, 0x1000) || !bridge.map(base + apbsOffset, 0x1000) ||
-        !mip.map(mipBase, mipSize))
-        return false;
-    for (unsigned i = 0; i < entries; ++i)
-        if (bridge.rd32(apbs::config(i)) & apbs::enable) return false;
-    if (!map_message_window(host)) return false;
-    for (unsigned i = 0; i < entries; ++i) table.wr32(msix::control(i), msix::masked);
-    if (!(table.rd32(msix::control(0)) & msix::masked)) return false;
-    endpoint.write(cap, endpoint.read(cap) | pci::msixEnabled);
-    if (!(endpoint.read(cap) & pci::msixEnabled)) return false;
-#endif
     window = base;
     count = entries;
     return true;
@@ -69,13 +36,8 @@ bool route(unsigned line, unsigned vector, Trigger trigger, unsigned lines) {
     auto *lock = configuration_lock();
     if (!lock) return false;
     platform::ScopedIoLock held(lock);
-#ifdef PECTIN_RUST_RP1
     const auto next = pectin_rp1_claim(active, count, line, vector);
     if (!next) return false;
-#else
-    if (line >= count || vector >= vectorCount || (active & (1ull << vector))) return false;
-    const auto next = active | (1ull << vector);
-#endif
     const auto relay = [vector](bool enabled) {
         register uint64_t call __asm__("x0") = spiRelaySet;
         register uint64_t id __asm__("x1") = intid(vector);

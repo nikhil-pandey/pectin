@@ -1103,8 +1103,8 @@ that former call were native, so the totals above do not change for those two na
 comparisons can still supply their own size callback.
 
 Follow the [Phase 22 work order](rust-retirement.md#work-order). Record each build's last caller, what moved to
-Rust, the new import and export sets and the tests that still exercise the interface. Keep the original C and
-C++ sources, headers, fragments and fixtures in place for upstream work. Track [hardware verification and final
+Rust, the new import and export sets and the tests that still exercise the interface. Remove the original C or
+C++ after its last caller moves, including test-only wrappers. Track [hardware verification and final
 retirement](rust-retirement.md#verification-and-sign-off) separately.
 
 ## Baseline at 9c4c52b

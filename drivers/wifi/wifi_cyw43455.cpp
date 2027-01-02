@@ -79,11 +79,7 @@ bool read_identity(Backplane &bus, WlanCores &cores) noexcept {
     if (chip != 0x4345u || revision != 6u || interconnect != 1u) return false;
 
     uint32_t erom = 0;
-#ifdef PECTIN_RUST_WIFI
     if (!read(kChipCommonErom, erom) || !bus.read_cores(erom, cores)) {
-#else
-    if (!read(kChipCommonErom, erom) || !read_wlan_cores(read, erom, cores)) {
-#endif
         klog("[pectin:wifi] unreadable or incomplete AI EROM (PA=%08x)\n", erom);
         return false;
     }

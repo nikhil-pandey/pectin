@@ -16,14 +16,10 @@
 #include "bus.hpp"
 #include "command.hpp"
 #include "card_layout.hpp"
-#ifdef PECTIN_CPP_REFERENCE
-#include "block_io.hpp"
-#else
 #include "../../../crates/driver-sdhci/native/io.hpp"
 #include "../../../crates/driver-sdhci/native/retry.hpp"
 #include "../../../crates/driver-sdhci/native/start.hpp"
 #include "../../../crates/driver-sdhci/native/identity.hpp"
-#endif
 #include "boot_device.hpp"
 #include "act_led.hpp"
 #include "aon_gpio.hpp"
@@ -125,10 +121,6 @@ struct Deadline {
 
 /* SDHCI Host Control 2 (16-bit @ 0x3E) bits */
 inline constexpr uint16_t kHc2Sig1v8    = 0x0008u;
-#ifdef PECTIN_CPP_REFERENCE
-inline constexpr uint16_t kHc2ExecTune  = 0x0040u;
-inline constexpr uint16_t kHc2TunedClk  = 0x0080u;
-#endif
 
 /* SDHCI command response flags (placed in upper 16 bits of command::issue) */
 inline constexpr uint32_t kRespNone    = 0x00u;
@@ -328,14 +320,6 @@ bool enable_clock(uint32_t target_hz, uint32_t clk) noexcept {
     return true;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-bool set_clock(uint32_t target_hz) noexcept {
-    gate_clock();
-    if (target_hz == 0u) return true;
-    const uint32_t clk = internal_clock(g_ctl.base_clock_hz, target_hz);
-    return enable_clock(target_hz, clk);
-}
-#endif
 
 bool wait_inhibit(uint32_t mask, uint32_t timeout_ms) noexcept {
     const Deadline dl(static_cast<uint64_t>(timeout_ms) * 1000ULL);
@@ -463,25 +447,9 @@ struct CardPort {
     }
 };
 
-#ifdef PECTIN_CPP_REFERENCE
-bool send_cmd(uint32_t index, uint32_t parameter, uint32_t response, uint32_t *reply) noexcept {
-    CardPort port;
-    return command::execute(g_ctl.mmio, port, {index, parameter, response}, reply, nullptr);
-}
-
-bool read_small_pio(uint32_t index, uint32_t parameter, uint32_t count, uint8_t *bytes) noexcept {
-    CardPort port;
-    return command::execute(g_ctl.mmio, port, command::read(index, parameter, count), nullptr, bytes);
-}
-
-#endif
 
 /* SD 3.01 CMD11 3.3V -> 1.8V signaling switch (uses gio_aon pin 3 = 1) */
 bool switch_to_1v8_signaling() noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    uint32_t resp[4] = {};
-    if (!send_cmd(11u, 0u, kResp48, resp)) return false;
-#endif
 
     /* 1. Stop SDCLK and wait for DAT[3:0] (PSTATE bits [23:20]) to go LOW */
     uint32_t clk = g_ctl.mmio.rd32(kRegClockCtl);
@@ -536,42 +504,6 @@ bool switch_to_1v8_signaling() noexcept {
 }
 
 /* SDHCI v3.0 Hardware CMD19 64-byte Sampling Clock Tuning (for SDR104 / SDR50) */
-#ifdef PECTIN_CPP_REFERENCE
-bool execute_tuning(uint32_t *out_loops) noexcept {
-    if (!wait_inhibit(0x03u, 500u)) return false;
-
-    uint16_t hc2 = g_ctl.mmio.rd16(kRegHostCtl2_16);
-    hc2 |= kHc2ExecTune;
-    g_ctl.mmio.wr16(kRegHostCtl2_16, hc2);
-
-    uint32_t loops = 0;
-    bool tuned = false;
-    const Deadline tune_dl(150000ULL);  /* SD 3.01 4.2.4.5: tuning completes within 150 ms */
-    for (loops = 1u; loops <= 40u && !tune_dl.expired(); ++loops) {
-        command::read(19, 0, 64).start(g_ctl.mmio);
-        const uint32_t st = poll_int(0x20u, 10000ULL, 0u);
-        if (st) g_ctl.mmio.wr32(command::interrupt, st);
-
-        hc2 = g_ctl.mmio.rd16(kRegHostCtl2_16);
-        if ((hc2 & kHc2ExecTune) == 0u) {
-            tuned = ((hc2 & kHc2TunedClk) != 0u);
-            break;
-        }
-    }
-
-    g_ctl.mmio.wr32(command::interrupt, 0xFFFFFFFFu);
-    reset_lines(0x06u);
-    if (out_loops) *out_loops = loops;
-    return tuned;
-}
-
-bool switch_cmd6_mode(uint32_t access_mode, uint32_t cur_limit) noexcept {
-    uint8_t status[64]{};
-    const uint32_t arg = 0x80FF0000u | ((cur_limit & 0xFu) << 12) | 0x0F00u | 0x00F0u | (access_mode & 0xFu);
-    if (!read_small_pio(6u, arg, 64u, status)) return false;
-    return ((status[16] & 0x0Fu) == (access_mode & 0x0Fu));
-}
-#else
 struct TuningPort : CardPort {
     uint32_t rd32(unsigned offset) const { return g_ctl.mmio.rd32(offset); }
     void wr32(unsigned offset, uint32_t value) const { g_ctl.mmio.wr32(offset, value); }
@@ -580,249 +512,11 @@ struct TuningPort : CardPort {
     uint64_t deadline(uint64_t us) const { return Deadline(us).end; }
     bool expired(uint64_t end) const { return Deadline::reached(end); }
 };
-#endif
 
 /* =========================================================================
  * Data Transfer Engines: 64-bit ADMA2 Scatter-Gather Direct DMA + PIO Fallback
  * ========================================================================= */
-#ifdef PECTIN_CPP_REFERENCE
-void issue_transfer(uint64_t lba, uint32_t count, bool is_read, Transport path) noexcept {
-    const auto request = transfer(lba, count, is_read, g_ctl.sdhc, path);
-    g_ctl.mmio.wr32(command::block, request.size_count);
-    g_ctl.mmio.wr32(command::argument, request.argument);
-    if (request.auto_count) g_ctl.mmio.wr32(kRegSdmaArg2, request.auto_count);
-    g_ctl.mmio.wr32(command::issue, request.command);
-}
 
-bool transfer_adma2_once(uint64_t lba, uint32_t count, bool is_read,
-                         const Segment *segs = nullptr, uint32_t seg_count = 0u,
-                         void *cache_va = nullptr) noexcept {
-    if (!g_ctl.use_adma2 || !g_ctl.desc_va || count == 0u || count > g_ctl.capacity.blocks()) return false;
-    if (!segs) {
-        segs = g_ctl.dma_segs;
-        seg_count = g_ctl.dma_seg_count;
-        cache_va = g_ctl.bounce;
-    }
-    if (!wait_inhibit(0x03u, 1000u)) return false;
-
-    const uint32_t total_bytes = count * kBlockSize;
-    const auto desc_cnt = describe(g_ctl.desc_va, kMaxAdmaDescs, segs, seg_count, total_bytes);
-    if (!desc_cnt) return false;
-
-    /* Ensure descriptor table & data buffer are coherent with SDHCI DMA master */
-    cpu_cache_clean_inv(g_ctl.desc_va, static_cast<size_t>(desc_cnt) * sizeof(Descriptor));
-    if (cache_va) cpu_cache_clean_inv(cache_va, total_bytes);
-
-    /* Select 64-bit ADMA2 in HOST_CTL1 bits [4:3] = 0b11 (0x18) */
-    uint32_t hc1 = g_ctl.mmio.rd32(kRegHostCtl1);
-    hc1 = (hc1 & ~0x18u) | 0x18u;
-    g_ctl.mmio.wr32(kRegHostCtl1, hc1);
-
-    g_ctl.mmio.wr32(command::interrupt, 0xFFFFFFFFu);
-    g_ctl.mmio.wr32(kRegAdmaAddrLo, static_cast<uint32_t>(g_ctl.desc_pa & 0xFFFFFFFFULL));
-    g_ctl.mmio.wr32(kRegAdmaAddrHi, static_cast<uint32_t>(g_ctl.desc_pa >> 32));
-    issue_transfer(lba, count, is_read, g_ctl.has_cmd23 ? Transport::adma_counted : Transport::adma);
-
-    const uint32_t st = poll_int(0x02u, kDataTimeoutUs, 4096u);
-    bool xfer_ok = false;
-    if (st != 0u) {
-        if ((st & 0x8000u) != 0u) {
-            const uint32_t aerr = g_ctl.mmio.rd32(kRegAdmaErr);
-            const uint32_t cerr = g_ctl.mmio.rd32(kRegAutoCmdErr) & 0xFFFFu;
-            g_ctl.mmio.wr32(command::interrupt, st);
-            klog("[pectin:sd] ADMA2 err st=0x%08x admaErr=0x%x acmdErr=0x%x lba=%llu cnt=%u\n",
-                 st, aerr, cerr, static_cast<unsigned long long>(lba), count);
-            return false;
-        }
-        if ((st & 0x02u) != 0u) {
-            g_ctl.mmio.wr32(command::interrupt, st);
-            xfer_ok = true;
-        }
-    }
-    if (!xfer_ok) {
-        klog("[pectin:sd] ADMA2 transfer timeout lba=%llu cnt=%u rd=%d st=0x%08x\n",
-             static_cast<unsigned long long>(lba), count, is_read ? 1 : 0, g_ctl.mmio.rd32(command::interrupt));
-        return false;
-    }
-
-    if (is_read) {
-        if (cache_va) cpu_cache_clean_inv(cache_va, total_bytes);
-    } else {
-        return wait_inhibit(0x02u, 1000u);
-    }
-    return true;
-}
-
-bool transfer_pio_once(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    if (!wait_inhibit(0x03u, 1000u)) return false;
-
-    /* Clear DMA select bits for PIO */
-    uint32_t hc1 = g_ctl.mmio.rd32(kRegHostCtl1);
-    g_ctl.mmio.wr32(kRegHostCtl1, hc1 & ~0x18u);
-
-    g_ctl.mmio.wr32(command::interrupt, 0xFFFFFFFFu);
-    issue_transfer(lba, count, is_read, Transport::pio);
-
-    bool cmd_ok = false;
-    const Deadline cmd_dl(command::timeout);
-    for (uint32_t i = 0;; ++i) {
-        const uint32_t st = g_ctl.mmio.rd32(command::interrupt);
-        if ((st & 0x8000u) != 0u) {
-            const uint32_t aerr = g_ctl.mmio.rd32(kRegAdmaErr);
-            const uint32_t cerr = g_ctl.mmio.rd32(kRegAutoCmdErr) & 0xFFFFu;
-            g_ctl.mmio.wr32(command::interrupt, st);
-            klog("[pectin:sd] ADMA2 err st=0x%08x admaErr=0x%x acmdErr=0x%x lba=%llu cnt=%u\n",
-                 st, aerr, cerr, static_cast<unsigned long long>(lba), count);
-            return false;
-        }
-        if ((st & 0x01u) != 0u) {
-            g_ctl.mmio.wr32(command::interrupt, 0x01u);
-            cmd_ok = true;
-            break;
-        }
-        if (cmd_dl.expired()) break;
-        if (i < 512u) __asm__ volatile("yield");
-        else udelay(1u);
-    }
-    if (!cmd_ok) return false;
-
-    auto *data_port = reinterpret_cast<volatile uint32_t *>(g_ctl.mmio.raw() + command::data);
-    const uint32_t ready_bit = is_read ? 0x20u : 0x10u;
-
-    for (uint32_t b = 0; b < count; ++b) {
-        bool blk_ready = false;
-        const Deadline blk_dl(command::block_timeout);
-        for (uint32_t i = 0;; ++i) {
-            const uint32_t st = g_ctl.mmio.rd32(command::interrupt);
-            if ((st & 0x8000u) != 0u) {
-                g_ctl.mmio.wr32(command::interrupt, st);
-                return false;
-            }
-            if ((st & ready_bit) != 0u) {
-                g_ctl.mmio.wr32(command::interrupt, ready_bit);
-                blk_ready = true;
-                break;
-            }
-            if (blk_dl.expired()) break;
-            if (i < 2048u) __asm__ volatile("yield");
-            else udelay(1u);
-        }
-        if (!blk_ready) return false;
-
-        auto *words = reinterpret_cast<uint32_t *>(buf + static_cast<size_t>(b) * 512u);
-        if (is_read) {
-            for (uint32_t w = 0; w < 128u; ++w) words[w] = *data_port;
-        } else {
-            for (uint32_t w = 0; w < 128u; ++w) *data_port = words[w];
-        }
-        __asm__ volatile("dsb sy" ::: "memory");
-    }
-
-    bool xfer_ok = false;
-    const Deadline done_dl(command::block_timeout);
-    for (uint32_t i = 0;; ++i) {
-        const uint32_t st = g_ctl.mmio.rd32(command::interrupt);
-        if ((st & 0x8000u) != 0u) {
-            const uint32_t aerr = g_ctl.mmio.rd32(kRegAdmaErr);
-            const uint32_t cerr = g_ctl.mmio.rd32(kRegAutoCmdErr) & 0xFFFFu;
-            g_ctl.mmio.wr32(command::interrupt, st);
-            klog("[pectin:sd] ADMA2 err st=0x%08x admaErr=0x%x acmdErr=0x%x lba=%llu cnt=%u\n",
-                 st, aerr, cerr, static_cast<unsigned long long>(lba), count);
-            return false;
-        }
-        if ((st & 0x02u) != 0u) {
-            g_ctl.mmio.wr32(command::interrupt, 0x02u);
-            xfer_ok = true;
-            break;
-        }
-        if (done_dl.expired()) break;
-        if (i < 512u) __asm__ volatile("yield");
-        else udelay(1u);
-    }
-    if (!xfer_ok) return false;
-
-    return is_read || wait_inhibit(0x02u, 1000u);
-}
-
-#endif
-
-#ifdef PECTIN_CPP_REFERENCE
-bool init_card_locked(bool skip_cd_detect) noexcept;
-
-bool transfer_attempts(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    const bool can_adma = g_ctl.use_adma2 && (buf == g_ctl.bounce);
-    for (int attempt = 0; attempt < 3; ++attempt) {
-        if (can_adma && attempt < 2) {
-            if (transfer_adma2_once(lba, count, is_read)) return true;
-        } else {
-            if (transfer_pio_once(lba, count, is_read, buf)) return true;
-        }
-        reset_lines(0x06u);
-        if (g_ctl.cd_enabled && card_physically_absent_fast()) {
-            klog("[pectin:sd] transfer aborted: card removed (lba=%llu cnt=%u rd=%d)\n",
-                 static_cast<unsigned long long>(lba), count, is_read ? 1 : 0);
-            return false;
-        }
-        if (count > 1u) {
-            uint32_t r[4];
-            send_cmd(12u, 0u, kResp48Busy, r);
-        }
-        /* SDR50 and SDR104 sample with a tuned clock. Linux tunes again after a CRC error;
-         * this retries any failed attempt with a fresh tuning. */
-        if (g_ctl.uhs_1v8 && g_ctl.active_mhz >= 100u && attempt < 2) {
-            uint32_t loops = 0;
-            if (!execute_tuning(&loops)) klog("[pectin:sd] retuning failed (loops=%u)\n", loops);
-        }
-        udelay(1000u);
-    }
-    klog("[pectin:sd] transfer failed after 3 attempts (lba=%llu cnt=%u rd=%d adma=%d)\n",
-         static_cast<unsigned long long>(lba), count, is_read ? 1 : 0, can_adma ? 1 : 0);
-    return false;
-}
-
-/* AppleSDXC's StepDownClockSpeed: set the same card up again one speed lower, with up to five
- * tries. A different card answering is left to card detection. */
-bool step_down_locked() noexcept {
-    const unsigned next = bus::slower(g_ctl.active_mhz);
-    if (!next) return false;
-    uint32_t cid[4];
-    for (uint32_t i = 0; i < 4u; ++i) cid[i] = g_ctl.cid[i];
-    const uint64_t blocks = g_ctl.block_count;
-    const bool read_only = g_ctl.read_only;
-    klog("[pectin:sd] %llu of %llu commands failed at %u MHz -> stepping down to %u MHz\n",
-         static_cast<unsigned long long>(g_ctl.health.failures),
-         static_cast<unsigned long long>(g_ctl.health.commands), g_ctl.active_mhz, next);
-    g_ctl.recovering = true;
-    g_ctl.speed_limit = next;
-    bool ok = false;
-    for (uint32_t attempt = 0; attempt < 5u && !ok; ++attempt) {
-        if (g_ctl.cd_enabled && card_physically_absent_fast()) break;
-        ok = init_card_locked(true);
-    }
-    g_ctl.recovering = false;
-    for (uint32_t i = 0; ok && i < 4u; ++i) ok = cid[i] == g_ctl.cid[i];
-    ok = ok && blocks == g_ctl.block_count;
-    g_ctl.read_only = read_only;
-    if (!ok) {
-        __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
-        klog("[pectin:sd] card did not come back at %u MHz -> offline\n", next);
-    }
-    return ok;
-}
-
-bool transfer(uint64_t lba, uint32_t count, bool is_read, uint8_t *buf) noexcept {
-    if (buf == g_ctl.bounce && count > g_ctl.capacity.blocks()) return false;
-    led::sd_request(true);
-    bool ok = transfer_attempts(lba, count, is_read, buf);
-    if (!g_ctl.recovering) {
-        g_ctl.health.record(ok);
-        if (!ok && g_ctl.health.too_fast() && step_down_locked())
-            ok = transfer_attempts(lba, count, is_read, buf);
-    }
-    led::sd_request(false);
-    return ok;
-}
-#else
 EngineRequest engine_request(const RetryRequest *request) noexcept {
     return {request->lba, g_ctl.desc_pa, request->count, g_ctl.capacity.blocks(), request->read,
             g_ctl.sdhc, g_ctl.has_cmd23, g_ctl.use_adma2 && g_ctl.desc_va};
@@ -916,46 +610,19 @@ constexpr RetryOps kRetryOps{
     },
     led::sd_request,
 };
-#endif
 
 /* =========================================================================
  * Card Initialization: UHS-I SDR104 (200 MHz) + Tuning + Safe Fallback
  * ========================================================================= */
-#ifdef PECTIN_CPP_REFERENCE
-/* Verify tuned UHS-I data reads on ANY card (GPT, MBR, FAT32, exFAT, Linux, or blank):
- * SDHCI verifies the 16-bit CRC on every block; two consecutive reads of LBA 0..3 must both
- * succeed with zero CRC errors and return identical bytes. */
-bool verify_lba0_gpt() noexcept {
-    const uint32_t nsec = (g_ctl.block_count >= 4ULL) ? 4u : 1u;
-    const size_t nbytes = static_cast<size_t>(nsec) * 512u;
-    if (!transfer(0ULL, nsec, true, g_ctl.bounce)) return false;
-    uint8_t *snap = g_ctl.bounce + 4096u;
-    mem_copy(snap, g_ctl.bounce, nbytes);
-    if (!transfer(0ULL, nsec, true, g_ctl.bounce)) return false;
-    for (size_t i = 0; i < nbytes; ++i) {
-        if (g_ctl.bounce[i] != snap[i]) return false;
-    }
-    return true;
-}
-#endif
 
 void power_off_slot_locked() noexcept {
     if (!g_ctl.mmio.valid()) return;
-#ifdef PECTIN_CPP_REFERENCE
-    (void)set_clock(0u);
-#else
     gate_clock();
-#endif
     g_ctl.mmio.wr32(kRegHostCtl1, 0u);
     g_ctl.mmio.wr16(kRegHostCtl2_16, 0u);
     gio_set_sd_rails(false, false);
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-bool g_cmd0_failed = false;
-/* Set when a pass ends with no card response at all (CMD8 and every CMD55 timed out). */
-bool g_no_card_response = false;
-#endif
 uint64_t g_pass_start_us = 0;
 
 /* Every step of an init pass is bounded on its own; this caps the whole pass. */
@@ -968,9 +635,6 @@ bool pass_budget_ok(const char *stage) noexcept {
     return false;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-enum class CardDetect { Absent, Present, Unknown };
-#endif
 
 /* Apply the DT pin configuration of the CD line (sd_card_g + pull-up) the way Linux pinctrl
  * does for sdio1's "default" state. The AON field layout differs between BCM2712 steppings and
@@ -1031,9 +695,6 @@ CardDetect detect_card() noexcept {
 
     const bool pulled_up = configure_cd_pin();
     g_ctl.cd_pulled_up = pulled_up;
-#ifdef PECTIN_CPP_REFERENCE
-    CardDetect gpio_cd = CardDetect::Unknown;
-#endif
     uint32_t iodir = 0xFFFFFFFFu, lvl_or = 0u, lvl_and = kPinCdetN;
     if (g_ctl.gio_aon.valid()) {
         iodir = g_ctl.gio_aon.rd32(kGioIoDir);
@@ -1043,28 +704,12 @@ CardDetect detect_card() noexcept {
             lvl_and &= d;
             if (i + 1u < 5u) udelay(2500u);
         }
-#ifdef PECTIN_CPP_REFERENCE
-        /* GIO_IODIR bit set = input (gpio-brcmstb: bgpio dirin register). Without the pull-up a
-         * low level does not prove a card: the empty slot floats low. */
-        if ((iodir & kPinCdetN) != 0u && lvl_or == lvl_and && (pulled_up || lvl_or != 0u)) {
-            gpio_cd = (lvl_or == 0u) ? CardDetect::Present : CardDetect::Absent;
-        }
-#endif
     }
     const uint32_t ps = g_ctl.mmio.rd32(command::present);
-#ifdef PECTIN_CPP_REFERENCE
-    CardDetect ps_cd = CardDetect::Unknown;
-    if ((ps & kPsCardStable) != 0u && (ps & kPsCardInserted) == 0u) ps_cd = CardDetect::Absent;
-
-    CardDetect result = CardDetect::Unknown;
-    if (gpio_cd != CardDetect::Unknown) result = gpio_cd;
-    else if (ps_cd == CardDetect::Absent) result = CardDetect::Absent;
-#else
     const auto detection = pectin_sdhci_detect((iodir & kPinCdetN) != 0, lvl_or != 0, lvl_and != 0,
                                                pulled_up, ps, g_ctl.cd_enabled);
     const auto gpio_cd = detection.gpio;
     const auto result = detection.observed;
-#endif
 
     klog("[pectin:sd] card detect: SD_CDET_N=%s (iodir5=%u pullup=%u) PSTATE=0x%08x (ins=%u stable=%u cdpin=%u) -> %s%s\n",
          gpio_cd == CardDetect::Unknown ? "?" : (lvl_or ? "1" : "0"),
@@ -1072,26 +717,9 @@ CardDetect detect_card() noexcept {
          (ps & kPsCdPinLevel) ? 1u : 0u,
          result == CardDetect::Present ? "card present" : (result == CardDetect::Absent ? "no card" : "unknown (probing)"),
          use_cd ? "" : " [ignored: pectin_sdhci_cd=0]");
-#ifdef PECTIN_CPP_REFERENCE
-    if (!use_cd) return CardDetect::Unknown;
-    return result;
-#else
     return detection.effective;
-#endif
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-struct CardBus {
-    bool verify() const { return verify_lba0_gpt(); }
-    bus::Capabilities capabilities() const {
-        uint8_t data[64]{};
-        if (!read_small_pio(6, 0x00ffffff, sizeof data, data)) return {3, 1};
-        klog("[pectin:sd] CMD6 caps: access_g1=0x%02x curlim_g4=0x%02x\n", data[13], data[7]);
-        return {data[13], data[7]};
-    }
-
-    bool select(bus::Mode mode, unsigned limit) const { return switch_cmd6_mode(mode, limit); }
-#else
 struct CardBus : TuningPort {
     uint64_t blocks() const { return g_ctl.block_count; }
     uint8_t *bounce() const { return g_ctl.bounce; }
@@ -1111,19 +739,8 @@ struct CardBus : TuningPort {
     void log_capabilities(bus::Capabilities caps) const {
         klog("[pectin:sd] CMD6 caps: access_g1=0x%02x curlim_g4=0x%02x\n", caps.access, caps.current);
     }
-#endif
     bool time_left(const char *name) const { return pass_budget_ok(name); }
 
-#ifdef PECTIN_CPP_REFERENCE
-    bool clock(unsigned mhz) const { return set_clock(mhz * 1000000); }
-    void control(bus::Mode mode) const {
-        const uint16_t old = g_ctl.mmio.rd16(kRegHostCtl2_16);
-        g_ctl.mmio.wr16(kRegHostCtl2_16, bus::host_control(old, mode));
-    }
-    void high_speed() const {
-        g_ctl.mmio.wr32(kRegHostCtl1, g_ctl.mmio.rd32(kRegHostCtl1) | 4u);
-    }
-#else
     uint32_t read_control1() const { return g_ctl.mmio.rd32(kRegHostCtl1); }
     void write_control1(uint32_t value) const { g_ctl.mmio.wr32(kRegHostCtl1, value); }
     uint32_t prepare_clock() const {
@@ -1131,18 +748,10 @@ struct CardBus : TuningPort {
         return g_ctl.base_clock_hz;
     }
     bool start_clock(uint32_t hz, uint32_t control) const { return enable_clock(hz, control); }
-#endif
 
-#ifdef PECTIN_CPP_REFERENCE
-    bool tune_and_verify(bus::Mode mode, unsigned current) const {
-        uint32_t loops = 0;
-        const bool tuned = execute_tuning(&loops);
-        const bool ready = tuned && verify();
-#else
     void log_tuning(bus::Mode mode, unsigned current, bus::Tuning result, bool ready) const {
         const uint32_t loops = result.loops;
         const bool tuned = result.tuned;
-#endif
         if (ready && mode == bus::sdr104)
             klog("[pectin:sd] SDR104 200MHz TUNED & VERIFIED! (loops=%u HC2=0x%04x curLim=%u)\n",
                  loops, g_ctl.mmio.rd16(kRegHostCtl2_16), current);
@@ -1152,13 +761,9 @@ struct CardBus : TuningPort {
         else if (mode == bus::sdr104)
             klog("[pectin:sd] SDR104 tuning/verify failed (tuned=%d loops=%u) -> trying SDR50\n",
                  tuned ? 1 : 0, loops);
-#ifdef PECTIN_CPP_REFERENCE
-        return ready;
-#endif
     }
 };
 
-#ifndef PECTIN_CPP_REFERENCE
 static_assert(kRespNone == 0 && kResp136 == 9 && kResp48 == 0x1a && kResp48NoCrc == 2 && kResp48Busy == 0x1b);
 static_assert(kAcmd41TimeoutUs == 1000000);
 
@@ -1240,11 +845,6 @@ constexpr auto kTuner = bus::make_tuner(g_card_port, kCommands);
 constexpr auto kCard = bus::make_card(g_card_port, kTuner, kRetryOps, kStartOps);
 
 bool begin_card_pass(bool allow_uhs_1v8) noexcept {
-#else
-bool init_card_pass(bool allow_uhs_1v8) noexcept {
-    g_cmd0_failed = false;
-    g_no_card_response = false;
-#endif
     g_pass_start_us = now_usec();
     const uint32_t cap0 = g_ctl.mmio.rd32(kRegCap0);
     const uint32_t cap1 = g_ctl.mmio.rd32(kRegCap1);
@@ -1287,142 +887,13 @@ bool init_card_pass(bool allow_uhs_1v8) noexcept {
     g_ctl.mmio.wr32(kRegIntSigEn, (g_ctl.irq_enabled && g_ctl.cd_enabled) ? kIntCdBits : 0u);
     g_ctl.mmio.wr32(command::interrupt, 0xFFFFFFFFu);
 
-#ifndef PECTIN_CPP_REFERENCE
     return true;
 }
-#endif
 
-#ifdef PECTIN_CPP_REFERENCE
-    if (!set_clock(400000u)) return false;
-
-    uint32_t resp[4] = {};
-    if (!send_cmd(0u, 0u, kRespNone, nullptr)) {
-        g_cmd0_failed = true;
-        klog("[pectin:sd] CMD0 failed\n");
-        return false;
-    }
-    udelay(2000u);
-
-    const bool v2 = send_cmd(8u, 0x000001AAu, kResp48, resp) && ((resp[0] & 0xFFFu) == 0x1AAu);
-    /* Request HCS (SDHC/SDXC), XPC (Max Performance power budget), and S18R (1.8V UHS-I!) */
-    uint32_t acmd41_arg = 0x00FF8000u;
-    if (v2) {
-        acmd41_arg |= 0x40000000u | 0x10000000u;
-        if (allow_uhs_1v8) acmd41_arg |= 0x01000000u;  /* S18R */
-    }
-
-    /* SD Physical Layer Spec 4.2.3: repeat ACMD41 until the card leaves the busy state, for at
-     * most 1 s from the first ACMD41. Bounded by elapsed time, not attempts. */
-    uint32_t ocr = 0;
-    bool ready = false;
-    uint32_t attempts = 0, cmd55_fail = 0, acmd41_fail = 0;
-    const uint64_t acmd_t0 = now_usec();
-    const Deadline acmd_dl(kAcmd41TimeoutUs);
-    while (!ready) {
-        ++attempts;
-        if (!send_cmd(55u, 0u, kResp48, resp)) {
-            ++cmd55_fail;
-        } else if (send_cmd(41u, acmd41_arg, kResp48NoCrc, resp)) {
-            ocr = resp[0];
-            if ((ocr & 0x80000000u) != 0u) {
-                ready = true;
-                break;
-            }
-        } else {
-            ++acmd41_fail;
-        }
-        if (acmd_dl.expired()) break;
-        udelay(2000u);
-    }
-    const uint64_t acmd_ms = (now_usec() - acmd_t0) / 1000ULL;
-    if (!ready) {
-        g_no_card_response = !v2 && cmd55_fail == attempts;
-        klog("[pectin:sd] ACMD41 timeout after %llu ms (%u tries, CMD55 fail=%u ACMD41 fail=%u, v2=%d ocr=0x%08x) "
-             "-> card not usable\n",
-             static_cast<unsigned long long>(acmd_ms), attempts, cmd55_fail, acmd41_fail, v2 ? 1 : 0, ocr);
-        return false;
-    }
-    klog("[pectin:sd] ACMD41 ready after %llu ms (%u tries, v2=%d ocr=0x%08x)\n",
-         static_cast<unsigned long long>(acmd_ms), attempts, v2 ? 1 : 0, ocr);
-    g_ctl.sdhc = ((ocr & 0x40000000u) != 0u);
-
-    /* Execute SD 3.01 CMD11 1.8V voltage switch if card accepted S18A */
-    if (allow_uhs_1v8 && ((ocr & 0x01000000u) != 0u)) {
-        if (switch_to_1v8_signaling()) {
-            g_ctl.uhs_1v8 = true;
-            klog("[pectin:sd] CMD11 1.8V UHS-I signaling switch OK! (ocr=0x%08x)\n", ocr);
-        } else {
-            klog("[pectin:sd] CMD11 1.8V switch failed -> retrying clean 3.3V init\n");
-            return false;
-        }
-    }
-
-    if (!pass_budget_ok("CMD2")) return false;
-    if (!send_cmd(2u, 0u, kResp136, resp)) {
-        klog("[pectin:sd] CMD2 failed\n");
-        return false;
-    }
-    const uint32_t cid3 = resp[3];
-    const uint32_t cid2 = resp[2];
-    for (uint32_t i = 0; i < 4u; ++i) g_ctl.cid[i] = resp[i];
-
-    if (!send_cmd(3u, 0u, kResp48, resp)) {
-        klog("[pectin:sd] CMD3 failed\n");
-        return false;
-    }
-    g_ctl.rca = resp[0] & 0xFFFF0000u;
-
-    if (!send_cmd(9u, g_ctl.rca, kResp136, resp)) {
-        klog("[pectin:sd] CMD9 failed\n");
-        return false;
-    }
-    const CardData csd{resp};
-    const uint32_t csd_ver = csd.version();
-    g_ctl.capacity_bytes = csd.capacity();
-    g_ctl.block_count = g_ctl.capacity_bytes / kBlockSize;
-
-    if (!send_cmd(7u, g_ctl.rca, kResp48Busy, resp)) {
-        klog("[pectin:sd] CMD7 failed\n");
-        return false;
-    }
-
-    /* Switch to 4-bit bus */
-    if (send_cmd(55u, g_ctl.rca, kResp48, resp) && send_cmd(6u, 2u, kResp48, resp)) {
-        g_ctl.mmio.wr32(kRegHostCtl1, 0x00000F02u);  /* 3.3V ON | 4-bit bus */
-    }
-    if (!g_ctl.sdhc) send_cmd(16u, 512u, kResp48, resp);
-
-    /* Read 8-byte SCR via ACMD51 to check CMD23 (SET_BLOCK_COUNT) and SD spec version */
-    uint8_t scr[8]{};
-    if (send_cmd(55u, g_ctl.rca, kResp48, resp) && read_small_pio(51u, 0u, 8u, scr)) {
-        for (uint32_t i = 0; i < 8u; ++i) g_ctl.scr[i] = scr[i];
-        g_ctl.has_scr = true;
-        /* SCR[33] = byte 3 bit 1 -> SET_BLOCK_COUNT (CMD23) supported */
-        g_ctl.has_cmd23 = ((scr[3] & 0x02u) != 0u);
-        klog("[pectin:sd] SCR=%02x%02x%02x%02x cmd23=%d\n",
-             scr[0], scr[1], scr[2], scr[3], g_ctl.has_cmd23 ? 1 : 0);
-    }
-
-    /* Read 64-byte SD Status via ACMD13 (optional) for hardware Speed Class (byte 8) */
-    uint8_t ssr[64]{};
-    if (send_cmd(55u, g_ctl.rca, kResp48, resp) && read_small_pio(13u, 0u, 64u, ssr)) {
-        g_ctl.speed_class = ssr[8];
-    }
-
-    if (!pass_budget_ok("bus speed switch")) return false;
-    int max_mhz = 200;
-    kpi_PE_parse_boot_argn("pectin_sdhci_mhz", &max_mhz, sizeof(max_mhz));
-    if (g_ctl.speed_limit && (max_mhz <= 0 || unsigned(max_mhz) > g_ctl.speed_limit)) max_mhz = int(g_ctl.speed_limit);
-    CardBus port;
-    const auto selected = bus::negotiate(port, g_ctl.uhs_1v8, max_mhz);
-    if (selected.name) g_ctl.mode_name = selected.name;
-    if (!selected.mhz) return false;
-#else
 void publish_card(void *, Identification card, bus::Selection selected) noexcept {
     const uint32_t cid3 = card.cid3, cid2 = card.cid2, csd_ver = card.version;
     if (selected.name) g_ctl.mode_name = selected.name;
     if (!selected.mhz) return;
-#endif
     g_ctl.active_mhz = selected.mhz;
 
     g_ctl.read_only = false;
@@ -1439,9 +910,6 @@ void publish_card(void *, Identification card, bus::Selection selected) noexcept
          g_ctl.read_only ? 1 : 0,
          static_cast<unsigned long long>(g_ctl.block_count),
          static_cast<unsigned long long>(g_ctl.capacity_bytes / (1024ULL * 1024ULL)));
-#ifdef PECTIN_CPP_REFERENCE
-    return true;
-#endif
 }
 
 void reset_card_health_locked() noexcept {
@@ -1452,37 +920,6 @@ void reset_card_health_locked() noexcept {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-bool init_card_locked(bool skip_cd_detect) noexcept {
-    reset_card_health_locked();
-    /* Card detect before the rail power cycle: an empty slot is never powered or probed. */
-    if (!skip_cd_detect && detect_card() == CardDetect::Absent) return false;
-    const uint64_t t0 = now_usec();
-    bool ok = false;
-    int no_uhs = 0;
-    kpi_PE_parse_boot_argn("pectin_sdhci_no_uhs", &no_uhs, sizeof(no_uhs));
-    if (!no_uhs) {
-        ok = init_card_pass(true);
-        if (!ok && g_no_card_response) {
-            /* Pass 1 already ran at 3.3V / 400 kHz up to ACMD41 (S18R is only a request bit), so
-             * a card that never answered CMD8 or a single CMD55 will not answer a 3.3V retry. */
-            klog("[pectin:sd] no response to CMD8/CMD55 at 3.3V -> no card in the slot, skipping 3.3V retry\n");
-        } else if (!ok && !g_cmd0_failed) {
-            klog("[pectin:sd] UHS-I init pass failed -> falling back to 3.3V High-Speed\n");
-            ok = init_card_pass(false);
-        }
-        /* CMD0 failing in pass 1 means nothing answers at 3.3V / 400 kHz: no second pass. */
-    } else {
-        ok = init_card_pass(false);
-    }
-    if (!ok) {
-        power_off_slot_locked();
-    }
-    klog("[pectin:sd] card init %s in %llu ms\n", ok ? "OK" : "FAILED",
-         static_cast<unsigned long long>((now_usec() - t0) / 1000ULL));
-    return ok;
-}
-#endif
 
 /* =========================================================================
  * IOBlockStorageDevice virtual method implementations
@@ -1649,37 +1086,6 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
             : kpi_IOMemoryDescriptor_writeBytes(buffer, offset, g_ctl.bounce, bytes);
         return copied == bytes;
     };
-#ifdef PECTIN_CPP_REFERENCE
-    auto card = [&](uint64_t sector, uint32_t sectors) {
-        return transfer(sector, sectors, !write, g_ctl.bounce);
-    };
-    const auto result = storage::issue(block, count, kBlockSize, g_ctl.capacity.blocks(), [&](storage::Chunk chunk) {
-        if (!is_active_instance(self) || !__atomic_load_n(&g_ctl.online, __ATOMIC_ACQUIRE) ||
-            __atomic_load_n(&g_ctl.ejected, __ATOMIC_ACQUIRE)) return false;
-        if (g_ctl.use_adma2 && buf_va) {
-            Segment segs[kMaxAdmaDescs];
-            uint32_t seg_count = 0u;
-            uint64_t off = 0u;
-            bool direct_ok = true;
-            while (off < chunk.bytes) {
-                if (seg_count >= kMaxAdmaDescs) { direct_ok = false; break; }
-                IOByteCount slen = 0u;
-                const uint64_t spa = storage::segment(buffer, chunk.offset + off, &slen);
-                if (!spa || !slen || !storage::direct(spa, write)) { direct_ok = false; break; }
-                const uint64_t rem = chunk.bytes - off;
-                if (slen > rem) slen = rem;
-                segs[seg_count++] = {spa, static_cast<uint32_t>(slen)};
-                off += slen;
-            }
-            if (direct_ok && seg_count > 0u &&
-                transfer_adma2_once(chunk.lba, chunk.blocks, !write, segs, seg_count,
-                                    reinterpret_cast<void *>(buf_va + static_cast<uintptr_t>(chunk.offset)))) {
-                return true;
-            }
-        }
-        return storage::buffered(chunk, write, copy, card);
-    });
-#else
     static_assert(kMaxAdmaDescs == 128);
     struct Mapping {
         void *instance;
@@ -1701,7 +1107,6 @@ IOReturn blk_doAsyncReadWrite(void *self, IOMemoryDescriptor *buffer, uint64_t b
         },
     };
     const auto result = pectin_sdhci_issue(&kCard, block, count, g_ctl.capacity.blocks(), write, &io);
-#endif
     if (buf_map) kpi_OSObject_release(reinterpret_cast<const OSObject *>(buf_map));
     kpi_IOLockUnlock(g_ctl.lock);
     complete_storage(completion, result.complete ? kIOReturnSuccess : kIOReturnIOError, result.bytes);
@@ -1922,68 +1327,8 @@ static void ensure_reader_nodes() noexcept {
     klog("[pectin:sd] Registered native AppleSDXC/AppleSDXCSlot card reader (vendor=0x14e4 device=0x2712)\n");
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-static const char *decode_sd_spec_version(const uint8_t scr[8]) noexcept {
-    const uint32_t sd_spec  = scr[0] & 0x0Fu;
-    const uint32_t sd_spec3 = (scr[2] >> 7) & 1u;
-    const uint32_t sd_spec4 = (scr[2] >> 2) & 1u;
-    const uint32_t sd_specx = ((scr[2] & 0x03u) << 2) | ((scr[3] >> 6) & 0x03u);
-    if (sd_spec == 2u && sd_spec3 != 0u) {
-        if (sd_specx >= 5u) return "9.xx";
-        if (sd_specx == 4u) return "8.xx";
-        if (sd_specx == 3u) return "7.xx";
-        if (sd_specx == 2u) return "6.xx";
-        if (sd_specx == 1u) return "5.xx";
-        if (sd_spec4 != 0u) return "4.xx";
-        return "3.00";
-    }
-    if (sd_spec == 2u) return "2.00";
-    if (sd_spec == 1u) return "1.10";
-    return "1.01";
-}
-#endif
 
 namespace {
-#ifdef PECTIN_CPP_REFERENCE
-void decode_cid_name_revision(uint32_t w2, uint32_t w1, char (&name)[6], char (&revision)[4]) noexcept {
-    const char raw[5] = {static_cast<char>(w2 >> 24), static_cast<char>(w2 >> 16),
-                         static_cast<char>(w2 >> 8), static_cast<char>(w2), static_cast<char>(w1 >> 24)};
-    uint32_t n = 0u;
-    for (char c : raw)
-        if (c >= 0x20 && c < 0x7f) name[n++] = c;
-    while (n && name[n - 1u] == ' ') --n;
-    name[n] = '\0';
-
-    const uint32_t major = (w1 >> 20) & 0xFu;
-    const uint32_t minor = (w1 >> 16) & 0xFu;
-    revision[0] = '\0';
-    if (major <= 9u && minor <= 9u) {
-        revision[0] = static_cast<char>('0' + major);
-        revision[1] = '.';
-        revision[2] = static_cast<char>('0' + minor);
-        revision[3] = '\0';
-    }
-}
-
-void format_transport(char (&out)[48], const char *mode, uint32_t mhz, bool adma) noexcept {
-    if (!mode || !mhz) return;
-    size_t pos = 0u;
-    auto append = [&](const char *str) noexcept {
-        while (*str && pos + 1u < sizeof(out)) out[pos++] = *str++;
-    };
-    append(mode);
-    append(" ");
-    char digits[10];
-    size_t n = 0u;
-    while (mhz) {
-        digits[n++] = static_cast<char>('0' + (mhz % 10u));
-        mhz /= 10u;
-    }
-    while (n && pos + 1u < sizeof(out)) out[pos++] = digits[--n];
-    append(adma ? "MHz ADMA2-64" : "MHz PIO");
-    out[pos] = '\0';
-}
-#endif
 
 /* Update AppleSDXCSlot "Card Present" and "Card Characteristics" from live hardware registers.
  * Must be called outside g_ctl.lock (allocates IOKit OSDictionary/OSString/OSNumber objects). */
@@ -2016,43 +1361,6 @@ void update_slot_card_properties(bool present) noexcept {
     cap_bytes = g_ctl.capacity_bytes;
     kpi_IOLockUnlock(g_ctl.lock);
 
-#ifdef PECTIN_CPP_REFERENCE
-    /* SD CID bit layout in SDHCI RESP[119:0] (= CID[127:8]):
-     *   MID = RESP[119:112] = cid[3][23:16]
-     *   OID = RESP[111:96]  = cid[3][15:0] (2 ASCII chars)
-     *   PNM = RESP[95:56]   = cid[2][31:0] + cid[1][31:24] (5 ASCII chars)
-     *   PRV = RESP[55:48]   = cid[1][23:16] (major.minor BCD)
-     *   PSN = RESP[47:16]   = cid[1][15:0]:cid[0][31:16] (32-bit serial)
-     *   MDT = RESP[11:0]    = cid[0][11:0] (year = 2000 + bits[11:4], month = bits[3:0]) */
-    const uint32_t w3 = cid[3], w2 = cid[2], w1 = cid[1], w0 = cid[0];
-    const uint32_t mid = (w3 >> 16) & 0xFFu;
-    const uint32_t o0 = (w3 >> 8) & 0xFFu;
-    const uint32_t o1 = w3 & 0xFFu;
-    const uint32_t oid16 = (o0 << 8) | o1;
-    char pnm[6] = {};
-    char prv[4] = {};
-    decode_cid_name_revision(w2, w1, pnm, prv);
-    const uint32_t psn = ((w1 & 0xFFFFu) << 16) | (w0 >> 16);
-    char mdt_str[8] = {};
-    {
-        const uint32_t mdt = w0 & 0xFFFu;
-        const uint32_t yr = 2000u + ((mdt >> 4) & 0xFFu);
-        const uint32_t mo = mdt & 0x0Fu;
-        if (mo >= 1u && mo <= 12u && yr >= 2000u && yr <= 2255u) {
-            mdt_str[0] = static_cast<char>('0' + ((yr / 1000u) % 10u));
-            mdt_str[1] = static_cast<char>('0' + ((yr / 100u) % 10u));
-            mdt_str[2] = static_cast<char>('0' + ((yr / 10u) % 10u));
-            mdt_str[3] = static_cast<char>('0' + (yr % 10u));
-            mdt_str[4] = '-';
-            mdt_str[5] = static_cast<char>('0' + (mo / 10u));
-            mdt_str[6] = static_cast<char>('0' + (mo % 10u));
-        }
-    }
-    const char *card_type = "SD";
-    if (cap_bytes > (32ULL * 1024ULL * 1024ULL * 1024ULL)) card_type = "SDXC";
-    else if (sdhc) card_type = "SDHC";
-    const bool has_application = o0 >= 0x20u && o0 < 0x7fu && o1 >= 0x20u && o1 < 0x7fu;
-#else
     const auto decoded = decode_cid(cid);
     const auto *card_type = pectin_sdhci_card_type(cap_bytes, sdhc);
     const auto *pnm = decoded.name, *prv = decoded.revision, *mdt_str = decoded.date;
@@ -2060,7 +1368,6 @@ void update_slot_card_properties(bool present) noexcept {
     const auto oid16 = decoded.application;
     const auto psn = decoded.serial;
     const bool has_application = oid16 != 0;
-#endif
 
     if (OSDictionary *cc = kpi_OSDictionary_withCapacity(10u)) {
         dict_set_str_local(cc, "Card Type", card_type);
@@ -2092,7 +1399,6 @@ void update_slot_card_properties(bool present) noexcept {
 static bool publish_block_device() noexcept;
 static void unpublish_block_device(const char *reason) noexcept;
 
-#ifndef PECTIN_CPP_REFERENCE
 static constexpr SlotOps kSlotOps{
     card_physically_present_fast,
     card_physically_absent_fast,
@@ -2112,7 +1418,6 @@ static constexpr SlotOps kSlotOps{
         kpi_IOLockUnlock(g_ctl.lock);
     },
 };
-#endif
 
 /* Background SD_CDET_N hot-plug monitor started after IOFindBSDRoot finishes.
  * Watches gio_aon pin 5 (active-low with pull-up) every 250 ms; debounces insertion and removal,
@@ -2144,48 +1449,9 @@ static void hotplug_monitor_thread(void *) {
             kpi_IOSleep(250u);
         }
 
-#ifndef PECTIN_CPP_REFERENCE
         const auto action = pectin_sdhci_hotplug(&kSlotOps, &kCard, card_in, failed_insert);
         if (action == Hotplug::Publish || action == Hotplug::Failed) {
             const bool init_ok = action == Hotplug::Publish;
-#else
-        const bool raw_present = card_physically_present_fast();
-
-        if (!card_in && !failed_insert && raw_present) {
-            /* Mechanical push-push spring debounce: wait 150 ms for power/data pins to seat,
-             * then require 5 agreeing samples spaced 5 ms apart. */
-            kpi_IOSleep(150u);
-            bool stable_in = true;
-            for (uint32_t s = 0u; s < 5u; ++s) {
-                if (!card_physically_present_fast()) {
-                    stable_in = false;
-                    break;
-                }
-                if (s + 1u < 5u) kpi_IOSleep(5u);
-            }
-            if (!stable_in) continue;
-
-            klog("[pectin:sd] Hot-plug: SD card inserted -> initializing...\n");
-            bool init_ok = false;
-            for (uint32_t attempt = 0u; attempt < 2u; ++attempt) {
-                if (!card_physically_present_fast()) break;
-                kpi_IOLockLock(g_ctl.lock);
-                g_ctl.is_root_card = false;
-                __atomic_store_n(&g_ctl.ejected, false, __ATOMIC_RELEASE);
-                init_ok = init_card_locked(true);
-                if (init_ok) {
-                    __atomic_store_n(&g_ctl.online, true, __ATOMIC_RELEASE);
-                } else {
-                    __atomic_store_n(&g_ctl.online, false, __ATOMIC_RELEASE);
-                }
-                kpi_IOLockUnlock(g_ctl.lock);
-                if (init_ok) break;
-                if (attempt == 0u && card_physically_present_fast()) {
-                    klog("[pectin:sd] Hot-plug: retrying card init after 300 ms settle...\n");
-                    kpi_IOSleep(300u);
-                }
-            }
-#endif
 
             if (init_ok) {
                 if (publish_block_device()) {
@@ -2202,24 +1468,8 @@ static void hotplug_monitor_thread(void *) {
             continue;
         }
 
-#ifndef PECTIN_CPP_REFERENCE
         if (action == Hotplug::Remove || action == Hotplug::ClearFailure) {
             const bool had_card = action == Hotplug::Remove;
-#else
-        if ((card_in || failed_insert) && !raw_present) {
-            /* Confirm removal across 3 samples spaced 10 ms apart to ignore mechanical bumps. */
-            bool stable_out = true;
-            for (uint32_t s = 0u; s < 3u; ++s) {
-                if (!card_physically_absent_fast()) {
-                    stable_out = false;
-                    break;
-                }
-                if (s + 1u < 3u) kpi_IOSleep(10u);
-            }
-            if (!stable_out) continue;
-
-            const bool had_card = card_in;
-#endif
             card_in = false;
             failed_insert = false;
             if (had_card) {
@@ -2261,12 +1511,8 @@ bool register_service() noexcept {
     ensure_reader_nodes();
 
     kpi_IOLockLock(g_ctl.lock);
-#ifdef PECTIN_CPP_REFERENCE
-    const bool ok = init_card_locked(false);
-#else
     reset_card_health_locked();
     const bool ok = detect_card() != CardDetect::Absent && pectin_sdhci_initialize(&kCard);
-#endif
     if (!ok) {
         power_off_slot_locked();
         kpi_IOLockUnlock(g_ctl.lock);
@@ -2278,17 +1524,9 @@ bool register_service() noexcept {
     const bool requested = kpi_PE_parse_boot_argn("pectin_gpt_repair", &repair_arg, sizeof repair_arg) &&
                            repair_arg == 1;
     card::Repair result;
-#ifdef PECTIN_CPP_REFERENCE
-    const auto root = bootdev::entry_is_recorded_root;
-    const auto disk = card::inspect(g_ctl.bounce, g_ctl.capacity, g_ctl.block_count, requested, result,
-        [](uint64_t lba, unsigned count, bool read, uint8_t *data) {
-            return transfer(lba, count, read, data);
-        }, root);
-#else
     const auto root = bootdev::recorded_gpt_uuid();
     const auto disk = card::pectin_sdhci_inspect(&kCard, g_ctl.capacity.blocks(), g_ctl.block_count,
                                                  requested, &result, root, card::copy_header);
-#endif
     if (requested) klog("[pectin:sd] partition header repair %s\n",
                         result == card::Repair::Written ? "written" :
                         result == card::Repair::Failed ? "write failed" : "refused");
@@ -2351,20 +1589,10 @@ static bool publish_block_device() noexcept {
     CardIdentity &identity = instance_identity(obj);
     char psn[11] = {};
     {
-#ifdef PECTIN_CPP_REFERENCE
-        const uint32_t w2 = g_ctl.cid[2], w1 = g_ctl.cid[1], w0 = g_ctl.cid[0];
-        decode_cid_name_revision(w2, w1, identity.name, identity.revision);
-        const uint32_t sn = ((w1 & 0xFFFFu) << 16) | (w0 >> 16);
-        static constexpr char kHex[] = "0123456789ABCDEF";
-        psn[0] = '0';
-        psn[1] = 'x';
-        for (uint32_t i = 0; i < 8u; ++i) psn[2u + i] = kHex[(sn >> (28u - 4u * i)) & 0xFu];
-#else
         const auto decoded = decode_cid(g_ctl.cid);
         __builtin_memcpy(identity.name, decoded.name, sizeof identity.name);
         __builtin_memcpy(identity.revision, decoded.revision, sizeof identity.revision);
         pectin_sdhci_serial(psn, decoded.serial);
-#endif
         format_transport(identity.transport, g_ctl.mode_name, g_ctl.active_mhz, g_ctl.use_adma2);
     }
     storage_props::publish(svc, {nullptr, identity.name, identity.revision, psn, "Solid State", "Secure Digital",
@@ -2478,15 +1706,6 @@ static bool raw_io(const RawDiskRef &ref, uint64_t lba, uint32_t n,
     platform::ScopedIoLock guard(g_ctl.lock);
     if (!live_card(ref.attach_gen) || lba >= g_ctl.block_count || n > g_ctl.block_count - lba) return false;
     // A full keystore slot can exceed the programmed-I/O buffer.
-#ifdef PECTIN_CPP_REFERENCE
-    return storage::issue(lba, n, kBlockSize, g_ctl.capacity.blocks(), [&](storage::Chunk chunk) {
-        if (!live_card(ref.attach_gen)) return false;
-        if (input) mem_copy(g_ctl.bounce, static_cast<const uint8_t *>(input) + chunk.offset, chunk.bytes);
-        if (!transfer(chunk.lba, chunk.blocks, output != nullptr, g_ctl.bounce)) return false;
-        if (output) mem_copy(static_cast<uint8_t *>(output) + chunk.offset, g_ctl.bounce, chunk.bytes);
-        return true;
-    }).complete;
-#else
     struct Raw {
         uint32_t generation;
         void *output;
@@ -2504,7 +1723,6 @@ static bool raw_io(const RawDiskRef &ref, uint64_t lba, uint32_t n,
         },
     };
     return pectin_sdhci_issue(&kCard, lba, n, g_ctl.capacity.blocks(), input != nullptr, &io).complete;
-#endif
 }
 
 bool raw_read(const RawDiskRef &ref, uint64_t lba, uint32_t n, void *data) noexcept {

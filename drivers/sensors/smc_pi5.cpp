@@ -13,11 +13,7 @@
  */
 
 #include "smc_pi5.hpp"
-#ifdef PECTIN_RUST_BOARD
 #include "../../crates/driver-sensors/native/smc_policy.hpp"
-#else
-#include "smc_keys.hpp"
-#endif
 
 #include <stddef.h>
 #include <stdint.h>
@@ -55,18 +51,6 @@ inline constexpr uint32_t kSmcSelOpen  = 0u;
 inline constexpr uint32_t kSmcSelClose = 1u;
 inline constexpr uint32_t kSmcSelYpc   = 2u;
 
-#ifndef PECTIN_RUST_BOARD
-inline constexpr uint8_t kSmcCmdReadKey         = 5u;
-inline constexpr uint8_t kSmcCmdWriteKey        = 6u;
-inline constexpr uint8_t kSmcCmdGetKeyFromIndex = 8u;
-inline constexpr uint8_t kSmcCmdGetKeyInfo      = 9u;
-
-inline constexpr uint8_t kSmcResultSuccess     = 0x00u;
-inline constexpr uint8_t kSmcResultKeyNotFound = 0x84u;
-inline constexpr uint8_t kSmcResultNotWritable = 0x86u;
-/* GetKeyFromIndex past the last key. libSMC's SMCGetKeyFromIndex() reports the end of the list for this value only. */
-inline constexpr uint8_t kSmcResultIndexPastEnd = 0xb8u;
-#endif
 
 struct SmcKeyDataVers {
     uint8_t major;
@@ -113,74 +97,12 @@ static_assert(offsetof(SmcKeyData, data8) == 42u);
 static_assert(offsetof(SmcKeyData, data32) == 44u);
 static_assert(offsetof(SmcKeyData, bytes) == 48u);
 
-#ifdef PECTIN_RUST_BOARD
 extern "C" {
 Decision pectin_smc_command(bool, const fan::Telemetry *, const SmcKeyData *, SmcKeyData *,
                             uint32_t (*cached)() noexcept, bool (*pmic)(uint64_t *, uint64_t *) noexcept) noexcept;
 int32_t pectin_smc_reading(SmcKeyData *, Action, uint32_t millic, bool available) noexcept;
 }
-#else
-/* Pure-integer IEEE-754 binary32 conversion (zero FP/NEON instructions for -mgeneral-regs-only). */
-uint32_t u64_ratio_to_f32_bits(uint64_t num, uint64_t den) noexcept {
-    if (num == 0ULL || den == 0ULL) return 0u;
-    int exp = 0;
-    while (((num | den) >> 38) != 0ULL) {
-        num >>= 1;
-        den >>= 1;
-        if (den == 0ULL) return 0u;
-    }
-    while (num < den) {
-        num <<= 1;
-        --exp;
-    }
-    while (num >= (den << 1)) {
-        den <<= 1;
-        ++exp;
-    }
-    uint32_t sig = 0u;
-    for (int bit = 23; bit >= 0; --bit) {
-        if (num >= den) {
-            sig |= (1u << bit);
-            num -= den;
-        }
-        num <<= 1;
-    }
-    if (num >= den) {
-        ++sig;
-        if (sig == (1u << 24)) {
-            sig >>= 1;
-            ++exp;
-        }
-    }
-    const int biased = exp + 127;
-    if (biased <= 0) return 0u;
-    if (biased >= 255) return 0x7F800000u;
-    return (static_cast<uint32_t>(biased) << 23) | (sig & 0x7FFFFFu);
-}
 
-void put_le32(uint8_t *dst, uint32_t v) noexcept {
-    dst[0] = static_cast<uint8_t>(v & 0xFFu);
-    dst[1] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-    dst[2] = static_cast<uint8_t>((v >> 16) & 0xFFu);
-    dst[3] = static_cast<uint8_t>((v >> 24) & 0xFFu);
-}
-
-void put_be32(uint8_t *dst, uint32_t v) noexcept {
-    dst[0] = static_cast<uint8_t>((v >> 24) & 0xFFu);
-    dst[1] = static_cast<uint8_t>((v >> 16) & 0xFFu);
-    dst[2] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-    dst[3] = static_cast<uint8_t>(v & 0xFFu);
-}
-
-void put_sp78_from_millic(uint8_t *dst, uint32_t mc) noexcept {
-    const uint32_t q8 = (mc * 256u + 500u) / 1000u;
-    const uint16_t v = (q8 > 0x7FFFu) ? 0x7FFFu : static_cast<uint16_t>(q8);
-    dst[0] = static_cast<uint8_t>((v >> 8) & 0xFFu);
-    dst[1] = static_cast<uint8_t>(v & 0xFFu);
-}
-#endif
-
-#ifdef PECTIN_RUST_BOARD
 uint32_t cached_soc_temp() noexcept {
     fan::Telemetry ft{};
     fan::query_telemetry(ft);
@@ -195,64 +117,6 @@ int32_t live_temperature(Action action, SmcKeyData *out) noexcept {
                                                      : nvme::read_temperature_millic(&mc);
     return pectin_smc_reading(out, action, mc, available);
 }
-#else
-uint32_t read_soc_temp_millic() noexcept {
-    fan::Telemetry ft{};
-    fan::query_telemetry(ft);
-    if (ft.temp_millic > 0u && ft.temp_millic < 125000u) return ft.temp_millic;
-    uint32_t mc = 0u;
-    if (mbox::get_temperature(&mc) && mc > 0u && mc < 125000u) return mc;
-    return 0u;
-}
-
-void fill_key_value(const KeyDef &def, uint32_t key_count, const fan::Telemetry &ft,
-                    SmcKeyData &out) noexcept {
-    out.key_info.data_size = def.data_size;
-    out.key_info.data_type = def.data_type;
-    out.key_info.data_attributes = attributes(def.kind,ft);
-
-    switch (def.kind) {
-        case KeyKind::KeyCount:
-            put_be32(out.bytes, key_count);
-            break;
-        case KeyKind::SocTempFlt:
-            put_le32(out.bytes, u64_ratio_to_f32_bits(read_soc_temp_millic(), 1000ULL));
-            break;
-        case KeyKind::SocTempSp78:
-            put_sp78_from_millic(out.bytes, read_soc_temp_millic());
-            break;
-        case KeyKind::NvmeTempFlt: {
-            uint32_t mc = 0u;
-            (void)nvme::read_temperature_millic(&mc);
-            put_le32(out.bytes, u64_ratio_to_f32_bits(mc, 1000ULL));
-            break;
-        }
-        case KeyKind::VddCoreVolt:
-        case KeyKind::VddCoreCurr: {
-            uint64_t uv, ua;
-            if (!mbox::latest_pmic(&uv, &ua)) {
-                out.result = kSmcResultKeyNotFound;
-                break;
-            }
-            const auto reading = def.kind == KeyKind::VddCoreVolt ? uv : ua;
-            put_le32(out.bytes, u64_ratio_to_f32_bits(reading, 1000000ULL));
-            break;
-        }
-        case KeyKind::FanNum:
-            out.bytes[0] = ft.active ? 1u : 0u;
-            break;
-        case KeyKind::FanActualRpm:
-            put_le32(out.bytes, u64_ratio_to_f32_bits(ft.tach_rpm,1));
-            break;
-        case KeyKind::FanTargetRpm:
-            put_le32(out.bytes, u64_ratio_to_f32_bits(ft.requested_rpm,1));
-            break;
-        case KeyKind::FanMode:
-            out.bytes[0] = ft.manual ? 1 : 0;
-            break;
-    }
-}
-#endif
 
 /* =========================================================================
  * Runtime State (heap-allocated to keep static .bss = 8 bytes)
@@ -325,7 +189,6 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
     fan::Telemetry ft{};
     fan::query_telemetry(ft);
     const bool has_nvme = nvme::is_online();
-#ifdef PECTIN_RUST_BOARD
     const auto decision = pectin_smc_command(has_nvme, &ft, &in, &out, cached_soc_temp, mbox::latest_pmic);
     switch (decision.action) {
         case Action::Done: break;
@@ -345,70 +208,6 @@ IOReturn uc_externalMethod(void *self, uint32_t selector, IOExternalMethodArgume
             }
             break;
     }
-#else
-    const uint32_t nkeys = active_key_count(has_nvme, ft);
-
-    switch (in.data8) {
-        case kSmcCmdGetKeyFromIndex: {
-            const KeyDef *def = find_key_by_index(in.data32, has_nvme, ft);
-            if (!def) {
-                out.result = kSmcResultIndexPastEnd;
-            } else {
-                out.key = def->key;
-                out.result = kSmcResultSuccess;
-            }
-            break;
-        }
-        case kSmcCmdGetKeyInfo: {
-            const KeyDef *def = find_key_by_code(in.key, has_nvme, ft);
-            if (!def) {
-                out.result = kSmcResultKeyNotFound;
-            } else {
-                out.key = def->key;
-                out.key_info.data_size = def->data_size;
-                out.key_info.data_type = def->data_type;
-                out.key_info.data_attributes = attributes(def->kind,ft);
-                out.result = kSmcResultSuccess;
-            }
-            break;
-        }
-        case kSmcCmdReadKey: {
-            const KeyDef *def = find_key_by_code(in.key, has_nvme, ft);
-            if (!def) {
-                out.result = kSmcResultKeyNotFound;
-            } else {
-                out.key = def->key;
-                out.result = kSmcResultSuccess;
-                fill_key_value(*def, nkeys, ft, out);
-            }
-            break;
-        }
-        case kSmcCmdWriteKey: {
-            const KeyDef *def = find_key_by_code(in.key,has_nvme,ft);
-            if (!def) { out.result = kSmcResultKeyNotFound; break; }
-            const bool mode = def->kind == KeyKind::FanMode;
-            if (!mode && def->kind != KeyKind::FanTargetRpm) {
-                out.result = kSmcResultNotWritable;
-                break;
-            }
-            if (in.key_info.data_size != def->data_size) { out.result = 0x87; break; }
-            if (in.key_info.data_type && in.key_info.data_type != def->data_type)
-                return kIOReturnBadArgument;
-            const auto value = mode ? in.bytes[0] : target_rpm(in.bytes);
-            switch (fan::request(self,mode,value)) {
-                case fan::Result::Success: out.key = in.key; break;
-                case fan::Result::Denied: return kIOReturnNotPrivileged;
-                case fan::Result::Busy: return kIOReturnBusy;
-                case fan::Result::Invalid: return kIOReturnBadArgument;
-                case fan::Result::Unavailable: return kIOReturnNotReady;
-            }
-            break;
-        }
-        default:
-            out.result = kSmcResultKeyNotFound;
-            break;
-    }
-#endif
 
     mem_copy(args->structureOutput, &out, sizeof(out));
     args->structureOutputSize = sizeof(out);
@@ -549,24 +348,11 @@ IOHIDEvent *hid_copyEvent(void *self, uint32_t type, IOHIDEvent *, uint32_t) noe
     if (!g || !self || type != kHidEventTypeTemp) return nullptr;
     const uint32_t sensor_id =
         *reinterpret_cast<const uint32_t *>(static_cast<const uint8_t *>(self) + g->hid_extra_off);
-#ifdef PECTIN_RUST_BOARD
     static_assert(kSensorSocDie == 0 && kSensorNvme == 1);
     const auto query = pectin_smc_hid_temperature(sensor_id, cached_soc_temp);
     const int32_t level_q16 = query.action == Action::Done ? static_cast<int32_t>(query.value)
                                                          : live_temperature(query.action, nullptr);
     if (level_q16 == 0) return nullptr;
-#else
-    uint32_t mc = 0u;
-    if (sensor_id == kSensorSocDie) {
-        mc = read_soc_temp_millic();
-    } else if (sensor_id == kSensorNvme) {
-        if (!nvme::read_temperature_millic(&mc)) return nullptr;
-    } else {
-        return nullptr;
-    }
-    if (mc == 0u || mc >= 125000u) return nullptr;
-    const int32_t level_q16 = static_cast<int32_t>((static_cast<uint64_t>(mc) << 16) / 1000ULL);
-#endif
     return kpi_pwrbtn_IOHIDEvent_temperatureEvent(kpi_mach_absolute_time(), level_q16, 0u);
 }
 

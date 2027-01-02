@@ -7,10 +7,8 @@
 #include "wifi_native_skywalk.hpp"
 #include "wifi_native_wcl_join.hpp"
 #include "wifi_native_wpa2.hpp"
-#if defined(PECTIN_RUST_WIFI)
 #include "apple_wcl.hpp"
 #include "worker.hpp"
-#endif
 
 inline void *operator new(size_t, void *memory) noexcept { return memory; }
 
@@ -151,26 +149,7 @@ void post_deauth(StationEndpoint &endpoint, uint16_t reason, const uint8_t *bssi
 
 bool matches_scan(const ScanDelivery &delivery, const ScanBss &bss) noexcept {
     const auto &request = delivery.request;
-#if defined(PECTIN_RUST_WIFI)
     return pectin_wifi_matches_scan(request.bssid, request.ssids, &delivery.target, &bss);
-#else
-    constexpr uint8_t broadcast[] = {255, 255, 255, 255, 255, 255};
-    if (!matches_bssid(same_bytes(request.bssid, broadcast, sizeof(broadcast)) ? kAnyBssid : request.bssid,
-                       bss.bssid)) return false;
-    const auto band = (bss.chanspec & 0xc000u) == 0xc000u ? kChannel5Ghz : kChannel2Ghz;
-    const auto observed = primary_scan_chanspec(wcl_primary_channel(bss.chanspec), band);
-    bool channel_match = false;
-    for (unsigned index = 0; index < delivery.target.channel_count && !channel_match; ++index)
-        channel_match = delivery.target.channels[index] == observed;
-    if (!channel_match) return false;
-    if (!request.ssid_count) return true;
-    for (unsigned index = 0; index < request.ssid_count; ++index) {
-        ByteView ssid{};
-        if (request.ssid_at(index, ssid) && (!ssid.count ||
-            (ssid.count == bss.ssid.count && same_bytes(ssid.bytes, bss.ssid.bytes, ssid.count)))) return true;
-    }
-    return false;
-#endif
 }
 
 void flush_pending_eapol(NativeStation &station) noexcept {
@@ -504,7 +483,6 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
     bool pending = false;
     bool is_retry = false;
     kpi_IOLockLock(endpoint.lock);
-#if defined(PECTIN_RUST_WIFI)
     const auto source = pectin_wifi_join_source(endpoint.join_pending, endpoint.associated, endpoint.connected,
                                                station.join_retry_pending, station.have_last_join, endpoint.radio_up);
     pending = source != JoinSource::None;
@@ -520,25 +498,6 @@ void service_join(NativeStation &station, ControlLink::Station &prev_state) noex
             endpoint.join_pending = false;
         }
     }
-#else
-    if (endpoint.join_pending) {
-        pending = true;
-        mem_copy(request, endpoint.join_request, sizeof(request));
-        pmk_len = endpoint.cached_pmk_len;
-        pmk_pass = endpoint.cached_pmk_passphrase;
-        if (pmk_len) mem_copy(pmk, endpoint.cached_pmk, pmk_len);
-        was_up = endpoint.associated || endpoint.connected;
-        mem_copy(old_bssid, endpoint.active_bss.bssid, sizeof(old_bssid));
-        endpoint.join_pending = false;
-    } else if (station.join_retry_pending && station.have_last_join && endpoint.radio_up) {
-        pending = true;
-        is_retry = true;
-        mem_copy(request, station.last_join_request, sizeof(request));
-        pmk_len = endpoint.cached_pmk_len;
-        pmk_pass = endpoint.cached_pmk_passphrase;
-        if (pmk_len) mem_copy(pmk, endpoint.cached_pmk, pmk_len);
-    }
-#endif
     kpi_IOLockUnlock(endpoint.lock);
     if (!pending) return;
 
@@ -695,21 +654,11 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         const uint16_t reason = station.radio.last_disconnect_reason() ? station.radio.last_disconnect_reason() : 1u;
         const bool is_deauth = station.radio.last_disconnect_deauth();
         kpi_IOLockLock(endpoint.lock);
-#if defined(PECTIN_RUST_WIFI)
         const auto failure = pectin_wifi_join_failure({
             endpoint.connect_complete_sent, endpoint.associated, station.have_last_join, station.join_retries,
             endpoint.radio_up, endpoint.leave_pending, endpoint.join_abort_pending, endpoint.join_pending,
         });
         const bool can_retry = failure == JoinFailure::Retry;
-#else
-        const bool during_join = !endpoint.connect_complete_sent;
-        const bool was_associated = endpoint.associated;
-        // A router drops a client with a wrong password only after the association, and gives no clear reason.
-        // Retry only before that point, so that macOS hears of a wrong password at once.
-        const bool can_retry = during_join && !was_associated && station.have_last_join &&
-                               station.join_retries < 2u && endpoint.radio_up &&
-                               !endpoint.leave_pending && !endpoint.join_abort_pending && !endpoint.join_pending;
-#endif
         endpoint.associated = false;
         endpoint.connected = false;
         endpoint.connect_complete_sent = false;
@@ -734,22 +683,14 @@ void service_station_state(NativeStation &station, ControlLink::Station &prev_st
         erase_secret(station.last_join_request, sizeof(station.last_join_request));
         station.have_last_join = false;
         station.join_retries = 0;
-#if defined(PECTIN_RUST_WIFI)
         if (failure == JoinFailure::Handshake) {
-#else
-        if (during_join && was_associated) {
-#endif
             klog("[pectin:wifi] native WCL handshake failed reason=%u bssid=%012llx\n",
                  reason, static_cast<unsigned long long>(mac_number(bssid)));
             uint8_t connect[kConnectCompleteBytes];
             write_connect_complete_event(connect, 1, reason, bssid);
             post_stock_scan_event(&endpoint.wcl, kMessageConnectComplete, {connect, sizeof(connect)});
             post_link_status(endpoint, bssid, false, reason);
-#if defined(PECTIN_RUST_WIFI)
         } else if (failure == JoinFailure::Association) {
-#else
-        } else if (during_join) {
-#endif
             klog("[pectin:wifi] native WCL join failed reason=%u bssid=%012llx\n",
                  reason, static_cast<unsigned long long>(mac_number(bssid)));
             post_assoc_failure(endpoint, 1, reason, bssid);
@@ -945,9 +886,6 @@ void worker(void *context) noexcept {
         service_roam(*station, prev_state);
         service_station_state(*station, prev_state);
         const auto tx_state = service_tx_ring(*station);
-#if !defined(PECTIN_RUST_WIFI)
-        const bool tx_busy = (tx_state != ControlLink::TxRing::Idle);
-#endif
         const bool rx_more = station->radio.has_rx_pending();
         if (irq_ok && (station->rx_ok != rx_before || station->tx_ok != tx_before))
             station->irq.note_progress();
@@ -959,18 +897,11 @@ void worker(void *context) noexcept {
         }
 
         const auto st = station->radio.station();
-#if defined(PECTIN_RUST_WIFI)
         const auto schedule = pectin_wifi_worker_schedule(st, tx_state, rx_more, station->join_retry_pending);
-#endif
         if (st == ControlLink::Station::Connected) {
             const uint64_t now = now_usec();
             const uint64_t elapsed = now - last_telemetry_us;
-#if defined(PECTIN_RUST_WIFI)
             if (elapsed >= schedule.telemetry_us) {
-#else
-            const bool active_data = tx_busy || rx_more;
-            if (elapsed >= (active_data ? 15000000u : 5000000u)) {
-#endif
                 last_telemetry_us = now;
                 int16_t rssi = 0, noise = 0;
                 uint32_t rate = 0, nrate = 0;
@@ -993,7 +924,6 @@ void worker(void *context) noexcept {
             station->reported_tx = station->tx_ok;
             station->reported_rx = station->rx_ok;
         }
-#if defined(PECTIN_RUST_WIFI)
         if (irq_ok) {
             if (!schedule.interrupt_ms) continue;
             if (station->irq.rearm_after_drain()) {
@@ -1004,21 +934,6 @@ void worker(void *context) noexcept {
         // Only sample radio power when the idle polling intervals differ.
         const bool poll_up = schedule.poll_up_ms == schedule.poll_down_ms || station->endpoint.radio_up;
         kpi_IOSleep(poll_up ? schedule.poll_up_ms : schedule.poll_down_ms);
-#else
-        if (irq_ok) {
-            if (tx_state == ControlLink::TxRing::More || rx_more || station->join_retry_pending) continue;
-            if (station->irq.rearm_after_drain()) {
-                const uint64_t wait_ms = (tx_state == ControlLink::TxRing::Retry) ? 1u
-                    : ((st == ControlLink::Station::Joining || st == ControlLink::Station::Associated) ? 50u
-                       : (st == ControlLink::Station::Connected ? 1000u : 60000u));
-                (void)station->irq.wait(make_deadline_ms(wait_ms));
-                continue;
-            }
-        }
-        const bool active = tx_busy || st == ControlLink::Station::Joining ||
-                            st == ControlLink::Station::Associated || st == ControlLink::Station::Connected;
-        kpi_IOSleep(active ? 1 : (station->endpoint.radio_up ? 10 : 20));
-#endif
     }
     kpi_IOExitThread();
 }

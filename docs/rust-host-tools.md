@@ -11,7 +11,7 @@ This [migration](rust-migration.md#phases-10-to-22) map uses `78de17a` as the re
 The [migration record](rust-migration.md#migration-record) tracks progress. The map gives proposed destinations
 under `crates/`. Create packages only as their first implementation lands. A reference result, source move, Rust
 comparison, production switch, 8 GB Pi 5 check and [final retirement](rust-retirement.md#verification-and-sign-off)
-are separate events. Keep C and C++ sources in place for future upstream changes.
+are separate events. Record original paths and revisions when removing superseded C and C++.
 
 ## First port
 

@@ -1,14 +1,8 @@
 #include "header.hpp"
 #include "controller.hpp"
-#ifdef PECTIN_CPP_REFERENCE
-#include "requests.hpp"
-#include "../i2c/transaction.hpp"
-#include "../spi/ssi.hpp"
-#else
 #include "../../crates/driver-gpio/native/requests.hpp"
 #include "../../crates/driver-i2c/native/transaction.hpp"
 #include "../../crates/driver-spi/native/ssi.hpp"
-#endif
 #include "edges.hpp"
 #include "boot_device.hpp"
 #include "rp1.hpp"
@@ -95,13 +89,11 @@ void waitBusIrq(MmioRegion &reg, uint32_t maskOff, uint32_t rawOff, bool &flag,
     reg.wr32(maskOff, 0);
 }
 
-#ifndef PECTIN_CPP_REFERENCE
 Inventory inventory(const Controller &b, Interface port) {
     const auto &c = b.config;
     return pectin_gpio_inventory(port, b.claims.reserved, b.claims.used, b.irq.enabled,
                                  c.i2cHz, c.spiHz[0], c.spiHz[1]);
 }
-#endif
 
 IOReturn dispatch(void *client, unsigned op, const RP1Request &r, RP1Reply &out) {
     auto &b=*board;
@@ -112,24 +104,12 @@ IOReturn dispatch(void *client, unsigned op, const RP1Request &r, RP1Reply &out)
     if (connection(client).closed) return kIOReturnNotOpen;
     out.version=RP1Version;
     if (op==RP1Inventory) {
-#ifdef PECTIN_CPP_REFERENCE
-        switch (connection(client).port) {
-            case Interface::gpio:
-                out.interrupts=b.irq.enabled&1;
-                out.reserved=claims.reserved;
-                out.claimed=claims.used;
-                break;
-            case Interface::i2c: out.i2cHz=c.i2cHz; break;
-            case Interface::spi: out.spiMask=!!c.spiHz[0] | (!!c.spiHz[1]<<1); break;
-        }
-#else
         const auto info = inventory(b, connection(client).port);
         out.reserved = info.reserved;
         out.claimed = info.claimed;
         out.interrupts = info.interrupts;
         out.i2cHz = info.i2cHz;
         out.spiMask = info.spiMask;
-#endif
         return kIOReturnSuccess;
     }
     if (op==RP1I2CTransfer) {
@@ -138,48 +118,29 @@ IOReturn dispatch(void *client, unsigned op, const RP1Request &r, RP1Reply &out)
             if (b.irq.enabled & bit(kI2cVector))
                 waitBusIrq(b.wire, i2c::kDwIcIntrMask, i2c::kDwIcRawIntrStat, b.i2cIrq, mask, remUs);
         };
-#ifdef PECTIN_CPP_REFERENCE
-        auto result=i2c::transfer(b.wire,now_usec,c.busClock,c.i2cHz,n,r.bytes,r.writeCount,
-                                  out.bytes,r.readCount,wait);
-        if (result==i2c::Result::noDevice) return kIOReturnNoDevice;
-        if (result!=i2c::Result::success) return kIOReturnIOError;
-        out.count=r.readCount;
-        out.hz=c.i2cHz;
-#else
         const auto result = i2c::transferResult(b.wire, now_usec, c.busClock, c.i2cHz, n,
                                                 r.bytes, r.writeCount, out.bytes, r.readCount, wait);
         if (result.status == i2c::Result::noDevice) return kIOReturnNoDevice;
         if (result.status != i2c::Result::success) return kIOReturnIOError;
         out.count = result.count;
         out.hz = result.hz;
-#endif
         return kIOReturnSuccess;
     }
     if (op==RP1SPITransfer) {
         if (!c.spiHz[n]) return kIOReturnOffline;
         for (auto *d=c.targets;d;d=d->next)
             if (d->spi && d->address==n && d->mode!=r.mode) return kIOReturnBadArgument;
-#ifdef PECTIN_CPP_REFERENCE
-        if (r.hz>c.spiHz[n] || !spi::divisor(c.busClock,r.hz)) return kIOReturnBadArgument;
-#endif
         auto select=[&pins,n](bool on){ pins.set(8-n,!on); };
         auto wait=[&b](uint32_t mask, uint64_t remUs){
             if (b.irq.enabled & bit(kSpiVector))
                 waitBusIrq(b.ssi, 0x2c, 0x34, b.spiIrq, mask, remUs);
         };
-#ifdef PECTIN_CPP_REFERENCE
-        if (!spi::exchange(b.ssi,now_usec,select,c.busClock,r.hz,r.mode,n,r.bytes,
-                           out.bytes,r.writeCount,wait)) return kIOReturnIOError;
-        out.hz=c.busClock/spi::divisor(c.busClock,r.hz);
-        out.count=r.readCount;
-#else
         const auto result = spi::exchangeResult(b.ssi, now_usec, select, {c.busClock, r.hz, c.spiHz[n]},
                                                 r.mode, n, r.bytes, out.bytes, r.writeCount, wait);
         if (result.status == spi::StatusCode::badArgument) return kIOReturnBadArgument;
         if (result.status != spi::StatusCode::success) return kIOReturnIOError;
         out.hz = result.hz;
         out.count = result.count;
-#endif
         return kIOReturnSuccess;
     }
     if (op==RP1Claim)
@@ -221,12 +182,7 @@ IOReturn collect(void *client,const RP1Request &r,RP1Reply &out) {
             if (!(b.watched&bit(n))) return kIOReturnNotReady;
             EdgeGuard events;
             auto &record=b.events[n];
-#ifdef PECTIN_CPP_REFERENCE
-            const bool ready = !wait || record.rising || record.falling;
-            const auto edges = (record.rising ? RP1Rising : 0) | (record.falling ? RP1Falling : 0);
-#else
             const auto [edges, ready] = pectin_gpio_collect_edges(record, wait);
-#endif
             if (ready) {
                 out.version=RP1Version;
                 out.rising=record.rising;
@@ -425,9 +381,7 @@ void publishTargets(Controller &b) {
 void publishControllers(Controller &b) {
     const auto &c=b.config;
     if (!prepareClients(b)) return;
-#ifndef PECTIN_CPP_REFERENCE
     const auto spiMask = inventory(b, Interface::spi).spiMask;
-#endif
     if (auto *s=create(b.gpio,RP1_GPIO_SERVICE,"gpio","raspberrypi,rp1-gpio",0xd0000,
                        ((1u<<pinCount)-1)&~c.reserved)) {
         kpi_IORegistryEntry_setPropU64(s,"ReservedGPIO",c.reserved,32);
@@ -441,17 +395,9 @@ void publishControllers(Controller &b) {
             kpi_IOService_registerService(s,0);
         }
     }
-#ifdef PECTIN_CPP_REFERENCE
-    if (c.spiHz[0] || c.spiHz[1]) {
-#else
     if (spiMask) {
-#endif
         if (auto *s=create(b.spi,RP1_SPI_SERVICE,"spi0","snps,dw-apb-ssi",0x50000,spiPins)) {
-#ifdef PECTIN_CPP_REFERENCE
-            kpi_IORegistryEntry_setPropU64(s,"ChipSelectMask",!!c.spiHz[0] | (!!c.spiHz[1]<<1),32);
-#else
             kpi_IORegistryEntry_setPropU64(s,"ChipSelectMask",spiMask,32);
-#endif
             kpi_IOService_registerService(s,0);
         }
     }

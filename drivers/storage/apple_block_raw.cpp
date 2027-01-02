@@ -5,9 +5,7 @@
 #include "apple_block_raw.hpp"
 
 #include "platform.hpp"
-#ifndef PECTIN_CPP_REFERENCE
 #include "../../crates/driver-storage/native/storage.hpp"
-#endif
 
 namespace pectin::apple_block {
 namespace {
@@ -69,11 +67,7 @@ bool live(const RawDiskRef &ref) noexcept {
 }
 
 bool transfer(const RawDiskRef &ref, uint64_t lba, uint32_t nblks, uint8_t *in, const uint8_t *out) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    if (!nblks || !live(ref) || lba >= g_disk.total_blocks || nblks > g_disk.total_blocks - lba) return false;
-#else
     if (!nblks || !live(ref) || !storage::pectin_storage_raw_range(lba, nblks, g_disk.total_blocks)) return false;
-#endif
     const uint64_t bs = g_disk.block_size;
     const uint64_t total = nblks * bs;
     const IODirection direction = in ? kIODirectionIn : kIODirectionOut;
@@ -110,13 +104,8 @@ bool raw_disk_for_driver(IORegistryEntry *driver, const IORegistryEntry *whole, 
     uint64_t block_size = 0, size = 0;
     if (!usb_identity(driver, vid, pid) || !number(whole, "Preferred Block Size", block_size) ||
         !number(whole, "Size", size)) return false;
-#ifdef PECTIN_CPP_REFERENCE
-    if ((block_size != 512u && block_size != 4096u) || size < 3u * block_size) return false;
-    const auto blocks = size / block_size;
-#else
     const auto blocks = storage::pectin_storage_raw_blocks(size, block_size);
     if (!blocks) return false;
-#endif
     kpi_OSObject_retain(reinterpret_cast<OSObject *>(driver));
     release(g_disk.driver);
     g_disk = {driver, ++g_generation, static_cast<uint32_t>(block_size), blocks};

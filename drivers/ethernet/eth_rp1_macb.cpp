@@ -115,38 +115,8 @@ inline constexpr uint32_t kPllSecRst       = 1u << 16;
 inline constexpr uint32_t kPllSecImpl      = 1u << 31;
 
 /* IEEE 802.3 Clause 22 + Broadcom BCM54xx PHY registers */
-#ifdef PECTIN_CPP_REFERENCE
-inline constexpr uint32_t kMiiBmcr       = 0x00u;
-inline constexpr uint32_t kMiiBmsr       = 0x01u;
-#endif
 inline constexpr uint32_t kMiiPhyId1     = 0x02u;
 inline constexpr uint32_t kMiiPhyId2     = 0x03u;
-#ifdef PECTIN_CPP_REFERENCE
-inline constexpr uint32_t kMiiAdv        = 0x04u;
-inline constexpr uint32_t kMiiLpa        = 0x05u;
-inline constexpr uint32_t kMiiCtrl1000   = 0x09u;
-inline constexpr uint32_t kMiiStat1000   = 0x0Au;
-inline constexpr uint32_t kMiiMmdCtrl    = 0x0Du;
-inline constexpr uint32_t kMiiMmdData    = 0x0Eu;
-inline constexpr uint32_t kBcmAuxCtl     = 0x18u;
-inline constexpr uint32_t kBcmAuxStatus  = 0x19u;
-inline constexpr uint32_t kBcmShadow1c   = 0x1Cu;
-inline constexpr uint16_t kBmcrAnEnable  = 0x1000u;
-inline constexpr uint16_t kBmcrAnRestart = 0x0200u;
-inline constexpr uint16_t kBmcrPdown     = 0x0800u;
-inline constexpr uint16_t kBmcrIsolate   = 0x0400u;
-inline constexpr uint16_t kBmsrLink      = 0x0004u;
-inline constexpr uint16_t kBmsrAnDone    = 0x0020u;
-inline constexpr uint16_t kAdvAll        = 0x0DE1u; /* 10/100 HD+FD, PAUSE+ASYM, 802.3 selector */
-inline constexpr uint16_t kCtrl1000All   = 0x0300u; /* 1000BASE-T FD+HD */
-inline constexpr uint16_t kAuxCtlMiscSel = 0x0007u;
-inline constexpr uint16_t kAuxCtlMiscRd  = 0x7007u; /* SHDWSEL_MASK | MISC << 12 */
-inline constexpr uint16_t kAuxCtlWren    = 0x8000u;
-inline constexpr uint16_t kAuxCtlRxSkew  = 0x0100u; /* RGMII RXC-RXD skew (rgmii-id) */
-inline constexpr uint16_t kShdClkCtl     = 0x3u;
-inline constexpr uint16_t kShdGtxClkEn   = 0x0200u; /* internal TX clock delay (rgmii-id) */
-
-#endif
 
 /* Log budgets so a flapping link or a stuck counter cannot flood the serial console */
 inline constexpr uint32_t kLinkLogMax    = 32u;
@@ -160,21 +130,9 @@ inline constexpr uint32_t kNcrRe         = (1u << 2);
 inline constexpr uint32_t kNcrTe         = (1u << 3);
 inline constexpr uint32_t kNcrMpe        = (1u << 4);
 inline constexpr uint32_t kNcrClrstat    = (1u << 5);
-#ifdef PECTIN_CPP_REFERENCE
-inline constexpr uint32_t kNcrTstart     = (1u << 9);
-#endif
 inline constexpr uint32_t kNcrThalt      = (1u << 10);
 inline constexpr uint32_t kTsrTgo        = (1u << 3);  /* a frame is being transmitted */
 
-#ifdef PECTIN_CPP_REFERENCE
-/* DMACFG bits */
-inline constexpr uint32_t kDmacfgFbldo16 = 16u;
-inline constexpr uint32_t kDmacfgRxbms3  = (3u << 8);
-inline constexpr uint32_t kDmacfgTxpbms  = (1u << 10);
-inline constexpr uint32_t kDmacfgTxcoen  = (1u << 11);
-inline constexpr uint32_t kDmacfgRxbs2k  = ((kRxBufSize / 64u) << 16);
-inline constexpr uint32_t kDmacfgAddr64  = (1u << 30);
-#endif
 
 /* Darwin BSD networking constants (verified against xnu-11215.1.10) */
 inline constexpr uint32_t kIftEther          = 6u;
@@ -304,17 +262,6 @@ inline uint64_t to_rp1_dma(uint64_t host_pa) noexcept {
 /* =========================================================================
  * BCM54213PE MDIO PHY Access (Clause 22 via MACB_MAN)
  * ========================================================================= */
-#ifdef PECTIN_CPP_REFERENCE
-int mdio_read(uint32_t phy, uint32_t reg) noexcept {
-    platform::ScopedIoLock guard(g_drv->mdio_lock);
-    return gem::access(g_drv->mmio, [](unsigned us) { udelay(us); }, gem::Operation::read, phy, reg);
-}
-
-bool mdio_write(uint32_t phy, uint32_t reg, uint16_t val) noexcept {
-    platform::ScopedIoLock guard(g_drv->mdio_lock);
-    return gem::access(g_drv->mmio, [](unsigned us) { udelay(us); }, gem::Operation::write, phy, reg, val) == 0;
-}
-#else
 struct PhyPort {
     DriverState &driver;
     void lock() const { kpi_IOLockLock(driver.mdio_lock); }
@@ -328,7 +275,6 @@ int mdio_read(uint32_t phy, uint32_t reg) noexcept {
     PhyPort port{*g_drv};
     return gem::access(gem::mdio(port), gem::Operation::read, phy, reg);
 }
-#endif
 
 void write_mac_hw(const uint8_t mac[6]) noexcept {
     const uint32_t bot = static_cast<uint32_t>(mac[0]) |
@@ -346,9 +292,6 @@ void apply_mac_link_config(uint32_t speed_mbps, bool fdx, bool promisc) noexcept
 }
 
 /* An MDIO read with nobody driving MDIO (PHY absent / held in reset) returns 0xFFFF. */
-#ifdef PECTIN_CPP_REFERENCE
-inline bool mdio_val_ok(int v) noexcept { return v >= 0 && v != 0xFFFF; }
-#endif
 
 /* XNU kern_event_msg + net_event_data for KEV_DL_LINK_ON / KEV_DL_LINK_OFF, as IONetworkInterface
  * posts them. IPConfiguration (DHCP) waits for these when an interface starts with link down. */
@@ -384,57 +327,6 @@ void post_link_event(bool up) noexcept {
     }
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-bool poll_phy_link(bool log_changes) noexcept {
-    /* Read BMSR twice (link-down bit is latch-low per IEEE 802.3) */
-    (void)mdio_read(g_phy_addr, kMiiBmsr);
-    const int bmsr = mdio_read(g_phy_addr, kMiiBmsr);
-    const bool phy_ok = mdio_val_ok(bmsr) && bmsr != 0;
-    const bool phy_changed = !g_drv->phy_ok_known || phy_ok != g_drv->phy_ok;
-    /* Never trust an all-ones BMSR: its LINK bit would claim a link that does not exist. */
-    const bool up = phy_ok && ((bmsr & kBmsrLink) != 0);
-    if (phy_changed) {
-        g_drv->phy_ok_known = true;
-        g_drv->phy_ok = phy_ok;
-        if (!phy_ok && g_drv->link_logs < kLinkLogMax) {
-            g_drv->link_logs++;
-            klog("[pectin:ethernet] PHY@%u not answering on MDIO (BMSR=0x%04x) -> link DOWN\n",
-                 g_phy_addr, bmsr & 0xFFFF);
-        }
-    }
-
-    const int aux = up ? mdio_read(g_phy_addr, kBcmAuxStatus) : -1;
-    const auto mode = gem::negotiated(aux, {g_drv->speed_mbps, g_drv->full_duplex});
-    const auto spd = mode.mbps;
-    const auto fdx = mode.full;
-
-    const bool link_changed = (up != g_drv->link_up);
-    const bool changed = link_changed || (spd != g_drv->speed_mbps) || (fdx != g_drv->full_duplex);
-    g_drv->link_up = up;
-    g_drv->speed_mbps = spd;
-    g_drv->full_duplex = fdx;
-
-    if (changed) {
-        apply_mac_link_config(spd, fdx, g_drv->promisc);
-        if (g_drv->ifp) {
-            kpi_ifnet_set_baudrate(g_drv->ifp, up ? static_cast<uint64_t>(spd) * 1000000ULL : 0ULL);
-        }
-        update_timesync_link(up, spd);
-        if (log_changes && g_drv->link_logs < kLinkLogMax) {
-            g_drv->link_logs++;
-            const int lpa = up ? mdio_read(g_phy_addr, kMiiLpa) : -1;
-            const int st1000 = up ? mdio_read(g_phy_addr, kMiiStat1000) : -1;
-            klog("[pectin:ethernet] Link %s: %u Mbps %s-duplex (PHY BMSR=0x%04x AUX=0x%04x LPA=0x%04x "
-                 "STAT1000=0x%04x NCFGR=0x%08x NSR=0x%08x)\n",
-                 up ? "UP" : "DOWN", spd, fdx ? "full" : "half", bmsr & 0xFFFF, aux & 0xFFFF,
-                 lpa & 0xFFFF, st1000 & 0xFFFF, g_drv->mmio.rd32(kRegNcfgr), g_drv->mmio.rd32(kRegNsr));
-        }
-        if (link_changed) post_link_event(up);
-    }
-    return up;
-}
-
-#else
 void poll_phy_link(bool worker) noexcept {
     PhyPort port{*g_drv};
     const gem::Link link{
@@ -486,7 +378,6 @@ void poll_phy_link(bool worker) noexcept {
     const gem::LinkState previous{{d.speed_mbps, d.full_duplex}, d.phy_ok_known, d.phy_ok, d.link_up};
     gem::pectin_ethernet_poll(&link, g_phy_addr, previous, worker);
 }
-#endif
 
 /* =========================================================================
  * RP1 Ethernet clocks, BCM54213PE hardware reset (RP1 GPIO32) and PHY setup
@@ -573,70 +464,6 @@ bool phy_hw_reset() noexcept {
     return true;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-/* Wait for the PHY to answer after reset; probes Pi 5 (addr 1) and CM5 IO Board (addr 0). */
-uint32_t phy_wait_id() noexcept {
-    static constexpr uint32_t kProbeAddrs[] = {1u, 0u};
-    int id1 = -1;
-    int id2 = -1;
-    for (uint32_t i = 0; i < 100u; ++i) {
-        for (uint32_t addr : kProbeAddrs) {
-            id1 = mdio_read(addr, kMiiPhyId1);
-            id2 = mdio_read(addr, kMiiPhyId2);
-            if (mdio_val_ok(id1) && mdio_val_ok(id2) && (id1 | id2) != 0) {
-                g_phy_addr = addr;
-                return (static_cast<uint32_t>(id1 & 0xFFFF) << 16) | static_cast<uint32_t>(id2 & 0xFFFF);
-            }
-        }
-        udelay(2000u);
-    }
-    return 0xFFFFFFFFu;
-}
-
-/* Linux bcm54213pe_config_init() for phy-mode "rgmii-id" + eee-broken-* + genphy autoneg */
-void phy_configure() noexcept {
-    /* RGMII RX clock skew on (auxctl MISC shadow, bit 8) */
-    mdio_write(g_phy_addr, kBcmAuxCtl, kAuxCtlMiscRd);
-    const int misc = mdio_read(g_phy_addr, kBcmAuxCtl);
-    if (mdio_val_ok(misc)) {
-        mdio_write(g_phy_addr, kBcmAuxCtl,
-                   static_cast<uint16_t>(kAuxCtlMiscSel | (misc & 0xFFFF) | kAuxCtlWren | kAuxCtlRxSkew));
-    }
-    /* RGMII TX clock delay on (shadow 0x1c sel 3 "clock control", GTXCLK_EN bit 9) */
-    mdio_write(g_phy_addr, kBcmShadow1c, static_cast<uint16_t>(kShdClkCtl << 10));
-    const int clkctl = mdio_read(g_phy_addr, kBcmShadow1c);
-    if (mdio_val_ok(clkctl)) {
-        mdio_write(g_phy_addr, kBcmShadow1c,
-                   static_cast<uint16_t>(0x8000u | (kShdClkCtl << 10) | ((clkctl & 0x3FF) | kShdGtxClkEn)));
-    }
-    /* eee-broken-1000t / eee-broken-100tx: advertise no EEE (MMD 7.60 = 0) */
-    mdio_write(g_phy_addr, kMiiMmdCtrl, 0x0007u);
-    mdio_write(g_phy_addr, kMiiMmdData, 0x003Cu);
-    mdio_write(g_phy_addr, kMiiMmdCtrl, 0x4007u);
-    mdio_write(g_phy_addr, kMiiMmdData, 0x0000u);
-
-    /* Advertise 10/100/1000 + pause and (re)start autonegotiation */
-    mdio_write(g_phy_addr, kMiiAdv, kAdvAll);
-    const int c1000 = mdio_read(g_phy_addr, kMiiCtrl1000);
-    mdio_write(g_phy_addr, kMiiCtrl1000,
-               static_cast<uint16_t>((mdio_val_ok(c1000) ? (c1000 & ~0x0300) : 0) | kCtrl1000All));
-    const int bmcr = mdio_read(g_phy_addr, kMiiBmcr);
-    const uint16_t bmcr_new = static_cast<uint16_t>(
-        ((mdio_val_ok(bmcr) ? bmcr : 0) & ~(kBmcrPdown | kBmcrIsolate)) | kBmcrAnEnable | kBmcrAnRestart);
-    mdio_write(g_phy_addr, kMiiBmcr, bmcr_new);
-
-    mdio_write(g_phy_addr, kBcmAuxCtl, kAuxCtlMiscRd);
-    const int misc2 = mdio_read(g_phy_addr, kBcmAuxCtl);
-    mdio_write(g_phy_addr, kBcmShadow1c, static_cast<uint16_t>(kShdClkCtl << 10));
-    const int clkctl2 = mdio_read(g_phy_addr, kBcmShadow1c);
-    klog("[pectin:ethernet] PHY setup: BMCR 0x%04x->0x%04x ADV=0x%04x CTRL1000=0x%04x AUXMISC=0x%04x "
-         "CLKCTL=0x%04x (rgmii-id: rxskew=%u gtxdly=%u) autoneg restarted\n",
-         bmcr & 0xFFFF, bmcr_new, mdio_read(g_phy_addr, kMiiAdv) & 0xFFFF,
-         mdio_read(g_phy_addr, kMiiCtrl1000) & 0xFFFF, misc2 & 0xFFFF, clkctl2 & 0x3FF,
-         (misc2 & kAuxCtlRxSkew) ? 1u : 0u, (clkctl2 & kShdGtxClkEn) ? 1u : 0u);
-}
-
-#else
 void phy_configure() noexcept {
     PhyPort port{*g_drv};
     const auto bus = gem::mdio(port);
@@ -646,7 +473,6 @@ void phy_configure() noexcept {
          setup.previous, setup.restarted, setup.advertised, setup.ctrl1000, setup.misc, setup.clock,
          unsigned(setup.rx_skew), unsigned(setup.tx_delay));
 }
-#endif
 
 /* Short frame summary for the first few RX/TX frames: shows ARP / DHCP actually moving. */
 void log_frame(const char *dir, uint32_t n, const uint8_t *f, uint32_t len, uint32_t wire_len) noexcept {
@@ -727,11 +553,6 @@ mbuf_t alloc_rx_mbuf(uint64_t *out_pa) noexcept {
     return m;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-void arm_rx_desc(uint32_t idx, uint64_t dma_pa) noexcept {
-    RxRing::receive(g_drv->rx_ring, idx, dma_pa, platform::dsb_st);
-}
-#else
 struct RingStartup {
     DriverState &driver;
 
@@ -782,7 +603,6 @@ struct QueueRegisters {
 
     void wr32(uint32_t offset, uint32_t data) const { regs.wr32(offset, data); }
 };
-#endif
 
 // Descriptor rings and the parked page are write-combined, the only CPU mapping
 // of each, as Apple allocates uncached DMA memory. The linear copy stays cached.
@@ -817,60 +637,14 @@ bool init_rings() noexcept {
     g_drv->dummy_desc = static_cast<gem::Descriptor *>(mapped[gem::parked]);
     g_drv->tx_lin_va = static_cast<uint8_t *>(mapped[gem::linear]);
 
-#ifdef PECTIN_CPP_REFERENCE
-    /* Parked dummy descriptors for unused secondary GEM hardware queues */
-    g_drv->dummy_desc[0].low = gem::rx_owned | gem::rx_wrap;
-    g_drv->dummy_desc[0].status = 0u;
-    g_drv->dummy_desc[1].low = 0u;
-    g_drv->dummy_desc[1].status = gem::tx_owned | gem::tx_wrap;
-
-    /* Initialize TX ring as all USED (owned by host) */
-    for (uint32_t i = 0; i < kTxRingSize; ++i) {
-        g_drv->tx_ring[i].low = 0u;
-        g_drv->tx_ring[i].high = 0u;
-        g_drv->tx_ring[i].reserved = 0u;
-        g_drv->tx_ring[i].status = TxRing::idle(i);
-        g_drv->tx_meta[i] = {nullptr, 0u, 0u, false};
-    }
-    g_drv->tx_lin_busy = false;
-    __asm__ volatile("dsb sy" ::: "memory");
-
-    /* Pre-arm all 512 RX descriptors with fresh zero-copy XNU mbuf clusters */
-    for (uint32_t i = 0; i < kRxRingSize; ++i) {
-        uint64_t dma_pa = 0;
-        mbuf_t m = alloc_rx_mbuf(&dma_pa);
-        if (!m) {
-            klog("[pectin:ethernet] failed to allocate RX mbuf #%u\n", i);
-            return false;
-        }
-        g_drv->rx_mbufs[i] = m;
-        arm_rx_desc(i, dma_pa);
-    }
-#else
     RingStartup rings{*g_drv};
     if (!gem::initialize(rings, RxRing::mask, TxRing::mask)) return false;
-#endif
     g_drv->rx_tail = 0u;
     g_drv->tx_head = 0u;
     g_drv->tx_tail = 0u;
     return true;
 }
 
-#ifdef PECTIN_CPP_REFERENCE
-/* Once the transmitter stops after a TSTART it may have missed, start it again if frames are
- * still queued past where it stopped (TBQP holds the descriptor it will read next). */
-void restart_tx_locked() noexcept {
-    auto &d = *g_drv;
-    if (!d.tx_kick_pending || (d.mmio.rd32(kRegTsr) & kTsrTgo)) return;
-    d.tx_kick_pending = false;
-    if (d.tx_head == d.tx_tail) return;
-    const uint32_t ring = uint32_t(to_rp1_dma(d.physical[gem::transmit]));
-    const uint32_t pointer = d.mmio.rd32(gem::tx_base);
-    const uint32_t next = (pointer - ring) / sizeof(gem::Descriptor);
-    const bool restart = (next & TxRing::mask) != d.tx_head;
-    if (restart) d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
-}
-#else
 void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
     const gem::Recovery recovery{
         &d,
@@ -891,23 +665,9 @@ void recover_tx_locked(DriverState &d, unsigned completed) noexcept {
     };
     gem::pectin_ethernet_recover(&recovery, completed, d.tx_stalled);
 }
-#endif
 
 /* Reclaim all hardware-completed TX descriptors (caller MUST hold tx_lock). Room in the ring
  * restarts a start callback that stopped on a full ring. */
-#ifdef PECTIN_CPP_REFERENCE
-uint32_t reclaim_tx_locked() noexcept {
-    platform::dsb_ld();
-    const unsigned total = gem::retire<kTxRingSize>(
-        g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy,
-        [](mbuf_t m) { kpi_mbuf_freem(m); });
-    if (total) platform::dsb_st();
-    if (total && g_drv->tx_stalled && g_drv->ifp) {
-        g_drv->tx_stalled = false;
-        kpi_ifnet_start(g_drv->ifp);
-    }
-    restart_tx_locked();
-#else
 uint32_t reclaim_tx_locked(const gem::TxControl *ack = nullptr) noexcept {
     const gem::TxCompletion completion{
         [](mbuf_t m) { kpi_mbuf_freem(m); }, ack, platform::dsb_ld, platform::dsb_st,
@@ -916,7 +676,6 @@ uint32_t reclaim_tx_locked(const gem::TxControl *ack = nullptr) noexcept {
         g_drv->tx_ring, g_drv->tx_meta, g_drv->tx_tail, g_drv->tx_head, g_drv->tx_lin_busy, completion);
     // Return the exclusive tail and busy flag before waking the interface.
     recover_tx_locked(*g_drv, total);
-#endif
     return total;
 }
 
@@ -927,27 +686,6 @@ struct InputBatch {
 
     void acquire() const { platform::dsb_ld(); }
 
-#ifdef PECTIN_CPP_REFERENCE
-    void recycle(unsigned slot, bool complete) {
-        if (complete) {
-            ++driver.rx_drops;
-            ++stats.dropped;
-        } else {
-            ++stats.errors_in;
-        }
-        void *bytes = kpi_mbuf_data(driver.rx_mbufs[slot]);
-        cpu_cache_clean_inv(bytes, kRxBufSize);
-        arm_rx_desc(slot, to_rp1_dma(kpi_mbuf_data_to_physical(bytes)));
-    }
-
-    bool deliver(unsigned slot, unsigned length, gem::Checksum checked) {
-        uint64_t address = 0;
-        mbuf_t replacement = alloc_rx_mbuf(&address);
-        if (!replacement) return false;
-        mbuf_t packet = driver.rx_mbufs[slot];
-        driver.rx_mbufs[slot] = replacement;
-        arm_rx_desc(slot, address);
-#else
     mbuf_t detached = nullptr;
     gem::Delivery delivery{};
 
@@ -974,14 +712,10 @@ struct InputBatch {
     void append() {
         mbuf_t packet = detached;
         const auto [length, payload, checked] = delivery;
-#endif
 
         auto *base = static_cast<uint8_t *>(kpi_mbuf_data(packet));
         cpu_cache_clean_inv(base, length + kRxBufOffset);
         auto *header = base + kRxBufOffset;
-#ifdef PECTIN_CPP_REFERENCE
-        const unsigned payload = length - gem::header_bytes;
-#endif
         if (driver.rx_frame_logs < kFrameLogMax)
             log_frame("RX", ++driver.rx_frame_logs, header, length, length);
         kpi_mbuf_pkthdr_setheader(packet, header);
@@ -995,12 +729,6 @@ struct InputBatch {
         if (last) kpi_mbuf_setnextpkt(last, packet);
         else first = packet;
         last = packet;
-#ifdef PECTIN_CPP_REFERENCE
-        ++stats.packets_in;
-        stats.bytes_in += length;
-        ++driver.rx_packets;
-        return true;
-#else
         ++driver.rx_packets;
     }
 
@@ -1009,7 +737,6 @@ struct InputBatch {
         stats.bytes_in = batch.bytes;
         stats.errors_in = batch.errors;
         stats.dropped = batch.dropped;
-#endif
     }
 
     void check_status() {
@@ -1084,7 +811,6 @@ struct OutputMapping {
         cpu_cache_clean_inv(data, bytes);
         return to_rp1_dma(physical);
     }
-#ifndef PECTIN_CPP_REFERENCE
     DriverState &driver;
     mbuf_t packet;
     unsigned bytes;
@@ -1105,53 +831,19 @@ struct OutputMapping {
     }
     void mark_pending() const { driver.tx_kick_pending = true; }
     void sent() const { ++driver.tx_packets; }
-#endif
 };
 
-#ifdef PECTIN_CPP_REFERENCE
-enum class Queued { sent, full, dropped };
-#else
 using Queued = gem::Queued;
-#endif
 
 Queued queue_frame(DriverState &d, mbuf_t packet, unsigned length) noexcept {
     platform::ScopedIoLock guard(d.tx_lock);
     if (!d.running) return Queued::dropped;
-#ifdef PECTIN_CPP_REFERENCE
-    const auto status = d.mmio.rd32(kRegTsr) & 255;
-    if (status) d.mmio.wr32(kRegTsr, status);
-    reclaim_tx_locked();
-    gem::Outgoing<kTxMaxSegs> frame;
-    OutputMapping mapping;
-    const auto head = d.tx_head;
-    if (!frame.gather(packet, mapping, TxRing::available(head, d.tx_tail), d.tx_lin_busy)) {
-        if (!frame.count) return Queued::dropped;
-        // Completion restarts the start callback, as a full ring does in IONetworkInterface.
-        d.tx_stalled = true;
-        return Queued::full;
-    }
-    if (frame.linear) {
-        kpi_mbuf_copydata(packet, 0, length, d.tx_lin_va);
-        cpu_cache_clean_inv(d.tx_lin_va, length);
-        frame.parts[0] = {to_rp1_dma(d.physical[gem::linear]), length};
-    }
-    const auto next = TxRing::transmit(d.tx_ring, head, frame.parts, frame.count, platform::dsb_st);
-    d.tx_meta[head] = {packet, uint16_t(frame.count), uint16_t(length), frame.linear};
-    if (frame.linear) d.tx_lin_busy = true;
-    d.tx_head = next;
-    // The GEM can ignore TSTART while it is still sending, as Linux's macb notes.
-    if (d.mmio.rd32(kRegTsr) & kTsrTgo) d.tx_kick_pending = true;
-    d.mmio.wr32(kRegNcr, d.mmio.rd32(kRegNcr) | kNcrTstart);
-    ++d.tx_packets;
-    return Queued::sent;
-#else
     const auto regs = gem::tx_control(d.mmio);
     reclaim_tx_locked(&regs);
     OutputMapping mapping{d, packet, length};
     gem::Fragment parts[kTxMaxSegs];
     return gem::submit(mapping, regs, packet, length, parts, d.tx_head, d.tx_tail,
                        TxRing::mask, d.tx_lin_busy).result;
-#endif
 }
 
 // XNU's start callback runs on the interface's own thread, one call at a
@@ -1168,11 +860,7 @@ void macb_start(ifnet_t ifp) noexcept {
         if (!m) return;
 
         const size_t total_len = kpi_mbuf_pkthdr_len(m);
-#ifdef PECTIN_CPP_REFERENCE
-        if (!d.running || total_len < gem::header_bytes || total_len > gem::max_frame) {
-#else
         if (!d.running || !gem::pectin_ethernet_valid_length(total_len)) {
-#endif
             kpi_mbuf_freem(m);
             kpi_ifnet_stat_increment_out(ifp, 0u, 0u, 1u);
             continue;
@@ -1317,11 +1005,6 @@ void wake_worker(DriverState &d) noexcept {
 
 bool rings_have_work(const DriverState &d) noexcept {
     platform::dsb_ld();
-#ifdef PECTIN_CPP_REFERENCE
-    const bool rx = !__atomic_load_n(&d.rx_polled, __ATOMIC_ACQUIRE);
-    return (rx && (d.rx_ring[d.rx_tail].low & gem::rx_owned)) ||
-           (d.tx_tail != d.tx_head && (d.tx_ring[d.tx_tail].status & gem::tx_owned));
-#else
     {
         // The input poller can take over the ring at a mode change.
         platform::ScopedIoLock guard(d.rx_lock);
@@ -1332,7 +1015,6 @@ bool rings_have_work(const DriverState &d) noexcept {
     // before arming the GEM and rechecks irq_pending before sleeping.
     platform::ScopedIoLock guard(d.tx_lock);
     return d.tx_tail != d.tx_head && (d.tx_ring[d.tx_tail].status & gem::tx_owned);
-#endif
 }
 
 // Unmask the GEM and sleep until it interrupts or until_us passes. Returns masked again.
@@ -1370,18 +1052,10 @@ void interrupt_worker_thread(void *) {
         if (status) d.mmio.wr32(kRegIsr, status);
         const uint32_t rx_n = poll_rx_batch();
         uint32_t tx_n = 0u;
-#ifdef PECTIN_CPP_REFERENCE
-        if (d.tx_tail != d.tx_head) {
-            kpi_IOLockLock(d.tx_lock);
-            tx_n = reclaim_tx_locked();
-            kpi_IOLockUnlock(d.tx_lock);
-        }
-#else
         {
             platform::ScopedIoLock guard(d.tx_lock);
             if (d.tx_tail != d.tx_head) tx_n = reclaim_tx_locked();
         }
-#endif
         const uint64_t now = now_usec();
         const uint64_t phy_period = d.link_up ? 2000000ULL : 500000ULL;
         if (now - last_phy_us >= phy_period) {
@@ -1568,16 +1242,11 @@ bool register_ethernet() noexcept {
     const uint32_t id_before = (static_cast<uint32_t>(mdio_read(g_phy_addr, kMiiPhyId1) & 0xFFFF) << 16) |
                                static_cast<uint32_t>(mdio_read(g_phy_addr, kMiiPhyId2) & 0xFFFF);
     (void)phy_hw_reset();
-#ifdef PECTIN_CPP_REFERENCE
-    const uint32_t phy_id = phy_wait_id();
-    g_drv->phy_ok = (phy_id != 0xFFFFFFFFu && (phy_id >> 16) != 0xFFFFu && phy_id != 0u);
-#else
     PhyPort phy_port{*g_drv};
     const auto mdio = gem::mdio(phy_port);
     const auto [address, phy_id, responding] = gem::pectin_ethernet_probe(&mdio, g_phy_addr);
     g_phy_addr = address;
     g_drv->phy_ok = responding;
-#endif
     g_drv->phy_ok_known = true;
     klog("[pectin:ethernet] BCM54213PE PHY@%u ID=%04x:%04x (before reset %04x:%04x, expect 600d:84a2) %s "
          "MAC=%02x:%02x:%02x:%02x:%02x:%02x dmaHi=0x%llx\n",
@@ -1597,22 +1266,12 @@ bool register_ethernet() noexcept {
     }
 
     /* Program RP1 line-rate AXI pipelining (rp1.dtsi: ar2r=8, aw2w=8, aw2b_fill=1) & DMACFG BEFORE ring bases! */
-#ifdef PECTIN_CPP_REFERENCE
-    g_drv->mmio.wr32(kRegAmp, 0x00010808u);
-    uint32_t dmacfg = kDmacfgFbldo16 | kDmacfgRxbms3 | kDmacfgTxpbms | kDmacfgTxcoen | kDmacfgRxbs2k;
-    if ((dcfg6 & (1u << 23)) != 0u) dmacfg |= kDmacfgAddr64;
-    g_drv->mmio.wr32(kRegDmacfg, dmacfg);
-#endif
 
     const auto rx = to_rp1_dma(g_drv->physical[gem::receive]);
     const auto tx = to_rp1_dma(g_drv->physical[gem::transmit]);
-#ifdef PECTIN_CPP_REFERENCE
-    gem::program_queues(g_drv->mmio, rx, tx, to_rp1_dma(g_drv->physical[gem::parked]), dcfg6);
-#else
     QueueRegisters registers{g_drv->mmio};
     const auto parked = to_rp1_dma(g_drv->physical[gem::parked]);
     const auto dmacfg = gem::program_queues(registers, rx, tx, parked, dcfg6, kRxBufSize);
-#endif
     klog("[pectin:ethernet] Rings rx_dma=0x%llx tx_dma=0x%llx DMACFG=0x%08x\n",
          static_cast<unsigned long long>(rx), static_cast<unsigned long long>(tx), dmacfg);
 
@@ -1631,16 +1290,7 @@ bool register_ethernet() noexcept {
     {
         /* Non-blocking initial PHY poll; 1000BASE-T autoneg takes ~2-3 s and the
          * worker checks BMSR every 500 ms and posts KEV_DL_LINK_ON. */
-#ifdef PECTIN_CPP_REFERENCE
-        if (g_drv->phy_ok) (void)poll_phy_link(false);
-        const int bmsr = mdio_read(g_phy_addr, kMiiBmsr);
-        klog("[pectin:ethernet] async autoneg started: BMSR=0x%04x an_done=%u link=%s %u Mbps %s\n",
-             bmsr & 0xFFFF, (mdio_val_ok(bmsr) && (bmsr & kBmsrAnDone)) ? 1u : 0u,
-             g_drv->link_up ? "UP" : "NEGOTIATING", g_drv->speed_mbps,
-             g_drv->full_duplex ? "FD" : "HD");
-#else
         poll_phy_link(false);
-#endif
     }
 
     // Every Pi 5 family tree wires the GEM interrupt; without it en0 does not appear.

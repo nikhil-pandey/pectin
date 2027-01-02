@@ -272,11 +272,6 @@ void port_destroy(AppleUSBHostPort *self) noexcept {
 }
 
 /* Current 24 MHz UVC clock & 11-bit SOF derived from XNU uptime */
-#ifdef PECTIN_CPP_REFERENCE
-inline uint32_t current_clock_24mhz() noexcept {
-    return static_cast<uint32_t>(now_usec() * 24ULL);
-}
-#endif
 inline uint64_t current_raw_microframe() noexcept {
     return now_usec() / 125ULL;
 }
@@ -341,41 +336,25 @@ void stop_slot_stream_locked(UvcCamSlot &slot) noexcept {
     drain_bulk_queue_locked(slot, kIOReturnAborted);
 }
 
-#ifndef PECTIN_CPP_REFERENCE
 // Called before slot publication or with its lock held. Only stream starts
 // apply the returned format and request a hardware capture.
 UvcStream prepare_slot_stream(UvcCamSlot &slot, uint8_t frame_index) noexcept {
     return pectin_camera_start_stream(frame_index, slot.csi_capture_ready, slot.csi_streaming,
                                       &slot.framer, &slot.ae_awb, &slot.last_csi_seq, &slot.last_frame_us);
 }
-#endif
 
 void start_slot_stream_locked(UvcCamSlot &slot, uint8_t frame_index) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    const UvcFrameSpec &f = UvcDeviceState::frame_for_index(frame_index);
-#else
     const UvcStream f = prepare_slot_stream(slot, frame_index);
-#endif
     slot.active_w = f.width;
     slot.active_h = f.height;
     slot.active_frame_bytes = f.frame_bytes;
     slot.active_half_res = f.half_res;
-#ifdef PECTIN_CPP_REFERENCE
-    slot.framer.reset();
-    slot.ae_awb.reset(1763u);
-    slot.last_csi_seq = 0ULL;
-    slot.last_frame_us = 0ULL;
-#endif
     if (!ensure_slot_buffers_locked(slot)) {
         vlog("[pectin:uvc] CAM%u: failed to allocate YUY2/chunk streaming buffers\n", slot.cam_port);
         return;
     }
     /* IMX219 mode 1 = 1280x720@30 (1:1 for 720p, 2x2 half-res for 360p) */
-#ifdef PECTIN_CPP_REFERENCE
-    if (slot.csi_capture_ready && !slot.csi_streaming) {
-#else
     if (f.start_capture) {
-#endif
         slot.csi_streaming = pectin::cam::start_capture(slot.cam_port, /*mode_idx=*/1u, false);
         vlog("[pectin:uvc] CAM%u: VS_COMMIT %ux%u@30 YUY2 -> CSI capture=%u\n",
              slot.cam_port, f.width, f.height, slot.csi_streaming ? 1u : 0u);
@@ -388,11 +367,7 @@ void start_slot_stream_locked(UvcCamSlot &slot, uint8_t frame_index) noexcept {
 
 /* Produce one debayered YUY2 frame into slot.yuy2_buf and update AE/AWB if live */
 void produce_next_yuy2_frame(UvcCamSlot &slot) noexcept {
-#ifdef PECTIN_CPP_REFERENCE
-    uint32_t w = 1280u, h = 720u;
-#else
     uint32_t w, h;
-#endif
     bool half_res = false;
     bool csi_on = false;
     uint32_t cam_port = 0u;
@@ -405,13 +380,8 @@ void produce_next_yuy2_frame(UvcCamSlot &slot) noexcept {
     {
         platform::ScopedIoLock guard(slot.lock);
         if (!ensure_slot_buffers_locked(slot)) return;
-#ifdef PECTIN_CPP_REFERENCE
-        w = slot.active_w ? slot.active_w : 1280u;
-        h = slot.active_h ? slot.active_h : 720u;
-#else
         w = slot.active_w;
         h = slot.active_h;
-#endif
         half_res = slot.active_half_res;
         csi_on = slot.csi_streaming;
         cam_port = slot.cam_port;
@@ -423,7 +393,6 @@ void produce_next_yuy2_frame(UvcCamSlot &slot) noexcept {
         yuy2 = slot.yuy2_buf;
     }
 
-#ifndef PECTIN_CPP_REFERENCE
     const auto plan = pectin_camera_plan(w, h, half_res, csi_on, last_us, now_usec, kpi_IOSleep);
     UvcCapture capture{};
     if (csi_on && !pectin::cam::wait_completed_frame(cam_port, prev_seq, plan.deadline_us,
@@ -442,53 +411,6 @@ void produce_next_yuy2_frame(UvcCamSlot &slot) noexcept {
     }
     if (changes.set_exposure) (void)pectin::cam::set_exposure_lines(cam_port, changes.exposure);
     if (changes.set_gain) (void)pectin::cam::set_analog_gain_x256(cam_port, changes.gain);
-#else
-    /* Pace to ~30 fps (33.3 ms) while polling for a fresh CSI-2 FE frame */
-    const uint8_t *raw_va = nullptr;
-    uint32_t raw_stride = 0u, raw_w = 0u, raw_h = 0u;
-    uint64_t raw_seq = 0ULL;
-    bool got_live = false;
-
-    const uint64_t deadline_us = (last_us > 0ULL) ? (last_us + 33333ULL) : (now_usec() + 10000ULL);
-    if (csi_on && pectin::cam::wait_completed_frame(cam_port, prev_seq, deadline_us,
-                                                    raw_va, raw_stride, raw_w, raw_h, raw_seq)) {
-        if (raw_va && raw_seq != prev_seq && raw_w >= 640u && raw_h >= 360u) got_live = true;
-    } else if (!csi_on) {
-        const uint64_t now = now_usec();
-        if (now < deadline_us) kpi_IOSleep(static_cast<uint32_t>((deadline_us - now + 999ULL) / 1000ULL));
-    }
-
-    IspStats stats{};
-    bool ok_debayer = false;
-    if (got_live && raw_va) {
-        if (!half_res && raw_w == w && raw_h == h) {
-            ok_debayer = debayer_rggb10_packed_to_yuy2_isp(
-                raw_va, raw_stride, w, h, yuy2, w * 2u, r_gain, b_gain, brightness, stats);
-        } else if (half_res && (raw_w >> 1) == w && (raw_h >> 1) == h) {
-            ok_debayer = debayer_rggb10_packed_half_to_yuy2(
-                raw_va, raw_stride, raw_w, raw_h, yuy2, w * 2u);
-        }
-    }
-
-    bool do_exp = false, do_gain = false;
-    uint32_t new_exp = 0u, new_gain = 256u;
-    {
-        platform::ScopedIoLock guard(slot.lock);
-        slot.last_frame_us = now_usec();
-        if (ok_debayer) {
-            slot.last_csi_seq = raw_seq;
-            if (stats.samples > 0u && slot.ae_awb.update(stats, 1763u, do_exp, do_gain)) {
-                new_exp = slot.ae_awb.exposure_lines;
-                new_gain = slot.ae_awb.gain_x256;
-            }
-        } else {
-            fill_yuy2_colorbars(yuy2, w, h, ++slot.fallback_frame_num);
-        }
-    }
-
-    if (do_exp)  (void)pectin::cam::set_exposure_lines(cam_port, new_exp);
-    if (do_gain) (void)pectin::cam::set_analog_gain_x256(cam_port, new_gain);
-#endif
 }
 
 /* Dedicated asynchronous Bulk IN frame pump thread (never blocks USB workloop!) */
@@ -501,17 +423,10 @@ void uvc_stream_pump_thread(void *arg) noexcept {
         bool need_new_frame = false;
         {
             platform::ScopedIoLock guard(slot->lock);
-#ifndef PECTIN_CPP_REFERENCE
             PumpNext next;
             while ((next = pectin_camera_next(&slot->framer, slot->pump_stop, slot->q_count)) == PumpNext::Wait)
                 kpi_IOLockSleep(slot->lock, &slot->q_count, kThreadUnint);
             if (next == PumpNext::Stop) {
-#else
-            // Sleep until a Bulk IN request is queued or the controller stops.
-            while (!slot->pump_stop && slot->q_count == 0u)
-                kpi_IOLockSleep(slot->lock, &slot->q_count, kThreadUnint);
-            if (slot->pump_stop) {
-#endif
                 slot->pump_running = false;
                 return;
             }
@@ -519,11 +434,7 @@ void uvc_stream_pump_thread(void *arg) noexcept {
             slot->bulk_q[slot->q_head] = nullptr;
             slot->q_head = (slot->q_head + 1u) % kMaxBulkQueue;
             --slot->q_count;
-#ifndef PECTIN_CPP_REFERENCE
             need_new_frame = next == PumpNext::Produce;
-#else
-            need_new_frame = (slot->framer.frame_offset == 0u);
-#endif
         }
 
         if (need_new_frame) {
@@ -537,22 +448,12 @@ void uvc_stream_pump_thread(void *arg) noexcept {
         if (md && req_len > kUvcPayloadHdrLen) {
             platform::ScopedIoLock guard(slot->lock);
             if (ensure_slot_buffers_locked(*slot)) {
-#ifndef PECTIN_CPP_REFERENCE
                 const uint64_t clock_us = now_usec();
                 const uint64_t sof_us = now_usec();
                 bool frame_done = false;
                 total_written = pectin_camera_bulk(&slot->framer, slot->yuy2_buf, slot->active_frame_bytes,
                                                    slot->chunk_buf, slot->chunk_cap, req_len, clock_us, sof_us,
                                                    &frame_done);
-#else
-                const uint32_t frame_bytes = slot->active_frame_bytes ? slot->active_frame_bytes : kYuy2FrameMaxBytes;
-                const uint32_t cap = (req_len < slot->chunk_cap) ? req_len : slot->chunk_cap;
-                const uint32_t clk24 = current_clock_24mhz();
-                const uint16_t sof11 = static_cast<uint16_t>((current_raw_microframe() >> 3) & 0x07FFu);
-                bool frame_done = false;
-                total_written = slot->framer.fill_bulk_packet(
-                    slot->yuy2_buf, frame_bytes, slot->chunk_buf, cap, clk24, sof11, frame_done);
-#endif
                 if (total_written > 0u) {
                     (void)kpi_IOMemoryDescriptor_writeBytes(md, 0ULL, slot->chunk_buf, total_written);
                     if (!slot->logged_first_bulk) {
@@ -829,19 +730,11 @@ IOReturn hc_io_gated(AppleUSBHostController *, AppleUSBHostRequest *req) noexcep
     uint64_t written = 0u;
     if (res == Ep0Result::Ok) {
         if (fx.exposure_changed) {
-#ifdef PECTIN_CPP_REFERENCE
-            const uint32_t lines = uvc_exposure_100us_to_lines(fx.exposure_100us, 1763u);
-#else
             const uint32_t lines = fx.exposure_lines;
-#endif
             (void)pectin::cam::set_exposure_lines(slot->cam_port, lines);
         }
         if (fx.gain_changed) {
-#ifdef PECTIN_CPP_REFERENCE
-            const uint32_t g256 = (static_cast<uint32_t>(fx.gain_x100) * 256u) / 100u;
-#else
             const uint32_t g256 = fx.gain_x256;
-#endif
             (void)pectin::cam::set_analog_gain_x256(slot->cam_port, g256);
         }
         if (is_in && md && out_len > 0u) {
@@ -1141,12 +1034,7 @@ bool register_bridge() noexcept {
         const char *prod = (p == 0u) ? "Raspberry Pi Camera (CAM0)" : "Raspberry Pi Camera (CAM1)";
         const char *ser  = (p == 0u) ? "PI5-CAM0-CSI" : "PI5-CAM1-CSI";
         slot.uvc.init(p, prod, ser);
-#ifdef PECTIN_CPP_REFERENCE
-        slot.framer.reset();
-        slot.ae_awb.reset(1763u);
-#else
         (void)prepare_slot_stream(slot, 1u);
-#endif
         ++b->slot_count;
     }
 
