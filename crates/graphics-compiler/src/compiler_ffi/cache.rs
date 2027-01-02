@@ -333,8 +333,6 @@ impl Request {
                         self.publish(ops, key, &node, uneven, compiled)
                     }
                 }
-                #[cfg(feature = "comparison")]
-                Cache::Destroy | Cache::Free => unreachable!("only cache teardown frees a node"),
             },
             || {
                 // SAFETY: Lower succeeded, so the active clone is live.

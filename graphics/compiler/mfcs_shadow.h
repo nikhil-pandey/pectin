@@ -12,14 +12,6 @@
 #define RP_SHADOW_CACHE_MAX 64u
 #define PECTIN_SHADOW_LEVELS 15u
 
-struct pectin_job_view {
-   uint32_t handle, offset, pitch, width, height, format, levels;
-};
-_Static_assert(sizeof(struct pectin_job_view) == 28 && _Alignof(struct pectin_job_view) == 4 &&
-               offsetof(struct pectin_job_view, handle) == 0 && offsetof(struct pectin_job_view, offset) == 4 &&
-               offsetof(struct pectin_job_view, pitch) == 8 && offsetof(struct pectin_job_view, width) == 12 &&
-               offsetof(struct pectin_job_view, height) == 16 && offsetof(struct pectin_job_view, format) == 20 &&
-               offsetof(struct pectin_job_view, levels) == 24, "pectin_job_view");
 struct mf_surface;
 struct mf_bo;
 struct pectin_render_queue;

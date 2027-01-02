@@ -132,6 +132,7 @@ pub(crate) fn forbidden(formats: &[u8; SLOTS], exact: u32, writes: u32, raster: 
 }
 
 #[repr(C)]
+#[cfg_attr(test, derive(Default))]
 pub(crate) struct Variant {
     pub(crate) local: Dimensions,
     pub(crate) whole: Dimensions,
@@ -184,6 +185,15 @@ impl Step {
 }
 
 impl Variant {
+    #[cfg(test)]
+    pub(super) fn unit() -> Self {
+        Self {
+            local: [1; 3],
+            whole: [1; 3],
+            ..Self::default()
+        }
+    }
+
     pub(crate) fn prepare(self, mut apply: impl FnMut(Step) -> bool) -> bool {
         let physical = if self.coarsened {
             [MAX_GROUP as u16, 1, 1]

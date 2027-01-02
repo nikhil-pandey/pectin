@@ -55,6 +55,13 @@ the [original lookup and pass order](https://github.com/nikhil-pandey/pectin/blo
 The [instruction visitors](src/coarsen_ffi/instructions/reference.rs) derive partial IDs, buffer placement and
 shared-memory packing from raw Mesa operands. Both paths use the same native builder and shader serializer.
 
+The [dispatch workload](src/compiler/parity.rs) runs in `:compiler_test`. It compares creation, variant lifetime,
+preparation and completion traces, resource binding and threadgroup storage with the
+[original expectations](https://github.com/nikhil-pandey/pectin/blob/05e619e8/tests/graphics/dispatch/parity.c).
+Its [independent planner and scheduler](src/compiler/parity/plans.rs) preserve the
+[original loops](https://github.com/nikhil-pandey/pectin/blob/05e619e8/tests/graphics/dispatch/reference.inc)
+for all 6,336 plans and 284 scheduler runs, including failure timing and per-axis limits.
+
 The [partial-group workload](src/pipeline_test/partial_groups.rs) captures each lowered shader before V3D consumes it.
 It interprets each actual slice of the dispatch in lockstep before the offline submission. Mesa supplies the NIR
 control flow, SSA metadata and constant evaluator. Rust checks barrier participation in each set of 16 lanes

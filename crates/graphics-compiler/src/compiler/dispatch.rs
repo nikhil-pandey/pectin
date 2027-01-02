@@ -7,14 +7,12 @@ use super::{
 use crate::pass::params::COMPUTE_WORDS;
 use crate::shadow::JobView;
 use crate::texture::SLOTS;
-use core::mem::offset_of;
 
 const TEXTURE_BASE: u32 = 32;
 const MAX_UNITS: usize = 16; // MF_CS_MAX_TEXTURES
 
 // A declared slot can contain only setBytes data, a client allocation or
 // neither. The descriptor reader projects only initialized fields.
-#[repr(C)]
 pub(crate) struct Buffer {
     pub(crate) bytes: u32,
     pub(crate) offset: u32,
@@ -23,13 +21,9 @@ pub(crate) struct Buffer {
 }
 
 const _: () = {
-    assert!(size_of::<Buffer>() == 16 && align_of::<Buffer>() == 4);
-    assert!(offset_of!(Buffer, bytes) == 0 && offset_of!(Buffer, offset) == 4);
-    assert!(offset_of!(Buffer, size) == 8 && offset_of!(Buffer, client) == 12);
     assert!(BUFFERS == 31 && SLOTS == 16 && COMPUTE_WORDS == 1128);
 };
 
-#[repr(u8)]
 pub(crate) enum Outcome {
     Failed,
     Complete,

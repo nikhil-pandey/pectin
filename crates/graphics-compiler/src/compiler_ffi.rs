@@ -1,15 +1,13 @@
 //! Synchronous Metal callbacks and value records from graphics/compiler/mfcs_dispatch.h.
 #![allow(
     unsafe_code,
-    reason = "C exports and the caller-owned compute submission callback"
+    reason = "C exports and the caller-owned compute dispatch descriptor"
 )]
 
 mod bindings;
 #[cfg(native_pipeline_test)]
 pub(crate) use bindings::Bindings;
 mod cache;
-#[cfg(feature = "comparison")]
-mod comparison;
 mod creation;
 mod metadata;
 #[cfg(all(native_pipeline_test, feature = "comparison"))]
@@ -42,60 +40,11 @@ const _: () = {
     assert!(core::mem::offset_of!(Size, axis) == 0);
 };
 
-type Submit = unsafe extern "C" fn(*mut c_void, Slice, *mut u64) -> bool;
-
-#[repr(C)]
-struct Launch {
-    region: WorkgroupBox,
-    physical: Size,
-    us_per_wg: f32,
-    peak_us: f32,
-    uneven: bool,
-    context: *mut c_void,
-    submit: Option<Submit>,
-    device: *mut c_void,
-    last_us: Option<extern "C" fn() -> u64>,
-}
-
-const _: () = {
-    use core::mem::offset_of;
-    assert!(size_of::<Launch>() == 104 && align_of::<Launch>() == 8);
-    assert!(offset_of!(Launch, region) == 0 && offset_of!(Launch, physical) == 44);
-    assert!(offset_of!(Launch, us_per_wg) == 56 && offset_of!(Launch, peak_us) == 60);
-    assert!(offset_of!(Launch, uneven) == 64 && offset_of!(Launch, context) == 72);
-    assert!(offset_of!(Launch, submit) == 80 && offset_of!(Launch, device) == 88);
-    assert!(offset_of!(Launch, last_us) == 96);
-};
-
-fn run_box(
-    launch: Launch,
-    submit: impl Fn(&Launch, Slice) -> Option<u64>,
-    decay: impl FnOnce(f32, f32) -> f32,
-) -> RunResult {
-    compiler::run(
-        launch.region,
-        launch.physical.axis,
-        launch.uneven,
-        launch.us_per_wg,
-        launch.peak_us,
-        |slice| submit(&launch, slice),
-        decay,
-    )
-}
-
 /// # Safety
 /// Retain the device, compiled pipeline, bindings and exclusive dispatch
-/// descriptor through synchronous submission. The comparison submit hook
-/// may replace these with its own context. Callbacks cannot unwind, retain
-/// temporaries or reenter the compiler.
-unsafe fn submit_slice(launch: &Launch, slice: Slice) -> Option<u64> {
-    #[cfg(feature = "comparison")]
-    if launch.submit.is_some() {
-        // SAFETY: The dispatch comparison owns its synthetic trace
-        // through this synchronous callback.
-        return unsafe { comparison::submit_slice(launch, slice) };
-    }
-    let elapsed = launch.last_us?;
+/// descriptor through synchronous submission. The timing callback cannot
+/// unwind or reenter the compiler.
+unsafe fn submit_slice(launch: &Selected, slice: Slice) -> Option<u64> {
     // SAFETY: The compiler lock protects the complete descriptor
     // and per-device scratch slots through the final slice.
     let ok = unsafe {
@@ -112,43 +61,7 @@ unsafe fn submit_slice(launch: &Launch, slice: Slice) -> Option<u64> {
             |_| {},
         )
     };
-    ok.then(|| elapsed())
-}
-
-/// # Safety
-/// Hold the compiler lock and supply a live dispatch context, a compiled
-/// variant for each box, and exactly the acquired prefix of the shadow array.
-/// Both callbacks must run synchronously without unwinding. The box callback
-/// retains all resources. The step callback releases only the indicated
-/// shadow or buffer arrays and must leave the other context fields live.
-// SAFETY: Unique implementation of pectin_cs_finish in mfcs_dispatch.h.
-#[cfg(feature = "comparison")]
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_finish(
-    ready: bool,
-    boxes: u32,
-    shadows: u32,
-    writes: u32,
-    used: u32,
-    logging: bool,
-    context: *mut c_void,
-    run_box: unsafe extern "C" fn(*mut c_void, u32) -> RunResult,
-    apply: unsafe extern "C" fn(*mut c_void, compiler::SubmitStep, u32, RunResult),
-) -> bool {
-    compiler::Submission {
-        ready,
-        boxes,
-        shadows,
-        writes,
-        log_textures: logging.then_some(used),
-    }
-    .finish(
-        // SAFETY: Only compiled indices are selected, before releasing any bindings.
-        |index| unsafe { run_box(context, index) },
-        // SAFETY: Each acquired shadow is released once, then both allocations.
-        // Later callbacks use only live textures and diagnostic fields.
-        |step, index, total| unsafe { apply(context, step, index, total) },
-    )
+    ok.then(|| (launch.last_us)())
 }
 
 use crate::compiler::Usage;
@@ -162,22 +75,6 @@ const _: () = {
     assert!(offset_of!(Properties, reported) == 8 && offset_of!(Properties, execution_width) == 12);
     assert!(offset_of!(Properties, imageblock) == 16);
 };
-
-/// # Safety
-/// Lend the immutable usage recorded before publishing this pipeline,
-/// or pass null for a built-in kernel with no AIR template.
-#[cfg(feature = "comparison")]
-// SAFETY: The comparison fixture lends the scan result for this query.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_cs_properties(
-    usage: Option<&Usage>,
-    pixel_bytes: u32,
-    requested: usize,
-    width: usize,
-    height: usize,
-) -> Properties {
-    pipeline::properties(usage, pixel_bytes, requested, width, height)
-}
 
 use crate::pass::Texture;
 use crate::texture::{INLINE, SLOTS, Sampler};
@@ -554,7 +451,6 @@ struct Selected {
     estimate: *mut f32,
     peak: *mut f32,
     context: *mut c_void,
-    submit: Option<Submit>,
     device: *mut c_void,
     last_us: extern "C" fn() -> u64,
 }
@@ -566,22 +462,14 @@ impl Selected {
     unsafe fn run(self, region: WorkgroupBox) -> RunResult {
         // SAFETY: The selected variant owns both initialized fields.
         let (us_per_wg, peak_us) = unsafe { (*self.estimate, *self.peak) };
-        let launch = Launch {
+        let result = compiler::run(
             region,
-            physical: self.physical,
+            self.physical.axis,
+            self.uneven,
             us_per_wg,
             peak_us,
-            uneven: self.uneven,
-            context: self.context,
-            submit: self.submit,
-            device: self.device,
-            last_us: Some(self.last_us),
-        };
-        let result = run_box(
-            launch,
             // SAFETY: The descriptor and its bindings remain live through the last slice.
-            |job, slice| unsafe { submit_slice(job, slice) },
-            compiler::decay,
+            |slice| unsafe { submit_slice(&self, slice) },
         );
         // SAFETY: Return timing to the same locked record even on failure.
         unsafe {
@@ -614,11 +502,11 @@ const _: () = {
     assert!(offset_of!(Locked, usage) == 0 && offset_of!(Locked, buffers) == 32);
     assert!(offset_of!(Locked, reads_addresses) == 36 && offset_of!(Locked, pending) == 37);
     assert!(offset_of!(Locked, queued) == 38);
-    assert!(size_of::<Selected>() == 64 && align_of::<Selected>() == 8);
+    assert!(size_of::<Selected>() == 56 && align_of::<Selected>() == 8);
     assert!(offset_of!(Selected, physical) == 0 && offset_of!(Selected, uneven) == 12);
     assert!(offset_of!(Selected, estimate) == 16 && offset_of!(Selected, peak) == 24);
-    assert!(offset_of!(Selected, context) == 32 && offset_of!(Selected, submit) == 40);
-    assert!(offset_of!(Selected, device) == 48 && offset_of!(Selected, last_us) == 56);
+    assert!(offset_of!(Selected, context) == 32 && offset_of!(Selected, device) == 40);
+    assert!(offset_of!(Selected, last_us) == 48);
     assert!(size_of::<LaunchOps>() == 24 && align_of::<LaunchOps>() == 8);
     assert!(offset_of!(LaunchOps, select_box) == 0 && offset_of!(LaunchOps, last_status) == 8);
     assert!(offset_of!(LaunchOps, log) == 16);

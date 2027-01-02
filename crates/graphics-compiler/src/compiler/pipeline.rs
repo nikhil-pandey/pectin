@@ -58,7 +58,7 @@ pub(crate) fn dump_serial(name: &[u8]) -> Option<i32> {
     (!name.contains(&b'/')).then(|| SERIAL.fetch_add(1, Ordering::Relaxed))
 }
 
-#[repr(u8)]
+#[cfg_attr(test, derive(PartialEq, Debug))]
 pub(crate) enum Create {
     NoBackend,
     Dump,
@@ -105,7 +105,7 @@ pub(crate) fn create(ready: bool, mut perform: impl FnMut(Create) -> bool) -> bo
 // comparison, including the explicit reserved bytes in the sampler keys.
 pub(crate) type Key = [u8; 560];
 
-#[repr(u8)]
+#[cfg_attr(test, derive(PartialEq, Debug))]
 pub(crate) enum Cache {
     PreviousFailure,
     Insert,
@@ -114,10 +114,6 @@ pub(crate) enum Cache {
     HasShared,
     Pack,
     Compile,
-    #[cfg(feature = "comparison")]
-    Destroy,
-    #[cfg(feature = "comparison")]
-    Free,
 }
 
 pub(crate) fn request<'a>(

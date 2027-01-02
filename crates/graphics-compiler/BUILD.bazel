@@ -132,7 +132,7 @@ PIPELINE_COMPARISON_SRCS = PIPELINE_SRCS + [
     "src/render_ffi/variants/fixture.rs",
 ]
 
-# Individual cache, dispatch and pass decisions and synthetic geometry callbacks.
+# Native pass comparisons and synthetic geometry callbacks.
 COMPARISON_BACKENDS = {
     "shared_jobs": "renderer_shared",
     "split_pass": "renderer_capture",
@@ -143,7 +143,6 @@ COMPARISON_BACKENDS = {
         name = name,
         testonly = True,
         srcs = COMPILER_SRCS + sources + [
-            "src/compiler_ffi/comparison.rs",
             "src/pass_ffi/comparison.rs",
         ],
         crate_features = ["comparison"],
@@ -158,7 +157,6 @@ COMPARISON_BACKENDS = {
         ],
         visibility = [] if name != "comparison" else [
             "//tests/graphics:__pkg__",
-            "//tests/graphics/dispatch:__pkg__",
             "//tests/graphics/pass:__pkg__",
             "//tests/graphics/render:__pkg__",
         ],
@@ -259,6 +257,11 @@ rust_test(
     name = "compiler_test",
     size = "small",
     srcs = COMPILER_SRCS + [
+        "src/compiler/parity.rs",
+        "src/compiler/parity/bindings.rs",
+        "src/compiler/parity/memory.rs",
+        "src/compiler/parity/pipeline.rs",
+        "src/compiler/parity/plans.rs",
         "src/shadow/parity.rs",
         "src/shadow/parity/views.rs",
         "src/texture/access/tests.rs",
@@ -294,7 +297,6 @@ test_suite(
         ":clippy",
         ":compiler_test",
         ":rustfmt",
-        "//tests/graphics/dispatch:parity",
         "//tests/graphics/pass:parity",
         "//tests/graphics/render:parity",
     ],

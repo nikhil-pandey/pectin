@@ -2,6 +2,8 @@
 #![forbid(unsafe_code)]
 
 pub(crate) mod dispatch;
+#[cfg(test)]
+mod parity;
 pub(crate) mod pipeline;
 pub(crate) mod prepare;
 pub(crate) mod tile;
@@ -19,7 +21,6 @@ const MAX_AXIS: u32 = 65_535;
 
 type Dimensions = [u32; 3];
 
-#[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct WorkgroupBox {
     first: Dimensions,
@@ -29,7 +30,6 @@ pub struct WorkgroupBox {
     coarsened: u32,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Plan {
     pub(crate) whole: Dimensions,
@@ -39,7 +39,6 @@ pub struct Plan {
     pub(crate) boxes: [WorkgroupBox; 8],
 }
 
-#[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Slice {
     pub(crate) base: Dimensions,
@@ -48,7 +47,6 @@ pub struct Slice {
     pub(crate) not_last: u32,
 }
 
-#[repr(C)]
 #[derive(Default, Clone, Copy)]
 pub struct RunResult {
     pub(crate) us: u64,
@@ -57,25 +55,6 @@ pub struct RunResult {
     pub(crate) peak_us: f32,
     pub(crate) ok: u32,
 }
-
-// Keep both sides in sync with graphics/compiler/mfcs_dispatch.h.
-const _: () = {
-    assert!(size_of::<WorkgroupBox>() == 44 && align_of::<WorkgroupBox>() == 4);
-    assert!(offset_of!(WorkgroupBox, first) == 0 && offset_of!(WorkgroupBox, groups) == 12);
-    assert!(offset_of!(WorkgroupBox, local) == 24 && offset_of!(WorkgroupBox, bounded) == 36);
-    assert!(offset_of!(WorkgroupBox, coarsened) == 40);
-    assert!(size_of::<Plan>() == 392 && align_of::<Plan>() == 4);
-    assert!(offset_of!(Plan, whole) == 0 && offset_of!(Plan, groups) == 12);
-    assert!(offset_of!(Plan, grid) == 24 && offset_of!(Plan, count) == 36);
-    assert!(offset_of!(Plan, boxes) == 40);
-    assert!(size_of::<Slice>() == 32 && align_of::<Slice>() == 4);
-    assert!(offset_of!(Slice, base) == 0 && offset_of!(Slice, groups) == 12);
-    assert!(offset_of!(Slice, not_first) == 24 && offset_of!(Slice, not_last) == 28);
-    assert!(size_of::<RunResult>() == 24 && align_of::<RunResult>() == 8);
-    assert!(offset_of!(RunResult, us) == 0 && offset_of!(RunResult, slices) == 8);
-    assert!(offset_of!(RunResult, us_per_wg) == 12 && offset_of!(RunResult, peak_us) == 16);
-    assert!(offset_of!(RunResult, ok) == 20);
-};
 
 fn group_size([x, y, z]: Dimensions) -> u32 {
     x.wrapping_mul(y).wrapping_mul(z)
@@ -224,7 +203,7 @@ impl WorkgroupBox {
 
 // Match Clang's default contraction on Apple targets. A one-bit change in
 // the estimate can change the number of groups in the next submission.
-pub(crate) fn decay(previous: f32, top: f32) -> f32 {
+fn decay(previous: f32, top: f32) -> f32 {
     #[cfg(target_arch = "aarch64")]
     {
         (top - previous).mul_add(0.1, previous)
@@ -242,7 +221,6 @@ pub fn run(
     us_per_wg: f32,
     peak_us: f32,
     mut submit: impl FnMut(Slice) -> Option<u64>,
-    decay: impl FnOnce(f32, f32) -> f32,
 ) -> RunResult {
     let mut result = RunResult {
         us_per_wg,
@@ -294,7 +272,6 @@ pub(crate) struct Submission {
     pub log_textures: Option<u32>,
 }
 
-#[repr(u8)]
 pub(crate) enum SubmitStep {
     Begin,
     Record,
@@ -383,7 +360,6 @@ pub struct ImageBlock {
     pub(crate) tile: u32,
 }
 
-#[repr(u32)]
 #[derive(Default)]
 enum MemoryStatus {
     #[default]
@@ -394,7 +370,6 @@ enum MemoryStatus {
     OverLimit,
 }
 
-#[repr(C)]
 #[derive(Default)]
 pub struct Memory {
     status: MemoryStatus,
@@ -461,7 +436,6 @@ pub fn memory(
     plan
 }
 
-#[repr(C)]
 pub struct Placement {
     pub(crate) offsets: [u32; BUFFERS],
     pub(crate) total: u32,
@@ -484,13 +458,6 @@ const _: () = {
     assert!(offset_of!(ImageBlock, min_width) == 8 && offset_of!(ImageBlock, min_height) == 12);
     assert!(offset_of!(ImageBlock, pixel_bytes) == 16 && offset_of!(ImageBlock, base) == 20);
     assert!(offset_of!(ImageBlock, tile) == 24);
-    assert!(size_of::<Memory>() == 88 && align_of::<Memory>() == 4);
-    assert!(offset_of!(Memory, status) == 0 && offset_of!(Memory, width) == 4);
-    assert!(offset_of!(Memory, height) == 8 && offset_of!(Memory, total) == 12);
-    assert!(offset_of!(Memory, slot) == 16 && offset_of!(Memory, length) == 20);
-    assert!(offset_of!(Memory, lengths) == 24);
-    assert!(size_of::<Placement>() == 128 && align_of::<Placement>() == 4);
-    assert!(offset_of!(Placement, offsets) == 0 && offset_of!(Placement, total) == 124);
 };
 
 // What a compute shader actually uses, including accesses through dynamic
@@ -514,7 +481,6 @@ pub(crate) struct Usage {
 }
 
 // Mesa supplies the texture opcode or the intrinsic name before any source is read.
-#[repr(u8)]
 pub(crate) enum Access {
     Query,
     Fetch,
@@ -562,7 +528,6 @@ impl Access {
     }
 }
 
-#[repr(u8)]
 #[derive(Clone, Copy)]
 pub(crate) enum Preparation {
     Drain,
@@ -670,16 +635,6 @@ impl Usage {
 
 const _: () = {
     assert!(size_of::<Usage>() == 32 && align_of::<Usage>() == 4);
-    assert!(size_of::<Access>() == 1);
-    assert!(Access::Query as u8 == 0);
-    assert!(Access::Fetch as u8 == 1);
-    assert!(Access::Sample as u8 == 2);
-    assert!(Access::BufferRead as u8 == 3);
-    assert!(Access::BufferWrite as u8 == 4);
-    assert!(Access::ImageStore as u8 == 5);
-    assert!(Access::Local as u8 == 6);
-    assert!(Access::Subgroup as u8 == 7);
-    assert!(Access::Other as u8 == 8);
     assert!(offset_of!(Usage, buf_used_mask) == 0);
     assert!(offset_of!(Usage, buf_write_mask) == 4);
     assert!(offset_of!(Usage, tex_read_mask) == 8);
@@ -699,13 +654,11 @@ const _: () = {
 pub(crate) const SCRATCH_BYTES: u32 = 64 << 10;
 const ZERO_BYTES: u32 = 4 << 10;
 
-#[repr(C)]
 pub(crate) struct Scratch {
     next: u32,
     zero: u32,
 }
 
-#[repr(u32)]
 pub(crate) enum BufferAction {
     Client,
     Copy,
@@ -715,7 +668,6 @@ pub(crate) enum BufferAction {
     Unbound,
 }
 
-#[repr(C)]
 pub(crate) struct BufferBinding {
     pub(crate) action: BufferAction,
     pub(crate) offset: u32,
@@ -774,17 +726,6 @@ impl Scratch {
         binding(Clear, start, ZERO_BYTES)
     }
 }
-
-const _: () = {
-    assert!(size_of::<Scratch>() == 8 && align_of::<Scratch>() == 4);
-    assert!(offset_of!(Scratch, next) == 0 && offset_of!(Scratch, zero) == 4);
-    assert!(size_of::<BufferBinding>() == 12 && align_of::<BufferBinding>() == 4);
-    assert!(offset_of!(BufferBinding, action) == 0 && offset_of!(BufferBinding, offset) == 4);
-    assert!(offset_of!(BufferBinding, size) == 8);
-    assert!(BufferAction::Client as u32 == 0 && BufferAction::Copy as u32 == 1);
-    assert!(BufferAction::Clear as u32 == 2 && BufferAction::Reuse as u32 == 3);
-    assert!(BufferAction::TooLarge as u32 == 4 && BufferAction::Unbound as u32 == 5);
-};
 
 // The connection entry point caches either result. Supplying an explicit
 // backend instead always drains outstanding jobs and starts a fresh device.

@@ -1,24 +1,9 @@
 exports_files(
-    ["mfcs_dispatch.h"],
-    visibility = [
-        "//tests/graphics:__pkg__",
-        "//tests/graphics/dispatch:__pkg__",
-    ],
-)
-
-exports_files(
     ["mfcs.h"],
     visibility = [
-        "//tests/graphics:__pkg__",
-        "//tests/graphics/dispatch:__pkg__",
         "//tests/graphics/pass:__pkg__",
         "//tests/graphics/render:__pkg__",
     ],
-)
-
-exports_files(
-    ["mfcs_shadow.h"],
-    visibility = ["//tests/graphics/dispatch:__pkg__"],
 )
 
 exports_files(
