@@ -147,6 +147,7 @@ rust_static_library(
         "src/drawing_ffi/window.rs",
         "src/drawing_ffi/window/offline.rs",
         "src/drawing_ffi/window/scanout.rs",
+        "src/drawing_ffi/window/uploads.rs",
     ],
     crate_name = "pectin_graphics_window_test",
     edition = "2024",

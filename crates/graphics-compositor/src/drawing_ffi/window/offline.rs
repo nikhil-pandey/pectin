@@ -9,7 +9,8 @@ use std::println;
 
 pub(super) struct Gpu {
     pub(super) device: *mut c_void,
-    pub(super) backend: *mut c_void,
+    backend: *mut c_void,
+    pub(super) connection: Option<u32>,
 }
 
 pub(super) struct Image {
@@ -22,17 +23,36 @@ impl Gpu {
     /// Borrow the standalone allocation device and its offline log. Use this
     /// client on the only submitting thread until all comparisons finish.
     pub(super) unsafe fn new(device: *mut c_void, backend: *mut c_void) -> Self {
-        Self { device, backend }
+        Self {
+            device,
+            backend,
+            connection: None,
+        }
+    }
+
+    /// # Safety
+    /// Borrow the process device on the supplied live hardware connection.
+    pub(super) unsafe fn hardware(device: *mut c_void, connection: u32) -> Self {
+        Self {
+            device,
+            backend: null_mut(),
+            connection: Some(connection),
+        }
+    }
+
+    pub(super) fn log(&self) -> *mut c_void {
+        assert!(!self.backend.is_null());
+        self.backend
     }
 
     pub(super) fn count(&self) -> u32 {
         // SAFETY: Submission has returned, so the offline record count is stable.
-        unsafe { v3d::window::submissions(self.backend) }
+        unsafe { v3d::window::submissions(self.log()) }
     }
 
     pub(super) fn no_sync(&self, index: u32, handle: u32) -> Option<bool> {
         // SAFETY: Only submitted handles and their mask are inspected between draws.
-        unsafe { v3d::window::no_sync(self.backend, index, handle) }
+        unsafe { v3d::window::no_sync(self.log(), index, handle) }
     }
 
     pub(super) fn image(

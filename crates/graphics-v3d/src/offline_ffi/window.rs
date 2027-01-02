@@ -38,12 +38,12 @@ pub unsafe fn submissions(backend: *const c_void) -> u32 {
     unsafe { (*backend.cast::<Offline>()).cl_count }
 }
 
-pub fn shader_cache() -> (u32, u32, u32) {
+fn snapshot() -> Counters {
     let mut counters = MaybeUninit::<Counters>::uninit();
     // SAFETY: The frame lock protects a complete snapshot into fresh storage.
     unsafe {
         device_ffi::take_counters(counters.as_mut_ptr());
-        counters.assume_init().shader_cache()
+        counters.assume_init()
     }
 }
 
@@ -116,4 +116,99 @@ pub unsafe fn scanout(device: *mut c_void, backend: *const c_void, index: u32) -
         first_load: stats.load_addr[0],
         targets: [stats.store_addr[0], stats.store_addr[1]],
     })
+}
+
+pub fn shader_cache() -> (u32, u32, u32) {
+    snapshot().shader_cache()
+}
+
+pub fn reset_metrics() {
+    // SAFETY: Null discards the previous frame under the counter lock.
+    unsafe { device_ffi::take_counters(core::ptr::null_mut()) };
+}
+
+pub struct Metrics {
+    pub jobs: u32,
+    pub sync_bytes: u64,
+    pub transfers: u32,
+    pub transfer_ns: u64,
+}
+
+pub fn metrics() -> Metrics {
+    let (jobs, sync_bytes, transfers, transfer_ns) = snapshot().window_metrics();
+    Metrics {
+        jobs,
+        sync_bytes,
+        transfers,
+        transfer_ns,
+    }
+}
+
+/// # Safety
+/// Supply an initialized, mapped allocation and respect its live range,
+/// GPU ownership and CPU aliasing rules when accessing the returned address.
+pub unsafe fn mapping(buffer: *mut c_void) -> *mut c_void {
+    // SAFETY: The driver initializes the stable mapping before publication.
+    unsafe { (*buffer.cast::<crate::abi::Buffer>()).map }
+}
+
+pub struct Upload {
+    pub name: [u8; 32],
+    pub size: u32,
+    pub bytes: u32,
+}
+
+impl Upload {
+    pub fn label(&self) -> &[u8] {
+        self.name.split(|&b| b == 0).next().unwrap_or_default()
+    }
+}
+
+/// # Safety
+/// Lend the idle offline log immediately following the workload's flush.
+/// All listed buffers must be live and the large upload pool CPU-readable.
+pub unsafe fn uploads(
+    backend: *const c_void,
+) -> Option<(std::vec::Vec<Upload>, std::vec::Vec<u32>)> {
+    use std::vec::Vec;
+    // SAFETY: The process owns the published records and allocation prefix.
+    let log = unsafe { &*backend.cast::<Offline>() };
+    let job = log.cl.get(log.cl_count.checked_sub(1)? as usize)?.as_ptr();
+    let buffers = &log.buffers.bos[..log.buffers.bo_count as usize];
+    // SAFETY: The count and used handle and upload-byte prefixes have been
+    // submitted. Do not read any padding or the remaining slots.
+    let count = unsafe { (*job).bo_handle_count as usize };
+    if count > crate::abi::MAX_JOB_BOS {
+        return None;
+    }
+    let mut named = Vec::new();
+    for slot in 0..count {
+        // SAFETY: Both parallel arrays contain this submitted slot.
+        let (handle, bytes) = unsafe { ((*job).bo_handles[slot], (*job).bo_upload_bytes[slot]) };
+        for &ptr in buffers {
+            // SAFETY: The idle allocation table holds live pointers or null.
+            if let Some(bo) = unsafe { ptr.as_ref() }
+                && bo.handle == handle
+            {
+                named.push(Upload {
+                    name: bo.name,
+                    size: bo.size,
+                    bytes,
+                });
+            }
+        }
+    }
+    let mut first_words = Vec::new();
+    for &ptr in buffers {
+        // SAFETY: The large texture staging pages are mapped and each was
+        // filled with at least one pixel before the frame was flushed.
+        unsafe {
+            if let Some(bo) = ptr.as_ref()
+                && bo.name.starts_with(b"mfws_upload_lg\0")
+            {
+                first_words.push(bo.map.cast::<u32>().read());
+            }
+        }
+    }
+    Some((named, first_words))
 }

@@ -39,7 +39,7 @@ impl Gpu {
 
     fn decode(&self, at: u32) -> Option<v3d::window::Scanout> {
         // SAFETY: The comparison just flushed and still owns all mapped BOs.
-        unsafe { v3d::window::scanout(self.device, self.backend, at) }
+        unsafe { v3d::window::scanout(self.device, self.log(), at) }
     }
 
     pub(super) fn scanout_copy(&self) -> bool {

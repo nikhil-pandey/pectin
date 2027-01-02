@@ -2,6 +2,7 @@
 //! driver's allocation calls and the compositor, just like the hardware client.
 mod offline;
 mod scanout;
+mod uploads;
 
 use crate::{entry_ffi, v3d};
 use core::ffi::c_void;
@@ -19,14 +20,12 @@ unsafe extern "C" {
     fn pectin_window_failures() -> i32;
     fn pectin_window_blur_bench(conn: u32) -> i32;
     fn pectin_window_coverage_test(conn: u32, hw: i32) -> i32;
-    fn pectin_window_short_draws(conn: u32, hw: i32) -> i32;
     fn pectin_window_gradient_program(conn: u32, hw: i32) -> i32;
     fn pectin_window_hdr_window(conn: u32, hw: i32) -> i32;
     fn pectin_window_ten_bit_image(conn: u32, hw: i32) -> i32;
     fn pectin_window_hdr10_display(conn: u32, hw: i32) -> i32;
     fn pectin_window_tinted_display(conn: u32, hw: i32) -> i32;
     fn pectin_window_draws(hw: bool, conn: u32, off: *mut c_void, complete: *mut bool) -> i32;
-    fn pectin_window_large_uploads(conn: u32, off: *const c_void) -> i32;
 }
 
 fn hdr(conn: u32, hw: i32) -> bool {
@@ -50,7 +49,7 @@ fn hardware(option: Option<&[u8]>) -> i32 {
         match option {
             Some(b"--blur") => pectin_window_blur_bench(conn),
             Some(b"--coverage") => pectin_window_coverage_test(conn, 1),
-            Some(b"--short") => pectin_window_short_draws(conn, 1),
+            Some(b"--short") => offline::Gpu::hardware(pectin_window_device(), conn).short_draws(),
             Some(b"--gradient") => pectin_window_gradient_program(conn, 1),
             Some(b"--hdr") => hdr(conn, 1).into(),
             _ => pectin_window_draws(true, conn, ptr::null_mut(), &mut false),
@@ -115,7 +114,7 @@ fn offline(replay: Option<Replay>, directory: Option<CString>) -> i32 {
             return 1;
         }
         failed |= replay.is_some_and(|mode| !mode.passed());
-        if pectin_window_short_draws(0, 0) != 0 || pectin_window_large_uploads(0, backend) != 0 {
+        if gpu.short_draws() != 0 || gpu.large_uploads() != 0 {
             return 1;
         }
         failed |= pectin_window_failures() != 0;

@@ -169,6 +169,16 @@ const _: () = {
 
 impl Counters {
     #[cfg(native_window_test)]
+    pub(crate) fn window_metrics(&self) -> (u32, u64, u32, u64) {
+        (
+            self.jobs.0,
+            self.sync_bytes.0,
+            self.k_tfus.0,
+            self.k_tfu_ns.0,
+        )
+    }
+
+    #[cfg(native_window_test)]
     pub(crate) fn shader_cache(&self) -> (u32, u32, u32) {
         (self.builds.0, self.stored.0, self.disk_hits.0)
     }
