@@ -221,7 +221,7 @@ pub unsafe extern "C" fn pectin_mailbox_property(
 pub unsafe extern "C" fn pectin_mailbox_edid(
     sender: Sender<'_>,
     block: u32,
-    output: Option<&mut MaybeUninit<[u8; 128]>>,
+    output: Option<&mut [MaybeUninit<u8>; 128]>,
 ) -> bool {
     display::edid(block, output, |w| sender.send(w))
 }

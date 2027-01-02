@@ -77,7 +77,7 @@ pub fn checked(words: &[u32], tag: u32, capacity: u32, [id, requested]: [u32; 2]
 // A missing destination must not send a request.
 pub(crate) fn edid(
     block: u32,
-    output: Option<&mut MaybeUninit<[u8; 128]>>,
+    output: Option<&mut [MaybeUninit<u8>; 128]>,
     send: impl FnMut(&mut [u32]) -> bool,
 ) -> bool {
     let Some(output) = output else { return false };
@@ -86,11 +86,11 @@ pub(crate) fn edid(
     if !property::single(&mut words, 0x30020, 4, true, send) {
         return false;
     }
-    let mut bytes = [0; 128];
-    for (chunk, word) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(&words[7..39]) {
-        *chunk = word.to_le_bytes();
+    // A whole-block copy calls the freestanding memcpy, which uses x18.
+    // The destination has byte alignment. Publish one little-endian word at a time.
+    for (chunk, word) in output.as_chunks_mut::<4>().0.iter_mut().zip(&words[7..39]) {
+        *chunk = word.to_le_bytes().map(MaybeUninit::new);
     }
-    output.write(bytes);
     true
 }
 

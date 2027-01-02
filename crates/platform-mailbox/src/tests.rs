@@ -171,6 +171,7 @@ fn selection() {
 fn throttled(hot: bool, milli_c: u32) -> bool {
     let change = telemetry::transition(0, &AtomicBool::new(hot), |words| {
         assert_eq!((words.len(), words[2], words[5]), (8, 0x30006, 0));
+        words[1] = REPLY;
         words[4] = REPLY | 8;
         words[6] = milli_c;
         true
@@ -251,6 +252,7 @@ fn display_clocks() {
     for id in 0..32 {
         let result = clock::request(0x30002, id, 0, 0, |words| {
             assert_eq!((words.len(), words[2], words[5]), (8, 0x30002, id));
+            words[1] = REPLY;
             words[4] = 0;
             words[6] = 648_000_000;
             true
@@ -352,7 +354,7 @@ fn edid() {
         for length in 0..=140 {
             for fault in 0..9 {
                 let calls = core::cell::Cell::new(0);
-                let mut bytes = MaybeUninit::new([0xca; 128]);
+                let mut bytes = [MaybeUninit::new(0xca); 128];
                 let firmware = |w: &mut [u32]| {
                     calls.set(calls.get() + 1);
                     assert_eq!(w.len(), 40);
@@ -382,7 +384,7 @@ fn edid() {
                 assert_eq!(calls.get(), 1);
                 assert_eq!(ok, fault == 0 && length >= 136);
                 // SAFETY: edid either leaves the sentinel or writes a complete array.
-                let actual = unsafe { bytes.assume_init() };
+                let actual = bytes.map(|byte| unsafe { byte.assume_init() });
                 assert_eq!(actual, if ok { payload } else { [0xca; 128] });
             }
         }
