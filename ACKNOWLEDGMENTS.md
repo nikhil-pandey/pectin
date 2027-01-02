@@ -116,6 +116,11 @@ Thank you to the ravynOS community and the developers of the open-source project
 - The [Rust RGB9E5 packer](crates/graphics-v3d/src/job/rgb9e5.rs) translates Mesa 26.3.2
   `src/util/format_rgb9e5.h` by Marek Olšák (2011). It retains the MIT notice and uses Rust bit conversions
   for clamping and exponent selection. See the [Mesa runtime notices](third_party/licenses/mesa-runtime.txt).
+- The [packet workload](crates/graphics-v3d/src/device_test/packets.rs) calls the original Mesa 26.3.2 packers
+  through the [fixture declarations](tests/graphics/job_packets.h). The [test build](third_party/mesa/mesa.BUILD.bazel)
+  extracts the required definitions from `src/util/macros.h` (Intel, 2014), `src/util/u_math.h` (VMware, 2008)
+  and `src/util/bitpack_helpers.h` (Intel, 2016). It preserves the original notices, supplies inline declarations
+  and removes unused parameter annotations. These helpers are test-only.
 - [Rust draw encoding](crates/graphics-v3d/src/job/draw.rs), [shader records](crates/graphics-v3d/src/job/draw/records.rs),
   [binning](crates/graphics-v3d/src/job/draw/binning.rs) and [uniform streams](crates/graphics-v3d/src/job/uniform.rs)
   follow the native job encoder and Mesa 26.3.2 `v3dx_draw.c`, `v3dx_emit.c`, `v3dvx_cmd_buffer.c` and

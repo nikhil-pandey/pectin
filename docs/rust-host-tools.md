@@ -378,6 +378,10 @@ in the full 26B131 build.
 
 ### Runtime source key
 
+At `b9aeb5d9` the 58 roots, 462 excluded paths and 22 fixed inputs resolved. The Ethernet and HEVC
+assertion generators and mapped audio fixture are test inputs. The shared kernel records, compute dispatch,
+GPIO activity state and production packed Ethernet accesses remain runtime inputs.
+
 At `b836665d` all 458 exclusions under 58 roots and 22 fixed inputs resolved. The installer skips the
 GPU class, IOKit and HDMI cases. It tracks the production method table and service code. The Metal
 renderer tracks [program layout checks](../crates/graphics-v3d/native/program_layout.h) in place of

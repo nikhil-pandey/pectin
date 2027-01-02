@@ -30,6 +30,25 @@ The [current interfaces](rust-ffi.md#current-interfaces) track calls across the 
 Defer the [final Pi pass](rust-migration.md#final-pi-verification) until the code migration and host integration
 are complete. Keep hardware-dependent retirement open.
 
+## Mesa packets, AIR interfaces and HEVC layouts
+
+At `a7a38fee` the [packet header](../tests/graphics/job_packets.h) supplies 69 original packer addresses
+and six scalar helper addresses to the Rust fixture. The [test build](../third_party/mesa/mesa.BUILD.bazel)
+extracts the pinned helpers with their notices. All three device profiles built. Clang and the Rust
+workload linked on Linux and both Darwin partial links resolved the project symbols.
+
+The [AIR interface](../crates/graphics-air/src/nir/interface.rs) replaces the entry adapter.
+[Graph access](../crates/graphics-air/src/llvm/graph.rs) checks table allocation before entering Mesa
+or writing a block. It preserves termination for required allocations and skips absent phi predecessors.
+The [LLVM pass](../graphics/compiler/air2nir_passes.cpp) checks the C discriminants. Creation and dispatch
+use the direct Rust compiler interfaces. Both Darwin architectures linked with external dynamic lookup.
+
+The [HEVC layout generator](../crates/hevc-videotoolbox/test_support/layout.rs) retains the target
+pthread initializer for comparison with the resolver. Linux data and relocations matched the earlier objects.
+The local Darwin sysroot lacked IOKit and VideoToolbox framework headers. With the repository's framework
+declarations and Darwin pthread headers, both replacement objects were byte-identical to their predecessors
+for ARM64 and Intel. Verification with the frameworks in a complete Apple SDK remains open.
+
 ## Builders and compiler state
 
 At `d9791e32` dropping `rings.h`, `validation.h`, `geometry.h` and `stage.h` preserved identical compositor
@@ -658,7 +677,7 @@ a pass split can replace it in place.
 
 At `99eef0a`, [Rust](../crates/graphics-air/src/llvm/translate.rs) took both public entries and the
 [shader lifetime](../crates/graphics-air/src/llvm/ir/entry.rs). Mesa graph and arena access stay in the
-[entry adapter](../crates/graphics-air/native/air_entry_abi.c). The original `air2nir.c` is dormant.
+[entry adapter](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/crates/graphics-air/native/air_entry_abi.c). The original `air2nir.c` is dormant.
 At `62f2b36`, both entries began using the same private Rust function. At `90ad1bd`, the adapter began
 checking nonempty allocations before [lending them to Rust](issues/fixed/107-air-entry-allocation.md).
 

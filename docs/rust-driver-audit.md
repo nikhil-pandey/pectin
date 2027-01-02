@@ -46,6 +46,27 @@ all four allocation calls, conditional mapping of the complete set and parked qu
 and barriers. Reclaim must end its tail borrow before the driver can restart an attached interface.
 [Recovery](../crates/driver-ethernet/src/ring.rs) checks the pending kick again after that wakeup.
 
+## ACT, Ethernet and mapped HDMI samples
+
+The [worker](../crates/driver-power/src/led_ffi.rs) keeps the 500 ms timer and samples `vm.loadavg` once
+per heartbeat period. Its 24-byte LP64 record has the signed scale at offset 16. A failed or short sample
+still sets the scale to zero. The boot owner publishes the two levels after setting up the lock and mapping.
+[SD transfers](../crates/driver-sdhci/src/ffi/retry.rs) acquire the shared byte directly. Both driver
+builds retained STLRB and LDARB. The [mapping adapter](../drivers/storage/sdhci/sdhci_bcm2712.cpp)
+keeps the ACT window distinct from the SD rails while sharing their lock. The four direct XNU imports
+were present in the previous ACT object. The native startup and disk fixtures still link.
+
+The [Ethernet cases](../crates/driver-ethernet/src/ffi/ioctl/tests.rs) retain the unaligned record,
+five command layouts, capacities −1 through 6, copyout fault precedence, MTUs −1 through 1,501 and all
+16 flag combinations. Both Darwin SDK architectures accepted the generated assertions. Only the native
+adapter sees the live interface. The media list stays in Rust until the XNU copyout call.
+
+The [HDMI cases](../crates/driver-audio/src/link/tests.rs) include 1,344 cleanup rows, 504 changed words,
+112 replacements and 280 timeout and retry rows. The [mapped probe](../crates/driver-audio/src/ffi/mapped.rs)
+uses the same volatile writer as playback for 84 stereo and 108 surround samples. The frame loops
+preserve PCM, gain and ring store order and the completion barrier even for an empty range.
+The static generation word replaced a callback. Both driver modes kept 40 acquire-load sites.
+
 ## GPU classes, mapping and HDMI transport
 
 The [method table](../crates/kernel-iokit/src/table.rs) preserves both Itanium prefix words. The kernel
@@ -534,7 +555,7 @@ The table already counts these functions.
   under the native lock, drains late replies and handles firmware errors. Display selection borrows
   the existing lock for the whole transaction. The native boundary owns MMIO, DMA, waits and barriers.
 - **ACT LED.** At `572f1ee`, [startup and blinking](../crates/driver-power/src/led.rs) moved to Rust.
-  The [SD callback](../drivers/power/act_led.cpp) uses two precomputed GPIO levels. The native driver
+  The [SD callback](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp) uses two precomputed GPIO levels. The native driver
   retains the release and acquire operations, thread creation, load sampling, sleep and register access.
 - **Power button.** At `0d3b850`, the [driver](../drivers/power/pwrbtn_bcm2712.cpp) began calling
   [one poll operation](../crates/driver-power/src/button.rs) for arming, debounce, counters and HID
@@ -544,7 +565,7 @@ The table already counts these functions.
   three page ranges directly with [kernel-io-pages](../crates/kernel-io-pages/README.md). The live
   [native adapter](https://github.com/nikhil-pandey/pectin/blob/800585803f207126a06aea142f9aa0c46bccb38a/platform/bcm2712/rp1_msi.cpp) still maps the host first and stops at the first
   failed bank. Check interrupt routing and repeated setup on the reference board.
-- **Existing Rust callers.** [`heartbeat_timing`](../drivers/power/act_led.cpp),
+- **Existing Rust callers.** [`heartbeat_timing`](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp),
   [`acknowledged`](../drivers/power/cpu_report.cpp),
   [`poll_tick`](../drivers/power/pwrbtn_bcm2712.cpp), [`uc_externalMethod`](../drivers/sensors/smc_pi5.cpp),
   and [`read` and `write`](../drivers/nvram/nvram_controller.cpp)
@@ -799,7 +820,7 @@ The table already counts these functions.
   [linear copy](issues/open/122-ethernet-copy.md) before treating the fallback as verified.
   The [Rust workload](../crates/driver-ethernet/src/tests.rs) covers link changes and queue setup.
   The [descriptor fixture](https://github.com/nikhil-pandey/pectin/blob/b555f4872326705ee79564a9cc9418d7e51db4bb/tests/drivers/ethernet_descriptors_test.cpp) retains stores, fences and packet release.
-  Also run the [interface workload](../tests/drivers/ethernet_interface_test.cpp), then check a cable
+  Also run the [interface workload](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/tests/drivers/ethernet_interface_test.cpp), then check a cable
   disconnect and reconnect in the final Pi pass.
 - **Bluetooth firmware handoff.** At `c19d85db` [Rust](../crates/driver-bluetooth/src/hcd.rs) computes
   the page range and checks the mapped bytes with the shared firmware reader. Only the expected address,

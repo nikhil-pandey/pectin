@@ -3,7 +3,7 @@
 [Progress](#whats-migrated) · [Next work](#next-work) · [End state](#recommended-end-state) ·
 [Roadmap](#migration-roadmap) · [System checklist](#system-checklist) · [C map](#migration-order-and-file-map) ·
 [Driver and Metal map](#driver-and-metal-source-map) · [Phase 22](rust-retirement.md) ·
-[FFI inventory](rust-ffi.md) · [Latest evidence](#gpu-services-and-compiler-ownership)
+[FFI inventory](rust-ffi.md) · [Latest evidence](#activity-led-ethernet-and-sdk-checks)
 
 ## Non-negotiable rules
 
@@ -49,7 +49,7 @@ and fresh runtime receipts.
 **C and C++ still ship.** The maps track specific operations in mixed files. Phases 1–21 describe the porting order.
 **Phase 22 runs continuously** as consumers move. Neither the file count nor the phase count measures engineering effort.
 
-**January 2, 2027 · [through `b836665d`](#gpu-services-and-compiler-ownership) · macOS 27.2.1 (26B131) target**
+**January 2, 2027 · [through `b9aeb5d9`](#activity-led-ethernet-and-sdk-checks) · macOS 27.2.1 (26B131) target**
 
 | Measure | Current evidence |
 | --- | --- |
@@ -58,10 +58,10 @@ and fresh runtime receipts.
 | Final retirement | [2/38 retired](#host-comparisons-and-retired-dependencies). The host translator and V3D simulator need no Pi. The other 36 await the final hardware pass. |
 | Native adapter moves | 9/9 relocated. Six remain. Rust owns the removed EL1, AIR primitive and V3D job adapters. |
 | C++ and Objective-C | [Driver and Metal policies](#driver-and-metal-source-map) ship through Phase 20. Further portable work remains in mixed files. No reference Pi sign-off or retirement recorded for these groups. |
-| Rust workspace | 55 packages and 1,229 Rust files, including tests |
-| Local builds | At `be58736a` [Linux ARM64](#gpu-services-and-compiler-ownership) built 354 targets per profile, 319 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `f23cd53f`. |
+| Rust workspace | 55 packages and 1,237 Rust files, including tests |
+| Local builds | At `1eafeb7a` [Linux ARM64](#activity-led-ethernet-and-sdk-checks) built 359 targets per profile, 324 with nightly Rust ASan and 39 freestanding. Both synthetic drivers linked at `b9aeb5d9`. |
 | Tests | Last executed [Linux ARM64 suite](#sd-requests-blur-and-texture-transfers) at `d62631b` covered 269 targets. The [previous Mac run](#integrated-checks-and-open-gates) covered 281 targets per profile. |
-| Driver interfaces | At `f23cd53f` both sets shared [529 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline and HDMI IRQ acknowledgement. Both synthetic links selected 486 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
+| Driver interfaces | At `b9aeb5d9` both sets shared [527 names](rust-ffi.md#current-interfaces). The kernel adds the ARM64 log trampoline and HDMI IRQ acknowledgement. Both synthetic links selected 484 names plus two registration wrappers. Native Wi-Fi still needs the kernelcache. |
 | Hardware | 0/36 verified on the reference Pi. Earlier login and SSH ran on a 4 GB Pi 5. The [8 GB Pi 5 workloads](../tests/pi/README.md#reference-board-verification-matrix) follow all code migration and host checks. |
 
 For the original C map, integration is **100%**, exclusion from source builds is **100%** and final retirement
@@ -153,6 +153,13 @@ fragments had left the tree. The C and C++ columns include native adapters. The 
 | `b836665d` · outside `tests/` | 13 | 55 | 330 | 1 | 1,229 |
 | `b836665d` · under `tests/` | 3 | 15 | 28 | 71 | 0 |
 | `b836665d` · all paths | 16 | 70 | 358 | 72 | 1,229 |
+| `b9aeb5d9` · outside `tests/` | 12 | 54 | 328 | 1 | 1,237 |
+| `b9aeb5d9` · under `tests/` | 0 | 14 | 28 | 71 | 0 |
+| `b9aeb5d9` · all paths | 12 | 68 | 356 | 72 | 1,237 |
+
+Through `b9aeb5d9` the tree lost 235 C and C++ files and 240 headers and fragments relative to `8b9bac3b`.
+These five extensions fell by 121,628 lines. All 14 remaining C and C++ files under `tests/` are C++.
+The counts exclude generated SDK assertions and external Mesa inputs.
 
 Through `b836665d` the tree lost 229 C and C++ files and 238 headers and fragments relative to `8b9bac3b`.
 These five extensions fell by 120,526 lines. Of the 86 remaining C and C++ files, 18 are under `tests/`.
@@ -285,6 +292,9 @@ linker scripts, LLVM inputs and native configuration in the formats their consum
 - [x] Replace HDMI generation checks, packet transactions and DMA sequencing with Rust.
 - [x] Move IOKit table and MMIO cases, GPU service creation and the HDMI event and ring sweeps to Rust.
 - [x] Move Metal and AIR builders, V3D RGB9E5 packing, compiler startup and variant teardown to Rust.
+- [x] Retire all tracked C test sources while preserving Mesa packet and HEVC SDK comparisons.
+- [x] Move Ethernet packed records, HDMI clipping, ACT LED startup and SD activity to Rust.
+- [x] Port AIR graph and interface operations plus compute creation and dispatch.
 - [ ] Port the remaining native graphics and driver fixtures. Keep independent expected values, failure
       injection and the live platform interfaces while moving the callers.
 
@@ -548,7 +558,7 @@ checks on Linux ARM64 and [Apple silicon](#apple-silicon-host-verification). Eac
 mixed implementations that still call LLVM, Mesa or shared C headers.
 
 **Host deprecation** counts original files with no production consumers. The [graphics build](../graphics/build.sh)
-selects [AIR](../crates/graphics-air/native/air_entry_abi.c), [compiler](../crates/graphics-compiler/native/compiler_abi.c)
+selects [AIR](../crates/graphics-air/native/air_math_abi.c), [compiler](../crates/graphics-compiler/native/compiler_abi.c)
 and [compositor](../crates/graphics-compositor/native/compositor_abi.c) adapters. All 38 originals are gone. The
 [installer](../crates/tools-installer/src/source_key.rs) excludes comparison-only sources under its runtime
 roots. The [dependency ledger](rust-retirement.md#dependency-changes) records their replacements.
@@ -752,7 +762,8 @@ flowchart TD
     DriverInterfaces --> WindowWorkload["22 · Window workload and decoder<br/>Sampler, shadow and render checks"]
     WindowWorkload --> StorageMedia["22 · NVMe and SD reports, HDMI DMA<br/>Compiler captures and compositor callbacks"]
     StorageMedia --> ServiceCases["22 · GPU classes, IOKit MMIO and HDMI IRQ<br/>Metal, AIR and compiler ownership"]
-    ServiceCases --> Coverage["Remaining workloads and FFI review"]
+    ServiceCases --> ActivityCases["22 · ACT and SD activity, Ethernet and HDMI<br/>HEVC layouts, Mesa packets and compute"]
+    ActivityCases --> Coverage["Remaining workloads and FFI review"]
     Cleanup --> SourceKey["21–22 · Runtime source key<br/>Exclude comparisons and isolated tests"]
     SourceKey --> Host
     Coverage --> Code
@@ -1580,6 +1591,7 @@ flowchart TD
     AIR --> PassCases[Block compression, unroll and compiler pool]
     Device --> WindowVectors[Window vectors, layers and video]
     Device --> ReportCases[QPU reports and packet checks]
+    Device --> SDKCases[Darwin interface and HEVC layout checks]
     Device --> ServiceFixture[GPU service and IOKit class cases]
     Device --> QuartzChecks[QuartzCore and WindowServer captures]
     Device --> CompilerCases[Dispatch, render, mip and pass checks]
@@ -1702,7 +1714,7 @@ flowchart TD
     class FinalPi,PacePi,GpuPi pending
     classDef comparison fill:#8250df,color:#fff
     class PaceParity,EncoderCases,A76Test,SliceTest,PreparedTest,ContextsTest,OfflineTest,ProviderTest comparison
-    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture comparison
+    class DriverCases,DirectCases,ScalarTest,PhiFixture,IdentityVectors,DeviceCases,ReflectionCases,DrawRecords,ArithmeticCases,RenderCases,PassCases,SceneChecks,ModuleCases,CacheChecks,CallChecks,JobChecks,SurveyChecks,SharedCases,TextureCases,WindowCases,VariantChecks,CompilerCases,PictureCases,WindowVectors,ReportCases,QuartzChecks,ServiceFixture,SDKCases comparison
     classDef moved fill:#1f6feb,color:#fff
     class El1Native comparison
     class AirNative,CompilerAbi,V3dNative,StreamNative,ProviderNative,FanAbi,RtcAbi,PowerAbi,ButtonAbi,IdentityAbi moved
@@ -1792,7 +1804,7 @@ Document any boundary change before implementing it.
 | 6 | `graphics/compiler/air_math.c` · removed `3f0d780c` | `graphics-air/src/math.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_reflect.c` · removed `2fb17044` | `graphics-air/src/reflect.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/air_stitch.c` · removed `e74cdd40` | `graphics-air/src/stitch.rs` | ✓ | ✓ | ✓ | — | — |
-| 6 | `graphics/compiler/air2nir.c` · removed `3ed2fff8` | `graphics-air/src/air2nir.rs`, `graphics-air/native/air_entry_abi.c`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
+| 6 | `graphics/compiler/air2nir.c` · removed `3ed2fff8` | `graphics-air/src/air2nir.rs`, `graphics-air/src/llvm/graph.rs`, `air2nir/interface.rs`, `air2nir/interface/bindings.rs`, `nir/interface.rs`, `air2nir/flow.rs`, `air2nir/compute.rs`, `air2nir/call.rs`, `air2nir/constants.rs`, `air2nir/values.rs`, `air2nir/emit.rs`, `air2nir/emit/aggregate.rs`, `air2nir/emit/memory.rs`, `air2nir/emit/calls.rs`, `llvm/ir/entry.rs`, `nir/calls.rs`, `nir/values.rs`, `nir/memory_call.rs`, `llvm/ir/interface.rs`, `air2nir/pointer.rs`, `llvm/ir/flow.rs`, `llvm/ir/specialize.rs`, `llvm/translate.rs`, `llvm/translate/link.rs`, `nir/pointer.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs_zstd_stubs.c` · removed `3ed2fff8` | `graphics-air/src/zstd_stubs.rs` | ✓ | ✓ | ✓ | — | — |
 | 6 | `graphics/compiler/mfcs.c` · removed `e221780c` | `graphics-compiler/src/compiler.rs`, `native/compiler_abi.c`, `compiler/dispatch.rs`, `compiler_ffi.rs`, `compiler_ffi/creation.rs`, [pipeline queries](../crates/graphics-compiler/src/compiler_ffi/metadata.rs), `compiler_ffi/cache.rs`, `compiler_ffi/bindings.rs`, `coarsen_ffi/analysis.rs`, `coarsen_ffi/passes.rs`, `coarsen_ffi/instructions.rs`, `texture/tmu.rs`, `sampling_nir/lower.rs`, `nir_ffi.rs`, `tmu_ffi.rs`, `render/templates.rs`, `texture_ffi.rs`, `pass.rs`, `pass/window.rs`, `pass_ffi/window.rs`, `pass_ffi/start.rs`, `pass_ffi/wrappers.rs`, `pass_ffi/bounds.rs`, `pass_ffi/counters.rs`, `pass_ffi/draw.rs`, `pass_ffi/draw/state.rs`, `pass_ffi/finish.rs`, `pass_ffi/pending.rs`, `pass/targets.rs`, `shadow.rs`, `shadow/cache.rs`, `shadow_ffi/acquisition.rs`, `shadow_ffi/binding.rs`, `shadow_ffi/storage.rs`, `shadow_ffi/transfer.rs`, `render_ffi/lifetime.rs`, `render_ffi/translation.rs`, `render_ffi/variants.rs`, `render_ffi/variants/fragment.rs`, `render_ffi/variants/instructions.rs`, `render_ffi/variants/attributes.rs`, `render_ffi/variants/lender.rs`, `resources/retirement.rs` and sibling modules | ✓ | ✓ | ✓ | — | — |
 | 7 | `graphics/compositor/stream.c` · removed `88080788` | `graphics-compositor/src/stream.rs`, `stream_ffi/startup.rs`, [priority](../crates/graphics-compositor/src/stream_ffi/startup/priority.rs), `stream_ffi/tint.rs` and [held commits](../crates/graphics-compositor/src/stream_ffi/replay.rs) | ✓ | ✓ | ✓ | — | — |
@@ -3083,7 +3095,7 @@ kernelcaches. The only differences in the packed images were the 256 bytes of `/
 **Final Pi check.** On the 8 GB Pi 5, compare reported clock levels and time in each state during idle,
 sustained load and cooldown. Check [power readings](cooling.md#power-readings) against the firmware response.
 Verify a short press produces one down and one up event with the correct hold duration.
-The [activity LED](../drivers/power/act_led.cpp) and remaining sensor integration still use native code.
+Verify the [ACT indicator](../crates/driver-power/src/led_ffi.rs) and the remaining sensor integration.
 
 ### Phase 12 board identity
 
@@ -3317,7 +3329,7 @@ The [later bridge port](#native-boundaries-and-comparison-evidence) covers all c
 | [PCI address decoding and BAR routing](../drivers/usb/apple_usb_bridge.hpp) | [`driver-usb/src/bridge.rs`](../crates/driver-usb/src/bridge.rs) | ✓ | ✓ | ✓ | — | — |
 | [GEM maintenance command, negotiated mode and configuration](../drivers/ethernet/gem.hpp) | [`driver-ethernet/src/gem.rs`](../crates/driver-ethernet/src/gem.rs) | ✓ | ✓ | ✓ | — | — |
 | [Receive checksum status](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/drivers/ethernet/packets.hpp) | [`driver-ethernet/src/interface.rs`](../crates/driver-ethernet/src/interface.rs) | ✓ | ✓ | ✓ | — | — |
-| [Ethernet ioctl decoding, flags, MTU and media policy](../drivers/ethernet/interface.hpp) | [`driver-ethernet/src/interface.rs`](../crates/driver-ethernet/src/interface.rs) | ✓ | ✓ | ✓ | — | — |
+| [Ethernet ioctl decoding, flags, MTU and media policy](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/ethernet/interface.hpp) | [`driver-ethernet/src/interface.rs`](../crates/driver-ethernet/src/interface.rs) | ✓ | ✓ | ✓ | — | — |
 | [H4 data, commands, chip reports and receive framing](https://github.com/nikhil-pandey/pectin/blob/dd6f8218efd7a96cad252b75552366fa120bdfb4/drivers/bluetooth/h4.hpp) | [`driver-bluetooth/src/h4.rs`](../crates/driver-bluetooth/src/h4.rs) | ✓ | ✓ | ✓ | — | — |
 
 **C++ baseline.** All six executables in the [USB](../tests/drivers/run_usb_tests.sh),
@@ -3344,7 +3356,7 @@ The [native adapter](../crates/driver-ethernet/native/ethernet_policy.hpp) keeps
 Returning the five advertised media entries by value pulled in a compiler-provided `memcpy` that used the
 reserved register `w18`. The [Rust interface](../crates/driver-ethernet/src/ffi.rs) now exports the same
 list as a read-only static array.
-The [interface workload](../tests/drivers/ethernet_interface_test.cpp) checks Darwin requests, MTU bounds,
+The [interface workload](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/tests/drivers/ethernet_interface_test.cpp) checks Darwin requests, MTU bounds,
 media list sizes and copy errors. A short list still reports the full count. A copy error takes precedence
 over `E2BIG`.
 
@@ -3436,7 +3448,7 @@ See [host and production evidence](#driver-and-metal-verification) for the limit
 | 20 | [Blit encoding and resolve formats](../graphics/metal/device.m) | [Copy and fill plans](../crates/graphics-metal/src/transfer.rs) and [image formats](../crates/graphics-layout/src/image.rs) | ✓ | Build | Cross-link | — | — |
 | 20 | [Metal selectors and attachment bindings](../graphics/metal/device.m) | [Capabilities](../crates/graphics-metal/src/capabilities.rs), [pipelines](../crates/graphics-metal/src/pipeline.rs) and [shader planes](../crates/graphics-layout/src/binding.rs) | ✓ | Build | Cross-link | — | — |
 | 11 | [SMC](../drivers/sensors/smc_pi5.cpp), the retained `smc_keys.hpp` comparison and [cooling map](../platform/bcm2712/cooling.hpp) | [driver-sensors](../crates/driver-sensors/src/) · `smc.rs`, `smc_ffi.rs`, `cooling.rs` | ✓ | ✓ | ✓ | — | — |
-| 11 | [Activity LED](../drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · discovery, GPIO levels, startup, timer and heartbeat | ✓ | ✓ | ✓ | — | — |
+| 11 | [Activity LED](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp) and `led_tree.hpp` | [driver-power](../crates/driver-power/src/led.rs) · discovery, GPIO levels, startup, timer and heartbeat | ✓ | ✓ | ✓ | — | — |
 | 11 | [CPU governor worker](../platform/bcm2712/vc_mailbox.cpp) | [Reporting](../crates/driver-power/src/dvfs/reporting.rs) · deadlines, delays, sample summaries and reset | ✓ | ✓ | ✓ | — | — |
 | 12 | [Firmware properties](https://github.com/nikhil-pandey/pectin/blob/4d9223880d8e13c8bc7c78044645cd78fd0f3d9c/platform/bcm2712/firmware_tree.hpp) · cell, text, phandle and status checks | [Shared FDT reader](../crates/platform-firmware/src/fdt.rs) · RP1, power, sensors, HEVC and Wi-Fi | ✓ | ✓ | ✓ | — | — |
 | 12 | [PCIe](../platform/bcm2712/pcie.hpp), `rp1_endpoint.hpp`, `rp1_msi.hpp`, `rp1_msi.cpp`, `rp1_interrupts.hpp`, `rp1_targets.hpp` and `header_config.hpp` | [platform-pcie](../crates/platform-pcie/src/lib.rs) and [platform-rp1](../crates/platform-rp1/src/) · `endpoint.rs`, `msi.rs`, `firmware.rs` and [header discovery](../crates/platform-rp1/src/firmware/header.rs) | ✓ | ✓ | ✓ | — | — |
@@ -5432,7 +5444,7 @@ locally. No hardware sign-off or signed bundle is implied by a production source
 | --- | --- | --- |
 | `0af9b88`, `239ca26`, `d0e4610`, `8c618a4` | [Pipeline translation](../crates/graphics-compiler/src/render_ffi/translation.rs), specialization, point size and stencil outputs | Mesa objects, cache payload and synchronization. Compare immediate and deferred errors after [P106](issues/fixed/106-translation-borrow.md). |
 | `2b9845a`, `ce4d164`, `7362b7c` | [Polled requests](../crates/driver-nvme/src/polled.rs), host memory, shutdown and admin commands | The driver owns locks, DMA and MMIO. Recheck [P073](issues/open/073-nvme-polled-completions.md) and [P104](issues/open/104-nvme-timeout-mapping.md). |
-| `99eef0a`, `62f2b36`, `90ad1bd` | [AIR public entries](../crates/graphics-air/src/llvm/translate.rs), first diagnostic, output record, shader and layout lifetimes | The [Mesa adapter](../crates/graphics-air/native/air_entry_abi.c) retains builders and arena access. Compare serialized NIR and error order. |
+| `99eef0a`, `62f2b36`, `90ad1bd` | [AIR public entries](../crates/graphics-air/src/llvm/translate.rs), first diagnostic, output record, shader and layout lifetimes | The [Mesa adapter](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/crates/graphics-air/native/air_entry_abi.c) retains builders and arena access. Compare serialized NIR and error order. |
 | `b2f5a42`, `e2368fe` | [Compositor entry points](../crates/graphics-compositor/src/entry_ffi.rs), initialized picture fields and statistics text | The [native adapter](../crates/graphics-compositor/native/compositor_abi.c) supplies storage, locks, caller addresses and opaque byte reads. Compare shared jobs, failures and scanout. |
 
 Bazel built the default, release and native sanitizer configurations with lint through `d0e4610`, 370 targets
@@ -6689,7 +6701,7 @@ No workloads ran. The private 26B131 kernelcache, macOS integration and final Pi
 | `drivers/gpu/service_class.hpp` and `tests/drivers/gpu_service_test.cpp` at `25bb6a18` | [Service lifecycle](../crates/driver-gpu/src/service.rs), [construction](../crates/driver-gpu/src/ffi/service.rs) and [failure cases](../crates/driver-gpu/src/ffi/service/tests.rs) replaced both at `b844ee0a`. The [linker check](../kernel/interfaces/build.py) verifies the nine transferred imports at `f23cd53f`. |
 | `drivers/audio/hdmi_audio_bcm2712.cpp` and `tests/drivers/hdmi_audio_slot_test.cpp` | [Shared startup](../crates/driver-audio/src/link/session.rs), [events](../crates/driver-audio/src/link/tests/events.rs), [DMA](../crates/driver-audio/src/link/dma.rs) and [rings](../crates/driver-audio/src/link/tests/ring.rs) through `b836665d`. The lock and hardware callbacks still have native callers. |
 | `crates/graphics-metal/native/nir.c` and `crates/graphics-air/native/air_nir_abi.c` | [Fixed programs](../crates/graphics-metal/src/nir.rs) at `f91ef24f` and [primitives](../crates/graphics-air/src/nir/primitives.rs) at `47f6b16a` replaced both translation units. [Graph storage](../crates/graphics-air/src/llvm/graph.rs) followed at `9b3f20af`. |
-| `crates/graphics-v3d/native/mfv3d_job_abi.c` | [RGB9E5 packing](../crates/graphics-v3d/src/job/rgb9e5.rs) removed the last job wrapper at `25bb6a18`. [Packet checks](../tests/graphics/job_packets.c) independently use Mesa. |
+| `crates/graphics-v3d/native/mfv3d_job_abi.c` | [RGB9E5 packing](../crates/graphics-v3d/src/job/rgb9e5.rs) removed the last job wrapper at `25bb6a18`. [Packet checks](../tests/graphics/job_packets.h) independently use Mesa. |
 | `graphics/compiler/mfcs_dispatch.h` and `crates/graphics-compiler/native/compiler_abi.c` | [Startup and cache placement](../crates/graphics-compiler/src/compiler_ffi/startup.rs) at `cc4a1e04` and [variant lifetime](../crates/graphics-compiler/src/compiler_ffi/cache.rs) at `be58736a`. |
 
 Linux ARM64 built all 354 targets in each of default, sanitizer and release, 319 with nightly Rust
@@ -6699,6 +6711,25 @@ Compiler and Mesa checks used dynamic lookup for external dependencies on both D
 The [interface review](rust-ffi.md#current-interfaces) distinguishes native calls and callbacks.
 These are local build and static checks. Runtime comparisons, signed images, macOS integration and
 the final Pi checks remain open. The complete image still needs the private 26B131 kernelcache.
+
+### Activity LED, Ethernet and SDK checks
+
+| Native source or operation | Rust replacement and retained checks |
+| --- | --- |
+| `drivers/ethernet/interface.hpp` and `tests/drivers/ethernet_interface_test.cpp` at `18b1e532` | [Packed requests](../crates/driver-ethernet/src/ffi/ioctl.rs) and [existing cases](../crates/driver-ethernet/src/ffi/ioctl/tests.rs) replaced both at `b28ba54c`. The [SDK build](../crates/driver-ethernet/src/ffi/ioctl/sdk.rs) verifies the independent values. |
+| `tests/hevc/{kern,software}_layout.c` at `b28ba54c` | [Build checks](../crates/hevc-videotoolbox/test_support/layout.rs) derive the wire and timing expectations from [kernel records](../crates/hevc-videotoolbox/src/kern_ffi/records.rs) and [software timing](../crates/hevc-videotoolbox/src/software.rs). Both C fixtures left at `06b1c7f3`. |
+| `tests/graphics/job_packets.c` at `1eafeb7a` | [Packet cases](../crates/graphics-v3d/src/device_test/packets.rs) and [Mesa assertions and addresses](../tests/graphics/job_packets.h) removed the last C fixture at `a7a38fee`. Original Mesa packers supply the comparison. |
+| `crates/graphics-air/native/air_entry_abi.c` | [Block maps](../crates/graphics-air/src/llvm/graph.rs), [builder controls](../crates/graphics-air/src/nir/builder.rs) and [interface lowering](../crates/graphics-air/src/nir/interface.rs) replaced the entry adapter at `244e5981`. |
+| `graphics/compiler/mfcs_dispatch.h` | [Creation](../crates/graphics-compiler/src/compiler_ffi/creation.rs) at `1aef7cd6` and [dispatch](../crates/graphics-compiler/src/compiler_ffi/submission.rs) at `efb5b28f` use AIR and V3D directly. |
+| `drivers/audio/hdmi_audio_iokit.cpp` and `tests/drivers/hdmi_audio_slot_test.cpp` | [Clip and erase](../crates/driver-audio/src/ffi.rs), [mapped samples](../crates/driver-audio/src/ffi/mapped.rs) and [generation checks](../crates/driver-audio/src/ffi/link.rs) through `e2cc3ae1`. |
+| `drivers/power/act_led.{cpp,hpp}` at `efb5b28f` | [ACT startup and worker](../crates/driver-power/src/led_ffi.rs) and the [shared activity record](../crates/platform-bcm2712/src/aon.rs) removed both at `b9aeb5d9`. The SD adapter retains the board mappings and shared lock slot. |
+
+Linux ARM64 built 359 targets per profile, 324 under nightly Rust AddressSanitizer and 39 freestanding
+at `1eafeb7a`. The [six LLVM scans](rust-ffi.md#current-interfaces) covered all 55 packages. At `b9aeb5d9`
+both synthetic driver modes and six ARM64 Darwin driver fixtures linked. EL1 retained 388 bytes of headroom.
+EL2 occupied 8,721 bytes. TF-A built and the three synthetic Stage 1 links occupied 18,476, 19,492 and
+19,700 bytes. Local builds did not execute workloads. The full Apple SDK, private 26B131 kernelcache,
+signed bundles, callback execution and final board verification remain open.
 
 ### Remaining native work and hardware gates
 

@@ -54,7 +54,7 @@ re-enable a retired path as a production fallback.
 **2 of 38 original paths retired · 0 of the remaining 36 verified on the reference Pi.**
 Both retirements cover host-only operations. Keep the 8 GB Pi 5 check open for every other path.
 
-**January 2, 2027 · [through `b836665d`](rust-migration.md#gpu-services-and-compiler-ownership).**
+**January 2, 2027 · [through `b9aeb5d9`](rust-migration.md#activity-led-ethernet-and-sdk-checks).**
 All 38 original files have been removed. Use `8b9bac3b`
 for the last snapshot before removal began. Historical entries below describe the consumers at the time.
 The 36 hardware-dependent operations still await the final Pi pass.
@@ -69,6 +69,12 @@ The [driver audit](rust-driver-audit.md#driver-branches-after-8b9bac3b) records 
 The [native audit](rust-native-audit.md#source-removal-after-8b9bac3b) covers graphics and media. The
 [interface inventory](rust-ffi.md#current-interfaces) distinguishes the C ABI still used by native code from
 Rust test calls. File removal does not sign off the hardware, macOS packaging or runtime workloads.
+
+The [ACT, packet and SDK ports](rust-migration.md#activity-led-ethernet-and-sdk-checks) removed the
+remaining three C fixtures, the Ethernet interface workload and header, the AIR entry adapter and the
+ACT driver and header. The SDK compiles assertion-only inputs and supplies the actual mutex initializer.
+The original Mesa packet addresses and bit packing remain independent of the encoder. Verify these
+comparisons on macOS and check both LED trigger modes, GPIO sharing and network traffic on the final Pi.
 
 The [GPU and compiler ports](rust-migration.md#gpu-services-and-compiler-ownership) removed two
 C++ workloads, the GPU service template, three C adapters and four unused compositor headers.
@@ -184,7 +190,7 @@ The generic command adapter has no remaining caller. The retained
 [property frame header](https://github.com/nikhil-pandey/pectin/blob/520eb57e01ecbe7e44ecdcd0be7702dd995c7994/platform/bcm2712/property_frame.hpp) left the production Bazel inputs and
 the installer key.
 
-The [AIR adapter](../crates/graphics-air/native/air_entry_abi.c) no longer owns phi lists or stage bindings.
+The [AIR adapter](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/crates/graphics-air/native/air_entry_abi.c) no longer owns phi lists or stage bindings.
 The [Metal device](../graphics/metal/device.m) selects Rust for display checks, plane geometry and color.
 The original display and texture branches still build for comparison. Source installers use
 [Rust download plans and receipt paths](rust-host-tools.md#runtime-downloads-and-receipt-inputs).
@@ -414,7 +420,7 @@ See the [host record](rust-migration.md#camera-timing-and-compositor-comparisons
 | [AIR and V3D](rust-migration.md#air-cache-and-metal-libraries) | From `225c8b7` through `dc9c740`, stage translation, block sampling, pass timing, prediction checks and cache operations use Rust calls. | The [compositor fixture](issues/fixed/113-compositor-capacity.md) retains its capacity query. Check remaining native callbacks and both signed slices. |
 | [RTC and power button](rust-migration.md#rtc-power-button-and-graphics-queues) | `98c9293` and `0d3b850` reduced 25 exports to 12. Both builds use the same interface. | Verify alarms, startup and key events. |
 | [VideoCore](../crates/platform-mailbox-channel/README.md) | `c5ff5ef` removes 13 Rust calls routed through C++ and replaces two FIFO exports with one exchange. | Check timeout recovery, clock ownership, display selection and RTC writes on the Pi. |
-| [Activity LED](../drivers/power/act_led.cpp) | `572f1ee` replaces level and period queries with startup and blink operations. No new SD callback into Rust. | Verify the configured trigger, polarity and heartbeat timing. |
+| [Activity LED](../crates/driver-power/src/led_ffi.rs) | `b9aeb5d9` replaces the native worker and SD callback with a shared Rust activity record. | Verify the configured trigger, polarity and heartbeat timing. |
 | [Renderer](rust-migration.md#shared-mailbox-and-renderer-calls) | From `afc103f` through `d4ca4b8`, Rust took over vertex and compute dispatch, job teardown, uploads, counters, initialization, pools, coverage and job setup. | Keep the two shader capture fixtures linked. |
 | [Compositor worker](../crates/graphics-compositor/src/stream_ffi/replay.rs) and [shader inputs](../crates/graphics-v3d/src/shader/nir.rs) | `4ff6d3b` drops two Objective-C query callbacks. `25e9c49` drops the native allocation callback. | Preserve the reference device and stream comparison callers. Verify presentation timing and shader output on hardware. |
 | [Workers and compute resources](rust-migration.md#pipeline-workers-and-graphics-tracing) | `e59c18d`, `afc9ee5` and `0f26913` replace native list, dispatch and cache operations. | Preserve queue ownership and check partial allocation and cancellation. |
@@ -642,7 +648,7 @@ test input. Changing the original file alone cannot update it.
 | `graphics/compiler/air_math.c` | Removed · `graphics-air` | [Reference](../crates/graphics-air/src/nir/math/reference.rs) builds a second NIR stream in Rust. Keep Mesa storage and serialization native. | Compare shader arithmetic results. |
 | `graphics/compiler/air_reflect.c` | Removed · `graphics-air` | [Rust inspection](../crates/graphics-air/src/reflect/reference/inspection.rs) checks diagnostics and trees. Keep the assembled modules on the plug-in’s LLVM version. | Verify application argument bindings. |
 | `graphics/compiler/air_stitch.c` | Removed · `graphics-air` | [Metadata and replies](../crates/graphics-air/src/stitch/ffi/tests.rs) use independent words and offsets. The [Apple capture reader](../crates/graphics-air/src/test_air_stitch.rs) is Rust. Keep the LLVM mock and Objective-C capture tool. | Run linked and specialized functions. |
-| `graphics/compiler/air2nir.c` | Removed · `graphics-air` | The [translator](../crates/graphics-air/src/air2nir.rs) owns both paths. The [entry adapter](../crates/graphics-air/native/air_entry_abi.c) still handles LLVM and Mesa records. | Compile real pipelines and compare scene output. |
+| `graphics/compiler/air2nir.c` | Removed · `graphics-air` | The [translator](../crates/graphics-air/src/air2nir.rs) owns both paths. The [entry adapter](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/crates/graphics-air/native/air_entry_abi.c) still handles LLVM and Mesa records. | Compile real pipelines and compare scene output. |
 | `graphics/compiler/mfcs_zstd_stubs.c` | Removed · `graphics-air` | [Direct checks](../crates/graphics-air/src/zstd_stubs/tests.rs) cover failure returns, unmodified data and wraparound. Static LLVM imports all eight native names. | Check shader compilation and cache reload. |
 | `graphics/compiler/mfcs.c` | Removed · `graphics-compiler` | [Compiler adapter](../crates/graphics-compiler/native/compiler_abi.c) builds into `libair2nir.a`. Retain private includes such as [TMU](https://github.com/nikhil-pandey/pectin/blob/4f584496719239d68bc6c4fa3ec7067112b216d2/tests/graphics/test_tmu_nir.c) and separate parity fragments. Review locks, callbacks, upload lifetimes and failure receipts. | Exercise concurrent draws, compute and retries. |
 | `graphics/compositor/stream.c` | Removed · `graphics-compositor` | [Producer workload](../crates/graphics-compositor/src/stream_ffi/tests.rs) runs with native locks and platform scheduling. Keep nightly TSan and ASan checks. | Check worker priority, wakes, shutdown and WindowServer responsiveness. |

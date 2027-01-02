@@ -5,6 +5,19 @@
 
 ## Current interfaces
 
+**January 2, 2027 · [ACT, Ethernet and SDK checks](rust-migration.md#activity-led-ethernet-and-sdk-checks).**
+At `b9aeb5d9` the 26 paired archives shared 527 names. The freestanding logger and HDMI IRQ entry brought
+the kernel set to 529. The 41 native driver sources selected 484 project functions, no data exports and
+two further registration wrappers. The two links contained 1,101 and 1,102 branch sites. The ACT worker
+is an IOKit thread entry. The SD archive now reads the same activity record without a native callback.
+The Ethernet capabilities moved behind the media request entry. Seven of 67 literal callback roots still
+reach only the assembly logger. The three SDHCI and four storage associations below remain false positives.
+
+At `1eafeb7a` all six default and all-feature LLVM scans found zero direct Rust calls through C exports
+across 55 packages and 177 Linux ARM64, 177 Intel Darwin or 178 ARM64 Darwin units per configuration.
+The single indirect candidate was still the four-byte `mock::YES` flag. Each Darwin configuration linked
+74 executables without undefined symbols. Runtime callbacks remain unverified.
+
 **January 2, 2027 · [GPU services and compiler ownership](rust-migration.md#gpu-services-and-compiler-ownership).**
 At `f23cd53f` 26 archive pairs shared 529 project names. The kernel set adds the assembly logger and
 `pectin_audio_acknowledge`. Both synthetic links selected 485 functions and one data symbol plus the two
@@ -1819,7 +1832,7 @@ These native consumers are visible in function address uses outside the four sto
 replaces the two exported FIFO functions. The 47 translation units contain no candidate return to
 Rust at `-O0`. The optimized scan still associates four disk operations with keystore metadata.
 The keystore borrows data only. At `572f1ee`, a separate check of 34 linked callback addresses
-found no return to Rust. The [SD callback](../drivers/power/act_led.cpp) acquires the published
+found no return to Rust. The [SD callback](https://github.com/nikhil-pandey/pectin/blob/18b1e532f91c0fc2e38042fb37770782132b15b3/drivers/power/act_led.cpp) acquires the published
 levels and writes the selected value through the GPIO lock. These checks cannot rule out every
 indirect call.
 
