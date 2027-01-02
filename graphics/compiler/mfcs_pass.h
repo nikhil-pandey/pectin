@@ -60,14 +60,6 @@ _Static_assert(sizeof(struct mf_bo) == 72 && _Alignof(struct mf_bo) == 8 &&
                offsetof(struct mf_bo, binning) == 28 && offsetof(struct mf_bo, upload_bytes) == 32 &&
                offsetof(struct mf_bo, name) == 36 && offsetof(struct mf_bo, surface_id) == 68,
                "render buffer wrapper");
-/* A pass lends a stationary head slot. Rust owns the list of BO chunks. */
-struct rp_chunk;
-struct pectin_wrappers {
-   struct rp_chunk **head;
-};
-_Static_assert(sizeof(struct pectin_wrappers) == 8 && _Alignof(struct pectin_wrappers) == 8 &&
-               offsetof(struct pectin_wrappers, head) == 0, "pectin_wrappers");
-
 /* While holding the compiler lock, scan the original queue before
  * retiring any pass. Each render ticket stays live through release of
  * its last outstanding reference. Only the count is read unlocked. */
@@ -98,15 +90,13 @@ _Static_assert(sizeof(struct mfrp_damage) == 32 && _Alignof(struct mfrp_damage) 
 _Static_assert(sizeof(struct mf_rect) == 16 && _Alignof(struct mf_rect) == 4 &&
                offsetof(struct mf_rect, x0) == 0 && offsetof(struct mf_rect, y0) == 4 &&
                offsetof(struct mf_rect, x1) == 8 && offsetof(struct mf_rect, y1) == 12, "mf_rect");
-struct pectin_pass_storage;
 struct pectin_pending_ops {
-   const struct pectin_pass_storage *storage;
    const struct pectin_render_queue *queue;
    bool diagnostics;
 };
-_Static_assert(sizeof(struct pectin_pending_ops) == 24 && _Alignof(struct pectin_pending_ops) == 8 &&
-               offsetof(struct pectin_pending_ops, storage) == 0 && offsetof(struct pectin_pending_ops, queue) == 8 &&
-               offsetof(struct pectin_pending_ops, diagnostics) == 16, "pectin_pending_ops");
+_Static_assert(sizeof(struct pectin_pending_ops) == 16 && _Alignof(struct pectin_pending_ops) == 8 &&
+               offsetof(struct pectin_pending_ops, queue) == 0 &&
+               offsetof(struct pectin_pending_ops, diagnostics) == 8, "pectin_pending_ops");
 
 enum { RP_MAX_COUNTERS = 32768, RP_BO_COUNTERS = 1024, RP_COUNTER_BYTES = 65536 };
 /* The caller holds the compiler lock and lends the pass slots exclusively.

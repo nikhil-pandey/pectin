@@ -387,7 +387,10 @@ An eviction immediately removes the entry from lookup. The last reader returns i
 Abandoning a deferred copy also removes an invalid entry when its last pin goes away. Pass destruction
 returns depth and stencil scratch first, then releases the shadows, job pool and upload arenas in order.
 A backend change drains the pending queue and clears the cache and buffer pool while the old device is still
-available. Native code retains the tables, GPU allocations and device operations under the compiler lock.
+available. Rust owns the shadow entries, clock, transient BOs and job pool slots in one stationary table.
+The compiler mutex protects all accesses, including invalidation by Metal. The isolated offline fixtures own
+the same storage on one thread. Cache and pool operations borrow only their active fields so no table borrow
+spans a device operation.
 
 [Pass creation](src/pass_ffi/start.rs) validates the descriptor and allocates the
 [recording](src/pass_ffi/record.rs) before taking the compiler lock. Rust and the
@@ -408,7 +411,7 @@ The [resource traces](src/resources/parity.rs) cover pool reuse, complete buffer
 failed copies and waits. The [adapter checks](src/pass_ffi/parity.rs) retain the unaligned counter output.
 
 The [open-pass workload](src/pass_ffi/open_passes.rs) uses an [offline allocation](../graphics-v3d/src/offline_ffi/compiler.rs)
-and the real native compiler device, pool table and lock. Eight sequential passes reuse one pool. Sixteen
+and the compiler device, Rust pool table and compiler mutex. Eight sequential passes reuse one pool. Sixteen
 simultaneous passes exhaust the table, the next one fails with the original diagnostic and the first pass
 after release succeeds. The workload reads the three-job application limit directly from Rust.
 

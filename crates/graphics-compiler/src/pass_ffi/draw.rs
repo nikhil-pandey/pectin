@@ -674,8 +674,8 @@ impl Native<'_> {
 /// valid and immutable, including selected stage and vertex descriptors and
 /// the parameter inputs required by write_render_params. Exclusive, aligned
 /// mappings must cover each successful plan and remain live through encoding.
-/// Lend a distinct shadow request for the pass. Its operations must satisfy
-/// mfcs_shadow.h and release all borrowed input pointers before returning.
+/// Retain the pass's shadow slots and wrapper list across each subdraw.
+/// Release all borrowed input pointers before returning.
 /// Keep the source draw readable and the recording addresses stationary.
 /// Under the lock, exclusively lend the job with CPU-owned command mappings,
 /// a disjoint draw and the initialized tables. Retain the NUL-terminated
@@ -689,8 +689,6 @@ unsafe extern "C" fn pectin_render_encode(
     recording: Recording,
     context: *mut c_void,
     ops: &Ops,
-    request: *mut c_void,
-    shadow_ops: &crate::shadow_ffi::acquisition::Ops,
 ) -> bool {
     if recording.job.is_null() || recording.pipeline.is_null() {
         // SAFETY: Even an incomplete draw supplies a writable error span.
@@ -721,14 +719,17 @@ unsafe extern "C" fn pectin_render_encode(
     let mut batch = unsafe { (ops.batch)(context) };
     // SAFETY: The native state slot and stencil storage are private to this draw.
     unsafe { recording.prepare_stencil(&mut batch) };
+    let copies = Job::recording(
+        crate::compiler_ffi::startup::state().pending.queue,
+        recording.pass,
+        recording.error.cast(),
+        recording.size,
+    );
     let native = Native {
         context,
         recording,
         ops,
-        copies: Job {
-            context: request,
-            ops: shadow_ops,
-        },
+        copies,
     };
     let mut frame = None;
     let mut tables = false;

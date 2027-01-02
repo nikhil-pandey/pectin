@@ -7,6 +7,7 @@ use crate::pass::creation::{Descriptor, Surface};
 use crate::pass::targets::{Aspect, Color};
 use crate::pass::{Attachment, Pass, Target, V3d};
 use crate::resources::Pools;
+use crate::shadow_ffi::storage::Cache;
 use core::ffi::{CStr, c_char, c_void};
 use core::ptr::{self, NonNull};
 use pectin_graphics_v3d::compiler as v3d;
@@ -293,9 +294,10 @@ pub(crate) unsafe fn begin_pass(
             let current = unsafe {
                 (*view.pass).width = view.width;
                 (*view.pass).height = view.height;
+                let cache = Cache::locked();
                 Snapshot {
-                    pools: state.pending.storage.pools,
-                    busy: state.pending.storage.busy,
+                    pools: cache.pools(),
+                    busy: cache.busy(),
                     device: state.device,
                     window_server: pending::window_server(),
                 }
@@ -344,7 +346,7 @@ pub(crate) unsafe fn begin_pass(
     };
     if refused {
         // SAFETY: The locked queue retains no reference to this rejected pass.
-        unsafe { state.pending.storage.release(pass.cast()) };
+        unsafe { Cache::locked().release_pass(pass.cast()) };
     }
     drop(lock);
     if refused {
@@ -372,6 +374,6 @@ pub(crate) unsafe fn abort_pass(pass: *mut c_void) {
     if !pass.is_null() {
         // SAFETY: The open pass is private to this caller. Release all
         // wrappers and BOs under the same mutex as normal completion.
-        unsafe { startup::locked(|state| state.pending.storage.release(pass)) };
+        unsafe { startup::locked(|_| Cache::locked().release_pass(pass)) };
     }
 }

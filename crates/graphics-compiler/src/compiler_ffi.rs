@@ -67,10 +67,8 @@ use crate::tmu_ffi::ComputeResources;
 use crate::compiler::prepare::{self, VariantKey};
 use crate::pass::Diagnostic;
 
-// SAFETY: compiler_abi.c retains the native shadow operations and
-// calls Mesa's architecture-specific inline half-float conversion.
+// SAFETY: compiler_abi.c calls Mesa's architecture-specific half-float conversion.
 unsafe extern "C" {
-    static pectin_shadow_ops: acquisition::Ops;
     fn pectin_cs_half_to_float(value: u16) -> f32;
 }
 
@@ -172,9 +170,8 @@ pub(crate) unsafe fn dispatch_compute(
             let submit = |state: &startup::State| {
                 // SAFETY: The locked device, pipeline prefix and binding tables
                 // remain live until all synchronous submissions have finished.
-                let (metadata, bindings, shadow_ops) =
-                    unsafe { (&(*pipeline).metadata, &*source, &pectin_shadow_ops) };
-                let queue = shadow_ops.queue;
+                let (metadata, bindings) = unsafe { (&(*pipeline).metadata, &*source) };
+                let queue = state.pending.queue;
                 // SAFETY: The compiler lock pins the currently selected IOKit client.
                 let (overlap, queued) = unsafe { queue.compute_overlap() };
                 let launch = Dispatch {
@@ -183,11 +180,7 @@ pub(crate) unsafe fn dispatch_compute(
                     reads_addresses: metadata.info.reads_addresses(),
                     boxes: plan.count,
                 };
-                let copies = acquisition::Job {
-                    // Only render jobs use the pass context to create wrappers.
-                    context: ptr::null_mut(),
-                    ops: shadow_ops,
-                };
+                let copies = acquisition::Job::dispatch(queue);
                 let mut dispatch = MaybeUninit::<ComputeDispatch>::uninit();
                 let mut slots: [Compute; SLOTS] = core::array::from_fn(|_| Compute::default());
                 let shadows = slots.as_mut_ptr();

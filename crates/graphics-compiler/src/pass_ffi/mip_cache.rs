@@ -25,7 +25,6 @@ struct Globals {
     queued: *mut bool,
     pending: *mut AtomicU32,
     ops: &'static pending::Ops,
-    shadow: &'static acquisition::Ops,
 }
 
 pub(super) struct Pass {
@@ -37,17 +36,7 @@ pub(super) struct Pass {
     post: *mut bool,
 }
 
-#[repr(C)]
-struct Request {
-    pass: Ptr,
-    error: *mut u8,
-    capacity: usize,
-}
-
-const _: () = {
-    assert!(size_of::<Globals>() == 48);
-    assert!(size_of::<Request>() == 24);
-};
+const _: () = assert!(size_of::<Globals>() == 40);
 
 // SAFETY: compiler_abi.c checks these views against the actual private
 // records and lends stationary storage for the duration of the workload.
@@ -74,19 +63,16 @@ impl Fixture<'_> {
     fn release(&self, pass: Pass) {
         // SAFETY: The completed or aborted pass is no longer referenced
         // by the queue. Release consumes its allocation and BOs.
-        unsafe { self.globals.ops.storage.release(pass.raw) }
+        unsafe { self.cache().release_pass(pass.raw) }
     }
 
     fn shadow(&self, pass: &Pass, texture: &Texture, format: u32, error: &mut [u8]) -> Surface {
-        let mut request = Request {
-            pass: pass.raw,
-            error: error.as_mut_ptr(),
-            capacity: error.len(),
-        };
-        let job = acquisition::Job {
-            context: (&raw mut request).cast(),
-            ops: self.globals.shadow,
-        };
+        let job = acquisition::Job::recording(
+            self.pending().queue(),
+            pass.raw,
+            error.as_mut_ptr(),
+            error.len(),
+        );
         // SAFETY: The live, exclusive pass owns the current shadow prefix.
         // Copy the returned view before any split or release.
         unsafe {

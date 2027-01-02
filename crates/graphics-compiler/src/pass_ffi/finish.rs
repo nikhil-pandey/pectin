@@ -737,7 +737,7 @@ impl Completion {
                 (*self.record).gpu_us,
             );
             if !queued {
-                startup::state().pending.storage.release(self.record.cast());
+                self.pending.cache().release_pass(self.record.cast());
             }
         }
         ok

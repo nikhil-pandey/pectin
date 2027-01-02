@@ -92,7 +92,10 @@ extern "C" fn run() -> c_int {
         !super::pending::window_server(),
         "expected application pools"
     );
-    let pools = NonNull::new(state.pending.storage.pools).expect("expected application pools");
+    // SAFETY: No other thread can check out or retire a pool in this
+    // fixture. Its count snapshots never overlap begin or end calls.
+    let pools = NonNull::new(unsafe { crate::shadow_ffi::storage::Cache::locked().pools() })
+        .expect("expected application pools");
     let color = device
         .buffer(64 * 1024, c"color")
         .expect("color allocation");

@@ -7,7 +7,7 @@ pub(crate) mod tickets;
 use super::{binding_plan, record::Record, wrappers::Chunk};
 use crate::compiler_ffi::startup;
 use crate::resources::{self, Access, Binding, Job, Store, retirement};
-use crate::shadow_ffi::storage::{Cache, PassOps};
+use crate::shadow_ffi::storage::Cache;
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::{MaybeUninit, offset_of};
 use core::sync::atomic::{
@@ -184,15 +184,14 @@ impl Output {
 
 #[repr(C)]
 pub(crate) struct Ops {
-    pub(super) storage: &'static PassOps,
-    queue: &'static RenderQueue,
+    pub(crate) queue: &'static RenderQueue,
     diagnostics: bool,
 }
 
 const _: () = {
-    assert!(size_of::<Ops>() == 24 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, storage) == 0 && offset_of!(Ops, queue) == 8);
-    assert!(offset_of!(Ops, diagnostics) == 16);
+    assert!(size_of::<Ops>() == 16 && align_of::<Ops>() == 8);
+    assert!(offset_of!(Ops, queue) == 0);
+    assert!(offset_of!(Ops, diagnostics) == 8);
 };
 
 #[derive(Clone, Copy)]
@@ -224,7 +223,7 @@ impl<'a> Pending<'a> {
 
     pub(crate) fn cache(self) -> Cache<'a> {
         // SAFETY: The compiler lock also covers the cache and BO pool.
-        unsafe { self.0.storage.cache() }
+        unsafe { Cache::locked() }
     }
 
     pub(crate) fn count(self) -> u32 {
@@ -379,14 +378,14 @@ impl<'a> Pending<'a> {
             _ => unsafe { self.retire_step(context, step, value) },
         });
         // SAFETY: No pass storage is borrowed after the final dequeue.
-        unsafe { self.0.storage.release(context) };
+        unsafe { self.cache().release_pass(context) };
     }
 }
 
 impl Pass<'_> {
     pub(super) fn release_shadows(&self) {
         // SAFETY: No pending copy or reader can consume this prefix again.
-        unsafe { self.pending.0.storage.release_shadows(self.context) };
+        unsafe { self.pending.cache().release_shadows(self.context) };
     }
 
     pub(super) fn invalidate_colors(&self) {

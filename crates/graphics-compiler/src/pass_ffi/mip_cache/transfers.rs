@@ -2,7 +2,6 @@
 //! source address, including copies deferred by a pinned or aborted reader.
 use super::{Cache, Fixture, Pass, RGBA8_UNORM, Texture, acquisition};
 use crate::shadow_ffi::{Compute, Output};
-use core::ptr;
 use pectin_graphics_layout::transfer::{Buffer, raster_surface};
 
 struct View<'a> {
@@ -83,10 +82,7 @@ impl Fixture<'_> {
         let output = Output::slot(&mut slot, &mut error);
         // The compute path uses its own stack-local source wrapper and
         // explicit output. Only render requests borrow a pass context.
-        let job = acquisition::Job {
-            context: ptr::null_mut(),
-            ops: self.globals.shadow,
-        };
+        let job = acquisition::Job::dispatch(self.pending().queue());
         // SAFETY: This dispatch has one writable slot and the locked cache
         // is exclusively available until the transfer returns.
         let destination = unsafe { job.compute(texture, RGBA8_UNORM, 0, &output) };

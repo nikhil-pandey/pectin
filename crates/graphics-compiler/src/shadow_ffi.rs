@@ -1,4 +1,4 @@
-//! Native cache storage and shader bindings from graphics/compiler/mfcs_shadow.h.
+//! Locked compiler cache and shader bindings for the shared V3D device.
 #![allow(
     unsafe_code,
     reason = "Borrow the compiler's cache records and active view prefixes"

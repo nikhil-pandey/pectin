@@ -828,7 +828,6 @@ struct pectin_metal_raster;
 struct pectin_counter_storage;
 struct pectin_fixed_layout;
 struct pectin_tmu_binding;
-struct pectin_shadow_ops;
 struct mf_surface;
 /* The selected variant lends at most 32 units. Both writable binding
  * tables have 96 slots separate from the upload and zero locations.
@@ -909,8 +908,7 @@ _Static_assert(sizeof(struct pectin_draw_recording) == 112 && _Alignof(struct pe
                offsetof(struct pectin_draw_recording, failed) == 88 && offsetof(struct pectin_draw_recording, writes) == 96 &&
                offsetof(struct pectin_draw_recording, pass) == 104, "pectin_draw_recording");
 bool pectin_render_encode(struct pectin_draw_recording recording,
-                          void *context, const struct pectin_draw_ops *ops,
-                          void *request, const struct pectin_shadow_ops *);
+                          void *context, const struct pectin_draw_ops *ops);
 
 _Static_assert(sizeof(((struct mf_fs_ms *)0)->blend[0]) == sizeof(struct pectin_shader_blend) &&
                offsetof(struct mf_fs_ms, blend[0].src_rgb) == offsetof(struct mf_fs_ms, blend) &&

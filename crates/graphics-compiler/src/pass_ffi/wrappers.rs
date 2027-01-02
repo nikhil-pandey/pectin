@@ -5,7 +5,6 @@
 use super::Buffer;
 use crate::pass::Texture;
 use crate::resources::{Binding, Client};
-use core::ffi::c_void;
 use core::mem::offset_of;
 use core::ptr;
 use pectin_graphics_layout::transfer::Buffer as Bo;
@@ -18,7 +17,6 @@ pub(crate) struct Chunk {
     buffers: [Bo; 0],
 }
 
-#[repr(C)]
 pub(crate) struct Wrappers {
     pub(super) head: *mut *mut Chunk,
 }
@@ -27,8 +25,6 @@ const _: () = {
     assert!(size_of::<Chunk>() == 16 && align_of::<Chunk>() == 8);
     assert!(offset_of!(Chunk, next) == 0 && offset_of!(Chunk, used) == 8);
     assert!(offset_of!(Chunk, capacity) == 12 && offset_of!(Chunk, buffers) == 16);
-    assert!(size_of::<Wrappers>() == 8 && align_of::<Wrappers>() == 8);
-    assert!(offset_of!(Wrappers, head) == 0);
 };
 
 impl Chunk {
@@ -48,14 +44,23 @@ impl Chunk {
 
 impl Wrappers {
     /// # Safety
+    /// The compiler mutex protects the live pass and its wrapper list.
+    /// Keep the recording stationary until the last use of this head slot.
+    pub(crate) unsafe fn of(pass: *mut super::Record) -> Self {
+        // SAFETY: Only the recording thread can update this slot.
+        let head = unsafe { &raw mut (*pass).wraps };
+        Self { head }
+    }
+
+    /// # Safety
     /// Own the unshared list after the last GPU reference has retired.
     /// Each link is null or a distinct chunk allocated for this pass.
-    pub(crate) unsafe fn release(mut head: *mut Chunk, free: unsafe extern "C" fn(*mut c_void)) {
+    pub(crate) unsafe fn release(mut head: *mut Chunk) {
         while !head.is_null() {
             // SAFETY: Save the live header's successor before releasing it.
             unsafe {
                 let next = (*head).next;
-                free(head.cast());
+                crate::compiler_ffi::free(head.cast());
                 head = next;
             }
         }

@@ -6,7 +6,6 @@
 #include "mfcs_dispatch.h"
 #include "mfcs_pass.h"
 #include "mfcs_render.h"
-#include "mfcs_shadow.h"
 #include "mfcs_texture.h"
 #include "tile_pass.h"
 
@@ -1043,18 +1042,6 @@ _Static_assert(CS_PARAM_TG == 4384 && PIPE_FORMAT_R16G16_FLOAT == 54 && nir_type
                "threadgroup offsets and imageblock format");
 
 #endif
-
-struct cs_shadow_ref {
-   struct shadow_cache_ent *cache_ent;
-   struct mf_bo *uncached_bo;
-   struct mf_surface dst;
-};
-
-struct shadow_request {
-   struct mfrp_pass *pass;
-   char *err;
-   size_t err_size;
-};
 
 /* Mesa selects the architecture-specific conversion in its inline routine. */
 float
@@ -2424,9 +2411,6 @@ _Static_assert(sizeof(struct rp_qc_bounds) == 72 && _Alignof(struct rp_qc_bounds
                offsetof(struct rp_qc_bounds, vertex_bytes) == 44 && offsetof(struct rp_qc_bounds, clip) == 48 &&
                offsetof(struct rp_qc_bounds, strip) == 64, "Rust WindowServer draw records");
 
-_Static_assert(sizeof(struct cs_shadow_ref) == 56 && _Alignof(struct cs_shadow_ref) == 8 &&
-               offsetof(struct cs_shadow_ref, cache_ent) == 0 && offsetof(struct cs_shadow_ref, uncached_bo) == 8 &&
-               offsetof(struct cs_shadow_ref, dst) == 16, "Rust compute shadow output");
 _Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 8 &&
                offsetof(struct rp_shadow, handle) == 0 && offsetof(struct rp_shadow, offset) == 4 &&
                offsetof(struct rp_shadow, pitch) == 8 && offsetof(struct rp_shadow, width) == 12 &&
@@ -2440,12 +2424,6 @@ _Static_assert(sizeof(struct rp_shadow) == 736 && _Alignof(struct rp_shadow) == 
 
 /* job pools (control lists, tile state) reused across passes */
 #define RP_APP_POOLS 4   /* an application's pools can hold the large lists */
-/* A pass has a pool from mfrp_pass_begin until it retires. An application that encodes on several threads can have
- * many passes open, so only its submitted passes stay below RP_APP_POOLS. One pool is left for building the next pass.
- * Submitted passes retain their job, tile memory, uploads, pinned images and BO wrappers. */
-static struct mf_job_pool *g_rp_pools[RP_MAX_POOLS];
-static bool g_rp_pool_busy[RP_MAX_POOLS];
-
 _Static_assert(RP_MAX_POOLS == 16 && RP_APP_POOLS == 4, "Rust render pool limits");
 #if defined(PECTIN_ATTRIBUTE_TEST) || defined(PECTIN_TEXTURE_TEST) || \
     defined(PECTIN_DEPTH_STENCIL_TEST) || defined(PECTIN_MIP_CACHE_TEST) || defined(PECTIN_COARSEN_TEST) || defined(PECTIN_VARIANT_TEST)
@@ -2969,56 +2947,13 @@ pectin_fixture_translation(struct mfrp_pipeline *p, pthread_mutex_t **lock, pthr
 #endif
 #endif
 
-/* Reusable BO pool for mfrp transient buffers (mfrp_tex shadows, mfrp_upload arenas, mfrp_zs)
- * to eliminate per-pass kernel BO alloc / zero-fill / dc civac / V3D MMU map+unmap churn.
- * Always called with g_lock held. */
-static struct mf_bo *g_rp_bo_pool[RP_BO_POOL_MAX];
-static uint32_t g_rp_bo_pool_n;
-
-/* ------------------------------------------------------------------------ *
- * Persistent LRU UIF shadow cache (shared by mfrp and CSD TMU).
- *
- * Keyed by (handle, offset, width, height, pitch, format, levels, gen) where
- * gen != 0 is a monotonic texture-content generation counter maintained by
- * the caller (bumped on every CPU or GPU write, IOSurfaceGetSeed change, or
- * BO free). Unmapped GPU-only BOs (need_map=false, no_sync=true) are reused
- * across passes and frames with 0 TFU copies and 0 dc civac on cache hit.
- * Always called with g_lock held.
- * ------------------------------------------------------------------------ */
-_Static_assert(MFCS_MAX_LEVELS == PECTIN_SHADOW_LEVELS && MF_MAX_LEVELS == PECTIN_SHADOW_LEVELS,
-               "shadow cache mip levels");
-
-struct shadow_cache_ent {
-   struct pectin_shadow_key key;
-   uint64_t lru_tick;
-   uint32_t surface_id, dirty_levels, pins;
-   bool valid, evicted;
-   struct mf_miptree mt;
-   struct mf_surface dst;
-};
-
-/* The locked Rust cache owns the tiled destination and its metadata. */
-_Static_assert(sizeof(struct shadow_cache_ent) == 584 && _Alignof(struct shadow_cache_ent) == 8 &&
-               offsetof(struct shadow_cache_ent, key) == 0 && offsetof(struct shadow_cache_ent, lru_tick) == 152 &&
-               offsetof(struct shadow_cache_ent, surface_id) == 160 && offsetof(struct shadow_cache_ent, dirty_levels) == 164 &&
-               offsetof(struct shadow_cache_ent, pins) == 168 && offsetof(struct shadow_cache_ent, valid) == 172 &&
-               offsetof(struct shadow_cache_ent, evicted) == 173 && offsetof(struct shadow_cache_ent, mt.levels) == 176 &&
-               offsetof(struct shadow_cache_ent, mt.size) == 180 && offsetof(struct shadow_cache_ent, mt.slice) == 184 &&
-               offsetof(struct shadow_cache_ent, mt.slice[0].width) == 188 &&
-               offsetof(struct shadow_cache_ent, mt.slice[0].height) == 192 &&
-               sizeof(((struct mf_miptree *)0)->slice[0]) == 24 && offsetof(struct shadow_cache_ent, dst) == 544,
-               "Rust shadow cache entry");
-
-static struct shadow_cache_ent *g_shadow_cache[RP_SHADOW_CACHE_MAX];
-static uint32_t g_shadow_cache_n = 0;
-static uint64_t g_shadow_cache_bytes = 0;
-static uint64_t g_shadow_lru = 0;
-
-static const struct pectin_cache_ops rp_cache_ops = {
-   .entries = &g_shadow_cache, .count = &g_shadow_cache_n, .bytes = &g_shadow_cache_bytes,
-   .pool = &g_rp_bo_pool, .pooled = &g_rp_bo_pool_n, .ready = &g_ok,
-   .device = &g_dev, .free = free,
-};
+/* Render passes still embed the native mip tree in each sampled view. */
+_Static_assert(MFCS_MAX_LEVELS == 15 && MF_MAX_LEVELS == 15 &&
+               sizeof(struct mf_miptree) == 368 && offsetof(struct mf_miptree, levels) == 0 &&
+               offsetof(struct mf_miptree, size) == 4 && offsetof(struct mf_miptree, slice) == 8 &&
+               offsetof(struct mf_miptree, slice[0].width) == 12 &&
+               offsetof(struct mf_miptree, slice[0].height) == 16 &&
+               sizeof(((struct mf_miptree *)0)->slice[0]) == 24, "shadow mip tree");
 
 /* The V3D recorder also owns the counter layout and frame reporting policy.
  * Keep file descriptors, thread identities and image lookup in this adapter. */
@@ -3122,11 +3057,6 @@ mfcs_perf_take(struct mfcs_perf_frame *out)
 
 _Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->vis_bo) == 32 && RP_MAX_POOLS == 16,
                "Rust pass release tables");
-static const struct pectin_pass_storage rp_storage_ops = {
-   .cache = &rp_cache_ops,
-   .pools = g_rp_pools, .busy = g_rp_pool_busy,
-};
-
 static struct pectin_pass_job
 rp_job_shape(const struct mfrp_pass *ps)
 {
@@ -3138,7 +3068,7 @@ _Static_assert(MF_PART_FAILED == UINT64_MAX && PECTIN_FAULT_NONE == 0 && PECTIN_
 
 _Static_assert(RP_CHUNK_CAPACITY == 128, "Rust binding snapshot capacity");
 static const struct pectin_pending_ops rp_pending_ops = {
-   .storage = &rp_storage_ops, .queue = &rp_queue,
+   .queue = &rp_queue,
 #if PECTIN_GRAPHICS_DIAGNOSTICS
    .diagnostics = true,
 #endif
@@ -3197,29 +3127,6 @@ mfrp_pass_writes_memory(const struct mfrp_pass *ps)
 {
    return ps->writes_memory;
 }
-
-static struct pectin_wrappers
-shadow_wrappers(void *data)
-{
-   const struct shadow_request *job = data;
-   return (struct pectin_wrappers){&job->pass->wraps};
-}
-
-static struct pectin_shadow_output
-shadow_output(void *data)
-{
-   const struct shadow_request *job = data;
-   struct mfrp_pass *ps = job->pass;
-   return (struct pectin_shadow_output){
-      .render = ps->shadow, .count = &ps->nshadow,
-      .error = job->err, .capacity = job->err_size,
-   };
-}
-
-const struct pectin_shadow_ops pectin_shadow_ops = {
-   .wrappers = shadow_wrappers, .cache = &rp_cache_ops, .queue = &rp_queue,
-   .calloc = calloc, .clock = &g_shadow_lru, .output = shadow_output,
-};
 
 static uint32_t g_last_vb_stride;
 #ifdef PECTIN_COMPILER_COMPARISON
@@ -3634,14 +3541,13 @@ mfrp_draw(struct mfrp_pass *ps, const struct mfrp_draw_state *st, const struct m
       .log = logf_, .bind_texture = rp_draw_bind_texture, .used = rp_draw_used_storage,
       .release_tables = rp_release_draw_tables,
    };
-   struct shadow_request request = {.pass = ps, .err = err, .err_size = err_size};
    const struct pectin_draw_recording recording = {
       .pass = ps, .source = dr, .job = ps ? &ps->job : NULL, .draw = &ctx.draw, .jobs = ps ? &ps->njobs : NULL,
       .name = p ? p->name : NULL, .error = err, .size = err_size,
       .pipeline = p, .scratch = &ctx.work, .state = &ctx.st, .stencil = &step,
       .failed = ps ? &ps->failed : NULL, .writes = ps ? &ps->writes_memory : NULL,
    };
-   return pectin_render_encode(recording, &ctx, &ops, &request, &pectin_shadow_ops);
+   return pectin_render_encode(recording, &ctx, &ops);
 }
 
 void
@@ -3710,7 +3616,6 @@ struct pectin_mip_globals {
    bool *queued;
    unsigned *pending;
    const struct pectin_pending_ops *ops;
-   const struct pectin_shadow_ops *shadow;
 };
 struct pectin_mip_pipeline {
    struct mfrp_pipeline *pipeline;
@@ -3718,17 +3623,14 @@ struct pectin_mip_pipeline {
    uint32_t *vertex_mask, *fragment_mask;
    int *translation;
 };
-_Static_assert(sizeof(struct pectin_mip_globals) == 48 &&
+_Static_assert(sizeof(struct pectin_mip_globals) == 40 &&
                sizeof(struct pectin_mip_pipeline) == 56, "mip fixture views");
-_Static_assert(sizeof(struct shadow_request) == 24 && offsetof(struct shadow_request, err) == 8 &&
-               offsetof(struct shadow_request, err_size) == 16, "locked mip requests");
-
 struct pectin_mip_globals
 pectin_mip_ready(void)
 {
    g_ok = true;
    return (struct pectin_mip_globals){&g_kio, &g_kio_used, &g_kio.queued_compute, &g_kio.render_pending,
-                                      &rp_pending_ops, &pectin_shadow_ops};
+                                      &rp_pending_ops};
 }
 
 void

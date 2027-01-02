@@ -495,7 +495,7 @@ pub fn evict(slots: &mut [Slot], need: u32, handle: u32, offset: u32) -> Removal
     plan
 }
 
-// Match graphics/compiler/mfcs_shadow.h on both host architectures.
+// Keep the shadow table and key sizes stable on both host architectures.
 const _: () = {
     assert!(size_of::<BufferPool>() == 104 && align_of::<BufferPool>() == 4);
     assert!(offset_of!(BufferPool, size) == 0 && offset_of!(BufferPool, count) == 96);

@@ -2,15 +2,15 @@
 //! pinned entries. The backend retains the underlying GPU allocations.
 
 use super::binding::{Deferred, Output};
-use super::storage::{self, Cache};
+use super::storage::Cache;
 use super::transfer;
 use crate::pass::Texture;
-use crate::pass_ffi::wrappers::Wrappers;
+use crate::pass_ffi::{Record, wrappers::Wrappers};
 use crate::resources::Client;
 use crate::shadow::cache::Entry;
 use crate::shadow::{AcquireStatus, Allocation, CAPACITY, JobView, Key, Removals, Slot, Storage};
 use core::ffi::c_void;
-use core::mem::{MaybeUninit, offset_of};
+use core::mem::MaybeUninit;
 use core::ptr;
 use pectin_graphics_layout::image::Miptree;
 use pectin_graphics_v3d::compiler as v3d;
@@ -22,32 +22,42 @@ use pectin_graphics_layout::transfer::{
 type Bound = *const c_void;
 
 pub(crate) struct Job<'a> {
-    pub(crate) context: *mut c_void,
-    pub(crate) ops: &'a Ops,
+    queue: &'a v3d::RenderQueue,
+    pass: *mut Record,
+    error: *mut u8,
+    capacity: usize,
 }
 
-#[repr(C)]
-pub(crate) struct Ops {
-    wrappers: unsafe extern "C" fn(*mut c_void) -> Wrappers,
-    cache: &'static storage::Ops,
-    pub(crate) queue: &'static pectin_graphics_v3d::compiler::RenderQueue,
-    calloc: unsafe extern "C" fn(usize, usize) -> *mut c_void,
-    clock: *mut u64,
-    pub(super) output: unsafe extern "C" fn(*mut c_void) -> Output,
-}
+impl<'a> Job<'a> {
+    pub(crate) fn dispatch(queue: &'a v3d::RenderQueue) -> Self {
+        // Compute requests pass their own output slot to acquire.
+        Self {
+            queue,
+            pass: ptr::null_mut(),
+            error: ptr::null_mut(),
+            capacity: 0,
+        }
+    }
 
-const _: () = {
-    assert!(size_of::<Ops>() == 48 && align_of::<Ops>() == 8);
-    assert!(offset_of!(Ops, wrappers) == 0 && offset_of!(Ops, cache) == 8);
-    assert!(offset_of!(Ops, queue) == 16 && offset_of!(Ops, calloc) == 24);
-    assert!(offset_of!(Ops, clock) == 32 && offset_of!(Ops, output) == 40);
-};
+    pub(crate) fn recording(
+        queue: &'a v3d::RenderQueue,
+        pass: *mut c_void,
+        error: *mut u8,
+        capacity: usize,
+    ) -> Self {
+        Self {
+            queue,
+            pass: pass.cast(),
+            error,
+            capacity,
+        }
+    }
+}
 
 // Confined to one acquisition under g_lock. The selected entry survives
 // every callback. Evictions only happen on a miss, before create_entry.
 struct Native<'a> {
-    context: *mut c_void,
-    ops: &'a Ops,
+    job: &'a Job<'a>,
     cache: Cache<'a>,
     texture: &'a Texture,
     key: &'a Key,
@@ -73,7 +83,7 @@ impl Storage for Native<'_> {
         // SAFETY: Only render jobs call wrap. The compiler lock protects
         // the current pass and its shared client buffer list.
         let bo = unsafe {
-            (self.ops.wrappers)(self.context).texture(
+            self.job.wrappers().texture(
                 t,
                 t.source_span(),
                 t.gpu_clean != 0,
@@ -143,7 +153,7 @@ impl Storage for Native<'_> {
         };
         // SAFETY: Both surface wrappers and their BOs stay live through
         // the synchronous transfer. The error output is disjoint.
-        unsafe { copy.run(self.ops.queue, &source, mask, None) }
+        unsafe { copy.run(self.job.queue, &source, mask, None) }
     }
 
     fn recycle(&mut self) {
@@ -154,7 +164,7 @@ impl Storage for Native<'_> {
     fn create_entry(&mut self) {
         // SAFETY: The C allocator returns aligned storage for this exact
         // record or null. Failure leaves ownership with the uncached job.
-        self.entry = unsafe { (self.ops.calloc)(1, size_of::<Entry>()).cast() };
+        self.entry = unsafe { crate::compiler_ffi::calloc(1, size_of::<Entry>()).cast() };
         if !self.entry.is_null() {
             let entry = Entry::new(
                 *self.key,
@@ -179,8 +189,8 @@ impl Job<'_> {
     /// Hold the compiler lock throughout the lifetime of the returned
     /// view. This request must retain the device and its buffer pool.
     pub(crate) unsafe fn cache(&self) -> Cache<'_> {
-        // SAFETY: The request lends its live, locked storage operations.
-        unsafe { Cache::locked(self.ops.cache) }
+        // SAFETY: Acquisition and draw preparation both hold the compiler mutex.
+        unsafe { Cache::locked() }
     }
 
     /// # Safety
@@ -188,7 +198,7 @@ impl Job<'_> {
     /// wrapper list and buffer pool are live through this subdraw.
     pub(crate) unsafe fn wrappers(&self) -> Wrappers {
         // SAFETY: Render retains the pass through the matching Finish.
-        unsafe { (self.ops.wrappers)(self.context) }
+        unsafe { Wrappers::of(self.pass) }
     }
 
     /// # Safety
@@ -196,7 +206,7 @@ impl Job<'_> {
     /// shadow prefix remains valid until the view snapshot is complete.
     pub(crate) unsafe fn views(&self, copies: &mut super::Views) -> u32 {
         // SAFETY: The output projection borrows the current pass only.
-        unsafe { (self.ops.output)(self.context).views(copies) }
+        unsafe { Output::render(self.pass, self.error, self.capacity).views(copies) }
     }
 
     /// # Safety
@@ -207,7 +217,7 @@ impl Job<'_> {
         let mut copies = [MaybeUninit::uninit(); 32];
         // SAFETY: Sample the current job after any split. Only the
         // initialized, locked shadow prefix is copied.
-        let output = unsafe { (self.ops.output)(self.context) };
+        let output = unsafe { Output::render(self.pass, self.error, self.capacity) };
         // SAFETY: The locked pass retains all views through lookup.
         let count = unsafe { output.views(&mut copies) };
         // SAFETY: Only the just-published prefix is examined.
@@ -241,9 +251,9 @@ impl Job<'_> {
     }
 
     /// # Safety
-    /// The locked cache, disjoint exclusive clock and caller-owned job
-    /// satisfy mfcs_shadow.h. The output slot is exclusive and remains
-    /// live through the last GPU use of its acquired destination.
+    /// Hold the compiler mutex and retain the client, cache and exclusive
+    /// request through acquisition. The output slot is exclusive and
+    /// remains live through the last GPU use of its acquired destination.
     unsafe fn acquire(
         &self,
         texture: &Texture,
@@ -265,8 +275,7 @@ impl Job<'_> {
             v3d::record_shadow_miss();
         }
         let mut storage = Native {
-            context: self.context,
-            ops: self.ops,
+            job: self,
             cache,
             texture,
             key: &key,
@@ -280,7 +289,7 @@ impl Job<'_> {
         };
         // SAFETY: Only the selected or freshly allocated node can advance
         // this clock. Native callbacks leave it untouched.
-        let clock = unsafe { &mut *self.ops.clock };
+        let clock = unsafe { &mut *cache.clock() };
         let status = plan.execute(&key, count, clock, &mut storage);
         let entry = storage.entry;
         if matches!(status, AcquireStatus::Ready) && !entry.is_null() {

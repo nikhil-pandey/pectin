@@ -41,7 +41,6 @@ pub(crate) struct Render {
     receipts: [u64; MAX_LEVELS],
 }
 
-#[repr(C)]
 pub(crate) struct Output {
     compute: *mut Compute,
     render: *mut Render,
@@ -69,13 +68,25 @@ const _: () = {
     assert!(offset_of!(Render, pitches) == 168 && offset_of!(Render, tree) == 228);
     assert!(offset_of!(Render, entry) == 600 && offset_of!(Render, pending) == 608);
     assert!(offset_of!(Render, receipts) == 616 && MAX_LEVELS == 15);
-    assert!(size_of::<Output>() == 40 && align_of::<Output>() == 8);
-    assert!(offset_of!(Output, compute) == 0 && offset_of!(Output, render) == 8);
-    assert!(offset_of!(Output, count) == 16 && offset_of!(Output, error) == 24);
-    assert!(offset_of!(Output, capacity) == 32);
 };
 
 impl Output {
+    /// # Safety
+    /// Hold the compiler mutex over the recording's active shadow prefix.
+    /// Retain a disjoint, writable diagnostic span through acquisition.
+    pub(super) unsafe fn render(pass: *mut Record, error: *mut u8, capacity: usize) -> Self {
+        // SAFETY: The stationary recording owns the slots and their count.
+        unsafe {
+            Self {
+                compute: ptr::null_mut(),
+                render: (&raw mut (*pass).shadow).cast(),
+                count: &raw mut (*pass).nshadow,
+                error,
+                capacity,
+            }
+        }
+    }
+
     pub(crate) fn compute(compute: *mut Compute, error: *mut u8, capacity: usize) -> Self {
         Self {
             compute,
