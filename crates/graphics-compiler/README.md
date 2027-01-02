@@ -557,7 +557,8 @@ Run `bazel test //crates/graphics-compiler:tests` for the host checks. The offli
 `:mip_cache`, `:depth_stencil` and `:open_passes` archives use the compiler's private storage directly.
 The [depth and stencil fixture](src/pass_ffi/depth_stencil.rs) reads the two attachments and the indirect
 list from the recording job. Its [packet checks](../graphics-v3d/src/decoder/unpack.rs) use Mesa’s generated
-unpackers. The fixture and Metal share the same [stencil transfer](../graphics-v3d/src/tiling.rs). The [mip-cache cases](https://github.com/nikhil-pandey/pectin/blob/c908691f/tests/graphics/test_mip_cache.c)
+unpackers. The fixture and Metal share the same [stencil transfer](../graphics-v3d/src/tiling.rs).
+The [mip-cache cases](https://github.com/nikhil-pandey/pectin/blob/c908691f/tests/graphics/test_mip_cache.c)
 check packed sampling order, all 28 ASTC formats and ten ETC2 and EAC formats against independent data.
 The compute variant fixture uses the same cache request as dispatch with a private entry for its synthetic key.
 The clip and argument-buffer fixtures use `:pipeline_comparison` to acquire a variant by key. The separate

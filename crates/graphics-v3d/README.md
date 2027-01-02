@@ -33,6 +33,11 @@ and [device implementation](https://github.com/nikhil-pandey/pectin/blob/8d8e538
 Explicit padding in the Rust counters keeps the full record initialized. The [Rust event recorder](src/device_ffi.rs)
 uses the same 160-byte buffer for the plug-in and for checks of oversized fields and embedded NUL bytes.
 
+The [frame logger](src/device_ffi/frames.rs) shares the shader cache’s image lookup. It serializes thread
+and process CPU samples separately from the counter producers. The native compiler build includes the
+flag and log paths only with diagnostics enabled. The [report session](src/device/report.rs) still checks
+the flag every 16 frames and stops writing after 20,000 lines.
+
 ## Fragment keys
 
 The [shader workload](src/shader/tests.rs) in `//crates/graphics-v3d:device_test` checks all 97,020 cases

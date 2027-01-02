@@ -342,7 +342,8 @@ _Static_assert(MH_MAGIC_64 == 0xfeedfacf && sizeof(struct mach_header_64) == 32 
                offsetof(struct mach_header_64, magic) == 0 && offsetof(struct mach_header_64, ncmds) == 16 &&
                sizeof(((struct mach_header_64 *)0)->ncmds) == 4, "Mach-O header");
 _Static_assert(sizeof(Dl_info) == 32 && _Alignof(Dl_info) == 8 &&
-               offsetof(Dl_info, dli_fbase) == 8 && sizeof(((Dl_info *)0)->dli_fbase) == 8, "dladdr");
+               offsetof(Dl_info, dli_fname) == 0 && offsetof(Dl_info, dli_fbase) == 8 &&
+               sizeof(((Dl_info *)0)->dli_fbase) == 8, "dladdr");
 #ifndef __APPLE__
 /* The Linux comparison links a Mach-O fixture through a dladdr macro. */
 __typeof__(&dladdr) const pectin_shader_dladdr = dladdr;

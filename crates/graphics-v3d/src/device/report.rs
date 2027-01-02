@@ -59,10 +59,10 @@ impl Counters {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub(crate) struct Times {
-    wall: u64,
-    thread: u64,
-    user: u64,
-    system: u64,
+    pub(crate) wall: u64,
+    pub(crate) thread: u64,
+    pub(crate) user: u64,
+    pub(crate) system: u64,
 }
 
 struct Line {

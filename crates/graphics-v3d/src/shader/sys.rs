@@ -38,41 +38,12 @@ pub(super) fn cache_limit() -> u64 {
     128 << 20
 }
 
-// Only dli_fbase is needed. The fixture may leave the other fields unwritten.
-#[repr(C)]
-struct Image {
-    path: *const c_char,
-    base: *const u8,
-    symbol: *const c_char,
-    address: *const c_void,
-}
-
-const _: () = {
-    assert!(size_of::<Image>() == 32 && align_of::<Image>() == 8);
-    assert!(core::mem::offset_of!(Image, base) == 8);
-};
-
-// SAFETY: dlfcn.h. Non-Apple comparison builds select the image provider
-// through the header. The adapter checks Dl_info and mach-o/loader.h.
-unsafe extern "C" {
-    #[cfg(target_vendor = "apple")]
-    fn dladdr(address: *const c_void, image: *mut Image) -> i32;
-    #[cfg(not(target_vendor = "apple"))]
-    static pectin_shader_dladdr: unsafe extern "C" fn(*const c_void, *mut Image) -> i32;
-}
-
 pub(super) fn image_uuid() -> Option<[u8; 16]> {
-    let mut image = MaybeUninit::<Image>::uninit();
+    let base = crate::device_ffi::frames::image(image_uuid as *const c_void)?.base;
     // SAFETY: The function belongs to this image. On success dladdr returns
     // its mapped base, and dyld has validated the header and load commands.
     // The comparison image supplies the same prefix. No pointer escapes.
     unsafe {
-        #[cfg(not(target_vendor = "apple"))]
-        let dladdr = pectin_shader_dladdr;
-        if dladdr(image_uuid as *const c_void, image.as_mut_ptr()) == 0 {
-            return None;
-        }
-        let base = (*image.as_ptr()).base;
         if base.is_null() || base.cast::<u32>().read_unaligned() != 0xfeedfacf {
             return None;
         }

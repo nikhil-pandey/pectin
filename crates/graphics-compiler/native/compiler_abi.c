@@ -14,7 +14,6 @@
 #if defined(PECTIN_CONFIG_TEST) || (defined(PECTIN_COMPILER_COMPARISON) && defined(__APPLE__))
 #include <mach/mach.h>
 #endif
-#include <dlfcn.h>
 #include <fcntl.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
@@ -1174,105 +1173,44 @@ _Static_assert(MFCS_MAX_LEVELS == 15 && MF_MAX_LEVELS == 15 &&
                offsetof(struct mf_miptree, slice[0].height) == 16 &&
                sizeof(((struct mf_miptree *)0)->slice[0]) == 24, "shadow mip tree");
 
-/* The V3D recorder also owns the counter layout and frame reporting policy.
- * Keep file descriptors, thread identities and image lookup in this adapter. */
-struct perf_times {
-   uint64_t wall, thread, user, system;
-};
+/* The recorder and file session live in graphics-v3d. The native compiler
+ * build selects diagnostics independently of the shared Rust archive. */
 _Static_assert(sizeof(struct mfcs_perf_frame) == 168 && _Alignof(struct mfcs_perf_frame) == 8 &&
                offsetof(struct mfcs_perf_frame, csd_top_us) == 16 && offsetof(struct mfcs_perf_frame, csd_top_name) == 24 &&
                offsetof(struct mfcs_perf_frame, shadow_tfu_us) == 88 && offsetof(struct mfcs_perf_frame, shadow_hits) == 96 &&
                offsetof(struct mfcs_perf_frame, shadow_misses) == 100 && offsetof(struct mfcs_perf_frame, mfrp_us) == 104 &&
                offsetof(struct mfcs_perf_frame, mfws_us) == 120 && offsetof(struct mfcs_perf_frame, sync_us) == 136 &&
                offsetof(struct mfcs_perf_frame, sync_skipped) == 164, "mfcs_perf_frame");
-_Static_assert(sizeof(struct perf_times) == 32 && _Alignof(struct perf_times) == 8, "perf_times");
 
-struct perf_io {
-   bool (*enabled)(void);
-   int (*open_log)(void);
-   int (*close_log)(int);
-   void (*write_log)(int, const uint8_t *, size_t);
-   struct perf_times (*sample)(uint64_t, bool *);
-   uintptr_t (*offset)(uintptr_t);
+struct pectin_frame_paths {
+   const char *flag, *log;
+   int flags;
 };
-_Static_assert(sizeof(struct perf_io) == 48 && offsetof(struct perf_io, offset) == 40, "perf_io");
-void pectin_perf_take(struct mfcs_perf_frame *, const struct perf_io *);
-
+_Static_assert(sizeof(struct pectin_frame_paths) == 24 &&
+               offsetof(struct pectin_frame_paths, flags) == 16, "frame paths");
 #if PECTIN_GRAPHICS_DIAGNOSTICS
-/* Per-frame breakdown log for measurement runs, off unless the flag file exists: WindowServer polls
- * /private/tmp/pectin_perf_frames every 16 frames; while it exists, every frame appends one line to
- * /private/tmp/pectin_perf_frames.log (truncated when the flag appears, so each run starts empty;
- * at most 20,000 lines per run). Times in microseconds. */
-#define PERF_FRAMES_FLAG "/private/tmp/pectin_perf_frames"
-#define PERF_FRAMES_LOG  "/private/tmp/pectin_perf_frames.log"
-
-static bool
-perf_enabled(void)
-{
-   struct stat st;
-   return stat(PERF_FRAMES_FLAG, &st) == 0;
-}
-
-static int
-perf_open(void)
-{
-   int fd = open(PERF_FRAMES_LOG, O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC, 0644);
-   if (fd >= 0) {
-      Dl_info di;
-      char hdr[256];
-      bool found = dladdr((void *)perf_open, &di);
-      int n = snprintf(hdr, sizeof(hdr), "# perf_frames pid=%d image=%s base=%p (us; k: n/us(gpu us))\n",
-                       (int)getpid(), found && di.dli_fname ? di.dli_fname : "?", found ? di.dli_fbase : NULL);
-      if (n > 0 && (size_t)n < sizeof(hdr))
-         (void)write(fd, hdr, (size_t)n);
-   }
-   return fd;
-}
-
-static void
-perf_write(int fd, const uint8_t *bytes, size_t len)
-{
-   (void)write(fd, bytes, len);
-}
-
-static struct perf_times
-perf_sample(uint64_t wall, bool *compare_thread)
-{
-   /* The Rust report lock serializes this identity with the corresponding times. */
-   static pthread_t previous;
-   uint64_t thread = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) / 1000u;
-   struct rusage ru;
-   getrusage(RUSAGE_SELF, &ru);
-   uint64_t user = (uint64_t)ru.ru_utime.tv_sec * 1000000u + (uint64_t)ru.ru_utime.tv_usec;
-   uint64_t system = (uint64_t)ru.ru_stime.tv_sec * 1000000u + (uint64_t)ru.ru_stime.tv_usec;
-   *compare_thread = *compare_thread && pthread_equal(previous, pthread_self());
-   previous = pthread_self();
-   return (struct perf_times){wall, thread, user, system};
-}
-
-static uintptr_t
-perf_caller_offset(uintptr_t address)
-{
-   Dl_info di;
-   return dladdr((void *)address, &di) && di.dli_fbase ? address - (uintptr_t)di.dli_fbase : address;
-}
-
-static const struct perf_io frame_io = {perf_enabled, perf_open, close, perf_write, perf_sample, perf_caller_offset};
-#define MFCS_FRAME_IO (&frame_io)
+static const struct pectin_frame_paths frame_paths = {
+   "/private/tmp/pectin_perf_frames", "/private/tmp/pectin_perf_frames.log",
+   O_WRONLY | O_CREAT | O_TRUNC | O_APPEND | O_CLOEXEC,
+};
+const struct pectin_frame_paths *const pectin_frame_paths = &frame_paths;
 #else
-#define MFCS_FRAME_IO NULL
+const struct pectin_frame_paths *const pectin_frame_paths = NULL;
 #endif
 
-#ifdef PECTIN_COMPILER_COMPARISON
-/* The standalone workload reads the same counters directly in Rust. */
-const struct perf_io *const pectin_mfcs_frame_io = MFCS_FRAME_IO;
+_Static_assert(sizeof(struct stat) <= 144 && _Alignof(struct stat) == 8 &&
+               sizeof(pthread_t) == 8 && RUSAGE_SELF == 0, "frame sample");
+_Static_assert(sizeof(struct rusage) == 144 && _Alignof(struct rusage) == 8 &&
+               offsetof(struct rusage, ru_utime.tv_sec) == 0 && offsetof(struct rusage, ru_utime.tv_usec) == 8 &&
+               offsetof(struct rusage, ru_stime.tv_sec) == 16 && offsetof(struct rusage, ru_stime.tv_usec) == 24 &&
+               sizeof(((struct rusage *)0)->ru_utime.tv_sec) == 8, "process CPU times");
+#ifdef __APPLE__
+_Static_assert(CLOCK_THREAD_CPUTIME_ID == 16 && sizeof(((struct rusage *)0)->ru_utime.tv_usec) == 4,
+               "Darwin thread clock and microseconds");
+#else
+_Static_assert(CLOCK_THREAD_CPUTIME_ID == 3 && sizeof(((struct rusage *)0)->ru_utime.tv_usec) == 8,
+               "Linux thread clock and microseconds");
 #endif
-
-void
-mfcs_perf_take(struct mfcs_perf_frame *out)
-{
-   pectin_perf_take(out, MFCS_FRAME_IO);
-}
 
 _Static_assert(ARRAY_SIZE(((struct mfrp_pass *)0)->vis_bo) == 32 && RP_MAX_POOLS == 16,
                "Rust pass release tables");

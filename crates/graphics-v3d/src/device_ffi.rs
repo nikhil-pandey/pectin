@@ -347,23 +347,28 @@ pub(crate) unsafe fn release_buffer(dev: *mut Device, bo: *mut Buffer) {
 /// signed elapsed-time differences and fractional millisecond measurements.
 #[cfg(any(not(native_device_test), not(target_os = "macos")))]
 pub fn monotonic() -> [i64; 2] {
+    #[cfg(target_os = "macos")]
+    const CLOCK_MONOTONIC: c_int = 6;
+    #[cfg(not(target_os = "macos"))]
+    const CLOCK_MONOTONIC: c_int = 1;
+    clock_time(CLOCK_MONOTONIC)
+}
+
+#[cfg(any(not(native_device_test), not(target_os = "macos")))]
+fn clock_time(clock: c_int) -> [i64; 2] {
     #[repr(C)]
     #[derive(Default)]
     struct Timespec {
         sec: i64,
         nsec: i64,
     }
-    #[cfg(target_os = "macos")]
-    const CLOCK_MONOTONIC: c_int = 6;
-    #[cfg(not(target_os = "macos"))]
-    const CLOCK_MONOTONIC: c_int = 1;
     // SAFETY: The adapter checks LP64 timespec as two consecutive longs.
     unsafe extern "C" {
         fn clock_gettime(clock: c_int, time: *mut Timespec) -> c_int;
     }
     let mut time = Timespec::default();
     // SAFETY: The output remains exclusive until the synchronous call returns.
-    unsafe { clock_gettime(CLOCK_MONOTONIC, &raw mut time) };
+    unsafe { clock_gettime(clock, &raw mut time) };
     [time.sec, time.nsec]
 }
 
@@ -730,65 +735,9 @@ pub(crate) unsafe fn take_counters(out: *mut Counters) {
     })
 }
 
-#[repr(C)]
-struct FrameIo {
-    enabled: extern "C" fn() -> bool,
-    open: extern "C" fn() -> c_int,
-    close: extern "C" fn(c_int) -> c_int,
-    write: unsafe extern "C" fn(c_int, *const u8, usize),
-    sample: unsafe extern "C" fn(u64, *mut bool) -> report::Times,
-    offset: extern "C" fn(usize) -> usize,
-}
+pub(crate) mod frames;
 
-const _: () = assert!(size_of::<FrameIo>() == 48 && offset_of!(FrameIo, offset) == 40);
-
-impl report::Output for FrameIo {
-    fn enabled(&self) -> bool {
-        (self.enabled)()
-    }
-
-    fn open(&self) -> i32 {
-        (self.open)()
-    }
-
-    fn close(&self, fd: i32) {
-        (self.close)(fd);
-    }
-
-    fn write(&self, fd: i32, bytes: &[u8]) {
-        // SAFETY: perf_write borrows only this initialized slice until write returns.
-        unsafe { (self.write)(fd, bytes.as_ptr(), bytes.len()) }
-    }
-
-    fn sample(&self, mut compare_thread: bool) -> (report::Times, bool) {
-        // SAFETY: Lock::Report protects the native pthread identity and the
-        // callback updates only this initialized, exclusive comparison flag.
-        let times = unsafe { (self.sample)(now_ns() / 1000, &mut compare_thread) };
-        (times, compare_thread)
-    }
-
-    fn offset(&self, address: usize) -> usize {
-        (self.offset)(address)
-    }
-
-    fn tracing(&self) -> bool {
-        tracing()
-    }
-
-    fn set_tracing(&self, enabled: bool) {
-        set_tracing(enabled);
-    }
-
-    fn drain_trace(&self, out: &mut [u8]) -> usize {
-        with_frame(|frame| {
-            let bytes = frame.trace.take(out.len());
-            out[..bytes.len()].copy_from_slice(bytes);
-            bytes.len()
-        })
-    }
-}
-
-fn frame_counters(io: Option<&FrameIo>) -> Counters {
+fn frame_counters() -> Counters {
     let mut counters = core::mem::MaybeUninit::uninit();
     // SAFETY: The local slot is exclusive and take_counters always initializes
     // every field when its output is non-null.
@@ -796,40 +745,22 @@ fn frame_counters(io: Option<&FrameIo>) -> Counters {
         take_counters(counters.as_mut_ptr());
         counters.assume_init()
     };
-    if let Some(io) = io {
-        // Keep the file session separate from the short counter/trace lock.
-        // Producers remain free to record while the OS samples clocks or writes.
-        Lock::Report.with(|| {
-            static mut SESSION: report::Session = report::Session::new();
-            let session = &raw mut SESSION;
-            // SAFETY: Only this critical section accesses SESSION. No borrow
-            // survives record and no callback re-enters the report consumer.
-            let session = unsafe { &mut *session };
-            session.record(&counters, io);
-        });
-    }
+    frames::record(&counters);
     counters
 }
 
 #[cfg(native_mfcs_test)]
 pub fn shadow_frame() -> (u32, u32) {
-    // SAFETY: compiler_abi.c publishes its immutable diagnostics table
-    // for the life of the process, or null in a release build.
-    unsafe extern "C" {
-        static pectin_mfcs_frame_io: Option<&'static FrameIo>;
-    }
-    // SAFETY: The shared report lock serializes callback delivery.
-    let frame = frame_counters(unsafe { pectin_mfcs_frame_io }).snapshot();
+    let frame = frame_counters().snapshot();
     (frame.shadow_hits, frame.shadow_misses)
 }
 
 /// # Safety
-/// Supply optional exclusive storage for one mfcs_perf_frame and optionally
-/// lend the immutable synchronous diagnostics table defined in compiler_abi.c.
-// SAFETY: mfcs_perf_take forwards its optional result and static table.
+/// Supply null to drain the frame or exclusive storage for one mfcs_perf_frame.
+// SAFETY: Match the Metal plug-in's declaration in graphics/compiler/mfcs.h.
 #[unsafe(no_mangle)]
-unsafe extern "C" fn pectin_perf_take(out: *mut report::Snapshot, io: Option<&FrameIo>) {
-    let counters = frame_counters(io);
+unsafe extern "C" fn mfcs_perf_take(out: *mut report::Snapshot) {
+    let counters = frame_counters();
     if !out.is_null() {
         // SAFETY: The caller supplies one complete slot, possibly uninitialized.
         unsafe { out.write(counters.snapshot()) }
