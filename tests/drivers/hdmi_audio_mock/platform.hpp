@@ -4,7 +4,6 @@
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
-#include <cstring>
 
 namespace pectin {
 struct IOLock { bool held; };
@@ -55,7 +54,6 @@ static_assert(offsetof(UncachedDmaRegion, phys) == 0 && offsetof(UncachedDmaRegi
 inline void dsb_sy() noexcept {}
 }
 
-inline void mem_copy(void *dst, const void *src, size_t size) { std::memcpy(dst, src, size); }
 inline bool kpi_PE_parse_boot_argn(const char *, void *, size_t) { return false; }
 void kpi_IOSleep(uint32_t ms);
 void kpi_IODelay(uint32_t us);

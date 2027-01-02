@@ -42,8 +42,6 @@ Running g_running{};
 static_assert(pectin::packet::words_per_group == 9);
 Session g_session{};
 
-constexpr uint32_t kSinkReady = 1u;
-
 uint32_t current_generation() noexcept {
     return __atomic_load_n(&g_sink_state, __ATOMIC_ACQUIRE);
 }
@@ -89,11 +87,9 @@ bool enabled() noexcept {
 void capture_boot_sink(uint32_t port, const uint8_t *edid, size_t length, uint32_t hvs_version,
                        const char *monitor) noexcept {
     if (!enabled() || port >= sizeof(kPorts) / sizeof(kPorts[0]) || length > sizeof(g_boot.edid)) return;
-    if (!pectin_audio_capture(&g_boot, port, hvs_version, edid, length, monitor)) {
+    if (!pectin_audio_capture(&link_io, port, hvs_version, edid, length, monitor)) {
         klog("[pectin:audio] HDMI%u EDID/capability or HVS revision unsupported\n", port);
-        return;
     }
-    __atomic_store_n(&g_sink_state, kSinkReady, __ATOMIC_RELEASE);
 }
 
 const char *sink_name() noexcept { return g_boot.name[0] ? g_boot.name : "HDMI"; }
@@ -112,12 +108,7 @@ void invalidate_link() noexcept {
 }
 
 void reconnect_sink(uint32_t port, const uint8_t *edid, size_t length) noexcept {
-    const auto replace = [](LpcmRates rates, const uint8_t *bytes, size_t size) noexcept {
-        g_boot.rates = rates;
-        mem_copy(g_boot.edid, bytes, size);
-        g_boot.length = size;
-    };
-    if (!pectin_audio_reconnect(&link_io, port, edid, length, g_boot.edid, &g_boot.length, replace)) return;
+    if (!pectin_audio_reconnect(&link_io, port, edid, length)) return;
     if (auto *cb = __atomic_load_n(&g_sink_cb, __ATOMIC_ACQUIRE))
         cb(__atomic_load_n(&g_sink_ctx, __ATOMIC_RELAXED));
 }

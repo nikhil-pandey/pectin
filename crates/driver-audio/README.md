@@ -33,21 +33,25 @@ even if a notification arrives immediately after the second one. The
 
 The display lends [boot sink storage](native/format.hpp) exclusively during capture. Following
 `drivers/audio/hdmi_audio_bcm2712.cpp` at `5dba7249`, Rust checks the EDID and HVS revision and
-saves the rates, EDID and up to 31 name bytes before the driver publishes readiness with a release
-store. The [parser](src/sink.rs) rejects a bad base checksum and skips invalid extensions.
+saves the rates, EDID and up to 31 name bytes before publishing readiness with a release store.
+The [parser](src/sink.rs) rejects a bad base checksum and skips invalid extensions.
 Updating only changed bytes of the initialized EDID array avoids a freestanding copy using XNU's
 reserved x18. The native layout header retains the format and transport credits.
 
 The [sink transitions](src/link/notifications.rs) follow `drivers/audio/hdmi_audio_bcm2712.cpp`
 at `50e0de94`. Invalidation sets the flag with release ordering. A matching EDID on a ready link
-leaves the generation alone. A changed, supported EDID invalidates the link before the native
-owner copies the rates, bytes and length. Only a successful compare-exchange publishes the new
-generation and allows callback delivery. The parser fills the caller's nine-byte rate record in
-place to avoid a freestanding copy routine that uses x18.
+leaves the generation alone. Following the driver at `bf65fdaf`, a changed, supported EDID invalidates
+the link before Rust replaces the rates, bytes and length. The port, revision and name stay available
+to other readers throughout this change. Only a successful compare-exchange publishes the new
+generation and allows native callback delivery. The parser fills the caller's nine-byte rate record
+in place to avoid a freestanding copy routine that uses x18.
 
-The primary display admits one change at a time. The audio reader checks the generation before
-reading the rates. As at `50e0de94`, a reconnect can run outside the HDMI guard, so exclusion between
-that nine-byte read and a rate replacement still needs verification.
+The primary display admits one change at a time. Reconnect can run outside the HDMI guard and
+invalidate the sink after the reader's last generation check. To avoid a data race, boot and
+reconnect store each of the nine masks with a relaxed byte atomic. Rate enumeration and playback
+use the same width and ordering for each load. The generation word retains release and acquire
+ordering. As at `bf65fdaf`, an overlapping read can observe masks from two generations. Check
+format changes during hot-plug on the final Pi pass.
 
 The [register interface](src/ffi/link.rs) borrows seven mapping records from
 [the native driver](../../drivers/audio/hdmi_audio_bcm2712.cpp). Following `e6bd98c5`,

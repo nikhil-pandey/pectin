@@ -78,7 +78,7 @@ void prepare_case(unsigned port, unsigned chip, bool armed) {
     regs[h.hdmi.base + kHorizontalA] = 88u << 16 | 1920; // 1080p at 60 Hz
     regs[h.hdmi.base + kHorizontalB] = 148u << 16 | 44;
     for (unsigned i = 0; i < 9; ++i) regs[h.packet.base + kAudioSlotOffset + 4*i] = 123 + i;
-    g_sink_state = kSinkReady;
+    g_sink_state = 1u;
     g_boot.length = 128;
     g_boot.port = port;
     g_boot.revision = chip;

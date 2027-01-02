@@ -31,7 +31,7 @@ struct LinkIo {
     generation: *mut u32,
     sleep_ms: extern "C" fn(u32),
     delay_us: extern "C" fn(u32),
-    boot: *const BootSink,
+    boot: *mut BootSink,
     log: unsafe extern "C" fn(bool, *const c_char, Shape, *const u32, *const c_char),
     barrier: extern "C" fn(),
     map_pages: unsafe extern "C" fn(u64, u64) -> usize,
@@ -117,13 +117,11 @@ impl LinkIo {
         unsafe { AtomicU32::from_ptr(self.generation) }
     }
 
-    /// # Safety
-    /// Use only after confirming the generation under the display lock.
-    /// Exclude replacement for the duration of the nine-byte read.
-    unsafe fn rates(&self) -> LpcmRates {
-        // SAFETY: The owner retains the initialized record. A reconnect
-        // can replace the rates, so never borrow it across a link probe.
-        unsafe { (&raw const (*self.boot).rates).read() }
+    fn rates(&self) -> LpcmRates {
+        // SAFETY: The owner retains the initialized rate bytes. All live
+        // accesses to them are atomic. Reconnect can update the adjacent
+        // EDID and length independently, so borrow only this field.
+        unsafe { &(*self.boot).rates }.load()
     }
 }
 
@@ -193,7 +191,7 @@ impl Registers for LinkIo {
 // The primary display supplies the terminated name from its EDID record.
 #[unsafe(no_mangle)]
 unsafe extern "C" fn pectin_audio_capture(
-    boot: &mut BootSink,
+    io: &LinkIo,
     port: u32,
     revision: u32,
     edid: *const u8,
@@ -205,7 +203,9 @@ unsafe extern "C" fn pectin_audio_capture(
     }
     // SAFETY: The bounded input lives through boot capture.
     let bytes = unsafe { core::slice::from_raw_parts(edid, length) };
-    boot.capture(port, revision, bytes, |index| {
+    // SAFETY: Only the primary display writes the unpublished boot record.
+    let boot = unsafe { &mut *io.boot };
+    boot.capture(io.state(), port, revision, bytes, |index| {
         // SAFETY: Capture stops at the first terminator or after 31 bytes.
         unsafe { monitor.cast::<u8>().add(index).read() }
     })
@@ -223,7 +223,9 @@ unsafe extern "C" fn pectin_audio_invalidate(io: &LinkIo) {
 /// The display owner serializes updates to its saved EDID. Keep a non-null
 /// candidate readable for its declared length (up to EDID_BYTES). A changed
 /// candidate must be disjoint from the saved buffer. Keep the saved length
-/// and bytes readable and lend the replacement callback until return.
+/// and bytes readable, and exclude competing accesses to the EDID and
+/// length while replacing them after invalidation. Use only byte atomics
+/// for the live rate masks.
 // SAFETY: The primary display supplies its candidate or the identical saved
 // bytes. No reference into the old EDID survives the comparison.
 #[unsafe(no_mangle)]
@@ -232,9 +234,6 @@ unsafe extern "C" fn pectin_audio_reconnect(
     port: u32,
     edid: *const u8,
     length: usize,
-    saved: *const u8,
-    saved_length: *const usize,
-    replace: unsafe extern "C" fn(LpcmRates, *const u8, usize),
 ) -> bool {
     notifications::reconnect(
         io,
@@ -250,18 +249,27 @@ unsafe extern "C" fn pectin_audio_reconnect(
         },
         |bytes| {
             // SAFETY: The saved length is initialized by capture at boot.
-            if bytes.len() != unsafe { saved_length.read() } {
+            if bytes.len() != unsafe { (&raw const (*io.boot).length).read() } {
                 return false;
             }
             // SAFETY: The matching length bounds the original initialized
             // bytes. The borrow ends before the owner can replace them.
-            let original = unsafe { core::slice::from_raw_parts(saved, bytes.len()) };
+            let original = unsafe { &(*io.boot).edid };
             bytes.iter().zip(original).all(|(a, b)| a == b)
         },
-        |rates| {
-            // SAFETY: Only a changed, supported EDID reaches this callback.
-            // The owner copies the rates and the separate validated bytes.
-            unsafe { replace(rates, edid, length) };
+        |rates, bytes| {
+            // SAFETY: Only a changed, supported EDID reaches this point.
+            // Its bytes are separate from the three updated sink fields.
+            // The rate masks can still have readers during replacement.
+            unsafe {
+                notifications::replace(
+                    &(*io.boot).rates,
+                    &mut (*io.boot).edid,
+                    &mut (*io.boot).length,
+                    rates,
+                    bytes,
+                );
+            }
         },
     )
 }
@@ -314,10 +322,7 @@ unsafe extern "C" fn pectin_audio_offered_rates(
     out: &mut MaybeUninit<LpcmRates>,
 ) -> bool {
     let link = Link { io, state };
-    let Some(filtered) = link.offered_rates(|| {
-        // SAFETY: The locked owner retains the rates for the confirmed generation.
-        unsafe { io.rates() }
-    }) else {
+    let Some(filtered) = link.offered_rates(|| io.rates()) else {
         return false;
     };
     let offered = out.write(LpcmRates::default());
@@ -447,8 +452,7 @@ unsafe extern "C" fn pectin_audio_dma_frame(
 /// session. Its original all-zero storage is valid for every field
 /// (integer, boolean or array). Preserve the contents between calls.
 /// Retain the boot port, revision, DMA route and pinned descriptor. Keep
-/// the format and IRQ flag readable until the first callback, and exclude
-/// rate replacement during the post-probe read. Lend the previous running
+/// the format and IRQ flag readable until the first callback. Lend the previous running
 /// snapshot and storage to replace it before acquisition.
 /// For a valid ring, keep all mappings live and disjoint. The ring must
 /// provide MAX_BYTES plus 32 aligned descriptor bytes with no competing
@@ -499,10 +503,7 @@ unsafe extern "C" fn pectin_audio_start(
     let started = Playback::new(io, previous).launch(
         session,
         &request,
-        || {
-            // SAFETY: Read the locked sink only after a successful probe.
-            unsafe { io.rates() }
-        },
+        || io.rates(),
         |current| {
             // SAFETY: Publish at the original handoff, before acquiring the gate.
             unsafe { running.write(current) };

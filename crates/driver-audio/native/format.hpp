@@ -51,6 +51,7 @@ struct BootSink {
     size_t length;
     uint32_t port, revision;
     char name[32];
+    // Only Rust's byte atomics access these masks once the sink is live.
     LpcmRates rates;
 };
 static_assert(sizeof(BootSink) == 576 && alignof(BootSink) == 8);
@@ -84,7 +85,7 @@ struct LinkIo {
     uint32_t *generation;
     void (*sleep_ms)(uint32_t) noexcept;
     void (*delay_us)(uint32_t) noexcept;
-    const BootSink *boot;
+    BootSink *boot;
     void (*log)(bool uart, const char *format, LogShape, const uint32_t *words, const char *text) noexcept;
     void (*barrier)() noexcept;
     uintptr_t (*map_pages)(uint64_t, uint64_t);
@@ -180,12 +181,10 @@ extern "C" {
 AudioFormat pectin_audio_format(StreamFormat) noexcept;
 bool pectin_audio_supported_format(LpcmRates, StreamFormat) noexcept;
 StreamFormat pectin_audio_default_format(LpcmRates) noexcept;
-bool pectin_audio_capture(BootSink *, uint32_t port, uint32_t revision, const uint8_t *edid,
+bool pectin_audio_capture(const LinkIo *, uint32_t port, uint32_t revision, const uint8_t *edid,
                          size_t length, const char *monitor) noexcept;
 void pectin_audio_invalidate(const LinkIo *) noexcept;
-bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length,
-                            const uint8_t *saved, const size_t *saved_length,
-                            void (*replace)(LpcmRates, const uint8_t *, size_t) noexcept) noexcept;
+bool pectin_audio_reconnect(const LinkIo *, uint32_t port, const uint8_t *edid, size_t length) noexcept;
 Deadline pectin_audio_poll(const LinkIo *, const Running *, const uint64_t *base,
                            Watchdog *, const TimerTick *, const bool *irq) noexcept;
 bool pectin_audio_offered_rates(const LinkIo *, uint32_t state, LpcmRates *) noexcept;

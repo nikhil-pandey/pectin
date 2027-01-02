@@ -4,15 +4,45 @@
 
 use super::{Registers, diagnostics};
 use crate::sink::{self, LpcmRates};
-use core::sync::atomic::{AtomicU32, Ordering};
+use core::sync::atomic::{AtomicU8, AtomicU32, Ordering};
 
 pub const EDID_BYTES: usize = 512;
 const READY: u32 = 1;
 const INVALIDATED: u32 = 2;
 const FLAGS: u32 = READY | INVALIDATED;
 
+// Reconnect can invalidate a sink after the reader's final generation
+// check. Keep the three-by-three native byte layout. The generation word
+// publishes completed changes, but overlapping copies can mix generations.
+#[repr(transparent)]
+pub struct RateMasks([[AtomicU8; 3]; 3]);
+
+const _: () = {
+    assert!(size_of::<RateMasks>() == 9 && align_of::<RateMasks>() == 1);
+};
+
+impl RateMasks {
+    pub fn load(&self) -> LpcmRates {
+        let mut rates = LpcmRates::default();
+        for (output, row) in rates.rates.iter_mut().zip(&self.0) {
+            for (byte, mask) in output.iter_mut().zip(row) {
+                *byte = mask.load(Ordering::Relaxed);
+            }
+        }
+        rates
+    }
+
+    fn store(&self, rates: &LpcmRates) {
+        for (row, input) in self.0.iter().zip(&rates.rates) {
+            for (mask, &byte) in row.iter().zip(input) {
+                mask.store(byte, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
 // The display lends its boot record exclusively before starting the hot-plug
-// monitor. Later reconnects replace the rates and EDID in native storage.
+// monitor. Later reconnects replace only the rates, EDID and length.
 #[repr(C)]
 pub struct BootSink {
     pub edid: [u8; EDID_BYTES],
@@ -20,7 +50,7 @@ pub struct BootSink {
     pub port: u32,
     pub revision: u32,
     pub name: [u8; 32],
-    pub rates: LpcmRates,
+    pub rates: RateMasks,
 }
 
 impl BootSink {
@@ -28,6 +58,7 @@ impl BootSink {
     /// unmodified name suffix and leave the last byte available for NUL.
     pub fn capture(
         &mut self,
+        state: &AtomicU32,
         port: u32,
         revision: u32,
         bytes: &[u8],
@@ -39,14 +70,8 @@ impl BootSink {
         }
         self.port = port;
         self.revision = revision;
-        self.rates = rates;
-        // As with the loan snapshots, update only changed bytes in this
-        // initialized RAM. A bulk copy pulls in memcpy using XNU's x18.
-        for (saved, &byte) in self.edid.iter_mut().zip(bytes) {
-            if *saved != byte {
-                *saved = byte;
-            }
-        }
+        self.rates.store(&rates);
+        save_edid(&mut self.edid, bytes);
         self.length = bytes.len();
         for (index, out) in self.name.iter_mut().take(31).enumerate() {
             let byte = monitor(index);
@@ -55,8 +80,33 @@ impl BootSink {
             }
             *out = byte;
         }
+        state.store(READY, Ordering::Release);
         true
     }
+}
+
+fn save_edid(saved: &mut [u8; EDID_BYTES], bytes: &[u8]) {
+    // As with the loan snapshots, update only changed bytes in this
+    // initialized RAM. A bulk copy pulls in memcpy using XNU's x18.
+    for (saved, &byte) in saved.iter_mut().zip(bytes) {
+        if *saved != byte {
+            *saved = byte;
+        }
+    }
+}
+
+// From reconnect_sink at bf65fdaf. Other readers may still use the boot
+// name, port and revision, so never borrow the entire sink for replacement.
+pub fn replace(
+    rates: &RateMasks,
+    edid: &mut [u8; EDID_BYTES],
+    length: &mut usize,
+    incoming: LpcmRates,
+    bytes: &[u8],
+) {
+    rates.store(&incoming);
+    save_edid(edid, bytes);
+    *length = bytes.len();
 }
 
 pub const fn ready(state: u32) -> bool {
@@ -89,7 +139,7 @@ pub fn reconnect<'a>(
     port: u32,
     incoming: impl FnOnce() -> Option<&'a [u8]>,
     matches: impl FnOnce(&[u8]) -> bool,
-    replace: impl FnOnce(LpcmRates),
+    replace: impl FnOnce(LpcmRates, &[u8]),
 ) -> bool {
     let mut previous = state.load(Ordering::Acquire);
     if previous & READY == 0 {
@@ -111,7 +161,7 @@ pub fn reconnect<'a>(
         }
         invalidate(io, state);
         previous = state.load(Ordering::Acquire);
-        replace(rates);
+        replace(rates, edid);
     }
     if !publish(state, previous) {
         return false;
