@@ -6,8 +6,10 @@
     reason = "Borrowed Mesa compiler options and owned NIR shader roots"
 )]
 
-use core::ffi::{CStr, c_char, c_void};
-use core::mem::{MaybeUninit, offset_of};
+pub use crate::shader::builder::Builder;
+#[cfg(feature = "diagnostic")]
+use crate::shader::builder::mf_nir_options;
+use core::ffi::{CStr, c_void};
 
 #[repr(u32)]
 #[derive(Clone, Copy)]
@@ -19,32 +21,7 @@ pub enum Stage {
     Compute = 5,
 }
 
-// Mesa returns the LP64 builder by value. Only Mesa reads the cursor,
-// flags and implementation. Keep its padding opaque through every move.
-#[repr(C)]
-pub struct Builder {
-    state: [MaybeUninit<u64>; 3],
-    shader: *mut c_void,
-    implementation: *mut c_void,
-}
-
-const _: () = {
-    assert!(size_of::<Builder>() == 40 && align_of::<Builder>() == 8);
-    assert!(offset_of!(Builder, shader) == 24 && offset_of!(Builder, implementation) == 32);
-    assert!(size_of::<Stage>() == 4);
-};
-
-// SAFETY: mfv3d_shader_abi.c returns process-lifetime compiler options.
-// fixture_abi.c checks the Mesa shader stage IDs and builder layout.
-unsafe extern "C" {
-    fn mf_nir_options(device: *mut c_void) -> *const c_void;
-    fn nir_builder_init_simple_shader(
-        stage: Stage,
-        options: *const c_void,
-        format: *const c_char,
-        ...
-    ) -> Builder;
-}
+const _: () = assert!(size_of::<Stage>() == 4);
 
 impl Builder {
     /// # Safety
@@ -53,42 +30,24 @@ impl Builder {
     /// always returns the same V3D 7.1 options. Consume the shader exactly
     /// once after all uses of this builder and its definitions.
     pub unsafe fn new(device: *mut c_void, stage: Stage, name: &CStr) -> Self {
-        // SAFETY: Mesa formats the name synchronously and returns a complete
-        // builder whose cursor and implementation point into its new shader.
-        unsafe {
-            nir_builder_init_simple_shader(
-                stage,
-                mf_nir_options(device),
-                c"%s".as_ptr(),
-                name.as_ptr(),
-            )
-        }
-    }
-
-    pub fn shader(&self) -> *mut c_void {
-        self.shader
+        // SAFETY: The fixture provides an active Mesa stage and type table.
+        unsafe { Self::for_stage(device, stage as u32, name) }
     }
 }
 
 #[cfg(any(feature = "diagnostic", native_command_list, native_prepared_test))]
 mod variables {
     use super::*;
+    use crate::shader::builder::glsl_type_builtin_uint;
+    #[cfg(feature = "diagnostic")]
+    use crate::shader::builder::{glsl_array_type, nir_variable_create};
 
     // SAFETY: compiler/glsl_types.h and compiler/nir/nir.h. The two GLSL
     // singleton symbols are opaque here. Only their addresses are passed to
     // Mesa. The native fixture checks the mode IDs and projects bitfields.
     unsafe extern "C" {
-        static glsl_type_builtin_uint: u8;
         static glsl_type_builtin_float: u8;
         fn glsl_vec_type(components: u32) -> *const c_void;
-        #[cfg(feature = "diagnostic")]
-        fn glsl_array_type(element: *const c_void, elements: u32, stride: u32) -> *const c_void;
-        fn nir_variable_create(
-            shader: *mut c_void,
-            mode: u32,
-            ty: *const c_void,
-            name: *const c_char,
-        ) -> *mut c_void;
         fn pectin_fixture_location(var: *mut c_void, slot: u32, interpolation: u32);
     }
 
@@ -106,7 +65,6 @@ mod variables {
             slot: u32,
             interpolation: Option<u32>,
         ) -> *mut c_void {
-            let mode = if input { 1 << 2 } else { 1 << 3 };
             // SAFETY: The shader and type table are live. Mesa owns the
             // variable. UINT32_MAX leaves the stage's original default intact.
             unsafe {
@@ -115,7 +73,7 @@ mod variables {
                     1 => (&raw const glsl_type_builtin_float).cast(),
                     _ => glsl_vec_type(width),
                 };
-                let var = nir_variable_create(self.shader, mode, ty, name.as_ptr());
+                let var = self.varying(input, ty, name.as_ptr());
                 pectin_fixture_location(var, slot, interpolation.unwrap_or(u32::MAX));
                 var
             }
@@ -129,7 +87,7 @@ mod variables {
             // SAFETY: Mesa owns the array type and copies the static name.
             unsafe {
                 let ty = glsl_array_type((&raw const glsl_type_builtin_uint).cast(), count, 4);
-                nir_variable_create(self.shader, 1 << 24, ty, c"tile".as_ptr())
+                nir_variable_create(self.shader(), 1 << 24, ty, c"tile".as_ptr())
             }
         }
     }
@@ -151,7 +109,7 @@ impl Builder {
         // SAFETY: The newly created instruction is unlinked and owned by
         // this shader. Insert it exactly once after initialization.
         unsafe {
-            let tex = nir_tex_instr_create(self.shader, 1);
+            let tex = nir_tex_instr_create(self.shader(), 1);
             let def = pectin_fixture_sample(tex, uv);
             nir_builder_instr_insert(self, tex);
             def

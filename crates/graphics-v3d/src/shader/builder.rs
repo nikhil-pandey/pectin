@@ -1,0 +1,83 @@
+//! Mesa 26.3.2 src/compiler/nir/{nir.h,nir_builder.h}.
+//! Copyright © 2014 Connor Abbott, © 2014-2015 Broadcom.
+//! SPDX-License-Identifier: MIT. See third_party/licenses/mesa.txt.
+//! The geometry pass and standalone workloads share the LP64 builder layout.
+#![allow(unsafe_code, reason = "Mesa-owned NIR shader and compiler options")]
+
+use core::ffi::{CStr, c_char, c_void};
+use core::mem::{MaybeUninit, offset_of};
+
+// Mesa returns the builder by value. Only Mesa reads the cursor, flags
+// and implementation. Keep its padding opaque through every move.
+#[repr(C)]
+pub struct Builder {
+    state: [MaybeUninit<u64>; 3],
+    shader: *mut c_void,
+    implementation: *mut c_void,
+}
+
+const _: () = {
+    assert!(size_of::<Builder>() == 40 && align_of::<Builder>() == 8);
+    assert!(offset_of!(Builder, shader) == 24 && offset_of!(Builder, implementation) == 32);
+};
+
+// SAFETY: mfv3d_shader_abi.c checks the builder, stage IDs and variable modes.
+// Mesa's GLSL type singleton is opaque. Only its address crosses the boundary.
+unsafe extern "C" {
+    pub(crate) fn mf_nir_options(device: *mut c_void) -> *const c_void;
+    fn nir_builder_init_simple_shader(
+        stage: u32,
+        options: *const c_void,
+        format: *const c_char,
+        ...
+    ) -> Builder;
+    pub(crate) static glsl_type_builtin_uint: u8;
+    pub(crate) fn glsl_array_type(
+        element: *const c_void,
+        elements: u32,
+        stride: u32,
+    ) -> *const c_void;
+    pub(crate) fn nir_variable_create(
+        shader: *mut c_void,
+        mode: u32,
+        ty: *const c_void,
+        name: *const c_char,
+    ) -> *mut c_void;
+}
+
+impl Builder {
+    /// # Safety
+    /// Hold a GLSL type reference and select a valid Mesa stage. The device
+    /// may be null for the shared V3D 7.1 compiler options. Consume the
+    /// returned shader once after all uses of this builder and its definitions.
+    pub(crate) unsafe fn for_stage(device: *mut c_void, stage: u32, name: &CStr) -> Self {
+        // SAFETY: Mesa formats the name synchronously and returns a complete
+        // builder whose cursor and implementation point into its new shader.
+        unsafe {
+            nir_builder_init_simple_shader(
+                stage,
+                mf_nir_options(device),
+                c"%s".as_ptr(),
+                name.as_ptr(),
+            )
+        }
+    }
+
+    pub fn shader(&self) -> *mut c_void {
+        self.shader
+    }
+
+    /// # Safety
+    /// Keep the shader and type table alive. Supply a valid GLSL type
+    /// and a null or terminated name. The new variable belongs to this shader.
+    pub(crate) unsafe fn varying(
+        &self,
+        input: bool,
+        ty: *const c_void,
+        name: *const c_char,
+    ) -> *mut c_void {
+        let mode = if input { 1 << 2 } else { 1 << 3 };
+        // SAFETY: Mesa copies the optional name and retains the singleton type.
+        unsafe { nir_variable_create(self.shader, mode, ty, name) }
+    }
+}

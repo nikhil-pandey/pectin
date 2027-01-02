@@ -2,6 +2,8 @@
 //! compiler keys deterministic. The program cache hashes even their padding.
 
 #[cfg(not(test))]
+pub(crate) mod builder;
+#[cfg(not(test))]
 mod cache;
 #[cfg(not(test))]
 pub(crate) mod ffi;

@@ -130,16 +130,6 @@ unsafe extern "C" {
         previous: *mut c_void,
         input: *mut Input,
     ) -> *mut c_void;
-    fn pectin_nir_outputs_used(nir: *mut c_void, layer: *mut *mut c_void) -> u64;
-    fn pectin_nir_move_layer(layer: *mut c_void, slot: u32);
-    fn pectin_nir_geometry(
-        nir: *mut c_void,
-        layer: u32,
-        vertices: u32,
-        input: u32,
-        output: u32,
-        alternate: bool,
-    ) -> *mut c_void;
     fn pectin_half_info(
         value: Scalar,
         constant: *mut bool,
@@ -574,44 +564,9 @@ impl Nir {
         result.valid = true;
         result
     }
-
-    pub fn geometry(&mut self, prim: u8) -> Result<Self, &'static CStr> {
-        let mut layer = null_mut();
-        // SAFETY: The bridge returns a variable owned by this exclusive shader.
-        let used = unsafe { pectin_nir_outputs_used(self.raw(), &mut layer) };
-        if layer.is_null() {
-            return Err(c"layered vertex stage: no layer output\n");
-        }
-        let Some(slot) = (32..=63).rev().find(|i| used & (1u64 << i) == 0) else {
-            return Err(c"layered vertex stage: no free varying for the layer\n");
-        };
-        // MESA_PRIM_{POINTS,LINES,TRIANGLES} to point, line or triangle strip.
-        // On odd input strip triangles V3D presents Metal vertex i at input 1.
-        let (vertices, input, output) = match prim {
-            0 => (1, 0, 0),
-            1 => (2, 1, 3),
-            _ => (3, 4, 5),
-        };
-        // SAFETY: The variable remains live until relocation. The builder
-        // returns a fresh root and the subsequent passes operate only on it.
-        unsafe {
-            pectin_nir_move_layer(layer, slot);
-            pectin_nir_gather(self.raw());
-            let gs = pectin_nir_geometry(self.raw(), slot, vertices, input, output, prim == 3);
-            let owner = Self::take(gs).ok_or(c"layered vertex stage: no geometry shader\n")?;
-            pectin_nir_separate(gs);
-            pectin_nir_lower_copies(gs);
-            pectin_nir_elements(gs);
-            pectin_nir_locations(gs);
-            pectin_nir_ssa(gs);
-            pectin_nir_system(gs);
-            pectin_nir_scalar(gs);
-            v3d_optimize_nir(null_mut(), gs);
-            pectin_nir_gather(gs);
-            Ok(owner)
-        }
-    }
 }
+
+mod geometry;
 
 #[cfg(native_prepared_test)]
 mod prepared_test;

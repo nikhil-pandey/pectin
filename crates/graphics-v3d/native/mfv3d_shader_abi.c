@@ -56,7 +56,11 @@ _Static_assert(V3D_MAX_ANY_STAGE_INPUTS == 64 && V3D_MAX_FS_INPUTS == 64 && V3D_
                "varying slot bounds");
 _Static_assert(V3D_MAX_DRAW_BUFFERS == 8 && FRAG_RESULT_DATA0 == 4 && FRAG_RESULT_SAMPLE_MASK == 3,
                "fragment output masks");
-_Static_assert(MESA_SHADER_VERTEX == 0 && MESA_SHADER_GEOMETRY == 3 &&
+_Static_assert(sizeof(nir_builder) == 40 && _Alignof(nir_builder) == 8 &&
+               offsetof(nir_builder, shader) == 24 && offsetof(nir_builder, impl) == 32, "NIR builder");
+_Static_assert(sizeof(nir_variable_mode) == 4 && nir_var_shader_in == (1 << 2) &&
+               nir_var_shader_out == (1 << 3), "shader variables");
+_Static_assert(sizeof(mesa_shader_stage) == 4 && MESA_SHADER_VERTEX == 0 && MESA_SHADER_GEOMETRY == 3 &&
                MESA_SHADER_FRAGMENT == 4 && MESA_SHADER_COMPUTE == 5, "stage ids");
 _Static_assert(VARYING_SLOT_PSIZ == 12 && VARYING_SLOT_LAYER == 22 &&
                VARYING_SLOT_VAR0 == 32 && VARYING_SLOT_VAR31 == 63, "vertex outputs");
@@ -662,38 +666,58 @@ _Static_assert(sizeof(struct pectin_input) == 24 && _Alignof(struct pectin_input
                offsetof(struct pectin_input, elements) == 16 && offsetof(struct pectin_input, compact) == 20,
                "pectin_input");
 
-/* Same list order and mode filter as nir_foreach_shader_in_variable.
- * The shader retains its variables throughout this read-only walk. */
-nir_variable *
-pectin_nir_next_input(nir_shader *s, nir_variable *previous, struct pectin_input *input)
+/* Keep Mesa's intrusive lists and variable mode bitfields in their defining ABI. */
+static nir_variable *
+next_variable(nir_shader *s, nir_variable *previous, nir_variable_mode mode)
 {
    nir_variable *var = previous ? exec_node_data_next(nir_variable, previous, node)
                                 : exec_node_data_head(nir_variable, &s->variables, node);
    for (; var; var = exec_node_data_next(nir_variable, var, node)) {
-      if (!_nir_shader_variable_has_mode(var, nir_var_shader_in))
-         continue;
+      if (_nir_shader_variable_has_mode(var, mode))
+         return var;
+   }
+   return NULL;
+}
+
+nir_variable *
+pectin_nir_next_input(nir_shader *s, nir_variable *previous, struct pectin_input *input)
+{
+   nir_variable *var = next_variable(s, previous, nir_var_shader_in);
+   if (var) {
       *input = (struct pectin_input){
          var->data.location, var->data.driver_location, var->data.location_frac,
          glsl_count_vec4_slots(var->type, false, false),
          glsl_type_is_struct(glsl_without_array(var->type)) ? 4 : glsl_get_vector_elements(var->type),
          var->data.compact,
       };
-      return var;
    }
-   return NULL;
+   return var;
 }
 
-uint64_t
-pectin_nir_outputs_used(nir_shader *s, nir_variable **layer)
+_Static_assert(VARYING_SLOT_MAX == 64 && INTERP_MODE_FLAT == 2, "layer varying");
+_Static_assert(MESA_PRIM_POINTS == 0 && MESA_PRIM_LINES == 1 && MESA_PRIM_LINE_STRIP == 3 &&
+               MESA_PRIM_TRIANGLES == 4 && MESA_PRIM_TRIANGLE_STRIP == 5, "geometry primitives");
+_Static_assert(sizeof(nir_def) == 24 && _Alignof(nir_def) == 8 &&
+               offsetof(nir_def, bit_size) == 21 && sizeof(((nir_def *)0)->bit_size) == 1,
+               "layer definition width");
+
+struct pectin_output {
+   nir_variable *variable;
+   const struct glsl_type *type;
+   const char *name;
+   int32_t location;
+};
+_Static_assert(sizeof(struct pectin_output) == 32 && _Alignof(struct pectin_output) == 8 &&
+               offsetof(struct pectin_output, type) == 8 && offsetof(struct pectin_output, name) == 16 &&
+               offsetof(struct pectin_output, location) == 24, "vertex output");
+
+struct pectin_output
+pectin_nir_next_output(nir_shader *s, nir_variable *previous)
 {
-   uint64_t used = 0;
-   nir_foreach_shader_out_variable(v, s) {
-      if (v->data.location == VARYING_SLOT_LAYER)
-         *layer = v;
-      else if (v->data.location >= 0 && v->data.location < 64)
-         used |= 1ull << v->data.location;
-   }
-   return used;
+   nir_variable *var = next_variable(s, previous, nir_var_shader_out);
+   if (!var)
+      return (struct pectin_output){0};
+   return (struct pectin_output){var, var->type, var->name, var->data.location};
 }
 
 void
@@ -703,64 +727,50 @@ pectin_nir_move_layer(nir_variable *layer, unsigned slot)
    layer->data.interpolation = INTERP_MODE_FLAT;
 }
 
-/* nir_builder is returned by value and its instruction emitters are
- * generated static inlines. The stage and provoking vertex are selected by
- * the Rust layer pass. */
-nir_shader *
-pectin_nir_geometry(nir_shader *vs, unsigned layer_slot, unsigned nv,
-                    unsigned input, unsigned output, bool alternate)
+void
+pectin_nir_copy_qualifiers(nir_variable *dst, const nir_variable *src)
 {
-   nir_builder b = nir_builder_init_simple_shader(MESA_SHADER_GEOMETRY, &pectin_v3d71_options, "mf layer gs");
-   nir_shader *gs = b.shader;
+   dst->data.location = src->data.location;
+   dst->data.location_frac = src->data.location_frac;
+   dst->data.interpolation = src->data.interpolation;
+}
+
+void
+pectin_nir_geometry_info(nir_shader *gs, unsigned vertices, unsigned input, unsigned output)
+{
    gs->info.gs.input_primitive = input;
    gs->info.gs.output_primitive = output;
-   gs->info.gs.vertices_in = nv;
-   gs->info.gs.vertices_out = nv;
+   gs->info.gs.vertices_in = vertices;
+   gs->info.gs.vertices_out = vertices;
    gs->info.gs.invocations = 1;
    gs->info.gs.active_stream_mask = 0x1;
-   nir_variable *in[VARYING_SLOT_MAX], *out[VARYING_SLOT_MAX], *in_layer = NULL;
-   unsigned n = 0;
-   nir_foreach_shader_out_variable(v, vs) {
-      if (n >= VARYING_SLOT_MAX)
-         break;
-      nir_variable *iv = nir_variable_create(gs, nir_var_shader_in, glsl_array_type(v->type, nv, 0), v->name);
-      iv->data.location = v->data.location;
-      iv->data.location_frac = v->data.location_frac;
-      iv->data.interpolation = v->data.interpolation;
-      if (v->data.location == (int)layer_slot) {
-         in_layer = iv;
-         continue;
-      }
-      nir_variable *ov = nir_variable_create(gs, nir_var_shader_out, v->type, v->name);
-      ov->data.location = v->data.location;
-      ov->data.location_frac = v->data.location_frac;
-      ov->data.interpolation = v->data.interpolation;
-      in[n] = iv;
-      out[n++] = ov;
-   }
-   nir_variable *ol = nir_variable_create(gs, nir_var_shader_out, glsl_uint_type(), "layer");
-   ol->data.location = VARYING_SLOT_LAYER;
-   ol->data.interpolation = INTERP_MODE_FLAT;
-   nir_def *layer = in_layer ? nir_load_deref(&b, nir_build_deref_array_imm(&b, nir_build_deref_var(&b, in_layer), 0))
-                             : nir_imm_int(&b, 0);
-   if (layer->bit_size != 32)
-      layer = nir_u2u32(&b, layer);
-   if (in_layer && alternate) {
-      /* an odd triangle of a strip comes in as (i + 1, i, i + 2): vertex i is input 1 (the
-       * primitive ID counts the strip's triangles, from 0 for each instance) */
-      nir_def *l1 = nir_load_deref(&b, nir_build_deref_array_imm(&b, nir_build_deref_var(&b, in_layer), 1));
-      if (l1->bit_size != 32)
-         l1 = nir_u2u32(&b, l1);
-      nir_def *odd = nir_i2b(&b, nir_iand_imm(&b, nir_load_primitive_id(&b), 1));
-      layer = nir_bcsel(&b, odd, l1, layer);
-   }
-   for (unsigned vi = 0; vi < nv; vi++) {
-      for (unsigned i = 0; i < n; i++)
-         nir_copy_deref(&b, nir_build_deref_var(&b, out[i]),
-                        nir_build_deref_array_imm(&b, nir_build_deref_var(&b, in[i]), vi));
-      nir_store_var(&b, ol, layer, 0x1);
-      nir_emit_vertex(&b, 0);
-   }
-   nir_end_primitive(&b, 0);
-   return gs;
 }
+
+/* The two stream operations are variadic macros. The remaining entries
+ * are addresses of Mesa's actual static inline builders. */
+static void emit_vertex(nir_builder *b) { nir_emit_vertex(b, 0); }
+static void end_primitive(nir_builder *b) { nir_end_primitive(b, 0); }
+
+const struct pectin_geometry_ops {
+   __typeof__(&nir_build_deref_var) deref;
+   __typeof__(&nir_build_deref_array_imm) element;
+   __typeof__(&nir_load_deref) load;
+   __typeof__(&nir_imm_int) integer;
+   __typeof__(&nir_u2u32) u32;
+   __typeof__(&nir_load_primitive_id) primitive_id;
+   __typeof__(&nir_iand_imm) and_imm;
+   __typeof__(&nir_i2b) to_bool;
+   __typeof__(&nir_bcsel) select;
+   __typeof__(&nir_copy_deref) copy;
+   __typeof__(&nir_store_var) store;
+   void (*emit)(nir_builder *);
+   void (*end)(nir_builder *);
+} pectin_geometry_ops = {
+   nir_build_deref_var, nir_build_deref_array_imm, nir_load_deref, nir_imm_int, nir_u2u32,
+   nir_load_primitive_id, nir_iand_imm, nir_i2b, nir_bcsel, nir_copy_deref, nir_store_var,
+   emit_vertex, end_primitive,
+};
+_Static_assert(sizeof(struct pectin_geometry_ops) == 104 && _Alignof(struct pectin_geometry_ops) == 8 &&
+               offsetof(struct pectin_geometry_ops, primitive_id) == 40 &&
+               offsetof(struct pectin_geometry_ops, copy) == 72 &&
+               offsetof(struct pectin_geometry_ops, end) == 96, "geometry builders");

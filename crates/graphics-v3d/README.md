@@ -155,6 +155,13 @@ Tile setup reads the CLE prefetch distance in bytes. Render and compute spill si
 in the same device. The restored shader cache reconstructs both uniform pointers before any draw reads
 them. Rust borrows the active program records for draw encoding, input prediction and shader reporting.
 
+The [layer geometry pass](src/shader/nir/geometry.rs) moves the vertex shader's layer output to the
+highest free generic varying. It forwards other outputs in declaration order and restores the flat
+layer output once per vertex. Odd triangles in a strip take the layer from input 1. Other primitives
+use input 0. The [builder storage](src/shader/builder.rs) is shared with offline shader construction.
+The [native adapter](native/mfv3d_shader_abi.c) exposes Mesa's inline builders, stream macros, variable
+list traversal and qualifier bitfields.
+
 The [XR clear conversion](src/job_ffi/finish.rs) preserves the rounding in
 [the native implementation](native/mfv3d_job_abi.c) at `fb070438`. ARM64 uses one fused multiply-add
 for `value * 510 + 384`. Intel rounds the product and sum separately. Both then add 0.5 before conversion.
