@@ -17,8 +17,6 @@
 #include "mfv3d_offline.h"
 #include "mfws.h"
 
-int mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const char *log_path, const char *cache_dir);
-
 #define W 640
 #define H 480
 #define TW 64
@@ -26,6 +24,13 @@ int mfws_init_backend(const struct mf_backend_ops *ops, void *backend, const cha
 
 static struct mf_device g_dev;   /* only for BO allocation in the test */
 static int g_fail;
+int pectin_window_failures(void) { return g_fail; }
+
+struct mf_device *
+pectin_window_device(void)
+{
+   return &g_dev;
+}
 
 static uint32_t
 tex_texel(int x, int y)
@@ -939,8 +944,8 @@ cl_has_handle(const struct mf_submit_cl *c, uint32_t h, int *idx)
    return false;
 }
 
-static void
-test_clearfold_synctrack(uint32_t conn, struct mf_offline *off)
+void
+pectin_window_test_clearfold_synctrack(uint32_t conn, struct mf_offline *off)
 {
    struct mf_bo *ba = mf_bo_create(&g_dev, 64 * 4 * 64, "fold_a");
    struct mf_bo *bb = mf_bo_create(&g_dev, 64 * 4 * 64, "fold_b");
@@ -1048,8 +1053,8 @@ test_clearfold_synctrack(uint32_t conn, struct mf_offline *off)
 }
 
 /* A picture drawn between two of its mip levels reads both of them, and nothing outside its buffer. */
-static void
-test_mip_levels(uint32_t conn, struct mf_offline *off)
+void
+pectin_window_test_mip_levels(uint32_t conn, struct mf_offline *off)
 {
    /* 64 x 64, then 32 x 32, then 16 x 16 */
    struct mf_bo *target = mf_bo_create(&g_dev, 64 * 4 * 64, "mip_target");
@@ -1091,8 +1096,8 @@ test_mip_levels(uint32_t conn, struct mf_offline *off)
 }
 
 /* A BGRA8 display surface and its scanout buffer are written by the same job: one load at most, two stores. */
-static void
-test_scanout_copy(uint32_t conn, struct mf_offline *off)
+void
+pectin_window_test_scanout_copy(uint32_t conn, struct mf_offline *off)
 {
    enum { SW = 1920, SH = 1080, PITCH = SW * 4, SCAN_PITCH = PITCH + 64 };
    struct mf_bo *fb = mf_bo_create(&g_dev, PITCH * SH, "display surface");
@@ -1215,8 +1220,8 @@ test_scanout_copy(uint32_t conn, struct mf_offline *off)
 }
 
 /* RGBA16F scanout converts the tile buffer with a final draw into a second render target. */
-static int
-test_scanout_conversion(uint32_t conn, struct mf_offline *off)
+int
+pectin_window_test_scanout_conversion(uint32_t conn, struct mf_offline *off)
 {
 #define CHECK(c) do { if (!(c)) { printf("FAIL scanout conversion line %d: %s\n", __LINE__, #c); return 1; } } while (0)
    enum { SW = 640, SH = 480, PITCH = SW * 8, SCAN_PITCH = SW * 4 + 64 };
@@ -1283,8 +1288,8 @@ test_scanout_conversion(uint32_t conn, struct mf_offline *off)
 
 /* 64x64 output on a subregion of a 1080p half-float composite.
  * Measure end-to-end including TFU, after warming the four slots. */
-static int
-blur_bench(uint32_t conn)
+int
+pectin_window_blur_bench(uint32_t conn)
 {
    enum { sw = 1920, sh = 1080, n = 64 };
    struct mf_bo *src = mf_bo_create(&g_dev, sw * sh * 8, "composite");
@@ -1395,16 +1400,16 @@ coverage_grid(uint32_t conn, int hardware, unsigned width, unsigned height)
    return failures;
 }
 
-static int
-coverage_test(uint32_t conn, int hardware)
+int
+pectin_window_coverage_test(uint32_t conn, int hardware)
 {
    return coverage_grid(conn, hardware, 64, 64) || coverage_grid(conn, hardware, 448, 128);
 }
 
 /* SwiftUI interpolates its gradients in a perceptual colour space. The colour program of the ramp turns them into the
  * target's colours, without the alpha that the ramp is multiplied with. */
-static int
-gradient_program(uint32_t conn, int hardware)
+int
+pectin_window_gradient_program(uint32_t conn, int hardware)
 {
    enum { n = 64, ramp = 256 };
    struct mf_bo *src = mf_bo_create(&g_dev, 4096, "gradient ramp"), *dst = mf_bo_create(&g_dev, n * n * 4, "gradient");
@@ -1457,8 +1462,8 @@ gradient_program(uint32_t conn, int hardware)
 }
 
 /* An opaque window brighter than white on an HDR desktop: its alpha is ignored, and nothing is clamped */
-static int
-hdr_window(uint32_t conn, int hardware)
+int
+pectin_window_hdr_window(uint32_t conn, int hardware)
 {
    enum { n = 64 };
    struct mf_bo *src = mf_bo_create(&g_dev, n * n * 8, "hdr window"), *dst = mf_bo_create(&g_dev, n * n * 8, "hdr desktop");
@@ -1501,8 +1506,8 @@ hdr_window(uint32_t conn, int hardware)
 }
 
 /* The 10-bit picture macOS makes of an HDR video */
-static int
-ten_bit_image(uint32_t conn, int hardware)
+int
+pectin_window_ten_bit_image(uint32_t conn, int hardware)
 {
    enum { n = 64 };
    struct mf_bo *src = mf_bo_create(&g_dev, n * n * 4, "10-bit image"), *dst = mf_bo_create(&g_dev, n * n * 8, "desktop");
@@ -1541,8 +1546,8 @@ hdr10_code(double v, double white)
    return 1023 * pow((0.8359375 + 18.8515625 * y) / (1 + 18.6875 * y), 78.84375);
 }
 
-static int
-hdr10_display(uint32_t conn, int hardware)
+int
+pectin_window_hdr10_display(uint32_t conn, int hardware)
 {
    enum { n = 64 };
    struct mf_bo *f16 = mf_bo_create(&g_dev, n * n * 8, "hdr desktop"), *bgra = mf_bo_create(&g_dev, n * n * 4, "sdr desktop"),
@@ -1634,8 +1639,8 @@ run_colors(uint32_t program, const float *params, double c[3])
    for (int i = 0; i < 3; ++i) c[i] = fmin(fmax(c[i], 0), 1);
 }
 
-static int
-tinted_display(uint32_t conn, int hardware)
+int
+pectin_window_tinted_display(uint32_t conn, int hardware)
 {
    enum { n = 64 };
 #define SAME { 1, 0, 0, 0, 1, 0, 0, 0, 1 }
@@ -1721,8 +1726,8 @@ last_upload(const struct mf_offline *gpu, const char *name)
    return 0;
 }
 
-static int
-large_uploads(uint32_t conn, const struct mf_offline *gpu)
+int
+pectin_window_large_uploads(uint32_t conn, const struct mf_offline *gpu)
 {
    enum { width = 1024, height = 512, buffers = 8, draws = 3 * buffers };
    struct mf_bo *dst[2] = { mf_bo_create(&g_dev, 64 * 64 * 4, "large upload destination"),
@@ -1788,8 +1793,8 @@ large_uploads(uint32_t conn, const struct mf_offline *gpu)
 
 // A stream of small independent redraws, followed by a single larger pass.
 // Change the CPU source in place so every draw must retain its own bytes.
-static int
-short_draws(uint32_t conn, int hardware)
+int
+pectin_window_short_draws(uint32_t conn, int hardware)
 {
    enum { width = 64, height = 16, columns = 16, slots = 8, draws = 64 };
    struct mf_bo *dst[slots];
@@ -1841,59 +1846,9 @@ short_draws(uint32_t conn, int hardware)
    return 0;
 }
 
-static bool
-check_draw_dependencies(void)
-{
-   struct mf_bo produced = { .handle = 37 };
-   struct mf_submit_cl next = { .bo_handles = { 12, 37 }, .bo_handle_count = 2,
-                                .prefer_userspace_sync = true, .bo_nosync_mask = 2 };
-   if (!mf_render_needs_wait(&next, &produced, true)) return false;
-   if (mf_render_needs_wait(&next, &produced, false)) return false;
-   produced.no_post_sync = true;
-   if (mf_render_needs_wait(&next, &produced, true)) return false;
-   /* Any CPU-visible alias wins, even after an exempt entry. */
-   next.bo_handles[next.bo_handle_count++] = 37;
-   if (!mf_render_needs_wait(&next, &produced, true)) return false;
-   next.prefer_userspace_sync = false;
-   if (mf_render_needs_wait(&next, &produced, true)) return false;
-   return mf_skip_pre_sync(1ull << 63, 63) && !mf_skip_pre_sync(~0ull, 64);
-}
-
 int
-main(int argc, char **argv)
+pectin_window_draws(bool hw, uint32_t conn, struct mf_offline *off, bool *offline_complete)
 {
-   if (!check_draw_dependencies()) {
-      fprintf(stderr, "FAIL desktop draw dependencies\n");
-      return 1;
-   }
-   const int hw = argc > 1 && !strcmp(argv[1], "--hw");
-   if (!hw && argc != 1 && !(argc == 3 && (!strcmp(argv[1], "--cold") || !strcmp(argv[1], "--warm"))))
-      return 2;
-   struct mf_offline off;
-   struct mf_iokit kio;
-   uint32_t conn = 0;
-   if (hw) {
-      if (!mf_iokit_open(&kio, stdout) || !mf_device_init(&g_dev, &mf_iokit_ops, &kio)) {
-         printf("FAIL setup\n");
-         return 2;
-      }
-      conn = kio.conn;
-      if (argc > 2 && !strcmp(argv[2], "--blur"))
-         return blur_bench(conn);
-   } else {
-      mf_offline_init(&off);
-      if (!mf_device_init(&g_dev, &mf_offline_ops, &off) ||
-          !mfws_init_backend(&mf_offline_ops, &off, "out/test/mfws.log", argc == 3 ? argv[2] : NULL)) {
-         printf("FAIL setup\n");
-         return 2;
-      }
-   }
-   if (hw && argc > 2 && !strcmp(argv[2], "--coverage")) return coverage_test(conn, 1);
-   if (hw && argc > 2 && !strcmp(argv[2], "--short")) return short_draws(conn, 1);
-   if (hw && argc > 2 && !strcmp(argv[2], "--gradient")) return gradient_program(conn, 1);
-   if (hw && argc > 2 && !strcmp(argv[2], "--hdr")) return hdr_window(conn, 1) || ten_bit_image(conn, 1) || hdr10_display(conn, 1) || tinted_display(conn, 1);
-   if (!hw && (coverage_test(conn, 0) || gradient_program(conn, 0) || hdr_window(conn, 0) || ten_bit_image(conn, 0) || hdr10_display(conn, 0) || tinted_display(conn, 0))) return 1;
-   const unsigned alone = hw ? 0 : off.cl_count;   /* the checks above have jobs of their own */
    struct mf_bo *target = mf_bo_create(&g_dev, W * 4 * H, "target");
    struct mf_bo *tex = mf_bo_create(&g_dev, TW * 4 * TH, "tex");
    struct mf_bo *mask = mf_bo_create(&g_dev, TW * TH, "mask");
@@ -2590,7 +2545,7 @@ main(int argc, char **argv)
    ref_draw(ref4, 256, 0, &big_c[1].r);
    // Change a small region between the old sparse fingerprint samples.
    // The preceding draw must retain its snapshot until submitted.
-   const unsigned before_edit = hw ? 0 : off.cl_count;
+   const unsigned before_edit = hw ? 0 : off->cl_count;
    for (unsigned y = 704; y < 726; ++y)
       for (unsigned x = 1024; x < 1056; ++x)
          big_cpu[y * BW + x] ^= 0x00402010u;
@@ -2598,13 +2553,13 @@ main(int argc, char **argv)
    ref_draw(ref4, 256, 0, &big_c[2].r);
    if (!hw) {
       bool current = false;
-      for (unsigned i = 0; i < off.bo_count; ++i) {
-         const struct mf_bo *bo = off.bos[i];
+      for (unsigned i = 0; i < off->bo_count; ++i) {
+         const struct mf_bo *bo = off->bos[i];
          if (bo && !strcmp(bo->name, "mfws_big_cache") && bo->map && bo->size >= s_big.len)
             current = !memcmp(bo->map, big_cpu, s_big.len);
       }
-      if (!current || off.cl_count != before_edit + 1) {
-         printf("FAIL sparse texture edit (snapshot %d prior submissions %u)\n", current, off.cl_count - before_edit);
+      if (!current || off->cl_count != before_edit + 1) {
+         printf("FAIL sparse texture edit (snapshot %d prior submissions %u)\n", current, off->cl_count - before_edit);
          g_fail++;
       }
    }
@@ -3654,29 +3609,8 @@ main(int argc, char **argv)
          g_fail++;
    }
    if (!hw) {
-      printf("offline: %u CL submit(s) encoded, %u of them batched draws\n", off.cl_count, off.cl_count - alone);
-      if (off.cl_count - alone < 6 || off.cl_count - alone > 26) {
-         printf("FAIL expected batched jobs across Wave 1-6 targets\n");
-         g_fail++;
-      }
-      test_clearfold_synctrack(conn, &off);
-      test_mip_levels(conn, &off);
-      test_scanout_copy(conn, &off);
-      if (test_scanout_conversion(conn, &off)) return 1;
-      if (argc == 3) {
-         struct mf_perf_counters c;
-         mf_perf_take_reset(&c);
-         printf("compositor shaders built %u, stored %u, read from disk %u\n", c.builds, c.stored, c.disk_hits);
-         if (!strcmp(argv[1], "--cold")) {
-            if (!c.builds || c.builds != c.stored || c.disk_hits) g_fail++;
-         } else if (!strcmp(argv[1], "--warm")) {
-            if (c.builds || c.stored || !c.disk_hits) g_fail++;
-         } else return 2;
-      }
-      if (short_draws(conn, 0)) return 1;
-      if (large_uploads(conn, &off)) return 1;
-      printf(g_fail ? "FAILED\n" : "PASSED (offline: compile + encode)\n");
-      return g_fail ? 1 : 0;
+      *offline_complete = true;
+      return 0;
    }
    static const int regions[7][4] = { { 16, 16, 116, 66 }, { 100, 40, 180, 100 }, { 300, 20, 364, 84 },
                                       { 400, 20, 464, 84 }, { 20, 200, 84, 264 }, { 120, 200, 184, 264 },

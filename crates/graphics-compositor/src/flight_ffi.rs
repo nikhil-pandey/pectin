@@ -44,7 +44,7 @@ struct Backend<'a> {
 impl Device for Backend<'_> {
     fn needs_wait(&self, target: &Buffer, post: bool) -> bool {
         self.next
-            .is_none_or(|next| next.needs_wait(target.handle, post && !target.no_post_sync))
+            .is_none_or(|next| next.needs_wait(target.handle, post, target.no_post_sync))
     }
 
     fn now_us(&self) -> u64 {

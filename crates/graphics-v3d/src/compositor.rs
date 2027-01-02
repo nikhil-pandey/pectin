@@ -20,6 +20,8 @@ pub use crate::device_ffi::{
 pub use crate::iokit::ffi::note_write;
 pub use crate::job::Surface;
 pub use crate::job::format::{BGRA8_UNORM, R8_UINT, RGBA16F};
+#[cfg(native_window_test)]
+pub use crate::offline_ffi::window;
 pub use crate::shader::ffi::compile_compositor as compile_pipeline;
 
 /// Opaque, stationary mf_job_pool storage embedded in each submission slot.
@@ -394,13 +396,47 @@ pub unsafe fn destroy_job(job: *mut c_void) {
     unsafe { job_ffi::render::destroy(&mut *job.cast()) }
 }
 
+fn skip_pre_sync(mask: u64, index: usize) -> bool {
+    index < u64::BITS as usize && mask & (1u64 << index) != 0
+}
+
+#[cfg(native_window_test)]
+pub fn check_draw_dependencies() -> bool {
+    // SAFETY: SubmitCl is a plain native command descriptor. Zero denotes
+    // an empty submission with no flags, addresses, handles or upload sizes.
+    let mut list: SubmitCl = unsafe { core::mem::zeroed() };
+    list.bo_handles[..3].copy_from_slice(&[12, 37, 37]);
+    list.bo_handle_count = 2;
+    list.prefer_userspace_sync = true;
+    list.bo_nosync_mask = 2;
+    let mut next = Submission {
+        list,
+        sync_bytes: 0,
+        copy_only: false,
+    };
+    if !next.needs_wait(37, true, false)
+        || next.needs_wait(37, false, false)
+        || next.needs_wait(37, true, true)
+    {
+        return false;
+    }
+    // The second alias requires a CPU wait even after an exempt entry.
+    next.list.bo_handle_count = 3;
+    if !next.needs_wait(37, true, true) {
+        return false;
+    }
+    next.list.prefer_userspace_sync = false;
+    !next.needs_wait(37, true, true) && skip_pre_sync(1 << 63, 63) && !skip_pre_sync(u64::MAX, 64)
+}
+
 impl Submission {
     pub fn user_sync(&self) -> bool {
         self.list.prefer_userspace_sync
     }
 
     /// A pending render only needs a wait if the CPU must service the shared BO.
-    pub fn needs_wait(&self, handle: u32, post: bool) -> bool {
+    pub fn needs_wait(&self, handle: u32, userspace_post: bool, no_post_sync: bool) -> bool {
+        let post = userspace_post && !no_post_sync;
         self.user_sync()
             && self
                 .list
@@ -409,7 +445,7 @@ impl Submission {
                 .take(self.list.bo_handle_count as usize)
                 .enumerate()
                 .any(|(i, &bo)| {
-                    bo == handle && (post || self.list.bo_nosync_mask & (1u64 << i) == 0)
+                    bo == handle && (post || !skip_pre_sync(self.list.bo_nosync_mask, i))
                 })
     }
 

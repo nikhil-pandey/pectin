@@ -7,6 +7,8 @@
 
 #[cfg(native_capture)]
 pub mod capture;
+#[cfg(native_window_test)]
+pub mod window;
 
 use crate::abi::{BackendOps, Buffer, Builtin, SubmitCl, SubmitCsd, SubmitTfu};
 use crate::device::PAGE_SIZE;

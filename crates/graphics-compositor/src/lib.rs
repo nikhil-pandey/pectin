@@ -5,7 +5,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 #![deny(clippy::undocumented_unsafe_blocks)]
 
-#[cfg(any(test, panic = "unwind"))]
+#[cfg(any(test, native_window_test, panic = "unwind"))]
 extern crate std;
 
 // The embedded V3D backend owns the abort handler for the ARM64e slice.

@@ -64,31 +64,6 @@ struct mf_submit_cl {
    bool prefer_userspace_sync;    /* v2: bypass K_V2_FLAG_CACHE_SYNC for large mapped no_sync BOs */
 };
 
-static inline bool
-mf_skip_pre_sync(uint64_t mask, uint32_t index)
-{
-   return index < 64 && (mask & (1ull << index));
-}
-
-/* Fixed desktop draws use slot-local vertex streams. Shared surfaces
- * are only accessed by the ordered render lists. Wait before submission
- * when the CPU must service either side of a shared buffer. */
-static inline bool
-mf_render_needs_wait(const struct mf_submit_cl *next, const struct mf_bo *written,
-                     bool userspace_post)
-{
-   if (!next->prefer_userspace_sync)
-      return false;
-   for (uint32_t i = 0; i < next->bo_handle_count; ++i) {
-      if (next->bo_handles[i] != written->handle)
-         continue;
-      if ((userspace_post && !written->no_post_sync) ||
-          !mf_skip_pre_sync(next->bo_nosync_mask, i))
-         return true;
-   }
-   return false;
-}
-
 /* Mirrors struct drm_v3d_submit_tfu (v71 layout). */
 struct mf_submit_tfu {
    uint32_t icfg, iia, iis, ica, iua, ioa, ios, coef[4];

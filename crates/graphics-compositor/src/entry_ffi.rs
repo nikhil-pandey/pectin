@@ -11,10 +11,10 @@ use crate::drawing_ffi::{self, DrawOps, Source};
 use crate::geometry::Rect;
 use crate::order_ffi::Native;
 use crate::recording::Receipt;
-#[cfg(any(feature = "standalone", native_shared_jobs))]
+#[cfg(any(native_window_test, native_shared_jobs))]
 use crate::runtime_ffi;
 use crate::{order, order_ffi, pool_ffi, scanout_ffi};
-#[cfg(any(feature = "standalone", native_shared_jobs))]
+#[cfg(any(native_window_test, native_shared_jobs))]
 use core::ffi::c_char;
 use core::ffi::c_void;
 
@@ -124,23 +124,7 @@ unsafe extern "C" fn mfws_clear(connection: u32, dst: *const Source, rgba: *cons
     unsafe { drawing_ffi::submit_clear(context().draw, connection, dst, rgba) }.into()
 }
 
-#[cfg(feature = "standalone")]
-/// # Safety
-/// Enter unlocked with the replacement backend and path lifetimes required
-/// by install_backend. It must be safe to replace the device under g_lock.
-// SAFETY: Sole replacement backend entry for the offline renderer.
-#[unsafe(no_mangle)]
-unsafe extern "C" fn mfws_init_backend(
-    ops: *const c_void,
-    backend: *mut c_void,
-    log: *const c_char,
-    directory: *const c_char,
-) -> i32 {
-    // SAFETY: Pass the native caller's borrowing and locking contract through.
-    unsafe { install(ops, backend, log, directory) }
-}
-
-#[cfg(any(feature = "standalone", native_shared_jobs))]
+#[cfg(any(native_window_test, native_shared_jobs))]
 pub(crate) unsafe fn install(
     ops: *const c_void,
     backend: *mut c_void,

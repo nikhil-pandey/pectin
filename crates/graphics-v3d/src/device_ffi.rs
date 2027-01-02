@@ -603,7 +603,7 @@ pub(crate) unsafe fn take_trace(out: *mut u8, cap: usize) -> usize {
 /// # Safety
 /// Supply null to discard or one aligned writable mf_perf_counters record.
 // SAFETY: mfv3d.h permits uninitialized output and transfers no ownership.
-#[cfg(not(feature = "hosted"))]
+#[cfg(any(not(feature = "hosted"), native_window_test))]
 #[unsafe(no_mangle)]
 unsafe extern "C" fn mf_perf_take_reset(out: *mut Counters) {
     // SAFETY: Forward the native caller's optional output unchanged.

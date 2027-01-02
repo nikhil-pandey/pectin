@@ -19,4 +19,4 @@ diagnostic = ["hosted"]
 compiler-test = []
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_byte_dot)', 'cfg(native_capture)', 'cfg(native_command_list)', 'cfg(native_device_test)', 'cfg(native_failure_test)', 'cfg(native_prepared_test)', 'cfg(native_shared_jobs)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(native_byte_dot)', 'cfg(native_capture)', 'cfg(native_command_list)', 'cfg(native_device_test)', 'cfg(native_failure_test)', 'cfg(native_prepared_test)', 'cfg(native_shared_jobs)', 'cfg(native_window_test)'] }

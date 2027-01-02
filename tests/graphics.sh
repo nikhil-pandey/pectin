@@ -29,6 +29,7 @@ metal_headers=(
         //crates/graphics-compiler:variant_nir \
         //crates/graphics-compositor //crates/graphics-compositor:color_test \
         //crates/graphics-compositor:failure_test //crates/graphics-compositor:unit \
+        //crates/graphics-compositor:window_test \
         //crates/graphics-metal:device_unit //crates/graphics-metal:fixed_test \
         //crates/graphics-v3d:byte_dot //crates/graphics-v3d:command_list \
         //crates/graphics-v3d:prepared_test //crates/graphics-v3d:register_intervals \
@@ -294,7 +295,8 @@ xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all -Wl,-
 ./v3d71_cl
 
 xcrun clang $CFLAGS -fsanitize=address,undefined -fno-sanitize-recover=all "$root/tests/graphics/test_mfws.c" -o mfws \
-    libmfv3d_standalone.a libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
+    bazel-bin/crates/graphics-compositor/libpectin_graphics_window_test.a "${renderer_native[@]}" \
+    libdiagnostics.a "$out/lib/libpectin_mesa.a" "${libs[@]}" -framework IOKit
 python3 -B - <<'REPLAY'
 import subprocess
 import tempfile

@@ -20,7 +20,7 @@ use core::sync::atomic::{AtomicU32, AtomicU64, Ordering::Relaxed};
 #[repr(C)]
 pub(crate) struct Client {
     service: u32,
-    conn: u32,
+    pub(crate) conn: u32,
     info: GpuInfo,
     pub(crate) last_job_us: AtomicU64,
     pub(crate) last_kr: AtomicU32,

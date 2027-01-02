@@ -168,6 +168,11 @@ const _: () = {
 };
 
 impl Counters {
+    #[cfg(native_window_test)]
+    pub(crate) fn shader_cache(&self) -> (u32, u32, u32) {
+        (self.builds.0, self.stored.0, self.disk_hits.0)
+    }
+
     pub fn setup(&mut self, air_ns: u64, variant_ns: u64) {
         self.air_ns += air_ns;
         self.variant_ns += variant_ns;

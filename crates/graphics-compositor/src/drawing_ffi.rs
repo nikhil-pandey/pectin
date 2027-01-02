@@ -18,6 +18,8 @@ pub(crate) use render::submit_clear;
 #[cfg(native_shared_jobs)]
 pub mod shared;
 mod surface;
+#[cfg(native_window_test)]
+mod window;
 pub(crate) use surface::attach_scanout;
 
 use crate::batch::SyncHistory;
