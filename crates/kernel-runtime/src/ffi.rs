@@ -11,6 +11,21 @@ use core::mem::{align_of, offset_of, size_of};
 use crate::startup::{self, RootActions};
 use crate::vmm_identity::Identity;
 
+/// # Safety
+/// Supply a fresh, aligned 16,384-word XNU allocation exclusively.
+// SAFETY: root_search.cpp checks KEPT_SITES against the EL1 assembly
+// contract and publishes only on the first successful board discovery.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pectin_startup_zero_sites(sites: *mut u64) {
+    // SAFETY: The startup thread owns every word through the last
+    // volatile store. Native code publishes the table after return.
+    unsafe {
+        for index in 0..16384 {
+            sites.add(index).write_volatile(0);
+        }
+    }
+}
+
 const _: () = {
     assert!(size_of::<RootActions>() == 3 && align_of::<RootActions>() == 1);
     assert!(offset_of!(RootActions, report_media) == 0);

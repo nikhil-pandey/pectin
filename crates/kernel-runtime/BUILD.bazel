@@ -21,6 +21,48 @@ rust_static_library(
     visibility = ["//tests/drivers:__pkg__"],
 )
 
+_APPLE_SILICON = [
+    "@platforms//cpu:aarch64",
+    "@platforms//os:macos",
+]
+
+# Both archives contain the real Rust startup policy. The Mach-O entry and
+# service doubles are available only when linking the native startup probe.
+[
+    rust_static_library(
+        name = "startup_host" + suffix,
+        testonly = True,
+        srcs = [
+            "src/ffi.rs",
+            "src/startup.rs",
+            "src/startup_host.rs",
+            "src/startup_host/addon.rs",
+            "src/startup_host/native.rs",
+            "src/startup_host/services.rs",
+            "src/vmm_identity.rs",
+        ],
+        crate_features = features,
+        crate_name = "startup_host" + suffix,
+        crate_root = "src/startup_host.rs",
+        edition = "2024",
+        target_compatible_with = _APPLE_SILICON,
+        visibility = ["//tests/drivers:__pkg__"],
+    )
+    for suffix, features in [("", []), ("_addon", ["filled_slot"])]
+]
+
+rust_clippy_test(
+    name = "startup_clippy",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":startup_host", ":startup_host_addon"],
+)
+
+rustfmt_test(
+    name = "startup_rustfmt",
+    target_compatible_with = _APPLE_SILICON,
+    targets = [":startup_host", ":startup_host_addon"],
+)
+
 rust_test(
     name = "unit",
     size = "small",
@@ -44,6 +86,8 @@ test_suite(
     tests = [
         ":clippy",
         ":rustfmt",
+        ":startup_clippy",
+        ":startup_rustfmt",
         ":unit",
         "//tests/drivers:startup_rust",
     ],

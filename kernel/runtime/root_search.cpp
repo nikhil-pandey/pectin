@@ -4,6 +4,7 @@
 #include "../../crates/kernel-keystore/native/identity.hpp"
 #include "boot_device.hpp"
 #include "cam_rp1_csi.hpp"
+#include "cooling.hpp"
 #include "display_bcm2712.hpp"
 #include "eth_rp1_macb.hpp"
 #include "header.hpp"
@@ -70,14 +71,6 @@ void start_addon() {
     if (entry) reinterpret_cast<addon_entry_t>(reinterpret_cast<uintptr_t>(&pectin_addon_slot) + entry)(&kAddonHost);
 }
 
-void start_flag_sites() {
-    static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
-    auto *sites = static_cast<uint64_t *>(kpi_IOMallocData(KEPT_SITES * sizeof(uint64_t)));
-    if (!sites) return;
-    for (unsigned i = 0; i < KEPT_SITES; ++i) const_cast<volatile uint64_t *>(sites)[i] = 0;
-    __atomic_store_n(&pectin_kept_sites, sites, __ATOMIC_RELEASE);
-}
-
 // The drivers lie in Apple's acfs kext (interfaces/host_kext.py). XNU charges memory to the loaded kext that
 // contains the caller.
 void load_host_kext() {
@@ -106,7 +99,12 @@ void unblock_matching() {
         klog("[pectin:platform] en0 unavailable for early clock discovery\n");
     keystore::init();
     aes::register_service();
-    start_flag_sites();
+    static_assert(KEPT_SITES == 16384u, "FlagM table size in kept_sites.rs and fast_path.S");
+    auto *sites = static_cast<uint64_t *>(kpi_IOMallocData(KEPT_SITES * sizeof(uint64_t)));
+    if (sites) {
+        pectin_startup_zero_sites(sites);
+        __atomic_store_n(&pectin_kept_sites, sites, __ATOMIC_RELEASE);
+    }
 }
 
 void discover_board() {
