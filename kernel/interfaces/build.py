@@ -294,8 +294,8 @@ def link_rust_object(archive: Path, exports: list[str], obj: Path) -> None:
 
 
 # The two registration wrappers keep the names declared in darwin_abi.hpp.
-# Only the freestanding IOKit archive calls XNU directly. Its exact imports
-# are checked here and resolved by the release-specific final linker script.
+# Check each direct XNU import against its owning archive before the
+# release-specific final linker script resolves the kernel addresses.
 REGISTRATION_WRAPPERS = {"kpi_OSMetaClass_preModLoad", "kpi_OSMetaClass_postModLoad"}
 IOKIT_IMPORTS = frozenset({
     "kpi_IOLog",
@@ -305,6 +305,19 @@ IOKIT_IMPORTS = frozenset({
     "kpi_OSMetaClass_preModLoad_raw",
     "kpi_OSMetaClass_postModLoad_raw",
 })
+# These calls moved from v3d_service.cpp with client and service construction.
+GPU_IMPORTS = frozenset({
+    "kpi_IOLockLock",
+    "kpi_IOLockUnlock",
+    "kpi_IOMallocData",
+    "kpi_IOService_attach",
+    "kpi_IOService_start",
+    "kpi_IOUserClient_ctor",
+    "kpi_IOUserClient_initWithTask4",
+    "kpi_OSMetaClass_instanceConstructed",
+    "kpi_OSObject_release",
+})
+KERNEL_IMPORTS = {"kernel-iokit": IOKIT_IMPORTS, "driver-gpu": GPU_IMPORTS}
 
 
 def build_rust_objects(root: Path, build: Path, callers: list[Path], *, synthetic: bool) -> list[Path]:
@@ -348,7 +361,7 @@ def build_rust_objects(root: Path, build: Path, callers: list[Path], *, syntheti
         subprocess.run([
             "llvm-objcopy", *(f"--keep-global-symbol={symbol}" for symbol in exports), obj,
         ], check=True)
-        check_rust_object(obj, IOKIT_IMPORTS if crate == "kernel-iokit" else frozenset())
+        check_rust_object(obj, KERNEL_IMPORTS.get(crate, frozenset()))
         objects.append(obj)
         if synthetic and crate == "driver-wifi":
             # Synthetic KPIs omit native Wi-Fi callers. Check their Rust code
